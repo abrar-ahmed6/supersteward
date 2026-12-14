@@ -180,7 +180,8 @@
     try { s = window.localStorage; s.setItem('supersteward.probe', '1'); s.removeItem('supersteward.probe'); } catch (e) { s = null; }
     const safe = f => { try { return s ? f(s) : null; } catch (e) { return null; } };
     // Pages published before the rename kept the same things under 'heimdall.': read one once, then keep it
-    // under the new name, so nobody's Details or New marks reset.
+    // under the new name, so nobody's Details or New marks reset. Dropping a key drops its old copy too, so
+    // what was dropped (a send's stash, the one Details setting) never comes back from under the old name.
     const KEY = 'supersteward.', LEGACY = 'heimdall.';
     const read = (x, k) => {
       const v = x.getItem(k);
@@ -189,7 +190,7 @@
       if (was !== null) x.setItem(k, was);
       return was;
     };
-    return { ok: !!s, get: k => safe(x => read(x, k)), set: (k, v) => safe(x => x.setItem(k, v)), drop: k => safe(x => x.removeItem(k)) };
+    return { ok: !!s, get: k => safe(x => read(x, k)), set: (k, v) => safe(x => x.setItem(k, v)), drop: k => safe(x => { x.removeItem(k); if (k.startsWith(KEY)) x.removeItem(LEGACY + k.slice(KEY.length)); }) };
   })();
 
   // linked: the db answered and the saved answers were asked for once; until then nothing saves.

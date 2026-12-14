@@ -839,9 +839,9 @@ async function check() {
         expect((await log(p)).queries.filter(x => x.c === 'answers').length >= 3, at('a failed load is read again'));
       } else skipped.add('saved note for the failed-load pass');
       const withCode = cards.find(c => (c.code || []).length);
-      const kept = await p.evaluate(() => ({ old: localStorage.getItem('supersteward.details'), review: localStorage.getItem('supersteward.details.review'), work: localStorage.getItem('supersteward.details.work') }));
-      expect(kept.old === null && kept.review === 'open' && kept.work === 'open' && (!withCode || await p.locator(`${sel(withCode)} details.more`).evaluate(d => d.open)),
-        at('the one Details setting kept by the first build becomes where Review and Work each start (' + JSON.stringify(kept) + ')'));
+      const kept = await p.evaluate(() => ({ old: localStorage.getItem('supersteward.details'), legacy: localStorage.getItem('heimdall.details'), review: localStorage.getItem('supersteward.details.review'), work: localStorage.getItem('supersteward.details.work') }));
+      expect(kept.old === null && kept.legacy === null && kept.review === 'open' && kept.work === 'open' && (!withCode || await p.locator(`${sel(withCode)} details.more`).evaluate(d => d.open)),
+        at('the one Details setting kept by the first build, under the old name, becomes where Review and Work each start, and is gone under both names (' + JSON.stringify(kept) + ')'));
       await ctx.close();
       continue;
     }

@@ -320,7 +320,7 @@ LOWER_NAMES = {'npm', 'pnpm', 'npx'}
 # A letter of its own before the label: "A: ", "A. ", "A) ", "(A) ", "A - ". The page puts the letters in their own column.
 LETTER_PREFIX = re.compile(r'^(?:\(?[A-Za-z]\)|[A-Za-z]\s*[:.]|[A-Za-z]\s+[-–—])\s')
 CASE_NAMES = {'Claude', 'GitHub', 'GitLab', 'Bitbucket', 'Linear', 'SwiftUI', 'Slack', 'Xcode', 'Android', 'Safari', 'Chrome',
-              'Firefox', 'Figma', 'Notion', 'Supersteward', 'Python', 'JavaScript', 'TypeScript', 'React', 'Simulator', 'Dark', 'Light'}
+              'Firefox', 'Figma', 'Notion', 'Supersteward', 'Heimdall', 'Python', 'JavaScript', 'TypeScript', 'React', 'Simulator', 'Dark', 'Light'}
 
 
 def case_problem(text):
