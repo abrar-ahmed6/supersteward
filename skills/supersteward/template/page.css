@@ -4,9 +4,12 @@
    fills as a thing moves along. Clay only on Send and Claude's mark.
    The scales (0.5.1). Type: 13 meta and chips, 14 tabs and buttons, 15 body and rows, 16 section headings and fields,
    18 a decision, 28 a figure, 30 the title (28 on phones); nothing else, no half sizes. Space: 4, 8, 12, 16, 24, 32.
-   Radius: 6 chips, code and badges; 8 controls; 12 tiles, cards and lists; 16 fields and Send; 999 count dots only.
-   Every row hangs its icon in one 16 px column with an 8 px gap, so its words start on one 24 px gutter, phones too;
-   an icon is centred in a box as tall as the line it leads. */
+   Radius (0.7): 6 chips, code and letter keys; 8 controls; 12 tiles, options, cards, lists and toasts; 16 Send and
+   panels; 24 the note box; full for pills and dots. Nested corners are concentric: the outer radius is the inner one
+   plus the gap between them (a 16 px tick 4 px inside a 12 px picture, a 24 px key 6 px inside a 12 px option).
+   One left edge (0.7): a card's or a row's status glyph hangs in its own 16 px column with an 8 px gap; everything else
+   in it, icons included, starts on the title's words, 24 px in, phones too. An icon is centred in a box as tall as the
+   line it leads. Inside a card, spacing separates things, never a divider. */
 :root{
   color-scheme:light dark;
   --page:light-dark(#ffffff,#1f1f1f);
@@ -37,8 +40,9 @@
   --merged:light-dark(#6042cd,#b796ff);--merged-mark:light-dark(#8e6bd9,#b796ff);--merged-tint:light-dark(rgba(120,94,232,.1),rgba(120,94,232,.14));
   --neutral:var(--ink-2);--neutral-mark:var(--ink-3);--neutral-tint:var(--fill-2);
   --shadow:0 8px 24px rgba(0,0,0,.08),0 2px 6px rgba(0,0,0,.05);
-  --r-chip:6px;--r:8px;--r-tile:12px;--r-field:16px;
+  --r-chip:6px;--r:8px;--r-tile:12px;--r-field:16px;--r-note:24px;--r-full:999px;
   --col:16px;--gap:8px;--gut:24px;
+  --out:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 7h10v10M7 17 17 7'/%3E%3C/svg%3E");
   --sans:ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   --serif:ui-serif,Georgia,"Times New Roman",serif;
   --mono:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono",monospace;
@@ -58,7 +62,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 a{color:var(--accent-ink);text-decoration:none}
 a:hover{text-decoration:underline;text-underline-offset:2px}
-:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 [hidden]{display:none!important}
 svg{flex:none}
 .sprite{position:absolute;width:0;height:0;overflow:hidden}
@@ -69,74 +73,96 @@ svg{flex:none}
 .i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.25;stroke-linecap:round;stroke-linejoin:round}
 .i.tri{width:10px;height:10px}
 .g{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;color:var(--neutral-mark)}
-.g[data-s=waiting]{color:var(--warn-mark)}
+.g[data-s=waiting],.g[data-s=changed]{color:var(--warn-mark)}
 .g[data-s=stuck]{color:var(--bad-mark)}
-.g[data-s=working],.g[data-s=answered]{color:var(--info-mark)}
+.g[data-s=working],.g[data-s=draft]{color:var(--info-mark)}
 .g[data-s=review],.g[data-s=sent]{color:var(--merged-mark)}
 .g[data-s=done],.g[data-s=settled]{color:var(--good-mark)}
 .g[data-s=unchecked]{color:var(--warn-mark)}
 .g[data-s=picked],.g[data-s=box-on]{color:var(--sel)}
-.g[data-s=none-on],.g[data-s=later-on]{color:var(--ink);--g-on:var(--page)}
+.g[data-s=later-on]{color:var(--ink);--g-on:var(--page)}
+.g[data-s=none-on]{color:var(--sel);--g-on:var(--page)}
 /* A glyph that changes state sweeps into the new one; one that fills with a check pops in. Once, never looping. */
 @keyframes g-sweep{from{transform:rotate(-90deg) scale(.8);opacity:.3}}
 @keyframes g-pop{from{transform:scale(.55);opacity:0}}
 svg.g.anim{animation:g-sweep .24s var(--ease)}
 svg.g.anim:is([data-s=done],[data-s=settled],[data-s=picked],[data-s=box-on],[data-s=none-on],[data-s=later-on],[data-s=stuck]){animation:g-pop .16s var(--ease)}
 
-/* ---------- chips: an icon and a few words, tinted by what they mean ---------- */
-.chip{position:relative;display:inline-flex;align-items:center;gap:4px;max-width:100%;height:24px;padding:0 8px 0 6px;border-radius:var(--r-chip);background:var(--neutral-tint);color:var(--neutral);font-size:13px;line-height:16px;font-weight:500;white-space:nowrap;text-decoration:none;font-variant-numeric:tabular-nums}
+/* ---------- chips: an icon and a few words on the page colour, edged by a hairline; only the icon carries a colour ---------- */
+.chip{position:relative;display:inline-flex;align-items:center;gap:4px;max-width:100%;height:24px;padding:0 8px 0 6px;border:1px solid var(--line);border-radius:var(--r-chip);background:var(--page);color:var(--ink-2);font-size:13px;line-height:16px;font-weight:500;white-space:nowrap;text-decoration:none;font-variant-numeric:tabular-nums}
 .chip > svg{width:14px;height:14px}
-.chip > .i{stroke-width:2.57}
+.chip > .i{stroke-width:2.57;color:var(--ink-3)}
 .chip > .i.tri{width:10px;height:10px}
 .chip > span{overflow:hidden;text-overflow:ellipsis}
 a.chip::after{content:"";position:absolute;inset:-4px 0}
-a.chip:hover{text-decoration:none;filter:brightness(.96)}
-a.chip > .i:last-child{width:12px;height:12px;stroke-width:3;opacity:.75}
+a.chip:hover{background:var(--fill);color:var(--ink);text-decoration:none}
 @media (pointer:coarse){a.chip::after{inset:-10px -4px}}
-[data-tone=good]{--tone:var(--good);--tone-tint:var(--good-tint)}
-[data-tone=warn]{--tone:var(--warn);--tone-tint:var(--warn-tint)}
-[data-tone=bad]{--tone:var(--bad);--tone-tint:var(--bad-tint)}
-[data-tone=info]{--tone:var(--info);--tone-tint:var(--info-tint)}
-[data-tone=merged]{--tone:var(--merged);--tone-tint:var(--merged-tint)}
-.chip[data-tone]{background:var(--tone-tint);color:var(--tone)}
-.chip .num{font-weight:600}
+[data-tone=good]{--tone:var(--good);--tone-mark:var(--good-mark)}
+[data-tone=warn]{--tone:var(--warn);--tone-mark:var(--warn-mark)}
+[data-tone=bad]{--tone:var(--bad);--tone-mark:var(--bad-mark)}
+[data-tone=info]{--tone:var(--info);--tone-mark:var(--info-mark)}
+[data-tone=merged]{--tone:var(--merged);--tone-mark:var(--merged-mark)}
+.chip[data-tone] > svg:first-child,.summary li[data-tone] svg:first-child{color:var(--tone-mark)}
+.chip .num{color:var(--ink);font-weight:600}
 
 /* ---------- frame ---------- */
 .wrap{max-width:768px;margin:0 auto;padding:max(32px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) 32px max(24px,env(safe-area-inset-left))}
 body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 .head h1{margin:0;font:500 30px/36px var(--serif);letter-spacing:-.01em;text-wrap:balance}
-.head .meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:4px 0 0;font-size:13px;line-height:18px;color:var(--ink-3);font-variant-numeric:tabular-nums}
-.meta .upd::before{content:"·";margin-right:8px}
-.upd .dot{display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;background:var(--good-mark);vertical-align:middle}
+/* One meta row under the title, phones and wide screens alike: the round as a pill, then when the page last heard from
+   Claude (the exact time on hover); the clock turns green while updates are live. */
+.head .meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:8px 0 0;font-size:13px;line-height:18px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.rd{display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:var(--r-full);background:var(--fill-2);color:var(--ink-2);font-weight:500;white-space:nowrap}
+.upd{display:inline-flex;align-items:center;gap:6px}
+.upd > .i{width:14px;height:14px;stroke-width:2.57;color:var(--ink-3)}
+.upd[data-on] > .i{color:var(--good-mark)}
+/* Live updates stopped: the words, and Reconnect beside them (a text button with a 44 px reach on touch). */
+.relive{position:relative;padding:0;border:0;background:none;color:var(--accent-ink);font-weight:500}
+.relive::after{content:"";position:absolute;inset:-8px -6px}
+.relive:hover{text-decoration:underline;text-underline-offset:2px}
+@media (pointer:coarse){.relive::after{inset:-13px -8px}}
 .head .sub{margin:8px 0 0;max-width:62ch;color:var(--ink-2);font-size:15px;line-height:22px;text-wrap:pretty}
+/* At a glance: neutral chips; a state's colour is on its glyph alone. One that warns says why on hover, and on a tap. */
 .summary{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0;padding:0;list-style:none}
-.summary li{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px 0 6px;border-radius:var(--r-chip);background:var(--neutral-tint);color:var(--ink-2);font-size:13px;line-height:16px;font-weight:500;white-space:nowrap}
-.summary li > svg{width:14px;height:14px}
-.summary li > .g{stroke-width:1.71}
-.summary li > .i{stroke-width:2.57;color:var(--ink-3)}
+.summary li{position:relative;display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px 0 6px;border:1px solid var(--line);border-radius:var(--r-chip);background:var(--page);color:var(--ink-2);font-size:13px;line-height:16px;font-weight:500;white-space:nowrap}
+.summary li svg{width:14px;height:14px}
+.summary li .g{stroke-width:1.71}
+.summary li .i{stroke-width:2.57;color:var(--ink-3)}
 .summary li b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
-.summary li[data-tone]{background:var(--tone-tint);color:var(--tone)}
-.summary li[data-tone] b{color:inherit}
+.summary .why{display:inline-flex;align-items:center;gap:4px;height:22px;margin:0 -8px 0 -6px;padding:0 8px 0 6px;border:0;border-radius:var(--r-chip);background:none;color:inherit;font:inherit;cursor:help}
+.summary .why::after{content:"";position:absolute;inset:-4px 0}
+.summary .why:hover{background:var(--fill)}
+@media (pointer:coarse){.summary .why::after{inset:-11px -2px}}
 .links{display:flex;flex-wrap:wrap;gap:4px 16px;margin:12px 0 0;font-size:15px;line-height:22px}
 .links a{display:inline-flex;align-items:center;gap:4px}
-.links a svg{width:12px;height:12px;stroke-width:3}
+.links a svg{width:12px;height:12px;stroke-width:3;opacity:.7}
 .nav{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin:24px 0}
-.nav .upd{display:none;margin:0;font-size:13px;line-height:18px;color:var(--ink-3);white-space:nowrap;font-variant-numeric:tabular-nums}
-@media (min-width:561px){.nav .upd:not([hidden]){display:block}.meta .upd{display:none!important}}
 /* The tabs: a segmented control whose pill slides to the tab you pick (transform only). */
-.tabs{position:relative;display:flex;gap:4px;width:max-content;max-width:100%;padding:4px;border-radius:12px;background:var(--fill-2)}
+.tabs{position:relative;display:flex;gap:4px;width:max-content;max-width:100%;padding:4px;border-radius:var(--r-tile);background:var(--fill-2)}
 .tabs .pill{position:absolute;left:0;top:4px;bottom:4px;width:0;border-radius:var(--r);background:light-dark(#ffffff,rgba(255,255,255,.1));box-shadow:0 1px 2px light-dark(rgba(0,0,0,.08),transparent),0 0 0 .5px light-dark(rgba(0,0,0,.12),transparent);transform-origin:0 50%;transition:transform .2s var(--ease);pointer-events:none}
 .tabs a{position:relative;display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 12px;border-radius:var(--r);color:var(--ink-2);font-size:14px;line-height:20px;font-weight:500;text-decoration:none;white-space:nowrap;transition:color .15s var(--ease)}
 .tabs a:hover{color:var(--ink);text-decoration:none}
 .tabs a[aria-current=page]{color:var(--ink)}
 .tabs a .i{color:var(--ink-3);transition:color .15s var(--ease)}
 .tabs a[aria-current=page] .i{color:var(--ink)}
-.tabs .n{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--fill-2);color:var(--ink-2);font-size:13px;line-height:16px;font-weight:500;font-variant-numeric:tabular-nums}
+.tabs .n{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:var(--r-full);background:var(--fill-2);color:var(--ink-2);font-size:13px;line-height:16px;font-weight:500;font-variant-numeric:tabular-nums}
 .tabs a[aria-current=page] .n{background:var(--fill-3);color:var(--ink)}
 .tabs .n:empty{display:none}
 @keyframes view-in{from{opacity:0}}
 .view.fade{animation:view-in .12s linear}
 .empty{margin:0;color:var(--ink-2)}
+/* Who can read the answers (under the last decision), and why nothing can be changed when signed out: each an icon
+   on the column and its words on the gutter. */
+.audience{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);margin:0 0 8px;color:var(--ink-3);font-size:13px;line-height:18px}
+.audience > .i{height:18px}
+.viewonly{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);margin:0 0 24px;padding:12px 16px;border-radius:var(--r-tile);background:var(--fill-2);color:var(--ink);font-size:15px;line-height:22px}
+.viewonly > .i{height:22px;color:var(--ink-2)}
+.readonly{display:block}
+.readonly > p{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);margin:0}
+.readonly > p > .i{height:22px;color:var(--ink-2)}
+.readonly > .btn{margin:8px 0 0 var(--gut)}
+.copybox{display:block;width:100%;min-height:120px;margin:8px 0 0;padding:8px 12px;border:1px solid var(--line);border-radius:var(--r);background:var(--raised);color:var(--ink);font:13px/18px ui-monospace,SFMono-Regular,Menlo,monospace}
+.viewonly + .dec,.viewonly + .dec[data-folded]{padding-top:0;border-top:0}
 
 /* ---------- Claude's words: the message typography of claude.ai, on a 62ch measure ---------- */
 .md{max-width:62ch;line-height:24px;overflow-wrap:anywhere;text-wrap:pretty}
@@ -152,6 +178,8 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 code{padding:2px 4px;border-radius:var(--r-chip);background:var(--code-bg);font:400 13px/1 var(--mono);color:var(--ink);white-space:pre-wrap}
 .md a{color:var(--accent-ink);text-decoration:underline 1px color-mix(in srgb,currentColor 40%,transparent);text-underline-offset:3px}
 .md a:hover{text-decoration-color:currentColor}
+.md a[target]::after{content:"";display:inline-block;width:12px;height:12px;margin-left:2px;vertical-align:-1px;background:currentColor;opacity:.7;-webkit-mask:var(--out) center/contain no-repeat;mask:var(--out) center/contain no-repeat}
+svg.i.out{width:12px;height:12px;stroke-width:3;opacity:.7}
 .md blockquote{padding-inline-start:12px;border-inline-start:3px solid var(--line);color:var(--ink-2)}
 
 /* ---------- buttons ---------- */
@@ -167,27 +195,57 @@ code{padding:2px 4px;border-radius:var(--r-chip);background:var(--code-bg);font:
 .icon{width:36px;height:36px;padding:0;border-radius:var(--r)}
 @media (pointer:coarse){.btn,.btn.small{min-height:44px}.icon{width:44px;height:44px}.tabs a{height:44px}}
 /* A pick: a radio ring on a one-answer card, a box on a many-answer card; picked, it fills with the accent and a check. */
-.btn[data-act=pick] .g,.btn[data-act=choose] .g{color:var(--ink-3)}
+.btn[data-act=pick] .g{color:var(--ink-3)}
 .btn[aria-checked=true]{background:var(--sel-tint);color:var(--accent-ink);box-shadow:inset 0 0 0 1px var(--sel)}
 .btn[aria-checked=true]:hover{background:var(--sel-tint)}
 .btn[aria-checked=true] .g{color:var(--sel)}
-.choices .btn{padding:0 16px 0 12px;background:transparent;box-shadow:inset 0 0 0 1px var(--line)}
-.choices .btn:hover{background:var(--fill)}
-.choices .btn[aria-checked=true]{background:var(--sel-tint);box-shadow:inset 0 0 0 2px var(--sel)}
+/* An option's letter (A, B, C…): a key in a column of its own, as Claude's own question cards give theirs; picked, it
+   fills. On a row it sits 6 px in from the row's corner (10 px on touch), so the corners are concentric. */
+.key{flex:none;display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 4px;border-radius:var(--r-chip);background:var(--fill-2);color:var(--ink-2);font-size:13px;line-height:16px;font-weight:600;transition:background-color .15s var(--ease),color .15s var(--ease)}
+.tile[data-picked] .cap .key,.opt[aria-checked=true] > .key{background:var(--accent-ink);color:var(--page)}
+/* Choices, and None of these: one option to a row, its letter (or its glyph) on the left, its words beside it. */
+.choices{display:flex;flex-direction:column;gap:8px;margin-top:16px}
+.choices,.verdicts,.claude,.dec-body > :is(.note,.changed,.elsewhere,.conflict){max-width:68ch}
+.btn.opt{justify-content:flex-start;align-items:flex-start;gap:8px;width:100%;height:auto;min-height:36px;padding:6px 12px 6px 6px;border-radius:var(--r-tile);background:transparent;box-shadow:inset 0 0 0 1px var(--line);font-size:15px;line-height:22px;text-align:left;white-space:normal}
+.btn.opt:hover{background:var(--fill)}
+.btn.opt[aria-checked=true],.btn.opt[aria-pressed=true]{background:var(--sel-tint);color:var(--accent-ink);box-shadow:inset 0 0 0 2px var(--sel)}
+.opt > .key{min-width:24px;height:24px}
+.opt > .key.gk{background:none}
+.opt > .l{padding-top:1px}
+.opt .d{display:block;color:var(--ink-2);font-size:13px;line-height:18px;font-weight:400}
+@media (pointer:coarse){.btn.opt{padding:10px 12px 10px 10px;border-radius:var(--r-field)}}
 
-/* ---------- a decision: its glyph hangs in the 16 px column, every line of words starts on the gutter ---------- */
+/* ---------- a decision: its glyph hangs in a column of its own; everything else starts on the title's words ---------- */
 .dec{padding:32px 0;border-top:1px solid var(--line-soft)}
 .dec:first-child{padding-top:0;border-top:0}
 .dec h2{margin:0}
-.dec h2.title{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);align-items:start;font-size:18px;line-height:26px;font-weight:600;letter-spacing:-.005em}
+.dec-body{position:relative;padding-left:var(--gut)}
+.dec h2.title{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);align-items:start;margin-left:calc(-1 * var(--gut));font-size:18px;line-height:26px;font-weight:600;letter-spacing:-.005em}
 .dec h2.title > .g{justify-self:center;width:20px;height:26px;stroke-width:1.2}
-.dec h2.title .tt{text-wrap:balance}
+.dec h2.title .tt{max-width:68ch;text-wrap:balance}
 .dec h2.title:focus{outline:0}
 .dec h2.title:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
-.from{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
-.from > .i{height:18px;color:var(--ink-3)}
-.dec .line{margin:8px 0 0 var(--gut);color:var(--ink);font-size:15px}
-.dec .live-note{margin:8px 0 0 var(--gut);color:var(--ink-3);font-size:13px;line-height:18px}
+/* Fold: on an open card that has its answer, where its folded row's chevron sits, turned up. */
+.fold-up{position:absolute;top:-3px;right:-10px;display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:var(--r);background:transparent;color:var(--ink-3);transition:background-color .1s var(--ease),color .1s var(--ease)}
+.fold-up:hover{background:var(--fill-2);color:var(--ink)}
+.fold-up .chev{width:12px;height:12px;stroke-width:3;transform:rotate(-90deg)}
+:has(> .fold-up:not([hidden])) > :is(h2.title,.w-top){padding-right:24px}
+@media (pointer:coarse){.fold-up{top:-9px;right:-16px;width:44px;height:44px}:has(> .fold-up:not([hidden])) > :is(h2.title,.w-top){padding-right:32px}}
+.from{display:flex;align-items:flex-start;gap:6px;max-width:68ch;margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
+.from > .i{width:14px;height:18px;stroke-width:2.57;color:var(--ink-3)}
+.dec .line{margin:8px 0 0;color:var(--ink);font-size:15px}
+.dec .live-note{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
+/* Something changed under an answer (Claude changed the card, another device changed the answer, or two answers met):
+   a warning box with its glyph on the column, the words on the gutter and what to do under them. */
+.dec-body > :is(.changed,.elsewhere,.conflict){margin:16px 0 0;padding:12px 16px;border-radius:var(--r-tile);background:var(--warn-tint)}
+:is(.changed,.elsewhere,.conflict) > p{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);margin:0;color:var(--ink);font-size:15px;line-height:22px}
+:is(.changed,.elsewhere,.conflict) > p > .g{height:22px}
+:is(.changed,.elsewhere,.conflict) b{font-weight:600}
+.changed > .btn{margin:8px 0 0 var(--gut)}
+.conflict > .row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0 var(--gut)}
+.conflict > .row .btn{max-width:100%;white-space:normal;text-align:left;height:auto;min-height:32px}
+:is(.changed,.conflict) .btn:not(.ghost){background:var(--raised);box-shadow:inset 0 0 0 1px var(--line)}
+:is(.changed,.conflict) .btn:not(.ghost):hover{background:var(--fill-2)}
 /* Folded once answered: the glyph, the decision (two lines at most) and the answer, where it stands, a chevron. */
 .dec[data-folded]{padding:4px 0}
 .dec[data-folded]:first-child{padding-top:0}
@@ -200,7 +258,8 @@ code{padding:2px 4px;border-radius:var(--r-chip);background:var(--code-bg);font:
 .fold-a:empty{display:none}
 .fold-s{color:var(--ink-3);font-size:13px;line-height:22px;font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums}
 .fold-s:empty{display:none}
-.dec[data-state=answered] .fold-s{color:var(--info)}
+.dec[data-state=draft] .fold-s{color:var(--info)}
+.dec[data-state=changed] .fold-s,.dec[data-alert] .fold-s{color:var(--warn)}
 .dec[data-state=sent] .fold-s{color:var(--merged)}
 .dec[data-state=settled] .fold-s{color:var(--good)}
 .fold button > .chev{width:12px;height:22px;stroke-width:3;color:var(--ink-3)}
@@ -230,21 +289,21 @@ code{padding:2px 4px;border-radius:var(--r-chip);background:var(--code-bg);font:
 .media[data-ready] .wait{display:none}
 .media .fail{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:6px;padding:12px;color:var(--ink-3);font-size:13px;line-height:18px;text-align:center}
 .txt{position:relative;margin:0;padding:12px 40px 12px 16px;border:1px solid var(--line-soft);border-radius:var(--r-tile);background:var(--raised);font:16px/24px var(--serif);color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;transition:box-shadow .15s var(--ease),border-color .15s var(--ease)}
-.tile[data-picked] .media,.tile[data-picked] .txt{box-shadow:0 0 0 2px var(--sel);border-color:transparent}
-.dur{position:absolute;left:8px;bottom:8px;display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px 0 6px;border-radius:var(--r-chip);background:rgba(0,0,0,.6);color:#fff;font-size:13px;line-height:16px;font-weight:500;font-variant-numeric:tabular-nums}
+/* Picked: a gap in the page colour, then the accent ring, so it shows on any picture; the check sits on the picture's
+   corner on a small solid chip, its corner concentric with the picture's (8 + 4 = 12). The others stay as they were. */
+.tile[data-picked] .media,.tile[data-picked] .txt{box-shadow:0 0 0 2px var(--page),0 0 0 4px var(--sel);border-color:transparent}
+.dur{position:absolute;left:5px;bottom:5px;display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px 0 6px;border-radius:var(--r-chip);background:rgba(0,0,0,.6);color:#fff;font-size:13px;line-height:16px;font-weight:500;font-variant-numeric:tabular-nums}
 .dur svg{width:10px;height:10px}
-.tick{position:absolute;right:8px;top:8px;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--sel);color:#fff;box-shadow:0 0 0 2px var(--page);opacity:0;transform:scale(.85);transition:opacity .15s var(--ease),transform .15s var(--ease)}
-.tick svg{width:14px;height:14px;stroke-width:3}
+.tick{position:absolute;right:3px;top:3px;display:grid;place-items:center;width:16px;height:16px;border-radius:50%;background:var(--sel);color:#fff;box-shadow:0 0 0 2px var(--page);opacity:0;transform:scale(.85);transition:opacity .15s var(--ease),transform .15s var(--ease)}
+.tick svg{width:10px;height:10px;stroke-width:3.5}
 .tile[data-picked] .tick{opacity:1;transform:none}
-/* A caption is one line: the option's label, and Claude's mark after it when it's Claude's pick. */
-.cap{display:flex;align-items:center;gap:6px;min-width:0;min-height:18px;font-size:13px;line-height:18px;font-weight:500}
+/* A caption: the option's letter, then its label. Claude's mark stays in Claude's box, so the options look alike (T7). */
+.cap{display:flex;align-items:center;gap:8px;min-width:0;min-height:20px;font-size:13px;line-height:18px;font-weight:500}
 .cap .label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cap > .i{width:14px;height:14px;color:var(--clay)}
 .tile-foot{display:flex;flex-direction:column;gap:8px;min-width:0}
 .tile .row{display:flex;gap:8px}
 .tile .row [data-act=pick]{flex:1}
 .tile .row .note-btn.small{margin-left:-12px}
-.choices{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
 /* Claude's suggestion: its own quiet box, never picked for the reviewer: the pick, why in Claude's message type, and
    what it rests on. */
 .claude{margin:16px 0 0;padding:12px 16px;border-radius:var(--r-tile);background:var(--fill)}
@@ -252,19 +311,31 @@ code{padding:2px 4px;border-radius:var(--r-chip);background:var(--code-bg);font:
 .suggest > .i{height:22px;color:var(--clay)}
 .suggest b{color:var(--ink);font-weight:600}
 .claude .why{margin:4px 0 0 var(--gut);color:var(--ink);font-size:15px}
-.claude-meta{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0 0 var(--gut);color:var(--ink-3);font-size:13px;line-height:18px}
+.claude-meta{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
 .dec-body > .claude-meta{margin-top:16px}
+/* Each part an icon and its words; when the words wrap, the icon stays centred on their first line. */
 .meta-i{display:inline-flex;align-items:flex-start;gap:6px}
-.meta-i > .i{flex:none;width:14px;height:14px;margin-top:2px;stroke-width:2.57}
-.meta-i[data-tone]{color:var(--tone)}
-/* None of these and Decide later: quiet, their glyph on the column and their words on the gutter. */
-.verdicts{display:flex;flex-wrap:wrap;gap:4px 8px;margin:12px 0 0 -8px}
+.meta-i > .i{width:14px;height:18px;stroke-width:2.57}
+.meta-i[data-tone] > .i,.meta-i[data-tone] b{color:var(--tone)}
+.meta-i b{font-weight:500}
+/* After the options and Claude's pick: None of these, an option row of its own (its glyph where a letter goes), then
+   Decide later, a quiet button; each says in a line what it does. */
+.verdicts{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin:16px 0 0}
+.later{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:0}
+.later .d{color:var(--ink-2);font-size:13px;line-height:18px}
+.btn.small[data-v=later] .g{color:var(--ink-3)}
+.btn.small[data-v=later][aria-pressed=true]{background:var(--fill-3);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.btn.small[data-v=later][aria-pressed=true] .g{color:var(--ink)}
 .btn.quiet{padding:0 12px 0 8px;gap:8px}
 .btn.quiet .g{color:var(--ink-3)}
 .btn.quiet[aria-pressed=true]{background:var(--fill-2);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
 .btn.quiet[aria-pressed=true]:hover{background:var(--fill-3)}
-.btn.quiet[aria-pressed=true] .g{color:var(--ink)}
-.verdicts + .note{margin-top:8px}
+/* Under None of these and Decide later: what was chosen and when it goes, and Undo while the card is open. */
+.v-note{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;min-height:32px;margin:0;color:var(--ink-2);font-size:13px;line-height:18px}
+.v-note .btn{margin-left:-4px}
+/* A note answers a card that asks for a pick only when the reviewer says so: this box, under the note. */
+.note-use{margin:8px 0 0 -8px}
+.note-use .btn.quiet[aria-pressed=true] .g{color:var(--sel)}
 
 /* ---------- Details: one disclosure everywhere: icon, label, what needs a look, a chevron last ---------- */
 details.more{margin:8px 0 0}
@@ -277,14 +348,12 @@ details.more{margin:8px 0 0}
 .files[open] > summary .chev,.more[open] > summary .chev{transform:rotate(90deg)}
 @media (pointer:coarse){.files summary,.more summary{min-height:44px}}
 .more-body{padding:4px 0 0}
-.dec-body > .more > .more-body,.w > .more > .more-body{margin-left:var(--gut)}
 .code{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0;padding:0;list-style:none}
 .code a,.code span.local{display:inline-flex;align-items:center;gap:6px;max-width:100%;height:32px;padding:0 12px 0 8px;border-radius:var(--r);background:var(--fill-2);color:var(--ink-2);font:13px/18px var(--mono);text-decoration:none}
 .code a:hover{background:var(--fill-3);color:var(--ink);text-decoration:none}
 .code .p{flex:1 0 12ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .code .l{color:var(--ink-3)}
 .code .i{width:14px;height:14px;stroke-width:2.57}
-.code a > .i:last-child{width:12px;height:12px;stroke-width:3;opacity:.7}
 .code span.local{background:transparent;box-shadow:inset 0 0 0 1px var(--line-soft)}
 .code em{flex:0 1 auto;min-width:0;overflow:hidden;font:13px/18px var(--sans);font-style:normal;color:var(--ink-3);text-overflow:ellipsis;white-space:nowrap}
 @media (pointer:coarse){.code a,.code span.local{height:44px}}
@@ -292,26 +361,31 @@ details.more{margin:8px 0 0}
 /* ---------- a note: a small composer ---------- */
 .note{margin-top:16px}
 .tile .note{margin-top:0}
-.field{display:flex;align-items:flex-end;gap:4px;padding:4px 4px 4px 16px;background:var(--raised);border:1px solid var(--line);border-radius:var(--r-field);transition:border-color .15s var(--ease)}
-.field:focus-within{border-color:var(--line-strong)}
+/* Its ends are round (24, the scale's note box). The microphone, a circle, sits centred in the last one: as far from
+   the bottom and the end as (48 - 40) / 2 = 4, so its corner is the box's less that gap (24 - 4 = 20); 44 on touch,
+   2 from the edge. Improve, a pill, sits beside it. Focus: a 2 px ring 2 px out, fading in over 100 ms. */
+.field{display:flex;align-items:flex-end;gap:4px;padding:3px 3px 3px 15px;background:var(--raised);border:1px solid var(--line);border-radius:var(--r-note);transition:border-color .1s var(--ease),box-shadow .1s var(--ease)}
+.field:has(> textarea:focus){border-color:var(--line-strong);box-shadow:0 0 0 2px var(--page),0 0 0 4px var(--accent)}
 .field textarea{flex:1;display:block;height:40px;min-height:40px;max-height:240px;margin:0;padding:8px 0;border:0;outline:0;background:transparent;resize:none;overflow:hidden;font:16px/24px var(--sans);color:var(--ink)}
 .field textarea::placeholder{color:var(--ink-3)}
 .field .tools{display:flex;align-items:center;gap:4px}
-.field .tools .ghost{height:40px}
-.field .tools .icon{width:40px}
-@media (pointer:coarse){.field textarea{height:44px;min-height:44px;padding:10px 0}.field .tools .ghost{height:44px}.field .tools .icon{width:44px}}
+.field .tools .ghost{height:40px;border-radius:var(--r-full)}
+.field .tools .icon{width:40px;border-radius:50%}
+@media (pointer:coarse){.field{padding:1px 1px 1px 15px}.field textarea{height:44px;min-height:44px;padding:10px 0}.field .tools .ghost{height:44px}.field .tools .icon{width:44px}}
 .tile .field{flex-wrap:wrap}
 .tile .field textarea{flex:1 1 100%}
 .tile .field .tools{margin:-4px 0 0 auto}
+@media (pointer:coarse){.tile .field .tools{margin-top:-2px}}
 .tile .field .tools:not(:has(button:not([hidden]))){display:none}
-.tools [data-act=tidy]{gap:6px;padding:0 12px}
+.tools [data-act=tidy]{gap:6px;padding:0 14px 0 12px}
 .mic[data-state=listening],.mic[data-state=starting]{background:var(--bad-mark);color:#fff}
 .mic[data-state=finishing]{background:var(--fill-3)}
 .partial{min-height:0;margin:4px 0 0;color:var(--ink-3);font-size:13px;line-height:18px;font-style:italic}
 .partial:empty{display:none}
-.note-foot{display:flex;gap:12px;min-height:18px;margin:4px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
-.note-foot .why{flex:1;color:var(--ink-2)}
-.note-foot .state{flex:none;margin-left:auto}
+.note-foot{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-height:18px;margin:4px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
+.note-foot [data-act=tidy-undo]{flex:none;margin:0 -4px 0 0}
+.note-foot .why{flex:1 1 12em;min-width:0;color:var(--ink-2)}
+.note-foot .state{flex:0 1 auto;min-width:0;margin-left:auto;text-align:right}
 .note-foot:has(.state:empty):has(.why:empty){min-height:0;margin:0}
 .tools .is-off{opacity:.45}
 .tools .is-off:hover{background:transparent;color:var(--ink-2)}
@@ -323,34 +397,61 @@ details.more{margin:8px 0 0}
 
 /* ---------- send: never over a decision (the page pads by its height, --bar-h) ---------- */
 .sendbar{position:fixed;left:0;right:0;bottom:0;z-index:20;padding:8px max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));pointer-events:none}
-.sendbar .inner{pointer-events:auto;display:flex;align-items:center;gap:12px;max-width:720px;margin:0 auto;padding:8px 8px 8px 16px;background:var(--raised);border:1px solid var(--line);border-radius:var(--r-field);box-shadow:var(--shadow)}
+.sendbar .inner{pointer-events:auto;display:flex;flex-wrap:wrap;align-items:center;gap:12px;max-width:720px;margin:0 auto;padding:8px 8px 8px 16px;background:var(--raised);border-radius:var(--r-field);box-shadow:var(--shadow),inset 0 0 0 1px var(--line)}
 .sendbar p{flex:1;display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);align-items:start;margin:0;color:var(--ink-2);font-size:13px;line-height:18px}
 .sendbar p > .g{height:18px}
 .sendbar p b{color:var(--ink);font-weight:600}
 .send{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 16px 0 12px;border:0;border-radius:var(--r);background:var(--brand);color:#fff;font-size:14px;line-height:20px;font-weight:500;white-space:nowrap;transition:background-color .1s var(--ease)}
 .send .i{stroke-width:2.6}
 .send:hover,.send:active{background:var(--brand-hover)}
-.send:disabled{opacity:.4;cursor:default;background:var(--brand)}
+.send[aria-disabled=true]{opacity:.4;cursor:default;background:var(--brand)}
+/* What goes and the bar's other actions (Show, Retry, Drop the rest): text buttons under the bar's words. What goes
+   opens a panel of its own above the bar (after its button in the page's order, so Tab reaches it next): each card that
+   goes, with exactly the lines the message carries for it. */
+.sendbar .inner{position:relative}
+.sendbar p > .acts{grid-column:2;display:flex;flex-wrap:wrap;gap:4px 16px}
+.sendbar p > .acts:not(:has(> .what:not([hidden]), #baracts > *)){display:none}
+#baracts{display:contents}
+.sendbar .acts .what{position:relative;padding:0;border:0;background:none;color:var(--ink);font-size:13px;line-height:18px;font-weight:500;text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:3px}
+.sendbar .acts .what::after{content:"";position:absolute;inset:-6px -8px}
+.sendbar .acts .what:hover{text-decoration-color:currentColor}
+@media (pointer:coarse){.sendbar .acts .what::after{inset:-13px -8px}}
+.whatgoes{position:absolute;left:0;right:0;bottom:calc(100% + 8px);max-height:min(50vh,360px);overflow:auto;padding:12px 16px;background:var(--pop);border-radius:var(--r-field);box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft)}
+.whatgoes ul{display:flex;flex-direction:column;gap:12px;margin:0;padding:0;list-style:none}
+.whatgoes li{display:flex;flex-direction:column}
+.whatgoes a{align-self:start;color:var(--ink);font-size:15px;line-height:22px;font-weight:500}
+.whatgoes li > span{color:var(--ink-2);font-size:13px;line-height:18px;overflow-wrap:anywhere;white-space:pre-line}
+.whatgoes li > .now{color:var(--ink)}
+.whatgoes > p{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
 @media (pointer:coarse){.send{height:44px}}
 
-/* ---------- work: Linear's rows, the glyph on the column, a meta line, a chip row, Claude's words, Details ---------- */
+/* ---------- work: a row as Claude lists its tasks: the glyph in its column; the title, how fresh, and everything else
+   on the title's words: one quiet line of who, the model, the repository and branch (as Claude's composer shows them)
+   and where the work lives; chips only for what needs a look; Claude's words; Details ---------- */
 .group{margin-top:32px}
 .group:first-child{margin-top:0}
 .group h2,.sec h2{display:grid;grid-template-columns:var(--col) auto auto;justify-content:start;align-items:center;column-gap:var(--gap);margin:0;padding-bottom:8px;border-bottom:1px solid var(--line);font-size:16px;line-height:24px;font-weight:600;color:var(--ink)}
 .group h2 .n{color:var(--ink-3);font-weight:500;font-variant-numeric:tabular-nums}
 .sec h2 > .i{color:var(--ink-3)}
 .rows{margin:0;padding:0;list-style:none}
-.w{padding:16px 0;border-top:1px solid var(--line-soft)}
+.w{position:relative;padding:16px 0 16px var(--gut);border-top:1px solid var(--line-soft)}
 .rows > .w:first-child{border-top:0}
-.w-top{display:grid;grid-template-columns:var(--col) minmax(0,1fr) auto;column-gap:var(--gap);align-items:start}
+.w-top{display:grid;grid-template-columns:var(--col) minmax(0,1fr) auto;column-gap:var(--gap);align-items:start;margin-left:calc(-1 * var(--gut))}
 .w-top > .g{height:22px}
 .w-title{margin:0;font-size:15px;line-height:22px;font-weight:600}
 .w-age{color:var(--ink-3);font-size:13px;line-height:22px;white-space:nowrap;font-variant-numeric:tabular-nums}
-.w-meta{display:flex;flex-wrap:wrap;gap:4px 12px;margin:4px 0 0 var(--gut);color:var(--ink-3);font-size:13px;line-height:18px}
-.w-meta > span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.w > .fold-up{top:11px}
+@media (pointer:coarse){.w > .fold-up{top:5px}}
+.w-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:4px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
+.w-meta > *{display:inline-flex;align-items:center;gap:6px;min-width:0}
 .w-meta .i{width:14px;height:14px;stroke-width:2.57}
-.w-chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0 var(--gut)}
-.w-body{margin:12px 0 0 var(--gut);font-size:15px}
+.w-git > span{overflow-wrap:anywhere}
+.w-meta [data-tone] > .i:first-child{color:var(--tone-mark)}
+.w-meta [data-tone]{color:var(--ink-2)}
+.w-meta a{color:var(--ink-2)}
+.w-meta a:hover{color:var(--ink)}
+.w-chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}
+.w-body{margin:12px 0 0;font-size:15px}
 .w-body > * + *{margin-top:8px}
 .w-sum{color:var(--ink-2)}
 .w-note{padding-left:12px;border-left:2px solid var(--line);color:var(--ink)}
@@ -358,11 +459,11 @@ details.more{margin:8px 0 0}
 .w[data-status=waiting] .w-note{border-left-color:var(--warn-mark)}
 .w[data-status=working] .w-note{border-left-color:var(--info-mark)}
 .w[data-status=review] .w-note{border-left-color:var(--merged-mark)}
-.w-next{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);margin-left:calc(-1 * var(--gut));color:var(--ink-2)}
+.w-next{display:flex;align-items:flex-start;gap:8px;color:var(--ink-2)}
 .w-next > .i{height:24px;color:var(--ink-3)}
 .w-next b{font-weight:600;color:var(--ink)}
 .w > .more{margin:8px 0 0}
-.w-time{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);align-items:center;min-height:32px;margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;font-weight:500}
+.w-time{display:flex;align-items:center;gap:8px;min-height:32px;margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;font-weight:500}
 .w-time > .i{color:var(--ink-3)}
 .w[data-folded]{padding:4px 0}
 .w-fold{display:grid;grid-template-columns:var(--col) minmax(0,1fr) 12px;column-gap:var(--gap);align-items:start;width:calc(100% + 16px);min-height:44px;margin:0 -8px;padding:8px;border:0;border-radius:var(--r);background:transparent;color:var(--ink);font-size:15px;line-height:22px;text-align:left;transition:background-color .1s var(--ease)}
@@ -384,23 +485,27 @@ details.more{margin:8px 0 0}
 .facts .v code{padding:2px 4px}
 .facts a{display:inline-flex;align-items:center;gap:4px;color:inherit}
 .facts a:hover{color:var(--ink)}
-.facts a svg{width:12px;height:12px;stroke-width:3;opacity:.7}
 /* Lines added and removed: two right-aligned columns of tabular figures; nothing in either is grey. */
 .add,.del{display:inline-block;min-width:5ch;text-align:right;font-variant-numeric:tabular-nums}
 .add{color:var(--good)}.del{color:var(--bad)}
 .add.z,.del.z{color:var(--ink-3)}
 .lv{display:inline-flex;align-items:center;gap:4px;margin-left:4px;font-size:13px;line-height:18px;font-weight:500;white-space:nowrap}
 .lv[data-l=high]{color:var(--warn)}.lv[data-l=very]{color:var(--bad)}
+/* What a thing holds (the files a change touched): folded under its count; open, each hangs from a 1 px hairline, an L
+   from the trunk under the count's icon, the trunk running on beside all but the last. One level, never a box. */
 .files{margin:8px 0 0}
-.files ul{margin:8px 0 0;padding:0;list-style:none;border:1px solid var(--line-soft);border-radius:var(--r-tile);overflow:hidden}
-.files li{display:flex;align-items:center;gap:12px;min-height:32px;padding:4px 12px;border-top:1px solid var(--line-soft);font:13px/20px var(--mono)}
-.files li:first-child{border-top:0}
+.kids{margin:0;padding:0;list-style:none}
+.kids > li{position:relative;display:flex;align-items:center;gap:12px;min-height:28px;padding:4px 0 4px var(--gut);font:13px/20px var(--mono)}
+.kids > li::before,.kids > li::after{content:"";position:absolute;left:7px;top:0;border-left:1px solid var(--line)}
+.kids > li::before{bottom:0}
+.kids > li:last-child::before{content:none}
+.kids > li::after{width:10px;height:14px;border-bottom:1px solid var(--line)}
 .files li .p{flex:1;display:flex;min-width:0}
 .files li .p > a{display:flex;min-width:0;color:var(--ink)}
 .files li .d{flex:0 1 auto;min-width:0;overflow:hidden;color:var(--ink-3);text-overflow:ellipsis;white-space:nowrap}
 .files li .b{flex:0 0 auto;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .files li .n{flex:none;display:flex;gap:4px}
-.files li.more{margin:0;color:var(--ink-3);font-family:var(--sans)}
+.files li.more{color:var(--ink-3);font-family:var(--sans)}
 .toggle{margin-top:8px}
 .i.flip{transform:rotate(180deg)}
 
@@ -428,8 +533,8 @@ details.more{margin:8px 0 0}
 .stat.has-bar{grid-template-columns:var(--col) minmax(0,1fr) minmax(0,1.35fr) auto}
 .stat .bar{grid-column:3;grid-row:1;align-self:start;margin:8px 8px 0}
 /* A bar: the share in solid colour; what's left of it a fine dotted track, still. */
-.bar{position:relative;height:6px;border-radius:6px;background:radial-gradient(circle at 2px 3px,color-mix(in srgb,var(--accent) 55%,transparent) .8px,transparent 1.3px) 0 0/4px 6px repeat-x}
-.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:6px;background:var(--accent)}
+.bar{position:relative;height:6px;border-radius:var(--r-chip);background:radial-gradient(circle at 2px 3px,color-mix(in srgb,var(--accent) 55%,transparent) .8px,transparent 1.3px) 0 0/4px 6px repeat-x}
+.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:var(--r-chip);background:var(--accent)}
 .bar i[data-l=high]{background:var(--warn-mark)}
 .bar i[data-l=very]{background:var(--bad-mark)}
 .bar b{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:var(--ink)}
@@ -460,13 +565,20 @@ details.more{margin:8px 0 0}
 .note-line{max-width:62ch;margin:12px 0 0 var(--gut);color:var(--ink-3);font-size:13px;line-height:18px}
 #view-insights > .note-line{margin-left:0}
 
-/* ---------- toast ---------- */
-.toast{position:fixed;left:50%;bottom:max(calc(var(--bar-h,0px) + 16px),calc(env(safe-area-inset-bottom) + 16px));z-index:40;display:flex;align-items:center;gap:12px;width:max-content;max-width:min(92vw,460px);padding:8px 16px;border:1px solid var(--line-soft);border-radius:var(--r-tile);background:var(--pop);color:var(--ink);font-size:15px;line-height:20px;box-shadow:var(--shadow);opacity:0;visibility:hidden;transform:translate(-50%,8px);transition:opacity .2s var(--ease),transform .2s var(--ease),visibility 0s linear .2s;pointer-events:none}
+/* ---------- toast: floating, so a soft shadow and a faint inner edge instead of a border. Undo is its whole right end,
+   its corners the toast's; a thin ring beside the word drains over as long as Undo lasts (one CSS animation, full
+   while the toast is held, still with Reduce Motion). ---------- */
+@property --p{syntax:"<percentage>";inherits:false;initial-value:100%}
+@keyframes drain{to{--p:0%}}
+.toast{position:fixed;left:50%;bottom:max(calc(var(--bar-h,0px) + var(--what-h,0px) + 16px),calc(env(safe-area-inset-bottom) + 16px));z-index:40;display:flex;align-items:center;gap:12px;width:max-content;max-width:min(92vw,460px);min-height:36px;padding:8px 16px;border-radius:var(--r-tile);background:var(--pop);color:var(--ink);font-size:15px;line-height:20px;box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft);opacity:0;visibility:hidden;transform:translate(-50%,8px);transition:opacity .2s var(--ease),transform .2s var(--ease),visibility 0s linear .2s;pointer-events:none}
 .toast.on{opacity:1;visibility:visible;transform:translate(-50%,0);transition-delay:0s}
-.toast.act{padding-right:8px;pointer-events:auto}
-.toast-act{flex:none;height:32px;padding:0 12px;border:0;border-radius:var(--r);background:var(--fill-2);color:var(--ink);font-size:14px;line-height:20px;font-weight:500;transition:background-color .1s var(--ease)}
+.toast.act{padding-right:0;pointer-events:auto}
+.toast-act{flex:none;align-self:stretch;display:inline-flex;align-items:center;gap:8px;min-height:36px;margin:-8px 0;padding:0 14px 0 12px;border:0;border-radius:0 var(--r-tile) var(--r-tile) 0;background:var(--fill-2);color:var(--ink);font-size:14px;line-height:20px;font-weight:500;transition:background-color .1s var(--ease)}
+.toast-act::before{content:"";width:14px;height:14px;border-radius:50%;background:conic-gradient(currentColor var(--p),var(--line) 0);-webkit-mask:radial-gradient(closest-side,transparent 70%,#000 72%);mask:radial-gradient(closest-side,transparent 70%,#000 72%);animation:drain var(--t,8s) linear forwards}
+.toast:focus-within .toast-act::before{animation:none}
+@media (hover:hover){.toast:hover .toast-act::before{animation:none}}
 .toast-act:hover,.toast-act:active{background:var(--fill-3)}
-@media (pointer:coarse){.toast-act{height:44px}}
+@media (pointer:coarse){.toast-act{min-height:44px}}
 
 /* ---------- the viewer ---------- */
 .lb{position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;background:rgba(10,10,10,.94);color:#f2f2f2;opacity:0;transition:opacity .2s var(--ease)}
@@ -495,6 +607,23 @@ details.more{margin:8px 0 0}
 .lb-hint{color:rgba(255,255,255,.5);font-size:13px;line-height:18px}
 @media (pointer:coarse){.lb-hint .keys{display:none}}
 
+/* ---------- the rail: on a wide window, every decision in a column of its own, its glyph and title; the one in view
+   marked. It stays in view as the page scrolls; Send and messages centre on the decisions beside it. ---------- */
+.rail{display:none}
+@media (min-width:1100px){
+  body[data-view=review] .wrap:has(> .rail:not([hidden])){display:grid;grid-template-columns:200px minmax(0,1fr);column-gap:48px;max-width:1064px}
+  body[data-view=review] .wrap:has(> .rail:not([hidden])) > :not(.rail){grid-column:2}
+  body[data-view=review] .rail:not([hidden]){display:block;grid-column:1;grid-row:3;position:sticky;top:24px;align-self:start;max-height:calc(100vh - 136px);overflow:auto;margin:0 -8px;padding:0 8px}
+  body[data-view=review] .wrap:has(> .rail:not([hidden])) ~ .sendbar{padding-left:264px}
+  body[data-view=review] .wrap:has(> .rail:not([hidden])) ~ .toast{left:calc(50% + 124px)}
+}
+.rail ol{margin:0;padding:0;list-style:none}
+.rail a{display:flex;align-items:flex-start;gap:8px;padding:5px 8px;margin:0 -8px;border-radius:var(--r);color:var(--ink-2);font-size:13px;line-height:18px;text-decoration:none}
+.rail a:hover{background:var(--fill);color:var(--ink)}
+.rail a[aria-current]{background:var(--fill-2);color:var(--ink);font-weight:500}
+.rail a > .g{height:18px}
+.rail a > span{display:-webkit-box;overflow:hidden;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 
 /* ---------- phones: the same gutter and hanging icons; a tighter frame; Send a footer of its own ---------- */
@@ -504,5 +633,5 @@ details.more{margin:8px 0 0}
   .dec .line{font-size:16px}
   .facts li{grid-template-columns:96px minmax(0,1fr)}
   .sendbar{padding:0}
-  .sendbar .inner{max-width:none;padding:8px max(16px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));border:0;border-top:1px solid var(--line);border-radius:0;background:var(--page);box-shadow:none}
+  .sendbar .inner{max-width:none;padding:8px max(16px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));border-top:1px solid var(--line);border-radius:0;background:var(--page);box-shadow:none}
 }

@@ -23,16 +23,16 @@
   "mode": "one",
   "from": "Your note in round 1: “new items just pop in, it feels cheap”",
   "title": "How a new card arrives in the list",
-  "line": "Three ways in, each under half a second. The films run at real speed; open one and use ¼× to see the easing.",
+  "line": "Three ways in, each under half a second. The films play at full speed; open one and use ¼× to see the easing.",
   "options": [
-    {"id": "slide", "label": "A: slides up", "media": "media/enter-slide.mp4"},
-    {"id": "fade", "label": "B: fades and rises", "media": "media/enter-fade.mp4", "posterAt": 1.2}
+    {"id": "slide", "label": "Slides up", "media": "media/enter-slide.mp4"},
+    {"id": "fade", "label": "Fades and rises", "media": "media/enter-fade.mp4", "posterAt": 1.2}
   ],
   "pick": "fade",
   "why": "It's the calmest, and your eye stays where the card lands.",
   "reversible": "easy",
-  "evidence": "Filmed on the real build",
-  "code": ["src/list/CardList.tsx:84-112", {"path": "src/list/motion.ts", "line": 12, "label": "easing"}],
+  "evidence": {"state": "verified", "how": "Filmed on the phone build at full speed"},
+  "code": ["src/list/CardList.tsx:84-112", {"path": "src/list/motion.ts", "line": 12, "label": "Easing"}],
   "work": "list-films"
 }
 ```
@@ -46,13 +46,13 @@ A choice of words is a `text` card: the wordings are the options, shown in the s
   "title": "What the empty list says",
   "line": "The same picture sits above either wording. Pick the one that sounds like the app.",
   "options": [
-    {"id": "plain", "label": "A: plain", "text": "No notes yet.\nTap + to write your first one."},
-    {"id": "warm", "label": "B: warmer", "text": "Nothing here yet.\nYour first note is one tap away."}
+    {"id": "plain", "label": "Plain", "text": "No notes yet.\nTap + to write your first one."},
+    {"id": "warm", "label": "Warmer", "text": "Nothing here yet.\nYour first note is one tap away."}
   ],
   "pick": "plain",
   "why": "It says what to do in the fewest words.",
   "reversible": "easy",
-  "evidence": "Not tested with anyone yet"
+  "evidence": {"state": "inferred", "how": "Reasoned from the app's other messages; not tried with users"}
 }
 ```
 
@@ -66,9 +66,9 @@ A choice of words is a `text` card: the wordings are the options, shown in the s
 | `options` | one of these | Films or stills to pick between: `id`, `label`, `media` (a path inside the Supersteward folder, of letters, digits, `-`, `_`, `.` and `/` only), and for films `posterAt` (the second shown before it plays; default 0.25). On a `text` card, `text` instead of `media`: the words themselves, line breaks kept, at most 2000 characters. |
 | `choices` | | Text answers (`id`, `label`) instead of picking a picture, for a card with one comparison picture or none. |
 | `textOnly` | | When the card has nothing to look at, say why ("A schedule question; there's nothing to look at"). The build insists on media or a reason. |
-| `pick`, `why` | no | Claude's recommendation (an option or choice id) and one plain sentence of why. Shown in a quiet box, "✦ Claude suggests B: fades and rises", with the sentence under it in Claude's message type (Markdown allowed) and `reversible` and `evidence` under that; the option itself carries Claude's mark ✦ after its label ("Claude suggests this" to a screen reader). Never picked for the reviewer. A pick needs a why. |
-| `reversible` | no | `easy` or `hard`: shown as "Easy to change later" (an undo arrow) or "Hard to undo" (a lock), in Claude's box under its why (on a line of its own when there's no pick). Give it when it changes how carefully the reviewer should decide. |
-| `evidence` | no | What Claude's pick rests on, in one plain phrase of at most 80 characters: "Filmed on the real build", "Not tested yet", "Seen on two test phones". Shown beside `reversible`, with a flask; inline marks (`code`, **bold**) work. Never a score or a percentage: the build refuses `%` (full-width `％` too), "percent", "per cent", "percentile", "8/10", "9 out of 10", "score", a confidence given as a number and the like. A count of what was done ("Tested on 3 of 4 phones") is fine. |
+| `pick`, `why` | no | Claude's recommendation (an option or choice id) and one plain sentence of why. Shown in a quiet box, "✦ Claude suggests Fades and rises", with the sentence under it in Claude's message type (Markdown allowed); the option itself carries Claude's mark ✦ after its label ("Claude suggests this" to a screen reader). Never picked for the reviewer. A pick needs a why. |
+| `reversible` | no | `easy` or `hard`: shown as "Easy to change later" (an undo arrow) or "Hard to undo" (a lock), on one grey line before the options, so the reviewer sees it before they choose. Give it when it changes how carefully the reviewer should decide. |
+| `evidence` | no | What Claude's pick rests on, beside `reversible` before the options. Give `{"state": …, "how": …}`: **verified** (you ran, measured or filmed it; `how` is required: "Filmed on the phone build", "Measured at 120 Hz on the Simulator"), **inferred** (reasoned from code, docs or data, not run: "From the code in `merge.ts`") or **unverified** (nobody checked it: "Not tested yet"). The page shows each with its own glyph and word, Verified, Inferred or Not verified, then the how, never by colour alone. `how` is one plain phrase of at most 80 characters; inline marks (`code`, **bold**) work. A plain phrase alone (`"evidence": "Not tested yet"`) still builds, as before 0.6, without a state, except `"Verified"` alone: the build refuses it, because Verified always says how. Never a score or a percentage: the build refuses `%` (full-width `％` too), "percent", "per cent", "percentile", "8/10", "9 out of 10", "score", a confidence given as a number and the like. A count of what was done ("Tested on 3 of 4 phones") is fine. |
 | `code` | no | Where it lives in the code: `"path"`, `"path:42"`, `"path:40-58"` (also `path#L40-L58`), or `{"path", "line", "end", "label", "ref"}`. Paths are relative to the repository. Each becomes a link that opens the file at its lines on GitHub, GitLab or Bitbucket in a new tab; a branch that isn't pushed yet shows the path marked "only on this computer". The links sit behind the card's **Details**, closed until the reviewer opens it. |
 | `work` | no | The id of the piece of work in `work.json` the card belongs to: its code links open at that work's branch. `ref` (a branch or commit) overrides it; without either, links open at the repository's branch (`config.json` `repo.branch`, else its default branch). |
 | `from` | no | Where the card came from, quoting the reviewer when it was their note. Shown under the title with a note icon, exactly as written: it's their words, so it's never formatted. |
@@ -83,12 +83,14 @@ A choice of words is a `text` card: the wordings are the options, shown in the s
 - **Before | after** in one film or still makes a change obvious; `supersteward.py compare before.mov after.mov --out media/x.mp4` builds one.
 - **Light and Dark** both, where the work has both: as two options, or a still per theme.
 - **Always give your pick and why** when there's a pick to make. The reviewer may disagree; they shouldn't have to guess what you think.
-- **Say how it can be undone and what it rests on** when that matters: `reversible` and `evidence` in plain words, true to what you did. "Filmed on the real build" only when you filmed it; "Not tested yet" when you didn't.
-- **Every card with something to pick also offers None of these and Decide later.** You don't add them. They sit under your pick, beside the note, so the reviewer reads your view before turning every option down. Keep options honest, so None of these stays rare and means something.
+- **Say how it can be undone and what it rests on** when that matters: `reversible` and `evidence`, true to what you did. Verified only for what you ran, measured or filmed, and say how; inferred when you reasoned it; unverified when nobody checked. A mock-up is never verified as the real thing: "Mock-up films; not filmed on a build".
+- **Every card with something to pick also offers None of these and Decide later.** You don't add them. They come after your pick and before the note, so the reviewer reads your view before turning every option down: None of these as one more option row (its ⊘ where a letter goes), Decide later as a quiet button, each with a line saying what it does. Keep options honest, so None of these stays rare and means something.
+- **Sentence case, and no letters of your own.** Titles, labels, choices, code link labels and the round's title start with a capital and keep the rest lowercase, as Claude's own interface does ("Fades and rises", not "fades and rises" or "Fades And Rises"). Names keep their own spelling (iPhone, macOS, GitHub, npm), and text that starts with a digit or a symbol is left alone. The page puts a letter key (A, B, C…, then AA after Z) in a column beside each option, so never start a label with one ("A: Slides up", "B. Warmer", "(C) Later"). `supersteward.py build` refuses a lowercase start or a letter prefix on a title, label, choice or link, and warns on Title Case; on `work.json` titles it only warns. `answered` and `sync` never check it, so a label's case never stops an answer being saved.
 - **Plain words.** Name things as the reviewer does. No internal names, ticket numbers or file paths in titles: paths go in `code`, where they're links. No eyebrow labels, step counters or lines that repeat the title.
 - **Asked again?** Give a decision the same `id` when you bring it back in a later round: Insights counts decisions asked again by their id.
 - **Keep the round short.** Ten cards or fewer is easy to answer in one sitting; the build warns past twenty. Order cards by how much the answer changes what you do next.
-- **Never fake it.** A film is of the real build; a mock-up says it's a mock-up in its label. Don't round numbers into claims ("60 fps") you didn't measure.
+- **Never fake it.** A film is of the real build; a mock-up says it's a mock-up in its label and in its evidence. Don't round numbers into claims ("60 fps") you didn't measure.
+- **Changing a card after it was answered.** `supersteward.py build` gives every card a `sig`, a short fingerprint of the decision it asks: the question (`title` and `line`, by their words: spacing, line breaks and the marks `*`, `_` and `` ` `` don't count), `mode`, each option by its id, label and content (a film or still by a hash of the file itself, a wording by its words), each choice by its id and label, your pick, the evidence (its state and how) and `reversible`. Not the why, the code links, `from`, `live` or the order of the options. When any of those changes after the reviewer answered, the card opens again on their page and says **Changed since you answered**, with what changed ("Option C added", "Claude's pick changed from B to C", "The question changed"), until they keep or change their answer. So a new film saved under the old file name counts as a change, and the same film under a new name doesn't. Rewording the why doesn't count, and neither does making the line bold. Answers saved before 0.6 have no fingerprint and never say it. On the page each film or still also carries the first 12 characters of its content's hash (`hash`).
 
 ## Your pick is a view, never a default
 

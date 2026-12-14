@@ -3,13 +3,15 @@
 
   supersteward.py doctor                        what this computer has, and what to install
   supersteward.py init DIR                      start a Supersteward folder: config, round, costs, work
-  supersteward.py example DIR                   a complete example, with placeholder films and stills made here
+  supersteward.py example DIR                   a complete example, with mock-up films and stills made here
   supersteward.py media IN... [--out DIR]       make films and stills page-ready (H.264 MP4 with a poster, or JPEG/PNG)
   supersteward.py compare A B --out FILE        two films side by side at the same height (before | after)
   supersteward.py build DIR                     check the round and its media, write DIR/out/index.html and out/publish.json
   supersteward.py published DIR [--slug S --url U]   after a publish succeeded: remember what the artifact now holds
   supersteward.py stale DIR LISTING             files on the artifact the page no longer uses (LISTING: list_files output)
-  supersteward.py answered DIR --db FILE [--thread ID] [--summary FILE] [--status open|replied|resolved] [--note TEXT]
+  supersteward.py answered DIR --db FILE [--summary FILE] [--note TEXT]     the sends in the db: what Claude acts on
+  supersteward.py answered DIR --db FILE --thread ID|--send ID --status replied|resolved   settle that one send
+  supersteward.py answered DIR --db FILE --use-drafts   only when the reviewer says in chat to use their saved answers
   supersteward.py cost DIR start|agent|published|answered|usage|note|show ...
   supersteward.py work DIR add|update|refresh|show ...   who is working on what, where, and its git state
   supersteward.py sync DIR                      the live Progress record for the page's db (out/progress.json)
@@ -53,10 +55,18 @@ MODES = ('one', 'many', 'none')
 KINDS = ('motion', 'look', 'text')
 REVERSIBLE = ('easy', 'hard')
 TEXT_MAX = 2000                    # characters in one text option: a wording to compare, not a document
-EVIDENCE_MAX = 80                  # characters in a card's evidence line
+EVIDENCE_MAX = 80                  # characters in a card's evidence line, or in its "how"
+# What a pick (or a piece of work) rests on, in three states, each shown with a glyph and its word, never colour alone:
+# verified (seen: run, measured or filmed), inferred (reasoned from code, docs or data, not run) or unverified.
+EVIDENCE_STATES = ('verified', 'inferred', 'unverified')
+CHECKS_TEXT = {'what': 120, 'where': 120, 'skipped': 120, 'rev': 40}    # a check run's plain fields, and their length
 # A score or a percentage in an evidence line, in any spelling: %, ％ (read as %), percent, per cent, percentile, 8/10 or
 # ４/５, "out of", a score, or confidence given as a number. A count of what was done ("9 of 10 runs passed") is fine.
 EVIDENCE_SCORE = re.compile(r'%|\bper[\s-]*cent|\d\s*/\s*(?:5|10|100)\b|\bout of \d|\bscore|\bconfiden(?:ce|t)\b\W*(?:(?:of|is|at|level|score)\W+)?\.?\d', re.I)
+# "Verified" said on its own, as the whole phrase or as its "how": a claim with nothing behind it (D3). Judged on its
+# letters alone, so Markdown marks, punctuation and spacing can't hide it ("_Verified_", "**Verified**", "Verified!").
+def bare_verified(text):
+    return re.sub(r'[\W_]+', '', unicodedata.normalize('NFKC', str(text or ''))).lower() == 'verified'
 
 # The page's icons: one family of outlines, drawn in currentColor at 1.5 px on 16 px with round ends (claude.ai's own
 # icons measure 1.25 px at 20 px and 1.2 to 1.6 px at 16 px), always beside a word. Most are Lucide's (ISC; check, x,
@@ -301,6 +311,78 @@ def poster_for(src, at=0.25):
 
 # ---------------------------------------------------------------- config, round, plan, costs, sources
 
+# Sentence case, as in Claude's own interface ("Add files or photos", "Permission mode"): what a reviewer reads as a
+# heading, a card title, an option, a choice or a link starts with a capital. A first word that carries a capital
+# further in is a name and keeps its lowercase start (iPhone, iOS, macOS, eSIM, gRPC); so do the few names in
+# LOWER_NAMES that are all lowercase. Text that starts with a digit, a symbol or a letter with no case (中文, العربية) is
+# left alone.
+LOWER_NAMES = {'npm', 'pnpm', 'npx'}
+# A letter of its own before the label: "A: ", "A. ", "A) ", "(A) ", "A - ". The page puts the letters in their own column.
+LETTER_PREFIX = re.compile(r'^(?:\(?[A-Za-z]\)|[A-Za-z]\s*[:.]|[A-Za-z]\s+[-–—])\s')
+CASE_NAMES = {'Claude', 'GitHub', 'GitLab', 'Bitbucket', 'Linear', 'SwiftUI', 'Slack', 'Xcode', 'Android', 'Safari', 'Chrome',
+              'Firefox', 'Figma', 'Notion', 'Supersteward', 'Python', 'JavaScript', 'TypeScript', 'React', 'Simulator', 'Dark', 'Light'}
+
+
+def case_problem(text):
+    """None when `text` is fine, else what is wrong with how it starts."""
+    t = str(text or '').strip()
+    if not t or not t[0].islower():
+        return None
+    first = re.split(r'[\s.,:;!?’\'"()/]', t, maxsplit=1)[0]
+    if first in LOWER_NAMES or any(ch.isupper() for ch in first[1:]):
+        return None
+    return 'starts with a lowercase letter'
+
+
+def lint_case(what, text, p, warn=False):
+    """A label, title or link text: a capital first (sentence case), and no letter of its own ("A: ...": the page adds
+    the letters). Several capitals through a phrase read as Title Case, which is only a warning: names are allowed."""
+    t = str(text or '').strip()
+    if not t:
+        return
+    say = p.warn if warn else p.error
+    if LETTER_PREFIX.match(t):
+        say(f'{what} "{t}" starts with its own letter; the page adds A, B, C beside each option. Write it without it')
+        return
+    if case_problem(t):
+        say(f'{what} "{t}" should start with a capital: sentence case, as in Claude\'s own interface (names such as iPhone and GitHub may keep theirs)')
+        return
+    words = [w.strip('.,:;!?()“”"\'') for w in t.split()[1:]]
+    caps = [w for w in words if len(w) > 3 and w[:1].isupper() and not w.isupper() and w not in CASE_NAMES]
+    if len(caps) >= 2:
+        p.warn(f'{what} "{t}" looks like Title Case; sentence case reads only the first word and names with a capital')
+
+
+def lint_round(cfg, rnd, p):
+    """Sentence case on what the page shows as a heading, a title, an option, a choice or a link. Only build runs it:
+    answered and sync read the same files, and a label's case must never stop an answer being saved."""
+    lint_case('config: the title', cfg['title'], p)
+    for link in cfg['links']:
+        lint_case('config: link label', link['label'], p)
+    if rnd['title'] != rnd['id']:
+        lint_case('round.json: the round title', rnd['title'], p)
+    for c in rnd['cards']:
+        where = f'card "{c["id"]}"'
+        lint_case(f'{where}: the title', c['title'], p)
+        for o in c['options']:
+            lint_case(f'{where}: the label of option "{o["id"]}"', o.get('label'), p)
+        for ch in c['choices']:
+            lint_case(f'{where}: the label of choice "{ch["id"]}"', ch['label'], p)
+        for e in c['code']:
+            lint_case(f'{where}: the label of code link "{e["path"]}"', e.get('label'), p)
+
+
+def lint_work(work, p):
+    """Work titles and code labels in sentence case too, as warnings: work.json changes while Claude works, and a
+    title's case should not stop the review page being built."""
+    for x in work.get('items') or []:
+        if isinstance(x, dict):
+            lint_case(f'work.json: "{x.get("id")}": the title', x.get('title'), p, warn=True)
+            for e in x['code'] if isinstance(x.get('code'), list) else []:
+                if isinstance(e, dict):
+                    lint_case(f'work.json: "{x.get("id")}": the label of code link "{e.get("path")}"', e.get('label'), p, warn=True)
+
+
 def load_config(d, p):
     cfg = read_json(os.path.join(d, 'config.json'), 'config.json')
     if not isinstance(cfg, dict):
@@ -356,7 +438,9 @@ def media_for(d, item, kind, where, cfg, p, check=True):
         p.error(f'{where}: option "{item.get("id")}" has no media')
         return None
     if not check:                                   # reading answers later: the files may be gone, the ids are enough
-        return {'type': 'video' if os.path.splitext(src)[1].lower() in VIDEO_EXT else 'image', 'src': src, 'w': 0, 'h': 0}
+        there = inside(d, src)
+        return {'type': 'video' if os.path.splitext(src)[1].lower() in VIDEO_EXT else 'image', 'src': src, 'w': 0, 'h': 0,
+                **({'hash': sha1(there)[:12]} if there and os.path.isfile(there) else {})}
     path = inside(d, src)
     if not path:
         p.error(f'{where}: "{src}" must be a relative path inside the Supersteward folder')
@@ -415,7 +499,7 @@ def media_for(d, item, kind, where, cfg, p, check=True):
             fps = round(num / den, 3) if den and num else None
         except ValueError:
             fps = None
-        return {'type': 'video', 'src': src, 'poster': os.path.relpath(poster, d).replace(os.sep, '/'), 'w': w, 'h': h,
+        return {'type': 'video', 'src': src, 'hash': sha1(path)[:12], 'poster': os.path.relpath(poster, d).replace(os.sep, '/'), 'w': w, 'h': h,
                 'dur': round(info['duration'], 1), **({'fps': fps} if fps and 1 <= fps <= 240 else {})}
     if ext in IMAGE_EXT:
         if kind == 'motion':
@@ -434,7 +518,7 @@ def media_for(d, item, kind, where, cfg, p, check=True):
             return None
         if size > cfg['limits']['stillMB'] * 1e6:
             p.warn(f'{where}: {src} is {size / 1e6:.1f} MB; stills over {cfg["limits"]["stillMB"]:g} MB load slowly. Shrink it with supersteward.py media')
-        return {'type': 'image', 'src': src, 'w': info['w'], 'h': info['h']}
+        return {'type': 'image', 'src': src, 'hash': sha1(path)[:12], 'w': info['w'], 'h': info['h']}
     p.error(f'{where}: {src} has a file type the page cannot show ({ext or "none"}); use MP4 films and JPEG, PNG, WebP or GIF stills')
     return None
 
@@ -570,31 +654,131 @@ def load_round(d, cfg, p, check_media=True):
         if reversible is not None and reversible not in REVERSIBLE:
             p.error(f'{where}: "reversible" is "easy" (easy to change later) or "hard" (hard to undo)')
             reversible = None
-        evidence = c.get('evidence')
-        if evidence is not None:
-            ev = evidence.strip() if isinstance(evidence, str) else ''
-            if not ev or '\n' in ev or len(ev) > EVIDENCE_MAX:
-                p.error(f'{where}: "evidence" is one short plain phrase (at most {EVIDENCE_MAX} characters), like "Filmed on the real build" or "Not tested yet"')
-                evidence = None
-            elif EVIDENCE_SCORE.search(unicodedata.normalize('NFKC', ev)):
-                p.error(f'{where}: "evidence" says what the pick rests on in words ("Filmed on the real build"), never a score or a percentage')
-                evidence = None
-            else:
-                evidence = ev
+        evidence = parse_evidence(c.get('evidence'), where, p)
         code = [x for x in (parse_code(e, where, p) for e in (c.get('code') or [])) if x] if isinstance(c.get('code') or [], list) else []
         if c.get('code') is not None and not isinstance(c.get('code'), list):
-            p.error(f'{where}: "code" is a list, like ["src/list.js:42", {{"path": "src/Card.swift", "line": 12, "label": "the card"}}]')
-        cards.append({'key': f'{rid}--{cid}', 'id': cid, 'kind': kind, 'mode': mode, 'title': str(c.get('title') or ''),
-                      'line': str(c.get('line') or ''), 'from': str(c.get('from') or ''),
-                      'live': str(c.get('live') or ''), 'options': opts, 'choices': choices,
-                      'pick': pick or None, 'why': why, 'code': code, 'work': str(c.get('work') or '') or None,
-                      'ref': str(c.get('ref') or c.get('branch') or '') or None,
-                      **({'reversible': reversible} if reversible else {}), **({'evidence': evidence} if evidence else {})})
+            p.error(f'{where}: "code" is a list, like ["src/list.js:42", {{"path": "src/Card.swift", "line": 12, "label": "The card"}}]')
+        card = {'key': f'{rid}--{cid}', 'id': cid, 'kind': kind, 'mode': mode, 'title': str(c.get('title') or ''),
+                'line': str(c.get('line') or ''), 'from': str(c.get('from') or ''),
+                'live': str(c.get('live') or ''), 'options': opts, 'choices': choices,
+                'pick': pick or None, 'why': why, 'code': code, 'work': str(c.get('work') or '') or None,
+                'ref': str(c.get('ref') or c.get('branch') or '') or None,
+                **({'reversible': reversible} if reversible else {}), **({'evidence': evidence} if evidence else {})}
+        card['sig'] = card_sig(card)
+        cards.append(card)
     if not cards and not p.errors:
-        p.warn('round.json has no cards; the page will say nothing is waiting')
+        p.warn('round.json has no cards yet; the page says there are no decisions in this round')
     if len(cards) > 20:
         p.warn(f'{len(cards)} cards is a long round; the decisions that matter get lost. Keep a round to the cards that need the reviewer')
     return {'id': rid, 'title': str(title), 'subtitle': str(r.get('subtitle') or cfg['subtitle'] or ''), 'cards': cards}
+
+
+def parse_evidence(ev, where, p):
+    """What a pick or a piece of work rests on: one short plain phrase (as before 0.6), or {"state", "how"}. The state is
+    verified (seen: run, measured or filmed), inferred (reasoned from code, docs or data, not run) or unverified; a
+    verified state needs its how. Never a score or a percentage. Gives the phrase, the object as {state, how}, or None."""
+    if ev is None:
+        return None
+    score = lambda t: EVIDENCE_SCORE.search(unicodedata.normalize('NFKC', t))
+    if isinstance(ev, str):
+        text = ev.strip()
+        if not text or '\n' in text or len(text) > EVIDENCE_MAX:
+            p.error(f'{where}: "evidence" is one short plain phrase (at most {EVIDENCE_MAX} characters), like "Not tested yet", '
+                    'or {"state": "verified", "how": "Filmed on a phone build"}')
+            return None
+        if score(text):
+            p.error(f'{where}: "evidence" says what the pick rests on in words, never a score or a percentage')
+            return None
+        if bare_verified(text):
+            p.error(f'{where}: "evidence" says only "{text}"; Verified always says how. Use {{"state": "verified", "how": '
+                    '"<what you ran, measured or filmed>"}')
+            return None
+        return text
+    if not isinstance(ev, dict):
+        p.error(f'{where}: "evidence" is {{"state": "verified" | "inferred" | "unverified", "how": "<a few words>"}}')
+        return None
+    extra = sorted(set(ev) - {'state', 'how'})
+    if extra:
+        p.error(f'{where}: "evidence" has only "state" and "how", not {", ".join(extra)}')
+        return None
+    state, how = ev.get('state'), ev.get('how', '')
+    if state not in EVIDENCE_STATES:
+        p.error(f'{where}: evidence "state" is verified (you ran, measured or filmed it), inferred (reasoned from code, docs '
+                'or data, not run) or unverified')
+        return None
+    if how is None:
+        how = ''
+    if not isinstance(how, str) or '\n' in how or len(how.strip()) > EVIDENCE_MAX:
+        p.error(f'{where}: evidence "how" is one short plain phrase, at most {EVIDENCE_MAX} characters')
+        return None
+    how = how.strip()
+    if state == 'verified' and (not how or bare_verified(how)):
+        p.error(f'{where}: verified evidence needs its "how": what you ran, measured or filmed, in a few words')
+        return None
+    if how and score(how):
+        p.error(f'{where}: evidence "how" says what you did in words, never a score or a percentage')
+        return None
+    return {'state': state, 'how': how}
+
+
+def plain(t):
+    """Text as a signature compares it: every character kept (Markdown marks too: in "Remove *.log?" the * is the
+    decision), one letter however it is composed (Unicode NFC), and spaces and line breaks collapsed."""
+    return ' '.join(unicodedata.normalize('NFC', str(t or '')).split())
+
+
+def card_sig(c):
+    """The decision a card asks, as a short fingerprint: the question (title and line, by their words), how many answers
+    it takes, each option by id with its label, its kind and its content (a picture or film by its content's hash, so a
+    renamed file is the same and a new film under the old name is not; a wording by its words), each choice, Claude's
+    pick, what the pick rests on and how easy it is to undo. Not the why, code links, the from line or the live line, and
+    not the order of options: new words there are no new decision. An answer keeps the fingerprint it was given against,
+    so the page can say when the card changed after it."""
+    ev = c.get('evidence')
+    body = [plain(c['title']), plain(c['line']), c['mode'],
+            sorted([o['id'], plain(o['label']), o['type'], o.get('hash') or (plain(o.get('text')) if o['type'] == 'text' else o.get('src') or '')]
+                   for o in c['options']),
+            sorted([x['id'], plain(x['label'])] for x in c['choices']), c['pick'],
+            [ev['state'], plain(ev.get('how'))] if isinstance(ev, dict) else plain(ev), c.get('reversible') or '']
+    return hashlib.sha1(json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode('utf-8')).hexdigest()[:12]
+
+
+def card_snapshot(c):
+    """A built card as the reviewer's page shows it (references/answers.md, the card snapshot): its signature, question,
+    mode, Claude's pick, each option (a wording with its full text, a picture or film by its file and content hash), each
+    choice, what the pick rests on and how easy it is to undo. Every answer the page sends carries this copy, and
+    published.json keeps it for each signature published, so an answer keeps its meaning when Claude later relabels or
+    removes an option. page.js builds the identical object from the same built card."""
+    def opt(o):
+        if o.get('type') == 'text':
+            return {'id': o['id'], 'label': o.get('label') or '', 'type': 'text', 'text': o.get('text') or ''}
+        return {'id': o['id'], 'label': o.get('label') or '', 'type': o.get('type'), 'src': o.get('src') or '', 'hash': o.get('hash') or ''}
+    return {'sig': c['sig'], 'title': c['title'], 'line': c.get('line') or '', 'mode': c['mode'], 'pick': c.get('pick') or '',
+            'options': [opt(o) for o in c['options']], 'choices': [{'id': x['id'], 'label': x.get('label') or ''} for x in c['choices']],
+            'evidence': c.get('evidence') if c.get('evidence') is not None else None, 'reversible': c.get('reversible') or ''}
+
+
+def check_checks(ck, where, p):
+    """A piece of work's checks: how many ran and passed, from a real run, and in plain words what ran, where, at which
+    revision and when, what it didn't cover, and a link to the evidence."""
+    if ck is None:
+        return
+    if not isinstance(ck, dict):
+        p.error(f'{where}: "checks" is {{"run": 64, "passed": 64, "what": "...", "where": "..."}}')
+        return
+    run, passed = ck.get('run'), ck.get('passed')
+    if not (isinstance(run, int) and isinstance(passed, int) and not isinstance(run, bool) and 0 <= passed <= run):
+        p.error(f'{where}: checks need "run" and "passed" as whole numbers, with passed no more than run')
+    elif not (ck.get('what') and ck.get('where')):
+        p.warn(f'{where}: checks say how many ran but not what ran and where; add "what" and "where" so the count means something')
+    for k, most in CHECKS_TEXT.items():
+        v = ck.get(k)
+        if v is not None and (not isinstance(v, str) or not v.strip() or '\n' in v or len(v) > most):
+            p.error(f'{where}: checks "{k}" is one plain line of at most {most} characters')
+    if ck.get('at') is not None and not parse_time(ck.get('at')):
+        p.error(f'{where}: checks "at" is an ISO time, like 2026-12-04T07:40+00:00')
+    if ck.get('url') is not None and not (isinstance(ck.get('url'), str) and ck['url'].startswith('https://')):
+        p.error(f'{where}: checks "url" is an https:// address')
 
 
 def load_costs(d, p):
@@ -684,17 +868,21 @@ def load_work(d, p=None):
                 p.error(f'{where}: status must be one of {", ".join(WORK_STATUS)}')
             elif (x.get('who') or {}).get('kind') not in (None,) + WHO_KINDS:
                 p.error(f'{where}: who.kind must be one of {", ".join(WHO_KINDS)}')
+            else:
+                parse_evidence(x.get('evidence'), where, p)
+                check_checks(x.get('checks'), where, p)
     return data
 
 
 WORK_FIELDS = ('id', 'title', 'status', 'round', 'who', 'model', 'effort', 'context', 'tokens', 'minutes', 'git', 'started',
-               'updated', 'note', 'summary', 'next', 'checks', 'findings', 'reopened', 'code')
+               'updated', 'note', 'summary', 'next', 'checks', 'findings', 'reopened', 'code', 'evidence')
 
 
 def decision_stats(d):
     """What the answered rounds add up to: decisions asked and answered, picks that went with Claude's, "None of these",
-    answers that were a note instead of a pick, decisions left for later, and decisions asked again in a later round
-    (the same card id). Counts, not scores."""
+    answers given in a note (the reviewer said the note is the answer), decisions left for later, and decisions asked
+    again in a later round (the same card id). A note alone, a withdrawn answer or two different answers are not answers.
+    Counts, not scores."""
     folder = os.path.join(d, 'rounds')
     names = sorted(f for f in os.listdir(folder) if f.endswith('-answered.json')) if os.path.isdir(folder) else []
     if not names:
@@ -720,13 +908,17 @@ def decision_stats(d):
             st['asked'] += 1
             a = answers.get(c['id']) if isinstance(answers.get(c['id']), dict) else {}
             picks = [x.get('id') for x in a.get('picked') or [] if isinstance(x, dict)]
-            noted = bool(a.get('note') or a.get('optionNotes'))
-            verdict = a.get('verdict')
-            if verdict == 'later':                     # put off: not answered yet
+            verdict, kind = a.get('verdict'), a.get('kind')
+            in_note = bool(a.get('useNote') and a.get('note'))
+            if kind == 'later' or (kind is None and verdict == 'later'):     # put off: not answered yet
                 st['later'] += 1
                 continue
-            if picks or noted or verdict == 'none':
+            if kind in ('note', 'withdrawn', 'conflict'):                   # not an answer
+                continue
+            if kind == 'answer' or picks or verdict == 'none' or in_note:
                 st['answered'] += 1
+            else:
+                continue
             if verdict == 'none':
                 st['noneFit'] += 1
                 if c.get('pick'):                      # none of the options, Claude's pick among them
@@ -736,7 +928,7 @@ def decision_stats(d):
                 if c.get('pick'):                      # only a card with Claude's pick can go with it
                     st['withPick'] += 1
                     st['matched'] += 1 if c['pick'] in picks else 0
-            elif noted:
+            elif in_note:
                 st['noteOnly'] += 1
     rework = [{'id': k, 'title': v['title'], 'rounds': v['rounds']} for k, v in seen.items() if v['rounds'] > 1]
     st['reworkCount'], st['rework'] = len(rework), rework[:10]
@@ -748,6 +940,12 @@ def work_links(x, root, repo, cache=None):
     where the host has it: at the commit the remote holds for the branch (or the base, once merged), so a file added
     in commits not pushed yet shows without a link, as only on this computer."""
     x = {k: x[k] for k in WORK_FIELDS if k in x}
+    if 'evidence' in x:
+        ev = parse_evidence(x['evidence'], 'work', Problems())
+        if ev:
+            x['evidence'] = ev
+        else:
+            del x['evidence']
     g = dict(x.get('git') or {})
     branch, merged = g.get('branch'), bool(g.get('merged')) or ((g.get('pr') or {}).get('state') == 'MERGED')
     ref = (g.get('base') or 'main') if merged else branch
@@ -777,9 +975,22 @@ def work_links(x, root, repo, cache=None):
     return x
 
 
-def progress_data(d, cfg, rnd, costs, work):
+def round_order(costs, rnd):
+    """Every round in the time and cost history, in order and uncapped, this one last when it isn't there yet: the page
+    knows from it whether a round is older than the one it shows."""
+    out = []
+    for r in costs.get('rounds') or []:
+        if isinstance(r, dict) and isinstance(r.get('round'), str) and r['round']:
+            x = rnd['id'] if r['round'] == rnd['title'] else r['round']
+            if x not in out:
+                out.append(x)
+    return out if rnd['id'] in out else out + [rnd['id']]
+
+
+def progress_data(d, cfg, rnd, costs, work, card_ids=None):
     """Everything Work and Insights draw: work in flight, each round's time and cost, this week's limit, budgets and
-    the answered rounds. The page shows this as built, and the same record from the db (supersteward.py sync) when newer."""
+    the answered rounds; and for Review, each card's answer as sent (sent) and the ones Claude replied to (settled). The
+    page shows this as built, and the same record from the db (supersteward.py sync) when newer."""
     root = git(['rev-parse', '--show-toplevel'], d)
     repo = repo_web(root, cfg)
     rounds = [round_record(r, r.get('round') in (rnd['id'], rnd['title'])) for r in costs.get('rounds') or [] if isinstance(r, dict)]
@@ -788,26 +999,14 @@ def progress_data(d, cfg, rnd, costs, work):
     weekly = costs.get('weekly') if isinstance(costs.get('weekly'), dict) else None
     # To the second: the page takes a live record only when it is newer than the copy it was built with.
     updated = dt.datetime.now().astimezone().isoformat(timespec='seconds')
-    return {'updated': updated, 'round': rnd['id'], 'rounds': rounds[-30:], 'work': items[-60:], 'weekly': weekly,
-            'budgets': cfg['budgets'], 'decisions': decision_stats(d), 'settled': settled_sends(d, rnd['id']),
+    sent, settled, _ = answer_marks(d, rnd['id'], card_ids)
+    return {'updated': updated, 'round': rnd['id'], 'rounds': rounds[-30:], 'order': round_order(costs, rnd), 'work': items[-60:],
+            'weekly': weekly, 'budgets': cfg['budgets'], 'decisions': decision_stats(d), 'sent': sent, 'settled': settled,
             'note': str(costs.get('note') or '')}
 
 
-def settled_sends(d, rid):
-    """This round's sends Claude has replied to or resolved: {card id: the send's time in ms}, from
-    rounds/<round>-answered.json. The page shows Settled on a card only when its last send is no newer than this."""
-    path = os.path.join(d, 'rounds', f'{rid}-answered.json')
-    try:
-        with open(path, encoding='utf-8') as f:
-            data = json.load(f)
-    except (OSError, json.JSONDecodeError):
-        return {}
-    marks = (data.get('answered') or {}).get('settled') if isinstance(data, dict) else None
-    return {k: v for k, v in marks.items() if isinstance(k, str) and send_time(v)} if isinstance(marks, dict) else {}
-
-
 def send_time(v):
-    """A send's time in ms as the page saves it, or 0: never a flag, an infinity or text."""
+    """A time in ms as the page saves it (a receipt, never an order), or 0: never a flag, an infinity or text."""
     return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v > 0 else 0
 
 
@@ -828,8 +1027,10 @@ def build(d, quiet=False):
     p = Problems()
     cfg = load_config(d, p)
     rnd = load_round(d, cfg, p)
+    lint_round(cfg, rnd, p)
     costs = load_costs(d, p)
     work = load_work(d, p)
+    lint_work(work, p)
     known = {x.get('id'): x for x in work.get('items') or [] if isinstance(x, dict)}
     for c in rnd['cards']:
         if c.get('work') and c['work'] not in known:
@@ -852,7 +1053,7 @@ def build(d, quiet=False):
     def piece(name):
         with open(os.path.join(TEMPLATE, name), encoding='utf-8') as f:
             return f.read()
-    progress = progress_data(d, cfg, rnd, costs, work)
+    progress = progress_data(d, cfg, rnd, costs, work, {c['id'] for c in rnd['cards']})
     # Code links open on the repository's host: at the card's ref, else its piece of work's branch, else the
     # repository's branch; a branch the remote doesn't have yet is marked as only on this computer.
     root = git(['rev-parse', '--show-toplevel'], d)
@@ -926,6 +1127,7 @@ def build(d, quiet=False):
         calls.insert(0, {'files': [], 'remove': remove})
     plan = {'built': now_iso(), 'round': rnd['id'], 'title': rnd['title'], 'slug': state.get('slug'), 'url': state.get('url'),
             'newArtifact': new_artifact, 'calls': calls, 'keep': sorted(list(refs) + ['index.html']),
+            'sigs': {c['id']: c['sig'] for c in rnd['cards']}, 'cards': {c['id']: card_snapshot(c) for c in rnd['cards']},
             'artifactFiles': artifact_files, 'peakFiles': len(existing | set(refs) | {'index.html'}) if not remove_first else max(len(existing), artifact_files)}
     write_json(os.path.join(out_dir, 'publish.json'), plan)
     if quiet:
@@ -952,11 +1154,18 @@ def build(d, quiet=False):
 
 
 def read_published(d):
+    """What the artifact holds since the last publish: its slug and URL, its media files by sha1, the round it shows,
+    each card's signature there, and each card as it showed under every signature published for this round
+    (cards: {card: {signature: snapshot}}). answered --use-drafts reads a draft against that copy, never round.json."""
     path = os.path.join(d, 'published.json')
     if not os.path.exists(path):
-        return {'slug': None, 'url': None, 'files': {}}
+        return {'slug': None, 'url': None, 'files': {}, 'round': None, 'sigs': {}, 'cards': {}}
     data = read_json(path, 'published.json')
-    return {'slug': data.get('slug'), 'url': data.get('url'), 'files': data.get('files') or {}}
+    data = data if isinstance(data, dict) else {}
+    cards = data.get('cards') if isinstance(data.get('cards'), dict) else {}
+    return {'slug': data.get('slug'), 'url': data.get('url'), 'files': data.get('files') if isinstance(data.get('files'), dict) else {},
+            'round': data.get('round'), 'sigs': data.get('sigs') if isinstance(data.get('sigs'), dict) else {},
+            'cards': {k: v for k, v in cards.items() if isinstance(k, str) and isinstance(v, dict)}}
 
 
 def cmd_published(a):
@@ -975,7 +1184,14 @@ def cmd_published(a):
         state['slug'] = a.slug
     if a.url:
         state['url'] = a.url
+    shots = plan.get('cards') if isinstance(plan.get('cards'), dict) else {}
+    cards = state['cards'] if state.get('round') == plan.get('round') else {}      # a new round starts afresh
+    for cid, shot in shots.items():
+        if isinstance(shot, dict) and isinstance(shot.get('sig'), str):
+            cards.setdefault(cid, {})[shot['sig']] = shot
     state['round'] = plan.get('round')
+    state['sigs'] = plan.get('sigs') if isinstance(plan.get('sigs'), dict) else {}
+    state['cards'] = cards
     state['publishedAt'] = now_iso()
     write_json(os.path.join(d, 'published.json'), state)
     print(f'Remembered {len(files)} media files' + (f' on {state["slug"]}' if state.get('slug') else '') + '.')
@@ -1040,10 +1256,29 @@ def cmd_stale(a):
 
 
 # ---------------------------------------------------------------- answers
+# One account of what the reviewer approved (references/answers.md). A draft (one record per card, saved as they work)
+# is never an answer. A send record says what went in each comment and which parts posted. Each card's latest answer
+# comes from what replaced what (supersedes), revisions and the answer hash, never from a device's clock: a time is a
+# receipt. What Claude reads is kept in rounds/<round>-answered.json, which only ever grows: an older copy of the db
+# never takes a send back.
+
+ENTRY_KINDS = ('answer', 'note', 'later', 'withdrawn')
+SEND_STATUS = ('pending', 'posted', 'dropped')
+R1_STATUS = ('sending', 'sent', 'cut', 'failed')      # send records from 0.6's first build, which was never released
+REPLIES = ('open', 'replied', 'resolved')
+STAMPS = re.compile(r'At \d+(?:\.\d+)? s of \d+(?:\.\d+)? s:')     # the moment of a film, which starts a film note
+JS_SPACE = (' \t\n\r\x0b\x0c\xa0              '
+            '  　﻿')                # what JavaScript's trim() removes, so both sides count the same words
+
+
+def isint(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
 
 def db_docs(path):
     """Documents from a saved db_query result: its JSON lines ({id, data, version}), a list, {docs|documents|results: [...]},
-    or flat documents with their fields beside the id."""
+    or flat documents with their fields beside the id. Answer records (drafts) and send records both count. A flat
+    document can't tell its own updatedAt from the db's, so it is marked: an older page's sentAt can't be trusted on it."""
     with open(path, encoding='utf-8') as f:
         text = f.read()
     found = []
@@ -1057,10 +1292,321 @@ def db_docs(path):
     for x in found:
         if not isinstance(x, dict) or not isinstance(x.get('id'), str):
             continue
-        data = x['data'] if isinstance(x.get('data'), dict) else {k: v for k, v in x.items() if k not in ('id', 'version', 'updatedAt', 'path')}
-        if 'picks' in data or 'note' in data or 'notes' in data:
-            docs.append({'id': x['id'], **data})
+        flat = not isinstance(x.get('data'), dict)
+        data = {k: v for k, v in x.items() if k not in ('id', 'version', 'updatedAt', 'path')} if flat else x['data']
+        if data.get('kind') == 'send':
+            docs.append({**data, 'doc': x['id'], '_flat': flat})
+        elif 'picks' in data or 'note' in data or 'notes' in data:
+            docs.append({**data, 'id': x['id'], '_flat': flat})
     return docs, bool(text.strip())
+
+
+def note_text(t):
+    """A note's words as the page counts them: trimmed as JavaScript trims, and none at all when all it holds is the
+    moment of a film ("At 1.2 s of 4.0 s:"), which is no note on its own."""
+    if not isinstance(t, str):
+        return ''
+    return t.strip(JS_SPACE) if STAMPS.sub('', t).strip(JS_SPACE) else ''
+
+
+def b36(n):
+    out = ''
+    while True:
+        n, r = divmod(n, 36)
+        out = '0123456789abcdefghijklmnopqrstuvwxyz'[r] + out
+        if not n:
+            return out
+
+
+def text_hash(t):
+    """The page's short name for a text: djb2 and FNV-1a over its code points, each in base 36."""
+    a, b = 5381, 2166136261
+    for ch in t:
+        cp = ord(ch)
+        a = (a * 33 + cp) & 0xFFFFFFFF
+        b = ((b ^ cp) * 16777619) & 0xFFFFFFFF
+    return b36(a) + '-' + b36(b)
+
+
+def js_order(s):
+    """JavaScript's sort order for text: by UTF-16 code units."""
+    return s.encode('utf-16-be', 'surrogatepass')
+
+
+def note_ok(s):
+    """The reviewer said "Use my note as the answer", for the words the note holds now."""
+    t = note_text(s.get('note'))
+    return s.get('useNote') is True and t != '' and (s.get('useNoteFor') is None or s.get('useNoteFor') == text_hash(t))
+
+
+def answer_hash(s, with_card=True):
+    """What an answer says, as a short name (page.js computes the same): its picks as saved, None of these or Decide
+    later, the note and the notes on options (a film's moment alone is no note), whether the note is the answer, and the
+    card it answered (its signature; left out for answers from pages that never recorded it)."""
+    s = s if isinstance(s, dict) else {}
+    picks = s.get('picks') if isinstance(s.get('picks'), list) else []
+    notes = s.get('notes') if isinstance(s.get('notes'), dict) else {}
+    seen = s.get('seen')
+    on = sorted((k for k in notes if isinstance(k, str) and note_text(notes[k])), key=js_order)
+    return text_hash('\x01'.join([
+        'p:' + ','.join(sorted({x for x in picks if isinstance(x, str)}, key=js_order)),
+        'v:' + (s['verdict'] if s.get('verdict') in ('none', 'later') else ''),
+        'n:' + note_text(s.get('note')),
+        'o:' + '\x02'.join(k + '=' + note_text(notes[k]) for k in on),
+        'u:' + ('1' if note_ok(s) else '0'),
+        's:' + (seen['sig'] if with_card and isinstance(seen, dict) and isinstance(seen.get('sig'), str) else '')]))
+
+
+def clean_state(st, use_note=None):
+    """An answer as Claude keeps it: the picks, None of these or Decide later, and the final words only. The words a
+    rewrite replaced (rawNote, tidied), dictation transcripts and a film's moment on its own are never read or kept."""
+    st = st if isinstance(st, dict) else {}
+    picks = st.get('picks') if isinstance(st.get('picks'), list) else []
+    notes = st.get('notes') if isinstance(st.get('notes'), dict) else {}
+    note = note_text(st.get('note'))
+    return {'picks': list(dict.fromkeys(x for x in picks if isinstance(x, str))),
+            'verdict': st['verdict'] if st.get('verdict') in ('none', 'later') else '', 'note': note,
+            'notes': {k: note_text(v) for k, v in notes.items() if isinstance(k, str) and note_text(v)},
+            'useNote': (st.get('useNote') is True and bool(note)) if use_note is None else bool(use_note and note),
+            'kept': st.get('kept') is True}
+
+
+def card_shot(c):
+    """A card as the reviewer saw it. Each answer keeps one, so its history keeps its meaning when Claude later
+    relabels or removes an option (B4)."""
+    return {'title': c['title'], 'line': c['line'], 'mode': c['mode'], 'pick': c.get('pick'),
+            'options': [{'id': o['id'], 'label': o['label']} for o in c['options']],
+            'choices': [{'id': x['id'], 'label': x['label']} for x in c['choices']]}
+
+
+def read_shot(x, cid):
+    """A card as a record keeps it; with none, a bare one: its id for a title and nothing to pick."""
+    x = x if isinstance(x, dict) else {}
+    txt = lambda v: v if isinstance(v, str) else ''
+    items = lambda v: [{'id': o['id'], 'label': txt(o.get('label'))} for o in v
+                       if isinstance(o, dict) and isinstance(o.get('id'), str)] if isinstance(v, list) else []
+    return {'title': txt(x.get('title')) or cid, 'line': txt(x.get('line')), 'mode': x.get('mode') if x.get('mode') in MODES else 'one',
+            'pick': x.get('pick') if isinstance(x.get('pick'), str) else None,
+            'options': items(x.get('options')), 'choices': items(x.get('choices'))}
+
+
+def pickable(shot):
+    return shot['mode'] != 'none' and bool(shot['options'] or shot['choices'])
+
+
+def valid_picks(shot, st):
+    ids = {x['id'] for x in (shot['choices'] or shot['options'])}
+    return [x for x in st['picks'] if x in ids]
+
+
+def pick_label(shot, oid):
+    for x in (shot['choices'] or shot['options']) + shot['options'] + shot['choices']:
+        if x['id'] == oid:
+            return x['label'] or oid
+    return oid
+
+
+def note_label(shot, oid):
+    for x in shot['options'] + shot['choices']:
+        if x['id'] == oid:
+            return x['label'] or oid
+    return oid
+
+
+def live_state(shot, st):
+    """What a card can show of an answer, as the page sends it: picks among its choices (or options), notes on its options."""
+    ids = {o['id'] for o in shot['options']}
+    return {**st, 'picks': valid_picks(shot, st) if pickable(shot) else [],
+            'notes': {k: v for k, v in st['notes'].items() if k in ids}}
+
+
+def kind_of(shot, st):
+    """What a card's answer is, by the page's rule: an answer; a note (on a card that asks for a pick, a note alone never
+    answers it, unless the reviewer said to use the note as the answer); Decide later; or nothing. A card with nothing to
+    pick is answered by its notes."""
+    ids = {o['id'] for o in shot['options']}
+    any_note = bool(st['note']) or any(k in ids for k in st['notes'])
+    if not pickable(shot):
+        return 'answer' if any_note else ''
+    if st['verdict'] == 'later':
+        return 'later'
+    if st['verdict'] == 'none' or valid_picks(shot, st) or st['useNote']:
+        return 'answer'
+    return 'note' if any_note else ''
+
+
+def kind_problem(kind, st, shot, loose=False):
+    """Why a record's kind contradicts what it holds, or '' when they agree. Records from 0.6's first build are only
+    checked against themselves (loose): they kept no copy of the card."""
+    if kind == 'later':
+        return '' if st['verdict'] == 'later' else 'it says Decide later but holds none'
+    if st['verdict'] == 'later' and (loose or pickable(shot)):
+        return f'it holds Decide later but says {kind}'
+    if loose:
+        holds = bool(st['picks']) or st['verdict'] == 'none'
+        if kind == 'answer' and not (holds or st['note'] or st['notes']):
+            return 'it says answer but holds nothing'
+        if kind in ('note', 'withdrawn') and holds:
+            return f'it holds an answer but says {kind}'
+        return ''
+    valid = valid_picks(shot, st) if pickable(shot) else []
+    if kind == 'answer':
+        if not pickable(shot):
+            return '' if st['note'] or st['notes'] else 'it says answer but holds nothing'
+        if st['verdict'] == 'none' or valid or st['useNote']:
+            return ''
+        return 'it says answer but holds no pick, no None of these and no note used as the answer'
+    if valid or st['verdict'] == 'none':
+        return f'it holds an answer but says {kind}'
+    if kind == 'note' and not (st['note'] or st['notes']):
+        return 'it says note but holds no words'
+    return ''
+
+
+def read_entry(cid, e, fallback, r1=False):
+    """One card of a send record, or why it can't be used."""
+    if not isinstance(e, dict):
+        return f'card {one_line(cid)} is not a record'
+    kind = e.get('kind')
+    if kind not in ENTRY_KINDS:
+        return f'card {one_line(cid)} has a kind that is not answer, note, later or withdrawn'
+    if not isinstance(e.get('state'), dict):
+        return f'card {one_line(cid)} has no state'
+    st = clean_state(e['state'])
+    if r1:
+        why = kind_problem(kind, st, fallback, loose=True)
+        if why:
+            return f'card {one_line(cid)}: {why}'
+        out = {'kind': kind, 'rev': e['rev'] if isint(e.get('rev')) else 0, 'hash': answer_hash(st), 'sig': '', 'supersedes': [],
+               'state': st, 'card': fallback, 'loose': True}
+        was = e.get('was')
+        if isinstance(was, dict) and send_time(was.get('at')):
+            out['was'] = {'sub': None, 'at': send_time(was['at']), 'kind': None, 'state': clean_state(was.get('state'))}
+        return out
+    if not isint(e.get('rev')):
+        return f'card {one_line(cid)} has a rev that is not a whole number'
+    if not (isinstance(e.get('hash'), str) and e['hash']):
+        return f'card {one_line(cid)} has a hash that is not text'
+    sup = e.get('supersedes', [])
+    if not (isinstance(sup, list) and all(isinstance(x, str) for x in sup)):
+        return f'card {one_line(cid)} has supersedes that is not a list of send ids'
+    shot = read_shot(e['card'], cid) if isinstance(e.get('card'), dict) else fallback
+    why = kind_problem(kind, st, shot)
+    if why:
+        return f'card {one_line(cid)}: {why}'
+    out = {'kind': kind, 'rev': e['rev'], 'hash': e['hash'], 'sig': e['sig'] if isinstance(e.get('sig'), str) else '',
+           'supersedes': list(dict.fromkeys(sup)), 'state': st, 'card': shot}
+    was = e.get('was')
+    if isinstance(was, dict):
+        out['was'] = {'sub': was['sub'] if isinstance(was.get('sub'), str) else None,
+                      'kind': was['kind'] if was.get('kind') in ENTRY_KINDS else None, 'state': clean_state(was.get('state'))}
+    return out
+
+
+def read_send(doc, shot_of):
+    """A send record: what went, in which parts, and which parts posted. Only cards whose part posted count; a record
+    that doesn't add up is not used at all. Gives (its id, the send or None, why not)."""
+    name = str(doc.get('doc') or '')
+    suffix = name.split('--send.', 1)[1] if '--send.' in name else ''
+    own = doc['id'] if isinstance(doc.get('id'), str) else ''
+    sid = suffix or own
+    if not sid or not ID.match(sid):
+        return sid or '?', None, 'it has no usable send id'
+    cards = doc.get('cards')
+    if not isinstance(cards, dict):
+        return sid, None, 'its cards are not a record'
+    if not all(isinstance(cid, str) and ID.match(cid) for cid in cards):
+        return sid, None, 'a card id in it is not letters, digits, - and _'
+    at = send_time(doc.get('at'))
+    thread = doc['thread'] if isinstance(doc.get('thread'), str) and doc['thread'] else None
+    if doc.get('v') == 2:
+        if not doc.get('_flat') and own != suffix:
+            return sid, None, f'its id ({one_line(own) or "none"}) is not the one in its name'
+        status, total, posted, parts = doc.get('status'), doc.get('total'), doc.get('postedParts'), doc.get('parts')
+        if status not in SEND_STATUS:
+            return sid, None, 'its status is not pending, posted or dropped'
+        if not (isint(total) and total >= 1):
+            return sid, None, 'its total is not a whole number of parts'
+        if not isinstance(parts, list) or len(parts) != total:
+            return sid, None, f'it says {total} part{"s" if total != 1 else ""} but holds {len(parts) if isinstance(parts, list) else "none"}'
+        if not (isint(posted) and 0 <= posted <= total):
+            return sid, None, f'its postedParts is not between 0 and {total}'
+        if status == 'posted' and posted != total:
+            return sid, None, 'it says posted, but not every part posted'
+        if posted and not thread:
+            return sid, None, 'a part posted, but it names no thread'
+        part_of = {}
+        for i, part in enumerate(parts):
+            ids = part.get('cards') if isinstance(part, dict) else None
+            if not (isinstance(ids, list) and all(isinstance(x, str) for x in ids)):
+                return sid, None, f'part {i + 1} has no list of cards'
+            for cid in ids:
+                if cid in part_of:
+                    return sid, None, f'card {one_line(cid)} is in two parts'
+                if cid not in cards:
+                    return sid, None, f'part {i + 1} names card {one_line(cid)}, which the record does not hold'
+                part_of[cid] = i
+        for cid in cards:
+            if cid not in part_of:
+                return sid, None, f'card {one_line(cid)} is in no part'
+        entries = {}
+        for cid, e in cards.items():
+            x = read_entry(cid, e, shot_of(cid))
+            if isinstance(x, str):
+                return sid, None, x
+            entries[cid] = x
+        sent = {cid: x for cid, x in entries.items() if part_of[cid] < posted}
+        return sid, {'id': sid, 'source': 'page', 'at': at, 'thread': thread, 'status': status, 'total': total, 'postedParts': posted,
+                     'parts': [{'cards': list(p['cards'])} for p in parts], 'waiting': sorted(set(entries) - set(sent)), 'cards': sent}, None
+    # 0.6's first build: a posted count and a posted flag per card. Read only when they agree with the status.
+    status = doc.get('status')
+    if status not in R1_STATUS:
+        return sid, None, 'its status is not one this version reads'
+    total = doc['total'] if isint(doc.get('total')) and doc['total'] >= 1 else 1
+    count = doc['posted'] if isint(doc.get('posted')) else (total if status == 'sent' else 0)
+    lists = [p.get('done') if isinstance(p, dict) and isinstance(p.get('done'), list) else p.get('cards') if isinstance(p, dict) else None
+             for p in doc.get('parts') or []] if isinstance(doc.get('parts'), list) else []
+    flat = [x for ids in lists if isinstance(ids, list) for x in ids]
+    usable = bool(lists) and all(isinstance(ids, list) and all(isinstance(x, str) for x in ids) for ids in lists) \
+        and len(flat) == len(set(flat)) == len(cards) and set(flat) == set(cards)
+    flagged = {cid for cid, e in cards.items() if isinstance(e, dict) and e.get('posted') is True}
+    if usable:
+        done = {x for i, ids in enumerate(lists) if i < count for x in ids}
+    else:
+        done = flagged
+    if status == 'failed' and (count or flagged):
+        return sid, None, 'it says failed, yet marks a card posted'
+    if status == 'sent' and done != set(cards):
+        return sid, None, 'it says sent, yet a card in it never posted'
+    entries = {}
+    for cid, e in cards.items():
+        x = read_entry(cid, e, shot_of(cid), r1=True)
+        if isinstance(x, str):
+            return sid, None, x
+        entries[cid] = x
+    return sid, {'id': sid, 'source': 'page', 'at': at, 'thread': thread, 'status': 'posted' if status == 'sent' else 'pending',
+                 'total': total, 'postedParts': min(count, total), 'parts': [{'cards': list(ids)} for ids in lists] if usable else [],
+                 'waiting': sorted(set(entries) - done), 'cards': {cid: x for cid, x in entries.items() if cid in done}}, None
+
+
+def legacy_sent(doc):
+    """What an older page sent for a card, as its draft records it, when that can be shown: (time, state, rev, hash),
+    'unsure' when the record can't show it, or None. A 0.5 draft saved no later than its sentAt went in that send; a v2
+    draft keeps an older page's evidence in legacySent when the page first rewrites it."""
+    if doc.get('v') == 2:
+        ls = doc.get('legacySent')
+        if isinstance(ls, dict) and send_time(ls.get('at')) and isinstance(ls.get('state'), dict):
+            return send_time(ls['at']), clean_state(ls['state']), ls['rev'] if isint(ls.get('rev')) else 0, answer_hash(ls['state'], False)
+        return None
+    sent = send_time(doc.get('sentAt'))
+    if not sent:
+        return None
+    updated = send_time(doc.get('updatedAt'))
+    if doc.get('_flat') or not updated:
+        return 'unsure'
+    if updated > sent:
+        return None             # changed after that send: a draft (what went is in the comment, not in this record)
+    return sent, clean_state(doc, note_ok(doc)), doc['rev'] if isint(doc.get('rev')) else 0, answer_hash(doc, False)
 
 
 def stamp(ms):
@@ -1070,25 +1616,306 @@ def stamp(ms):
         return None
 
 
-def norm(text):
-    """Words only, as the page compares them: case and punctuation don't count."""
-    return re.sub(r'\s+', ' ', re.sub(r'[^\w\s]|_', '', str(text or '').lower())).strip()
+def visible(t):
+    """Text with control characters shown as escapes, never sent to the terminal (a joiner inside an emoji stays)."""
+    return ''.join(ch if ch == '‍' or unicodedata.category(ch) not in ('Cc', 'Cf') else f'\\u{ord(ch):04x}' for ch in t)
 
 
-def unheard(spoken, *texts):
-    """Dictated phrases the note no longer contains (corrected since), as the page's message picks them."""
-    said = '\n'.join(norm(t) for t in texts)
-    return [t for t in spoken or [] if norm(t) and norm(t) not in said]
+def one_line(t):
+    return visible(' '.join(str(t).split()))
 
 
-def words_lines(entry):
-    out = ''
-    if entry.get('rawNote') and norm(entry['rawNote']) != norm(entry.get('note')):
-        out += f'\n    their words: {entry["rawNote"]}'
-    extra = unheard(entry.get('spoken'), entry.get('note'), entry.get('rawNote'))
-    if extra:
-        out += f'\n    dictated: {" / ".join(extra)}'
+def quoted(t):
+    """The reviewer's words as data: in quotes, every later line indented four spaces, so no line of theirs can start a
+    card or a send, or read as a line supersteward.py wrote."""
+    lines = str(t).splitlines() or ['']
+    return '“' + '\n    '.join(visible(x) for x in lines) + '”'
+
+
+def first_words(t, n=12):
+    w = str(t).split()
+    return ' '.join(w[:n]) + ('…' if len(w) > n else '')
+
+
+def answer_words(shot, st):
+    """An answer in a few words, for "it was …"."""
+    if st['verdict'] == 'none':
+        return 'None of these'
+    if st['verdict'] == 'later':
+        return 'Decide later'
+    if st['picks']:
+        return 'Picked ' + ', '.join('“' + one_line(pick_label(shot, x)) + '”' for x in st['picks'])
+    if st['note']:
+        return ('Answered in a note' if st['useNote'] else 'a note') + ': “' + one_line(first_words(st['note'])) + '”'
+    if st['notes']:
+        return 'notes on options'
+    return 'nothing'
+
+
+def answer_lines(e):
+    """A card's answer as the digest shows it, with the labels the reviewer saw: what was picked, their words (quoted),
+    and what it replaced."""
+    shot, st, kind = e['card'], e['state'], e['kind']
+    mine = f'   (your pick was “{one_line(pick_label(shot, shot["pick"]))}”)' if shot.get('pick') else ''
+    was = e.get('was') if isinstance(e.get('was'), dict) else {}
+    was_words = answer_words(shot, was['state']) if isinstance(was.get('state'), dict) else 'nothing'
+    it = f' (it was: {was_words})' if was_words != 'nothing' else ''
+    lines = []
+    if kind == 'withdrawn':
+        src = was.get('sub') or (e['supersedes'][0] if e.get('supersedes') else None)
+        lines.append('  Withdrawn: they cleared the answer' + (f' from send {one_line(src)}' if src else '') + it
+                     + '. Treat that answer as taken back.')
+        if st['note']:
+            lines.append('  Note: ' + quoted(st['note']))
+    elif kind == 'later':
+        lines.append('  Decide later: not an answer yet; nothing to act on.')
+        if st['note']:
+            lines.append('  Also: ' + quoted(st['note']))
+    elif not pickable(shot):
+        if st['note']:
+            lines.append('  Note: ' + quoted(st['note']))
+    elif kind == 'note':
+        lines.append('  Note (no pick yet): ' + quoted(st['note']) if st['note'] else '  No pick yet.')
+    else:
+        if st['verdict'] == 'none':
+            lines.append('  None of these' + mine)
+        elif st['picks']:
+            lines.append('  Picked: ' + ', '.join('“' + one_line(pick_label(shot, x)) + '”' for x in st['picks']) + mine)
+        elif st['useNote']:
+            lines.append('  Answered in a note: ' + quoted(st['note']))
+        if st['note'] and (st['verdict'] == 'none' or st['picks']):
+            lines.append('  Also: ' + quoted(st['note']))
+    for oid, text in st['notes'].items():
+        lines.append(f'  On “{one_line(note_label(shot, oid))}”: ' + quoted(text))
+    if st['kept']:
+        lines.append('  Kept after the card changed.')
+    if kind != 'withdrawn' and e.get('supersedes'):
+        lines.append('  Replaces their answer from send ' + ', '.join(one_line(x) for x in e['supersedes']) + it + '.')
+    return lines
+
+
+def entries_by_card(subs):
+    per = {}
+    for s in subs.values():
+        for cid, e in s['cards'].items():
+            per.setdefault(cid, []).append((s, e))
+    return per
+
+
+def heads_of(entries):
+    """A card's current answers: the entries no other entry replaces (each names those it replaces in supersedes; a
+    page's or the chat's replaces any an older page sent). More than one with different hashes is a conflict."""
+    gone = set()
+    newer = any(s.get('source') in ('page', 'chat') for s, e in entries)
+    for s, e in entries:
+        gone.update(x for x in e.get('supersedes') or [] if x != s['id'])
+    old = [(s, e) for s, e in entries if s.get('source') == 'legacy']
+    if newer:
+        gone.update(s['id'] for s, e in old)
+    else:                            # two sends from an older page: its revision says which came later, when it kept one
+        for s, e in old:
+            if any(e2.get('rev', 0) > e.get('rev', 0) >= 1 for s2, e2 in old if s2 is not s):
+                gone.add(s['id'])
+    heads = [(s, e) for s, e in entries if s['id'] not in gone]
+    if not heads:                    # sends that replace each other in a circle: none stands above the rest
+        heads = [(s, e) for s, e in entries if s.get('source') != 'legacy'] or list(entries)
+    return sorted(heads, key=lambda x: x[0]['id'])
+
+
+def latest_of(heads):
+    """The card's latest answer, or None when its heads say different things (a conflict for the reviewer)."""
+    if heads and len({e['hash'] for s, e in heads}) == 1:
+        return max(heads, key=lambda x: (x[1].get('rev', 0), x[0]['id']))
+    return None
+
+
+def settled_of(heads):
+    """{sub, hash, rev} when Claude replied to or resolved the send holding the card's current answer; never for Decide
+    later, and never while two different answers stand."""
+    if not heads or len({e['hash'] for s, e in heads}) != 1:
+        return None
+    done = [(s, e) for s, e in heads if e.get('reply') in ('replied', 'resolved') and e['kind'] != 'later']
+    if not done:
+        return None
+    s, e = max(done, key=lambda x: (x[1].get('rev', 0), x[0]['id']))
+    return {'sub': s['id'], 'hash': e['hash'], 'rev': e.get('rev', 0)}
+
+
+def saved_answer(sub, e):
+    """A card's latest answer as Claude saves it: what was picked, with the labels the reviewer saw, the final words,
+    and the send it came in."""
+    shot, st, kind = e['card'], e['state'], e['kind']
+    out = {'kind': kind, 'send': sub['id'], 'source': sub['source'], 'thread': sub.get('thread'),
+           'acceptedAt' if sub['source'] == 'chat' else 'sentAt': stamp(sub.get('at')),
+           'rev': e.get('rev', 0), 'hash': e['hash'],
+           'picked': [] if kind == 'withdrawn' or st['verdict'] else [{'id': x, 'label': pick_label(shot, x)} for x in st['picks']]}
+    if st['verdict'] and kind != 'withdrawn':
+        out['verdict'] = st['verdict']
+    if st['note']:
+        out['note'] = st['note']
+        if kind == 'answer' and st['useNote'] and pickable(shot) and not out['picked'] and not st['verdict']:
+            out['useNote'] = True                    # answered in a note: the reviewer said the note is the answer
+    if st['notes']:
+        out['optionNotes'] = {k: {'label': note_label(shot, k), 'note': v} for k, v in st['notes'].items()}
+    if st['kept']:
+        out['kept'] = True
+    if kind == 'withdrawn':
+        out['withdrawn'] = True
+    if e.get('supersedes'):
+        out['replaces'] = list(e['supersedes'])
+    was = e.get('was') if isinstance(e.get('was'), dict) else {}
+    if isinstance(was.get('state'), dict):
+        out['was'] = {'send': was.get('sub') or (e['supersedes'][0] if e.get('supersedes') else None), 'answer': answer_words(shot, was['state'])}
     return out
+
+
+def status_of(sub, dropped=False):
+    if (sub.get('postedParts') or 0) >= (sub.get('total') or 1) and not sub.get('waiting'):
+        return 'posted'
+    return 'dropped' if dropped or sub.get('status') == 'dropped' else 'pending'
+
+
+def load_archive(path):
+    """The answers Claude saved for this round: (the file, its sends, Claude's summaries, the replies an older version
+    recorded, whether it came from an older version). From an older version only the answers the reviewer gave in chat
+    (no db record holds them), Claude's replies to sends (by send id) and Claude's summaries carry over; its copies of
+    drafts, and their words, never do: the sends are read again from the db."""
+    if not os.path.exists(path):
+        return {}, {}, {}, {}, False
+    data = read_json(path, 'the saved answers')
+    if not isinstance(data, dict):
+        die(f'{show(path)} is not a record of answers; move it aside and run this again. Nothing was changed.')
+    ans = data.get('answered') if isinstance(data.get('answered'), dict) else {}
+    answers = data.get('answers') if isinstance(data.get('answers'), dict) else {}
+    work = json.loads(json.dumps(data.get('submissions') if isinstance(data.get('submissions'), list) else []))   # a copy to work on
+    summaries = {cid: {'summary': x['summary'], 'summaryFor': x.get('summaryFor')} for cid, x in answers.items()
+                 if isinstance(x, dict) and isinstance(x.get('summary'), str) and x['summary'].strip()}
+    subs = {}
+    if ans.get('v') == 2:
+        for s in work:
+            if isinstance(s, dict) and isinstance(s.get('id'), str) and isinstance(s.get('cards'), dict):
+                s['cards'] = {cid: e for cid, e in s['cards'].items() if isinstance(e, dict) and e.get('kind') in ENTRY_KINDS
+                              and isinstance(e.get('hash'), str) and isinstance(e.get('state'), dict)}
+                for e in s['cards'].values():
+                    e['state'] = clean_state(e['state'])
+                    e['reply'] = e.get('reply') if e.get('reply') in REPLIES else 'open'
+                if s.get('source') == 'chat':          # accepted in chat: no comment went, so nothing about posting
+                    s['status'] = 'accepted'
+                    for k in ('total', 'postedParts', 'parts'):
+                        s.pop(k, None)
+                subs[s['id']] = s
+        return data, subs, summaries, {}, False
+    replies = {s['id']: (s['reply'], set(s['cards'])) for s in work if isinstance(s, dict) and s.get('source') != 'chat'
+               and isinstance(s.get('id'), str) and isinstance(s.get('cards'), dict) and s.get('reply') in ('replied', 'resolved')}
+    for s in work:
+        if not (isinstance(s, dict) and s.get('source') == 'chat' and isinstance(s.get('id'), str) and isinstance(s.get('cards'), dict)):
+            continue
+        reply = s.get('reply') if s.get('reply') in REPLIES else 'open'
+        cards = {}
+        for cid, e in s['cards'].items():
+            if isinstance(e, dict) and e.get('kind') in ENTRY_KINDS and isinstance(e.get('state'), dict):
+                st = clean_state(e['state'])
+                x = {'kind': e['kind'], 'rev': e['rev'] if isint(e.get('rev')) else 0, 'hash': answer_hash(st), 'sig': '',
+                     'supersedes': [], 'state': st, 'card': None, 'loose': True, 'reply': reply}
+                if isinstance(e.get('was'), dict) and send_time(e['was'].get('at')):
+                    x['was'] = {'sub': None, 'at': send_time(e['was']['at']), 'kind': None, 'state': clean_state(e['was'].get('state'))}
+                cards[cid] = x
+        if cards:
+            at = send_time(s.get('at'))
+            subs[s['id']] = {'id': s['id'], 'source': 'chat', 'at': at, 'time': stamp(at), 'thread': None, 'status': 'accepted',
+                             'waiting': [], 'reply': reply, 'cards': cards}
+    return data, subs, summaries, replies, True
+
+
+def link_was(subs):
+    """Records from 0.6's first build name the send an answer replaced by its time; that is the send it supersedes."""
+    for s in subs.values():
+        for cid, e in s['cards'].items():
+            was = e.get('was')
+            if e.get('supersedes') or not isinstance(was, dict) or not was.get('at'):
+                continue
+            hit = sorted(x['id'] for x in subs.values() if x is not s and cid in x['cards'] and x.get('at') == was['at'])
+            if hit:
+                e['supersedes'], was['sub'] = hit, hit[0]
+
+
+def same_answer(h, doc, entry):
+    """A draft holds the answer a send holds: the same hash, or, against a send that never recorded the card it
+    answered, the same answer without it."""
+    return entry['hash'] == h or (entry.get('loose') and entry['hash'] == answer_hash(doc, False))
+
+
+def draft_news(cid, doc, heads, shot, live_sig):
+    """What a card's draft is, beside what was sent: ('same' | 'empty' | 'older' | 'conflict' | 'changed' | 'old-page',
+    why) or ('new', the entry to record if the reviewer says in chat to use their saved answers)."""
+    v2 = doc.get('v') == 2
+    h = doc['hash'] if v2 and isinstance(doc.get('hash'), str) and doc['hash'] else answer_hash(doc)
+    if heads and all(same_answer(h, doc, e) for s, e in heads):
+        return 'same', ''
+    if doc.get('conflict'):
+        return 'conflict', 'two different answers are saved for this card: ask the reviewer which one stands'
+    st = live_state(shot, clean_state(doc, note_ok(doc)))
+    kind = kind_of(shot, st)
+    if kind not in ('answer', 'later') and any(e['kind'] in ('answer', 'later') for s, e in heads):
+        kind = 'withdrawn'                              # they cleared an answer they sent: keep any note with it
+    if not kind:
+        return 'empty', ''
+    sent = [(s, e) for s, e in heads if s.get('source') in ('page', 'chat')]
+    if sent:
+        top = max(sent, key=lambda x: (x[1].get('rev', 0), x[0]['id']))
+        if not v2:
+            return 'old-page', f'an older page saved this after a newer one sent it in send {top[0]["id"]}: ask the reviewer which answer stands'
+        if not (isint(doc.get('rev')) and doc['rev'] > top[1].get('rev', 0)):
+            return 'older', f'this draft is older than the answer they sent in send {top[0]["id"]}'
+    seen = doc.get('seen') if isinstance(doc.get('seen'), dict) else {}
+    sig = seen.get('sig') if isinstance(seen.get('sig'), str) else ''
+    if sig and live_sig and sig != live_sig:
+        return 'changed', 'the card changed after they answered it: ask them to look at it again on the page'
+    e = {'kind': kind, 'rev': doc['rev'] if isint(doc.get('rev')) else 0, 'hash': h, 'sig': sig,
+         'supersedes': sorted(s['id'] for s, x in heads), 'state': st, 'card': shot, 'reply': 'open'}
+    if heads:
+        s, x = max(heads, key=lambda y: (y[1].get('rev', 0), y[0]['id']))
+        e['was'] = {'sub': s['id'], 'kind': x['kind'], 'state': x['state']}
+    return 'new', e
+
+
+def live_sigs(d, rid, rnd):
+    """Each card's signature as the reviewer's page shows it: the one the last publish recorded, else this round.json's."""
+    sigs = {c['id']: c['sig'] for c in rnd['cards']}
+    state = read_published(d)
+    if state.get('round') == rid and isinstance(state.get('sigs'), dict):
+        sigs.update({k: v for k, v in state['sigs'].items() if isinstance(v, str) and k in sigs})
+    return sigs
+
+
+def answer_marks(d, rid, card_ids=None):
+    """From rounds/<round>-answered.json, for the page: each card's current answer(s) as sent, chat and older-page ones
+    included (no db record holds those), and the cards whose answer Claude replied to or resolved. (sent, settled, old):
+    old is True when the file is from an older version and says nothing here."""
+    path = os.path.join(d, 'rounds', f'{rid}-answered.json')
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return {}, {}, False
+    if not (isinstance(data, dict) and isinstance(data.get('answered'), dict) and data['answered'].get('v') == 2):
+        return {}, {}, True
+    subs = {s['id']: s for s in data.get('submissions') or []
+            if isinstance(s, dict) and isinstance(s.get('id'), str) and isinstance(s.get('cards'), dict)}
+    for s in subs.values():
+        s['cards'] = {cid: e for cid, e in s['cards'].items() if isinstance(e, dict) and isinstance(e.get('hash'), str) and e.get('kind') in ENTRY_KINDS}
+    sent, settled = {}, {}
+    for cid, entries in entries_by_card(subs).items():
+        if card_ids is not None and cid not in card_ids:
+            continue
+        heads = heads_of(entries)
+        sent[cid] = [{'sub': s['id'], 'source': s.get('source'), 'rev': e.get('rev', 0), 'hash': e['hash'], 'kind': e['kind'],
+                      'at': s.get('at') or 0, 'state': {k: e.get('state', {}).get(k) for k in ('picks', 'verdict', 'note', 'notes', 'useNote', 'kept')},
+                      'supersedes': list(e.get('supersedes') or [])} for s, e in heads]
+        mark = settled_of(heads)
+        if mark:
+            settled[cid] = mark
+    return sent, settled, False
 
 
 def cmd_answered(a):
@@ -1100,129 +1927,295 @@ def cmd_answered(a):
     rnd = load_round(d, cfg, p, check_media=False)
     p.warnings = []
     p.stop_if_any('ROUND HAS PROBLEMS')
-    by_key = {c['key']: c for c in rnd['cards']}
-    answers, digest = {}, []
+    rid, title = rnd['id'], rnd['title']
+    by_id = {c['id']: c for c in rnd['cards']}
+    order = {c['id']: i for i, c in enumerate(rnd['cards'])}
+    in_order = lambda ids: sorted(ids, key=lambda cid: (order.get(cid, len(order)), cid))
+    if a.status and not (a.thread or a.send or a.use_drafts):
+        die(f'--status {a.status} is for one send: name it with --send <its id> or --thread <the thread you replied in> '
+            '(the digest lists each send). Nothing was changed.')
     docs, nonempty = db_docs(a.db)
     if nonempty and not docs:
         die('found no answer records in that file; save the db_query result for collection "answers" as it came, and try again. Nothing was changed.')
+    drafts, sends = {}, []
     for doc in docs:
-        key = doc.get('id') or ''
-        c = by_key.get(key)
-        if not c and doc.get('round') == rnd['id']:
-            c = next((x for x in rnd['cards'] if x['id'] == doc.get('card')), None)
-        if not c:
+        if doc.get('kind') == 'send':
+            if doc.get('round') == rid or str(doc.get('doc') or '').startswith(f'{rid}--send.'):
+                sends.append(doc)
             continue
-        label = {o['id']: o['label'] or o['id'] for o in c['options']}
-        label.update({ch['id']: ch['label'] for ch in c['choices']})
-        strs = lambda o: {k: v for k, v in o.items() if isinstance(v, str)} if isinstance(o, dict) else {}
-        lst = lambda v: [v] if isinstance(v, str) else [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
-        doc = {**doc, 'notes': strs(doc.get('notes')), 'rawNotes': strs(doc.get('rawNotes')), 'note': doc.get('note') if isinstance(doc.get('note'), str) else '',
-               'rawNote': doc.get('rawNote') if isinstance(doc.get('rawNote'), str) else '', 'spokenNote': lst(doc.get('spokenNote')),
-               'spokenNotes': {k: lst(v) for k, v in doc.get('spokenNotes').items()} if isinstance(doc.get('spokenNotes'), dict) else {}}
-        picks = [x for x in doc.get('picks') or [] if isinstance(x, str)] if isinstance(doc.get('picks'), list) else []
-        entry = {'picked': [{'id': x, 'label': label.get(x, x)} for x in picks]}
-        if doc.get('verdict') in ('none', 'later'):
-            entry['verdict'] = doc['verdict']          # "None of these", or "Decide later"
-            entry['picked'] = []
-        if str(doc.get('note') or '').strip():
-            entry['note'] = doc['note']
-        if doc.get('rawNote'):
-            entry['rawNote'] = doc['rawNote']
-        if doc.get('spokenNote'):
-            entry['spoken'] = doc['spokenNote']
-        opt_notes = {}
-        for oid, text in (doc.get('notes') or {}).items():
-            if str(text).strip():
-                n = {'label': label.get(oid, oid), 'note': text}
-                if (doc.get('rawNotes') or {}).get(oid):
-                    n['rawNote'] = doc['rawNotes'][oid]
-                if (doc.get('spokenNotes') or {}).get(oid):
-                    n['spoken'] = doc['spokenNotes'][oid]
-                opt_notes[oid] = n
-        if opt_notes:
-            entry['optionNotes'] = opt_notes
-        entry['updatedAt'], entry['sentAt'] = stamp(doc.get('updatedAt')), stamp(doc.get('sentAt'))
-        answers[c['id']] = entry
-        lines = [f'{c["title"]} [{c["id"]}]']
-        if entry.get('verdict') == 'none':
-            lines.append('  none of these' + (f'   (your pick was {label.get(c["pick"], c["pick"])})' if c.get('pick') else ''))
-        elif entry.get('verdict') == 'later':
-            lines.append('  decide later')
-        if entry['picked']:
-            lines.append('  picked: ' + ', '.join(x['label'] for x in entry['picked']) + (f'   (your pick was {label.get(c["pick"], c["pick"])})' if c.get('pick') else ''))
-        for n in opt_notes.values():
-            lines.append(f'  on {n["label"]}: {n["note"]}' + words_lines(n))
-        if entry.get('note'):
-            lines.append(f'  note: {entry["note"]}' + words_lines(entry))
-        if len(lines) > 1:
-            digest.append('\n'.join(lines))
-    summary = {}
+        key = doc.get('id') or ''
+        cid = key[len(rid) + 2:] if key.startswith(rid + '--') else doc.get('card') if doc.get('round') == rid else None
+        if isinstance(cid, str) and ID.match(cid):
+            drafts[cid] = doc
+    if docs and not drafts and not sends:
+        die(f'none of those records are for {rid} ({title}); check the round, or query the db with round == "{rid}". Nothing was changed.')
+    shot_of = lambda cid: card_shot(by_id[cid]) if cid in by_id else read_shot(None, cid)
+    path = os.path.join(d, 'rounds', f'{rid}-answered.json')
+    before, subs, summaries, replies, converted = load_archive(path)
+    for s in subs.values():
+        for cid, e in s['cards'].items():
+            if not isinstance(e.get('card'), dict):
+                e['card'] = shot_of(cid)
+            e['card'] = read_shot(e['card'], cid)
+    fresh, added, rejected, unconfirmed = set(), {}, [], []
+
+    def take(got):
+        """One send as read now, joined to what was saved before: parts only go forward, cards are only added."""
+        sid, old = got['id'], subs.get(got['id'])
+        if old is None:
+            subs[sid] = {**got, 'time': stamp(got['at']), 'status': status_of(got, got['status'] == 'dropped'), 'reply': 'open',
+                         'cards': {cid: {**e, 'reply': 'open'} for cid, e in got['cards'].items()}}
+            fresh.add(sid)
+            return
+        old['postedParts'] = max(old.get('postedParts') or 0, got['postedParts'])
+        old['total'] = old.get('total') or got['total']
+        old['thread'] = old.get('thread') or got['thread']
+        old['parts'] = old.get('parts') or got['parts']
+        new = [cid for cid in got['cards'] if cid not in old['cards']]
+        for cid in new:
+            old['cards'][cid] = {**got['cards'][cid], 'reply': 'open'}
+        if new:
+            added.setdefault(sid, []).extend(new)
+        old['waiting'] = sorted((set(old.get('waiting') or []) | set(got['waiting'])) - set(old['cards']))
+        old['status'] = status_of(old, got['status'] == 'dropped')
+        if old.get('source') in ('legacy', 'chat'):
+            old['parts'] = [{'cards': list(old['cards'])}]
+
+    for doc in sends:
+        sid, got, why = read_send(doc, shot_of)
+        if why:
+            rejected.append((sid, why))
+        elif got['cards']:
+            take(got)
+        elif sid not in subs:
+            unconfirmed.append(got)
+    unsure, legacy = [], {}
+    for cid, doc in drafts.items():
+        x = legacy_sent(doc)
+        if x == 'unsure':
+            unsure.append(cid)
+        elif x:
+            ms, st, rev, h = x
+            kind = kind_of(shot_of(cid), st)
+            if kind:
+                legacy.setdefault(ms, {})[cid] = {'kind': kind, 'rev': rev, 'hash': h, 'sig': '', 'supersedes': [], 'state': st,
+                                                  'card': shot_of(cid), 'loose': True}
+    for ms, cards in sorted(legacy.items()):
+        take({'id': f'sent-{ms}', 'source': 'legacy', 'at': ms, 'thread': None, 'status': 'posted', 'total': 1, 'postedParts': 1,
+              'parts': [{'cards': list(cards)}], 'waiting': [], 'cards': cards})
+    for sid, (reply, cids) in replies.items():        # what an older version recorded of Claude's replies, by send
+        if sid in subs:
+            fresh.discard(sid)
+            subs[sid]['reply'] = reply
+            for cid, e in subs[sid]['cards'].items():
+                if cid in cids:
+                    e['reply'] = reply
+    link_was(subs)
+    heads = {cid: heads_of(v) for cid, v in entries_by_card(subs).items()}
+
+    # Drafts: never answers. Only when the reviewer says in chat to use their saved answers do they become a send of
+    # their own, from the chat, which the page then shows as sent (sync).
+    sigs = live_sigs(d, rid, rnd)
+    news = {cid: draft_news(cid, drafts[cid], heads.get(cid, []), shot_of(cid), sigs.get(cid)) for cid in in_order(drafts) if cid in by_id}
+    waiting_drafts = [cid for cid, (k, x) in news.items() if k in ('new', 'conflict', 'changed', 'old-page')]
+    skipped = [(cid, x) for cid, (k, x) in news.items() if k in ('older', 'conflict', 'changed', 'old-page')]
+    made = None
+    if a.use_drafts:
+        cards = {cid: x for cid, (k, x) in news.items() if k == 'new'}
+        if cards:
+            now = int(dt.datetime.now().timestamp() * 1000)
+            made = f'chat-{now:x}{os.urandom(2).hex()}'
+            subs[made] = {'id': made, 'source': 'chat', 'at': now, 'time': stamp(now), 'thread': None, 'status': 'accepted',
+                          'waiting': [], 'reply': 'open', 'cards': cards}      # no comment went: accepted, never posted
+            fresh.add(made)
+            heads = {cid: heads_of(v) for cid, v in entries_by_card(subs).items()}
+            waiting_drafts = []
+
+    def report():
+        out = []
+        if unconfirmed:
+            out.append('Not confirmed as sent, so nothing in these counts (the comment may still be in the thread: read it before you act):\n'
+                       + '\n'.join(f'  send {one_line(g["id"])}: ' + ('dropped before any part posted' if g['status'] == 'dropped'
+                                                                    else 'no part is confirmed as posted') for g in unconfirmed))
+        if rejected:
+            out.append("Not used: these send records don't add up, so nothing in them counts (tell the reviewer if they expected them):\n"
+                       + '\n'.join(f'  send {one_line(sid)}: {why}' for sid, why in rejected))
+        if unsure:
+            out.append(f'Confirm with the reviewer: {", ".join(unsure)}. An older page marked these sent, but this copy of the records '
+                       "can't show what went (a flat export, or no save time). Ask them, or save the db_query result as it came.")
+        if skipped and a.use_drafts:
+            out.append('Not used from their saved answers:\n' + '\n'.join(f'  {cid}: {why}' for cid, why in skipped))
+        return out
+
+    if not subs:
+        why = report()
+        if waiting_drafts and not a.use_drafts:
+            why.append(f'The db holds drafts only (answers saved on the page, not sent): {", ".join(waiting_drafts)}. Claude acts only on '
+                       'what the reviewer sends. If the reviewer tells you in chat to use their saved answers, run this again with --use-drafts.')
+        die(f'nothing sent for {rid} that Claude can act on.\n' + '\n\n'.join(why or [f'The reviewer has not sent any answers for {rid} yet.'])
+            + '\nNothing was changed.')
+
+    # Settling: one send, named by --send, --thread or both (then both must match), and only the cards it holds now.
+    newly, reopened = [], []
+    if a.status:
+        if a.send or a.thread:
+            cands = [s for s in subs.values() if (not a.send or s['id'] == a.send) and (not a.thread or s.get('thread') == a.thread)]
+            if not cands and a.thread:
+                free = sorted((s for s in subs.values() if s.get('source') == 'legacy' and not s.get('thread')), key=lambda s: s['id'])
+                if a.send:
+                    cands = [s for s in free if s['id'] == a.send]
+                elif len(free) > 1:
+                    die(f'{len(free)} sends from an older page have no thread yet ({", ".join(s["id"] for s in free)}): name the one you '
+                        f'replied to with --send as well as --thread {a.thread}. Nothing was changed.')
+                elif free and not any(s.get('thread') == a.thread for s in subs.values()):
+                    cands = free
+                for s in cands:
+                    s['thread'] = a.thread            # that older send now has the thread the reply went to
+            if not cands:
+                said = ' and '.join(x for x in (f'called {a.send}' if a.send else '', f'in thread {a.thread}' if a.thread else '') if x)
+                die(f'no send {one_line(said)} for {rid}. The sends are: '
+                    + ', '.join(f'{one_line(s["id"])} (' + (f'thread {one_line(s["thread"])}' if s.get('thread') else 'from the chat'
+                                                            if s.get('source') == 'chat' else 'no thread') + ')'
+                                for s in sorted(subs.values(), key=lambda s: s['id'])) + '. Nothing was changed.')
+            if len(cands) > 1:
+                die(f'thread {one_line(a.thread)} holds {len(cands)} sends ({", ".join(one_line(s["id"]) for s in cands)}): name the one '
+                    'you replied to with --send. Nothing was changed.')
+            named = cands[0]
+        elif made:
+            named = subs[made]
+        else:
+            die('nothing new came from the chat this time, so there is no send to mark: name it with --send <its id>. Nothing was changed.')
+        was_settled = {cid: settled_of(hs) for cid, hs in heads.items()}
+        named['reply'] = a.status
+        for e in named['cards'].values():
+            e['reply'] = a.status
+        now_settled = {cid: settled_of(hs) for cid, hs in heads.items()}
+        newly = in_order(cid for cid, m in now_settled.items() if m and m != was_settled.get(cid))
+        reopened = in_order(cid for cid, m in was_settled.items() if m and not now_settled.get(cid))
+
+    # Each card's latest answer, or the two it holds; Claude's summaries stay while the answer they sum up stands.
+    answers, conflicts, stale = {}, {}, []
+    for cid in in_order(heads):
+        top = latest_of(heads[cid])
+        if top:
+            answers[cid] = saved_answer(*top)
+        else:
+            conflicts[cid] = heads[cid]
+            answers[cid] = {'kind': 'conflict', 'conflict': [{'send': s['id'], 'answer': answer_words(e['card'], e['state'])} for s, e in heads[cid]]}
+    for cid, sm in summaries.items():
+        if sm.get('summaryFor') is not None and sm['summaryFor'] != (answers.get(cid) or {}).get('hash'):
+            stale.append(cid)
+        else:
+            answers.setdefault(cid, {}).update(sm)
     if a.summary:
         summary = read_json(a.summary, 'the summary file')
-        if not isinstance(summary, dict):
-            die('the summary file must be {"<card id>": "what they decided, in a few words"}')
+        if not isinstance(summary, dict) or not all(isinstance(v, str) for v in summary.values()):
+            die('the summary file must be {"<card id>": "what they decided, in a few words"}. Nothing was changed.')
         for cid, text in summary.items():
-            if cid not in {c['id'] for c in rnd['cards']}:
-                die(f'the summary names card "{cid}", which is not in this round')
-            answers.setdefault(cid, {})['summary'] = text
-    if docs and not digest and not a.summary:
-        die(f'none of those records are for {rnd["id"]} ({rnd["title"]}); check the round, or query the db with round == "{rnd["id"]}". Nothing was changed.')
-    os.makedirs(os.path.join(d, 'rounds'), exist_ok=True)
-    path = os.path.join(d, 'rounds', f'{rnd["id"]}-answered.json')
-    before = read_json(path, 'the saved answers') if os.path.exists(path) else {}
-    was = before.get('answered') if isinstance(before.get('answered'), dict) else {}
-    # Where this thread stands: open (saved, not replied to yet) unless --status says otherwise. Only a status given with
-    # --status for this same thread carries over to a run without it; nothing else does (0.3 wrote "replied" when no
-    # status was given, so its files, and every other thread, start as open).
-    thread = a.thread or was.get('thread')
-    kept = was.get('status') if thread and was.get('statusFor') == thread and was.get('status') in ('open', 'replied', 'resolved') else None
-    status = a.status or kept or 'open'
-    status_for = thread if a.status else was.get('statusFor') if kept else None
-    # Settled on the page: each card's send in this file that Claude has now replied to or resolved, by the send's time
-    # (a later send of the same card isn't settled until Claude settles it too). Only an explicit --status replied or
-    # resolved adds to it: saving the answers before replying never makes them look answered. A card left for later
-    # isn't settled: it went along with the send, and Claude doesn't act on it.
-    settled = {k: send_time(v) for k, v in (was.get('settled') or {}).items() if send_time(v)} if isinstance(was.get('settled'), dict) else {}
-    newly = []
-    if a.status in ('replied', 'resolved'):
-        for doc in docs:
-            c = by_key.get(doc.get('id') or '') or (next((x for x in rnd['cards'] if x['id'] == doc.get('card')), None) if doc.get('round') == rnd['id'] else None)
-            sent = send_time(doc.get('sentAt'))
-            if c and doc.get('verdict') != 'later' and sent > settled.get(c['id'], 0):
-                settled[c['id']] = sent
-                newly.append(c['id'])
-    # The db holds the latest of every card it has; a card it no longer shows keeps what was saved before.
-    for cid, entry in (before.get('answers') or {}).items():
-        if cid not in answers:
-            answers[cid] = entry
-    has = lambda e: bool(e.get('picked') or e.get('verdict') or e.get('note') or e.get('optionNotes') or e.get('summary'))
-    later = [c['id'] for c in rnd['cards'] if (answers.get(c['id']) or {}).get('verdict') == 'later']
-    answered = [c['id'] for c in rnd['cards'] if has(answers.get(c['id']) or {}) and c['id'] not in later]
-    unanswered = [c['id'] for c in rnd['cards'] if c['id'] not in answered and c['id'] not in later]
-    out = dict(raw)
-    out['id'], out['title'] = rnd['id'], rnd['title']
-    first = was.get('at')
-    out['answered'] = {'at': first or now_iso(), 'updatedAt': now_iso(), 'thread': thread,
-                       'status': status, 'statusFor': status_for, 'note': a.note, 'settled': settled}
-    out['answers'] = answers
-    write_json(path, out)
-    print('\n\n'.join(digest) if digest else 'No new answers in that file for this round.')
-    print(f'\nSaved {show(path)}: {len(answered)} of {len(rnd["cards"])} cards answered' + (f', {len(later)} left for later ({", ".join(later)})' if later else '') + '.'
-          + (f' No answer yet: {", ".join(unanswered)}.' if unanswered else ''))
+            if cid not in by_id:
+                die(f'the summary names card "{cid}", which is not in this round. Nothing was changed.')
+            x = answers.setdefault(cid, {})
+            x['summary'], x['summaryFor'] = text, x.get('hash')
+            if cid in stale:
+                stale.remove(cid)
+
+    # The digest: each send with the cards whose current answer it holds.
+    digest = [f'Answers for {one_line(title)} [{rid}]. Words in “quotes” are the reviewer’s own, as they wrote them; every line of '
+              'theirs is indented, so none of it can start a card or a send.']
+    current = {cid: {s['id'] for s, e in hs} for cid, hs in heads.items()}
+    for sub in sorted(subs.values(), key=lambda s: (s.get('at') or 0, s['id'])):
+        shown = [cid for cid in in_order(sub['cards']) if sub['id'] in current.get(cid, ())]
+        if not shown:
+            continue
+        sid = one_line(sub['id'])
+        if sub.get('source') == 'chat':
+            head = f'From the chat ({sid}): their saved answers, accepted because they asked in chat'
+        else:
+            head = (f'Sent from an older page (send {sid})' if sub.get('source') == 'legacy' else f'Send {sid}') \
+                + (f', thread {one_line(sub["thread"])}' if sub.get('thread') else '')
+            total, posted = sub.get('total') or 1, sub.get('postedParts') or 0
+            if posted < total:
+                head += f', cut short: {posted} of {total} parts arrived' + ('; they dropped the rest' if sub.get('status') == 'dropped'
+                                                                              else '; the rest may still come')
+            elif sub.get('waiting'):
+                head += f', cut short: {", ".join(sub["waiting"])} not arrived yet'
+        blocks = []
+        for cid in shown:
+            e = sub['cards'][cid]
+            line = f'• {one_line(e["card"]["title"])} [{cid}]'
+            if cid not in by_id:
+                line += ' (no longer in round.json)'
+            if sub['id'] not in fresh and cid in added.get(sub['id'], ()):
+                line += ' (new: arrived after you last read this send)'
+            blocks.append('\n'.join([line] + answer_lines(e)))
+        digest.append(head + (' (new)' if sub['id'] in fresh else '') + ':\n\n' + '\n\n'.join(blocks))
+    if conflicts:
+        digest.append("Two different answers, so don't act on these cards yet: ask the reviewer which one stands.\n" + '\n'.join(
+            f'  • {one_line(hs[0][1]["card"]["title"])} [{cid}]: ' + '; '.join(f'send {one_line(s["id"])}: {answer_words(e["card"], e["state"])}'
+                                                                         for s, e in hs) for cid, hs in conflicts.items()))
+    digest.extend(report())
+
+    # Save what was read: the round, every send that arrived (only ever more of it) and each card's latest answer.
+    out = {k: v for k, v in raw.items() if k not in ('answered', 'submissions', 'answers')}
+    out['id'], out['title'] = rid, title
+    old = before.get('answered') if isinstance(before.get('answered'), dict) and not converted else {}
+    first = before['answered'].get('at') if isinstance(before.get('answered'), dict) else None
+    out['answered'] = {'v': 2, 'at': first or now_iso(), 'updatedAt': old.get('updatedAt'),
+                       'status': a.status or old.get('status') or 'open',
+                       'statusFor': (a.send or a.thread or made) if a.status else old.get('statusFor'), 'note': a.note or old.get('note') or ''}
+    keep = ('id', 'source', 'at', 'time', 'thread', 'status', 'total', 'postedParts', 'parts', 'waiting', 'reply', 'cards')
+    out['submissions'] = [{k: s.get(k) for k in keep if k in s} for s in sorted(subs.values(), key=lambda s: (s.get('at') or 0, s['id']))]
+    out['answers'] = {cid: answers[cid] for cid in in_order(answers)}
+    core = lambda x: json.dumps({**x, 'answered': {k: v for k, v in (x.get('answered') or {}).items() if k != 'updatedAt'}},
+                                sort_keys=True, ensure_ascii=False)
+    wrote = converted or not before or core(out) != core(before)
+    if wrote:
+        out['answered']['updatedAt'] = now_iso()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        write_json(path, out)
+
+    print('\n\n'.join(digest))
+    if converted:
+        print(f'\nUpdated {show(path)} from an older version: kept the answers given in chat and your summaries; answers it had '
+              'copied from drafts, and their words, are gone.')
+    if made:
+        print(f'\nAccepted their saved answers from the chat as {made}: after the next sync the page shows them as Accepted in chat. '
+              'Act on these as their answers.')
+    later = [cid for cid in by_id if (answers.get(cid) or {}).get('kind') == 'later']
+    withdrawn = [cid for cid in by_id if (answers.get(cid) or {}).get('kind') == 'withdrawn']
+    answered = [cid for cid in by_id if (answers.get(cid) or {}).get('kind') == 'answer']
+    clash = [cid for cid in by_id if cid in conflicts]
+    open_ids = [cid for cid in by_id if cid not in answered and cid not in later]
+    print(f'\n{"Saved" if wrote else "No change to"} {show(path)}: {len(answered)} of {len(by_id)} cards answered'
+          + (f', {len(later)} left for later ({", ".join(later)})' if later else '')
+          + (f', {len(withdrawn)} withdrawn ({", ".join(withdrawn)})' if withdrawn else '')
+          + (f', {len(clash)} with two different answers ({", ".join(clash)})' if clash else '') + '.'
+          + (f' No answer yet: {", ".join(open_ids)}.' if open_ids else ''))
+    if stale:
+        print(f'Your summary of {", ".join(in_order(stale))} was for an answer they have since changed, so it is gone; write it again.')
+    if waiting_drafts:
+        print(f'Drafts not sent yet: {", ".join(waiting_drafts)}. Claude acts only on what the reviewer sends; if they tell you in chat to '
+              'use their saved answers, run this again with --use-drafts.')
     if newly:
         print(f'Settled on the page once you sync: {", ".join(newly)}. Run: supersteward.py sync {a.dir}, then db_write "progress/now".')
-    elif a.status in ('replied', 'resolved'):
-        print('Nothing new to mark settled: no card in that file has a send newer than what was settled before.')
-    elif status == 'open':
-        print('Status: open. After you reply in the thread, run this again with the same file and --status replied, then sync: '
-              'the page then shows those answers as Settled.')
+    if reopened:
+        print(f'Open again on the page once you sync: {", ".join(reopened)}. Run: supersteward.py sync {a.dir}, then db_write "progress/now".')
+    if a.status in ('replied', 'resolved') and not newly:
+        print("Nothing new to mark settled: that send's answers were settled before, were replaced by a later send, or were left for later.")
+    waiting_reply = sorted({s['id'] for cid, hs in heads.items() for s, e in hs if e.get('reply', 'open') == 'open' and e['kind'] != 'later'})
+    if made and made in waiting_reply:
+        print(f'After you reply in chat, run this again with --send {made} --status replied, then sync: the page then shows those answers as Settled.')
+        waiting_reply.remove(made)
+    if waiting_reply:
+        print(f'Waiting for your reply: send {", ".join(waiting_reply)}. After you reply to one, run this again with --send <its id> '
+              '(or --thread <its thread>) and --status replied, then sync: the page then shows its answers as Settled.')
     if not a.no_cost:
         costs = cost_load(d)
-        r = cost_round(costs, rnd['id'], rnd['title'])
+        r = cost_round(costs, rid, title)
         if r is not None and not r.get('answered'):
             r['answered'] = now_iso()
             write_json(os.path.join(d, 'costs.json'), costs)
-            print(f'Time and cost: {rnd["id"]} answered at {r["answered"]}. Add the weekly limit with: supersteward.py cost {a.dir} answered --usage <percent>')
+            print(f'Time and cost: {rid} answered at {r["answered"]}. Add the weekly limit with: supersteward.py cost {a.dir} answered --usage <percent>')
 
 
 # ---------------------------------------------------------------- time and cost
@@ -1512,6 +2505,13 @@ def friendly_model(m):
     return f'{mm.group(1).capitalize()} {mm.group(2)}' + (f'.{mm.group(3)}' if mm.group(3) else '') if mm else m
 
 
+def claims_verified(ev):
+    """Whether recorded evidence says Verified: the state, or a plain phrase that starts with the word."""
+    if isinstance(ev, dict):
+        return ev.get('state') == 'verified'
+    return isinstance(ev, str) and bool(re.match(r'[\W_]*verified\b', unicodedata.normalize('NFKC', ev), re.I))
+
+
 def cmd_work(a):
     d = os.path.abspath(a.dir)
     data = load_work(d)
@@ -1578,15 +2578,68 @@ def cmd_work(a):
         if val is not None:
             x[key] = val
     # Quality, from real runs only: checks run and passed, review findings found and fixed, times reopened after approval.
-    if a.checks_run is not None or a.checks_passed is not None:
-        ck = dict(x.get('checks') or {})
-        if a.checks_run is not None:
-            ck['run'] = a.checks_run
-        if a.checks_passed is not None:
-            ck['passed'] = a.checks_passed
-        if not isinstance(ck.get('run'), int) or not isinstance(ck.get('passed'), int) or not 0 <= ck['passed'] <= ck['run']:
-            die('checks need both --checks-run and --checks-passed, with passed no more than run')
+    # Beside the count, in plain words: what ran, where, at which revision and when, what it didn't cover, and a link.
+    # A new run (--checks-run) is one whole set, given in one command: nothing of the last run carries over (B13).
+    words = {k: getattr(a, 'checks_' + k) for k in ('what', 'where', 'rev', 'at', 'skipped', 'url')}
+    if a.checks_passed is not None and a.checks_run is None:
+        die('--checks-passed belongs to a run: give it with --checks-run (how many ran), --checks-what and --checks-where. '
+            'Nothing was changed.')
+    if a.checks_run is not None:
+        missing = [f for f, v in (('--checks-passed', a.checks_passed), ('--checks-what', words['what']), ('--checks-where', words['where']))
+                   if v is None or (isinstance(v, str) and not v.strip())]
+        if missing:
+            die(f'a new run says what it found, what ran and where, in the same command: add {", ".join(missing)}. Nothing from '
+                'the last run carries over. Nothing was changed.')
+        ck = {'run': a.checks_run, 'passed': a.checks_passed}
+        ck.update({k: v.strip() for k, v in words.items() if v is not None and v.strip()})
+        ck.setdefault('at', now_iso())       # when it ran, unless --checks-at says
+        # Verified, written about the last run ("All checks passed at abc1234"), would read as if it were about this
+        # one: a new run says again what the work rests on, in the same command.
+        if a.evidence is None and a.evidence_how is None and claims_verified(x.get('evidence')):
+            die('a new run: say again what the work rests on, in the same command (--evidence verified, inferred or '
+                'unverified, with --evidence-how). The Verified recorded now was written about the last run. Nothing was changed.')
+    elif any(v is not None for v in words.values()):
+        if not isinstance(x.get('checks'), dict):
+            die('no checks are recorded for this work yet: give a run with --checks-run, --checks-passed, --checks-what and '
+                '--checks-where. Nothing was changed.')
+        ck = dict(x['checks'])               # words about the run already recorded
+        for k, v in words.items():
+            if v is not None:
+                if v.strip():
+                    ck[k] = v.strip()
+                elif k in ('what', 'where'):
+                    die(f'--checks-{k} stays with a recorded run: a count means something only beside what ran and where. '
+                        'Give a new value, or record a new run (--checks-run with --checks-passed, --checks-what and '
+                        '--checks-where). Nothing was changed.')
+                else:
+                    ck.pop(k, None)          # an empty value takes the field away (a link, a revision, a time, what was skipped)
+    else:
+        ck = None
+    if ck is not None:
+        p = Problems()
+        check_checks(ck, f'work "{a.id}"', p)
+        if p.errors:
+            die('; '.join(p.errors) + '. Nothing was changed.')
+    # What the work rests on: verified (you ran, measured or filmed it), inferred (reasoned, not run) or unverified.
+    # Verified always says how, in the same command; a new state never inherits the old one's how.
+    ev = None
+    if a.evidence is not None or a.evidence_how is not None:
+        old = x.get('evidence') if isinstance(x.get('evidence'), dict) else {}
+        if a.evidence is None and not old.get('state'):
+            die('give --evidence verified, inferred or unverified with --evidence-how. Nothing was changed.')
+        if a.evidence == 'verified' and not (a.evidence_how or '').strip():
+            die('--evidence verified needs --evidence-how in the same command: what you ran, measured or filmed, in a few words '
+                '(an earlier how is not carried over). Nothing was changed.')
+        state = a.evidence or old['state']
+        how = a.evidence_how if a.evidence_how is not None else (old.get('how', '') if state == old.get('state') else '')
+        p = Problems()
+        ev = parse_evidence({'state': state, 'how': how}, f'work "{a.id}"', p)
+        if p.errors:
+            die('; '.join(p.errors) + '. Nothing was changed.')
+    if ck is not None:
         x['checks'] = ck
+    if ev is not None:
+        x['evidence'] = ev
     if a.found is not None or a.fixed is not None:
         fd = dict(x.get('findings') or {})
         if a.found is not None:
@@ -1644,13 +2697,18 @@ def cmd_sync(a):
     costs, work = load_costs(d, p), load_work(d, p)
     p.warnings = []
     p.stop_if_any('CANNOT SYNC')
-    rec = progress_data(d, cfg, rnd, costs, work)
+    cards = raw.get('cards', raw.get('items'))
+    ids = {str(c.get('id')) for c in cards if isinstance(c, dict) and c.get('id')} if isinstance(cards, list) else set()
+    rec = progress_data(d, cfg, rnd, costs, work, ids)
+    if answer_marks(d, rnd['id'])[2]:
+        print(f'warning: rounds/{rnd["id"]}-answered.json is from an older Supersteward, so nothing shows as sent or settled from it; '
+              f'run supersteward.py answered {a.dir} --db <the answers> to update it')
     os.makedirs(os.path.join(d, 'out'), exist_ok=True)
     path = os.path.join(d, 'out', 'progress.json')
     write_json(path, rec)
     size = os.path.getsize(path)
     print(f'Wrote {show(path)} ({size // 1024 + 1} KB): {len(rec["work"])} pieces of work, {len(rec["rounds"])} rounds'
-          + (f', {len(rec["settled"])} answers settled.' if rec.get('settled') else '.'))
+          + (f', {len(rec["sent"])} cards sent' if rec.get('sent') else '') + (f', {len(rec["settled"])} settled' if rec.get('settled') else '') + '.')
     print('Put it on the page: db_get "progress/now" for its version (none the first time), then db_write one op:')
     print('  {"op": "set", "path": "progress/now", "data": <the file\'s JSON>, "ifVersion": <that version, left out the first time>}')
     if size > 400_000:
@@ -1859,6 +2917,37 @@ def gen(args):
     run(['ffmpeg', '-y', '-loglevel', 'error'] + args)
 
 
+# The example's mock-up screens, drawn with FFmpeg shapes: a phone-sized list of cards (390 x 844 points).
+EX_W, EX_H = 390, 844
+EX_PAPER, EX_LINE, EX_SOFT, EX_INK, EX_BLUE = '0xF2F2F5', '0xDCDCE2', '0xC9C9D0', '0x1D1D1F', '0x2F6FEB'
+
+
+def example_screen(header=None, gap=20, pad=20, x0=0, top=None):
+    """One mock-up screen: a header, then cards of one size down the page, gap points apart. The first card sits 40
+    points under the header whatever the gap (or at top), so two screens differ only in the space between cards."""
+    W, H, line, soft, ink, blue = EX_W, EX_H, EX_LINE, EX_SOFT, EX_INK, EX_BLUE
+    boxes = [f'drawbox=x={x0}:y=0:w={W}:h=100:color={header or "0xFFFFFF"}:t=fill',
+             f'drawbox=x={x0}:y=100:w={W}:h=1:color={line}:t=fill',
+             f'drawbox=x={x0 + 20}:y=58:w=150:h=16:color={"0xFFFFFF" if header else ink}:t=fill',
+             f'drawbox=x={x0 + 310}:y=52:w=60:h=28:color={"0xFFFFFF@0.85" if header else blue}:t=fill']
+    y, hgt = (top if top is not None else 140), 140
+    while y + 120 < H:
+        boxes += [f'drawbox=x={x0 + pad}:y={y}:w={W - 2 * pad}:h={hgt}:color=0xFFFFFF:t=fill',
+                  f'drawbox=x={x0 + pad + 16}:y={y + 18}:w=40:h=40:color={soft}:t=fill',
+                  f'drawbox=x={x0 + pad + 70}:y={y + 22}:w=150:h=13:color={ink}@0.85:t=fill',
+                  f'drawbox=x={x0 + pad + 70}:y={y + 44}:w=100:h=10:color={soft}:t=fill',
+                  f'drawbox=x={x0 + pad + 16}:y={y + 76}:w={W - 2 * pad - 32}:h=10:color={line}:t=fill',
+                  f'drawbox=x={x0 + pad + 16}:y={y + 96}:w={W - 2 * pad - 80}:h=10:color={line}:t=fill']
+        y += hgt + gap
+    return ','.join(boxes)
+
+
+def example_spacing(x0_right):
+    """The spacing still's two halves: the same cards, the same padding and the same height. Only the gap between the
+    cards differs (24 points on the left, 10 on the right), so the picture asks about spacing and nothing else."""
+    return example_screen(gap=24), example_screen(gap=10, x0=x0_right)
+
+
 def cmd_example(a):
     need_tools('ffmpeg', 'ffprobe')
     enc = ffmpeg_encoder()
@@ -1867,25 +2956,9 @@ def cmd_example(a):
     write_gitignore(a.dir)
     media = os.path.join(a.dir, 'media')
     os.makedirs(media, exist_ok=True)
-    W, H, D = 390, 844, 2.4
-    paper, line, soft, ink, blue = '0xF2F2F5', '0xDCDCE2', '0xC9C9D0', '0x1D1D1F', '0x2F6FEB'
-
-    def screen(header=None, gap=20, pad=20, x0=0, top=None):
-        boxes = [f'drawbox=x={x0}:y=0:w={W}:h=100:color={header or "0xFFFFFF"}:t=fill',
-                 f'drawbox=x={x0}:y=100:w={W}:h=1:color={line}:t=fill',
-                 f'drawbox=x={x0 + 20}:y=58:w=150:h=16:color={"0xFFFFFF" if header else ink}:t=fill',
-                 f'drawbox=x={x0 + 310}:y=52:w=60:h=28:color={"0xFFFFFF@0.85" if header else blue}:t=fill']
-        y = top or 120 + gap
-        while y + 120 < H:
-            hgt = 150 if gap > 15 else 132
-            boxes += [f'drawbox=x={x0 + pad}:y={y}:w={W - 2 * pad}:h={hgt}:color=0xFFFFFF:t=fill',
-                      f'drawbox=x={x0 + pad + 16}:y={y + 18}:w=40:h=40:color={soft}:t=fill',
-                      f'drawbox=x={x0 + pad + 70}:y={y + 22}:w=150:h=13:color={ink}@0.85:t=fill',
-                      f'drawbox=x={x0 + pad + 70}:y={y + 44}:w=100:h=10:color={soft}:t=fill',
-                      f'drawbox=x={x0 + pad + 16}:y={y + 76}:w={W - 2 * pad - 32}:h=10:color={line}:t=fill',
-                      f'drawbox=x={x0 + pad + 16}:y={y + 96}:w={W - 2 * pad - 80}:h=10:color={line}:t=fill']
-            y += hgt + gap
-        return ','.join(boxes)
+    W, H, D = EX_W, EX_H, 2.4
+    paper, line, soft, ink, blue = EX_PAPER, EX_LINE, EX_SOFT, EX_INK, EX_BLUE
+    screen = example_screen
 
     card = (f'color=c=0xFFFFFF:s=350x220:d={D}:r=60,format=rgba,'
             f'drawbox=x=0:y=0:w=350:h=220:color={blue}@0.10:t=fill,'
@@ -1914,7 +2987,7 @@ def cmd_example(a):
         'header-blue': f'color=c={paper}:s={W}x{H},{screen(header="0x2F6FEB")}',
         'header-green': f'color=c={paper}:s={W}x{H},{screen(header="0x1F9D55")}',
         'header-violet': f'color=c={paper}:s={W}x{H},{screen(header="0x7C5CFF")}',
-        'spacing': f'color=c=0xE4E4E9:s={2 * W + 40}x{H},{screen(gap=24, pad=20)},{screen(gap=10, pad=12, x0=W + 40)}',
+        'spacing': f'color=c=0xE4E4E9:s={2 * W + 40}x{H},' + ','.join(example_spacing(W + 40)),
     }
     for name, graph in stills.items():
         out = os.path.join(media, name + '.png')
@@ -1923,7 +2996,7 @@ def cmd_example(a):
         except RuntimeError as e:
             die(f'could not make {name}.png: {e}')
         print(f'wrote {show(out)}')
-    print(f'\nExample ready. Build it with: supersteward.py build {a.dir}')
+    print(f'\nExample ready. Its films and pictures are mock-ups drawn here, not captures of an app. Build it with: supersteward.py build {a.dir}')
 
 
 # ---------------------------------------------------------------- command line
@@ -1976,12 +3049,15 @@ def main(argv=None):
     s = sub.add_parser('answered', help='save the answered round from the db answers')
     s.add_argument('dir')
     s.add_argument('--db', required=True, help='a file holding the db_query result for collection "answers"')
-    s.add_argument('--thread', help='the comment thread the answers came in')
+    s.add_argument('--thread', help='the comment thread of the send you replied to (with --status); with --send, both must match')
+    s.add_argument('--send', help='the id of the send (or record from the chat) you replied to, as the digest shows it (with --status)')
+    s.add_argument('--use-drafts', action='store_true',
+                   help='only when the reviewer tells you in chat to use their saved answers: keep the drafts as a record from the '
+                        'chat (Accepted in chat on the page, never Sent)')
     s.add_argument('--summary', help='a JSON file {"<card id>": "what they decided"}')
     s.add_argument('--status', choices=('open', 'replied', 'resolved'),
-                   help='open: saved, not replied yet (where each thread starts; a status given before for the same thread carries over); '
-                        'replied or resolved: Claude replied in the thread or resolved it, so the sends in this file show as Settled on the '
-                        'page after the next sync (never a card left for later)')
+                   help='replied or resolved: you replied to (or resolved) the send named by --send or --thread, so the answers it '
+                        'holds show as Settled on the page after the next sync (never Decide later); open: take that mark back')
     s.add_argument('--note', default='', help='anything still open, in a few words')
     s.add_argument('--no-cost', action='store_true', help='leave costs.json alone')
     s.set_defaults(fn=cmd_answered)
@@ -2006,7 +3082,7 @@ def main(argv=None):
     s.add_argument('action', choices=('add', 'update', 'refresh', 'remove', 'show'))
     s.add_argument('--id', help='the work’s id: letters, digits, - and _')
     s.add_argument('--title', help='what it is, in plain words')
-    s.add_argument('--status', choices=WORK_STATUS, help='working, waiting (for the reviewer), review (finished, being checked), stuck or done')
+    s.add_argument('--status', choices=WORK_STATUS, help='working (In progress), waiting (Needs you), review (Being checked), stuck or done')
     s.add_argument('--kind', choices=WHO_KINDS, help='who: the main session, a side session, a helper subagent, or a person')
     s.add_argument('--name', help='the session’s or agent’s name')
     s.add_argument('--agent', help='the agent type, e.g. general-purpose or reviewer')
@@ -2025,6 +3101,14 @@ def main(argv=None):
     s.add_argument('--next', help='its next step, in one line')
     s.add_argument('--checks-run', type=int, help='checks or tests run, from a real run')
     s.add_argument('--checks-passed', type=int, help='of those, how many passed')
+    s.add_argument('--checks-what', help='what ran, in plain words (e.g. "Unit tests for the merge")')
+    s.add_argument('--checks-where', help='where it ran (e.g. "iPhone 17 Simulator", "Chromium at phone width")')
+    s.add_argument('--checks-rev', help='the revision the run covered (a commit)')
+    s.add_argument('--checks-at', help='when it ran, as an ISO time (default: now, with a new --checks-run)')
+    s.add_argument('--checks-skipped', help='what the run didn’t cover (e.g. "a real phone", "Dark mode")')
+    s.add_argument('--checks-url', help='an https:// link to the run’s evidence')
+    s.add_argument('--evidence', choices=EVIDENCE_STATES, help='what the work rests on: verified (you ran, measured or filmed it), inferred (reasoned, not run) or unverified')
+    s.add_argument('--evidence-how', help='how, in a few words (verified needs it, in the same command)')
     s.add_argument('--found', type=int, help='review findings found')
     s.add_argument('--fixed', type=int, help='review findings fixed')
     s.add_argument('--reopened', type=int, help='times it came back after the reviewer approved it')

@@ -2,14 +2,5 @@
  "id": "r1",
  "title": "Round 1",
  "subtitle": "",
- "cards": [
-  {
-   "id": "start",
-   "kind": "look",
-   "mode": "none",
-   "title": "What I'm working on",
-   "line": "Replace this card with the first decision you need from your reviewer.",
-   "textOnly": "A placeholder with nothing to look at."
-  }
- ]
+ "cards": []
 }
