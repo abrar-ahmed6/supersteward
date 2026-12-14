@@ -1,0 +1,43 @@
+name: Check the page
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install Playwright and Chromium
+        run: |
+          npm install --no-save --no-package-lock playwright@1.64.1
+          npx playwright install --with-deps chromium
+      - name: Make the example and build its page
+        run: |
+          python3 skills/supersteward/scripts/supersteward.py doctor
+          python3 skills/supersteward/scripts/supersteward.py example "$RUNNER_TEMP/example"
+          python3 skills/supersteward/scripts/supersteward.py build "$RUNNER_TEMP/example"
+      - name: Test the page end to end
+        run: node skills/supersteward/scripts/check_page.mjs "$RUNNER_TEMP/example" --out "$RUNNER_TEMP/check"
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: page-check
+          path: ${{ runner.temp }}/check
+          retention-days: 14
+          if-no-files-found: ignore
