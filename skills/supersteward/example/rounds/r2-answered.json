@@ -1,0 +1,90 @@
+{
+ "id": "r2",
+ "title": "Round 2",
+ "cards": [
+  {
+   "id": "list-style",
+   "kind": "look",
+   "mode": "one",
+   "title": "Cards or plain rows for the list",
+   "choices": [
+    {
+     "id": "cards",
+     "label": "Cards"
+    },
+    {
+     "id": "rows",
+     "label": "Rows"
+    }
+   ],
+   "pick": "cards",
+   "why": "cards make each note easier to tap."
+  },
+  {
+   "id": "header",
+   "kind": "look",
+   "mode": "one",
+   "title": "Header colour",
+   "choices": [
+    {
+     "id": "blue",
+     "label": "Blue"
+    },
+    {
+     "id": "grey",
+     "label": "Grey"
+    }
+   ],
+   "pick": "blue",
+   "why": "it reads as an accent."
+  },
+  {
+   "id": "font",
+   "kind": "look",
+   "mode": "one",
+   "title": "Text size in the list",
+   "choices": [
+    {
+     "id": "15",
+     "label": "15 pt"
+    },
+    {
+     "id": "17",
+     "label": "17 pt"
+    }
+   ],
+   "pick": "17",
+   "why": "easier to read on a phone."
+  }
+ ],
+ "answered": {
+  "at": "2026-11-30T20:30+00:00",
+  "updatedAt": "2026-11-30T20:30+00:00",
+  "thread": null,
+  "status": "resolved",
+  "note": ""
+ },
+ "answers": {
+  "list-style": {
+   "picked": [
+    {
+     "id": "cards",
+     "label": "Cards"
+    }
+   ]
+  },
+  "header": {
+   "picked": [],
+   "verdict": "none",
+   "note": "Neither, try something warmer."
+  },
+  "font": {
+   "picked": [
+    {
+     "id": "15",
+     "label": "15 pt"
+    }
+   ]
+  }
+ }
+}

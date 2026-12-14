@@ -1,0 +1,25 @@
+{
+  "name": "supersteward",
+  "version": "0.5.2",
+  "description": "Supersteward keeps you in the loop with your agents on one page in Claude's own look, with its icons, status glyphs, semantic colour and message typography: decisions with films, pictures or wordings, Claude's pick and links to the code; None of these and Decide later; notes typed or spoken, improved by Claude and sent back in one go; the work in progress with its git state, changed files, checks and review findings; and insights on what each round took and how it's going.",
+  "author": {
+    "name": "abrar-ahmed6",
+    "url": "https://github.com/abrar-ahmed6"
+  },
+  "homepage": "https://github.com/abrar-ahmed6/supersteward",
+  "repository": "https://github.com/abrar-ahmed6/supersteward",
+  "license": "MIT",
+  "keywords": [
+    "review",
+    "feedback",
+    "progress",
+    "analytics",
+    "decisions",
+    "agents",
+    "git",
+    "code links",
+    "cost",
+    "artifacts",
+    "voice notes"
+  ]
+}

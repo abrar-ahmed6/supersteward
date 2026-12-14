@@ -1,0 +1,48 @@
+# Publishing the page
+
+The page is a claude.ai artifact, published with the artifacts tools (`publish_files`, `declare_capabilities`, `get_artifact`, `list_files`). If your tools offer a `guide`, read its pages topic once per session before the first publish.
+
+Publish only a page that built cleanly and passed `check_page.mjs`, after you've looked at its screenshots.
+
+## The first publish of a new page
+
+1. `supersteward.py build supersteward`. Until `published.json` records a slug, the plan treats the artifact as new: it sends every file, removes nothing, and puts `index.html` in the first call, because a new artifact needs it.
+2. Call `publish_files` with the first call's `files` (each `{as, path}` exactly as listed), no slug, `title` = the config's title, and a one-word `icon` such as `checklist`.
+3. For each further call: `publish_files` with `slug`, `base_version` (the version the last call returned) and that call's `files`.
+4. Declare the capabilities, the page's whole declaration in one call, with `base_version` from the last publish:
+   `{"db": {}, "comments": {}, "dictation": {}, "sample": {}}`.
+   Declaring publishes a new version: use the version it returns next time, or read it with `get_artifact`.
+5. `supersteward.py published supersteward --slug <slug> --url <url>`. This remembers the artifact and which files it now holds, so the next build sends only what changed, and stamps the round's publish time in `costs.json`.
+6. Put the live progress record in the db (`references/progress.md`: sync, then `db_write` `progress/now`), so Progress updates without republishing.
+7. Tell the reviewer, in a sentence, what's waiting (how many cards, about what), and give the link. The artifact is private to its owner until the owner shares it from claude.ai; you can't share it.
+
+## Each later round
+
+1. `supersteward.py build supersteward`. The plan sends only new or changed media, puts `index.html` in the last call (so the page appears once its media is there) and lists files to remove on the last call. If adding before removing would take the artifact past 512 files on the way, the old files go in a first call of their own instead.
+2. `get_artifact` for the live `version` and the `read` value. If `read` is `users`, `org` or `public`, pass it as `shared_live` on every publish.
+3. Make sure the artifact holds only what the page uses: save `list_files`'s result to a file and run `supersteward.py stale supersteward <file>`. Add anything it prints to the last call's `remove`. (This catches files left by a publish that failed half-way, or by someone else.)
+4. Run the calls in order, each with `slug` and the `base_version` the previous call returned.
+5. `supersteward.py published supersteward`.
+
+The capabilities stay declared across publishes. Declare again only when the set changes, by the server's rule: a page gaining a capability is declared first, then published; a page losing one is published first, then declared.
+
+## When a call fails
+
+- **Conflict** (someone published since your `base_version`): read the live version with `get_artifact` and send the same files again with it. Never rebuild with old content over a newer page.
+- **A failure part-way**: calls that succeeded are live. Retry the failed call and the ones after it; run `supersteward.py published` only when all have succeeded.
+- **Too many files**: the build stops before an artifact would pass 512. Show fewer options, drop posters you don't need by using stills, or start a new artifact for a new phase of work.
+
+## What the capabilities do on the page
+
+| Capability | On the page | Without it |
+| --- | --- | --- |
+| `db` | Saves picks and notes as the reviewer goes (collection `answers`), each save joined with what is already saved so two tabs don't overwrite each other (a save replaced by one made at the same moment is joined again by its tab two seconds later, if it's still open), and holds the live progress record (`progress/now`), with the sends you've settled. Notes open for typing once the saved answers have arrived. | Nothing saves; the page says to sign in, and Work and Insights show the copy built into the page. |
+| `comments` | **Send to Claude**: one comment with every new answer, forwarded by the Claude desktop app to the session watching the page. | Answers stay saved; you read them from the db at the next message. |
+| `dictation` | The microphone beside every note. | Typing only. For an editor signed in where voice isn't offered (Safari, the Claude apps, a desktop window other than the main one), the microphone shows dimmed and says where voice works; after the reviewer refuses voice, it says where to allow it again. |
+| `sample` | **Improve**: Claude rewrites a rough note into a clear one; the reviewer's own words are kept beside it. claude.ai asks the reviewer to allow it the first time. | Hidden. After the reviewer says no to Claude, Improve shows dimmed and says a reload asks again. |
+
+Send to Claude works for editors of the artifact, and only while a Claude session can receive it; the page says so when it can't, and the answers wait in the db. Publishing from a session sets up that session's watch on the page (the publish result says so), so publish from the session that will read the answers. `watch` arms only cloud sessions: from a desktop session it answers `not_armed` (reason `no_address`), so a desktop session that didn't publish the page can't take over its notifications that way. Every session still reads the threads and the db at the reviewer's next message.
+
+Pages published before version 0.3 also declared `assets` for the Board. Publish the new page first, then declare the four above: a capability a page loses is declared after the publish.
+
+A page that uses the db gets no automatic gallery picture on claude.ai (the publish says so). That's expected; add one only if the reviewer asks.

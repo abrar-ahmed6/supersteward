@@ -1,0 +1,91 @@
+# Work: who is working on what, where, and how it's going
+
+The Work tab answers the questions a reviewer asks most: what's happening, what's waiting for me, what's stuck, what got done, where is it, is it saved anywhere, did it pass its checks, and what is it costing. Insights adds the totals. Both are drawn from `work.json` and `costs.json`: built into the page at each build, and live from the db once you sync.
+
+## A piece of work
+
+One entry per thing being done: a feature, a fix, a set of films. Its fields:
+
+| Field | What it is | Where you get it |
+| --- | --- | --- |
+| `id`, `title` | A short id; what it is, in the reviewer's words | You |
+| `status` | `working`, `waiting` (for the reviewer), `review` (finished, being checked), `stuck`, `done` | You, as it moves |
+| `who` | `kind`: `main` (this session), `session` (a side session), `subagent` (a helper agent), `person`; its `name`; for a helper, the `agent` type | You |
+| `model`, `effort` | e.g. `claude-opus-5-5` (shown as Opus 5.5) and `high` | A session's own: `get_session`. A helper's: what you started it with, or this session's |
+| `context` | How full its context window is, in percent, at the last reading: shown in Details at any level ("Memory 38% full"; amber from 70%, red from 90%), and as a red chip on the row from 90% | `get_usage` with that session's id |
+| `tokens`, `minutes` | What it has used so far; `minutes` shows on the row as "Worked 41m" or "Worked 2h 15m" (which opens Details), tokens in Details ("182k") | The agent's task notification (`total_tokens`, `duration_ms`) |
+| `git` | Branch, folder (worktree), repository, the state below, and `changes`: the files the branch changes against its base, with lines added and removed | `supersteward.py work … refresh` reads it from git (and GitHub, where the `gh` CLI is signed in) |
+| `summary` | What it delivered, in the reviewer's words: the compilation of the work. Markdown, as on cards (`references/cards.md`, Formatting your words) | You |
+| `note` | One line on where it stands now, especially when it's stuck or marked high; the row's live line. Markdown; a short numbered list for steps the reviewer must take | You |
+| `next` | Its next step, in one line. Markdown | You |
+| `checks` | `{run, passed}`: tests or checks from a real run | The run's own summary. Leave it out when nothing ran: the row says "Not checked" once the work is being checked or done |
+| `findings` | `{found, fixed}`: what a review found, and how much of it is fixed | The reviewer agent's report |
+| `reopened` | Times it came back after the reviewer approved it | You, when it happens |
+| `code` | Places in the code to look at, as on cards (`references/cards.md`), opening at the work's branch | You |
+
+## How a row reads
+
+A row reads the way Linear lists issues: what it is and where it stands at a glance, the numbers behind **Details**, closed until the reviewer opens it.
+
+- **Its status glyph**, one per state and the same everywhere it shows (the group's header, the row, the top line): Needs you (an amber ring with a dot), Stuck (a red disc with !), In progress (a blue ring, half filled), Being checked (violet, three quarters), Done (a green disc with a check), and Not checked (an amber dashed ring) for finished work without checks.
+- **The title**, and on the right how fresh it is (`updated`: "3m ago", "Dec 4").
+- **A quiet line** of who (`who.kind` in words: Main session, Side session, Helper agent) and the model, each with its icon.
+- **A row of chips**, each an icon and a few words: where it lives (the git state below), coloured by state: amber only on this computer, blue on GitHub, green waiting to merge (with the pull request's number, a link), violet merged, red for a pull request closed without merging; `checks` ("✓ 64/64" green, "3 failed" red); `findings` ("2 findings to fix" amber, "7 findings fixed" green); **Not checked** in amber for work being checked or done with no `checks` recorded, so it never looks finished without proof; "Reopened 2 times" in amber; one alarm when its time or tokens run Above or Far above usual (or near or over budget), naming each ("▲ Time and tokens far above usual", red when either is far above or over budget, else amber); "Memory 93% full" in red from 90%.
+- **The `summary`, `note` and `next`**, in Claude's message type: the note is where it stands now, ruled in its state's colour (red when stuck, amber when it needs the reviewer); next follows an arrow.
+- **Worked 2h 15m** (from `minutes`): the disclosure for Details. Without anything behind it, it's a plain line.
+- **Behind Details**, as property rows with icons and no rules between them: agent (its name as `code`), model and effort, branch, every git fact (uncommitted changes, commits only here, the pull request, how far behind), changes ("3 files +148 −22"), `checks`, `findings`, `tokens` (with its level when above usual), memory (`context`, at any level; amber from 70%, red from 90%), the work's `code` links and the changed files (folders cut first when a path is long; lines added and removed in two right-aligned columns).
+- **Finished work** (`status: done`) shows in full for a day after its `updated` time, then folds to one line ("Finished Nov 28", with "Not checked" when nothing was) that opens on request. Keep `updated` true: it decides both "updated 12m ago" and when finished work folds.
+- **New since you looked**: a piece of work the reviewer's device hasn't had on screen says **New** after its title; one whose status, title, note, summary or next step changed since it was last on screen says **Updated**. One quiet word, no counts. A piece counts as seen once its row has been on screen, and the word stays until the page is opened again. The first visit marks nothing; where the page can't keep anything on the device, nothing is ever marked. Changes to tokens, minutes or git alone don't count: they sit behind Details.
+
+Opening or closing Details is remembered on the reviewer's device for each tab apart (Review, Work, Insights) where the page may keep anything, and becomes how that tab's Details start on their next visit; otherwise they start closed.
+
+## Commands
+
+```
+supersteward.py work supersteward add --id list-films --title "Film the new list animation" --kind subagent --name list-films \
+    --agent general-purpose --model claude-opus-5-5 --effort high --worktree .claude/worktrees/list-films --round r4
+supersteward.py work supersteward update --id list-films --status review --tokens 182000 --minutes 41 --context 38 --note "Films are up" \
+    --summary "Films of the three ways a new card can arrive" --checks-run 64 --checks-passed 64 --found 2 --fixed 2 \
+    --code src/list/motion.ts:12 --next "Your pick, then the same film in Dark"
+supersteward.py work supersteward refresh              (every piece of work's git state; --id X for just X, --no-github to skip pull requests)
+supersteward.py work supersteward show
+supersteward.py work supersteward remove --id list-films
+```
+
+`add` and `update` read the git state right away when the work has a branch or a folder. `--worktree` takes a path relative to the repository or an absolute one, and stores it relative (a folder beside the repository reads `../its-name`). The page never shows an absolute path: a remote address loses any user name or token, and a remote on this computer (a folder or `file://` address) isn't shown at all.
+
+## Git states, as the page words them
+
+The row says where the work lives in one chip, the first of these that applies: *Merged into main #9* (violet), *Waiting to merge #12* (green), *Its folder is gone*, *Branch not found*, *Only on this computer* (amber: commits or changes no remote has), *On GitHub* (blue; *, with changes only on this computer* in amber when the folder also has uncommitted edits), *No changes yet*. Details lists every fact below.
+
+| The page says | It means |
+| --- | --- |
+| *3 changes not committed yet* | The folder has edits not saved to git |
+| *2 commits only on this computer* | Commits no remote has: not pushed |
+| *On GitHub* | Pushed, nothing left to push |
+| *Waiting to merge · PR #12* | An open pull request (a link to it) |
+| *Merged into main* (· *PR #9*) | A merged pull request says so, or the branch had commits of its own (seen by an earlier refresh or in its reflog) and all of them are now in the base. Compared with the remote's base where there is one, so a merge made only on this computer isn't counted yet |
+| *No changes yet* | The branch has nothing the base doesn't, and never had commits of its own |
+| *Branch not found*, *Its folder is gone* | Deleted, or not made yet |
+
+Pull requests need the GitHub CLI signed in (`gh auth login`); without it, pass `--pr 12` yourself, or leave it out.
+
+## Changed files and code links
+
+`refresh` (and `add`/`update` with a branch) lists the files the branch changes against its base, with lines added and removed (the first 40), and keeps the last list once the branch is merged. On the page, "6 files +412 −187" links to the whole comparison on GitHub, and each file in the list opens in a new tab at the commit the remote holds for the branch (the base, once merged), so the link stays good after the branch is deleted. A file links only if it's in that commit: one added in commits not pushed yet shows without a link, as do card and work code links to it (marked "only on this computer"). Renamed files keep their whole new path. The host is read from git's `origin`: GitHub, GitLab or Bitbucket.
+
+## Keeping the page live
+
+The page shows the progress built into it until a newer record arrives from its db. After you change work or costs:
+
+1. `supersteward.py sync supersteward` writes `out/progress.json`.
+2. `db_get` the document `progress/now` for its version (it won't exist the first time).
+3. `db_write` one op: `{"op": "set", "path": "progress/now", "data": <the file's JSON>, "ifVersion": <that version>}`, leaving `ifVersion` out the first time.
+
+The page swaps in the newer record at once (the header says "Live, updated just now"). Sync at the moments that matter: a piece of work starts, changes status, gets stuck or finishes; an agent's cost comes in; a round is published or answered; you reply to an answer (the record also carries which sends you settled: `references/answers.md`). Not on every small step.
+
+## Levels
+
+Tokens and time on each piece of work are marked against the other work (one alarm chip on the row naming each that runs high, and the tokens' level again in Details); time, tokens, weekly limit and money on each round are bars on Insights. A figure is marked **Above usual** past 1.3 times the usual (the median of three or more) and **Far above usual** past twice it, in amber and red, always with an icon and the words. With a budget in `config.json` (`budgets`: `roundHours`, `roundTokens`, `roundPoints`, `roundUsd`, `workMinutes`, `workTokens`) it says **Near budget** from 80% and **Over budget** past it. Context shows in Details at any level, amber from 70% and red from 90% ("Memory 93% full", a chip on the row too); this week's limit is marked from 75% (*Running low*) and 90% (*Nearly used up*), and a reading from before the last reset is shown greyed as last week's ("Last recorded Dec 4, before the reset"). Time waiting on the reviewer is shown but never marked, and never in What moved: it's theirs to spend.
+
+When something is marked, say why in its note.

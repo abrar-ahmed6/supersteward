@@ -1,0 +1,307 @@
+{
+ "items": [
+  {
+   "id": "list-films",
+   "title": "Film the new list animation on a phone",
+   "status": "working",
+   "round": "r4",
+   "who": {
+    "kind": "subagent",
+    "name": "list-films",
+    "agent": "general-purpose"
+   },
+   "model": "Opus 5.5",
+   "effort": "high",
+   "context": 38,
+   "tokens": 182000,
+   "minutes": 41,
+   "note": "Recording the three options at real speed.",
+   "git": {
+    "repo": "you/example-app",
+    "host": "GitHub",
+    "base": "main",
+    "branch": "agent/list-films",
+    "worktree": ".claude/worktrees/list-films",
+    "folder": "here",
+    "dirty": 3,
+    "exists": true,
+    "ahead": 2,
+    "behind": 0,
+    "pushed": false,
+    "newCommits": 2,
+    "merged": false,
+    "changes": {
+     "files": 3,
+     "added": 148,
+     "removed": 22,
+     "list": [
+      {
+       "path": "src/list/CardList.tsx",
+       "added": 96,
+       "removed": 18
+      },
+      {
+       "path": "src/list/motion.ts",
+       "added": 40,
+       "removed": 4
+      },
+      {
+       "path": "src/list/CardList.test.tsx",
+       "added": 12,
+       "removed": 0
+      }
+     ]
+    }
+   },
+   "started": "2026-12-04T09:20+00:00",
+   "updated": "2026-12-04T10:55+00:00",
+   "summary": "Films of the three ways a new card can arrive, at real speed and at **¼×**.",
+   "next": "Your pick, then the same film in **Dark**.",
+   "code": [
+    {
+     "path": "src/list/motion.ts",
+     "line": 12,
+     "label": "easing"
+    }
+   ]
+  },
+  {
+   "id": "dark-header",
+   "title": "Header colours in Dark",
+   "status": "waiting",
+   "round": "r4",
+   "who": {
+    "kind": "session",
+    "name": "Dark header"
+   },
+   "model": "Sonnet 5.5",
+   "effort": "medium",
+   "context": 72,
+   "tokens": 96000,
+   "minutes": 25,
+   "note": "Needs your pick on the header card before it goes further. The colours live in `src/theme/colors.ts`.",
+   "git": {
+    "repo": "you/example-app",
+    "host": "GitHub",
+    "base": "main",
+    "branch": "agent/dark-header",
+    "worktree": ".claude/worktrees/dark-header",
+    "folder": "here",
+    "dirty": 0,
+    "exists": true,
+    "ahead": 0,
+    "behind": 0,
+    "pushed": true,
+    "newCommits": 4,
+    "merged": false,
+    "pr": {
+     "number": 12,
+     "state": "OPEN",
+     "url": "https://github.com/you/example-app/pull/12"
+    },
+    "changes": {
+     "files": 2,
+     "added": 31,
+     "removed": 9,
+     "list": [
+      {
+       "path": "src/theme/colors.ts",
+       "added": 27,
+       "removed": 9
+      },
+      {
+       "path": "src/theme/colors.test.ts",
+       "added": 4,
+       "removed": 0
+      }
+     ]
+    }
+   },
+   "started": "2026-12-04T09:30+00:00",
+   "updated": "2026-12-04T11:10+00:00",
+   "summary": "Three header colours, each checked in Light and Dark.",
+   "next": "The colours you pick, in every screen.",
+   "checks": {
+    "run": 64,
+    "passed": 64
+   }
+  },
+  {
+   "id": "sync-fix",
+   "title": "Fix the sync bug",
+   "status": "stuck",
+   "round": "r3",
+   "who": {
+    "kind": "subagent",
+    "name": "sync-fix",
+    "agent": "general-purpose"
+   },
+   "model": "Opus 5.5",
+   "effort": "max",
+   "context": 93,
+   "tokens": 910000,
+   "minutes": 160,
+   "note": "Can't make it happen on the Simulator; I need a log from a phone:\n1. Edit the same note on two phones at once\n2. Send me the log from **Settings → Debug**",
+   "git": {
+    "repo": "you/example-app",
+    "host": "GitHub",
+    "base": "main",
+    "branch": "agent/sync-fix",
+    "worktree": ".claude/worktrees/sync-fix",
+    "folder": "here",
+    "dirty": 0,
+    "exists": true,
+    "ahead": 5,
+    "behind": 0,
+    "pushed": false,
+    "newCommits": 5,
+    "merged": false,
+    "changes": {
+     "files": 6,
+     "added": 412,
+     "removed": 187,
+     "list": [
+      {
+       "path": "src/sync/merge.ts",
+       "added": 220,
+       "removed": 140
+      },
+      {
+       "path": "src/sync/queue.ts",
+       "added": 96,
+       "removed": 31
+      },
+      {
+       "path": "src/sync/clock.ts",
+       "added": 40,
+       "removed": 0
+      },
+      {
+       "path": "src/sync/merge.test.ts",
+       "added": 48,
+       "removed": 10
+      },
+      {
+       "path": "src/sync/queue.test.ts",
+       "added": 8,
+       "removed": 6
+      }
+     ]
+    }
+   },
+   "started": "2026-12-02T08:40+00:00",
+   "updated": "2026-12-04T08:00+00:00",
+   "summary": "Notes edited on two phones at once should both survive. The merge lives in `src/sync/merge.ts`.",
+   "checks": {
+    "run": 212,
+    "passed": 209
+   },
+   "findings": {
+    "found": 5,
+    "fixed": 3
+   }
+  },
+  {
+   "id": "empty-state",
+   "title": "A picture for the empty list",
+   "status": "review",
+   "round": "r4",
+   "who": {
+    "kind": "subagent",
+    "name": "empty-state",
+    "agent": "general-purpose"
+   },
+   "model": "Opus 5.5",
+   "effort": "high",
+   "context": 44,
+   "tokens": 120000,
+   "minutes": 30,
+   "git": {
+    "repo": "you/example-app",
+    "host": "GitHub",
+    "base": "main",
+    "branch": "agent/empty-state",
+    "worktree": ".claude/worktrees/empty-state",
+    "folder": "here",
+    "dirty": 0,
+    "exists": true,
+    "ahead": 0,
+    "behind": 0,
+    "pushed": true,
+    "newCommits": 1,
+    "merged": false,
+    "changes": {
+     "files": 3,
+     "added": 58,
+     "removed": 4,
+     "list": [
+      {
+       "path": "src/list/Empty.tsx",
+       "added": 41,
+       "removed": 0
+      },
+      {
+       "path": "assets/empty-list.svg",
+       "added": 12,
+       "removed": 0
+      },
+      {
+       "path": "src/list/CardList.tsx",
+       "added": 5,
+       "removed": 4
+      }
+     ]
+    }
+   },
+   "started": "2026-12-04T09:40+00:00",
+   "updated": "2026-12-04T10:20+00:00",
+   "summary": "A picture and one line for the empty list, in Light and Dark.",
+   "checks": {
+    "run": 64,
+    "passed": 64
+   },
+   "findings": {
+    "found": 2,
+    "fixed": 2
+   }
+  },
+  {
+   "id": "setup",
+   "title": "Set up Supersteward",
+   "status": "done",
+   "round": "r1",
+   "who": {
+    "kind": "main",
+    "name": "Main session"
+   },
+   "model": "Opus 5.5",
+   "effort": "high",
+   "tokens": 182000,
+   "minutes": 38,
+   "git": {
+    "repo": "you/example-app",
+    "host": "GitHub",
+    "base": "main",
+    "branch": "setup/supersteward",
+    "exists": false,
+    "merged": true,
+    "pr": {
+     "number": 9,
+     "state": "MERGED",
+     "url": "https://github.com/you/example-app/pull/9"
+    }
+   },
+   "started": "2026-11-28T09:00+00:00",
+   "updated": "2026-11-28T12:00+00:00",
+   "summary": "Supersteward set up for this project: the page, the first films, costs logged per round.",
+   "checks": {
+    "run": 385,
+    "passed": 385
+   },
+   "findings": {
+    "found": 7,
+    "fixed": 7
+   }
+  }
+ ]
+}

@@ -1,0 +1,51 @@
+# Page-ready media
+
+The page plays on phones (the Claude iOS app, Safari) and desktops. What every one of them shows, and what the build accepts:
+
+- **Films**: MP4, H.264, `yuv420p` pixels, index at the front (`+faststart`) so playback starts at once. At least half a second long. Films play muted, looping, and only while on screen; the full-screen viewer adds ¼×, ½× and 1× speed and frame steps (`,` `.`), so you never need slowed copies.
+- **Stills**: JPEG, PNG, WebP or GIF. A GIF plays as it is on a look card; for a card about motion, turn it into a film (`supersteward.py media loop.gif --as film`): smaller, sharper, and it gets the viewer's ¼× and frame stepping.
+- **Not accepted**: MOV, M4V, WebM, HEIC, AVIF, TIFF, including a HEIC file renamed `.jpg` (the build reads the format inside). Convert them with `supersteward.py media`. (HEIC and AVIF also stop the page from being opened outside the owner's organization.)
+- **File names**: letters, digits, `-`, `_`, `.` and `/` only, since they go into web addresses as they are. `supersteward.py media` writes names like that.
+
+## Sizes and counts
+
+| Limit | Value | Where it comes from |
+| --- | --- | --- |
+| One file | 32 MiB, hard | `publish_files` refuses bigger files; the build stops. |
+| One film | 16 MB, a warning | Slow on a phone over mobile data. Trim, or lower `--max-side`. Set `limits.filmMB` in the config to change it. |
+| One still | 6 MB, a warning | `limits.stillMB`. |
+| One publish call | 256 files and 64 MiB | The build splits the upload into calls. |
+| One artifact | 512 files | Posters count. The build stops above 512 and warns above 400; files the page no longer uses are removed at each publish. |
+
+## Commands
+
+```
+supersteward.py media <files…> [--out supersteward/media] [--as film|still] [--max-side N] [--crf 23] [--fps N] [--from S] [--to S] [--keep-audio]
+```
+
+Films come out as `<name>.mp4` with `<name>.poster.jpg`, the longer side at most 1600 px, sound removed (the page plays films muted). Stills come out as JPEG, or PNG where there's transparency (`--format` to choose), the longer side at most 2400 px so they stay sharp when zoomed. `--max-side` changes either. If the output would overwrite the input, `-web` is added to its name.
+
+```
+supersteward.py compare before.mov after.mov --out supersteward/media/x-compare.mp4 [--height 1280] [--gap 16] [--gap-color "#F5F5F7"]
+```
+
+Two films side by side at the same height and frame rate; the shorter holds its last frame until the longer ends.
+
+The build makes each film's poster at 0.25 s, or at the card option's `posterAt`. Pick a frame that shows what the film is about; a blank first frame makes a grid of blank tiles.
+
+## Recording
+
+- **iOS Simulator**: `xcrun simctl io <device> recordVideo --codec=h264 take.mov`, stop with Ctrl-C. Use a Simulator you don't mind changing: UI tests and recordings write to its data.
+- **Android emulator or device**: `adb shell screenrecord /sdcard/take.mp4`, then `adb pull`.
+- **Web**: Playwright's `recordVideo` context option, or the browser's own screen recording.
+- **Mac screen**: `screencapture -v take.mov`, or the Screenshot app.
+
+Then `supersteward.py media take.mov --out supersteward/media --from 1.2 --to 4.0` keeps just the moment. Crop to the part that matters with ffmpeg (`-vf crop=w:h:x:y`) before running `media` if the screen is mostly empty.
+
+Keep films under about ten seconds: the reviewer watches them loop. When two options differ in timing, film both from the same starting state so they line up.
+
+## Checking a film before it goes up
+
+- `ffprobe -v error -show_entries stream=codec_name,pix_fmt,width,height:format=duration -of csv=p=0 film.mp4` should say `h264` and `yuv420p`.
+- A frame sheet shows motion at a glance: `ffmpeg -i film.mp4 -vf "fps=4,scale=200:-2,tile=8x1" -frames:v 1 sheet.png`.
+- Look at the posters in `check_page.mjs`'s screenshots: every tile should show something.

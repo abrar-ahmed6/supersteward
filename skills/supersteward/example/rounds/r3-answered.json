@@ -1,0 +1,94 @@
+{
+ "id": "r3",
+ "title": "Round 3",
+ "cards": [
+  {
+   "id": "header",
+   "kind": "look",
+   "mode": "many",
+   "title": "Header colour: warmer options",
+   "choices": [
+    {
+     "id": "amber",
+     "label": "Amber"
+    },
+    {
+     "id": "blue",
+     "label": "Blue"
+    }
+   ],
+   "pick": "blue",
+   "why": "it reads as an accent."
+  },
+  {
+   "id": "empty",
+   "kind": "look",
+   "mode": "one",
+   "title": "The empty list",
+   "choices": [
+    {
+     "id": "picture",
+     "label": "A picture"
+    },
+    {
+     "id": "text",
+     "label": "Text only"
+    }
+   ],
+   "pick": "picture",
+   "why": "an empty list shouldn't feel broken."
+  },
+  {
+   "id": "sync-ship",
+   "kind": "look",
+   "mode": "one",
+   "title": "Ship the sync fix this week?",
+   "choices": [
+    {
+     "id": "yes",
+     "label": "Yes"
+    },
+    {
+     "id": "no",
+     "label": "Not yet"
+    }
+   ],
+   "pick": "no",
+   "why": "it still loses a note in one case."
+  }
+ ],
+ "answered": {
+  "at": "2026-12-03T09:00+00:00",
+  "updatedAt": "2026-12-03T09:00+00:00",
+  "thread": null,
+  "status": "resolved",
+  "note": ""
+ },
+ "answers": {
+  "header": {
+   "picked": [
+    {
+     "id": "blue",
+     "label": "Blue"
+    }
+   ]
+  },
+  "empty": {
+   "picked": [
+    {
+     "id": "picture",
+     "label": "A picture"
+    }
+   ],
+   "note": "Keep it small."
+  },
+  "sync-ship": {
+   "picked": [
+    {
+     "id": "no",
+     "label": "Not yet"
+    }
+   ]
+  }
+ }
+}

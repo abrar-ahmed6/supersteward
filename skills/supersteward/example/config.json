@@ -1,0 +1,9 @@
+{
+ "title": "Acme Notes",
+ "subtitle": "Decisions, work and cost between you and Claude.",
+ "repo": {
+  "url": "https://github.com/you/example-app",
+  "branch": "main"
+ },
+ "links": []
+}

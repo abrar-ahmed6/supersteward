@@ -1,0 +1,161 @@
+{
+ "id": "r4",
+ "title": "Round 4",
+ "subtitle": "Card animation, header colour, spacing, release timing and empty states.",
+ "cards": [
+  {
+   "id": "enter",
+   "kind": "motion",
+   "mode": "one",
+   "from": "Your note in round 3: “new items just pop in, it feels cheap”",
+   "title": "How a new card arrives in the list",
+   "line": "Three ways in, each under **half a second**. The films run at real speed: open one and use **¼×** to see the easing.",
+   "options": [
+    {
+     "id": "slide",
+     "label": "A: slides up",
+     "media": "media/enter-slide.mp4",
+     "posterAt": 1.2
+    },
+    {
+     "id": "fade",
+     "label": "B: fades and rises",
+     "media": "media/enter-fade.mp4",
+     "posterAt": 1.2
+    },
+    {
+     "id": "pop",
+     "label": "C: pops in",
+     "media": "media/enter-pop.mp4",
+     "posterAt": 1.2
+    }
+   ],
+   "pick": "fade",
+   "why": "it's the *calmest*, and your eye stays where the card lands.",
+   "code": [
+    "src/list/CardList.tsx:84-112",
+    {
+     "path": "src/list/motion.ts",
+     "line": 12,
+     "label": "easing"
+    }
+   ],
+   "work": "list-films",
+   "reversible": "easy",
+   "evidence": "Mock-up films; not filmed on a build"
+  },
+  {
+   "id": "header",
+   "kind": "look",
+   "mode": "many",
+   "title": "Header colour: which could work?",
+   "line": "Pick every colour you could live with. I'll try the ones you pick in **Dark** before the next round.",
+   "options": [
+    {
+     "id": "blue",
+     "label": "Blue",
+     "media": "media/header-blue.png"
+    },
+    {
+     "id": "green",
+     "label": "Green",
+     "media": "media/header-green.png"
+    },
+    {
+     "id": "violet",
+     "label": "Violet",
+     "media": "media/header-violet.png"
+    }
+   ],
+   "pick": "blue",
+   "why": "it reads as an accent, not a surface.",
+   "code": [
+    "src/theme/colors.ts:20-34"
+   ],
+   "work": "dark-header"
+  },
+  {
+   "id": "spacing",
+   "kind": "look",
+   "mode": "one",
+   "title": "List spacing",
+   "line": "Left: **comfortable**, 24 pt between cards. Right: **compact**, 10 pt. Same content in both.",
+   "options": [
+    {
+     "id": "both",
+     "label": "Comfortable | compact",
+     "media": "media/spacing.png"
+    }
+   ],
+   "choices": [
+    {
+     "id": "comfortable",
+     "label": "Comfortable"
+    },
+    {
+     "id": "compact",
+     "label": "Compact"
+    }
+   ],
+   "pick": "comfortable",
+   "why": "more room makes each card easier to tap.",
+   "code": [
+    "src/list/CardList.tsx:31"
+   ]
+  },
+  {
+   "id": "ship",
+   "kind": "look",
+   "mode": "one",
+   "title": "Ship on Friday, or wait for the sync fix?",
+   "line": "The sync fix needs **two more days**. Shipping on Friday means one known bug for a week:\n- rare: seen twice on test phones\n- no data is lost",
+   "textOnly": "A schedule question; there's nothing to look at.",
+   "choices": [
+    {
+     "id": "friday",
+     "label": "Ship on Friday"
+    },
+    {
+     "id": "wait",
+     "label": "Wait for the fix"
+    }
+   ],
+   "pick": "wait",
+   "why": "two days is cheap, and a sync bug costs trust.",
+   "reversible": "hard",
+   "evidence": "Seen twice on test phones, not by users yet"
+  },
+  {
+   "id": "empty-words",
+   "kind": "text",
+   "mode": "one",
+   "title": "What the empty list says",
+   "line": "The same picture sits above either wording. Pick the one that sounds like the app.",
+   "options": [
+    {
+     "id": "plain",
+     "label": "A: plain",
+     "text": "No notes yet.\nTap + to write your first one."
+    },
+    {
+     "id": "warm",
+     "label": "B: warmer",
+     "text": "Nothing here yet.\nYour first note is one tap away."
+    }
+   ],
+   "pick": "plain",
+   "why": "it says what to do in the fewest words.",
+   "reversible": "easy",
+   "evidence": "Not tested with anyone yet",
+   "work": "empty-state"
+  },
+  {
+   "id": "heard",
+   "kind": "look",
+   "mode": "none",
+   "title": "What I heard from you",
+   "line": "From your last notes:\n- keep the list calm, with **no bounce**\n- Dark gets its own colours, not inverted ones\n- the empty list needs a picture\n\nTell me if I got any of it wrong.",
+   "textOnly": "A summary of your notes, for you to correct."
+  }
+ ]
+}

@@ -1,0 +1,53 @@
+# What the real claude.ai runtime does
+
+Seen on claude.ai on 12 Dec 2026 (runtime contract 0.2.110), with the example published as a private artifact and then shared publicly by its owner.
+
+## Works as the page expects
+- Picks and notes save to `answers` as they're made and come back after a reload.
+- `where('round', '==', id)` filters the answers query; the page's fallback (read all) never ran.
+- `supersteward.py sync` then `db_write` of `progress/now` updates an open Work tab within seconds, without a reload.
+- `publish_files` with `files: []` and a `remove` list removes just those files; the page and its capabilities stay.
+- The real `list_files` output (plain JSON) reads with `supersteward.py stale`; the real `db_query` output (a summary line, then one JSON document per line inside a tag) reads with `supersteward.py answered`, whole or as the bare lines.
+- Improve: the first use asks the reviewer "Give this artifact access? … Allow use of Claude"; after that the rewrite streams in, *Use this* applies it, and the record keeps `rawNote` and `tidied`.
+- Voice: offered in Chrome and the desktop app's main window, not in the desktop app's browser pane. Each settled phrase lands in the note and in `spokenNote`.
+- Send to Claude: the first use asks to allow comments; then one comment, marked as sent to Claude, reaches the session that published the page, and the cards in it are marked sent.
+
+Seen with 0.4 on 12 Dec 2026 (private artifact "Supersteward 0.4 · test", phone width, Light and Dark, in the desktop app's browser pane):
+- A pick saves; after a reload it comes back and its card starts folded to one line; tapping the line opens the card.
+- None of these shows its toast with Undo; Undo takes it back and saves.
+- Storage works in the artifact's frame: a Details opened on one visit started open after a reload. The artifacts guide says storage may be missing or throw, so the page wraps it and falls back to Details closed.
+
+Seen with 0.4's second batch on 12 Dec 2026 (the same private artifact, phone width 375, Light and Dark, the desktop app's browser pane):
+- An answered card started folded, with Answered on its row. None of these and Decide later sat under Claude's pick, beside the note.
+- Tapping a chosen pick again cleared it, and the card saved.
+- The page's frame has an origin of its own for each artifact (`<slug>.frame.claudeusercontent.com`), with the version only in its path, so what the page keeps on the device survives a republish: after republishing, no card showed New, and a piece of work seen before it wasn't New after it.
+- `supersteward.py work add`, then `sync` and `db_write` of `progress/now`: the open page's Work showed the new piece with New and Not checked, without a reload.
+- Insights led with What moved, in Light and Dark. At 375 px a usual figure broke across two lines; it's kept whole since.
+
+Seen with 0.4's review fixes on 12 Dec 2026 (the same private artifact, phone width 375, the desktop app's browser pane):
+- Before the republish, What moved led with "Waiting on you · 16 times the usual" in red, for a round still waiting after eight days. After it, What moved named only Time to prepare (green), and the waiting showed only behind Details, its bars unmarked. No console errors.
+
+## Things to know
+- Consent prompts (Claude, comments, voice) are the reviewer's to answer. An agent testing the page must not click Allow for them.
+- `watch` from a desktop session answers `not_armed`: only the publishing session receives the page's comments there.
+- Once the owner shares the page publicly, every publish and `db_write` needs `shared_live: "public"` (and `artifact_title` on publishes), and replies go through `reply_shared_comment`. Test comments on a public page are public: ask first.
+- A page that uses the db gets no automatic gallery picture.
+- Resolved threads are hidden: the comments panel says "No open comments" and offers "Show 1 resolved". Resolving right after replying hid the reply from the reviewer, so Supersteward leaves the thread open until they've seen it.
+- The page can open on the tab it showed last, so fields drawn in a hidden tab must measure again when it opens (fixed in 0.3).
+- A reload can keep its scroll position, so the page must not fold a card the reader is looking at when the answers arrive (fixed in 0.4).
+- The page's db has no version check and no transactions: `set` replaces the whole record, last writer wins, and a read can return an older copy. So each save reads the card's record first and joins it field by field, and each record counts its saves in `rev`, so an older copy is never taken for a newer answer. Two saves at the same moment can still both read first, and then the later replaces the earlier: each record also says which tab saved it (`by`) and how many saves of each tab it holds (`writes`), and each tab reads a card again two seconds after saving it, so the tab whose save was replaced joins the two and saves again. Without a version check the page can't stop the replacing itself, only repair it while that tab is open.
+- Leaving the page (pagehide) or hiding it (visibilitychange) may be the last moment the page runs, with no time for a read to come back: answers still waiting to save are written then without the read, from what the page last read plus its own changes.
+- `comments` only writes: a page can post and reply, never read threads, replies or whether one is resolved (its own docs: the shell renders every thread). So the page's Settled comes from the live progress record Claude writes (`references/answers.md`), not from the thread.
+- Every db call in the page goes through its `store` (this round's answers, one answer, saving one, the live progress record) and every comment call through `toClaude`, so nothing else in `page.js` uses the runtime's own shapes. Another host would need only those few calls.
+- Voice in the desktop app's browser pane: on one visit it wasn't offered; on a later visit the same day the page did get the dictation capability there (its microphone showed active, and the line for a window without voice didn't appear). It wasn't tapped, because the first start asks for consent, so whether voice then works in the pane is not seen.
+
+## From the capabilities' own docs, not yet seen live
+- A reviewer who declines "Allow use of Claude" gets `not_granted` for the rest of that view; a reload asks again. The page shows Improve dimmed and says so.
+- Refused voice stands until it's changed in the artifact's Permissions menu, or the browser is blocking the microphone. The page shows the microphone dimmed and says where to allow it.
+- Dictation isn't offered in Safari, Firefox, the Claude mobile apps, desktop windows other than the main one, older desktop apps, or to viewers outside the artifact's organization. For an editor signed in there, the page shows the microphone dimmed and says where voice works; it can't tell which of these applies.
+
+## Not yet seen live
+- Long answers split into a comment plus replies (`comments.reply` after `sendToClaude`); checked only with the stand-in.
+- Sent 08:14 and Settled on a folded row: they need a real Send, whose first use asks the reviewer to allow comments. Checked with the stand-in, and `supersteward.py answered --status replied` then `sync` checked on a copy of the example.
+- Picking with Space and Enter, moving between a radio group's options with the arrow keys, and how a screen reader announces the radio group: checked with the stand-in only (the page's frame isn't in the browser pane's accessibility tree).
+- Two tabs saving one card at the same moment, a save on leaving the page right after typing, and a read of the answers that answers after the page stopped waiting: checked with the stand-in (two tabs on one shared db in `check_page.mjs`) and in simulations of the page's own code, not on claude.ai.

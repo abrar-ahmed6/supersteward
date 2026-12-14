@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<title>{{title}}</title>
+<meta name="claude:search" content="{{search}}">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+{{css}}
+</style>
+</head>
+<body>
+{{sprite}}
+<div class="wrap">
+  <header class="head">
+    <h1>{{heading}}</h1>
+    <p class="meta"><span>{{round_title}}</span><span class="upd" hidden></span></p>
+    {{subtitle}}
+    <ul id="summary" class="summary" aria-label="At a glance"></ul>
+    {{links}}
+  </header>
+  <div class="nav">
+    <nav class="tabs" aria-label="Sections">
+      <span class="pill" aria-hidden="true"></span>
+      <a href="#review">{{icon_inbox}}<span>Review</span><span class="n" id="n-review">{{n_waiting}}</span></a>
+      <a href="#work">{{icon_layers}}<span>Work</span><span class="n" id="n-work"></span></a>
+      <a href="#insights">{{icon_gauge}}<span>Insights</span></a>
+    </nav>
+    <p class="upd" hidden></p>
+  </div>
+  <main>
+    <section id="view-review" class="view" aria-label="Review"></section>
+    <section id="view-work" class="view" aria-label="Work" hidden></section>
+    <section id="view-insights" class="view" aria-label="Insights" hidden></section>
+  </main>
+</div>
+<div id="sendbar" class="sendbar" hidden><div class="inner"><p></p><button id="send" class="send" type="button" hidden>{{icon_send}}<span>Send to Claude</span></button></div></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<div id="viewer" class="lb" role="dialog" aria-modal="true" aria-label="Full-screen view" hidden>
+  <div class="lb-top"><div class="lb-title"><b></b><span></span></div><button id="lb-close" class="lb-btn" type="button" aria-label="Close">{{icon_x}}</button></div>
+  <div class="lb-stage"><div class="frame"></div><button class="lb-nav prev" type="button" aria-label="Previous option">{{icon_prev}}</button><button class="lb-nav next" type="button" aria-label="Next option">{{icon_chev}}</button></div>
+  <div class="lb-bottom">
+    <div class="lb-vid" hidden><button id="lb-play" class="lb-btn" type="button" aria-label="Play">{{icon_play}}</button><button class="lb-btn" type="button" data-step="-1" aria-label="Back one frame">{{icon_prev}}</button><button class="lb-btn" type="button" data-step="1" aria-label="Forward one frame">{{icon_chev}}</button><input id="lb-scrub" type="range" min="0" max="1000" value="0" aria-label="Scrub"><span class="t"></span></div>
+    <div class="lb-row"><span class="lb-row lb-rates" hidden><button class="lb-btn" type="button" data-rate="0.25" aria-pressed="false">¼×</button><button class="lb-btn" type="button" data-rate="0.5" aria-pressed="false">½×</button><button class="lb-btn" type="button" data-rate="1" aria-pressed="true">1×</button></span><button id="lb-pick" class="lb-btn" type="button" aria-pressed="false">{{icon_check}}Pick this</button><button id="lb-note" class="lb-btn" type="button">{{icon_note}}Add a note</button></div>
+    <div class="lb-hint">Pinch, scroll or double-click to zoom<span class="keys"> · ← → between options · , . step a frame · Esc closes</span></div>
+  </div>
+</div>
+<script type="application/json" id="rv-data">{{data}}</script>
+<script>
+{{js}}
+</script>
+</body>
+</html>

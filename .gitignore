@@ -1,0 +1,6 @@
+# Made by supersteward.py and check_page.mjs; never part of the plugin
+**/out/
+__pycache__/
+*.pyc
+node_modules/
+.DS_Store
