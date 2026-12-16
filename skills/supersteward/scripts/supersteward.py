@@ -3194,9 +3194,8 @@ def cmd_sync(a):
     print('Put it on the page: db_get "progress/now" for its version (none the first time), then db_write one op:')
     print('  {"op": "set", "path": "progress/now", "data": <the file\'s JSON>, "ifVersion": <that version, left out the first time>}')
     if size > DB_DOC_MAX * 0.8:
-        print(f'warning: the record is {size / 1024:.0f} KiB and the db ' + ('refuses' if size > DB_DOC_MAX else 'refuses a document over')
-              + ' 256 KiB' + (' for one document' if size > DB_DOC_MAX else '') + ': keep fewer rounds or work items in costs.json and '
-              'work.json, or shorter notes')
+        print(f'warning: the record is {size / 1024:.0f} KiB, ' + ('over' if size > DB_DOC_MAX else 'near') + ' the 256 KiB the db '
+              'takes in one document: keep fewer rounds or work items in costs.json and work.json, or shorter notes')
 
 
 # ---------------------------------------------------------------- doctor
