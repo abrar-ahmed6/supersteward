@@ -155,7 +155,8 @@ function runtime(seed, which, serve, opts) {
     return { docs, size: docs.length, empty: !docs.length, docChanges: () => [], metadata: meta() };
   };
   // __muteWatch: the live progress line goes quiet without a word (a subscription that stalls): nothing reaches it.
-  const heard = l => !(l.c === 'progress' && window.__muteWatch);
+  // __muteAnswers: the same for the answers (a tab whose view of the sends is stale until it reads them itself).
+  const heard = l => !(l.c === 'progress' && window.__muteWatch) && !(l.c === 'answers' && window.__muteAnswers);
   const notify = c => listeners.forEach(l => { if (l.c === c && heard(l)) setTimeout(() => l.next(run(c, l.q)), 5); });
   // The bare pass's db has no where(), so the page's fallback (read all, keep this round's) is checked too.
   const where = which === 'bare' ? () => { throw new TypeError('where is not supported here'); } : null;
@@ -258,6 +259,8 @@ function runtime(seed, which, serve, opts) {
       let out;
       if (opts.db) out = sx('reply', { threadId, text }); else { log.replies.push({ threadId, text }); out = { commentId: 'r' + log.replies.length }; }
       tell('Reply in thread ' + threadId, text);
+      if (window.__hangAfterReply) return never();      // it went, and its answer never comes back
+
       if (window.__afterPost) { const f = window.__afterPost; window.__afterPost = null; f(); }
       if (window.__lostReply) { window.__lostReply = false; throw { code: 'network_error', message: 'the answer was lost' }; }
       return out;
@@ -306,9 +309,11 @@ const dbOp = a => {
       d.leases.set(k, { holder: a.holder, until: now + a.ttl }); cl.set(a.id, { ...(cl.get(a.id) || {}), ...(a.data && typeof a.data === 'object' ? a.data : {}) });
       return { acquired: true, version: ++d.ver, expiresAt: new Date(now + a.ttl).toISOString(), holder: a.holder };
     }
-    case 'send': { d.thread++; const threadId = 't' + d.thread, recs = [...collOf(d, 'answers').entries()].filter(([id]) => id.includes('--send.')).map(([id, r]) => ({ id, kind: r.kind, status: r.status, postedParts: r.postedParts }));
-      d.posts.push({ text: a.text, threadId, recs }); return { threadId, commentId: 'c' + d.posts.length }; }
-    case 'reply': d.replies.push({ threadId: a.threadId, text: a.text, recs: [...collOf(d, 'answers').keys()].filter(id => id.includes('--send.')) }); return { commentId: 'r' + d.replies.length };
+    // Each post keeps when it went and the send's records as they stood then (a reply's ids, and each one's state).
+    case 'send': { d.thread++; const threadId = 't' + d.thread, recs = [...collOf(d, 'answers').entries()].filter(([id]) => id.includes('--send.')).map(([id, r]) => ({ id, kind: r.kind, status: r.status, postedParts: r.postedParts, state: r.state }));
+      d.posts.push({ text: a.text, threadId, recs, at: Date.now() }); return { threadId, commentId: 'c' + d.posts.length }; }
+    case 'reply': { const st = [...collOf(d, 'answers').entries()].filter(([id]) => id.includes('--send.'));
+      d.replies.push({ threadId: a.threadId, text: a.text, recs: st.map(([id]) => id), states: Object.fromEntries(st.map(([id, r]) => [id, r && r.state])), at: Date.now() }); return { commentId: 'r' + d.replies.length }; }
     case 'log': return { writes: d.writes, sent: d.posts.map(x => x.text), replies: d.replies, posts: d.posts, leases: d.leaseLog };
     default: throw new Error('no such op');
   }
@@ -488,6 +493,10 @@ async function check() {
   const base = `http://127.0.0.1:${server.address().port}`;
   const problems = [], passed = [], skipped = new Set();
   const expect = (ok, what) => { (ok ? passed : problems).push(what); return ok; };
+  // A check whose failure is known and owned by later work (named): never a pass; listed as open. Once it holds, it is
+  // a problem until it becomes an ordinary check, so a fix can't go unnoticed.
+  const stillOpen = [];
+  const knownOpen = (ok, what, owner) => { if (ok) problems.push(what + ': now holds; make it an ordinary check (' + owner + ')'); else stillOpen.push(what + ' [' + owner + ']'); return ok; };
   let browser;
   try { browser = await chromium.launch(); }
   catch (e) { console.log('Chromium did not start: ' + e.message.split('\n')[0] + '\nTry: npx playwright install chromium'); process.exit(2); }
@@ -622,7 +631,15 @@ async function check() {
     for (const [id, d] of docs) {
       if (!String(id).startsWith(pre) || !d || typeof d !== 'object') continue;
       const seg = String(id).slice(pre.length).split('.'), x = at(seg[0]);
-      if (seg.length === 1) x.rec = d; else if (seg[1] === 'drop') x.drop = true; else if (seg[2] === 'ok') push(x.ok, +seg[1], d); else if (seg[2] === 'try') push(x.tries, +seg[1], d);
+      if (seg.length === 1) { x.rec = d; continue; }
+      // A part's record counts only when it is what its id says (contract §4): v3, this round and send, its part, kind
+      // and visit; not any record whose id merely looks like one.
+      if (d.v !== 3 || d.round !== DATA.round.id || d.send !== seg[0]) continue;
+      if (seg.length === 2 && seg[1] === 'drop' && d.kind === 'drop') x.drop = true;
+      else if (seg.length === 4 && /^\d+$/.test(seg[1]) && d.part === +seg[1] && d.by === seg[3] && d.kind === seg[2]) {
+        if (d.kind === 'ok' && (d.thread == null || typeof d.thread === 'string') && !(d.reviewer === true && d.thread != null)) push(x.ok, +seg[1], d);
+        else if (d.kind === 'try' && (d.state === 'out' || d.state === 'failed')) push(x.tries, +seg[1], d);
+      }
     }
     return [...by.values()].filter(x => x.rec).map(x => {
       const r = x.rec, v2 = r.v === 2, total = Number.isInteger(r.total) ? r.total : 0, parts = Array.isArray(r.parts) ? r.parts : [], dropped = v2 ? r.status === 'dropped' : x.drop;
@@ -631,7 +648,8 @@ async function check() {
       const done = Array.from({ length: total }, (_, i) => i).filter(confirmed).length;
       return { ...x, id: x.sub, total, parts, done, dropped, confirmed, partOf, complete: total > 0 && done === total, entries: (v2 ? r.cards : r.entries) || {},
         sent: cid => { const i = partOf(cid); return i >= 0 && confirmed(i); },
-        started: done > 0 || (v2 ? r.status !== 'dropped' && (r.postedParts || 0) > 0 : [...x.tries.values()].flat().length > 0),
+        // Started: a part confirmed, or an attempt that may have gone out (a failed one went nowhere).
+        started: done > 0 || (v2 ? r.status !== 'dropped' && (r.postedParts || 0) > 0 : [...x.tries.values()].flat().some(t => t.state === 'out')),
         uncertain: i => !confirmed(i) && !dropped && (x.tries.get(i) || []).some(t => t && t.state === 'out'),
         threads: v2 ? (r.thread ? [r.thread] : []) : [...x.ok.values()].flat().map(o => o && o.thread).filter(Boolean) };
     });
@@ -4021,7 +4039,8 @@ async function check() {
     const mine = x => (n === 'ux' ? x.startsWith('ux-') : x.startsWith(n + ': '));
     if (!passed.some(mine) && !problems.some(mine)) problems.push(`--only ${n} checked nothing (see Not checked)`);
   }
+  if (stillOpen.length) console.log('Known open, not passed (' + stillOpen.length + '):\n' + stillOpen.map(x => '  ~ ' + x).join('\n'));
   console.log(problems.length ? 'PROBLEMS:\n' + problems.map(x => '  - ' + x).join('\n') + `\n(${passed.length} checks passed)`
-    : `All ${passed.length} checks passed (${cards.length} card${cards.length === 1 ? "" : "s"}, ${PASSES.length} passes, ${flowsRun.length} flow${flowsRun.length === 1 ? '' : 's'}${flowsRun.length ? ': ' + flowsRun.join(', ') : ''}). Screenshots: ${out}`);
+    : `All ${passed.length} checks passed${stillOpen.length ? `, ${stillOpen.length} known open` : ''} (${cards.length} card${cards.length === 1 ? "" : "s"}, ${PASSES.length} passes, ${flowsRun.length} flow${flowsRun.length === 1 ? '' : 's'}${flowsRun.length ? ': ' + flowsRun.join(', ') : ''}). Screenshots: ${out}`);
   process.exit(problems.length ? 1 : 0);
 }
