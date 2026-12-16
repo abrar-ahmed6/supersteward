@@ -242,8 +242,11 @@ svg.i.out{width:12px;height:12px;stroke-width:3;opacity:.7}
 :is(.changed,.elsewhere,.conflict) > p > .g{height:22px}
 :is(.changed,.elsewhere,.conflict) b{font-weight:600}
 .changed > .btn{margin:8px 0 0 var(--gut)}
-.conflict > .row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0 var(--gut)}
-.conflict > .row .btn{max-width:100%;white-space:normal;text-align:left;height:auto;min-height:32px}
+.conflict > .cfx{margin:12px 0 0 var(--gut)}
+.conflict > .cfx > p{margin:0;color:var(--ink);font-size:15px;line-height:22px;white-space:pre-line;overflow-wrap:anywhere}
+.conflict .row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}
+.changed > ul{margin:4px 0 0 var(--gut);padding:0 0 0 18px;color:var(--ink);font-size:15px;line-height:22px}
+.conflict .row .btn{max-width:100%;white-space:normal;text-align:left;height:auto;min-height:32px}
 :is(.changed,.conflict) .btn:not(.ghost){background:var(--raised);box-shadow:inset 0 0 0 1px var(--line)}
 :is(.changed,.conflict) .btn:not(.ghost):hover{background:var(--fill-2)}
 /* Folded once answered: the glyph, the decision (two lines at most) and the answer, where it stands, a chevron. */
@@ -409,13 +412,15 @@ details.more{margin:8px 0 0}
    opens a panel of its own above the bar (after its button in the page's order, so Tab reaches it next): each card that
    goes, with exactly the lines the message carries for it. */
 .sendbar .inner{position:relative}
-.sendbar p > .acts{grid-column:2;display:flex;flex-wrap:wrap;gap:4px 16px}
+/* Each action's tap area reaches past its words (::after). Rows of actions sit at least twice that reach apart, so a
+   tap on one never lands on the one wrapped below it (Drop the rest under What's left). */
+.sendbar p > .acts{grid-column:2;display:flex;flex-wrap:wrap;gap:12px 16px}
 .sendbar p > .acts:not(:has(> .what:not([hidden]), #baracts > *)){display:none}
 #baracts{display:contents}
 .sendbar .acts .what{position:relative;padding:0;border:0;background:none;color:var(--ink);font-size:13px;line-height:18px;font-weight:500;text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:3px}
 .sendbar .acts .what::after{content:"";position:absolute;inset:-6px -8px}
 .sendbar .acts .what:hover{text-decoration-color:currentColor}
-@media (pointer:coarse){.sendbar .acts .what::after{inset:-13px -8px}}
+@media (pointer:coarse){.sendbar p > .acts{row-gap:26px}.sendbar .acts .what::after{inset:-13px -8px}}
 .whatgoes{position:absolute;left:0;right:0;bottom:calc(100% + 8px);max-height:min(50vh,360px);overflow:auto;padding:12px 16px;background:var(--pop);border-radius:var(--r-field);box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft)}
 .whatgoes ul{display:flex;flex-direction:column;gap:12px;margin:0;padding:0;list-style:none}
 .whatgoes li{display:flex;flex-direction:column}
