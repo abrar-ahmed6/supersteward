@@ -12,7 +12,7 @@ Publish only a page that built cleanly and passed `check_page.mjs`, after you've
 4. Declare the capabilities, the page's whole declaration in one call, with `base_version` from the last publish:
    `{"db": {}, "comments": {}, "dictation": {}, "sample": {}}`.
    Declaring publishes a new version: use the version it returns next time, or read it with `get_artifact`.
-5. `supersteward.py published supersteward --slug <slug> --url <url>`. This remembers the artifact, which files it now holds (so the next build sends only what changed) and each card's `sig` as published (so `answered --use-drafts` compares drafts with the cards the reviewer saw), and stamps the round's publish time in `costs.json`.
+5. `supersteward.py published supersteward --slug <slug> --url <url>`. This remembers the artifact, which files it now holds (so the next build sends only what changed) and each card as published, by its `sig`, from `out/publish.json` (so `answered --use-drafts` reads drafts against the cards the reviewer saw; it keeps every version published in this round, and starts again when the round changes), and stamps the round's publish time in `costs.json`.
 6. Put the live progress record in the db (`references/progress.md`: sync, then `db_write` `progress/now`), so Progress updates without republishing.
 7. Tell the reviewer, in a sentence, what's waiting (how many cards, about what), and give the link. The artifact is private to its owner until the owner shares it from claude.ai; you can't share it.
 
