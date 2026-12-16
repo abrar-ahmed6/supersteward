@@ -1784,8 +1784,10 @@ async function check() {
     }
 
     // The reviewer's own words are never read as Markdown: a folded row's answer is plain text.
-    if (await p.locator('#view-review .fold-a').count()) expect(await p.locator('#view-review .fold-a *').count() === 0, at('the reviewer’s answers and notes show as typed, never as Markdown'));
-    else skipped.add('folded answer for plain text');
+    // Only rows that show words count: an empty shell has nothing to format.
+    const foldA = await p.locator('#view-review .fold-a').evaluateAll(xs => xs.filter(x => x.getClientRects().length && x.textContent.trim()).map(x => x.children.length));
+    if (foldA.length) expect(foldA.every(n => n === 0), at('the reviewer’s answers and notes show as typed, never as Markdown (' + foldA.length + ' folded rows with words)'));
+    else skipped.add('folded answer with words on screen for plain text');
 
     // ----- Work: every piece in its group in plain words, its numbers in Details, live from the db -----
     await p.goto(base + '/#work'); await p.waitForTimeout(700);
@@ -1799,7 +1801,9 @@ async function check() {
       loose: w.querySelectorAll(':scope > .facts, :scope > .files, :scope > .code, :scope > .w-chips .facts, :scope > .w-body .facts').length, details: !!w.querySelector(':scope > details.more'), open: !!w.querySelector(':scope > details.more')?.open })), inFlight);
     const withMin = new Set(activeWork.filter(x => num(x.minutes)).map(x => x.id)), withUpd = new Set(activeWork.filter(x => at0(x.updated)).map(x => x.id));
     const loud = calm.filter(x => x.loose || (withUpd.has(x.id) && !/^Updated .+/.test(x.age)) || (withMin.has(x.id) && !/^Worked \d/.test(x.worked)) || !x.details || x.open);
-    expect(!loud.length, at('each row shows its state, its age beside the title and “Worked …” on its disclosure, with tokens, memory and files behind one closed Details' + (loud.length ? ': ' + loud.map(x => x.id).join(', ') : '')));
+    // Over no rows it checks nothing: a round with no work in flight counts it as not checked.
+    if (!calm.length) skipped.add('piece of work in flight for its row');
+    else expect(calm.length === activeWork.length && !loud.length, at('each row shows its state, its age beside the title and “Worked …” on its disclosure, with tokens, memory and files behind one closed Details (' + calm.length + ' rows)' + (loud.length ? ': ' + loud.map(x => x.id).join(', ') : '')));
     {
       // One alarm chip per row whose time or tokens ran high, naming each in words; the tokens' level also in Details.
       const T = WORK.map(x => num(x.tokens) || 0), M = WORK.map(x => num(x.minutes) || 0);
@@ -1975,9 +1979,11 @@ async function check() {
         if (name === 'phone-light' && mv.rows.length) {
           // On the narrowest phone too, no figure breaks across two lines.
           await p.setViewportSize({ width: 320, height: 844 }); await p.waitForTimeout(200);
-          const broken = await p.evaluate(() => [...document.querySelectorAll('#view-insights .moved')].filter(li => [li.querySelector('.mv-d'), li.querySelector('.mv-v'), li.querySelector('.mv-l')].some(el => !el || el.getClientRects().length !== 1 || el.getBoundingClientRect().height > parseFloat(getComputedStyle(el).lineHeight) + 1)).length);
+          const fig = await p.evaluate(() => { const lis = [...document.querySelectorAll('#view-insights .moved')]; return { n: lis.length, broken: lis.filter(li => [li.querySelector('.mv-d'), li.querySelector('.mv-v'), li.querySelector('.mv-l')].some(el => !el || el.getClientRects().length !== 1 || el.getBoundingClientRect().height > parseFloat(getComputedStyle(el).lineHeight) + 1)).length }; });
+          // Measured at 320 px, before the window goes back to its width.
+          const wide320 = await sideways(p);
           await p.setViewportSize(viewport); await p.waitForTimeout(200);
-          expect(!broken && !(await sideways(p)), at('at 320 px, What moved keeps each figure on one line, with no sideways scroll'));
+          expect(fig.n > 0 && !fig.broken && !wide320, at('at 320 px, What moved keeps each figure on one line, with no sideways scroll (' + JSON.stringify({ rows: fig.n, broken: fig.broken, sideways: wide320 }) + ')'));
         }
       }
       // Time waiting on the reviewer is theirs to spend: shown, never marked. It's never a row of What moved or in its
@@ -2004,9 +2010,10 @@ async function check() {
       }
       // Over nothing it checks nothing: a pass without the waiting rows or their sparklines counts them as not checked.
       const ws = [w0, w1].filter(Boolean);
-      if (!ws.some(w => w.sparks)) skipped.add('sparkline in Waiting on you');
-      if (w1 === null) skipped.add('signed-in pass for time waiting on you');
-      if (ws.length) expect(all(ws, quietWait) && (w1 === null || (w1.bars === 4 && !w1.rows.length)),
+      // The four rounds written here draw the waiting bars and their sparkline whenever the pass is signed in: there it
+      // checks both, never counts them as not checked.
+      if (w1 === null) { skipped.add('signed-in pass for time waiting on you'); if (!ws.some(w => w.sparks)) skipped.add('sparkline in Waiting on you'); }
+      if (ws.length) expect(all(ws, quietWait) && (w1 === null || (w1.bars === 4 && w1.sparks > 0 && w1.greySpark && !w1.rows.length)),
         at('time waiting on you is never in What moved, never coloured, and its bars carry no level (' + JSON.stringify(w1 || w0) + ')'));
       else skipped.add('Waiting on you in What moved');
       if (signedIn && which !== 'none' && (PROGRESS.rounds || []).length >= 3) {
@@ -3285,11 +3292,12 @@ async function check() {
     await openCard(P, cs[1]); await P.fill(noteTa(cs[1]), 'Do not deploy'); await P.waitForTimeout(1500);
     // Each of the bar's actions takes a tap anywhere on its words, top to bottom: the tap area of one wrapped below
     // never covers it.
-    const covered = await P.evaluate(() => [...document.querySelectorAll('#sendbar .acts .what')].filter(b => !b.hidden && b.getClientRects().length).filter(b => {
-      const r = b.getBoundingClientRect(), x = r.left + r.width / 2;
-      return ![r.top + 1, r.top + r.height / 2, r.bottom - 1].every(y => b.contains(document.elementFromPoint(x, y)));
-    }).map(b => b.textContent.trim()));
-    expect(!covered.length, at('E2: no action in the bar lies under another’s tap area' + (covered.length ? ': ' + covered.join(', ') : '')));
+    // Sampled across the words as well as down them (a 3 × 3 grid inside each); over no actions it checks nothing.
+    const taps = await P.evaluate(() => { const bs = [...document.querySelectorAll('#sendbar .acts .what')].filter(b => !b.hidden && b.getClientRects().length);
+      return { n: bs.length, covered: bs.filter(b => { const r = b.getBoundingClientRect(), xs = [r.left + 2, r.left + r.width / 2, r.right - 2], ys = [r.top + 1, r.top + r.height / 2, r.bottom - 1];
+        return !xs.every(x => ys.every(y => b.contains(document.elementFromPoint(x, y)))); }).map(b => b.textContent.trim()) }; });
+    const covered = taps.covered;
+    expect(taps.n >= 2 && !covered.length, at('E2: no action in the bar lies under another’s tap area (' + taps.n + ' actions)' + (covered.length ? ': ' + covered.join(', ') : '')));
     await P.click('#what'); await P.waitForTimeout(200);
     const now = (await P.locator('#whatgoes .now').allTextContents().catch(() => [])).join(' | ');
     await P.keyboard.press('Escape');
@@ -3998,8 +4006,9 @@ async function check() {
         });
         expect(tl.n > 0 && tl.rows.every(x => x.L && x.trunk && x.x), at(`each file hangs from a 1 px hairline L under the count’s icon, the trunk running on beside all but the last (${tl.n} files)`));
         expect(tl.n > 0 && tl.rows.every(x => x.rule) && !tl.box, at('inside a row, spacing separates things, never a divider (the files have no rules between them)'));
-        const plain = await ev(() => [...document.querySelectorAll('#view-work .w')].filter(w => !w.querySelector('details.files')).every(w => !w.querySelector('.kids')));
-        expect(plain, at('a row with nothing under it has no tree lines'));
+        const plain = await ev(() => { const ws = [...document.querySelectorAll('#view-work .w')].filter(w => !w.querySelector('details.files')); return { n: ws.length, bad: ws.filter(w => w.querySelector('.kids')).map(w => w.dataset.id) }; });
+        if (!plain.n) skipped.add('row on Work with nothing under it');
+        else expect(!plain.bad.length, at('a row with nothing under it has no tree lines (' + plain.n + ' rows)' + (plain.bad.length ? ': ' + plain.bad.join(', ') : '')));
         const wl = await ev(() => [...document.querySelectorAll('#view-work a[target="_blank"]')].filter(vis).map(a => { const l = a.lastElementChild; return !!l && l.matches('svg') && !!l.querySelector('use[href="#i-out"]'); }));
         expect(wl.length > 0 && wl.every(Boolean), at(`every link on Work that leaves the page ends in ↗ (${wl.length})`));
         await shot('work', '#view-work');
