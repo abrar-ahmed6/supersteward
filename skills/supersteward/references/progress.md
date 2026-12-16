@@ -86,9 +86,9 @@ The page shows the progress built into it until a newer record arrives from its 
 2. `db_get` the document `progress/now` for its version (it won't exist the first time).
 3. `db_write` one op: `{"op": "set", "path": "progress/now", "data": <the file's JSON>, "ifVersion": <that version>}`, leaving `ifVersion` out the first time.
 
-The page swaps in the newer record at once (the header says "Live, updated just now"). Sync at the moments that matter: a piece of work starts, changes status, gets stuck or finishes; an agent's cost comes in; a round is published or answered; you reply to a send. Not on every small step.
+Each record carries `seq`, a number that only goes up from one sync to the next, and the page swaps in a record only when its `seq` is greater than the one it shows (the header says "Live, updated just now"). sync prints how many cards' latest answer was sent and how many were accepted in chat, separately, and warns when the record comes near the db's 256 KiB limit for one document: then keep fewer rounds or pieces of work, or shorter notes. Sync at the moments that matter: a piece of work starts, changes status, gets stuck or finishes; an agent's cost comes in; a round is published or answered; you reply to a send. Not on every small step.
 
-The record holds `work` (the last 60 pieces), `rounds` (the last 30 rounds' time and cost), `order` (every round id in order, uncapped, so the page can tell a round older than the one it shows), `weekly`, `budgets`, `decisions`, and for this round's cards `sent` (each card's answer as sent, from the page, the chat or an older page) and `settled` (the answers whose send you replied to or resolved): `references/answers.md`, Where each answer stands.
+The record holds `work` (the last 60 pieces), `rounds` (the last 30 rounds' time and cost), `order` (every round id in order, uncapped, so the page can tell a round older than the one it shows), `weekly`, `budgets`, `decisions`, and for this round's cards `entries` (every answer Claude knows for each card, from the page, the chat or an older page, with what it replaced and the card as the reviewer saw it), `settled` (the answers whose send you replied to or resolved, by send, part, revision and fingerprint) and `sigs` (each card as last published): `references/answers.md`, Where each answer stands.
 
 ## Levels
 
