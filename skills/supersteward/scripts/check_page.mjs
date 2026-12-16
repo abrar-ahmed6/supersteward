@@ -3245,6 +3245,13 @@ async function check() {
     await P.evaluate(() => { window.__failReply = 'rate_limited'; });
     await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2500);
     await openCard(P, cs[1]); await P.fill(noteTa(cs[1]), 'Do not deploy'); await P.waitForTimeout(1500);
+    // Each of the bar's actions takes a tap anywhere on its words, top to bottom: the tap area of one wrapped below
+    // never covers it.
+    const covered = await P.evaluate(() => [...document.querySelectorAll('#sendbar .acts .what')].filter(b => !b.hidden && b.getClientRects().length).filter(b => {
+      const r = b.getBoundingClientRect(), x = r.left + r.width / 2;
+      return ![r.top + 1, r.top + r.height / 2, r.bottom - 1].every(y => b.contains(document.elementFromPoint(x, y)));
+    }).map(b => b.textContent.trim()));
+    expect(!covered.length, at('E2: no action in the bar lies under another’s tap area' + (covered.length ? ': ' + covered.join(', ') : '')));
     await P.click('#what'); await P.waitForTimeout(200);
     const now = (await P.locator('#whatgoes .now').allTextContents().catch(() => [])).join(' | ');
     await P.keyboard.press('Escape');
