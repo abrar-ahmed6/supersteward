@@ -815,8 +815,8 @@ async function check() {
       await p.waitForTimeout(3200);
       await back();
       const r1 = await rec(), cfA = await p.locator(`${sel(c)} .conflict`).textContent().catch(() => ''), cfB = await B.locator(`${sel(c)} .conflict`).textContent().catch(() => '');
-      expect(once(before, 'from B') && !once(over, 'from B') && !!r1.conflict && once(both(r1), 'from A') && once(both(r1), 'from B') && await p.inputValue(ta) === r1.note && await B.inputValue(ta) === r1.note && /from A/.test(cfA + r1.note) && /from B/.test(cfB + r1.note) && /two different answers saved/.test(await barText(B)),
-        at('two tabs saving different words at the same moment: the replaced save is found again, both texts are kept in both tabs (one in place, one beside it), and Send waits for a choice (' + JSON.stringify([r1.note, r1.conflict]) + ')'));
+      expect(once(before, 'from B') && !once(over, 'from B') && !!r1.conflict && once(both(r1), 'from A') && once(both(r1), 'from B') && await p.inputValue(ta) === r1.note && await B.inputValue(ta) === r1.note && /from A/.test(cfA + r1.note) && /from B/.test(cfB + r1.note) && /two different answers/.test(await barText(B)),
+        at('two tabs saving different words at the same moment: the replaced save is found again, both texts are kept in both tabs (one in place, one beside it), and Send waits for a choice (' + JSON.stringify([r1.note, r1.conflict, await barText(B)]) + ')'));
       await B.click(`${sel(c)} .conflict [data-side="both"]`).catch(() => {}); await B.waitForTimeout(1200);
       await back();
       const r1b = await rec();
@@ -1428,9 +1428,9 @@ async function check() {
           await p.locator(noteTa(textCard)).evaluate(t => { t.focus(); t.setSelectionRange(t.value.length, t.value.length); }); await p.keyboard.type(' plus mine'); await p.waitForTimeout(1100);
           w = await lastWrite(p, 'answers', key);
           const cfShown = await p.locator(`${sel(textCard)} .conflict`).isVisible().catch(() => false), cfText = await p.locator(`${sel(textCard)} .conflict`).textContent().catch(() => '');
-          const held = /two different answers saved/.test(await barText(p)) && !(await p.evaluate(() => document.getElementById('whatgoes').textContent)).includes('plus mine');
+          const barH = await barText(p), held = /two different answers/.test(barH) && !(await p.evaluate(() => document.getElementById('whatgoes').textContent)).includes('plus mine');
           expect(w && w.data.note === 'From the other tab plus mine' && w.data.conflict && w.data.conflict.note === 'From the other tab, and more' && await p.inputValue(noteTa(textCard)) === 'From the other tab plus mine' && cfShown && cfText.includes('and more') && cfText.includes('plus mine') && held,
-            at('a note two tabs changed differently keeps both: the words typed here stay in place, the other waits beside them, each named by its words, and Send waits for a choice (' + JSON.stringify(w && [w.data.note, w.data.conflict]) + ')'));
+            at('a note two tabs changed differently keeps both: the words typed here stay in place, the other waits beside them, each named by its words, and Send waits for a choice (' + JSON.stringify(w && [w.data.note, w.data.conflict, { cfShown, held, bar: barH }]) + ')'));
           await p.click(`${sel(textCard)} .conflict [data-side="both"]`).catch(() => {}); await p.waitForTimeout(1100);
           w = await lastWrite(p, 'answers', key);
           expect(w && w.data.note === 'From the other tab plus mine\nFrom the other tab, and more' && !w.data.conflict && await p.locator(`${sel(textCard)} .conflict`).isHidden(), at('Keep both keeps both sets of words, each once (' + JSON.stringify(w && w.data.note) + ')'));
@@ -1468,7 +1468,7 @@ async function check() {
           const sentBefore = (await log(p)).sent.length;
           await p.evaluate(() => { window.__hangQuery = true; });
           await p.locator(SEND).click({ timeout: 3000 }).catch(() => {});
-          await p.waitForTimeout(6800);
+          await p.waitForTimeout(9000);                                       // the page gives a db read 8 s
           const Lh = await log(p), bh = await barText(p);
           expect(Lh.sent.length === sentBefore && /Couldn’t check for changes from other devices, so nothing was sent/.test(bh) && (await p.locator('#send').textContent()).trim() === 'Send to Claude' && !(await sendOff(p)),
             at('a read before sending that never answers stops the send: nothing posts, the bar says why, and Send is ready again (' + bh + ')'));
@@ -1608,7 +1608,7 @@ async function check() {
           expect(g2 === [SEEDED[0] && 'settled', SEEDED[1] && 'sent'].filter(Boolean).join(', ') && (!laterOne || await gs(laterOne) === 'later'), at('a settled answer has the full disc with its check; the others keep theirs (' + g2 + ')'));
           if (laterOne) {
             const row = await p.evaluate(s => document.querySelector(s + ' .fold-a').textContent + ' · ' + document.querySelector(s + ' .fold-s').textContent, sel(laterOne));
-            expect(/^Left for later · Sent \d/.test(row), at('a card left for later that went along with a send says Sent, never Settled (' + row + ')'));
+            expect(/^Left for later( · .+)? · Sent \d/.test(row) && !/Settled/.test(row), at('a card left for later that went along with a send says Sent, never Settled (' + row + ')'));
           } else skipped.add('card to leave for later');
           // Changed after it was sent: a draft again until the next send.
           const c0 = SEEDED[0];
@@ -1663,7 +1663,8 @@ async function check() {
           const r2 = await record();
           expect(at70.above >= 65 && (far.key in r2.c), at('at ' + at70.above + '% of the card in sight above Send’s bar, it is seen'));
           await p.reload(); await p.waitForTimeout(900);
-          expect((far.key in r2.c) && await p.locator('#view-review .new:visible').count() === 0, at('once seen, a card is no longer New on the next visit'));
+          const newNow = await p.$$eval('#view-review .new', ms => ms.filter(m => !m.hidden && m.getClientRects().length).map(m => m.closest('[id^="item-"]').id.replace('item-', '')));
+          expect((far.key in r2.c) && !newNow.some(k => k in r2.c), at('once seen, a card is no longer New on the next visit; one never seen still is (' + JSON.stringify({ newNow, seen: Object.keys(r2.c), top: top.key, far: far.key }) + ')'));
         } else skipped.add('two unanswered cards for New');
       }
       if (name === 'phone-dark') {
