@@ -2474,10 +2474,12 @@ async function check() {
     const p = await open('bare=1');
     for (const [i, c] of longCards.entries()) await fillNote(p, c, long(i));
     await p.waitForTimeout(1300);
-    await p.evaluate(() => { window.__hangReply = true; });
+    // Part 2 really goes out and its answer is lost on the way back: It's there, said later, is true.
+    await p.evaluate(() => { window.__hangAfterReply = true; });
     await p.locator(SEND).click({ timeout: 3000 }); await p.waitForTimeout(1800);
     const sub = subOf((await log(p)).sent[0]), r1 = recs().find(r => r.id === sub);
     if (!r1 || r1.total < 2) return problems.push(at('long answers made no send in parts (' + (r1 ? r1.total + ' part' : 'no record') + ')'));
+    if ((await log(p)).replies.length !== 1) return problems.push(at('part 2 did not go out before its answer was lost (' + (await log(p)).replies.length + ' replies)'));
     await p.reload(); await p.waitForTimeout(1800);
     const b1 = await barText(p), l1 = await sendLabel(p);
     expect(r1.done === 1 && /^1 of \d parts sent\. Couldn’t confirm part 2\. Check Comments before trying again\./.test(b1) && l1 === 'Post it',
@@ -2501,9 +2503,9 @@ async function check() {
     // device, so both wait out that lease (20 s) before either notes the part. Wait until neither is still at it.
     const busy = P => P.evaluate(() => (document.querySelector('#send span') || {}).textContent === 'Sending…');
     for (let t = Date.now(); Date.now() - t < 30000 && ((await busy(p)) || (await busy(q)));) await p.waitForTimeout(500);
-    const L2 = await log(p), r2 = recs().find(r => r.id === sub);
-    expect(L2.sent.length === 1 && L2.replies.length === 0 && !twice(L2).length && !!r2 && r2.complete,
-      at('B7: two devices saying It’s there at once confirm the part once and post nothing (' + JSON.stringify({ replies: L2.replies.length, done: r2 && r2.done }) + ')'));
+    const L2 = await log(p), r2 = recs().find(r => r.id === sub), ok1 = r2 ? r2.ok.get(1) || [] : [];
+    expect(L2.sent.length === 1 && L2.replies.length === 1 && !twice(L2).length && !!r2 && r2.complete && ok1.length === 1 && ok1[0].reviewer === true,
+      at('B7: two devices saying It’s there at once confirm the part once, as the reviewer’s one confirmation, and post nothing more (' + JSON.stringify({ replies: L2.replies.length, done: r2 && r2.done, oks: ok1.map(o => ({ by: o.by, reviewer: o.reviewer })) }) + ')'));
     await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await p.waitForTimeout(900);
     const b3 = await barText(p), want3 = pickable(fix) ? '1 note ready.' : '1 updated answer ready.';
     expect(b3.startsWith(want3), at('B6: the answer corrected meanwhile is ready for the next send, as ' + JSON.stringify(want3) + ' (' + b3 + ')'));
@@ -2791,15 +2793,19 @@ async function check() {
     await A.locator(SEND).click({ timeout: 3000 }); await A.waitForTimeout(2500);
     const sub = subOf((await log(A)).sent[0] || ''), r0 = recs().find(r => r.id === sub);
     if (!r0 || r0.total !== 2 || r0.done !== 1) return problems.push(at('two long answers made no send cut after its first part'));
+    // B's view of the sends stays as it was (its live answers stall) while A finishes: its Drop is pressed on that view,
+    // and the press must land (a Drop already gone would check nothing).
     const B = await open('bare=1'), dropB = await B.locator('[data-act="bar-drop"]:visible').count();
+    await B.evaluate(() => { window.__muteAnswers = true; });
     await A.evaluate(() => { window.__failReply = false; });
     await A.locator(SEND).click({ timeout: 3000 }); await A.waitForTimeout(2500);
-    await B.click('[data-act="bar-drop"]:visible').catch(() => {}); await B.waitForTimeout(2500);
+    const r1a = recs().find(r => r.id === sub), dropStill = await B.locator('[data-act="bar-drop"]:visible').count();
+    await B.click('[data-act="bar-drop"]:visible', { timeout: 3000 }); await B.waitForTimeout(2500);
     const t = ((await B.locator('#toast').textContent()) || '').trim(), r1 = recs().find(r => r.id === sub);
     const C = await open('bare=1'), bC = await barText(C), folds = [];
     for (const c of cs) folds.push(await foldWord(C, c));
-    expect(dropB > 0 && !!r1 && r1.complete && !/^Dropped/.test(t) && /^Sent /.test(bC) && all(folds, f => /^Sent /.test(f)),
-      at('C1: Drop pressed on a view from before another tab finished the send drops nothing that went; a new device says both answers were sent (' + JSON.stringify({ toast: t, done: r1 && r1.done, bar: bC, folds }) + ')'));
+    expect(dropB > 0 && dropStill > 0 && !!r1a && r1a.complete && !!r1 && r1.complete && !/^Dropped/.test(t) && /^Sent /.test(bC) && all(folds, f => /^Sent /.test(f)),
+      at('C1: Drop pressed on a view from before another tab finished the send drops nothing that went; a new device says both answers were sent (' + JSON.stringify({ stale: dropStill, toast: t, done: r1 && r1.done, drop: r1 && r1.drop, bar: bC, folds }) + ')'));
   });
   // C2: a part Comments took while its record couldn't be saved, then a refresh and a reload before the retry: this
   // device's receipt is kept until the db shows the part, and the part is recorded from it, never posted again.
@@ -2847,17 +2853,20 @@ async function check() {
       at('C2: a send record that lands after its page gave up is no send: nothing posted, and this device and a new one offer the answer to send (' + JSON.stringify({ b1, b2, l2, bC, lC }) + ')'));
   });
   // C3: a card written while Send checks for changes (and changed elsewhere meanwhile) never goes as it was.
-  await dbFlow('r3-writing', FRESH_SEED, async ({ open, doc, put, at }) => {
+  await dbFlow('r3-writing', FRESH_SEED, async ({ open, doc, at }) => {
     const c = oneOf(); if (!c) return skipped.add('one-pick card for a write during the check');
     const [x1, x2] = optsOf(c), P = await open();
     await pickIn(P, c, x1); await P.waitForTimeout(1300);
-    await P.evaluate(() => { window.__slowQuery = 2500; });
+    const B = await open();         // another device, open on the same answer
+    await P.evaluate(() => { window.__slowQuery = 4000; });
     await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(300);
     await P.evaluate(() => { window.__holdWrites = true; });
-    await openCard(P, c); await pickIn(P, c, x2); await P.waitForTimeout(900);          // its save waits (held)
+    await openCard(P, c); await pickIn(P, c, x2); await P.waitForTimeout(400);          // its save waits (held)
+    // Meanwhile the other device writes the card as a page does (its own rev, hash and writer).
+    await fillNote(B, c, 'Wait: the fix lands Friday'); await B.waitForTimeout(1300);
     const d = doc('answers', c.key);
-    put('answers', c.key, { ...d, note: 'Wait: the fix lands Friday', rev: (d.rev || 0) + 5, hash: '', by: 'elsewhere', writes: { ...(d.writes || {}), elsewhere: 1 } });
-    await P.waitForTimeout(4500);
+    if (!d || d.note !== 'Wait: the fix lands Friday') return problems.push(at('the other device’s note didn’t save in time (' + JSON.stringify(d && d.note) + ')'));
+    await P.waitForTimeout(3000);
     const L1 = await log(P);
     await P.evaluate(() => { window.__slowQuery = 0; window.__releaseWrites(); }); await P.waitForTimeout(2500);
     const L2 = await log(P), went = [...new Set([...L1.sent, ...L2.sent])].filter(m => m.includes('[' + c.id + ']'));
@@ -2919,7 +2928,7 @@ async function check() {
   });
   // B3: a send whose delivery is unknown never posts again once Claude changed a card in it: the reviewer checks
   // Comments and says it's there, or drops it; the old words never go out a second time.
-  await dbFlow('r3-b3', FRESH_SEED, async ({ open, serve, at }) => {
+  await dbFlow('r3-b3', FRESH_SEED, async ({ open, serve, recs, at }) => {
     const c = shipCard() || oneOf(); if (!c) return skipped.add('one-pick card for a changed card in an unsure send');
     const x = optsOf(c)[optsOf(c).length - 1], P = await open();
     await pickIn(P, c, x); await P.waitForTimeout(1300);
@@ -2930,10 +2939,11 @@ async function check() {
     try { data = rebuild(r => { const k = r.cards.find(k => k.id === c.id); ((k.choices && k.choices.length) ? k.choices : k.options).find(o => o.id === x.id).label = 'Ship it now'; }); } catch (e) { return problems.push(at(String(e.message))); }
     serve(data); await P.reload(); await P.waitForTimeout(1500);
     const b1 = await barText(P), l1 = await sendLabel(P);
-    await P.locator(SEND).click({ timeout: 3000 }).catch(() => {}); await P.waitForTimeout(2000);
-    const L = await log(P);
-    expect(/Check Comments/.test(b0) && l0 === 'Post it' && /Check Comments/.test(b1) && l1 === 'It’s there' && L.sent.length === 1 && !L.replies.length,
-      at('B3: after Claude changed a card in a send whose delivery is unknown, the page offers only It’s there or Drop; the old words never post again (' + JSON.stringify({ b0, l0, b1, l1, posts: L.sent.length }) + ')'));
+    // It's there is pressed (a press that can't land fails the flow) and leaves the reviewer's one confirmation.
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2000);
+    const L = await log(P), r = recs()[0], oks = r ? [...r.ok.values()].flat() : [];
+    expect(/Check Comments/.test(b0) && l0 === 'Post it' && /Check Comments/.test(b1) && l1 === 'It’s there' && L.sent.length === 1 && !L.replies.length && oks.length === 1 && oks[0].reviewer === true && !!r && r.complete,
+      at('B3: after Claude changed a card in a send whose delivery is unknown, the page offers only It’s there or Drop; the old words never post again, and It’s there records the reviewer’s one confirmation (' + JSON.stringify({ b0, l0, b1, l1, posts: L.sent.length, oks: oks.map(o => ({ part: o.part, reviewer: o.reviewer })) }) + ')'));
   });
   // B6: a correction saved elsewhere to an answer still to go stops the rest of a send: the tab finishing it reads
   // the answers again first.
@@ -3076,7 +3086,10 @@ async function check() {
       await openCard(P, c); await pickIn(P, c, wait); await P.fill(noteTa(c), 'Hold off'); await P.waitForTimeout(1500);
       await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);
       const m = (await log(P)).sent[1] || '', B = blocksOf(m)[c.id] || [], r = py('answered', d, '--db', exportDb(d), '--no-cost');
-      expect((B[0] || '').startsWith('Withdrawn: ') && (B[0] || '').includes('it was: Picked “' + wait.label + '”') && r.ok && r.out.includes('“' + wait.label + '”') && !/Picked:? “Ship now”/.test(r.out),
+      // The digest's own line for it: the withdrawal names its prior answer in that answer's words (not the label found
+      // anywhere in the digest).
+      const wline = (r.out || '').split('\n').find(l => /^\s*Withdrawn: they cleared the answer/.test(l)) || '';
+      expect((B[0] || '').startsWith('Withdrawn: ') && (B[0] || '').includes('it was: Picked “' + wait.label + '”') && r.ok && wline.includes('(it was: Picked “' + wait.label + '”)') && !/Ship now/.test(wline) && !/Picked:? “Ship now”/.test(r.out),
         at('B4: a withdrawal after its option was renamed says, in Comments and in Claude’s digest, what the answer was in its own words (' + JSON.stringify({ comment: B[0], digest: tailOf(r) }) + ')'));
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
@@ -3331,6 +3344,12 @@ async function check() {
     await Q.waitForTimeout(21000);
     const b = await barText(Q);
     expect(!/haven’t loaded yet|Loading your saved answers/.test(b), at('P2: a retry of the first read that never answers gives way to the next, and the answers load (' + JSON.stringify(b) + ')'));
+    // The plan above is used up by the first read and its fallback, so the first retry is healthy (§D). A retry that
+    // itself hangs (Codex round 3 R17) needs fail, fail, hang, ok: the page still waits at 21 s today.
+    const Q2 = await open('plan=fail,fail,hang,ok');
+    await Q2.waitForTimeout(21000);
+    const b2 = await barText(Q2), plan2 = await Q2.evaluate(() => (window.__queryPlan || []).length);
+    knownOpen(!/haven’t loaded yet|Loading your saved answers/.test(b2) && plan2 === 0, at('R17: a retry that itself never answers gives way to the next, and the answers load (' + JSON.stringify({ bar: b2, unread: plan2 }) + ')'), 'round 4 cluster 5');
   });
   // P3, E2: three answers to choose between, one chosen, says two more remain; each choice is named by what it is about.
   {
@@ -3369,8 +3388,10 @@ async function check() {
     await pickIn(A, ks[0], firstOf(ks[0])); await openCard(A, ks[1]); await pickIn(A, ks[1], firstOf(ks[1])); await A.waitForTimeout(1300);
     await A.click('#what'); await A.waitForTimeout(150);
     await A.focus('#whatgoes a[href="#item-' + ks[0].key + '"]');
+    // Another device writes the note, as a page does (its own rev, hash and writer), not a copy edited here.
+    const B = await open(); await fillNote(B, ks[1], 'From elsewhere'); await B.waitForTimeout(1500);
     const d = doc('answers', ks[1].key);
-    put('answers', ks[1].key, { ...d, note: 'From elsewhere', rev: (d.rev || 0) + 1, by: 'elsewhere', writes: { ...(d.writes || {}), elsewhere: 1 } });
+    if (!d || d.note !== 'From elsewhere') return problems.push(at('the other device’s note didn’t save (' + JSON.stringify(d && d.note) + ')'));
     await A.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await A.waitForTimeout(900);
     const f = await A.evaluate(() => { const a = document.activeElement; return a && a.closest('#whatgoes') ? a.getAttribute('href') : a && (a.id || a.tagName); });
     const redrawn = ((await A.locator('#whatgoes').textContent()) || '').includes('From elsewhere');
@@ -3544,7 +3565,8 @@ async function check() {
           const ents = Object.fromEntries(pair.map(c => [c.id, entryN(c, stN([firstOf(c).id]), 1)]));
           for (const c of pair) answers[c.key] = v === 2 ? { v: 2, round: DATA.round.id, card: c.id, picks: [firstOf(c).id], notes: {}, note: '', rev: 1, hash: 'v2-' + c.id, updatedAt: T, seen: { sig: c.sig || '' }, by: 'seed', writes: { seed: 1 } } : draftN(c, stN([firstOf(c).id]), 1);
           if (v === 2) answers[sendId(sub)] = { kind: 'send', v: 2, round: DATA.round.id, id: sub, by: 'v' + sub, at: t, status: 'pending', total: 2, postedParts: 1, thread: th, postedAt: [t], parts: pair.map((c, i) => ({ text: msgN(sub, [c], i, 2), cards: [c.id] })), cards: ents };
-          else { answers[sendId(sub)] = sendN(sub, pair.map(c => [c]), ents, { at: t }); answers[sendId(sub) + '.0.ok.v' + sub] = okN(sub, 0, th); }
+          // Its confirmation's time moves with the send's: swapping the times swaps both, never only the creation time.
+          else { answers[sendId(sub)] = sendN(sub, pair.map(c => [c]), ents, { at: t }); answers[sendId(sub) + '.0.ok.v' + sub] = { ...okN(sub, 0, th), at: t + 1000 }; }
         }
         return { answers };
       };
@@ -3552,7 +3574,11 @@ async function check() {
         await dbFlow('r3-clock', seedOf(v, flip), async ({ open }) => { const P = await open(); shown[v + (flip ? 'b' : 'a')] = [await barText(P), await whatList(P)]; });
       }
       const same = k => JSON.stringify(shown[k + 'a']) === JSON.stringify(shown[k + 'b']);
-      expect(!!shown['3a'] && same(2) && same(3) && /^1 of 2 parts sent\./.test(shown['3a'][0]) && shown['3a'][1] === 'What’s left: ' + cs[1].key,
+      // Each shows the recovery itself: two that both lack it are not the same answer. Round 2's sends are offered
+      // afresh today (Codex round 3 §E.4: recognise or quarantine them), so theirs is open, not passed.
+      const offers = k => !!shown[k] && /^1 of 2 parts sent\./.test(shown[k][0]) && /^What’s left: /.test(shown[k][1]);
+      knownOpen(offers('2a') && offers('2b'), 'r3-clock: §E.4: an unfinished send of round 2’s page is recovered (or held), never offered afresh (' + JSON.stringify([shown['2a'], shown['2b']]) + ')', 'round 4 cluster 4');
+      expect(offers('3a') && offers('3b') && same(2) && same(3) && shown['3a'][1] === 'What’s left: ' + cs[1].key,
         'r3-clock: B9: which unfinished send the bar offers to finish never depends on device clocks: the same sends with their times swapped offer the same (' + JSON.stringify(shown) + ')');
     } else if (runFlow('r3-clock')) skipped.add('four one-pick cards for unfinished sends');
   }
@@ -3642,14 +3668,18 @@ async function check() {
     await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2500);
     const L = await log(P), sub = subOf(L.sent[0] || ''), pre = sendId(sub), W = db().writes.filter(w => w.c === 'answers' && String(w.id).startsWith(pre));
     const sets = id => W.filter(w => w.id === id && w.op === 'set'), ids = [...new Set(W.map(w => w.id))];
-    const posts = [...(L.posts || []).filter(x => x.text.includes(', send ' + sub)).map(x => ({ part: 0, recs: x.recs.map(q => q.id) })),
-      ...L.replies.filter(x => x.text.includes(', send ' + sub)).map(x => ({ part: +((/, part (\d+) of/.exec(x.text) || [])[1] || 1) - 1, recs: x.recs }))];
+    const posts = [...(L.posts || []).filter(x => x.text.includes(', send ' + sub)).map(x => ({ part: 0, recs: x.recs.map(q => q.id), state: Object.fromEntries(x.recs.map(q => [q.id, q.state])), at: x.at })),
+      ...L.replies.filter(x => x.text.includes(', send ' + sub)).map(x => ({ part: +((/, part (\d+) of/.exec(x.text) || [])[1] || 1) - 1, recs: x.recs, state: x.states || {}, at: x.at }))];
+    // The lease the send is posted under: granted (not busy) before the post and not yet expired when it went.
+    const LK = 'answers/' + DATA.round.id + '--lease.send', held = at => (L.leases || []).some(l => l.k === LK && !l.busy && l.ttl === 20000 && l.at <= at && l.at + l.ttl > at);
     const why = [
       sets(pre).length === 1 ? '' : 'the send written ' + sets(pre).length + ' times',
       W.some(w => w.op !== 'set') ? 'a record deleted or merged' : '',
       ...ids.filter(id => id !== pre && !/\.\d+\.ok\.[^.]+$/.test(id) && !/\.\d+\.try\.[^.]+$/.test(id) && !/\.drop$/.test(id)).map(id => 'an odd record ' + id.slice(pre.length)),
       ...ids.filter(id => /\.ok\./.test(id)).filter(id => new Set(sets(id).map(w => JSON.stringify(w.data))).size > 1).map(id => id.slice(pre.length) + ' rewritten to say something else'),
-      ...posts.map(x => (x.recs.some(id => id.startsWith(pre + '.' + x.part + '.try.')) ? '' : 'part ' + (x.part + 1) + ' posted with no attempt recorded first')),
+      // Its own attempt, out when it posted: an earlier attempt that failed is no attempt for this post.
+      ...posts.map(x => (x.recs.some(id => id.startsWith(pre + '.' + x.part + '.try.') && x.state[id] === 'out') ? '' : 'part ' + (x.part + 1) + ' posted with no attempt out first')),
+      ...posts.map(x => (typeof x.at === 'number' && held(x.at) ? '' : 'part ' + (x.part + 1) + ' posted with no lease held')),
       ...posts.map(x => (x.recs.some(id => id.startsWith(pre + '.' + x.part + '.ok.')) ? 'part ' + (x.part + 1) + ' confirmed before it posted' : '')),
       ...W.filter(w => w.data && (w.data.v !== 3 || w.data.round !== DATA.round.id || !['send', 'try', 'ok', 'drop'].includes(w.data.kind))).map(w => 'a record without v 3, its round and its kind (' + w.id.slice(pre.length) + ')'),
       (L.leases || []).some(l => l.k === 'answers/' + DATA.round.id + '--lease.send' && l.ttl === 20000) ? '' : 'no lease on the send while posting',
