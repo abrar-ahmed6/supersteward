@@ -2456,7 +2456,10 @@ async function check() {
       at('B6: an answer still to go that changed since never lets the old part post again: It’s there (the reviewer found it in Comments) beside Drop the rest, and What’s left shows the answer as it is now (' + JSON.stringify([b2, l2]) + ')'));
     const q = await open('bare=1');
     await Promise.all([p.locator(SEND).click({ timeout: 3000 }), q.locator(SEND).click({ timeout: 3000 })]);
-    await p.waitForTimeout(5000);
+    // The tab reloaded above held the send lease while its reply hung; nothing can tell a tab gone from a tab on another
+    // device, so both wait out that lease (20 s) before either notes the part. Wait until neither is still at it.
+    const busy = P => P.evaluate(() => (document.querySelector('#send span') || {}).textContent === 'Sending…');
+    for (let t = Date.now(); Date.now() - t < 30000 && ((await busy(p)) || (await busy(q)));) await p.waitForTimeout(500);
     const L2 = await log(p), r2 = recs().find(r => r.id === sub);
     expect(L2.sent.length === 1 && L2.replies.length === 0 && !twice(L2).length && !!r2 && r2.complete,
       at('B7: two devices saying It’s there at once confirm the part once and post nothing (' + JSON.stringify({ replies: L2.replies.length, done: r2 && r2.done }) + ')'));
