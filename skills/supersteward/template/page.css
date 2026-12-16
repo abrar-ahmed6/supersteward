@@ -242,8 +242,11 @@ svg.i.out{width:12px;height:12px;stroke-width:3;opacity:.7}
 :is(.changed,.elsewhere,.conflict) > p > .g{height:22px}
 :is(.changed,.elsewhere,.conflict) b{font-weight:600}
 .changed > .btn{margin:8px 0 0 var(--gut)}
-.conflict > .row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0 var(--gut)}
-.conflict > .row .btn{max-width:100%;white-space:normal;text-align:left;height:auto;min-height:32px}
+.conflict > .cfx{margin:12px 0 0 var(--gut)}
+.conflict > .cfx > p{margin:0;color:var(--ink);font-size:15px;line-height:22px;white-space:pre-line;overflow-wrap:anywhere}
+.conflict .row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}
+.changed > ul{margin:4px 0 0 var(--gut);padding:0 0 0 18px;color:var(--ink);font-size:15px;line-height:22px}
+.conflict .row .btn{max-width:100%;white-space:normal;text-align:left;height:auto;min-height:32px}
 :is(.changed,.conflict) .btn:not(.ghost){background:var(--raised);box-shadow:inset 0 0 0 1px var(--line)}
 :is(.changed,.conflict) .btn:not(.ghost):hover{background:var(--fill-2)}
 /* Folded once answered: the glyph, the decision (two lines at most) and the answer, where it stands, a chevron. */
