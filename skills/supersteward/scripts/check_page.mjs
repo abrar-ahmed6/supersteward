@@ -57,6 +57,14 @@ const opt = (name, d) => { const i = argv.indexOf(name); return i >= 0 && argv[i
 const positional = argv.filter((a, i) => !a.startsWith('--') && !['--out', '--port', '--only'].includes(argv[i - 1]));
 const ONLY = opt('--only', '').split(',').filter(Boolean);       // while working on the page: only these passes and flows
 if (!positional.length) { console.log('usage: node check_page.mjs <review-dir> [--out <dir>] | --serve [--port N]'); process.exit(2); }
+// --only names passes and flows this file defines: a name in a call (runFlow, flow, dbFlow), one that heads a list of
+// passes or flows ([['r3-two', …]]), or ux. A name it doesn't know would check nothing and still say All passed (§D).
+{
+  const src = readFileSync(fileURLToPath(import.meta.url), 'utf8');
+  const known = new Set(['ux', ...[...src.matchAll(/\b(?:runFlow|dbFlow|flow)\('([a-z0-9-]+)'/g)].map(m => m[1]), ...[...src.matchAll(/\[\s*'([a-z0-9]+(?:-[a-z0-9]+)+)'\s*,/g)].map(m => m[1])]);
+  const unknown = ONLY.filter(n => !known.has(n));
+  if (unknown.length) { console.log('Unknown name in --only: ' + unknown.join(', ') + '\n(a pass such as phone-light, a flow such as p1-race, or ux)'); process.exit(2); }
+}
 const dir = resolve(positional[0]);
 const serveMode = argv.includes('--serve');
 const out = resolve(opt('--out', join(dir, 'out', 'check')));
@@ -4007,6 +4015,12 @@ async function check() {
   await browser.close(); server.close();
   if (process.env.VERBOSE) console.log('Passed:\n' + passed.map(x => '  + ' + x).join('\n'));
   if (skipped.size) console.log('Not checked (this round has no ' + [...skipped].join(', no ') + ')');
+  // Each name in --only checked something: its own checks say its name first (a pass or flow "<name>: …", the UX
+  // round "ux-<width>-…"). One that checked nothing is no pass.
+  for (const n of ONLY) {
+    const mine = x => (n === 'ux' ? x.startsWith('ux-') : x.startsWith(n + ': '));
+    if (!passed.some(mine) && !problems.some(mine)) problems.push(`--only ${n} checked nothing (see Not checked)`);
+  }
   console.log(problems.length ? 'PROBLEMS:\n' + problems.map(x => '  - ' + x).join('\n') + `\n(${passed.length} checks passed)`
     : `All ${passed.length} checks passed (${cards.length} card${cards.length === 1 ? "" : "s"}, ${PASSES.length} passes, ${flowsRun.length} flow${flowsRun.length === 1 ? '' : 's'}${flowsRun.length ? ': ' + flowsRun.join(', ') : ''}). Screenshots: ${out}`);
   process.exit(problems.length ? 1 : 0);
