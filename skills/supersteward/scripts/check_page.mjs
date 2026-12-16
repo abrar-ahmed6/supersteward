@@ -2421,11 +2421,17 @@ async function check() {
     const B = await open();
     await A.evaluate(() => { window.__slowQuery = 1500; });
     await A.locator(SEND).click({ timeout: 3000 }); await A.waitForTimeout(150);
-    await B.locator(SEND).click({ timeout: 3000 }); await B.waitForTimeout(3200);
-    const L = await log(A), posts = L.sent.filter(m => m.includes('[' + c.id + ']')), bA = await barText(A);
+    await B.locator(SEND).click({ timeout: 3000 }); await B.waitForTimeout(1000);
+    // The device that waits for the other's lease reads what it sent once it may: wait until neither is still at it.
+    const busy = P => P.evaluate(() => (document.querySelector('#send span') || {}).textContent === 'Sending…');
+    for (let t = Date.now(); Date.now() - t < 30000 && ((await busy(A)) || (await busy(B)));) await A.waitForTimeout(300);
+    // Under the send lease the first to press takes it and posts; without one, the first to claim the send does. Either
+    // way exactly one device posts, and the other is the one that stops.
+    const L = await log(A), posts = L.sent.filter(m => m.includes('[' + c.id + ']')), bA = await barText(A), bB = await barText(B);
     const kinds = recs().flatMap(r => Object.values(r.entries).map(e => e.kind));
-    expect(posts.length === 1 && all(kinds, k => ['answer', 'note', 'later', 'withdrawn'].includes(k)) && /just sent this/.test(bA) && await A.locator(`${sel(c)} .elsewhere`).isVisible().catch(() => false),
-      at('B5: the same answer sent from two devices at once posts once; the device that stopped says another sent it (' + JSON.stringify([posts.length, kinds, bA]) + ')'));
+    const [stop, bS] = /just sent this/.test(bA) ? [A, bA] : [B, bB];
+    expect(posts.length === 1 && all(kinds, k => ['answer', 'note', 'later', 'withdrawn'].includes(k)) && /just sent this/.test(bS) && !(/just sent this/.test(bA) && /just sent this/.test(bB)) && await stop.locator(`${sel(c)} .elsewhere`).isVisible().catch(() => false),
+      at('B5: the same answer sent from two devices at once posts once; the device that stopped says another sent it (' + JSON.stringify([posts.length, kinds, bA, bB]) + ')'));
   });
   // S4, B6, B7: a send in parts, cut off by a reload while a reply was on its way, on a device that keeps nothing.
   await dbFlow('p1-cut', FRESH_SEED, async ({ open, recs, at }) => {
@@ -2696,7 +2702,8 @@ async function check() {
         put('progress', 'now', { ...p1, seq: (p1.seq || 0) + 2 }); await A.waitForTimeout(1500);
         expect(fEq !== 'Settled' && await foldWord(A, c1) === 'Settled', at('C9: two records of the same second both reach the page, in order (' + JSON.stringify(fEq) + ')'));
       }
-      // A second device, its clock an hour behind, changes the answer; its first send's record fails to save.
+      // A second device, its clock an hour behind, changes the answer; its first send's record fails to save. Times are
+      // shown by the sender's clock, so near midnight the first device shows the day too ("Sent Dec 16, 23:36").
       const B = await open('skew=' + (-3600000));
       await openCard(B, c1); await pickIn(B, c1, x2); await B.waitForTimeout(1300);
       await B.evaluate(() => { window.__failSendRec = true; }); await B.locator(SEND).click({ timeout: 3000 }); await B.waitForTimeout(1300);
@@ -2710,7 +2717,7 @@ async function check() {
       await A.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await A.waitForTimeout(900);
       const pickedA = await A.locator(c1.choices.length ? `${sel(c1)} [data-act="choose"][aria-checked="true"]` : `${sel(c1)} .tile[data-picked]`).evaluateAll(xs => xs.map(x => x.dataset.choice || x.dataset.opt).join());
       const f3 = await foldWord(A, c1);
-      expect(pickedA === x2.id && /^Sent \d\d:\d\d$/.test(f3), at('round trip: the first device shows the newer answer as Sent, not Settled: Claude hasn’t replied to it (' + JSON.stringify([pickedA, f3]) + ')'));
+      expect(pickedA === x2.id && /^Sent ([A-Z][a-z]{2} \d{1,2}, )?\d\d:\d\d$/.test(f3), at('round trip: the first device shows the newer answer as Sent, not Settled: Claude hasn’t replied to it (' + JSON.stringify([pickedA, f3]) + ')'));
       // B4: an option renamed after it was sent keeps the words it had, in Claude's digest.
       try { rebuildIn(d, round => { const k = round.cards.find(x => x.id === c1.id); (k.choices && k.choices.length ? k.choices : k.options).find(o => o.id === x2.id).label = 'Renamed after sending'; }); } catch (e) { return problems.push(at(String(e.message))); }
       r = py('answered', d, '--db', exportDb(), '--no-cost');
