@@ -2095,7 +2095,12 @@
     for (let i = 0; i < f.rec.total; i++) {
       if (o.lease === 'held') { let ok = false; try { ok = await within(store.lease(ROUND.id, ME, 20000), 8000); } catch (e) {} if (!ok) return halt('Another tab is sending the rest of this.', sub); }
       const tick = ++clock;
-      let docs; try { docs = await within(store.roundAnswers(ROUND.id, true), 8000); } catch (e) { return halt('Couldn’t read this send back, so the rest waits. Try again.', sub); }
+      // Claude's record is read fresh too, never taken from live updates, which can lag: a newer round, or this round
+      // changed, stops the next part (C3, A7).
+      let docs, prog;
+      try { [docs, prog] = await Promise.all([within(store.roundAnswers(ROUND.id, true), 8000), within(store.progressNow(), 8000)]); }
+      catch (e) { return halt('Couldn’t read this send back, so the rest waits. Try again.', sub); }
+      if (noteClaude(prog)) return;
       safely(() => afterLoad(joinDocs(docs, tick), false));
       if (!docs.some(d => String(d.id) === PRE + sub)) return halt('Couldn’t read this send back, so the rest waits. Try again.', sub);
       if (newerRound || roundChanged || f.drop) return;
