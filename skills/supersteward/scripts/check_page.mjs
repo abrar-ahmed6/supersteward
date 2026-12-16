@@ -1590,13 +1590,14 @@ async function check() {
           if (shortCardForSeed) expect(msg.includes('[' + shortCardForSeed.id + ']\n  Answered in a note: “ok”'), at('R1: a note the reviewer chose as the answer goes as “Answered in a note”'));
           const local = await p.evaluate(ms => { const d = new Date(ms); return 'Sent ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }, sentAt);
           const s1 = await all(), g1 = await glyphsNow();
-          expect(s0 === SEEDED.map(() => 'Draft').join(', ') && sentAt > 0 && SEEDED.every(c => recS.cards[c.id]) && s1 === SEEDED.map(() => local).join(', ') && await p.locator(`${sel(SEEDED[0])} .fold-s`).isVisible(),
+          expect(s0 === SEEDED.map(() => 'Draft').join(', ') && sentAt > 0 && SEEDED.every(c => recS.entries?.[c.id]) && s1 === SEEDED.map(() => local).join(', ') && await p.locator(`${sel(SEEDED[0])} .fold-s`).isVisible(),
             at('a folded answer says Draft, then Sent with the local time of the send (' + s0 + ' → ' + s1 + ')'));
           expect(g0 === SEEDED.map(() => 'draft').join(', ') && g1 === SEEDED.map(() => 'sent').join(', ') && (!laterOne || await gs(laterOne) === 'later'),
             at('its glyph moves with it: draft (half), then sent (three quarters); a card left for later shows the clock (' + g0 + ' → ' + g1 + ')'));
           const guessed = await p.locator('#view-review .fold-s', { hasText: 'Settled' }).count();
-          // Claude's record settles the send it names (supersteward.py answered --status replied, then sync); an older send settles nothing.
-          const ofRec = cid => ({ sub: subS, hash: recS.cards[cid].hash, rev: recS.cards[cid].rev });
+          // Claude's record settles the send it names (supersteward.py answered --status replied, then sync): by send, part,
+          // rev and hash (contract v3, §6); an older send settles nothing.
+          const ofRec = cid => ({ sub: subS, part: Math.max(0, (recS.parts || []).findIndex(x => (x.cards || []).includes(cid))), hash: recS.entries[cid].hash, rev: recS.entries[cid].rev });
           const settled = { [SEEDED[0].id]: ofRec(SEEDED[0].id) }; if (SEEDED[1]) settled[SEEDED[1].id] = { ...ofRec(SEEDED[1].id), sub: 'an-older-send' };
           if (laterOne) settled[laterOne.id] = ofRec(laterOne.id);           // Claude replied to the send that held it: still left for later
           await p.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, updated: new Date(Date.now() + 3000).toISOString(), seq: (PROGRESS.seq || 0) + 3000, settled });
