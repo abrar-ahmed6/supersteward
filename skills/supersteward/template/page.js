@@ -460,10 +460,8 @@
       : '<p class="later"><button type="button" class="btn small"' + at + '>' + gl(on ? 'later-on' : 'later') + '<span>' + VERDICT.later + '</span></button><span class="d" id="vl-' + k + '">Keep it open; Claude won’t act on it yet.</span></p>';
   };
   const pickable = c => c.mode !== 'none' && (c.options.length > 0 || c.choices.length > 0);
-  // What counts: the moment a film note starts with is no note on its own (N3); picks and notes on options that are
-  // gone from the card no longer count (R5).
-  const STAMPS = /At \d+(?:\.\d+)? s of \d+(?:\.\d+)? s:/g;
-  const noteText = t => (typeof t === 'string' && t.replace(STAMPS, '').trim() ? t.trim() : '');
+  // What counts: the moment a film note starts with is no note on its own (N3, noteText with the answer hash below);
+  // picks and notes on options that are gone from the card no longer count (R5).
   const optsOf = c => (c.choices.length ? c.choices : c.options);
   const validPicks = (c, s) => s.picks.filter(id => optsOf(c).some(x => x.id === id));
   const liveNotes = (c, s) => Object.fromEntries(c.options.filter(o => noteText(own(s.notes, o.id))).map(o => [o.id, own(s.notes, o.id)]));
@@ -696,22 +694,29 @@
   // Identity and order come from revisions and content, never from a device's clock: a time is a receipt, nothing more.
   // Each card's answer has a revision (rev) that only goes up: a change here sets it past both this visit's and the
   // db's; a join that changes the answer does the same; a join that takes the db's answer takes its rev. Its hash
-  // (answerHash) names what it says: the picks, None of these or Decide later, the note and the notes on options (a
-  // film's moment alone is no note), whether the note is the answer (for the words it was given for), and the card it
-  // answered. Send records it, and settles and compares by it; supersteward.py computes the same hash.
-  const h2 = t => { let h = 2166136261; for (const ch of String(t)) h = Math.imul(h ^ ch.codePointAt(0), 16777619) >>> 0; return h.toString(36); };
-  const hashOf = t => hash(t) + '-' + h2(t);
-  const noteOk = s => s.useNote === true && !!noteText(s.note) && (s.useNoteFor == null || s.useNoteFor === hashOf(noteText(s.note)));
-  const canon = (s, withCard) => {
-    const picks = [...new Set((Array.isArray(s.picks) ? s.picks : []).filter(x => typeof x === 'string'))].sort();
-    const ns = s.notes && typeof s.notes === 'object' ? s.notes : {};
-    const on = Object.keys(ns).filter(k => noteText(own(ns, k))).sort().map(k => k + '=' + noteText(ns[k]));
-    return ['p:' + picks.join(','), 'v:' + (s.verdict === 'none' || s.verdict === 'later' ? s.verdict : ''), 'n:' + noteText(s.note), 'o:' + on.join('\u0002'),
-      'u:' + (noteOk(s) ? '1' : '0'), 's:' + (withCard && s.seen && typeof s.seen.sig === 'string' ? s.seen.sig : '')].join('\u0001');
+  // (answerHash) names what it says. Send records it, and settles and compares by it; supersteward.py computes the same.
+  //
+  // The answer hash (record contract v3, §1), one block that stands alone: the checks read it from the built page and
+  // test it against the vectors supersteward.py's tests hold. What an answer says, as canonical JSON (keys in UTF-16
+  // order, strings exactly as JSON.stringify writes them, no separator inside free text): the picks, None of these or
+  // Decide later, the note and the notes on options (a film's moment alone is no note: ASCII digits only, as in
+  // supersteward.py), whether the note is the answer (for the words it was given for), and the card it answered (its
+  // signature). Kept after a change, the revision, a conflict and the like are not part of it.
+  const STAMPS = /At [0-9]+(?:\.[0-9]+)? s of [0-9]+(?:\.[0-9]+)? s:/g;
+  const noteText = t => (typeof t === 'string' && t.replace(STAMPS, '').trim() ? t.trim() : '');
+  const textHash = t => { let a = 5381, b = 2166136261; for (const ch of String(t)) { const cp = ch.codePointAt(0); a = (Math.imul(a, 33) + cp) >>> 0; b = Math.imul(b ^ cp, 16777619) >>> 0; } return a.toString(36) + '-' + b.toString(36); };
+  const noteOk = s => s.useNote === true && !!noteText(s.note) && (s.useNoteFor == null || s.useNoteFor === textHash(noteText(s.note)));
+  const canon = v => (Array.isArray(v) ? '[' + v.map(canon).join(',') + ']'
+    : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}' : JSON.stringify(v));
+  const hashed = (s, sig) => {
+    const ns = s.notes && typeof s.notes === 'object' ? s.notes : {}, notes = Object.create(null);
+    for (const k of Object.keys(ns)) { const t = noteText(ns[k]); if (t) notes[k] = t; }
+    return { picks: [...new Set((Array.isArray(s.picks) ? s.picks : []).filter(x => typeof x === 'string'))].sort(), verdict: s.verdict === 'none' || s.verdict === 'later' ? s.verdict : '',
+      note: noteText(s.note), notes, useNote: noteOk(s), sig };
   };
-  const answerHash = s => hashOf(canon(s, true));
+  const answerHash = s => textHash(canon(hashed(s, s.seen && typeof s.seen === 'object' && typeof s.seen.sig === 'string' ? s.seen.sig : '')));
   // An answer from before 0.6, which never said what card it answered, compares without it.
-  const looseHash = s => hashOf(canon(s, false));
+  const looseHash = s => textHash(canon(hashed(s, ''))); // The answer hash ends here. (On a code line: the build drops whole-line comments.)
   // Everything a record holds besides its counters, in a fixed order: the same answer, saved twice, is one answer.
   const stable = v => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(q => [q, x[q]])) : x));
   const bodySig = s => stable([answerHash(s), !!s.kept, s.conflict || null, s.cleared || null, s.useNoteFor ?? null, s.seen || null, s.legacySent || null]);
@@ -1122,7 +1127,7 @@
   };
   const useNote = key => {
     const s = get(key), c = itemsById.get(key); if (!c || !canEdit() || !pickable(c)) return;
-    if (noteOk(s)) { s.useNote = false; s.useNoteFor = null; } else { s.useNote = true; s.useNoteFor = hashOf(noteText(s.note)); }
+    if (noteOk(s)) { s.useNote = false; s.useNoteFor = null; } else { s.useNote = true; s.useNoteFor = textHash(noteText(s.note)); }
     touch(key); showAnswer(key); save(key);
   };
   const pick = (key, opt) => {
@@ -1169,7 +1174,7 @@
       // The reviewer's own words, typed here while their note is the answer, stay the answer.
       const was = noteOk(s);
       s.note = ta.value;
-      if (empty) { s.useNote = false; s.useNoteFor = null; } else if (was) s.useNoteFor = hashOf(noteText(s.note));
+      if (empty) { s.useNote = false; s.useNoteFor = null; } else if (was) s.useNoteFor = textHash(noteText(s.note));
     }
     // A note decides only where it is the answer: on a card with nothing to pick, or one whose note is the answer.
     touch(key, !pickable(c) || (!opt && noteOk(s)));
