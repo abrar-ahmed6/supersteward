@@ -1926,6 +1926,48 @@ class SentenceCase(Folder):
         self.assertEqual(len([e for e in p.errors if 'sentence case' in e]), 1, p.errors)
 
 
+class CheckPageOnly(unittest.TestCase):
+    """check_page.mjs --only: a name it doesn't know, or one that checked nothing, is a failure, never "All passed" (§D)."""
+    CHECK = os.path.join(HERE, 'check_page.mjs')
+
+    def run_only(self, names, env=None):
+        import subprocess
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        os.makedirs(os.path.join(d, 'out'))
+        data = {'round': {'id': 'r1', 'title': 'Round 1'}, 'cards': [], 'progress': {'rounds': [], 'work': []}}
+        with open(os.path.join(d, 'out', 'index.html'), 'w', encoding='utf-8') as f:
+            f.write('<!DOCTYPE html><html><head></head><body><script type="application/json" id="rv-data">'
+                    + json.dumps(data) + '</script></body></html>')
+        e = {k: v for k, v in os.environ.items() if k != 'PLAYWRIGHT_PATH'}
+        e.update(env or {})
+        r = subprocess.run([node, self.CHECK, d, '--out', os.path.join(d, 'shots'), '--only', names],
+                           capture_output=True, text=True, timeout=600, env=e)
+        return r.returncode, r.stdout + r.stderr
+
+    def test_d1_unknown_names_are_refused_before_anything_runs(self):
+        # Known names stand beside unknown ones: a pass, the UX round, and flows named in a loop or in a call.
+        code, out = self.run_only('phone-light,ux,r3-quiet-round,r3-two-nolease,e3-empty,doesnt-exist,also-wrong')
+        self.assertEqual(code, 2, out)
+        m = re.search(r'Unknown name in --only: (.+)', out)
+        self.assertTrue(m, out)
+        self.assertEqual([x.strip() for x in m.group(1).split(',')], ['doesnt-exist', 'also-wrong'], out)
+        self.assertNotIn('passed', out)
+
+    def test_d2_a_named_flow_that_checked_nothing_fails(self):
+        pw = os.environ.get('PLAYWRIGHT_PATH')
+        if not pw:
+            self.skipTest('PLAYWRIGHT_PATH is not set')
+        # A round with no cards: p1-race has nothing to send, so it checks nothing; that is no pass.
+        code, out = self.run_only('p1-race', {'PLAYWRIGHT_PATH': pw})
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('--only p1-race checked nothing', out)
+        self.assertNotIn('All ', out.split('PROBLEMS')[0] if 'PROBLEMS' in out else out)
+
+
 if __name__ == '__main__':
     print('Checking ' + PATH)
     unittest.main(verbosity=2)
