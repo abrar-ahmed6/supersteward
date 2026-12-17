@@ -1737,7 +1737,7 @@ async function check() {
       // A1: signed out, the page is for reading: nothing can be typed or picked, and it says how to answer.
       const ro = await p.evaluate(() => ({ nn: document.querySelectorAll('#view-review textarea').length, np: document.querySelectorAll('#view-review [data-act="pick"], #view-review [data-act="choose"], #view-review [data-act="verdict"]').length, notes: [...document.querySelectorAll('#view-review textarea')].every(t => t.readOnly), picks: [...document.querySelectorAll('#view-review [data-act="pick"], #view-review [data-act="choose"], #view-review [data-act="verdict"]')].every(b => b.disabled || b.getAttribute('aria-disabled') === 'true'), notice: document.querySelector('.viewonly')?.textContent || '' }));
       expect(ro.nn >= cards.length && (ro.np > 0 || !cards.some(pickable)) && ro.notes && ro.picks && /signed in/i.test(ro.notice), at('A1: signed out, the page is for reading only and says how to answer (' + JSON.stringify(ro) + ')'));
-      expect(!(await p.locator('#sendbar').isVisible()) && /signed in to Claude/.test(await p.locator('.viewonly').first().textContent().catch(() => '')), at('signed out, the notice at the top says how to answer, and no Send bar repeats it'));
+      expect(!(await p.locator('#sendbar').isVisible()) && /can’t save answers.*signed in to Claude.*ask Claude to switch saving on/.test(await p.locator('.viewonly').first().textContent().catch(() => '')), at('signed out, the notice at the top says how to answer, and no Send bar repeats it'));
       expect(await p.locator('#view-review [data-act="mic"]:visible, #view-review [data-act="tidy"]:visible').count() === 0, at('signed out, no microphone or Improve shows, dimmed or not'));
     }
 
@@ -2786,7 +2786,7 @@ async function check() {
     const mid = await p.evaluate(() => [...document.querySelectorAll('#view-review .dec-body > .note textarea')].some(t => !t.readOnly));
     await p.waitForTimeout(1500);
     const ro = await p.evaluate(() => ({ nn: document.querySelectorAll('#view-review textarea').length, notes: [...document.querySelectorAll('#view-review textarea')].every(t => t.readOnly), np: document.querySelectorAll('#view-review [data-act="pick"], #view-review [data-act="choose"], #view-review [data-act="verdict"]').length, picks: [...document.querySelectorAll('#view-review [data-act="pick"], #view-review [data-act="choose"], #view-review [data-act="verdict"]')].every(b => b.disabled || b.getAttribute('aria-disabled') === 'true'), notice: document.querySelector('.viewonly')?.textContent || '' }));
-    expect(mid && ro.nn >= cards.length && (ro.np > 0 || !cards.some(pickable)) && ro.notes && ro.picks && /signed in to Claude/.test(ro.notice) && !(await p.locator('#sendbar').isVisible()),
+    expect(mid && ro.nn >= cards.length && (ro.np > 0 || !cards.some(pickable)) && ro.notes && ro.picks && /can’t save answers.*signed in to Claude.*ask Claude to switch saving on/.test(ro.notice) && !(await p.locator('#sendbar').isVisible()),
       at('A1: signed out, learned after the fields opened, closes them again and says how to answer (' + JSON.stringify({ mid, ...ro, notice: ro.notice.slice(0, 40) }) + ')'));
   });
   // The round trip: the page's own records, read by supersteward.py answered; Claude replies; sync; the page shows it.

@@ -8,6 +8,7 @@
 - **Rounds that compare.** A round says how many decisions it asked; `cost … break` starts the usual again after a change such as a new model.
 - **Dropped.** Work that was stopped stays on the page with its reason, folded after a day and counted on Insights.
 - **Before and after on a piece of work.** `work … --before --after` puts two films or stills side by side on its row; either opens full screen. They go up with the next publish, and the live record leaves them out until the artifact holds them.
+- **A page that can't save says so truthfully.** A page published without its capabilities told a signed-in reviewer to sign in. It now says to ask Claude to switch saving on, and `published` reminds Claude to declare them on a new page.
 - **What's left out is said**: "Showing 60 of 74 pieces of work", "6 of 34 rounds". Unfinished work is never the part left out.
 - **Keys and home folders stop a build or a sync**, with the file and line and never the value. `allowPaths` lets a harmless path through; `--secrets` looks for your own values too.
 - **Decide later comes back.** Starting a round lists every decision left for later and not made since, with its note.

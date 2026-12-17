@@ -1428,6 +1428,7 @@ def cmd_published(a):
         if os.path.exists(path):
             files[rel] = sha1(path)
     state['files'] = files
+    first_time = bool(a.slug) and not state.get('slug')
     if a.slug:
         state['slug'] = a.slug
     if a.url:
@@ -1444,6 +1445,9 @@ def cmd_published(a):
     state['publishedAt'] = now_iso()
     write_json(os.path.join(d, 'published.json'), state)
     print(f'Remembered {len(files)} media files' + (f' on {state["slug"]}' if state.get('slug') else '') + '.')
+    if first_time:
+        print('A new page saves nothing until its capabilities are declared: call declare_capabilities with '
+              '{"db": {}, "comments": {}, "dictation": {}, "sample": {}} if you haven\'t, then open the page and check that an option can be picked.')
     if not a.no_cost:
         costs = cost_load(d)
         r = cost_round(costs, plan.get('round'), plan.get('title'))

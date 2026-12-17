@@ -2937,7 +2937,7 @@
   const openEditing = () => { if (ready) return; ready = true; redraw(); settle(); };
   // Past ten seconds the cards open for writing; the bar says Send waits for the saved answers (no toast).
   const loadTimer = setTimeout(() => { if (!loaded) { slowLoad = true; openEditing(); renderBar(); } }, 10000);
-  const showViewOnly = () => { if (!$('.viewonly')) views.review.insertAdjacentHTML('afterbegin', '<p class="viewonly">' + ic('lock') + '<span>You can read this page. To answer, open it signed in to Claude.</span></p>'); };
+  const showViewOnly = () => { if (!$('.viewonly')) views.review.insertAdjacentHTML('afterbegin', '<p class="viewonly">' + ic('lock') + '<span>This page can’t save answers yet. Open it signed in to Claude; if you already are, ask Claude to switch saving on.</span></p>'); };
   // The db refused a save for good (this viewer may not save here): everything turns read-only, says why, and offers
   // the answers to copy into chat, so nothing written is lost (A2, direction 10).
   const refuse = e => {

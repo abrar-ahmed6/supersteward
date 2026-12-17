@@ -2219,6 +2219,18 @@ class Shown(Folder):
             self.assertNotIn('show', self.read('work.json')['items'][0])
 
 
+class FirstPublish(Folder):
+    def test_a_new_page_is_told_to_switch_saving_on(self):
+        if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+            self.skipTest('needs ffmpeg')
+        run('build', self.dir)
+        code, out = run('published', self.dir, '--slug', 's1', '--no-cost')
+        self.assertEqual(code, 0, out)
+        self.assertIn('declare_capabilities', out)
+        self.assertIn('{"db": {}, "comments": {}, "dictation": {}, "sample": {}}', out)
+        self.assertNotIn('declare_capabilities', run('published', self.dir, '--no-cost')[1], 'said once, at the first publish')
+
+
 class Leaks(Folder):
     KEY = 'sk-ant-' + 'api03-' + 'Ab9' * 12        # put together here so no scanner takes this file for a leak
     HOME = '/Us' + 'ers/janedoe/code/app'
