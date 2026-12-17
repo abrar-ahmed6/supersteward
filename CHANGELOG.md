@@ -7,6 +7,7 @@
 - **The status colours of 0.5.2 are back.** The header's chips sit on their meaning's tint (amber for what needs you, red for stuck, blue for in progress; a chip with no status on a neutral one), and each Work group says its status on a tinted label.
 - **The rail.** It opens with Decisions and how many are answered, counted as the header counts, with a bar for it. Every decision sits on a thin track with its whole title; the one in view carries a marker. Each link says its state to a screen reader.
 - **The bar's actions after a send cut short** sit side by side under the words on a phone, still 44 px to tap and clear of Send; the words' first line is level with Send. Otherwise the bar is as it was.
+- **From the design research.** A card on screen folds and opens with a 180 ms glide, its top held still; the part going away is out of reach at once. A tab's content fades in from 8 px toward where you're going. Under each title, where the rail isn't shown, "2 of 5", and "1 of 3 picked" on a many-pick card. Only Review's count is filled (amber) while decisions wait. Messages leave in 0.14 s and arrive in 0.32 s. Dark has its own success green and focus blue. Empty states are a heading and what comes next. All of it at once with Reduce Motion.
 
 ## 0.6.0, review round 4 (18 Dec 2026)
 
