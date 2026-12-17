@@ -1138,10 +1138,12 @@ SECRET_SHAPES = (
     ('a signed web token', re.compile(r'\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}')),
     ('a private key', re.compile(r'-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----')),
 )
-# A path that names someone's home folder, or this computer's temporary folders. /Users/you and the like name nobody.
-PATH_SHAPES = re.compile(r'(?<![\w.~-])/(?:Users|home)/(?!(?:you|me|user|username|name|yourname|your-name|shared)\b|[<{$.])[^/\s"\'<>`\\]+'
+# A path that names someone's home folder, or this computer's temporary folders. /Users/you and the like name nobody, and
+# neither do a web app's own routes: /users/123 is in small letters, and /home/settings goes no deeper.
+PATH_SHAPES = re.compile(r'(?<![\w.~-])/Users/(?!(?:you|me|user|username|name|yourname|your-name|Shared)\b|[<{$.])[^/\s"\'<>`\\]+'
+                         r'|(?<![\w.~-])/home/(?!(?:you|me|user|username|name|yourname|your-name)\b|[<{$.])[^/\s"\'<>`\\]+(?=/)'
                          r'|(?<![\w.~-])/(?:private/(?:tmp|var)|var/folders)/[^/\s"\'<>`\\]+'
-                         r'|\b[A-Za-z]:\\+Users\\+(?!(?:you|user|username|name)\b|[<{$%])[^\\\s"\'<>`]+', re.I)
+                         r'|\b[A-Za-z]:\\+[Uu]sers\\+(?!(?:you|user|username|name)\b|[<{$%])[^\\\s"\'<>`]+')
 SECRET_MIN = 8                     # a shorter value in a --secrets file (a port, "true") is in too many plain words
 
 

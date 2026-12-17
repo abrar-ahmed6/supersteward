@@ -2195,7 +2195,8 @@ class Leaks(Folder):
             self.refused(out, 'janedoe')
 
     def test_k5_other_paths_and_links_pass(self):
-        for v in ('src/Users/list.ts', 'https://example.com/home/jane', '~/code', '/usr/bin/env', '/Us' + 'ers/you/app', 'skip-this-one'):
+        for v in ('src/Users/list.ts', 'https://example.com/home/jane', '~/code', '/usr/bin/env', '/Us' + 'ers/you/app', 'skip-this-one',
+                  '/users/123/edit', 'the route /ho' + 'me/settings', 'https://example.com/?next=/ho' + 'me/feed'):
             code, out = self.sync_with(note='See ' + v)
             self.assertEqual(code, 0, v + '\n' + out)
 
