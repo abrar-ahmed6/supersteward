@@ -12,9 +12,13 @@
   supersteward.py answered DIR --db FILE [--summary FILE] [--note TEXT]     the sends in the db: what Claude acts on
   supersteward.py answered DIR --db FILE --thread ID|--send ID --status replied|resolved   settle that one send
   supersteward.py answered DIR --db FILE --use-drafts   only when the reviewer says in chat to use their saved answers
-  supersteward.py cost DIR start|agent|published|answered|usage|note|show ...
+  supersteward.py cost DIR start|agent|transcript|published|answered|usage|break|note|show ...
   supersteward.py work DIR add|update|refresh|show ...   who is working on what, where, and its git state
   supersteward.py sync DIR                      the live Progress record for the page's db (out/progress.json)
+
+Exit codes, the same as check_page.mjs: 0 it's done; 1 it ran and the answer is no (the round, the work or the page has a
+problem, nothing was sent, something is missing in doctor); 2 it couldn't run (a file is missing or unreadable, a command
+used wrongly, a tool missing, a crash).
 
 Needs Python 3.9+, ffmpeg and ffprobe for media, and git for work. Nothing else.
 """
@@ -30,8 +34,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
 import unicodedata
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.dirname(HERE)
@@ -49,7 +54,9 @@ ARTIFACT_MAX_FILES = 512           # an artifact holds at most 512 files
 DB_DOC_MAX = 256 * 1024            # and its db at most 256 KiB in one document
 ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')
 SAFE_PATH = re.compile(r'^[A-Za-z0-9._/-]+$')   # media paths go into URLs as they are
-WORK_STATUS = ('working', 'waiting', 'review', 'stuck', 'done')
+WORK_STATUS = ('working', 'waiting', 'review', 'stuck', 'done', 'dropped')
+WORK_MAX, ROUNDS_MAX = 60, 30     # what the live record holds at most (totals says how much there is)
+SOURCES = ('hand', 'notification', 'transcript', 'host')     # where a token figure was read
 WHO_KINDS = ('main', 'session', 'subagent', 'person')
 EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
 MODES = ('one', 'many', 'none')
@@ -141,6 +148,8 @@ GLYPHS = {
     'none': '<circle cx="8" cy="8" r="6.25"/><path d="M3.6 12.4l8.8-8.8"/>',
     # Pressed, None of these and Decide later fill: a disc in ink with the mark cut out in the page colour (--g-on).
     'later-on': '<circle cx="8" cy="8" r="7" fill="currentColor" stroke="none"/><path d="M8 4.7v3.6l2.3 1.4" style="stroke:var(--g-on,#fff)" stroke-width="1.6"/>',
+    # Dropped: the ring with a bar, stopped and kept (never None of these's slash).
+    'dropped': '<circle cx="8" cy="8" r="6.25"/><path d="M5 8h6"/>',
     'none-on': '<circle cx="8" cy="8" r="7" fill="currentColor" stroke="none"/><path d="M4.8 11.2l6.4-6.4" style="stroke:var(--g-on,#fff)" stroke-width="1.6"/>',
     'box': '<rect x="1.75" y="1.75" width="12.5" height="12.5" rx="3.25"/>',
     'box-on': '<rect x="1" y="1" width="14" height="14" rx="4" fill="currentColor" stroke="none"/><path d="m4.6 8.2 2.2 2.2 4.6-4.8" stroke="#fff" stroke-width="1.7"/>',
@@ -181,9 +190,10 @@ class Problems:
             sys.exit(1)
 
 
-def die(msg):
+def die(msg, code=2):
+    """Stops: 2 when the command couldn't run or was used wrongly, 1 when it ran and the answer is no."""
     print('error: ' + msg)
-    sys.exit(1)
+    sys.exit(code)
 
 
 def read_json(path, what):
@@ -389,7 +399,8 @@ def load_config(d, p):
     if not isinstance(cfg, dict):
         die('config.json must be an object')
     out = {'title': cfg.get('title') or 'Supersteward', 'subtitle': cfg.get('subtitle') or '', 'lang': cfg.get('lang') or 'en',
-           'links': [], 'repo': None, 'limits': {'filmMB': 16, 'stillMB': 6}, 'budgets': {}}
+           'links': [], 'repo': None, 'limits': {'filmMB': 16, 'stillMB': 6}, 'budgets': {},
+           'allowPaths': [x for x in cfg.get('allowPaths') or [] if isinstance(x, str)] if isinstance(cfg.get('allowPaths') or [], list) else []}
     for link in cfg.get('links') or []:
         if not (isinstance(link, dict) and link.get('label') and str(link.get('url', '')).startswith('https://')):
             p.error('config: each link needs a label and an https:// url')
@@ -824,28 +835,48 @@ def round_figures(r):
     """What a costs.json round adds up to: wall times, agents, tokens, the weekly limit, money."""
     started, published, answered = (parse_time(r.get(k)) for k in ('started', 'published', 'answered'))
     agents = [a for a in r.get('agents') or [] if isinstance(a, dict)]
-    tokens = sum(int(a.get('tokens') or 0) for a in agents)
-    minutes = sum(float(a.get('minutes') or 0) for a in agents)
+    # A figure nobody read is unknown, never 0: no figures at all give None, and some missing are counted beside the sum.
+    known = lambda k: [a[k] for a in agents if isinstance(a.get(k), (int, float)) and not isinstance(a.get(k), bool)]
+    tokens = int(sum(known('tokens'))) if known('tokens') else None
+    minutes = float(sum(known('minutes'))) if known('minutes') else None
+    usd = [a['price']['usd'] for a in agents if isinstance(a.get('price'), dict) and isinstance(a['price'].get('usd'), (int, float))]
     usage = r.get('weeklyUsage') or {}
     u0, u1 = usage.get('atStart'), usage.get('atAnswer', usage.get('atEnd'))
     return {'started': started, 'published': published, 'answered': answered, 'agents': len(agents), 'tokens': tokens,
-            'minutes': minutes, 'u0': u0, 'u1': u1, 'usd': r.get('usd')}
+            'minutes': minutes, 'u0': u0, 'u1': u1, 'usd': r.get('usd'), 'missing': len(agents) - len(known('tokens')),
+            'listUsd': sum(usd) if usd else None, 'listMissing': len(agents) - len(usd)}
 
 
 def iso(t):
     return t.isoformat(timespec='minutes') if t else None
 
 
-def round_record(r, current):
-    """One costs.json round, as the page draws it."""
+def agents_line(f):
+    """A round's agents in words: how many, their tokens, and how many of them have no figure."""
+    n, gone = f['agents'], f['missing']
+    return (f'{n} agent{"s" if n != 1 else ""}, ' + (f'{fmt_tokens(f["tokens"])} tokens' if f['tokens'] is not None else 'no token figure')
+            + (f' ({gone} without a figure)' if gone and f['tokens'] is not None else ''))
+
+
+def asked_of(cards):
+    """How many of a round's cards ask for a decision."""
+    return sum(1 for c in cards if isinstance(c, dict) and c.get('mode', 'one') != 'none') if isinstance(cards, list) else None
+
+
+def round_record(r, current, asked=None, pieces=None):
+    """One costs.json round, as the page draws it, with how much it held (decisions asked, pieces of work), so a big round
+    is seen as a big one."""
     f = round_figures(r)
     agents = []
     for x in r.get('agents') or []:
         if isinstance(x, dict):
-            agents.append({k: x[k] for k in ('name', 'tokens', 'minutes', 'model', 'effort') if x.get(k) is not None})
+            agents.append({k: x[k] for k in ('name', 'tokens', 'minutes', 'model', 'effort', 'source') if x.get(k) is not None})
     return {'id': r.get('round'), 'title': str(r.get('title') or r.get('round') or 'A round'), 'current': current,
             'started': iso(f['started']), 'published': iso(f['published']), 'answered': iso(f['answered']),
-            'tokens': f['tokens'], 'agentMinutes': round(f['minutes'], 1), 'agents': agents,
+            'tokens': f['tokens'], 'tokensMissing': f['missing'], 'agents': agents,
+            'agentMinutes': round(f['minutes'], 1) if f['minutes'] is not None else None,
+            'listUsd': round(f['listUsd'], 2) if f['listUsd'] is not None else None, 'listMissing': f['listMissing'],
+            'asked': r['asked'] if isint(r.get('asked')) else asked, 'pieces': pieces, 'break': str(r.get('break') or '') or None,
             'usageStart': f['u0'] if isinstance(f['u0'], (int, float)) else None,
             'usageEnd': f['u1'] if isinstance(f['u1'], (int, float)) else None,
             'usd': f['usd'] if isinstance(f['usd'], (int, float)) else None, 'note': str(r.get('notes') or r.get('note') or '')}
@@ -867,6 +898,8 @@ def load_work(d, p=None):
                 p.error(f'{where}: every item needs an id (letters, digits, - and _) and a title')
             elif x.get('status') not in WORK_STATUS:
                 p.error(f'{where}: status must be one of {", ".join(WORK_STATUS)}')
+            elif x['status'] == 'dropped' and not str(x.get('reason') or '').strip():
+                p.error(f'{where}: dropped work needs a "reason", in a few words')
             elif (x.get('who') or {}).get('kind') not in (None,) + WHO_KINDS:
                 p.error(f'{where}: who.kind must be one of {", ".join(WHO_KINDS)}')
             else:
@@ -876,7 +909,7 @@ def load_work(d, p=None):
 
 
 WORK_FIELDS = ('id', 'title', 'status', 'round', 'who', 'model', 'effort', 'context', 'tokens', 'minutes', 'git', 'started',
-               'updated', 'note', 'summary', 'next', 'checks', 'findings', 'reopened', 'code', 'evidence')
+               'updated', 'note', 'summary', 'next', 'reason', 'checks', 'findings', 'reopened', 'code', 'evidence')
 
 
 def decision_stats(d):
@@ -1004,6 +1037,52 @@ def next_seq(d):
     return max(last + 1, int(dt.datetime.now().timestamp() * 1000))
 
 
+def archived_rounds(d, costs=None):
+    """The answered rounds' files, oldest first: by when they were answered, then in the time and cost history's order."""
+    folder = os.path.join(d, 'rounds')
+    order = [r.get('round') for r in (costs or {}).get('rounds') or [] if isinstance(r, dict)]
+    out = []
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if not name.endswith('-answered.json'):
+            continue
+        try:
+            with open(os.path.join(folder, name), encoding='utf-8') as f:
+                data = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(data, dict):
+            rid = str(data.get('id') or name[:-len('-answered.json')])
+            ans = data.get('answered')
+            t = parse_time(ans.get('at')) if isinstance(ans, dict) else None
+            out.append((t.timestamp() if t else 0, order.index(rid) if rid in order else len(order), rid, data))
+    return [(rid, data) for _, _, rid, data in sorted(out, key=lambda x: x[:3])]
+
+
+def left_for_later(d, costs, here=()):
+    """Cards whose last answer, in any round, is Decide later, and that aren't in this round (here): what to bring back
+    if it still matters. Nothing is carried into the new card: the reviewer answers it afresh."""
+    last = {}
+    for rid, data in archived_rounds(d, costs):
+        cards = {c['id']: c for c in data.get('cards') or [] if isinstance(c, dict) and isinstance(c.get('id'), str)}
+        answers = data.get('answers') if isinstance(data.get('answers'), dict) else {}
+        for cid, a in answers.items():
+            if isinstance(a, dict):
+                kind = a.get('kind') or ('later' if a.get('verdict') == 'later' else 'answer')
+                note = a.get('note') if isinstance(a.get('note'), str) else ''
+                last[cid] = {'id': cid, 'round': rid, 'kind': kind, 'title': str(cards.get(cid, {}).get('title') or cid), 'note': note}
+    return [x for x in last.values() if x['kind'] == 'later' and x['id'] not in here]
+
+
+def keep_work(items):
+    """The pieces the live record holds, in their order: every unfinished one first, then the finished ones touched last."""
+    if len(items) <= WORK_MAX:
+        return items
+    over = lambda x: x.get('status') in ('done', 'dropped')
+    when = lambda i: (lambda t: t.timestamp() if t else 0)(parse_time(items[i].get('updated')))
+    ranked = sorted(range(len(items)), key=lambda i: (over(items[i]), -when(i), -i))
+    return [items[i] for i in sorted(ranked[:WORK_MAX])]
+
+
 def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None):
     """Everything Work and Insights draw: work in flight, each round's time and cost, this week's limit, budgets and
     the answered rounds; and for Review, every answer Claude knows for each card with what it replaced (entries), the
@@ -1012,14 +1091,22 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None):
     greater."""
     root = git(['rev-parse', '--show-toplevel'], d)
     repo = repo_web(root, cfg)
-    rounds = [round_record(r, r.get('round') in (rnd['id'], rnd['title'])) for r in costs.get('rounds') or [] if isinstance(r, dict)]
+    held = {rid: asked_of(data.get('cards')) for rid, data in archived_rounds(d, costs)}
+    held[rnd['id']] = asked_of(rnd.get('cards'))
+    logged = [x for x in work.get('items') or [] if isinstance(x, dict) and x.get('id')]
+    rounds = []
+    for r in costs.get('rounds') or []:
+        if isinstance(r, dict):
+            current = r.get('round') in (rnd['id'], rnd['title'])
+            rid = rnd['id'] if current else r.get('round')
+            rounds.append(round_record(r, current, held.get(rid), sum(1 for x in logged if x.get('round') == rid) or None))
     cache = {}
-    items = [work_links(x, root, repo, cache) for x in work.get('items') or [] if isinstance(x, dict) and x.get('id')]
+    items = [work_links(x, root, repo, cache) for x in keep_work(logged)]
     weekly = costs.get('weekly') if isinstance(costs.get('weekly'), dict) else None
     updated = dt.datetime.now().astimezone().isoformat(timespec='seconds')
     entries, settled, _, _ = answer_marks(d, rnd['id'], card_ids)
-    return {'seq': next_seq(d), 'updated': updated, 'round': rnd['id'], 'rounds': rounds[-30:], 'order': round_order(costs, rnd),
-            'work': items[-60:], 'weekly': weekly, 'budgets': cfg['budgets'], 'decisions': decision_stats(d), 'entries': entries,
+    return {'seq': next_seq(d), 'updated': updated, 'round': rnd['id'], 'rounds': rounds[-ROUNDS_MAX:], 'order': round_order(costs, rnd),
+            'totals': {'work': len(logged), 'rounds': len(rounds)}, 'work': items, 'weekly': weekly, 'budgets': cfg['budgets'], 'decisions': decision_stats(d), 'entries': entries,
             'settled': settled, 'sigs': published_sigs(d, rnd['id']) if sigs is None else sigs, 'note': str(costs.get('note') or '')}
 
 
@@ -1035,9 +1122,103 @@ def search_text(cfg):
             'usage dashboard in one.\n')
 
 
+# ---------------------------------------------------------------- what must never be on the page
+
+# A key or a token, by the shape its maker gives it. Whole words only, and long enough that prose never matches.
+SECRET_SHAPES = (
+    ('an API key', re.compile(r'\bsk-(?:ant-|proj-|or-)?[A-Za-z0-9_-]{20,}')),
+    ('a GitHub token', re.compile(r'\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})')),
+    ('a GitLab token', re.compile(r'\bglpat-[A-Za-z0-9_-]{20,}')),
+    ('an AWS key', re.compile(r'\b(?:AKIA|ASIA)[A-Z0-9]{16}\b')),
+    ('a Google key', re.compile(r'\bAIza[A-Za-z0-9_-]{35}')),
+    ('a Slack token', re.compile(r'\bxox[abeoprs]-[A-Za-z0-9-]{10,}')),
+    ('a Stripe key', re.compile(r'\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}')),
+    ('an npm token', re.compile(r'\bnpm_[A-Za-z0-9]{36}')),
+    ('a Hugging Face token', re.compile(r'\bhf_[A-Za-z0-9]{30,}')),
+    ('a signed web token', re.compile(r'\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}')),
+    ('a private key', re.compile(r'-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----')),
+)
+# A path that names someone's home folder, or this computer's temporary folders. /Users/you and the like name nobody.
+PATH_SHAPES = re.compile(r'(?<![\w.~-])/(?:Users|home)/(?!(?:you|me|user|username|name|yourname|your-name|shared)\b|[<{$.])[^/\s"\'<>`\\]+'
+                         r'|(?<![\w.~-])/(?:private/(?:tmp|var)|var/folders)/[^/\s"\'<>`\\]+'
+                         r'|\b[A-Za-z]:\\+Users\\+(?!(?:you|user|username|name)\b|[<{$%])[^\\\s"\'<>`]+', re.I)
+SECRET_MIN = 8                     # a shorter value in a --secrets file (a port, "true") is in too many plain words
+
+
+def secret_values(path):
+    """The values of a NAME=value file (.env), by name, to look for on the page. They are never printed or kept."""
+    out = {}
+    try:
+        with open(path, encoding='utf-8') as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        die(f'cannot read the --secrets file {show(path)}')
+    for line in lines:
+        m = re.match(r'\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(.*?)\s*$', line)
+        if m:
+            v = m.group(2)
+            v = v[1:-1] if len(v) > 1 and v[0] == v[-1] and v[0] in '"\'' else re.sub(r'\s+#.*$', '', v)
+            if len(v) >= SECRET_MIN:
+                out[m.group(1)] = v
+    return out
+
+
+def leaks_in(text, allow=(), secrets=None):
+    """What one piece of text gives away, as {(kind, value)}: keys, home folders and the given secrets, also where the
+    text has them written for JSON, HTML or a web address."""
+    forms = {text}
+    for _ in range(2):                 # twice: a file holds what is already written for JSON inside JSON
+        forms |= {f(s) for s in forms for f in (html.unescape, unquote, lambda s: re.sub(r'\\([/"\\])', r'\1', s))}
+    out = set()
+    for s in forms:
+        for kind, shape in SECRET_SHAPES:
+            out.update((kind, m.group()) for m in shape.finditer(s))
+        out.update(('a home or temporary folder on a computer', m.group()) for m in PATH_SHAPES.finditer(s)
+                   if not any(a and (m.group() == a or m.group().startswith(a.rstrip('/') + '/')) for a in allow))
+        out.update((f'the value of {name}', v) for name, v in (secrets or {}).items() if v in s)
+    return out
+
+
+def check_leaks(d, data, cfg, p, secrets=None):
+    """Every string that would go on the page, looked through before anything is written: whoever the page is shared with can
+    read it. Says the file and line it came from and what kind of thing it is, never the value. The reviewer's own answers
+    (entries) are left out: they wrote them on the page, so the page's db has them already."""
+    found = {}
+
+    def walk(v, at):
+        if isinstance(v, str):
+            for x in leaks_in(v, cfg['allowPaths'], secrets):
+                found.setdefault(x, at)
+        elif isinstance(v, dict):
+            for k, x in v.items():
+                if not (k == 'entries' and at in ('', 'progress')):
+                    walk(k, at)
+                    walk(x, f'{at}.{k}' if at else str(k))
+        elif isinstance(v, (list, tuple)):
+            for i, x in enumerate(v):
+                walk(x, f'{at}[{i}]')
+    walk(data, '')
+    if not found:
+        return
+    places = {}
+    for name in ('config.json', 'round.json', 'work.json', 'costs.json'):
+        try:
+            with open(os.path.join(d, name), encoding='utf-8') as f:
+                for n, line in enumerate(f, 1):
+                    for x in leaks_in(line, cfg['allowPaths'], secrets) & set(found):
+                        places.setdefault(x, []).append(f'{name}:{n}')
+        except (OSError, UnicodeDecodeError):
+            continue
+    said = {f'{where} {kind}' for (kind, v), at in found.items() for where in places.get((kind, v)) or [f'on the page, {at}:']}
+    for x in sorted(said):
+        p.error(x)
+    print('This would be on the page, and whoever it is shared with can read it. Take it out (a path: write it from the repository\'s '
+          'folder), then run this again. A path that is fine to show goes in config.json, "allowPaths".')
+
+
 # ---------------------------------------------------------------- build
 
-def build(d, quiet=False):
+def build(d, quiet=False, secrets=None):
     d = os.path.abspath(d)
     if not os.path.isdir(d):
         die(f'{d} is not a folder; start one with: supersteward.py init {d}')
@@ -1066,7 +1247,7 @@ def build(d, quiet=False):
                     refs[o[key]] = os.path.join(d, o[key])
     artifact_files = len(refs) + 1
     if artifact_files > ARTIFACT_MAX_FILES:
-        die(f'the page needs {artifact_files} files and an artifact holds at most {ARTIFACT_MAX_FILES}; show fewer options')
+        die(f'the page needs {artifact_files} files and an artifact holds at most {ARTIFACT_MAX_FILES}; show fewer options', 1)
 
     def piece(name):
         with open(os.path.join(TEMPLATE, name), encoding='utf-8') as f:
@@ -1086,6 +1267,9 @@ def build(d, quiet=False):
         cards.append({**{k: v for k, v in c.items() if k not in ('ref', 'work')},
                       'code': [resolve_code(e, root, repo, e.get('ref') or ref, None if e.get('ref') else pushed, link_cache) for e in c.get('code') or []]})
     data = {'round': {'id': rnd['id'], 'title': rnd['title']}, 'cards': cards, 'progress': progress}
+    check_leaks(d, {**data, 'title': cfg['title'], 'subtitle': rnd['subtitle'], 'links': cfg['links']}, cfg, p,
+                secret_values(secrets) if secrets else None)
+    p.stop_if_any()
     data_json = json.dumps(data, ensure_ascii=False).replace('<', '\\u003c')
     links = ''.join(f'<a href="{esc(l["url"])}" target="_blank" rel="noopener">{esc(l["label"])}{icon("out")}</a>' for l in cfg['links'])
     subtitle = f'<p class="sub">{esc(rnd["subtitle"])}</p>' if rnd['subtitle'] else ''
@@ -1217,10 +1401,13 @@ def cmd_published(a):
     if not a.no_cost:
         costs = cost_load(d)
         r = cost_round(costs, plan.get('round'), plan.get('title'))
-        if r is not None and not r.get('published'):
-            r['published'] = now_iso()
+        asked = asked_of(list(shots.values()))
+        if r is not None and (not r.get('published') or r.get('asked') != asked):
+            first = not r.get('published')
+            r['published'], r['asked'] = r.get('published') or now_iso(), asked
             write_json(os.path.join(d, 'costs.json'), costs)
-            print(f'Time and cost: {plan.get("round")} published at {r["published"]}.')
+            if first:
+                print(f'Time and cost: {plan.get("round")} published at {r["published"]}.')
 
 
 def json_values(text):
@@ -2502,7 +2689,7 @@ def cmd_answered(a):
             why.append(f'The db holds drafts only (answers saved on the page, not sent): {", ".join(waiting_drafts)}. Claude acts only on '
                        'what the reviewer sends. If the reviewer tells you in chat to use their saved answers, run this again with --use-drafts.')
         die(f'nothing sent for {rid} that Claude can act on.\n' + '\n\n'.join(why or [f'The reviewer has not sent any answers for {rid} yet.'])
-            + '\nNothing was changed.')
+            + '\nNothing was changed.', 1)
 
     # Settling: one send, named by --send, --thread or both (then both must match), and only the answers this copy of
     # the records confirms in it (an older copy settles only what it held).
@@ -2713,6 +2900,152 @@ def cost_round(costs, rid, title=None):
     return next((r for r in costs['rounds'] if isinstance(r, dict) and r.get('round') in (rid, title or rid)), None)
 
 
+def say_left_for_later(d, costs):
+    """At the start of a round: the decisions put off before, so none of them is forgotten."""
+    try:
+        with open(os.path.join(d, 'round.json'), encoding='utf-8') as f:
+            raw = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        raw = {}
+    cards = raw if isinstance(raw, list) else raw.get('cards', raw.get('items')) if isinstance(raw, dict) else []
+    later = left_for_later(d, costs, {c.get('id') for c in cards or [] if isinstance(c, dict)})
+    if later:
+        print('Left for later, and not decided since. Bring one back only if it still matters, as a fresh card under the same id, '
+              'with nothing picked:')
+        for x in later:
+            print(f'  • {one_line(x["title"])} [{one_line(x["id"])}], left in {one_line(x["round"])}'
+                  + (f'. Their note: “{one_line(x["note"])}”' if x['note'].strip() else ''))
+
+
+def log_agent(r, new):
+    """Puts one agent's figures in a round, once: an entry with the same id is updated, and the same figures under the same
+    name are the same agent. A transcript holds the whole run, so a notification or a hand figure never replaces it."""
+    new = {k: v for k, v in new.items() if v is not None}
+    agents = r.setdefault('agents', [])
+    old = next((x for x in agents if isinstance(x, dict) and x.get('id') == new['id']), None) if new.get('id') else None
+    if old is None:
+        same = lambda x: all(x.get(k) == new.get(k) for k in ('name', 'tokens', 'minutes'))
+        if not new.get('id') and any(isinstance(x, dict) and same(x) for x in agents):
+            print(f'"{new["name"]}" is already logged with these figures; kept once (a second pass needs a name that says so, or its own --id)')
+            return
+        new.setdefault('name', new.get('id'))
+        agents.append(new)
+        return
+    if old.get('source') == 'transcript' and new.get('source') != 'transcript':
+        print(f'{new["id"]} was read from its transcript, which holds the whole run; kept that figure')
+        new = {k: v for k, v in new.items() if k in ('name', 'model', 'effort')}
+    old.update(new)
+
+
+def price_on(rows, day):
+    """The price that held on a day (YYYY-MM-DD): from its first day, up to but not on its last."""
+    return next((r for r in rows or [] if (not r.get('from') or r['from'] <= day) and (not r.get('to') or day < r['to'])), None)
+
+
+def call_usd(prices, model, u, day):
+    """One API call at list price, in dollars, or None where prices.json has no price for it (an unknown model, fast mode)."""
+    row = price_on(prices.get(model), day)
+    if row is None or u['speed'] not in (None, 'standard'):
+        return None
+    over = row.get('over')
+    if over and u['input'] + u['write5m'] + u['write1h'] + u['read'] > over['prompt']:
+        row = over
+    return sum(u[k] * row[k] for k in ('input', 'write5m', 'write1h', 'read', 'output')) / 1e6 * (1.1 if u['geo'] == 'us' else 1)
+
+
+def read_calls(path, seen):
+    """The API calls in a Claude Code transcript (a .jsonl), each once. Claude Code writes a message again for every block of
+    its answer, with the same usage (an early copy may hold fewer output tokens), so adding up lines counts it two or three
+    times over; seen holds the ids other files already counted."""
+    calls = {}
+    n = lambda v: v if isint(v) and v > 0 else 0
+    try:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            for line in f:
+                if '"usage"' not in line:
+                    continue
+                try:
+                    x = json.loads(line)
+                except json.JSONDecodeError:          # a line still being written
+                    continue
+                m = x.get('message') if isinstance(x, dict) and x.get('type') == 'assistant' else None
+                u = m.get('usage') if isinstance(m, dict) else None
+                if not isinstance(u, dict) or not isinstance(m.get('id'), str) or m['id'] in seen or m.get('model') == '<synthetic>':
+                    continue
+                w = u.get('cache_creation') if isinstance(u.get('cache_creation'), dict) else {}
+                h1 = n(w.get('ephemeral_1h_input_tokens'))
+                c = {'model': re.sub(r'-\d{8}$', '', str(m.get('model') or '')), 'at': parse_time(x.get('timestamp')), 'input': n(u.get('input_tokens')),
+                     'write1h': h1, 'write5m': max(n(u.get('cache_creation_input_tokens')) - h1, 0), 'read': n(u.get('cache_read_input_tokens')),
+                     'output': n(u.get('output_tokens')), 'speed': u.get('speed'), 'geo': u.get('inference_geo'),
+                     'effort': x.get('effort'), 'side': x.get('isSidechain') is True}
+                old = calls.get(m['id'])
+                if old is None or c['output'] >= old['output']:
+                    calls[m['id']] = {**c, 'at': old['at'] if old else c['at']}
+    except OSError as e:
+        die(f'cannot read {show(path)}: {e.strerror}')
+    return calls
+
+
+def log_transcripts(a, costs, r):
+    """cost transcript: each file's own agent, or the session itself, read from what Claude Code kept of every call."""
+    if not a.file:
+        die('give the transcript: --file <a .jsonl, or a folder of them> (repeat for more)')
+    files = []
+    for f in a.file:
+        files += sorted(os.path.join(f, x) for x in os.listdir(f) if x.endswith('.jsonl')) if os.path.isdir(f) else [f]
+    if (a.name or a.id) and len(files) != 1:
+        die(f'--name and --id are for one transcript, and there are {len(files)}')
+    prices = read_json(os.path.join(HERE, 'prices.json'), 'prices.json')
+    # The round's own time: from its start to the next round's. A session often works on several rounds.
+    rounds = [x for x in costs['rounds'] if isinstance(x, dict)]
+    after = [t for t in (parse_time(x.get('started')) for x in rounds[rounds.index(r) + 1:]) if t]
+    since, until = parse_time(r.get('started')), min(after) if after else None
+    seen, logged = set(), 0
+    for path in files:
+        stem = os.path.splitext(os.path.basename(path))[0]
+        every = read_calls(path, seen)
+        seen |= set(every)
+        calls = [c for c in every.values() if not c['at'] or ((not since or c['at'] >= since) and (not until or c['at'] < until))]
+        if not calls:
+            print(f'{stem[:16]}: no calls in {r.get("round")}\'s time; not logged')
+            continue
+        helper = stem.startswith('agent-')
+        total = {k: sum(c[k] for c in calls) for k in ('input', 'write5m', 'write1h', 'read', 'output')}
+        each = [call_usd(prices['models'], c['model'], c, (c['at'] or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc).strftime('%Y-%m-%d')) for c in calls]
+        by = {}
+        for c in calls:
+            by[c['model']] = by.get(c['model'], 0) + c['output'] + c['input'] + c['write5m'] + c['write1h']
+        times = [c['at'] for c in calls if c['at']]
+        name = a.name
+        if helper and not name:
+            try:
+                with open(os.path.splitext(path)[0] + '.meta.json', encoding='utf-8') as f:
+                    name = json.load(f).get('description')
+            except (OSError, json.JSONDecodeError, AttributeError):
+                pass
+        entry = {'id': a.id or (stem if helper else 'session-' + stem[:8]), 'name': name or ('Helper agent' if helper else 'Main session'),
+                 'tokens': total['input'] + total['write5m'] + total['write1h'] + total['output'],
+                 'minutes': round((max(times) - min(times)).total_seconds() / 60, 1) if helper and times else None,
+                 'model': friendly_model(max(by, key=by.get)), 'effort': a.effort or next((c['effort'] for c in reversed(calls) if c['effort'] in EFFORTS), None),
+                 'source': 'transcript', 'usage': {'calls': len(calls), **total}}
+        bare = sorted({c['model'] for c, v in zip(calls, each) if v is None})
+        if bare:
+            print(f'{entry["id"]}: no list price here for {", ".join(bare)} (or it ran in fast mode), so its cost is left out')
+        else:
+            entry['price'] = {'usd': round(sum(each), 4), 'id': sorted(by), 'asOf': prices['asOf']}
+        before = next((x for x in r.get('agents') or [] if isinstance(x, dict) and x.get('id') == entry['id']), None)
+        if before is not None and bare:
+            before.pop('price', None)
+        if before is not None and not a.name:
+            entry['name'] = before.get('name') or entry['name']
+        log_agent(r, entry)
+        logged += 1
+        print(f'{entry["id"]}: {len(calls)} calls, {fmt_tokens(entry["tokens"])} new tokens, {fmt_tokens(total["read"])} read again from the cache'
+              + (f', ${entry["price"]["usd"]:.2f} at list price' if 'price' in entry else ''))
+    if not logged:
+        die('nothing to log from there', 1)
+
+
 def cmd_cost(a):
     d = os.path.abspath(a.dir)
     costs = cost_load(d)
@@ -2731,11 +3064,15 @@ def cmd_cost(a):
             if f['published'] and f['answered']:
                 parts.append('answered after ' + fmt_minutes((f['answered'] - f['published']).total_seconds() / 60))
             if f['agents']:
-                parts.append(f'{f["agents"]} agent{"s" if f["agents"] != 1 else ""}, {fmt_tokens(f["tokens"])} tokens, {fmt_minutes(f["minutes"])} agent time')
+                parts.append(agents_line(f) + (f', {fmt_minutes(f["minutes"])} agent time' if f['minutes'] is not None else ''))
+            if f['listUsd'] is not None:
+                parts.append(f'${f["listUsd"]:.2f} at list price' + (f' ({f["listMissing"]} not priced)' if f['listMissing'] else ''))
             if f['u0'] is not None:
                 parts.append(f'weekly {f["u0"]:g}%' + (f' → {f["u1"]:g}%' if f['u1'] is not None else ''))
             if f['usd'] is not None:
                 parts.append(f'${f["usd"]}')
+            if r.get('break'):
+                parts.append(f'the usual starts again here: {r["break"]}')
             print(' · '.join(parts))
         if not costs['rounds']:
             print('No rounds logged yet. Start one with: supersteward.py cost DIR start --usage <weekly %>')
@@ -2770,20 +3107,23 @@ def cmd_cost(a):
                 r['title'] = a.title
         if a.usage is not None:
             r.setdefault('weeklyUsage', {})['atStart'] = a.usage
+        say_left_for_later(d, costs)
     else:
         if r is None:
             die(f'no time and cost entry for {rid}; start it first: supersteward.py cost {a.dir} start --round {rid}')
         if a.action == 'agent':
-            if not a.name or a.tokens is None:
-                die('an agent needs --name and --tokens (total_tokens from its task notification)')
-            entry = {'name': a.name, 'tokens': a.tokens}
-            if a.minutes is not None:
-                entry['minutes'] = round(a.minutes, 1)
-            if a.model:
-                entry['model'] = a.model
-            if a.effort:
-                entry['effort'] = a.effort
-            r.setdefault('agents', []).append(entry)
+            if not (a.name or a.id):
+                die('an agent needs --name (what it did); give --tokens too, unless you could not read them')
+            log_agent(r, {'id': a.id, 'name': a.name, 'tokens': a.tokens, 'minutes': round(a.minutes, 1) if a.minutes is not None else None,
+                          'model': a.model, 'effort': a.effort, 'source': (a.source or 'notification') if a.tokens is not None else None})
+        elif a.action == 'transcript':
+            log_transcripts(a, costs, r)
+        elif a.action == 'break':
+            if a.text is None:
+                die('say why the usual starts again, in a few words: --text "Switched to Opus 5.5" (an empty --text takes it back)')
+            r['break'] = a.text.strip()
+            if not r['break']:
+                del r['break']
         elif a.action in ('published', 'answered'):
             # The first time stands (the answer time is when the answers came, not when the work on them ended),
             # unless --at says otherwise.
@@ -2799,7 +3139,7 @@ def cmd_cost(a):
         r['usd'] = a.usd
     write_json(os.path.join(d, 'costs.json'), costs)
     f = round_figures(r)
-    print(f'{rid}: {f["agents"]} agent{"s" if f["agents"] != 1 else ""}, {fmt_tokens(f["tokens"])} tokens'
+    print(f'{rid}: {agents_line(f)}'
           + (f', weekly {f["u0"]:g}%' if f['u0'] is not None else '') + (f' → {f["u1"]:g}%' if f['u1'] is not None else ''))
 
 
@@ -3043,10 +3383,18 @@ def cmd_work(a):
         items.append(x)
     elif x is None:
         die(f'no work called {a.id}; add it first: supersteward.py work {a.dir} add --id {a.id} --title "..."')
+    status = a.status or x['status']
+    if status == 'dropped' and not (a.reason or '').strip() and not (x.get('status') == 'dropped' and x.get('reason')):
+        die('dropped work says why, in a few words: --reason "Too slow on older phones". Nothing was changed.')
+    if a.reason is not None and status != 'dropped':
+        die('--reason says why work was dropped: give it with --status dropped. Nothing was changed.')
     if a.title:
         x['title'] = a.title
-    if a.status:
-        x['status'] = a.status
+    x['status'] = status
+    if status != 'dropped':
+        x.pop('reason', None)
+    elif (a.reason or '').strip():
+        x['reason'] = a.reason.strip()
     who = dict(x.get('who') or {})
     for key, val in (('kind', a.kind), ('name', a.name), ('agent', a.agent)):
         if val:
@@ -3177,8 +3525,11 @@ def cmd_sync(a):
     costs, work = load_costs(d, p), load_work(d, p)
     p.stop_if_any('CANNOT SYNC')               # the work's warnings show here too, as in build
     cards = raw.get('cards', raw.get('items'))
+    rnd['cards'] = cards
     ids = {str(c.get('id')) for c in cards if isinstance(c, dict) and c.get('id')} if isinstance(cards, list) else set()
     rec = progress_data(d, cfg, rnd, costs, work, ids)
+    check_leaks(d, rec, cfg, p, secret_values(a.secrets) if a.secrets else None)
+    p.stop_if_any('CANNOT SYNC')
     _, _, counts, old = answer_marks(d, rnd['id'], ids)
     if old:
         print(f'warning: rounds/{rnd["id"]}-answered.json is from an earlier Supersteward, so nothing shows as sent or settled from it; '
@@ -3518,7 +3869,8 @@ def main(argv=None):
     s.set_defaults(fn=cmd_compare)
     s = sub.add_parser('build', help='check the round and build the page')
     s.add_argument('dir')
-    s.set_defaults(fn=lambda a: build(a.dir))
+    s.add_argument('--secrets', help='a NAME=value file (.env): stop if any of its values would be on the page; they are never printed or kept')
+    s.set_defaults(fn=lambda a: build(a.dir, secrets=a.secrets))
     s = sub.add_parser('published', help='after a successful publish: remember what the artifact holds')
     s.add_argument('dir')
     s.add_argument('--slug')
@@ -3546,18 +3898,21 @@ def main(argv=None):
     s.set_defaults(fn=cmd_answered)
     s = sub.add_parser('cost', help='log a round’s time and cost')
     s.add_argument('dir')
-    s.add_argument('action', choices=('start', 'agent', 'published', 'answered', 'usage', 'note', 'show'))
+    s.add_argument('action', choices=('start', 'agent', 'transcript', 'published', 'answered', 'usage', 'break', 'note', 'show'))
     s.add_argument('--round', help='round id (default: the round in round.json, or the last one logged)')
     s.add_argument('--title', help='round title, at start')
     s.add_argument('--usage', type=float, help='weekly limit used, in percent (from get_usage or /usage)')
     s.add_argument('--resets', help='with usage: when the weekly limit resets (ISO time)')
     s.add_argument('--name', help='agent name')
-    s.add_argument('--tokens', type=int, help='agent total tokens, from its task notification')
+    s.add_argument('--id', help='the agent\'s own id: logging it again updates its entry instead of adding one')
+    s.add_argument('--tokens', type=int, help='agent tokens, from its task notification (its last request, not the whole run); leave out what you can\'t read')
+    s.add_argument('--source', choices=SOURCES, help='where the tokens were read (default: notification)')
+    s.add_argument('--file', action='append', help='with transcript: a Claude Code transcript (.jsonl) or a folder of them; repeat for more')
     s.add_argument('--minutes', type=float, help='agent minutes, from its task notification')
     s.add_argument('--model', help='agent model, e.g. "Opus 5.5"')
     s.add_argument('--effort', help='agent effort: low, medium, high, xhigh or max')
     s.add_argument('--usd', type=float, help='money spent on the round, where you know it')
-    s.add_argument('--text', help='a note on the round')
+    s.add_argument('--text', help='a note on the round; with break, why the usual starts again')
     s.add_argument('--at', help='an ISO time instead of now')
     s.set_defaults(fn=cmd_cost)
     s = sub.add_parser('work', help='log who is working on what, where, and its git state')
@@ -3565,7 +3920,8 @@ def main(argv=None):
     s.add_argument('action', choices=('add', 'update', 'refresh', 'remove', 'show'))
     s.add_argument('--id', help='the work’s id: letters, digits, - and _')
     s.add_argument('--title', help='what it is, in plain words')
-    s.add_argument('--status', choices=WORK_STATUS, help='working (In progress), waiting (Needs you), review (Being checked), stuck or done')
+    s.add_argument('--status', choices=WORK_STATUS, help='working (In progress), waiting (Needs you), review (Being checked), stuck, done or dropped (with --reason)')
+    s.add_argument('--reason', help='with --status dropped: why, in a few words')
     s.add_argument('--kind', choices=WHO_KINDS, help='who: the main session, a side session, a helper subagent, or a person')
     s.add_argument('--name', help='the session’s or agent’s name')
     s.add_argument('--agent', help='the agent type, e.g. general-purpose or reviewer')
@@ -3601,10 +3957,15 @@ def main(argv=None):
     s.set_defaults(fn=cmd_work)
     s = sub.add_parser('sync', help='write out/progress.json, the live record the page reads from its db')
     s.add_argument('dir')
+    s.add_argument('--secrets', help='a NAME=value file (.env): stop if any of its values would be on the page; they are never printed or kept')
     s.set_defaults(fn=cmd_sync)
     a = ap.parse_args(argv)
     a.fn(a)
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Exception:
+        traceback.print_exc()
+        sys.exit(2)                    # a crash is not a failed check
