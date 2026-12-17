@@ -4,6 +4,7 @@
 
 Built on 0.6 round 2; the send, save and recovery logic is unchanged.
 
+- **A shorter skill.** `SKILL.md` is 1,300 words instead of 2,300, and its description two sentences: it says when to use it and points to the reference each step needs. No rule changed.
 - **Letters.** Each option has a letter key (A, B, C…, AA after Z) in a column of its own, as Claude's question cards do; its label beside it. A picture that is only there to compare has none. Picked, the key fills.
 - **None of these** is one more option row, its ⊘ where a letter goes, and lights exactly as a picked option does. **Decide later** is a quiet button with a visible shape. Each says in a line what it does. They come after Claude's suggestion, before the note.
 - **Fold back.** An open card with its answer folds again from a chevron on its title's line, where its folded row's chevron sits; focus goes to the folded row. An opened finished task on Work does the same.
