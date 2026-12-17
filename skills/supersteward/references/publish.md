@@ -26,6 +26,14 @@ Publish only a page that built cleanly and passed `check_page.mjs`, after you've
 
 The capabilities stay declared across publishes. Declare again only when the set changes, by the server's rule: a page gaining a capability is declared first, then published; a page losing one is published first, then declared.
 
+## What build and sync refuse
+
+Whoever the page is shared with can read all of it, the db included. So before writing anything, `build` and `sync` look through every string that would go there, also where it is written for JSON, HTML or a web address, for keys and tokens by their shape (Anthropic, OpenAI, GitHub, GitLab, AWS, Google, Slack, Stripe, npm, Hugging Face, signed web tokens, private keys) and for home and temporary folders. They stop with the file, the line and the kind of thing, never the value.
+
+- Write a path from the repository's folder. One that is fine to show (`/home/node` in a container) goes in `config.json`: `"allowPaths": ["/home/node"]`. A key can't be allowed.
+- `--secrets .env` also looks for the values in a NAME=value file (8 characters or more). They are never printed or kept.
+- It can't see inside pictures and films, and it knows nothing of names, customers or unannounced plans: look at those yourself. The reviewer's own answers are left out, since they wrote them on the page.
+
 ## When a call fails
 
 - **Conflict** (someone published since your `base_version`): read the live version with `get_artifact` and send the same files again with it. Never rebuild with old content over a newer page.

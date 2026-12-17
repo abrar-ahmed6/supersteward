@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased: figures you can trust (18 Dec 2026)
+
+- **Costs read from the transcript.** `cost … transcript` reads what Claude Code kept of every call, for the session and its agents: each API message once (it is written once for each block of an answer), in new tokens, with the API list price from a dated table (`scripts/prices.json`). A task notification's `total_tokens` turned out to be the agent's last request only; `references/costs.md` says so.
+- **The same agent logged twice counts once.** `cost … agent --id` updates its entry, and the same figures under the same name are kept once. Each figure says where it was read.
+- **Unknown is not zero.** Insights names the rounds with no figure, says "at least" when an agent's is missing, and counts a real 0.
+- **Rounds that compare.** A round says how many decisions it asked; `cost … break` starts the usual again after a change such as a new model.
+- **Dropped.** Work that was stopped stays on the page with its reason, folded after a day and counted on Insights.
+- **What's left out is said**: "Showing 60 of 74 pieces of work", "6 of 34 rounds". Unfinished work is never the part left out.
+- **Keys and home folders stop a build or a sync**, with the file and line and never the value. `allowPaths` lets a harmless path through; `--secrets` looks for your own values too.
+- **Decide later comes back.** Starting a round lists every decision left for later and not made since, with its note.
+- **Exit codes** mean the same in both scripts: 1, it ran and the answer is no; 2, it couldn't run.
+- **What another host must offer** is written down (`references/hosts.md`). None is built yet.
+- **`AGENTS.md`** for agents working on this repository.
+
 ## Unreleased: the UX round (the owner's notes on 0.5, 13 Dec 2026)
 
 Built on 0.6 round 2; the send, save and recovery logic is unchanged.

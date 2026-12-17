@@ -71,7 +71,7 @@ A send in several parts says `, part 1 of 3` after its id. The first part ends `
 - Words in quotes are the reviewer's, as they could see them when they sent: maybe a rewrite they took from **Improve**. The page never sends words that a rewrite replaced or that dictation heard first. The later lines of a note are indented four spaces, so none of their words can pass for a card or a heading.
 - `Picked: “A”, “B”`: the options they chose, by the labels they saw. That's the answer.
 - `None of these`: no option fits, your pick included. Read the note for what would; if there's none, ask in your reply.
-- `Decide later`: not decided. Don't act on it, don't wait on it, and bring it back in a later round only if it still matters.
+- `Decide later`: not decided. Don't act on it, don't wait on it, and bring it back in a later round only if it still matters: `cost … start` lists every one not decided since, with its note. A card brought back keeps its id, asks afresh with nothing picked, and may say in its line what they wrote then.
 - `Answered in a note: “…”`: the reviewer chose their note as the answer to a card with something to pick. Act on the note.
 - `Note: “…”`: the answer to a card with nothing to pick.
 - `Note (no pick yet): “…”`: a note on a card they haven't answered. Read it; it isn't a decision.

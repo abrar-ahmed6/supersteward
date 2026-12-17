@@ -13,13 +13,13 @@ The page has three tabs:
 - **Work**: each piece of work, who is on it, where it stands in git, its files, checks and findings: `references/progress.md`.
 - **Insights**: what moved in the newest round against the usual, then time, tokens, the weekly limit and quality: `references/costs.md`.
 
-It's a claude.ai artifact using four runtime capabilities: `db` (answers, live progress), `comments` (Send to Claude), `dictation` (voice notes) and `sample` (Improve). What the real runtime does, consent prompts and public pages included, is in `references/runtime.md`.
+It's a claude.ai artifact using four runtime capabilities: `db` (answers, live progress), `comments` (Send to Claude), `dictation` (voice notes) and `sample` (Improve). What the real runtime does, consent prompts and public pages included, is in `references/runtime.md`; what another host would have to offer is in `references/hosts.md`.
 
 Everything lives in one **Supersteward folder** in the project, `supersteward/` unless the project has one (a `heimdall/` folder from before the plugin was renamed counts: keep using it):
 
 ```
 supersteward/
-  config.json      title, subtitle, where code links open (repo), budgets, header links
+  config.json      title, subtitle, where code links open (repo), budgets, header links, allowPaths
   round.json       this round's cards                                  (references/cards.md)
   work.json        who is working on what, where, and how it's going   (references/progress.md)
   costs.json       each round's time and cost, this week's limit       (references/costs.md)
@@ -39,7 +39,7 @@ The scripts sit next to this file. Below, `supersteward.py` means `python3 <this
 
 ## The loop
 
-**1. Start the round.** `supersteward.py cost supersteward start --round r2 --title "Round 2" --usage <weekly %>` (the weekly limit's percent: `get_usage` in the Claude desktop app, or `/usage` in a terminal; leave `--usage` out when you can't read it). Read the last answers. Decide what truly needs the reviewer: taste, direction, trade-offs only they can weigh. Routine engineering you decide yourself.
+**1. Start the round.** `supersteward.py cost supersteward start --round r2 --title "Round 2" --usage <weekly %>` (the weekly limit's percent: `get_usage` in the Claude desktop app, or `/usage` in a terminal; leave `--usage` out when you can't read it). Read the last answers; `start` also lists what was left for later, to bring back only if it still matters (`references/answers.md`). Decide what truly needs the reviewer: taste, direction, trade-offs only they can weigh. Routine engineering you decide yourself.
 
 **2. Draft the cards** in `round.json`: read `references/cards.md` first. One decision per card, titled with the decision. Show the real thing: films for what moves, stills for looks, the wordings themselves for words, options at the same size and crop. Give your pick with one plain sentence of why, what it rests on (`evidence`; "verified" only for what you ran, measured or filmed, and say how), how easy it is to change later, and the code it touches. Plain words, no filler cards.
 
@@ -72,5 +72,5 @@ First read the page's comment threads (`read_comments`) and this round's `answer
 - Never act on a draft as an answer, unless the reviewer tells you in chat to use their saved answers.
 - Never pre-select your pick or offer a one-tap "accept all" in any form: picks made for someone get approved unread (approval fatigue), and the round then tells you nothing (`references/cards.md`).
 - Never mark a send settled before you've replied to it. Settle only the send you replied to.
-- Never put secrets, keys, absolute paths or other people's personal data on the page: whoever it's shared with can read it, db included.
+- Never put secrets, keys, absolute paths or other people's personal data on the page: whoever it's shared with can read it, db included. `build` and `sync` refuse the keys and home folders they recognise (`references/publish.md`); names and private facts are yours to catch.
 - Never present the page as made by Anthropic: it uses Claude's look, not its name, logo or fonts. Clay stays on Send and Claude's mark; colour always comes with words or a glyph's shape.
