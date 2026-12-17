@@ -206,6 +206,7 @@ function runtime(seed, which, serve, opts) {
       // A send's record (the send itself, not its parts' records) that lands this long after it was asked for.
       if (/--send\.[^.]+$/.test(id) && window.__lateSendRec) { const ms = window.__lateSendRec; window.__lateSendRec = 0; await wait(ms); }
       if (window.__failWrites) throw { code: 'unavailable', message: 'the db is not answering' };
+      if (window.__failDraft && c === 'answers' && !id.includes('.')) throw { code: 'unavailable', message: 'a card’s draft, not its edit record' };
       coll(c).set(id, data); log.writes.push({ op: 'set', c, id, data: clone(data) }); notify(c);
     },
     // The db's cooperative lease (set-if-not-busy, ttl clamped to 1-600 s, renewed by the same holder, no release),
@@ -1603,6 +1604,7 @@ async function check() {
 
         // ----- where an answer stands, on its folded row: Draft, Sent at its time, Settled only from Claude's record -----
         if (SEEDED.length) {
+          await p.waitForTimeout(3500);        // what was saved last is checked, so this device keeps none of it for the next visit
           await p.evaluate(() => scrollTo(0, 0)); await p.reload(); await p.waitForTimeout(900);     // the stand-in's db starts again from its seed: drafts, not sent
           // R1: the short card's note answers it only once the reviewer says so.
           if (shortCardForSeed) { await openCard(p, shortCardForSeed); await p.click(`${sel(shortCardForSeed)} [data-act="use-note"]`).catch(() => {}); await p.waitForTimeout(900); }
@@ -1658,7 +1660,8 @@ async function check() {
           await p.evaluate(() => scrollTo(0, 0)); await p.reload(); await p.waitForTimeout(1000);
           const mark = c => p.locator(`${sel(c)} > .dec-body > h2.title .new`);
           const topNew = await mark(top).isVisible() && (await mark(top).textContent()).includes('New'), farMarked = await mark(far).count() === 1 && !(await mark(far).evaluate(m => m.hidden));
-          const answeredNew = (await Promise.all(SEEDED.map(c => mark(c).evaluate(m => !m.hidden).catch(() => false)))).some(Boolean);
+          // A note alone on a card that asks for a pick is no answer: never seen here, it says New (P3).
+          const answeredNew = (await Promise.all(SEEDED.filter(c => !pickable(c)).map(c => mark(c).evaluate(m => !m.hidden).catch(() => false)))).some(Boolean);
           const r1 = await record(), topShown = await p.locator(sel(top)).evaluate(el => { const b = document.getElementById('sendbar'), bt = b && !b.hidden && b.getClientRects().length ? Math.min(innerHeight, b.getBoundingClientRect().top) : innerHeight, r = el.getBoundingClientRect(), d = Math.min(r.height, bt); return Math.round((Math.min(r.bottom, bt) - Math.max(r.top, 0)) / d * 100); });
           expect(topNew && farMarked && !answeredNew && (topShown < 60 || (top.key in r1.c)) && !(far.key in r1.c),
             at('a card not seen on this device says New, counts as seen once on screen (not before), and an answered card is never New (' + JSON.stringify({ topNew, farMarked, answeredNew, topShown, topSeen: top.key in r1.c, farSeen: far.key in r1.c }) + ')'));
@@ -2350,7 +2353,7 @@ async function check() {
     expect(await barText(p) === b1, at('E10: the cut-short state stays in the bar; it never goes by itself'));
     await p.reload(); await p.waitForTimeout(1300);
     const b2 = await barText(p), l2 = await sendLabel(p);
-    expect(/^1 of \d parts sent\. Couldn’t confirm part 2\. Check Comments before trying again\./.test(b2) && l2 === 'Post it', at('S5: after a reload, the send cut short still comes first, and says to check Comments before trying again (' + JSON.stringify([b2, l2]) + ')'));
+    expect(/^1 of \d parts sent\. Couldn’t confirm part 2: check Comments before trying again\./.test(b2) && l2 === 'Post it', at('S5: after a reload, the send cut short still comes first, and says to check Comments before trying again (' + JSON.stringify([b2, l2]) + ')'));
     await p.locator(SEND).click({ timeout: 3000 }).catch(() => {}); await p.waitForTimeout(2600);
     const L = await log(p), view = sub ? sendsIn(await p.evaluate(() => window.__docs('answers'))).find(v => v.sub === sub) : null;
     expect(!L.sent.length && all(L.replies, r => r.threadId === 't1' && r.text.includes(', send ' + sub + ', part ')) && !!view && view.complete && /^Sent \d\d:\d\d\./.test(await barText(p)),
@@ -2573,7 +2576,7 @@ async function check() {
     if ((await log(p)).replies.length !== 1) return problems.push(at('part 2 did not go out before its answer was lost (' + (await log(p)).replies.length + ' replies)'));
     await p.reload(); await p.waitForTimeout(1800);
     const b1 = await barText(p), l1 = await sendLabel(p);
-    expect(r1.done === 1 && /^1 of \d parts sent\. Couldn’t confirm part 2\. Check Comments before trying again\./.test(b1) && l1 === 'Post it',
+    expect(r1.done === 1 && /^1 of \d parts sent\. Couldn’t confirm part 2: check Comments before trying again\./.test(b1) && l1 === 'Post it',
       at('S4: a reload while a reply was on its way, on a device that keeps nothing, finds the send in the db at the part it reached, and offers to post the unconfirmed part only after Comments is checked (' + JSON.stringify([b1, l1]) + ')'));
     await p.click('#what'); await p.waitForTimeout(150);
     const left = await p.$$eval('#whatgoes li a', as => as.map(a => a.getAttribute('href').replace('#item-', ''))), restKeys = longCards.filter(c => !wentIn(r1, c.id)).map(c => c.key);
@@ -2586,7 +2589,7 @@ async function check() {
     await p.click('#what'); await p.waitForTimeout(150);
     const nowLines = await p.locator('#whatgoes .now').allTextContents().catch(() => []);
     await p.keyboard.press('Escape');
-    expect(/One answer has changed since\./.test(b2) && l2 === 'It’s there' && drop && nowLines.some(x => x.includes('Do not ship')),
+    expect(/check Comments/.test(b2) && l2 === 'It’s there' && drop && nowLines.some(x => x.includes('Do not ship')),
       at('B6: an answer still to go that changed since never lets the old part post again: It’s there (the reviewer found it in Comments) beside Drop the rest, and What’s left shows the answer as it is now (' + JSON.stringify([b2, l2]) + ')'));
     const q = await open('bare=1');
     await Promise.all([p.locator(SEND).click({ timeout: 3000 }), q.locator(SEND).click({ timeout: 3000 })]);
@@ -3210,10 +3213,10 @@ async function check() {
       at('C5: words saved just before another tab replaced them, the tab closed before its check, come back on the next visit beside the other words (' + JSON.stringify(d2 && { note: d2.note, conflict: d2.conflict }) + ')'));
   });
   // C5: two notes saved at once that differ in any way that matters are two answers to choose between, never merged.
-  await dbFlow('r3-conflicts', FRESH_SEED, async ({ open, doc, del, at }) => {
+  await dbFlow('r3-conflicts', FRESH_SEED, async ({ open, doc, del, db, at }) => {
     const c = noneCard || cards[0];
     for (const [a, b] of [['Ship', 'Ship nothing'], ['+1', '-1'], ['Deploy to prod?', 'Deploy to prod!']]) {
-      del('answers', c.key);
+      for (const [id] of (db().colls.get('answers') || new Map())) if (id === c.key || id.includes('--edit.' + c.id + '.')) del('answers', id);      // the card starts again: its edits too
       const A = await open();
       await fillNote(A, c, 'Start'); await A.waitForTimeout(1300);
       const B = await open();
@@ -4058,6 +4061,33 @@ async function check() {
       await said('r4-round1cut', 'R12: a first-build send that posted no part, whatever a card’s flag says, sent nothing', ({ answers }) => { for (const k of Object.keys(answers)) if (k.includes('--send.')) delete answers[k]; answers[c.key] = { round: DATA.round.id, card: c.id, picks: [x1.id], verdict: '', note: '', notes: {}, updatedAt: T }; answers[sendId(S1)] = { kind: 'send', round: DATA.round.id, id: S1, at: T, status: 'cut', total: 2, posted: 0, cards: { [c.id]: { kind: 'answer', posted: true, state: stN([x1.id]) } } }; }, not);
     }
   }
+  // Review of round 4, B1: an answer taken back after its save only half landed (its edit record, not its draft) stays
+  // taken back: on this page, after a reload, also when the page closed before the db was back, and on another device.
+  for (const closed of [false, true]) await dbFlow('r4-takenback', FRESH_SEED, async ({ open, tab, doc, at }) => {
+    const c = oneOf(); if (!c) return skipped.add('one-pick card for an answer taken back');
+    const [x1, x2] = optsOf(c), P = await open(), on = Q => Q.evaluate(s => [...document.querySelectorAll(s)].filter(b => b.getAttribute('aria-checked') === 'true').map(b => b.dataset.choice || b.closest('.tile').dataset.opt).join(), `${sel(c)} [aria-checked]`);
+    await pickIn(P, c, x1); await P.waitForTimeout(1500);
+    await P.evaluate(() => { window.__failDraft = true; }); await openCard(P, c); await pickIn(P, c, x2); await P.waitForTimeout(1500);
+    const half = (await P.evaluate(() => window.__docs('answers'))).some(([id, v]) => id.includes('--edit.') && (v.state.picks || []).includes(x2.id)) && doc('answers', c.key).picks.join() === x1.id;
+    await pickIn(P, c, x1); await P.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await P.waitForTimeout(1200);
+    const live = await on(P);
+    let Q = P, bar = '';
+    if (closed) { await P.close({ runBeforeUnload: true }); Q = await tab(P); await Q.waitForTimeout(2500); }
+    else { await P.evaluate(() => { window.__failDraft = false; }); await P.click('#baracts [data-act="bar-retry"]'); await P.waitForTimeout(2500); bar = await barText(P); await P.reload(); await P.waitForTimeout(1500); }
+    const again = await on(Q), R = await open('bare=1'), other = await on(R), got = { half, live, bar, again, other, db: doc('answers', c.key).picks.join() };
+    expect(half && [live, again, other, got.db].every(x => x === x1.id) && !/saved/.test(bar), at('B1: an answer taken back' + (closed ? ', the page closed before the db was back,' : '') + ' never returns from a save that half landed (' + JSON.stringify(got) + ')'));
+  });
+  // Review of round 4, B2: options in another order ask the same thing (the signature says so): what was sent stays sent.
+  await dbFlow('r4-order', FRESH_SEED, async ({ open, serve, at }) => {
+    const c = cards.find(c => c.mode === 'one' && optsOf(c).length >= 2), c2 = cards.find(k => k !== c && pickable(k)); if (!c || !c2) return skipped.add('two pickable cards for options in another order');
+    const P = await open(); await pickIn(P, c, firstOf(c)); await openCard(P, c2); await pickIn(P, c2, firstOf(c2)); await P.waitForTimeout(1500);
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2500); await idle(P);
+    let data; try { data = rebuild(r => { const k = r.cards.find(k => k.id === c.id); (k.choices && k.choices.length ? k.choices : k.options).reverse(); }); } catch (e) { return problems.push(at(String(e.message))); }
+    const same = data.cards.find(k => k.id === c.id).sig === c.sig;
+    serve(data); await P.reload(); await P.waitForTimeout(1800);
+    const got = { same, folds: [await foldWord(P, c), await foldWord(P, c2)], bar: await barText(P) };
+    expect(same && all(got.folds, f => /^Sent /.test(f)) && !/ready/.test(got.bar), at('B2: a card whose options changed order keeps its sent answer, and so does every card sent with it (' + JSON.stringify(got) + ')'));
+  });
   // Cluster 5. R16: a second answer that arrives while the page is open shows its chooser at once, and the choice being
   // made there keeps its focus through the page's own redraws. P3: answers sent in the same minute have names apart.
   {

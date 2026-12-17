@@ -1139,6 +1139,12 @@ class Aligned(Folder):
         self.answered(*docs)
         self.assertEqual({k: self.progress()['decisions'][k] for k in ('asked', 'answered', 'withPick', 'matched')}, {k: was[k] for k in ('asked', 'answered', 'withPick', 'matched')})
 
+    def test_an_answers_file_that_isnt_there_is_said_plainly(self):
+        code, out = run('answered', self.dir, '--db', os.path.join(self.dir, 'nope.json'))
+        self.assertEqual(code, 2, out)
+        self.assertIn('could not read', out)
+        self.assertNotIn('Traceback', out)
+
     def test_r19_half_a_character_never_stops_the_read(self):
         self.publish()
         code, out = self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['x'], note='Ship it \ud800 now')}), self.draft3('b', ['q'], note='And \udfff this'), args=('--use-drafts',))
@@ -2442,6 +2448,10 @@ class Leaks(Folder):
             with open(path, 'w', encoding='utf-8') as f:
                 json.dump({**cfg, **config}, f)
         return run('sync', self.dir, *args)
+
+    def test_a_name_that_only_looks_like_a_key_is_let_through(self):
+        code, out = self.sync_with(note='The class sk-loading-placeholder-container is gone')
+        self.assertEqual(code, 0, out)
 
     def refused(self, out, secret):
         self.assertNotIn(secret, out, 'the value itself is never printed')

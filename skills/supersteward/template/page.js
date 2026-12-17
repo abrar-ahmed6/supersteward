@@ -159,7 +159,7 @@
       // Whether the db itself holds that record, word for word (see `sure`).
       holds: async (id, body) => {
         const snap = await answers().doc(id).get(), m = snap && snap.metadata;
-        return !!(snap && snap.exists) && !(m && (m.fromCache || m.hasPendingWrites)) && stable(copy(snap.data())) === stable(copy(body));
+        return !!(snap && snap.exists) && !(m && (m.fromCache || m.hasPendingWrites)) && asKept(snap.data()) === asKept(body);
       },
       remove: id => { const r = answers().doc(id); return typeof r.delete === 'function' ? r.delete() : Promise.resolve(); },
       // The send lease ("<round>--lease.send"): true when this tab holds it, false while another does, null where the
@@ -771,6 +771,8 @@
   const looseHash = s => textHash(canon(hashed(s, ''))); // The answer hash ends here. (On a code line: the build drops whole-line comments.)
   // Everything a record holds besides its counters, in a fixed order: the same answer, saved twice, is one answer.
   const stable = v => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(q => [q, x[q]])) : x));
+  // A record as the db may give it back: a field that holds nothing (null) and one left out are the same.
+  const asKept = d => stable(JSON.parse(JSON.stringify(d ?? null), (k, v) => (v === null && k !== '' ? undefined : v)));
   const bodySig = s => stable([answerHash(s), !!s.kept, s.conflict || null, s.cleared || null, s.useNoteFor ?? null, s.seen || null, s.legacySent || null, s.resolves || null]);
   const sameSetS = (a, b) => a.length === b.length && a.every(x => b.includes(x));
   // An answer (the picks, None of these or Decide later, the note as the answer) goes with the card it was given for, as
@@ -805,6 +807,13 @@
       if (typeof t.note === 'string' && t.note !== w.note) parkNote(cf, null, t.note);
       for (const [o, x] of Object.entries(t.notes || {})) if (x !== own(w.notes || {}, o)) parkNote(cf, o, x);
     }
+    // The db's note waits beside this side's, which stays. Where an earlier join parked this side's own words, they are
+    // the ones staying: they don't wait beside themselves too.
+    const beside = (o, t) => {
+      if (o === null) { if (typeof cf.note === 'string' && noteText(cf.note) === noteText(mine.note)) delete cf.note; }
+      else if (cf.notes && has(cf.notes, o) && noteText(cf.notes[o]) === noteText(own(mine.notes, o) || '')) delete cf.notes[o];
+      parkNote(cf, o, t);
+    };
     const iSaid = saidSince(mine, was), theySaid = saidSince(theirs, was);
     const put_ = g => { out.picks = [...g.picks]; out.verdict = g.verdict || ''; out.useNote = !!g.useNote; out.useNoteFor = g.useNoteFor ?? null; };
     if (iSaid && theySaid && sigOf(mine) !== sigOf(theirs)) {
@@ -812,9 +821,9 @@
         const g = c && sigOf(mine) === (c.sig || '') ? mine : theirs; put_(g); out.seen = g.seen || null; out.kept = !!g.kept; out.cleared = g.cleared || null; out.resolves = one('resolves');
       } else {
         if (!sameAnswer(mine, theirs) && (!sameAnswer(theirs, was) || sigOf(theirs) !== sigOf(was))) parkAnswer(cf, groupOf(theirs));
-        if (theirs.note !== was.note && noteText(theirs.note) !== noteText(mine.note)) parkNote(cf, null, theirs.note);
+        if (theirs.note !== was.note && noteText(theirs.note) !== noteText(mine.note)) beside(null, theirs.note);
         for (const o of new Set([...Object.keys(theirs.notes), ...Object.keys(was.notes)])) {
-          const t = own(theirs.notes, o) || ''; if (t !== (own(was.notes, o) || '') && noteText(t) !== noteText(own(mine.notes, o) || '')) parkNote(cf, o, t);
+          const t = own(theirs.notes, o) || ''; if (t !== (own(was.notes, o) || '') && noteText(t) !== noteText(own(mine.notes, o) || '')) beside(o, t);
         }
       }
     } else {
@@ -833,10 +842,10 @@
         if (noteText(n1) === noteText(n2)) return n1;     // the same words; any other difference is two answers (C5)
         park(n2); return n1;
       };
-      out.note = pick3(was.note, mine.note, theirs.note, v => parkNote(cf, null, v));
+      out.note = pick3(was.note, mine.note, theirs.note, v => beside(null, v));
       const notes = dict();
       for (const o of new Set([...Object.keys(mine.notes), ...Object.keys(theirs.notes), ...Object.keys(was.notes)])) {
-        const n = pick3(own(was.notes, o) || '', own(mine.notes, o) || '', own(theirs.notes, o) || '', v => parkNote(cf, o, v));
+        const n = pick3(own(was.notes, o) || '', own(mine.notes, o) || '', own(theirs.notes, o) || '', v => beside(o, v));
         if (n.trim()) notes[o] = n;
       }
       out.notes = notes;
@@ -938,8 +947,15 @@
   // edits it doesn't hold, and joins them (R2).
   const EDIT = ROUND.id + '--edit.', editId = (cid, by, n) => EDIT + cid + '.' + by + '.' + n;
   const latest = dict(), kept = dict();                // per card: the last save begun, and this visit's last edit record the db took
+  // Per card, the saves (of this visit, or of one this device kept) that the answer here came after, whether or not their
+  // drafts landed. Until the db's record counts them all, their edit records would bring back words the reviewer has
+  // since taken back, so the answer is saved again, also when it is the one the db already holds.
+  const after = dict(), counts = (key, w) => Object.entries(own(after, key) || {}).every(([id, n]) => n <= (own(w || {}, id) || 0));
+  const cameAfter = (key, id, n) => { const a = (after[key] ||= dict()); a[id] = Math.max(n, a[id] || 0); };
   const put = async (key, s, from) => {
-    const n = latest[key] = ++saves, cid = itemsById.get(key).id, body = { ...bodyOf(key, s), by: ME, writes: { ...(from.writes || {}), [ME]: n } };
+    const writes = { ...(from.writes || {}) }; for (const [id, k] of Object.entries(own(after, key) || {})) writes[id] = Math.max(k, own(writes, id) || 0);
+    const n = latest[key] = ++saves, cid = itemsById.get(key).id, body = { ...bodyOf(key, s), by: ME, writes: { ...writes, [ME]: n } };
+    cameAfter(key, ME, n);
     await store.put(editId(cid, ME, n), { kind: 'edit', v: 3, round: ROUND.id, card: cid, by: ME, n, writes: body.writes, state: bodyOf(key, s), base: bodyOf(key, from) });
     const was = own(kept, key) || 0; kept[key] = Math.max(was, n);
     if (latest[key] !== n) throw { code: 'superseded' };           // a newer save of the card began meanwhile: its words are newer
@@ -992,7 +1008,7 @@
     // An answer always says which card it answered (contract §3): the card as shown when it got its first words.
     if (!(s.seen && s.seen.sig) && (s.picks.length || s.verdict || s.note.trim() || Object.values(s.notes).some(t => typeof t === 'string' && t.trim()))) s.seen = snapOf(itemsById.get(key));
     // Changed back to what the db holds before anything was written: it is that answer still, and that revision (R15).
-    if (!writing[key] && !pending(key)) { s.rev = has(base, key) ? base[key].rev || 0 : 0; s.updatedAt = has(base, key) ? base[key].updatedAt || 0 : 0; }
+    if (!writing[key] && !pending(key)) { delete failedAt[key]; s.rev = has(base, key) ? base[key].rev || 0 : 0; s.updatedAt = has(base, key) ? base[key].updatedAt || 0 : 0; }
     else { s.rev = Math.max(s.rev || 0, has(base, key) ? base[key].rev || 0 : 0) + 1; s.updatedAt = Date.now(); }
     setState(key, linked || !loaded ? 'Saving…' : 'Not saved: open this page signed in to Claude to keep your answers.');
     clearTimeout(timers[key]); timers[key] = setTimeout(() => { timers[key] = 0; flush(key); }, 700);
@@ -1055,7 +1071,7 @@
       if (!lost && !older && (own(read.writes || {}, ME) || 0) >= (own(wrote, key) || 0)) { unchecked.delete(key); if (!pending(key)) dropStash(key); }
       setBase(key, theirs, tick);
       if (bodySig(r.state) !== bodySig(get(key)) || r.state.rev !== get(key).rev) { state[key] = r.state; safely(() => showCard(key)); safely(renderBar); safely(renderSummary); arrivedSay(key, r); }
-      if (bodySig(r.state) === bodySig(theirs)) { savedOk(key, theirs.rev || 0); return; }
+      if (bodySig(r.state) === bodySig(theirs) && counts(key, theirs.writes)) { savedOk(key, theirs.rev || 0); return; }
       setState(key, 'Saving…');
       try { savedOk(key, await within(put(key, r.state, theirs), 15000)); checkLater(key); }
       catch (e) { if (e && e.code === 'superseded') return; if (e && e.code === 'timeout') inDoubt(key); failed(key, e, r.state.rev); }
@@ -1082,12 +1098,14 @@
     for (const [id, x] of Object.entries(v)) if (!x || x.by === ME) delete v[id];
     for (const key of cardKeys) {
       const open = pending(key) && (timers[key] || writing[key] || retry[key] || unsaved.has(key) || (get(key).rev || 0) > (has(base, key) ? base[key].rev || 0 : 0));
-      if (!open && !unchecked.has(key)) continue;
+      if (!open && !unchecked.has(key) && counts(key, has(base, key) ? base[key].writes : null)) continue;
       const from = !pending(key) && unchecked.has(key) && priorOf[key] ? priorOf[key] : has(base, key) ? base[key] : null;
-      v[key + '|' + ME] = { key, by: ME, state: bodyOf(key, get(key)), base: from ? bodyOf(key, from) : null };
+      v[key + '|' + ME] = { key, by: ME, state: bodyOf(key, get(key)), base: from ? bodyOf(key, from) : null, after: { ...(own(after, key) || {}) } };
     }
     writeStash(v);
   };
+  // What this device kept came after its own saves: their edit records are not joined over it.
+  for (const x of Object.values(readStash())) if (x && cardKeys.has(x.key) && x.after && typeof x.after === 'object') for (const [id, n] of Object.entries(x.after)) if (Number.isInteger(n) && n > 0) cameAfter(x.key, id, n);
   const dropStash = key => { const v = readStash(), id = key + '|' + ME; if (!has(v, id)) return; delete v[id]; writeStash(v); };
   const saveNow = () => { stash(); for (const key of cardKeys) if (timers[key]) { clearTimeout(timers[key]); timers[key] = 0; flush(key); } };
   // On the next visit here, what didn't save is joined with what the db holds now, from the copy it was made from, and
@@ -1126,14 +1144,14 @@
     for (const key of cardKeys) {
       if ((own(known, key) || 0) > tick || writing[key]) continue;
       if (saved.has(key)) drafted.add(key);
-      const es = own(edits, itemsById.get(key).id), raw = saved.get(key) || (es ? blank() : fromHead(key) || blank()), read = es ? withEdits(key, raw, es) : raw;
+      const es0 = (own(edits, itemsById.get(key).id) || []).filter(e => e.by !== ME && e.n > (own(own(after, key) || {}, e.by) || 0)), es = es0.length ? es0 : null, raw = saved.get(key) || (es ? blank() : fromHead(key) || blank()), read = es ? withEdits(key, raw, es) : raw;
       if (es) drafted.add(key);
       const { r, theirs, older } = joinRead(key, read);
       if (older) continue;
       setBase(key, theirs, tick);
       if (bodySig(r.state) !== bodySig(get(key)) || r.state.rev !== get(key).rev) { state[key] = r.state; out.changed.push(key); }
       if (r.met) out.met.push(key); else if (r.arrived && loaded) out.arrived.push(key);
-      if (bodySig(r.state) !== bodySig(theirs) || (es && !holds(raw, read))) out.unsaved.push(key);
+      if (bodySig(r.state) !== bodySig(theirs) || (es && !holds(raw, read)) || !counts(key, theirs.writes)) out.unsaved.push(key);
     }
     verified = true; slowLoad = false;
     return out;
@@ -1740,13 +1758,22 @@
     if (kind === 'note') return pickableCard(k) && !st.picks.length && !st.verdict && (note || notes);
     return false;
   };
+  // What a card's signature is made of, as supersteward.py's card_sig takes it (plain: its words, spacing aside).
+  const plain = t => String(t ?? '').normalize('NFC').split(/[\t-\r\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/).filter(Boolean).join(' ');
+  const asked = k => {
+    const byName = xs => xs.map(x => JSON.stringify(x)).sort(), ev = k.evidence;
+    return JSON.stringify([plain(k.title), plain(k.line), k.mode, byName(k.options.map(o => [o.id, plain(o.label), o.type || '', o.hash || (o.type === 'text' ? plain(o.text) : o.src || '')])),
+      byName(k.choices.map(x => [x.id, plain(x.label)])), k.pick || '', isObj(ev) ? [ev.state, plain(ev.how)] : plain(ev), k.reversible || '']);
+  };
+  const sameAsked = (a, b) => asked(a) === asked(b);
   const readEntry = (e, cid, sub) => {
     if (!isObj(e) || !KINDS.includes(e.kind) || !Number.isInteger(e.rev) || e.rev < 1 || !e.sig || typeof e.hash !== 'string' || typeof e.sig !== 'string' || !strList(e.supersedes)) return null;
     if (e.resolves !== undefined && !strList(e.resolves)) return null;
     if ([...e.supersedes, ...(e.resolves || [])].includes(sub)) return null;       // an answer never replaces itself
-    // Signed for the card shown here, its copy is that card, word for word.
-    const here = byId.get(cid); if (here && here.sig === e.sig && stable(e.card) !== stable(snapshot(here))) return null;
     const st = readState(e.state), k = readCard(e.card);
+    // Signed for the card shown here, its copy asks what that card asks (sameAsked): the order of options and a file's
+    // name may have changed since, as they may in the signature.
+    const here = byId.get(cid); if (k && here && here.sig === e.sig && !sameAsked(k, snapshot(here))) return null;
     if (!st || !k || k.sig !== e.sig || !fitsCard(st, k) || !kindFits(e.kind, st, k) || (e.kind === 'withdrawn' && !e.supersedes.length)) return null;
     if (e.hash !== answerHash({ ...st, seen: { sig: e.sig } })) return null;
     const was = isObj(e.was) && typeof e.was.sub === 'string' ? { sub: e.was.sub, kind: str(e.was.kind), state: readState(e.was.state), card: readCard(e.was.card) } : null;
@@ -1820,7 +1847,7 @@
   const takeDoc = (id, d) => {
     id = String(id); if (!id.startsWith(PRE) || !isObj(d)) return;
     const seg = id.slice(PRE.length).split('.'), sub = seg[0]; if (!sub) return;
-    if (seg.length === 1) { const f = famOf(sub); if (!f.rec) { f.rec = readSend(sub, d); f.raw = stable(d); } return; }
+    if (seg.length === 1) { const f = famOf(sub); if (!f.rec) { f.rec = readSend(sub, d); f.raw = asKept(d); } return; }
     if (d.v !== 3 || d.round !== ROUND.id || d.send !== sub) return;
     if (seg.length === 2 && seg[1] === 'drop' && d.kind === 'drop') { famOf(sub).drop = true; return; }
     if (seg.length !== 4 || !/^\d+$/.test(seg[1]) || d.part !== +seg[1] || d.by !== seg[3] || d.kind !== seg[2]) return;
@@ -2105,7 +2132,7 @@
       const head = rec.done ? rec.done + ' of ' + rec.total + ' parts sent.' : '', moved = rec.changed ? ' ' + (rec.changed === 1 ? 'One answer has' : rec.changed + ' answers have') + ' changed since.' : '';
       g = rec.done ? 'sent' : 'waiting'; what = 'What’s left';
       if (rec.unsure) {
-        msg = (rec.done ? 'Couldn’t confirm part ' + (rec.k + 1) + ' of ' + rec.total + '.' : 'Couldn’t confirm delivery.') + ' Check Comments before trying again.';
+        msg = (rec.done ? head + ' Couldn’t confirm part ' + (rec.k + 1) + ': check' : 'Couldn’t confirm delivery. Check') + ' Comments before trying again.';
         if (rec.stale) label = 'It’s there'; else { label = 'Post it'; acts.push(['bar-there', 'It’s there']); }
         acts.push(['bar-drop', rec.done ? 'Drop the rest' : 'Drop it']);
       } else if (rec.stale) { msg = head + (moved || (rec.moved ? ' Claude changed a card in it since.' : ' An answer in it isn’t the one it holds any more.')); label = leftNow(rec).length ? 'Send as it is now' : 'Send to Claude'; if (label !== 'Send as it is now' && why) msg = [head, why].filter(Boolean).join(' '); acts.push(['bar-drop', 'Drop the rest']); }
@@ -2329,14 +2356,14 @@
       safely(() => afterLoad(joinDocs(docs, tick), false));
       const rec = docs.find(d => String(d.id) === PRE + sub);
       if (!rec) return halt('Couldn’t read this send back, so ' + rests() + '. Try again.', sub);
-      if (stable(rec.data) !== f.raw) return halt('The record of this send isn’t what this page wrote, so ' + rests() + '. Drop the rest, then send again.', sub);
+      if (asKept(rec.data) !== f.raw) return halt('The record of this send isn’t what this page wrote, so ' + rests() + '. Drop the rest, then send again.', sub);
       if (f.drop) return;
       if (confirmed(f, i)) { sendPart = doneOf(f); continue; }
       if (uncertain(f, i) && o.repost !== i) return;
       const th = threadFor(f, i);
       if (!th && !anchor) return halt('Couldn’t read this send back, so ' + rests() + '. Try again.', sub);
       const rest = Object.keys(f.rec.entries).filter(cid => f.rec.where[cid] >= i).map(cid => (byId.get(cid) || {}).key);
-      if (!stands(i) || rest.some(k => !docs.some(d => d.id === k))) return;
+      if (!stands(i) || rest.some(k => !docs.some(d => d.id === k))) return doneOf(f) ? undefined : halt('An answer changed while this was going, so nothing was sent. Check it, then send.', '');
       const att = o.visit, my = { v: 3, round: ROUND.id, send: sub, part: i, by: att }, tid = PRE + sub + '.' + i + '.try.' + att;
       const tr = { kind: 'try', ...my, at: Date.now(), state: 'out' };
       // An attempt that didn't go says so (only this visit writes it): nothing is left uncertain.

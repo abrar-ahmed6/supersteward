@@ -12,12 +12,13 @@ An independent review of round 3 found 19 problems, each now with a check that f
 - **Unknown stays unknown.** An old record that can't show what was sent is never offered as an answer to take back. Insights counts each answer against the card as it was asked.
 - **A second answer that arrives while the page is open** can be chosen at once. A read that hangs is tried again.
 - **The bar says one thing at a time**, and doesn't call a held answer ready. Its actions can be tapped over 44 px at the screen's edge.
+- **An answer taken back stays taken back**, also when the save before it only half landed, and **a card whose options only changed order** keeps its sent answers (both found in the review of this round).
 - **Focus** stays in Work and in What goes when they are drawn again. The microphone's name says Stop while it listens. A film that can't load says so. New shows on an unseen card that holds only a note.
 
 ## Unreleased: figures you can trust (18 Dec 2026)
 
 - **Costs read from the transcript.** `cost … transcript` reads what Claude Code kept of every call, for the session and its agents: each API message once (it is written once for each block of an answer), in new tokens, with the API list price from a dated table (`scripts/prices.json`). A task notification's `total_tokens` turned out to be the agent's last request only; `references/costs.md` says so.
-- **The same agent logged twice counts once.** `cost … agent --id` updates its entry, and the same figures under the same name are kept once. Each figure says where it was read.
+- **The same agent logged twice counts once.** `cost … agent --id` updates its entry, and the same figures under the same name are kept once. An agent logged by name, without its id, can't be matched to its transcript later. Each figure says where it was read.
 - **Unknown is not zero.** Insights names the rounds with no figure, says "at least" when an agent's is missing, and counts a real 0.
 - **Rounds that compare.** A round says how many decisions it asked; `cost … break` starts the usual again after a change such as a new model.
 - **Dropped.** Work that was stopped stays on the page with its reason, folded after a day and counted on Insights.

@@ -1179,7 +1179,7 @@ def search_text(cfg):
 
 # A key or a token, by the shape its maker gives it. Whole words only, and long enough that prose never matches.
 SECRET_SHAPES = (
-    ('an API key', re.compile(r'\bsk-(?:ant-|proj-|or-)?[A-Za-z0-9_-]{20,}')),
+    ('an API key', re.compile(r'\bsk-(?=[A-Za-z0-9_-]*[0-9])(?:ant-|proj-|or-)?[A-Za-z0-9_-]{20,}')),
     ('a GitHub token', re.compile(r'\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})')),
     ('a GitLab token', re.compile(r'\bglpat-[A-Za-z0-9_-]{20,}')),
     ('an AWS key', re.compile(r'\b(?:AKIA|ASIA)[A-Z0-9]{16}\b')),
@@ -1554,8 +1554,11 @@ def db_docs(path):
     """Documents from a saved db_query result: its JSON lines ({id, data, version}), a list, {docs|documents|results: [...]},
     or flat documents with their fields beside the id. Gives ([(id, fields, flat)], whether the file held anything). A flat
     document can't tell its own updatedAt from the db's, so it is marked: an older page's sentAt can't be trusted on it."""
-    with open(path, encoding='utf-8') as f:
-        text = f.read()
+    try:
+        with open(path, encoding='utf-8') as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError) as e:
+        die(f'could not read {path}: {getattr(e, "strerror", None) or "it is not UTF-8 text"}. Nothing was changed.')
     found = []
     for value in json_values(text):
         if isinstance(value, dict):
