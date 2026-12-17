@@ -1337,7 +1337,7 @@ def build(d, quiet=False, secrets=None):
         # template keeps them).
         'n_waiting': str(waiting or ''), 'css': re.sub(r'/\*.*?\*/\s*', '', piece('page.css'), flags=re.S), 'data': data_json,
         'js': re.sub(r'^[ \t]*//[^\n]*\n', '', piece('page.js'), flags=re.M), 'sprite': sprite(),
-        **{f'icon_{k}': icon(k) for k in ('send', 'x', 'prev', 'chev', 'play', 'inbox', 'layers', 'gauge', 'check', 'note')},
+        **{f'icon_{k}': icon(k) for k in ('send', 'x', 'prev', 'chev', 'play', 'inbox', 'layers', 'check', 'note')},
     }
     page = re.sub(r'\{\{(\w+)\}\}', lambda m: fills[m.group(1)], piece('page.html'))
 

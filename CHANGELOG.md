@@ -1,12 +1,16 @@
 # Changelog
 
-## Unreleased: the UX round, part 2 (the owner's notes on round 3)
+## Unreleased: the UX round (the owner's notes on rounds 3 and 4)
 
 - **One kind of row.** None of these and Decide later are rows like the options: the same height, padding, corner and 24 px key tile, each glyph where a letter goes, all 8 px apart. On picture cards the letters under the pictures use the same tile, in the same column. They say only their names; what each does shows on hover and is read out to a screen reader.
-- **Claude's suggestion above the options**, so the reviewer reads it first and then picks.
+- **Claude's suggestion** sits right before the rows the reviewer picks from: after any films or pictures and their Add a note, before wordings. Its box is smaller and quieter (13 px words), and the line under each card's title is always smaller than the title.
 - **The status colours of 0.5.2 are back.** The header's chips sit on their meaning's tint (amber for what needs you, red for stuck, blue for in progress; a chip with no status on a neutral one), and each Work group says its status on a tinted label.
-- **The rail.** It opens with Decisions and how many are answered, counted as the header counts, with a bar for it. Every decision sits on a thin track with its whole title; the one in view carries a marker. Each link says its state to a screen reader.
-- **The bar's actions after a send cut short** sit side by side under the words on a phone, still 44 px to tap and clear of Send; the words' first line is level with Send. Otherwise the bar is as it was.
+- **The rail** is round 3's plain list again, which the owner preferred: each decision's glyph and whole title, never cut, the one in view on a soft block. It widens with the window (300 to 380 px) so titles fit on one line, and a screen reader hears each decision's state. A click on it lands on the decision even when a card above folds on the way.
+- **The bar's actions after a send cut short** sit side by side under the words on a phone, still 44 px to tap and clear of Send; the words' first line is level with Send. Otherwise the bar is as it was. Its actions, What goes included, are small pill buttons.
+- **Insights is gone**, at the owner's word: the tabs are Review and Work, and an old `#insights` link opens Review. The record still keeps each round's time and cost (`references/costs.md`).
+- **Work, structured.** A task's own words are rows, each with its icon and label: Summary, Where it stands (its icon in the status's colour), Next. Details is a soft panel of rows; Checks shows its result, then a row each for the suite, where it ran, the revision, when it ran and what it didn't cover. Chips have the same space either side.
+- **Dates, not "yesterday".** Work shows "12m ago" within the hour and a date and time after that. Finished work stays whole for a week, then folds to a row that says when it finished, who did it and where it went.
+- **The round** shows in the ink with a small blue dot, the first thing under the page's name.
 
 ## 0.6.0, review round 4 (18 Dec 2026)
 

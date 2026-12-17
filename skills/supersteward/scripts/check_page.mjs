@@ -33,9 +33,8 @@
 // again, a failed build never leaving Send stuck), a note from a paused film starting at its moment, the viewer,
 // Details (closed, remembered on the device for Review and Work apart, where it may be), code links (on the host, or
 // marked as only on this computer), Work (every piece in its group in plain words, Not checked where nothing was
-// checked, New and Updated, its numbers and files in Details, finished work folding after a day, live updates from the
-// db), Insights (What moved first, against the usual and coloured by meaning, never the time waiting on the reviewer,
-// each round measure by measure behind Details, this week, quality, decisions, work), and every db and comment call
+// checked, New and Updated, its numbers and files in Details, finished work folding after a week, live updates from the
+// db), the old Insights address opening Review, and every db and comment call
 // going through the page's store. And the geometry, measured on every tab (at 320 px too): every leading icon centred
 // on the first line of its words (±0.5 px), each kind of row starting its words on one 24 px gutter, columns of numbers
 // on one right edge in tabular figures and never on a chip, no value parted from its unit (2h 15m, 182k, 46%), type and
@@ -435,7 +434,6 @@ function measure({ tab, scale, radii, phone }) {
       chip: cs.some(c => c.backgroundColor !== 'rgba(0, 0, 0, 0)' || parseFloat(c.paddingRight) > 0 || parseFloat(c.borderRightWidth) > 0), space: els.some(v => /\d\s%/.test(v.textContent)) });
   };
   if (root) {
-    for (const ul of root.querySelectorAll('ul.stats')) column('Insights ' + (ul.closest('.sec')?.dataset.k || ''), [...ul.querySelectorAll(':scope > .stat > .stat-v')]);
     for (const ul of root.querySelectorAll('.files ul')) for (const k of ['add', 'del']) column('changed files, ' + (k === 'add' ? 'added' : 'removed'), [...ul.querySelectorAll('li .' + k)]);
   }
   // 3. A value and its unit (2h 15m, 182k, 46%, 64/64, #12) never part across lines; figures are written so.
@@ -469,11 +467,9 @@ function measure({ tab, scale, radii, phone }) {
       [':scope > .dec-body > .claude-meta', 'i'], [':scope > .dec-body > .opts', 'b'], [':scope > .dec-body > .choices', 'b'], [':scope > .dec-body > .claude', 'b'], [':scope > .dec-body > :is(.changed, .elsewhere, .conflict)', 'b'],
       [':scope > .dec-body > .verdicts > .opt[data-v="none"]', 'b'], [':scope > .dec-body > .verdicts > .opt[data-v="later"]', 'b'], [':scope > .dec-body > .verdicts > .v-note', 't'], [':scope > .dec-body > .note > .field', 'b'],
       [':scope > .dec-body > details.more > summary', 'i'], [':scope > .fold .fold-t', 't']]] },
-    work: { 'a piece of work': ['#view-work .group', [[':scope > h2', 'ti'], [':scope > .rows > .w > .w-top > .w-title', 't'], [':scope > .rows > .w > .w-meta', 'i'], [':scope > .rows > .w > .w-chips', 'b'],
-      [':scope > .rows > .w > .w-body > .w-sum', 'b'], [':scope > .rows > .w > .w-body > .w-note', 'b'], [':scope > .rows > .w > .w-body > .w-next', 'i'], [':scope > .rows > .w > details.more > summary', 'i'],
+    work: { 'a piece of work': ['#view-work .group', [[':scope > h2 > .st-lbl', 'b'], [':scope > .rows > .w > .w-top > .w-title', 't'], [':scope > .rows > .w > .w-meta', 'i'], [':scope > .rows > .w > .w-chips', 'b'],
+      [':scope > .rows > .w > .w-body > .w-row', 'i'], [':scope > .rows > .w > details.more > summary', 'i'],
       [':scope > .rows > .w > .w-time', 'i'], [':scope > .rows > .w > .w-fold .w-title', 't']]] },
-    insights: { 'an Insights row': ['#view-insights > .sec', [[':scope > h2', 'ti'], [':scope > .say', 'b'], [':scope > .stats > .stat > .stat-l', 'b'], [':scope > details.more > summary > span:not(.hint)', 't'], [':scope > .note-line', 'b']].concat(phone ? [[':scope > .stats > .stat > .bar', 'b']] : [])],
-      'a What moved tile': ['#view-insights .moved', [[':scope > .mv-l', 'b'], [':scope > .mv-v', 'b'], [':scope > .mv-d', 'b']]] },
   };
   const ink = el => { const g = [...el.querySelectorAll('svg')].find(vis), c = firstChar(el); return Math.min(g ? g.getBoundingClientRect().left : Infinity, c ? c.left : Infinity); };
   for (const [kind, [rowSel, blocks]] of Object.entries(EDGES[tab] || {})) {
@@ -526,39 +522,8 @@ async function check() {
   const median = xs => { const v = xs.filter(x => x !== null && x >= 0).sort((a, b) => a - b); if (v.length < 3) return 0; const m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
   const lvl = (val, usual, budget) => !(val > 0) ? null : budget > 0 ? (val / budget > 1 ? 'very' : val / budget >= 0.8 ? 'high' : null) : !usual ? null : val / usual > 2 ? 'very' : val / usual > 1.3 ? 'high' : null;
   const num = x => (typeof x === 'number' && isFinite(x) ? x : null), at0 = v => { const t = Date.parse(v || ''); return isNaN(t) ? null : t; };
-  const roundLevels = (() => {
-    const P = COSTS.map(r => (at0(r.started) && at0(r.published) ? (at0(r.published) - at0(r.started)) / 60000 : null));
-    const T = COSTS.map(r => num(r.tokens)), W = COSTS.map(r => (num(r.usageEnd) !== null && num(r.usageStart) !== null ? Math.max(0, r.usageEnd - r.usageStart) : null)), U = COSTS.map(r => num(r.usd));
-    const live = COSTS.some(r => at0(r.started) && !at0(r.published) && r.current && !r.answered);     // its time so far keeps growing: not counted
-    let n = 0;
-    COSTS.forEach((r, i) => { n += [lvl(P[i], median(P), B.roundHours && B.roundHours * 60), lvl(T[i], median(T), B.roundTokens), lvl(W[i], median(W), B.roundPoints), lvl(U[i], median(U), B.roundUsd)].filter(Boolean).length; });
-    return live ? null : n;
-  })();
-  // What moved, worked out here the same way: the newest round's measures against the usual (the median of three or
-  // more), within 15% not moved, a figure still running counted only once above usual, the three that moved most. Time
-  // waiting on the reviewer is never among them: it's theirs to spend.
-  const movedExpect = (() => {
-    const R = COSTS.filter(r => r && typeof r === 'object').slice().reverse(), now = Date.now();
-    if (!R.length) return null;
-    const prep = r => { const s0 = at0(r.started), p1 = at0(r.published); return s0 && p1 ? (p1 - s0) / 60000 : s0 && r.current && !p1 ? (now - s0) / 60000 : null; };
-    const pts = r => (num(r.usageEnd) !== null && num(r.usageStart) !== null ? Math.max(0, r.usageEnd - r.usageStart) : null);
-    const mins = m => { m = Math.max(0, m); if (m > 0 && m < 1) return Math.round(m * 60) + 's'; m = Math.round(m); if (m < 60) return m + 'm'; const d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60), r = m % 60; return d ? d + 'd' + (h ? '\u00a0' + h + 'h' : '') : h + 'h' + (r ? '\u00a0' + r + 'm' : ''); };
-    const toks = t => (t >= 999500 ? (t / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : t >= 1e3 ? Math.round(t / 1e3) + 'k' : String(Math.round(t)));
-    const M = [['Time to prepare', prep, r => !!at0(r.published), mins], ['Agent tokens', r => num(r.tokens), r => !r.current, toks],
-      ['Weekly limit used', pts, r => num(r.usageEnd) !== null, v => Math.round(v * 10) / 10 + '%'], ['Money', r => num(r.usd), r => !r.current, v => '$' + v.toFixed(2)]];
-    const n = R.filter(r => M.some(([, f]) => f(r) !== null)).length, top = [];
-    if (n >= 3) for (const [name, f, done, fmt] of M) {
-      const vals = R.map(f), v = vals[0], usual = median(vals);
-      if (v === null || !usual) continue;
-      const k = v / usual;
-      if (Math.abs(Math.log(k)) < Math.log(1.15) || (k < 1 && !done(R[0]))) continue;
-      top.push({ name, k, value: fmt(v) + (done(R[0]) ? '' : ' so far'), usual: 'usual ' + fmt(usual) });
-    }
-    top.sort((p, q) => Math.abs(Math.log(q.k)) - Math.abs(Math.log(p.k)));
-    return { n, rows: top.slice(0, 3).map(x => ({ name: x.name, m: x.k > 1 ? 'worse' : 'better', value: x.value, usual: x.usual })) };
-  })();
   const activeWork = WORK.filter(x => x.status !== 'done' && x.status !== 'dropped'), doneWork = WORK.filter(x => x.status === 'done');
-  const oldDone = doneWork.filter(x => at0(x.updated) && Date.now() - at0(x.updated) > DAY);
+  const oldDone = doneWork.filter(x => at0(x.updated) && Date.now() - at0(x.updated) > 7 * DAY);
   const workLevels = list => { const T = WORK.map(x => num(x.tokens)), M = WORK.map(x => num(x.minutes));
     return list.reduce((n, x) => n + [lvl(num(x.tokens) || 0, median(T), B.workTokens), lvl(num(x.minutes) || 0, median(M), B.workMinutes)].filter(Boolean).length, 0); };
   const sideways = p => p.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
@@ -1098,7 +1063,7 @@ async function check() {
       const alone = [...new Set(all.filter(x => x.getClientRects().length && !x.closest('.tick') && !x.parentElement.textContent.trim() && !x.parentElement.closest('[aria-label]')).map(x => x.parentElement.className || x.parentElement.tagName))];
       return { n: all.length, missing, loud: all.filter(x => x.getAttribute('aria-hidden') !== 'true').length, alone, tabs: document.querySelectorAll('.tabs a > svg.i').length };
     });
-    expect(icons.n >= 3 + cards.length && !icons.missing.length && !icons.loud && !icons.alone.length && icons.tabs === 3,
+    expect(icons.n >= 2 + cards.length && !icons.missing.length && !icons.loud && !icons.alone.length && icons.tabs === 2,
       at(`one icon family: ${icons.n} icons and glyphs, all from the page's symbols, hidden from screen readers and beside words, one on each tab` + (icons.missing.length || icons.loud || icons.alone.length ? ' (missing ' + icons.missing.join(' ') + '; not hidden ' + icons.loud + '; alone ' + icons.alone.join(' ') + ')' : '')));
     // A state has one glyph wherever it shows, and each state its own colour.
     const glyphs = await p.evaluate(() => {
@@ -1857,7 +1822,7 @@ async function check() {
       expect(await p.locator(`${row} details.files li:not(.more)`).count() === f.git.changes.list.length, at('the changed files open on request'));
     }
     if (oldDone.length) {
-      expect(await p.locator('#view-work .group[data-group="done"] .w[data-folded] .w-fold').count() === Math.min(oldDone.length, 8), at('work finished more than a day ago is folded to one row each'));
+      expect(await p.locator('#view-work .group[data-group="done"] .w[data-folded] .w-fold').count() === Math.min(oldDone.length, 8), at('work finished more than a week ago is folded to one row each'));
       const first = oldDone.slice().sort((a, b) => at0(b.updated) - at0(a.updated))[0];
       await p.click(`#view-work .w[data-id="${first.id}"] .w-fold`);
       expect(await p.locator(`#view-work .w[data-id="${first.id}"]:not([data-folded]) .w-title`).count() === 1, at('finished work opens on request'));
@@ -1904,7 +1869,7 @@ async function check() {
       else expect(JSON.stringify(Object.keys(marks).sort().map(k => k + ':' + marks[k])) === JSON.stringify(Object.keys(wantMarks).sort().map(k => k + ':' + wantMarks[k])),
         at((loads < 2 ? 'A8: a first visit takes what it opened with as seen, once; what arrives during it is marked New, or Updated where the note, checks, findings, evidence or git changed, each alone' : 'Work marks pieces New since you looked, and Updated where the note, checks, findings, evidence or git changed, each alone, and nothing else') + ' (' + JSON.stringify(marks) + ', changed alone: ' + JSON.stringify(aloneWhy) + ')'));
       expect(await p.locator('#view-work .w[data-id="live-check"]').count() === 1 && /^Live, updated/.test(await p.locator('.upd:visible').textContent()), at('a newer progress record in the db shows at once, and the header says it’s live'));
-      expect(await p.locator('#view-work .w[data-id="fresh-done"]:not([data-folded]) .w-chips').count() === 1 && /^Worked 12m$/.test((await p.locator('#view-work .w[data-id="fresh-done"] > :is(details.more > summary, .w-time)').textContent()).trim()),
+      expect(await p.locator('#view-work .w[data-id="fresh-done"]:not([data-folded]) .w-chips').count() === 1 && /^Worked 12m$/.test((await p.locator('#view-work .w[data-id="fresh-done"] > details.more > summary, #view-work .w[data-id="fresh-done"] > .w-time').first().textContent()).trim()),
         at('work finished within the day shows in full, with its time worked'));
       if (changed.length) expect(await p.locator(`#view-work details.files[data-id="${changed[0].id}"][open]`).count() === 1 && await p.locator(`#view-work .w[data-id="${changed[0].id}"] > details.more[open]`).count() === 1,
         at('Details and a file list opened before stay open when Work redraws'));
@@ -1924,12 +1889,12 @@ async function check() {
         return { strong: [...sum.querySelectorAll('strong')].map(x => x.textContent), em: [...sum.querySelectorAll('em')].map(x => x.textContent), code: [...w.querySelectorAll('code')].map(x => x.textContent), tagsInText: sum.querySelectorAll('code *, b').length,
           links: [...w.querySelectorAll('a')].map(a => ({ text: a.textContent, href: a.getAttribute('href'), blank: a.target === '_blank' && /noopener/.test(a.rel) })), text: sum.textContent,
           ol: [...note.querySelectorAll('ol > li')].map(li => li.innerHTML), ul: [...note.querySelectorAll('ul > li')].map(li => li.textContent), quote: note.querySelector('blockquote')?.textContent || '', brs: note.querySelectorAll('p br').length,
-          bad: w.querySelectorAll('script, img, iframe, object, embed, [onerror], [onclick]').length, next: next.textContent.trim(), xss: window.__xss };
+          bad: w.querySelectorAll('script, img, iframe, object, embed, [onerror], [onclick]').length, next: (next.querySelector('.md') || next).textContent.trim(), xss: window.__xss };
       });
       const linksOk = !!mdr && mdr.links.length === 2 && mdr.links[0].text === 'a link' && mdr.links[0].href === 'https://example.com/a?b=1&c=2' && mdr.links[1].text === 'https://example.com/bare' && mdr.links[1].href === 'https://example.com/bare' && mdr.links.every(l => l.blank);
       expect(!!mdr && mdr.strong.join() === 'bold' && mdr.em.join() === 'italic,also' && mdr.code.includes('a <b>code</b> span') && !mdr.tagsInText && linksOk
         && ['http://example.com', 'javascript:alert(1)', '[x](javascript:alert(1))'].every(t => mdr.text.includes(t)) && mdr.ol.length === 2 && /<strong>one<\/strong>/.test(mdr.ol[0])
-        && mdr.ul.length === 2 && mdr.ul[1].includes('<img src=x onerror="alert(1)">') && mdr.quote === 'a quote' && mdr.brs >= 1 && !mdr.bad && /^Next: npm test, then ship$/.test(mdr.next) && !mdr.xss,
+        && mdr.ul.length === 2 && mdr.ul[1].includes('<img src=x onerror="alert(1)">') && mdr.quote === 'a quote' && mdr.brs >= 1 && !mdr.bad && /^(Next: )?npm test, then ship$/.test(mdr.next) && !mdr.xss,
         at('Claude’s words render as Markdown, safely: bold, italic, code, lists, a quote, line breaks, https links in a new tab; tags stay text and no other link is made' + (mdr ? '' : ' (probe missing)')));
       if (name === 'phone-light') {
         // A piece counts as seen once it has been on screen: one that arrives while Review shows isn't, until Work shows it.
@@ -1945,114 +1910,14 @@ async function check() {
       }
     }
 
-    // ----- Insights: What moved first, then this week, quality, decisions, work -----
+    // ----- Insights was removed (the owner, round 4): no tab for it, and its old address opens Review -----
     await p.goto(base + '/#insights'); await p.waitForTimeout(700);
-    if (movedExpect) {
-      // One plain sentence, then at most three measures against the usual, with real numbers, coloured by meaning (more
-      // is worse); each round, measure by measure, behind a closed Details, so Insights is no longer than before.
-      const mv = await p.evaluate(() => {
-        const sec = document.querySelector('#view-insights .sec[data-k="moved"]'); if (!sec) return null;
-        const probe = document.createElement('i'); document.body.appendChild(probe);
-        const colour = v => { probe.style.color = 'var(' + v + ')'; return getComputedStyle(probe).color; };
-        const tone = { worse: colour('--bad'), better: colour('--good') }; probe.remove();
-        const d = sec.querySelector(':scope > details.more');
-        // Each tile: its name; the figure; its change in words for a screen reader (shown as ▲/▼ and a figure) and the
-        // usual, both on one line; a sparkline in the change's colour that stands on the figure's baseline.
-        const rows = [...sec.querySelectorAll(':scope > .tiles > .moved')].map(li => { const v = li.querySelector('.mv-v'), d = li.querySelector('.mv-d'), sp = li.querySelector('svg.spark'), vr = v.getBoundingClientRect(), dr = d.getBoundingClientRect();
-          const base = (() => { const r = document.createRange(); r.selectNodeContents(v); const probe = document.createElement('span'); probe.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline'; v.appendChild(probe); const y = probe.getBoundingClientRect().bottom; probe.remove(); return y; })();
-          return { name: li.querySelector('.mv-l')?.textContent, m: li.dataset.m,
-          toned: getComputedStyle(li.querySelector('.mv')).color === tone[li.dataset.m], words: /times the usual|% (more|less) than usual/.test(li.querySelector('.mv .vh')?.textContent || ''),
-          usual: li.querySelector('.mv-u')?.textContent || '', value: v.textContent,
-          whole: d.getClientRects().length === 1 && dr.height <= 20,
-          big: parseFloat(getComputedStyle(v).fontSize) >= 22 && getComputedStyle(v).fontVariantNumeric.includes('tabular-nums'),
-          spark: !!sp?.querySelector('polyline') && getComputedStyle(sp).color === getComputedStyle(li.querySelector('.mv')).color && Math.abs(sp.getBoundingClientRect().bottom - base) <= 1 && !!sp.querySelector('line.usual') && !!sp.querySelector('pattern') }; });
-        return { first: document.querySelector('#view-insights .sec') === sec, say: sec.querySelector(':scope > .say')?.textContent || '', rows, closed: !!d && !d.open,
-          inside: d ? d.querySelectorAll('.sec[data-k="measure"]').length : 0, outside: document.querySelectorAll('#view-insights > .sec[data-k="measure"]').length };
-      });
-      const want = movedExpect.rows;
-      expect(!!mv && mv.first && mv.closed && mv.inside > 0 && !mv.outside, at('Insights leads with What moved, each round measure by measure behind a closed Details'));
-      if (mv) {
-        const okRows = mv.rows.length === want.length && mv.rows.every((r, i) => r.name === want[i].name && r.m === want[i].m && r.toned && r.words && r.whole && r.usual === want[i].usual && r.value === want[i].value && r.big && r.spark);
-        const lone = await p.evaluate(() => { const t = [...document.querySelectorAll('#view-insights .tiles > .moved')], u = document.querySelector('#view-insights .tiles'); return t.length === 1 ? Math.abs(t[0].getBoundingClientRect().width - u.getBoundingClientRect().width) <= 1 && t[0].querySelector('svg.spark')?.getBoundingClientRect().width === 160 : null; });
-        if (lone === null) skipped.add('lone What moved tile'); else expect(lone, at('a What moved tile alone takes the whole row, with a wider sparkline'));
-        expect(okRows && (movedExpect.n < 3 ? /^Too early to say what moved/.test(mv.say) : mv.say.length > 10),
-          at('What moved names ' + (want.map(r => r.name + ' (' + r.m + ', ' + r.value + ', ' + r.usual + ')').join('; ') || 'nothing') + ', each a big tabular figure with its change in words and a sparkline coloured by meaning: “' + mv.say + '”' + (okRows ? '' : ' (shown: ' + JSON.stringify(mv.rows) + ')')));
-        // No longer than before: What moved, closed, takes no more room than the detail it folds away.
-        const sizes = await p.evaluate(() => {
-          const sec = document.querySelector('#view-insights .sec[data-k="moved"]'), d = sec.querySelector(':scope > details.more');
-          const closed = sec.getBoundingClientRect().height; d.open = true;
-          const body = d.querySelector('.more-body').getBoundingClientRect().height; d.open = false;
-          return { closed: Math.round(closed), body: Math.round(body) };
-        });
-        expect(sizes.closed <= sizes.body, at(`What moved, with its Details closed, is no taller than the detail it folds away (${sizes.closed} px against ${sizes.body} px)`));
-        if (name === 'phone-light' && mv.rows.length) {
-          // On the narrowest phone too, no figure breaks across two lines.
-          await p.setViewportSize({ width: 320, height: 844 }); await p.waitForTimeout(200);
-          const fig = await p.evaluate(() => { const lis = [...document.querySelectorAll('#view-insights .moved')]; return { n: lis.length, broken: lis.filter(li => [li.querySelector('.mv-d'), li.querySelector('.mv-v'), li.querySelector('.mv-l')].some(el => !el || el.getClientRects().length !== 1 || el.getBoundingClientRect().height > parseFloat(getComputedStyle(el).lineHeight) + 1)).length }; });
-          // Measured at 320 px, before the window goes back to its width.
-          const wide320 = await sideways(p);
-          await p.setViewportSize(viewport); await p.waitForTimeout(200);
-          expect(fig.n > 0 && !fig.broken && !wide320, at('at 320 px, What moved keeps each figure on one line, with no sideways scroll (' + JSON.stringify({ rows: fig.n, broken: fig.broken, sideways: wide320 }) + ')'));
-        }
-      }
-      // Time waiting on the reviewer is theirs to spend: shown, never marked. It's never a row of What moved or in its
-      // sentence, and its own bars carry no level or colour, however long it ran: here a round still waiting thirty
-      // times longer than usual, with nothing else moved.
-      const waiting = () => p.evaluate(() => {
-        const sec = document.querySelector('#view-insights .sec[data-k="moved"]'); if (!sec) return null;
-        const m = [...sec.querySelectorAll('.sec[data-k="measure"]')].find(x => (x.querySelector('h3')?.textContent || '') === 'Waiting on you');
-        const probe = document.createElement('i'); probe.style.color = 'var(--ink-3)'; document.body.appendChild(probe); const grey = getComputedStyle(probe).color; probe.remove();
-        return { rows: [...sec.querySelectorAll(':scope > .tiles > .moved .mv-l')].map(b => b.textContent), say: sec.querySelector(':scope > .say')?.textContent || '',
-          bars: m ? m.querySelectorAll('.stat').length : 0, marks: m ? m.querySelectorAll('.lv, [data-l], [data-m]').length : 0,
-          sparks: m ? m.querySelectorAll('svg.spark').length : 0, greySpark: !!m && [...m.querySelectorAll('svg.spark')].every(x => getComputedStyle(x).color === grey) };
-      });
-      const quietWait = w => !!w && !w.rows.includes('Waiting on you') && !/wait/i.test(w.say) && !w.marks && (!w.sparks || w.greySpark);
-      const w0 = await waiting();
-      let w1 = null;
-      if (signedIn && which !== 'none') {
-        const h = n => new Date(Date.now() - n * 3600e3).toISOString();
-        const r = (id, s0, p1, a1, more) => ({ id, round: id, title: 'Round ' + id.slice(1), started: h(s0), published: h(p1), ...(a1 === null ? {} : { answered: h(a1) }), tokens: 100000, ...more });
-        await p.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, updated: new Date(Date.now() + 5000).toISOString(), seq: (PROGRESS.seq || 0) + 5000,
-          rounds: [r('w1', 100, 99, 98), r('w2', 80, 79, 78), r('w3', 60, 59, 58), r('w4', 31, 30, null, { current: true })] });
-        await p.waitForTimeout(400);
-        w1 = await waiting();
-      }
-      // Over nothing it checks nothing: a pass without the waiting rows or their sparklines counts them as not checked.
-      const ws = [w0, w1].filter(Boolean);
-      // The four rounds written here draw the waiting bars and their sparkline whenever the pass is signed in: there it
-      // checks both, never counts them as not checked.
-      if (w1 === null) { skipped.add('signed-in pass for time waiting on you'); if (!ws.some(w => w.sparks)) skipped.add('sparkline in Waiting on you'); }
-      if (ws.length) expect(all(ws, quietWait) && (w1 === null || (w1.bars === 4 && w1.sparks > 0 && w1.greySpark && !w1.rows.length)),
-        at('time waiting on you is never in What moved, never coloured, and its bars carry no level (' + JSON.stringify(w1 || w0) + ')'));
-      else skipped.add('Waiting on you in What moved');
-      if (signedIn && which !== 'none' && (PROGRESS.rounds || []).length >= 3) {
-        await p.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, updated: new Date(Date.now() + 6000).toISOString(), seq: (PROGRESS.seq || 0) + 6000, rounds: PROGRESS.rounds.slice(0, 2) });
-        await p.waitForTimeout(400);
-        const two = await p.evaluate(() => { const sec = document.querySelector('#view-insights .sec[data-k="moved"]'); return sec ? { say: sec.querySelector(':scope > .say')?.textContent || '', rows: sec.querySelectorAll(':scope > .tiles > .moved').length } : { say: '', rows: 0 }; });
-        expect(/^Too early to say what moved: that needs three rounds to compare, and there are two so far\.$/.test(two.say) && !two.rows, at('with two rounds, What moved says it is too early, and shows nothing it would have to guess'));
-        await p.reload(); await p.waitForTimeout(700);      // the stand-in's db starts again: back to the built record
-      }
-    }
-    if (PROGRESS.weekly) expect(await p.locator('#view-insights .sec[data-k="week"] .bar').count() === 1, at('this week’s limit shows as a bar'));
-    const tokRounds = COSTS.filter(r => num(r.tokens) !== null).length;
-    if (tokRounds) expect(await p.locator('#view-insights .sec[data-k="measure"]', { hasText: 'Agent tokens' }).locator('.stat').count() === tokRounds, at(`agent tokens show for ${tokRounds} rounds`));
-    if (roundLevels !== null) expect(await p.locator('#view-insights .sec[data-k="measure"] .stat .lv').count() === roundLevels, at(`rounds that ran high are marked (${roundLevels} marks), each with words, not colour alone`));
-    const dec = PROGRESS.decisions;
-    if (dec && num(dec.withPick)) expect((await p.locator('#view-insights .stat', { hasText: 'Claude’s pick' }).textContent()).includes(dec.matched + ' of ' + dec.withPick), at('decisions show how often the reviewer went with Claude’s pick where it had one, as a count'));
-    if (dec && num(dec.noneFit)) expect((await p.locator('#view-insights .stat', { hasText: 'None of these' }).locator('.stat-v').textContent()) === String(dec.noneFit), at(`Insights counts None of these from the answers (${dec.noneFit})`));
-    if (WORK.length) expect(await p.locator('#view-insights .sec[data-k="quality"]').count() === 1 && await p.locator('#view-insights .sec[data-k="work"]').count() === 1, at('Quality and Work show when there is work'));
-    const secIcons = await p.evaluate(() => [...document.querySelectorAll('#view-insights > .sec > h2')].map(h => !!h.querySelector(':scope > svg.i')));
-    if (secIcons.length) expect(secIcons.every(Boolean), at(`each of the ${secIcons.length} Insights sections has its icon`));
-    else skipped.add('Insights section');
-    await layout(p, at, 'insights', touch);
-    const tinyI = await tinyText('#view-insights *');
-    expect(!tinyI.length, at('no text under 13 px on Insights' + (tinyI.length ? ': ' + tinyI.slice(0, 5).join(', ') : '')));
-    expect(!(await sideways(p)), at('no sideways scroll on Insights'));
-    await p.screenshot({ path: join(out, name + '-insights.png'), fullPage: true });
+    const gone = await p.evaluate(() => ({ tab: !!document.querySelector('.tabs a[href="#insights"]'), view: !!document.getElementById('view-insights'), shown: document.body.dataset.view, tabs: [...document.querySelectorAll('.tabs a')].map(a => a.textContent.replace(/\d+/g, '').trim()) }));
+    expect(!gone.tab && !gone.view && gone.shown === 'review' && gone.tabs.join() === 'Review,Work', at('Insights is gone: the tabs are Review and Work, and #insights opens Review (' + JSON.stringify(gone) + ')'));
     if (name === 'phone-light') {
       // The narrowest phone: the same edges and icons, and no value parted from its unit, on every tab.
       await p.setViewportSize({ width: 320, height: 844 }); await p.waitForTimeout(200);
-      for (const t of ['review', 'work', 'insights']) { await p.evaluate(h => { location.hash = h; }, '#' + t); await p.waitForTimeout(350); await layout(p, x => at('at 320 px, ' + x), t, true); }
+      for (const t of ['review', 'work']) { await p.evaluate(h => { location.hash = h; }, '#' + t); await p.waitForTimeout(350); await layout(p, x => at('at 320 px, ' + x), t, true); }
       await p.setViewportSize(viewport); await p.waitForTimeout(200);
     }
     if (full && cards.length) {
@@ -2126,11 +1991,7 @@ async function check() {
       await p.evaluate(() => { location.hash = '#work'; }); await p.waitForTimeout(400);
       const wk = ((await p.locator('#view-work .empty').textContent().catch(() => '')) || '').trim();
       expect(wk === 'No tasks recorded yet.' && await p.locator('#view-work .w').count() === 0 && !(await sideways(p)), at('Work in an empty project says no tasks are recorded yet (' + JSON.stringify(wk) + ')'));
-      await p.evaluate(() => { location.hash = '#insights'; }); await p.waitForTimeout(400);
-      const ins = ((await p.locator('#view-insights .empty').textContent().catch(() => '')) || '').trim();
-      expect(/^There are no recorded rounds yet\./.test(ins) && !(await sideways(p)), at('Insights in an empty project says no rounds are recorded yet (' + JSON.stringify(ins) + ')'));
       expect(((await p.locator('#n-review').textContent()) || '') === '' && ((await p.locator('#n-work').textContent()) || '') === '', at('an empty project counts nothing on its tabs'));
-      await p.screenshot({ path: join(out, 'e3-empty-insights.png') });
     } catch (e) { problems.push(at('stopped part-way: ' + String(e && e.message || e).split('\n').slice(0, 3).join(' / '))); await p.screenshot({ path: join(out, 'e3-empty-stopped.png') }).catch(() => {}); }
     await ctx.close().catch(() => {});
   }
@@ -2153,46 +2014,21 @@ async function check() {
   const firstOf = c => c.choices[0] || c.options[0];
   const subOf = t => (/, send ([a-z0-9]+)/.exec(t || '') || [])[1];
   const sendRec = (p, t) => p.evaluate(id => window.__doc('answers', id), DATA.round.id + '--send.' + subOf(t));
-  // Work and Insights say only what is known: a figure nobody recorded is said to be missing, never 0, and a real 0 is a
-  // figure; a round says how much it held; the usual starts again after a break; what the live record leaves out is said;
-  // and dropped work stays, with its reason, counted and never alarming.
+  // Work says only what is known: what the live record leaves out is said, and dropped work stays, with its reason,
+  // counted and never alarming.
   await flow('k-figures', 'all', FRESH_SEED, async (p, at, serve) => {
     const day = n => new Date(Date.now() - n * 864e5).toISOString();
-    const round = (n, more) => ({ id: 'k' + n, title: 'Round ' + n, current: n === 6, started: day(20 - 2 * n), published: day(20 - 2 * n - 0.1), answered: day(20 - 2 * n - 0.2), tokens: 100000, tokensMissing: 0, usageStart: 10, usageEnd: 15, listUsd: null, listMissing: 0, asked: 4, pieces: 2, break: null, note: '', ...more });
     const open = async (rounds, work, totals, tab) => {
       serve({ ...DATA, progress: { ...PROGRESS, rounds, work, totals, weekly: null, budgets: {} } });
       await p.goto(base + '/?k=' + Math.random() + '#' + tab); await p.waitForTimeout(900);
     };
-    const insights = () => p.evaluate(() => {
-      const sec = document.querySelector('#view-insights .sec[data-k="moved"]'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
-      const m = Object.fromEntries([...sec.querySelectorAll('.sec[data-k="measure"]')].map(x => [txt(x.querySelector('h3')), { say: txt(x.querySelector('.say')), rows: [...x.querySelectorAll('.stat')].map(li => [txt(li.querySelector('.stat-l b')), txt(li.querySelector('small')), txt(li.querySelector('.stat-v')), !!li.querySelector('.lv')]) }]));
-      return { say: txt(sec.querySelector(':scope > .say')), tiles: [...sec.querySelectorAll('.moved .mv-l')].map(txt), hint: txt(sec.querySelector('details .hint')), m, work: txt(document.querySelector('#view-insights .sec[data-k="work"]')) };
-    });
-    // Round 3 recorded no tokens; round 4 really used none of the weekly limit; round 6 is missing one agent's figure.
-    await open([round(1), round(2), round(3, { tokens: null }), round(4, { usageEnd: 10 }), round(5), round(6, { tokens: 300000, tokensMissing: 1, asked: 12, current: false, listUsd: 12.5, listMissing: 2 })], [], { work: 0, rounds: 34 }, 'insights');
-    const a = await insights(), tok = a.m['Agent tokens'] || { rows: [] }, wk = a.m['Weekly limit used'] || { rows: [] }, list = a.m['At list price'] || { rows: [] };
-    expect(tok.rows.length === 5 && !tok.rows.some(r => r[0] === 'Round 3') && /Not recorded for Round 3\./.test(tok.say), at('a round whose tokens nobody recorded is said to be missing, never shown as 0 (' + JSON.stringify(tok) + ')'));
-    expect(/Usual is|usual is 100k/.test(tok.say) && tok.rows[0][3], at('the usual is worked out from the rounds that have a figure'));
-    expect(wk.rows.some(r => r[0] === 'Round 4' && r[2] === '0%'), at('a round that really used 0% shows 0% (' + JSON.stringify(wk.rows) + ')'));
-    expect(/at least/.test(tok.rows[0]?.[1] || '') && /1 agent not recorded/.test(tok.rows[0]?.[1] || ''), at('a sum with an agent missing says at least (' + JSON.stringify(tok.rows[0]) + ')'));
-    expect(/12 decisions/.test(tok.rows[0]?.[1] || '') && /It asked 12 decisions; usual is 4\./.test(a.say), at('a big round says how much it held (' + JSON.stringify(a.say) + ')'));
-    expect(list.rows.length === 1 && list.rows[0][2] === '$12.50' && /at least/.test(list.rows[0][1]) && !list.rows[0][3] && !a.tiles.includes('At list price') && /not what you paid/i.test(list.say), at('the list price is shown as one, never marked or in What moved (' + JSON.stringify(list) + ')'));
-    expect(/^6 of 34 rounds/.test(a.hint), at('Insights says how many rounds it leaves out (' + a.hint + ')'));
-    await p.click('#view-insights .sec[data-k="moved"] details.more > summary'); await p.waitForTimeout(300);
-    expect(!(await sideways(p)), at('the rounds fit at phone width'));
-    await p.screenshot({ path: join(out, 'k-insights.png'), fullPage: true });
-    // A break at round 5: the two rounds since are too few to compare, and the older ones carry no marks.
-    await open([round(1), round(2, { tokens: 400000 }), round(3), round(4), round(5, { break: 'Switched to another model', tokens: 900000 }), round(6, { tokens: 950000, current: false })], [], { work: 0, rounds: 6 }, 'insights');
-    const b = await insights(), bt = b.m['Agent tokens'] || { rows: [] };
-    expect(!b.tiles.length && /Round 5/.test(b.say) && /Switched to another model/.test(b.say) && /two so far/.test(b.say) && !bt.rows.some(r => r[3]), at('after a break the usual starts again, and the page says why (' + JSON.stringify({ say: b.say, marks: bt.rows.filter(r => r[3]).length }) + ')'));
-    expect(/^6 rounds/.test(b.hint), at('with nothing left out, it says only how many rounds there are'));
     // Work: two dropped (one long ago), one under way, one done; the record left 14 out.
     const w = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: day(0.1), ...more });
     const work = [w('a', 'working'), w('b', 'done', { checks: { run: 2, passed: 2 } }), w('c', 'dropped', { reason: 'Too slow on **older** phones', context: 95, git: { branch: 'try/c', changes: { files: 3, added: 5, removed: 1 } } }), w('d', 'dropped', { reason: 'Not now', updated: day(9) })];
     await open([], work, { work: 18, rounds: 0 }, 'work');
     const g = await p.evaluate(() => { const s = document.querySelector('#view-work [data-group="dropped"]'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : ''); const r = s && s.querySelector('[data-id="c"]'); return { last: [...document.querySelectorAll('#view-work .group')].pop()?.dataset.group, head: txt(s && s.querySelector('h2')), row: txt(r), bold: !!r && !!r.querySelector('.w-note strong, .w-note b'), alarm: !!r && !!r.querySelector('[data-tone="bad"], [data-tone="warn"]'), fold: txt(s && s.querySelector('[data-id="d"][data-folded]')), glyph: s && s.querySelector('svg.g')?.dataset.s, foot: txt(document.querySelector('#view-work > .note-line')), tab: document.querySelector('#n-work').textContent, top: txt(document.querySelector('#summary')) }; });
     expect(g.last === 'dropped' && /^Dropped 2$/.test(g.head) && /Too slow on older phones/.test(g.row) && g.bold && !g.alarm && !/Not checked/.test(g.row) && g.glyph === 'dropped', at('dropped work stays, last, with its reason and no alarm (' + JSON.stringify(g) + ')'));
-    expect(/Dropped .*9d ago|Dropped [A-Z]/.test(g.fold), at('work dropped more than a day ago folds to one line (' + JSON.stringify(g.fold) + ')'));
+    expect(/Dropped .*9d ago|Dropped [A-Z]/.test(g.fold), at('work dropped more than a week ago folds to one line (' + JSON.stringify(g.fold) + ')'));
     expect(g.tab === '1' && /1 in progress/.test(g.top), at('dropped work is not counted as under way'));
     expect(/^Showing 4 of 18 pieces of work/.test(g.foot), at('Work says what it leaves out (' + JSON.stringify(g.foot) + ')'));
     expect(!(await sideways(p)), at('dropped work fits at phone width'));
@@ -2200,9 +2036,6 @@ async function check() {
     await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200);
     await p.screenshot({ path: join(out, 'k-work-dark.png'), fullPage: true });
     await p.emulateMedia({ colorScheme: 'light' });
-    await p.evaluate(() => { location.hash = '#insights'; }); await p.waitForTimeout(400);
-    const ins = await p.evaluate(() => (document.querySelector('#view-insights .sec[data-k="work"]')?.textContent || '').replace(/\s+/g, ' '));
-    expect(/Dropped.*reason ?2/.test(ins) && !/Files not merged/.test(ins) && /4 of 18 pieces/.test(ins), at('Insights counts dropped work, never its files, and says what the counts cover (' + JSON.stringify(ins) + ')'));
   });
   // Before and after on a piece of work: two pictures of one size, named in words, that open full screen with nothing to
   // pick or note there, and give focus back to the row even when it was drawn again meanwhile.
@@ -3147,7 +2980,7 @@ async function check() {
         at('C9: a round answered only in chat says accepted in chat, never sent, on the page and in sync (' + JSON.stringify({ top, fw, sync: tailOf(s) }) + ')'));
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
-  // C9: a card holding two answers is not answered: neither the header nor Insights says all are.
+  // C9: a card holding two answers is not answered: the header doesn't say all are.
   await dbFlow('r3-conflicted', FRESH_SEED, async ({ open, doc, put, at }) => {
     const c = oneOf(); if (!c) return skipped.add('one-pick card for a held conflict');
     const [, x2] = optsOf(c), P = await open();
@@ -3157,9 +2990,7 @@ async function check() {
     put('answers', c.key, { ...d, conflict: { picks: { picks: [x2.id], verdict: '' } }, rev: (d.rev || 0) + 1, by: 'elsewhere', writes: { ...(d.writes || {}), elsewhere: 1 } });
     await P.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await P.waitForTimeout(1200);
     const top = ((await P.locator('#summary li').first().textContent()) || '').trim();
-    await P.evaluate(() => { location.hash = '#insights'; }); await P.waitForTimeout(500);
-    const ins = (await P.locator('#view-insights').textContent().catch(() => '')) || '';
-    expect(!/^All /.test(top) && !/All answered/.test(ins), at('C9: a card holding two answers needs the reviewer, in the header and in Insights (' + JSON.stringify({ top, insights: (ins.match(/This round.{0,60}/) || [''])[0] }) + ')'));
+    expect(!/^All /.test(top), at('C9: a card holding two answers needs the reviewer in the header (' + JSON.stringify({ top }) + ')'));
   });
   // B10: a reply recorded with an older, partial export settles only what that export held.
   await dbFlow('r3-old-export', FRESH_SEED, async ({ open, put, exportDb, at }) => {
@@ -3427,6 +3258,12 @@ async function check() {
     expect(taps.n >= 2 && !covered.length, at('E2: no action in the bar lies under another’s tap area (' + taps.n + ' actions)' + (covered.length ? ': ' + covered.join(', ') : '')));
     const line = await P.evaluate(() => { const bs = [...document.querySelectorAll('#sendbar .acts .what')].filter(b => !b.hidden && b.getClientRects().length).map(b => b.getBoundingClientRect()); return { n: bs.length, tops: bs.map(r => Math.round(r.top)) }; });
     expect(line.n >= 2 && line.tops.every(t => Math.abs(t - line.tops[0]) <= 1), at('the bar’s actions sit side by side on one line on a phone (tops ' + line.tops.join(', ') + ')'));
+    // The owner (round 4, on the bar card): each action a small pill treated as a secondary button: a hairline edge, no
+    // underline, the same space either side of its words.
+    const pills = await P.evaluate(() => [...document.querySelectorAll('#sendbar .acts .what')].filter(b => !b.hidden && b.getClientRects().length).map(b => { const c = getComputedStyle(b), r = b.getBoundingClientRect();
+      return { t: b.textContent.trim(), h: Math.round(r.height), rad: parseFloat(c.borderTopLeftRadius), edge: parseFloat(c.borderTopWidth), line: c.textDecorationLine, fs: parseFloat(c.fontSize), pl: parseFloat(c.paddingLeft), pr: parseFloat(c.paddingRight) }; }));
+    expect(pills.length >= 2 && pills.every(x => x.h >= 24 && x.h <= 32 && x.rad >= x.h / 2 - 0.5 && x.edge >= 1 && x.line === 'none' && x.fs === 13 && x.pl === x.pr && x.pl >= 8),
+      at('the bar’s actions are small pills, secondary buttons: a hairline edge, no underline, even sides (' + JSON.stringify(pills) + ')'));
     await P.locator('#sendbar .inner').screenshot({ path: join(out, 'r3-left-bar.png') }).catch(() => {});
     await P.click('#what'); await P.waitForTimeout(200);
     const now = (await P.locator('#whatgoes .now').allTextContents().catch(() => [])).join(' | ');
@@ -3749,17 +3586,13 @@ async function check() {
     const L = await log(P);
     expect(b === 'Claude changed this round since you opened it. Reload the page to see it.' && off && !L.sent.length, at('C3: a page whose round Claude changed holds Send as soon as it hears so (' + JSON.stringify({ b, off, posts: L.sent.length }) + ')'));
   });
-  // C10: Insights keeps whether the reviewer went with Claude's pick as it was when the answer went, after Claude
-  // changes its pick and the answers are read again (supersteward.py, for real).
+  // C10: the record keeps whether the reviewer went with Claude's pick as it was when the answer went, after Claude
+  // changes its pick and the answers are read again (supersteward.py, for real). Insights showed it; the record keeps it.
   await dbFlow('r3-agree', FRESH_SEED, async ({ open, put, exportDb, at }) => {
     const c = cards.find(k => k.mode === 'one' && k.pick && optsOf(k).some(o => o.id === k.pick) && optsOf(k).length >= 2);
     if (!c) return skipped.add('card with Claude’s pick for agreement kept');
     const P = await open(), d = scratchCopy(), mine = optsOf(c).find(o => o.id === c.pick), other = optsOf(c).find(o => o.id !== c.pick);
-    const went = async () => {
-      await P.evaluate(() => { location.hash = '#insights'; }); await P.waitForTimeout(400);
-      const v = await P.evaluate(() => { const row = [...document.querySelectorAll('#view-insights li.stat')].find(x => /Went with Claude’s pick/.test(x.textContent)); return row ? row.textContent.replace(/\s+/g, ' ').trim() : ''; });
-      await P.evaluate(() => { location.hash = '#review'; }); await P.waitForTimeout(300); return v;
-    };
+    const went = async () => { const x = (progNow(d) || {}).decisions; return x ? x.matched + ' of ' + x.withPick : null; };
     try {
       await pickIn(P, c, mine); await P.waitForTimeout(1300);
       await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);
@@ -3772,7 +3605,7 @@ async function check() {
       if (!r.ok || !s.ok) return problems.push(at('supersteward.py answered/sync failed: ' + tailOf(r.ok ? s : r)));
       put('progress', 'now', progNow(d)); await P.waitForTimeout(1500);
       const v2 = await went();
-      expect(!!v1 && v1 === v2, at('C10: Insights keeps “Went with Claude’s pick” as it was when the answer went, after Claude changes its pick (' + JSON.stringify({ before: v1, after: v2 }) + ')'));
+      expect(!!v1 && v1 === v2, at('C10: the record keeps “Went with Claude’s pick” as it was when the answer went, after Claude changes its pick (' + JSON.stringify({ before: v1, after: v2 }) + ')'));
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
   // §4: a send is written once; each part's attempt is recorded before it posts and its confirmation after, each a
@@ -4273,18 +4106,19 @@ async function check() {
       const f = await p.locator(`${sel(fromCard)} .from > span`).evaluate(el => ({ text: el.textContent, kids: el.children.length })).catch(() => null);
       expect(!!f && f.text === quote && !f.kids, at('the reviewer’s quoted words (from) show exactly as written, never as Markdown (' + JSON.stringify(f && f.text) + ')'));
       if (oneCard) {
-        // Redrawing Insights throws (here the date formatting breaks while it shows): Undo pressed there still saves.
+        // Redrawing Work throws (here the date formatting breaks while it shows): Undo pressed there still saves.
         await openCard(p, oneCard);
         await p.click(`${tileSel(oneCard, oneCard.options[0])} [data-act="pick"]`); await p.waitForTimeout(900);
         await p.click(`${sel(oneCard)} [data-act="verdict"][data-v="none"]`); await p.waitForTimeout(900);
-        await p.evaluate(() => { location.hash = '#insights'; }); await p.waitForTimeout(300);
+        await p.evaluate(() => { location.hash = '#work'; }); await p.waitForTimeout(300);
         await p.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, updated: new Date(Date.now() + 9000).toISOString(), seq: (PROGRESS.seq || 0) + 9000, weekly: { percent: 41, at: new Date().toISOString(), resetsAt: new Date(Date.now() + 3 * DAY).toISOString() } });
         await p.waitForTimeout(400);
-        await p.evaluate(() => { window.__tls = Date.prototype.toLocaleString; Date.prototype.toLocaleString = function () { throw new Error('a redraw that breaks'); }; });
+        const LOC = ['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString'];
+        await p.evaluate(L => { window.__tls = L.map(k => Date.prototype[k]); L.forEach(k => { Date.prototype[k] = function () { throw new Error('a redraw that breaks'); }; }); }, LOC);
         await p.click('#toast .toast-act'); await p.waitForTimeout(1200);
-        await p.evaluate(() => { Date.prototype.toLocaleString = window.__tls; });
+        await p.evaluate(L => { L.forEach((k, i) => { Date.prototype[k] = window.__tls[i]; }); }, LOC);
         const w = await lastWrite(p, 'answers', oneCard.key);
-        expect(!!w && !w.data.verdict && w.data.picks.join() === oneCard.options[0].id && !errs.length, at('a save goes through even when redrawing Insights throws (' + (errs[0] || 'no page error') + ')'));
+        expect(!!w && !w.data.verdict && w.data.picks.join() === oneCard.options[0].id && !errs.length, at('a save goes through even when redrawing Work throws (' + (errs[0] || 'no page error') + ')'));
       } else skipped.add('one-pick card for the redraw probe');
     } catch (e) { problems.push(at('stopped part-way: ' + String(e && e.message || e).split('\n')[0])); }
     await ctx.close().catch(() => {});
@@ -4413,6 +4247,11 @@ async function check() {
           await p.locator('.summary li button.why').first().click(); await p.waitForTimeout(250);
           expect(((await p.locator('#toast').textContent()) || '').trim() === warn[0].why, at('and on a tap, in a message'));
         }
+        // The round (the owner, round 4): subtly but prominently shown: a pill in the ink's own colour and weight, a
+        // small dot of the accent before its words.
+        const rdl = await ev(() => { const rd = document.querySelector('.head > .meta > .rd'); if (!rd) return null; const c = getComputedStyle(rd), d = getComputedStyle(rd, '::before');
+          return { w: +c.fontWeight, col: c.color, ink: colour('var(--ink)'), dot: d.content !== 'none' && parseFloat(d.width) >= 6 && parseFloat(d.width) <= 8 && parseFloat(d.height) === parseFloat(d.width) ? d.backgroundColor : '', accent: colour('var(--accent)') }; });
+        expect(!!rdl && rdl.w >= 600 && rdl.col === rdl.ink && rdl.dot === rdl.accent, at('the round shows subtly but prominently: its words in the ink at 600, a small accent dot before them (' + JSON.stringify(rdl) + ')'));
         await shot('header', '.head');
       });
 
@@ -4599,6 +4438,29 @@ async function check() {
         expect(!bad.length, at(`on picture cards the letters and None of these and Decide later share one key tile, in one column, the rows on the pictures’ edge (${out.length} cards` + (bad.length ? '; off: ' + JSON.stringify(bad[0]) : '') + ')'));
       });
 
+      // 14. Claude's suggestion (the owner, round 4): after the pictures and their Add a note, right before the rows the
+      // reviewer picks from; compact, its words 13 px; and on every card the line under the title is smaller than the title.
+      const sugg = cards.filter(c => c.mode !== 'none' && c.pick && c.why);
+      if (sugg.length) await part('suggestion', async () => {
+        const out = [];
+        for (const c of sugg) {
+          await p.locator(`${sel(c)} > .fold button`).click({ timeout: 1500 }).catch(() => {});
+          out.push(await ev(key => {
+            const b = document.querySelector('#item-' + CSS.escape(key) + ' > .dec-body'), kids = [...b.children], i = cls => kids.findIndex(k => k.classList.contains(cls));
+            const cl = b.querySelector(':scope > .claude'); if (!cl || !vis(cl)) return { key, missing: true };
+            const opts = b.querySelector(':scope > .opts'), pics = !!opts && !opts.classList.contains('text'), fs = el => (el ? parseFloat(getComputedStyle(el).fontSize) : 0), cs = getComputedStyle(cl);
+            const rows = opts && !pics ? i('opts') : b.querySelector(':scope > .choices') ? i('choices') : i('verdicts');
+            return { key, pics, claude: i('claude'), opts: i('opts'), rows, sz: [fs(cl.querySelector('.suggest')), fs(cl.querySelector('.why'))], pad: [parseFloat(cs.paddingTop), parseFloat(cs.paddingBottom)] };
+          }, c.key));
+        }
+        const bad = out.filter(o => o.missing || (o.pics && o.claude < o.opts) || o.rows < 0 || o.claude !== o.rows - 1 || o.sz.some(x => x !== 13) || o.pad.some(x => x > 10));
+        expect(!bad.length, at(`Claude suggests sits after the pictures and their Add a note, right before the rows to pick from, compact, its words 13 px (${out.length} cards` + (bad.length ? '; off: ' + JSON.stringify(bad[0]) : '') + ')'));
+        const t = await ev(() => [...document.querySelectorAll('#view-review .dec-body')].filter(vis).map(b => { const h = b.querySelector(':scope > h2.title .tt'), l = b.querySelector(':scope > .line'); return h && l && vis(l) ? [parseFloat(getComputedStyle(h).fontSize), parseFloat(getComputedStyle(l).fontSize)] : null; }).filter(Boolean));
+        expect(t.length > 0 && t.every(([h, l]) => l < h), at(`the line under each card’s title is smaller than the title (${t.length} cards: ${[...new Set(t.map(x => x.join('/')))].join(', ')})`));
+        const look = sugg.find(c => c.options.some(o => o.type !== 'text'));
+        if (look) { await p.locator(`${sel(look)} .claude`).scrollIntoViewIfNeeded().catch(() => {}); await shot('suggestion', sel(look)); }
+      });
+
       // 13. The rail: on a window 1100 px wide or more, every decision with its glyph and title, beside them; a click goes to
       // the decision; the one in view is marked; lines of words stay under about 68 characters. Narrower, no rail.
       await part('rail', async () => {
@@ -4608,25 +4470,22 @@ async function check() {
         const r0 = await R();
         if (!wide) { expect(!r0 || !r0.shown, at('narrower than 1100 px there is no rail')); return; }
         expect(!!r0 && r0.shown && r0.n === cards.length && r0.glyphs === cards.length && r0.left <= r0.main - 24 && r0.pos === 'sticky' && r0.cur.length === 1, at(`a rail beside the decisions lists every one with its state’s glyph, the one in view marked (${r0 ? r0.n + ' of ' + cards.length + ', ' + r0.glyphs + ' glyphs, ' + r0.cur.length + ' marked' : 'none'})`));
-        // Redesigned (owner, 17 Dec): a Decisions heading with how many are answered and a bar for it; the one in view
-        // carries a marker; each link says its state in words to a screen reader and holds its whole title; a click with a
-        // modifier key is the browser's (a new tab), not a jump.
-        await p.waitForTimeout(400);     // the marker fades in (0.15 s) after a scroll
-        const rd = await ev(asks => { const r = document.querySelector('#rail'), h = r.querySelector('.rail-h'), n = r.querySelector('.rail-n'), bar = r.querySelector('.rail-prog > i'), cur = r.querySelector('a[aria-current]');
-          // The header's count (C9): decisions with something to pick, less those waiting and those left for later.
-          const chip = re => { const li = [...document.querySelectorAll('.summary li')].find(l => re.test(l.textContent)); return li ? +(li.querySelector('b') || {}).textContent || 0 : 0; };
-          const all = asks, answered = asks - chip(/need(s)? you/) - chip(/left for later/);
-          const mk = cur && getComputedStyle(cur, '::before'), links = [...r.querySelectorAll('a')];
-          return { head: h && h.firstElementChild ? h.firstElementChild.textContent.trim() : '', n: n ? n.textContent.trim() : '', want: answered + ' of ' + all + ' answered', bar: bar ? Math.round(parseFloat(getComputedStyle(bar).width) / bar.parentElement.getBoundingClientRect().width * 100) : -1, pct: Math.round(answered / all * 100),
-            marker: !!mk && mk.content !== 'none' && parseFloat(mk.width) >= 2 && parseFloat(mk.opacity) === 1,
+        // Round 3's plain list again (the owner, round 4), wider: no heading, bar or track; the one in view on a soft block;
+        // each link says its state in words to a screen reader and shows its whole title, never cut; at 1280 px the rail is
+        // at least 340 px wide, so a title of up to 48 characters fits on one line.
+        const rd = await ev(() => { const r = document.querySelector('#rail'), cur = r.querySelector('a[aria-current]'), links = [...r.querySelectorAll('a')];
+          const bg = cur ? getComputedStyle(cur).backgroundColor : '', mk = cur ? getComputedStyle(cur, '::before') : null;
+          return { extra: !!r.querySelector('.rail-h, .rail-prog') || getComputedStyle(r.querySelector('ol'), '::before').content !== 'none', width: Math.round(r.getBoundingClientRect().width),
+            block: !!bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent', marker: !!mk && mk.content !== 'none' && parseFloat(mk.opacity) > 0,
             words: links.filter(a => { const w = a.querySelector('.vh'), d = document.getElementById('item-' + a.dataset.key), st = d && d.dataset.state;
               const want = { open: ['Not answered'], draft: ['Answered, not sent'], sent: ['Sent', 'Accepted in chat'], settled: ['Settled'], later: ['Left for later'], changed: ['Needs a look'] }[st] || [];
               return w && want.includes(w.textContent.replace(/^, /, '')); }).length,
             titles: links.filter(a => { const d = document.getElementById('item-' + a.dataset.key), t = d && d.querySelector('.dec-body > h2.title [id^="t-"]'), rt = a.querySelector('.rt');
-              return t && rt && !a.hasAttribute('title') && rt.textContent === t.textContent.trim() && rt.scrollHeight <= rt.clientHeight + 1; }).length, all: links.length }; }, cards.filter(c => c.mode !== 'none').length);
-        expect(rd.head === 'Decisions' && rd.n === rd.want && Math.abs(rd.bar - rd.pct) <= 1, at(`the rail opens with Decisions and how many are answered, with a bar for it (${rd.head} / ${rd.n}, want ${rd.want}; bar ${rd.bar}%, want ${rd.pct}%)`));
-        expect(rd.marker, at('the decision in view carries a marker on the rail'));
-        expect(rd.words === rd.all && rd.titles === rd.all, at(`each rail link says its card’s state in words to a screen reader, and shows its whole title with no tooltip to read it twice (${rd.words} and ${rd.titles} of ${rd.all})`));
+              return t && rt && !a.hasAttribute('title') && rt.textContent === t.textContent.trim() && getComputedStyle(rt).webkitLineClamp === 'none' && rt.scrollHeight <= rt.clientHeight + 1; }).length,
+            long: links.map(a => a.querySelector('.rt')).filter(rt => rt && rt.textContent.length <= 48 && rt.getClientRects().length > 1).map(rt => rt.textContent), all: links.length }; });
+        expect(!rd.extra && rd.block && !rd.marker, at(`the rail is round 3’s plain list: no heading, bar or track, the decision in view on a soft block (${JSON.stringify({ extra: rd.extra, block: rd.block, marker: rd.marker })})`));
+        expect(rd.words === rd.all && rd.titles === rd.all, at(`each rail link says its card’s state in words to a screen reader, and shows its whole title, never cut (${rd.words} and ${rd.titles} of ${rd.all})`));
+        if (width === 1280) expect(rd.width >= 340 && !rd.long.length, at(`at 1280 px the rail is at least 340 px wide and a title of up to 48 characters fits on one line (${rd.width} px` + (rd.long.length ? '; wraps: ' + rd.long.join(' | ') : '') + ')'));
         // A click with Cmd or Ctrl goes to the decision like any other: a new tab of the page's frame on claude.ai is not
         // known to work (runtime.md), so the page keeps it.
         const mod = await p.evaluate(() => { const a = document.querySelector('#rail a:not([aria-current])') || document.querySelector('#rail a'), before = document.activeElement; let kept = null;
@@ -4659,7 +4518,7 @@ async function check() {
           const rows = [...document.querySelectorAll('#view-work .w:not([data-folded])')].filter(vis), out = { rows: rows.length, edge: [], git: [], quiet: true, lines: [] };
           for (const row of rows) {
             const t = firstChar(row.querySelector(':scope > .w-top > .w-title')), g = row.querySelector(':scope > .w-top > svg.g'); if (!t) continue;
-            for (const [k, s, how] of [['quiet line', ':scope > .w-meta', 'i'], ['chips', ':scope > .w-chips', 'b'], ['words', ':scope > .w-body > :not(.w-next)', 'b'], ['next', ':scope > .w-body > .w-next', 'i'], ['Details', ':scope > details.more > summary', 'i'], ['time', ':scope > .w-time', 'i']])
+            for (const [k, s, how] of [['quiet line', ':scope > .w-meta', 'i'], ['chips', ':scope > .w-chips', 'b'], ['words', ':scope > .w-body > .w-row', 'i'], ['Details', ':scope > details.more > summary', 'i'], ['time', ':scope > .w-time', 'i']])
               for (const el of row.querySelectorAll(s)) if (vis(el)) { const x = how === 'b' ? el.getBoundingClientRect().left : ink(el); if (Math.abs(x - t.left) > 0.5) out.edge.push(row.dataset.id + ' ' + k + ' ' + Math.round((x - t.left) * 10) / 10); else out.edge.push(''); }
             if (g && t.left - g.getBoundingClientRect().right < 7.5) out.edge.push(row.dataset.id + ' glyph');
             const gl = row.querySelector(':scope > .w-meta > .w-git');
@@ -4692,11 +4551,37 @@ async function check() {
         else expect(!plain.bad.length, at('a row with nothing under it has no tree lines (' + plain.n + ' rows)' + (plain.bad.length ? ': ' + plain.bad.join(', ') : '')));
         const wl = await ev(() => [...document.querySelectorAll('#view-work a[target="_blank"]')].filter(vis).map(a => { const l = a.lastElementChild; return !!l && l.matches('svg') && !!l.querySelector('use[href="#i-out"]'); }));
         expect(wl.length > 0 && wl.every(Boolean), at(`every link on Work that leaves the page ends in ↗ (${wl.length})`));
+        // The owner, round 4: Details a soft panel of rows, each its icon and label; Checks its result, then a row for each
+        // fact about the run (what ran, where, the revision, when) with its icon, never one block of words; a task's own
+        // words as rows too (what it delivered, where it stands, what's next), each with its icon and label; chips with
+        // the same space either side and between them; and finished work with its date and time, never "yesterday".
+        const wd = await ev(() => {
+          const panels = [...document.querySelectorAll('#view-work details.more[open] > .more-body > ul.facts')].filter(vis);
+          const bg = el => { const c = getComputedStyle(el).backgroundColor; return c !== 'rgba(0, 0, 0, 0)' && c !== 'transparent'; };
+          const facts = panels.flatMap(u => [...u.querySelectorAll(':scope > li')]);
+          const ck = facts.filter(li => li.querySelector(':scope > .v > .ck-head'));
+          const ckRows = ck.map(li => [...li.querySelectorAll(':scope > .v > ul.ck > li')].map(r => ({ icon: !!r.querySelector(':scope > .ck-k > svg'), k: (r.querySelector(':scope > .ck-k')?.textContent || '').trim(), v: (r.querySelector(':scope > .ck-v')?.textContent || '').trim(), col: getComputedStyle(r.querySelector(':scope > .ck-v') || r).color })));
+          const bodies = [...document.querySelectorAll('#view-work .w:not([data-folded]) > .w-body')].filter(vis).map(b => [...b.children].map(r => ({ row: r.classList.contains('w-row'), icon: !!r.querySelector(':scope > svg'), lbl: (r.querySelector(':scope > .w-c > .w-lbl')?.textContent || '').trim() })));
+          const chipRows = [...document.querySelectorAll('#view-work .w-chips')].filter(vis).map(row => { const cs = [...row.querySelectorAll(':scope > .chip')].filter(vis);
+            return { pads: cs.map(c => [parseFloat(getComputedStyle(c).paddingLeft), parseFloat(getComputedStyle(c).paddingRight)]), gaps: cs.slice(1).map((c, i) => { const a = cs[i].getBoundingClientRect(), b = c.getBoundingClientRect(); return Math.abs(a.top - b.top) < 1 ? Math.round((b.left - a.right) * 10) / 10 : null; }).filter(x => x !== null) }; });
+          return { panels: panels.length, soft: panels.filter(u => bg(u) && parseFloat(getComputedStyle(u).borderTopLeftRadius) >= 8).length, facts: facts.length, iconed: facts.filter(li => li.querySelector(':scope > .k > svg')).length,
+            ck: ck.length, ckRows, ink: colour('var(--ink)'), ink2: colour('var(--ink-2)'), bodies, chipRows,
+            ages: [...document.querySelectorAll('#view-work .w-age, #view-work .w-when')].filter(vis).map(e => e.textContent.trim()) };
+        });
+        expect(wd.panels > 0 && wd.soft === wd.panels && wd.facts > 0 && wd.iconed === wd.facts, at(`Details is a soft panel of rows, each with its icon and label (${wd.soft} of ${wd.panels} panels soft, ${wd.iconed} of ${wd.facts} rows with icons)`));
+        expect(wd.ck > 0 && wd.ckRows.every(rs => rs.length >= 3 && rs.every(r => r.icon && r.k && r.v && (r.col === wd.ink || r.col === wd.ink2))), at(`Checks shows its result, then a row for each fact about the run, each with its icon and label, in the ink, not one block (${wd.ck} checks: ` + wd.ckRows.map(rs => rs.map(r => r.k).join('/')).join('; ') + ')'));
+        const flat = wd.bodies.filter(b => !b.length || b.some(r => !r.row || !r.icon || !r.lbl));
+        expect(wd.bodies.length > 0 && !flat.length, at(`a task’s own words are rows, each with its icon and label (${wd.bodies.length} tasks: ` + [...new Set(wd.bodies.flatMap(b => b.map(r => r.lbl)))].join(', ') + (flat.length ? '; off: ' + JSON.stringify(flat[0]) : '') + ')'));
+        const unevenChips = wd.chipRows.filter(r => r.pads.some(([l, rr]) => l !== rr) || r.gaps.some(g => Math.abs(g - 8) > 0.5));
+        expect(wd.chipRows.length > 0 && !unevenChips.length, at(`chips have the same space either side of their words, and 8 px between them (${wd.chipRows.length} rows` + (unevenChips.length ? '; off: ' + JSON.stringify(unevenChips[0]) : '') + ')'));
+        expect(wd.ages.length > 0 && wd.ages.every(t => !/yesterday/i.test(t)) && wd.ages.some(t => /\d{1,2}:\d{2}/.test(t)), at('times on Work are dates and times (or minutes ago), never “yesterday” (' + wd.ages.slice(0, 4).join(' | ') + ')'));
         await shot('work', '#view-work');
         const fr = p.locator('#view-work .w[data-folded] > .w-fold').first();
         if (!(await fr.count())) throw new Error('no finished task folded to a row');
         const id = await fr.evaluate(b => b.closest('.w').dataset.id);
         expect(await fr.getAttribute('aria-controls') === await fr.evaluate(b => b.closest('.w').id) && await fr.getAttribute('aria-expanded') === 'false', at('a folded finished task is a toggle: aria-expanded and aria-controls'));
+        const fw = await fr.evaluate(b => ({ when: (b.querySelector('.w-when')?.textContent || '').trim(), meta: (b.querySelector('.w-fold-m')?.textContent || '').trim() }));
+        expect(/^(Finished|Dropped) [A-Z][a-z]{2} \d{1,2}(, \d{4})?, \d{1,2}:\d{2}/.test(fw.when) && fw.meta.length > 0, at('a folded finished task says when it finished, by date and time, and who did it and where it went (' + JSON.stringify(fw) + ')'));
         await fr.click(); await p.waitForTimeout(300);
         const row = `#view-work .w[data-id="${id}"]`, up = p.locator(`${row} > .fold-up`);
         const o = await up.evaluate(b => ({ vis: b.getClientRects().length > 0, exp: b.getAttribute('aria-expanded'), ctl: b.getAttribute('aria-controls'), id: b.closest('.w').id, name: b.getAttribute('aria-label') })).catch(() => null);

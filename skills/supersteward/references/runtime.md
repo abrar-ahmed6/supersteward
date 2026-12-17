@@ -22,7 +22,7 @@ Seen with 0.4's second batch on 12 Dec 2026 (the same private artifact, phone wi
 - Tapping a chosen pick again cleared it, and the card saved.
 - The page's frame has an origin of its own for each artifact (`<slug>.frame.claudeusercontent.com`), with the version only in its path, so what the page keeps on the device survives a republish: after republishing, no card showed New, and a piece of work seen before it wasn't New after it.
 - `supersteward.py work add`, then `sync` and `db_write` of `progress/now`: the open page's Work showed the new piece with New and Not checked, without a reload.
-- Insights led with What moved, in Light and Dark. At 375 px a usual figure broke across two lines; it's kept whole since.
+- Insights (since removed) led with What moved, in Light and Dark. At 375 px a usual figure broke across two lines; it's kept whole since.
 
 Seen with 0.4's review fixes on 12 Dec 2026 (the same private artifact, phone width 375, the desktop app's browser pane):
 - Before the republish, What moved led with "Waiting on you · 16 times the usual" in red, for a round still waiting after eight days. After it, What moved named only Time to prepare (green), and the waiting showed only behind Details, its bars unmarked. No console errors.

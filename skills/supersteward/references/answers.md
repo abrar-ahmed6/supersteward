@@ -119,7 +119,7 @@ Every record is in the collection `answers`. Records of this version carry `"v":
                               "was": { "sub", "kind", "state", "card" } } } }
 ```
 
-- `card` is the card as the reviewer saw it: its question, Claude's pick and every option, a wording with its full text. `answered`, the digest and Insights read the answer against it, never against today's `round.json`, so an answer keeps its meaning after you relabel or remove an option. `was` is the answer it replaces, with the card as it was then, for the "it was" wording.
+- `card` is the card as the reviewer saw it: its question, Claude's pick and every option, a wording with its full text. `answered` and the digest read the answer against it, never against today's `round.json`, so an answer keeps its meaning after you relabel or remove an option. `was` is the answer it replaces, with the card as it was then, for the "it was" wording.
 
 **An attempt** (`<round>--send.<id>.<part>.try.<tab>`): `send`, `part` (from 0), `by`, `at`, `state`: `out` (the part may have gone out) or `failed` (Comments refused it: nothing posted).
 
