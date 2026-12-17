@@ -1,7 +1,7 @@
 {
  "id": "r4",
  "title": "Round 4",
- "subtitle": "Card animation, header colour, spacing, release timing and empty states.",
+ "subtitle": "Example review. All films and pictures are mock-ups.",
  "cards": [
   {
    "id": "enter",
@@ -9,47 +9,50 @@
    "mode": "one",
    "from": "Your note in round 3: “new items just pop in, it feels cheap”",
    "title": "How a new card arrives in the list",
-   "line": "Three ways in, each under **half a second**. The films run at real speed: open one and use **¼×** to see the easing.",
+   "line": "Compare three entrances. Open a film and use **¼×** to inspect the motion.",
    "options": [
     {
      "id": "slide",
-     "label": "A: slides up",
+     "label": "Slides up",
      "media": "media/enter-slide.mp4",
      "posterAt": 1.2
     },
     {
      "id": "fade",
-     "label": "B: fades and rises",
+     "label": "Fades and rises",
      "media": "media/enter-fade.mp4",
      "posterAt": 1.2
     },
     {
      "id": "pop",
-     "label": "C: pops in",
+     "label": "Pops in",
      "media": "media/enter-pop.mp4",
      "posterAt": 1.2
     }
    ],
    "pick": "fade",
-   "why": "it's the *calmest*, and your eye stays where the card lands.",
+   "why": "It's the *calmest*, and your eye stays where the card lands.",
    "code": [
     "src/list/CardList.tsx:84-112",
     {
      "path": "src/list/motion.ts",
      "line": 12,
-     "label": "easing"
+     "label": "Easing"
     }
    ],
    "work": "list-films",
    "reversible": "easy",
-   "evidence": "Mock-up films; not filmed on a build"
+   "evidence": {
+    "state": "unverified",
+    "how": "Mock-up films; not filmed on a build"
+   }
   },
   {
    "id": "header",
    "kind": "look",
    "mode": "many",
    "title": "Header colour: which could work?",
-   "line": "Pick every colour you could live with. I'll try the ones you pick in **Dark** before the next round.",
+   "line": "Pick every colour that works in Light. Dark hasn’t been checked.",
    "options": [
     {
      "id": "blue",
@@ -68,18 +71,22 @@
     }
    ],
    "pick": "blue",
-   "why": "it reads as an accent, not a surface.",
+   "why": "It reads as an accent, not a surface.",
    "code": [
     "src/theme/colors.ts:20-34"
    ],
-   "work": "dark-header"
+   "work": "dark-header",
+   "evidence": {
+    "state": "unverified",
+    "how": "Mock-up stills in Light; Dark not checked yet"
+   }
   },
   {
    "id": "spacing",
    "kind": "look",
    "mode": "one",
    "title": "List spacing",
-   "line": "Left: **comfortable**, 24 pt between cards. Right: **compact**, 10 pt. Same content in both.",
+   "line": "Compare 24 pt on the left with 10 pt on the right. Card sizes match.",
    "options": [
     {
      "id": "both",
@@ -98,17 +105,21 @@
     }
    ],
    "pick": "comfortable",
-   "why": "more room makes each card easier to tap.",
+   "why": "More room makes each card easier to tap.",
    "code": [
     "src/list/CardList.tsx:31"
-   ]
+   ],
+   "evidence": {
+    "state": "verified",
+    "how": "Measured in the mock-up: gaps of 24 pt and 10 pt"
+   }
   },
   {
    "id": "ship",
    "kind": "look",
    "mode": "one",
    "title": "Ship on Friday, or wait for the sync fix?",
-   "line": "The sync fix needs **two more days**. Shipping on Friday means one known bug for a week:\n- rare: seen twice on test phones\n- no data is lost",
+   "line": "**A sync bug has lost a note.** We saw it twice on test phones. The fix needs **two more days**, and I haven’t verified it on a phone.\n\nLast round, you chose to wait.",
    "textOnly": "A schedule question; there's nothing to look at.",
    "choices": [
     {
@@ -121,9 +132,12 @@
     }
    ],
    "pick": "wait",
-   "why": "two days is cheap, and a sync bug costs trust.",
+   "why": "Two days is cheap, and a sync bug costs trust.",
    "reversible": "hard",
-   "evidence": "Seen twice on test phones, not by users yet"
+   "evidence": {
+    "state": "unverified",
+    "how": "Bug seen twice on test phones; the fix not yet tried on one"
+   }
   },
   {
    "id": "empty-words",
@@ -134,19 +148,22 @@
    "options": [
     {
      "id": "plain",
-     "label": "A: plain",
+     "label": "Plain",
      "text": "No notes yet.\nTap + to write your first one."
     },
     {
      "id": "warm",
-     "label": "B: warmer",
+     "label": "Warmer",
      "text": "Nothing here yet.\nYour first note is one tap away."
     }
    ],
    "pick": "plain",
-   "why": "it says what to do in the fewest words.",
+   "why": "It says what to do in the fewest words.",
    "reversible": "easy",
-   "evidence": "Not tested with anyone yet",
+   "evidence": {
+    "state": "inferred",
+    "how": "Reasoned from the app’s other messages; not tried with users"
+   },
    "work": "empty-state"
   },
   {

@@ -1,6 +1,6 @@
 # What the real claude.ai runtime does
 
-Seen on claude.ai on 12 Dec 2026 (runtime contract 0.2.110), with the example published as a private artifact and then shared publicly by its owner.
+Everything below was seen with earlier versions of the page. 0.6 hasn't been published on claude.ai yet: what it adds is under **Not yet seen live**. The first test, on 12 Dec 2026 (runtime contract 0.2.110), used the example as the page was then, before 0.4, published as a private artifact and then shared publicly by its owner.
 
 ## Works as the page expects
 - Picks and notes save to `answers` as they're made and come back after a reload.
@@ -8,11 +8,11 @@ Seen on claude.ai on 12 Dec 2026 (runtime contract 0.2.110), with the example pu
 - `supersteward.py sync` then `db_write` of `progress/now` updates an open Work tab within seconds, without a reload.
 - `publish_files` with `files: []` and a `remove` list removes just those files; the page and its capabilities stay.
 - The real `list_files` output (plain JSON) reads with `supersteward.py stale`; the real `db_query` output (a summary line, then one JSON document per line inside a tag) reads with `supersteward.py answered`, whole or as the bare lines.
-- Improve: the first use asks the reviewer "Give this artifact access? … Allow use of Claude"; after that the rewrite streams in, *Use this* applies it, and the record keeps `rawNote` and `tidied`.
-- Voice: offered in Chrome and the desktop app's main window, not in the desktop app's browser pane. Each settled phrase lands in the note and in `spokenNote`.
+- Improve: the first use asks the reviewer "Give this artifact access? … Allow use of Claude"; after that the rewrite streams in and *Use this* applies it. (Up to 0.5.1 the record also kept `rawNote` and `tidied`; from 0.6 the page saves and sends only the final words.)
+- Voice: offered in Chrome and the desktop app's main window, not in the desktop app's browser pane. Each settled phrase lands in the note.
 - Send to Claude: the first use asks to allow comments; then one comment, marked as sent to Claude, reaches the session that published the page, and the cards in it are marked sent.
 
-Seen with 0.4 on 12 Dec 2026 (private artifact "Supersteward 0.4 · test", phone width, Light and Dark, in the desktop app's browser pane):
+Seen with 0.4 on 12 Dec 2026, history kept as it was seen (the private test artifact, then titled "Supersteward 0.4 · test"; phone width, Light and Dark, in the desktop app's browser pane):
 - A pick saves; after a reload it comes back and its card starts folded to one line; tapping the line opens the card.
 - None of these shows its toast with Undo; Undo takes it back and saves.
 - Storage works in the artifact's frame: a Details opened on one visit started open after a reload. The artifacts guide says storage may be missing or throw, so the page wraps it and falls back to Details closed.
@@ -35,10 +35,12 @@ Seen with 0.4's review fixes on 12 Dec 2026 (the same private artifact, phone wi
 - Resolved threads are hidden: the comments panel says "No open comments" and offers "Show 1 resolved". Resolving right after replying hid the reply from the reviewer, so Supersteward leaves the thread open until they've seen it.
 - The page can open on the tab it showed last, so fields drawn in a hidden tab must measure again when it opens (fixed in 0.3).
 - A reload can keep its scroll position, so the page must not fold a card the reader is looking at when the answers arrive (fixed in 0.4).
-- The page's db has no version check and no transactions: `set` replaces the whole record, last writer wins, and a read can return an older copy. So each save reads the card's record first and joins it field by field, and each record counts its saves in `rev`, so an older copy is never taken for a newer answer. Two saves at the same moment can still both read first, and then the later replaces the earlier: each record also says which tab saved it (`by`) and how many saves of each tab it holds (`writes`), and each tab reads a card again two seconds after saving it, so the tab whose save was replaced joins the two and saves again. Without a version check the page can't stop the replacing itself, only repair it while that tab is open.
+- The page's db has no version check and no transactions: `set` replaces the whole record, last writer wins, and a read can return an older copy. So each save reads the card's record first and joins it field by field, and each record carries `rev`, a revision that only goes up when its answer changes, so an older copy is never taken for a newer answer and no device's clock decides which is newer. Two saves at the same moment can still both read first, and then the later replaces the earlier: each record also says which tab saved it (`by`) and how many saves of each tab it holds (`writes`), and each tab reads a card again two seconds after saving it, so the tab whose save was replaced joins the two and saves again. Without a version check the page can't stop the replacing itself, only repair it while that tab is open.
 - Leaving the page (pagehide) or hiding it (visibilitychange) may be the last moment the page runs, with no time for a read to come back: answers still waiting to save are written then without the read, from what the page last read plus its own changes.
 - `comments` only writes: a page can post and reply, never read threads, replies or whether one is resolved (its own docs: the shell renders every thread). So the page's Settled comes from the live progress record Claude writes (`references/answers.md`), not from the thread.
-- Every db call in the page goes through its `store` (this round's answers, one answer, saving one, the live progress record) and every comment call through `toClaude`, so nothing else in `page.js` uses the runtime's own shapes. Another host would need only those few calls.
+- Every db call in the page goes through its `store` (this round's answers, one answer, saving one, writing a send's record, the send lease, the live progress record) and every comment call through `toClaude`, so nothing else in `page.js` uses the runtime's own shapes. Another host would need only those few calls.
+- Before anything posts, the page reads fresh: a query or document answered from the browser's cache (`metadata.fromCache`) is refused, and nothing is sent.
+- The send lease is the db's `acquire` on `answers/<round>--lease.send` (holder: the tab; 20 s, renewed before each part, set to 1 s when done). Where `acquire` is missing, the page sends nothing and says to ask Claude in chat (`references/answers.md`).
 - Voice in the desktop app's browser pane: on one visit it wasn't offered; on a later visit the same day the page did get the dictation capability there (its microphone showed active, and the line for a window without voice didn't appear). It wasn't tapped, because the first start asks for consent, so whether voice then works in the pane is not seen.
 
 ## From the capabilities' own docs, not yet seen live
@@ -47,7 +49,11 @@ Seen with 0.4's review fixes on 12 Dec 2026 (the same private artifact, phone wi
 - Dictation isn't offered in Safari, Firefox, the Claude mobile apps, desktop windows other than the main one, older desktop apps, or to viewers outside the artifact's organization. For an editor signed in there, the page shows the microphone dimmed and says where voice works; it can't tell which of these applies.
 
 ## Not yet seen live
+- 0.6's edit records (`<round>--edit.<card>.<visit>.<n>`), one per save: their number and the db's limits on claude.ai are not seen.
+- 0.6's send records (record contract v3, `references/answers.md`): the send itself (`<round>--send.<id>`), written once before anything posts, and per part an attempt (`.<i>.try.<visit>`) written before it posts, a confirmation (`.<i>.ok.<visit>`) after, and a drop (`.drop`); the send lease; a cut-short send that stays after a reload; Send stopping when another device changed an answer or Claude changed the round. Checked with the stand-in (its `acquire` follows the runtime's docs) and with `supersteward.py answered` on saved records, not on claude.ai.
+- Two answers saved, two answers sent, and Accepted in chat and Settled drawn from `entries` and `settled` in the live record: `supersteward.py`'s side is checked in `test_supersteward.py`; not seen on claude.ai.
+- People who can open the page can read the `answers` records (the db follows the artifact's sharing); the page says so under the answers. The exact audience on a shared page is from the docs, not seen.
 - Long answers split into a comment plus replies (`comments.reply` after `sendToClaude`); checked only with the stand-in.
-- Sent 08:14 and Settled on a folded row: they need a real Send, whose first use asks the reviewer to allow comments. Checked with the stand-in, and `supersteward.py answered --status replied` then `sync` checked on a copy of the example.
+- Sent 08:14 and Settled on a folded row: they need a real Send, whose first use asks the reviewer to allow comments. Checked with the stand-in, and `supersteward.py answered --send <id> --status replied` then `sync` checked in `test_supersteward.py`.
 - Picking with Space and Enter, moving between a radio group's options with the arrow keys, and how a screen reader announces the radio group: checked with the stand-in only (the page's frame isn't in the browser pane's accessibility tree).
 - Two tabs saving one card at the same moment, a save on leaving the page right after typing, and a read of the answers that answers after the page stopped waiting: checked with the stand-in (two tabs on one shared db in `check_page.mjs`) and in simulations of the page's own code, not on claude.ai.

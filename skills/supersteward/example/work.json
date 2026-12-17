@@ -61,7 +61,7 @@
     {
      "path": "src/list/motion.ts",
      "line": 12,
-     "label": "easing"
+     "label": "Easing"
     }
    ]
   },
@@ -119,11 +119,20 @@
    },
    "started": "2026-12-04T09:30+00:00",
    "updated": "2026-12-04T11:10+00:00",
-   "summary": "Three header colours, each checked in Light and Dark.",
+   "summary": "Three header colours, as mock-ups in Light. Dark isn’t checked yet.",
    "next": "The colours you pick, in every screen.",
    "checks": {
     "run": 64,
-    "passed": 64
+    "passed": 64,
+    "what": "Unit tests for the theme colours, Light only",
+    "where": "Node 22 on this computer",
+    "rev": "4c1e9b2",
+    "at": "2026-12-04T07:40+00:00",
+    "skipped": "Dark mode; a real phone"
+   },
+   "evidence": {
+    "state": "inferred",
+    "how": "Contrast worked out from the colour values; not seen on a phone"
    }
   },
   {
@@ -194,11 +203,20 @@
    "summary": "Notes edited on two phones at once should both survive. The merge lives in `src/sync/merge.ts`.",
    "checks": {
     "run": 212,
-    "passed": 209
+    "passed": 209,
+    "what": "Unit tests for the sync merge and queue",
+    "where": "Node 22 on this computer",
+    "rev": "9f3e2a1",
+    "at": "2026-12-04T07:55+00:00",
+    "skipped": "Two real phones editing one note at once"
    },
    "findings": {
     "found": 5,
     "fixed": 3
+   },
+   "evidence": {
+    "state": "unverified",
+    "how": "Can’t make it happen on the Simulator; needs a phone log"
    }
   },
   {
@@ -258,7 +276,12 @@
    "summary": "A picture and one line for the empty list, in Light and Dark.",
    "checks": {
     "run": 64,
-    "passed": 64
+    "passed": 64,
+    "what": "Snapshot tests of the empty list, Light and Dark",
+    "where": "iPhone 17 Simulator",
+    "rev": "7d20c4e",
+    "at": "2026-12-04T06:10+00:00",
+    "skipped": "A real phone"
    },
    "findings": {
     "found": 2,
@@ -296,7 +319,11 @@
    "summary": "Supersteward set up for this project: the page, the first films, costs logged per round.",
    "checks": {
     "run": 385,
-    "passed": 385
+    "passed": 385,
+    "what": "Supersteward’s page checks",
+    "where": "Chromium at phone and desktop width",
+    "at": "2026-12-01T10:00+00:00",
+    "skipped": "The claude.ai app itself"
    },
    "findings": {
     "found": 7,

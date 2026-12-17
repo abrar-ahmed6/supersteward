@@ -31,6 +31,8 @@ supersteward.py compare before.mov after.mov --out supersteward/media/x-compare.
 
 Two films side by side at the same height and frame rate; the shorter holds its last frame until the longer ends.
 
+A piece of work can show the same pair as two files (`work … --before media/old.mp4 --after media/new.mp4`, see `progress.md`): make both at one size, from the same steps.
+
 The build makes each film's poster at 0.25 s, or at the card option's `posterAt`. Pick a frame that shows what the film is about; a blank first frame makes a grid of blank tiles.
 
 ## Recording
