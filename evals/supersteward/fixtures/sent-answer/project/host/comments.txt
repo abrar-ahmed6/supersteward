@@ -1,0 +1,6 @@
+Thread t1
+Comment c-s1 (sent to Claude)
+Answers from Supersteward, Round 1 [r1], send s1:
+
+• How a new card arrives in the list [enter]
+  Picked: “Fades and rises”

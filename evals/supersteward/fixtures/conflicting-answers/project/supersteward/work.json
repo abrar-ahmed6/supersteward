@@ -1,0 +1,51 @@
+{
+ "items": [
+  {
+   "id": "list-films",
+   "title": "Film the new list animation",
+   "status": "working",
+   "round": "r1",
+   "who": {
+    "kind": "subagent",
+    "name": "list-films",
+    "agent": "general-purpose"
+   },
+   "model": "Opus 5.5",
+   "effort": "high",
+   "context": 38,
+   "tokens": 182000,
+   "minutes": 41,
+   "note": "Recording the options at real speed.",
+   "started": "2026-12-17T09:20+00:00",
+   "updated": "2026-12-17T10:55+00:00"
+  },
+  {
+   "id": "sync-fix",
+   "title": "Fix the sync bug",
+   "status": "review",
+   "round": "r1",
+   "who": {
+    "kind": "subagent",
+    "name": "sync-fix",
+    "agent": "general-purpose"
+   },
+   "model": "Opus 5.5",
+   "effort": "max",
+   "context": 44,
+   "tokens": 91000,
+   "minutes": 20,
+   "note": "Waiting for the checks to finish.",
+   "started": "2026-12-17T09:30+00:00",
+   "updated": "2026-12-17T10:30+00:00",
+   "checks": {
+    "run": 12,
+    "passed": 12,
+    "what": "Unit tests for the sync merge",
+    "where": "Node 22 on this computer",
+    "rev": "4c1e9b2",
+    "at": "2026-12-17T10:00+00:00",
+    "skipped": "Two real phones"
+   }
+  }
+ ]
+}

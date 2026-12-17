@@ -523,7 +523,7 @@ async function check() {
   // more), Far above past 2x; with a budget, Near budget from 80% and Over budget past it.
   const B = PROGRESS.budgets || {};
   const median = xs => { const v = xs.filter(x => x !== null && x >= 0).sort((a, b) => a - b); if (v.length < 3) return 0; const m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
-  const lvl = (val, usual, budget) => !(val > 0) ? null : budget > 0 ? (val / budget > 1 ? 'very' : val / budget >= 0.8 ? 'high' : null) : !usual ? null : val / usual > 2 ? 'very' : val / usual > 1.3 ? 'high' : null;
+  const lvl = (val, usual, budget) => !(val > 0) ? null : budget > 0 ? (val / budget > 1 + 1e-9 ? 'very' : val / budget >= 0.8 - 1e-9 ? 'high' : null) : !usual ? null : val / usual > 2 ? 'very' : val / usual > 1.3 ? 'high' : null;
   const num = x => (typeof x === 'number' && isFinite(x) ? x : null), at0 = v => { const t = Date.parse(v || ''); return isNaN(t) ? null : t; };
   const roundLevels = (() => {
     const P = COSTS.map(r => (at0(r.started) && at0(r.published) ? (at0(r.published) - at0(r.started)) / 60000 : null));
@@ -1371,7 +1371,7 @@ async function check() {
       const view = await sendView(p, sub), rec = view && view.rec;
       const inMsg = Object.keys(blocksOf(sent));
       const drafts = await p.evaluate(ks => Object.fromEntries(ks.map(k => [k, window.__doc('answers', k)])), cards.map(c => c.key));
-      const okCard = cid => { const e = entOf(rec, cid), c = cards.find(x => x.id === cid), d = c && drafts[c.key]; return !!e && !!d && e.rev === (d.rev || 0) && e.hash === answerHashN(d) && e.hash === answerHashN({ ...e.state, seen: { sig: e.sig } }) && e.card && e.card.title === c.title
+      const okCard = cid => { const e = entOf(rec, cid), c = cards.find(x => x.id === cid), d = c && drafts[c.key]; return !!e && !!d && e.rev === (d.rev || 0) && e.hash === answerHashN(d) && e.hash === answerHashN({ ...e.state, seen: { sig: e.sig } }) && e.card && e.card.title === c.title && (e.card.work || '') === (c.work || '')
         && JSON.stringify(e.card.options.map(o => o.label)) === JSON.stringify(c.options.map(o => o.label || '')) && JSON.stringify(e.card.choices.map(o => o.label)) === JSON.stringify(c.choices.map(o => o.label || '')) && !!d.seen && e.sig === d.seen.sig && e.card.sig === e.sig; };
       const why1 = !rec ? 'no record' : [rec.kind === 'send' && rec.v === 3 ? '' : 'kind/v ' + rec.kind + '/' + rec.v, view.complete && view.total === 1 ? '' : 'parts ' + view.done + '/' + view.total, JSON.stringify(view.threads) === '["t1"]' ? '' : 'thread ' + view.threads.join(),
         ...inMsg.map(cid => (wentIn(view, cid) && okCard(cid) ? '' : cid + ': ' + JSON.stringify((e => e && { rev: e.rev, hash: e.hash, sig: e.sig })(entOf(rec, cid))) + ' vs ' + JSON.stringify((d => d && { rev: d.rev, hash: d.hash, sig: d.seen && d.seen.sig })(drafts[(cards.find(x => x.id === cid) || {}).key])))),
@@ -2200,6 +2200,41 @@ async function check() {
     await p.evaluate(() => { location.hash = '#insights'; }); await p.waitForTimeout(400);
     const ins = await p.evaluate(() => (document.querySelector('#view-insights .sec[data-k="work"]')?.textContent || '').replace(/\s+/g, ' '));
     expect(/Dropped.*reason ?2/.test(ins) && !/Files not merged/.test(ins) && /4 of 18 pieces/.test(ins), at('Insights counts dropped work, never its files, and says what the counts cover (' + JSON.stringify(ins) + ')'));
+  });
+  // Checks tied to a revision: a recorded run against the branch head shows green; once the branch has moved on (the
+  // built/live work data says checksStale), the green ✓ is replaced by "Checked at <rev>; branch has moved on", with
+  // the same words in Details; a stale failing run stays red and says it is stale. Never a hard block.
+  await flow('k-checks-stale', 'all', FRESH_SEED, async (p, at, serve) => {
+    const day = n => new Date(Date.now() - n * 864e5).toISOString();
+    const head = '4c1e9b2' + '0'.repeat(33);
+    const piece = (id, more) => ({ id, title: 'Piece ' + id, status: 'review', updated: day(0.1), who: { kind: 'main', name: 'main' },
+      git: { branch: 'feat', head, exists: true }, ...more });
+    const checks = (rev, passed) => ({ run: 3, passed, what: 'Unit tests', where: 'Node 22', rev, at: day(0.2) });
+    const work = [piece('fresh', { checks: checks('4c1e9b2', 3) }),
+      piece('old', { checks: checks('9f3e2a1', 3), checksStale: true }),
+      piece('old-failed', { checks: checks('9f3e2a1', 1), checksStale: true })];
+    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: 3, rounds: 0 }, weekly: null, budgets: {} } });
+    await p.goto(base + '/?stale=1#work'); await p.waitForTimeout(900);
+    const read = () => p.evaluate(() => Object.fromEntries(['fresh', 'old', 'old-failed'].map(id => {
+      const row = document.querySelector(`#view-work .w[data-id="${id}"]`), chip = row && row.querySelector(':scope > .w-chips .chip.checks');
+      return [id, { chip: chip ? chip.textContent.replace(/\s+/g, ' ').trim() : '', tone: chip ? chip.dataset.tone || '' : '', stale: !!chip && chip.classList.contains('stale'), green: !!chip && !!chip.querySelector('svg use[href="#i-check"]') }];
+    })));
+    let got = await read();
+    expect(got.fresh.chip === '3/3 checks passed' && got.fresh.tone === 'good' && got.fresh.green && !got.fresh.stale, at('checks at the branch head stay green (' + JSON.stringify(got.fresh) + ')'));
+    expect(got.old.chip === 'Checked at 9f3e2a1; branch has moved on' && got.old.tone === 'warn' && got.old.stale && !got.old.green, at('stale green checks drop the ✓ for “Checked at <rev>; branch has moved on” (' + JSON.stringify(got.old) + ')'));
+    expect(got['old-failed'].chip === '2 failed: 1 of 3 checks passed' && got['old-failed'].tone === 'bad', at('a stale failing run stays red, never green (' + JSON.stringify(got['old-failed']) + ')'));
+    await p.evaluate(() => { document.querySelector('#view-work .w[data-id="old"] > details.more').open = true; document.querySelector('#view-work .w[data-id="old-failed"] > details.more').open = true; });
+    const details = await p.evaluate(() => Object.fromEntries(['old', 'old-failed'].map(id => [id, (document.querySelector(`#view-work .w[data-id="${id}"] > details.more .facts`)?.textContent || '').replace(/\s+/g, ' ').trim()])));
+    expect(/Checked at 9f3e2a1; branch has moved on/.test(details.old) && !/Revision 9f3e2a1/.test(details.old), at('Details says the run is stale and at which revision (' + details.old + ')'));
+    expect(/Checked at 9f3e2a1; branch has moved on/.test(details['old-failed']) && /1 of 3 checks passed/.test(details['old-failed']), at('Details keeps the failing tally beside the stale line (' + details['old-failed'] + ')'));
+    // The same fact in a live record from the db, without a republish.
+    const live = piece('live-old', { checks: checks('1111111', 3), checksStale: true });
+    await p.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, round: DATA.round.id, updated: new Date(Date.now() + 1000).toISOString(), seq: (PROGRESS.seq || 0) + 1000,
+      rounds: [], work: [...work, live], totals: { work: 4, rounds: 0 }, weekly: null, budgets: {} });
+    await p.waitForTimeout(500);
+    const liveRow = await p.evaluate(() => { const row = document.querySelector('#view-work .w[data-id="live-old"]'), chip = row && row.querySelector(':scope > .w-chips .chip.checks'); return { chip: chip ? chip.textContent.replace(/\s+/g, ' ').trim() : '', tone: chip ? chip.dataset.tone || '' : '', green: !!chip && !!chip.querySelector('svg use[href="#i-check"]') }; });
+    expect(liveRow.chip === 'Checked at 1111111; branch has moved on' && liveRow.tone === 'warn' && !liveRow.green, at('a live record with checksStale shows the stale state too (' + JSON.stringify(liveRow) + ')'));
+    await p.screenshot({ path: join(out, 'k-checks-stale.png'), fullPage: true });
   });
   // Before and after on a piece of work: two pictures of one size, named in words, that open full screen with nothing to
   // pick or note there, and give focus back to the row even when it was drawn again meanwhile.
