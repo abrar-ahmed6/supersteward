@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased: review round 4 (18 Dec 2026)
+## 0.6.0, review round 4 (18 Dec 2026)
 
 An independent review of round 3 found 19 problems, each now with a check that failed first.
 
@@ -14,8 +14,9 @@ An independent review of round 3 found 19 problems, each now with a check that f
 - **The bar says one thing at a time**, and doesn't call a held answer ready. Its actions can be tapped over 44 px at the screen's edge.
 - **An answer taken back stays taken back**, also when the save before it only half landed, and **a card whose options only changed order** keeps its sent answers (both found in the review of this round).
 - **Focus** stays in Work and in What goes when they are drawn again. The microphone's name says Stop while it listens. A film that can't load says so. New shows on an unseen card that holds only a note.
+- **GitHub runs the checks.** Every pull request and every push to `main` tests `supersteward.py`, then builds the example and tests its page in Chromium (`.github/workflows/check.yml`).
 
-## Unreleased: figures you can trust (18 Dec 2026)
+## 0.6.0, figures you can trust (18 Dec 2026)
 
 - **Costs read from the transcript.** `cost … transcript` reads what Claude Code kept of every call, for the session and its agents: each API message once (it is written once for each block of an answer), in new tokens, with the API list price from a dated table (`scripts/prices.json`). A task notification's `total_tokens` turned out to be the agent's last request only; `references/costs.md` says so.
 - **The same agent logged twice counts once.** `cost … agent --id` updates its entry, and the same figures under the same name are kept once. An agent logged by name, without its id, can't be matched to its transcript later. Each figure says where it was read.
@@ -31,7 +32,7 @@ An independent review of round 3 found 19 problems, each now with a check that f
 - **What another host must offer** is written down (`references/hosts.md`). None is built yet.
 - **`AGENTS.md`** for agents working on this repository.
 
-## Unreleased: the UX round (the owner's notes on 0.5, 13 Dec 2026)
+## 0.6.0, the UX round (the owner's notes on 0.5, 13 Dec 2026)
 
 Built on 0.6 round 2; the send, save and recovery logic is unchanged.
 
@@ -49,7 +50,7 @@ Built on 0.6 round 2; the send, save and recovery logic is unchanged.
 - **The rail.** On a window 1100 px wide or more, a column on the left lists every decision with its glyph; a click goes to it, and the one in view is marked.
 - **Sentence case** everywhere the page writes. `supersteward.py build` refuses a title, label, choice, link or code label that starts lowercase or with its own letter ("A: …"), and warns on Title Case and on Work titles; `answered` and `sync` never check it.
 
-## 0.6.0, "trust" (unreleased)
+## 0.6.0, "trust" (13 Dec 2026)
 
 When the reviewer leaves the page, Claude has exactly the decisions they meant, and the page has told them the truth about it.
 

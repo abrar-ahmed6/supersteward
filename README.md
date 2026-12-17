@@ -158,7 +158,9 @@ python3 skills/supersteward/scripts/supersteward.py build /tmp/supersteward-exam
 node skills/supersteward/scripts/check_page.mjs /tmp/supersteward-example --serve
 ```
 
-That serves the page at http://127.0.0.1:8765 with a stand-in for claude.ai; what it would send to Claude prints in the terminal. Without `--serve`, the same script tests the page in eleven setups (two tabs on one page among them) and 78 flows that follow answers from start to end (a send cut short or uncertain, two tabs or devices at once, a card Claude changed, a newer round, and the round trip through `supersteward.py`), measures its geometry (icons centred on their lines, one gutter per row, columns of numbers, the type and corner scales) and saves screenshots.
+That serves the page at http://127.0.0.1:8765 with a stand-in for claude.ai; what it would send to Claude prints in the terminal. Without `--serve`, the same script tests the page in eleven setups (two tabs on one page among them) and in more than a hundred flows that follow answers from start to end (a send cut short or uncertain, two tabs or devices at once, a card Claude changed, a newer round, and the round trip through `supersteward.py`), measures its geometry (icons centred on their lines, one gutter per row, columns of numbers, the type and corner scales) and saves screenshots.
+
+GitHub runs the same checks on every pull request and every push to `main` (`.github/workflows/check.yml`): it tests `supersteward.py`, makes the example, builds it and tests the page in Chromium. The screenshots are kept with each run for two weeks.
 
 ## What's inside
 
