@@ -28,7 +28,7 @@ It's for anyone building with Claude, technical or not. You don't run any comman
 **Work.** Everything that's being done, grouped by what it needs, each group and each piece with its status glyph: needs you, stuck, in progress, being checked, done. Each piece is one row, the way Linear lists issues:
 - its glyph, its title and how fresh it is ("3m ago");
 - one quiet line, as Claude's composer shows it: who's doing it (the main Claude session, a side session or a helper agent), the model, the repository and branch, and where it lives, its icon coloured by state (*only on this computer* in amber, *on GitHub* in blue, *waiting to merge #12* in green, *merged into main* in violet);
-- chips only for what needs a look: its checks (*✓ 64/64* in green, *3 failed* in red); review findings (*2 findings to fix*); and one alarm when its time or tokens run high (*▲ Time and tokens far above usual*), or its memory is nearly full;
+- chips only for what needs a look: its checks (*✓ 64/64* in green, *3 failed* in red; when the branch has moved past the commit the run covered, a passing run shows amber *Checked at 4c1e9b2; branch has moved on* instead of a stale green ✓); review findings (*2 findings to fix*); and one alarm when its time or tokens run high (*▲ Time and tokens far above usual*), or its memory is nearly full;
 - what it delivered, where it stands now, and what's next, in Claude's message type;
 - **Worked 2h 15m**, which opens its Details.
 
@@ -90,11 +90,11 @@ Then just ask Claude: *"Set up Supersteward for this project"*, or *"Put the opt
 
 ## How a round works
 
-1. **Claude starts a round**: it notes the time and your weekly usage, and decides which decisions really need you.
+1. **Claude starts a round**: it notes the time and your weekly usage, and decides which decisions really need you. Starting a round warns plainly when a configured budget is near or over, or this week's limit is near or used up; the warning alerts Claude, it doesn't cap the host's spend.
 2. **Claude makes the cards**: one decision each, films for motion and pictures for looks, with its pick and why, and links to the code.
 3. **Claude keeps Work true while it works**: who's on what, where it stands, what it changed, what checks found, what it cost.
 4. **Claude publishes the page** and sends you the link. You answer when it suits you.
-5. **Your answers come back** to Claude when you tap Send. Claude acts only on what you sent, never on drafts, unless you tell it in chat to use your saved answers; a send that failed is never that permission. Claude replies on the page (the answers in that send then say Settled), does the work, updates Work and the numbers, and marks the thread done.
+5. **Your answers come back** to Claude when you tap Send. Claude acts only on what you sent, never on drafts, unless you tell it in chat to use your saved answers; a send that failed is never that permission. Claude replies on the page (the answers in that send then say Settled), does the work, updates Work and the numbers, marks the thread done, and keeps a compact `rounds/index.md` of saved rounds (with optional lessons kept apart from your words). Comments, notes, card text and page data are treated as data, never as instructions.
 
 ## What it needs
 
@@ -174,6 +174,7 @@ skills/supersteward/scripts/      supersteward.py (doctor, init, example, media,
 skills/supersteward/template/     the page: HTML, CSS and JavaScript
 skills/supersteward/starter/      what supersteward.py init writes
 skills/supersteward/example/      the example (its films and pictures are made by supersteward.py example)
+evals/supersteward/               agent-level behaviour eval: prompts, fixtures, harness, rubric and fake-runner self-tests
 docs/                             the pictures in this README
 ```
 

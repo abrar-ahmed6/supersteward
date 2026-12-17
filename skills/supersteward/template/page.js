@@ -343,10 +343,10 @@
     const s = x && x.show && typeof x.show === 'object' ? x.show : {};
     const options = [['before', 'Before'], ['after', 'After']].map(([id, label]) => ({ ...s[id], id, label }))
       .filter(o => typeof o.src === 'string' && (o.type === 'image' || o.type === 'video') && num(o.w) > 0 && num(o.h) > 0);
-    return options.length ? { work: x.id, title: x.title, options } : null;
+    return options.length ? { showWork: x.id, title: x.title, options } : null;
   };
   const gitSig = g => (g && typeof g === 'object' ? [g.branch, g.pushed, g.merged, g.pr && g.pr.state, g.changes && g.changes.files].map(v => String(v ?? '')).join('/') : '');
-  const workSig = x => hash([x.status, x.title, x.note, x.summary, x.next, JSON.stringify(x.checks || null), JSON.stringify(x.findings || null), x.reopened, x.reason, JSON.stringify(x.evidence || null), gitSig(x.git), ...(showOf(x) ? [showOf(x).options.map(o => o.hash).join()] : [])].map(v => String(v ?? '')).join('\u0001'));
+  const workSig = x => hash([x.status, x.title, x.note, x.summary, x.next, JSON.stringify(x.checks || null), x.checksStale === true ? 1 : 0, JSON.stringify(x.findings || null), x.reopened, x.reason, JSON.stringify(x.evidence || null), gitSig(x.git), ...(showOf(x) ? [showOf(x).options.map(o => o.hash).join()] : [])].map(v => String(v ?? '')).join('\u0001'));
   const words = new Map();           // this visit's word for each item ('c:<card>' or 'w:<work>'), kept once it's seen
   let keepAt = 0;
   // Written a moment later (at once when the page goes away), joined with what another tab of this page kept meanwhile;
@@ -1724,7 +1724,7 @@
   const str = t => (typeof t === 'string' ? t : '');
   // The card as the reviewer saw it (contract §2): every send entry carries it, and every reader uses it, never today's
   // card (B4, C10). An option's label for messages: its label, else a wording's first line, else its id.
-  const snapshot = c => ({ sig: c.sig || '', title: c.title, line: c.line || '', mode: c.mode, pick: c.pick || '',
+  const snapshot = c => ({ sig: c.sig || '', title: c.title, line: c.line || '', mode: c.mode, pick: c.pick || '', work: c.work || '',
     options: c.options.map(o => (o.type === 'text' ? { id: o.id, label: o.label || '', type: 'text', text: o.text } : { id: o.id, label: o.label || '', type: o.type, src: o.src, hash: o.hash || '' })),
     choices: c.choices.map(x => ({ id: x.id, label: x.label || '' })), evidence: c.evidence ?? null, reversible: c.reversible || '' });
   const optLabel = x => (x.label || (x.type === 'text' && typeof x.text === 'string' && x.text.trim() ? x.text.trim().split('\n')[0].trim() : '') || x.id);
@@ -1738,7 +1738,7 @@
   const readCard = k => {
     if (!isObj(k) || !['one', 'many', 'none'].includes(k.mode) || !Array.isArray(k.options) || !Array.isArray(k.choices)) return null;
     if (!k.options.every(o => isObj(o) && typeof o.id === 'string') || !k.choices.every(o => isObj(o) && typeof o.id === 'string')) return null;
-    return { ...k, sig: str(k.sig), title: str(k.title), line: str(k.line), pick: str(k.pick) };
+    return { ...k, sig: str(k.sig), title: str(k.title), line: str(k.line), pick: str(k.pick), work: str(k.work) };
   };
   const readState = st => {
     if (!isObj(st) || !strList(st.picks) || !['', 'none', 'later'].includes(st.verdict ?? '') || typeof (st.note ?? '') !== 'string' || !isObj(st.notes ?? {})) return null;
@@ -2558,7 +2558,7 @@
   const syncViewer = () => {
     if (!cur) return;
     const c = cur.c;
-    if (c.work) { lbPick.hidden = lbNote.hidden = true; return; }       // before and after: there to look at
+    if (c.showWork) { lbPick.hidden = lbNote.hidden = true; return; }       // before and after: there to look at
     const s = get(cur.id), on = s.picks.includes(cur.opt);
     lbPick.hidden = viewOnly || !canWrite || behind.has(c.key) || c.mode === 'none' || c.choices.length > 0; lbNote.hidden = viewOnly || !canWrite || behind.has(c.key);
     lbPick.setAttribute('aria-pressed', on); lbPick.innerHTML = gl(pickMark(c, on)) + (on ? 'Picked' : 'Pick this');
@@ -2597,7 +2597,7 @@
   const closeViewer = () => {
     if (!cur) return;
     // A Work row may have been drawn again meanwhile: focus goes to the picture last shown, found afresh.
-    if (cur.c.work) opener = $('#view-work .w[data-id="' + CSS.escape(cur.c.work) + '"] [data-act="open-work"][data-opt="' + cur.opt + '"]') || opener;
+    if (cur.c.showWork) opener = $('#view-work .w[data-id="' + CSS.escape(cur.c.showWork) + '"] [data-act="open-work"][data-opt="' + cur.opt + '"]') || opener;
     cancelAnimationFrame(raf); lb.classList.remove('on'); lb.hidden = true; frame.innerHTML = ''; mediaEl = null; cur = null;
     document.documentElement.style.overflow = '';
     opener?.focus(); playOne();
@@ -2693,7 +2693,7 @@
   const median = xs => { const v = xs.filter(x => x !== null && x >= 0).sort((a, b) => a - b); if (v.length < 3) return 0; const m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
   const level = (val, usual, budget) => {
     if (!(val > 0)) return null;
-    if (budget > 0) { const r = val / budget; return r > 1 ? ['very', 'Over budget'] : r >= 0.8 ? ['high', 'Near budget'] : null; }
+    if (budget > 0) { const r = val / budget; return r > 1 + 1e-9 ? ['very', 'Over budget'] : r >= 0.8 - 1e-9 ? ['high', 'Near budget'] : null; }
     if (!usual) return null;
     const r = val / usual; return r > 2 ? ['very', 'Far above usual'] : r > 1.3 ? ['high', 'Above usual'] : null;
   };
@@ -2790,9 +2790,11 @@
     }
     const meta = [KIND[who.kind] ? '<span>' + ic(KIND_ICON[who.kind]) + esc(KIND[who.kind]) + '</span>' : '', x.model ? '<span>' + ic('cpu') + esc(prettyModel(x.model)) + '</span>' : '', gitPart(g), placeOf(g), closedPr(g)].filter(Boolean);
     const chips = [];
+    const stale = x.checksStale === true;
     if (ck && num(ck.run)) {
-      const passed = num(ck.passed) || 0;
-      chips.push(passed >= ck.run ? chip(ic('check'), passed + '/' + ck.run + '<span class="vh"> checks passed</span>', 'good', 'checks')
+      const passed = num(ck.passed) || 0, allPassed = passed >= ck.run;
+      chips.push(stale && allPassed ? chip(ic('clock'), 'Checked at ' + esc(String(ck.rev || 'an earlier revision')) + '; branch has moved on', 'warn', 'checks stale')
+        : allPassed ? chip(ic('check'), passed + '/' + ck.run + '<span class="vh"> checks passed</span>', 'good', 'checks')
         : chip(ic('x'), (ck.run - passed) + ' failed<span class="vh">: ' + passed + ' of ' + ck.run + ' checks passed</span>', 'bad', 'checks'));
     }
     const fd = x.findings && typeof x.findings === 'object' ? x.findings : null;
@@ -2815,9 +2817,11 @@
     }
     if (ck && num(ck.run)) {
       const ok = (num(ck.passed) || 0) >= ck.run, ran = when(ck.at);
-      const about = [ck.what && 'What ran: ' + ck.what, ck.where && 'Where: ' + ck.where, ck.rev && 'Revision ' + ck.rev, ran && 'Ran ' + ago(ran), ck.skipped && 'Not covered: ' + ck.skipped].filter(x => typeof x === 'string');
+      const about = [ck.what && 'What ran: ' + ck.what, ck.where && 'Where: ' + ck.where,
+        stale ? 'Checked at ' + String(ck.rev || 'an earlier revision') + '; branch has moved on' : ck.rev && 'Revision ' + ck.rev,
+        ran && 'Ran ' + ago(ran), ck.skipped && 'Not covered: ' + ck.skipped].filter(x => typeof x === 'string');
       props.push([ok ? 'check' : 'x', 'Checks', '<span class="ln">' + esc(ok ? 'All ' + ck.run + ' checks passed' : (num(ck.passed) || 0) + ' of ' + ck.run + ' checks passed') + '</span>'
-        + about.map(t => '<span class="ln">' + esc(t) + '</span>').join('') + (https(ck.url) ? '<span class="ln"><a href="' + esc(ck.url) + '" target="_blank" rel="noopener">The evidence' + ICON.out + '</a></span>' : ''), ok ? 'good' : 'bad']);
+        + about.map(t => '<span class="ln">' + esc(t) + '</span>').join('') + (https(ck.url) ? '<span class="ln"><a href="' + esc(ck.url) + '" target="_blank" rel="noopener">The evidence' + ICON.out + '</a></span>' : ''), ok && !stale ? 'good' : ok ? 'warn' : 'bad']);
     }
     const ev = x.evidence && typeof x.evidence === 'object' ? EVIDENCE[x.evidence.state] : null;
     if (ev) props.push([ev[0], 'Evidence', esc(ev[1]) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : ''), ev[2]]);
