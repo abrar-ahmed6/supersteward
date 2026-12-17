@@ -594,6 +594,17 @@
   const REVERSIBLE = { easy: 'Easy to change later', hard: 'Hard to undo' };
   const choiceBtn = (c, x, on, i) => '<button type="button" class="btn opt" data-act="choose" data-choice="' + esc(x.id) + '"' + (c.mode === 'none' ? '' : ' role="' + pickRole(c) + '" aria-checked="' + on + '"' + stop(c, x.id))
     + (c.mode === 'none' || !canEdit(c.key) ? ' disabled' : '') + '>' + kbd(i) + '<span class="l">' + esc(x.label) + '</span></button>';
+  // Where a card stands, under its title: its place among the cards with something to pick ("2 of 5", "Decision 2 of 5"
+  // to a screen reader; on a wide window the rail says it instead), and on a many-pick card how many are picked, kept
+  // up by showAnswer. Nothing on a card with nothing to pick, and no place when there is only one.
+  const picksWord = (c, s) => validPicks(c, s).length + ' of ' + optsOf(c).length + ' picked';
+  const posLine = (c, s) => {
+    if (!pickable(c)) return '';
+    const asks = DATA.cards.filter(pickable), many = c.mode === 'many', at = asks.length > 1;
+    if (!at && !many) return '';
+    return '<p class="dec-pos">' + (at ? '<span class="at"><span class="vh">Decision </span>' + (asks.indexOf(c) + 1) + ' of ' + asks.length + (many ? '<span class="vh">, </span>' : '') + '</span>' : '')
+      + (at && many ? '<span class="sep" aria-hidden="true"> · </span>' : '') + (many ? '<span class="picked">' + picksWord(c, s) + '</span>' : '') + '</p>';
+  };
   // The control that folds an open card (or an opened finished task) again: named Fold, described by the title.
   const foldUp = (act, ctl, by, shown) => '<button type="button" class="fold-up" data-act="' + act + '" aria-expanded="true" aria-controls="' + ctl + '" aria-label="Fold" aria-describedby="' + by + '" title="Fold"' + (shown ? '' : ' hidden') + '>' + ICON.chev + '</button>';
   // Where a card stands, as its glyph shows it: open, a draft, sent, settled, left for later, or changed since answered.
@@ -618,6 +629,7 @@
       + '<div class="dec-body" id="body-' + k + '">'
       + '<h2 class="title" tabindex="-1">' + gl(st) + '<span class="tt"><span id="t-' + k + '">' + esc(c.title) + '</span><span class="vh st-word"></span>' + cardMark(c) + '</span></h2>'
       + foldUp('fold', 'body-' + k, 't-' + k)
+      + posLine(c, s)
       // `from` quotes the reviewer: their words exactly as written, never formatted.
       + (c.from ? '<p class="from">' + ic('note') + '<span>' + esc(c.from) + '</span></p>' : '')
       + (c.line ? '<div class="line md">' + md(c.line) + '</div>' : '') + (c.live ? '<p class="live-note">' + mdLine(c.live) + '</p>' : '')
@@ -674,7 +686,7 @@
     unwatchSeen(views.review);
     // Who can read the answers is said before anything is written (T8).
     views.review.innerHTML = DATA.cards.length ? '<p class="audience">' + ic('user') + '<span>People who can open this page can read your saved answers.</span></p>' + DATA.cards.map(card).join('')
-      : '<p class="empty">When Claude adds decisions, open this page again to see them.</p>';     // the top line says there are none (E2)
+      : '<div class="empty"><h2>Nothing to decide yet</h2><p>When Claude adds decisions, open this page again to see them.</p></div>';     // the top line says there are none (E2)
     $$('#view-review .new').forEach(m => { m.hidden = true; });       // shown once the saved answers say the card has none
     watchSeen(views.review);
     growAll($$('#view-review .note textarea'));
@@ -737,8 +749,12 @@
     if (view === 'work') renderWork();
     bar.dataset.away = view === 'review' ? '' : '1'; renderBar();
     placePill(!!was && was !== view);
-    // The new tab's content fades in (120 ms, opacity only); the tab left goes at once.
-    if (was && was !== view && !reduce.matches) { const el = views[view]; el.classList.remove('fade'); el.getBoundingClientRect(); el.classList.add('fade'); }
+    // The new tab's content fades in from 8 px toward where the reviewer is going (the tabs' order); the tab left goes
+    // at once.
+    if (was && was !== view && !reduce.matches) {
+      const el = views[view], order = $$('.tabs a').map(a => a.getAttribute('href'));
+      el.classList.remove('fade'); el.dataset.from = order.indexOf('#' + view) < order.indexOf('#' + was) ? 'prev' : 'next'; el.getBoundingClientRect(); el.classList.add('fade');
+    }
   };
   addEventListener('hashchange', route);
   views.review.parentElement.addEventListener('animationend', ev => { if (ev.target.classList.contains('view')) ev.target.classList.remove('fade'); });
@@ -1257,6 +1273,7 @@
       if (pb && o) { pb.disabled = !canEdit(key); pb.setAttribute('aria-checked', on); setGlyph($('.g', pb), pickMark(c, on)); pb.lastElementChild.textContent = on ? 'Picked' : 'Pick'; }
     });
     $$('[role="radiogroup"]', el).forEach(g => rove(g));
+    const pk = $('.dec-pos > .picked', el); if (pk) pk.textContent = picksWord(c, s);
     $$('[data-act="verdict"]', el).forEach(x => { const on = s.verdict === x.dataset.v; x.disabled = !canEdit(key); x.setAttribute('aria-pressed', on); setGlyph($('.g', x), on ? x.dataset.v + '-on' : x.dataset.v); });
     syncVNote(key);
     const nt = $('.dec-body > .note textarea', el);
@@ -1496,11 +1513,44 @@
     const a = document.activeElement;
     return (a && a !== document.body && el.contains(a)) || (busy && !!micTa && el.contains(micTa)) || [...runs.keys()].some(b => el.contains(b)) || $$('.tidy', el).some(p => !p.hidden);
   };
+  // A card on screen folds and opens with a glide (180 ms), once the saved answers have settled in (as glyphs move): its
+  // height and padding go from one state's to the other's, and page.css cuts what doesn't fit yet. Folding, the body is
+  // inert at once (no focus, nothing read), fades, and is hidden at the end, while the folded row comes in over the
+  // card's top; opening, the folded row goes at once and the body shows from the top down. At the start nothing has
+  // moved, so keepPlace() holds what's on screen as before. Off screen, in a hidden tab or with Reduce Motion a card
+  // changes at once. Turned again while it glides, it glides on from where it is.
+  const GLIDE = 180, GLIDE_EASE = 'cubic-bezier(.31,.94,.34,1)', glides = new WeakMap(), gliding = new Set();     // page.css --ease
+  // The page's scroll anchoring stays out of it while a card glides (from before it measures), so the card's top holds.
+  const anchorOff = (el, on) => { if (on) gliding.add(el); else gliding.delete(el); document.documentElement.toggleAttribute('data-glide', gliding.size > 0); };
   const setFold = (el, on) => {
     const c = itemsById.get(el.dataset.item); if (!c) return;
+    const fold = $('.fold', el), body = $('.dec-body', el), run = glides.get(el), was = el.hasAttribute('data-folded');
+    if (run && was === on) { if (on) syncFold(c.key); return; }      // already gliding there
+    const r = was !== on && (glyphsMove || run) && !reduce.matches && typeof el.animate === 'function' ? el.getBoundingClientRect() : null;
+    const glide = !!r && r.height > 0 && r.bottom > 0 && r.top < innerHeight;
+    const cs = getComputedStyle(el), from = glide ? [r.height + 'px', cs.paddingTop, cs.paddingBottom] : null;     // as drawn now, mid-glide too
+    if (run) run.stop();
+    if (glide) anchorOff(el, true);
     el.toggleAttribute('data-folded', on);
-    $('.dec-body', el).hidden = on; $('.fold', el).hidden = !on;
+    body.hidden = on; fold.hidden = !on;
     $('.fold button', el).setAttribute('aria-expanded', !on);
+    if (glide) {
+      if (!on) growAll($$('textarea', body));    // the open height counts each note's own height
+      const to = [el.getBoundingClientRect().height + 'px', cs.paddingTop, cs.paddingBottom], opt = { duration: GLIDE, easing: GLIDE_EASE, fill: 'both' };
+      const anims = [el.animate({ height: [from[0], to[0]], paddingTop: [from[1], to[1]], paddingBottom: [from[2], to[2]] }, opt)];
+      if (on) {
+        fold.style.top = to[1]; body.hidden = false; body.inert = true;
+        anims.push(fold.animate([{ opacity: 0 }, { opacity: 0, offset: 0.4 }, { opacity: 1 }], opt), body.animate([{ opacity: 1 }, { opacity: 0, offset: 0.5 }, { opacity: 0 }], opt));
+      }
+      el.dataset.glide = '';
+      const g = { stop: () => {
+        if (glides.get(el) !== g) return;
+        glides.delete(el); el.removeAttribute('data-glide'); fold.style.top = ''; body.inert = false; body.hidden = el.hasAttribute('data-folded');
+        anims.forEach(a => a.cancel()); anchorOff(el, false);
+      } };
+      glides.set(el, g);
+      anims[0].finished.then(g.stop, g.stop);      // ended, or cancelled from outside: either way it settles
+    }
     if (on) syncFold(c.key);
   };
   // Folds the answered cards the reviewer has left. One still in sight stays open, so nothing moves under them, unless
@@ -2920,7 +2970,7 @@
     // Dropped: stopped for good, kept with the reason, so what was tried isn't tried again.
     const dropped = items.filter(x => x.status === 'dropped').sort(byTime);
     if (dropped.length) html += '<section class="group" data-group="dropped"><h2>' + gl('dropped') + '<span class="st-lbl" data-tone="neutral">Dropped</span> <span class="n">' + dropped.length + '</span></h2><ol class="rows">' + dropped.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
-    if (!items.length) html += '<p class="empty">No tasks recorded yet.</p>';
+    if (!items.length) html += '<div class="empty"><h2>No tasks recorded yet</h2><p>When Claude starts a piece of work, it shows here with where it stands.</p></div>';
     // The live record has room for so many pieces: what it leaves out is said, never silently cut.
     const all = totalOf('work', items.length);
     if (all > items.length) html += '<p class="note-line">Showing ' + items.length + ' of ' + all + ' pieces of work: what isn’t finished, then the latest finished.</p>';

@@ -463,7 +463,7 @@ function measure({ tab, scale, radii, phone }) {
   // 'ti' the first character after its icon, 'i' the first thing drawn, an icon or a character, 'b' the block's own
   // edge). In a decision and a piece of work that place is the title's words: only the status glyph hangs left of it.
   const EDGES = {
-    review: { 'a decision': ['#view-review > .dec', [[':scope > .dec-body > h2.title .tt', 't'], [':scope > .dec-body > .from', 'i'], [':scope > .dec-body > .line', 'b'], [':scope > .dec-body > .live-note', 't'],
+    review: { 'a decision': ['#view-review > .dec', [[':scope > .dec-body > h2.title .tt', 't'], [':scope > .dec-body > .dec-pos', 't'], [':scope > .dec-body > .from', 'i'], [':scope > .dec-body > .line', 'b'], [':scope > .dec-body > .live-note', 't'],
       [':scope > .dec-body > .claude-meta', 'i'], [':scope > .dec-body > .opts', 'b'], [':scope > .dec-body > .choices', 'b'], [':scope > .dec-body > .claude', 'b'], [':scope > .dec-body > :is(.changed, .elsewhere, .conflict)', 'b'],
       [':scope > .dec-body > .verdicts > .opt[data-v="none"]', 'b'], [':scope > .dec-body > .verdicts > .opt[data-v="later"]', 'b'], [':scope > .dec-body > .verdicts > .v-note', 't'], [':scope > .dec-body > .note > .field', 'b'],
       [':scope > .dec-body > details.more > summary', 'i'], [':scope > .fold .fold-t', 't']]] },
@@ -1988,9 +1988,21 @@ async function check() {
       expect(/^No decisions in this round\.?$/.test(top) && /open this page again/.test(rv) && await p.locator('#sendbar').isHidden() && !(await sideways(p)),
         at('Review in an empty project says there are no decisions, offers nothing to send, and fits (' + JSON.stringify([top, rv]) + ')'));
       await p.screenshot({ path: join(out, 'e3-empty-review.png') });
+      // F62: every empty state is laid out one way: what is missing as a heading (16 px, 600, in ink), then what comes
+      // next under it (15 px in the second ink, 4 px below), at the top of its tab, and nothing to press.
+      const emptyOf = v => p.evaluate(v => {
+        const view = document.getElementById('view-' + v), e = view && view.querySelector('.empty'); if (!e) return null;
+        const h = e.firstElementChild, t = h && h.nextElementSibling, cs = x => getComputedStyle(x), probe = c => { const i = document.createElement('i'); i.style.color = 'var(' + c + ')'; document.body.append(i); const r = getComputedStyle(i).color; i.remove(); return r; };
+        return { kids: e.children.length, tag: h ? h.tagName : '', head: h ? h.textContent.trim() : '', text: t ? t.textContent.trim() : '', h: h ? [cs(h).fontSize, cs(h).lineHeight, cs(h).fontWeight, cs(h).color === probe('--ink')].join(' ') : '',
+          t: t ? [cs(t).fontSize, cs(t).lineHeight, cs(t).fontWeight, cs(t).color === probe('--ink-2')].join(' ') : '', gap: h && t ? Math.round((t.getBoundingClientRect().top - h.getBoundingClientRect().bottom) * 10) / 10 : null,
+          top: Math.round((e.getBoundingClientRect().top - view.getBoundingClientRect().top) * 10) / 10, acts: e.querySelectorAll('button, a, input, select, textarea').length };
+      }, v);
+      const eRev = await emptyOf('review');
       await p.evaluate(() => { location.hash = '#work'; }); await p.waitForTimeout(400);
-      const wk = ((await p.locator('#view-work .empty').textContent().catch(() => '')) || '').trim();
-      expect(wk === 'No tasks recorded yet.' && await p.locator('#view-work .w').count() === 0 && !(await sideways(p)), at('Work in an empty project says no tasks are recorded yet (' + JSON.stringify(wk) + ')'));
+      const eWork = await emptyOf('work'), wk = eWork ? eWork.head : '';
+      expect(/^No tasks recorded yet$/.test(wk) && !!eWork.text && await p.locator('#view-work .w').count() === 0 && !(await sideways(p)), at('Work in an empty project says no tasks are recorded yet, and what comes next (' + JSON.stringify(eWork) + ')'));
+      const ruled = e => !!e && e.kids === 2 && e.tag === 'H2' && !!e.head && !!e.text && e.h === '16px 22px 600 true' && e.t === '15px 22px 400 true' && e.gap === 4 && e.top === 0 && e.acts === 0;
+      expect(ruled(eRev) && ruled(eWork), at('F62: empty states share one layout: a heading (16 px, 600), then what comes next 4 px under it (15 px), at the top of the tab, nothing to press (' + JSON.stringify([eRev, eWork]) + ')'));
       expect(((await p.locator('#n-review').textContent()) || '') === '' && ((await p.locator('#n-work').textContent()) || '') === '', at('an empty project counts nothing on its tabs'));
     } catch (e) { problems.push(at('stopped part-way: ' + String(e && e.message || e).split('\n').slice(0, 3).join(' / '))); await p.screenshot({ path: join(out, 'e3-empty-stopped.png') }).catch(() => {}); }
     await ctx.close().catch(() => {});
@@ -4209,7 +4221,7 @@ async function check() {
           for (const dec of document.querySelectorAll('#view-review > .dec:not([data-folded])')) {
             const body = dec.querySelector(':scope > .dec-body'), t = firstChar(body.querySelector(':scope > h2.title .tt')), g = body.querySelector(':scope > h2.title > svg.g'); if (!t) continue;
             const xs = [], add = (k, x) => { if (isFinite(x)) xs.push([k, Math.round((x - t.left) * 10) / 10]); };
-            for (const [k, s, how] of [['description', ':scope > .line', 'b'], ['from', ':scope > .from', 'i'], ['live', ':scope > .live-note', 'b'], ['evidence', ':scope > .claude-meta', 'i'], ['options', ':scope > .opts', 'b'],
+            for (const [k, s, how] of [['description', ':scope > .line', 'b'], ['where it stands', ':scope > .dec-pos', 'i'], ['from', ':scope > .from', 'i'], ['live', ':scope > .live-note', 'b'], ['evidence', ':scope > .claude-meta', 'i'], ['options', ':scope > .opts', 'b'],
               ['choices', ':scope > .choices', 'b'], ['Claude suggests', ':scope > .claude', 'b'], ['changed', ':scope > :is(.changed, .elsewhere, .conflict)', 'b'], ['None of these', ':scope > .verdicts > .opt[data-v="none"]', 'b'],
               ['Decide later', ':scope > .verdicts > .opt[data-v="later"]', 'b'], ['what was chosen', ':scope > .verdicts > .v-note', 'i'], ['note box', ':scope > .note > .field', 'b'], ['Details', ':scope > details.more > summary', 'i']]) {
               for (const el of body.querySelectorAll(s)) if (vis(el)) add(k, how === 'b' ? el.getBoundingClientRect().left : ink(el));
@@ -4381,6 +4393,158 @@ async function check() {
         expect(!(await folded(p, fc)) && await fb.isVisible(), at('opened again, the control is back'));
         await fb.focus(); await p.keyboard.press('Enter'); await p.waitForTimeout(300);
         expect(await folded(p, fc) && await p.evaluate(k => document.activeElement === document.querySelector(`#item-${k} .fold button`), fc.key), at('Enter on the control folds the card too'));
+      });
+
+      // F15. The fold glides (160 to 200 ms) on screen: stopped half-way, the card is between its two heights and its top
+      // hasn't moved; the part going away is out of reach (hidden or inert), the part coming is there, with focus. Once
+      // it ends, the part that went is hidden and nothing is left inert. Read off the page's own animations, stopped and
+      // stepped by hand, so a busy machine can't change what is measured. With Reduce Motion it changes at once.
+      const GLIDE_STEP = async (act, toFolded, key) => {
+        const el = document.getElementById('item-' + key), fold = el.querySelector(':scope > .fold'), body = el.querySelector(':scope > .dec-body');
+        const shown = x => !x.hidden && x.getClientRects().length > 0, reached = x => shown(x) && !x.closest('[inert]') && !x.closest('[aria-hidden="true"]');
+        const glideOf = () => el.getAnimations().find(a => ['height', 'max-height', 'grid-template-rows'].includes(a.transitionProperty) || (!!a.effect && a.effect.getKeyframes().some(k => 'height' in k || 'maxHeight' in k || 'gridTemplateRows' in k)));
+        const b0 = el.getBoundingClientRect(), going = toFolded ? body : fold, coming = toFolded ? fold : body;
+        ({ open: () => fold.querySelector('button').click(), shut: () => body.querySelector(':scope > .fold-up').click() })[act]();
+        const a = glideOf(), r = { glide: !!a, ms: a ? Math.round(a.effect.getComputedTiming().duration) : 0, from: Math.round(b0.height) };
+        r.focus = document.activeElement === (toFolded ? fold.querySelector('button') : body.querySelector(':scope > h2.title'));
+        r.going = !reached(going); r.coming = reached(coming);
+        if (a) {
+          const all = el.getAnimations({ subtree: true }); all.forEach(x => x.pause()); all.forEach(x => { x.currentTime = r.ms / 2; });
+          const m = el.getBoundingClientRect(); r.mid = Math.round(m.height); r.midTop = Math.round((m.top - b0.top) * 10) / 10;
+          el.getAnimations({ subtree: true }).forEach(x => x.finish()); await new Promise(res => setTimeout(res, 60));
+        }
+        const e = el.getBoundingClientRect();
+        return Object.assign(r, { to: Math.round(e.height), top: Math.round((e.top - b0.top) * 10) / 10, folded: el.hasAttribute('data-folded'), gone: !shown(going), here: reached(coming), clean: !el.inert && !el.querySelector('[inert]') });
+      };
+      await part('fold glide', async () => {
+        const fc = ck || vk; if (!fc) throw new Error('no card to answer');
+        if (!(await folded(p, fc))) { await p.locator(`${sel(fc)} > .dec-body > .fold-up`).click(); await p.waitForTimeout(400); }
+        await p.locator(`${sel(fc)} > .fold button`).scrollIntoViewIfNeeded(); await p.waitForTimeout(300);
+        const g = await p.evaluate(async ({ src, key }) => { const step = new Function('return ' + src)(); const open = await step('open', false, key); await new Promise(r => setTimeout(r, 60)); return { open, shut: await step('shut', true, key) }; }, { src: GLIDE_STEP.toString(), key: fc.key });
+        const ok = (r, f) => r.glide && r.ms >= 160 && r.ms <= 200 && r.mid > Math.min(r.from, r.to) + 1 && r.mid < Math.max(r.from, r.to) - 1 && Math.abs(r.midTop) <= 1 && r.going && r.coming && r.focus
+          && r.folded === f && r.gone && r.here && r.clean && Math.abs(r.top) <= 1;
+        expect(ok(g.open, false), at('F15: an answered card opens with a glide: half-way it is between its heights, its top still, the folded row out of reach and the card’s title focused; after, nothing is left inert (' + JSON.stringify(g.open) + ')'));
+        expect(ok(g.shut, true), at('F15: and folds with one: half-way between its heights, its top still, the body out of reach and the folded row focused; after, the body is hidden (' + JSON.stringify(g.shut) + ')'));
+      });
+      if (phone && colorScheme === 'light') await part('Reduce Motion', async () => {
+        const c = noteCardForSeed; if (!c) throw new Error('no card answered on an earlier visit');
+        const ctx2 = await browser.newContext({ viewport: { width, height }, colorScheme, deviceScaleFactor: 2, hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' });
+        const q = await ctx2.newPage(); q.setDefaultTimeout(8000); q.on('pageerror', e => problems.push(at('Reduce Motion: page error: ' + e.message)));
+        try {
+          await q.goto(base + '/#review'); await q.waitForFunction(() => !document.querySelector('#view-review textarea')?.readOnly, null, { timeout: 12000 }).catch(() => {}); await q.waitForTimeout(900);
+          await q.locator(`${sel(c)} > .fold button`).scrollIntoViewIfNeeded(); await q.waitForTimeout(200);
+          const g = await q.evaluate(async ({ src, key }) => { const step = new Function('return ' + src)(); const open = await step('open', false, key); return { open, shut: await step('shut', true, key) }; }, { src: GLIDE_STEP.toString(), key: c.key });
+          const now = (r, f) => !r.glide && r.folded === f && r.gone && r.here && r.focus && Math.abs(r.top) <= 1;
+          expect(now(g.open, false) && now(g.shut, true), at('F15: with Reduce Motion a card opens and folds at once, no glide (' + JSON.stringify(g) + ')'));
+          const t = await q.evaluate(async () => { const v = document.getElementById('view-work'), done = new Promise(r => addEventListener('hashchange', r, { once: true })); document.querySelector('.tabs a[href="#work"]').click(); await done; return v.getAnimations().length; });
+          expect(t === 0, at('F40: with Reduce Motion a tab’s content shows at once (' + t + ' animations)'));
+        } finally { await ctx2.close().catch(() => {}); }
+      });
+
+      // F40. Switching tabs, the incoming panel fades in from 8 px toward where the reviewer is going (Work is right of
+      // Review), read off its animation at its start.
+      await part('tab motion', async () => {
+        await p.evaluate(() => { if (location.hash !== '#review') location.hash = '#review'; }); await p.waitForTimeout(300);
+        const t = await ev(async () => {
+          const go = async name => {
+            const v = document.getElementById('view-' + name), done = new Promise(r => addEventListener('hashchange', r, { once: true }));
+            document.querySelector('.tabs a[href="#' + name + '"]').click(); await done;
+            const a = v.getAnimations().find(x => !!x.effect && x.effect.getKeyframes().some(k => 'opacity' in k)); if (!a) return { anim: false };
+            a.pause(); a.currentTime = 0;
+            const cs = getComputedStyle(v), m = new DOMMatrixReadOnly(cs.transform === 'none' ? undefined : cs.transform);
+            const r = { anim: true, x: Math.round(m.m41 * 10) / 10, y: Math.round(m.m42 * 10) / 10, op: +cs.opacity, ms: Math.round(a.effect.getComputedTiming().duration) };
+            a.finish(); return r;
+          };
+          return { work: await go('work'), review: await go('review') };
+        });
+        const fine = r => r.anim && r.op === 0 && r.y === 0 && r.ms >= 120 && r.ms <= 200;
+        expect(fine(t.work) && t.work.x === 8 && fine(t.review) && t.review.x === -8, at('F40: a tab’s content fades in from 8 px toward where the reviewer goes: Work from the right, Review from the left (' + JSON.stringify(t) + ')'));
+      });
+
+      // F42. Only Review's count is filled, on the amber tint of what needs you (the header's chip), words 4.5:1 on it;
+      // the other counts stay grey.
+      await part('tab counts', async () => {
+        const n = await ev(() => {
+          const page = getComputedStyle(document.body).backgroundColor;
+          const stack = layers => layers.reduce((under, top) => 'rgb(' + over(top, under).map(x => Math.round(x)).join(',') + ')');
+          const read = id => {
+            const el = document.getElementById(id); if (!el || !vis(el) || !el.textContent.trim()) return null;
+            const tabs = el.closest('.tabs'), pill = tabs.querySelector('.pill'), cs = getComputedStyle(el), layers = [page, getComputedStyle(tabs).backgroundColor];
+            if (el.closest('a').getAttribute('aria-current') === 'page' && pill) layers.push(getComputedStyle(pill).backgroundColor);
+            layers.push(cs.backgroundColor, ...(cs.backgroundImage.match(/gradient\(rgba?\([^)]*\)/g) || []).map(x => x.slice(9)));      // a fill drawn as a gradient: its first colour, once
+            const bg = stack(layers), [r, g, b] = rgba(bg);
+            return { n: el.textContent.trim(), bg, fg: cs.color, grey: Math.max(r, g, b) - Math.min(r, g, b) <= 4, ratio: Math.round(contrast(cs.color, bg, page) * 100) / 100 };
+          };
+          return { review: read('n-review'), work: read('n-work'), warn: colour('var(--warn)'), tint: stack([page, colour('var(--warn-tint)')]) };
+        });
+        const near = (a, b) => rgba(a).slice(0, 3).every((x, i) => Math.abs(x - rgba(b)[i]) <= 2), rgba = c => (String(c).match(/[\d.]+/g) || []).map(Number);
+        expect(!!n.review && !n.review.grey && near(n.review.bg, n.tint) && n.review.fg === n.warn && n.review.ratio >= 4.5,
+          at('F42: with decisions waiting, Review’s count is a solid pill on the amber tint of what needs you, its number 4.5:1 on it (' + JSON.stringify(n.review) + ', tint ' + n.tint + ')'));
+        expect(!!n.work && n.work.grey, at('F42: the other counts stay grey (' + JSON.stringify(n.work) + ')'));
+      });
+
+      // F59. A message leaves faster than it arrives: about 0.32 s in, 0.14 s out (opacity and the lift together; it
+      // stops being shown as it finishes going).
+      await part('toast timing', async () => {
+        const tt = await ev(() => {
+          const c = document.createElement('div'); c.className = 'toast'; document.body.append(c);
+          const read = () => { const cs = getComputedStyle(c), ps = cs.transitionProperty.split(',').map(s => s.trim()), ds = cs.transitionDuration.split(',').map(parseFloat), dl = cs.transitionDelay.split(',').map(parseFloat);
+            const at = (k, xs) => { const i = ps.indexOf(k); return i < 0 ? NaN : xs[i % xs.length]; };
+            return { op: at('opacity', ds), lift: at('transform', ds), vis: at('visibility', dl) }; };
+          const out = read(); c.classList.add('on'); const inn = read(); c.remove(); return { in: inn, out };
+        });
+        expect(tt.in.op >= 0.28 && tt.in.op <= 0.36 && tt.in.lift === tt.in.op && tt.out.op >= 0.12 && tt.out.op <= 0.16 && tt.out.lift === tt.out.op && tt.out.vis === tt.out.op,
+          at('F59: a message arrives over about 0.32 s and leaves over about 0.14 s (' + JSON.stringify(tt) + ')'));
+      });
+
+      // F63. Dark is designed, not inverted: the success mark and the accent have their own Dark values, of the same hue,
+      // that meet their contrast on the Dark page (3:1, and 3:1 for the white check inside a filled glyph).
+      if (colorScheme === 'dark') await part('Dark tokens', async () => {
+        const dk = await ev(() => {
+          const probe = (s, v) => { const i = document.createElement('i'); i.style.cssText = 'color-scheme:' + s + ';color:var(' + v + ')'; document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; };
+          const hue = c => { const [r, g, b] = rgba(c).slice(0, 3).map(x => x / 255), mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn; if (!d) return 0; const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return (h * 60 + 360) % 360; };
+          const page = getComputedStyle(document.body).backgroundColor;
+          return ['--good-mark', '--accent'].map(v => { const l = probe('light', v), d = probe('dark', v); return { v, l, d, dh: Math.round(Math.abs(hue(l) - hue(d))), page: Math.round(contrast(d, page, page) * 100) / 100, white: Math.round(contrast('rgb(255,255,255)', d, page) * 100) / 100 }; });
+        });
+        expect(dk.every(x => x.l !== x.d && x.dh <= 15 && x.page >= 3) && dk[0].white >= 3,
+          at('F63: Dark has its own success mark and accent, the same hue as Light’s, 3:1 on the Dark page (and white on the mark 3:1) (' + JSON.stringify(dk) + ')'));
+      });
+
+      // F21. Where a card stands, without the rail: "2 of 5" in a quiet line under its title, counting the cards with
+      // something to pick (a screen reader hears "Decision 2 of 5"); on a many-pick card also "1 of 3 picked", kept up
+      // as the reviewer picks. Never on a card with nothing to pick. With the rail beside the cards, only the count of
+      // picks shows.
+      await part('card position', async () => {
+        const asks = cards.filter(pickable), N = asks.length;
+        const read = () => ev(() => ({ rail: vis(document.querySelector('#rail')), ink3: colour('var(--ink-3)'), cards: [...document.querySelectorAll('#view-review > .dec')].map(dec => {
+          const body = dec.querySelector(':scope > .dec-body'), line = body.querySelector('.dec-pos'), lv = !!line && vis(line);
+          // What shows (drawn, not for screen readers only) and what a screen reader hears (drawn or screen-reader-only,
+          // never aria-hidden).
+          const text = keep => { let t = ''; if (lv) { const w = document.createTreeWalker(line, NodeFilter.SHOW_TEXT); let x; while ((x = w.nextNode())) { const pe = x.parentElement; if (vis(pe) && keep(pe)) t += x.textContent; } } return t.replace(/\s+/g, ' ').trim(); };
+          return { key: dec.dataset.item, open: !dec.hasAttribute('data-folded'), has: !!line, inBody: !!line && line.parentElement === body, after: !!line && !!line.previousElementSibling && line.previousElementSibling.matches('h2.title, .fold-up'),
+            shown: text(pe => !pe.closest('.vh')), words: text(pe => !pe.closest('[aria-hidden="true"]')), size: lv ? getComputedStyle(line).fontSize : '', colour: lv ? getComputedStyle(line).color : '',
+            picks: dec.querySelectorAll('[data-act="pick"][aria-checked="true"], [data-act="choose"][aria-checked="true"]').length, opts: dec.querySelectorAll('[data-act="pick"], [data-act="choose"][role]').length };
+        }) }));
+        const want = (r, rail) => r.cards.map(x => {
+          const c = cards.find(k => k.key === x.key), i = asks.indexOf(c), many = !!c && c.mode === 'many';
+          if (!c || i < 0) return x.has ? x.key + ': a line on a card with nothing to pick' : '';
+          const pos = N > 1 && !rail ? (i + 1) + ' of ' + N : '', pk = many ? x.picks + ' of ' + x.opts + ' picked' : '';
+          const words = [pos && 'Decision ' + pos, pk].filter(Boolean).join(', '), shown = [pos, pk].filter(Boolean).join(' · ');
+          if (!(N > 1 || many)) return x.has ? x.key + ': a place when there is only one card to answer' : '';
+          if (!x.has || !x.inBody || !x.after) return x.key + ': ' + JSON.stringify({ has: x.has, inBody: x.inBody, after: x.after });
+          if (x.open && (x.words !== words || x.shown !== shown || (shown && (x.size !== '13px' || x.colour !== r.ink3)))) return x.key + ': ' + JSON.stringify({ shown: x.shown, words: x.words, size: x.size }) + ', want ' + JSON.stringify({ shown, words });
+          return '';
+        }).filter(Boolean);
+        const r0 = await read(), bad = want(r0, r0.rail);
+        expect(N > 1 && r0.cards.filter(x => x.has).length === N && !bad.length, at(`F21: each card with something to pick says where it stands${r0.rail ? ' (the rail shows it here, so only a count of picks)' : ', “2 of ' + N + '”'}, quietly under its title, and a screen reader hears “Decision 2 of ${N}”; a many-pick card counts its picks; nothing on a card with nothing to pick (${r0.cards.filter(x => x.has).length} lines)` + (bad.length ? ': ' + bad.slice(0, 3).join('; ') : '')));
+        const mc = asks.find(c => c.mode === 'many');
+        if (mc && r0.cards.find(x => x.key === mc.key && x.open)) {
+          const b = p.locator(mc.choices.length ? `${sel(mc)} [data-act="choose"]` : `${sel(mc)} [data-act="pick"]`).first();
+          await b.scrollIntoViewIfNeeded(); await b.click(); await p.waitForTimeout(200);
+          const r1 = await read(), x1 = r1.cards.find(x => x.key === mc.key), x0 = r0.cards.find(x => x.key === mc.key), bad1 = want(r1, r1.rail);
+          await b.click(); await p.waitForTimeout(200);
+          expect(x1.picks === x0.picks + 1 && !bad1.length && x1.words.includes(x1.picks + ' of ' + x1.opts + ' picked'), at('F21: picking on a many-pick card counts the pick at once (' + JSON.stringify(x1.shown || x1.words) + ')' + (bad1.length ? ': ' + bad1[0] : '')));
+        }
       });
 
       // 7. Corners: one scale of tokens, no raw radius; every nested rounded pair concentric (outer = inner + the gap),

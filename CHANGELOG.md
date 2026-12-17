@@ -11,6 +11,7 @@
 - **Work, structured.** A task's own words are rows, each with its icon and label: Summary, Where it stands (its icon in the status's colour), Next. Details is a soft panel of rows; Checks shows its result, then a row each for the suite, where it ran, the revision, when it ran and what it didn't cover. Chips have the same space either side.
 - **Dates, not "yesterday".** Work shows "12m ago" within the hour and a date and time after that. Finished work stays whole for a week after it finished, then folds to a row that says when, who did it and where it went. When it finished is its own time (`ended`), which `work update --status done` (or `dropped`) records and later edits keep; a record without it says only when it was last updated. The header says "Updated 12m ago" or a date and time too.
 - **The round** shows in the ink with a small blue dot, the first thing under the page's name.
+- **From the design research.** A card on screen folds and opens with a 180 ms glide, its top held still; the part going away is out of reach at once. A tab's content fades in from 8 px toward where you're going. Under each title, where the rail isn't shown, "2 of 5", and "1 of 3 picked" on a many-pick card. Only Review's count is filled (amber) while decisions wait. Messages leave in 0.14 s and arrive in 0.32 s. Dark has its own success green and focus blue. Empty states are a heading and what comes next. All of it at once with Reduce Motion.
 
 ## 0.6.0, review round 4 (18 Dec 2026)
 

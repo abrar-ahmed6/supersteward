@@ -28,12 +28,14 @@
   --primary:light-dark(#191919,#efefef);
   --on-primary:light-dark(#ffffff,#191919);
   --clay:#d97757;--brand:#ba5b3c;--brand-hover:#a64d32;
-  --accent:#257de0;--accent-ink:light-dark(#1757ac,#6aabf1);
+  /* Dark is designed, not inverted: the accent (focus rings) is the selection's own blue in Dark, brighter on the dark
+     page; the success mark is calmer and a little lighter, still 3:1 under the white check of a filled glyph. */
+  --accent:light-dark(#257de0,#338ced);--accent-ink:light-dark(#1757ac,#6aabf1);
   /* Selection: an accent ring and a solid check badge. */
   --sel:light-dark(#257de0,#338ced);--sel-tint:light-dark(rgba(37,125,224,.1),rgba(37,125,224,.16));
   /* Meaning. Each has its text colour (4.5:1 on the page and on its tint), its mark for icons and glyphs (3:1 on the
      page and on its tint) and its tint for chips. Colour always comes with a word or a shape. */
-  --good:light-dark(#006c10,#53c556);--good-mark:#10a122;--good-tint:light-dark(rgba(16,161,34,.11),rgba(16,161,34,.14));
+  --good:light-dark(#006c10,#53c556);--good-mark:light-dark(#10a122,#37a14b);--good-tint:light-dark(rgba(16,161,34,.11),rgba(16,161,34,.14));
   --warn:light-dark(#895902,#e49c06);--warn-mark:light-dark(#b57800,#e49c06);--warn-tint:light-dark(rgba(251,179,21,.14),rgba(251,179,21,.16));
   --bad:light-dark(#a42528,#f49090);--bad-mark:light-dark(#dc3c3d,#e5484d);--bad-tint:light-dark(rgba(220,60,61,.1),rgba(220,60,61,.14));
   --info:light-dark(#1757ac,#6aabf1);--info-mark:light-dark(#257de0,#6aabf1);--info-tint:light-dark(rgba(37,125,224,.1),rgba(37,125,224,.14));
@@ -154,10 +156,21 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 .tabs a[aria-current=page] .i{color:var(--ink)}
 .tabs .n{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:var(--r-full);background:var(--fill-2);color:var(--ink-2);font-size:13px;line-height:16px;font-weight:500;font-variant-numeric:tabular-nums}
 .tabs a[aria-current=page] .n{background:var(--fill-3);color:var(--ink)}
+/* Only Review's count is filled, and only while decisions wait (it is empty otherwise): the amber tint of what needs
+   you, as on the header's chip, laid on the page colour so it reads the same over the tabs and their pill. */
+.tabs #n-review{background:linear-gradient(var(--warn-tint),var(--warn-tint)) var(--page);color:var(--warn)}
 .tabs .n:empty{display:none}
-@keyframes view-in{from{opacity:0}}
-.view.fade{animation:view-in .12s linear}
-.empty{margin:0;color:var(--ink-2)}
+/* A tab's content fades in (160 ms) from 8 px toward where the reviewer is going: Work from the right, Review from the
+   left. The tab left goes at once. */
+@keyframes view-next{from{opacity:0;transform:translateX(8px)}}
+@keyframes view-prev{from{opacity:0;transform:translateX(-8px)}}
+.view.fade{animation:view-next .16s var(--ease)}
+.view.fade[data-from=prev]{animation-name:view-prev}
+/* An empty state: what is missing as a heading, what comes next under it; nothing to press. */
+.empty{margin:0;max-width:62ch}
+.empty > h2{margin:0;color:var(--ink);font-size:16px;line-height:22px;font-weight:600}
+.empty > p,p.empty{margin:0;color:var(--ink-2);font-size:15px;line-height:22px;text-wrap:pretty}
+.empty > h2 + p{margin-top:4px}
 /* Who can read the answers (under the last decision), and why nothing can be changed when signed out: each an icon
    on the column and its words on the gutter. */
 .audience{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);margin:0 0 8px;color:var(--ink-3);font-size:13px;line-height:18px}
@@ -241,6 +254,9 @@ svg.i.out{width:12px;height:12px;stroke-width:3;opacity:.7}
 :has(> .fold-up:not([hidden])) > :is(h2.title,.w-top){padding-right:24px}
 @media (pointer:coarse){.fold-up{top:-9px;right:-16px;width:44px;height:44px}:has(> .fold-up:not([hidden])) > :is(h2.title,.w-top){padding-right:32px}}
 .from{display:flex;align-items:flex-start;gap:6px;max-width:68ch;margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
+/* Where a card stands, quiet under its title: "2 of 5" among the cards with something to pick (the rail says it on a
+   wide window), and on a many-pick card how many are picked. */
+.dec-pos{margin:4px 0 0;color:var(--ink-3);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
 .from > .i{width:14px;height:18px;stroke-width:2.57;color:var(--ink-3)}
 .dec .line{margin:8px 0 0;color:var(--ink);font-size:14px;line-height:21px}
 .dec .live-note{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
@@ -261,6 +277,13 @@ svg.i.out{width:12px;height:12px;stroke-width:3;opacity:.7}
 /* Folded once answered: the glyph, the decision (two lines at most) and the answer, where it stands, a chevron. */
 .dec[data-folded]{padding:4px 0}
 .dec[data-folded]:first-child{padding-top:0}
+/* Folding and opening glide (180 ms, set by the page): the card's height and padding go from one state's to the
+   other's and what doesn't fit yet is cut, top and bottom only. Folding, the folded row lies over the card's top
+   and comes in as the body goes; opening, the body shows from the top down. The page's scroll anchoring stays out of
+   it, so the card's top doesn't move. */
+.dec[data-glide]{position:relative;overflow:hidden;overflow:visible clip}
+.dec[data-glide] > .fold{position:absolute;left:0;right:0;z-index:1}
+:root[data-glide],:root[data-glide] body{overflow-anchor:none}
 .fold button{display:grid;grid-template-columns:var(--col) minmax(0,1fr) auto 12px;column-gap:var(--gap);align-items:start;width:calc(100% + 16px);min-height:48px;margin:0 -8px;padding:8px;border:0;border-radius:var(--r);background:transparent;color:var(--ink);font-size:15px;line-height:22px;font-weight:400;text-align:left;transition:background-color .1s var(--ease)}
 .fold button:hover{background:var(--fill)}
 .fold button > .g{height:22px}
@@ -540,8 +563,9 @@ details.more{margin:8px 0 0}
    while the toast is held, still with Reduce Motion). ---------- */
 @property --p{syntax:"<percentage>";inherits:false;initial-value:100%}
 @keyframes drain{to{--p:0%}}
-.toast{position:fixed;left:50%;bottom:max(calc(var(--bar-h,0px) + var(--what-h,0px) + 16px),calc(env(safe-area-inset-bottom) + 16px));z-index:40;display:flex;align-items:center;gap:12px;width:max-content;max-width:min(92vw,460px);min-height:36px;padding:8px 16px;border-radius:var(--r-tile);background:var(--pop);color:var(--ink);font-size:15px;line-height:20px;box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft);opacity:0;visibility:hidden;transform:translate(-50%,8px);transition:opacity .2s var(--ease),transform .2s var(--ease),visibility 0s linear .2s;pointer-events:none}
-.toast.on{opacity:1;visibility:visible;transform:translate(-50%,0);transition-delay:0s}
+.toast{position:fixed;left:50%;bottom:max(calc(var(--bar-h,0px) + var(--what-h,0px) + 16px),calc(env(safe-area-inset-bottom) + 16px));z-index:40;display:flex;align-items:center;gap:12px;width:max-content;max-width:min(92vw,460px);min-height:36px;padding:8px 16px;border-radius:var(--r-tile);background:var(--pop);color:var(--ink);font-size:15px;line-height:20px;box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft);opacity:0;visibility:hidden;transform:translate(-50%,8px);transition:opacity .14s var(--ease),transform .14s var(--ease),visibility 0s linear .14s;pointer-events:none}
+/* A message arrives over 0.32 s and leaves faster, over 0.14 s. */
+.toast.on{opacity:1;visibility:visible;transform:translate(-50%,0);transition:opacity .32s var(--ease),transform .32s var(--ease),visibility 0s}
 .toast.act{padding-right:0;pointer-events:auto}
 .toast-act{flex:none;align-self:stretch;display:inline-flex;align-items:center;gap:8px;min-height:36px;margin:-8px 0;padding:0 14px 0 12px;border:0;border-radius:0 var(--r-tile) var(--r-tile) 0;background:var(--fill-2);color:var(--ink);font-size:14px;line-height:20px;font-weight:500;transition:background-color .1s var(--ease)}
 .toast-act::before{content:"";width:14px;height:14px;border-radius:50%;background:conic-gradient(currentColor var(--p),var(--line) 0);-webkit-mask:radial-gradient(closest-side,transparent 70%,#000 72%);mask:radial-gradient(closest-side,transparent 70%,#000 72%);animation:drain var(--t,8s) linear forwards}
@@ -588,6 +612,8 @@ details.more{margin:8px 0 0}
   body[data-view=review] .rail:not([hidden]){display:block;grid-column:1;grid-row:3;position:sticky;top:24px;align-self:start;max-height:calc(100vh - 136px);overflow:auto;margin:0 -8px;padding:0 8px}
   body[data-view=review] .wrap:has(> .rail:not([hidden])) ~ .sendbar{padding-left:calc(var(--rail) + 56px)}
   body[data-view=review] .wrap:has(> .rail:not([hidden])) ~ .toast{left:calc(50% + var(--rail) / 2 + 20px)}
+  body[data-view=review] .wrap:has(> .rail:not([hidden])) .dec-pos > :not(.picked),
+  body[data-view=review] .wrap:has(> .rail:not([hidden])) .dec-pos:not(:has(> .picked)){display:none}
 }
 .rail ol{margin:0;padding:0;list-style:none}
 .rail a{display:flex;align-items:flex-start;gap:8px;margin:0 -8px;padding:6px 8px;border-radius:var(--r);color:var(--ink-2);font-size:13px;line-height:18px;text-decoration:none;text-wrap:pretty;transition:background-color .1s var(--ease)}
