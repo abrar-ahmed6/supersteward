@@ -4077,6 +4077,18 @@ async function check() {
     const again = await on(Q), R = await open('bare=1'), other = await on(R), got = { half, live, bar, again, other, db: doc('answers', c.key).picks.join() };
     expect(half && [live, again, other, got.db].every(x => x === x1.id) && !/saved/.test(bar), at('B1: an answer taken back' + (closed ? ', the page closed before the db was back,' : '') + ' never returns from a save that half landed (' + JSON.stringify(got) + ')'));
   });
+  // Review of round 4, N1: a visit never says it holds words this device kept before it has joined them, so another device
+  // still finds both.
+  await dbFlow('r4-notjoined', FRESH_SEED, async ({ open, doc, at }) => {
+    const c = noneCard || cards[0], A = await open(), keep = A.context();
+    await A.evaluate(() => { window.__failDraft = true; }); await fillNote(A, c, 'FIRSTWORDS'); await A.waitForTimeout(1500);
+    const B = await keep.newPage(); await A.close({ runBeforeUnload: true });
+    await B.goto(base + '/?plan=fail,fail,fail,fail,fail,fail#review'); await B.waitForTimeout(900); await fillNote(B, c, 'SECONDWORDS'); await B.waitForTimeout(1100);
+    const saved = JSON.stringify(doc('answers', c.key) || {}).includes('SECONDWORDS'); await B.close({ runBeforeUnload: true });
+    const C = await open('bare=1'); await openCard(C, c);
+    const shown = (await C.locator(sel(c)).textContent()) + ' ' + (await C.inputValue(noteTa(c))), got = { saved, first: shown.includes('FIRSTWORDS'), second: shown.includes('SECONDWORDS') };
+    expect(saved && got.first && got.second, at('N1: words kept on a device, and words saved there before they were joined, both reach another device (' + JSON.stringify(got) + ')'));
+  });
   // Review of round 4, B2: options in another order ask the same thing (the signature says so): what was sent stays sent.
   await dbFlow('r4-order', FRESH_SEED, async ({ open, serve, at }) => {
     const c = cards.find(c => c.mode === 'one' && optsOf(c).length >= 2), c2 = cards.find(k => k !== c && pickable(k)); if (!c || !c2) return skipped.add('two pickable cards for options in another order');

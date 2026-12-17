@@ -1104,8 +1104,10 @@
     }
     writeStash(v);
   };
-  // What this device kept came after its own saves: their edit records are not joined over it.
-  for (const x of Object.values(readStash())) if (x && cardKeys.has(x.key) && x.after && typeof x.after === 'object') for (const [id, n] of Object.entries(x.after)) if (Number.isInteger(n) && n > 0) cameAfter(x.key, id, n);
+  // What this device kept came after the saves it names: their edit records are not joined over it. They count as taken
+  // in only once its words are joined here (unstash): until then no save of this visit may say it holds them.
+  const keptAfter = dict(), savesOf = x => (x && x.after && typeof x.after === 'object' ? Object.entries(x.after).filter(([, n]) => Number.isInteger(n) && n > 0) : []);
+  for (const x of Object.values(readStash())) if (x && cardKeys.has(x.key)) for (const [id, n] of savesOf(x)) { const a = (keptAfter[x.key] ||= dict()); a[id] = Math.max(n, a[id] || 0); }
   const dropStash = key => { const v = readStash(), id = key + '|' + ME; if (!has(v, id)) return; delete v[id]; writeStash(v); };
   const saveNow = () => { stash(); for (const key of cardKeys) if (timers[key]) { clearTimeout(timers[key]); timers[key] = 0; flush(key); } };
   // On the next visit here, what didn't save is joined with what the db holds now, from the copy it was made from, and
@@ -1119,7 +1121,8 @@
       if (!cardKeys.has(key) || !x.state || typeof x.state !== 'object') continue;
       const mine = docState(x.state), was = x.base ? docState(x.base) : blank(), theirs = get(key);
       const r = merge3(key, was, mine, theirs);
-      if (bodySig(r.state) === bodySig(theirs)) continue;
+      for (const [by, n] of savesOf(x)) cameAfter(key, by, n);
+      if (bodySig(r.state) === bodySig(theirs)) { if (!counts(key, has(base, key) ? base[key].writes : null)) flush(key); continue; }
       state[key] = r.state; showCard(key); flush(key);
     }
     if (took) { writeStash(v); stash(); }
@@ -1144,7 +1147,7 @@
     for (const key of cardKeys) {
       if ((own(known, key) || 0) > tick || writing[key]) continue;
       if (saved.has(key)) drafted.add(key);
-      const es0 = (own(edits, itemsById.get(key).id) || []).filter(e => e.by !== ME && e.n > (own(own(after, key) || {}, e.by) || 0)), es = es0.length ? es0 : null, raw = saved.get(key) || (es ? blank() : fromHead(key) || blank()), read = es ? withEdits(key, raw, es) : raw;
+      const es0 = (own(edits, itemsById.get(key).id) || []).filter(e => e.by !== ME && e.n > Math.max(own(own(after, key) || {}, e.by) || 0, own(own(keptAfter, key) || {}, e.by) || 0)), es = es0.length ? es0 : null, raw = saved.get(key) || (es ? blank() : fromHead(key) || blank()), read = es ? withEdits(key, raw, es) : raw;
       if (es) drafted.add(key);
       const { r, theirs, older } = joinRead(key, read);
       if (older) continue;
@@ -2151,7 +2154,7 @@
       else if (DATA.cards.some(c => headsOf(c.id).length)) { msg = 'Nothing new to send.'; loud = false; }
       else { msg = 'No answers yet.'; loud = false; }
     }
-    if (lagging && show) msg = (/^.*?[.!?…](?=\s|$)/.exec(msg) || [msg])[0] + ' This page couldn’t record the send yet: keep it open.';      // one thing more, never a pile (D2)
+    if (lagging && show) msg = (msg.match(rec && rec.unsure ? /[^.!?…]+[.!?…]$/ : /^.*?[.!?…](?=\s|$)/) || [msg])[0].trim() + ' This page couldn’t record the send yet: keep it open.';      // one thing more, never a pile (D2)
     // Show and Retry stay whatever else the bar says, while a change hasn't saved (P2).
     if (unsaved.size && show && !sending) acts.push(['bar-show', 'Show'], ['bar-retry', 'Retry']);
     if (loud && msg && barSay.textContent !== msg) announce(msg);
