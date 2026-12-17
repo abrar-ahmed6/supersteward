@@ -122,7 +122,7 @@ On the computer Claude works on (Claude checks with `supersteward.py doctor`, an
 - **Code links** open on GitHub, GitLab or Bitbucket for work that's been pushed; work only on your computer shows its file without a link. A private repository opens only for people who can see it.
 - **Films** play muted. iPhones need a particular film format; Supersteward converts films to it and refuses ones that won't play.
 - **Privacy.** The page is private to its owner until they share it. Anyone it's shared with can see your answers and Work, including the repository's name. Supersteward never puts full file paths, passwords or keys on it.
-- **Freshness.** Work is as current as the last time Claude updated them. Git states are read when Claude refreshes them, not continuously.
+- **Freshness.** Work is as current as the last time Claude updated it. Git states are read when Claude refreshes them, not continuously.
 
 ## Known issues in 0.6
 

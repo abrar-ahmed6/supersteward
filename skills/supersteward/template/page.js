@@ -293,7 +293,6 @@
   // Within the hour, how long ago; otherwise the date and time, never "yesterday" (the owner, round 4).
   const whenShort = t => (Date.now() - t < 3600e3 ? since(t) : stamp(t));
   const whenLong = t => stamp(t) + (since(t) ? ' · ' + since(t) : '');
-  const ago = t => { const sec = (Date.now() - t) / 1000; return sec < 60 ? 'just now' : sec < 3600 ? Math.floor(sec / 60) + 'm ago' : sec < 86400 ? Math.floor(sec / 3600) + 'h ago' : sec < 172800 ? 'yesterday' : day(t); };
   const prettyModel = m => { const x = /^claude-([a-z]+)-(\d+)(?:-(\d+))?/.exec(String(m || '')); return x ? x[1][0].toUpperCase() + x[1].slice(1) + ' ' + x[2] + (x[3] ? '.' + x[3] : '') : String(m || ''); };
   const https = u => (typeof u === 'string' && /^https:\/\//.test(u) ? u : '');
   const sentence = t => { t = String(t || '').trim(); t = t.charAt(0).toUpperCase() + t.slice(1); return /[.!?…]$/.test(t) ? t : t + '.'; };
@@ -2252,21 +2251,23 @@
     const j = i + (ev.shiftKey ? -1 : 1); if (j < 0 || j >= order.length) return;
     ev.preventDefault(); order[j].focus();
   });
+  // A card above may fold while the page glides to a decision (an answered card folds once the reviewer moves on): when
+  // that glide ends, the decision's top lands where it should all the same. Only that glide: the reviewer's own wheel,
+  // touch, key or click, a newer goTo, or three seconds disarm it, so it never moves the page once they take over.
+  let unland = () => {};
   const goTo = key => {
-    closeWhat(); const el = document.getElementById('item-' + key); if (!el) return;
+    unland(); closeWhat(); const el = document.getElementById('item-' + key); if (!el) return;
     if (el.hasAttribute('data-folded')) unfold(el);
-    const smooth = !reduce.matches;
+    const smooth = !reduce.matches, off = () => el.getBoundingClientRect().top - (parseFloat(getComputedStyle(el).scrollMarginTop) || 0);
     el.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' }); $('.dec-body h2', el)?.focus({ preventScroll: true });
     if (!smooth) return;
-    // A card above may fold while the page glides there (an answered card folds once the reviewer moves on): when the
-    // glide ends, the decision's top lands where it should all the same, unless the reviewer has scrolled far since.
-    let landed = false;
-    const land = () => {
-      if (landed) return; landed = true; removeEventListener('scrollend', land);
-      const off = el.getBoundingClientRect().top - (parseFloat(getComputedStyle(el).scrollMarginTop) || 0);
-      if (Math.abs(off) > 1 && Math.abs(off) < 160) el.scrollIntoView({ block: 'start' });
-    };
-    if ('onscrollend' in window) addEventListener('scrollend', land); else setTimeout(land, 900);
+    const USER = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
+    let timer = 0;
+    const stop = () => { clearTimeout(timer); removeEventListener('scrollend', land); USER.forEach(t => removeEventListener(t, stop, true)); unland = () => {}; };
+    const land = () => { stop(); const o = off(); if (Math.abs(o) > 1 && Math.abs(o) < 160) el.scrollIntoView({ block: 'start' }); };
+    if ('onscrollend' in window) { addEventListener('scrollend', land); timer = setTimeout(stop, 3000); } else timer = setTimeout(land, 900);
+    USER.forEach(t => addEventListener(t, stop, { capture: true, passive: true }));
+    unland = stop;
   };
   // ---------- one send ----------
   // A part Comments took is noted on this device (its confirmation, as it will be written) until the db holds it: a
@@ -2818,12 +2819,15 @@
     const unchecked = (x.status === 'review' || done) && !(ck && num(ck.run)), mark = workMark(x);
     const glyph = gl(done && unchecked ? 'unchecked' : STATUS[x.status] ? x.status : 'open');
     const notChecked = unchecked ? chip(gl('unchecked'), 'Not checked', 'warn', 'unchecked') : '';
-    if (over && upd && Date.now() - upd > WEEK && !openWork.has(x.id)) {
+    // When it finished (or was dropped): `ended`, kept through later edits. A record without it says only when it was last
+    // updated, never "Finished" on the time of an edit.
+    const end = over ? when(x.ended) : null, fin = end || upd;
+    if (over && fin && Date.now() - fin > WEEK && !openWork.has(x.id)) {
       // Finished or dropped more than a week ago: folded to one row that says when, by date and time, and who did it and
       // where it went, in plain words (a button holds no links); opened on request, it shows everything.
       const brief = [KIND[who.kind], x.model ? prettyModel(x.model) : '', plainOf(placeOf(g)), ck && num(ck.run) ? ((num(ck.passed) || 0) >= ck.run ? 'All ' + ck.run + ' checks passed' : (num(ck.passed) || 0) + ' of ' + ck.run + ' checks passed') : ''].filter(Boolean);
       return '<li class="w" id="w-' + hash(x.id) + '" data-id="' + esc(x.id) + '" data-status="' + x.status + '" data-folded><button type="button" class="w-fold" data-act="work-open" aria-expanded="false" aria-controls="w-' + hash(x.id) + '">' + glyph
-        + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title">' + esc(x.title) + '</span>' + mark + '</span><span class="w-when">' + esc((done ? 'Finished ' : STATUS[x.status] + ' ') + stamp(upd)) + notChecked + '</span>'
+        + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title">' + esc(x.title) + '</span>' + mark + '</span><span class="w-when">' + esc(end ? (done ? 'Finished ' : 'Dropped ') + stamp(end) : STATUS[x.status] + ' · updated ' + stamp(upd)) + notChecked + '</span>'
         + (brief.length ? '<span class="w-fold-m">' + brief.map(esc).join(' · ') + '</span>' : '') + '</span>' + ICON.chev + '</button></li>';
     }
     const meta = [KIND[who.kind] ? '<span>' + ic(KIND_ICON[who.kind]) + esc(KIND[who.kind]) + '</span>' : '', x.model ? '<span>' + ic('cpu') + esc(prettyModel(x.model)) + '</span>' : '', gitPart(g), placeOf(g), closedPr(g)].filter(Boolean);
@@ -2864,7 +2868,8 @@
     if (fd && num(fd.found)) props.push(['scan', 'Review', esc(fd.found + ' found, ' + fixed + ' fixed'), open > 0 ? 'warn' : '']);
     if (tok) props.push(['coins', 'Tokens', esc(fmtTok(tok)) + lvHtml(tokLv)]);
     if (ctx !== null && !over) props.push(['memory', 'Memory', esc(Math.round(ctx) + '% full'), ctx >= 90 ? 'bad' : ctx >= 70 ? 'warn' : '']);
-    if (upd) props.push(['clock', done ? 'Finished' : x.status === 'dropped' ? 'Dropped' : 'Updated', esc(whenLong(upd))]);
+    if (end) props.push(['clock', done ? 'Finished' : 'Dropped', esc(whenLong(end))]);
+    if (upd && (!end || Math.abs(upd - end) > 60e3)) props.push(['clock', 'Updated', esc(whenLong(upd))]);
     const files = ch && Array.isArray(ch.list) ? ch.list.filter(f => f && typeof f.path === 'string') : [];
     const inner = (props.length ? '<ul class="facts">' + props.map(([i, k, v, t]) => '<li' + (t ? ' data-tone="' + t + '"' : '') + '><span class="k">' + ic(i) + k + '</span><span class="v">' + v + '</span></li>').join('') + '</ul>' : '')
       + codeLinks(x.code)
@@ -2881,7 +2886,7 @@
       + sw.options.map(o => '<figure><button type="button" class="media" data-act="open-work" data-opt="' + o.id + '" aria-label="Open ' + o.id + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(num(o.dur) || 0) + ')' : '') + '">'
         + '<span class="wait">Loading picture…</span><img loading="lazy" decoding="async" src="' + esc(o.type === 'video' ? o.poster : o.src) + '" alt="">'
         + (o.type === 'video' ? '<span class="dur">' + ICON.play + fmtDur(num(o.dur) || 0) + '</span>' : '') + '</button><figcaption class="cap">' + o.label + '</figcaption></figure>').join('') + '</div>' : '';
-    const worked = min ? esc('Worked ' + fmtMin(min)) : '', h = hash(x.id), reopen = over && upd && Date.now() - upd > WEEK;
+    const worked = min ? esc('Worked ' + fmtMin(min)) : '', h = hash(x.id), reopen = over && fin && Date.now() - fin > WEEK;
     return '<li class="w" id="w-' + h + '" data-id="' + esc(x.id) + '" data-status="' + esc(x.status) + '">'
       + '<div class="w-top">' + glyph + '<p class="w-title" id="wt-' + h + '">' + esc(x.title) + mark + '</p>' + (upd ? '<span class="w-age"><span class="vh">Updated </span>' + esc(whenShort(upd)) + '</span>' : '') + '</div>'
       + (reopen ? foldUp('work-close', 'w-' + h, 'wt-' + h, true) : '')
@@ -2906,7 +2911,7 @@
     }
     // Done: the last week's work in full; older work folds to one row each (the first few shown), in the same order.
     const done = items.filter(x => x.status === 'done').sort(byTime);
-    const old = x => { const t = when(x.updated); return !!t && Date.now() - t > WEEK && !openWork.has(x.id); };
+    const old = x => { const t = when(x.ended) || when(x.updated); return !!t && Date.now() - t > WEEK && !openWork.has(x.id); };
     let folded = 0;
     const rows = done.map(x => (old(x) && ++folded > FOLDED_SHOWN && !doneOpen ? '' : workRow(x, ref, b))).join('');
     if (done.length) html += '<section class="group" data-group="done"><h2>' + gl('done') + '<span class="st-lbl" data-tone="good">Done</span> <span class="n">' + done.length + '</span></h2>'
@@ -2980,7 +2985,7 @@
       });
       return;
     }
-    const upd = when(progressRec.updated), text = upd ? (progressLive ? 'Live, updated ' : 'Updated ') + ago(upd) : '';
+    const upd = when(progressRec.updated), text = upd ? (progressLive ? 'Live, updated ' : 'Updated ') + whenShort(upd) : '';
     $$('.upd').forEach(el => { el.innerHTML = ic('clock') + '<span>' + esc(text) + '</span>'; el.title = upd ? new Date(upd).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : ''; el.hidden = !text; el.toggleAttribute('data-on', progressLive); });
   };
   const rerender = () => { if (!views.work.hidden) safely(renderWork); safely(renderSummary); safely(syncFolds); safely(renderBar); DATA.cards.forEach(c => safely(() => syncVNote(c.key))); renderLive(); };

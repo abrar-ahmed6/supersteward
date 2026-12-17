@@ -316,6 +316,7 @@
    },
    "started": "2026-11-28T09:00+00:00",
    "updated": "2026-11-28T12:00+00:00",
+   "ended": "2026-11-28T12:00+00:00",
    "summary": "Supersteward set up for this project: the page, the first films, costs logged per round.",
    "checks": {
     "run": 385,

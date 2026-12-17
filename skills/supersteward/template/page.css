@@ -443,11 +443,10 @@ details.more{margin:8px 0 0}
    and where the work lives; chips only for what needs a look; Claude's words; Details ---------- */
 .group{margin-top:32px}
 .group:first-child{margin-top:0}
-.group h2,.sec h2{display:grid;grid-template-columns:var(--col) auto auto;justify-content:start;align-items:center;column-gap:var(--gap);margin:0;padding-bottom:8px;border-bottom:1px solid var(--line);font-size:16px;line-height:24px;font-weight:600;color:var(--ink)}
+.group h2{display:grid;grid-template-columns:var(--col) auto auto;justify-content:start;align-items:center;column-gap:var(--gap);margin:0;padding-bottom:8px;border-bottom:1px solid var(--line);font-size:16px;line-height:24px;font-weight:600;color:var(--ink)}
 .group h2 .n{color:var(--ink-3);font-weight:500;font-variant-numeric:tabular-nums}
 /* Each group's status on a label tinted by what it means, as the header's chips are. */
 .st-lbl{display:inline-flex;align-items:center;height:24px;padding:0 8px;border-radius:var(--r-chip);background:var(--tone-tint);color:var(--tone);font-size:13px;line-height:16px;font-weight:600}
-.sec h2 > .i{color:var(--ink-3)}
 .rows{margin:0;padding:0;list-style:none}
 .w{position:relative;padding:16px 0 16px var(--gut);border-top:1px solid var(--line-soft)}
 .rows > .w:first-child{border-top:0}
@@ -491,7 +490,7 @@ details.more{margin:8px 0 0}
 .w-fold .w-title{flex:initial;min-width:0;overflow:hidden;font-weight:500;text-overflow:ellipsis;white-space:nowrap}
 .w-when{flex:none;display:inline-flex;align-items:center;gap:8px;color:var(--ink-3);font-size:13px;line-height:18px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .w-fold > .chev{width:12px;height:22px;stroke-width:3;color:var(--ink-3)}
-@media (max-width:560px){.w-fold-l{grid-template-columns:minmax(0,1fr)}.w-fold-m{white-space:normal}}
+@media (max-width:560px){.w-fold-l{grid-template-columns:minmax(0,1fr)}.w-fold-m{white-space:normal}.w-when{flex-wrap:wrap;row-gap:4px}}
 /* Details: property rows, as Linear's: a label column with its icon, then the value; no rules between them. */
 .facts{margin:8px 0 0;padding:6px 12px;border-radius:var(--r-tile);background:var(--fill);list-style:none}
 .facts > li{display:grid;grid-template-columns:104px minmax(0,1fr);column-gap:12px;align-items:start;min-height:32px;padding:6px 0}

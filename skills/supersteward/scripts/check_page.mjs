@@ -2024,13 +2024,19 @@ async function check() {
     };
     // Work: two dropped (one long ago), one under way, one done; the record left 14 out.
     const w = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: day(0.1), ...more });
-    const work = [w('a', 'working'), w('b', 'done', { checks: { run: 2, passed: 2 } }), w('c', 'dropped', { reason: 'Too slow on **older** phones', context: 95, git: { branch: 'try/c', changes: { files: 3, added: 5, removed: 1 } } }), w('d', 'dropped', { reason: 'Not now', updated: day(9) })];
+    // b finished 9 days ago and was edited since; f is done with no record of when it finished.
+    const work = [w('a', 'working'), w('b', 'done', { checks: { run: 2, passed: 2 }, ended: day(9) }), w('c', 'dropped', { reason: 'Too slow on **older** phones', context: 95, git: { branch: 'try/c', changes: { files: 3, added: 5, removed: 1 } } }), w('d', 'dropped', { reason: 'Not now', updated: day(9), ended: day(9) }), w('f', 'done', { checks: { run: 1, passed: 1 }, updated: day(9) })];
     await open([], work, { work: 18, rounds: 0 }, 'work');
     const g = await p.evaluate(() => { const s = document.querySelector('#view-work [data-group="dropped"]'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : ''); const r = s && s.querySelector('[data-id="c"]'); return { last: [...document.querySelectorAll('#view-work .group')].pop()?.dataset.group, head: txt(s && s.querySelector('h2')), row: txt(r), bold: !!r && !!r.querySelector('.w-note strong, .w-note b'), alarm: !!r && !!r.querySelector('[data-tone="bad"], [data-tone="warn"]'), fold: txt(s && s.querySelector('[data-id="d"][data-folded]')), glyph: s && s.querySelector('svg.g')?.dataset.s, foot: txt(document.querySelector('#view-work > .note-line')), tab: document.querySelector('#n-work').textContent, top: txt(document.querySelector('#summary')) }; });
     expect(g.last === 'dropped' && /^Dropped 2$/.test(g.head) && /Too slow on older phones/.test(g.row) && g.bold && !g.alarm && !/Not checked/.test(g.row) && g.glyph === 'dropped', at('dropped work stays, last, with its reason and no alarm (' + JSON.stringify(g) + ')'));
     expect(/Dropped .*9d ago|Dropped [A-Z]/.test(g.fold), at('work dropped more than a week ago folds to one line (' + JSON.stringify(g.fold) + ')'));
     expect(g.tab === '1' && /1 in progress/.test(g.top), at('dropped work is not counted as under way'));
-    expect(/^Showing 4 of 18 pieces of work/.test(g.foot), at('Work says what it leaves out (' + JSON.stringify(g.foot) + ')'));
+    expect(/^Showing 5 of 18 pieces of work/.test(g.foot), at('Work says what it leaves out (' + JSON.stringify(g.foot) + ')'));
+    // "Finished" is when it finished (ended), not the last edit: b folds a week after it finished though edited today,
+    // and says that day; f, with no record of when it finished, says only when it was last updated.
+    const fin = await p.evaluate(ninth => { const t = id => (document.querySelector('#view-work .w[data-id="' + id + '"][data-folded] .w-when')?.textContent || '').trim();
+      return { b: t('b'), f: t('f'), day: new Date(ninth).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) }; }, day(9));
+    expect(fin.b.startsWith('Finished ' + fin.day + ',') && /^Done · updated /.test(fin.f) && !/Finished/.test(fin.f), at('a finished task says the day it finished, kept through later edits; one with no finish time says only when it was updated (' + JSON.stringify(fin) + ')'));
     expect(!(await sideways(p)), at('dropped work fits at phone width'));
     await p.screenshot({ path: join(out, 'k-work.png'), fullPage: true });
     await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200);
@@ -4497,6 +4503,12 @@ async function check() {
         await p.click(`#rail a[data-key="${target.key}"]`); await p.waitForTimeout(1000);
         const after = await ev(key => { const r = document.getElementById('item-' + key).getBoundingClientRect(), rl = document.querySelector('#rail').getBoundingClientRect(); return { top: Math.round(r.top), rail: Math.round(rl.top), focus: document.activeElement === document.querySelector('#item-' + CSS.escape(key) + ' h2.title'), cur: [...document.querySelectorAll('#rail a[aria-current="location"]')].map(a => a.dataset.key) }; }, target.key);
         expect(after.top >= 0 && after.top < 120 && after.rail >= 0 && after.rail < 60 && after.focus && after.cur.join() === target.key, at('a click goes to the decision (focus on its title), the rail stays in view, and that decision is marked (' + JSON.stringify(after) + ')'));
+        // A click on the decision already in place scrolls nothing, and leaves nothing behind that later pulls the page
+        // back: the reviewer's own scroll afterwards stays where they put it.
+        await p.click(`#rail a[data-key="${target.key}"]`); await p.waitForTimeout(500);
+        const y0 = await p.evaluate(() => scrollY); await p.mouse.move(Math.round(width * 0.7), Math.round(height / 2)); await p.mouse.wheel(0, 100); await p.waitForTimeout(1200);
+        const y1 = await p.evaluate(() => scrollY); await p.mouse.move(0, 0);
+        expect(y1 - y0 >= 80, at(`after a second click on the same rail link, the reviewer’s own scroll stays (${y0} → ${y1})`));
         await p.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); await p.waitForTimeout(300);
         const end = await R(); expect(!!end && end.cur.length === 1, at('scrolled to the end, one decision is marked (' + (end ? end.cur.join() : '') + ')'));
         const meas = await ev(() => [...document.querySelectorAll('#view-review .dec-body > h2.title .tt, #view-review .dec-body > .line, #view-review .opt .l, #view-review .claude .why')].filter(vis).map(e => { const pr = document.createElement('span'); pr.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;font:' + getComputedStyle(e).font; pr.textContent = '0'.repeat(100); document.body.append(pr); const ch = pr.getBoundingClientRect().width / 100; pr.remove(); return Math.round(e.getBoundingClientRect().width / ch * 10) / 10; }));

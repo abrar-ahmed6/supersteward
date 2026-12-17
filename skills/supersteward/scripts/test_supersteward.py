@@ -1125,7 +1125,7 @@ class Aligned(Folder):
             self.assertEqual(code, 0, out)
             self.assertEqual(self.progress()['settled']['a']['sub'], sid, out)
 
-    def test_r13_insights_count_what_was_asked_then(self):
+    def test_r13_the_record_counts_what_was_asked_then(self):
         self.answered(answer_doc('b', ['p'], sent=2000), posted3('s1', {'a': self.e3('a', 'answer', ['x'])}))
         was = self.progress()['decisions']
         self.assertEqual((was['answered'], was['withPick'], was['matched']), (2, 1, 1))
@@ -1560,7 +1560,7 @@ class Digest(Folder):
         dec = self.progress()['decisions']
         self.assertEqual((dec['asked'], dec['answered'], dec['noteOnly']), (2, 0, 0), 'Insights agrees with the digest')
 
-    def test_r1_insights_never_count_a_note_alone_from_older_files(self):
+    def test_r1_the_record_never_counts_a_note_alone_from_older_files(self):
         os.makedirs(os.path.join(self.dir, 'rounds'))
         with open(os.path.join(self.dir, 'rounds', 'r0-answered.json'), 'w', encoding='utf-8') as f:
             json.dump({'id': 'r0', 'cards': [{'id': 'b', 'mode': 'one', 'title': 'B', 'pick': 'p'}, {'id': 'd', 'mode': 'one', 'title': 'D'},
@@ -1570,7 +1570,7 @@ class Digest(Folder):
         st = H.decision_stats(self.dir)
         self.assertEqual((st['asked'], st['answered'], st['noteOnly']), (3, 1, 1), st)
 
-    def test_c10_insights_keep_the_pick_claude_suggested_then(self):
+    def test_c10_the_record_keeps_the_pick_claude_suggested_then(self):
         e = entry2('a', 'answer', ['x'])                 # Claude suggested x when they answered
         self.answered(send2('s1', {'a': e}, thread='t1'))
         self.assertEqual(H.decision_stats(self.dir)['matched'], 1)
@@ -1911,6 +1911,26 @@ class Work(Folder):
         code, out = self.work('update', '--id', 'w1', '--checks-url', 'https://example.com/run/2')
         self.assertEqual(code, 0, out)
         self.assertEqual((self.item()['checks']['url'], self.item()['checks']['run']), ('https://example.com/run/2', 7))
+
+    def test_r5_finished_is_when_it_finished_not_the_last_edit(self):
+        # The page says "Finished <date>" and folds done work a week after it: that time is when the work became done
+        # (or dropped), kept through later edits, and gone once it is reopened.
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'A fix')[0], 0)
+        self.assertNotIn('ended', self.item())
+        self.assertEqual(self.work('update', '--id', 'w1', '--status', 'done')[0], 0)
+        ended = self.item().get('ended')
+        self.assertTrue(ended, 'done work records when it finished')
+        x = self.item(); x['ended'] = x['updated'] = '2026-11-28T21:00:00+00:00'
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [x]}, f)
+        self.assertEqual(self.work('update', '--id', 'w1', '--note', 'Merged')[0], 0)
+        self.assertEqual(self.item()['ended'], '2026-11-28T21:00:00+00:00', 'a later edit keeps when it finished')
+        self.assertNotEqual(self.item()['updated'], '2026-11-28T21:00:00+00:00')
+        self.assertEqual(self.work('update', '--id', 'w1', '--status', 'working')[0], 0)
+        self.assertNotIn('ended', self.item(), 'reopened work is not finished')
+        self.assertEqual(self.work('update', '--id', 'w1', '--status', 'dropped', '--reason', 'Too slow')[0], 0)
+        self.assertTrue(self.item().get('ended'), 'dropped work records when it was dropped')
+        self.assertIn('ended', H.WORK_FIELDS, 'the time goes into the live record')
 
     def test_p2_a_new_run_says_again_what_the_work_rests_on(self):
         code, out = self.work('add', '--id', 'w1', '--title', 'A fix', '--checks-run', '3', '--checks-passed', '3',
