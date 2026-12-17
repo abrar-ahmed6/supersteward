@@ -324,8 +324,15 @@
   const firstLook = !seenRec;
   const seenHere = seenRec || { c: dict(), w: dict() };
   // What makes a piece of work Updated: its state and words, its checks, findings and evidence, and its git state.
+  // What a piece of work shows, in the shape the viewer takes: before and after, or after alone; null when there is none.
+  const showOf = x => {
+    const s = x && x.show && typeof x.show === 'object' ? x.show : {};
+    const options = [['before', 'Before'], ['after', 'After']].map(([id, label]) => ({ ...s[id], id, label }))
+      .filter(o => typeof o.src === 'string' && (o.type === 'image' || o.type === 'video') && num(o.w) > 0 && num(o.h) > 0);
+    return options.length ? { work: x.id, title: x.title, options } : null;
+  };
   const gitSig = g => (g && typeof g === 'object' ? [g.branch, g.pushed, g.merged, g.pr && g.pr.state, g.changes && g.changes.files].map(v => String(v ?? '')).join('/') : '');
-  const workSig = x => hash([x.status, x.title, x.note, x.summary, x.next, JSON.stringify(x.checks || null), JSON.stringify(x.findings || null), x.reopened, x.reason, JSON.stringify(x.evidence || null), gitSig(x.git)].map(v => String(v ?? '')).join('\u0001'));
+  const workSig = x => hash([x.status, x.title, x.note, x.summary, x.next, JSON.stringify(x.checks || null), JSON.stringify(x.findings || null), x.reopened, x.reason, JSON.stringify(x.evidence || null), gitSig(x.git), ...(showOf(x) ? [showOf(x).options.map(o => o.hash).join()] : [])].map(v => String(v ?? '')).join('\u0001'));
   const words = new Map();           // this visit's word for each item ('c:<card>' or 'w:<work>'), kept once it's seen
   let keepAt = 0;
   // Written a moment later (at once when the page goes away), joined with what another tab of this page kept meanwhile;
@@ -1086,6 +1093,7 @@
       const row = $('#view-work .w[data-id="' + CSS.escape(id) + '"] ' + (act === 'work-open' ? '.w-title' : '.w-fold')); if (row) { if (act === 'work-open') row.tabIndex = -1; row.focus({ preventScroll: act === 'work-open' }); }
       return;
     }
+    if (act === 'open-work') return openViewer('', b.dataset.opt, b, showOf(workItems().find(x => x.id === b.closest('.w').dataset.id)));
     if (act === 'open' && tileEl) return openViewer(key, tileEl.dataset.opt, b);
     if (act === 'pick' && tileEl) return pick(key, tileEl.dataset.opt);
     if (act === 'choose') return pick(key, b.dataset.choice);
@@ -2298,13 +2306,15 @@
   const tick = () => { if (!mediaEl || mediaEl.tagName !== 'VIDEO') return; const d = mediaEl.duration || 0; scrub.value = d ? Math.round(mediaEl.currentTime / d * 1000) : 0; timeEl.textContent = mediaEl.currentTime.toFixed(2) + ' / ' + d.toFixed(2) + ' s'; raf = requestAnimationFrame(tick); };
   const syncViewer = () => {
     if (!cur) return;
-    const c = itemsById.get(cur.id), s = get(cur.id), on = s.picks.includes(cur.opt);
+    const c = cur.c;
+    if (c.work) { lbPick.hidden = lbNote.hidden = true; return; }       // before and after: there to look at
+    const s = get(cur.id), on = s.picks.includes(cur.opt);
     lbPick.hidden = viewOnly || !canWrite || c.mode === 'none' || c.choices.length > 0; lbNote.hidden = viewOnly || !canWrite;
     lbPick.setAttribute('aria-pressed', on); lbPick.innerHTML = gl(pickMark(c, on)) + (on ? 'Picked' : 'Pick this');
   };
   const media = c => c.options.filter(o => o.type !== 'text');
   const show = () => {
-    const c = itemsById.get(cur.id), list = media(c), i = list.findIndex(o => o.id === cur.opt), o = list[i];
+    const c = cur.c, list = media(c), i = list.findIndex(o => o.id === cur.opt), o = list[i];
     z = { s: 1, x: 0, y: 0 }; apply();
     frame.innerHTML = o.type === 'video'
       ? '<video src="' + esc(o.src) + '" poster="' + esc(o.poster) + '" playsinline muted loop' + (reduce.matches ? '' : ' autoplay') + '></video>'
@@ -2323,10 +2333,11 @@
     }
     syncViewer();
   };
-  const step = d => { const list = media(itemsById.get(cur.id)), n = list.length; if (n < 2) return; const i = list.findIndex(o => o.id === cur.opt); cur.opt = list[(i + d + n) % n].id; show(); };
-  const openViewer = (id, opt, from) => {
-    if (!itemsById.has(id)) return;
-    cur = { id, opt }; opener = from;
+  const step = d => { const list = media(cur.c), n = list.length; if (n < 2) return; const i = list.findIndex(o => o.id === cur.opt); cur.opt = list[(i + d + n) % n].id; show(); };
+  // It opens a card's media by the card's key, or what a piece of work shows (c, from showOf), held as it was when opened.
+  const openViewer = (id, opt, from, c = itemsById.get(id)) => {
+    if (!c) return;
+    cur = { id, opt, c }; opener = from;
     $$('.view video').forEach(v => v.pause());
     lb.hidden = false; requestAnimationFrame(() => lb.classList.add('on'));
     document.documentElement.style.overflow = 'hidden';
@@ -2334,6 +2345,8 @@
   };
   const closeViewer = () => {
     if (!cur) return;
+    // A Work row may have been drawn again meanwhile: focus goes to the picture last shown, found afresh.
+    if (cur.c.work) opener = $('#view-work .w[data-id="' + CSS.escape(cur.c.work) + '"] [data-act="open-work"][data-opt="' + cur.opt + '"]') || opener;
     cancelAnimationFrame(raf); lb.classList.remove('on'); lb.hidden = true; frame.innerHTML = ''; mediaEl = null; cur = null;
     document.documentElement.style.overflow = '';
     opener?.focus(); playOne();
@@ -2368,7 +2381,7 @@
   });
   const frameStep = d => {
     if (mediaEl?.tagName !== 'VIDEO') return;
-    const o = cur && itemsById.get(cur.id)?.options.find(x => x.id === cur.opt), fps = num(o?.fps) || 30;
+    const o = cur && cur.c.options.find(x => x.id === cur.opt), fps = num(o?.fps) || 30;
     mediaEl.pause(); mediaEl.currentTime = Math.max(0, Math.min(mediaEl.duration || 0, mediaEl.currentTime + d / fps));
   };
   document.addEventListener('keydown', ev => {
@@ -2569,6 +2582,12 @@
     const chipRow = chips.filter(Boolean);
     const body = (x.summary ? '<div class="w-sum md">' + md(x.summary) + '</div>' : '') + (x.status === 'dropped' && x.reason ? '<div class="w-note md">' + md(x.reason) + '</div>' : '') + (x.note ? '<div class="w-note md">' + md(x.note) + '</div>' : '')
       + (x.next ? '<div class="w-next">' + ic('next') + '<div class="md">' + nextHtml(x.next) + '</div></div>' : '');
+    // Before and after stand side by side at one size; a film shows its poster and loads only when opened.
+    const sw = showOf(x), last = sw && sw.options[sw.options.length - 1];
+    const shown = sw ? '<div class="w-show" role="group" aria-label="' + esc(sw.options.map(o => o.label).join(' and ')) + '" style="--ar:' + last.w + '/' + last.h + ';--arn:' + (last.w / last.h).toFixed(3) + '">'
+      + sw.options.map(o => '<figure><button type="button" class="media" data-act="open-work" data-opt="' + o.id + '" aria-label="Open ' + o.id + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(num(o.dur) || 0) + ')' : '') + '">'
+        + '<span class="wait">Loading picture…</span><img loading="lazy" decoding="async" src="' + esc(o.type === 'video' ? o.poster : o.src) + '" alt="">'
+        + (o.type === 'video' ? '<span class="dur">' + ICON.play + fmtDur(num(o.dur) || 0) + '</span>' : '') + '</button><figcaption class="cap">' + o.label + '</figcaption></figure>').join('') + '</div>' : '';
     const worked = min ? esc('Worked ' + fmtMin(min)) : '', h = hash(x.id), reopen = over && upd && Date.now() - upd > DAY;
     return '<li class="w" id="w-' + h + '" data-id="' + esc(x.id) + '" data-status="' + esc(x.status) + '">'
       + '<div class="w-top">' + glyph + '<p class="w-title" id="wt-' + h + '">' + esc(x.title) + mark + '</p>' + (upd ? '<span class="w-age"><span class="vh">Updated </span>' + esc(ago(upd)) + '</span>' : '') + '</div>'
@@ -2576,6 +2595,7 @@
       + (meta.length ? '<p class="w-meta">' + meta.join('') + '</p>' : '')
       + (chipRow.length ? '<div class="w-chips">' + chipRow.join('') + '</div>' : '')
       + (body ? '<div class="w-body">' + body + '</div>' : '')
+      + shown
       // Time worked opens Details; with nothing behind it, it's a plain line.
       + (inner ? details('w:' + x.id, inner, { label: worked || 'Details', icon: min ? 'clock' : 'list-checks' })
         : worked ? '<p class="w-time">' + ic('clock') + '<span>' + worked + '</span></p>' : '')

@@ -2195,6 +2195,38 @@ async function check() {
     const ins = await p.evaluate(() => (document.querySelector('#view-insights .sec[data-k="work"]')?.textContent || '').replace(/\s+/g, ' '));
     expect(/Dropped.*reason ?2/.test(ins) && !/Files not merged/.test(ins) && /4 of 18 pieces/.test(ins), at('Insights counts dropped work, never its files, and says what the counts cover (' + JSON.stringify(ins) + ')'));
   });
+  // Before and after on a piece of work: two pictures of one size, named in words, that open full screen with nothing to
+  // pick or note there, and give focus back to the row even when it was drawn again meanwhile.
+  await flow('k-show', 'all', FRESH_SEED, async (p, at, serve) => {
+    const film = cards.flatMap(c => c.options).find(o => o.type === 'video'), still = cards.flatMap(c => c.options).find(o => o.type === 'image');
+    if (!film || !still) { skipped.add('film and still for before and after'); return; }
+    const w = (id, show) => ({ id, title: 'Piece ' + id, status: 'review', updated: new Date().toISOString(), summary: 'What it delivered', show });
+    serve({ ...DATA, progress: { ...PROGRESS, work: [w('a', { before: film, after: film }), w('b', { after: still }), w('c', { before: { type: 'image', src: 'media/not-there.png', w: 100, h: 200 }, after: still })], rounds: [] } });
+    await p.goto(base + '/?s=1#work'); await p.waitForTimeout(1200);
+    const rows = await p.evaluate(() => [...document.querySelectorAll('#view-work .w')].map(r => ({ id: r.dataset.id, caps: [...r.querySelectorAll('.w-show figcaption')].map(x => x.textContent.trim()), names: [...r.querySelectorAll('.w-show button')].map(b => b.getAttribute('aria-label')), h: [...r.querySelectorAll('.w-show button')].map(b => Math.round(b.getBoundingClientRect().height)), top: [...r.querySelectorAll('.w-show button')].map(b => Math.round(b.getBoundingClientRect().top)), fail: [...r.querySelectorAll('.w-show .fail')].filter(f => getComputedStyle(f.parentElement.querySelector('img')).visibility === 'hidden').length, videos: r.querySelectorAll('video').length })));
+    const by = id => rows.find(r => r.id === id) || { caps: [], names: [], h: [], top: [] };
+    expect(by('a').caps.join() === 'Before,After' && by('a').h[0] === by('a').h[1] && by('a').top[0] === by('a').top[1] && by('a').h[0] >= 80 && !by('a').videos, at('before and after stand side by side at one size, and no film loads until it is opened (' + JSON.stringify(by('a')) + ')'));
+    expect(/^Open before full screen \(film, /.test(by('a').names[0] || '') && by('b').caps.join() === 'After', at('each says what it opens; after can stand alone'));
+    expect(by('c').fail === 1, at('a picture the artifact lost says so in its place'));
+    expect(!(await sideways(p)), at('before and after fit at phone width'));
+    await p.screenshot({ path: join(out, 'k-show.png'), fullPage: true });
+    await p.click('.w[data-id="a"] .w-show button >> nth=1'); await p.waitForTimeout(500);
+    const v = () => p.evaluate(() => ({ open: !document.querySelector('#viewer').hidden, title: document.querySelector('.lb-title b').textContent, sub: document.querySelector('.lb-title span').textContent, pick: document.querySelector('#lb-pick').hidden, note: document.querySelector('#lb-note').hidden, film: !!document.querySelector('#viewer .frame video'), next: !document.querySelector('.lb-nav.next').hidden }));
+    const v1 = await v();
+    expect(v1.open && v1.title === 'After' && v1.sub === 'Piece a · 2 of 2' && v1.pick && v1.note && v1.film && v1.next, at('it opens full screen, with nothing to pick there (' + JSON.stringify(v1) + ')'));
+    await p.screenshot({ path: join(out, 'k-show-open.png') });
+    await p.keyboard.press('ArrowLeft'); await p.waitForTimeout(200);
+    const v2 = await v(); await p.keyboard.press('.'); await p.waitForTimeout(100);
+    expect(v2.title === 'Before' && v2.sub === 'Piece a · 1 of 2', at('the arrows go between before and after'));
+    await p.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, updated: new Date(Date.now() + 9000).toISOString(), seq: (PROGRESS.seq || 0) + 9000, work: [w('a', { before: film, after: film })], rounds: [] });
+    await p.waitForTimeout(400); await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+    const f = await p.evaluate(() => ({ shut: document.querySelector('#viewer').hidden, on: document.activeElement?.closest('.w')?.dataset.id || '', label: document.activeElement?.getAttribute('aria-label') || '' }));
+    expect(f.shut && f.on === 'a' && /before/.test(f.label), at('closing gives focus back to the picture it showed, also after the row was drawn again (' + JSON.stringify(f) + ')'));
+    await p.evaluate(() => { location.hash = '#review'; }); await p.waitForTimeout(300);
+    const first = cards.find(c => c.options.some(o => o.type !== 'text'));
+    await openCard(p, first); await p.click(`${sel(first)} [data-act="open"] >> nth=0`); await p.waitForTimeout(300);
+    expect(await p.evaluate(() => !document.querySelector('#viewer').hidden && !document.querySelector('#lb-note').hidden), at('a card’s film still opens with its note'));
+  });
   // A fresh round: the bar's words from nothing to send to sent (C5, S2, S7), Decide later (V1 to V3), a withdrawal
   // (S9), and what the page says when it can't save or stops hearing about changes (A3, A7).
   await flow('trust-fresh', 'all', FRESH_SEED, async (p, at) => {

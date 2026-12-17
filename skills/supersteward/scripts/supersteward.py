@@ -1073,6 +1073,44 @@ def left_for_later(d, costs, here=()):
     return [x for x in last.values() if x['kind'] == 'later' and x['id'] not in here]
 
 
+def work_media(d, x, cfg, p):
+    """What a piece of work shows, checked as a card's media is: after, or before and after, both films or both stills."""
+    show, where = x.get('show'), f'work.json: "{x.get("id")}"'
+    if show is None:
+        return None
+    if not isinstance(show, dict) or not show.get('after') or set(show) - {'before', 'after'}:
+        p.error(f'{where}: "show" holds "after", and "before" beside it where there is one')
+        return None
+    out = {k: media_for(d, {'id': k, 'media': show[k]}, None, f'{where}, {k}', cfg, p) for k in ('before', 'after') if k in show}
+    if not all(out.values()):
+        return None
+    if len({m['type'] for m in out.values()}) > 1:
+        p.error(f'{where}: before and after must both be films or both be stills')
+        return None
+    return out
+
+
+def shown_there(d, work):
+    """For a sync: each piece's before and after, only where the artifact holds those very files (published.json). Returns
+    them with the ids of the pieces whose media waits for the next publish."""
+    state = read_published(d)
+    shows, waiting = {}, []
+    for x in keep_work([x for x in work.get('items') or [] if isinstance(x, dict) and x.get('id')]):
+        show = x.get('show')
+        if not isinstance(show, dict):
+            continue
+        held = {}
+        for k, src in show.items():
+            m, path = state['shown'].get(src) if isinstance(src, str) else None, inside(d, src)
+            if m and path and os.path.isfile(path) and sha1(path) == state['files'].get(src):
+                held[k] = m
+        if show and len(held) == len(show):
+            shows[x['id']] = held
+        else:
+            waiting.append(x['id'])
+    return shows, waiting
+
+
 def keep_work(items):
     """The pieces the live record holds, in their order: every unfinished one first, then the finished ones touched last."""
     if len(items) <= WORK_MAX:
@@ -1083,11 +1121,11 @@ def keep_work(items):
     return [items[i] for i in sorted(ranked[:WORK_MAX])]
 
 
-def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None):
+def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None):
     """Everything Work and Insights draw: work in flight, each round's time and cost, this week's limit, budgets and
     the answered rounds; and for Review, every answer Claude knows for each card with what it replaced (entries), the
     cards whose latest answer Claude replied to (settled) and each card's signature as published (sigs; a build passes
-    its own). The page shows this as built, and the same record from the db (supersteward.py sync) when its seq is
+    its own). shows is each piece's checked before and after, by id. The page shows this as built, and the same record from the db (supersteward.py sync) when its seq is
     greater."""
     root = git(['rev-parse', '--show-toplevel'], d)
     repo = repo_web(root, cfg)
@@ -1101,7 +1139,8 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None):
             rid = rnd['id'] if current else r.get('round')
             rounds.append(round_record(r, current, held.get(rid), sum(1 for x in logged if x.get('round') == rid) or None))
     cache = {}
-    items = [work_links(x, root, repo, cache) for x in keep_work(logged)]
+    shows = shows or {}
+    items = [{**work_links(x, root, repo, cache), **({'show': shows[x['id']]} if x['id'] in shows else {})} for x in keep_work(logged)]
     weekly = costs.get('weekly') if isinstance(costs.get('weekly'), dict) else None
     updated = dt.datetime.now().astimezone().isoformat(timespec='seconds')
     entries, settled, _, _ = answer_marks(d, rnd['id'], card_ids)
@@ -1236,25 +1275,26 @@ def build(d, quiet=False, secrets=None):
     for c in rnd['cards']:
         if c.get('work') and c['work'] not in known:
             p.error(f'card "{c["id"]}": work "{c["work"]}" is not in work.json')
+    shows = {x['id']: m for x in keep_work([x for x in work.get('items') or [] if isinstance(x, dict) and x.get('id')])
+             for m in [work_media(d, x, cfg, p)] if m}
     if not any(isinstance(r, dict) and r.get('round') in (rnd['id'], rnd['title']) for r in costs.get('rounds') or []):
         p.warn(f'no time and cost entry for {rnd["id"]}; at the start of each round run: supersteward.py cost {d} start')
     p.stop_if_any()
 
     # What the artifact must hold, checked against its 512-file cap before anything is written.
     refs = {}
-    for c in rnd['cards']:
-        for o in c['options']:
-            for key in ('src', 'poster'):
-                if o.get(key):
-                    refs[o[key]] = os.path.join(d, o[key])
+    for o in [o for c in rnd['cards'] for o in c['options']] + [m for s in shows.values() for m in s.values()]:
+        for key in ('src', 'poster'):
+            if o.get(key):
+                refs[o[key]] = os.path.join(d, o[key])
     artifact_files = len(refs) + 1
     if artifact_files > ARTIFACT_MAX_FILES:
-        die(f'the page needs {artifact_files} files and an artifact holds at most {ARTIFACT_MAX_FILES}; show fewer options', 1)
+        die(f'the page needs {artifact_files} files and an artifact holds at most {ARTIFACT_MAX_FILES}; show fewer options, or before and after on fewer pieces of work', 1)
 
     def piece(name):
         with open(os.path.join(TEMPLATE, name), encoding='utf-8') as f:
             return f.read()
-    progress = progress_data(d, cfg, rnd, costs, work, {c['id'] for c in rnd['cards']}, {c['id']: c['sig'] for c in rnd['cards']})
+    progress = progress_data(d, cfg, rnd, costs, work, {c['id'] for c in rnd['cards']}, {c['id']: c['sig'] for c in rnd['cards']}, shows)
     # Code links open on the repository's host: at the card's ref, else its piece of work's branch, else the
     # repository's branch; a branch the remote doesn't have yet is marked as only on this computer.
     root = git(['rev-parse', '--show-toplevel'], d)
@@ -1332,6 +1372,7 @@ def build(d, quiet=False, secrets=None):
     plan = {'built': now_iso(), 'round': rnd['id'], 'title': rnd['title'], 'slug': state.get('slug'), 'url': state.get('url'),
             'newArtifact': new_artifact, 'calls': calls, 'keep': sorted(list(refs) + ['index.html']),
             'sigs': {c['id']: c['sig'] for c in rnd['cards']}, 'cards': {c['id']: card_snapshot(c) for c in rnd['cards']},
+            'shown': {m['src']: m for s in shows.values() for m in s.values()},
             'artifactFiles': artifact_files, 'peakFiles': len(existing | set(refs) | {'index.html'}) if not remove_first else max(len(existing), artifact_files)}
     write_json(os.path.join(out_dir, 'publish.json'), plan)
     if quiet:
@@ -1360,16 +1401,18 @@ def build(d, quiet=False, secrets=None):
 def read_published(d):
     """What the artifact holds since the last publish: its slug and URL, its media files by sha1, the round it shows,
     each card's signature there, and each card as it showed under every signature published for this round
-    (cards: {card: {signature: snapshot}}; None in a file from before 0.6). answered --use-drafts reads a draft against
+    (cards: {card: {signature: snapshot}}; None in a file from before 0.6), and each film or still a piece of work shows,
+    as checked (shown). answered --use-drafts reads a draft against
     that copy, never round.json."""
     path = os.path.join(d, 'published.json')
     if not os.path.exists(path):
-        return {'slug': None, 'url': None, 'files': {}, 'round': None, 'sigs': {}, 'cards': None}
+        return {'slug': None, 'url': None, 'files': {}, 'round': None, 'sigs': {}, 'cards': None, 'shown': {}}
     data = read_json(path, 'published.json')
     data = data if isinstance(data, dict) else {}
     cards = data.get('cards')
     return {'slug': data.get('slug'), 'url': data.get('url'), 'files': data.get('files') if isinstance(data.get('files'), dict) else {},
             'round': data.get('round'), 'sigs': data.get('sigs') if isinstance(data.get('sigs'), dict) else {},
+            'shown': data.get('shown') if isinstance(data.get('shown'), dict) else {},
             'cards': {k: v for k, v in cards.items() if isinstance(k, str) and isinstance(v, dict)} if isinstance(cards, dict) else None}
 
 
@@ -1397,6 +1440,7 @@ def cmd_published(a):
     state['round'] = plan.get('round')
     state['sigs'] = plan.get('sigs') if isinstance(plan.get('sigs'), dict) else {}
     state['cards'] = cards
+    state['shown'] = plan.get('shown') if isinstance(plan.get('shown'), dict) else {}
     state['publishedAt'] = now_iso()
     write_json(os.path.join(d, 'published.json'), state)
     print(f'Remembered {len(files)} media files' + (f' on {state["slug"]}' if state.get('slug') else '') + '.')
@@ -3390,6 +3434,27 @@ def cmd_work(a):
         die('dropped work says why, in a few words: --reason "Too slow on older phones". Nothing was changed.')
     if a.reason is not None and status != 'dropped':
         die('--reason says why work was dropped: give it with --status dropped. Nothing was changed.')
+    if a.before is not None or a.after is not None:
+        shown = dict(x['show']) if isinstance(x.get('show'), dict) else {}
+        for key in ('before', 'after'):
+            val = getattr(a, key)
+            if val:
+                shown[key] = val
+            elif val == '':
+                shown.pop(key, None)
+        if shown and not shown.get('after'):
+            if a.before:
+                die('--before goes with --after: what it looks like now. Nothing was changed.')
+            shown = {}                       # after taken away: there is nothing to compare before with
+        if shown:
+            need_tools('ffmpeg', 'ffprobe')
+            p = Problems()
+            work_media(d, {'id': a.id, 'show': shown}, load_config(d, p), p)
+            if p.errors:
+                die('; '.join(p.errors) + '. Nothing was changed.')
+            x['show'] = shown
+        else:
+            x.pop('show', None)
     if a.title:
         x['title'] = a.title
     x['status'] = status
@@ -3529,7 +3594,8 @@ def cmd_sync(a):
     cards = raw.get('cards', raw.get('items'))
     rnd['cards'] = cards
     ids = {str(c.get('id')) for c in cards if isinstance(c, dict) and c.get('id')} if isinstance(cards, list) else set()
-    rec = progress_data(d, cfg, rnd, costs, work, ids)
+    shows, waiting = shown_there(d, work)
+    rec = progress_data(d, cfg, rnd, costs, work, ids, shows=shows)
     check_leaks(d, rec, cfg, p, secret_values(a.secrets) if a.secrets else None)
     p.stop_if_any('CANNOT SYNC')
     _, _, counts, old = answer_marks(d, rnd['id'], ids)
@@ -3544,6 +3610,8 @@ def cmd_sync(a):
     print(f'Wrote {show(path)} ({size // 1024 + 1} KB): {len(rec["work"])} pieces of work, {len(rec["rounds"])} rounds'
           + (f', {n_sent} card{"s" if n_sent != 1 else ""} sent' if n_sent else '') + (f', {n_chat} accepted in chat' if n_chat else '')
           + (f', {len(rec["settled"])} settled' if rec.get('settled') else '') + '.')
+    if waiting:
+        print(f'Before and after on {", ".join(waiting)}: not in this record, as the artifact doesn\'t hold the files yet. They show once you build and publish.')
     print('Put it on the page: db_get "progress/now" for its version (none the first time), then db_write one op:')
     print('  {"op": "set", "path": "progress/now", "data": <the file\'s JSON>, "ifVersion": <that version, left out the first time>}')
     if size > DB_DOC_MAX * 0.8:
@@ -3940,6 +4008,8 @@ def main(argv=None):
     s.add_argument('--note', help='one line on where it stands')
     s.add_argument('--summary', help='what it delivered, in plain words (the compilation of the work)')
     s.add_argument('--next', help='its next step, in one line')
+    s.add_argument('--before', help='a film or still of how it was, in media/; goes with --after; an empty value takes it off')
+    s.add_argument('--after', help='a film or still of how it is now, in media/; an empty value takes both off')
     s.add_argument('--checks-run', type=int, help='checks or tests run, from a real run')
     s.add_argument('--checks-passed', type=int, help='of those, how many passed')
     s.add_argument('--checks-what', help='what ran, in plain words (e.g. "Unit tests for the merge")')

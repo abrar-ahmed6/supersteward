@@ -2161,6 +2161,64 @@ class Cut(Folder):
         self.assertIn('w69', ids)
 
 
+class Shown(Folder):
+    """Before and after on a piece of work: real media, checked like a card's, and only what the artifact holds."""
+    def setUp(self):
+        super().setUp()
+        if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+            self.skipTest('needs ffmpeg')
+        os.makedirs(os.path.join(self.dir, 'media'), exist_ok=True)
+        for name, colour in (('old', 'red'), ('new', 'blue')):
+            base = os.path.join(self.dir, 'media', name)
+            H.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color={colour}:s=120x200:d=1:r=10', '-pix_fmt', 'yuv420p', '-c:v',
+                   'libx264', '-movflags', '+faststart', base + '.mp4'])
+            H.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color={colour}:s=120x200', '-frames:v', '1', base + '.png'])
+        run('work', self.dir, 'add', '--id', 'w1', '--title', 'Sliding tabs')
+
+    def read(self, *path):
+        with open(os.path.join(self.dir, *path), encoding='utf-8') as f:
+            return json.load(f)
+
+    def show(self, before, after):
+        return run('work', self.dir, 'update', '--id', 'w1', '--before', before, '--after', after)
+
+    def synced(self):
+        code, out = run('sync', self.dir)
+        self.assertEqual(code, 0, out)
+        return self.read('out', 'progress.json')['work'][0].get('show'), out
+
+    def test_k14_films_go_with_the_page_and_show_once_they_are_there(self):
+        self.assertEqual(self.show('media/old.mp4', 'media/new.mp4')[0], 0)
+        shown, out = self.synced()
+        self.assertIsNone(shown, 'the artifact has no such film yet')
+        self.assertIn('publish', out)
+        code, out = run('build', self.dir)
+        self.assertEqual(code, 0, out)
+        shown = self.read('out', 'progress.json')['work'][0]['show']
+        self.assertEqual([(shown[k]['type'], shown[k]['src'], shown[k]['w'], shown[k]['h']) for k in ('before', 'after')],
+                         [('video', 'media/old.mp4', 120, 200), ('video', 'media/new.mp4', 120, 200)])
+        sent = [f['as'] for c in self.read('out', 'publish.json')['calls'] for f in c['files']]
+        for k in ('before', 'after'):
+            self.assertIn(shown[k]['src'], sent)
+            self.assertIn(shown[k]['poster'], sent)
+        run('published', self.dir, '--slug', 's', '--no-cost')
+        self.assertEqual(self.synced()[0], shown)
+        shutil.copy(os.path.join(self.dir, 'media', 'old.mp4'), os.path.join(self.dir, 'media', 'new.mp4'))
+        self.assertIsNone(self.synced()[0], 'a film made again waits for the next publish')
+
+    def test_k14_after_alone_and_taking_them_off(self):
+        self.assertEqual(run('work', self.dir, 'update', '--id', 'w1', '--after', 'media/new.png')[0], 0)
+        self.assertEqual(self.read('work.json')['items'][0]['show'], {'after': 'media/new.png'})
+        run('work', self.dir, 'update', '--id', 'w1', '--after', '')
+        self.assertNotIn('show', self.read('work.json')['items'][0])
+
+    def test_k14_what_cant_be_compared_is_refused(self):
+        for before, after in (('media/old.png', 'media/new.mp4'), ('media/gone.mp4', 'media/new.mp4'), ('media/old.mp4', ''), ('../x.mp4', 'media/new.mp4')):
+            code, out = self.show(before, after)
+            self.assertEqual(code, 2, out)
+            self.assertNotIn('show', self.read('work.json')['items'][0])
+
+
 class Leaks(Folder):
     KEY = 'sk-ant-' + 'api03-' + 'Ab9' * 12        # put together here so no scanner takes this file for a leak
     HOME = '/Us' + 'ers/janedoe/code/app'
