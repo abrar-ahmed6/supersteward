@@ -516,12 +516,12 @@ async function check() {
   // The levels the page should mark, worked out here the same way: High past 1.3x the usual (the median of three or
   // more), Far above past 2x; with a budget, Near budget from 80% and Over budget past it.
   const B = PROGRESS.budgets || {};
-  const median = xs => { const v = xs.filter(x => x > 0).sort((a, b) => a - b); if (v.length < 3) return 0; const m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
+  const median = xs => { const v = xs.filter(x => x !== null && x >= 0).sort((a, b) => a - b); if (v.length < 3) return 0; const m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
   const lvl = (val, usual, budget) => !(val > 0) ? null : budget > 0 ? (val / budget > 1 ? 'very' : val / budget >= 0.8 ? 'high' : null) : !usual ? null : val / usual > 2 ? 'very' : val / usual > 1.3 ? 'high' : null;
   const num = x => (typeof x === 'number' && isFinite(x) ? x : null), at0 = v => { const t = Date.parse(v || ''); return isNaN(t) ? null : t; };
   const roundLevels = (() => {
-    const P = COSTS.map(r => (at0(r.started) && at0(r.published) ? (at0(r.published) - at0(r.started)) / 60000 : 0));
-    const T = COSTS.map(r => num(r.tokens) || 0), W = COSTS.map(r => (num(r.usageEnd) !== null && num(r.usageStart) !== null ? Math.max(0, r.usageEnd - r.usageStart) : 0)), U = COSTS.map(r => num(r.usd) || 0);
+    const P = COSTS.map(r => (at0(r.started) && at0(r.published) ? (at0(r.published) - at0(r.started)) / 60000 : null));
+    const T = COSTS.map(r => num(r.tokens)), W = COSTS.map(r => (num(r.usageEnd) !== null && num(r.usageStart) !== null ? Math.max(0, r.usageEnd - r.usageStart) : null)), U = COSTS.map(r => num(r.usd));
     const live = COSTS.some(r => at0(r.started) && !at0(r.published) && r.current && !r.answered);     // its time so far keeps growing: not counted
     let n = 0;
     COSTS.forEach((r, i) => { n += [lvl(P[i], median(P), B.roundHours && B.roundHours * 60), lvl(T[i], median(T), B.roundTokens), lvl(W[i], median(W), B.roundPoints), lvl(U[i], median(U), B.roundUsd)].filter(Boolean).length; });
@@ -533,16 +533,16 @@ async function check() {
   const movedExpect = (() => {
     const R = COSTS.filter(r => r && typeof r === 'object').slice().reverse(), now = Date.now();
     if (!R.length) return null;
-    const prep = r => { const s0 = at0(r.started), p1 = at0(r.published); return s0 && p1 ? (p1 - s0) / 60000 : s0 && r.current && !p1 ? (now - s0) / 60000 : 0; };
-    const pts = r => (num(r.usageEnd) !== null && num(r.usageStart) !== null ? Math.max(0, r.usageEnd - r.usageStart) : 0);
+    const prep = r => { const s0 = at0(r.started), p1 = at0(r.published); return s0 && p1 ? (p1 - s0) / 60000 : s0 && r.current && !p1 ? (now - s0) / 60000 : null; };
+    const pts = r => (num(r.usageEnd) !== null && num(r.usageStart) !== null ? Math.max(0, r.usageEnd - r.usageStart) : null);
     const mins = m => { m = Math.max(0, m); if (m > 0 && m < 1) return Math.round(m * 60) + 's'; m = Math.round(m); if (m < 60) return m + 'm'; const d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60), r = m % 60; return d ? d + 'd' + (h ? '\u00a0' + h + 'h' : '') : h + 'h' + (r ? '\u00a0' + r + 'm' : ''); };
     const toks = t => (t >= 999500 ? (t / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : t >= 1e3 ? Math.round(t / 1e3) + 'k' : String(Math.round(t)));
-    const M = [['Time to prepare', prep, r => !!at0(r.published), mins], ['Agent tokens', r => num(r.tokens) || 0, r => !r.current, toks],
-      ['Weekly limit used', pts, r => num(r.usageEnd) !== null, v => Math.round(v * 10) / 10 + '%'], ['Money', r => num(r.usd) || 0, r => !r.current, v => '$' + v.toFixed(2)]];
-    const n = R.filter(r => M.some(([, f]) => f(r) > 0)).length, top = [];
+    const M = [['Time to prepare', prep, r => !!at0(r.published), mins], ['Agent tokens', r => num(r.tokens), r => !r.current, toks],
+      ['Weekly limit used', pts, r => num(r.usageEnd) !== null, v => Math.round(v * 10) / 10 + '%'], ['Money', r => num(r.usd), r => !r.current, v => '$' + v.toFixed(2)]];
+    const n = R.filter(r => M.some(([, f]) => f(r) !== null)).length, top = [];
     if (n >= 3) for (const [name, f, done, fmt] of M) {
       const vals = R.map(f), v = vals[0], usual = median(vals);
-      if (!(v > 0) || !usual) continue;
+      if (v === null || !usual) continue;
       const k = v / usual;
       if (Math.abs(Math.log(k)) < Math.log(1.15) || (k < 1 && !done(R[0]))) continue;
       top.push({ name, k, value: fmt(v) + (done(R[0]) ? '' : ' so far'), usual: 'usual ' + fmt(usual) });
@@ -550,9 +550,9 @@ async function check() {
     top.sort((p, q) => Math.abs(Math.log(q.k)) - Math.abs(Math.log(p.k)));
     return { n, rows: top.slice(0, 3).map(x => ({ name: x.name, m: x.k > 1 ? 'worse' : 'better', value: x.value, usual: x.usual })) };
   })();
-  const activeWork = WORK.filter(x => x.status !== 'done'), doneWork = WORK.filter(x => x.status === 'done');
+  const activeWork = WORK.filter(x => x.status !== 'done' && x.status !== 'dropped'), doneWork = WORK.filter(x => x.status === 'done');
   const oldDone = doneWork.filter(x => at0(x.updated) && Date.now() - at0(x.updated) > DAY);
-  const workLevels = list => { const T = WORK.map(x => num(x.tokens) || 0), M = WORK.map(x => num(x.minutes) || 0);
+  const workLevels = list => { const T = WORK.map(x => num(x.tokens)), M = WORK.map(x => num(x.minutes));
     return list.reduce((n, x) => n + [lvl(num(x.tokens) || 0, median(T), B.workTokens), lvl(num(x.minutes) || 0, median(M), B.workMinutes)].filter(Boolean).length, 0); };
   const sideways = p => p.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
   const visibleCards = p => p.locator('#view-review > .dec[id^="item-"]:visible').count();
@@ -1806,7 +1806,7 @@ async function check() {
     else expect(calm.length === activeWork.length && !loud.length, at('each row shows its state, its age beside the title and “Worked …” on its disclosure, with tokens, memory and files behind one closed Details (' + calm.length + ' rows)' + (loud.length ? ': ' + loud.map(x => x.id).join(', ') : '')));
     {
       // One alarm chip per row whose time or tokens ran high, naming each in words; the tokens' level also in Details.
-      const T = WORK.map(x => num(x.tokens) || 0), M = WORK.map(x => num(x.minutes) || 0);
+      const T = WORK.map(x => num(x.tokens)), M = WORK.map(x => num(x.minutes));
       const want = Object.fromEntries(activeWork.map(x => [x.id, [lvl(num(x.minutes) || 0, median(M), B.workMinutes) && 'time', lvl(num(x.tokens) || 0, median(T), B.workTokens) && 'tokens'].filter(Boolean)]));
       const got = await p.evaluate(s => Object.fromEntries([...document.querySelectorAll(s)].map(w => { const a = w.querySelectorAll(':scope > .w-chips > .chip.alarm'); return [w.dataset.id, { n: a.length, text: a[0] ? a[0].textContent.toLowerCase() : '', tone: a[0]?.dataset.tone || '', icon: !!a[0]?.querySelector(':scope > svg'), lv: w.querySelectorAll(':scope > details.more .facts .lv').length }]; })), inFlight);
       const off = Object.entries(want).filter(([id, names]) => { const g = got[id] || { n: 0, text: '' }; return names.length ? g.n !== 1 || !g.icon || !names.every(n => g.text.includes(n)) || !/above usual|budget/.test(g.text) : g.n !== 0; }).map(([id]) => id);
@@ -2025,7 +2025,7 @@ async function check() {
       }
     }
     if (PROGRESS.weekly) expect(await p.locator('#view-insights .sec[data-k="week"] .bar').count() === 1, at('this week’s limit shows as a bar'));
-    const tokRounds = COSTS.filter(r => num(r.tokens) > 0).length;
+    const tokRounds = COSTS.filter(r => num(r.tokens) !== null).length;
     if (tokRounds) expect(await p.locator('#view-insights .sec[data-k="measure"]', { hasText: 'Agent tokens' }).locator('.stat').count() === tokRounds, at(`agent tokens show for ${tokRounds} rounds`));
     if (roundLevels !== null) expect(await p.locator('#view-insights .sec[data-k="measure"] .stat .lv').count() === roundLevels, at(`rounds that ran high are marked (${roundLevels} marks), each with words, not colour alone`));
     const dec = PROGRESS.decisions;
@@ -2144,6 +2144,57 @@ async function check() {
   const firstOf = c => c.choices[0] || c.options[0];
   const subOf = t => (/, send ([a-z0-9]+)/.exec(t || '') || [])[1];
   const sendRec = (p, t) => p.evaluate(id => window.__doc('answers', id), DATA.round.id + '--send.' + subOf(t));
+  // Work and Insights say only what is known: a figure nobody recorded is said to be missing, never 0, and a real 0 is a
+  // figure; a round says how much it held; the usual starts again after a break; what the live record leaves out is said;
+  // and dropped work stays, with its reason, counted and never alarming.
+  await flow('k-figures', 'all', FRESH_SEED, async (p, at, serve) => {
+    const day = n => new Date(Date.now() - n * 864e5).toISOString();
+    const round = (n, more) => ({ id: 'k' + n, title: 'Round ' + n, current: n === 6, started: day(20 - 2 * n), published: day(20 - 2 * n - 0.1), answered: day(20 - 2 * n - 0.2), tokens: 100000, tokensMissing: 0, usageStart: 10, usageEnd: 15, listUsd: null, listMissing: 0, asked: 4, pieces: 2, break: null, note: '', ...more });
+    const open = async (rounds, work, totals, tab) => {
+      serve({ ...DATA, progress: { ...PROGRESS, rounds, work, totals, weekly: null, budgets: {} } });
+      await p.goto(base + '/?k=' + Math.random() + '#' + tab); await p.waitForTimeout(900);
+    };
+    const insights = () => p.evaluate(() => {
+      const sec = document.querySelector('#view-insights .sec[data-k="moved"]'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+      const m = Object.fromEntries([...sec.querySelectorAll('.sec[data-k="measure"]')].map(x => [txt(x.querySelector('h3')), { say: txt(x.querySelector('.say')), rows: [...x.querySelectorAll('.stat')].map(li => [txt(li.querySelector('.stat-l b')), txt(li.querySelector('small')), txt(li.querySelector('.stat-v')), !!li.querySelector('.lv')]) }]));
+      return { say: txt(sec.querySelector(':scope > .say')), tiles: [...sec.querySelectorAll('.moved .mv-l')].map(txt), hint: txt(sec.querySelector('details .hint')), m, work: txt(document.querySelector('#view-insights .sec[data-k="work"]')) };
+    });
+    // Round 3 recorded no tokens; round 4 really used none of the weekly limit; round 6 is missing one agent's figure.
+    await open([round(1), round(2), round(3, { tokens: null }), round(4, { usageEnd: 10 }), round(5), round(6, { tokens: 300000, tokensMissing: 1, asked: 12, current: false, listUsd: 12.5, listMissing: 2 })], [], { work: 0, rounds: 34 }, 'insights');
+    const a = await insights(), tok = a.m['Agent tokens'] || { rows: [] }, wk = a.m['Weekly limit used'] || { rows: [] }, list = a.m['At list price'] || { rows: [] };
+    expect(tok.rows.length === 5 && !tok.rows.some(r => r[0] === 'Round 3') && /Not recorded for Round 3\./.test(tok.say), at('a round whose tokens nobody recorded is said to be missing, never shown as 0 (' + JSON.stringify(tok) + ')'));
+    expect(/Usual is|usual is 100k/.test(tok.say) && tok.rows[0][3], at('the usual is worked out from the rounds that have a figure'));
+    expect(wk.rows.some(r => r[0] === 'Round 4' && r[2] === '0%'), at('a round that really used 0% shows 0% (' + JSON.stringify(wk.rows) + ')'));
+    expect(/at least/.test(tok.rows[0]?.[1] || '') && /1 agent not recorded/.test(tok.rows[0]?.[1] || ''), at('a sum with an agent missing says at least (' + JSON.stringify(tok.rows[0]) + ')'));
+    expect(/12 decisions/.test(tok.rows[0]?.[1] || '') && /It asked 12 decisions; usual is 4\./.test(a.say), at('a big round says how much it held (' + JSON.stringify(a.say) + ')'));
+    expect(list.rows.length === 1 && list.rows[0][2] === '$12.50' && /at least/.test(list.rows[0][1]) && !list.rows[0][3] && !a.tiles.includes('At list price') && /not what you paid/i.test(list.say), at('the list price is shown as one, never marked or in What moved (' + JSON.stringify(list) + ')'));
+    expect(/^6 of 34 rounds/.test(a.hint), at('Insights says how many rounds it leaves out (' + a.hint + ')'));
+    await p.click('#view-insights .sec[data-k="moved"] details.more > summary'); await p.waitForTimeout(300);
+    expect(!(await sideways(p)), at('the rounds fit at phone width'));
+    await p.screenshot({ path: join(out, 'k-insights.png'), fullPage: true });
+    // A break at round 5: the two rounds since are too few to compare, and the older ones carry no marks.
+    await open([round(1), round(2, { tokens: 400000 }), round(3), round(4), round(5, { break: 'Switched to another model', tokens: 900000 }), round(6, { tokens: 950000, current: false })], [], { work: 0, rounds: 6 }, 'insights');
+    const b = await insights(), bt = b.m['Agent tokens'] || { rows: [] };
+    expect(!b.tiles.length && /Round 5/.test(b.say) && /Switched to another model/.test(b.say) && /two so far/.test(b.say) && !bt.rows.some(r => r[3]), at('after a break the usual starts again, and the page says why (' + JSON.stringify({ say: b.say, marks: bt.rows.filter(r => r[3]).length }) + ')'));
+    expect(/^6 rounds/.test(b.hint), at('with nothing left out, it says only how many rounds there are'));
+    // Work: two dropped (one long ago), one under way, one done; the record left 14 out.
+    const w = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: day(0.1), ...more });
+    const work = [w('a', 'working'), w('b', 'done', { checks: { run: 2, passed: 2 } }), w('c', 'dropped', { reason: 'Too slow on **older** phones', context: 95, git: { branch: 'try/c', changes: { files: 3, added: 5, removed: 1 } } }), w('d', 'dropped', { reason: 'Not now', updated: day(9) })];
+    await open([], work, { work: 18, rounds: 0 }, 'work');
+    const g = await p.evaluate(() => { const s = document.querySelector('#view-work [data-group="dropped"]'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : ''); const r = s && s.querySelector('[data-id="c"]'); return { last: [...document.querySelectorAll('#view-work .group')].pop()?.dataset.group, head: txt(s && s.querySelector('h2')), row: txt(r), bold: !!r && !!r.querySelector('.w-note strong, .w-note b'), alarm: !!r && !!r.querySelector('[data-tone="bad"], [data-tone="warn"]'), fold: txt(s && s.querySelector('[data-id="d"][data-folded]')), glyph: s && s.querySelector('svg.g')?.dataset.s, foot: txt(document.querySelector('#view-work > .note-line')), tab: document.querySelector('#n-work').textContent, top: txt(document.querySelector('#summary')) }; });
+    expect(g.last === 'dropped' && /^Dropped 2$/.test(g.head) && /Too slow on older phones/.test(g.row) && g.bold && !g.alarm && !/Not checked/.test(g.row) && g.glyph === 'dropped', at('dropped work stays, last, with its reason and no alarm (' + JSON.stringify(g) + ')'));
+    expect(/Dropped .*9d ago|Dropped [A-Z]/.test(g.fold), at('work dropped more than a day ago folds to one line (' + JSON.stringify(g.fold) + ')'));
+    expect(g.tab === '1' && /1 in progress/.test(g.top), at('dropped work is not counted as under way'));
+    expect(/^Showing 4 of 18 pieces of work/.test(g.foot), at('Work says what it leaves out (' + JSON.stringify(g.foot) + ')'));
+    expect(!(await sideways(p)), at('dropped work fits at phone width'));
+    await p.screenshot({ path: join(out, 'k-work.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200);
+    await p.screenshot({ path: join(out, 'k-work-dark.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'light' });
+    await p.evaluate(() => { location.hash = '#insights'; }); await p.waitForTimeout(400);
+    const ins = await p.evaluate(() => (document.querySelector('#view-insights .sec[data-k="work"]')?.textContent || '').replace(/\s+/g, ' '));
+    expect(/Dropped.*reason ?2/.test(ins) && !/Files not merged/.test(ins) && /4 of 18 pieces/.test(ins), at('Insights counts dropped work, never its files, and says what the counts cover (' + JSON.stringify(ins) + ')'));
+  });
   // A fresh round: the bar's words from nothing to send to sent (C5, S2, S7), Decide later (V1 to V3), a withdrawal
   // (S9), and what the page says when it can't save or stops hearing about changes (A3, A7).
   await flow('trust-fresh', 'all', FRESH_SEED, async (p, at) => {

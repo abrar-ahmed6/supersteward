@@ -11,7 +11,7 @@
   // state has one glyph (g-<shape>) wherever it shows, coloured by data-s: the ring fills as a thing moves along.
   const ic = (n, cls) => '<svg class="i' + (cls ? ' ' + cls : '') + '" aria-hidden="true"><use href="#i-' + n + '"/></svg>';
   const SHAPE = { open: 'ring', waiting: 'needs', stuck: 'stuck', working: 'half', review: 'three', done: 'done', unchecked: 'unchecked',
-    draft: 'half', changed: 'needs', sent: 'three', settled: 'done', later: 'later', none: 'none', 'later-on': 'later-on', 'none-on': 'none-on', picked: 'done',
+    draft: 'half', changed: 'needs', sent: 'three', settled: 'done', dropped: 'dropped', later: 'later', none: 'none', 'later-on': 'later-on', 'none-on': 'none-on', picked: 'done',
     pick: 'ring', box: 'box', 'box-on': 'box-on' };
   const gl = s => '<svg class="g" data-s="' + s + '" aria-hidden="true"><use href="#g-' + (SHAPE[s] || 'ring') + '"/></svg>';
   // A glyph that changes state while the reviewer is looking sweeps into its new state (once; transform and opacity
@@ -325,7 +325,7 @@
   const seenHere = seenRec || { c: dict(), w: dict() };
   // What makes a piece of work Updated: its state and words, its checks, findings and evidence, and its git state.
   const gitSig = g => (g && typeof g === 'object' ? [g.branch, g.pushed, g.merged, g.pr && g.pr.state, g.changes && g.changes.files].map(v => String(v ?? '')).join('/') : '');
-  const workSig = x => hash([x.status, x.title, x.note, x.summary, x.next, JSON.stringify(x.checks || null), JSON.stringify(x.findings || null), x.reopened, JSON.stringify(x.evidence || null), gitSig(x.git)].map(v => String(v ?? '')).join('\u0001'));
+  const workSig = x => hash([x.status, x.title, x.note, x.summary, x.next, JSON.stringify(x.checks || null), JSON.stringify(x.findings || null), x.reopened, x.reason, JSON.stringify(x.evidence || null), gitSig(x.git)].map(v => String(v ?? '')).join('\u0001'));
   const words = new Map();           // this visit's word for each item ('c:<card>' or 'w:<work>'), kept once it's seen
   let keepAt = 0;
   // Written a moment later (at once when the page goes away), joined with what another tab of this page kept meanwhile;
@@ -2424,8 +2424,9 @@
 
   // ---------- numbers: levels against the usual, or a budget ----------
   // A figure is Above usual past 1.3 times the usual (the median of three or more), and Far above usual past twice
-  // it; with a budget set, Near budget past 80% of it and Over budget past it. Colour always comes with words.
-  const median = xs => { const v = xs.filter(x => x > 0).sort((a, b) => a - b); if (v.length < 3) return 0; const m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
+  // it; with a budget set, Near budget past 80% of it and Over budget past it. Colour always comes with words. A figure
+  // nobody recorded is null, and never counts as 0; a real 0 is a figure like any other.
+  const median = xs => { const v = xs.filter(x => x !== null && x >= 0).sort((a, b) => a - b); if (v.length < 3) return 0; const m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
   const level = (val, usual, budget) => {
     if (!(val > 0)) return null;
     if (budget > 0) { const r = val / budget; return r > 1 ? ['very', 'Over budget'] : r >= 0.8 ? ['high', 'Near budget'] : null; }
@@ -2436,13 +2437,15 @@
   const pct = (v, max) => (max > 0 ? Math.max(1.5, Math.min(100, v / max * 100)).toFixed(1) : '0');
 
   // ---------- work: who is on what, where it stands, and what it took ----------
-  const STATUS = { stuck: 'Stuck', waiting: 'Needs you', working: 'In progress', review: 'Being checked', done: 'Done' };
+  const STATUS = { stuck: 'Stuck', waiting: 'Needs you', working: 'In progress', review: 'Being checked', done: 'Done', dropped: 'Dropped' };
   const GROUPS = ['waiting', 'stuck', 'working', 'review'];
   const KIND = { main: 'Main session', session: 'Side session', subagent: 'Helper agent', person: 'Person' };
   const KIND_ICON = { main: 'terminal', session: 'window', subagent: 'bot', person: 'user' };
   const DAY = 864e5, FOLDED_SHOWN = 8;
   let progressRec = DATA.progress || { work: [], rounds: [] }, progressLive = false;
   const workItems = () => (progressRec.work || []).filter(x => x && typeof x === 'object' && x.id);
+  // How many there are in all, where the record holds only the latest (an older record doesn't say: then what it holds).
+  const totalOf = (k, shown) => Math.max(shown, num(progressRec.totals && progressRec.totals[k]) || 0);
   const gitLink = (text, url) => (url ? '<a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(text) + ICON.out + '</a>' : esc(text));
   // A chip: an icon and a few words; its icon tinted by what they mean (good, warn, bad, info, merged), or plain.
   const chip = (icon, html, tone, cls) => '<span class="chip' + (cls ? ' ' + cls : '') + '"' + (tone ? ' data-tone="' + tone + '"' : '') + '>' + icon + '<span>' + html + '</span></span>';
@@ -2509,16 +2512,16 @@
   // property rows (Details).
   const workRow = (x, ref, b) => {
     const who = x.who || {}, g = x.git || {}, ch = g.changes && typeof g.changes === 'object' ? g.changes : null;
-    const upd = when(x.updated), tok = num(x.tokens), min = num(x.minutes), ctx = num(x.context), done = x.status === 'done';
+    const upd = when(x.updated), tok = num(x.tokens), min = num(x.minutes), ctx = num(x.context), done = x.status === 'done', over = done || x.status === 'dropped';
     const ck = x.checks && typeof x.checks === 'object' ? x.checks : null;
     // Being checked or done with no checks recorded says so on the row, plainly, rather than looking finished.
     const unchecked = (x.status === 'review' || done) && !(ck && num(ck.run)), mark = workMark(x);
     const glyph = gl(done && unchecked ? 'unchecked' : STATUS[x.status] ? x.status : 'open');
     const notChecked = unchecked ? chip(gl('unchecked'), 'Not checked', 'warn', 'unchecked') : '';
-    if (done && upd && Date.now() - upd > DAY && !openWork.has(x.id)) {
-      // Finished more than a day ago: folded to one row, opened on request.
-      return '<li class="w" id="w-' + hash(x.id) + '" data-id="' + esc(x.id) + '" data-status="done" data-folded><button type="button" class="w-fold" data-act="work-open" aria-expanded="false" aria-controls="w-' + hash(x.id) + '">' + glyph
-        + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title">' + esc(x.title) + '</span>' + mark + '</span><span class="w-when">' + esc('Done ' + ago(upd)) + notChecked + '</span></span>' + ICON.chev + '</button></li>';
+    if (over && upd && Date.now() - upd > DAY && !openWork.has(x.id)) {
+      // Finished or dropped more than a day ago: folded to one row, opened on request.
+      return '<li class="w" id="w-' + hash(x.id) + '" data-id="' + esc(x.id) + '" data-status="' + x.status + '" data-folded><button type="button" class="w-fold" data-act="work-open" aria-expanded="false" aria-controls="w-' + hash(x.id) + '">' + glyph
+        + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title">' + esc(x.title) + '</span>' + mark + '</span><span class="w-when">' + esc(STATUS[x.status] + ' ' + ago(upd)) + notChecked + '</span></span>' + ICON.chev + '</button></li>';
     }
     const meta = [KIND[who.kind] ? '<span>' + ic(KIND_ICON[who.kind]) + esc(KIND[who.kind]) + '</span>' : '', x.model ? '<span>' + ic('cpu') + esc(prettyModel(x.model)) + '</span>' : '', gitPart(g), placeOf(g), closedPr(g)].filter(Boolean);
     const chips = [];
@@ -2533,7 +2536,7 @@
     chips.push(notChecked, num(x.reopened) ? chip(ic('reopen'), esc('Reopened ' + plural(x.reopened, 'time')), 'warn', 'reopened') : '');
     const tokLv = tok ? level(tok, ref.usualTok, b.workTokens) : null, minLv = min ? level(min, ref.usualMin, b.workMinutes) : null;
     chips.push(alarmChip([['Time', minLv], ['Tokens', tokLv]]));
-    if (ctx !== null && ctx >= 90 && !done) chips.push(chip(ic('memory'), 'Memory ' + Math.round(ctx) + '% full', 'bad', 'memory'));
+    if (ctx !== null && ctx >= 90 && !over) chips.push(chip(ic('memory'), 'Memory ' + Math.round(ctx) + '% full', 'bad', 'memory'));
     // Details: Linear's property rows, a label with its icon, then the value.
     const props = [];
     if (who.name) props.push([KIND_ICON[who.kind] || 'user', 'Agent', '<code>' + esc(who.name) + '</code>']);
@@ -2555,7 +2558,7 @@
     if (ev) props.push([ev[0], 'Evidence', esc(ev[1]) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : ''), ev[2]]);
     if (fd && num(fd.found)) props.push(['scan', 'Review', esc(fd.found + ' found, ' + fixed + ' fixed'), open > 0 ? 'warn' : '']);
     if (tok) props.push(['coins', 'Tokens', esc(fmtTok(tok)) + lvHtml(tokLv)]);
-    if (ctx !== null && !done) props.push(['memory', 'Memory', esc(Math.round(ctx) + '% full'), ctx >= 90 ? 'bad' : ctx >= 70 ? 'warn' : '']);
+    if (ctx !== null && !over) props.push(['memory', 'Memory', esc(Math.round(ctx) + '% full'), ctx >= 90 ? 'bad' : ctx >= 70 ? 'warn' : '']);
     const files = ch && Array.isArray(ch.list) ? ch.list.filter(f => f && typeof f.path === 'string') : [];
     const inner = (props.length ? '<ul class="facts">' + props.map(([i, k, v, t]) => '<li' + (t ? ' data-tone="' + t + '"' : '') + '><span class="k">' + ic(i) + k + '</span><span class="v">' + v + '</span></li>').join('') + '</ul>' : '')
       + codeLinks(x.code)
@@ -2564,9 +2567,9 @@
           + '<span class="n">' + addDel(num(f.added), num(f.removed)) + '</span></li>').join('')
         + ((num(ch.files) || 0) > files.length ? '<li class="more">' + plural(ch.files - files.length, 'more file') + '</li>' : '') + '</ul></details>' : '');
     const chipRow = chips.filter(Boolean);
-    const body = (x.summary ? '<div class="w-sum md">' + md(x.summary) + '</div>' : '') + (x.note ? '<div class="w-note md">' + md(x.note) + '</div>' : '')
+    const body = (x.summary ? '<div class="w-sum md">' + md(x.summary) + '</div>' : '') + (x.status === 'dropped' && x.reason ? '<div class="w-note md">' + md(x.reason) + '</div>' : '') + (x.note ? '<div class="w-note md">' + md(x.note) + '</div>' : '')
       + (x.next ? '<div class="w-next">' + ic('next') + '<div class="md">' + nextHtml(x.next) + '</div></div>' : '');
-    const worked = min ? esc('Worked ' + fmtMin(min)) : '', h = hash(x.id), reopen = done && upd && Date.now() - upd > DAY;
+    const worked = min ? esc('Worked ' + fmtMin(min)) : '', h = hash(x.id), reopen = over && upd && Date.now() - upd > DAY;
     return '<li class="w" id="w-' + h + '" data-id="' + esc(x.id) + '" data-status="' + esc(x.status) + '">'
       + '<div class="w-top">' + glyph + '<p class="w-title" id="wt-' + h + '">' + esc(x.title) + mark + '</p>' + (upd ? '<span class="w-age"><span class="vh">Updated </span>' + esc(ago(upd)) + '</span>' : '') + '</div>'
       + (reopen ? foldUp('work-close', 'w-' + h, 'wt-' + h, true) : '')
@@ -2581,7 +2584,7 @@
   const renderWork = () => {
     const rec = progressRec, b = rec.budgets || {}, items = workItems();
     const byTime = (p, q) => (when(q.updated) || 0) - (when(p.updated) || 0);
-    const toks = items.map(x => num(x.tokens) || 0), mins = items.map(x => num(x.minutes) || 0);
+    const toks = items.map(x => num(x.tokens)), mins = items.map(x => num(x.minutes));
     const ref = { usualTok: median(toks), usualMin: median(mins) };
     let html = '';
     for (const k of GROUPS) {
@@ -2596,7 +2599,13 @@
     if (done.length) html += '<section class="group" data-group="done"><h2>' + gl('done') + 'Done <span class="n">' + done.length + '</span></h2>'
       + '<ol class="rows">' + rows + '</ol>'
       + (folded > FOLDED_SHOWN ? '<button type="button" class="btn ghost small toggle" data-act="done-toggle" aria-expanded="' + doneOpen + '">' + ic('down', doneOpen ? 'flip' : '') + (doneOpen ? 'Show fewer' : 'Show ' + (folded - FOLDED_SHOWN) + ' more') + '</button>' : '') + '</section>';
+    // Dropped: stopped for good, kept with the reason, so what was tried isn't tried again.
+    const dropped = items.filter(x => x.status === 'dropped').sort(byTime);
+    if (dropped.length) html += '<section class="group" data-group="dropped"><h2>' + gl('dropped') + 'Dropped <span class="n">' + dropped.length + '</span></h2><ol class="rows">' + dropped.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
     if (!items.length) html += '<p class="empty">No tasks recorded yet.</p>';
+    // The live record has room for so many pieces: what it leaves out is said, never silently cut.
+    const all = totalOf('work', items.length);
+    if (all > items.length) html += '<p class="note-line">Showing ' + items.length + ' of ' + all + ' pieces of work: what isn’t finished, then the latest finished.</p>';
     unwatchSeen(views.work); views.work.innerHTML = html; watchSeen(views.work);
   };
 
@@ -2616,7 +2625,7 @@
   // it sits (what the change means, or grey).
   let sparks = 0;
   const spark = (vals, W = 64, H = 28) => {
-    const pts = vals.map((v, i) => [i, v]).filter(([, v]) => v > 0); if (pts.length < 3) return '';
+    const pts = vals.map((v, i) => [i, v]).filter(([, v]) => v !== null); if (pts.length < 3) return '';
     const P = 3, n = Math.max(1, vals.length - 1), ys = pts.map(q => q[1]), usual = median(ys), lo = Math.min(...ys, usual || Infinity), hi = Math.max(...ys);
     const y = v => +(hi === lo ? H / 2 : P + (H - 2 * P) * (1 - (v - lo) / (hi - lo))).toFixed(1);
     const xy = pts.map(([i, v]) => [+(P + (W - 2 * P) * i / n).toFixed(1), y(v)]);
@@ -2626,18 +2635,22 @@
       + (usual ? '<line class="usual" x1="0" x2="' + W + '" y1="' + y(usual) + '" y2="' + y(usual) + '"/>' : '')
       + '<polyline points="' + line + '"/><circle class="end" cx="' + last[0] + '" cy="' + last[1] + '" r="2.5"/></svg>';
   };
-  // Each round's measures. More of any of them is worse, except waiting on you: that is shown, never marked (it's the
+  // Each round's measures: null where nothing was recorded, which is never 0. More of any of them is worse, except waiting on you: that is shown, never marked (it's the
   // reviewer's time to spend), so it has no level on its bars and no place in What moved.
   const roundMeasures = b => {
-    const prep = r => { const s0 = when(r.started), p1 = when(r.published); return s0 && p1 ? (p1 - s0) / 60000 : s0 && r.current && !p1 ? (Date.now() - s0) / 60000 : 0; };
-    const wait = r => { const p1 = when(r.published), a1 = when(r.answered); return p1 && a1 ? (a1 - p1) / 60000 : p1 && r.current && !a1 ? (Date.now() - p1) / 60000 : 0; };
-    const pts = r => (num(r.usageEnd) !== null && num(r.usageStart) !== null ? Math.max(0, r.usageEnd - r.usageStart) : 0);
+    const prep = r => { const s0 = when(r.started), p1 = when(r.published); return s0 && p1 ? (p1 - s0) / 60000 : s0 && r.current && !p1 ? (Date.now() - s0) / 60000 : null; };
+    const wait = r => { const p1 = when(r.published), a1 = when(r.answered); return p1 && a1 ? (a1 - p1) / 60000 : p1 && r.current && !a1 ? (Date.now() - p1) / 60000 : null; };
+    const pts = r => (num(r.usageEnd) !== null && num(r.usageStart) !== null ? Math.max(0, r.usageEnd - r.usageStart) : null);
+    // Some agents' figures weren't recorded: the sum says it is at least that much, and how many are missing.
+    const least = (n, what) => (num(n) > 0 ? 'at least: ' + plural(n, 'agent') + ' ' + what : '');
     return [
-      { name: 'Time to prepare', icon: 'clock', f: prep, fmt: fmtMin, budget: (b.roundHours || 0) * 60, note: r => (when(r.published) ? '' : r.current ? 'so far' : ''), done: r => !!when(r.published), more: 'took longer to prepare', less: 'was quicker to prepare' },
+      { name: 'Time to prepare', icon: 'clock', f: prep, sized: true, fmt: fmtMin, budget: (b.roundHours || 0) * 60, note: r => (when(r.published) ? '' : r.current ? 'so far' : ''), done: r => !!when(r.published), more: 'took longer to prepare', less: 'was quicker to prepare' },
       { name: 'Waiting on you', icon: 'user', f: wait, fmt: fmtMin, budget: 0, unmarked: true, note: r => (when(r.answered) ? '' : r.current && when(r.published) ? 'still waiting' : ''), done: r => !!when(r.answered) },
-      { name: 'Agent tokens', icon: 'coins', f: r => num(r.tokens) || 0, fmt: fmtTok, budget: b.roundTokens || 0, note: () => '', done: r => !r.current, more: 'used more agent tokens', less: 'used fewer agent tokens' },
+      { name: 'Agent tokens', icon: 'coins', f: r => num(r.tokens), sized: true, fmt: fmtTok, budget: b.roundTokens || 0, note: r => least(r.tokensMissing, 'not recorded'), done: r => !r.current, more: 'used more agent tokens', less: 'used fewer agent tokens' },
       { name: 'Weekly limit used', icon: 'gauge', f: pts, fmt: v => Math.round(v * 10) / 10 + '%', budget: b.roundPoints || 0, note: () => '', done: r => num(r.usageEnd) !== null, more: 'used more of the weekly limit', less: 'used less of the weekly limit' },
-      { name: 'Money', icon: 'dollar', f: r => num(r.usd) || 0, fmt: v => '$' + v.toFixed(2), budget: b.roundUsd || 0, note: () => '', done: r => !r.current, more: 'cost more', less: 'cost less' },
+      { name: 'Money', icon: 'dollar', f: r => num(r.usd), fmt: v => '$' + v.toFixed(2), budget: b.roundUsd || 0, note: () => '', done: r => !r.current, more: 'cost more', less: 'cost less' },
+      // What the same calls cost on the API: a way to compare work, so never marked, and never money.
+      { name: 'At list price', icon: 'dollar', f: r => num(r.listUsd), fmt: v => '$' + v.toFixed(2), budget: 0, unmarked: true, about: 'What these calls would cost on the API, not what you paid.', note: r => least(r.listMissing, 'not priced'), done: r => !r.current },
     ];
   };
   // What moved: the newest round against the usual (the median of three or more rounds), in one plain sentence and the
@@ -2650,13 +2663,16 @@
   // reader ("23% less than usual", "2.4 times the usual").
   const changeShown = r => (r >= 2 ? (r >= 10 ? Math.round(r) : Math.round(r * 10) / 10) + '×' : Math.round(Math.abs(r - 1) * 100) + '%');
   const changeWords = r => (r >= 2 ? (r >= 10 ? Math.round(r) : Math.round(r * 10) / 10) + ' times the usual' : Math.round(Math.abs(r - 1) * 100) + '% ' + (r > 1 ? 'more' : 'less') + ' than usual');
-  const whatMoved = (rounds, measures) => {
-    const M = measures.filter(m => !m.unmarked), R = rounds[0], n = rounds.filter(r => M.some(m => m.f(r) > 0)).length, top = [];
+  // After a break (Claude changed models, say) older rounds say nothing about the usual: only those since are compared.
+  const sinceBreak = rounds => { const i = rounds.findIndex(r => r.break); return i < 0 ? rounds : rounds.slice(0, i + 1); };
+  const whatMoved = (all, measures) => {
+    const rounds = sinceBreak(all), from = rounds[rounds.length - 1], cut = from.break ? (from.title || from.id) + ' starts a new comparison (' + String(from.break).replace(/[.\s]+$/, '') + '). ' : '';
+    const M = measures.filter(m => !m.unmarked), R = rounds[0], n = rounds.filter(r => M.some(m => m.f(r) !== null)).length, top = [];
     let underWay = false;                    // something below usual that may still grow
     if (n >= 3) {
       for (const m of M) {
         const vals = rounds.map(m.f), v = vals[0], usual = median(vals);
-        if (!(v > 0) || !usual) continue;
+        if (v === null || !usual) continue;
         const r = v / usual;
         if (r < 1 && !m.done(R)) { underWay = true; continue; }
         if (Math.abs(Math.log(r)) < MOVED) continue;
@@ -2665,9 +2681,12 @@
       top.sort((p, q) => Math.abs(Math.log(q.r)) - Math.abs(Math.log(p.r)));
       top.length = Math.min(top.length, 3);
     }
-    const name = R.title || R.id, hasR = M.some(m => m.f(R) > 0);
-    const say = n >= 3 && !hasR ? name + ' has no figures yet.' : n < 3 ? 'Too early to say what moved: that needs three rounds to compare, and there ' + ['are none', 'is one', 'are two'][n] + ' so far.'
-      : top.length ? name + ' ' + andList(top.map(x => (x.r > 1 ? x.m.more : x.m.less))) + ' than usual.'
+    const name = R.title || R.id, hasR = M.some(m => m.f(R) !== null);
+    // A round that held far more, or far less, than usual says so beside what it took.
+    const asked = num(R.asked), usualAsked = median(rounds.map(r => num(r.asked))), big = top.length && asked && usualAsked && (asked / usualAsked >= 1.5 || usualAsked / asked >= 1.5);
+    const size = big ? ' It asked ' + plural(asked, 'decision') + '; usual is ' + (Math.round(usualAsked * 10) / 10) + '.' : '';
+    const say = n < 3 && cut ? cut + 'That needs three rounds to say what moved, and there ' + ['are none', 'is one', 'are two'][n] + ' so far.' : n >= 3 && !hasR ? name + ' has no figures yet.' : n < 3 ? 'Too early to say what moved: that needs three rounds to compare, and there ' + ['are none', 'is one', 'are two'][n] + ' so far.'
+      : top.length ? name + ' ' + andList(top.map(x => (x.r > 1 ? x.m.more : x.m.less))) + ' than usual.' + size
       : underWay ? name + ' is still going: nothing has moved far from usual so far.' : name + ': nothing moved far from usual.';
     // Each as Profound shows a measure, as a tile: its name; the figure large in tabular figures, its units smaller; the
     // recent rounds as a sparkline standing on the figure's baseline; and the change against the usual on one line,
@@ -2688,18 +2707,23 @@
     // What moved leads; each round, measure by measure and newest first, sits behind its Details.
     const rounds = (rec.rounds || []).filter(r => r && typeof r === 'object').slice(-6).reverse();
     if (rounds.length) {
-      const M = roundMeasures(b), parts = [];
+      const M = roundMeasures(b), parts = [], era = sinceBreak(rounds).length, allRounds = totalOf('rounds', rounds.length);
       for (const m of M) {
-        const vals = rounds.map(m.f); if (!vals.some(v => v > 0)) continue;
-        const usual = m.unmarked ? 0 : median(vals), max = Math.max(...vals, m.budget);
-        const lvs = vals.map(v => (m.unmarked ? null : level(v, usual, m.budget)));
+        const vals = rounds.map(m.f); if (!vals.some(v => v !== null)) continue;
+        // Rounds before a break are shown and never marked against the usual since it.
+        const usual = m.unmarked ? 0 : median(vals.slice(0, era)), max = Math.max(...vals, m.budget);
+        const lvs = vals.map((v, i) => (m.unmarked || i >= era && !m.budget ? null : level(v, usual, m.budget)));
         const flagged = rounds.findIndex((r, i) => lvs[i]);
         let say = flagged >= 0 ? (rounds[flagged].title || rounds[flagged].id) + ': ' + lvs[flagged][1].toLowerCase() + (usual && !m.budget ? ' (usual is ' + m.fmt(usual) + ')' : m.budget ? ' (budget ' + m.fmt(m.budget) + ')' : '') + '.' : usual ? 'Usual is about ' + m.fmt(usual) + ' a round.' : '';
         if (flagged >= 0 && rounds[flagged].note) say += ' ' + rounds[flagged].note;
-        parts.push(section('measure', m.name, say, rounds.map((r, i) => (vals[i] > 0 ? statBar(r.title || r.id, [r.started ? day(when(r.started)) : '', m.note(r)].filter(Boolean).join(', '), vals[i], max, m.fmt(vals[i]), lvs[i], null) : '')).filter(Boolean), '', 'h3', m.icon, spark(vals.slice().reverse())));
+        if (m.about) say = m.about;
+        // A round that is over with no figure is named: it wasn't free, nobody wrote it down.
+        const gone = m.unmarked ? [] : rounds.filter((r, i) => vals[i] === null && !r.current).map(r => r.title || r.id).reverse();
+        if (gone.length) say += (say ? ' ' : '') + 'Not recorded for ' + andList(gone) + '.';
+        parts.push(section('measure', m.name, say, rounds.map((r, i) => (vals[i] !== null ? statBar(r.title || r.id, [r.started ? day(when(r.started)) : '', m.sized && num(r.asked) ? plural(r.asked, 'decision') : '', m.note(r)].filter(Boolean).join(', '), vals[i], max, m.fmt(vals[i]), lvs[i], null) : '')).filter(Boolean), '', 'h3', m.icon, spark(vals.slice().reverse())));
       }
       html += '<section class="sec" data-k="moved"><h2>' + ic('trend') + '<span>What moved</span></h2>' + whatMoved(rounds, M)
-        + details('i:rounds', parts.join(''), { icon: 'calendar', hint: plural(rounds.length, 'round') + ', measure by measure' }) + '</section>';
+        + details('i:rounds', parts.join(''), { icon: 'calendar', hint: (allRounds > rounds.length ? rounds.length + ' of ' : '') + plural(allRounds, 'round') + ', measure by measure' }) + '</section>';
     }
     // This week, as claude.ai's own usage page shows it: the share used, where today falls, and the pace.
     const wk = rec.weekly && num(rec.weekly.percent) !== null ? rec.weekly : null;
@@ -2752,13 +2776,14 @@
     // The work itself.
     if (items.length) {
       const count = k => items.filter(x => x.status === k).length;
-      const open2 = items.filter(x => x.status !== 'done' && x.git && x.git.changes && num(x.git.changes.files) && !x.git.merged);
+      const open2 = items.filter(x => x.status !== 'done' && x.status !== 'dropped' && x.git && x.git.changes && num(x.git.changes.files) && !x.git.merged);
       const files = open2.reduce((n, x) => n + x.git.changes.files, 0), add = open2.reduce((n, x) => n + (num(x.git.changes.added) || 0), 0), del = open2.reduce((n, x) => n + (num(x.git.changes.removed) || 0), 0);
       const w = [statText('Done', '', String(count('done')), '', gl('done')), statText('In progress', count('review') ? count('review') + ' being checked' : '', String(count('working') + count('review')), '', gl('working'))];
       if (count('waiting')) w.push(statText('Needs you', '', String(count('waiting')), '', gl('waiting')));
       if (count('stuck')) w.push(statText('Stuck', items.filter(x => x.status === 'stuck').map(x => x.title).join(', '), String(count('stuck')), 'bad', gl('stuck')));
+      if (count('dropped')) w.push(statText('Dropped', 'Stopped, and kept with the reason', String(count('dropped')), '', gl('dropped')));
       if (files) w.push(statText('Files not merged yet', 'On ' + plural(open2.length, 'branch', 'branches') + ', +' + add + ' −' + del + ' lines', String(files), '', ic('branch')));
-      html += section('work', 'Work', '', w, '', 'h2', 'layers');
+      html += section('work', 'Work', '', w, totalOf('work', items.length) > items.length ? 'Counted from ' + items.length + ' of ' + totalOf('work', items.length) + ' pieces: what isn’t finished, then the latest finished.' : '', 'h2', 'layers');
     }
     if (rec.note) html += '<p class="note-line">' + mdLine(rec.note) + '</p>';
     views.insights.innerHTML = html || '<p class="empty">There are no recorded rounds yet. The numbers show here after Claude logs the first round.</p>';
@@ -2801,7 +2826,7 @@
     $('#summary').innerHTML = out.join('');
     if (!views.insights.hidden) safely(renderInsights);     // its count of this round's answers follows them
     $('#n-review').textContent = open || '';
-    const active = items.filter(x => x.status !== 'done').length; $('#n-work').textContent = active || '';
+    const active = items.filter(x => x.status !== 'done' && x.status !== 'dropped').length; $('#n-work').textContent = active || '';
   };
   // The live record (supersteward.py sync puts it in db "progress", document "now"); the copy built into the page until then.
   // When the record was last brought up to date: on the header's line, under the title, on every screen.
