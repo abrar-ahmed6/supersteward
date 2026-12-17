@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased: the UX round, part 2 (the owner's notes on round 3)
+
+- **One kind of row.** None of these and Decide later are rows like the options: the same height, padding, corner and 24 px key tile, each glyph where a letter goes, all 8 px apart. They say only their names; what each does shows on hover and is read out to a screen reader.
+- **Claude's suggestion above the options**, so the reviewer reads it first and then picks.
+- **The status colours of 0.5.2 are back.** The header's chips sit on their meaning's tint (amber for what needs you, red for stuck, blue for in progress), and each Work group says its status on a tinted label.
+- **The rail.** It opens with Decisions and how many are answered, with a bar for it. Every decision sits on a thin track; the one in view carries a marker. Each link says its state to a screen reader and shows its whole title on hover. A click with Cmd or Ctrl is left to the browser.
+- **The bar's actions after a send cut short** sit side by side under the words on a phone, still 44 px to tap.
+
 ## 0.6.0, review round 4 (18 Dec 2026)
 
 An independent review of round 3 found 19 problems, each now with a check that failed first.

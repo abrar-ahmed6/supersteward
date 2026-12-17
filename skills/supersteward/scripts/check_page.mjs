@@ -467,7 +467,7 @@ function measure({ tab, scale, radii, phone }) {
   const EDGES = {
     review: { 'a decision': ['#view-review > .dec', [[':scope > .dec-body > h2.title .tt', 't'], [':scope > .dec-body > .from', 'i'], [':scope > .dec-body > .line', 'b'], [':scope > .dec-body > .live-note', 't'],
       [':scope > .dec-body > .claude-meta', 'i'], [':scope > .dec-body > .opts', 'b'], [':scope > .dec-body > .choices', 'b'], [':scope > .dec-body > .claude', 'b'], [':scope > .dec-body > :is(.changed, .elsewhere, .conflict)', 'b'],
-      [':scope > .dec-body > .verdicts > .opt', 'b'], [':scope > .dec-body > .verdicts > .later > .btn', 'b'], [':scope > .dec-body > .verdicts > .v-note', 't'], [':scope > .dec-body > .note > .field', 'b'],
+      [':scope > .dec-body > .verdicts > .opt[data-v="none"]', 'b'], [':scope > .dec-body > .verdicts > .opt[data-v="later"]', 'b'], [':scope > .dec-body > .verdicts > .v-note', 't'], [':scope > .dec-body > .note > .field', 'b'],
       [':scope > .dec-body > details.more > summary', 'i'], [':scope > .fold .fold-t', 't']]] },
     work: { 'a piece of work': ['#view-work .group', [[':scope > h2', 'ti'], [':scope > .rows > .w > .w-top > .w-title', 't'], [':scope > .rows > .w > .w-meta', 'i'], [':scope > .rows > .w > .w-chips', 'b'],
       [':scope > .rows > .w > .w-body > .w-sum', 'b'], [':scope > .rows > .w > .w-body > .w-note', 'b'], [':scope > .rows > .w > .w-body > .w-next', 'i'], [':scope > .rows > .w > details.more > summary', 'i'],
@@ -3403,6 +3403,9 @@ async function check() {
         return !xs.every(x => ys.every(y => b.contains(document.elementFromPoint(x, y)))); }).map(b => b.textContent.trim()) }; });
     const covered = taps.covered;
     expect(taps.n >= 2 && !covered.length, at('E2: no action in the bar lies under another’s tap area (' + taps.n + ' actions)' + (covered.length ? ': ' + covered.join(', ') : '')));
+    const line = await P.evaluate(() => { const bs = [...document.querySelectorAll('#sendbar .acts .what')].filter(b => !b.hidden && b.getClientRects().length).map(b => b.getBoundingClientRect()); return { n: bs.length, tops: bs.map(r => Math.round(r.top)) }; });
+    expect(line.n >= 2 && line.tops.every(t => Math.abs(t - line.tops[0]) <= 1), at('the bar’s actions sit side by side on one line on a phone (tops ' + line.tops.join(', ') + ')'));
+    await P.locator('#sendbar .inner').screenshot({ path: join(out, 'r3-left-bar.png') }).catch(() => {});
     await P.click('#what'); await P.waitForTimeout(200);
     const now = (await P.locator('#whatgoes .now').allTextContents().catch(() => [])).join(' | ');
     await P.keyboard.press('Escape');
@@ -4285,7 +4288,11 @@ async function check() {
       const firstChar = el => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { if (n.parentElement.closest('.vh, svg')) continue; const i = n.textContent.search(/\\S/); if (i < 0) continue; const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); const b = r.getClientRects()[0]; if (b) return b; } return null; };
       const ink = el => { const g = [...el.querySelectorAll('svg')].find(vis), c = firstChar(el); return Math.min(g ? g.getBoundingClientRect().left : Infinity, c ? c.left : Infinity); };
       const rad = (el, k, ps) => { const c = getComputedStyle(el, ps), r = el.getBoundingClientRect(), v = c['border' + k + 'Radius'].split(' ')[0]; const px = v.endsWith('%') ? parseFloat(v) / 100 * Math.min(r.width, r.height) : parseFloat(v) || 0; return Math.min(px, Math.min(r.width, r.height) / 2); };
-      const colour = v => { const i = document.createElement('i'); i.style.color = v; document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; };`;
+      const colour = v => { const i = document.createElement('i'); i.style.color = v; document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; };
+      const rgba = c => { const m = String(c).match(/[\\d.]+/g) || [0, 0, 0]; return m.length > 3 ? m.slice(0, 4).map(Number) : [...m.slice(0, 3).map(Number), 1]; };
+      const over = (top, under) => { const a = rgba(top), b = rgba(under); return [0, 1, 2].map(i => a[i] * a[3] + b[i] * (1 - a[3])); };
+      const lum = c => { const v = c.map(x => { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+      const contrast = (fg, bg, page) => { const b = over(bg, page), f = over(fg, 'rgb(' + b.join(',') + ')'), l1 = lum(f), l2 = lum(b); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };`;
     for (const [width, height, colorScheme] of UX) {
       const phone = width < 700, tag = `ux-${width}-${colorScheme}`, wide = width >= 1100;
       page = html.replace('<head>', '<head>' + stub('all', false, SEED));
@@ -4341,8 +4348,8 @@ async function check() {
             const body = dec.querySelector(':scope > .dec-body'), t = firstChar(body.querySelector(':scope > h2.title .tt')), g = body.querySelector(':scope > h2.title > svg.g'); if (!t) continue;
             const xs = [], add = (k, x) => { if (isFinite(x)) xs.push([k, Math.round((x - t.left) * 10) / 10]); };
             for (const [k, s, how] of [['description', ':scope > .line', 'b'], ['from', ':scope > .from', 'i'], ['live', ':scope > .live-note', 'b'], ['evidence', ':scope > .claude-meta', 'i'], ['options', ':scope > .opts', 'b'],
-              ['choices', ':scope > .choices', 'b'], ['Claude suggests', ':scope > .claude', 'b'], ['changed', ':scope > :is(.changed, .elsewhere, .conflict)', 'b'], ['None of these', ':scope > .verdicts > .opt', 'b'],
-              ['Decide later', ':scope > .verdicts > .later > .btn', 'b'], ['what was chosen', ':scope > .verdicts > .v-note', 'i'], ['note box', ':scope > .note > .field', 'b'], ['Details', ':scope > details.more > summary', 'i']]) {
+              ['choices', ':scope > .choices', 'b'], ['Claude suggests', ':scope > .claude', 'b'], ['changed', ':scope > :is(.changed, .elsewhere, .conflict)', 'b'], ['None of these', ':scope > .verdicts > .opt[data-v="none"]', 'b'],
+              ['Decide later', ':scope > .verdicts > .opt[data-v="later"]', 'b'], ['what was chosen', ':scope > .verdicts > .v-note', 'i'], ['note box', ':scope > .note > .field', 'b'], ['Details', ':scope > details.more > summary', 'i']]) {
               for (const el of body.querySelectorAll(s)) if (vis(el)) add(k, how === 'b' ? el.getBoundingClientRect().left : ink(el));
             }
             const first = body.querySelector('.opts > .tile .media, .opts > .tile .txt'); if (first && vis(first)) add('first picture', first.getBoundingClientRect().left);
@@ -4364,14 +4371,18 @@ async function check() {
           const meta = document.querySelector('.head > .meta'), rd = meta && meta.querySelector(':scope > .rd'), upd = meta && meta.querySelector(':scope > .upd'), page = getComputedStyle(document.body).backgroundColor;
           const rr = rd && rd.getBoundingClientRect(), ur = upd && vis(upd) && upd.getBoundingClientRect();
           const chips = [...document.querySelectorAll('.summary li')].filter(vis).map(li => { const c = getComputedStyle(li), icon = li.querySelector('svg'), words = li.querySelector('span:not(.vh)');
-            return { tone: li.dataset.tone || '', bg: c.backgroundColor, bw: c.borderTopWidth, text: words ? getComputedStyle(words).color : '', icon: icon ? getComputedStyle(icon).color : '', mark: li.dataset.tone ? colour('var(--' + li.dataset.tone + '-mark)') : '', why: li.querySelector('button.why')?.title || '' }; });
+            const t = li.dataset.tone, wc = words ? getComputedStyle(words).color : '';
+            return { tone: t || '', bg: c.backgroundColor, bw: c.borderTopWidth, text: wc, icon: icon ? getComputedStyle(icon).color : '', mark: t ? colour('var(--' + t + '-mark)') : '', tint: t ? colour('var(--' + t + '-tint)') : '', tc: t ? colour('var(--' + t + ')') : '',
+              ratio: t ? contrast(wc, c.backgroundColor, page) : 0, why: li.querySelector('button.why')?.title || '' }; });
           return { rd: !!rd && vis(rd), rdBg: rd ? getComputedStyle(rd).backgroundColor : '', rdRound: rd ? rad(rd, 'TopLeft') >= rr.height / 2 - 0.5 : false, upd: !!ur, clock: !!(upd && upd.querySelector('svg use[href="#i-clock"]')), updText: upd ? upd.textContent.trim() : '', tip: upd ? upd.title : '',
             sameRow: !!(rr && ur) && Math.abs((rr.top + rr.bottom) / 2 - (ur.top + ur.bottom) / 2) < 1.5, elsewhere: [...document.querySelectorAll('.upd')].filter(e => !e.closest('.head > .meta')).length, chips, page };
         });
         expect(hd.rd && hd.rdBg !== 'rgba(0, 0, 0, 0)' && hd.rdRound && hd.upd && hd.clock && /^(Live, updated|Updated) /.test(hd.updText) && /\d/.test(hd.tip) && hd.sameRow && !hd.elsewhere,
           at('one meta row under the title: the round as a pill, then a clock and “' + hd.updText + '” with the exact time on hover (' + hd.tip + '); nothing beside the tabs'));
-        const off = hd.chips.filter(c => c.bg !== hd.page || c.bw !== '1px' || (c.tone && (c.icon !== c.mark || c.text === c.icon)));
-        expect(hd.chips.length > 0 && hd.chips.some(c => c.tone) && !off.length, at(`status chips are neutral (the page’s fill, a hairline); only their icons carry the colour (${hd.chips.length} chips` + (off.length ? '; off: ' + JSON.stringify(off[0]) : '') + ')'));
+        // The owner asked for the label colours of 0.5.2 back (17 Dec): a status chip sits on its meaning's tint, its words
+        // in its meaning's colour (4.5:1 on the tint), no hairline; its glyph in the meaning's mark.
+        const off = hd.chips.filter(c => c.tone ? (c.bg !== c.tint || c.text !== c.tc || c.icon !== c.mark || parseFloat(c.bw) > 0 || c.ratio < 4.5) : (c.bg !== hd.page || c.bw !== '1px'));
+        expect(hd.chips.length > 0 && hd.chips.some(c => c.tone) && !off.length, at(`status chips are tinted by what they mean, as in 0.5.2: Needs you amber, Stuck red, In progress blue, words 4.5:1 on the tint (${hd.chips.length} chips, lowest ${Math.min(...hd.chips.filter(c => c.tone).map(c => c.ratio)).toFixed(2)}:1` + (off.length ? '; off: ' + JSON.stringify(off[0]) : '') + ')'));
         const warn = hd.chips.filter(c => c.tone === 'warn' || c.tone === 'bad');
         expect(warn.length > 0 && warn.every(c => c.why.length > 12), at(`a chip that warns says why on hover (${warn.length}: ` + warn.map(c => c.why).join(' | ').slice(0, 120) + ')'));
         if (warn.length) {
@@ -4436,24 +4447,39 @@ async function check() {
         const first = p.locator(`${sel(ck)} [data-act="choose"]`).first();
         await first.scrollIntoViewIfNeeded(); if ((await first.getAttribute('aria-checked')) !== 'true') await first.click(); await p.waitForTimeout(400);
         const picked = await first.evaluate(b => { const c = getComputedStyle(b); return c.backgroundColor + ' | ' + c.boxShadow; });
+        const pickedKey = await first.evaluate(b => { const c = getComputedStyle(b.querySelector(':scope > .key')); return { bg: c.backgroundColor, fg: c.color }; });
         await shot('options-text', sel(ck));
+        // The owner's note (17 Dec): None of these says only its name; Decide later is a row like the options, its glyph in
+        // the same key tile as A and B; every row the same height, padding, corner and key tile, all 8 px apart; Claude's
+        // suggestion above the options.
         const v = await ev(key => {
           const dec = document.getElementById('item-' + key), none = dec.querySelector('[data-act="verdict"][data-v="none"]'), later = dec.querySelector('[data-act="verdict"][data-v="later"]');
-          const k0 = dec.querySelector('.choices > [data-act="choose"] > .key'), nk = none && none.querySelector(':scope > .key'), lc = later && getComputedStyle(later), lr = later && later.getBoundingClientRect();
-          const d = el => { const id = el && el.getAttribute('aria-describedby'), x = id && document.getElementById(id); return x && vis(x) ? { t: x.textContent.trim(), c: getComputedStyle(x).color } : null; };
-          return { row: !!none && none.classList.contains('opt'), glyph: !!(nk && nk.querySelector('svg.g use[href="#g-none"]')), col: k0 && nk ? Math.abs(k0.getBoundingClientRect().left - nk.getBoundingClientRect().left) : 99, name: none && (none.getAttribute('aria-label') || ''),
-            nd: d(none), ld: d(later), ink2: colour('var(--ink-2)'), lBg: lc ? lc.backgroundColor : '', lH: lr ? lr.height : 0, lR: later ? rad(later, 'TopLeft') : 0, lRow: !!later && later.classList.contains('opt'),
+          const rows = [...dec.querySelectorAll('.choices > [data-act="choose"]'), none, later].filter(vis);
+          const box = b => { const r = b.getBoundingClientRect(), k = b.querySelector(':scope > .key'), kr = k && k.getBoundingClientRect(), g = k && (k.querySelector('svg') || null), c = getComputedStyle(b);
+            const mark = !k ? null : g ? g.getBoundingClientRect() : firstChar(k);
+            return { top: r.top, bottom: r.bottom, h: r.height, pad: c.paddingLeft + ' ' + c.paddingTop, rad: rad(b, 'TopLeft'), kx: kr ? kr.left : -1, kw: kr ? kr.width : 0, kh: kr ? kr.height : 0,
+              kc: kr && mark ? Math.abs((kr.left + kr.right) / 2 - (mark.left + mark.right) / 2) : 99, kvc: kr && mark ? Math.abs((kr.top + kr.bottom) / 2 - (mark.top + mark.bottom) / 2) : 99, words: [...b.querySelectorAll('.l, .d')].filter(vis).map(e => e.textContent.trim()).join(' / ') }; };
+          const bx = rows.map(box), gaps = bx.slice(1).map((x, i) => Math.round((x.top - bx[i].bottom) * 10) / 10);
+          const d = el => { const id = el && el.getAttribute('aria-describedby'), x = id && document.getElementById(id); return x ? x.textContent.trim() : ''; };
+          return { n: rows.length, rowNone: !!none && none.classList.contains('opt'), rowLater: !!later && later.classList.contains('opt'), glyph: !!(none && none.querySelector('.key svg.g use[href="#g-none"]')) && !!(later && later.querySelector('.key svg.g use[href="#g-later"]')),
+            name: none && (none.getAttribute('aria-label') || none.textContent.trim()), noneWords: none ? box(none).words : '', laterWords: later ? box(later).words : '', nd: d(none), ld: d(later), bx, gaps,
             order: [...dec.querySelector('.dec-body').children].filter(vis).map(e => e.classList[0] || e.tagName.toLowerCase()) };
         }, ck.key);
-        expect(v.row && v.glyph && v.col <= 0.5 && v.name === 'None of these', at('None of these is an option row with its ⊘ in the letter column, named “None of these”'));
-        expect(!!v.nd && !!v.ld && v.nd.t.length > 10 && v.ld.t.length > 10 && v.nd.c === v.ink2 && v.ld.c === v.ink2, at('None of these and Decide later each say in a line what they do, in the secondary colour (' + [v.nd && v.nd.t, v.ld && v.ld.t].join(' | ') + ')'));
-        expect(v.lBg !== 'rgba(0, 0, 0, 0)' && v.lH >= (phone ? 43.5 : 31.5) && [6, 8, 12].includes(v.lR) && !v.lRow, at(`Decide later is a quiet button with a visible shape (fill ${v.lBg}, ${v.lH} px tall, corner ${v.lR})`));
+        const same = (f, tol = 0.5) => v.bx.every(x => Math.abs(f(x) - f(v.bx[0])) <= tol);
+        expect(v.rowNone && v.rowLater && v.glyph && v.name === 'None of these' && v.noneWords === 'None of these' && v.laterWords === 'Decide later',
+          at('None of these and Decide later are option rows that say only their names, each glyph in the letter’s place (' + v.noneWords + ' | ' + v.laterWords + ')'));
+        expect(v.nd.length > 10 && v.ld.length > 10, at('what each does is still said to a screen reader (' + v.nd + ' | ' + v.ld + ')'));
+        expect(v.n >= 4 && same(x => x.kx) && same(x => x.kw) && same(x => x.kh) && v.bx[0].kw >= 23.5 && v.bx.every(x => x.kc <= 0.75 && x.kvc <= 0.75),
+          at('every row’s key tile is the same size in one column, its letter or glyph centred in it (' + v.bx.map(x => Math.round(x.kx) + '/' + x.kw + '×' + x.kh + ' off ' + x.kc.toFixed(1) + ',' + x.kvc.toFixed(1)).join(' ; ') + ')'));
+        expect(same(x => x.h) && v.bx.every(x => x.pad === v.bx[0].pad && x.rad === v.bx[0].rad), at('every row has one height, padding and corner (' + v.bx.map(x => x.h + ' ' + x.pad + ' ' + x.rad).join(' ; ') + ')'));
+        expect(v.gaps.length >= 3 && v.gaps.every(g => Math.abs(g - 8) <= 0.5), at('the rows are 8 px apart, None of these and Decide later too (' + v.gaps.join(', ') + ')'));
         const ix = n => v.order.indexOf(n);
-        expect(ix('choices') >= 0 && ix('choices') < ix('claude') && ix('claude') < ix('verdicts') && ix('verdicts') < ix('note'), at('the card reads options, then Claude suggests, then None of these and Decide later, then the note (' + v.order.join(' > ') + ')'));
+        expect(ix('claude') >= 0 && ix('claude') < ix('choices') && ix('choices') < ix('verdicts') && ix('verdicts') < ix('note'), at('the card reads Claude suggests, then the options, None of these and Decide later, then the note (' + v.order.join(' > ') + ')'));
         const none = p.locator(`${sel(ck)} [data-act="verdict"][data-v="none"]`);
         await none.click(); await p.waitForTimeout(450);
-        const lit = await none.evaluate(b => { const c = getComputedStyle(b), g = b.querySelector('svg.g'), i = document.createElement('i'); i.style.color = 'var(--sel)'; document.body.append(i); const s = getComputedStyle(i).color; i.remove(); return { on: b.getAttribute('aria-pressed'), look: c.backgroundColor + ' | ' + c.boxShadow, glyph: g.dataset.s, gc: getComputedStyle(g).color === s }; });
-        expect(lit.on === 'true' && lit.look === picked && lit.glyph === 'none-on' && lit.gc, at('a chosen None of these lights exactly as a picked option does, its glyph filled in the selection colour (' + lit.look.slice(0, 60) + ')'));
+        const lit = await none.evaluate((b, pk) => { const c = getComputedStyle(b), g = b.querySelector('svg.g'), k = b.querySelector(':scope > .key');
+          return { on: b.getAttribute('aria-pressed'), look: c.backgroundColor + ' | ' + c.boxShadow, glyph: g.dataset.s, key: getComputedStyle(k).backgroundColor === pk.bg, gc: getComputedStyle(g).color === pk.fg }; }, pickedKey);
+        expect(lit.on === 'true' && lit.look === picked && lit.glyph === 'none-on' && lit.key && lit.gc, at('a chosen None of these lights exactly as a picked option does, its key tile filled as a picked letter’s (' + lit.look.slice(0, 60) + ')'));
         // 12. Undo's ring: one CSS animation as long as Undo lasts; full while the message is held; still with Reduce Motion.
         const ring = async () => p.evaluate(() => { const b = document.querySelector('#toast.on .toast-act'); if (!b) return null; const c = getComputedStyle(b, '::before'), t = document.querySelector('#toast').getBoundingClientRect(), r = b.getBoundingClientRect(), tc = getComputedStyle(document.querySelector('#toast')), bc = getComputedStyle(b);
           return { content: c.content, name: c.animationName, dur: parseFloat(c.animationDuration), w: parseFloat(c.width), end: Math.abs(t.right - r.right) <= 0.5 && Math.abs(t.top - r.top) <= 0.5 && Math.abs(t.bottom - r.bottom) <= 0.5, corners: bc.borderTopRightRadius === tc.borderTopRightRadius && bc.borderBottomRightRadius === tc.borderBottomRightRadius && parseFloat(bc.borderTopLeftRadius) === 0 }; });
@@ -4536,6 +4562,26 @@ async function check() {
         const r0 = await R();
         if (!wide) { expect(!r0 || !r0.shown, at('narrower than 1100 px there is no rail')); return; }
         expect(!!r0 && r0.shown && r0.n === cards.length && r0.glyphs === cards.length && r0.left <= r0.main - 24 && r0.pos === 'sticky' && r0.cur.length === 1, at(`a rail beside the decisions lists every one with its state’s glyph, the one in view marked (${r0 ? r0.n + ' of ' + cards.length + ', ' + r0.glyphs + ' glyphs, ' + r0.cur.length + ' marked' : 'none'})`));
+        // Redesigned (owner, 17 Dec): a Decisions heading with how many are answered and a bar for it; the one in view
+        // carries a marker; each link says its state in words to a screen reader and holds its whole title; a click with a
+        // modifier key is the browser's (a new tab), not a jump.
+        await p.waitForTimeout(400);     // the marker fades in (0.15 s) after a scroll
+        const rd = await ev(() => { const r = document.querySelector('#rail'), h = r.querySelector('.rail-h'), n = r.querySelector('.rail-n'), bar = r.querySelector('.rail-prog > i'), cur = r.querySelector('a[aria-current]');
+          const answered = [...document.querySelectorAll('#view-review > .dec')].filter(d => ['draft', 'sent', 'settled'].includes(d.dataset.state)).length, all = document.querySelectorAll('#view-review > .dec').length;
+          const mk = cur && getComputedStyle(cur, '::before'), links = [...r.querySelectorAll('a')];
+          return { head: h && h.firstElementChild ? h.firstElementChild.textContent.trim() : '', n: n ? n.textContent.trim() : '', want: answered + ' of ' + all + ' answered', bar: bar ? Math.round(parseFloat(getComputedStyle(bar).width) / bar.parentElement.getBoundingClientRect().width * 100) : -1, pct: Math.round(answered / all * 100),
+            marker: !!mk && mk.content !== 'none' && parseFloat(mk.width) >= 2 && parseFloat(mk.opacity) === 1, words: links.filter(a => { const w = a.querySelector('.vh'); return w && w.textContent.trim().length > 2; }).length,
+            titles: links.filter(a => { const d = document.getElementById('item-' + a.dataset.key), t = d && d.querySelector('.dec-body > h2.title [id^="t-"]'); return t && a.title === t.textContent.trim(); }).length, all: links.length }; });
+        expect(rd.head === 'Decisions' && rd.n === rd.want && Math.abs(rd.bar - rd.pct) <= 1, at(`the rail opens with Decisions and how many are answered, with a bar for it (${rd.head} / ${rd.n}, want ${rd.want}; bar ${rd.bar}%, want ${rd.pct}%)`));
+        expect(rd.marker, at('the decision in view carries a marker on the rail'));
+        expect(rd.words === rd.all && rd.titles === rd.all, at(`each rail link says its state in words to a screen reader and holds its whole title (${rd.words} and ${rd.titles} of ${rd.all})`));
+        // The page's own handler must leave it alone: the browser's default stays (the check stops it only at the very end,
+        // on the window, so no new tab opens), and focus doesn't move to the decision.
+        const mod = await p.evaluate(() => { const a = document.querySelector('#rail a:not([aria-current])') || document.querySelector('#rail a'), before = document.activeElement; let kept = null;
+          const last = x => { kept = !x.defaultPrevented; x.preventDefault(); }; addEventListener('click', last, { once: true });
+          a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true, ctrlKey: true })); removeEventListener('click', last);
+          return { kept, focus: document.activeElement === before }; });
+        expect(mod.kept === true && mod.focus, at('a click with Cmd or Ctrl on the rail is left to the browser (' + JSON.stringify(mod) + ')'));
         const target = cards[1] || cards[0];
         await p.click(`#rail a[data-key="${target.key}"]`); await p.waitForTimeout(1000);
         const after = await ev(key => { const r = document.getElementById('item-' + key).getBoundingClientRect(), rl = document.querySelector('#rail').getBoundingClientRect(); return { top: Math.round(r.top), rail: Math.round(rl.top), focus: document.activeElement === document.querySelector('#item-' + CSS.escape(key) + ' h2.title'), cur: [...document.querySelectorAll('#rail a[aria-current="location"]')].map(a => a.dataset.key) }; }, target.key);
@@ -4571,6 +4617,10 @@ async function check() {
           return out;
         });
         expect(w.rows > 0 && w.edges >= w.rows && !w.edge.length, at(`one left edge per row on Work: everything starts on the title’s words, the glyph hangs left (${w.rows} rows, ${w.edges} parts)` + (w.edge.length ? ': ' + w.edge.slice(0, 6).join(', ') : '')));
+        const lbl = await ev(() => { const TONE = { waiting: 'warn', stuck: 'bad', working: 'info', review: 'merged', done: 'good', dropped: 'neutral' }, page = getComputedStyle(document.body).backgroundColor;
+          return [...document.querySelectorAll('#view-work .group[data-group]')].filter(vis).map(g => { const t = TONE[g.dataset.group], l = g.querySelector(':scope > h2 > .st-lbl'), c = l && getComputedStyle(l);
+            return { g: g.dataset.group, ok: !!t && !!l && c.backgroundColor === colour('var(--' + t + '-tint)') && c.color === colour('var(--' + t + ')') && contrast(c.color, c.backgroundColor, page) >= 4.5 && rad(l, 'TopLeft') === 6 }; }); });
+        expect(lbl.some(x => ['waiting', 'stuck', 'working'].includes(x.g)) && lbl.every(x => x.ok), at('each Work group says its status on a label tinted by what it means, as the header’s chips (' + lbl.map(x => x.g + (x.ok ? '' : ' OFF')).join(', ') + ')'));
         const branched = WORK.filter(x => x.status !== 'done' && x.git && x.git.branch).map(x => x.id);
         expect(branched.length > 0 && branched.every(id => w.git.includes(id)) && w.quiet && (phone || w.lines.every(h => h <= 18.5)), at(`the repository and branch sit on the row’s one quiet line, as Claude’s composer shows them, not as chips (${w.git.length} rows` + (phone ? '' : ', heights ' + [...new Set(w.lines)].join('/')) + ')'));
         await p.evaluate(() => document.querySelectorAll('#view-work details.more').forEach(d => { d.open = true; })); await p.waitForTimeout(150);

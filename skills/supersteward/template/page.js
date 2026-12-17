@@ -493,21 +493,22 @@
     return '<figure class="tile' + wide + (o.type === 'text' ? ' text' : '') + '" data-item="' + esc(c.key) + '" data-opt="' + esc(o.id) + '"' + (on ? ' data-picked' : '') + (wide === ' solo' && o.h ? ' style="--solo-ar:' + (o.w / o.h).toFixed(3) + '"' : '') + '>'
       + body
       // One line under it: its letter when the pictures are what's picked, and its label (Claude's pick is said once,
-      // in Claude's box under the options).
+      // in Claude's box above the options).
       // Always there, so the tiles of a row keep their rows: picture, caption, actions.
       + '<figcaption class="cap">' + (picksOnTiles(c) ? kbd(c.options.indexOf(o)) : '') + (o.label ? '<span class="label">' + esc(o.label) + '</span>' : '') + '</figcaption>'
       + '<div class="tile-foot"><div class="row">' + (picksOnTiles(c) ? pickBtn(c, o, on) : '') + noteBtn(c, o, !!note) + '</div>'
       + '<div class="tile-note"' + (note ? '' : ' hidden') + '>' + noteBlock(c.key, o.id, note, 'Your note on ' + (o.label || 'this')) + '</div></div>'
       + '</figure>';
   };
-  // After Claude's pick: None of these, an option row with its glyph where a letter goes, and Decide later, a quiet
-  // button; each says in a line what it does. Pressed, None of these lights as a picked option does and its glyph
-  // fills; Decide later sits on a deeper fill with its glyph filled. Each comes with Undo.
+  // After the options: None of these and Decide later, two more rows of the same kind, each glyph in a key tile where a
+  // letter goes. They say only their names; what each does is said on hover and to a screen reader (the owner, 17 Dec:
+  // less text, one size and spacing for every row). Pressed, each lights as a picked option does. Each comes with Undo.
   const VERDICT = { none: 'None of these', later: 'Decide later' };
+  const VERDICT_D = { none: 'None of them works; say why in your note.', later: 'Keep it open; Claude won’t act on it yet.' };
   const verdictBtn = (v, s, k) => {
-    const on = s.verdict === v, at = ' data-act="verdict" data-v="' + v + '" aria-pressed="' + on + '" aria-describedby="v' + v[0] + '-' + k + '"' + (canEdit(k) ? '' : ' disabled');
-    return v === 'none' ? '<button type="button" class="btn opt"' + at + ' aria-label="' + VERDICT.none + '"><span class="key gk">' + gl(on ? 'none-on' : 'none') + '</span><span class="l">' + VERDICT.none + '<span class="d" id="vn-' + k + '">None of them works; say why in your note.</span></span></button>'
-      : '<p class="later"><button type="button" class="btn small"' + at + '>' + gl(on ? 'later-on' : 'later') + '<span>' + VERDICT.later + '</span></button><span class="d" id="vl-' + k + '">Keep it open; Claude won’t act on it yet.</span></p>';
+    const on = s.verdict === v, id = 'v' + v[0] + '-' + k;
+    return '<button type="button" class="btn opt verdict" data-act="verdict" data-v="' + v + '" aria-pressed="' + on + '" aria-label="' + VERDICT[v] + '" aria-describedby="' + id + '" title="' + VERDICT_D[v] + '"' + (canEdit(k) ? '' : ' disabled') + '>'
+      + '<span class="key gk">' + gl(on ? v + '-on' : v) + '</span><span class="l">' + VERDICT[v] + '</span><span class="vh" id="' + id + '">' + VERDICT_D[v] + '</span></button>';
   };
   const pickable = c => c.mode !== 'none' && (c.options.length > 0 || c.choices.length > 0);
   // What counts: the moment a film note starts with is no note on its own (N3, noteText with the answer hash below);
@@ -605,6 +606,7 @@
     const meta = [REVERSIBLE[c.reversible] ? '<span class="meta-i">' + ic(c.reversible === 'hard' ? 'lock' : 'undo') + '<span>' + esc(REVERSIBLE[c.reversible]) + '</span></span>' : '',
       evidenceHtml(c.evidence)].filter(Boolean);
     const tilesPick = picksOnTiles(c), metaHtml = meta.length ? '<p class="claude-meta">' + meta.join('') + '</p>' : '';
+    const claudeHtml = c.pick && c.why ? '<div class="claude"><p class="suggest">' + ICON.sparkle + '<span>Claude suggests <b>' + esc(pickLabel || c.pick) + '</b></span></p><div class="why md">' + md(sentence(c.why)) + '</div></div>' : '';
     return '<article class="dec" id="item-' + k + '" data-item="' + k + '" data-state="' + st + '">'
       // Folded once answered: the decision, the answer and where it stands on one row; opening it shows the card again.
       + '<h2 class="fold" hidden><button type="button" data-act="unfold" aria-expanded="false" aria-controls="body-' + k + '">' + gl(st) + '<span class="fold-l"><span class="fold-t">' + esc(c.title) + '</span><span class="fold-a"></span></span><span class="fold-s"></span>' + ICON.chev + '</button></h2>'
@@ -618,10 +620,10 @@
       + '<div class="changed" role="note" hidden></div><div class="elsewhere" role="note" hidden></div><div class="conflict" role="note" hidden></div>'
       // How easy it is to undo and what the pick rests on come before the options, so they inform the choice (T6).
       + metaHtml
+      // Claude's suggestion: its own quiet box above the options (the owner, 17 Dec), never picked for the reviewer.
+      + claudeHtml
       + (c.options.length ? '<div class="opts' + (c.options.every(o => o.type === 'text') ? ' text' : '') + '"' + (tilesPick ? groupAttrs(c) : '') + '>' + c.options.map(o => tile(c, o)).join('') + '</div>' : '')
       + (c.choices.length ? '<div class="choices"' + (c.mode === 'none' ? '' : groupAttrs(c)) + '>' + c.choices.map((x, i) => choiceBtn(c, x, s.picks.includes(x.id), i)).join('') + '</div>' : '')
-      // Claude's suggestion: its own quiet box (never picked for the reviewer): the pick, and why in Claude's message type.
-      + (c.pick && c.why ? '<div class="claude"><p class="suggest">' + ICON.sparkle + '<span>Claude suggests <b>' + esc(pickLabel || c.pick) + '</b></span></p><div class="why md">' + md(sentence(c.why)) + '</div></div>' : '')
       // None of these and Decide later, and under them what was chosen, when it goes, and Undo while the card is open.
       + (pickable(c) ? '<div class="verdicts">' + verdictBtn('none', s, k) + verdictBtn('later', s, k) + '<p class="v-note" hidden></p></div>' : '')
       + noteBlock(c.key, null, s.note, c.mode === 'none' ? 'Anything to change?' : 'Add a note')
@@ -633,10 +635,28 @@
   const views = { review: $('#view-review'), work: $('#view-work'), insights: $('#view-insights') };
   const rail = $('#rail');
   let railKey = '', spyAt = 0;
+  // The rail: Decisions and how many are answered, with a bar for it; then every decision with its state's glyph, its
+  // whole title (two lines shown, all of it on hover) and its state in words for a screen reader. The one in view
+  // carries a marker on the rail's track.
+  const RAIL_WORD = { open: 'Not answered', draft: 'Answered, not sent', sent: 'Sent', settled: 'Settled', later: 'Left for later', changed: 'Needs a look' };
+  const answeredSt = st => st === 'draft' || st === 'sent' || st === 'settled';
   const renderRail = () => {
     rail.hidden = DATA.cards.length < 2;
-    rail.innerHTML = '<ol>' + DATA.cards.map(c => '<li><a href="#item-' + esc(c.key) + '" data-act="goto" data-key="' + esc(c.key) + '">' + gl(cardState(c)) + '<span>' + esc(c.title) + '</span></a></li>').join('') + '</ol>';
-    spy();
+    rail.innerHTML = '<p class="rail-h"><span>Decisions</span><span class="rail-n"></span></p><div class="rail-prog" aria-hidden="true"><i></i></div><ol>' + DATA.cards.map(c => {
+      const st = cardState(c);
+      return '<li><a href="#item-' + esc(c.key) + '" data-act="goto" data-key="' + esc(c.key) + '" title="' + esc(c.title) + '">' + gl(st) + '<span class="rt">' + esc(c.title) + '</span><span class="vh">, ' + RAIL_WORD[st] + '</span></a></li>';
+    }).join('') + '</ol>';
+    railCount(); spy();
+  };
+  const railCount = () => {
+    const n = $('.rail-n', rail), bar = $('.rail-prog > i', rail); if (!n || !bar) return;
+    const all = DATA.cards.length, done = DATA.cards.filter(c => answeredSt(cardState(c))).length;
+    n.textContent = done + ' of ' + all + ' answered'; bar.style.width = (all ? done / all * 100 : 0) + '%';
+  };
+  const railState = (key, st) => {
+    const a = $('#rail [data-key="' + CSS.escape(key) + '"]'); if (!a) return;
+    const w = $('.vh', a); if (w) w.textContent = ', ' + RAIL_WORD[st];
+    railCount();
   };
   // The decision in view: the last whose top has passed a line 30% down the window; at the page's end, the one the
   // reviewer went to from the rail, when it is on screen.
@@ -1209,7 +1229,10 @@
     if (act === 'bar-show') { const k = [...unsaved][0]; return k && goTo(k); }
     if (act === 'copy-answers') return copyAnswers(b);
     if (act === 'relive') return liveTrying ? undefined : startProgressLive();
-    if (act === 'goto') { ev.preventDefault(); if (b.closest('#rail')) railKey = b.dataset.key; return goTo(b.dataset.key); }
+    if (act === 'goto') {
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button) return;     // a new tab or window is the browser's
+      ev.preventDefault(); if (b.closest('#rail')) railKey = b.dataset.key; return goTo(b.dataset.key);
+    }
     if (act === 'done-toggle') { doneOpen = !doneOpen; return renderWork(); }
     if (act === 'work-open' || act === 'work-close') {
       const id = b.closest('.w').dataset.id; if (act === 'work-open') openWork.add(id); else openWork.delete(id); renderWork();
@@ -1467,7 +1490,7 @@
     if (sw) sw.textContent = word ? ', ' + word : '';
     el.toggleAttribute('data-alert', st === 'changed' || unsaved.has(key));
     const fu = $('.fold-up', el); if (fu) fu.hidden = !foldable(c);
-    if (el.dataset.state !== st) { el.dataset.state = st; [...$$('.fold button > .g, .dec-body > h2.title > .g', el), $('#rail [data-key="' + CSS.escape(key) + '"] > .g')].forEach(g => setGlyph(g, st)); }
+    if (el.dataset.state !== st) { el.dataset.state = st; [...$$('.fold button > .g, .dec-body > h2.title > .g', el), $('#rail [data-key="' + CSS.escape(key) + '"] > .g')].forEach(g => setGlyph(g, st)); railState(key, st); }
   };
   // What was sent can change while the page is open: a second answer that arrives brings its chooser at once (R16).
   const syncFolds = () => DATA.cards.forEach(c => { syncFold(c.key); if (headsSplit(c.key) || choosers.has($('#item-' + CSS.escape(c.key) + ' .conflict'))) safely(() => syncChanged(c.key)); });
@@ -2703,6 +2726,8 @@
   // ---------- work: who is on what, where it stands, and what it took ----------
   const STATUS = { stuck: 'Stuck', waiting: 'Needs you', working: 'In progress', review: 'Being checked', done: 'Done', dropped: 'Dropped' };
   const GROUPS = ['waiting', 'stuck', 'working', 'review'];
+  // Each status is said on a label tinted by what it means, as the header's chips are (the owner, 17 Dec).
+  const GROUP_TONE = { waiting: 'warn', stuck: 'bad', working: 'info', review: 'merged', done: 'good', dropped: 'neutral' };
   const KIND = { main: 'Main session', session: 'Side session', subagent: 'Helper agent', person: 'Person' };
   const KIND_ICON = { main: 'terminal', session: 'window', subagent: 'bot', person: 'user' };
   const DAY = 864e5, FOLDED_SHOWN = 8;
@@ -2861,19 +2886,19 @@
     let html = '';
     for (const k of GROUPS) {
       const list = items.filter(x => x.status === k).sort(byTime);
-      if (list.length) html += '<section class="group" data-group="' + k + '"><h2>' + gl(k) + esc(STATUS[k]) + ' <span class="n">' + list.length + '</span></h2><ol class="rows">' + list.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
+      if (list.length) html += '<section class="group" data-group="' + k + '"><h2>' + gl(k) + '<span class="st-lbl" data-tone="' + GROUP_TONE[k] + '">' + esc(STATUS[k]) + '</span> <span class="n">' + list.length + '</span></h2><ol class="rows">' + list.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
     }
     // Done: the last day's work in full; older work folds to one row each (the first few shown), in the same order.
     const done = items.filter(x => x.status === 'done').sort(byTime);
     const old = x => { const t = when(x.updated); return !!t && Date.now() - t > DAY && !openWork.has(x.id); };
     let folded = 0;
     const rows = done.map(x => (old(x) && ++folded > FOLDED_SHOWN && !doneOpen ? '' : workRow(x, ref, b))).join('');
-    if (done.length) html += '<section class="group" data-group="done"><h2>' + gl('done') + 'Done <span class="n">' + done.length + '</span></h2>'
+    if (done.length) html += '<section class="group" data-group="done"><h2>' + gl('done') + '<span class="st-lbl" data-tone="good">Done</span> <span class="n">' + done.length + '</span></h2>'
       + '<ol class="rows">' + rows + '</ol>'
       + (folded > FOLDED_SHOWN ? '<button type="button" class="btn ghost small toggle" data-act="done-toggle" aria-expanded="' + doneOpen + '">' + ic('down', doneOpen ? 'flip' : '') + (doneOpen ? 'Show fewer' : 'Show ' + (folded - FOLDED_SHOWN) + ' more') + '</button>' : '') + '</section>';
     // Dropped: stopped for good, kept with the reason, so what was tried isn't tried again.
     const dropped = items.filter(x => x.status === 'dropped').sort(byTime);
-    if (dropped.length) html += '<section class="group" data-group="dropped"><h2>' + gl('dropped') + 'Dropped <span class="n">' + dropped.length + '</span></h2><ol class="rows">' + dropped.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
+    if (dropped.length) html += '<section class="group" data-group="dropped"><h2>' + gl('dropped') + '<span class="st-lbl" data-tone="neutral">Dropped</span> <span class="n">' + dropped.length + '</span></h2><ol class="rows">' + dropped.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
     if (!items.length) html += '<p class="empty">No tasks recorded yet.</p>';
     // The live record has room for so many pieces: what it leaves out is said, never silently cut.
     const all = totalOf('work', items.length);
