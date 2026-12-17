@@ -1926,6 +1926,363 @@ class SentenceCase(Folder):
         self.assertEqual(len([e for e in p.errors if 'sentence case' in e]), 1, p.errors)
 
 
+def said(sid, mid, usage, at='2026-12-18T10:00:00.000Z', model='claude-opus-5-5', **more):
+    """One line of a Claude Code transcript: an API message is written once for each block of its answer, usage and all."""
+    return {'type': 'assistant', 'timestamp': at, 'sessionId': sid, 'requestId': 'req_' + mid, **more,
+            'message': {'id': mid, 'role': 'assistant', 'model': model, 'content': [], 'usage': usage}}
+
+
+def used(inp=0, w5=0, w1=0, read=0, out=0, **more):
+    return {'input_tokens': inp, 'cache_creation_input_tokens': w5 + w1, 'cache_read_input_tokens': read, 'output_tokens': out,
+            'cache_creation': {'ephemeral_5m_input_tokens': w5, 'ephemeral_1h_input_tokens': w1}, **more}
+
+
+class Costs(Folder):
+    def setUp(self):
+        super().setUp()
+        self.ok('cost', self.dir, 'start', '--round', 'r1', '--title', 'Round 1', '--at', '2026-12-18T09:00Z')
+
+    def ok(self, *argv):
+        code, out = run(*argv)
+        self.assertEqual(code, 0, out)
+        return out
+
+    def costs(self):
+        with open(os.path.join(self.dir, 'costs.json'), encoding='utf-8') as f:
+            return json.load(f)
+
+    def agents(self, i=0):
+        return self.costs()['rounds'][i]['agents']
+
+    def rec(self, i=0):
+        self.ok('sync', self.dir)
+        with open(os.path.join(self.dir, 'out', 'progress.json'), encoding='utf-8') as f:
+            return json.load(f)['rounds'][i]
+
+    def transcript(self, name, *lines):
+        path = os.path.join(self.dir, name + '.jsonl')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(''.join((x if isinstance(x, str) else json.dumps(x)) + '\n' for x in lines))
+        return path
+
+    # --- the same agent logged twice counts once
+    def test_k3_the_same_command_twice_counts_once(self):
+        for _ in range(2):
+            self.ok('cost', self.dir, 'agent', '--name', 'films', '--tokens', '1000', '--minutes', '4')
+        self.assertEqual([a['tokens'] for a in self.agents()], [1000])
+
+    def test_k3_an_id_updates_its_own_entry(self):
+        self.ok('cost', self.dir, 'agent', '--id', 'a1', '--name', 'films', '--tokens', '1000', '--minutes', '4')
+        self.ok('cost', self.dir, 'agent', '--id', 'a1', '--name', 'films', '--tokens', '3000')
+        self.ok('cost', self.dir, 'agent', '--id', 'a2', '--name', 'films', '--tokens', '3000')
+        self.assertEqual([(a['id'], a['tokens'], a.get('minutes')) for a in self.agents()], [('a1', 3000, 4.0), ('a2', 3000, None)])
+
+    def test_k3_a_second_pass_under_its_own_name_is_added(self):
+        self.ok('cost', self.dir, 'agent', '--name', 'films', '--tokens', '1000')
+        self.ok('cost', self.dir, 'agent', '--name', 'films, second pass', '--tokens', '1000')
+        self.assertEqual(len(self.agents()), 2)
+
+    # --- unknown is not zero
+    def test_k4_a_round_with_nothing_logged_has_no_token_figure(self):
+        r = self.rec()
+        self.assertIsNone(r['tokens'])
+        self.assertIsNone(r['agentMinutes'])
+
+    def test_k4_an_agent_without_a_figure_is_counted_as_missing_never_as_zero(self):
+        self.ok('cost', self.dir, 'agent', '--name', 'films')
+        self.assertNotIn('tokens', self.agents()[0])
+        self.assertIsNone(self.rec()['tokens'])
+        self.ok('cost', self.dir, 'agent', '--name', 'review', '--tokens', '500')
+        r = self.rec()
+        self.assertEqual((r['tokens'], r['tokensMissing']), (500, 1))
+        self.assertIn('1 without a figure', self.ok('cost', self.dir, 'show'))
+
+    def test_k4_a_real_zero_stays_zero(self):
+        self.ok('cost', self.dir, 'agent', '--name', 'cached', '--tokens', '0')
+        r = self.rec()
+        self.assertEqual((r['tokens'], r['tokensMissing']), (0, 0))
+
+    # --- transcripts
+    def test_k2_one_message_written_three_times_counts_once(self):
+        u = used(inp=2, w1=1000, read=5000, out=100)
+        path = self.transcript('agent-a9', said('s', 'm1', {**u, 'output_tokens': 7}), said('s', 'm1', u), said('s', 'm1', u),
+                               said('s', 'm2', used(inp=3, read=6000, out=50), at='2026-12-18T10:06:00.000Z'))
+        self.ok('cost', self.dir, 'transcript', '--file', path, '--name', 'review')
+        a, = self.agents()
+        self.assertEqual(a['usage'], {'calls': 2, 'input': 5, 'write5m': 0, 'write1h': 1000, 'read': 11000, 'output': 150})
+        self.assertEqual((a['id'], a['source'], a['minutes'], a['model']), ('agent-a9', 'transcript', 6.0, 'Opus 5.5'))
+        self.assertEqual(a['tokens'], 1155, 'new tokens: the cache read again is priced, not counted')
+        self.assertAlmostEqual(a['price']['usd'], (5 * 4 + 1000 * 8 + 11000 * .2 + 150 * 20) / 1e6, places=4)
+        self.assertEqual(a['price']['id'], ['claude-opus-5-5'])
+        self.assertRegex(a['price']['asOf'], r'^\d{4}-\d\d-\d\d$')
+
+    def test_k2_reading_it_again_updates_and_a_notification_never_replaces_it(self):
+        path = self.transcript('agent-a9', said('s', 'm1', used(inp=10, out=10)))
+        self.ok('cost', self.dir, 'transcript', '--file', path)
+        self.transcript('agent-a9', said('s', 'm1', used(inp=10, out=10)), said('s', 'm2', used(inp=10, out=10)))
+        self.ok('cost', self.dir, 'transcript', '--file', path)
+        self.assertIn('kept', self.ok('cost', self.dir, 'agent', '--id', 'agent-a9', '--name', 'x', '--tokens', '9'))
+        self.assertEqual([(a['tokens'], a['source']) for a in self.agents()], [(40, 'transcript')])
+
+    def test_k2_a_session_counts_only_this_rounds_time(self):
+        path = self.transcript('0123abcd-1111-2222-3333-444455556666',
+                               said('s', 'm0', used(out=1), at='2026-12-18T08:59:00.000Z'), said('s', 'm1', used(out=10)),
+                               said('s', 'm2', used(out=100), at='2026-12-18T12:00:00.000Z'))
+        self.ok('cost', self.dir, 'start', '--round', 'r2', '--at', '2026-12-18T11:00Z')
+        self.ok('cost', self.dir, 'transcript', '--round', 'r1', '--file', path)
+        self.ok('cost', self.dir, 'transcript', '--round', 'r2', '--file', path)
+        one, two = self.agents(0)[0], self.agents(1)[0]
+        self.assertEqual((one['tokens'], two['tokens']), (10, 100))
+        self.assertEqual((one['id'], one['name']), ('session-0123abcd', 'Main session'))
+        self.assertNotIn('minutes', one, 'a session is open while nobody works: its span is no working time')
+
+    def test_k2_a_message_two_files_share_counts_once(self):
+        a = self.transcript('agent-a1', said('s', 'm1', used(out=10)))
+        b = self.transcript('agent-a2', said('s', 'm1', used(out=10)), said('s', 'm2', used(out=5)))
+        self.ok('cost', self.dir, 'transcript', '--file', a, '--file', b)
+        self.assertEqual([x['tokens'] for x in self.agents()], [10, 5])
+
+    def test_k2_a_model_without_a_price_is_said_never_priced_at_zero(self):
+        path = self.transcript('agent-a1', said('s', 'm1', used(out=10), model='claude-someday-9'))
+        self.assertIn('no list price', self.ok('cost', self.dir, 'transcript', '--file', path))
+        a, = self.agents()
+        self.assertEqual(a['tokens'], 10)
+        self.assertNotIn('price', a)
+        r = self.rec()
+        self.assertEqual((r['listUsd'], r['listMissing']), (None, 1))
+
+    def test_k2_haiku_is_priced_by_the_size_of_each_prompt(self):
+        path = self.transcript('agent-a1', said('s', 'm1', used(inp=1000, read=90000), model='claude-haiku-5-5-20261001'),
+                               said('s', 'm2', used(inp=1000, read=100000), model='claude-haiku-5-5'))
+        self.ok('cost', self.dir, 'transcript', '--file', path)
+        self.assertAlmostEqual(self.agents()[0]['price']['usd'], (1000 * .1 + 90000 * .01 + 1000 * .5 + 100000 * .05) / 1e6, places=4)
+
+    def test_k2_a_price_holds_from_its_day_until_the_next(self):
+        rows = [{'from': None, 'to': '2026-06-01', 'input': 9}, {'from': '2026-06-01', 'to': None, 'input': 4}]
+        self.assertEqual([H.price_on(rows, d)['input'] for d in ('2026-05-31', '2026-06-01', '2026-12-18')], [9, 4, 4])
+        self.assertIsNone(H.price_on([{'from': '2026-06-01', 'to': None, 'input': 4}], '2026-05-31'))
+
+    def test_k2_lines_that_arent_calls_and_a_broken_last_line_are_passed_over(self):
+        path = self.transcript('agent-a1', {'type': 'user', 'message': {'content': 'hi'}}, said('s', 'm1', used(out=10)),
+                               said('s', 'x', used(), model='<synthetic>'), '{"type":"assistant","mess')
+        self.ok('cost', self.dir, 'transcript', '--file', path)
+        self.assertEqual(self.agents()[0]['usage']['calls'], 1)
+
+    def test_k2_a_file_with_no_calls_logs_nothing(self):
+        path = self.transcript('agent-a1', {'type': 'user', 'message': {'content': 'hi'}})
+        code, out = run('cost', self.dir, 'transcript', '--file', path)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.agents(), [])
+
+    def test_k2_every_figure_says_where_it_came_from(self):
+        self.ok('cost', self.dir, 'agent', '--name', 'a', '--tokens', '1')
+        self.ok('cost', self.dir, 'agent', '--name', 'b', '--tokens', '1', '--source', 'hand')
+        self.assertEqual([a['source'] for a in self.agents()], ['notification', 'hand'])
+        self.assertEqual([a['source'] for a in self.rec()['agents']], ['notification', 'hand'])
+
+    def test_k2_no_path_or_session_id_is_kept(self):
+        path = self.transcript('0123abcd-1111-2222-3333-444455556666', said('whole-session-id', 'm1', used(out=10)))
+        self.ok('cost', self.dir, 'transcript', '--file', path)
+        kept = json.dumps(self.costs())
+        for x in (self.dir, 'whole-session-id', '1111-2222'):
+            self.assertNotIn(x, kept)
+
+    # --- comparable rounds
+    def test_k9_a_round_keeps_how_much_it_held(self):
+        self.ok('work', self.dir, 'add', '--id', 'w1', '--title', 'One', '--round', 'r1')
+        self.ok('work', self.dir, 'add', '--id', 'w2', '--title', 'Two', '--round', 'r9')
+        r = self.rec()
+        self.assertEqual((r['asked'], r['pieces']), (2, 1), 'two of the three cards ask something')
+        self.publish()
+        run('published', self.dir)
+        self.assertEqual(self.costs()['rounds'][0]['asked'], 2)
+
+    def test_k9_a_break_starts_the_usual_again_and_says_why(self):
+        code, out = run('cost', self.dir, 'break', '--round', 'r1')
+        self.assertEqual(code, 2, out)
+        self.ok('cost', self.dir, 'break', '--round', 'r1', '--text', 'Switched to Opus 5.5')
+        self.assertEqual(self.rec()['break'], 'Switched to Opus 5.5')
+        self.ok('cost', self.dir, 'break', '--round', 'r1', '--text', '')
+        self.assertIsNone(self.rec()['break'])
+
+
+class Dropped(Folder):
+    def work(self, *argv):
+        return run('work', self.dir, *argv)
+
+    def item(self):
+        with open(os.path.join(self.dir, 'work.json'), encoding='utf-8') as f:
+            return json.load(f)['items'][0]
+
+    def test_k7_dropping_work_keeps_it_and_says_why(self):
+        self.work('add', '--id', 'w1', '--title', 'Sliding tabs')
+        code, out = self.work('update', '--id', 'w1', '--status', 'dropped')
+        self.assertEqual(code, 2, out)
+        self.assertEqual(self.item()['status'], 'working')
+        code, out = self.work('update', '--id', 'w1', '--status', 'dropped', '--reason', 'Too slow on older phones')
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.item()['status'], self.item()['reason']), ('dropped', 'Too slow on older phones'))
+        run('sync', self.dir)
+        with open(os.path.join(self.dir, 'out', 'progress.json'), encoding='utf-8') as f:
+            self.assertEqual(json.load(f)['work'][0]['reason'], 'Too slow on older phones')
+
+    def test_k7_taking_it_up_again_drops_the_reason(self):
+        self.work('add', '--id', 'w1', '--title', 'Tabs', '--status', 'dropped', '--reason', 'Not now')
+        self.work('update', '--id', 'w1', '--status', 'working')
+        self.assertNotIn('reason', self.item())
+
+    def test_k7_a_reason_belongs_to_dropped_work(self):
+        self.work('add', '--id', 'w1', '--title', 'Tabs')
+        self.assertEqual(self.work('update', '--id', 'w1', '--reason', 'x')[0], 2)
+
+
+class Cut(Folder):
+    def fill(self, name, data):
+        with open(os.path.join(self.dir, name), 'w', encoding='utf-8') as f:
+            json.dump(data, f)
+
+    def rec(self):
+        self.assertEqual(run('sync', self.dir)[0], 0)
+        with open(os.path.join(self.dir, 'out', 'progress.json'), encoding='utf-8') as f:
+            return json.load(f)
+
+    def test_k6_the_record_says_how_much_there_is_in_all(self):
+        self.fill('work.json', {'items': [{'id': f'w{i}', 'title': f'Piece {i}', 'status': 'done', 'updated': f'2026-12-{i % 28 + 1:02d}T10:00Z'} for i in range(74)]})
+        self.fill('costs.json', {'rounds': [{'round': f'r{i}', 'title': f'Round {i}'} for i in range(34)]})
+        rec = self.rec()
+        self.assertEqual((len(rec['work']), len(rec['rounds']), rec['totals']), (60, 30, {'work': 74, 'rounds': 34}))
+
+    def test_k6_unfinished_work_is_never_the_part_cut(self):
+        items = [{'id': 'old', 'title': 'Stuck since the start', 'status': 'stuck', 'updated': '2026-01-01T10:00Z'}]
+        items += [{'id': f'w{i}', 'title': f'Piece {i}', 'status': 'done', 'updated': '2026-12-01T10:00Z'} for i in range(70)]
+        self.fill('work.json', {'items': items})
+        ids = [x['id'] for x in self.rec()['work']]
+        self.assertEqual((ids[0], len(ids)), ('old', 60))
+        self.assertIn('w69', ids)
+
+
+class Leaks(Folder):
+    KEY = 'sk-ant-' + 'api03-' + 'Ab9' * 12        # put together here so no scanner takes this file for a leak
+    HOME = '/Us' + 'ers/janedoe/code/app'
+
+    def sync_with(self, *, note=None, reason=None, args=(), config=None):
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'w1', 'title': 'Tabs', 'status': 'working', 'note': note}]}, f, indent=1)
+        if config:
+            path = os.path.join(self.dir, 'config.json')
+            with open(path, encoding='utf-8') as f:
+                cfg = json.load(f)
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump({**cfg, **config}, f)
+        return run('sync', self.dir, *args)
+
+    def refused(self, out, secret):
+        self.assertNotIn(secret, out, 'the value itself is never printed')
+        self.assertRegex(out, r'work\.json:\d+ ')
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'out', 'progress.json')), 'nothing is written to publish')
+
+    def test_k5_a_key_stops_the_sync_and_is_never_printed(self):
+        code, out = self.sync_with(note='Use ' + self.KEY)
+        self.assertEqual(code, 1, out)
+        self.refused(out, self.KEY)
+
+    def test_k5_a_home_folder_is_found_however_it_is_written(self):
+        from urllib.parse import quote
+        for v in (self.HOME, 'file://' + self.HOME, quote(self.HOME, safe=''), self.HOME.replace('/', '\\/'), self.HOME.replace('/', '&#x2F;'),
+                  'C:\\Us' + 'ers\\janedoe\\app', '/ho' + 'me/janedoe/app'):
+            code, out = self.sync_with(note='See ' + v)
+            self.assertEqual(code, 1, v + '\n' + out)
+            self.refused(out, 'janedoe')
+
+    def test_k5_other_paths_and_links_pass(self):
+        for v in ('src/Users/list.ts', 'https://example.com/home/jane', '~/code', '/usr/bin/env', '/Us' + 'ers/you/app', 'skip-this-one'):
+            code, out = self.sync_with(note='See ' + v)
+            self.assertEqual(code, 0, v + '\n' + out)
+
+    def test_k5_a_path_the_project_allows_passes_a_key_never_does(self):
+        allow = {'allowPaths': ['/ho' + 'me/node']}
+        self.assertEqual(self.sync_with(note='In /ho' + 'me/node/app', config=allow)[0], 0)
+        self.assertEqual(self.sync_with(note='In ' + self.HOME, config=allow)[0], 1)
+        self.assertEqual(self.sync_with(note=self.KEY, config={'allowPaths': [self.KEY]})[0], 1)
+
+    def test_k5_a_value_from_a_secrets_file_is_found(self):
+        env = os.path.join(self.dir, 'x.env')
+        with open(env, 'w', encoding='utf-8') as f:
+            f.write('# mine\nexport DB_PASS="horse & battery/7"\nPORT=8080\n')
+        for v in ('horse & battery/7', 'horse &amp; battery/7', 'horse%20%26%20battery%2F7'):
+            code, out = self.sync_with(note='It is ' + v, args=('--secrets', env))
+            self.assertEqual(code, 1, v + '\n' + out)
+            self.assertIn('DB_PASS', out)
+            self.refused(out, v)
+        self.assertEqual(self.sync_with(note='Port 8080', args=('--secrets', env))[0], 0, 'a short value is no secret')
+
+    def test_k5_the_reviewers_own_words_never_stop_a_sync(self):
+        self.publish()
+        code, out = self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['x'], note='It is in ' + self.HOME)}))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(run('sync', self.dir)[0], 0)
+
+    def test_k5_a_build_is_refused_too(self):
+        if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+            self.skipTest('needs ffmpeg')
+        cards = copy.deepcopy(ROUND['cards'])
+        cards[0]['why'] = 'It is in ' + self.HOME
+        self.write_round(cards)
+        code, out = run('build', self.dir)
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r'round\.json:\d+ ')
+        self.assertNotIn('janedoe', out)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'out', 'index.html')))
+
+
+class Later(Folder):
+    def test_k13_a_new_round_lists_what_was_left_for_later_with_its_note(self):
+        self.publish()
+        self.answered(posted3('s1', {'a': self.e3('a', 'later', verdict='later', note='After the beta'), 'b': self.e3('b', 'answer', ['p'])}))
+        self.write_round([{**ROUND['cards'][1], 'id': 'z'}], rid='r2')
+        code, out = run('cost', self.dir, 'start')
+        self.assertEqual(code, 0, out)
+        self.assertIn('Card A [a], left in r1', out)
+        self.assertIn('After the beta', out)
+        self.assertIn('only if it still matters', out)
+        self.assertNotIn('Card B', out)
+
+    def test_k13_one_answered_since_or_already_back_is_not_listed(self):
+        self.publish()
+        self.answered(posted3('s1', {'a': self.e3('a', 'later', verdict='later')}))
+        self.write_round(ROUND['cards'], rid='r2')
+        self.assertNotIn('Card A', run('cost', self.dir, 'start')[1], 'it is in this round')
+        old = self.saved()
+        old.update(id='r2')
+        old['answers']['a'].update(kind='answer', verdict=None, picked=[{'id': 'x', 'label': 'X'}])
+        old['answered']['at'] = '2099-01-01T10:00+00:00'
+        with open(os.path.join(self.dir, 'rounds', 'r2-answered.json'), 'w', encoding='utf-8') as f:
+            json.dump(old, f)
+        self.write_round([{**ROUND['cards'][1], 'id': 'z'}], rid='r3')
+        self.assertNotIn('Card A', run('cost', self.dir, 'start')[1], 'it was answered in r2')
+
+
+class ExitCodes(Folder):
+    def test_k11_one_means_the_content_is_wrong_two_means_it_couldnt_run(self):
+        missing = os.path.join(self.dir, 'nothing-here')
+        self.assertEqual(run('sync', missing)[0], 2, 'no folder')
+        self.assertEqual(run('cost', self.dir, 'agent', '--round', 'r1')[0], 2, 'a command used wrongly')
+        self.assertEqual(run('answered', self.dir, '--db', self.db(self.draft3('a', ['x'])))[0], 1, 'it ran: nothing was sent')
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'w', 'title': 'T', 'status': 'nope'}]}, f)
+        self.assertEqual(run('sync', self.dir)[0], 1, 'it ran: the work is wrong')
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            f.write('{')
+        self.assertEqual(run('sync', self.dir)[0], 2, 'unreadable')
+
+    def test_k11_a_crash_is_never_a_failed_check(self):
+        import subprocess, sys
+        with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+            f.write('{"rounds": 5}')
+        r = subprocess.run([sys.executable, '-I', PATH, 'cost', self.dir, 'show'], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+
+
 class CheckPageOnly(unittest.TestCase):
     """check_page.mjs --only: a name it doesn't know, or one that checked nothing, is a failure, never "All passed" (§D)."""
     CHECK = os.path.join(HERE, 'check_page.mjs')
