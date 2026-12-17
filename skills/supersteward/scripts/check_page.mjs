@@ -150,7 +150,8 @@ function runtime(seed, which, serve, opts) {
   const meta = () => ({ fromCache: !!window.__cachedReads, hasPendingWrites: false });
   const snap = (id, d) => ({ id, exists: true, data: () => freeze(clone(d)), metadata: meta() });
   const run = (c, q) => {
-    let docs = [...coll(c).entries()].filter(([, d]) => q.where.every(([f, op, v]) => op === '==' ? d[f] === v : true)).map(([id, d]) => snap(id, d));
+    // __cachedExtra: writes this device still holds, not in the db yet, that its cache shows beside what it has.
+    let docs = [...coll(c).entries(), ...(window.__cachedReads && c === 'answers' ? window.__cachedExtra || [] : [])].filter(([, d]) => q.where.every(([f, op, v]) => op === '==' ? d[f] === v : true)).map(([id, d]) => snap(id, d));
     if (q.order) docs.sort((a, b) => ((a.data()[q.order[0]] ?? 0) - (b.data()[q.order[0]] ?? 0)) * (q.order[1] === 'desc' ? -1 : 1));
     return { docs, size: docs.length, empty: !docs.length, docChanges: () => [], metadata: meta() };
   };
@@ -194,6 +195,11 @@ function runtime(seed, which, serve, opts) {
       if (rec && window.__hangSendRec) return never();
       if (rec && window.__failSendRec) throw { code: 'unavailable', message: 'the db is not answering' };
       if (window.__denyWrites) throw { code: 'permission_denied', message: 'not allowed' };
+      // A card's draft itself (not the records beside it), held until the test lets it land; an attempt or a
+      // confirmation slowed or refused on its own.
+      if (window.__holdDraft && c === 'answers' && !id.includes('.')) { window.__holdDraft = false; await new Promise(r => { window.__releaseDraft = r; }); }
+      if (window.__slowTry && /\.try\./.test(id) && data.state === 'out') await wait(window.__slowTry);
+      if (window.__failOk && /\.ok\./.test(id) && (window.__failOk === true || id.includes(window.__failOk))) throw { code: 'unavailable', message: 'the db is not answering' };
       if (window.__holdWrites) await new Promise(r => held.push(r));
       // The next write only, held until the test lets it land (__releaseNext): a write delayed on its way.
       if (window.__holdNext) { window.__holdNext = false; await new Promise(r => { window.__releaseNext = r; }); }
@@ -240,7 +246,7 @@ function runtime(seed, which, serve, opts) {
   sample.json = async () => ({}); sample.limits = async () => ({ maxPromptBytes: 262144 });
   const tell = (kind, text) => { if (serve) fetch('/__log', { method: 'POST', body: kind + '\n' + text }).catch(() => {}); };
   const comments = Object.freeze({
-    canSendToClaude: async () => (window.__writersOnly ? 'writers_only' : window.__noSession ? 'no_session' : 'available'), anchorFor: async () => ({ path: 'h1', x: 0, y: 0 }), openComposer: async () => ({ opened: true }),
+    canSendToClaude: async () => (window.__writersOnly ? 'writers_only' : window.__noSession ? 'no_session' : 'available'), anchorFor: async () => { if (window.__slowAnchor) await wait(window.__slowAnchor); return { path: 'h1', x: 0, y: 0 }; }, openComposer: async () => ({ opened: true }),
     sendToClaude: async ({ text }) => {
       if (window.__slowSend) await wait(600);
       if (window.__hangSend) return never();
@@ -2387,11 +2393,13 @@ async function check() {
     return dataOf(d);
   };
   const rebuild = edit => { const d = scratchCopy(); try { return rebuildIn(d, edit); } finally { rmSync(d, { recursive: true, force: true }); } };
+  let dbNow = '';                    // the stand-in db of the flow now running
   const dbFlow = async (name, seed, fn, data = null, extra = {}) => {
     if (!runFlow(name)) return;
     if (!cards.length) { skipped.add('card for the trust flows'); return; }
     flowsRun.push(name);
     const dbName = name + '.' + Math.random().toString(36).slice(2, 8);
+    dbNow = dbName;
     const serve = d => { page = (d ? withData(d) : html).replace('<head>', '<head>' + stub('all', false, seed, { db: dbName, ...(extra.stub || {}) })); };
     serve(data);
     const ctxs = [], at = what => name + ': ' + what;
@@ -3769,6 +3777,261 @@ async function check() {
     ].filter(Boolean);
     const r = recs().find(x => x.sub === sub);
     expect(!!r && r.complete && posts.length === 2 && !why.length, at('§4: a send is written once, each part’s attempt before it posts and its confirmation after, each a record of its own, under the lease (' + (why.join('; ') || (r ? r.done + '/' + r.total : 'no send')) + ')'));
+  });
+  // ----- 0.6 round 4: Codex's review of round 3 (its id in the words). Each is a reproduction from that review and
+  // fails on the page of round 3 (c2c0834). -----
+  const look = P => P.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const idle = async (P, ms = 30000) => { for (let t = Date.now(); Date.now() - t < ms && (await P.evaluate(() => (document.querySelector('#send span') || {}).textContent === 'Sending…'));) await P.waitForTimeout(250); };
+  const shownOn = async (P, c) => ((await P.locator(sel(c)).textContent().catch(() => '')) || '') + ' ' + (await P.inputValue(noteTa(c)).catch(() => ''));
+  // R1: a page left open from before Claude changed a card can't answer the changed card: its choice stays tied to the
+  // words it showed, beside the answer given on the new page, for the reviewer (and nothing for Claude to act on).
+  await dbFlow('r4-oldpage', FRESH_SEED, async ({ open, serve, doc, put, exportDb, at }) => {
+    const c = shipCard() || oneOf(); if (!c) return skipped.add('one-pick card for a page left open');
+    const [x1, x2] = optsOf(c), was = x2.label || x2.id, A = await open(), d = scratchCopy();
+    try {
+      await pickIn(A, c, x1); await A.waitForTimeout(1300);
+      let r = py('build', d); if (r.ok) r = py('published', d, '--no-cost');
+      if (!r.ok) return problems.push(at('supersteward.py build/published failed: ' + tailOf(r)));
+      let data; try { data = rebuildIn(d, rd => { const k = rd.cards.find(k => k.id === c.id); ((k.choices && k.choices.length) ? k.choices : k.options).find(o => o.id === x2.id).label = 'Ship it now'; }); } catch (e) { return problems.push(at(String(e.message))); }
+      r = py('published', d, '--no-cost'); const s0 = r.ok ? py('sync', d) : r;
+      if (!s0.ok) return problems.push(at('supersteward.py published/sync failed: ' + tailOf(s0)));
+      const sigNew = data.cards.find(k => k.id === c.id).sig;
+      await A.evaluate(() => { window.__muteWatch = true; });          // A doesn't hear that Claude changed the round
+      put('progress', 'now', progNow(d)); serve(data);
+      const B = await open(); await openCard(B, c); await B.click(`${sel(c)} [data-act="keep"]`); await B.waitForTimeout(1500);
+      await openCard(A, c); await pickIn(A, c, x2); await A.waitForTimeout(4000);
+      const d1 = doc('answers', c.key);
+      r = py('answered', d, '--db', exportDb(d), '--use-drafts', '--no-cost');
+      const bound = !!d1 && (d1.picks[0] !== x2.id || !d1.seen || d1.seen.sig !== sigNew);
+      expect(bound && !/Ship it now/.test(r.out.replace(/Not used[\s\S]*/, '')), at('R1: an option picked on a page from before Claude renamed it is never saved, or read by Claude, as the new words (' + JSON.stringify({ picks: d1 && d1.picks, onNewCard: d1 && d1.seen && d1.seen.sig === sigNew, conflict: !!(d1 && d1.conflict), out: tailOf(r).slice(0, 160) }) + ')'));
+      await look(B); await B.waitForTimeout(1200);
+      const box = ((await B.locator(`${sel(c)} .conflict`).textContent().catch(() => '')) || '');
+      expect(box.includes('“' + was + '”') && box.includes('“' + (x1.label || x1.id) + '”') && !box.includes('Ship it now') && !/ready/.test(await barText(B)), at('R1: the new page shows both answers, each in the words it was given for, and sends neither until the reviewer chooses (' + JSON.stringify(box.slice(0, 200)) + ')'));
+      await B.click(`${sel(c)} .conflict [data-side="other"]`).catch(() => {}); await B.waitForTimeout(1300);
+      const b2 = await barText(B), chg = await B.locator(`${sel(c)} .changed`).isVisible().catch(() => false);
+      expect(chg && !/ready/.test(b2), at('R1: choosing the answer given on the old card never signs it for the new one: the card says what changed and waits (' + JSON.stringify(b2) + ')'));
+      // A page that does hear of the change stops taking answers on the card that changed, and says so.
+      await A.evaluate(() => { window.__muteWatch = false; }); const pr = progNow(d); put('progress', 'now', { ...pr, seq: (pr.seq || 0) + 60000 }); await A.waitForTimeout(1200);
+      const locked = await A.locator(c.choices.length ? `${sel(c)} [data-act="choose"]` : `${sel(c)} [data-act="pick"]`).evaluateAll(bs => bs.length > 0 && bs.every(b => b.disabled)), ro = await A.locator(noteTa(c)).evaluate(t => t.readOnly);
+      expect(locked && ro && /Reload the page/.test((await A.locator(sel(c)).textContent()) || ''), at('R1: a page that hears Claude changed a card takes no more answers on it, and the card says to reload (' + JSON.stringify({ locked, ro }) + ')'));
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+  // R8: Send as it is now sends what What's left lists, as it is now, and nothing else.
+  await dbFlow('r4-redo', FRESH_SEED, async ({ open, at }) => {
+    const cs = cards.filter(pickable).slice(0, 3); if (cs.length < 3) return skipped.add('three pickable cards for Send as it is now');
+    const P = await open();
+    await fillLong(P, cs.slice(0, 2));
+    await P.evaluate(() => { window.__failReply = 'rate_limited'; });
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2500);
+    await P.evaluate(() => { window.__failReply = false; });
+    await openCard(P, cs[1]); await P.fill(noteTa(cs[1]), 'Corrected since'); await openCard(P, cs[2]); await pickIn(P, cs[2], firstOf(cs[2])); await P.waitForTimeout(1500);
+    const l = await sendLabel(P), left = await whatList(P);
+    await P.keyboard.press('Escape');
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500); await idle(P);
+    const m = (await log(P)).sent[1] || '', ids = Object.keys(blocksOf(m)), b = await barText(P);
+    expect(l === 'Send as it is now' && left === 'What’s left: ' + cs[1].key && JSON.stringify(ids) === JSON.stringify([cs[1].id]) && m.includes('Corrected since') && /^1 answer ready\./.test(b),
+      at('R8: Send as it is now sends only the answers What’s left listed; one given on another card stays ready (' + JSON.stringify({ l, left, sent: ids, b }) + ')'));
+  });
+  // R14: an answer cleared before Claude renamed its option can still be withdrawn, in its own words.
+  await dbFlow('r4-clear', FRESH_SEED, async ({ open, serve, exportDb, at }) => {
+    const c = shipCard() || oneOf(); if (!c) return skipped.add('one-pick card for a withdrawal after a change');
+    const x = optsOf(c)[1], was = x.label || x.id, P = await open(), d = scratchCopy();
+    try {
+      await pickIn(P, c, x); await P.waitForTimeout(1300);
+      await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);
+      await openCard(P, c); await pickIn(P, c, x); await P.waitForTimeout(1500);
+      let data; try { data = rebuildIn(d, rd => { const k = rd.cards.find(k => k.id === c.id); ((k.choices && k.choices.length) ? k.choices : k.options).find(o => o.id === x.id).label = 'Ship it now'; }); } catch (e) { return problems.push(at(String(e.message))); }
+      serve(data); await P.reload(); await P.waitForTimeout(1500);
+      const b0 = await barText(P);
+      await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2500);
+      const m = (await log(P)).sent[1] || '', B = blocksOf(m)[c.id] || [], b1 = await barText(P), r = py('answered', d, '--db', exportDb(d), '--no-cost');
+      expect(/^1 withdrawn answer ready\./.test(b0) && (B[0] || '').includes('it was: Picked “' + was + '”') && /^Sent /.test(b1) && r.ok && !/inconsistent/.test(r.out) && /Withdrawn: they cleared/.test(r.out),
+        at('R14: an answer cleared before Claude renamed its option is withdrawn in its own words, and Claude reads it (' + JSON.stringify({ b0, line: B[0], b1, out: tailOf(r).slice(0, 120) }) + ')'));
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+  // R15: a change taken back before it saved changes nothing: no send is offered that would then vanish.
+  await dbFlow('r4-back', FRESH_SEED, async ({ open, doc, at }) => {
+    const c = oneOf(); if (!c) return skipped.add('one-pick card for a change taken back');
+    const [x1, x2] = optsOf(c), P = await open();
+    await pickIn(P, c, x1); await P.waitForTimeout(1300);
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);
+    const rev = doc('answers', c.key).rev;
+    await openCard(P, c);
+    const q = x => (c.choices.length ? `${sel(c)} [data-act="choose"][data-choice="${x.id}"]` : `${tileSel(c, x)} [data-act="pick"]`);
+    await P.evaluate(([a, b]) => { document.querySelector(a).click(); document.querySelector(b).click(); }, [q(x2), q(x1)]);
+    const b = await barText(P), w = await foldWord(P, c);
+    await P.waitForTimeout(1500);
+    const b2 = await barText(P), d = doc('answers', c.key);
+    expect(/^Sent /.test(b) && /^Sent /.test(w) && /^Sent /.test(b2) && d.rev === rev, at('R15: an answer changed and changed back before it saved is still the one sent: nothing is offered that would vanish (' + JSON.stringify({ b, w, b2, rev: [rev, d.rev] }) + ')'));
+  });
+  // R15: of two sends of different cards, the bar names the later one, whatever the devices' clocks say.
+  await dbFlow('r4-footer', FRESH_SEED, async ({ open, at }) => {
+    const [c1, c2] = cards.filter(pickable); if (!c2) return skipped.add('two pickable cards for two sends');
+    const A = await open('skew=' + 3 * DAY); await pickIn(A, c1, firstOf(c1)); await A.waitForTimeout(1300); await A.locator(SEND).click({ timeout: 3000 }); await A.waitForTimeout(1800);
+    const B = await open(); await openCard(B, c2); await pickIn(B, c2, firstOf(c2)); await B.waitForTimeout(1300); await B.locator(SEND).click({ timeout: 3000 }); await B.waitForTimeout(1800);
+    const C = await open('bare=1'), b = await barText(C);
+    expect(/^Sent \d\d:\d\d\.$/.test(b), at('R15: the bar names the later of two sends, not the one from a device whose clock runs ahead (' + JSON.stringify(b) + ')'));
+  });
+  // R2: a correction that said Saved outlives its closed tab and another tab's delayed write: a clean device shows it.
+  await dbFlow('r4-closed', FRESH_SEED, async ({ open, exportDb, at }) => {
+    const c = noneCard || cards[0], d = scratchCopy();
+    try {
+      let r = py('build', d); if (r.ok) r = py('published', d, '--no-cost'); if (!r.ok) return problems.push(at('supersteward.py failed: ' + tailOf(r)));
+      const B = await open(), A = await open();
+      await B.evaluate(() => { window.__holdDraft = true; });
+      await fillNote(B, c, 'SHIP'); await B.waitForTimeout(1100);          // read, and its write is on its way
+      await fillNote(A, c, 'DO NOT'); await A.waitForTimeout(3500);
+      const st = await A.locator(`${noteBox(c)} .state`).textContent().catch(() => '');
+      await A.context().close();
+      await B.evaluate(() => window.__releaseDraft()); await B.waitForTimeout(150); await B.context().close();
+      const x = py('answered', d, '--db', exportDb(d), '--use-drafts', '--no-cost');
+      const C = await open('bare=1'), t = await shownOn(C, c), b = await barText(C);
+      expect(st === 'Saved' && t.includes('DO NOT') && t.includes('SHIP') && !/ready/.test(b), at('R2: words that said Saved are still there for a clean device after the tab closed and another tab’s delayed write landed over them, as two answers to choose between (' + JSON.stringify({ st, has: [t.includes('DO NOT'), t.includes('SHIP')], b }) + ')'));
+      expect(!/“SHIP”/.test(x.out.replace(/Not used[\s\S]*/, '')), at('R2: nor does Claude take the write that landed over them for the answer (' + JSON.stringify(tailOf(x).slice(0, 200)) + ')'));
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+  await dbFlow('r4-late', FRESH_SEED, async ({ open, at }) => {
+    const c = noneCard || cards[0], P = await open();
+    await P.evaluate(() => { window.__holdDraft = true; });
+    await fillNote(P, c, 'SHIP'); await P.waitForTimeout(16500);         // past the page's wait for it
+    await P.fill(noteTa(c), 'DO NOT'); await P.waitForTimeout(3100);
+    await P.evaluate(() => window.__releaseDraft && window.__releaseDraft()); await P.waitForTimeout(100); await P.context().close();
+    const C = await open('bare=1'), v = await C.inputValue(noteTa(c)).catch(() => '');
+    expect(v === 'DO NOT', at('R2: this tab’s own save that timed out, landing as it closes, never replaces the newer words for a clean device (' + JSON.stringify(v) + ')'));
+  });
+  // R5: this device's receipt outlives a read from its cache, and a part that can't be recorded holds the next.
+  await dbFlow('r4-cache', FRESH_SEED, async ({ open, recs, at }) => {
+    const c = oneOf(); if (!c) return skipped.add('one-pick card for a cached confirmation');
+    const P = await open();
+    await pickIn(P, c, firstOf(c)); await P.waitForTimeout(1300);
+    await P.evaluate(() => { window.__failOk = true; });
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);
+    const got = await P.evaluate(() => { const k = Object.keys(localStorage).find(k => k.startsWith('supersteward.sent.')); if (!k) return 0; const v = JSON.parse(localStorage.getItem(k)); window.__cachedExtra = Object.entries(v); window.__cachedReads = true; return window.__cachedExtra.length; });
+    await look(P); await P.waitForTimeout(1200);
+    const still = await P.evaluate(() => Object.keys(localStorage).some(k => k.startsWith('supersteward.sent.'))), b0 = await barText(P);
+    await P.reload(); await P.waitForTimeout(2600);
+    const r = recs()[0], b1 = await barText(P);
+    expect(got === 1 && still && /record/.test(b0) && !!r && r.complete && /^Sent /.test(b1), at('R5: a confirmation seen only in this device’s cache never clears the receipt that can still save it (' + JSON.stringify({ got, still, b0, done: r && r.done, b1 }) + ')'));
+  });
+  await dbFlow('r4-okfirst', FRESH_SEED, async ({ open, recs, at }) => {
+    const cs = cards.filter(pickable).slice(0, 2); if (cs.length < 2) return skipped.add('two pickable cards for an unrecorded part');
+    const P = await open();
+    await fillLong(P, cs);
+    await P.evaluate(() => { window.__failOk = '.0.ok.'; });
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(9000);
+    await P.locator(SEND).click({ timeout: 3000 }).catch(() => {}); await P.waitForTimeout(10000);
+    const L = await log(P), r = recs()[0], b = await barText(P);
+    await P.evaluate(() => { window.__failOk = false; }); await look(P); await P.waitForTimeout(2500);
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2500);
+    const r2 = recs()[0], L2 = await log(P);
+    expect(L.sent.length === 1 && !L.replies.length && !!r && r.done === 0 && !/^Sent /.test(b) && !!r2 && r2.complete && L2.replies.length === 1, at('R5: pressing Send the rest while part 1 still can’t be recorded posts nothing; once it is, the rest goes (' + JSON.stringify({ replies: [L.replies.length, L2.replies.length], done: [r && r.done, r2 && r2.done], b }) + ')'));
+  });
+  // R3: work that was given up never starts a comment later.
+  await dbFlow('r4-anchor', FRESH_SEED, async ({ open, at }) => {
+    const c = oneOf(); if (!c) return skipped.add('one-pick card for a late comment');
+    const [x1, x2] = optsOf(c), A = await open();
+    await pickIn(A, c, x1); await A.waitForTimeout(1300);
+    await A.evaluate(() => { window.__slowAnchor = 27500; });
+    await A.locator(SEND).click({ timeout: 3000 }); await A.waitForTimeout(22500);
+    const B = await open('bare=1');
+    if (await B.locator('[data-act="bar-drop"]:visible').count()) { await B.click('[data-act="bar-drop"]:visible'); await B.waitForTimeout(800); await idle(B); }
+    await openCard(B, c); await pickIn(B, c, x2); await B.waitForTimeout(1300);
+    await B.locator(SEND).click({ timeout: 3000 }); await B.waitForTimeout(1000); await idle(B);
+    await A.waitForTimeout(7000);
+    const S = (await log(B)).sent.map(m => (blocksOf(m)[c.id] || [])[0]);
+    expect(S.length === 1 && S[0] === 'Picked: “' + (x2.label || x2.id) + '”', at('R3: a comment a tab gave up preparing never posts after its replacement (' + JSON.stringify(S) + ')'));
+  });
+  // R4: with no lease in the db nothing can tell two tabs apart, so the page sends nothing, and says how to answer.
+  for (const cut of [false, true]) {
+    const cs = cards.filter(c => pickable(c) && c.mode === 'one').slice(0, 2);
+    if (cs.length < 2) { if (runFlow('r4-nolease')) skipped.add('two one-pick cards for a page with no lease'); break; }
+    const answers = { ...FRESH_SEED.answers };
+    for (const c of cs) answers[c.key] = draftN(c, stN([firstOf(c).id]), 1);
+    if (cut) { const sub = 's1111111111'; answers[sendId(sub)] = sendN(sub, cs.map(c => [c]), Object.fromEntries(cs.map(c => [c.id, entryN(c, stN([firstOf(c).id]), 1)]))); answers[sendId(sub) + '.0.ok.vseed'] = { ...okN(sub, 0, 't1'), by: 'vseed' }; }
+    await dbFlow('r4-nolease', { answers }, async ({ open, db, at }) => {
+      const P = await open(), off = await sendOff(P), why = ((await P.locator('#sendbar').textContent()) || '').replace(/\s+/g, ' '), n0 = db().writes.length;
+      await P.evaluate(() => document.querySelector('#send').click()); await P.waitForTimeout(2500);
+      const acts = await P.locator('#baracts [data-act="bar-drop"]:visible').count(); if (acts) await P.click('#baracts [data-act="bar-drop"]:visible'); await P.waitForTimeout(800);
+      const L = await log(P);
+      expect(off && /in chat/.test(why) && !L.sent.length && !L.replies.length && !db().writes.slice(n0).some(w => /--send\./.test(w.id)), at('R4: without the db’s lease ' + (cut ? 'a send cut short isn’t finished or dropped' : 'nothing is sent') + ', and the bar says to ask Claude in chat (' + JSON.stringify({ off, why: why.slice(0, 160), posts: L.sent.length + L.replies.length }) + ')'));
+    }, null, { stub: { noLease: true } });
+  }
+  // R6: what is still to go must be, at the moment it posts, exactly what the db and the reviewer hold.
+  await dbFlow('r4-held', FRESH_SEED, async ({ open, doc, put, at }) => {
+    const cs = cards.filter(pickable).slice(0, 2); if (cs.length < 2) return skipped.add('two pickable cards for a held answer');
+    const A = await open(); await fillLong(A, cs);
+    await A.evaluate(() => { window.__failReply = 'rate_limited'; });
+    await A.locator(SEND).click({ timeout: 3000 }); await A.waitForTimeout(2500); await A.context().close();
+    const d = doc('answers', cs[1].key); put('answers', cs[1].key, { ...d, conflict: { note: 'STOP DO NOT SHIP' }, rev: d.rev + 1, by: 'elsewhere', writes: { ...d.writes, elsewhere: 1 } });
+    const R = await open('bare=1'), l = await sendLabel(R), b = await barText(R);
+    await R.evaluate(() => document.querySelector('#send').click()); await R.waitForTimeout(1500); await idle(R);
+    const L = await log(R);
+    expect(l !== 'Send the rest' && !L.replies.length && !L.sent.slice(1).length, at('R6: an answer still to go that now has two versions is held, though its words are the same (' + JSON.stringify({ l, b, replies: L.replies.length }) + ')'));
+  });
+  await dbFlow('r4-readback', FRESH_SEED, async ({ open, doc, put, at }) => {
+    const cs = cards.filter(pickable).slice(0, 2); if (cs.length < 2) return skipped.add('two pickable cards for a changed record');
+    const A = await open(); await fillLong(A, cs);
+    await A.evaluate(() => { window.__failReply = 'rate_limited'; });
+    await A.locator(SEND).click({ timeout: 3000 }); await A.waitForTimeout(2500);
+    const id = sendId(subOf((await log(A)).sent[0])), d = doc('answers', id); put('answers', id, { ...d, entries: {} });
+    await A.evaluate(() => { window.__failReply = false; }); await A.locator(SEND).click({ timeout: 3000 }); await A.waitForTimeout(2500);
+    const L = await log(A), b = await barText(A);
+    expect(!L.replies.length && !/^Sent /.test(b), at('R6: a send whose record no longer says what this page read posts nothing more (' + JSON.stringify({ replies: L.replies.length, b }) + ')'));
+  });
+  await dbFlow('r4-stall', FRESH_SEED, async ({ open, put, at }) => {
+    const c = oneOf(); if (!c) return skipped.add('one-pick card for a change during the last write');
+    const [x1, x2] = optsOf(c);
+    for (const how of ['pick', 'round']) {
+      const P = await open(); await openCard(P, c); await pickIn(P, c, x1);
+      await P.waitForTimeout(1300);
+      const n0 = (await log(P)).sent.length;
+      await P.evaluate(() => { window.__slowTry = 3000; });
+      await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);
+      if (how === 'round') put('progress', 'now', { ...PROGRESS, round: 'r-next', order: [DATA.round.id, 'r-next'], rounds: [], work: [], updated: new Date(Date.now() + 5000).toISOString(), seq: (PROGRESS.seq || 0) + 60000 });
+      else await pickIn(P, c, x2);
+      await P.waitForTimeout(3500); await idle(P);
+      const n = (await log(P)).sent.length - n0, b = await barText(P);
+      expect(!n && !/Check Comments/.test(b), at('R6: ' + (how === 'round' ? 'a newer round' : 'another pick') + ' while the attempt is being written stops the post, and nothing is left uncertain (' + JSON.stringify({ posts: n, b }) + ')'));
+      await P.context().close();
+    }
+  });
+  // R7: Claude's record read just before Send is applied whole, like a live one: an answer taken from chat is replaced by name.
+  await dbFlow('r4-chatmute', FRESH_SEED, async ({ open, put, recs, exportDb, at }) => {
+    const c = oneOf(); if (!c) return skipped.add('one-pick card for a missed chat answer');
+    const [x1, x2] = optsOf(c), P = await open(), d = scratchCopy();
+    try {
+      await P.evaluate(() => { window.__muteWatch = true; });
+      await pickIn(P, c, x1); await P.waitForTimeout(1300);
+      let r = py('build', d); if (r.ok) r = py('published', d, '--no-cost'); if (r.ok) r = py('answered', d, '--db', exportDb(d), '--use-drafts', '--no-cost'); if (r.ok) r = py('sync', d);
+      if (!r.ok) return problems.push(at('supersteward.py failed: ' + tailOf(r)));
+      const prog = progNow(d); put('progress', 'now', prog);
+      await openCard(P, c); await pickIn(P, c, x2); await P.waitForTimeout(1300);
+      await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1800);
+      if (!(await log(P)).sent.length) { await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1800); }       // shown first, then sent
+      const e = (recs()[0] || { entries: {} }).entries[c.id], chat = (prog.entries[c.id] || [])[0], q = py('answered', d, '--db', exportDb(d), '--no-cost');
+      expect(!!e && !!chat && e.supersedes.includes(chat.sub) && q.ok && !/Two different answers/.test(q.out), at('R7: a page that missed the answer Claude took from chat still replaces it by name (' + JSON.stringify({ supersedes: e && e.supersedes, chat: chat && chat.sub, two: /Two different answers/.test(q.out) }) + ')'));
+      // With no draft in the db, an answer from chat that arrives live stands: never a withdrawal.
+      put('progress', 'now', { round: DATA.round.id, work: [], rounds: [], seq: 1 }); for (const r of recs()) dropDocs(r.sub); dropDoc(c.key);
+      const C = await open('bare=1'); put('progress', 'now', { ...prog, seq: prog.seq + 60000 }); await C.waitForTimeout(1500);
+      const b = await barText(C), w = await foldWord(C, c);
+      expect(!/withdrawn/.test(b) && w === 'Accepted in chat', at('R7: an answer from chat that reaches a page with no saved draft shows as accepted, never as a withdrawal to send (' + JSON.stringify({ b, w }) + ')'));
+    } finally { rmSync(d, { recursive: true, force: true }); }
+    function dropDocs(sub) { for (const id of [...dbOf(dbNow).colls.get('answers').keys()]) if (id.includes('--send.' + sub)) dropDoc(id); }
+    function dropDoc(id) { dbOp({ db: dbNow, op: 'delete', c: 'answers', id }); }
+  });
+  await dbFlow('r4-emptied', FRESH_SEED, async ({ open, put, at }) => {
+    const c = oneOf(); if (!c) return skipped.add('one-pick card for a round Claude emptied');
+    const P = await open(), d = scratchCopy();
+    try {
+      await P.evaluate(() => { window.__muteWatch = true; });
+      await pickIn(P, c, firstOf(c)); await P.waitForTimeout(1300);
+      let r; try { rebuildIn(d, rd => { rd.cards = []; }); r = py('published', d, '--no-cost'); if (r.ok) r = py('sync', d); } catch (e) { return problems.push(at(String(e.message))); }
+      if (!r.ok) return problems.push(at('supersteward.py failed: ' + tailOf(r)));
+      put('progress', 'now', progNow(d));
+      await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2000);
+      const n = (await log(P)).sent.length, b = await barText(P);
+      expect(!n && /Reload the page/.test(b), at('R7: a page whose cards Claude all took away posts none of them, and says to reload (' + JSON.stringify({ posts: n, b }) + ')'));
+    } finally { rmSync(d, { recursive: true, force: true }); }
   });
   // ----- probes, on a page of their own: the reviewer's quoted words never formatted, and a save no redraw can stop -----
   if (!cards.length) skipped.add('card for the probes');
