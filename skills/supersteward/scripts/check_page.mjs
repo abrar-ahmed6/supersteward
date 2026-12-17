@@ -2397,6 +2397,21 @@ async function check() {
   };
   const rebuild = edit => { const d = scratchCopy(); try { return rebuildIn(d, edit); } finally { rmSync(d, { recursive: true, force: true }); } };
   let dbNow = '';                    // the stand-in db of the flow now running
+  // The bar on a phone: its glyph on the words' first line, that line level with Send, how tall it is against what it
+  // holds, and whether a tap anywhere on Send lands on Send (no action's tap area reaches over it).
+  const barShape = P => P.evaluate(() => {
+    const inner = document.querySelector('#sendbar .inner'), g = document.querySelector('#sendbar p > .g'), msg = document.querySelector('#barmsg'), send = document.querySelector('#send');
+    const tn = (() => { const w = document.createTreeWalker(msg, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) if (n.textContent.trim()) return n; return null; })();
+    const line = tn ? (() => { const r = document.createRange(); r.selectNodeContents(tn); return r.getClientRects()[0]; })() : null;
+    const mid = r => (r.top + r.bottom) / 2, sr = send.getBoundingClientRect(), gr = g && g.getBoundingClientRect(), ir = inner.getBoundingClientRect(), c = getComputedStyle(inner);
+    const acts = [...document.querySelectorAll('#sendbar .acts .what, #sendbar #baracts > *')].filter(b => !b.hidden && b.getClientRects().length).map(b => b.getBoundingClientRect());
+    // The actions keep a margin under them on purpose (their tap area stays above the screen's edge).
+    const am = acts.length ? parseFloat(getComputedStyle(document.querySelector('#sendbar .acts')).marginBottom) : 0;
+    const words = [msg.getBoundingClientRect(), ...acts], top = Math.min(...words.map(r => r.top)), bottom = Math.max(...words.map(r => r.bottom)) + am;
+    let off = 0; for (let x = sr.left + 0.5; x < sr.right; x += 2) for (let y = sr.top + 0.5; y < sr.bottom; y += 2) { const e = document.elementFromPoint(x, y); if (e && e.closest('#sendbar .acts')) off++; }
+    return { words: msg.textContent.trim().slice(0, 60), glyph: gr && line ? Math.round(Math.abs(mid(gr) - mid(line)) * 10) / 10 : 99, level: line ? Math.round(Math.abs(mid(line) - mid(sr)) * 10) / 10 : 99,
+      h: Math.round(ir.height), fit: Math.round(Math.max(bottom - top, sr.height) + parseFloat(c.paddingTop) + parseFloat(c.paddingBottom) + parseFloat(c.borderTopWidth) + parseFloat(c.borderBottomWidth)), offSend: off, acts: acts.length };
+  });
   const dbFlow = async (name, seed, fn, data = null, extra = {}) => {
     if (!runFlow(name)) return;
     if (!cards.length) { skipped.add('card for the trust flows'); return; }
@@ -3392,9 +3407,16 @@ async function check() {
     const cs = cards.filter(pickable).slice(0, 2); if (cs.length < 2) return skipped.add('two pickable cards for What’s left');
     const P = await open();
     await fillLong(P, cs);
+    // Before any send: the words and What goes beside Send, the glyph on the words' line and the bar no taller than
+    // what it holds (the owner's tidy must not cost the usual state).
+    const b0 = await barShape(P);
+    expect(b0.glyph <= 1 && b0.h <= b0.fit + 1, at('on a phone the bar’s glyph sits on its words’ line, and the bar is no taller than what it holds (' + JSON.stringify(b0) + ')'));
     await P.evaluate(() => { window.__failReply = 'rate_limited'; });
     await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2500);
     await openCard(P, cs[1]); await P.fill(noteTa(cs[1]), 'Do not deploy'); await P.waitForTimeout(1500);
+    const b1 = await barShape(P);
+    expect(b1.acts >= 2 && b1.glyph <= 1 && b1.level <= 1.5, at('a send cut short: the glyph on the words’ first line, and that line level with Send (' + JSON.stringify(b1) + ')'));
+    expect(b1.offSend === 0, at('a tap anywhere on Send never lands on an action: no action’s tap area reaches over it (' + JSON.stringify(b1) + ')'));
     // Each of the bar's actions takes a tap anywhere on its words, top to bottom: the tap area of one wrapped below
     // never covers it.
     // Sampled across the words as well as down them (a 3 × 3 grid inside each); over no actions it checks nothing.
@@ -4314,7 +4336,7 @@ async function check() {
           const text = el => { let t = ''; const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { if (n.parentElement.closest('.vh, svg, textarea, .key')) continue; t += n.textContent; } return t.trim(); };
           const lower = t => { const w = t.split(/[\s.,:;!?’'"()/]/)[0]; return /^\p{Ll}/u.test(w) && !/\p{Lu}/u.test(w.slice(1)) && !['npm', 'pnpm', 'npx'].includes(w); };
           const out = { n: 0, tips: 0, bad: [] };
-          for (const el of document.querySelectorAll('button, summary, a, h1, h2, h3, .cap .label, .opt .l, .d, .chip, .summary li, .fold-t, .stat-l b, .mv-l, .w-title, .rd, .upd > span, .w-meta > span:not(.w-git), .facts .k, .code em, .v-note, .later .d, .empty, .audience > span')) {
+          for (const el of document.querySelectorAll('button, summary, a, h1, h2, h3, .cap .label, .opt .l, .d, .chip, .summary li, .fold-t, .stat-l b, .mv-l, .w-title, .rd, .upd > span, .w-meta > span:not(.w-git), .facts .k, .code em, .v-note, .empty, .audience > span')) {
             if (!vis(el) || el.closest('.md, .txt, .from, .lb, .facts .v, .kids, code, .fold-a, .w-git, .rail')) continue;
             const t = text(el.matches('.code a') ? el.querySelector('em') || document.createElement('i') : el); if (!t) continue;
             out.n++; if (lower(t)) out.bad.push(t.slice(0, 40));
@@ -4373,15 +4395,17 @@ async function check() {
           const chips = [...document.querySelectorAll('.summary li')].filter(vis).map(li => { const c = getComputedStyle(li), icon = li.querySelector('svg'), words = li.querySelector('span:not(.vh)');
             const t = li.dataset.tone, wc = words ? getComputedStyle(words).color : '';
             return { tone: t || '', bg: c.backgroundColor, bw: c.borderTopWidth, text: wc, icon: icon ? getComputedStyle(icon).color : '', mark: t ? colour('var(--' + t + '-mark)') : '', tint: t ? colour('var(--' + t + '-tint)') : '', tc: t ? colour('var(--' + t + ')') : '',
-              ratio: t ? contrast(wc, c.backgroundColor, page) : 0, why: li.querySelector('button.why')?.title || '' }; });
-          return { rd: !!rd && vis(rd), rdBg: rd ? getComputedStyle(rd).backgroundColor : '', rdRound: rd ? rad(rd, 'TopLeft') >= rr.height / 2 - 0.5 : false, upd: !!ur, clock: !!(upd && upd.querySelector('svg use[href="#i-clock"]')), updText: upd ? upd.textContent.trim() : '', tip: upd ? upd.title : '',
+              ratio: t ? contrast(wc, c.backgroundColor, page) : 0, why: li.querySelector('button.why')?.title || '', fill: (() => { const w = li.querySelector('button.why'); if (!w) return true; const a = w.getBoundingClientRect(), b = li.getBoundingClientRect(); return Math.abs(a.top - b.top) <= 0.5 && Math.abs(a.bottom - b.bottom) <= 0.5 && Math.abs(a.left - b.left) <= 0.5 && Math.abs(a.right - b.right) <= 0.5; })() }; });
+          return { neutral: colour('var(--neutral-tint)'), rd: !!rd && vis(rd), rdBg: rd ? getComputedStyle(rd).backgroundColor : '', rdRound: rd ? rad(rd, 'TopLeft') >= rr.height / 2 - 0.5 : false, upd: !!ur, clock: !!(upd && upd.querySelector('svg use[href="#i-clock"]')), updText: upd ? upd.textContent.trim() : '', tip: upd ? upd.title : '',
             sameRow: !!(rr && ur) && Math.abs((rr.top + rr.bottom) / 2 - (ur.top + ur.bottom) / 2) < 1.5, elsewhere: [...document.querySelectorAll('.upd')].filter(e => !e.closest('.head > .meta')).length, chips, page };
         });
         expect(hd.rd && hd.rdBg !== 'rgba(0, 0, 0, 0)' && hd.rdRound && hd.upd && hd.clock && /^(Live, updated|Updated) /.test(hd.updText) && /\d/.test(hd.tip) && hd.sameRow && !hd.elsewhere,
           at('one meta row under the title: the round as a pill, then a clock and “' + hd.updText + '” with the exact time on hover (' + hd.tip + '); nothing beside the tabs'));
         // The owner asked for the label colours of 0.5.2 back (17 Dec): a status chip sits on its meaning's tint, its words
         // in its meaning's colour (4.5:1 on the tint), no hairline; its glyph in the meaning's mark.
-        const off = hd.chips.filter(c => c.tone ? (c.bg !== c.tint || c.text !== c.tc || c.icon !== c.mark || parseFloat(c.bw) > 0 || c.ratio < 4.5) : (c.bg !== hd.page || c.bw !== '1px'));
+        // A chip with no status (left for later, the week's limit) is filled too, in the neutral tint, so one row never
+        // mixes filled and outlined chips; a chip that says why on hover lights the whole chip, edge to edge.
+        const off = hd.chips.filter(c => (c.tone ? (c.bg !== c.tint || c.text !== c.tc || c.icon !== c.mark || c.ratio < 4.5) : c.bg !== hd.neutral) || parseFloat(c.bw) > 0 || !c.fill);
         expect(hd.chips.length > 0 && hd.chips.some(c => c.tone) && !off.length, at(`status chips are tinted by what they mean, as in 0.5.2: Needs you amber, Stuck red, In progress blue, words 4.5:1 on the tint (${hd.chips.length} chips, lowest ${Math.min(...hd.chips.filter(c => c.tone).map(c => c.ratio)).toFixed(2)}:1` + (off.length ? '; off: ' + JSON.stringify(off[0]) : '') + ')'));
         const warn = hd.chips.filter(c => c.tone === 'warn' || c.tone === 'bad');
         expect(warn.length > 0 && warn.every(c => c.why.length > 12), at(`a chip that warns says why on hover (${warn.length}: ` + warn.map(c => c.why).join(' | ').slice(0, 120) + ')'));
@@ -4553,6 +4577,28 @@ async function check() {
         await p.evaluate(() => document.querySelectorAll('#view-review details.more').forEach(d => { d.open = false; }));
       });
 
+      // The owner's note (17 Dec) on picture cards too: the letters under the pictures and the None of these and Decide
+      // later rows share one key tile, in one column, the rows' edges on the pictures' edges.
+      const pics = cards.filter(c => c.mode !== 'none' && c.options.length >= 2 && c.options.every(o => o.type !== 'text'));
+      if (pics.length) await part('picture cards', async () => {
+        const out = [];
+        for (const c of pics) {
+          await p.locator(`${sel(c)} > .fold button`).click({ timeout: 1500 }).catch(() => {});
+          await p.locator(`${sel(c)} .tile`).first().scrollIntoViewIfNeeded().catch(() => {});
+          out.push(await ev(key => {
+            const dec = document.getElementById('item-' + key), tiles = [...dec.querySelectorAll('.tile')].filter(vis), vs = [...dec.querySelectorAll('[data-act="verdict"]')].filter(vis);
+            if (!tiles.length || !vs.length) return { key, missing: true };
+            const k = el => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left * 10) / 10, w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 }; };
+            const caps = tiles.map(t => t.querySelector('.cap .key')).filter(Boolean).map(k), keys = vs.map(v => k(v.querySelector(':scope > .key')));
+            const t0 = tiles[0].getBoundingClientRect(), first = tiles.filter(t => Math.abs(t.getBoundingClientRect().left - t0.left) < 1).map(t => k(t.querySelector('.cap .key')));
+            return { key, caps, keys, first, edges: vs.map(v => Math.round((v.getBoundingClientRect().left - t0.left) * 10) / 10) };
+          }, c.key));
+        }
+        const bad = out.filter(o => o.missing || ![...o.caps, ...o.keys].every(x => x.w >= 23.5 && Math.abs(x.w - o.keys[0].w) <= 0.5 && Math.abs(x.h - o.keys[0].h) <= 0.5)
+          || ![...o.first, ...o.keys].every(x => Math.abs(x.x - o.keys[0].x) <= 0.5) || !o.edges.every(e => Math.abs(e) <= 0.5));
+        expect(!bad.length, at(`on picture cards the letters and None of these and Decide later share one key tile, in one column, the rows on the pictures’ edge (${out.length} cards` + (bad.length ? '; off: ' + JSON.stringify(bad[0]) : '') + ')'));
+      });
+
       // 13. The rail: on a window 1100 px wide or more, every decision with its glyph and title, beside them; a click goes to
       // the decision; the one in view is marked; lines of words stay under about 68 characters. Narrower, no rail.
       await part('rail', async () => {
@@ -4566,22 +4612,28 @@ async function check() {
         // carries a marker; each link says its state in words to a screen reader and holds its whole title; a click with a
         // modifier key is the browser's (a new tab), not a jump.
         await p.waitForTimeout(400);     // the marker fades in (0.15 s) after a scroll
-        const rd = await ev(() => { const r = document.querySelector('#rail'), h = r.querySelector('.rail-h'), n = r.querySelector('.rail-n'), bar = r.querySelector('.rail-prog > i'), cur = r.querySelector('a[aria-current]');
-          const answered = [...document.querySelectorAll('#view-review > .dec')].filter(d => ['draft', 'sent', 'settled'].includes(d.dataset.state)).length, all = document.querySelectorAll('#view-review > .dec').length;
+        const rd = await ev(asks => { const r = document.querySelector('#rail'), h = r.querySelector('.rail-h'), n = r.querySelector('.rail-n'), bar = r.querySelector('.rail-prog > i'), cur = r.querySelector('a[aria-current]');
+          // The header's count (C9): decisions with something to pick, less those waiting and those left for later.
+          const chip = re => { const li = [...document.querySelectorAll('.summary li')].find(l => re.test(l.textContent)); return li ? +(li.querySelector('b') || {}).textContent || 0 : 0; };
+          const all = asks, answered = asks - chip(/need(s)? you/) - chip(/left for later/);
           const mk = cur && getComputedStyle(cur, '::before'), links = [...r.querySelectorAll('a')];
           return { head: h && h.firstElementChild ? h.firstElementChild.textContent.trim() : '', n: n ? n.textContent.trim() : '', want: answered + ' of ' + all + ' answered', bar: bar ? Math.round(parseFloat(getComputedStyle(bar).width) / bar.parentElement.getBoundingClientRect().width * 100) : -1, pct: Math.round(answered / all * 100),
-            marker: !!mk && mk.content !== 'none' && parseFloat(mk.width) >= 2 && parseFloat(mk.opacity) === 1, words: links.filter(a => { const w = a.querySelector('.vh'); return w && w.textContent.trim().length > 2; }).length,
-            titles: links.filter(a => { const d = document.getElementById('item-' + a.dataset.key), t = d && d.querySelector('.dec-body > h2.title [id^="t-"]'); return t && a.title === t.textContent.trim(); }).length, all: links.length }; });
+            marker: !!mk && mk.content !== 'none' && parseFloat(mk.width) >= 2 && parseFloat(mk.opacity) === 1,
+            words: links.filter(a => { const w = a.querySelector('.vh'), d = document.getElementById('item-' + a.dataset.key), st = d && d.dataset.state;
+              const want = { open: ['Not answered'], draft: ['Answered, not sent'], sent: ['Sent', 'Accepted in chat'], settled: ['Settled'], later: ['Left for later'], changed: ['Needs a look'] }[st] || [];
+              return w && want.includes(w.textContent.replace(/^, /, '')); }).length,
+            titles: links.filter(a => { const d = document.getElementById('item-' + a.dataset.key), t = d && d.querySelector('.dec-body > h2.title [id^="t-"]'), rt = a.querySelector('.rt');
+              return t && rt && !a.hasAttribute('title') && rt.textContent === t.textContent.trim() && rt.scrollHeight <= rt.clientHeight + 1; }).length, all: links.length }; }, cards.filter(c => c.mode !== 'none').length);
         expect(rd.head === 'Decisions' && rd.n === rd.want && Math.abs(rd.bar - rd.pct) <= 1, at(`the rail opens with Decisions and how many are answered, with a bar for it (${rd.head} / ${rd.n}, want ${rd.want}; bar ${rd.bar}%, want ${rd.pct}%)`));
         expect(rd.marker, at('the decision in view carries a marker on the rail'));
-        expect(rd.words === rd.all && rd.titles === rd.all, at(`each rail link says its state in words to a screen reader and holds its whole title (${rd.words} and ${rd.titles} of ${rd.all})`));
-        // The page's own handler must leave it alone: the browser's default stays (the check stops it only at the very end,
-        // on the window, so no new tab opens), and focus doesn't move to the decision.
+        expect(rd.words === rd.all && rd.titles === rd.all, at(`each rail link says its card’s state in words to a screen reader, and shows its whole title with no tooltip to read it twice (${rd.words} and ${rd.titles} of ${rd.all})`));
+        // A click with Cmd or Ctrl goes to the decision like any other: a new tab of the page's frame on claude.ai is not
+        // known to work (runtime.md), so the page keeps it.
         const mod = await p.evaluate(() => { const a = document.querySelector('#rail a:not([aria-current])') || document.querySelector('#rail a'), before = document.activeElement; let kept = null;
           const last = x => { kept = !x.defaultPrevented; x.preventDefault(); }; addEventListener('click', last, { once: true });
           a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true, ctrlKey: true })); removeEventListener('click', last);
           return { kept, focus: document.activeElement === before }; });
-        expect(mod.kept === true && mod.focus, at('a click with Cmd or Ctrl on the rail is left to the browser (' + JSON.stringify(mod) + ')'));
+        expect(mod.kept === false, at('a click with Cmd or Ctrl on the rail goes to the decision, as a plain click does (' + JSON.stringify(mod) + ')'));
         const target = cards[1] || cards[0];
         await p.click(`#rail a[data-key="${target.key}"]`); await p.waitForTimeout(1000);
         const after = await ev(key => { const r = document.getElementById('item-' + key).getBoundingClientRect(), rl = document.querySelector('#rail').getBoundingClientRect(); return { top: Math.round(r.top), rail: Math.round(rl.top), focus: document.activeElement === document.querySelector('#item-' + CSS.escape(key) + ' h2.title'), cur: [...document.querySelectorAll('#rail a[aria-current="location"]')].map(a => a.dataset.key) }; }, target.key);

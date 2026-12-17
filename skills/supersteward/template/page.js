@@ -635,27 +635,27 @@
   const views = { review: $('#view-review'), work: $('#view-work'), insights: $('#view-insights') };
   const rail = $('#rail');
   let railKey = '', spyAt = 0;
-  // The rail: Decisions and how many are answered, with a bar for it; then every decision with its state's glyph, its
-  // whole title (two lines shown, all of it on hover) and its state in words for a screen reader. The one in view
+  // The rail: Decisions and how many are answered, counted as the header counts (C9), with a bar for it; then every
+  // decision with its state's glyph, its whole title and its state in words for a screen reader. The one in view
   // carries a marker on the rail's track.
   const RAIL_WORD = { open: 'Not answered', draft: 'Answered, not sent', sent: 'Sent', settled: 'Settled', later: 'Left for later', changed: 'Needs a look' };
-  const answeredSt = st => st === 'draft' || st === 'sent' || st === 'settled';
+  const railWord = (c, st) => st === 'sent' && statusOf(c, get(c.key)) === 'Accepted in chat' ? 'Accepted in chat' : RAIL_WORD[st];
   const renderRail = () => {
     rail.hidden = DATA.cards.length < 2;
     rail.innerHTML = '<p class="rail-h"><span>Decisions</span><span class="rail-n"></span></p><div class="rail-prog" aria-hidden="true"><i></i></div><ol>' + DATA.cards.map(c => {
       const st = cardState(c);
-      return '<li><a href="#item-' + esc(c.key) + '" data-act="goto" data-key="' + esc(c.key) + '" title="' + esc(c.title) + '">' + gl(st) + '<span class="rt">' + esc(c.title) + '</span><span class="vh">, ' + RAIL_WORD[st] + '</span></a></li>';
+      return '<li><a href="#item-' + esc(c.key) + '" data-act="goto" data-key="' + esc(c.key) + '">' + gl(st) + '<span class="rt">' + esc(c.title) + '</span><span class="vh">, ' + railWord(c, st) + '</span></a></li>';
     }).join('') + '</ol>';
     railCount(); spy();
   };
   const railCount = () => {
     const n = $('.rail-n', rail), bar = $('.rail-prog > i', rail); if (!n || !bar) return;
-    const all = DATA.cards.length, done = DATA.cards.filter(c => answeredSt(cardState(c))).length;
+    const asks = DATA.cards.filter(c => c.mode !== 'none'), all = asks.length, done = asks.filter(answered).length;
     n.textContent = done + ' of ' + all + ' answered'; bar.style.width = (all ? done / all * 100 : 0) + '%';
   };
   const railState = (key, st) => {
-    const a = $('#rail [data-key="' + CSS.escape(key) + '"]'); if (!a) return;
-    const w = $('.vh', a); if (w) w.textContent = ', ' + RAIL_WORD[st];
+    const a = $('#rail [data-key="' + CSS.escape(key) + '"]'), c = DATA.cards.find(x => x.key === key); if (!a || !c) return;
+    const w = $('.vh', a); if (w) w.textContent = ', ' + railWord(c, st);
     railCount();
   };
   // The decision in view: the last whose top has passed a line 30% down the window; at the page's end, the one the
@@ -1229,10 +1229,7 @@
     if (act === 'bar-show') { const k = [...unsaved][0]; return k && goTo(k); }
     if (act === 'copy-answers') return copyAnswers(b);
     if (act === 'relive') return liveTrying ? undefined : startProgressLive();
-    if (act === 'goto') {
-      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button) return;     // a new tab or window is the browser's
-      ev.preventDefault(); if (b.closest('#rail')) railKey = b.dataset.key; return goTo(b.dataset.key);
-    }
+    if (act === 'goto') { ev.preventDefault(); if (b.closest('#rail')) railKey = b.dataset.key; return goTo(b.dataset.key); }
     if (act === 'done-toggle') { doneOpen = !doneOpen; return renderWork(); }
     if (act === 'work-open' || act === 'work-close') {
       const id = b.closest('.w').dataset.id; if (act === 'work-open') openWork.add(id); else openWork.delete(id); renderWork();
@@ -3129,7 +3126,7 @@
     if (wk !== null) { const html = ic('gauge') + '<span><b>' + Math.round(wk) + '%</b> of this week’s limit</span>'; out.push(wk >= 75 ? whyLi(wk >= 90 ? 'bad' : 'warn', html, (wk >= 90 ? 'Almost all' : 'Most') + ' of this week’s usage limit is used' + (resets ? '; it resets ' + new Date(resets).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '') + '.') : '<li>' + html + '</li>'); }
     $('#summary').innerHTML = out.join('');
     if (!views.insights.hidden) safely(renderInsights);     // its count of this round's answers follows them
-    $('#n-review').textContent = open || '';
+    $('#n-review').textContent = open || ''; railCount();
     const active = items.filter(x => x.status !== 'done' && x.status !== 'dropped').length; $('#n-work').textContent = active || '';
   };
   // The live record (supersteward.py sync puts it in db "progress", document "now"); the copy built into the page until then.
