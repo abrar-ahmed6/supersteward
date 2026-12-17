@@ -4590,7 +4590,7 @@ async function check() {
         const end = await R(); expect(!!end && end.cur.length === 1, at('scrolled to the end, one decision is marked (' + (end ? end.cur.join() : '') + ')'));
         const meas = await ev(() => [...document.querySelectorAll('#view-review .dec-body > h2.title .tt, #view-review .dec-body > .line, #view-review .opt .l, #view-review .claude .why')].filter(vis).map(e => { const pr = document.createElement('span'); pr.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;font:' + getComputedStyle(e).font; pr.textContent = '0'.repeat(100); document.body.append(pr); const ch = pr.getBoundingClientRect().width / 100; pr.remove(); return Math.round(e.getBoundingClientRect().width / ch * 10) / 10; }));
         expect(meas.length > 0 && meas.every(x => x <= 68.5), at(`lines of words stay under about 68 characters on a wide window (${meas.length} measured, widest ${Math.max(...meas)})`));
-        await p.evaluate(() => window.scrollTo(0, 0)); await p.waitForTimeout(250); await shot('rail');
+        await p.evaluate(() => window.scrollTo(0, 0)); await p.mouse.move(0, 0); await p.waitForTimeout(250); await shot('rail');
         await p.setViewportSize({ width: 1099, height }); await p.waitForTimeout(250);
         const r1 = await R(); expect(!!r1 && !r1.shown, at('at 1099 px there is no rail'));
         await p.setViewportSize({ width: 1100, height }); await p.waitForTimeout(250);
