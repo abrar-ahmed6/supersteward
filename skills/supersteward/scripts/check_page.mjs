@@ -3434,11 +3434,11 @@ async function check() {
     const b = await barText(Q);
     expect(!/haven’t loaded yet|Loading your saved answers/.test(b), at('P2: a retry of the first read that never answers gives way to the next, and the answers load (' + JSON.stringify(b) + ')'));
     // The plan above is used up by the first read and its fallback, so the first retry is healthy (§D). A retry that
-    // itself hangs (Codex round 3 R17) needs fail, fail, hang, ok: the page still waits at 21 s today.
+    // itself hangs (R17) needs fail, fail, hang, ok.
     const Q2 = await open('plan=fail,fail,hang,ok');
     await Q2.waitForTimeout(21000);
     const b2 = await barText(Q2), plan2 = await Q2.evaluate(() => (window.__queryPlan || []).length);
-    knownOpen(!/haven’t loaded yet|Loading your saved answers/.test(b2) && plan2 === 0, at('R17: a retry that itself never answers gives way to the next, and the answers load (' + JSON.stringify({ bar: b2, unread: plan2 }) + ')'), 'round 4 cluster 5');
+    expect(!/haven’t loaded yet|Loading your saved answers/.test(b2) && plan2 === 0, at('R17: a retry that itself never answers gives way to the next, and the answers load (' + JSON.stringify({ bar: b2, unread: plan2 }) + ')'));
   });
   // P3, E2: three answers to choose between, one chosen, says two more remain; each choice is named by what it is about.
   {
@@ -4058,6 +4058,115 @@ async function check() {
       await said('r4-round1cut', 'R12: a first-build send that posted no part, whatever a card’s flag says, sent nothing', ({ answers }) => { for (const k of Object.keys(answers)) if (k.includes('--send.')) delete answers[k]; answers[c.key] = { round: DATA.round.id, card: c.id, picks: [x1.id], verdict: '', note: '', notes: {}, updatedAt: T }; answers[sendId(S1)] = { kind: 'send', round: DATA.round.id, id: S1, at: T, status: 'cut', total: 2, posted: 0, cards: { [c.id]: { kind: 'answer', posted: true, state: stN([x1.id]) } } }; }, not);
     }
   }
+  // Cluster 5. R16: a second answer that arrives while the page is open shows its chooser at once, and the choice being
+  // made there keeps its focus through the page's own redraws. P3: answers sent in the same minute have names apart.
+  {
+    const c = oneOf();
+    if (c) {
+      const xs = optsOf(c), st = stN([xs[0].id]), S = ['saaaaaaaaaa', 'sbbbbbbbbbb', 'scccccccccc'];
+      const one = (i, x) => { const e = entryN(c, stN([x.id], i === 2 ? { note: 'And soon' } : {}), 1), rec = sendN(S[i], [[c]], { [c.id]: e }); if (i === 2) rec.parts[0].text += '\n  Also: “And soon”'; return [[sendId(S[i]), rec], [sendId(S[i]) + '.0.ok.v' + S[i], okN(S[i], 0, 't' + i)]]; };
+      await dbFlow('r4-chooser', { answers: { ...FRESH_SEED.answers, [c.key]: draftN(c, st, 1), ...Object.fromEntries(one(0, xs[0])) } }, async ({ open, put, at }) => {
+        const P = await open(); await openCard(P, c);
+        for (const [id, v] of [...one(1, xs[1]), ...one(2, xs[1])]) put('answers', id, v);
+        await P.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await P.waitForTimeout(1500);
+        const names = await P.locator(`${sel(c)} .conflict button:visible`).allTextContents(), word = await foldWord(P, c), rows = await P.locator(`${sel(c)} .conflict .cfx p b`).allTextContents();
+        expect(names.length === 3 && /Two answers/.test(word), at('R16: a second answer that arrives while the page is open can be chosen at once, without a reload (' + JSON.stringify({ names, word }) + ')'));
+        expect(new Set(names).size === names.length && new Set(rows).size === rows.length, at('P3: answers sent in the same minute go by names that tell them apart (' + JSON.stringify({ names, rows }) + ')'));
+        await P.locator(`${sel(c)} .conflict button`).last().focus().catch(() => {});
+        put('progress', 'now', { ...PROGRESS, updated: new Date(Date.now() + 60000).toISOString(), seq: (PROGRESS.seq || 0) + 60000 }); await P.waitForTimeout(900);
+        expect(await P.evaluate(() => !!document.activeElement && !!document.activeElement.closest('.conflict')), at('R16: the choice with focus keeps it when the page draws itself again'));
+      });
+    } else if (runFlow('r4-chooser')) skipped.add('one-pick card for a second answer that arrives');
+  }
+  // P3: the bar's last action can be tapped over its whole 44 px, also at the screen's edge.
+  await dbFlow('r4-edge', FRESH_SEED, async ({ open, at }) => {
+    const cs = cards.filter(pickable).slice(0, 2); if (cs.length < 2) return skipped.add('two pickable cards for the bar’s tap areas');
+    for (const w of [320, 390, 430]) {
+      const P = await open('', { width: w, height: 844 });
+      // This device is a phone: the rules for a finger, whatever the browser of the check says.
+      await P.evaluate(() => { for (const sh of document.styleSheets) for (const r of [...sh.cssRules]) if (r.media && /pointer/.test(r.media.mediaText) && /coarse/.test(r.media.mediaText)) r.media.mediaText = 'all'; });
+      await pickIn(P, cs[0], firstOf(cs[0])); await P.evaluate(() => { window.__failWrites = true; }); await P.waitForTimeout(1500);
+      const t = await P.evaluate(() => [...document.querySelectorAll('#sendbar .acts button')].filter(b => b.getClientRects().length).map(b => { const r = b.getBoundingClientRect(), x = r.left + r.width / 2; let n = 0; for (let y = Math.floor(r.top) - 30; y < r.bottom + 30; y++) if (y >= 0 && y < innerHeight && document.elementFromPoint(x, y) === b) n++; return [b.textContent, n]; }));
+      expect(all(t, ([, n]) => n >= 44), at('P3: at ' + w + ' px each of the bar’s actions can be tapped over 44 px, none of it past the screen’s edge (' + JSON.stringify(t) + ')'));
+    }
+  });
+  // P3: a card that leaves What goes while its link has focus hands the focus on, never to nothing.
+  await dbFlow('r4-focusgone', FRESH_SEED, async ({ open, doc, put, at }) => {
+    const ks = cards.filter(pickable).slice(0, 2); if (ks.length < 2) return skipped.add('two pickable cards for a link that goes');
+    for (const both of [false, true]) {
+      const A = await open(); for (const k of ks) { await openCard(A, k); const on = await A.evaluate(([s]) => !!document.querySelector(s + ' [aria-checked="true"]'), [sel(k)]); if (!on) await pickIn(A, k, firstOf(k)); } await A.waitForTimeout(1300);
+      await A.click('#what'); await A.waitForTimeout(150); await A.focus('#whatgoes a[href="#item-' + ks[0].key + '"]');
+      for (const k of both ? ks : ks.slice(0, 1)) { const d = doc('answers', k.key); put('answers', k.key, { ...draftN(k, stN([]), d.rev + 1), writes: { ...d.writes, elsewhere: (d.writes.elsewhere || 0) + 1 }, by: 'elsewhere' }); }
+      await A.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await A.waitForTimeout(1200);
+      const f = await A.evaluate(() => { const a = document.activeElement; return { on: a && a !== document.body ? a.id || a.getAttribute('href') || a.className : 'nothing', links: document.querySelectorAll('#whatgoes:not([hidden]) li a').length }; });
+      expect(f.links === (both ? 0 : 1) && f.on !== 'nothing', at('P3: focus goes on from a link in What goes whose card left it' + (both ? ', also when the list closes' : '') + ' (' + JSON.stringify(f) + ')'));
+      await A.context().close();
+      if (!both) for (const k of ks) put('answers', k.key, { ...draftN(k, stN([firstOf(k).id]), 9), writes: { seed: 9, elsewhere: 2 } });
+    }
+  });
+  // D1, D2: the bar says one thing at a time, and Drop never calls a held answer ready.
+  await dbFlow('r4-words', FRESH_SEED, async ({ open, doc, put, at }) => {
+    const cs = cards.filter(pickable).slice(0, 2); if (cs.length < 2) return skipped.add('two pickable cards for the bar’s words');
+    const short = b => (b.match(/[.!?](?=\s|$)/g) || []).length <= 2;
+    const P = await open(); await fillLong(P, cs);
+    await P.evaluate(() => { window.__failReply = 'rate_limited'; });
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2500); await idle(P);
+    const d = doc('answers', cs[1].key); put('answers', cs[1].key, { ...d, conflict: { note: 'Another note' }, rev: d.rev + 1, by: 'elsewhere', writes: { ...d.writes, elsewhere: 1 } });
+    await P.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await P.waitForTimeout(1200);
+    const b1 = await barText(P);
+    expect(/choose|check/i.test(b1) && short(b1), at('D2: what’s left of a send that now has two answers is said in two sentences at most, and says to choose (' + JSON.stringify(b1) + ')'));
+    await P.click('#baracts [data-act="bar-drop"]'); await P.waitForTimeout(1500);
+    const toast = ((await P.locator('#toast, .toast').first().textContent()) || '').trim(), b2 = await barText(P);
+    expect(!/ready/.test(toast) && !/ready/.test(b2), at('D1: after Drop, an answer held for a choice isn’t called ready (' + JSON.stringify({ toast, bar: b2 }) + ')'));
+  });
+  // P3: a card this device has never seen says New, also when its saved answer is only a note.
+  await dbFlow('r4-newnote', { answers: { ...FRESH_SEED.answers } }, async ({ open, put, at }) => {
+    const c = cards.filter(pickable)[0]; if (!c) return skipped.add('pickable card for New with a note');
+    const P = await open(); await P.waitForTimeout(600);
+    put('answers', c.key, draftN(c, stN([], { note: 'Only a thought' }), 1));
+    await P.evaluate(k => { for (const n of Object.keys(localStorage)) { try { const v = JSON.parse(localStorage.getItem(n)); if (v && v.c && k in v.c) { delete v.c[k]; localStorage.setItem(n, JSON.stringify(v)); window.name = 'unseen'; } } catch (e) {} } }, c.key);
+    const ready = await P.evaluate(() => window.name);
+    await P.evaluate(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (!/seen/.test(k)) set.call(this, k, v); }; });
+    await P.reload(); await P.waitForTimeout(1500);
+    const on = await P.evaluate(s => { const m = document.querySelector(s + ' > .dec-body > h2.title .new'); return !!m && !m.hidden; }, sel(c));
+    expect(ready === 'unseen' && on, at('P3: a card never seen here says New though it holds a note, which is no answer (' + JSON.stringify({ ready, on }) + ')'));
+  });
+  // A film that can't load says so where it would play, on its card and full screen; one that loads says nothing.
+  {
+    const c = cards.find(c => c.options.some(o => o.type === 'video')), o = c && c.options.find(o => o.type === 'video');
+    if (c) await dbFlow('r4-film', FRESH_SEED, async ({ open, at }) => {
+      const P = await open(), words = () => P.evaluate(s => [...document.querySelectorAll(s + ' .tile')].map(t => [t.dataset.opt, (t.querySelector('.media .fail') || {}).textContent || '']), sel(c));
+      await openCard(P, c); await P.locator(sel(c)).scrollIntoViewIfNeeded(); await P.waitForTimeout(1200);
+      const w0 = await words();
+      await P.evaluate(([s]) => { const v = document.querySelector(s); v.src = 'media/not-there.mp4'; v.load(); }, [tileSel(c, o) + ' video']); await P.waitForTimeout(900);
+      const w = Object.fromEntries(await words());
+      expect(/film/.test(w[o.id] || ''), at('a film that can’t load says so in its place (' + JSON.stringify(w) + ')'));
+      expect(all(w0, ([, t]) => !t), at('control: films and pictures that load say nothing (' + JSON.stringify(w0) + ')'));
+      await P.route('**/*.{mp4,webm,mov}', r => r.abort());
+      await P.click(`${tileSel(c, o)} [data-act="open"]`); await P.waitForTimeout(900);
+      const full = await P.evaluate(() => (document.querySelector('#viewer .fail') || {}).textContent || '');
+      expect(/film/.test(full), at('a film that can’t load full screen says so there (' + JSON.stringify(full) + ')'));
+    });
+    else if (runFlow('r4-film')) skipped.add('film for one that can’t load');
+  }
+  // The microphone's name says what a press does: start, then stop.
+  await dbFlow('r4-mic', FRESH_SEED, async ({ open, at }) => {
+    const c = cards[0], P = await open(); await openCard(P, c);
+    const m = P.locator(`${sel(c)} .note [data-act="mic"]`).last(), name = () => m.getAttribute('aria-label');
+    const a = await name(); await m.click(); await P.waitForTimeout(150); const b = await name(); await m.click(); await P.waitForTimeout(150); const z = await name();
+    expect(/stop/i.test(b) && !/stop/i.test(a) && z === a, at('the microphone’s name says Stop while it listens, and goes back after (' + JSON.stringify([a, b, z]) + ')'));
+  });
+  // Work drawn again (Claude's record, or the minute passing) keeps the keyboard's place.
+  await dbFlow('r4-workfocus', FRESH_SEED, async ({ open, put, at }) => {
+    if (!(PROGRESS.work || []).length) return skipped.add('work for focus kept in Work');
+    const P = await open(); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(500);
+    const mark = () => P.evaluate(() => { const a = document.activeElement; return a && a.closest('#view-work') ? [(a.closest('.w') || { dataset: {} }).dataset.id || '', a.tagName, a.dataset.act || '', a.getAttribute('href') || ''].join('|') : 'nothing'; });
+    const n = await P.evaluate(() => { const xs = [...document.querySelectorAll('#view-work .w :is(button, a, summary)')].filter(x => x.getClientRects().length); if (!xs.length) return 0; xs[xs.length - 1].focus(); return xs.length; });
+    const was = await mark();
+    put('progress', 'now', { ...PROGRESS, updated: new Date(Date.now() + 60000).toISOString(), seq: (PROGRESS.seq || 0) + 60000, work: PROGRESS.work.map(w => ({ ...w, title: w.title + ' ' })) }); await P.waitForTimeout(1000);
+    const now = await mark();
+    expect(n > 0 && was !== 'nothing' && now === was, at('keyboard focus in Work stays where it was when Work is drawn again (' + JSON.stringify({ was, now }) + ')'));
+  });
   // R12: an answer of 0.5 whose record can't show what was sent is never offered as an answer to take back.
   {
     const c = oneOf();
@@ -4105,7 +4214,10 @@ async function check() {
   // there; one radius scale, nested corners concentric; a picked picture's ring and chip; one meta row in the header;
   // a fold control on open cards and opened finished work; tree lines where a thing has children; links that leave the
   // page; the Undo ring; the rail on wide windows; no dividers inside a card. Screenshots: ux-<width>-<scheme>-<what>.png.
-  if (!ONLY.length || ONLY.includes('ux')) {
+  // A round with no cards (the starter) has none of this to measure: that is not checked, never a fault of the page.
+  const uxOn = !ONLY.length || ONLY.includes('ux');
+  if (uxOn && !cards.length) skipped.add('card for the UX round');
+  else if (uxOn) {
     const UX = [[390, 844, 'light'], [390, 844, 'dark'], [1280, 900, 'light'], [1280, 900, 'dark']];
     const LET = i => (i > 25 ? LET(Math.floor(i / 26) - 1) : '') + String.fromCharCode(65 + i % 26);
     const LETTER_PREFIX = /^(?:\(?[A-Za-z]\)|[A-Za-z]\s*[:.]|[A-Za-z]\s+[-–—])\s/;

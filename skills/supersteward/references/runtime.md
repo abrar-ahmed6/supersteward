@@ -40,7 +40,7 @@ Seen with 0.4's review fixes on 12 Dec 2026 (the same private artifact, phone wi
 - `comments` only writes: a page can post and reply, never read threads, replies or whether one is resolved (its own docs: the shell renders every thread). So the page's Settled comes from the live progress record Claude writes (`references/answers.md`), not from the thread.
 - Every db call in the page goes through its `store` (this round's answers, one answer, saving one, writing a send's record, the send lease, the live progress record) and every comment call through `toClaude`, so nothing else in `page.js` uses the runtime's own shapes. Another host would need only those few calls.
 - Before anything posts, the page reads fresh: a query or document answered from the browser's cache (`metadata.fromCache`) is refused, and nothing is sent.
-- The send lease is the db's `acquire` on `answers/<round>--lease.send` (holder: the tab; 20 s, renewed before each part, set to 1 s when done). Where `acquire` is missing, the page falls back to writing the send, waiting 1.5 s and reading every send again (`references/answers.md`).
+- The send lease is the db's `acquire` on `answers/<round>--lease.send` (holder: the tab; 20 s, renewed before each part, set to 1 s when done). Where `acquire` is missing, the page sends nothing and says to ask Claude in chat (`references/answers.md`).
 - Voice in the desktop app's browser pane: on one visit it wasn't offered; on a later visit the same day the page did get the dictation capability there (its microphone showed active, and the line for a window without voice didn't appear). It wasn't tapped, because the first start asks for consent, so whether voice then works in the pane is not seen.
 
 ## From the capabilities' own docs, not yet seen live
@@ -49,6 +49,7 @@ Seen with 0.4's review fixes on 12 Dec 2026 (the same private artifact, phone wi
 - Dictation isn't offered in Safari, Firefox, the Claude mobile apps, desktop windows other than the main one, older desktop apps, or to viewers outside the artifact's organization. For an editor signed in there, the page shows the microphone dimmed and says where voice works; it can't tell which of these applies.
 
 ## Not yet seen live
+- 0.6's edit records (`<round>--edit.<card>.<visit>.<n>`), one per save: their number and the db's limits on claude.ai are not seen.
 - 0.6's send records (record contract v3, `references/answers.md`): the send itself (`<round>--send.<id>`), written once before anything posts, and per part an attempt (`.<i>.try.<visit>`) written before it posts, a confirmation (`.<i>.ok.<visit>`) after, and a drop (`.drop`); the send lease; a cut-short send that stays after a reload; Send stopping when another device changed an answer or Claude changed the round. Checked with the stand-in (its `acquire` follows the runtime's docs) and with `supersteward.py answered` on saved records, not on claude.ai.
 - Two answers saved, two answers sent, and Accepted in chat and Settled drawn from `entries` and `settled` in the live record: `supersteward.py`'s side is checked in `test_supersteward.py`; not seen on claude.ai.
 - People who can open the page can read the `answers` records (the db follows the artifact's sharing); the page says so under the answers. The exact audience on a shared page is from the docs, not seen.

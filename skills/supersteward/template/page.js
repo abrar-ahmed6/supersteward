@@ -1233,7 +1233,7 @@
     // New: hidden once the card has an answer (the reviewer answered it, here or elsewhere); it counts as seen only
     // once it has been on screen here.
     const nm = $('.dec-body > h2.title .new', el);
-    if (nm) nm.hidden = !ready || !!kindOf(c, s);
+    if (nm) nm.hidden = !ready || !['', null, undefined, false, 'note'].includes(kindOf(c, s));      // a note alone is no answer
     // A folded card whose answer was taken back (Undo, or another tab), or that changed, opens whole again: never a
     // blank folded row, and never a change out of sight.
     if (el.hasAttribute('data-folded') && !foldable(c)) keepPlace(() => setFold(el, false));
@@ -1253,6 +1253,7 @@
   };
   // Claude changed the card after it was answered: what changed, and Keep my answer (when the answer still fits the
   // card). Changing the answer clears it too; a note or a film's moment alone does not.
+  const choosers = new WeakMap();
   const syncChanged = key => {
     const c = itemsById.get(key), s = get(key), el = document.getElementById('item-' + key), box = el && $('.changed', el); if (!box) return;
     const list = changedOf(c), fits = !!list && !!kindOf(c, s) && fitsNow(c, s);
@@ -1266,7 +1267,7 @@
     // button saying what it keeps, and the card waits for the reviewer's choice (A5, C5).
     const cf = $('.conflict', el), x = s.conflict, hs = headsSplit(key) ? headsOf(c.id) : null;
     cf.hidden = (!x && !hs) || !canEdit(key);
-    if (cf.hidden) { cf.innerHTML = ''; return; }
+    if (cf.hidden) { cf.innerHTML = ''; choosers.delete(cf); return; }
     const meta = snapshot(c), rows = [];
     const full = t => (noteText(t) ? q(t) : 'no note');
     // Each answer in the words of the card it was given for, and said so where that isn't this one (R1).
@@ -1275,9 +1276,11 @@
     const row = (f, texts, btns, label) => '<div class="cfx" role="group" aria-label="' + esc(label) + '">' + texts.map(([w, t]) => '<p><b>' + esc(w) + '</b> <span>' + esc(t) + '</span></p>').join('')
       + '<div class="row">' + btns.map(([side, name, ghost, sub]) => '<button type="button" class="btn small' + (ghost ? ' ghost' : '') + '" data-act="conflict" data-field="' + esc(f) + '" data-side="' + side + '"' + (sub ? ' data-sub="' + esc(sub) + '"' : '') + '>' + esc(name) + '</button>').join('') + '</div></div>';
     if (hs) {
+      // Answers sent in the same minute are numbered, so no two go by one name.
+      const times = hs.map(h => sentWhen(h.at)), whenOf = h => { const i = hs.indexOf(h), same = times.filter(t => t === times[i]).length; return times[i] + (same > 1 ? ' (' + (times.slice(0, i + 1).filter(t => t === times[i]).length) + ' of ' + same + ')' : ''); };
       rows.push(row('head', [['Yours:', linesOf({ kind: kindOf(c, s) || 'answer', state: stateOf(s), card: asSeen(c, s.seen), was: null }).join(' ') || 'no answer'],
-        ...hs.filter(h => !(h.state && h.hash === answerHash(s))).map(h => ['Sent ' + sentWhen(h.at) + ':', h.state && h.card ? linesOf({ kind: h.kind, state: h.state, card: h.card, was: null }).join(' ') : 'an answer'])],
-        [['this', 'Keep your answer', true], ...hs.filter(h => h.state && h.hash !== answerHash(s)).map((h, i, a) => ['other', a.length > 1 ? 'Use the answer sent ' + sentWhen(h.at) : 'Use the answer sent', false, h.sub])], 'Your answer'));
+        ...hs.filter(h => !(h.state && h.hash === answerHash(s))).map(h => ['Sent ' + whenOf(h) + ':', h.state && h.card ? linesOf({ kind: h.kind, state: h.state, card: h.card, was: null }).join(' ') : 'an answer'])],
+        [['this', 'Keep your answer', true], ...hs.filter(h => h.state && h.hash !== answerHash(s)).map((h, i, a) => ['other', a.length > 1 ? 'Use the answer sent ' + whenOf(h) : 'Use the answer sent', false, h.sub])], 'Your answer'));
     }
     if (x && x.picks) {
       const gs = [x.picks, ...(x.also || [])], many = gs.length > 1;
@@ -1291,7 +1294,11 @@
       rows.push(row('opt:' + o, [['Yours:', full(mine)], ['The other:', full(tx)]],
         [['other', 'Use the other note on ' + on], ['this', 'Keep your note on ' + on, true], ...(noteText(tx) && noteText(mine) ? [['both', 'Keep both notes on ' + on, true]] : [])], 'Your note on ' + on));
     }
-    cf.innerHTML = '<p>' + gl('changed') + '<span><b>' + (hs && !x ? 'Two different answers were sent.' : 'Two different answers were saved.') + '</b> Choose which to use.</span></p>' + rows.join('');
+    const html = '<p>' + gl('changed') + '<span><b>' + (hs && !x ? 'Two different answers were sent.' : 'Two different answers were saved.') + '</b> Choose which to use.</span></p>' + rows.join('');
+    if (choosers.get(cf) === html) return;              // drawn again only when it says something else, so a button keeps focus
+    const fb = cf.contains(document.activeElement) ? document.activeElement.textContent : '';
+    choosers.set(cf, html); cf.innerHTML = html;
+    if (fb) ($$('button', cf).find(b => b.textContent === fb) || $('button', cf))?.focus({ preventScroll: true });
   };
   // The reviewer's choice between two saved answers: the chosen one stays, for the card it was given for, the other
   // goes, and the card can go again.
@@ -1440,7 +1447,8 @@
     const fu = $('.fold-up', el); if (fu) fu.hidden = !foldable(c);
     if (el.dataset.state !== st) { el.dataset.state = st; [...$$('.fold button > .g, .dec-body > h2.title > .g', el), $('#rail [data-key="' + CSS.escape(key) + '"] > .g')].forEach(g => setGlyph(g, st)); }
   };
-  const syncFolds = () => DATA.cards.forEach(c => syncFold(c.key));
+  // What was sent can change while the page is open: a second answer that arrives brings its chooser at once (R16).
+  const syncFolds = () => DATA.cards.forEach(c => { syncFold(c.key); if (headsSplit(c.key) || choosers.has($('#item-' + CSS.escape(c.key) + ' .conflict'))) safely(() => syncChanged(c.key)); });
   let activeKey = null, pointerAt = 0;
   // Being worked in: focus inside it, a note being dictated into, or a note being improved (running or shown).
   const busyIn = el => {
@@ -1626,7 +1634,7 @@
 
   // ---------- voice ----------
   let micBtn = null, micTa = null, busy = false;
-  const micState = st => { busy = st !== 'idle'; if (micBtn) micBtn.dataset.state = st; $$('[data-act="mic"]').forEach(b => { if (b !== micBtn && dictState === 'on') b.disabled = busy; }); };
+  const micState = st => { busy = st !== 'idle'; if (micBtn) { micBtn.dataset.state = st; micBtn.setAttribute('aria-label', busy ? 'Stop listening' : 'Speak your note'); } $$('[data-act="mic"]').forEach(b => { if (b !== micBtn && dictState === 'on') b.disabled = busy; }); };
   const mic = b => {
     if (!dictCap || viewOnly || (!ready && cardKeys.has(b.closest('.note')?.dataset.item))) return;
     if (micBtn === b && busy) { dictCap.stop().catch(() => {}); return; }
@@ -2076,7 +2084,7 @@
     if (sendErrorFor) { const f = fam.get(sendErrorFor); if (!f || !f.rec || f.drop || firstLeft(f) < 0) { sendError = ''; sendErrorFor = ''; } }
     const keys = outgoing(), n = keys.length, ready_ = readyText(tally(keys)), rec = recovering(), avail = canSend === 'available' && leases;
     const held = DATA.cards.map(c => heldOf(c.key)).filter(Boolean), nConf = held.filter(x => x === 'conflict').length, nChg = held.length - nConf;
-    const why = [nConf ? (nConf === 1 ? 'One card has' : nConf + ' cards have') + ' two different answers: choose one before it goes.' : '',
+    const why = nConf && nChg ? held.length + ' cards wait for you to choose or check them.' : [nConf ? (nConf === 1 ? 'One card has' : nConf + ' cards have') + ' two different answers: choose one before it goes.' : '',
       nChg ? (nChg === 1 ? 'One card' : nChg + ' cards') + ' changed since you answered: check ' + (nChg === 1 ? 'it before it goes.' : 'them before they go.') : ''].filter(Boolean).join(' ');
     const off = avail ? '' : canSend === 'available' ? WHY_OFF.no_lease : WHY_OFF[canSend] || WHY_OFF.off;
     let g = 'open', msg = '', can = false, show = true, acts = [], what = '', loud = true, label = 'Send to Claude';
@@ -2097,13 +2105,13 @@
       const head = rec.done ? rec.done + ' of ' + rec.total + ' parts sent.' : '', moved = rec.changed ? ' ' + (rec.changed === 1 ? 'One answer has' : rec.changed + ' answers have') + ' changed since.' : '';
       g = rec.done ? 'sent' : 'waiting'; what = 'What’s left';
       if (rec.unsure) {
-        msg = (rec.done ? head + ' Couldn’t confirm part ' + (rec.k + 1) + '.' : 'Couldn’t confirm delivery.') + ' Check Comments before trying again.' + moved;
+        msg = (rec.done ? 'Couldn’t confirm part ' + (rec.k + 1) + ' of ' + rec.total + '.' : 'Couldn’t confirm delivery.') + ' Check Comments before trying again.';
         if (rec.stale) label = 'It’s there'; else { label = 'Post it'; acts.push(['bar-there', 'It’s there']); }
         acts.push(['bar-drop', rec.done ? 'Drop the rest' : 'Drop it']);
-      } else if (rec.stale) { msg = head + (moved || (rec.moved ? ' Claude changed a card in it since.' : ' An answer in it isn’t the one it holds any more.')); label = leftNow(rec).length ? 'Send as it is now' : 'Send to Claude'; if (label !== 'Send as it is now') msg += why ? ' ' + why : ''; acts.push(['bar-drop', 'Drop the rest']); }
+      } else if (rec.stale) { msg = head + (moved || (rec.moved ? ' Claude changed a card in it since.' : ' An answer in it isn’t the one it holds any more.')); label = leftNow(rec).length ? 'Send as it is now' : 'Send to Claude'; if (label !== 'Send as it is now' && why) msg = [head, why].filter(Boolean).join(' '); acts.push(['bar-drop', 'Drop the rest']); }
       else { msg = head + ' ' + (sendErrorFor === rec.sub && sendError ? sendError : 'The rest hasn’t gone yet.'); label = 'Send the rest'; acts.push(['bar-drop', 'Drop the rest']); }
       can = label === 'It’s there' ? leases : avail && label !== 'Send to Claude';
-      if (!leases) { acts = []; msg = [head, WHY_OFF.no_lease].filter(Boolean).join(' '); }
+      if (!leases) { acts = []; msg = head ? head + ' This page can’t finish it safely: ask Claude in chat to use your saved answers.' : WHY_OFF.no_lease; }
     }
     else if (sendError) { g = 'waiting'; msg = sendError; can = avail && n > 0; what = n ? 'What goes' : ''; }
     else if (stopped) { g = 'waiting'; msg = stopped.why; can = avail && n > 0; what = n ? 'What goes' : ''; }
@@ -2116,7 +2124,7 @@
       else if (DATA.cards.some(c => headsOf(c.id).length)) { msg = 'Nothing new to send.'; loud = false; }
       else { msg = 'No answers yet.'; loud = false; }
     }
-    if (lagging && show) msg += ' This page couldn’t record the send yet: keep it open.';
+    if (lagging && show) msg = (/^.*?[.!?…](?=\s|$)/.exec(msg) || [msg])[0] + ' This page couldn’t record the send yet: keep it open.';      // one thing more, never a pile (D2)
     // Show and Retry stay whatever else the bar says, while a change hasn't saved (P2).
     if (unsaved.size && show && !sending) acts.push(['bar-show', 'Show'], ['bar-retry', 'Retry']);
     if (loud && msg && barSay.textContent !== msg) announce(msg);
@@ -2178,10 +2186,10 @@
     // Drawn again in place: a link in it that had focus keeps it (E2).
     const fa = document.activeElement && whatBox.contains(document.activeElement) ? document.activeElement.getAttribute('href') : null;
     whatHtml = html; whatBox.innerHTML = html;
-    if (fa) $('a[href="' + CSS.escape(fa) + '"]', whatBox)?.focus({ preventScroll: true });
+    if (fa) ($('a[href="' + CSS.escape(fa) + '"]', whatBox) || whatBtn).focus({ preventScroll: true });      // its card left the list: back to the button
   };
   const openWhat = () => { whatBox.hidden = false; whatBtn.setAttribute('aria-expanded', 'true'); whatHtml = ''; renderWhat(); whatHeight(); };
-  const closeWhat = () => { whatBox.hidden = true; whatBtn.setAttribute('aria-expanded', 'false'); whatHeight(); };
+  const closeWhat = () => { const had = whatBox.contains(document.activeElement); whatBox.hidden = true; whatBtn.setAttribute('aria-expanded', 'false'); whatHeight(); if (had) (whatBtn.hidden ? sendBtn : whatBtn).focus({ preventScroll: true }); };
   whatBtn.addEventListener('click', () => (whatBox.hidden ? openWhat() : closeWhat()));
   document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !whatBox.hidden) { closeWhat(); whatBtn.focus(); } });
   // With What goes open, Tab goes from it into its list, then to the bar's actions, then Send, and back the same way
@@ -2466,7 +2474,9 @@
         const d = { kind: 'drop', v: 3, round: ROUND.id, send: rec.sub, by: visit, at: Date.now() };
         try { await within(store.put(PRE + rec.sub + '.drop', d), 8000); } catch (e) { msg = 'Couldn’t drop it yet. Try again.'; return; }
         takeDoc(PRE + rec.sub + '.drop', d); did = true;
-        msg = doneOf(f) ? 'Dropped the rest of that send. Your answers as they are now are ready to send.' : 'Dropped that send. Your answers are ready to send.';
+        // Ready only where nothing in it is held back; the bar says what waits (D1).
+        const free = Object.keys(f.rec.entries).every(cid => !byId.has(cid) || !heldOf(byId.get(cid).key)) && outgoing().length > 0;
+        msg = (doneOf(f) ? 'Dropped the rest of that send.' : 'Dropped that send.') + (free ? ' Your answers as they are now are ready to send.' : '');
       } else {
         if (confirmed(f, rec.k)) return;
         const id = PRE + rec.sub + '.' + rec.k + '.ok.' + visit, ok = { kind: 'ok', v: 3, round: ROUND.id, send: rec.sub, part: rec.k, by: visit, at: Date.now(), thread: null, reviewer: true };
@@ -2837,7 +2847,14 @@
     // The live record has room for so many pieces: what it leaves out is said, never silently cut.
     const all = totalOf('work', items.length);
     if (all > items.length) html += '<p class="note-line">Showing ' + items.length + ' of ' + all + ' pieces of work: what isn’t finished, then the latest finished.</p>';
+    // Drawn again in place: what had the keyboard's focus keeps it, found by its row and its place among the row's controls.
+    const ctl = 'button, a, summary, [tabindex]', a = document.activeElement, had = a && a !== views.work && views.work.contains(a), row = had ? a.closest('.w') : null;
+    const at = had ? $$(ctl, row || views.work).indexOf(a) : -1, id = row ? row.dataset.id : null, act = had ? a.dataset.act || '' : '';
     unwatchSeen(views.work); views.work.innerHTML = html; watchSeen(views.work);
+    if (!had) return;
+    const now = id === null ? views.work : $('.w[data-id="' + CSS.escape(id) + '"]', views.work), xs = now ? $$(ctl, now) : [];
+    const same = act && (xs[at]?.dataset.act === act ? xs[at] : xs.find(x => x.dataset.act === act)) || (act ? null : xs[at]) || xs[0];
+    if (same) same.focus({ preventScroll: true });
   };
 
   // ---------- insights: the numbers, each with a sentence ----------
@@ -3095,10 +3112,11 @@
   baseline(); renderItems(); route(); renderLive();
   // A picture says it's loading until it has, and says so in its frame if it can't, rather than leaving it blank.
   document.addEventListener('load', ev => { const m = ev.target; if (m instanceof HTMLImageElement) m.closest('.media')?.setAttribute('data-ready', ''); }, true);
+  document.addEventListener('loadeddata', ev => { if (ev.target instanceof HTMLVideoElement) ev.target.closest('.media, #viewer .frame')?.querySelector('.fail')?.remove(); }, true);
   document.addEventListener('error', ev => {
-    const m = ev.target; if (!(m instanceof HTMLImageElement)) return;
-    const box = m.closest('.media'); if (!box) return;
-    box.setAttribute('data-ready', ''); if (!box.querySelector('.fail')) box.insertAdjacentHTML('beforeend', '<span class="fail">Couldn’t load this picture</span>');
+    const m = ev.target, film = m instanceof HTMLVideoElement; if (!film && !(m instanceof HTMLImageElement)) return;
+    const box = m.closest('.media, #viewer .frame'); if (!box) return;
+    box.setAttribute('data-ready', ''); if (!box.querySelector('.fail')) box.insertAdjacentHTML('beforeend', '<span class="fail">Couldn’t load this ' + (film ? 'film' : 'picture') + '</span>');
   }, true);
   // Glyphs move once the saved answers have settled in, so the page doesn't animate what it only now learned.
   const settle = () => setTimeout(() => { glyphsMove = true; }, 300);
@@ -3156,10 +3174,10 @@
     if (!ok && box) { box.hidden = false; box.value = text; grow(box); box.focus(); box.select(); try { ok = document.execCommand('copy'); } catch (e) {} }
     toast(ok ? 'Copied. Paste them in chat with Claude.' : 'Select the answers below and copy them.');
   };
-  // A read that fails is tried again a few times (3, 6, 9, 12, 15 s); meanwhile each card reads its own saved answer
+  // A read that fails, or never answers, is tried again a few times (3, 6, 9, 12, 15 s); meanwhile each card reads its own saved answer
   // before it saves.
   let settledOnce = false;
-  const retryLoad = n => setTimeout(() => loadAnswers().then(r => { afterLoad(r, !settledOnce); settledOnce = true; }, () => { if (n < 5) retryLoad(n + 1); }), 3000 * n);
+  const retryLoad = n => setTimeout(() => within(loadAnswers(), 8000).then(r => { afterLoad(r, !settledOnce); settledOnce = true; }, () => { if (n < 5) retryLoad(n + 1); }), 3000 * n);
   store.connect().then(async ok => {
     // Signed out: read-only, also when that is learned after the fields opened for writing (A1).
     if (!ok) { loaded = true; viewOnly = true; clearTimeout(loadTimer); showViewOnly(); if (ready) redraw(); else openEditing(); renderBar(); syncAllTools(); return; }
