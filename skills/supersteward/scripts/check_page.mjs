@@ -4089,6 +4089,21 @@ async function check() {
     const shown = (await C.locator(sel(c)).textContent()) + ' ' + (await C.inputValue(noteTa(c))), got = { saved, first: shown.includes('FIRSTWORDS'), second: shown.includes('SECONDWORDS') };
     expect(saved && got.first && got.second, at('N1: words kept on a device, and words saved there before they were joined, both reach another device (' + JSON.stringify(got) + ')'));
   });
+  // The same after an outage longer than the page's own retries: the read that then succeeds, whatever asked for it, joins
+  // what the device kept, and Send doesn't go without it.
+  await dbFlow('r4-outage', FRESH_SEED, async ({ open, at }) => {
+    const c = noneCard || cards[0], A = await open(), keep = A.context();
+    await A.evaluate(() => { window.__failDraft = true; }); await fillNote(A, c, 'FIRSTWORDS'); await A.waitForTimeout(1500);
+    const B = await keep.newPage(); await A.close({ runBeforeUnload: true });
+    await B.goto(base + '/?plan=' + Array(60).fill('fail').join(',') + '#review'); await B.waitForTimeout(900); await fillNote(B, c, 'SECONDWORDS');
+    await B.waitForTimeout(52000);
+    const left = await B.evaluate(() => { const n = window.__queryPlan.length; window.__queryPlan.length = 0; return n; });
+    await B.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await B.waitForTimeout(2500); await openCard(B, c);
+    const shown = (await B.locator(sel(c)).textContent()) + ' ' + (await B.inputValue(noteTa(c))), bar = await barText(B);
+    await B.locator(SEND).click({ timeout: 2000 }).catch(() => {}); await B.waitForTimeout(2500);
+    const posted = (await log(B)).sent.join('\n'), got = { left, first: shown.includes('FIRSTWORDS'), second: shown.includes('SECONDWORDS'), bar, alone: posted.includes('SECONDWORDS') && !posted.includes('FIRSTWORDS') };
+    expect(left > 0 && got.first && got.second && !got.alone, at('N1: after a long outage, words the device kept come back beside the newer ones, and Send never goes without them (' + JSON.stringify(got) + ')'));
+  });
   // Review of round 4, B2: options in another order ask the same thing (the signature says so): what was sent stays sent.
   await dbFlow('r4-order', FRESH_SEED, async ({ open, serve, at }) => {
     const c = cards.find(c => c.mode === 'one' && optsOf(c).length >= 2), c2 = cards.find(k => k !== c && pickable(k)); if (!c || !c2) return skipped.add('two pickable cards for options in another order');

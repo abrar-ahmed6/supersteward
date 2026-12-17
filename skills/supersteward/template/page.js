@@ -1159,9 +1159,10 @@
     verified = true; slowLoad = false;
     return out;
   };
+  let unstashed = false;             // what this device kept joins at the first read that succeeds, whichever asked for it
   const afterLoad = (r, first) => {
     r.changed.forEach(showCard);
-    if (first) unstash();
+    if (!unstashed) { unstashed = true; unstash(); }
     renderBar(); renderSummary(); syncViewer();
     r.met.forEach(k => arrivedSay(k, { met: true })); r.arrived.forEach(k => arrivedSay(k, { arrived: true }));
     r.unsaved.forEach(k => { if (!writing[k]) flush(k); });
