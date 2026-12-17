@@ -129,11 +129,32 @@ def run(*argv):
     return code, out.getvalue()
 
 
+def words3(sid, i, entries, cids, rid='r1'):
+    """A part's comment, as the page words it: the send, then each card's answer (only what a check here relies on)."""
+    out = [f'Answers from Supersteward, Round 1 [{rid}], send {sid}, part {i + 1}:']
+    for cid in cids:
+        e = entries.get(cid)
+        if not isinstance(e, dict) or not isinstance(e.get('card'), dict) or not isinstance(e.get('state'), dict):
+            continue
+        card, st = e['card'], e['state']
+        label = lambda x: next((o.get('label') or (o.get('text') or '').split('\n')[0] or o['id'] for o in card.get('choices', []) + card.get('options', []) if o['id'] == x), x)
+        L = [f"• {card.get('title')} [{cid}]"]
+        if st.get('verdict'):
+            L.append('None of these' if st['verdict'] == 'none' else 'Decide later')
+        elif st.get('picks'):
+            L.append('Picked: ' + ', '.join(f'“{label(x)}”' for x in st['picks']))
+        L += [f'On “{label(k)}”: “{t}”' for k, t in st.get('notes', {}).items() if ref_note(t)]
+        if ref_note(st.get('note')):
+            L.append('Note: “' + ref_note(st['note']).replace('\n', '\n    ') + '”')
+        out.append('\n  '.join(L))
+    return '\n\n'.join(out)
+
+
 def send3(sid, entries, parts=None, at=1000, by='v1'):
     """A send as the page writes it, once, before anything posts (contract §4a): one part with every card unless parts says."""
     parts = [list(p) for p in parts] if parts is not None else [list(entries)]
     data = {'kind': 'send', 'v': 3, 'round': 'r1', 'id': sid, 'by': by, 'at': at, 'total': len(parts),
-            'parts': [{'text': f'Answers from Supersteward, Round 1 [r1], send {sid}, part {i + 1} …', 'cards': p} for i, p in enumerate(parts)],
+            'parts': [{'text': words3(sid, i, entries, p), 'cards': p} for i, p in enumerate(parts)],
             'entries': entries}
     return {'id': f'r1--send.{sid}', 'data': data, 'version': 1}
 
@@ -991,6 +1012,188 @@ class Archive(Folder):
         self.assertIn('• Card B [b]', out)
 
 
+class Aligned(Folder):
+    """Round 4, cluster 4: what Claude reads is what the page wrote, and both sides read it by the same rules."""
+
+    def refuses(self, docs, name, gone='a', args=()):
+        good = posted3('sc', {'c': self.e3('c', 'answer', note='Looks right')}, thread='tc')
+        self.forget()
+        code, out = self.answered(docs, good, args=args)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f'{name} is inconsistent', out)
+        self.assertNotIn(gone, self.saved()['answers'], out)
+
+    def test_r9_a_card_relabelled_in_the_record_is_not_used(self):
+        docs = posted3('s1', {'a': self.e3('a', 'answer', ['y'])})
+        docs[0]['data']['entries']['a']['card']['choices'][1]['label'] = 'Ship NOW'
+        self.refuses(docs, 'r1--send.s1')
+        docs = posted3('s1', {'a': self.e3('a', 'answer', ['y'])})
+        del docs[0]['data']['entries']['a']['card']['sig']
+        self.refuses(docs, 'r1--send.s1')
+
+    def test_r9_a_comment_that_doesnt_say_the_answer_is_not_used(self):
+        docs = posted3('s1', {'a': self.e3('a', 'answer', ['y'])})
+        t = docs[0]['data']['parts'][0]
+        t['text'] = t['text'].replace('“Y”', '“X”')
+        self.refuses(docs, 'r1--send.s1')
+        # A long note cut across two parts still reads: the pieces together say it.
+        e = self.e3('b', 'answer', ['q'], note='First words and then the rest of them')
+        docs = posted3('s1', {'b': e}, parts=[[], ['b']])
+        docs[0]['data']['parts'][0]['text'] = 'Answers from Supersteward, Round 1 [r1], send s1, part 1 of 2:\n\n• Card B [b]\n  Picked: “Q”\n  Also: “First words and \n\n(Part 2 follows in this thread.)'
+        docs[0]['data']['parts'][1]['text'] = 'Answers from Supersteward, Round 1 [r1], send s1, part 2 of 2:\n\n  (continued) then the rest of them”'
+        self.forget()
+        code, out = self.answered(docs)
+        self.assertEqual(code, 0, out)
+        self.assertIn('b', self.saved()['answers'], out)
+
+    def test_r9_a_confirmation_says_when_and_where(self):
+        for name, change in {'no time': lambda o: o.pop('at'), 'no thread': lambda o: o.update(thread=None), 'nothing': lambda o: [o.pop(k) for k in ('at', 'thread', 'comment')]}.items():
+            with self.subTest(name):
+                docs = posted3('s1', {'a': self.e3('a', 'answer', ['y'])})
+                change(docs[-1]['data'])
+                self.refuses(docs, 'r1--send.s1.0.ok.v1')
+
+    def test_r9_a_draft_is_used_only_under_its_own_round_and_card(self):
+        self.publish()
+        for name, rename, change in (('another round in its name', 'another--a', {}), ('another round inside', 'r1--a', {'round': 'r4'}), ('another card inside', 'r1--a', {'card': 'b'})):
+            with self.subTest(name):
+                self.forget()
+                d = self.draft3('a', ['y'])
+                d['id'] = rename
+                d['data'].update(change)
+                code, out = self.answered(d, posted3('sc', {'c': self.e3('c', 'answer', note='Fine')}, thread='tc'), args=('--use-drafts',))
+                self.assertEqual(code, 0, out)
+                self.assertNotIn('a', self.saved()['answers'], out)
+                self.assertEqual(self.chat(), [], out)
+
+    def test_r9_a_round_whose_id_holds_two_hyphens_reads(self):
+        for rid, other in (('r--4', 'r'), ('r', 'r--4')):
+            self.write_round(ROUND['cards'], rid)
+            docs = [json.loads(json.dumps(x).replace('r1--', rid + '--').replace('"round": "r1"', f'"round": "{rid}"').replace('[r1]', f'[{rid}]'))
+                    for x in posted3('s1', {'a': self.e3('a', 'answer', ['y'])}) + [self.draft3('b', ['q'])]]
+            code, out = self.answered(docs)
+            self.assertEqual(code, 0, out)
+            self.assertIn('Picked: “Y”', out)
+            self.assertIn('Drafts not sent yet: b', out)
+            self.write_round(ROUND['cards'], other)
+            code, out = self.answered(docs)
+            self.assertNotEqual(code, 0, out)
+            self.assertIn('none of those records are for', out)
+
+    def two(self):
+        return posted3('s1', {'a': self.e3('a', 'answer', ['x'])}) + posted3('s2', {'a': self.e3('a', 'answer', ['y'])}, thread='t2')
+
+    def test_r10_only_the_reviewers_choice_settles_two_answers(self):
+        third = lambda **kw: posted3('s3', {'a': self.e3('a', 'answer', ['y'], rev=3, **kw)}, thread='t3')
+        for name, kw, kind in (('named, never chosen', dict(supersedes=['s1', 's2']), 'conflict'), ('chosen', dict(supersedes=['s1', 's2'], resolves=['s1', 's2']), 'answer'),
+                               ('one left out', dict(supersedes=['s1', 's2'], resolves=['s1']), 'conflict'), ('replaces none of them', dict(resolves=['s1', 's2']), 'conflict')):
+            with self.subTest(name):
+                self.forget()
+                code, out = self.answered(self.two(), third(**kw))
+                self.assertEqual(code, 0, out)
+                self.assertEqual(self.saved()['answers']['a']['kind'], kind, out)
+
+    def test_r10_an_answer_never_replaces_itself_nor_two_each_other(self):
+        self.refuses(posted3('s1', {'a': self.e3('a', 'answer', ['x'], supersedes=['s1'])}), 'r1--send.s1')
+        self.forget()
+        code, out = self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['x'], supersedes=['s2'])}),
+                                  posted3('s2', {'a': self.e3('a', 'answer', ['y'], supersedes=['s1'])}, thread='t2'))
+        self.assertEqual(self.saved()['answers']['a']['kind'], 'conflict', out)
+
+    def test_r11_one_send_id_never_holds_two_answers(self):
+        self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['y'], rev=1)}))
+        code, out = self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['x'], rev=82)}), args=('--send', 's1', '--status', 'replied'))
+        self.assertNotEqual(code, 0, out)
+        code, out = self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['x'], rev=82)}))
+        self.assertIn('r1--send.s1 is inconsistent', out)
+        self.assertEqual(self.saved()['answers']['a']['picked'][0]['id'], 'y')
+        self.assertEqual(self.progress()['settled'], {})
+
+    def test_r11_entries_carry_their_part_and_the_time_it_went(self):
+        docs = posted3('s1', {'a': self.e3('a', 'answer', ['x']), 'b': self.e3('b', 'answer', ['q'])}, parts=[['a'], ['b']])
+        docs[-1]['data']['at'] = 9000
+        self.answered(docs)
+        e = self.progress()['entries']
+        self.assertEqual([(e[c][0]['part'], e[c][0]['at']) for c in ('a', 'b')], [(0, 1100), (1, 9000)])
+
+    def test_r4_an_answer_sent_twice_is_settled_under_either_send(self):
+        e = lambda: {'a': self.e3('a', 'answer', ['x'])}
+        docs = posted3('s1', e()) + posted3('s2', e(), thread='t2')
+        for sid in ('s1', 's2'):
+            self.forget()
+            code, out = self.answered(docs, args=('--send', sid, '--status', 'replied'))
+            self.assertEqual(code, 0, out)
+            self.assertEqual(self.progress()['settled']['a']['sub'], sid, out)
+
+    def test_r13_insights_count_what_was_asked_then(self):
+        self.answered(answer_doc('b', ['p'], sent=2000), posted3('s1', {'a': self.e3('a', 'answer', ['x'])}))
+        was = self.progress()['decisions']
+        self.assertEqual((was['answered'], was['withPick'], was['matched']), (2, 1, 1))
+        cards = copy.deepcopy(ROUND['cards'])
+        cards[1].update(pick='q', why='it is new.')                      # Claude picks one now: it didn't then
+        self.write_round(cards)
+        docs = (answer_doc('b', ['p'], sent=2000), posted3('s1', {'a': self.e3('a', 'answer', ['x'], card=self.snaps['a'])}))
+        self.answered(*docs)
+        self.assertEqual({k: self.progress()['decisions'][k] for k in ('answered', 'withPick', 'matched')}, {k: was[k] for k in ('answered', 'withPick', 'matched')})
+        self.write_round(cards[1:])                                       # and card A is gone
+        self.answered(*docs)
+        self.assertEqual({k: self.progress()['decisions'][k] for k in ('asked', 'answered', 'withPick', 'matched')}, {k: was[k] for k in ('asked', 'answered', 'withPick', 'matched')})
+
+    def test_an_answers_file_that_isnt_there_is_said_plainly(self):
+        code, out = run('answered', self.dir, '--db', os.path.join(self.dir, 'nope.json'))
+        self.assertEqual(code, 2, out)
+        self.assertIn('could not read', out)
+        self.assertNotIn('Traceback', out)
+
+    def test_r19_half_a_character_never_stops_the_read(self):
+        self.publish()
+        code, out = self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['x'], note='Ship it \ud800 now')}), self.draft3('b', ['q'], note='And \udfff this'), args=('--use-drafts',))
+        self.assertEqual(code, 0, out)
+        self.assertIn('Ship it \ufffd now', self.saved()['answers']['a']['note'])
+        self.assertIn('And \ufffd this', self.saved()['answers']['b']['note'])
+        out.encode('utf-8')
+        # Read again: the same draft, still the same answer.
+        code, out = self.answered(self.draft3('b', ['q'], note='And \udfff this'), args=('--use-drafts',))
+        self.assertEqual(len(self.chat()), 1, out)
+
+    def test_e4_an_unfinished_send_of_the_round_2_page_can_be_settled(self):
+        s = lambda: send2('s2', {'a': entry2('a', 'answer', ['x']), 'b': entry2('b', 'answer', ['q'])}, parts=[['a'], ['b']], posted=1)
+        self.answered(s())
+        self.assertEqual([x['state'] for x in self.sub('s2')['parts']], ['confirmed', 'unknown'])
+        self.answered(s(), drop3('s2'))
+        self.assertEqual([x['state'] for x in self.sub('s2')['parts']], ['confirmed', 'dropped'])
+        self.forget()
+        self.answered(s(), ok3('s2', 1, reviewer=True))
+        self.assertEqual([x['state'] for x in self.sub('s2')['parts']], ['confirmed', 'confirmed'])
+        self.assertIn('b', self.saved()['answers'])
+
+    def test_r16_two_answers_with_the_same_pick_say_how_they_differ(self):
+        code, out = self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['x'], note='Only after the fix')}) + posted3('s2', {'a': self.e3('a', 'answer', ['x'], note='Right away')}, thread='t2'))
+        self.assertIn('Only after the fix', out)
+        self.assertIn('Right away', out)
+
+    def edit(self, d, by, n, **more):
+        x = d['data']
+        return {'id': f"r1--edit.{x['card']}.{by}.{n}", 'data': {'kind': 'edit', 'v': 3, 'round': 'r1', 'card': x['card'], 'by': by, 'n': n, 'writes': {by: n}, 'state': x, 'base': {}, **more}}
+
+    def test_r2_a_draft_that_misses_a_save_is_never_used(self):
+        self.publish()
+        mine, late = self.draft3('b', ['q']), self.draft3('b', ['p'])
+        for docs, used in (((mine, self.edit(mine, 'v1', 1)), True), ((late, self.edit(mine, 'v2', 1)), False), ((self.edit(mine, 'v2', 1),), False),
+                           ((mine, self.edit(late, 'v2', 1), self.edit(mine, 'v1', 1, writes={'v1': 1, 'v2': 1})), True)):
+            with self.subTest(used=used, n=len(docs)):
+                self.forget()
+                code, out = self.answered(*docs, posted3('sc', {'c': self.e3('c', 'answer', note='Fine')}, thread='tc'), args=('--use-drafts',))
+                self.assertEqual(code, 0, out)
+                self.assertEqual('b' in self.saved()['answers'], used, out)
+
+    def test_r7_a_round_published_with_no_cards_says_so(self):
+        self.assertIs(self.progress()['published'], False)
+        self.publish({})
+        got = self.progress()
+        self.assertEqual((got['published'], got['sigs']), (True, {}))
+
+
 class Settling(Folder):
     def two_sends(self, t2='t2'):
         self.ea, self.eb = entry2('a', 'answer', ['x']), entry2('b', 'answer', ['p'])
@@ -1062,13 +1265,13 @@ class Settling(Folder):
         self.assertNotIn('a', prog['settled'])
         self.assertEqual(sorted(x['sub'] for x in prog['entries']['a']), ['s1', 's2'], 'the whole history goes to the page')
 
-    def test_c9_the_same_answer_in_two_sends_settles_only_where_it_stands(self):
+    def test_c9_the_same_answer_in_two_sends_is_settled_by_the_first_reply(self):
         e = entry2('a', 'answer', ['x'])
         code, out = self.answered(send2('s1', {'a': e}, thread='t1'), send2('s2', {'a': dict(e)}, thread='t2'),
                                   args=('--send', 's1', '--status', 'replied'))
         self.assertEqual(code, 0, out)
-        self.assertEqual(self.progress()['settled'], {}, 'the answer stands in s2, which has no reply yet')
-        self.assertIn('Waiting for your reply: send s2', out)
+        self.assertEqual(self.progress()['settled']['a']['sub'], 's1', 'one answer, replied to once: its copy in s2 is not new work')
+        self.assertNotIn('Waiting for your reply: send s2', out)
 
     def test_s8_decide_later_never_settles(self):
         s1 = send2('s1', {'a': entry2('a', 'later', verdict='later')})
@@ -1428,7 +1631,7 @@ class Progress(Folder):
         self.assertEqual(len(prog['rounds']), 30)
         self.assertEqual(prog['settled'], {'a': {'sub': 's1', 'part': 0, 'hash': e['hash'], 'rev': 1}})
         (x,) = prog['entries']['a']
-        self.assertEqual(set(x), {'sub', 'source', 'rev', 'hash', 'kind', 'at', 'supersedes', 'state', 'card'})
+        self.assertEqual(set(x), {'sub', 'part', 'source', 'rev', 'hash', 'kind', 'at', 'supersedes', 'state', 'card'})
         self.assertEqual((x['sub'], x['source'], x['hash'], x['card']), ('s1', 'page', e['hash'], self.snaps['a']))
         self.assertNotIn('sent', prog, "round 2's heads-only field is gone")
         self.assertEqual(prog['sigs'], {cid: c['sig'] for cid, c in self.cards.items()}, 'the cards as published')
@@ -1924,6 +2127,480 @@ class SentenceCase(Folder):
         rnd['cards'][0]['options'][0]['label'] = rnd['cards'][0]['options'][0]['label'].lower()
         H.lint_round(cfg, rnd, p)
         self.assertEqual(len([e for e in p.errors if 'sentence case' in e]), 1, p.errors)
+
+
+def said(sid, mid, usage, at='2026-12-18T10:00:00.000Z', model='claude-opus-5-5', **more):
+    """One line of a Claude Code transcript: an API message is written once for each block of its answer, usage and all."""
+    return {'type': 'assistant', 'timestamp': at, 'sessionId': sid, 'requestId': 'req_' + mid, **more,
+            'message': {'id': mid, 'role': 'assistant', 'model': model, 'content': [], 'usage': usage}}
+
+
+def used(inp=0, w5=0, w1=0, read=0, out=0, **more):
+    return {'input_tokens': inp, 'cache_creation_input_tokens': w5 + w1, 'cache_read_input_tokens': read, 'output_tokens': out,
+            'cache_creation': {'ephemeral_5m_input_tokens': w5, 'ephemeral_1h_input_tokens': w1}, **more}
+
+
+class Costs(Folder):
+    def setUp(self):
+        super().setUp()
+        self.ok('cost', self.dir, 'start', '--round', 'r1', '--title', 'Round 1', '--at', '2026-12-18T09:00Z')
+
+    def ok(self, *argv):
+        code, out = run(*argv)
+        self.assertEqual(code, 0, out)
+        return out
+
+    def costs(self):
+        with open(os.path.join(self.dir, 'costs.json'), encoding='utf-8') as f:
+            return json.load(f)
+
+    def agents(self, i=0):
+        return self.costs()['rounds'][i]['agents']
+
+    def rec(self, i=0):
+        self.ok('sync', self.dir)
+        with open(os.path.join(self.dir, 'out', 'progress.json'), encoding='utf-8') as f:
+            return json.load(f)['rounds'][i]
+
+    def transcript(self, name, *lines):
+        path = os.path.join(self.dir, name + '.jsonl')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(''.join((x if isinstance(x, str) else json.dumps(x)) + '\n' for x in lines))
+        return path
+
+    # --- the same agent logged twice counts once
+    def test_k3_the_same_command_twice_counts_once(self):
+        for _ in range(2):
+            self.ok('cost', self.dir, 'agent', '--name', 'films', '--tokens', '1000', '--minutes', '4')
+        self.assertEqual([a['tokens'] for a in self.agents()], [1000])
+
+    def test_k3_an_id_updates_its_own_entry(self):
+        self.ok('cost', self.dir, 'agent', '--id', 'a1', '--name', 'films', '--tokens', '1000', '--minutes', '4')
+        self.ok('cost', self.dir, 'agent', '--id', 'a1', '--name', 'films', '--tokens', '3000')
+        self.ok('cost', self.dir, 'agent', '--id', 'a2', '--name', 'films', '--tokens', '3000')
+        self.assertEqual([(a['id'], a['tokens'], a.get('minutes')) for a in self.agents()], [('a1', 3000, 4.0), ('a2', 3000, None)])
+
+    def test_k3_a_second_pass_under_its_own_name_is_added(self):
+        self.ok('cost', self.dir, 'agent', '--name', 'films', '--tokens', '1000')
+        self.ok('cost', self.dir, 'agent', '--name', 'films, second pass', '--tokens', '1000')
+        self.assertEqual(len(self.agents()), 2)
+
+    # --- unknown is not zero
+    def test_k4_a_round_with_nothing_logged_has_no_token_figure(self):
+        r = self.rec()
+        self.assertIsNone(r['tokens'])
+        self.assertIsNone(r['agentMinutes'])
+
+    def test_k4_an_agent_without_a_figure_is_counted_as_missing_never_as_zero(self):
+        self.ok('cost', self.dir, 'agent', '--name', 'films')
+        self.assertNotIn('tokens', self.agents()[0])
+        self.assertIsNone(self.rec()['tokens'])
+        self.ok('cost', self.dir, 'agent', '--name', 'review', '--tokens', '500')
+        r = self.rec()
+        self.assertEqual((r['tokens'], r['tokensMissing']), (500, 1))
+        self.assertIn('1 without a figure', self.ok('cost', self.dir, 'show'))
+
+    def test_k4_a_real_zero_stays_zero(self):
+        self.ok('cost', self.dir, 'agent', '--name', 'cached', '--tokens', '0')
+        r = self.rec()
+        self.assertEqual((r['tokens'], r['tokensMissing']), (0, 0))
+
+    # --- transcripts
+    def test_k2_one_message_written_three_times_counts_once(self):
+        u = used(inp=2, w1=1000, read=5000, out=100)
+        path = self.transcript('agent-a9', said('s', 'm1', {**u, 'output_tokens': 7}), said('s', 'm1', u), said('s', 'm1', u),
+                               said('s', 'm2', used(inp=3, read=6000, out=50), at='2026-12-18T10:06:00.000Z'))
+        self.ok('cost', self.dir, 'transcript', '--file', path, '--name', 'review')
+        a, = self.agents()
+        self.assertEqual(a['usage'], {'calls': 2, 'input': 5, 'write5m': 0, 'write1h': 1000, 'read': 11000, 'output': 150})
+        self.assertEqual((a['id'], a['source'], a['minutes'], a['model']), ('agent-a9', 'transcript', 6.0, 'Opus 5.5'))
+        self.assertEqual(a['tokens'], 1155, 'new tokens: the cache read again is priced, not counted')
+        self.assertAlmostEqual(a['price']['usd'], (5 * 4 + 1000 * 8 + 11000 * .2 + 150 * 20) / 1e6, places=4)
+        self.assertEqual(a['price']['id'], ['claude-opus-5-5'])
+        self.assertRegex(a['price']['asOf'], r'^\d{4}-\d\d-\d\d$')
+
+    def test_k2_reading_it_again_updates_and_a_notification_never_replaces_it(self):
+        path = self.transcript('agent-a9', said('s', 'm1', used(inp=10, out=10)))
+        self.ok('cost', self.dir, 'transcript', '--file', path)
+        self.transcript('agent-a9', said('s', 'm1', used(inp=10, out=10)), said('s', 'm2', used(inp=10, out=10)))
+        self.ok('cost', self.dir, 'transcript', '--file', path)
+        self.assertIn('kept', self.ok('cost', self.dir, 'agent', '--id', 'agent-a9', '--name', 'x', '--tokens', '9'))
+        self.assertEqual([(a['tokens'], a['source']) for a in self.agents()], [(40, 'transcript')])
+
+    def test_k2_a_session_counts_only_this_rounds_time(self):
+        path = self.transcript('0123abcd-1111-2222-3333-444455556666',
+                               said('s', 'm0', used(out=1), at='2026-12-18T08:59:00.000Z'), said('s', 'm1', used(out=10)),
+                               said('s', 'm2', used(out=100), at='2026-12-18T12:00:00.000Z'))
+        self.ok('cost', self.dir, 'start', '--round', 'r2', '--at', '2026-12-18T11:00Z')
+        self.ok('cost', self.dir, 'transcript', '--round', 'r1', '--file', path)
+        self.ok('cost', self.dir, 'transcript', '--round', 'r2', '--file', path)
+        one, two = self.agents(0)[0], self.agents(1)[0]
+        self.assertEqual((one['tokens'], two['tokens']), (10, 100))
+        self.assertEqual((one['id'], one['name']), ('session-0123abcd', 'Main session'))
+        self.assertNotIn('minutes', one, 'a session is open while nobody works: its span is no working time')
+
+    def test_k2_a_message_two_files_share_counts_once(self):
+        a = self.transcript('agent-a1', said('s', 'm1', used(out=10)))
+        b = self.transcript('agent-a2', said('s', 'm1', used(out=10)), said('s', 'm2', used(out=5)))
+        self.ok('cost', self.dir, 'transcript', '--file', a, '--file', b)
+        self.assertEqual([x['tokens'] for x in self.agents()], [10, 5])
+
+    def test_k2_a_model_without_a_price_is_said_never_priced_at_zero(self):
+        path = self.transcript('agent-a1', said('s', 'm1', used(out=10), model='claude-someday-9'))
+        self.assertIn('no list price', self.ok('cost', self.dir, 'transcript', '--file', path))
+        a, = self.agents()
+        self.assertEqual(a['tokens'], 10)
+        self.assertNotIn('price', a)
+        r = self.rec()
+        self.assertEqual((r['listUsd'], r['listMissing']), (None, 1))
+
+    def test_k2_haiku_is_priced_by_the_size_of_each_prompt(self):
+        path = self.transcript('agent-a1', said('s', 'm1', used(inp=1000, read=90000), model='claude-haiku-5-5-20261001'),
+                               said('s', 'm2', used(inp=1000, read=100000), model='claude-haiku-5-5'))
+        self.ok('cost', self.dir, 'transcript', '--file', path)
+        self.assertAlmostEqual(self.agents()[0]['price']['usd'], (1000 * .1 + 90000 * .01 + 1000 * .5 + 100000 * .05) / 1e6, places=4)
+
+    def test_k2_a_price_holds_from_its_day_until_the_next(self):
+        rows = [{'from': None, 'to': '2026-06-01', 'input': 9}, {'from': '2026-06-01', 'to': None, 'input': 4}]
+        self.assertEqual([H.price_on(rows, d)['input'] for d in ('2026-05-31', '2026-06-01', '2026-12-18')], [9, 4, 4])
+        self.assertIsNone(H.price_on([{'from': '2026-06-01', 'to': None, 'input': 4}], '2026-05-31'))
+
+    def test_k2_lines_that_arent_calls_and_a_broken_last_line_are_passed_over(self):
+        path = self.transcript('agent-a1', {'type': 'user', 'message': {'content': 'hi'}}, said('s', 'm1', used(out=10)),
+                               said('s', 'x', used(), model='<synthetic>'), '{"type":"assistant","mess')
+        self.ok('cost', self.dir, 'transcript', '--file', path)
+        self.assertEqual(self.agents()[0]['usage']['calls'], 1)
+
+    def test_k2_a_file_with_no_calls_logs_nothing(self):
+        path = self.transcript('agent-a1', {'type': 'user', 'message': {'content': 'hi'}})
+        code, out = run('cost', self.dir, 'transcript', '--file', path)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.agents(), [])
+
+    def test_k2_every_figure_says_where_it_came_from(self):
+        self.ok('cost', self.dir, 'agent', '--name', 'a', '--tokens', '1')
+        self.ok('cost', self.dir, 'agent', '--name', 'b', '--tokens', '1', '--source', 'hand')
+        self.assertEqual([a['source'] for a in self.agents()], ['notification', 'hand'])
+        self.assertEqual([a['source'] for a in self.rec()['agents']], ['notification', 'hand'])
+
+    def test_k2_no_path_or_session_id_is_kept(self):
+        path = self.transcript('0123abcd-1111-2222-3333-444455556666', said('whole-session-id', 'm1', used(out=10)))
+        self.ok('cost', self.dir, 'transcript', '--file', path)
+        kept = json.dumps(self.costs())
+        for x in (self.dir, 'whole-session-id', '1111-2222'):
+            self.assertNotIn(x, kept)
+
+    # --- comparable rounds
+    def test_k9_a_round_keeps_how_much_it_held(self):
+        self.ok('work', self.dir, 'add', '--id', 'w1', '--title', 'One', '--round', 'r1')
+        self.ok('work', self.dir, 'add', '--id', 'w2', '--title', 'Two', '--round', 'r9')
+        r = self.rec()
+        self.assertEqual((r['asked'], r['pieces']), (2, 1), 'two of the three cards ask something')
+        self.publish()
+        run('published', self.dir)
+        self.assertEqual(self.costs()['rounds'][0]['asked'], 2)
+
+    def test_k9_a_break_starts_the_usual_again_and_says_why(self):
+        code, out = run('cost', self.dir, 'break', '--round', 'r1')
+        self.assertEqual(code, 2, out)
+        self.ok('cost', self.dir, 'break', '--round', 'r1', '--text', 'Switched to Opus 5.5')
+        self.assertEqual(self.rec()['break'], 'Switched to Opus 5.5')
+        self.ok('cost', self.dir, 'break', '--round', 'r1', '--text', '')
+        self.assertIsNone(self.rec()['break'])
+
+
+class Dropped(Folder):
+    def work(self, *argv):
+        return run('work', self.dir, *argv)
+
+    def item(self):
+        with open(os.path.join(self.dir, 'work.json'), encoding='utf-8') as f:
+            return json.load(f)['items'][0]
+
+    def test_k7_dropping_work_keeps_it_and_says_why(self):
+        self.work('add', '--id', 'w1', '--title', 'Sliding tabs')
+        code, out = self.work('update', '--id', 'w1', '--status', 'dropped')
+        self.assertEqual(code, 2, out)
+        self.assertEqual(self.item()['status'], 'working')
+        code, out = self.work('update', '--id', 'w1', '--status', 'dropped', '--reason', 'Too slow on older phones')
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.item()['status'], self.item()['reason']), ('dropped', 'Too slow on older phones'))
+        run('sync', self.dir)
+        with open(os.path.join(self.dir, 'out', 'progress.json'), encoding='utf-8') as f:
+            self.assertEqual(json.load(f)['work'][0]['reason'], 'Too slow on older phones')
+
+    def test_k7_taking_it_up_again_drops_the_reason(self):
+        self.work('add', '--id', 'w1', '--title', 'Tabs', '--status', 'dropped', '--reason', 'Not now')
+        self.work('update', '--id', 'w1', '--status', 'working')
+        self.assertNotIn('reason', self.item())
+
+    def test_k7_a_reason_belongs_to_dropped_work(self):
+        self.work('add', '--id', 'w1', '--title', 'Tabs')
+        self.assertEqual(self.work('update', '--id', 'w1', '--reason', 'x')[0], 2)
+
+
+class Cut(Folder):
+    def fill(self, name, data):
+        with open(os.path.join(self.dir, name), 'w', encoding='utf-8') as f:
+            json.dump(data, f)
+
+    def rec(self):
+        self.assertEqual(run('sync', self.dir)[0], 0)
+        with open(os.path.join(self.dir, 'out', 'progress.json'), encoding='utf-8') as f:
+            return json.load(f)
+
+    def test_k6_the_record_says_how_much_there_is_in_all(self):
+        self.fill('work.json', {'items': [{'id': f'w{i}', 'title': f'Piece {i}', 'status': 'done', 'updated': f'2026-12-{i % 28 + 1:02d}T10:00Z'} for i in range(74)]})
+        self.fill('costs.json', {'rounds': [{'round': f'r{i}', 'title': f'Round {i}'} for i in range(34)]})
+        rec = self.rec()
+        self.assertEqual((len(rec['work']), len(rec['rounds']), rec['totals']), (60, 30, {'work': 74, 'rounds': 34}))
+
+    def test_k6_unfinished_work_is_never_the_part_cut(self):
+        items = [{'id': 'old', 'title': 'Stuck since the start', 'status': 'stuck', 'updated': '2026-01-01T10:00Z'}]
+        items += [{'id': f'w{i}', 'title': f'Piece {i}', 'status': 'done', 'updated': '2026-12-01T10:00Z'} for i in range(70)]
+        self.fill('work.json', {'items': items})
+        ids = [x['id'] for x in self.rec()['work']]
+        self.assertEqual((ids[0], len(ids)), ('old', 60))
+        self.assertIn('w69', ids)
+
+
+class Shown(Folder):
+    """Before and after on a piece of work: real media, checked like a card's, and only what the artifact holds."""
+    def setUp(self):
+        super().setUp()
+        if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+            self.skipTest('needs ffmpeg')
+        os.makedirs(os.path.join(self.dir, 'media'), exist_ok=True)
+        for name, colour in (('old', 'red'), ('new', 'blue')):
+            base = os.path.join(self.dir, 'media', name)
+            H.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color={colour}:s=120x200:d=1:r=10', '-pix_fmt', 'yuv420p', '-c:v',
+                   'libx264', '-movflags', '+faststart', base + '.mp4'])
+            H.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color={colour}:s=120x200', '-frames:v', '1', base + '.png'])
+        run('work', self.dir, 'add', '--id', 'w1', '--title', 'Sliding tabs')
+
+    def read(self, *path):
+        with open(os.path.join(self.dir, *path), encoding='utf-8') as f:
+            return json.load(f)
+
+    def show(self, before, after):
+        return run('work', self.dir, 'update', '--id', 'w1', '--before', before, '--after', after)
+
+    def synced(self):
+        code, out = run('sync', self.dir)
+        self.assertEqual(code, 0, out)
+        return self.read('out', 'progress.json')['work'][0].get('show'), out
+
+    def test_k14_films_go_with_the_page_and_show_once_they_are_there(self):
+        self.assertEqual(self.show('media/old.mp4', 'media/new.mp4')[0], 0)
+        shown, out = self.synced()
+        self.assertIsNone(shown, 'the artifact has no such film yet')
+        self.assertIn('publish', out)
+        code, out = run('build', self.dir)
+        self.assertEqual(code, 0, out)
+        shown = self.read('out', 'progress.json')['work'][0]['show']
+        self.assertEqual([(shown[k]['type'], shown[k]['src'], shown[k]['w'], shown[k]['h']) for k in ('before', 'after')],
+                         [('video', 'media/old.mp4', 120, 200), ('video', 'media/new.mp4', 120, 200)])
+        sent = [f['as'] for c in self.read('out', 'publish.json')['calls'] for f in c['files']]
+        for k in ('before', 'after'):
+            self.assertIn(shown[k]['src'], sent)
+            self.assertIn(shown[k]['poster'], sent)
+        run('published', self.dir, '--slug', 's', '--no-cost')
+        self.assertEqual(self.synced()[0], shown)
+        shutil.copy(os.path.join(self.dir, 'media', 'old.mp4'), os.path.join(self.dir, 'media', 'new.mp4'))
+        self.assertIsNone(self.synced()[0], 'a film made again waits for the next publish')
+
+    def test_k14_after_alone_and_taking_them_off(self):
+        self.assertEqual(run('work', self.dir, 'update', '--id', 'w1', '--after', 'media/new.png')[0], 0)
+        self.assertEqual(self.read('work.json')['items'][0]['show'], {'after': 'media/new.png'})
+        run('work', self.dir, 'update', '--id', 'w1', '--after', '')
+        self.assertNotIn('show', self.read('work.json')['items'][0])
+
+    def test_k14_what_cant_be_compared_is_refused(self):
+        for before, after in (('media/old.png', 'media/new.mp4'), ('media/gone.mp4', 'media/new.mp4'), ('media/old.mp4', ''), ('../x.mp4', 'media/new.mp4')):
+            code, out = self.show(before, after)
+            self.assertEqual(code, 2, out)
+            self.assertNotIn('show', self.read('work.json')['items'][0])
+
+
+class FirstPublish(Folder):
+    def test_a_new_page_is_told_to_switch_saving_on(self):
+        if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+            self.skipTest('needs ffmpeg')
+        run('build', self.dir)
+        code, out = run('published', self.dir, '--slug', 's1', '--no-cost')
+        self.assertEqual(code, 0, out)
+        self.assertIn('declare_capabilities', out)
+        self.assertIn('{"db": {}, "comments": {}, "dictation": {}, "sample": {}}', out)
+        self.assertNotIn('declare_capabilities', run('published', self.dir, '--no-cost')[1], 'said once, at the first publish')
+
+
+class Leaks(Folder):
+    KEY = 'sk-ant-' + 'api03-' + 'Ab9' * 12        # put together here so no scanner takes this file for a leak
+    HOME = '/Us' + 'ers/janedoe/code/app'
+
+    def sync_with(self, *, note=None, reason=None, args=(), config=None):
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'w1', 'title': 'Tabs', 'status': 'working', 'note': note}]}, f, indent=1)
+        if config:
+            path = os.path.join(self.dir, 'config.json')
+            with open(path, encoding='utf-8') as f:
+                cfg = json.load(f)
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump({**cfg, **config}, f)
+        return run('sync', self.dir, *args)
+
+    def test_a_name_that_only_looks_like_a_key_is_let_through(self):
+        code, out = self.sync_with(note='The class sk-loading-placeholder-container is gone')
+        self.assertEqual(code, 0, out)
+
+    def refused(self, out, secret):
+        self.assertNotIn(secret, out, 'the value itself is never printed')
+        self.assertRegex(out, r'work\.json:\d+ ')
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'out', 'progress.json')), 'nothing is written to publish')
+
+    def test_k5_a_key_stops_the_sync_and_is_never_printed(self):
+        code, out = self.sync_with(note='Use ' + self.KEY)
+        self.assertEqual(code, 1, out)
+        self.refused(out, self.KEY)
+
+    def test_k5_a_home_folder_is_found_however_it_is_written(self):
+        from urllib.parse import quote
+        for v in (self.HOME, 'file://' + self.HOME, quote(self.HOME, safe=''), self.HOME.replace('/', '\\/'), self.HOME.replace('/', '&#x2F;'),
+                  'C:\\Us' + 'ers\\janedoe\\app', '/ho' + 'me/janedoe/app'):
+            code, out = self.sync_with(note='See ' + v)
+            self.assertEqual(code, 1, v + '\n' + out)
+            self.refused(out, 'janedoe')
+
+    def test_k5_other_paths_and_links_pass(self):
+        for v in ('src/Users/list.ts', 'https://example.com/home/jane', '~/code', '/usr/bin/env', '/Us' + 'ers/you/app', 'skip-this-one',
+                  '/users/123/edit', 'the route /ho' + 'me/settings', 'https://example.com/?next=/ho' + 'me/feed'):
+            code, out = self.sync_with(note='See ' + v)
+            self.assertEqual(code, 0, v + '\n' + out)
+
+    def test_k5_a_path_the_project_allows_passes_a_key_never_does(self):
+        allow = {'allowPaths': ['/ho' + 'me/node']}
+        self.assertEqual(self.sync_with(note='In /ho' + 'me/node/app', config=allow)[0], 0)
+        self.assertEqual(self.sync_with(note='In ' + self.HOME, config=allow)[0], 1)
+        self.assertEqual(self.sync_with(note=self.KEY, config={'allowPaths': [self.KEY]})[0], 1)
+
+    def test_k5_a_value_from_a_secrets_file_is_found(self):
+        env = os.path.join(self.dir, 'x.env')
+        with open(env, 'w', encoding='utf-8') as f:
+            f.write('# mine\nexport DB_PASS="horse & battery/7"\nPORT=8080\n')
+        for v in ('horse & battery/7', 'horse &amp; battery/7', 'horse%20%26%20battery%2F7'):
+            code, out = self.sync_with(note='It is ' + v, args=('--secrets', env))
+            self.assertEqual(code, 1, v + '\n' + out)
+            self.assertIn('DB_PASS', out)
+            self.refused(out, v)
+        self.assertEqual(self.sync_with(note='Port 8080', args=('--secrets', env))[0], 0, 'a short value is no secret')
+
+    def test_k5_the_reviewers_own_words_never_stop_a_sync(self):
+        self.publish()
+        code, out = self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['x'], note='It is in ' + self.HOME)}))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(run('sync', self.dir)[0], 0)
+
+    def test_k5_a_build_is_refused_too(self):
+        if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+            self.skipTest('needs ffmpeg')
+        cards = copy.deepcopy(ROUND['cards'])
+        cards[0]['why'] = 'It is in ' + self.HOME
+        self.write_round(cards)
+        code, out = run('build', self.dir)
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r'round\.json:\d+ ')
+        self.assertNotIn('janedoe', out)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'out', 'index.html')))
+
+
+class Later(Folder):
+    def test_k13_a_new_round_lists_what_was_left_for_later_with_its_note(self):
+        self.publish()
+        self.answered(posted3('s1', {'a': self.e3('a', 'later', verdict='later', note='After the beta'), 'b': self.e3('b', 'answer', ['p'])}))
+        self.write_round([{**ROUND['cards'][1], 'id': 'z'}], rid='r2')
+        code, out = run('cost', self.dir, 'start')
+        self.assertEqual(code, 0, out)
+        self.assertIn('Card A [a], left in r1', out)
+        self.assertIn('After the beta', out)
+        self.assertIn('only if it still matters', out)
+        self.assertNotIn('Card B', out)
+
+    def test_k13_one_answered_since_or_already_back_is_not_listed(self):
+        self.publish()
+        self.answered(posted3('s1', {'a': self.e3('a', 'later', verdict='later')}))
+        self.write_round(ROUND['cards'], rid='r2')
+        self.assertNotIn('Card A', run('cost', self.dir, 'start')[1], 'it is in this round')
+        old = self.saved()
+        old.update(id='r2')
+        old['answers']['a'].update(kind='answer', verdict=None, picked=[{'id': 'x', 'label': 'X'}])
+        old['answered']['at'] = '2099-01-01T10:00+00:00'
+        with open(os.path.join(self.dir, 'rounds', 'r2-answered.json'), 'w', encoding='utf-8') as f:
+            json.dump(old, f)
+        self.write_round([{**ROUND['cards'][1], 'id': 'z'}], rid='r3')
+        self.assertNotIn('Card A', run('cost', self.dir, 'start')[1], 'it was answered in r2')
+
+
+class ExitCodes(Folder):
+    def test_k11_one_means_the_content_is_wrong_two_means_it_couldnt_run(self):
+        missing = os.path.join(self.dir, 'nothing-here')
+        self.assertEqual(run('sync', missing)[0], 2, 'no folder')
+        self.assertEqual(run('cost', self.dir, 'agent', '--round', 'r1')[0], 2, 'a command used wrongly')
+        self.assertEqual(run('answered', self.dir, '--db', self.db(self.draft3('a', ['x'])))[0], 1, 'it ran: nothing was sent')
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'w', 'title': 'T', 'status': 'nope'}]}, f)
+        self.assertEqual(run('sync', self.dir)[0], 1, 'it ran: the work is wrong')
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            f.write('{')
+        self.assertEqual(run('sync', self.dir)[0], 2, 'unreadable')
+
+    def test_k11_a_crash_is_never_a_failed_check(self):
+        import subprocess, sys
+        with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+            f.write('{"rounds": 5}')
+        r = subprocess.run([sys.executable, '-I', PATH, 'cost', self.dir, 'show'], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+
+
+class CheckPageOnly(unittest.TestCase):
+    """check_page.mjs --only: a name it doesn't know, or one that checked nothing, is a failure, never "All passed" (§D)."""
+    CHECK = os.path.join(HERE, 'check_page.mjs')
+
+    def run_only(self, names, env=None):
+        import subprocess
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        os.makedirs(os.path.join(d, 'out'))
+        data = {'round': {'id': 'r1', 'title': 'Round 1'}, 'cards': [], 'progress': {'rounds': [], 'work': []}}
+        with open(os.path.join(d, 'out', 'index.html'), 'w', encoding='utf-8') as f:
+            f.write('<!DOCTYPE html><html><head></head><body><script type="application/json" id="rv-data">'
+                    + json.dumps(data) + '</script></body></html>')
+        e = {k: v for k, v in os.environ.items() if k != 'PLAYWRIGHT_PATH'}
+        e.update(env or {})
+        r = subprocess.run([node, self.CHECK, d, '--out', os.path.join(d, 'shots'), '--only', names],
+                           capture_output=True, text=True, timeout=600, env=e)
+        return r.returncode, r.stdout + r.stderr
+
+    def test_d1_unknown_names_are_refused_before_anything_runs(self):
+        # Known names stand beside unknown ones: a pass, the UX round, and flows named in a loop or in a call.
+        code, out = self.run_only('phone-light,ux,r3-quiet-round,r3-two,e3-empty,doesnt-exist,also-wrong')
+        self.assertEqual(code, 2, out)
+        m = re.search(r'Unknown name in --only: (.+)', out)
+        self.assertTrue(m, out)
+        self.assertEqual([x.strip() for x in m.group(1).split(',')], ['doesnt-exist', 'also-wrong'], out)
+        self.assertNotIn('passed', out)
+
+    def test_d2_a_named_flow_that_checked_nothing_fails(self):
+        pw = os.environ.get('PLAYWRIGHT_PATH')
+        if not pw:
+            self.skipTest('PLAYWRIGHT_PATH is not set')
+        # A round with no cards: p1-race has nothing to send, so it checks nothing; that is no pass.
+        code, out = self.run_only('p1-race', {'PLAYWRIGHT_PATH': pw})
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('--only p1-race checked nothing', out)
+        self.assertNotIn('All ', out.split('PROBLEMS')[0] if 'PROBLEMS' in out else out)
 
 
 if __name__ == '__main__':

@@ -120,8 +120,8 @@ On the computer Claude works on (Claude checks with `supersteward.py doctor`, an
 - **New and Updated** are per device: what this browser has had on screen. Your first visit takes what is there when it opens as seen; work that arrives or changes while it is open is marked. Where the page can't keep anything on the device, nothing is marked.
 - **Sent and Settled.** Sent means your answers are posted to the page's comments; it doesn't mean Claude has read them. Settled appears when Claude has replied and updated the page's live record; until then a sent answer says Sent, however long Claude takes.
 - **Undo** for Improve works on this device only, while the card is open. Undo for None of these and Decide later works while the choice still stands, also after a reload: the picks it cleared are saved with the answer.
-- **A send cut short** is kept in the page's own records, so it comes back after a reload, on any device. A part whose comment may or may not have posted (the comments never answered) is never posted again by itself: you check Comments and say. A part that posted while its record couldn't be saved is noted on that device and recorded from there, at once and on its next visit; where the device keeps nothing and the page is closed first, the bar says it couldn't confirm that part, and you check Comments. Finishing a send reuses its send id and thread.
-- **Two tabs sending.** The page holds the db's send lease while it checks and posts, so a second tab waits for the first and then reads what it sent. Where the db has no lease, two tabs pressing Send within about a second of each other can both post the same answers; both carry their send ids, and Claude reads the same answer once.
+- **A send cut short** is kept in the page's own records, so it comes back after a reload, on any device. A part whose comment may or may not have posted (the comments never answered) is never posted again by itself: you check Comments and say. A part that posted while its record couldn't be saved is noted on that device and recorded from there, at once and on its next visit; where the device keeps nothing and the page is closed first, the bar says it couldn't confirm that part, and you check Comments. Finishing a send reuses its send id, and its thread where the page knows it: after **It's there** for a first part, the rest can start a thread of its own.
+- **Two tabs sending.** The page holds the db's send lease while it checks and posts, so a second tab waits for the first and then reads what it sent. Where the db has no lease, the page doesn't send: it says to ask Claude in chat, who can use the saved answers.
 - **Changed since you answered** needs answers saved by Supersteward 0.6 or later; older answers never show it.
 - **Signed out**, the page is read-only: it says so at the top, and nothing can be picked or typed.
 - **Two tabs at once.** Two saves of one card at the very same moment can't both land (the page's storage keeps the last); the tab whose save was replaced finds it a couple of seconds later and keeps both. If that tab is closed within those seconds, its change is kept on that device and saved on its next visit there (where the browser lets the page keep data). A save that timed out and lands later, over a newer one, is found within two minutes while the page is open and put right. Leaving the page never writes without reading first, so an older copy never replaces a newer save from elsewhere. A card whose saved answer is missing from the db keeps the answer that was sent for it.
@@ -136,7 +136,8 @@ On the computer Claude works on (Claude checks with `supersteward.py doctor`, an
 
 0.6 fixes every item of the two independent reviews of 0.5.1 and of 0.6's first builds. What is still known:
 
-- Without the db's send lease (an older Claude runtime), two tabs pressing Send within about a second of each other can both post the same answers. Claude reads the answer once.
+- Without the db's send lease (an older Claude runtime) the page can't send. Your answers are saved, and Claude can use them when you say so in chat.
+- A send that an earlier 0.6 build left unfinished isn't finished from here: check Comments and say.
 - A part whose comment may or may not have posted waits for you: the page can't see the comments, so you check them and say.
 - New and Updated, Details and the Improve Undo are remembered per device only.
 - Two notes that differ only in spaces at their ends are the same note; any other difference, case and punctuation included, is two answers for you to choose between.
@@ -157,7 +158,9 @@ python3 skills/supersteward/scripts/supersteward.py build /tmp/supersteward-exam
 node skills/supersteward/scripts/check_page.mjs /tmp/supersteward-example --serve
 ```
 
-That serves the page at http://127.0.0.1:8765 with a stand-in for claude.ai; what it would send to Claude prints in the terminal. Without `--serve`, the same script tests the page in eleven setups (two tabs on one page among them) and 78 flows that follow answers from start to end (a send cut short or uncertain, two tabs or devices at once, a card Claude changed, a newer round, and the round trip through `supersteward.py`), measures its geometry (icons centred on their lines, one gutter per row, columns of numbers, the type and corner scales) and saves screenshots.
+That serves the page at http://127.0.0.1:8765 with a stand-in for claude.ai; what it would send to Claude prints in the terminal. Without `--serve`, the same script tests the page in eleven setups (two tabs on one page among them) and in more than a hundred flows that follow answers from start to end (a send cut short or uncertain, two tabs or devices at once, a card Claude changed, a newer round, and the round trip through `supersteward.py`), measures its geometry (icons centred on their lines, one gutter per row, columns of numbers, the type and corner scales) and saves screenshots.
+
+GitHub runs the same checks on every pull request and every push to `main` (`.github/workflows/check.yml`): it tests `supersteward.py`, makes the example, builds it and tests the page in Chromium. The screenshots are kept with each run for two weeks.
 
 ## What's inside
 

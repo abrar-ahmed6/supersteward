@@ -12,9 +12,13 @@
   supersteward.py answered DIR --db FILE [--summary FILE] [--note TEXT]     the sends in the db: what Claude acts on
   supersteward.py answered DIR --db FILE --thread ID|--send ID --status replied|resolved   settle that one send
   supersteward.py answered DIR --db FILE --use-drafts   only when the reviewer says in chat to use their saved answers
-  supersteward.py cost DIR start|agent|published|answered|usage|note|show ...
+  supersteward.py cost DIR start|agent|transcript|published|answered|usage|break|note|show ...
   supersteward.py work DIR add|update|refresh|show ...   who is working on what, where, and its git state
   supersteward.py sync DIR                      the live Progress record for the page's db (out/progress.json)
+
+Exit codes, the same as check_page.mjs: 0 it's done; 1 it ran and the answer is no (the round, the work or the page has a
+problem, nothing was sent, something is missing in doctor); 2 it couldn't run (a file is missing or unreadable, a command
+used wrongly, a tool missing, a crash).
 
 Needs Python 3.9+, ffmpeg and ffprobe for media, and git for work. Nothing else.
 """
@@ -30,8 +34,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
 import unicodedata
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.dirname(HERE)
@@ -49,7 +54,9 @@ ARTIFACT_MAX_FILES = 512           # an artifact holds at most 512 files
 DB_DOC_MAX = 256 * 1024            # and its db at most 256 KiB in one document
 ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')
 SAFE_PATH = re.compile(r'^[A-Za-z0-9._/-]+$')   # media paths go into URLs as they are
-WORK_STATUS = ('working', 'waiting', 'review', 'stuck', 'done')
+WORK_STATUS = ('working', 'waiting', 'review', 'stuck', 'done', 'dropped')
+WORK_MAX, ROUNDS_MAX = 60, 30     # what the live record holds at most (totals says how much there is)
+SOURCES = ('hand', 'notification', 'transcript', 'host')     # where a token figure was read
 WHO_KINDS = ('main', 'session', 'subagent', 'person')
 EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
 MODES = ('one', 'many', 'none')
@@ -141,6 +148,8 @@ GLYPHS = {
     'none': '<circle cx="8" cy="8" r="6.25"/><path d="M3.6 12.4l8.8-8.8"/>',
     # Pressed, None of these and Decide later fill: a disc in ink with the mark cut out in the page colour (--g-on).
     'later-on': '<circle cx="8" cy="8" r="7" fill="currentColor" stroke="none"/><path d="M8 4.7v3.6l2.3 1.4" style="stroke:var(--g-on,#fff)" stroke-width="1.6"/>',
+    # Dropped: the ring with a bar, stopped and kept (never None of these's slash).
+    'dropped': '<circle cx="8" cy="8" r="6.25"/><path d="M5 8h6"/>',
     'none-on': '<circle cx="8" cy="8" r="7" fill="currentColor" stroke="none"/><path d="M4.8 11.2l6.4-6.4" style="stroke:var(--g-on,#fff)" stroke-width="1.6"/>',
     'box': '<rect x="1.75" y="1.75" width="12.5" height="12.5" rx="3.25"/>',
     'box-on': '<rect x="1" y="1" width="14" height="14" rx="4" fill="currentColor" stroke="none"/><path d="m4.6 8.2 2.2 2.2 4.6-4.8" stroke="#fff" stroke-width="1.7"/>',
@@ -181,9 +190,10 @@ class Problems:
             sys.exit(1)
 
 
-def die(msg):
+def die(msg, code=2):
+    """Stops: 2 when the command couldn't run or was used wrongly, 1 when it ran and the answer is no."""
     print('error: ' + msg)
-    sys.exit(1)
+    sys.exit(code)
 
 
 def read_json(path, what):
@@ -389,7 +399,8 @@ def load_config(d, p):
     if not isinstance(cfg, dict):
         die('config.json must be an object')
     out = {'title': cfg.get('title') or 'Supersteward', 'subtitle': cfg.get('subtitle') or '', 'lang': cfg.get('lang') or 'en',
-           'links': [], 'repo': None, 'limits': {'filmMB': 16, 'stillMB': 6}, 'budgets': {}}
+           'links': [], 'repo': None, 'limits': {'filmMB': 16, 'stillMB': 6}, 'budgets': {},
+           'allowPaths': [x for x in cfg.get('allowPaths') or [] if isinstance(x, str)] if isinstance(cfg.get('allowPaths') or [], list) else []}
     for link in cfg.get('links') or []:
         if not (isinstance(link, dict) and link.get('label') and str(link.get('url', '')).startswith('https://')):
             p.error('config: each link needs a label and an https:// url')
@@ -744,6 +755,15 @@ def card_sig(c):
     return hashlib.sha1(json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode('utf-8')).hexdigest()[:12]
 
 
+def snapshot_sig(shot):
+    """The signature of a card from an answer's copy of it (read_card): the copy holds all the signature is made of, so a
+    copy that was changed since no longer gives the signature the answer carries."""
+    try:
+        return card_sig({**shot, 'pick': shot['pick'] or None, 'options': [{'type': '', **o} for o in shot['options']]})
+    except (KeyError, TypeError, UnicodeEncodeError):
+        return None
+
+
 def card_snapshot(c):
     """A built card as the reviewer's page shows it (references/answers.md, the card snapshot): its signature, question,
     mode, Claude's pick, each option (a wording with its full text, a picture or film by its file and content hash), each
@@ -824,28 +844,48 @@ def round_figures(r):
     """What a costs.json round adds up to: wall times, agents, tokens, the weekly limit, money."""
     started, published, answered = (parse_time(r.get(k)) for k in ('started', 'published', 'answered'))
     agents = [a for a in r.get('agents') or [] if isinstance(a, dict)]
-    tokens = sum(int(a.get('tokens') or 0) for a in agents)
-    minutes = sum(float(a.get('minutes') or 0) for a in agents)
+    # A figure nobody read is unknown, never 0: no figures at all give None, and some missing are counted beside the sum.
+    known = lambda k: [a[k] for a in agents if isinstance(a.get(k), (int, float)) and not isinstance(a.get(k), bool)]
+    tokens = int(sum(known('tokens'))) if known('tokens') else None
+    minutes = float(sum(known('minutes'))) if known('minutes') else None
+    usd = [a['price']['usd'] for a in agents if isinstance(a.get('price'), dict) and isinstance(a['price'].get('usd'), (int, float))]
     usage = r.get('weeklyUsage') or {}
     u0, u1 = usage.get('atStart'), usage.get('atAnswer', usage.get('atEnd'))
     return {'started': started, 'published': published, 'answered': answered, 'agents': len(agents), 'tokens': tokens,
-            'minutes': minutes, 'u0': u0, 'u1': u1, 'usd': r.get('usd')}
+            'minutes': minutes, 'u0': u0, 'u1': u1, 'usd': r.get('usd'), 'missing': len(agents) - len(known('tokens')),
+            'listUsd': sum(usd) if usd else None, 'listMissing': len(agents) - len(usd)}
 
 
 def iso(t):
     return t.isoformat(timespec='minutes') if t else None
 
 
-def round_record(r, current):
-    """One costs.json round, as the page draws it."""
+def agents_line(f):
+    """A round's agents in words: how many, their tokens, and how many of them have no figure."""
+    n, gone = f['agents'], f['missing']
+    return (f'{n} agent{"s" if n != 1 else ""}, ' + (f'{fmt_tokens(f["tokens"])} tokens' if f['tokens'] is not None else 'no token figure')
+            + (f' ({gone} without a figure)' if gone and f['tokens'] is not None else ''))
+
+
+def asked_of(cards):
+    """How many of a round's cards ask for a decision."""
+    return sum(1 for c in cards if isinstance(c, dict) and c.get('mode', 'one') != 'none') if isinstance(cards, list) else None
+
+
+def round_record(r, current, asked=None, pieces=None):
+    """One costs.json round, as the page draws it, with how much it held (decisions asked, pieces of work), so a big round
+    is seen as a big one."""
     f = round_figures(r)
     agents = []
     for x in r.get('agents') or []:
         if isinstance(x, dict):
-            agents.append({k: x[k] for k in ('name', 'tokens', 'minutes', 'model', 'effort') if x.get(k) is not None})
+            agents.append({k: x[k] for k in ('name', 'tokens', 'minutes', 'model', 'effort', 'source') if x.get(k) is not None})
     return {'id': r.get('round'), 'title': str(r.get('title') or r.get('round') or 'A round'), 'current': current,
             'started': iso(f['started']), 'published': iso(f['published']), 'answered': iso(f['answered']),
-            'tokens': f['tokens'], 'agentMinutes': round(f['minutes'], 1), 'agents': agents,
+            'tokens': f['tokens'], 'tokensMissing': f['missing'], 'agents': agents,
+            'agentMinutes': round(f['minutes'], 1) if f['minutes'] is not None else None,
+            'listUsd': round(f['listUsd'], 2) if f['listUsd'] is not None else None, 'listMissing': f['listMissing'],
+            'asked': r['asked'] if isint(r.get('asked')) else asked, 'pieces': pieces, 'break': str(r.get('break') or '') or None,
             'usageStart': f['u0'] if isinstance(f['u0'], (int, float)) else None,
             'usageEnd': f['u1'] if isinstance(f['u1'], (int, float)) else None,
             'usd': f['usd'] if isinstance(f['usd'], (int, float)) else None, 'note': str(r.get('notes') or r.get('note') or '')}
@@ -867,6 +907,8 @@ def load_work(d, p=None):
                 p.error(f'{where}: every item needs an id (letters, digits, - and _) and a title')
             elif x.get('status') not in WORK_STATUS:
                 p.error(f'{where}: status must be one of {", ".join(WORK_STATUS)}')
+            elif x['status'] == 'dropped' and not str(x.get('reason') or '').strip():
+                p.error(f'{where}: dropped work needs a "reason", in a few words')
             elif (x.get('who') or {}).get('kind') not in (None,) + WHO_KINDS:
                 p.error(f'{where}: who.kind must be one of {", ".join(WHO_KINDS)}')
             else:
@@ -876,7 +918,7 @@ def load_work(d, p=None):
 
 
 WORK_FIELDS = ('id', 'title', 'status', 'round', 'who', 'model', 'effort', 'context', 'tokens', 'minutes', 'git', 'started',
-               'updated', 'note', 'summary', 'next', 'checks', 'findings', 'reopened', 'code', 'evidence')
+               'updated', 'note', 'summary', 'next', 'reason', 'checks', 'findings', 'reopened', 'code', 'evidence')
 
 
 def decision_stats(d):
@@ -901,13 +943,16 @@ def decision_stats(d):
             continue
         st['rounds'] += 1
         answers = data.get('answers') if isinstance(data.get('answers'), dict) else {}
-        for c in data.get('cards') or []:
-            if not isinstance(c, dict) or not c.get('id'):
-                continue
+        # The cards asked then: those the file lists, and any answered card that has since gone from the round.
+        cards = [c for c in data.get('cards') or [] if isinstance(c, dict) and c.get('id')]
+        listed = {c['id'] for c in cards}
+        cards += [{'id': k, **(x['card'] if isinstance(x.get('card'), dict) else {})} for k, x in answers.items() if isinstance(x, dict) and k not in listed]
+        for c in cards:
             seen.setdefault(c['id'], {'title': str(c.get('title') or c['id']), 'rounds': 0})['rounds'] += 1
             a = answers.get(c['id']) if isinstance(answers.get(c['id']), dict) else {}
             shot = a['card'] if isinstance(a.get('card'), dict) else None
-            c = {**c, 'mode': shot.get('mode'), 'pick': shot.get('pick')} if shot and shot.get('mode') in MODES else c
+            c = {**c, 'mode': shot.get('mode'), 'pick': shot.get('pick')} if shot and shot.get('mode') in MODES \
+                else {**c, 'pick': None} if a else c   # an answer with no copy of its card: what Claude suggested then is unknown
             if c.get('mode', 'one') == 'none':
                 continue
             st['asked'] += 1
@@ -1004,23 +1049,118 @@ def next_seq(d):
     return max(last + 1, int(dt.datetime.now().timestamp() * 1000))
 
 
-def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None):
+def archived_rounds(d, costs=None):
+    """The answered rounds' files, oldest first: by when they were answered, then in the time and cost history's order."""
+    folder = os.path.join(d, 'rounds')
+    order = [r.get('round') for r in (costs or {}).get('rounds') or [] if isinstance(r, dict)]
+    out = []
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if not name.endswith('-answered.json'):
+            continue
+        try:
+            with open(os.path.join(folder, name), encoding='utf-8') as f:
+                data = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(data, dict):
+            rid = str(data.get('id') or name[:-len('-answered.json')])
+            ans = data.get('answered')
+            t = parse_time(ans.get('at')) if isinstance(ans, dict) else None
+            out.append((t.timestamp() if t else 0, order.index(rid) if rid in order else len(order), rid, data))
+    return [(rid, data) for _, _, rid, data in sorted(out, key=lambda x: x[:3])]
+
+
+def left_for_later(d, costs, here=()):
+    """Cards whose last answer, in any round, is Decide later, and that aren't in this round (here): what to bring back
+    if it still matters. Nothing is carried into the new card: the reviewer answers it afresh."""
+    last = {}
+    for rid, data in archived_rounds(d, costs):
+        cards = {c['id']: c for c in data.get('cards') or [] if isinstance(c, dict) and isinstance(c.get('id'), str)}
+        answers = data.get('answers') if isinstance(data.get('answers'), dict) else {}
+        for cid, a in answers.items():
+            if isinstance(a, dict):
+                kind = a.get('kind') or ('later' if a.get('verdict') == 'later' else 'answer')
+                note = a.get('note') if isinstance(a.get('note'), str) else ''
+                last[cid] = {'id': cid, 'round': rid, 'kind': kind, 'title': str(cards.get(cid, {}).get('title') or cid), 'note': note}
+    return [x for x in last.values() if x['kind'] == 'later' and x['id'] not in here]
+
+
+def work_media(d, x, cfg, p):
+    """What a piece of work shows, checked as a card's media is: after, or before and after, both films or both stills."""
+    show, where = x.get('show'), f'work.json: "{x.get("id")}"'
+    if show is None:
+        return None
+    if not isinstance(show, dict) or not show.get('after') or set(show) - {'before', 'after'}:
+        p.error(f'{where}: "show" holds "after", and "before" beside it where there is one')
+        return None
+    out = {k: media_for(d, {'id': k, 'media': show[k]}, None, f'{where}, {k}', cfg, p) for k in ('before', 'after') if k in show}
+    if not all(out.values()):
+        return None
+    if len({m['type'] for m in out.values()}) > 1:
+        p.error(f'{where}: before and after must both be films or both be stills')
+        return None
+    return out
+
+
+def shown_there(d, work):
+    """For a sync: each piece's before and after, only where the artifact holds those very files (published.json). Returns
+    them with the ids of the pieces whose media waits for the next publish."""
+    state = read_published(d)
+    shows, waiting = {}, []
+    for x in keep_work([x for x in work.get('items') or [] if isinstance(x, dict) and x.get('id')]):
+        show = x.get('show')
+        if not isinstance(show, dict):
+            continue
+        held = {}
+        for k, src in show.items():
+            m, path = state['shown'].get(src) if isinstance(src, str) else None, inside(d, src)
+            if m and path and os.path.isfile(path) and sha1(path) == state['files'].get(src):
+                held[k] = m
+        if show and len(held) == len(show):
+            shows[x['id']] = held
+        else:
+            waiting.append(x['id'])
+    return shows, waiting
+
+
+def keep_work(items):
+    """The pieces the live record holds, in their order: every unfinished one first, then the finished ones touched last."""
+    if len(items) <= WORK_MAX:
+        return items
+    over = lambda x: x.get('status') in ('done', 'dropped')
+    when = lambda i: (lambda t: t.timestamp() if t else 0)(parse_time(items[i].get('updated')))
+    ranked = sorted(range(len(items)), key=lambda i: (over(items[i]), -when(i), -i))
+    return [items[i] for i in sorted(ranked[:WORK_MAX])]
+
+
+def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None):
     """Everything Work and Insights draw: work in flight, each round's time and cost, this week's limit, budgets and
     the answered rounds; and for Review, every answer Claude knows for each card with what it replaced (entries), the
     cards whose latest answer Claude replied to (settled) and each card's signature as published (sigs; a build passes
-    its own). The page shows this as built, and the same record from the db (supersteward.py sync) when its seq is
+    its own). shows is each piece's checked before and after, by id. The page shows this as built, and the same record from the db (supersteward.py sync) when its seq is
     greater."""
     root = git(['rev-parse', '--show-toplevel'], d)
     repo = repo_web(root, cfg)
-    rounds = [round_record(r, r.get('round') in (rnd['id'], rnd['title'])) for r in costs.get('rounds') or [] if isinstance(r, dict)]
+    held = {rid: asked_of(data.get('cards')) for rid, data in archived_rounds(d, costs)}
+    held[rnd['id']] = asked_of(rnd.get('cards'))
+    logged = [x for x in work.get('items') or [] if isinstance(x, dict) and x.get('id')]
+    rounds = []
+    for r in costs.get('rounds') or []:
+        if isinstance(r, dict):
+            current = r.get('round') in (rnd['id'], rnd['title'])
+            rid = rnd['id'] if current else r.get('round')
+            rounds.append(round_record(r, current, held.get(rid), sum(1 for x in logged if x.get('round') == rid) or None))
     cache = {}
-    items = [work_links(x, root, repo, cache) for x in work.get('items') or [] if isinstance(x, dict) and x.get('id')]
+    shows = shows or {}
+    items = [{**work_links(x, root, repo, cache), **({'show': shows[x['id']]} if x['id'] in shows else {})} for x in keep_work(logged)]
     weekly = costs.get('weekly') if isinstance(costs.get('weekly'), dict) else None
     updated = dt.datetime.now().astimezone().isoformat(timespec='seconds')
     entries, settled, _, _ = answer_marks(d, rnd['id'], card_ids)
-    return {'seq': next_seq(d), 'updated': updated, 'round': rnd['id'], 'rounds': rounds[-30:], 'order': round_order(costs, rnd),
-            'work': items[-60:], 'weekly': weekly, 'budgets': cfg['budgets'], 'decisions': decision_stats(d), 'entries': entries,
-            'settled': settled, 'sigs': published_sigs(d, rnd['id']) if sigs is None else sigs, 'note': str(costs.get('note') or '')}
+    # published: sigs say how the cards were published, so none of them means every card went, not that nobody knows.
+    published = sigs is not None or read_published(d).get('round') == rnd['id']
+    return {'seq': next_seq(d), 'updated': updated, 'round': rnd['id'], 'rounds': rounds[-ROUNDS_MAX:], 'order': round_order(costs, rnd),
+            'totals': {'work': len(logged), 'rounds': len(rounds)}, 'work': items, 'weekly': weekly, 'budgets': cfg['budgets'], 'decisions': decision_stats(d), 'entries': entries,
+            'settled': settled, 'sigs': published_sigs(d, rnd['id']) if sigs is None else sigs, 'published': published, 'note': str(costs.get('note') or '')}
 
 
 def send_time(v):
@@ -1035,9 +1175,105 @@ def search_text(cfg):
             'usage dashboard in one.\n')
 
 
+# ---------------------------------------------------------------- what must never be on the page
+
+# A key or a token, by the shape its maker gives it. Whole words only, and long enough that prose never matches.
+SECRET_SHAPES = (
+    ('an API key', re.compile(r'\bsk-(?=[A-Za-z0-9_-]*[0-9])(?:ant-|proj-|or-)?[A-Za-z0-9_-]{20,}')),
+    ('a GitHub token', re.compile(r'\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})')),
+    ('a GitLab token', re.compile(r'\bglpat-[A-Za-z0-9_-]{20,}')),
+    ('an AWS key', re.compile(r'\b(?:AKIA|ASIA)[A-Z0-9]{16}\b')),
+    ('a Google key', re.compile(r'\bAIza[A-Za-z0-9_-]{35}')),
+    ('a Slack token', re.compile(r'\bxox[abeoprs]-[A-Za-z0-9-]{10,}')),
+    ('a Stripe key', re.compile(r'\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}')),
+    ('an npm token', re.compile(r'\bnpm_[A-Za-z0-9]{36}')),
+    ('a Hugging Face token', re.compile(r'\bhf_[A-Za-z0-9]{30,}')),
+    ('a signed web token', re.compile(r'\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}')),
+    ('a private key', re.compile(r'-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----')),
+)
+# A path that names someone's home folder, or this computer's temporary folders. /Users/you and the like name nobody, and
+# neither do a web app's own routes: /users/123 is in small letters, and /home/settings goes no deeper.
+PATH_SHAPES = re.compile(r'(?<![\w.~-])/Users/(?!(?:you|me|user|username|name|yourname|your-name|Shared)\b|[<{$.])[^/\s"\'<>`\\]+'
+                         r'|(?<![\w.~-])/home/(?!(?:you|me|user|username|name|yourname|your-name)\b|[<{$.])[^/\s"\'<>`\\]+(?=/)'
+                         r'|(?<![\w.~-])/(?:private/(?:tmp|var)|var/folders)/[^/\s"\'<>`\\]+'
+                         r'|\b[A-Za-z]:\\+[Uu]sers\\+(?!(?:you|user|username|name)\b|[<{$%])[^\\\s"\'<>`]+')
+SECRET_MIN = 8                     # a shorter value in a --secrets file (a port, "true") is in too many plain words
+
+
+def secret_values(path):
+    """The values of a NAME=value file (.env), by name, to look for on the page. They are never printed or kept."""
+    out = {}
+    try:
+        with open(path, encoding='utf-8') as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        die(f'cannot read the --secrets file {show(path)}')
+    for line in lines:
+        m = re.match(r'\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(.*?)\s*$', line)
+        if m:
+            v = m.group(2)
+            v = v[1:-1] if len(v) > 1 and v[0] == v[-1] and v[0] in '"\'' else re.sub(r'\s+#.*$', '', v)
+            if len(v) >= SECRET_MIN:
+                out[m.group(1)] = v
+    return out
+
+
+def leaks_in(text, allow=(), secrets=None):
+    """What one piece of text gives away, as {(kind, value)}: keys, home folders and the given secrets, also where the
+    text has them written for JSON, HTML or a web address."""
+    forms = {text}
+    for _ in range(2):                 # twice: a file holds what is already written for JSON inside JSON
+        forms |= {f(s) for s in forms for f in (html.unescape, unquote, lambda s: re.sub(r'\\([/"\\])', r'\1', s))}
+    out = set()
+    for s in forms:
+        for kind, shape in SECRET_SHAPES:
+            out.update((kind, m.group()) for m in shape.finditer(s))
+        out.update(('a home or temporary folder on a computer', m.group()) for m in PATH_SHAPES.finditer(s)
+                   if not any(a and (m.group() == a or m.group().startswith(a.rstrip('/') + '/')) for a in allow))
+        out.update((f'the value of {name}', v) for name, v in (secrets or {}).items() if v in s)
+    return out
+
+
+def check_leaks(d, data, cfg, p, secrets=None):
+    """Every string that would go on the page, looked through before anything is written: whoever the page is shared with can
+    read it. Says the file and line it came from and what kind of thing it is, never the value. The reviewer's own answers
+    (entries) are left out: they wrote them on the page, so the page's db has them already."""
+    found = {}
+
+    def walk(v, at):
+        if isinstance(v, str):
+            for x in leaks_in(v, cfg['allowPaths'], secrets):
+                found.setdefault(x, at)
+        elif isinstance(v, dict):
+            for k, x in v.items():
+                if not (k == 'entries' and at in ('', 'progress')):
+                    walk(k, at)
+                    walk(x, f'{at}.{k}' if at else str(k))
+        elif isinstance(v, (list, tuple)):
+            for i, x in enumerate(v):
+                walk(x, f'{at}[{i}]')
+    walk(data, '')
+    if not found:
+        return
+    places = {}
+    for name in ('config.json', 'round.json', 'work.json', 'costs.json'):
+        try:
+            with open(os.path.join(d, name), encoding='utf-8') as f:
+                for n, line in enumerate(f, 1):
+                    for x in leaks_in(line, cfg['allowPaths'], secrets) & set(found):
+                        places.setdefault(x, []).append(f'{name}:{n}')
+        except (OSError, UnicodeDecodeError):
+            continue
+    said = {f'{where} {kind}' for (kind, v), at in found.items() for where in places.get((kind, v)) or [f'on the page, {at}:']}
+    for x in sorted(said):
+        p.error(x)
+    print('This would be on the page, and whoever it is shared with can read it. Take it out (a path: write it from the repository\'s '
+          'folder), then run this again. A path that is fine to show goes in config.json, "allowPaths".')
+
+
 # ---------------------------------------------------------------- build
 
-def build(d, quiet=False):
+def build(d, quiet=False, secrets=None):
     d = os.path.abspath(d)
     if not os.path.isdir(d):
         die(f'{d} is not a folder; start one with: supersteward.py init {d}')
@@ -1053,25 +1289,26 @@ def build(d, quiet=False):
     for c in rnd['cards']:
         if c.get('work') and c['work'] not in known:
             p.error(f'card "{c["id"]}": work "{c["work"]}" is not in work.json')
+    shows = {x['id']: m for x in keep_work([x for x in work.get('items') or [] if isinstance(x, dict) and x.get('id')])
+             for m in [work_media(d, x, cfg, p)] if m}
     if not any(isinstance(r, dict) and r.get('round') in (rnd['id'], rnd['title']) for r in costs.get('rounds') or []):
         p.warn(f'no time and cost entry for {rnd["id"]}; at the start of each round run: supersteward.py cost {d} start')
     p.stop_if_any()
 
     # What the artifact must hold, checked against its 512-file cap before anything is written.
     refs = {}
-    for c in rnd['cards']:
-        for o in c['options']:
-            for key in ('src', 'poster'):
-                if o.get(key):
-                    refs[o[key]] = os.path.join(d, o[key])
+    for o in [o for c in rnd['cards'] for o in c['options']] + [m for s in shows.values() for m in s.values()]:
+        for key in ('src', 'poster'):
+            if o.get(key):
+                refs[o[key]] = os.path.join(d, o[key])
     artifact_files = len(refs) + 1
     if artifact_files > ARTIFACT_MAX_FILES:
-        die(f'the page needs {artifact_files} files and an artifact holds at most {ARTIFACT_MAX_FILES}; show fewer options')
+        die(f'the page needs {artifact_files} files and an artifact holds at most {ARTIFACT_MAX_FILES}; show fewer options, or before and after on fewer pieces of work', 1)
 
     def piece(name):
         with open(os.path.join(TEMPLATE, name), encoding='utf-8') as f:
             return f.read()
-    progress = progress_data(d, cfg, rnd, costs, work, {c['id'] for c in rnd['cards']}, {c['id']: c['sig'] for c in rnd['cards']})
+    progress = progress_data(d, cfg, rnd, costs, work, {c['id'] for c in rnd['cards']}, {c['id']: c['sig'] for c in rnd['cards']}, shows)
     # Code links open on the repository's host: at the card's ref, else its piece of work's branch, else the
     # repository's branch; a branch the remote doesn't have yet is marked as only on this computer.
     root = git(['rev-parse', '--show-toplevel'], d)
@@ -1086,6 +1323,9 @@ def build(d, quiet=False):
         cards.append({**{k: v for k, v in c.items() if k not in ('ref', 'work')},
                       'code': [resolve_code(e, root, repo, e.get('ref') or ref, None if e.get('ref') else pushed, link_cache) for e in c.get('code') or []]})
     data = {'round': {'id': rnd['id'], 'title': rnd['title']}, 'cards': cards, 'progress': progress}
+    check_leaks(d, {**data, 'title': cfg['title'], 'subtitle': rnd['subtitle'], 'links': cfg['links']}, cfg, p,
+                secret_values(secrets) if secrets else None)
+    p.stop_if_any()
     data_json = json.dumps(data, ensure_ascii=False).replace('<', '\\u003c')
     links = ''.join(f'<a href="{esc(l["url"])}" target="_blank" rel="noopener">{esc(l["label"])}{icon("out")}</a>' for l in cfg['links'])
     subtitle = f'<p class="sub">{esc(rnd["subtitle"])}</p>' if rnd['subtitle'] else ''
@@ -1146,6 +1386,7 @@ def build(d, quiet=False):
     plan = {'built': now_iso(), 'round': rnd['id'], 'title': rnd['title'], 'slug': state.get('slug'), 'url': state.get('url'),
             'newArtifact': new_artifact, 'calls': calls, 'keep': sorted(list(refs) + ['index.html']),
             'sigs': {c['id']: c['sig'] for c in rnd['cards']}, 'cards': {c['id']: card_snapshot(c) for c in rnd['cards']},
+            'shown': {m['src']: m for s in shows.values() for m in s.values()},
             'artifactFiles': artifact_files, 'peakFiles': len(existing | set(refs) | {'index.html'}) if not remove_first else max(len(existing), artifact_files)}
     write_json(os.path.join(out_dir, 'publish.json'), plan)
     if quiet:
@@ -1174,16 +1415,18 @@ def build(d, quiet=False):
 def read_published(d):
     """What the artifact holds since the last publish: its slug and URL, its media files by sha1, the round it shows,
     each card's signature there, and each card as it showed under every signature published for this round
-    (cards: {card: {signature: snapshot}}; None in a file from before 0.6). answered --use-drafts reads a draft against
+    (cards: {card: {signature: snapshot}}; None in a file from before 0.6), and each film or still a piece of work shows,
+    as checked (shown). answered --use-drafts reads a draft against
     that copy, never round.json."""
     path = os.path.join(d, 'published.json')
     if not os.path.exists(path):
-        return {'slug': None, 'url': None, 'files': {}, 'round': None, 'sigs': {}, 'cards': None}
+        return {'slug': None, 'url': None, 'files': {}, 'round': None, 'sigs': {}, 'cards': None, 'shown': {}}
     data = read_json(path, 'published.json')
     data = data if isinstance(data, dict) else {}
     cards = data.get('cards')
     return {'slug': data.get('slug'), 'url': data.get('url'), 'files': data.get('files') if isinstance(data.get('files'), dict) else {},
             'round': data.get('round'), 'sigs': data.get('sigs') if isinstance(data.get('sigs'), dict) else {},
+            'shown': data.get('shown') if isinstance(data.get('shown'), dict) else {},
             'cards': {k: v for k, v in cards.items() if isinstance(k, str) and isinstance(v, dict)} if isinstance(cards, dict) else None}
 
 
@@ -1199,6 +1442,7 @@ def cmd_published(a):
         if os.path.exists(path):
             files[rel] = sha1(path)
     state['files'] = files
+    first_time = bool(a.slug) and not state.get('slug')
     if a.slug:
         state['slug'] = a.slug
     if a.url:
@@ -1211,16 +1455,23 @@ def cmd_published(a):
     state['round'] = plan.get('round')
     state['sigs'] = plan.get('sigs') if isinstance(plan.get('sigs'), dict) else {}
     state['cards'] = cards
+    state['shown'] = plan.get('shown') if isinstance(plan.get('shown'), dict) else {}
     state['publishedAt'] = now_iso()
     write_json(os.path.join(d, 'published.json'), state)
     print(f'Remembered {len(files)} media files' + (f' on {state["slug"]}' if state.get('slug') else '') + '.')
+    if first_time:
+        print('A new page saves nothing until its capabilities are declared: call declare_capabilities with '
+              '{"db": {}, "comments": {}, "dictation": {}, "sample": {}} if you haven\'t, then open the page and check that an option can be picked.')
     if not a.no_cost:
         costs = cost_load(d)
         r = cost_round(costs, plan.get('round'), plan.get('title'))
-        if r is not None and not r.get('published'):
-            r['published'] = now_iso()
+        asked = asked_of(list(shots.values()))
+        if r is not None and (not r.get('published') or r.get('asked') != asked):
+            first = not r.get('published')
+            r['published'], r['asked'] = r.get('published') or now_iso(), asked
             write_json(os.path.join(d, 'costs.json'), costs)
-            print(f'Time and cost: {plan.get("round")} published at {r["published"]}.')
+            if first:
+                print(f'Time and cost: {plan.get("round")} published at {r["published"]}.')
 
 
 def json_values(text):
@@ -1303,8 +1554,11 @@ def db_docs(path):
     """Documents from a saved db_query result: its JSON lines ({id, data, version}), a list, {docs|documents|results: [...]},
     or flat documents with their fields beside the id. Gives ([(id, fields, flat)], whether the file held anything). A flat
     document can't tell its own updatedAt from the db's, so it is marked: an older page's sentAt can't be trusted on it."""
-    with open(path, encoding='utf-8') as f:
-        text = f.read()
+    try:
+        with open(path, encoding='utf-8') as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError) as e:
+        die(f'could not read {path}: {getattr(e, "strerror", None) or "it is not UTF-8 text"}. Nothing was changed.')
     found = []
     for value in json_values(text):
         if isinstance(value, dict):
@@ -1418,6 +1672,16 @@ def clean_state(st, use_note=None):
             'kept': st.get('kept') is True}
 
 
+def whole(x):
+    """Text with any half of a surrogate pair on its own (which no file or terminal can hold) as the replacement mark, all
+    through a record. Its fingerprint is checked first, from the text as it came."""
+    if isinstance(x, str):
+        return LONE.sub('\ufffd', x)
+    if isinstance(x, dict):
+        return {whole(k): whole(v) for k, v in x.items()}
+    return [whole(v) for v in x] if isinstance(x, list) else x
+
+
 def read_state(x):
     """An answer's state as a record holds it: (the state, or None and why)."""
     if not isinstance(x, dict):
@@ -1477,7 +1741,7 @@ def option_label(o):
     if o.get('label'):
         return o['label']
     if o.get('type') == 'text':
-        line = next((x.strip() for x in str(o.get('text') or '').splitlines() if x.strip()), '')
+        line = str(o.get('text') or '').strip().split('\n')[0].strip()      # as the page splits it, and no finer
         if line:
             return line
     return o['id']
@@ -1591,7 +1855,37 @@ def read_was(was):
             'state': clean_state(was.get('state')), 'card': read_card(was.get('card'))}
 
 
-def read_entry(e, v):
+def says(text):
+    """A comment's words without their spacing, as the two sides compare them: the marks the page leaves out, the line
+    breaks, and where a long answer was cut don't count."""
+    t = re.sub('[\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]', '', str(text))
+    t = re.sub('[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]', ' ', t)
+    return re.sub(r'[\s\ufeff]+|\(continued\)', '', t)
+
+
+def comment_says(parts):
+    """All of a send's comments as one text: each without its first line (the send it belongs to) and the line that says
+    more parts follow."""
+    tail = re.compile(r'\n\n\((?:Part 2 follows|Parts 2 to [0-9]+ follow) in this thread\.\)\s*\Z')
+    return says(''.join(tail.sub('', p['text']).split('\n\n', 1)[-1] for p in parts))
+
+
+def unsaid(cid, e, text):
+    """What a send's record holds for a card that its comments don't say, or ''. Only the answer itself is looked for (the
+    card, what was picked, the reviewer's words), never the wording around it, which may change between versions."""
+    st, card = e['state'], e['card']
+    want = [('the card', f'[{cid}]')]
+    if e['kind'] != 'withdrawn':
+        if st['verdict']:
+            want.append(('its answer', 'None of these' if st['verdict'] == 'none' else 'Decide later'))
+        want += [('the option it picks', f'“{pick_label(card, x).strip()}”') for x in st['picks']]
+    if st['note']:
+        want.append(('its note', st['note']))
+    want += [('a note on an option', t) for t in st['notes'].values()]
+    return next((what for what, t in want if says(t) not in text), '')
+
+
+def read_entry(e, v, sub='', published=None):
     """One card's answer in a send record (v3, or an earlier 0.6 build's v2), or why it can't be used. Its fingerprint
     is worked out again from what it holds: in v3 it must be the one the record gives."""
     if not isinstance(e, dict):
@@ -1611,26 +1905,30 @@ def read_entry(e, v):
         return 'its supersedes is not a list of send ids'
     if res is not None and not (isinstance(res, list) and all(isinstance(x, str) and x for x in res)):
         return 'its resolves is not a list of send ids'
+    if sub and sub in [*sup, *(res or [])]:
+        return 'it says it replaces itself'
     st, why = read_state(e.get('state'))
     if why:
         return why
     card = read_card(e.get('card'), sig)
     if card is None:
         return 'it keeps no copy of the card'
-    if v == 3 and card['sig'] != sig:
+    if v == 3 and (not isinstance(e['card'].get('sig'), str) or card['sig'] != sig):
         return "its card's signature is not the answer's"
+    if v == 3 and snapshot_sig(card) != sig and read_card((published or {}).get(sig)) != card:
+        return 'its copy of the card is not the card it was signed for'
     h = state_hash(e['state'], sig)
     if v == 3 and e['hash'] != h:
         return 'its hash is not the answer it holds'
     why = fit_problem(card, st) or kind_problem(kind, card, st, sup)
     if why:
         return why
-    out = {'kind': kind, 'rev': e['rev'], 'hash': h, 'sig': sig, 'supersedes': list(dict.fromkeys(sup)), 'state': st, 'card': card}
+    out = {'kind': kind, 'rev': e['rev'], 'hash': h, 'sig': sig, 'supersedes': list(dict.fromkeys(sup)), 'state': whole(st), 'card': whole(card)}
     if res:
         out['resolves'] = list(dict.fromkeys(res))
     was = read_was(e.get('was'))
     if was:
-        out['was'] = was
+        out['was'] = whole(was)
     return out
 
 
@@ -1681,7 +1979,7 @@ def part_map(parts, cards, total, words):
     return part_of, ''
 
 
-def read_send(data, sub, flat, v):
+def read_send(data, sub, flat, v, published=None):
     """A send record (v3, or v2 from an earlier 0.6 build): (its parts and answers, or None and why)."""
     if not flat and data.get('id') != sub:
         return None, f'its id ({one_line(data.get("id")) if data.get("id") is not None else "none"}) is not the one in its name'
@@ -1709,11 +2007,17 @@ def read_send(data, sub, flat, v):
         return None, why
     entries = {}
     for cid, e in cards.items():
-        x = read_entry(e, v)
+        x = read_entry(e, v, sub, (published or {}).get(cid))
         if isinstance(x, str):
             return None, f'card {one_line(cid)}: {x}'
         x['part'] = part_of[cid]
         entries[cid] = x
+    if v == 3:
+        text = comment_says(whole(data['parts']))
+        for cid, x in entries.items():
+            missing = unsaid(cid, x, text)
+            if missing:
+                return None, f'card {one_line(cid)}: its comment does not say {missing} as the record holds it'
     return {'total': total, 'parts': [list(p['cards']) for p in data['parts']], 'entries': entries}, ''
 
 
@@ -1780,6 +2084,8 @@ def mark_problem(kind, data, rid, sub, i, visit):
         return 'its state is not out or failed'
     if kind == 'ok':
         thread, comment, reviewer = data.get('thread'), data.get('comment'), data.get('reviewer')
+        if not send_time(data.get('at')):
+            return 'it does not say when'
         if thread is not None and not (isinstance(thread, str) and thread):
             return 'its thread is not a thread id'
         if comment is not None and not (isinstance(comment, str) and comment):
@@ -1788,32 +2094,49 @@ def mark_problem(kind, data, rid, sub, i, visit):
             return 'its reviewer mark is not true or false'
         if reviewer is True and (thread is not None or comment is not None):
             return "it is the reviewer's confirmation, yet names a thread or a comment"
+        if reviewer is not True and thread is None:
+            return 'it names no thread, and is not the reviewer\'s own'
     return ''
 
 
-def read_records(docs, rid):
+def read_records(docs, rid, cards=(), published=None):
     """This round's records in a copy of the db, each checked: the drafts by card; each send, with what its attempts,
     confirmations and drops say of every part; older pages' sends; and every record that doesn't add up, with why. The
     page's lease, and records of a kind this version doesn't know, are left alone."""
-    out = {'drafts': {}, 'sends': {}, 'older': {}, 'rejected': [], 'mine': 0}
+    out = {'drafts': {}, 'edits': {}, 'sends': {}, 'older': {}, 'rejected': [], 'mine': 0}
     sends, known, marks = {}, set(), {'try': {}, 'ok': {}, 'drop': {}}
     for name, data, flat in docs:
         kind = data.get('kind')
-        nround = name.split('--', 1)[0] if '--' in name else None
+        # Whose record it is: the round it says, with that round's exact name before its own. A round's id may hold "--",
+        # so "r--4--x" is r's card "4--x" or r--4's card "x": the record says which, else only a card r has counts.
         dround = data.get('round') if isinstance(data.get('round'), str) else None
-        if rid not in (nround, dround):
+        named = name.startswith(rid + '--')
+        rest = name[len(rid) + 2:] if named else ''
+        if not named and dround != rid or named and dround not in (None, rid) and name.startswith(dround + '--'):
             continue                                   # another round's
+        if named and dround is None and '--' in rest.split('.')[0].replace('--send', '') and rest not in cards and not rest.startswith(('send.', 'lease.')):
+            continue                                   # a longer round id's, as far as anyone can tell
         out['mine'] += 1
+        if kind == 'edit':
+            edit = read_edit(name, data, rid)
+            if edit:
+                out['edits'].setdefault(edit[0], []).append(edit[1])
+            continue
         if name.endswith('--lease.send') or kind == 'lease' or (kind is not None and kind not in RECORD_KINDS):
             continue                                   # the page's lease while it posts, or a kind this version doesn't know
         if kind is None:
-            cid = name[len(rid) + 2:] if name.startswith(rid + '--') else data.get('card')
-            if ('picks' in data or 'note' in data or 'notes' in data) and isinstance(cid, str) and ID.match(cid):
-                out['drafts'][cid] = (name, data, flat)
+            if not ('picks' in data or 'note' in data or 'notes' in data):
+                continue
+            if not named or dround not in (None, rid):
+                out['rejected'].append((name, f'its name is not for round {one_line(dround)}, which it says it is for'))
+            elif data.get('card') not in (None, rest) or data.get('v') == 3 and (dround is None or data.get('card') is None):
+                out['rejected'].append((name, 'it does not name the round and the card its own name does'))
+            elif ID.match(rest):
+                out['drafts'][rest] = (name, data, flat)
             continue
         got = record_name(name, rid, kind)
-        if nround is not None and dround is not None and nround != dround:
-            out['rejected'].append((name, f'its name is for round {one_line(nround)}, but it says round {one_line(dround)}'))
+        if not named or dround not in (None, rid):
+            out['rejected'].append((name, f'its name is not for round {one_line(dround)}, which it says it is for'))
             if got and kind == 'send':
                 known.add(got[0])
             continue
@@ -1824,24 +2147,19 @@ def read_records(docs, rid):
             sends[got[0]] = (name, data, flat)
         else:
             marks[kind].setdefault(got[0], []).append((name, data) + got[1:])
-    v3 = {}
+    v3, v2 = {}, {}
     for sub, (name, data, flat) in sorted(sends.items()):
         v = data.get('v')
         if v == 3 and data.get('round') != rid:
             out['rejected'].append((name, 'it names no round'))
         elif v in (2, 3):
-            got, why = read_send(data, sub, flat, v)
+            got, why = read_send(data, sub, flat, v, published)
             if why:
                 out['rejected'].append((name, why))
             elif v == 3:
                 v3[sub] = (name, data, got)
             else:
-                posted, status = data['postedParts'], data['status']
-                out['sends'][sub] = {'id': sub, 'source': 'page', 'at': send_time(data.get('at')), 'thread': data['thread'] if posted else None,
-                                     'threads': [data['thread']] if posted else [], 'total': got['total'], 'started': True,
-                                     'parts': [{'cards': ids, 'state': 'confirmed' if i < posted else 'dropped' if status == 'dropped' else 'unknown'}
-                                               for i, ids in enumerate(got['parts'])],
-                                     'cards': {cid: e for cid, e in got['entries'].items() if e['part'] < posted}}
+                v2[sub] = (name, data, got)
         elif v is None:
             got, why = read_first_build(data, sub)
             if why:
@@ -1857,14 +2175,24 @@ def read_records(docs, rid):
                 why = mark_problem(kind, data, rid, sub, i, visit)
                 if not why and sub not in sends and sub not in known:
                     why = "its send record isn't in this copy of the records, so it says nothing"
-                elif not why and sub not in v3:
-                    continue                           # its send doesn't add up (said above), or is one that kept its own count
-                elif not why and i is not None and i >= v3[sub][2]['total']:
+                elif not why and sub not in v3 and sub not in v2:
+                    continue                           # its send doesn't add up (said above)
+                elif not why and i is not None and i >= (v3.get(sub) or v2[sub])[2]['total']:
                     why = f'it is for part {i + 1}, which its send does not have'
                 if why:
                     out['rejected'].append((name, why))
                 else:
                     valid[kind].setdefault(sub, []).append((name, data, i))
+    # A send of the round 2 page kept its own count. One it left unfinished stays unknown until the reviewer says, on
+    # today's page, that a part is there, or drops the rest.
+    for sub, (name, data, got) in v2.items():
+        posted, there = data['postedParts'], {i for _, _, i in valid['ok'].get(sub, [])}
+        dropped = data['status'] == 'dropped' or bool(valid['drop'].get(sub))
+        states = ['confirmed' if i < posted or i in there else 'dropped' if dropped else 'unknown' for i in range(got['total'])]
+        out['sends'][sub] = {'id': sub, 'source': 'page', 'at': send_time(data.get('at')), 'thread': data['thread'] if posted else None,
+                             'threads': [data['thread']] if posted else [], 'total': got['total'], 'started': True,
+                             'parts': [{'cards': ids, 'state': states[i]} for i, ids in enumerate(got['parts'])],
+                             'cards': {cid: e for cid, e in got['entries'].items() if states[e['part']] == 'confirmed'}}
     for sub, (name, data, got) in v3.items():
         n = got['total']
         confirmed, out_, threads = [False] * n, [False] * n, [[] for _ in range(n)]
@@ -1876,15 +2204,40 @@ def read_records(docs, rid):
             out_[i] = out_[i] or d['state'] == 'out'
         dropped = bool(valid['drop'].get(sub))
         part_thread = [min(t)[1] if t else None for t in threads]      # the confirmation whose name sorts first
+        went = [min((send_time(d.get('at')) for _, d, j in valid['ok'].get(sub, []) if j == i and send_time(d.get('at'))), default=0) for i in range(n)]
         out['sends'][sub] = {
             'id': sub, 'source': 'page', 'at': send_time(data.get('at')),
             'thread': next((part_thread[i] for i in range(n) if part_thread[i]), None),
             'threads': sorted({t for ts in threads for _, t in ts}), 'total': n,
             'started': any(confirmed) or any(out_) or dropped,
-            'parts': [{'cards': ids, 'state': 'confirmed' if confirmed[i] else 'dropped' if dropped else 'uncertain' if out_[i] else 'unsent'}
+            'parts': [{'cards': ids, 'state': 'confirmed' if confirmed[i] else 'dropped' if dropped else 'uncertain' if out_[i] else 'unsent',
+                       **({'at': went[i]} if went[i] else {})}
                       for i, ids in enumerate(got['parts'])],
             'cards': {cid: e for cid, e in got['entries'].items() if confirmed[e['part']]}}
     return out
+
+
+def saves_of(doc):
+    w = doc.get('writes')
+    return {k: n for k, n in w.items() if isinstance(k, str) and isint(n)} if isinstance(w, dict) else {}
+
+
+def read_edit(name, data, rid):
+    """One save of a draft, as the page records it beside the draft (written once, before the draft is): (card, {by, n,
+    writes}), or None. The page joins into a draft every save it doesn't hold; until it has, the draft isn't the whole
+    of what the reviewer said."""
+    cid, by, n, writes = data.get('card'), data.get('by'), data.get('n'), saves_of(data)
+    if data.get('v') != 3 or data.get('round') != rid or not (isinstance(cid, str) and isinstance(by, str) and isint(n) and writes.get(by) == n) \
+            or name != f'{rid}--edit.{cid}.{by}.{n}':
+        return None
+    return cid, {'by': by, 'n': n, 'writes': writes}
+
+
+def missing_saves(doc, edits):
+    """The saves a card's draft doesn't hold, leaving out those a later save already took in."""
+    holds = lambda w, e: w.get(e['by'], 0) >= e['n']
+    mine = saves_of(doc or {})
+    return [e for e in edits if not holds(mine, e) and not any(x is not e and holds(x['writes'], e) for x in edits)]
 
 
 def legacy_sent(doc, flat):
@@ -1917,7 +2270,7 @@ def stamp(ms):
 
 def visible(t):
     """Text with control characters shown as escapes, never sent to the terminal (a joiner inside an emoji stays)."""
-    return ''.join(ch if ch == '‍' or unicodedata.category(ch) not in ('Cc', 'Cf') else f'\\u{ord(ch):04x}' for ch in t)
+    return ''.join(ch if ch == '‍' or unicodedata.category(ch) not in ('Cc', 'Cf', 'Cs') else f'\\u{ord(ch):04x}' for ch in t)
 
 
 def one_line(t):
@@ -1949,6 +2302,15 @@ def answer_words(card, st):
     if st['notes']:
         return 'notes on options'
     return 'nothing'
+
+
+def full_words(card, st):
+    """The same with every note: two answers with one pick can differ only in what their notes ask for."""
+    out = [answer_words(card, st)]
+    if st['note'] and (st['picks'] or st['verdict'] or len(st['note'].split()) > 12):
+        out.append('with the note “' + one_line(st['note']) + '”')
+    out += [f'on “{one_line(note_label(card, k))}”: “{one_line(t)}”' for k, t in st['notes'].items()]
+    return ', '.join(out)
 
 
 def answer_lines(e, card, today=False):
@@ -2027,23 +2389,41 @@ def sub_status(sub):
     return 'uncertain' if 'uncertain' in states or 'unknown' in states else 'cut'
 
 
-def heads_of(entries):
-    """A card's current answers: the entries no other entry replaces. Each names those it replaces in supersedes; any
-    page or chat answer replaces every older page's; among older pages' only, the later by (time, send id) replaces the
-    earlier. More than one with different hashes is a conflict."""
-    gone = set()
+def replaced_by(entries):
+    """Which sends each answer to a card replaces (send id: ids), by the rule page.js follows too (replacedBy). An answer
+    replaces the ones it names in supersedes. Where those say two different things, only the reviewer's choice settles
+    it: the answer must also name every one of them in resolves, or it replaces none of them. Answers that replace each
+    other in a circle replace nothing there."""
+    by = {s['id']: e for s, e in entries}
+    out = {}
     for s, e in entries:
-        gone.update(x for x in e.get('supersedes') or [] if x != s['id'])
-    old = [(s, e) for s, e in entries if s['source'] == 'legacy']
-    if any(s['source'] != 'legacy' for s, e in entries):
-        gone.update(s['id'] for s, e in old)
-    elif old:
-        last = max(old, key=lambda x: (x[0].get('at') or 0, x[0]['id']))[0]
-        gone.update(s['id'] for s, e in old if s is not last)
-    heads = [(s, e) for s, e in entries if s['id'] not in gone]
-    if not heads:                    # sends that replace each other in a circle: none stands above the rest
-        heads = [(s, e) for s, e in entries if s['source'] != 'legacy'] or list(entries)
-    return sorted(heads, key=lambda x: x[0]['id'])
+        names = {x for x in e.get('supersedes') or [] if x in by and x != s['id']}
+        if len({by[x]['hash'] for x in names}) > 1 and not names <= set(e.get('resolves') or []):
+            names = set()
+        out[s['id']] = names
+
+    def reaches(a, b):
+        seen, todo = set(), [a]
+        while todo:
+            x = todo.pop()
+            if x == b:
+                return True
+            if x not in seen:
+                seen.add(x)
+                todo.extend(out.get(x, ()))
+        return False
+    return {a: {b for b in names if not reaches(b, a)} for a, names in out.items()}
+
+
+def heads_of(entries):
+    """A card's current answers: the entries no other entry replaces (replaced_by). Any page or chat answer replaces every
+    older page's; among older pages' only, the later by (time, send id) replaces the earlier. More than one with
+    different hashes is a conflict."""
+    new = [(s, e) for s, e in entries if s['source'] != 'legacy']
+    if not new:
+        return [max(entries, key=lambda x: (x[0].get('at') or 0, x[0]['id']))] if entries else []
+    gone = {x for names in replaced_by(new).values() for x in names}
+    return sorted(((s, e) for s, e in new if s['id'] not in gone), key=lambda x: x[0]['id'])
 
 
 def latest_of(heads):
@@ -2058,15 +2438,14 @@ def settled_of(heads):
     """{sub, part, rev, hash} while Claude's reply to the send holding the card's latest answer is for exactly that
     answer; never for Decide later, and never while two different answers stand."""
     top = latest_of(heads)
-    if not top:
+    if not top or top[1]['kind'] == 'later':
         return None
-    s, e = top
-    r = e.get('reply')
-    if e['kind'] == 'later' or not (isinstance(r, dict) and r.get('status') in ('replied', 'resolved')):
-        return None
-    if (r.get('part'), r.get('rev'), r.get('hash')) != (e.get('part'), e['rev'], e['hash']):
-        return None
-    return {'sub': s['id'], 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash']}
+    # The same answer may stand in two sends (two tabs): a reply to either settles it.
+    for s, e in [top] + [x for x in heads if x is not top]:
+        r = e.get('reply')
+        if isinstance(r, dict) and r.get('status') in ('replied', 'resolved') and (r.get('part'), r.get('rev'), r.get('hash')) == (e.get('part'), e['rev'], e['hash']):
+            return {'sub': s['id'], 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash']}
+    return None
 
 
 def picked_item(card, oid):
@@ -2157,7 +2536,8 @@ def archived_subs(data):
         sub = {'id': s['id'], 'source': s['source'], 'at': at, 'time': s['time'] if isinstance(s.get('time'), str) else stamp(at),
                'thread': s['thread'] if isinstance(s.get('thread'), str) and s['thread'] else None, 'cards': cards}
         if s['source'] == 'page':
-            parts = [{'cards': [c for c in x['cards'] if isinstance(c, str)], 'state': x['state']} for x in s.get('parts') or []
+            parts = [{'cards': [c for c in x['cards'] if isinstance(c, str)], 'state': x['state'],
+                      **({'at': send_time(x['at'])} if send_time(x.get('at')) else {})} for x in s.get('parts') or []
                      if isinstance(x, dict) and isinstance(x.get('cards'), list) and x.get('state') in PART_RANK]
             sub.update(threads=[t for t in s.get('threads') or [] if isinstance(t, str) and t], parts=parts,
                        total=len(parts) or (s['total'] if isint(s.get('total')) else 1))
@@ -2306,6 +2686,7 @@ def draft_news(name, doc, heads, chat=False, pub_sig=None, pub_card=None):
         return 'empty', ''
     e = {'kind': kind, 'rev': doc['rev'], 'hash': h, 'sig': sig, 'supersedes': sorted(s['id'] for s, x in heads), 'state': st,
          'card': card, 'part': None}
+    e['state'] = whole(e['state'])
     if split:
         e['resolves'] = split
     if heads:
@@ -2328,6 +2709,12 @@ def entries_by_card(subs):
     return per
 
 
+def went_at(s, e):
+    """When Comments took an answer: the time its own part was confirmed, else its send's."""
+    parts, i = s.get('parts') or [], e.get('part')
+    return (parts[i].get('at') if isint(i) and 0 <= i < len(parts) else 0) or s.get('at') or 0
+
+
 def answer_marks(d, rid, card_ids=None):
     """From rounds/<round>-answered.json, for the page: every answer Claude knows for each card (sent, accepted in chat,
     or sent from an older page), with what it replaced; the cards whose latest answer Claude replied to or resolved; and
@@ -2348,7 +2735,7 @@ def answer_marks(d, rid, card_ids=None):
             continue
         entries[cid] = []
         for s, e in sorted(items, key=lambda x: (x[0]['at'] or 0, x[0]['id'])):
-            x = {'sub': s['id'], 'source': s['source'], 'rev': e['rev'], 'hash': e['hash'], 'kind': e['kind'], 'at': s['at'] or 0,
+            x = {'sub': s['id'], 'source': s['source'], 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash'], 'kind': e['kind'], 'at': went_at(s, e),
                  'supersedes': list(e['supersedes']), 'state': {k: e['state'][k] for k in ('picks', 'verdict', 'note', 'notes', 'useNote', 'kept')}}
             if e.get('resolves'):
                 x['resolves'] = list(e['resolves'])
@@ -2385,11 +2772,12 @@ def cmd_answered(a):
     docs, nonempty = db_docs(a.db)
     if nonempty and not docs:
         die('found no answer records in that file; save the db_query result for collection "answers" as it came, and try again. Nothing was changed.')
-    got = read_records(docs, rid)
+    pub = read_published(d)
+    pub_cards = (pub.get('cards') or {}) if pub.get('round') == rid else {}
+    got = read_records(docs, rid, by_id, pub_cards)
     drafts = got['drafts']
     if docs and not got['mine']:
         die(f'none of those records are for {rid} ({title}); check the round, or query the db with round == "{rid}". Nothing was changed.')
-    pub = read_published(d)
     if a.use_drafts and not (pub.get('round') == rid and pub.get('cards') is not None):
         die(f'there is no record of the cards as published for {rid}, so their saved answers can\'t be read as they saw them: '
             f'after the next publish run supersteward.py published {a.dir} (it keeps each card as published), then run this again. '
@@ -2412,6 +2800,8 @@ def cmd_answered(a):
                 for x, y in zip(old['parts'], g['parts']):
                     if PART_RANK[y['state']] > PART_RANK[x['state']]:
                         x['state'] = y['state']
+                    if y.get('at') and not x.get('at'):
+                        x['at'] = y['at']
             elif not old.get('parts'):
                 old['parts'], old['total'] = g['parts'], g['total']
             old['threads'] = sorted(set(old.get('threads') or []) | set(g.get('threads') or []))
@@ -2425,9 +2815,21 @@ def cmd_answered(a):
             old['waiting'] = sorted((set(old.get('waiting') or []) | set(g.get('waiting') or [])) - set(old['cards']))
         old['status'] = sub_status(old)
 
+    def another(sid, g):
+        """Whether a send read now isn't the one read before under its id: a send is written once, so its answers never change."""
+        old = subs.get(sid)
+        if not old:
+            return False
+        what = lambda e: (e['kind'], e['rev'], e['hash'], e['sig'], e.get('part'), sorted(e['supersedes']))
+        both = [(old['cards'][cid], e) for cid, e in g['cards'].items() if cid in old['cards']]
+        return old['source'] != g['source'] or any(what(x) != what(y) for x, y in both if not x.get('loose') and not y.get('loose')) \
+            or bool(old.get('parts')) and [x['cards'] for x in old['parts']] != [x['cards'] for x in g['parts']]
+
     unconfirmed = []
     for sid, g in sorted(got['sends'].items()):
-        if g['cards'] or sid in subs:
+        if another(sid, g):
+            got['rejected'].append((f'{rid}--send.{sid}', 'it is not the send read before under this id, which stands as it was'))
+        elif g['cards'] or sid in subs:
             take(g)
         else:
             unconfirmed.append(g)
@@ -2451,16 +2853,20 @@ def cmd_answered(a):
     # Drafts: never answers. Only when the reviewer says in chat to use their saved answers do they become a record of
     # their own, from the chat, read against the cards as published; the page then shows them as accepted in chat.
     pub_sigs = published_sigs(d, rid)
-    pub_cards = (pub.get('cards') or {}) if pub.get('round') == rid else {}
     news = {}
     for cid in in_order(drafts):
         name, doc, flat = drafts[cid]
         ps = pub_sigs.get(cid)
         news[cid] = draft_news(name, doc, heads.get(cid, []), a.use_drafts, ps, (pub_cards.get(cid) or {}).get(ps) if ps else None)
+        if missing_saves(doc, got['edits'].get(cid, [])) and news[cid][0] not in ('inconsistent', 'conflict'):
+            news[cid] = ('joining', "another tab or device saved an edit this draft doesn't hold yet: ask them to open the page, which "
+                                    'shows both, and choose')
         if news[cid][0] == 'stop':
             die(f'published.json keeps no copy of card {cid} as published (signature {news[cid][1]}), so its saved answer can\'t be '
                 f'read as the reviewer saw it. Publish the page again and run supersteward.py published {a.dir}, then run this '
                 'again. Nothing was changed.')
+    for cid in in_order(set(got['edits']) - set(drafts)):
+        news[cid] = ('joining', 'an edit was saved and its draft was not: ask them to open the page, which saves it')
     waiting_drafts = [] if a.use_drafts else [cid for cid, (k, x) in news.items() if k not in ('same', 'empty', 'older')]
     skipped = [(cid, x) for cid, (k, x) in news.items() if k not in ('new', 'same', 'empty')]
     made = None
@@ -2502,7 +2908,7 @@ def cmd_answered(a):
             why.append(f'The db holds drafts only (answers saved on the page, not sent): {", ".join(waiting_drafts)}. Claude acts only on '
                        'what the reviewer sends. If the reviewer tells you in chat to use their saved answers, run this again with --use-drafts.')
         die(f'nothing sent for {rid} that Claude can act on.\n' + '\n\n'.join(why or [f'The reviewer has not sent any answers for {rid} yet.'])
-            + '\nNothing was changed.')
+            + '\nNothing was changed.', 1)
 
     # Settling: one send, named by --send, --thread or both (then both must match), and only the answers this copy of
     # the records confirms in it (an older copy settles only what it held).
@@ -2564,7 +2970,7 @@ def cmd_answered(a):
             answers[cid] = saved_answer(top[0], top[1], view(cid, top[1]), [s['id'] for s, e in heads[cid] if s is not top[0]])
         else:
             conflicts[cid] = heads[cid]
-            answers[cid] = {'kind': 'conflict', 'conflict': [{'send': s['id'], 'answer': answer_words(view(cid, e), e['state'])}
+            answers[cid] = {'kind': 'conflict', 'conflict': [{'send': s['id'], 'answer': full_words(view(cid, e), e['state'])}
                                                              for s, e in heads[cid]]}
     for cid, sm in summaries.items():
         cur = answers.get(cid) or {}
@@ -2623,7 +3029,7 @@ def cmd_answered(a):
     if conflicts:
         digest.append("Two different answers, so don't act on these cards yet: ask the reviewer which one stands.\n" + '\n'.join(
             f'  • {one_line(view(cid, hs[0][1])["title"] or cid)} [{cid}]: '
-            + '; '.join(f'send {one_line(s["id"])}: {answer_words(view(cid, e), e["state"])}' for s, e in hs) for cid, hs in conflicts.items()))
+            + '; '.join(f'send {one_line(s["id"])}: {full_words(view(cid, e), e["state"])}' for s, e in hs) for cid, hs in conflicts.items()))
     digest.extend(report())
 
     # Save what was read: the round, every send that arrived (only ever more of it) and each card's latest answer.
@@ -2713,6 +3119,152 @@ def cost_round(costs, rid, title=None):
     return next((r for r in costs['rounds'] if isinstance(r, dict) and r.get('round') in (rid, title or rid)), None)
 
 
+def say_left_for_later(d, costs):
+    """At the start of a round: the decisions put off before, so none of them is forgotten."""
+    try:
+        with open(os.path.join(d, 'round.json'), encoding='utf-8') as f:
+            raw = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        raw = {}
+    cards = raw if isinstance(raw, list) else raw.get('cards', raw.get('items')) if isinstance(raw, dict) else []
+    later = left_for_later(d, costs, {c.get('id') for c in cards or [] if isinstance(c, dict)})
+    if later:
+        print('Left for later, and not decided since. Bring one back only if it still matters, as a fresh card under the same id, '
+              'with nothing picked:')
+        for x in later:
+            print(f'  • {one_line(x["title"])} [{one_line(x["id"])}], left in {one_line(x["round"])}'
+                  + (f'. Their note: “{one_line(x["note"])}”' if x['note'].strip() else ''))
+
+
+def log_agent(r, new):
+    """Puts one agent's figures in a round, once: an entry with the same id is updated, and the same figures under the same
+    name are the same agent. A transcript holds the whole run, so a notification or a hand figure never replaces it."""
+    new = {k: v for k, v in new.items() if v is not None}
+    agents = r.setdefault('agents', [])
+    old = next((x for x in agents if isinstance(x, dict) and x.get('id') == new['id']), None) if new.get('id') else None
+    if old is None:
+        same = lambda x: all(x.get(k) == new.get(k) for k in ('name', 'tokens', 'minutes'))
+        if not new.get('id') and any(isinstance(x, dict) and same(x) for x in agents):
+            print(f'"{new["name"]}" is already logged with these figures; kept once (a second pass needs a name that says so, or its own --id)')
+            return
+        new.setdefault('name', new.get('id'))
+        agents.append(new)
+        return
+    if old.get('source') == 'transcript' and new.get('source') != 'transcript':
+        print(f'{new["id"]} was read from its transcript, which holds the whole run; kept that figure')
+        new = {k: v for k, v in new.items() if k in ('name', 'model', 'effort')}
+    old.update(new)
+
+
+def price_on(rows, day):
+    """The price that held on a day (YYYY-MM-DD): from its first day, up to but not on its last."""
+    return next((r for r in rows or [] if (not r.get('from') or r['from'] <= day) and (not r.get('to') or day < r['to'])), None)
+
+
+def call_usd(prices, model, u, day):
+    """One API call at list price, in dollars, or None where prices.json has no price for it (an unknown model, fast mode)."""
+    row = price_on(prices.get(model), day)
+    if row is None or u['speed'] not in (None, 'standard'):
+        return None
+    over = row.get('over')
+    if over and u['input'] + u['write5m'] + u['write1h'] + u['read'] > over['prompt']:
+        row = over
+    return sum(u[k] * row[k] for k in ('input', 'write5m', 'write1h', 'read', 'output')) / 1e6 * (1.1 if u['geo'] == 'us' else 1)
+
+
+def read_calls(path, seen):
+    """The API calls in a Claude Code transcript (a .jsonl), each once. Claude Code writes a message again for every block of
+    its answer, with the same usage (an early copy may hold fewer output tokens), so adding up lines counts it two or three
+    times over; seen holds the ids other files already counted."""
+    calls = {}
+    n = lambda v: v if isint(v) and v > 0 else 0
+    try:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            for line in f:
+                if '"usage"' not in line:
+                    continue
+                try:
+                    x = json.loads(line)
+                except json.JSONDecodeError:          # a line still being written
+                    continue
+                m = x.get('message') if isinstance(x, dict) and x.get('type') == 'assistant' else None
+                u = m.get('usage') if isinstance(m, dict) else None
+                if not isinstance(u, dict) or not isinstance(m.get('id'), str) or m['id'] in seen or m.get('model') == '<synthetic>':
+                    continue
+                w = u.get('cache_creation') if isinstance(u.get('cache_creation'), dict) else {}
+                h1 = n(w.get('ephemeral_1h_input_tokens'))
+                c = {'model': re.sub(r'-\d{8}$', '', str(m.get('model') or '')), 'at': parse_time(x.get('timestamp')), 'input': n(u.get('input_tokens')),
+                     'write1h': h1, 'write5m': max(n(u.get('cache_creation_input_tokens')) - h1, 0), 'read': n(u.get('cache_read_input_tokens')),
+                     'output': n(u.get('output_tokens')), 'speed': u.get('speed'), 'geo': u.get('inference_geo'),
+                     'effort': x.get('effort'), 'side': x.get('isSidechain') is True}
+                old = calls.get(m['id'])
+                if old is None or c['output'] >= old['output']:
+                    calls[m['id']] = {**c, 'at': old['at'] if old else c['at']}
+    except OSError as e:
+        die(f'cannot read {show(path)}: {e.strerror}')
+    return calls
+
+
+def log_transcripts(a, costs, r):
+    """cost transcript: each file's own agent, or the session itself, read from what Claude Code kept of every call."""
+    if not a.file:
+        die('give the transcript: --file <a .jsonl, or a folder of them> (repeat for more)')
+    files = []
+    for f in a.file:
+        files += sorted(os.path.join(f, x) for x in os.listdir(f) if x.endswith('.jsonl')) if os.path.isdir(f) else [f]
+    if (a.name or a.id) and len(files) != 1:
+        die(f'--name and --id are for one transcript, and there are {len(files)}')
+    prices = read_json(os.path.join(HERE, 'prices.json'), 'prices.json')
+    # The round's own time: from its start to the next round's. A session often works on several rounds.
+    rounds = [x for x in costs['rounds'] if isinstance(x, dict)]
+    after = [t for t in (parse_time(x.get('started')) for x in rounds[rounds.index(r) + 1:]) if t]
+    since, until = parse_time(r.get('started')), min(after) if after else None
+    seen, logged = set(), 0
+    for path in files:
+        stem = os.path.splitext(os.path.basename(path))[0]
+        every = read_calls(path, seen)
+        seen |= set(every)
+        calls = [c for c in every.values() if not c['at'] or ((not since or c['at'] >= since) and (not until or c['at'] < until))]
+        if not calls:
+            print(f'{stem[:16]}: no calls in {r.get("round")}\'s time; not logged')
+            continue
+        helper = stem.startswith('agent-')
+        total = {k: sum(c[k] for c in calls) for k in ('input', 'write5m', 'write1h', 'read', 'output')}
+        each = [call_usd(prices['models'], c['model'], c, (c['at'] or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc).strftime('%Y-%m-%d')) for c in calls]
+        by = {}
+        for c in calls:
+            by[c['model']] = by.get(c['model'], 0) + c['output'] + c['input'] + c['write5m'] + c['write1h']
+        times = [c['at'] for c in calls if c['at']]
+        name = a.name
+        if helper and not name:
+            try:
+                with open(os.path.splitext(path)[0] + '.meta.json', encoding='utf-8') as f:
+                    name = json.load(f).get('description')
+            except (OSError, json.JSONDecodeError, AttributeError):
+                pass
+        entry = {'id': a.id or (stem if helper else 'session-' + stem[:8]), 'name': name or ('Helper agent' if helper else 'Main session'),
+                 'tokens': total['input'] + total['write5m'] + total['write1h'] + total['output'],
+                 'minutes': round((max(times) - min(times)).total_seconds() / 60, 1) if helper and times else None,
+                 'model': friendly_model(max(by, key=by.get)), 'effort': a.effort or next((c['effort'] for c in reversed(calls) if c['effort'] in EFFORTS), None),
+                 'source': 'transcript', 'usage': {'calls': len(calls), **total}}
+        bare = sorted({c['model'] for c, v in zip(calls, each) if v is None})
+        if bare:
+            print(f'{entry["id"]}: no list price here for {", ".join(bare)} (or it ran in fast mode), so its cost is left out')
+        else:
+            entry['price'] = {'usd': round(sum(each), 4), 'id': sorted(by), 'asOf': prices['asOf']}
+        before = next((x for x in r.get('agents') or [] if isinstance(x, dict) and x.get('id') == entry['id']), None)
+        if before is not None and bare:
+            before.pop('price', None)
+        if before is not None and not a.name:
+            entry['name'] = before.get('name') or entry['name']
+        log_agent(r, entry)
+        logged += 1
+        print(f'{entry["id"]}: {len(calls)} calls, {fmt_tokens(entry["tokens"])} new tokens, {fmt_tokens(total["read"])} read again from the cache'
+              + (f', ${entry["price"]["usd"]:.2f} at list price' if 'price' in entry else ''))
+    if not logged:
+        die('nothing to log from there', 1)
+
+
 def cmd_cost(a):
     d = os.path.abspath(a.dir)
     costs = cost_load(d)
@@ -2731,11 +3283,15 @@ def cmd_cost(a):
             if f['published'] and f['answered']:
                 parts.append('answered after ' + fmt_minutes((f['answered'] - f['published']).total_seconds() / 60))
             if f['agents']:
-                parts.append(f'{f["agents"]} agent{"s" if f["agents"] != 1 else ""}, {fmt_tokens(f["tokens"])} tokens, {fmt_minutes(f["minutes"])} agent time')
+                parts.append(agents_line(f) + (f', {fmt_minutes(f["minutes"])} agent time' if f['minutes'] is not None else ''))
+            if f['listUsd'] is not None:
+                parts.append(f'${f["listUsd"]:.2f} at list price' + (f' ({f["listMissing"]} not priced)' if f['listMissing'] else ''))
             if f['u0'] is not None:
                 parts.append(f'weekly {f["u0"]:g}%' + (f' → {f["u1"]:g}%' if f['u1'] is not None else ''))
             if f['usd'] is not None:
                 parts.append(f'${f["usd"]}')
+            if r.get('break'):
+                parts.append(f'the usual starts again here: {r["break"]}')
             print(' · '.join(parts))
         if not costs['rounds']:
             print('No rounds logged yet. Start one with: supersteward.py cost DIR start --usage <weekly %>')
@@ -2770,20 +3326,23 @@ def cmd_cost(a):
                 r['title'] = a.title
         if a.usage is not None:
             r.setdefault('weeklyUsage', {})['atStart'] = a.usage
+        say_left_for_later(d, costs)
     else:
         if r is None:
             die(f'no time and cost entry for {rid}; start it first: supersteward.py cost {a.dir} start --round {rid}')
         if a.action == 'agent':
-            if not a.name or a.tokens is None:
-                die('an agent needs --name and --tokens (total_tokens from its task notification)')
-            entry = {'name': a.name, 'tokens': a.tokens}
-            if a.minutes is not None:
-                entry['minutes'] = round(a.minutes, 1)
-            if a.model:
-                entry['model'] = a.model
-            if a.effort:
-                entry['effort'] = a.effort
-            r.setdefault('agents', []).append(entry)
+            if not (a.name or a.id):
+                die('an agent needs --name (what it did); give --tokens too, unless you could not read them')
+            log_agent(r, {'id': a.id, 'name': a.name, 'tokens': a.tokens, 'minutes': round(a.minutes, 1) if a.minutes is not None else None,
+                          'model': a.model, 'effort': a.effort, 'source': (a.source or 'notification') if a.tokens is not None else None})
+        elif a.action == 'transcript':
+            log_transcripts(a, costs, r)
+        elif a.action == 'break':
+            if a.text is None:
+                die('say why the usual starts again, in a few words: --text "Switched to Opus 5.5" (an empty --text takes it back)')
+            r['break'] = a.text.strip()
+            if not r['break']:
+                del r['break']
         elif a.action in ('published', 'answered'):
             # The first time stands (the answer time is when the answers came, not when the work on them ended),
             # unless --at says otherwise.
@@ -2799,7 +3358,7 @@ def cmd_cost(a):
         r['usd'] = a.usd
     write_json(os.path.join(d, 'costs.json'), costs)
     f = round_figures(r)
-    print(f'{rid}: {f["agents"]} agent{"s" if f["agents"] != 1 else ""}, {fmt_tokens(f["tokens"])} tokens'
+    print(f'{rid}: {agents_line(f)}'
           + (f', weekly {f["u0"]:g}%' if f['u0'] is not None else '') + (f' → {f["u1"]:g}%' if f['u1'] is not None else ''))
 
 
@@ -3043,10 +3602,39 @@ def cmd_work(a):
         items.append(x)
     elif x is None:
         die(f'no work called {a.id}; add it first: supersteward.py work {a.dir} add --id {a.id} --title "..."')
+    status = a.status or x['status']
+    if status == 'dropped' and not (a.reason or '').strip() and not (x.get('status') == 'dropped' and x.get('reason')):
+        die('dropped work says why, in a few words: --reason "Too slow on older phones". Nothing was changed.')
+    if a.reason is not None and status != 'dropped':
+        die('--reason says why work was dropped: give it with --status dropped. Nothing was changed.')
+    if a.before is not None or a.after is not None:
+        shown = dict(x['show']) if isinstance(x.get('show'), dict) else {}
+        for key in ('before', 'after'):
+            val = getattr(a, key)
+            if val:
+                shown[key] = val
+            elif val == '':
+                shown.pop(key, None)
+        if shown and not shown.get('after'):
+            if a.before:
+                die('--before goes with --after: what it looks like now. Nothing was changed.')
+            shown = {}                       # after taken away: there is nothing to compare before with
+        if shown:
+            need_tools('ffmpeg', 'ffprobe')
+            p = Problems()
+            work_media(d, {'id': a.id, 'show': shown}, load_config(d, p), p)
+            if p.errors:
+                die('; '.join(p.errors) + '. Nothing was changed.')
+            x['show'] = shown
+        else:
+            x.pop('show', None)
     if a.title:
         x['title'] = a.title
-    if a.status:
-        x['status'] = a.status
+    x['status'] = status
+    if status != 'dropped':
+        x.pop('reason', None)
+    elif (a.reason or '').strip():
+        x['reason'] = a.reason.strip()
     who = dict(x.get('who') or {})
     for key, val in (('kind', a.kind), ('name', a.name), ('agent', a.agent)):
         if val:
@@ -3177,8 +3765,12 @@ def cmd_sync(a):
     costs, work = load_costs(d, p), load_work(d, p)
     p.stop_if_any('CANNOT SYNC')               # the work's warnings show here too, as in build
     cards = raw.get('cards', raw.get('items'))
+    rnd['cards'] = cards
     ids = {str(c.get('id')) for c in cards if isinstance(c, dict) and c.get('id')} if isinstance(cards, list) else set()
-    rec = progress_data(d, cfg, rnd, costs, work, ids)
+    shows, waiting = shown_there(d, work)
+    rec = progress_data(d, cfg, rnd, costs, work, ids, shows=shows)
+    check_leaks(d, rec, cfg, p, secret_values(a.secrets) if a.secrets else None)
+    p.stop_if_any('CANNOT SYNC')
     _, _, counts, old = answer_marks(d, rnd['id'], ids)
     if old:
         print(f'warning: rounds/{rnd["id"]}-answered.json is from an earlier Supersteward, so nothing shows as sent or settled from it; '
@@ -3191,6 +3783,8 @@ def cmd_sync(a):
     print(f'Wrote {show(path)} ({size // 1024 + 1} KB): {len(rec["work"])} pieces of work, {len(rec["rounds"])} rounds'
           + (f', {n_sent} card{"s" if n_sent != 1 else ""} sent' if n_sent else '') + (f', {n_chat} accepted in chat' if n_chat else '')
           + (f', {len(rec["settled"])} settled' if rec.get('settled') else '') + '.')
+    if waiting:
+        print(f'Before and after on {", ".join(waiting)}: not in this record, as the artifact doesn\'t hold the files yet. They show once you build and publish.')
     print('Put it on the page: db_get "progress/now" for its version (none the first time), then db_write one op:')
     print('  {"op": "set", "path": "progress/now", "data": <the file\'s JSON>, "ifVersion": <that version, left out the first time>}')
     if size > DB_DOC_MAX * 0.8:
@@ -3518,7 +4112,8 @@ def main(argv=None):
     s.set_defaults(fn=cmd_compare)
     s = sub.add_parser('build', help='check the round and build the page')
     s.add_argument('dir')
-    s.set_defaults(fn=lambda a: build(a.dir))
+    s.add_argument('--secrets', help='a NAME=value file (.env): stop if any of its values would be on the page; they are never printed or kept')
+    s.set_defaults(fn=lambda a: build(a.dir, secrets=a.secrets))
     s = sub.add_parser('published', help='after a successful publish: remember what the artifact holds')
     s.add_argument('dir')
     s.add_argument('--slug')
@@ -3546,18 +4141,21 @@ def main(argv=None):
     s.set_defaults(fn=cmd_answered)
     s = sub.add_parser('cost', help='log a round’s time and cost')
     s.add_argument('dir')
-    s.add_argument('action', choices=('start', 'agent', 'published', 'answered', 'usage', 'note', 'show'))
+    s.add_argument('action', choices=('start', 'agent', 'transcript', 'published', 'answered', 'usage', 'break', 'note', 'show'))
     s.add_argument('--round', help='round id (default: the round in round.json, or the last one logged)')
     s.add_argument('--title', help='round title, at start')
     s.add_argument('--usage', type=float, help='weekly limit used, in percent (from get_usage or /usage)')
     s.add_argument('--resets', help='with usage: when the weekly limit resets (ISO time)')
     s.add_argument('--name', help='agent name')
-    s.add_argument('--tokens', type=int, help='agent total tokens, from its task notification')
+    s.add_argument('--id', help='the agent\'s own id: logging it again updates its entry instead of adding one')
+    s.add_argument('--tokens', type=int, help='agent tokens, from its task notification (its last request, not the whole run); leave out what you can\'t read')
+    s.add_argument('--source', choices=SOURCES, help='where the tokens were read (default: notification)')
+    s.add_argument('--file', action='append', help='with transcript: a Claude Code transcript (.jsonl) or a folder of them; repeat for more')
     s.add_argument('--minutes', type=float, help='agent minutes, from its task notification')
     s.add_argument('--model', help='agent model, e.g. "Opus 5.5"')
     s.add_argument('--effort', help='agent effort: low, medium, high, xhigh or max')
     s.add_argument('--usd', type=float, help='money spent on the round, where you know it')
-    s.add_argument('--text', help='a note on the round')
+    s.add_argument('--text', help='a note on the round; with break, why the usual starts again')
     s.add_argument('--at', help='an ISO time instead of now')
     s.set_defaults(fn=cmd_cost)
     s = sub.add_parser('work', help='log who is working on what, where, and its git state')
@@ -3565,7 +4163,8 @@ def main(argv=None):
     s.add_argument('action', choices=('add', 'update', 'refresh', 'remove', 'show'))
     s.add_argument('--id', help='the work’s id: letters, digits, - and _')
     s.add_argument('--title', help='what it is, in plain words')
-    s.add_argument('--status', choices=WORK_STATUS, help='working (In progress), waiting (Needs you), review (Being checked), stuck or done')
+    s.add_argument('--status', choices=WORK_STATUS, help='working (In progress), waiting (Needs you), review (Being checked), stuck, done or dropped (with --reason)')
+    s.add_argument('--reason', help='with --status dropped: why, in a few words')
     s.add_argument('--kind', choices=WHO_KINDS, help='who: the main session, a side session, a helper subagent, or a person')
     s.add_argument('--name', help='the session’s or agent’s name')
     s.add_argument('--agent', help='the agent type, e.g. general-purpose or reviewer')
@@ -3582,6 +4181,8 @@ def main(argv=None):
     s.add_argument('--note', help='one line on where it stands')
     s.add_argument('--summary', help='what it delivered, in plain words (the compilation of the work)')
     s.add_argument('--next', help='its next step, in one line')
+    s.add_argument('--before', help='a film or still of how it was, in media/; goes with --after; an empty value takes it off')
+    s.add_argument('--after', help='a film or still of how it is now, in media/; an empty value takes both off')
     s.add_argument('--checks-run', type=int, help='checks or tests run, from a real run')
     s.add_argument('--checks-passed', type=int, help='of those, how many passed')
     s.add_argument('--checks-what', help='what ran, in plain words (e.g. "Unit tests for the merge")')
@@ -3601,10 +4202,15 @@ def main(argv=None):
     s.set_defaults(fn=cmd_work)
     s = sub.add_parser('sync', help='write out/progress.json, the live record the page reads from its db')
     s.add_argument('dir')
+    s.add_argument('--secrets', help='a NAME=value file (.env): stop if any of its values would be on the page; they are never printed or kept')
     s.set_defaults(fn=cmd_sync)
     a = ap.parse_args(argv)
     a.fn(a)
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Exception:
+        traceback.print_exc()
+        sys.exit(2)                    # a crash is not a failed check
