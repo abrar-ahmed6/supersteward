@@ -129,11 +129,32 @@ def run(*argv):
     return code, out.getvalue()
 
 
+def words3(sid, i, entries, cids, rid='r1'):
+    """A part's comment, as the page words it: the send, then each card's answer (only what a check here relies on)."""
+    out = [f'Answers from Supersteward, Round 1 [{rid}], send {sid}, part {i + 1}:']
+    for cid in cids:
+        e = entries.get(cid)
+        if not isinstance(e, dict) or not isinstance(e.get('card'), dict) or not isinstance(e.get('state'), dict):
+            continue
+        card, st = e['card'], e['state']
+        label = lambda x: next((o.get('label') or (o.get('text') or '').split('\n')[0] or o['id'] for o in card.get('choices', []) + card.get('options', []) if o['id'] == x), x)
+        L = [f"• {card.get('title')} [{cid}]"]
+        if st.get('verdict'):
+            L.append('None of these' if st['verdict'] == 'none' else 'Decide later')
+        elif st.get('picks'):
+            L.append('Picked: ' + ', '.join(f'“{label(x)}”' for x in st['picks']))
+        L += [f'On “{label(k)}”: “{t}”' for k, t in st.get('notes', {}).items() if ref_note(t)]
+        if ref_note(st.get('note')):
+            L.append('Note: “' + ref_note(st['note']).replace('\n', '\n    ') + '”')
+        out.append('\n  '.join(L))
+    return '\n\n'.join(out)
+
+
 def send3(sid, entries, parts=None, at=1000, by='v1'):
     """A send as the page writes it, once, before anything posts (contract §4a): one part with every card unless parts says."""
     parts = [list(p) for p in parts] if parts is not None else [list(entries)]
     data = {'kind': 'send', 'v': 3, 'round': 'r1', 'id': sid, 'by': by, 'at': at, 'total': len(parts),
-            'parts': [{'text': f'Answers from Supersteward, Round 1 [r1], send {sid}, part {i + 1} …', 'cards': p} for i, p in enumerate(parts)],
+            'parts': [{'text': words3(sid, i, entries, p), 'cards': p} for i, p in enumerate(parts)],
             'entries': entries}
     return {'id': f'r1--send.{sid}', 'data': data, 'version': 1}
 
@@ -991,6 +1012,182 @@ class Archive(Folder):
         self.assertIn('• Card B [b]', out)
 
 
+class Aligned(Folder):
+    """Round 4, cluster 4: what Claude reads is what the page wrote, and both sides read it by the same rules."""
+
+    def refuses(self, docs, name, gone='a', args=()):
+        good = posted3('sc', {'c': self.e3('c', 'answer', note='Looks right')}, thread='tc')
+        self.forget()
+        code, out = self.answered(docs, good, args=args)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f'{name} is inconsistent', out)
+        self.assertNotIn(gone, self.saved()['answers'], out)
+
+    def test_r9_a_card_relabelled_in_the_record_is_not_used(self):
+        docs = posted3('s1', {'a': self.e3('a', 'answer', ['y'])})
+        docs[0]['data']['entries']['a']['card']['choices'][1]['label'] = 'Ship NOW'
+        self.refuses(docs, 'r1--send.s1')
+        docs = posted3('s1', {'a': self.e3('a', 'answer', ['y'])})
+        del docs[0]['data']['entries']['a']['card']['sig']
+        self.refuses(docs, 'r1--send.s1')
+
+    def test_r9_a_comment_that_doesnt_say_the_answer_is_not_used(self):
+        docs = posted3('s1', {'a': self.e3('a', 'answer', ['y'])})
+        t = docs[0]['data']['parts'][0]
+        t['text'] = t['text'].replace('“Y”', '“X”')
+        self.refuses(docs, 'r1--send.s1')
+        # A long note cut across two parts still reads: the pieces together say it.
+        e = self.e3('b', 'answer', ['q'], note='First words and then the rest of them')
+        docs = posted3('s1', {'b': e}, parts=[[], ['b']])
+        docs[0]['data']['parts'][0]['text'] = 'Answers from Supersteward, Round 1 [r1], send s1, part 1 of 2:\n\n• Card B [b]\n  Picked: “Q”\n  Also: “First words and \n\n(Part 2 follows in this thread.)'
+        docs[0]['data']['parts'][1]['text'] = 'Answers from Supersteward, Round 1 [r1], send s1, part 2 of 2:\n\n  (continued) then the rest of them”'
+        self.forget()
+        code, out = self.answered(docs)
+        self.assertEqual(code, 0, out)
+        self.assertIn('b', self.saved()['answers'], out)
+
+    def test_r9_a_confirmation_says_when_and_where(self):
+        for name, change in {'no time': lambda o: o.pop('at'), 'no thread': lambda o: o.update(thread=None), 'nothing': lambda o: [o.pop(k) for k in ('at', 'thread', 'comment')]}.items():
+            with self.subTest(name):
+                docs = posted3('s1', {'a': self.e3('a', 'answer', ['y'])})
+                change(docs[-1]['data'])
+                self.refuses(docs, 'r1--send.s1.0.ok.v1')
+
+    def test_r9_a_draft_is_used_only_under_its_own_round_and_card(self):
+        self.publish()
+        for name, rename, change in (('another round in its name', 'another--a', {}), ('another round inside', 'r1--a', {'round': 'r4'}), ('another card inside', 'r1--a', {'card': 'b'})):
+            with self.subTest(name):
+                self.forget()
+                d = self.draft3('a', ['y'])
+                d['id'] = rename
+                d['data'].update(change)
+                code, out = self.answered(d, posted3('sc', {'c': self.e3('c', 'answer', note='Fine')}, thread='tc'), args=('--use-drafts',))
+                self.assertEqual(code, 0, out)
+                self.assertNotIn('a', self.saved()['answers'], out)
+                self.assertEqual(self.chat(), [], out)
+
+    def test_r9_a_round_whose_id_holds_two_hyphens_reads(self):
+        for rid, other in (('r--4', 'r'), ('r', 'r--4')):
+            self.write_round(ROUND['cards'], rid)
+            docs = [json.loads(json.dumps(x).replace('r1--', rid + '--').replace('"round": "r1"', f'"round": "{rid}"').replace('[r1]', f'[{rid}]'))
+                    for x in posted3('s1', {'a': self.e3('a', 'answer', ['y'])}) + [self.draft3('b', ['q'])]]
+            code, out = self.answered(docs)
+            self.assertEqual(code, 0, out)
+            self.assertIn('Picked: “Y”', out)
+            self.assertIn('Drafts not sent yet: b', out)
+            self.write_round(ROUND['cards'], other)
+            code, out = self.answered(docs)
+            self.assertNotEqual(code, 0, out)
+            self.assertIn('none of those records are for', out)
+
+    def two(self):
+        return posted3('s1', {'a': self.e3('a', 'answer', ['x'])}) + posted3('s2', {'a': self.e3('a', 'answer', ['y'])}, thread='t2')
+
+    def test_r10_only_the_reviewers_choice_settles_two_answers(self):
+        third = lambda **kw: posted3('s3', {'a': self.e3('a', 'answer', ['y'], rev=3, **kw)}, thread='t3')
+        for name, kw, kind in (('named, never chosen', dict(supersedes=['s1', 's2']), 'conflict'), ('chosen', dict(supersedes=['s1', 's2'], resolves=['s1', 's2']), 'answer'),
+                               ('one left out', dict(supersedes=['s1', 's2'], resolves=['s1']), 'conflict'), ('replaces none of them', dict(resolves=['s1', 's2']), 'conflict')):
+            with self.subTest(name):
+                self.forget()
+                code, out = self.answered(self.two(), third(**kw))
+                self.assertEqual(code, 0, out)
+                self.assertEqual(self.saved()['answers']['a']['kind'], kind, out)
+
+    def test_r10_an_answer_never_replaces_itself_nor_two_each_other(self):
+        self.refuses(posted3('s1', {'a': self.e3('a', 'answer', ['x'], supersedes=['s1'])}), 'r1--send.s1')
+        self.forget()
+        code, out = self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['x'], supersedes=['s2'])}),
+                                  posted3('s2', {'a': self.e3('a', 'answer', ['y'], supersedes=['s1'])}, thread='t2'))
+        self.assertEqual(self.saved()['answers']['a']['kind'], 'conflict', out)
+
+    def test_r11_one_send_id_never_holds_two_answers(self):
+        self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['y'], rev=1)}))
+        code, out = self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['x'], rev=82)}), args=('--send', 's1', '--status', 'replied'))
+        self.assertNotEqual(code, 0, out)
+        code, out = self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['x'], rev=82)}))
+        self.assertIn('r1--send.s1 is inconsistent', out)
+        self.assertEqual(self.saved()['answers']['a']['picked'][0]['id'], 'y')
+        self.assertEqual(self.progress()['settled'], {})
+
+    def test_r11_entries_carry_their_part_and_the_time_it_went(self):
+        docs = posted3('s1', {'a': self.e3('a', 'answer', ['x']), 'b': self.e3('b', 'answer', ['q'])}, parts=[['a'], ['b']])
+        docs[-1]['data']['at'] = 9000
+        self.answered(docs)
+        e = self.progress()['entries']
+        self.assertEqual([(e[c][0]['part'], e[c][0]['at']) for c in ('a', 'b')], [(0, 1100), (1, 9000)])
+
+    def test_r4_an_answer_sent_twice_is_settled_under_either_send(self):
+        e = lambda: {'a': self.e3('a', 'answer', ['x'])}
+        docs = posted3('s1', e()) + posted3('s2', e(), thread='t2')
+        for sid in ('s1', 's2'):
+            self.forget()
+            code, out = self.answered(docs, args=('--send', sid, '--status', 'replied'))
+            self.assertEqual(code, 0, out)
+            self.assertEqual(self.progress()['settled']['a']['sub'], sid, out)
+
+    def test_r13_insights_count_what_was_asked_then(self):
+        self.answered(answer_doc('b', ['p'], sent=2000), posted3('s1', {'a': self.e3('a', 'answer', ['x'])}))
+        was = self.progress()['decisions']
+        self.assertEqual((was['answered'], was['withPick'], was['matched']), (2, 1, 1))
+        cards = copy.deepcopy(ROUND['cards'])
+        cards[1].update(pick='q', why='it is new.')                      # Claude picks one now: it didn't then
+        self.write_round(cards)
+        docs = (answer_doc('b', ['p'], sent=2000), posted3('s1', {'a': self.e3('a', 'answer', ['x'], card=self.snaps['a'])}))
+        self.answered(*docs)
+        self.assertEqual({k: self.progress()['decisions'][k] for k in ('answered', 'withPick', 'matched')}, {k: was[k] for k in ('answered', 'withPick', 'matched')})
+        self.write_round(cards[1:])                                       # and card A is gone
+        self.answered(*docs)
+        self.assertEqual({k: self.progress()['decisions'][k] for k in ('asked', 'answered', 'withPick', 'matched')}, {k: was[k] for k in ('asked', 'answered', 'withPick', 'matched')})
+
+    def test_r19_half_a_character_never_stops_the_read(self):
+        self.publish()
+        code, out = self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['x'], note='Ship it \ud800 now')}), self.draft3('b', ['q'], note='And \udfff this'), args=('--use-drafts',))
+        self.assertEqual(code, 0, out)
+        self.assertIn('Ship it \ufffd now', self.saved()['answers']['a']['note'])
+        self.assertIn('And \ufffd this', self.saved()['answers']['b']['note'])
+        out.encode('utf-8')
+        # Read again: the same draft, still the same answer.
+        code, out = self.answered(self.draft3('b', ['q'], note='And \udfff this'), args=('--use-drafts',))
+        self.assertEqual(len(self.chat()), 1, out)
+
+    def test_e4_an_unfinished_send_of_the_round_2_page_can_be_settled(self):
+        s = lambda: send2('s2', {'a': entry2('a', 'answer', ['x']), 'b': entry2('b', 'answer', ['q'])}, parts=[['a'], ['b']], posted=1)
+        self.answered(s())
+        self.assertEqual([x['state'] for x in self.sub('s2')['parts']], ['confirmed', 'unknown'])
+        self.answered(s(), drop3('s2'))
+        self.assertEqual([x['state'] for x in self.sub('s2')['parts']], ['confirmed', 'dropped'])
+        self.forget()
+        self.answered(s(), ok3('s2', 1, reviewer=True))
+        self.assertEqual([x['state'] for x in self.sub('s2')['parts']], ['confirmed', 'confirmed'])
+        self.assertIn('b', self.saved()['answers'])
+
+    def test_r16_two_answers_with_the_same_pick_say_how_they_differ(self):
+        code, out = self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['x'], note='Only after the fix')}) + posted3('s2', {'a': self.e3('a', 'answer', ['x'], note='Right away')}, thread='t2'))
+        self.assertIn('Only after the fix', out)
+        self.assertIn('Right away', out)
+
+    def edit(self, d, by, n, **more):
+        x = d['data']
+        return {'id': f"r1--edit.{x['card']}.{by}.{n}", 'data': {'kind': 'edit', 'v': 3, 'round': 'r1', 'card': x['card'], 'by': by, 'n': n, 'writes': {by: n}, 'state': x, 'base': {}, **more}}
+
+    def test_r2_a_draft_that_misses_a_save_is_never_used(self):
+        self.publish()
+        mine, late = self.draft3('b', ['q']), self.draft3('b', ['p'])
+        for docs, used in (((mine, self.edit(mine, 'v1', 1)), True), ((late, self.edit(mine, 'v2', 1)), False), ((self.edit(mine, 'v2', 1),), False),
+                           ((mine, self.edit(late, 'v2', 1), self.edit(mine, 'v1', 1, writes={'v1': 1, 'v2': 1})), True)):
+            with self.subTest(used=used, n=len(docs)):
+                self.forget()
+                code, out = self.answered(*docs, posted3('sc', {'c': self.e3('c', 'answer', note='Fine')}, thread='tc'), args=('--use-drafts',))
+                self.assertEqual(code, 0, out)
+                self.assertEqual('b' in self.saved()['answers'], used, out)
+
+    def test_r7_a_round_published_with_no_cards_says_so(self):
+        self.assertIs(self.progress()['published'], False)
+        self.publish({})
+        got = self.progress()
+        self.assertEqual((got['published'], got['sigs']), (True, {}))
+
+
 class Settling(Folder):
     def two_sends(self, t2='t2'):
         self.ea, self.eb = entry2('a', 'answer', ['x']), entry2('b', 'answer', ['p'])
@@ -1062,13 +1259,13 @@ class Settling(Folder):
         self.assertNotIn('a', prog['settled'])
         self.assertEqual(sorted(x['sub'] for x in prog['entries']['a']), ['s1', 's2'], 'the whole history goes to the page')
 
-    def test_c9_the_same_answer_in_two_sends_settles_only_where_it_stands(self):
+    def test_c9_the_same_answer_in_two_sends_is_settled_by_the_first_reply(self):
         e = entry2('a', 'answer', ['x'])
         code, out = self.answered(send2('s1', {'a': e}, thread='t1'), send2('s2', {'a': dict(e)}, thread='t2'),
                                   args=('--send', 's1', '--status', 'replied'))
         self.assertEqual(code, 0, out)
-        self.assertEqual(self.progress()['settled'], {}, 'the answer stands in s2, which has no reply yet')
-        self.assertIn('Waiting for your reply: send s2', out)
+        self.assertEqual(self.progress()['settled']['a']['sub'], 's1', 'one answer, replied to once: its copy in s2 is not new work')
+        self.assertNotIn('Waiting for your reply: send s2', out)
 
     def test_s8_decide_later_never_settles(self):
         s1 = send2('s1', {'a': entry2('a', 'later', verdict='later')})
@@ -1428,7 +1625,7 @@ class Progress(Folder):
         self.assertEqual(len(prog['rounds']), 30)
         self.assertEqual(prog['settled'], {'a': {'sub': 's1', 'part': 0, 'hash': e['hash'], 'rev': 1}})
         (x,) = prog['entries']['a']
-        self.assertEqual(set(x), {'sub', 'source', 'rev', 'hash', 'kind', 'at', 'supersedes', 'state', 'card'})
+        self.assertEqual(set(x), {'sub', 'part', 'source', 'rev', 'hash', 'kind', 'at', 'supersedes', 'state', 'card'})
         self.assertEqual((x['sub'], x['source'], x['hash'], x['card']), ('s1', 'page', e['hash'], self.snaps['a']))
         self.assertNotIn('sent', prog, "round 2's heads-only field is gone")
         self.assertEqual(prog['sigs'], {cid: c['sig'] for cid, c in self.cards.items()}, 'the cards as published')
@@ -2378,7 +2575,7 @@ class CheckPageOnly(unittest.TestCase):
 
     def test_d1_unknown_names_are_refused_before_anything_runs(self):
         # Known names stand beside unknown ones: a pass, the UX round, and flows named in a loop or in a call.
-        code, out = self.run_only('phone-light,ux,r3-quiet-round,r3-two-nolease,e3-empty,doesnt-exist,also-wrong')
+        code, out = self.run_only('phone-light,ux,r3-quiet-round,r3-two,e3-empty,doesnt-exist,also-wrong')
         self.assertEqual(code, 2, out)
         m = re.search(r'Unknown name in --only: (.+)', out)
         self.assertTrue(m, out)

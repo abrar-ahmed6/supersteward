@@ -57,11 +57,11 @@ const opt = (name, d) => { const i = argv.indexOf(name); return i >= 0 && argv[i
 const positional = argv.filter((a, i) => !a.startsWith('--') && !['--out', '--port', '--only'].includes(argv[i - 1]));
 const ONLY = opt('--only', '').split(',').filter(Boolean);       // while working on the page: only these passes and flows
 if (!positional.length) { console.log('usage: node check_page.mjs <review-dir> [--out <dir>] | --serve [--port N]'); process.exit(2); }
-// --only names passes and flows this file defines: a name in a call (runFlow, flow, dbFlow), one that heads a list of
+// --only names passes and flows this file defines: a name in a call (runFlow, flow, dbFlow, said), one that heads a list of
 // passes or flows ([['r3-two', …]]), or ux. A name it doesn't know would check nothing and still say All passed (§D).
 {
   const src = readFileSync(fileURLToPath(import.meta.url), 'utf8');
-  const known = new Set(['ux', ...[...src.matchAll(/\b(?:runFlow|dbFlow|flow)\('([a-z0-9-]+)'/g)].map(m => m[1]), ...[...src.matchAll(/\[\s*'([a-z0-9]+(?:-[a-z0-9]+)+)'\s*,/g)].map(m => m[1])]);
+  const known = new Set(['ux', ...[...src.matchAll(/\b(?:runFlow|dbFlow|flow|said)\('([a-z0-9-]+)'/g)].map(m => m[1]), ...[...src.matchAll(/\[\s*'([a-z0-9]+(?:-[a-z0-9]+)+)'\s*,/g)].map(m => m[1])]);
   const unknown = ONLY.filter(n => !known.has(n));
   if (unknown.length) { console.log('Unknown name in --only: ' + unknown.join(', ') + '\n(a pass such as phone-light, a flow such as p1-race, or ux)'); process.exit(2); }
 }
@@ -2992,21 +2992,19 @@ async function check() {
     });
   }
   // C3: two tabs pressing Send at the same moment, neither yet seeing the other's record: the answer goes once, under
-  // one id. With the db's lease, and without it (the page's fallback).
-  for (const [name, extra] of [['r3-two', {}], ['r3-two-nolease', { stub: { noLease: true } }]]) {
-    await dbFlow(name, FRESH_SEED, async ({ open, recs, at }) => {
-      const c = oneOf(); if (!c) return skipped.add('one-pick card for two fresh sends');
-      const A = await open();
-      await pickIn(A, c, firstOf(c)); await A.waitForTimeout(1300);
-      const B = await open();
-      // Each tab's send record takes a moment to land, so neither can see the other's before it would post.
-      await Promise.all([A, B].map(p => p.evaluate(() => { window.__slowQuery = 800; window.__lateSendRec = 1500; })));
-      await Promise.all([A.locator(SEND).click({ timeout: 3000 }), B.locator(SEND).click({ timeout: 3000 })]);
-      await A.waitForTimeout(7000);
-      const L = await log(A), posts = L.sent.filter(m => m.includes('[' + c.id + ']')), started = recs().filter(r => r.started);
-      expect(posts.length === 1 && !L.replies.length && started.length === 1, at('C3: two tabs pressing Send at once, neither yet seeing the other’s record, send the answer once, under one id (' + JSON.stringify({ posts: posts.length, sends: started.map(r => r.sub) }) + ')'));
-    }, null, extra);
-  }
+  // one id. (Without the db's lease nothing is sent at all: r4-nolease.)
+  await dbFlow('r3-two', FRESH_SEED, async ({ open, recs, at }) => {
+    const c = oneOf(); if (!c) return skipped.add('one-pick card for two fresh sends');
+    const A = await open();
+    await pickIn(A, c, firstOf(c)); await A.waitForTimeout(1300);
+    const B = await open();
+    // Each tab's send record takes a moment to land, so neither can see the other's before it would post.
+    await Promise.all([A, B].map(p => p.evaluate(() => { window.__slowQuery = 800; window.__lateSendRec = 1500; })));
+    await Promise.all([A.locator(SEND).click({ timeout: 3000 }), B.locator(SEND).click({ timeout: 3000 })]);
+    await A.waitForTimeout(7000);
+    const L = await log(A), posts = L.sent.filter(m => m.includes('[' + c.id + ']')), started = recs().filter(r => r.started);
+    expect(posts.length === 1 && !L.replies.length && started.length === 1, at('C3: two tabs pressing Send at once, neither yet seeing the other’s record, send the answer once, under one id (' + JSON.stringify({ posts: posts.length, sends: started.map(r => r.sub) }) + ')'));
+  });
   // Fresh reads only: a send whose reads come from this device's cache posts nothing.
   await dbFlow('r3-cached', FRESH_SEED, async ({ open, at }) => {
     const c = oneOf(); if (!c) return skipped.add('one-pick card for reads from the cache');
@@ -3551,8 +3549,10 @@ async function check() {
   const stN = (picks, more = {}) => ({ picks, verdict: '', note: '', notes: {}, useNote: false, kept: false, ...more });
   const hashOfN = (c, st) => answerHashN({ ...st, seen: { sig: c.sig || '' } });
   const entryN = (c, st, rev, more = {}) => ({ kind: 'answer', rev, hash: hashOfN(c, st), sig: c.sig || '', supersedes: [], state: st, card: snapN(c), ...more });
-  const msgN = (sub, cs, i = 0, n = 1) => 'Answers from Supersteward, ' + DATA.round.title + ' [' + DATA.round.id + '], send ' + sub + (n > 1 ? ', part ' + (i + 1) + ' of ' + n : '') + ':\n\n' + cs.map(c => '• ' + c.title + ' [' + c.id + ']\n  Picked: “…”').join('\n\n');
-  const sendN = (sub, parts, ents, more = {}) => ({ kind: 'send', v: 3, round: DATA.round.id, id: sub, by: 'v' + sub, at: T, total: parts.length, parts: parts.map((cs, i) => ({ text: msgN(sub, cs, i, parts.length), cards: cs.map(c => c.id) })), entries: ents, ...more });
+  const labelN = (c, id) => { const x = [...c.choices, ...c.options].find(o => o.id === id); return (x && (x.label || (x.text || '').trim().split('\n')[0].trim())) || id; };
+  // The comment a part posts, as the page words it: what the record holds has to be in it, or it counts for nothing.
+  const msgN = (sub, cs, i = 0, n = 1, ents = {}) => 'Answers from Supersteward, ' + DATA.round.title + ' [' + DATA.round.id + '], send ' + sub + (n > 1 ? ', part ' + (i + 1) + ' of ' + n : '') + ':\n\n' + cs.map(c => '• ' + c.title + ' [' + c.id + ']' + (ents[c.id] ? '\n  Picked: ' + ents[c.id].state.picks.map(x => '“' + labelN(c, x) + '”').join(', ') : '')).join('\n\n');
+  const sendN = (sub, parts, ents, more = {}) => ({ kind: 'send', v: 3, round: DATA.round.id, id: sub, by: 'v' + sub, at: T, total: parts.length, parts: parts.map((cs, i) => ({ text: msgN(sub, cs, i, parts.length, ents), cards: cs.map(c => c.id) })), entries: ents, ...more });
   const okN = (sub, i, thread, by = 'v' + sub) => ({ kind: 'ok', v: 3, round: DATA.round.id, send: sub, part: i, by, at: T + 1000 + i, thread, comment: 'c-' + sub + '-' + i });
   const draftN = (c, st, rev, more = {}) => { const { kept, ...s } = st; return { v: 3, round: DATA.round.id, card: c.id, ...s, seen: { sig: c.sig || '' }, rev, hash: hashOfN(c, st), by: 'seed', writes: { seed: rev }, updatedAt: T, ...more }; };
   const sendId = sub => DATA.round.id + '--send.' + sub;
@@ -3655,7 +3655,7 @@ async function check() {
         for (const [sub, pair, t, th] of two) {
           const ents = Object.fromEntries(pair.map(c => [c.id, entryN(c, stN([firstOf(c).id]), 1)]));
           for (const c of pair) answers[c.key] = v === 2 ? { v: 2, round: DATA.round.id, card: c.id, picks: [firstOf(c).id], notes: {}, note: '', rev: 1, hash: 'v2-' + c.id, updatedAt: T, seen: { sig: c.sig || '' }, by: 'seed', writes: { seed: 1 } } : draftN(c, stN([firstOf(c).id]), 1);
-          if (v === 2) answers[sendId(sub)] = { kind: 'send', v: 2, round: DATA.round.id, id: sub, by: 'v' + sub, at: t, status: 'pending', total: 2, postedParts: 1, thread: th, postedAt: [t], parts: pair.map((c, i) => ({ text: msgN(sub, [c], i, 2), cards: [c.id] })), cards: ents };
+          if (v === 2) answers[sendId(sub)] = { kind: 'send', v: 2, round: DATA.round.id, id: sub, by: 'v' + sub, at: t, status: 'pending', total: 2, postedParts: 1, thread: th, postedAt: [t], parts: pair.map((c, i) => ({ text: msgN(sub, [c], i, 2, ents), cards: [c.id] })), cards: ents };
           // Its confirmation's time moves with the send's: swapping the times swaps both, never only the creation time.
           else { answers[sendId(sub)] = sendN(sub, pair.map(c => [c]), ents, { at: t }); answers[sendId(sub) + '.0.ok.v' + sub] = { ...okN(sub, 0, th), at: t + 1000 }; }
         }
@@ -3665,10 +3665,10 @@ async function check() {
         await dbFlow('r3-clock', seedOf(v, flip), async ({ open }) => { const P = await open(); shown[v + (flip ? 'b' : 'a')] = [await barText(P), await whatList(P)]; });
       }
       const same = k => JSON.stringify(shown[k + 'a']) === JSON.stringify(shown[k + 'b']);
-      // Each shows the recovery itself: two that both lack it are not the same answer. Round 2's sends are offered
-      // afresh today (Codex round 3 §E.4: recognise or quarantine them), so theirs is open, not passed.
+      // Each shows the recovery itself: two that both lack it are not the same answer.
       const offers = k => !!shown[k] && /^1 of 2 parts sent\./.test(shown[k][0]) && /^What’s left: /.test(shown[k][1]);
-      knownOpen(offers('2a') && offers('2b'), 'r3-clock: §E.4: an unfinished send of round 2’s page is recovered (or held), never offered afresh (' + JSON.stringify([shown['2a'], shown['2b']]) + ')', 'round 4 cluster 4');
+      const held = k => !!shown[k] && !/ready/.test(shown[k][0]) && /may have|not sure|check/i.test(shown[k][0]);
+      expect(held('2a') && held('2b'), 'r3-clock: §E.4: an unfinished send of round 2’s page is held as one that may have gone, never offered afresh (' + JSON.stringify([shown['2a'], shown['2b']]) + ')');
       expect(offers('3a') && offers('3b') && same(2) && same(3) && shown['3a'][1] === 'What’s left: ' + cs[1].key,
         'r3-clock: B9: which unfinished send the bar offers to finish never depends on device clocks: the same sends with their times swapped offer the same (' + JSON.stringify(shown) + ')');
     } else if (runFlow('r3-clock')) skipped.add('four one-pick cards for unfinished sends');
@@ -4012,12 +4012,11 @@ async function check() {
       const e = (recs()[0] || { entries: {} }).entries[c.id], chat = (prog.entries[c.id] || [])[0], q = py('answered', d, '--db', exportDb(d), '--no-cost');
       expect(!!e && !!chat && e.supersedes.includes(chat.sub) && q.ok && !/Two different answers/.test(q.out), at('R7: a page that missed the answer Claude took from chat still replaces it by name (' + JSON.stringify({ supersedes: e && e.supersedes, chat: chat && chat.sub, two: /Two different answers/.test(q.out) }) + ')'));
       // With no draft in the db, an answer from chat that arrives live stands: never a withdrawal.
-      put('progress', 'now', { round: DATA.round.id, work: [], rounds: [], seq: 1 }); for (const r of recs()) dropDocs(r.sub); dropDoc(c.key);
+      put('progress', 'now', { round: DATA.round.id, work: [], rounds: [], seq: 1 }); for (const id of [...dbOf(dbNow).colls.get('answers').keys()]) if (id === c.key || /--(send|edit)\./.test(id)) dropDoc(id);
       const C = await open('bare=1'); put('progress', 'now', { ...prog, seq: prog.seq + 60000 }); await C.waitForTimeout(1500);
       const b = await barText(C), w = await foldWord(C, c);
       expect(!/withdrawn/.test(b) && w === 'Accepted in chat', at('R7: an answer from chat that reaches a page with no saved draft shows as accepted, never as a withdrawal to send (' + JSON.stringify({ b, w }) + ')'));
     } finally { rmSync(d, { recursive: true, force: true }); }
-    function dropDocs(sub) { for (const id of [...dbOf(dbNow).colls.get('answers').keys()]) if (id.includes('--send.' + sub)) dropDoc(id); }
     function dropDoc(id) { dbOp({ db: dbNow, op: 'delete', c: 'answers', id }); }
   });
   await dbFlow('r4-emptied', FRESH_SEED, async ({ open, put, at }) => {
@@ -4034,6 +4033,40 @@ async function check() {
       expect(!n && /Reload the page/.test(b), at('R7: a page whose cards Claude all took away posts none of them, and says to reload (' + JSON.stringify({ posts: n, b }) + ')'));
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
+  // R9–R12: what the records say, read by the rules supersteward.py reads them by (test_supersteward.py: Aligned). Each
+  // differs from the control, which says Sent, by one thing.
+  {
+    const c = oneOf(), S1 = 'saaaaaaaaaa', S2 = 'sbbbbbbbbbb';
+    const said = async (name, what, change, good, also = {}) => {
+      const st = stN([firstOf(c).id]), e = entryN(c, st, 1), rec = sendN(S1, [[c]], { [c.id]: e }), answers = { ...FRESH_SEED.answers, [c.key]: draftN(c, st, 1), [sendId(S1)]: rec, [sendId(S1) + '.0.ok.v' + S1]: okN(S1, 0, 't1') };
+      const more = change && change({ answers, rec, e, ok: answers[sendId(S1) + '.0.ok.v' + S1] });
+      await dbFlow(name, { ...FRESH_SEED, answers, ...also, ...(more || {}) }, async ({ open, at }) => { const P = await open(), got = { fold: await foldWord(P, c), bar: await barText(P), conflict: 0 }; await openCard(P, c); got.conflict = await P.locator(`${sel(c)} .conflict:visible`).count(); expect(good(got), at(what + ' (' + JSON.stringify(got) + ')')); });
+    };
+    const sent = g => /^Sent/.test(g.fold), not = g => !/^(Sent|Settled)/.test(g.fold);
+    if (!c) { if (runFlow('r4-records')) skipped.add('one-pick card for records that don’t add up'); } else {
+      const [x1, x2] = optsOf(c), swap = k => { for (const l of [k.options, k.choices]) for (const o of l) if (o.id === x1.id) o.label = 'SHIP NOW'; };
+      await said('r4-records', 'control: a send whose record adds up says Sent', null, sent);
+      await said('r4-records', 'R9: a comment that names another option than the record proves nothing', ({ rec, e }) => { rec.parts[0].text = msgN(S1, [c], 0, 1, { [c.id]: { ...e, state: stN([x2.id]) } }); }, not);
+      await said('r4-records', 'R9: a record whose copy of the card was relabelled proves nothing', ({ rec, e }) => { swap(e.card); rec.parts[0].text = rec.parts[0].text.replace('“' + labelN(c, x1.id) + '”', '“SHIP NOW”'); }, not);
+      await said('r4-records', 'R9: a confirmation that names no thread, and isn’t the reviewer’s own, confirms nothing', ({ ok }) => { ok.thread = null; delete ok.comment; }, not);
+      await said('r4-records', 'R9: a confirmation that doesn’t say when confirms nothing', ({ ok }) => { delete ok.at; }, not);
+      await said('r4-records', 'R10: an answer that says it replaces itself is not one', ({ e }) => { e.supersedes = [S1]; }, not);
+      const second = (answers, x, more) => { const e2 = entryN(c, stN([x.id]), 2, more); answers[sendId(S2)] = sendN(S2, [[c]], { [c.id]: e2 }); answers[sendId(S2) + '.0.ok.v' + S2] = okN(S2, 0, 't2'); };
+      await said('r4-heads', 'R10: two answers that each say they replace the other both stand, and the card asks which', ({ answers, e }) => { e.supersedes = [S2]; second(answers, x2, { supersedes: [S1] }); }, g => g.conflict > 0 && not(g));
+      await said('r4-either', 'R4: the same answer in two sends is settled by a reply to either', ({ answers, e }) => { second(answers, x1); answers[sendId(S2)].entries[c.id] = { ...entryN(c, stN([x1.id]), 1) }; return { progress: { now: { ...PROGRESS, updated: new Date().toISOString(), seq: (PROGRESS.seq || 0) + 60000, settled: { [c.id]: { sub: S1, part: 0, rev: 1, hash: e.hash } } } } }; }, g => /^Settled/.test(g.fold));
+      await said('r4-part', 'R11: a reply recorded for another part of the send settles nothing', ({ e }) => ({ progress: { now: { ...PROGRESS, updated: new Date().toISOString(), seq: (PROGRESS.seq || 0) + 60000, settled: { [c.id]: { sub: S1, part: 99, rev: 1, hash: e.hash } } } } }), sent);
+      await said('r4-round1cut', 'R12: a first-build send that posted no part, whatever a card’s flag says, sent nothing', ({ answers }) => { for (const k of Object.keys(answers)) if (k.includes('--send.')) delete answers[k]; answers[c.key] = { round: DATA.round.id, card: c.id, picks: [x1.id], verdict: '', note: '', notes: {}, updatedAt: T }; answers[sendId(S1)] = { kind: 'send', round: DATA.round.id, id: S1, at: T, status: 'cut', total: 2, posted: 0, cards: { [c.id]: { kind: 'answer', posted: true, state: stN([x1.id]) } } }; }, not);
+    }
+  }
+  // R12: an answer of 0.5 whose record can't show what was sent is never offered as an answer to take back.
+  {
+    const c = oneOf();
+    if (c) await dbFlow('r4-unknown', { answers: { ...FRESH_SEED.answers, [c.key]: { round: DATA.round.id, card: c.id, picks: [], note: '', notes: {}, sentAt: T } } }, async ({ open, at }) => {
+      const P = await open(), b = await barText(P), off = await sendOff(P);
+      expect(!/withdrawn/i.test(b) && off, at('R12: a record of 0.5 that says something was sent, and not what, offers no withdrawal (' + JSON.stringify({ b, off }) + ')'));
+    });
+    else if (runFlow('r4-unknown')) skipped.add('one-pick card for an unknown earlier answer');
+  }
   // ----- probes, on a page of their own: the reviewer's quoted words never formatted, and a save no redraw can stop -----
   if (!cards.length) skipped.add('card for the probes');
   else {

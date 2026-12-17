@@ -755,6 +755,15 @@ def card_sig(c):
     return hashlib.sha1(json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode('utf-8')).hexdigest()[:12]
 
 
+def snapshot_sig(shot):
+    """The signature of a card from an answer's copy of it (read_card): the copy holds all the signature is made of, so a
+    copy that was changed since no longer gives the signature the answer carries."""
+    try:
+        return card_sig({**shot, 'pick': shot['pick'] or None, 'options': [{'type': '', **o} for o in shot['options']]})
+    except (KeyError, TypeError, UnicodeEncodeError):
+        return None
+
+
 def card_snapshot(c):
     """A built card as the reviewer's page shows it (references/answers.md, the card snapshot): its signature, question,
     mode, Claude's pick, each option (a wording with its full text, a picture or film by its file and content hash), each
@@ -934,13 +943,16 @@ def decision_stats(d):
             continue
         st['rounds'] += 1
         answers = data.get('answers') if isinstance(data.get('answers'), dict) else {}
-        for c in data.get('cards') or []:
-            if not isinstance(c, dict) or not c.get('id'):
-                continue
+        # The cards asked then: those the file lists, and any answered card that has since gone from the round.
+        cards = [c for c in data.get('cards') or [] if isinstance(c, dict) and c.get('id')]
+        listed = {c['id'] for c in cards}
+        cards += [{'id': k, **(x['card'] if isinstance(x.get('card'), dict) else {})} for k, x in answers.items() if isinstance(x, dict) and k not in listed]
+        for c in cards:
             seen.setdefault(c['id'], {'title': str(c.get('title') or c['id']), 'rounds': 0})['rounds'] += 1
             a = answers.get(c['id']) if isinstance(answers.get(c['id']), dict) else {}
             shot = a['card'] if isinstance(a.get('card'), dict) else None
-            c = {**c, 'mode': shot.get('mode'), 'pick': shot.get('pick')} if shot and shot.get('mode') in MODES else c
+            c = {**c, 'mode': shot.get('mode'), 'pick': shot.get('pick')} if shot and shot.get('mode') in MODES \
+                else {**c, 'pick': None} if a else c   # an answer with no copy of its card: what Claude suggested then is unknown
             if c.get('mode', 'one') == 'none':
                 continue
             st['asked'] += 1
@@ -1144,9 +1156,11 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
     weekly = costs.get('weekly') if isinstance(costs.get('weekly'), dict) else None
     updated = dt.datetime.now().astimezone().isoformat(timespec='seconds')
     entries, settled, _, _ = answer_marks(d, rnd['id'], card_ids)
+    # published: sigs say how the cards were published, so none of them means every card went, not that nobody knows.
+    published = sigs is not None or read_published(d).get('round') == rnd['id']
     return {'seq': next_seq(d), 'updated': updated, 'round': rnd['id'], 'rounds': rounds[-ROUNDS_MAX:], 'order': round_order(costs, rnd),
             'totals': {'work': len(logged), 'rounds': len(rounds)}, 'work': items, 'weekly': weekly, 'budgets': cfg['budgets'], 'decisions': decision_stats(d), 'entries': entries,
-            'settled': settled, 'sigs': published_sigs(d, rnd['id']) if sigs is None else sigs, 'note': str(costs.get('note') or '')}
+            'settled': settled, 'sigs': published_sigs(d, rnd['id']) if sigs is None else sigs, 'published': published, 'note': str(costs.get('note') or '')}
 
 
 def send_time(v):
@@ -1655,6 +1669,16 @@ def clean_state(st, use_note=None):
             'kept': st.get('kept') is True}
 
 
+def whole(x):
+    """Text with any half of a surrogate pair on its own (which no file or terminal can hold) as the replacement mark, all
+    through a record. Its fingerprint is checked first, from the text as it came."""
+    if isinstance(x, str):
+        return LONE.sub('\ufffd', x)
+    if isinstance(x, dict):
+        return {whole(k): whole(v) for k, v in x.items()}
+    return [whole(v) for v in x] if isinstance(x, list) else x
+
+
 def read_state(x):
     """An answer's state as a record holds it: (the state, or None and why)."""
     if not isinstance(x, dict):
@@ -1714,7 +1738,7 @@ def option_label(o):
     if o.get('label'):
         return o['label']
     if o.get('type') == 'text':
-        line = next((x.strip() for x in str(o.get('text') or '').splitlines() if x.strip()), '')
+        line = str(o.get('text') or '').strip().split('\n')[0].strip()      # as the page splits it, and no finer
         if line:
             return line
     return o['id']
@@ -1828,7 +1852,37 @@ def read_was(was):
             'state': clean_state(was.get('state')), 'card': read_card(was.get('card'))}
 
 
-def read_entry(e, v):
+def says(text):
+    """A comment's words without their spacing, as the two sides compare them: the marks the page leaves out, the line
+    breaks, and where a long answer was cut don't count."""
+    t = re.sub('[\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]', '', str(text))
+    t = re.sub('[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]', ' ', t)
+    return re.sub(r'[\s\ufeff]+|\(continued\)', '', t)
+
+
+def comment_says(parts):
+    """All of a send's comments as one text: each without its first line (the send it belongs to) and the line that says
+    more parts follow."""
+    tail = re.compile(r'\n\n\((?:Part 2 follows|Parts 2 to [0-9]+ follow) in this thread\.\)\s*\Z')
+    return says(''.join(tail.sub('', p['text']).split('\n\n', 1)[-1] for p in parts))
+
+
+def unsaid(cid, e, text):
+    """What a send's record holds for a card that its comments don't say, or ''. Only the answer itself is looked for (the
+    card, what was picked, the reviewer's words), never the wording around it, which may change between versions."""
+    st, card = e['state'], e['card']
+    want = [('the card', f'[{cid}]')]
+    if e['kind'] != 'withdrawn':
+        if st['verdict']:
+            want.append(('its answer', 'None of these' if st['verdict'] == 'none' else 'Decide later'))
+        want += [('the option it picks', f'“{pick_label(card, x).strip()}”') for x in st['picks']]
+    if st['note']:
+        want.append(('its note', st['note']))
+    want += [('a note on an option', t) for t in st['notes'].values()]
+    return next((what for what, t in want if says(t) not in text), '')
+
+
+def read_entry(e, v, sub='', published=None):
     """One card's answer in a send record (v3, or an earlier 0.6 build's v2), or why it can't be used. Its fingerprint
     is worked out again from what it holds: in v3 it must be the one the record gives."""
     if not isinstance(e, dict):
@@ -1848,26 +1902,30 @@ def read_entry(e, v):
         return 'its supersedes is not a list of send ids'
     if res is not None and not (isinstance(res, list) and all(isinstance(x, str) and x for x in res)):
         return 'its resolves is not a list of send ids'
+    if sub and sub in [*sup, *(res or [])]:
+        return 'it says it replaces itself'
     st, why = read_state(e.get('state'))
     if why:
         return why
     card = read_card(e.get('card'), sig)
     if card is None:
         return 'it keeps no copy of the card'
-    if v == 3 and card['sig'] != sig:
+    if v == 3 and (not isinstance(e['card'].get('sig'), str) or card['sig'] != sig):
         return "its card's signature is not the answer's"
+    if v == 3 and snapshot_sig(card) != sig and read_card((published or {}).get(sig)) != card:
+        return 'its copy of the card is not the card it was signed for'
     h = state_hash(e['state'], sig)
     if v == 3 and e['hash'] != h:
         return 'its hash is not the answer it holds'
     why = fit_problem(card, st) or kind_problem(kind, card, st, sup)
     if why:
         return why
-    out = {'kind': kind, 'rev': e['rev'], 'hash': h, 'sig': sig, 'supersedes': list(dict.fromkeys(sup)), 'state': st, 'card': card}
+    out = {'kind': kind, 'rev': e['rev'], 'hash': h, 'sig': sig, 'supersedes': list(dict.fromkeys(sup)), 'state': whole(st), 'card': whole(card)}
     if res:
         out['resolves'] = list(dict.fromkeys(res))
     was = read_was(e.get('was'))
     if was:
-        out['was'] = was
+        out['was'] = whole(was)
     return out
 
 
@@ -1918,7 +1976,7 @@ def part_map(parts, cards, total, words):
     return part_of, ''
 
 
-def read_send(data, sub, flat, v):
+def read_send(data, sub, flat, v, published=None):
     """A send record (v3, or v2 from an earlier 0.6 build): (its parts and answers, or None and why)."""
     if not flat and data.get('id') != sub:
         return None, f'its id ({one_line(data.get("id")) if data.get("id") is not None else "none"}) is not the one in its name'
@@ -1946,11 +2004,17 @@ def read_send(data, sub, flat, v):
         return None, why
     entries = {}
     for cid, e in cards.items():
-        x = read_entry(e, v)
+        x = read_entry(e, v, sub, (published or {}).get(cid))
         if isinstance(x, str):
             return None, f'card {one_line(cid)}: {x}'
         x['part'] = part_of[cid]
         entries[cid] = x
+    if v == 3:
+        text = comment_says(whole(data['parts']))
+        for cid, x in entries.items():
+            missing = unsaid(cid, x, text)
+            if missing:
+                return None, f'card {one_line(cid)}: its comment does not say {missing} as the record holds it'
     return {'total': total, 'parts': [list(p['cards']) for p in data['parts']], 'entries': entries}, ''
 
 
@@ -2017,6 +2081,8 @@ def mark_problem(kind, data, rid, sub, i, visit):
         return 'its state is not out or failed'
     if kind == 'ok':
         thread, comment, reviewer = data.get('thread'), data.get('comment'), data.get('reviewer')
+        if not send_time(data.get('at')):
+            return 'it does not say when'
         if thread is not None and not (isinstance(thread, str) and thread):
             return 'its thread is not a thread id'
         if comment is not None and not (isinstance(comment, str) and comment):
@@ -2025,32 +2091,49 @@ def mark_problem(kind, data, rid, sub, i, visit):
             return 'its reviewer mark is not true or false'
         if reviewer is True and (thread is not None or comment is not None):
             return "it is the reviewer's confirmation, yet names a thread or a comment"
+        if reviewer is not True and thread is None:
+            return 'it names no thread, and is not the reviewer\'s own'
     return ''
 
 
-def read_records(docs, rid):
+def read_records(docs, rid, cards=(), published=None):
     """This round's records in a copy of the db, each checked: the drafts by card; each send, with what its attempts,
     confirmations and drops say of every part; older pages' sends; and every record that doesn't add up, with why. The
     page's lease, and records of a kind this version doesn't know, are left alone."""
-    out = {'drafts': {}, 'sends': {}, 'older': {}, 'rejected': [], 'mine': 0}
+    out = {'drafts': {}, 'edits': {}, 'sends': {}, 'older': {}, 'rejected': [], 'mine': 0}
     sends, known, marks = {}, set(), {'try': {}, 'ok': {}, 'drop': {}}
     for name, data, flat in docs:
         kind = data.get('kind')
-        nround = name.split('--', 1)[0] if '--' in name else None
+        # Whose record it is: the round it says, with that round's exact name before its own. A round's id may hold "--",
+        # so "r--4--x" is r's card "4--x" or r--4's card "x": the record says which, else only a card r has counts.
         dround = data.get('round') if isinstance(data.get('round'), str) else None
-        if rid not in (nround, dround):
+        named = name.startswith(rid + '--')
+        rest = name[len(rid) + 2:] if named else ''
+        if not named and dround != rid or named and dround not in (None, rid) and name.startswith(dround + '--'):
             continue                                   # another round's
+        if named and dround is None and '--' in rest.split('.')[0].replace('--send', '') and rest not in cards and not rest.startswith(('send.', 'lease.')):
+            continue                                   # a longer round id's, as far as anyone can tell
         out['mine'] += 1
+        if kind == 'edit':
+            edit = read_edit(name, data, rid)
+            if edit:
+                out['edits'].setdefault(edit[0], []).append(edit[1])
+            continue
         if name.endswith('--lease.send') or kind == 'lease' or (kind is not None and kind not in RECORD_KINDS):
             continue                                   # the page's lease while it posts, or a kind this version doesn't know
         if kind is None:
-            cid = name[len(rid) + 2:] if name.startswith(rid + '--') else data.get('card')
-            if ('picks' in data or 'note' in data or 'notes' in data) and isinstance(cid, str) and ID.match(cid):
-                out['drafts'][cid] = (name, data, flat)
+            if not ('picks' in data or 'note' in data or 'notes' in data):
+                continue
+            if not named or dround not in (None, rid):
+                out['rejected'].append((name, f'its name is not for round {one_line(dround)}, which it says it is for'))
+            elif data.get('card') not in (None, rest) or data.get('v') == 3 and (dround is None or data.get('card') is None):
+                out['rejected'].append((name, 'it does not name the round and the card its own name does'))
+            elif ID.match(rest):
+                out['drafts'][rest] = (name, data, flat)
             continue
         got = record_name(name, rid, kind)
-        if nround is not None and dround is not None and nround != dround:
-            out['rejected'].append((name, f'its name is for round {one_line(nround)}, but it says round {one_line(dround)}'))
+        if not named or dround not in (None, rid):
+            out['rejected'].append((name, f'its name is not for round {one_line(dround)}, which it says it is for'))
             if got and kind == 'send':
                 known.add(got[0])
             continue
@@ -2061,24 +2144,19 @@ def read_records(docs, rid):
             sends[got[0]] = (name, data, flat)
         else:
             marks[kind].setdefault(got[0], []).append((name, data) + got[1:])
-    v3 = {}
+    v3, v2 = {}, {}
     for sub, (name, data, flat) in sorted(sends.items()):
         v = data.get('v')
         if v == 3 and data.get('round') != rid:
             out['rejected'].append((name, 'it names no round'))
         elif v in (2, 3):
-            got, why = read_send(data, sub, flat, v)
+            got, why = read_send(data, sub, flat, v, published)
             if why:
                 out['rejected'].append((name, why))
             elif v == 3:
                 v3[sub] = (name, data, got)
             else:
-                posted, status = data['postedParts'], data['status']
-                out['sends'][sub] = {'id': sub, 'source': 'page', 'at': send_time(data.get('at')), 'thread': data['thread'] if posted else None,
-                                     'threads': [data['thread']] if posted else [], 'total': got['total'], 'started': True,
-                                     'parts': [{'cards': ids, 'state': 'confirmed' if i < posted else 'dropped' if status == 'dropped' else 'unknown'}
-                                               for i, ids in enumerate(got['parts'])],
-                                     'cards': {cid: e for cid, e in got['entries'].items() if e['part'] < posted}}
+                v2[sub] = (name, data, got)
         elif v is None:
             got, why = read_first_build(data, sub)
             if why:
@@ -2094,14 +2172,24 @@ def read_records(docs, rid):
                 why = mark_problem(kind, data, rid, sub, i, visit)
                 if not why and sub not in sends and sub not in known:
                     why = "its send record isn't in this copy of the records, so it says nothing"
-                elif not why and sub not in v3:
-                    continue                           # its send doesn't add up (said above), or is one that kept its own count
-                elif not why and i is not None and i >= v3[sub][2]['total']:
+                elif not why and sub not in v3 and sub not in v2:
+                    continue                           # its send doesn't add up (said above)
+                elif not why and i is not None and i >= (v3.get(sub) or v2[sub])[2]['total']:
                     why = f'it is for part {i + 1}, which its send does not have'
                 if why:
                     out['rejected'].append((name, why))
                 else:
                     valid[kind].setdefault(sub, []).append((name, data, i))
+    # A send of the round 2 page kept its own count. One it left unfinished stays unknown until the reviewer says, on
+    # today's page, that a part is there, or drops the rest.
+    for sub, (name, data, got) in v2.items():
+        posted, there = data['postedParts'], {i for _, _, i in valid['ok'].get(sub, [])}
+        dropped = data['status'] == 'dropped' or bool(valid['drop'].get(sub))
+        states = ['confirmed' if i < posted or i in there else 'dropped' if dropped else 'unknown' for i in range(got['total'])]
+        out['sends'][sub] = {'id': sub, 'source': 'page', 'at': send_time(data.get('at')), 'thread': data['thread'] if posted else None,
+                             'threads': [data['thread']] if posted else [], 'total': got['total'], 'started': True,
+                             'parts': [{'cards': ids, 'state': states[i]} for i, ids in enumerate(got['parts'])],
+                             'cards': {cid: e for cid, e in got['entries'].items() if states[e['part']] == 'confirmed'}}
     for sub, (name, data, got) in v3.items():
         n = got['total']
         confirmed, out_, threads = [False] * n, [False] * n, [[] for _ in range(n)]
@@ -2113,15 +2201,40 @@ def read_records(docs, rid):
             out_[i] = out_[i] or d['state'] == 'out'
         dropped = bool(valid['drop'].get(sub))
         part_thread = [min(t)[1] if t else None for t in threads]      # the confirmation whose name sorts first
+        went = [min((send_time(d.get('at')) for _, d, j in valid['ok'].get(sub, []) if j == i and send_time(d.get('at'))), default=0) for i in range(n)]
         out['sends'][sub] = {
             'id': sub, 'source': 'page', 'at': send_time(data.get('at')),
             'thread': next((part_thread[i] for i in range(n) if part_thread[i]), None),
             'threads': sorted({t for ts in threads for _, t in ts}), 'total': n,
             'started': any(confirmed) or any(out_) or dropped,
-            'parts': [{'cards': ids, 'state': 'confirmed' if confirmed[i] else 'dropped' if dropped else 'uncertain' if out_[i] else 'unsent'}
+            'parts': [{'cards': ids, 'state': 'confirmed' if confirmed[i] else 'dropped' if dropped else 'uncertain' if out_[i] else 'unsent',
+                       **({'at': went[i]} if went[i] else {})}
                       for i, ids in enumerate(got['parts'])],
             'cards': {cid: e for cid, e in got['entries'].items() if confirmed[e['part']]}}
     return out
+
+
+def saves_of(doc):
+    w = doc.get('writes')
+    return {k: n for k, n in w.items() if isinstance(k, str) and isint(n)} if isinstance(w, dict) else {}
+
+
+def read_edit(name, data, rid):
+    """One save of a draft, as the page records it beside the draft (written once, before the draft is): (card, {by, n,
+    writes}), or None. The page joins into a draft every save it doesn't hold; until it has, the draft isn't the whole
+    of what the reviewer said."""
+    cid, by, n, writes = data.get('card'), data.get('by'), data.get('n'), saves_of(data)
+    if data.get('v') != 3 or data.get('round') != rid or not (isinstance(cid, str) and isinstance(by, str) and isint(n) and writes.get(by) == n) \
+            or name != f'{rid}--edit.{cid}.{by}.{n}':
+        return None
+    return cid, {'by': by, 'n': n, 'writes': writes}
+
+
+def missing_saves(doc, edits):
+    """The saves a card's draft doesn't hold, leaving out those a later save already took in."""
+    holds = lambda w, e: w.get(e['by'], 0) >= e['n']
+    mine = saves_of(doc or {})
+    return [e for e in edits if not holds(mine, e) and not any(x is not e and holds(x['writes'], e) for x in edits)]
 
 
 def legacy_sent(doc, flat):
@@ -2154,7 +2267,7 @@ def stamp(ms):
 
 def visible(t):
     """Text with control characters shown as escapes, never sent to the terminal (a joiner inside an emoji stays)."""
-    return ''.join(ch if ch == '‍' or unicodedata.category(ch) not in ('Cc', 'Cf') else f'\\u{ord(ch):04x}' for ch in t)
+    return ''.join(ch if ch == '‍' or unicodedata.category(ch) not in ('Cc', 'Cf', 'Cs') else f'\\u{ord(ch):04x}' for ch in t)
 
 
 def one_line(t):
@@ -2186,6 +2299,15 @@ def answer_words(card, st):
     if st['notes']:
         return 'notes on options'
     return 'nothing'
+
+
+def full_words(card, st):
+    """The same with every note: two answers with one pick can differ only in what their notes ask for."""
+    out = [answer_words(card, st)]
+    if st['note'] and (st['picks'] or st['verdict'] or len(st['note'].split()) > 12):
+        out.append('with the note “' + one_line(st['note']) + '”')
+    out += [f'on “{one_line(note_label(card, k))}”: “{one_line(t)}”' for k, t in st['notes'].items()]
+    return ', '.join(out)
 
 
 def answer_lines(e, card, today=False):
@@ -2264,23 +2386,41 @@ def sub_status(sub):
     return 'uncertain' if 'uncertain' in states or 'unknown' in states else 'cut'
 
 
-def heads_of(entries):
-    """A card's current answers: the entries no other entry replaces. Each names those it replaces in supersedes; any
-    page or chat answer replaces every older page's; among older pages' only, the later by (time, send id) replaces the
-    earlier. More than one with different hashes is a conflict."""
-    gone = set()
+def replaced_by(entries):
+    """Which sends each answer to a card replaces (send id: ids), by the rule page.js follows too (replacedBy). An answer
+    replaces the ones it names in supersedes. Where those say two different things, only the reviewer's choice settles
+    it: the answer must also name every one of them in resolves, or it replaces none of them. Answers that replace each
+    other in a circle replace nothing there."""
+    by = {s['id']: e for s, e in entries}
+    out = {}
     for s, e in entries:
-        gone.update(x for x in e.get('supersedes') or [] if x != s['id'])
-    old = [(s, e) for s, e in entries if s['source'] == 'legacy']
-    if any(s['source'] != 'legacy' for s, e in entries):
-        gone.update(s['id'] for s, e in old)
-    elif old:
-        last = max(old, key=lambda x: (x[0].get('at') or 0, x[0]['id']))[0]
-        gone.update(s['id'] for s, e in old if s is not last)
-    heads = [(s, e) for s, e in entries if s['id'] not in gone]
-    if not heads:                    # sends that replace each other in a circle: none stands above the rest
-        heads = [(s, e) for s, e in entries if s['source'] != 'legacy'] or list(entries)
-    return sorted(heads, key=lambda x: x[0]['id'])
+        names = {x for x in e.get('supersedes') or [] if x in by and x != s['id']}
+        if len({by[x]['hash'] for x in names}) > 1 and not names <= set(e.get('resolves') or []):
+            names = set()
+        out[s['id']] = names
+
+    def reaches(a, b):
+        seen, todo = set(), [a]
+        while todo:
+            x = todo.pop()
+            if x == b:
+                return True
+            if x not in seen:
+                seen.add(x)
+                todo.extend(out.get(x, ()))
+        return False
+    return {a: {b for b in names if not reaches(b, a)} for a, names in out.items()}
+
+
+def heads_of(entries):
+    """A card's current answers: the entries no other entry replaces (replaced_by). Any page or chat answer replaces every
+    older page's; among older pages' only, the later by (time, send id) replaces the earlier. More than one with
+    different hashes is a conflict."""
+    new = [(s, e) for s, e in entries if s['source'] != 'legacy']
+    if not new:
+        return [max(entries, key=lambda x: (x[0].get('at') or 0, x[0]['id']))] if entries else []
+    gone = {x for names in replaced_by(new).values() for x in names}
+    return sorted(((s, e) for s, e in new if s['id'] not in gone), key=lambda x: x[0]['id'])
 
 
 def latest_of(heads):
@@ -2295,15 +2435,14 @@ def settled_of(heads):
     """{sub, part, rev, hash} while Claude's reply to the send holding the card's latest answer is for exactly that
     answer; never for Decide later, and never while two different answers stand."""
     top = latest_of(heads)
-    if not top:
+    if not top or top[1]['kind'] == 'later':
         return None
-    s, e = top
-    r = e.get('reply')
-    if e['kind'] == 'later' or not (isinstance(r, dict) and r.get('status') in ('replied', 'resolved')):
-        return None
-    if (r.get('part'), r.get('rev'), r.get('hash')) != (e.get('part'), e['rev'], e['hash']):
-        return None
-    return {'sub': s['id'], 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash']}
+    # The same answer may stand in two sends (two tabs): a reply to either settles it.
+    for s, e in [top] + [x for x in heads if x is not top]:
+        r = e.get('reply')
+        if isinstance(r, dict) and r.get('status') in ('replied', 'resolved') and (r.get('part'), r.get('rev'), r.get('hash')) == (e.get('part'), e['rev'], e['hash']):
+            return {'sub': s['id'], 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash']}
+    return None
 
 
 def picked_item(card, oid):
@@ -2394,7 +2533,8 @@ def archived_subs(data):
         sub = {'id': s['id'], 'source': s['source'], 'at': at, 'time': s['time'] if isinstance(s.get('time'), str) else stamp(at),
                'thread': s['thread'] if isinstance(s.get('thread'), str) and s['thread'] else None, 'cards': cards}
         if s['source'] == 'page':
-            parts = [{'cards': [c for c in x['cards'] if isinstance(c, str)], 'state': x['state']} for x in s.get('parts') or []
+            parts = [{'cards': [c for c in x['cards'] if isinstance(c, str)], 'state': x['state'],
+                      **({'at': send_time(x['at'])} if send_time(x.get('at')) else {})} for x in s.get('parts') or []
                      if isinstance(x, dict) and isinstance(x.get('cards'), list) and x.get('state') in PART_RANK]
             sub.update(threads=[t for t in s.get('threads') or [] if isinstance(t, str) and t], parts=parts,
                        total=len(parts) or (s['total'] if isint(s.get('total')) else 1))
@@ -2543,6 +2683,7 @@ def draft_news(name, doc, heads, chat=False, pub_sig=None, pub_card=None):
         return 'empty', ''
     e = {'kind': kind, 'rev': doc['rev'], 'hash': h, 'sig': sig, 'supersedes': sorted(s['id'] for s, x in heads), 'state': st,
          'card': card, 'part': None}
+    e['state'] = whole(e['state'])
     if split:
         e['resolves'] = split
     if heads:
@@ -2565,6 +2706,12 @@ def entries_by_card(subs):
     return per
 
 
+def went_at(s, e):
+    """When Comments took an answer: the time its own part was confirmed, else its send's."""
+    parts, i = s.get('parts') or [], e.get('part')
+    return (parts[i].get('at') if isint(i) and 0 <= i < len(parts) else 0) or s.get('at') or 0
+
+
 def answer_marks(d, rid, card_ids=None):
     """From rounds/<round>-answered.json, for the page: every answer Claude knows for each card (sent, accepted in chat,
     or sent from an older page), with what it replaced; the cards whose latest answer Claude replied to or resolved; and
@@ -2585,7 +2732,7 @@ def answer_marks(d, rid, card_ids=None):
             continue
         entries[cid] = []
         for s, e in sorted(items, key=lambda x: (x[0]['at'] or 0, x[0]['id'])):
-            x = {'sub': s['id'], 'source': s['source'], 'rev': e['rev'], 'hash': e['hash'], 'kind': e['kind'], 'at': s['at'] or 0,
+            x = {'sub': s['id'], 'source': s['source'], 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash'], 'kind': e['kind'], 'at': went_at(s, e),
                  'supersedes': list(e['supersedes']), 'state': {k: e['state'][k] for k in ('picks', 'verdict', 'note', 'notes', 'useNote', 'kept')}}
             if e.get('resolves'):
                 x['resolves'] = list(e['resolves'])
@@ -2622,11 +2769,12 @@ def cmd_answered(a):
     docs, nonempty = db_docs(a.db)
     if nonempty and not docs:
         die('found no answer records in that file; save the db_query result for collection "answers" as it came, and try again. Nothing was changed.')
-    got = read_records(docs, rid)
+    pub = read_published(d)
+    pub_cards = (pub.get('cards') or {}) if pub.get('round') == rid else {}
+    got = read_records(docs, rid, by_id, pub_cards)
     drafts = got['drafts']
     if docs and not got['mine']:
         die(f'none of those records are for {rid} ({title}); check the round, or query the db with round == "{rid}". Nothing was changed.')
-    pub = read_published(d)
     if a.use_drafts and not (pub.get('round') == rid and pub.get('cards') is not None):
         die(f'there is no record of the cards as published for {rid}, so their saved answers can\'t be read as they saw them: '
             f'after the next publish run supersteward.py published {a.dir} (it keeps each card as published), then run this again. '
@@ -2649,6 +2797,8 @@ def cmd_answered(a):
                 for x, y in zip(old['parts'], g['parts']):
                     if PART_RANK[y['state']] > PART_RANK[x['state']]:
                         x['state'] = y['state']
+                    if y.get('at') and not x.get('at'):
+                        x['at'] = y['at']
             elif not old.get('parts'):
                 old['parts'], old['total'] = g['parts'], g['total']
             old['threads'] = sorted(set(old.get('threads') or []) | set(g.get('threads') or []))
@@ -2662,9 +2812,21 @@ def cmd_answered(a):
             old['waiting'] = sorted((set(old.get('waiting') or []) | set(g.get('waiting') or [])) - set(old['cards']))
         old['status'] = sub_status(old)
 
+    def another(sid, g):
+        """Whether a send read now isn't the one read before under its id: a send is written once, so its answers never change."""
+        old = subs.get(sid)
+        if not old:
+            return False
+        what = lambda e: (e['kind'], e['rev'], e['hash'], e['sig'], e.get('part'), sorted(e['supersedes']))
+        both = [(old['cards'][cid], e) for cid, e in g['cards'].items() if cid in old['cards']]
+        return old['source'] != g['source'] or any(what(x) != what(y) for x, y in both if not x.get('loose') and not y.get('loose')) \
+            or bool(old.get('parts')) and [x['cards'] for x in old['parts']] != [x['cards'] for x in g['parts']]
+
     unconfirmed = []
     for sid, g in sorted(got['sends'].items()):
-        if g['cards'] or sid in subs:
+        if another(sid, g):
+            got['rejected'].append((f'{rid}--send.{sid}', 'it is not the send read before under this id, which stands as it was'))
+        elif g['cards'] or sid in subs:
             take(g)
         else:
             unconfirmed.append(g)
@@ -2688,16 +2850,20 @@ def cmd_answered(a):
     # Drafts: never answers. Only when the reviewer says in chat to use their saved answers do they become a record of
     # their own, from the chat, read against the cards as published; the page then shows them as accepted in chat.
     pub_sigs = published_sigs(d, rid)
-    pub_cards = (pub.get('cards') or {}) if pub.get('round') == rid else {}
     news = {}
     for cid in in_order(drafts):
         name, doc, flat = drafts[cid]
         ps = pub_sigs.get(cid)
         news[cid] = draft_news(name, doc, heads.get(cid, []), a.use_drafts, ps, (pub_cards.get(cid) or {}).get(ps) if ps else None)
+        if missing_saves(doc, got['edits'].get(cid, [])) and news[cid][0] not in ('inconsistent', 'conflict'):
+            news[cid] = ('joining', "another tab or device saved an edit this draft doesn't hold yet: ask them to open the page, which "
+                                    'shows both, and choose')
         if news[cid][0] == 'stop':
             die(f'published.json keeps no copy of card {cid} as published (signature {news[cid][1]}), so its saved answer can\'t be '
                 f'read as the reviewer saw it. Publish the page again and run supersteward.py published {a.dir}, then run this '
                 'again. Nothing was changed.')
+    for cid in in_order(set(got['edits']) - set(drafts)):
+        news[cid] = ('joining', 'an edit was saved and its draft was not: ask them to open the page, which saves it')
     waiting_drafts = [] if a.use_drafts else [cid for cid, (k, x) in news.items() if k not in ('same', 'empty', 'older')]
     skipped = [(cid, x) for cid, (k, x) in news.items() if k not in ('new', 'same', 'empty')]
     made = None
@@ -2801,7 +2967,7 @@ def cmd_answered(a):
             answers[cid] = saved_answer(top[0], top[1], view(cid, top[1]), [s['id'] for s, e in heads[cid] if s is not top[0]])
         else:
             conflicts[cid] = heads[cid]
-            answers[cid] = {'kind': 'conflict', 'conflict': [{'send': s['id'], 'answer': answer_words(view(cid, e), e['state'])}
+            answers[cid] = {'kind': 'conflict', 'conflict': [{'send': s['id'], 'answer': full_words(view(cid, e), e['state'])}
                                                              for s, e in heads[cid]]}
     for cid, sm in summaries.items():
         cur = answers.get(cid) or {}
@@ -2860,7 +3026,7 @@ def cmd_answered(a):
     if conflicts:
         digest.append("Two different answers, so don't act on these cards yet: ask the reviewer which one stands.\n" + '\n'.join(
             f'  • {one_line(view(cid, hs[0][1])["title"] or cid)} [{cid}]: '
-            + '; '.join(f'send {one_line(s["id"])}: {answer_words(view(cid, e), e["state"])}' for s, e in hs) for cid, hs in conflicts.items()))
+            + '; '.join(f'send {one_line(s["id"])}: {full_words(view(cid, e), e["state"])}' for s, e in hs) for cid, hs in conflicts.items()))
     digest.extend(report())
 
     # Save what was read: the round, every send that arrived (only ever more of it) and each card's latest answer.
