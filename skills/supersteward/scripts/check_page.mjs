@@ -3807,7 +3807,8 @@ async function check() {
       await look(B); await B.waitForTimeout(1200);
       const box = ((await B.locator(`${sel(c)} .conflict`).textContent().catch(() => '')) || '');
       expect(box.includes('“' + was + '”') && box.includes('“' + (x1.label || x1.id) + '”') && !box.includes('Ship it now') && !/ready/.test(await barText(B)), at('R1: the new page shows both answers, each in the words it was given for, and sends neither until the reviewer chooses (' + JSON.stringify(box.slice(0, 200)) + ')'));
-      await B.click(`${sel(c)} .conflict [data-side="other"]`).catch(() => {}); await B.waitForTimeout(1300);
+      const inPlace = ((await B.locator(`${sel(c)} .conflict .cfx p`).first().textContent().catch(() => '')) || '').includes('“' + was + '”');     // whichever side holds the old card's answer
+      await B.click(`${sel(c)} .conflict [data-side="${inPlace ? 'this' : 'other'}"]`).catch(() => {}); await B.waitForTimeout(1300);
       const b2 = await barText(B), chg = await B.locator(`${sel(c)} .changed`).isVisible().catch(() => false);
       expect(chg && !/ready/.test(b2), at('R1: choosing the answer given on the old card never signs it for the new one: the card says what changed and waits (' + JSON.stringify(b2) + ')'));
       // A page that does hear of the change stops taking answers on the card that changed, and says so.

@@ -221,7 +221,10 @@
   let ready = false;
   // Signed out (no db for this viewer): the page is for reading only, and says how to answer (A1).
   let viewOnly = false;
-  const canEdit = () => ready && !viewOnly && canWrite;
+  // Cards Claude changed (or took away) in a round published since this page was opened: this page shows them as they
+  // were, so it takes no more answers on them; what was already typed still saves, for the card as it was shown.
+  const behind = new Set();
+  const canEdit = key => ready && !viewOnly && canWrite && !behind.has(key);
 
   // ---------- small things ----------
   const toastEl = $('#toast'); let toastTimer = 0, toastUndo = null, toastAt = 0, toastMin = 0, toastHeld = false;
@@ -431,7 +434,7 @@
   const pickMark = (c, on) => (c.mode === 'many' ? (on ? 'box-on' : 'box') : (on ? 'picked' : 'pick'));
   const pickInner = (c, on) => gl(pickMark(c, on)) + '<span>' + (on ? 'Picked' : 'Pick') + '</span>';
   const pickBtn = (c, o, on) => '<button type="button" class="btn small" data-act="pick" role="' + pickRole(c) + '" aria-checked="' + on + '" aria-label="' + esc('Pick ' + optName(c, o)) + '"' + stop(c, o.id)
-    + (canEdit() ? '' : ' disabled') + '>' + pickInner(c, on) + '</button>';
+    + (canEdit(c.key) ? '' : ' disabled') + '>' + pickInner(c, on) + '</button>';
   // The Tab stop moves to the radio given (the arrow keys), else to the chosen one, else stays where it was.
   const rove = (group, to) => {
     const rs = $$('[role="radio"]', group); if (!rs.length) return;
@@ -491,7 +494,7 @@
   // fills; Decide later sits on a deeper fill with its glyph filled. Each comes with Undo.
   const VERDICT = { none: 'None of these', later: 'Decide later' };
   const verdictBtn = (v, s, k) => {
-    const on = s.verdict === v, at = ' data-act="verdict" data-v="' + v + '" aria-pressed="' + on + '" aria-describedby="v' + v[0] + '-' + k + '"' + (canEdit() ? '' : ' disabled');
+    const on = s.verdict === v, at = ' data-act="verdict" data-v="' + v + '" aria-pressed="' + on + '" aria-describedby="v' + v[0] + '-' + k + '"' + (canEdit(k) ? '' : ' disabled');
     return v === 'none' ? '<button type="button" class="btn opt"' + at + ' aria-label="' + VERDICT.none + '"><span class="key gk">' + gl(on ? 'none-on' : 'none') + '</span><span class="l">' + VERDICT.none + '<span class="d" id="vn-' + k + '">None of them works; say why in your note.</span></span></button>'
       : '<p class="later"><button type="button" class="btn small"' + at + '>' + gl(on ? 'later-on' : 'later') + '<span>' + VERDICT.later + '</span></button><span class="d" id="vl-' + k + '">Keep it open; Claude won’t act on it yet.</span></p>';
   };
@@ -574,7 +577,7 @@
   };
   const REVERSIBLE = { easy: 'Easy to change later', hard: 'Hard to undo' };
   const choiceBtn = (c, x, on, i) => '<button type="button" class="btn opt" data-act="choose" data-choice="' + esc(x.id) + '"' + (c.mode === 'none' ? '' : ' role="' + pickRole(c) + '" aria-checked="' + on + '"' + stop(c, x.id))
-    + (c.mode === 'none' || !canEdit() ? ' disabled' : '') + '>' + kbd(i) + '<span class="l">' + esc(x.label) + '</span></button>';
+    + (c.mode === 'none' || !canEdit(c.key) ? ' disabled' : '') + '>' + kbd(i) + '<span class="l">' + esc(x.label) + '</span></button>';
   // The control that folds an open card (or an opened finished task) again: named Fold, described by the title.
   const foldUp = (act, ctl, by, shown) => '<button type="button" class="fold-up" data-act="' + act + '" aria-expanded="true" aria-controls="' + ctl + '" aria-label="Fold" aria-describedby="' + by + '" title="Fold"' + (shown ? '' : ' hidden') + '>' + ICON.chev + '</button>';
   // Where a card stands, as its glyph shows it: open, a draft, sent, settled, left for later, or changed since answered.
@@ -759,39 +762,76 @@
   const stable = v => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(q => [q, x[q]])) : x));
   const bodySig = s => stable([answerHash(s), !!s.kept, s.conflict || null, s.cleared || null, s.useNoteFor ?? null, s.seen || null, s.legacySent || null, s.resolves || null]);
   const sameSetS = (a, b) => a.length === b.length && a.every(x => b.includes(x));
+  // An answer (the picks, None of these or Decide later, the note as the answer) goes with the card it was given for, as
+  // one thing: its picks mean what that card said. Two are the same answer only when their words were the same too.
+  const sigOf = s => (s && s.seen && s.seen.sig) || '';
+  const wordsOf = (sn, id) => own(sn.ch || {}, id) ?? own(sn.o || {}, id) ?? null;
+  const sameWords = (a, b, id) => sigOf(a) === sigOf(b) || !a.seen || !b.seen || stable(wordsOf(a.seen, id)) === stable(wordsOf(b.seen, id));
+  const sameAnswer = (a, b) => sameSetS(a.picks, b.picks) && (a.verdict || '') === (b.verdict || '') && !!a.useNote === !!b.useNote && a.picks.every(id => sameWords(a, b, id));
+  const groupOf = s => ({ picks: [...s.picks], verdict: s.verdict || '', useNote: !!s.useNote, useNoteFor: s.useNoteFor ?? null, seen: s.seen || null, kept: !!s.kept });
+  const noteSet = s => { const d = dict(); for (const [o, t] of Object.entries(s.notes || {})) if (noteText(t)) d[o] = noteText(t); return stable([noteText(s.note), d]); };
+  // Whether a side said something since `was`: another answer, the same one given for another card, or other notes.
+  const saidSince = (s, was) => !sameAnswer(s, was) || noteSet(s) !== noteSet(was) || !!s.kept !== !!was.kept || ((s.picks.length || s.verdict || s.useNote) && sigOf(s) !== sigOf(was));
+  // What waits for the reviewer's choice: answers (`picks`, and `also` when more than one waits), a note, notes on
+  // options. Adding to it never drops what was already waiting; a note that waits takes the other's words too.
+  const alsoNote = (a, b) => (!noteText(a) || b.includes(a) ? b : a.includes(b) ? a : both(a, b));
+  const parkAnswer = (cf, g) => { if (!cf.picks) cf.picks = g; else if (![cf.picks, ...(cf.also || [])].some(x => sameAnswer(x, g) && sigOf(x) === sigOf(g))) cf.also = [...(cf.also || []), g]; };
+  const parkNote = (cf, o, t) => { if (o === null) cf.note = typeof cf.note === 'string' ? alsoNote(cf.note, t) : t; else { cf.notes ||= dict(); cf.notes[o] = has(cf.notes, o) ? alsoNote(cf.notes[o], t) : t; } };
+  const copyCf = x => (x ? { ...x, ...(x.also ? { also: [...x.also] } : {}), ...(x.notes ? { notes: toDict(x.notes) } : {}) } : {});
   // Two sides changed the same thing since the version both started from (`was`): a field only one side changed takes
   // that side's; picks on a card that takes several join; of two notes where one only carries on the other's words, the
   // longer stays. Anything else is two different answers: this side's stays in place (nothing moves under the
   // reviewer's cursor), the db's waits beside it (`conflict`), the card shows both, and it can't go until the reviewer
-  // chooses. Never by whose clock is later.
+  // chooses. Never by whose clock is later. Two sides that answered different versions of the card never join: unless
+  // they say the very same, each keeps the card it was given for, and the reviewer chooses (R1).
   const merge3 = (key, was, mine, theirs) => {
     const c = itemsById.get(key), out = { ...mine, picks: [...mine.picks], notes: toDict(mine.notes) };
-    const one = f => (stable(mine[f] ?? null) === stable(was[f] ?? null) ? theirs[f] ?? null : mine[f] ?? null);
-    const prior = one('conflict'), cf = prior ? { ...prior, ...(prior.notes ? { notes: toDict(prior.notes) } : {}) } : {};
-    const ans = s => ({ picks: [...s.picks], verdict: s.verdict || '' }), eqA = (a, b) => sameSetS(a.picks, b.picks) && a.verdict === b.verdict;
-    const A0 = ans(was), A1 = ans(mine), A2 = ans(theirs);
-    if (eqA(A1, A0) || eqA(A1, A2)) { out.picks = A2.picks; out.verdict = A2.verdict; }
-    else if (!eqA(A2, A0)) {
-      if (c && c.mode === 'many' && !A0.verdict && !A1.verdict && !A2.verdict) out.picks = [...new Set([...A1.picks, ...A2.picks])].filter(x => (A1.picks.includes(x) && A2.picks.includes(x)) || !A0.picks.includes(x));
-      else cf.picks = A2;
+    const same = f => stable(mine[f] ?? null) === stable(was[f] ?? null), one = f => (same(f) ? theirs[f] ?? null : mine[f] ?? null);
+    const cf = copyCf(one('conflict'));
+    if (!same('conflict') && theirs.conflict && stable(theirs.conflict) !== stable(was.conflict || null) && stable(theirs.conflict) !== stable(mine.conflict || null)) {
+      const w = was.conflict || {}, t = theirs.conflict;
+      for (const g of [t.picks, ...(t.also || [])]) if (g && ![w.picks, ...(w.also || [])].some(x => x && sameAnswer(x, g))) parkAnswer(cf, g);
+      if (typeof t.note === 'string' && t.note !== w.note) parkNote(cf, null, t.note);
+      for (const [o, x] of Object.entries(t.notes || {})) if (x !== own(w.notes || {}, o)) parkNote(cf, o, x);
     }
-    const pick3 = (n0, n1, n2, park) => {
-      if (n1 === n2 || n1 === n0) return n2;
-      if (n2 === n0) return n1;
-      if (noteText(n1) === noteText(n2)) return n1;     // the same words; any other difference is two answers (C5)
-      park(n2); return n1;
-    };
-    out.note = pick3(was.note, mine.note, theirs.note, v => { cf.note = v; });
-    const notes = dict();
-    for (const o of new Set([...Object.keys(mine.notes), ...Object.keys(theirs.notes), ...Object.keys(was.notes)])) {
-      const n = pick3(own(was.notes, o) || '', own(mine.notes, o) || '', own(theirs.notes, o) || '', v => { (cf.notes ||= dict())[o] = v; });
-      if (n.trim()) notes[o] = n;
+    const iSaid = saidSince(mine, was), theySaid = saidSince(theirs, was);
+    const put_ = g => { out.picks = [...g.picks]; out.verdict = g.verdict || ''; out.useNote = !!g.useNote; out.useNoteFor = g.useNoteFor ?? null; };
+    if (iSaid && theySaid && sigOf(mine) !== sigOf(theirs)) {
+      if (sameAnswer(mine, theirs) && noteSet(mine) === noteSet(theirs)) {
+        const g = c && sigOf(mine) === (c.sig || '') ? mine : theirs; put_(g); out.seen = g.seen || null; out.kept = !!g.kept; out.cleared = g.cleared || null; out.resolves = one('resolves');
+      } else {
+        if (!sameAnswer(mine, theirs) && (!sameAnswer(theirs, was) || sigOf(theirs) !== sigOf(was))) parkAnswer(cf, groupOf(theirs));
+        if (theirs.note !== was.note && noteText(theirs.note) !== noteText(mine.note)) parkNote(cf, null, theirs.note);
+        for (const o of new Set([...Object.keys(theirs.notes), ...Object.keys(was.notes)])) {
+          const t = own(theirs.notes, o) || ''; if (t !== (own(was.notes, o) || '') && noteText(t) !== noteText(own(mine.notes, o) || '')) parkNote(cf, o, t);
+        }
+      }
+    } else {
+      let join = false;
+      if (sameAnswer(mine, was) || sameAnswer(mine, theirs)) put_(theirs);
+      else if (!sameAnswer(theirs, was)) {
+        join = !!c && c.mode === 'many' && ![was, mine, theirs].some(x => x.verdict || x.useNote);
+        if (join) out.picks = [...new Set([...mine.picks, ...theirs.picks])].filter(x => (mine.picks.includes(x) && theirs.picks.includes(x)) || !was.picks.includes(x));
+        else parkAnswer(cf, groupOf(theirs));
+      }
+      // Whether the note is the answer goes with the words it was given for: the side that changed those holds (R1).
+      if (sameAnswer(mine, theirs)) { const u = stable([mine.useNote, mine.useNoteFor]) === stable([was.useNote, was.useNoteFor]) ? theirs : mine; out.useNote = !!u.useNote; out.useNoteFor = u.useNoteFor ?? null; }
+      const pick3 = (n0, n1, n2, park) => {
+        if (n1 === n2 || n1 === n0) return n2;
+        if (n2 === n0) return n1;
+        if (noteText(n1) === noteText(n2)) return n1;     // the same words; any other difference is two answers (C5)
+        park(n2); return n1;
+      };
+      out.note = pick3(was.note, mine.note, theirs.note, v => parkNote(cf, null, v));
+      const notes = dict();
+      for (const o of new Set([...Object.keys(mine.notes), ...Object.keys(theirs.notes), ...Object.keys(was.notes)])) {
+        const n = pick3(own(was.notes, o) || '', own(mine.notes, o) || '', own(theirs.notes, o) || '', v => parkNote(cf, o, v));
+        if (n.trim()) notes[o] = n;
+      }
+      out.notes = notes;
+      out.seen = (iSaid !== theySaid ? (iSaid ? mine.seen : theirs.seen) : one('seen')) || null;
+      out.kept = !!one('kept'); out.cleared = one('cleared'); out.resolves = one('resolves');
     }
-    out.notes = notes;
-    // Whether the note is the answer goes with the words it was given for: the side that changed it holds (R1).
-    const u = stable([mine.useNote, mine.useNoteFor]) === stable([was.useNote, was.useNoteFor]) ? theirs : mine;
-    out.useNote = !!u.useNote; out.useNoteFor = u.useNoteFor ?? null;
-    out.seen = one('seen'); out.kept = !!one('kept'); out.cleared = one('cleared'); out.resolves = one('resolves');
     out.legacySent = theirs.legacySent || mine.legacySent || null;
     out.conflict = tidyConflict(cf, out);
     out.writes = theirs.writes; out.updatedAt = Math.max(mine.updatedAt || 0, theirs.updatedAt || 0);
@@ -802,8 +842,9 @@
   };
   // A parked answer the same as the one in place is no conflict.
   const tidyConflict = (cf, s) => {
-    const out = {};
-    if (cf.picks && !(sameSetS(cf.picks.picks, s.picks) && (cf.picks.verdict || '') === (s.verdict || ''))) out.picks = { picks: [...cf.picks.picks], verdict: cf.picks.verdict || '' };
+    const out = {}, gs = [cf.picks, ...(cf.also || [])].filter(g => g && !sameAnswer(g, s));
+    if (gs.length) out.picks = gs[0];
+    if (gs.length > 1) out.also = gs.slice(1);
     if (typeof cf.note === 'string' && noteText(cf.note) !== noteText(s.note)) out.note = cf.note;
     const ns = dict();
     for (const [o, t] of Object.entries(cf.notes || {})) if (noteText(t) !== noteText(own(s.notes, o) || '')) ns[o] = t;
@@ -830,7 +871,9 @@
     const str = t => (typeof t === 'string' ? t : '');
     const counts = o => { const d = dict(); for (const [k, n] of Object.entries(obj(o))) if (typeof n === 'number' && isFinite(n) && n > 0) d[k] = n; return d; };
     const cf = obj(v.conflict), conflict = {};
-    if (cf.picks && typeof cf.picks === 'object') conflict.picks = { picks: list(cf.picks.picks), verdict: cf.picks.verdict === 'none' || cf.picks.verdict === 'later' ? cf.picks.verdict : '' };
+    const group = g => ({ picks: list(g.picks), verdict: g.verdict === 'none' || g.verdict === 'later' ? g.verdict : '', useNote: g.useNote === true, useNoteFor: typeof g.useNoteFor === 'string' ? g.useNoteFor : null, seen: readSnap(g.seen), kept: g.kept === true });
+    if (isObj(cf.picks)) conflict.picks = group(cf.picks);
+    if (Array.isArray(cf.also) && cf.also.some(isObj)) conflict.also = cf.also.filter(isObj).map(group);
     if (typeof cf.note === 'string') conflict.note = cf.note;
     if (Object.keys(obj(cf.notes)).length) { conflict.notes = dict(); for (const [k, t] of Object.entries(cf.notes)) if (typeof t === 'string') conflict.notes[k] = t; }
     const cl = obj(v.cleared);
@@ -876,9 +919,10 @@
   // A save that went through stays unchecked until a later read shows the db still holds it (C5): until then, the copy
   // kept on this device (with the record it was joined from) can bring it back on the next visit.
   const unchecked = new Set(), priorOf = dict(), doubt = dict();
+  const drafted = new Set();         // cards with a saved answer of their own in the db
   const put = (key, s, from) => {
     const n = ++saves, body = { ...bodyOf(key, s), by: ME, writes: { ...(from.writes || {}), [ME]: n } };
-    return store.saveAnswer(key, body).then(() => { if (n > (own(wrote, key) || 0)) { wrote[key] = n; setBase(key, docState(body), ++clock); unchecked.add(key); priorOf[key] = from; } return body.rev; });
+    return store.saveAnswer(key, body).then(() => { drafted.add(key); if (n > (own(wrote, key) || 0)) { wrote[key] = n; setBase(key, docState(body), ++clock); unchecked.add(key); priorOf[key] = from; } return body.rev; });
   };
   // A save that timed out may still land, after a newer one (B11): for two minutes the card is read again every two
   // seconds, and a late landing of an older save of this visit is put right.
@@ -897,7 +941,9 @@
     const s = get(key);
     // An answer always says which card it answered (contract §3): the card as shown when it got its first words.
     if (!(s.seen && s.seen.sig) && (s.picks.length || s.verdict || s.note.trim() || Object.values(s.notes).some(t => typeof t === 'string' && t.trim()))) s.seen = snapOf(itemsById.get(key));
-    s.rev = Math.max(s.rev || 0, has(base, key) ? base[key].rev || 0 : 0) + 1; s.updatedAt = Date.now();
+    // Changed back to what the db holds before anything was written: it is that answer still, and that revision (R15).
+    if (!writing[key] && !pending(key)) { s.rev = has(base, key) ? base[key].rev || 0 : 0; s.updatedAt = has(base, key) ? base[key].updatedAt || 0 : 0; }
+    else { s.rev = Math.max(s.rev || 0, has(base, key) ? base[key].rev || 0 : 0) + 1; s.updatedAt = Date.now(); }
     setState(key, linked || !loaded ? 'Saving…' : 'Not saved: open this page signed in to Claude to keep your answers.');
     clearTimeout(timers[key]); timers[key] = setTimeout(() => { timers[key] = 0; flush(key); }, 700);
     safely(renderBar); safely(renderSummary); safely(() => syncFold(key));
@@ -940,7 +986,7 @@
     try {
       const tick = ++clock;
       let read;
-      try { const d = await within(store.answer(key), 8000); read = d ? docState(d) : fromHead(key) || blank(); }
+      try { const d = await within(store.answer(key), 8000); if (d) drafted.add(key); read = d ? docState(d) : fromHead(key) || blank(); }
       catch (e) {
         again[key] = false;
         if (DENIED.includes(e && e.code)) { unsaved.add(key); refuse(e); return; }
@@ -1027,6 +1073,7 @@
     const out = { changed: [], unsaved: [], met: [], arrived: [] };
     for (const key of cardKeys) {
       if ((own(known, key) || 0) > tick || writing[key]) continue;
+      if (saved.has(key)) drafted.add(key);
       const { r, theirs, older } = joinRead(key, saved.get(key) || fromHead(key) || blank());
       if (older) continue;
       setBase(key, theirs, tick);
@@ -1108,23 +1155,23 @@
   const offered = new Set();         // cards where Use my note as the answer has been offered (said once)
   const showAnswer = key => {
     const c = itemsById.get(key), s = get(key), el = document.getElementById('item-' + key); if (!c || !el) return;
-    $$('[data-act="choose"]', el).forEach(x => { x.disabled = !canEdit() || c.mode === 'none'; if (x.hasAttribute('role')) { const on = s.picks.includes(x.dataset.choice); x.setAttribute('aria-checked', on); setGlyph($('.g', x), pickMark(c, on)); } });
+    $$('[data-act="choose"]', el).forEach(x => { x.disabled = !canEdit(key) || c.mode === 'none'; if (x.hasAttribute('role')) { const on = s.picks.includes(x.dataset.choice); x.setAttribute('aria-checked', on); setGlyph($('.g', x), pickMark(c, on)); } });
     $$('.tile', el).forEach(t => {
       const on = s.picks.includes(t.dataset.opt); t.toggleAttribute('data-picked', on);
       const pb = $('[data-act="pick"]', t), o = c.options.find(x => x.id === t.dataset.opt);
-      if (pb && o) { pb.disabled = !canEdit(); pb.setAttribute('aria-checked', on); setGlyph($('.g', pb), pickMark(c, on)); pb.lastElementChild.textContent = on ? 'Picked' : 'Pick'; }
+      if (pb && o) { pb.disabled = !canEdit(key); pb.setAttribute('aria-checked', on); setGlyph($('.g', pb), pickMark(c, on)); pb.lastElementChild.textContent = on ? 'Picked' : 'Pick'; }
     });
     $$('[role="radiogroup"]', el).forEach(g => rove(g));
-    $$('[data-act="verdict"]', el).forEach(x => { const on = s.verdict === x.dataset.v; x.disabled = !canEdit(); x.setAttribute('aria-pressed', on); setGlyph($('.g', x), on ? x.dataset.v + '-on' : x.dataset.v); });
+    $$('[data-act="verdict"]', el).forEach(x => { const on = s.verdict === x.dataset.v; x.disabled = !canEdit(key); x.setAttribute('aria-pressed', on); setGlyph($('.g', x), on ? x.dataset.v + '-on' : x.dataset.v); });
     syncVNote(key);
     const nt = $('.dec-body > .note textarea', el);
-    if (nt && canEdit()) nt.placeholder = s.verdict === 'none' && !s.note.trim() ? 'What would work better? (optional)' : (c.mode === 'none' ? 'Anything to change?' : 'Add a note');
+    if (nt && canEdit(key)) nt.placeholder = s.verdict === 'none' && !s.note.trim() ? 'What would work better? (optional)' : (c.mode === 'none' ? 'Anything to change?' : 'Add a note');
     // A note on a card that asks for a pick: the offer to make it the answer, while nothing is picked (R1). It answers
     // only for the words it was given for: changed elsewhere, it is offered again.
     const nu = $('.note-use', el), nb = nu && $('[data-act="use-note"]', nu);
     if (nu) {
       const was = nu.hidden;
-      nu.hidden = !canEdit() || !noteText(s.note) || !!validPicks(c, s).length || !!s.verdict;
+      nu.hidden = !canEdit(key) || !noteText(s.note) || !!validPicks(c, s).length || !!s.verdict;
       nb.setAttribute('aria-pressed', noteOk(s)); setGlyph($('.g', nb), noteOk(s) ? 'box-on' : 'box');
       if (was && !nu.hidden && !offered.has(key)) { offered.add(key); say('You can use this note as your answer to “' + c.title + '”.'); }
     }
@@ -1147,7 +1194,7 @@
     const when = sent ? (h.source === 'chat' ? ' Accepted in chat.' : ' Sent ' + sentWhen(h.at) + '.') : heldOf(key) ? ' Held until you choose or check this card.' : ' Included in your next send.';
     const t = s.verdict === 'later' ? 'Left for later.' + when : s.verdict === 'none' ? 'None of these.' + when : '';
     vn.hidden = !t;
-    const html = t ? '<span>' + esc(t) + '</span>' + (canEdit() ? '<button type="button" class="btn ghost small" data-act="verdict-undo">' + ic('undo') + '<span>Undo</span></button>' : '') : '';
+    const html = t ? '<span>' + esc(t) + '</span>' + (canEdit(key) ? '<button type="button" class="btn ghost small" data-act="verdict-undo">' + ic('undo') + '<span>Undo</span></button>' : '') : '';
     if (vn.innerHTML !== html) vn.innerHTML = html;
   };
   // Claude changed the card after it was answered: what changed, and Keep my answer (when the answer still fits the
@@ -1155,27 +1202,34 @@
   const syncChanged = key => {
     const c = itemsById.get(key), s = get(key), el = document.getElementById('item-' + key), box = el && $('.changed', el); if (!box) return;
     const list = changedOf(c), fits = !!list && !!kindOf(c, s) && fitsNow(c, s);
-    box.hidden = !list;
+    const old = behind.has(key); box.hidden = !list && !old;
+    if (old) box.innerHTML = '<p>' + gl('changed') + '<span><b>Claude changed this card since you opened the page.</b> Reload the page to answer it as it is now.</span></p>';
     // What changed is a list, one change to a line (D2).
-    if (list) box.innerHTML = '<p>' + gl('changed') + '<span><b>Changed since you answered.</b>' + (fits ? '' : ' Your answer no longer fits it: answer again.') + '</span></p>'
+    else if (list) box.innerHTML = '<p>' + gl('changed') + '<span><b>Changed since you answered.</b>' + (fits ? '' : ' Your answer no longer fits it: answer again.') + '</span></p>'
       + '<ul>' + list.map(t => '<li>' + esc(t) + '</li>').join('') + '</ul>'
-      + (canEdit() && fits ? '<button type="button" class="btn small" data-act="keep">' + ic('check') + '<span>Keep my answer</span></button>' : '');
+      + (canEdit(key) && fits ? '<button type="button" class="btn small" data-act="keep">' + ic('check') + '<span>Keep my answer</span></button>' : '');
     // Two different answers for the same card (saved here and elsewhere, or sent from two tabs): each shown in full, each
     // button saying what it keeps, and the card waits for the reviewer's choice (A5, C5).
     const cf = $('.conflict', el), x = s.conflict, hs = headsSplit(key) ? headsOf(c.id) : null;
-    cf.hidden = (!x && !hs) || !canEdit();
+    cf.hidden = (!x && !hs) || !canEdit(key);
     if (cf.hidden) { cf.innerHTML = ''; return; }
     const meta = snapshot(c), rows = [];
     const full = t => (noteText(t) ? q(t) : 'no note');
-    const ans = st => answerLineOf(meta, { picks: st.picks, verdict: st.verdict, note: '', notes: {}, useNote: false });
+    // Each answer in the words of the card it was given for, and said so where that isn't this one (R1).
+    const older = sn => sn && sn.sig && sn.sig !== (c.sig || '') ? ', before the card changed:' : ':';
+    const ans = (st, note) => answerLineOf(asSeen(c, st.seen), { picks: st.picks, verdict: st.verdict, note: st.useNote ? note : '', notes: {}, useNote: !!st.useNote });
     const row = (f, texts, btns, label) => '<div class="cfx" role="group" aria-label="' + esc(label) + '">' + texts.map(([w, t]) => '<p><b>' + esc(w) + '</b> <span>' + esc(t) + '</span></p>').join('')
       + '<div class="row">' + btns.map(([side, name, ghost, sub]) => '<button type="button" class="btn small' + (ghost ? ' ghost' : '') + '" data-act="conflict" data-field="' + esc(f) + '" data-side="' + side + '"' + (sub ? ' data-sub="' + esc(sub) + '"' : '') + '>' + esc(name) + '</button>').join('') + '</div></div>';
     if (hs) {
-      rows.push(row('head', [['Yours:', linesOf({ kind: kindOf(c, s) || 'answer', state: stateOf(s), card: meta, was: null }).join(' ') || 'no answer'],
-        ...hs.filter(h => !(h.state && answerHash({ ...h.state, seen: s.seen }) === answerHash(s))).map(h => ['Sent ' + sentWhen(h.at) + ':', h.state && h.card ? linesOf({ kind: h.kind, state: h.state, card: h.card, was: null }).join(' ') : 'an answer'])],
-        [['this', 'Keep your answer', true], ...hs.filter(h => h.state && answerHash({ ...h.state, seen: s.seen }) !== answerHash(s)).map((h, i, a) => ['other', a.length > 1 ? 'Use the answer sent ' + sentWhen(h.at) : 'Use the answer sent', false, h.sub])], 'Your answer'));
+      rows.push(row('head', [['Yours:', linesOf({ kind: kindOf(c, s) || 'answer', state: stateOf(s), card: asSeen(c, s.seen), was: null }).join(' ') || 'no answer'],
+        ...hs.filter(h => !(h.state && h.hash === answerHash(s))).map(h => ['Sent ' + sentWhen(h.at) + ':', h.state && h.card ? linesOf({ kind: h.kind, state: h.state, card: h.card, was: null }).join(' ') : 'an answer'])],
+        [['this', 'Keep your answer', true], ...hs.filter(h => h.state && h.hash !== answerHash(s)).map((h, i, a) => ['other', a.length > 1 ? 'Use the answer sent ' + sentWhen(h.at) : 'Use the answer sent', false, h.sub])], 'Your answer'));
     }
-    if (x && x.picks) rows.push(row('picks', [['Yours:', ans(s)], ['The other:', ans(x.picks)]], [['other', 'Use the other answer'], ['this', 'Keep your answer', true]], 'Your answer'));
+    if (x && x.picks) {
+      const gs = [x.picks, ...(x.also || [])], many = gs.length > 1;
+      rows.push(row('picks', [['Yours' + older(s.seen), ans(s, s.note)], ...gs.map((g, i) => [(many ? 'Other ' + (i + 1) : 'The other') + older(g.seen), ans(g, x.note ?? s.note)])],
+        [...gs.map((g, i) => ['other', many ? 'Use other ' + (i + 1) : 'Use the other answer', false, String(i)]), ['this', 'Keep your answer', true]], 'Your answer'));
+    }
     if (x && typeof x.note === 'string') rows.push(row('note', [['Yours:', full(s.note)], ['The other:', full(x.note)]],
       [['other', 'Use the other note'], ['this', 'Keep your note', true], ...(noteText(x.note) && noteText(s.note) ? [['both', 'Keep both notes', true]] : [])], 'Your note'));
     for (const [o, tx] of Object.entries((x && x.notes) || {})) {
@@ -1185,25 +1239,26 @@
     }
     cf.innerHTML = '<p>' + gl('changed') + '<span><b>' + (hs && !x ? 'Two different answers were sent.' : 'Two different answers were saved.') + '</b> Choose which to use.</span></p>' + rows.join('');
   };
-  // The reviewer's choice between two saved answers: the chosen one stays, the other goes, and the card can go again.
+  // The reviewer's choice between two saved answers: the chosen one stays, for the card it was given for, the other
+  // goes, and the card can go again.
   const settleConflict = (key, field, side, sub) => {
-    const s = get(key), x = s.conflict, c = itemsById.get(key); if (!canEdit() || !c) return;
+    const s = get(key), x = s.conflict, c = itemsById.get(key); if (!canEdit(key) || !c) return;
     if (field === 'head') {
       // Two answers that went: the one chosen is the answer, and it names every answer it chose between (`resolves`).
       const hs = headsOf(c.id), h = side === 'other' ? hs.find(y => y.sub === sub) : null; if (!hs.length) return;
-      if (h && h.state) { s.picks = [...h.state.picks]; s.verdict = h.state.verdict || ''; s.note = h.state.note || ''; s.notes = toDict(h.state.notes || {}); s.useNote = !!h.state.useNote; s.useNoteFor = null; s.cleared = null; }
+      if (h && h.state) { s.picks = [...h.state.picks]; s.verdict = h.state.verdict || ''; s.note = h.state.note || ''; s.notes = toDict(h.state.notes || {}); s.useNote = !!h.state.useNote; s.useNoteFor = null; s.cleared = null; s.kept = !!h.state.kept; if (h.card) s.seen = snapOf(h.card); }
       s.resolves = hs.map(y => y.sub).sort();
-      touch(key); showCard(key); save(key); focusTitle(key);
+      touch(key, false); showCard(key); save(key); focusTitle(key);
       return say(s.conflict ? 'Chosen. ' + conflictsLeft(s) + ' more to choose.' : 'Chosen.');
     }
     if (!x) return;
-    const cf = { ...x, ...(x.notes ? { notes: toDict(x.notes) } : {}) };
-    if (field === 'picks' && cf.picks) { if (side === 'other') { s.picks = [...cf.picks.picks]; s.verdict = cf.picks.verdict || ''; s.cleared = null; } delete cf.picks; }
+    const cf = copyCf(x);
+    if (field === 'picks' && cf.picks) { if (side === 'other') { const g = [cf.picks, ...(cf.also || [])][+sub || 0]; if (!g) return; Object.assign(s, { picks: [...g.picks], verdict: g.verdict || '', useNote: !!g.useNote, useNoteFor: g.useNoteFor ?? null, kept: !!g.kept, cleared: null }); if (g.seen) s.seen = g.seen; } delete cf.picks; delete cf.also; }
     else if (field === 'note' && typeof cf.note === 'string') { if (side === 'other') { s.note = cf.note; if (!noteText(s.note)) s.useNote = false; } else if (side === 'both') s.note = both(s.note, cf.note); delete cf.note; }
     else if (field.startsWith('opt:') && cf.notes && has(cf.notes, field.slice(4))) { const o = field.slice(4), v = side === 'other' ? cf.notes[o] : side === 'both' ? both(own(s.notes, o) || '', cf.notes[o]) : null; if (v !== null) s.notes = v.trim() ? { ...s.notes, [o]: v } : omit(s.notes, o); delete cf.notes[o]; if (!Object.keys(cf.notes).length) delete cf.notes; }
     s.notes = toDict(s.notes);
     s.conflict = Object.keys(cf).length ? cf : null;
-    touch(key, field === 'picks'); showCard(key); save(key);
+    touch(key, false); showCard(key); save(key);       // the choice never signs it for today's card: what changed since is still shown (R1)
     focusTitle(key); say(s.conflict || headsSplit(key) ? 'Chosen. ' + (conflictsLeft(s) + (headsSplit(key) ? 1 : 0)) + ' more to choose.' : 'Chosen.');
   };
   const conflictsLeft = s => { const x = s.conflict; return x ? (x.picks ? 1 : 0) + (typeof x.note === 'string' ? 1 : 0) + Object.keys(x.notes || {}).length : 0; };
@@ -1216,7 +1271,7 @@
   // that takes one, nor a pick or None of these on a card that asks only for a note (C6).
   const fitsNow = (c, s) => (c.mode !== 'one' || validPicks(c, s).length <= 1) && (pickable(c) || (!s.picks.length && !s.verdict));
   const keepAnswer = key => {
-    const s = get(key), c = itemsById.get(key); if (!c || !canEdit() || !kindOf(c, s) || !fitsNow(c, s)) return;
+    const s = get(key), c = itemsById.get(key); if (!c || !canEdit(key) || !kindOf(c, s) || !fitsNow(c, s)) return;
     s.picks = validPicks(c, s); s.notes = toDict(liveNotes(c, s)); s.seen = snapOf(c); s.kept = true;
     showAnswer(key); save(key); focusTitle(key); say('Kept your answer for the card as it is now.');
   };
@@ -1234,12 +1289,12 @@
     $$('.elsewhere', document.getElementById('item-' + key) || document.body).forEach(x => { x.hidden = true; });
   };
   const useNote = key => {
-    const s = get(key), c = itemsById.get(key); if (!c || !canEdit() || !pickable(c)) return;
+    const s = get(key), c = itemsById.get(key); if (!c || !canEdit(key) || !pickable(c)) return;
     if (noteOk(s)) { s.useNote = false; s.useNoteFor = null; } else { s.useNote = true; s.useNoteFor = textHash(noteText(s.note)); }
     touch(key); showAnswer(key); save(key);
   };
   const pick = (key, opt) => {
-    const c = itemsById.get(key), s = get(key); if (!c || !cardKeys.has(key) || c.mode === 'none' || !canEdit()) return;
+    const c = itemsById.get(key), s = get(key); if (!c || !cardKeys.has(key) || c.mode === 'none' || !canEdit(key)) return;
     if (s.picks.includes(opt)) s.picks = s.picks.filter(x => x !== opt);
     else s.picks = c.mode === 'one' ? [opt] : [...validPicks(c, s), opt];
     s.verdict = ''; s.useNote = false; s.useNoteFor = null; s.cleared = null;
@@ -1248,7 +1303,7 @@
   // None of these, or Decide later: either one stands in for the picks. Pressing it again, or Undo, takes it back, and
   // the picks it cleared come back with it (kept with the answer, so Undo works after a reload too).
   const setVerdict = (key, v) => {
-    const c = itemsById.get(key), s = get(key); if (!c || !pickable(c) || !canEdit() || !VERDICT[v]) return;
+    const c = itemsById.get(key), s = get(key); if (!c || !pickable(c) || !canEdit(key) || !VERDICT[v]) return;
     if (s.verdict === v) { s.verdict = ''; s.picks = s.cleared ? [...s.cleared.picks] : []; s.cleared = null; }
     else { if (!s.verdict) s.cleared = { picks: [...s.picks] }; s.verdict = v; s.picks = []; s.useNote = false; s.useNoteFor = null; }
     touch(key); showAnswer(key); save(key);
@@ -1257,7 +1312,7 @@
   // Undo takes it back only while it still stands: a pick made since is the reviewer's newer answer, and stays. A card
   // that folded meanwhile opens again, showing what Undo gave back; focus goes back to the button it undid.
   const undoVerdict = (key, v) => {
-    const s = get(key); if (!s.verdict || (v && s.verdict !== v) || !canEdit()) return;
+    const s = get(key); if (!s.verdict || (v && s.verdict !== v) || !canEdit(key)) return;
     const was = s.verdict;
     s.verdict = ''; s.picks = s.cleared ? [...s.cleared.picks] : []; s.cleared = null;
     const el = document.getElementById('item-' + key); if (el && el.hasAttribute('data-folded')) keepPlace(() => setFold(el, false));
@@ -1275,7 +1330,7 @@
     syncTools(box);
     // Typed over, a rewrite can no longer be undone from here.
     const u = undos.get(box); if (u && ta.value !== u.after) { undos.delete(box); syncUndo(box); }
-    if (!cardKeys.has(key) || !canEdit()) return;
+    if (!cardKeys.has(key) || !canEdit(key)) return;
     const s = get(key), c = itemsById.get(key);
     if (opt) s.notes = empty ? omit(s.notes, opt) : toDict({ ...s.notes, [opt]: ta.value });
     else {
@@ -1396,7 +1451,7 @@
     + 'Output only the rewritten note, with no preamble and no quotation marks.';
   const NEVER = ['sampling_disabled', 'not_declared', 'capability_disabled', 'capability_removed'];
   const runs = new Map(), undos = new Map();
-  const syncUndo = box => { const b = $('[data-act="tidy-undo"]', box); if (b) b.hidden = !undos.has(box) || !canEdit(); };
+  const syncUndo = box => { const b = $('[data-act="tidy-undo"]', box); if (b) b.hidden = !undos.has(box) || !canEdit(box.dataset.item); };
   // Improve and the microphone, as this viewer can have them. A control the reviewer could turn on (voice in another
   // browser or window, voice refused for this page, Claude not allowed in this visit) shows dimmed and says how when
   // tapped; one that can't work for them stays hidden: off the claude.ai page, signed out, or not an editor.
@@ -1407,14 +1462,14 @@
     const t = $('[data-act="tidy"]', box);
     if (t) {
       const words = $('textarea', box).value.trim().split(/\s+/).filter(Boolean).length;
-      t.hidden = !(sampleState === 'on' || (sampleState === 'declined' && fixable())) || runs.has(box) || wait || viewOnly;
+      t.hidden = !(sampleState === 'on' || (sampleState === 'declined' && fixable())) || runs.has(box) || wait || viewOnly || behind.has(box.dataset.item);
       const off = sampleState !== 'on' || words < 3, w = $('.why', box);
       dim(t, off); t.title = off ? WHY[sampleState === 'on' ? 'few' : sampleState] || '' : '';
       if (!off && w && w.dataset.for === 'tidy') { w.textContent = ''; delete w.dataset.for; }
     }
     const m = $('[data-act="mic"]', box);
     if (m) {
-      m.hidden = !(dictState === 'on' || ((dictState === 'browser' || dictState === 'off') && fixable())) || viewOnly;
+      m.hidden = !(dictState === 'on' || ((dictState === 'browser' || dictState === 'off') && fixable())) || viewOnly || behind.has(box.dataset.item);
       dim(m, dictState !== 'on');
       m.disabled = wait || (dictState === 'on' && busy && m !== micBtn);
       if (m.hidden || dictState === 'on') { const w = $('.why', box); if (w && w.dataset.for === 'mic') { w.textContent = ''; delete w.dataset.for; } }
@@ -1439,7 +1494,7 @@
     return c.title + (o && o.label ? ', ' + o.label : '');
   };
   const tidy = async (box, focusIn) => {
-    if (!sample || sampleState !== 'on' || runs.has(box) || !canEdit()) return;
+    if (!sample || sampleState !== 'on' || runs.has(box) || !canEdit(box.dataset.item)) return;
     const ta = $('textarea', box), panel = $('.tidy', box), note = ta.value.trim(); if (!note) return;
     const run = { ctl: new AbortController(), text: '', done: false, from: note, late: false }; runs.set(box, run);
     panel.hidden = false;
@@ -1496,7 +1551,7 @@
   };
   // Use this: the rewrite becomes the note. Undo rewrite gives the words back while the field still holds the rewrite.
   const useTidy = box => {
-    const run = runs.get(box); if (!run || !run.done || !run.text || !canEdit()) return;
+    const run = runs.get(box); if (!run || !run.done || !run.text || !canEdit(box.dataset.item)) return;
     const ta = $('textarea', box), before = ta.value;
     ta.value = run.text;
     closeTidy(box);
@@ -1508,7 +1563,7 @@
   // Undo rewrite gives the words back only while the field still holds the rewrite: words arrived from elsewhere since
   // (or typed here) are never replaced by it (B12).
   const undoTidy = box => {
-    const u = undos.get(box); if (!u || !canEdit()) return;
+    const u = undos.get(box); if (!u || !canEdit(box.dataset.item)) return;
     const ta = $('textarea', box); undos.delete(box);
     if (ta.value !== u.after) { syncUndo(box); return; }
     ta.value = u.before; ta.dispatchEvent(new Event('input', { bubbles: true }));
@@ -1588,6 +1643,13 @@
     options: c.options.map(o => (o.type === 'text' ? { id: o.id, label: o.label || '', type: 'text', text: o.text } : { id: o.id, label: o.label || '', type: o.type, src: o.src, hash: o.hash || '' })),
     choices: c.choices.map(x => ({ id: x.id, label: x.label || '' })), evidence: c.evidence ?? null, reversible: c.reversible || '' });
   const optLabel = x => (x.label || (x.type === 'text' && typeof x.text === 'string' && x.text.trim() ? x.text.trim().split('\n')[0].trim() : '') || x.id);
+  // A card in the words an answer was given for (its `seen`), where they differ from today's: for showing that answer.
+  const asSeen = (c, sn) => {
+    const k = snapshot(c); if (!sn || !sn.sig || sn.sig === k.sig) return k;
+    const now = snapOf(c), was = (xs, w, n) => [...xs.map(x => (!has(w, x.id) ? x : { ...x, label: (Array.isArray(w[x.id]) ? w[x.id][0] : w[x.id]) || (stable(w[x.id]) === stable(n[x.id]) ? x.label : x.id + ' (as it was then)') })),
+      ...Object.keys(w).filter(id => !xs.some(x => x.id === id)).map(id => ({ id, label: (Array.isArray(w[id]) ? w[id][0] : w[id]) || id }))];
+    return { ...k, sig: sn.sig, options: was(k.options, sn.o || {}, now.o), choices: was(k.choices, sn.ch || {}, now.ch) };
+  };
   const readCard = k => {
     if (!isObj(k) || !['one', 'many', 'none'].includes(k.mode) || !Array.isArray(k.options) || !Array.isArray(k.choices)) return null;
     if (!k.options.every(o => isObj(o) && typeof o.id === 'string') || !k.choices.every(o => isObj(o) && typeof o.id === 'string')) return null;
@@ -1637,7 +1699,7 @@
         for (const cid of p.cards) { if (has(where, cid) || !has(ents, cid)) return null; where[cid] = i; }
       }
       for (const [cid, e] of Object.entries(ents)) { if (!has(where, cid)) return null; const x = readEntry(e); if (!x) return null; entries[cid] = x; }
-      return { v: 3, id: sub, at: num(r.at) || 0, total: r.total, parts, where, entries };
+      return { v: 3, id: sub, n: Number.isInteger(r.n) && r.n > 0 ? r.n : 0, at: num(r.at) || 0, total: r.total, parts, where, entries };
     }
     if (r.v === 2) {
       const parts = Array.isArray(r.parts) ? r.parts : null, cards = isObj(r.cards) ? r.cards : null;
@@ -1752,7 +1814,7 @@
     if (!hs.length) return k;
     if (split(hs)) { if (!resolvesAll(s, hs)) return ''; }
     else if (isSent(s, latestOf(hs))) return '';
-    if (hs.some(h => h.kind === 'answer' || h.kind === 'later') && k !== 'answer' && k !== 'later') return 'withdrawn';
+    if (hs.some(h => h.kind === 'answer' || h.kind === 'later') && k !== 'answer' && k !== 'later') return drafted.has(key) || pending(key) ? 'withdrawn' : k;   // never cleared: only not saved here (C3)
     return k;
   };
   // Held back until the reviewer looks: two different answers saved, two different answers sent, or a card Claude
@@ -1869,7 +1931,7 @@
   const leftOf = f => Object.entries(f.rec.entries).filter(([cid]) => !confirmed(f, f.rec.where[cid]));
   const nowIfChanged = (cid, e) => {
     const c = byId.get(cid); if (!c) return ''; const s = get(c.key);
-    return answerHash(s) === e.hash ? '' : linesOf({ kind: kindOf(c, s) || 'withdrawn', state: stateOf(s), card: snapshot(c), was: null }).join(' ') || 'no answer';
+    return answerHash(s) === e.hash ? '' : linesOf({ kind: kindOf(c, s) || 'withdrawn', state: stateOf(s), card: asSeen(c, s.seen), was: null }).join(' ') || 'no answer';
   };
   const recovering = () => {
     const f = [...fam.values()].filter(x => started(x) && !x.drop && firstLeft(x) >= 0).sort((a, b) => (a.sub < b.sub ? -1 : 1))[0];
@@ -1888,7 +1950,8 @@
       let t = 0; for (let i = 0; i < f.rec.total; i++) if (confirmed(f, i)) t = Math.max(t, okAt(f, i));
       if (!t) continue;
       if (!standing.has(f.sub)) continue;            // its answers were all replaced since (in chat too): not what stands
-      if (!best || t > best.t || (t === best.t && f.sub > best.f.sub)) best = { f, t };
+      const n = f.rec.n || 0;                        // in the order they were recorded, then by time: a device's clock can be wrong (R15)
+      if (!best || n > best.n || (n === best.n && (t > best.t || (t === best.t && f.sub > best.f.sub)))) best = { f, t, n };
     }
     return best;
   };
@@ -1931,9 +1994,9 @@
         msg = (rec.done ? head + ' Couldn’t confirm part ' + (rec.k + 1) + '.' : 'Couldn’t confirm delivery.') + ' Check Comments before trying again.' + moved;
         if (rec.stale) label = 'It’s there'; else { label = 'Post it'; acts.push(['bar-there', 'It’s there']); }
         acts.push(['bar-drop', rec.done ? 'Drop the rest' : 'Drop it']);
-      } else if (rec.stale) { msg = head + (moved || ' Claude changed a card in it since.'); label = 'Send as it is now'; acts.push(['bar-drop', 'Drop the rest']); }
+      } else if (rec.stale) { msg = head + (moved || ' Claude changed a card in it since.'); label = leftNow(rec).length ? 'Send as it is now' : 'Send to Claude'; if (label !== 'Send as it is now') msg += why ? ' ' + why : ''; acts.push(['bar-drop', 'Drop the rest']); }
       else { msg = head + ' ' + (sendErrorFor === rec.sub && sendError ? sendError : 'The rest hasn’t gone yet.'); label = 'Send the rest'; acts.push(['bar-drop', 'Drop the rest']); }
-      can = label === 'It’s there' ? true : avail;
+      can = label === 'It’s there' ? true : avail && label !== 'Send to Claude';
     }
     else if (sendError) { g = 'waiting'; msg = sendError; can = avail && n > 0; what = n ? 'What goes' : ''; }
     else if (stopped) { g = 'waiting'; msg = stopped.why; can = avail && n > 0; what = n ? 'What goes' : ''; }
@@ -1991,12 +2054,14 @@
   // from the same builder as the comment, with the real number of parts. Redrawn while open, as answers change.
   let whatHtml = '';
   const whatItems = list => '<ul>' + list.map(([cid, e, now]) => { const c = byId.get(cid); return '<li><a href="#item-' + esc(c ? c.key : cid) + '" data-act="goto" data-key="' + esc(c ? c.key : '') + '">' + esc(e.card.title) + '</a>'
-    + linesOf(e).map(l => '<span>' + esc(l) + '</span>').join('') + (now ? '<span class="now">' + esc('Your answer now: ' + now) + '</span>' : '') + '</li>'; }).join('') + '</ul>';
+    + linesOf(e).map(l => '<span>' + esc(l) + '</span>').join('') + (now ? '<span class="now">' + esc(now) + '</span>' : '') + '</li>'; }).join('') + '</ul>';
+  // What becomes of a card that is left: how it reads now, or why it waits.
+  const nowOf = (cid, e) => { const c = byId.get(cid), now = nowIfChanged(cid, e); return [now ? 'Your answer now: ' + now : '', c && heldOf(c.key) ? 'Held until you choose or check this card.' : ''].filter(Boolean).join(' '); };
   const renderWhat = () => {
     if (whatBox.hidden) return;
     const rec = recovering();
     let html = '';
-    if (rec) html = whatItems(rec.left.map(([cid, e]) => [cid, e, nowIfChanged(cid, e)])) + '<p>' + (rec.total - rec.done) + ' of ' + plural(rec.total, 'part') + ' still to go.</p>';
+    if (rec) html = whatItems(rec.left.map(([cid, e]) => [cid, e, nowOf(cid, e)])) + '<p>' + (rec.total - rec.done) + ' of ' + plural(rec.total, 'part') + ' still to go.</p>';
     else {
       const list = outgoing().map(k => [itemsById.get(k).id, entryFor(k)]); if (!list.length) return closeWhat();
       const parts = messages(list, nextSub).length;
@@ -2073,20 +2138,43 @@
   const letGo = l => { if (l === 'held') store.lease(ROUND.id, ME, 1000).catch(() => {}); };
   // Claude's record, read just before anything posts (C3): a newer round, or this round changed since the page was
   // built, holds Send (an empty list of cards is a round never published, which holds nothing).
+  const seqOf = x => (Number.isInteger(x && x.seq) ? x.seq : null);
+  const newerThan = (v, w) => { const a = seqOf(v), b = seqOf(w); return a !== null && b !== null ? a > b : (when(v.updated) || 0) > (when(w.updated) || 0); };
   const roundNewer = v => {
     const ord = Array.isArray(v.order) ? v.order : (Array.isArray(v.rounds) ? v.rounds : []).map(r => r && (r.round || r.id)), i = ord.indexOf(ROUND.id), j = ord.indexOf(v.round);
-    return i >= 0 ? j > i : (when(v.updated) || 0) > builtAt;
+    return i >= 0 ? j > i : newerThan(v, builtRec);
   };
-  const sigsMoved = v => {
-    if (!isObj(v.sigs) || !Object.keys(v.sigs).length) return false;
-    const ks = Object.keys(v.sigs);
-    return ks.length !== DATA.cards.length || DATA.cards.some(c => !has(v.sigs, c.id) || v.sigs[c.id] !== (c.sig || ''));
+  // The cards as Claude last published them (`published`: it did, though no card is left) against this page's: the
+  // ones that changed or went take no more answers here, and any difference holds Send.
+  const noteSigs = v => {
+    const sigs = isObj(v.sigs) ? v.sigs : {}, ks = Object.keys(sigs), known_ = v.published === true || ks.length > 0, was = [...behind].join();
+    behind.clear(); if (known_) for (const c of DATA.cards) if (!has(sigs, c.id) || sigs[c.id] !== (c.sig || '')) behind.add(c.key);
+    roundChanged = known_ && (behind.size > 0 || ks.length !== DATA.cards.length);
+    if ([...behind].join() !== was) DATA.cards.forEach(c => safely(() => showCard(c.key)));
   };
-  const noteClaude = v => {
-    if (!isObj(v)) return false;
-    if (v.round && ROUND.id && v.round !== ROUND.id) { if (roundNewer(v)) { newerRound = v.round; return true; } return false; }
-    if (sigsMoved(v)) { roundChanged = true; return true; }
-    return false;
+  // Claude's record, however it came (a live update, or read fresh before a send), goes in one way: a record of a newer
+  // round holds Send; one of this round, newer by Claude's own count (seq, C9), else by its time, replaces the one
+  // here, whole. Returns whether Send holds.
+  const applyProgress = v => {
+    if (isObj(v) && (Array.isArray(v.work) || Array.isArray(v.rounds) || isObj(v.sigs) || isObj(v.entries))) {
+      if (!Array.isArray(v.work)) v.work = [];
+      if (!Array.isArray(v.rounds)) v.rounds = [];
+      if (v.round && ROUND.id && v.round !== ROUND.id) { if (!newerRound && roundNewer(v)) { newerRound = v.round; safely(renderBar); } }
+      else if (newerThan(v, progressRec)) {
+        progressRec = v; progressLive = true;
+        noteSigs(v); if (loaded) takeHeads(); safely(rerender);
+      }
+    }
+    return !!newerRound || roundChanged;
+  };
+  // A card with no saved answer in the db holds the answer that stands for it (fromHead): one Claude's record brings
+  // later (taken from chat) shows as it was accepted, never as something cleared (R7).
+  const takeHeads = () => {
+    for (const key of cardKeys) {
+      if (drafted.has(key) || writing[key] || timers[key] || (has(base, key) && pending(key))) continue;
+      const h = fromHead(key); if (!h || bodySig(h) === bodySig(get(key))) continue;
+      setBase(key, h, ++clock); state[key] = docState(bodyOf(key, h)); safely(() => showCard(key));
+    }
   };
   // Comments that answered with an error code didn't post; one that never answered, or answered something unknown, may
   // have: its attempt stays out, and the bar says to check Comments first.
@@ -2108,7 +2196,7 @@
       let docs, prog;
       try { [docs, prog] = await Promise.all([within(store.roundAnswers(ROUND.id, true), 8000), within(store.progressNow(), 8000)]); }
       catch (e) { return halt('Couldn’t read this send back, so the rest waits. Try again.', sub); }
-      if (noteClaude(prog)) return;
+      if (applyProgress(prog)) return;
       safely(() => afterLoad(joinDocs(docs, tick), false));
       if (!docs.some(d => String(d.id) === PRE + sub)) return halt('Couldn’t read this send back, so the rest waits. Try again.', sub);
       if (newerRound || roundChanged || f.drop) return;
@@ -2182,13 +2270,20 @@
   // the press; the cards' own saves finish; under the lease, the db is read fresh (Claude's record too); and if another
   // device changed or sent one of these cards meanwhile, nothing goes and those cards show it. The send is recorded
   // once before anything posts.
-  const sendNew = async () => {
-    const keys = outgoing(); if (!keys.length) return;
+  // `only`: the cards What's left showed, each with what it said when Send as it is now was pressed: those go, as they
+  // were then, and nothing else (R8).
+  const askedFor = key => { const e = entryFor(key); return [e.kind, e.rev, e.hash, e.sig].join(); };
+  const leftNow = rec => rec.left.map(([cid]) => byId.get(cid)).filter(c => c && goesAs(c.key)).map(c => c.key);
+  const sendNew = async only => {
+    const keys = only ? [...only.keys()] : outgoing(); if (!keys.length) return;
+    const off = only ? keys.filter(k => !goesAs(k) || askedFor(k) !== only.get(k)) : [];
+    if (off.length) { stopped = { keys: off, why: 'An answer changed on another device. Check it, then send.' }; renderBar(); return focusCard(off[0]); }
     sending = 'checking'; halt(''); stopped = null; $$('#view-review .elsewhere').forEach(x => { x.hidden = true; }); closeWhat(); renderBar();
     let lease = '';
     try {
       // An answer saved before this version said which card it answered: it is this card, as shown now.
-      for (const k of keys) { const s = get(k); if (!(s.seen && s.seen.sig)) { s.seen = snapOf(itemsById.get(k)); save(k); } }
+      // One that was cleared holds no answer to any card: its withdrawal goes for the card as it is now (R14).
+      for (const k of keys) { const s = get(k), c = itemsById.get(k); if (!(s.seen && s.seen.sig) || (!storedKind(c, s) && s.seen.sig !== (c.sig || ''))) { s.seen = snapOf(c); save(k); } }
       const caught = new Map(keys.map(k => [k, { e: entryFor(k), heads: headsOf(itemsById.get(k).id).map(h => h.sub).sort().join() }]));
       const w0 = dict(); for (const k of keys) w0[k] = has(base, k) ? { writes: { ...base[k].writes }, rev: base[k].rev || 0, mine: own(base[k].writes || {}, ME) || 0 } : { writes: {}, rev: 0, mine: 0 };
       const elsewhere = k => has(base, k) && (movedSince(k, w0[k].writes) || ((base[k].rev || 0) > w0[k].rev && (own(base[k].writes || {}, ME) || 0) === w0[k].mine));
@@ -2201,7 +2296,7 @@
       let docs, prog;
       try { [docs, prog] = await Promise.all([within(store.roundAnswers(ROUND.id, true), 8000), within(store.progressNow(), 8000)]); }
       catch (e) { return halt('Couldn’t check for changes from other devices, so nothing was sent. Try again.'); }
-      if (noteClaude(prog)) return;
+      if (applyProgress(prog)) return;
       afterLoad(joinDocs(docs, tick), false);
       if (keys.some(pending)) return halt('One change hasn’t saved, so nothing was sent. Try again.');
       const went = keys.filter(k => headsOf(itemsById.get(k).id).map(h => h.sub).sort().join() !== caught.get(k).heads);
@@ -2217,9 +2312,10 @@
       const sub = nextSub, visit = newVisit(); nextSub = newSub();
       let parts;
       try { parts = messages(list, sub); } catch (e) { return halt('That didn’t send: the message couldn’t be put together. Try again.'); }
-      const body = { kind: 'send', v: 3, round: ROUND.id, id: sub, by: visit, at: Date.now(), total: parts.length, parts: parts.map(p => ({ text: p.text, cards: p.done })), entries: Object.fromEntries(list) };
+      const body = { kind: 'send', v: 3, round: ROUND.id, id: sub, n: 1 + Math.max(0, ...[...fam.values()].map(f => (f.rec && f.rec.n) || 0)), by: visit, at: Date.now(), total: parts.length, parts: parts.map(p => ({ text: p.text, cards: p.done })), entries: Object.fromEntries(list) };
       try { await within(store.put(PRE + sub, body), 8000); }
       catch (e) { return halt('Couldn’t record this send, so nothing was sent. Try again.'); }     // landing late, it never starts: it holds nothing
+      if (!readSend(sub, body)) return halt('That didn’t send: an answer doesn’t fit its card any more. Open it and answer again.');
       takeDoc(PRE + sub, body);
       if (lease === 'none' && !(await winsAlone(sub, before))) {
         stopped = { keys: go, why: 'Another tab is sending these answers.' }; setTimeout(() => refreshAnswers(), 4000); return;
@@ -2246,7 +2342,7 @@
     const rec = recovering(); if (!rec || sending || (how === 'there' && !rec.unsure)) return;
     const back = !document.activeElement || document.activeElement === document.body || bar.contains(document.activeElement);
     sending = how === 'drop' ? 'dropping' : 'confirming'; halt(''); closeWhat(); renderBar();
-    let lease = '', msg = '';
+    let lease = '', msg = '', did = false;
     try {
       lease = await takeLease();
       if (lease === 'error' || lease === 'busy') { msg = how === 'drop' ? 'Couldn’t drop it yet. Try again.' : 'Couldn’t note that yet. Try again.'; return; }
@@ -2259,7 +2355,7 @@
       if (how === 'drop') {
         const d = { kind: 'drop', v: 3, round: ROUND.id, send: rec.sub, by: visit, at: Date.now() };
         try { await within(store.put(PRE + rec.sub + '.drop', d), 8000); } catch (e) { msg = 'Couldn’t drop it yet. Try again.'; return; }
-        takeDoc(PRE + rec.sub + '.drop', d);
+        takeDoc(PRE + rec.sub + '.drop', d); did = true;
         msg = doneOf(f) ? 'Dropped the rest of that send. Your answers as they are now are ready to send.' : 'Dropped that send. Your answers are ready to send.';
       } else {
         if (confirmed(f, rec.k)) return;
@@ -2273,6 +2369,7 @@
       if (msg) toast(msg);
       if (back && !sendBtn.hidden) sendBtn.focus();
     }
+    return did;
   };
   sendBtn.addEventListener('click', () => {
     if (sending || sendBtn.getAttribute('aria-disabled') === 'true') return;
@@ -2280,7 +2377,10 @@
     if (rec && barPrimary === 'there') return settleSend('there');
     if (!toClaude.on()) return;
     // What's left changed since: the rest is dropped, and the answers go as they are now, in a send of their own.
-    if (rec && barPrimary === 'redo') return settleSend('drop').then(() => { if (!recovering()) return sendNew(); });
+    if (rec && barPrimary === 'redo') {
+      const only = new Map(leftNow(rec).map(k => [k, askedFor(k)]));
+      return settleSend('drop').then(done => { if (done && !recovering()) return sendNew(only); });
+    }
     return rec ? resumeSend(rec, barPrimary === 'post') : sendNew();
   });
 
@@ -2309,7 +2409,7 @@
     const c = cur.c;
     if (c.work) { lbPick.hidden = lbNote.hidden = true; return; }       // before and after: there to look at
     const s = get(cur.id), on = s.picks.includes(cur.opt);
-    lbPick.hidden = viewOnly || !canWrite || c.mode === 'none' || c.choices.length > 0; lbNote.hidden = viewOnly || !canWrite;
+    lbPick.hidden = viewOnly || !canWrite || behind.has(c.key) || c.mode === 'none' || c.choices.length > 0; lbNote.hidden = viewOnly || !canWrite || behind.has(c.key);
     lbPick.setAttribute('aria-pressed', on); lbPick.innerHTML = gl(pickMark(c, on)) + (on ? 'Picked' : 'Pick this');
   };
   const media = c => c.options.filter(o => o.type !== 'text');
@@ -2456,6 +2556,7 @@
   const KIND_ICON = { main: 'terminal', session: 'window', subagent: 'bot', person: 'user' };
   const DAY = 864e5, FOLDED_SHOWN = 8;
   let progressRec = DATA.progress || { work: [], rounds: [] }, progressLive = false;
+  const builtRec = progressRec;      // Claude's record as this page was built with it
   const workItems = () => (progressRec.work || []).filter(x => x && typeof x === 'object' && x.id);
   // How many there are in all, where the record holds only the latest (an older record doesn't say: then what it holds).
   const totalOf = (k, shown) => Math.max(shown, num(progressRec.totals && progressRec.totals[k]) || 0);
@@ -2865,7 +2966,6 @@
     $$('.upd').forEach(el => { el.innerHTML = ic('clock') + '<span>' + esc(text) + '</span>'; el.title = upd ? new Date(upd).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : ''; el.hidden = !text; el.toggleAttribute('data-on', progressLive); });
   };
   const rerender = () => { if (!views.work.hidden) safely(renderWork); safely(renderSummary); safely(syncFolds); safely(renderBar); DATA.cards.forEach(c => safely(() => syncVNote(c.key))); renderLive(); };     // renderSummary redraws Insights when it shows
-  const builtAt = when(progressRec.updated) || 0;
   const startProgressLive = () => {
     if (typeof liveStop === 'function') { try { liveStop(); } catch (e) {} }
     const wasBroken = liveBroken, focused = !!document.activeElement && !!document.activeElement.matches && document.activeElement.matches('[data-act="relive"]');
@@ -2876,22 +2976,7 @@
         liveBroken = false; liveTrying = false; renderLive(); say('Live updates are back.');
         if (focused) { const u = $$('.upd:not([hidden])').find(x => x.getClientRects().length); if (u) { u.tabIndex = -1; u.focus({ preventScroll: true }); } }
       }
-      if (!Array.isArray(v.work) && !Array.isArray(v.rounds)) return;
-      if (!Array.isArray(v.work)) v.work = [];
-      if (!Array.isArray(v.rounds)) v.rounds = [];
-      if (v.round && ROUND.id && v.round !== ROUND.id) {                              // a record from another round
-        // Newer when Claude's list of rounds has it after this one (A7: the whole list, not only the last costs), or,
-        // where this round isn't in the list at all, when Claude wrote it after this page was built.
-        const was = newerRound; noteClaude(v);
-        if (newerRound !== was) renderBar();
-        return;
-      }
-      // Only a record newer than the one shown, by Claude's own count (seq, C9), else by its time, strictly.
-      const sq = x => (Number.isInteger(x && x.seq) ? x.seq : null), a = sq(v), b = sq(progressRec);
-      if (a !== null && b !== null ? a <= b : (when(v.updated) || 0) <= (when(progressRec.updated) || 0)) return;
-      progressRec = v; progressLive = true;
-      if (!roundChanged && sigsMoved(v)) roundChanged = true;                         // Claude changed this round: Send holds
-      rerender();
+      applyProgress(v);
     });
   };
   setInterval(() => { if (document.visibilityState === 'visible') rerender(); }, 60000);   // keeps "updated 3m ago" true
@@ -2915,7 +3000,7 @@
     showAnswer(key);
     $$('.note', el).forEach(box => {
       const ta = $('textarea', box), opt = box.dataset.opt, want = opt ? (own(s.notes, opt) || '') : s.note;
-      ta.readOnly = !canEdit();
+      ta.readOnly = !canEdit(key);
       if (viewOnly) ta.placeholder = ''; else if (!ready) ta.placeholder = 'Loading your answers…'; else if (ta.placeholder === 'Loading your answers…') ta.placeholder = ta.getAttribute('aria-label');
       if (want !== ta.value) {
         closeTidy(box);                            // a rewrite of the words that were there no longer fits
