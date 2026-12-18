@@ -1392,8 +1392,9 @@ def check_leaks(d, data, cfg, p, secrets=None):
 # ---------------------------------------------------------------- build
 
 def round_title_html(title):
-    """The round's title for the header: escaped, a number that ends it after a space in bold (the owner, round 5: the round in words, not a badge)."""
-    return re.sub(r'(?<=\s)(\d+)$', r'<b>\1</b>', esc(title))
+    """The round's title for the header: escaped, a number that ends it after a space in bold (the owner, round 5: the round
+    in words, not a badge), held to the word before it by a no-break space, so a long title wraps without leaving it alone."""
+    return re.sub(r'\s+(\d+)$', '\u00a0<b>\\1</b>', esc(title))
 
 
 def build(d, quiet=False, secrets=None):
@@ -4776,7 +4777,7 @@ def main(argv=None):
     s.add_argument('--title', help='what it is, in plain words')
     s.add_argument('--status', choices=WORK_STATUS, help='working (In progress), waiting (Needs you), review (Being checked), stuck, done or dropped (with --reason)')
     s.add_argument('--reason', help='with --status dropped: why, in a few words')
-    s.add_argument('--kind', choices=WHO_KINDS, help='who: the main session, a side session, a helper subagent, or a person')
+    s.add_argument('--kind', choices=WHO_KINDS, help='who: the main session, a separate Claude session, a helper subagent, or a person')
     s.add_argument('--name', help='the session’s or agent’s name')
     s.add_argument('--agent', help='the agent type, e.g. general-purpose or reviewer')
     s.add_argument('--model', help='model, e.g. claude-opus-5-5 or "Opus 5.5"')

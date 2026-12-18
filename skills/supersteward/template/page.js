@@ -71,23 +71,23 @@
   const HEARD = { done: ['good', 'done', 'Done', 'done'], kept: ['neutral', 'i:check', 'Kept', 'kept'], later: ['info', 'later', 'Later', 'for later'],
     answer: ['merged', 'i:note', 'Answered', 'answered'], ask: ['warn', 'needs', 'Asking you', 'for you'] };
   const HEARD_ITEM = /^\[(done|kept|later|answer|ask)\]\s+(.+)$/;
-  // The rows: the mark in its colour, the topic in bold with its word, the words under it, and Not quite on a card,
-  // which starts a correction in the card's note. Counts first, on chips of each colour; no rule between rows.
-  const heardList = (items, fix) => {
-    const rows = items.map(x => { const [, k, rest] = HEARD_ITEM.exec(x), t = /^\*\*(?=\S)(.{1,200}?\S)\*\*\s*(.*)$/.exec(rest); return { k, topic: t ? t[1].replace(/[.:]$/, '') : '', text: t ? t[2] : rest }; });
+  // The rows: the mark in its colour, the topic in bold, the words under it, and what became of it on a chip like the
+  // counts above (the owner, round 6). Counts first, on chips of each colour; no rule between rows, no button on a row:
+  // the card's note is where to say Claude heard something wrong.
+  const heardList = items => {
+    const rows = items.map(x => { const [, k, rest] = HEARD_ITEM.exec(x), t = /^\*\*(\S(?:.{0,198}?\S)?)\*\*\s*(.*)$/.exec(rest); return { k, topic: t ? t[1].replace(/[.:]$/, '') : '', text: t ? t[2] : rest }; });
     const n = {}; rows.forEach(r => { n[r.k] = (n[r.k] || 0) + 1; });
     const chips = Object.keys(HEARD).filter(k => n[k]).map(k => '<li data-tone="' + HEARD[k][0] + '"><b>' + n[k] + '</b> ' + HEARD[k][3] + '</li>').join('');
     const mark = m => m.startsWith('i:') ? ic(m.slice(2)) : '<svg class="g" aria-hidden="true"><use href="#g-' + m + '"/></svg>';
     return '<ul class="summary h-sum" aria-label="What became of your notes">' + chips + '</ul><ul class="heard">' + rows.map(r => { const [tone, m, word] = HEARD[r.k];
-      return '<li data-h="' + r.k + '" data-tone="' + tone + '">' + mark(m) + '<div class="h-c"><p class="h-head">' + (r.topic ? '<b class="h-t">' + mdInline(r.topic) + '</b>' : '') + '<span class="h-s">' + word + '</span></p>'
-        + (r.text ? '<div class="h-d">' + mdInline(r.text) + '</div>' : '') + '</div>'
-        + (fix ? '<button type="button" class="btn ghost small h-fix" data-act="heard-fix" data-topic="' + r.topic.replace(/[*`]/g, '') + '"' + (r.topic ? ' aria-label="Not quite: ' + r.topic.replace(/[*`]/g, '') + '"' : '') + '>Not quite</button>' : '') + '</li>'; }).join('') + '</ul>';
+      return '<li data-h="' + r.k + '" data-tone="' + tone + '">' + mark(m) + (r.topic ? '<p class="h-t">' + mdInline(r.topic) + '</p>' : '') + '<span class="h-s">' + word + '</span>'
+        + (r.text ? '<div class="h-d">' + mdInline(r.text) + '</div>' : '') + '</li>'; }).join('') + '</ul>';
   };
-  const md = (t, fix = false) => {
+  const md = t => {
     const lines = esc(String(t ?? '').replace(/\r\n?/g, '\n').replace(/\u0000/g, '')).split('\n'), out = [];
     let para = [], list = null;
     const endPara = () => { if (para.length) out.push('<p>' + para.map(mdInline).join('<br>') + '</p>'); para = []; };
-    const endList = () => { if (list && list.tag === 'ul' && list.items.every(x => HEARD_ITEM.test(x))) { out.push(heardList(list.items, fix)); list = null; } if (list) out.push('<' + list.tag + (list.start > 1 ? ' start="' + list.start + '"' : '') + '>' + list.items.map(x => '<li>' + mdInline(x) + '</li>').join('') + '</' + list.tag + '>'); list = null; };
+    const endList = () => { if (list && list.tag === 'ul' && list.items.every(x => HEARD_ITEM.test(x))) { out.push(heardList(list.items)); list = null; } if (list) out.push('<' + list.tag + (list.start > 1 ? ' start="' + list.start + '"' : '') + '>' + list.items.map(x => '<li>' + mdInline(x) + '</li>').join('') + '</' + list.tag + '>'); list = null; };
     for (const line of lines) {
       const ul = /^\s*[-*•]\s+(.+)$/.exec(line), ol = /^\s*(\d{1,4})[.)]\s+(.+)$/.exec(line), qt = /^\s*&gt;\s?(.*)$/.exec(line);
       if (ul || ol) {
@@ -650,7 +650,7 @@
       + posLine(c, s)
       // `from` quotes the reviewer: their words exactly as written, never formatted.
       + (c.from ? '<p class="from">' + ic('note') + '<span>' + esc(c.from) + '</span></p>' : '')
-      + (c.line ? '<div class="line md">' + md(c.line, true) + '</div>' : '') + (c.live ? '<p class="live-note">' + mdLine(c.live) + '</p>' : '')
+      + (c.line ? '<div class="line md">' + md(c.line) + '</div>' : '') + (c.live ? '<p class="live-note">' + mdLine(c.live) + '</p>' : '')
       // What changed since the reviewer answered (Claude's change), or on another device just before Send; filled in place.
       + '<div class="changed" role="note" hidden></div><div class="elsewhere" role="note" hidden></div><div class="conflict" role="note" hidden></div>'
       // How easy it is to undo and what the pick rests on come before the options, so they inform the choice (T6).
@@ -1254,7 +1254,6 @@
     if (act === 'verdict') return setVerdict(key, b.dataset.v);
     if (act === 'verdict-undo') return undoVerdict(key);
     if (act === 'use-note') return useNote(key);
-    if (act === 'heard-fix') return heardFix(key, b.dataset.topic);
     if (act === 'keep') return keepAnswer(key);
     if (act === 'conflict') return settleConflict(key, b.dataset.field || 'picks', b.dataset.side, b.dataset.sub);
     if (act === 'bar-drop') return settleSend('drop');
@@ -1425,16 +1424,6 @@
       if (!pickable(c)) { s.picks = []; s.verdict = ''; s.useNote = false; s.useNoteFor = null; s.cleared = null; }
     }
     $$('.elsewhere', document.getElementById('item-' + key) || document.body).forEach(x => { x.hidden = true; });
-  };
-  // Not quite, on a row of What I heard from you: the card's note gets "About <topic>: " on a line of its own, once, with
-  // the cursor after it, and saves as any typing does.
-  const heardFix = (key, topic) => {
-    const ta = $('#item-' + CSS.escape(key) + ' > .dec-body > .note textarea'); if (!ta || ta.readOnly || !canEdit(key)) return;
-    const lead = 'About ' + (topic || 'this') + ': ';
-    let at = ta.value.indexOf(lead.trimEnd());
-    if (at < 0) { ta.value = ta.value.trim() ? ta.value.replace(/\s*$/, '\n') + lead : lead; at = ta.value.length - lead.length; ta.dispatchEvent(new Event('input', { bubbles: true })); }
-    const end = ta.value.indexOf('\n', at); const to = end < 0 ? ta.value.length : end;
-    ta.focus({ preventScroll: true }); ta.setSelectionRange(to, to); ta.scrollIntoView({ block: 'nearest', behavior: reduce.matches ? 'auto' : 'smooth' });
   };
   const useNote = key => {
     const s = get(key), c = itemsById.get(key); if (!c || !canEdit(key) || !pickable(c)) return;
@@ -2216,7 +2205,7 @@
     const why = nConf && nChg ? held.length + ' cards wait for you to choose or check them.' : [nConf ? (nConf === 1 ? 'One card has' : nConf + ' cards have') + ' two different answers: choose one before it goes.' : '',
       nChg ? (nChg === 1 ? 'One card' : nChg + ' cards') + ' changed since you answered: check ' + (nChg === 1 ? 'it before it goes.' : 'them before they go.') : ''].filter(Boolean).join(' ');
     const off = avail ? '' : canSend === 'available' ? WHY_OFF.no_lease : WHY_OFF[canSend] || WHY_OFF.off;
-    let g = 'open', msg = '', can = false, show = true, acts = [], what = '', loud = true, label = 'Send to Claude';
+    let g = 'open', msg = '', can = false, show = true, acts = [], what = '', loud = true, label = 'Send to Claude', one = false, cut = 0;
     if (viewOnly || !canWrite) show = false;           // the notice at the top says why; no second line here
     else if (newerRound) { g = 'waiting'; msg = 'Claude has started a newer round. Reload the page to see it.'; }
     else if (roundChanged) { g = 'waiting'; msg = 'Claude changed this round since you opened it. Reload the page to see it.'; }
@@ -2249,18 +2238,23 @@
     else if (why) { g = 'waiting'; msg = why; loud = false; }
     else {
       const lp = lastPosted();
-      if (lp) { const rep = repliedTo(lp.f); g = rep ? 'settled' : 'sent'; msg = rep ? 'Claude replied to your ' + sentWhen(lp.t) + ' send.' : 'Sent ' + sentWhen(lp.t) + '.'; }
+      // One sentence holding a date, which may have full stops of its own ("17. Dez."): never split (one).
+      if (lp) { const rep = repliedTo(lp.f); g = rep ? 'settled' : 'sent'; one = true; msg = rep ? 'Claude replied to your ' + sentWhen(lp.t) + ' send.' : 'Sent ' + sentWhen(lp.t) + '.'; }
       else if (DATA.cards.some(c => headsOf(c.id).length)) { msg = 'Nothing new to send.'; loud = false; }
       else { msg = 'No answers yet.'; loud = false; }
     }
-    if (lagging && show) msg = (msg.match(rec && rec.unsure ? /[^.!?…]+[.!?…]$/ : /^.*?[.!?…](?=\s|$)/) || [msg])[0].trim() + ' This page couldn’t record the send yet: keep it open.';      // one thing more, never a pile (D2)
+    if (lagging && show) { const first = one ? msg : (msg.match(rec && rec.unsure ? /[^.!?…]+[.!?…]$/ : /^.*?[.!?…](?=\s|$)/) || [msg])[0].trim(); msg = first + ' This page couldn’t record the send yet: keep it open.'; cut = first.length; }      // one thing more, never a pile (D2)
     // Show and Retry stay whatever else the bar says, while a change hasn't saved (P2).
     if (unsaved.size && show && !sending) acts.push(['bar-show', 'Show'], ['bar-retry', 'Retry']);
     if (loud && msg && barSay.textContent !== msg) announce(msg);
     const old = $(':scope > svg.g', barText);
     if (!old) barText.insertAdjacentHTML('afterbegin', gl(g));
     else if (old.dataset.s !== g) { old.dataset.s = g; old.firstElementChild.setAttribute('href', '#g-' + (SHAPE[g] || 'ring')); }
-    if (barMsg.textContent !== msg) barMsg.textContent = msg;
+    // Its first sentence is the headline, on a line of its own; the rest goes under it (the owner, round 6: one block
+    // read as clutter). The words are the same, spaces included, so what is said and announced doesn't change. Every
+    // message is the page's own words, with no full stop inside a sentence, except one holding a date (one); where a
+    // line is added to one, the page knows where it starts (cut).
+    if (barMsg.textContent !== msg) { const m = cut ? [msg, msg.slice(0, cut), ' ', msg.slice(cut + 1)] : one ? null : /^(.*?[.!?…])(\s+)(\S[\s\S]*)$/.exec(msg); barMsg.innerHTML = '<span class="m1">' + esc(m ? m[1] : msg) + '</span>' + (m ? '<span class="m2">' + esc(m[2] + m[3]) + '</span>' : ''); }
     if (sendWhy.textContent !== off) sendWhy.textContent = off;      // why Send can't send, read with Send (E16)
     sendBtn.hidden = !show; sendBtn.removeAttribute('disabled');
     sendBtn.setAttribute('aria-disabled', String(!can || !!sending));
@@ -2270,6 +2264,7 @@
     if (what && whatBtn.textContent !== what) whatBtn.textContent = what;
     if (whatBtn.hidden) { if (!whatBox.hidden) closeWhat(); } else renderWhat();
     const ah = show ? acts.map(([a, t]) => '<button type="button" class="what" data-act="' + a + '">' + esc(t) + '</button>').join('') : '';
+    barActs.parentElement.dataset.n = show ? (what ? 1 : 0) + acts.length : 0;     // how many actions, for their layout on a phone
     if (ah !== actsHtml) {
       // An action that goes (Retry that worked, a Drop done) leaves focus on Send, never on nothing (E2).
       const f = document.activeElement && barActs.contains(document.activeElement) ? document.activeElement.dataset.act : '';
@@ -2818,7 +2813,7 @@
   const GROUPS = ['waiting', 'stuck', 'working', 'review'];
   // Each status is said on a label tinted by what it means, as the header's chips are (the owner, 17 Dec).
   const GROUP_TONE = { waiting: 'warn', stuck: 'bad', working: 'info', review: 'merged', done: 'good', dropped: 'neutral' };
-  const KIND = { main: 'Main session', session: 'Side session', subagent: 'Helper agent', person: 'Person' };
+  const KIND = { main: 'Main session', session: 'Separate session', subagent: 'Helper agent', person: 'Person' };
   const KIND_ICON = { main: 'terminal', session: 'window', subagent: 'bot', person: 'user' };
   // Finished or dropped work shows in full for a week, then folds to one row (the owner asked for its details, round 4).
   const DAY = 864e5, WEEK = 7 * DAY, FOLDED_SHOWN = 8;
@@ -2876,7 +2871,7 @@
   // The words of a part the page drew, without its icons or what only a screen reader hears (read, never run: DOMParser).
   const plainOf = h => { if (!h) return ''; const d = new DOMParser().parseFromString(h, 'text/html').body; d.querySelectorAll('svg, .vh').forEach(e => e.remove()); return d.textContent.replace(/\s+/g, ' ').trim(); };
   // A task's own words as rows (the owner, round 4): an icon on the gutter, a small label, then Claude's words.
-  const wRow = (cls, icon, label, html, tone) => '<div class="w-row ' + cls + '"' + (tone ? ' data-tone="' + tone + '"' : '') + '>' + ic(icon) + '<div class="w-c"><p class="w-lbl">' + label + '</p><div class="md">' + html + '</div></div></div>';
+  const wRow = (cls, icon, label, html, tone) => '<div class="w-row ' + cls + '"' + (tone ? ' data-tone="' + tone + '"' : '') + '>' + (cls === 'w-note' ? '<span class="seal">' + ic(icon) + '</span>' : ic(icon)) + '<div class="w-c"><p class="w-lbl">' + label + '</p><div class="md">' + html + '</div></div></div>';
   // Lines added and removed: two columns of tabular figures, each right-aligned; a zero is grey.
   const addDel = (a, d) => '<span class="add' + (a ? '' : ' z') + '">+' + (a ?? '·') + '</span><span class="del' + (d ? '' : ' z') + '">−' + (d ?? '·') + '</span>';
   // A path cut in its middle when it must be: the folders give way first, the file's own name stays whole.
@@ -2917,9 +2912,10 @@
     const stale = x.checksStale === true;
     if (ck && num(ck.run)) {
       const passed = num(ck.passed) || 0, allPassed = passed >= ck.run;
+      // In words (the owner, round 6: "64/64" didn't say what it counted).
+      const of_ = ' of ' + ck.run + (ck.run === 1 ? ' check ' : ' checks ');
       chips.push(stale && allPassed ? chip(ic('clock'), 'Checked at ' + esc(String(ck.rev || 'an earlier revision')) + '; branch has moved on', 'warn', 'checks stale')
-        : allPassed ? chip(ic('check'), passed + '/' + ck.run + '<span class="vh"> checks passed</span>', 'good', 'checks')
-        : chip(ic('x'), (ck.run - passed) + ' failed<span class="vh">: ' + passed + ' of ' + ck.run + ' checks passed</span>', 'bad', 'checks'));
+        : allPassed ? chip(ic('check'), ck.run + of_ + 'passed', 'good', 'checks') : chip(ic('x'), (ck.run - passed) + of_ + 'failed', 'bad', 'checks'));
     }
     const fd = x.findings && typeof x.findings === 'object' ? x.findings : null;
     const fixed = fd ? num(fd.fixed) || 0 : 0, open = fd && num(fd.found) ? fd.found - fixed : 0;
@@ -2963,8 +2959,8 @@
           + '<span class="n">' + addDel(num(f.added), num(f.removed)) + '</span></li>').join('')
         + ((num(ch.files) || 0) > files.length ? '<li class="more">' + plural(ch.files - files.length, 'more file') + '</li>' : '') + '</ul></details>' : '');
     const chipRow = chips.filter(Boolean);
-    const body = (x.summary ? wRow('w-sum', 'file', 'Summary', md(x.summary)) : '') + (x.status === 'dropped' && x.reason ? wRow('w-note', 'x', 'Why it stopped', md(x.reason)) : '')
-      + (x.note ? wRow('w-note', 'note', 'Where it stands', md(x.note), GROUP_TONE[x.status] === 'neutral' ? '' : GROUP_TONE[x.status]) : '') + (x.next ? wRow('w-next', 'next', 'Next', md(x.next)) : '');
+    const body = (x.summary ? wRow('w-sum', 'file', 'Summary', md(x.summary)) : '') + (x.status === 'dropped' && x.reason ? wRow('w-note', 'x', 'Why it stopped', md(x.reason), 'neutral') : '')
+      + (x.note ? wRow('w-note', 'note', 'Where it stands', md(x.note), GROUP_TONE[x.status] || 'neutral') : '') + (x.next ? wRow('w-next', 'next', 'Next', md(x.next)) : '');
     // Before and after stand side by side at one size; a film shows its poster and loads only when opened.
     const sw = showOf(x), last = sw && sw.options[sw.options.length - 1];
     const shown = sw ? '<div class="w-show" role="group" aria-label="' + esc(sw.options.map(o => o.label).join(' and ')) + '" style="--ar:' + last.w + '/' + last.h + ';--arn:' + (last.w / last.h).toFixed(3) + '">'
