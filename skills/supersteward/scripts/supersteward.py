@@ -1121,17 +1121,18 @@ def shown_there(d, work):
 
 
 def keep_work(items):
-    """The pieces the live record holds, in their order: every unfinished one first, then the finished ones touched last."""
+    """The pieces the live record holds, in their order: every unfinished one first, then the finished ones that finished
+    last (`ended`, or `updated` where a record has none)."""
     if len(items) <= WORK_MAX:
         return items
     over = lambda x: x.get('status') in ('done', 'dropped')
-    when = lambda i: (lambda t: t.timestamp() if t else 0)(parse_time(items[i].get('updated')))
+    when = lambda i: (lambda t: t.timestamp() if t else 0)(parse_time(items[i].get('ended') or items[i].get('updated')))
     ranked = sorted(range(len(items)), key=lambda i: (over(items[i]), -when(i), -i))
     return [items[i] for i in sorted(ranked[:WORK_MAX])]
 
 
 def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None):
-    """Everything Work and Insights draw: work in flight, each round's time and cost, this week's limit, budgets and
+    """Everything the page draws from the record: work in flight, each round's time and cost, this week's limit, budgets and
     the answered rounds; and for Review, every answer Claude knows for each card with what it replaced (entries), the
     cards whose latest answer Claude replied to (settled) and each card's signature as published (sigs; a build passes
     its own). shows is each piece's checked before and after, by id. The page shows this as built, and the same record from the db (supersteward.py sync) when its seq is
@@ -3627,9 +3628,9 @@ def cmd_work(a):
             x.pop('show', None)
     if a.title:
         x['title'] = a.title
-    if status in ('done', 'dropped'):                # when it finished: kept through later edits, the page's "Finished"
-        if x.get('status') != status or not x.get('ended'):
-            x['ended'] = now_iso()
+    if status in ('done', 'dropped'):                # when it finished: kept through later edits, the page's "Finished".
+        if a.action == 'add' or x.get('status') != status:  # Only a change of status is a finish: a record finished
+            x['ended'] = now_iso()                    # before `ended` existed stays without it, never dated by an edit.
     else:
         x.pop('ended', None)
     x['status'] = status
@@ -4031,7 +4032,7 @@ def cmd_example(a):
     need_tools('ffmpeg', 'ffprobe')
     enc = ffmpeg_encoder()
     copy_files(EXAMPLE, a.dir, ['config.json', 'round.json', 'costs.json', 'work.json'])
-    shutil.copytree(os.path.join(EXAMPLE, 'rounds'), os.path.join(a.dir, 'rounds'), dirs_exist_ok=True)   # two answered rounds, for Insights
+    shutil.copytree(os.path.join(EXAMPLE, 'rounds'), os.path.join(a.dir, 'rounds'), dirs_exist_ok=True)   # two answered rounds, for the record's counts
     write_gitignore(a.dir)
     media = os.path.join(a.dir, 'media')
     os.makedirs(media, exist_ok=True)

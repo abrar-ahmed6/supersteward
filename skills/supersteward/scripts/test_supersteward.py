@@ -1558,7 +1558,7 @@ class Digest(Folder):
         self.assertIn('Note (no pick yet): “Can you explain the risk?”', out)
         self.assertIn('0 of 3 cards answered', out)
         dec = self.progress()['decisions']
-        self.assertEqual((dec['asked'], dec['answered'], dec['noteOnly']), (2, 0, 0), 'Insights agrees with the digest')
+        self.assertEqual((dec['asked'], dec['answered'], dec['noteOnly']), (2, 0, 0), 'the record agrees with the digest')
 
     def test_r1_the_record_never_counts_a_note_alone_from_older_files(self):
         os.makedirs(os.path.join(self.dir, 'rounds'))
@@ -1931,6 +1931,17 @@ class Work(Folder):
         self.assertEqual(self.work('update', '--id', 'w1', '--status', 'dropped', '--reason', 'Too slow')[0], 0)
         self.assertTrue(self.item().get('ended'), 'dropped work records when it was dropped')
         self.assertIn('ended', H.WORK_FIELDS, 'the time goes into the live record')
+        # A record finished before `ended` existed stays without it when edited: an edit is never its finish.
+        x = self.item(); x.pop('ended'); x['status'] = 'done'; x['updated'] = '2026-11-28T21:00:00+00:00'
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [x]}, f)
+        self.assertEqual(self.work('update', '--id', 'w1', '--note', 'Typo fixed')[0], 0)
+        self.assertNotIn('ended', self.item(), 'editing older finished work does not invent a finish time')
+        self.assertEqual(self.work('update', '--id', 'w1', '--status', 'done')[0], 0)
+        self.assertNotIn('ended', self.item(), 'nor does saying again that it is done')
+        self.assertEqual(self.work('add', '--id', 'w2', '--title', 'Done at once', '--status', 'done')[0], 0)
+        with open(os.path.join(self.dir, 'work.json'), encoding='utf-8') as f:
+            self.assertTrue([y for y in json.load(f)['items'] if y['id'] == 'w2'][0].get('ended'), 'added as done: finished now')
 
     def test_p2_a_new_run_says_again_what_the_work_rests_on(self):
         code, out = self.work('add', '--id', 'w1', '--title', 'A fix', '--checks-run', '3', '--checks-passed', '3',

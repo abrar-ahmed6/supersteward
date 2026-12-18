@@ -4673,6 +4673,12 @@ async function check() {
         const y0 = await p.evaluate(() => scrollY); await p.mouse.move(Math.round(width * 0.7), Math.round(height / 2)); await p.mouse.wheel(0, 100); await p.waitForTimeout(1200);
         const y1 = await p.evaluate(() => scrollY); await p.mouse.move(0, 0);
         expect(y1 - y0 >= 80, at(`after a second click on the same rail link, the reviewer’s own scroll stays (${y0} → ${y1})`));
+        // Nor one that fires no wheel, touch or key (dragging the scrollbar): the correction lets go when nothing glides.
+        await p.click(`#rail a[data-key="${target.key}"]`); await p.waitForTimeout(1200);
+        await p.click(`#rail a[data-key="${target.key}"]`); await p.waitForTimeout(400);
+        const y2 = await p.evaluate(() => scrollY); await p.evaluate(() => scrollBy(0, 100)); await p.waitForTimeout(1200);
+        const y3 = await p.evaluate(() => scrollY);
+        expect(y3 - y2 >= 80, at(`after a click on the rail link of the decision in place, a scroll by the scrollbar stays too (${y2} → ${y3})`));
         await p.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); await p.waitForTimeout(300);
         const end = await R(); expect(!!end && end.cur.length === 1, at('scrolled to the end, one decision is marked (' + (end ? end.cur.join() : '') + ')'));
         const meas = await ev(() => [...document.querySelectorAll('#view-review .dec-body > h2.title .tt, #view-review .dec-body > .line, #view-review .opt .l, #view-review .claude .why')].filter(vis).map(e => { const pr = document.createElement('span'); pr.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;font:' + getComputedStyle(e).font; pr.textContent = '0'.repeat(100); document.body.append(pr); const ch = pr.getBoundingClientRect().width / 100; pr.remove(); return Math.round(e.getBoundingClientRect().width / ch * 10) / 10; }));

@@ -2303,14 +2303,17 @@
   });
   // A card above may fold while the page glides to a decision (an answered card folds once the reviewer moves on): when
   // that glide ends, the decision's top lands where it should all the same. Only that glide: the reviewer's own wheel,
-  // touch, key or click, a newer goTo, or three seconds disarm it, so it never moves the page once they take over.
-  let unland = () => {};
+  // touch, key or click, a newer goTo, or three seconds disarm it, so it never moves the page once they take over; and a
+  // click on the decision already in place, with nothing gliding, arms nothing (a scrollbar drag fires none of those).
+  let unland = () => {}, scrolledAt = 0;
+  addEventListener('scroll', () => { scrolledAt = performance.now(); }, { passive: true });
   const goTo = key => {
     unland(); closeWhat(); const el = document.getElementById('item-' + key); if (!el) return;
     if (el.hasAttribute('data-folded')) unfold(el);
     const smooth = !reduce.matches, off = () => el.getBoundingClientRect().top - (parseFloat(getComputedStyle(el).scrollMarginTop) || 0);
+    const still = Math.abs(off()) <= 1 && performance.now() - scrolledAt > 150;
     el.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' }); $('.dec-body h2', el)?.focus({ preventScroll: true });
-    if (!smooth) return;
+    if (!smooth || still) return;
     const USER = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
     let timer = 0;
     const stop = () => { clearTimeout(timer); removeEventListener('scrollend', land); USER.forEach(t => removeEventListener(t, stop, true)); unland = () => {}; };
@@ -2951,7 +2954,7 @@
   };
   const renderWork = () => {
     const rec = progressRec, b = rec.budgets || {}, items = workItems();
-    const byTime = (p, q) => (when(q.updated) || 0) - (when(p.updated) || 0);
+    const byTime = (p, q) => (when(q.ended) || when(q.updated) || 0) - (when(p.ended) || when(p.updated) || 0);   // finished work by when it finished
     const toks = items.map(x => num(x.tokens)), mins = items.map(x => num(x.minutes));
     const ref = { usualTok: median(toks), usualMin: median(mins) };
     let html = '';
