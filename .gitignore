@@ -4,3 +4,6 @@ __pycache__/
 *.pyc
 node_modules/
 .DS_Store
+# Agent eval local artefacts: results and hand-labelled expected notes never belong in git history
+evals/supersteward/results/
+evals/supersteward/expected.local/

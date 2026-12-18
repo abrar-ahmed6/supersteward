@@ -30,6 +30,8 @@ jobs:
         run: |
           export PLAYWRIGHT_PATH="$PWD/node_modules/playwright/index.mjs"
           python3 -I skills/supersteward/scripts/test_supersteward.py
+      - name: Test the eval harness (fake runners only, no paid calls)
+        run: python3 -I evals/supersteward/test_evals.py
       - name: Make the example and build its page
         run: |
           python3 -I skills/supersteward/scripts/supersteward.py doctor
