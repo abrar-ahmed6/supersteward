@@ -84,7 +84,7 @@ const JPG = Buffer.from('/9j/4AAQSkZJRgABAgAAAQABAAD//gAPTGF2YzYzLjEuMTAyAP/bAEM
 // ---------- a seed and a stand-in runtime ----------
 const DAY = 864e5, T = Date.UTC(2026, 11, 1, 3, 0);
 const noteCardForSeed = DATA.cards.find(c => c.mode === 'none') || null;
-const shortCardForSeed = DATA.cards.find(c => c !== noteCardForSeed && c.mode !== 'none' && !c.options.length) || null;     // a card with a short saved note
+const shortCardForSeed = DATA.cards.find(c => c !== noteCardForSeed && c.mode !== 'none' && !c.options.length && !c.approval) || null;     // a card with a short saved note (a verdict card never takes a note as the answer)
 const SEED = {
   answers: {
     'an-older-round--card': { round: 'an-older-round', card: 'card', picks: ['x'], notes: {}, note: 'From an older round; never shown here', updatedAt: T - 30 * DAY, sentAt: T - 30 * DAY },
@@ -983,7 +983,9 @@ async function check() {
       const ok = tiles === c.options.length && chs === c.choices.length && (c.mode === 'none' || c.choices.length ? picks === 0 : picks === c.options.length);
       expect(ok, at(`card ${c.id}: ${c.options.length} options, ${c.choices.length} choices, ${c.mode === 'none' ? 'nothing to pick' : 'pickable'}`));
       if (c.pick && c.why) expect(await p.locator(`${sel(c)} .claude`).count() === 1, at(`card ${c.id} shows Claude’s pick and why`));
-      expect(await p.locator(`${sel(c)} [data-act="verdict"]`).count() === (pickable(c) ? 2 : 0), at(`card ${c.id}: ${pickable(c) ? 'None of these and Decide later on a card with something to pick' : 'no None of these on a card with nothing to pick'}`));
+      // A verdict card: Decide later only (Approve and Needs changes cover every answer).
+      const vs = await p.locator(`${sel(c)} [data-act="verdict"]`).evaluateAll(bs => bs.map(b => b.dataset.v).join(','));
+      expect(vs === (!pickable(c) ? '' : c.approval ? 'later' : 'none,later'), at(`card ${c.id}: ${!pickable(c) ? 'no None of these on a card with nothing to pick' : c.approval ? 'Decide later and no None of these on a verdict card' : 'None of these and Decide later on a card with something to pick'} (${vs})`));
       if (pickable(c)) {
         // Its picks: a radio group on a "one" card, a group of checkboxes on a "many" card, named by the card's title,
         // nothing chosen for the reviewer. None of these and Decide later come after Claude's pick, right before the note.
@@ -3378,10 +3380,11 @@ async function check() {
   // suggested for the reviewer; None of these and Use my note as the answer aren't offered (the two answers cover it),
   // Decide later is; Needs changes takes the reviewer to the note, which asks what needs to change; the note goes with it.
   await dbFlow('v-verdict', FRESH_SEED, async ({ open, serve, recs, at }) => {
-    let data;
-    try { data = rebuild(r => { r.cards.push({ id: 'ready', kind: 'look', mode: 'verdict', title: 'The new list is ready', line: 'Try it, then approve it or say what needs to change.', textOnly: 'Try it in the preview build' }); }); }
+    let data, id = 'ready';
+    while (cards.some(k => k.id === id)) id += '-v';
+    try { data = rebuild(r => { r.cards.push({ id, kind: 'look', mode: 'verdict', title: 'The new list is ready', line: 'Try it, then approve it or say what needs to change.', textOnly: 'Try it in the preview build' }); }); }
     catch (e) { return problems.push(at('a verdict card builds: ' + String(e.message))); }
-    const c = data.cards.find(k => k.id === 'ready');
+    const c = data.cards.find(k => k.id === id);
     if (!c) return problems.push(at('the verdict card is in the built page'));
     serve(data);
     const P = await open(); await openCard(P, c);
