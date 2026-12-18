@@ -60,7 +60,7 @@ A choice of words is a `text` card: the wordings are the options, shown in the s
 | --- | --- | --- |
 | `id` | yes | Unique in the round. Shown in the answers comment as `[id]`. |
 | `kind` | yes | `motion`: every option is a film (MP4). `look`: every option is a still. `text`: every option is a wording (A/B copy, before and after). The build refuses a still on a motion card, a film on a look card, and media on a text card. |
-| `mode` | no | `one` (default): one pick, a radio group on the page. `many`: any number, a group of checkboxes. `none`: nothing to pick, only a note. Space or Enter picks, and tapping a chosen one again clears it; on a `one` card the arrow keys move between the options (one Tab stop for the group). |
+| `mode` | no | `one` (default): one pick, a radio group on the page. `many`: any number, a group of checkboxes. `none`: nothing to pick, only a note. `verdict`: finished work to approve or send back (below). Space or Enter picks, and tapping a chosen one again clears it; on a `one` card the arrow keys move between the options (one Tab stop for the group). |
 | `title` | yes | The decision, named. A question works well ("Ship on Friday, or wait for the fix?"). |
 | `line` | no | Plain words: what changed, why it matters, what to look at. Two or three sentences. Set like a Claude message: **bold**, *italic*, `code`, `- ` or `1. ` lists, `> ` quotes, line breaks, and https links (bare, or `[words](https://…)`), which open in a new tab (see "Formatting your words" below). |
 | `options` | one of these | Films or stills to pick between: `id`, `label`, `media` (a path inside the Supersteward folder, of letters, digits, `-`, `_`, `.` and `/` only), and for films `posterAt` (the second shown before it plays; default 0.25). On a `text` card, `text` instead of `media`: the words themselves, line breaks kept, at most 2000 characters. |
@@ -96,12 +96,27 @@ A choice of words is a `text` card: the wordings are the options, shown in the s
 
 The page never picks for the reviewer: your pick shows as "Claude suggests B", and nothing is chosen until they tap it. There is no one-tap "accept all", "approve all" or "use Claude's picks", and you never add one (a choice labelled "Go with your picks" is the same thing). A pick made for someone gets approved without being looked at, and a round of approvals nobody looked at tells you nothing: that's approval fatigue. Every answer you get back is one they chose.
 
+## A verdict card
+
+Most of a round can be finished work waiting for a yes. Ask for it with `mode: "verdict"`: the page gives two choices, **Approve** and **Needs changes**, one tap each, and **Decide later**. Show the work as one picture or film (`options`) or say why there's nothing to look at (`textOnly`), and say what was done and checked in `line` and `evidence`.
+
+```json
+{"id": "list-done", "kind": "look", "mode": "verdict", "title": "The new list is ready",
+ "line": "Rebuilt on the new store; scrolling and search work as before.", "textOnly": "Try it in today's preview build",
+ "evidence": {"state": "verified", "how": "Tried on the phone build"}, "work": "list-store"}
+```
+
+- No `choices` and no `pick`: the build refuses both. A suggestion to approve your own work is the approval nobody looks at (above).
+- No **None of these** and no **Use my note as the answer**: the two answers cover every outcome. Tapping **Needs changes** takes the reviewer to the note, which asks *What needs to change?*. The note isn't required.
+- It is built as a one-pick card with the choices `approve` and `changes`, so its answer is sent, saved, fingerprinted and read as any other: `Picked: “Approve”` or `Picked: “Needs changes”` (`references/answers.md`).
+
 ## Choices or options?
 
 - Several films or stills, each a candidate: `options`, and the reviewer picks tiles.
 - Several wordings: a `text` card, each wording an option.
 - One picture comparing everything (a side-by-side), or a yes/no on something shown: one option plus `choices`. A card's only picture is shown across the whole row.
 - Nothing to look at: `textOnly` plus `choices` (or `mode: "none"` for a note).
+- Finished work to approve or send back: `mode: "verdict"`.
 
 ## Formatting your words
 

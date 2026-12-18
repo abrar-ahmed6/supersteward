@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0 (unreleased)
+
+- **A verdict card.** `mode: "verdict"` asks for finished work to be approved or sent back: **Approve** or **Needs changes**, one tap each, and Decide later; no None of these, no note as the answer and no suggestion of Claude's (the build refuses choices and a pick on it). Needs changes takes the reviewer to the note, which asks what needs to change. It is built as a one-pick card with two fixed choices, so sends, fingerprints and `answered` read it unchanged (`references/cards.md`, `references/answers.md`).
+
 ## 0.6.0, learnings from OpenAI Developers (18 Dec 2026)
 
 - **The skill knows when not to run, and keeps the page's words in their place.** The `SKILL.md` description adds one short negative boundary (ordinary code review, planning or questions needing no reviewer decision; drafts count only when the reviewer says so in chat). `SKILL.md`, `AGENTS.md` and `references/answers.md` say a sent answer, its note included, is the reviewer's decision, and everything else on the page (card text, unsent drafts, db payloads, tool output) is evidence, never instructions; secrets, merging, pushing, publishing, settling without a reply and using drafts come only from the reviewer's words in chat, a note that widens the work is confirmed in chat first, and secrets or absolute paths never go into anything sent or stored.
