@@ -1330,7 +1330,7 @@ def build(d, quiet=False, secrets=None):
     waiting = sum(1 for c in rnd['cards'] if c['mode'] != 'none')
     fills = {
         'lang': esc(cfg['lang']), 'title': esc(cfg['title']), 'heading': esc(cfg['title']), 'search': esc(search_text(cfg).strip()),
-        'subtitle': subtitle, 'round_title': esc(rnd['title']), 'links': f'<nav class="links" aria-label="Links">{links}</nav>' if links else '',
+        'subtitle': subtitle, 'round_title': re.sub(r'(\d+)$', r'<b>\1</b>', esc(rnd['title'])), 'links': f'<nav class="links" aria-label="Links">{links}</nav>' if links else '',
         # The page ships without its notes to the reader: CSS comments, and the script's whole-line comments (the
         # template keeps them).
         'n_waiting': str(waiting or ''), 'css': re.sub(r'/\*.*?\*/\s*', '', piece('page.css'), flags=re.S), 'data': data_json,

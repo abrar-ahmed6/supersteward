@@ -53,8 +53,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const argv = process.argv.slice(2);
 const opt = (name, d) => { const i = argv.indexOf(name); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
-const positional = argv.filter((a, i) => !a.startsWith('--') && !['--out', '--port', '--only'].includes(argv[i - 1]));
-const ONLY = opt('--only', '').split(',').filter(Boolean);       // while working on the page: only these passes and flows
+const positional = argv.filter((a, i) => !a.startsWith('--') && !['--out', '--port', '--only', '--browser'].includes(argv[i - 1]));
+const ONLY = opt('--only', '').split(',').filter(Boolean);
+const ENGINE = opt('--browser', 'chromium');     // chromium, or webkit for Safari's engine
+if (!['chromium', 'webkit'].includes(ENGINE)) { console.log('--browser takes chromium or webkit'); process.exit(2); }       // while working on the page: only these passes and flows
 if (!positional.length) { console.log('usage: node check_page.mjs <review-dir> [--out <dir>] | --serve [--port N]'); process.exit(2); }
 // --only names passes and flows this file defines: a name in a call (runFlow, flow, dbFlow, said), one that heads a list of
 // passes or flows ([['r3-two', …]]), or ux. A name it doesn't know would check nothing and still say All passed (§D).
@@ -490,7 +492,7 @@ function measure({ tab, scale, radii, phone }) {
 
 async function check() {
   const pw = await loadPlaywright();
-  const chromium = pw.chromium || pw.default?.chromium;
+  const chromium = pw[ENGINE] || pw.default?.[ENGINE];
   mkdirSync(out, { recursive: true });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -502,7 +504,7 @@ async function check() {
   const knownOpen = (ok, what, owner) => { if (ok) problems.push(what + ': now holds; make it an ordinary check (' + owner + ')'); else stillOpen.push(what + ' [' + owner + ']'); return ok; };
   let browser;
   try { browser = await chromium.launch(); }
-  catch (e) { console.log('Chromium did not start: ' + e.message.split('\n')[0] + '\nTry: npx playwright install chromium'); process.exit(2); }
+  catch (e) { console.log(ENGINE + ' did not start: ' + e.message.split('\n')[0] + '\nTry: npx playwright install ' + ENGINE); process.exit(2); }
 
   const cards = DATA.cards;
   const oneCard = cards.find(c => c.mode === 'one' && !c.choices.length && c.options.length >= 2 && c.options.every(o => o.type !== 'text'));
@@ -3270,18 +3272,29 @@ async function check() {
     // never covers it.
     // Sampled across the words as well as down them (a 3 × 3 grid inside each); over no actions it checks nothing.
     const taps = await P.evaluate(() => { const bs = [...document.querySelectorAll('#sendbar .acts .what')].filter(b => !b.hidden && b.getClientRects().length);
-      return { n: bs.length, covered: bs.filter(b => { const r = b.getBoundingClientRect(), xs = [r.left + 2, r.left + r.width / 2, r.right - 2], ys = [r.top + 1, r.top + r.height / 2, r.bottom - 1];
+      return { n: bs.length, covered: bs.filter(b => { const r = b.getBoundingClientRect(), k = Math.max(2, parseFloat(getComputedStyle(b).borderTopLeftRadius) || 0), xs = [r.left + k, r.left + r.width / 2, r.right - k], ys = [r.top + 1, r.top + r.height / 2, r.bottom - 1];   // inside its rounded corners
         return !xs.every(x => ys.every(y => b.contains(document.elementFromPoint(x, y)))); }).map(b => b.textContent.trim()) }; });
     const covered = taps.covered;
     expect(taps.n >= 2 && !covered.length, at('E2: no action in the bar lies under another’s tap area (' + taps.n + ' actions)' + (covered.length ? ': ' + covered.join(', ') : '')));
     const line = await P.evaluate(() => { const bs = [...document.querySelectorAll('#sendbar .acts .what')].filter(b => !b.hidden && b.getClientRects().length).map(b => b.getBoundingClientRect()); return { n: bs.length, tops: bs.map(r => Math.round(r.top)) }; });
     expect(line.n >= 2 && line.tops.every(t => Math.abs(t - line.tops[0]) <= 1), at('the bar’s actions sit side by side on one line on a phone (tops ' + line.tops.join(', ') + ')'));
-    // The owner (round 4, on the bar card): each action a small pill treated as a secondary button: a hairline edge, no
-    // underline, the same space either side of its words.
-    const pills = await P.evaluate(() => [...document.querySelectorAll('#sendbar .acts .what')].filter(b => !b.hidden && b.getClientRects().length).map(b => { const c = getComputedStyle(b), r = b.getBoundingClientRect();
-      return { t: b.textContent.trim(), h: Math.round(r.height), rad: parseFloat(c.borderTopLeftRadius), edge: parseFloat(c.borderTopWidth), line: c.textDecorationLine, fs: parseFloat(c.fontSize), pl: parseFloat(c.paddingLeft), pr: parseFloat(c.paddingRight) }; }));
-    expect(pills.length >= 2 && pills.every(x => x.h >= 24 && x.h <= 32 && x.rad >= x.h / 2 - 0.5 && x.edge >= 1 && x.line === 'none' && x.fs === 13 && x.pl === x.pr && x.pl >= 8),
-      at('the bar’s actions are small pills, secondary buttons: a hairline edge, no underline, even sides (' + JSON.stringify(pills) + ')'));
+    // The owner (round 5: the pills looked off): secondary buttons in Send's own shape, from the research (Apple: tell
+    // the preferred button by style, not size; Material: an outlined button reads as a chip, use a tonal one): Send's
+    // height and corner, a soft fill and no edge, 14 px words in the ink; on a phone two equal halves of the row, from the
+    // words' edge to Send's right edge.
+    await P.mouse.move(1, 1); await P.waitForTimeout(150);   // no hover on any of them
+    const pills = await P.evaluate(() => { const fill = (() => { const i = document.createElement('i'); i.style.color = 'var(--fill-2)'; document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; })();
+      const ink = (() => { const i = document.createElement('i'); i.style.color = 'var(--ink)'; document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; })();
+      const send = document.querySelector('#send'), sr = send.getBoundingClientRect(), sc = getComputedStyle(send), words = document.querySelector('#barmsg').getBoundingClientRect();
+      const bs = [...document.querySelectorAll('#sendbar .acts .what')].filter(b => !b.hidden && b.getClientRects().length);
+      return { send: { h: Math.round(sr.height), rad: parseFloat(sc.borderTopLeftRadius), right: Math.round(sr.right) }, left: Math.round(words.left), span: bs.length ? [Math.round(Math.min(...bs.map(b => b.getBoundingClientRect().left))), Math.round(Math.max(...bs.map(b => b.getBoundingClientRect().right)))] : [],
+        bs: bs.map(b => { const c = getComputedStyle(b), r = b.getBoundingClientRect();
+          return { t: b.textContent.trim(), h: Math.round(r.height), w: Math.round(r.width), rad: parseFloat(c.borderTopLeftRadius), edge: parseFloat(c.borderTopWidth), bg: c.backgroundColor === fill, col: c.color === ink, line: c.textDecorationLine, fs: parseFloat(c.fontSize), fw: +c.fontWeight, pl: parseFloat(c.paddingLeft), pr: parseFloat(c.paddingRight) }; }) }; });
+    const pb = pills.bs;
+    expect(pb.length >= 2 && pb.every(x => x.h === pills.send.h && x.rad === pills.send.rad && x.edge === 0 && x.bg && x.col && x.line === 'none' && x.fs === 14 && x.fw === 500 && x.pl === x.pr && x.pl >= 12),
+      at('the bar’s actions are secondary buttons in Send’s shape: its height and corner, a soft fill, no edge, 14 px words in the ink (' + JSON.stringify(pills) + ')'));
+    expect(pb.length >= 2 && Math.max(...pb.map(x => x.w)) - Math.min(...pb.map(x => x.w)) <= 1 && Math.abs(pills.span[0] - pills.left) <= 1 && Math.abs(pills.span[1] - pills.send.right) <= 1,
+      at('on a phone the actions are two equal halves of their row, from the words’ edge to Send’s right edge (' + JSON.stringify({ w: pb.map(x => x.w), span: pills.span, left: pills.left, send: pills.send.right }) + ')'));
     await P.locator('#sendbar .inner').screenshot({ path: join(out, 'r3-left-bar.png') }).catch(() => {});
     await P.click('#what'); await P.waitForTimeout(200);
     const now = (await P.locator('#whatgoes .now').allTextContents().catch(() => [])).join(' | ');
@@ -4251,8 +4264,8 @@ async function check() {
           return { neutral: colour('var(--neutral-tint)'), rd: !!rd && vis(rd), rdBg: rd ? getComputedStyle(rd).backgroundColor : '', rdRound: rd ? rad(rd, 'TopLeft') >= rr.height / 2 - 0.5 : false, upd: !!ur, clock: !!(upd && upd.querySelector('svg use[href="#i-clock"]')), updText: upd ? upd.textContent.trim() : '', tip: upd ? upd.title : '',
             sameRow: !!(rr && ur) && Math.abs((rr.top + rr.bottom) / 2 - (ur.top + ur.bottom) / 2) < 1.5, elsewhere: [...document.querySelectorAll('.upd')].filter(e => !e.closest('.head > .meta')).length, chips, page };
         });
-        expect(hd.rd && hd.rdBg !== 'rgba(0, 0, 0, 0)' && hd.rdRound && hd.upd && hd.clock && /^(Live, updated|Updated) /.test(hd.updText) && /\d/.test(hd.tip) && hd.sameRow && !hd.elsewhere,
-          at('one meta row under the title: the round as a pill, then a clock and “' + hd.updText + '” with the exact time on hover (' + hd.tip + '); nothing beside the tabs'));
+        expect(hd.rd && hd.upd && hd.clock && /^(Live, updated|Updated) /.test(hd.updText) && /\d/.test(hd.tip) && hd.sameRow && !hd.elsewhere,
+          at('one meta row under the title: the round, then a clock and “' + hd.updText + '” with the exact time on hover (' + hd.tip + '); nothing beside the tabs'));
         // The owner asked for the label colours of 0.5.2 back (17 Dec): a status chip sits on its meaning's tint, its words
         // in its meaning's colour (4.5:1 on the tint), no hairline; its glyph in the meaning's mark.
         // A chip with no status (left for later, the week's limit) is filled too, in the neutral tint, so one row never
@@ -4265,11 +4278,13 @@ async function check() {
           await p.locator('.summary li button.why').first().click(); await p.waitForTimeout(250);
           expect(((await p.locator('#toast').textContent()) || '').trim() === warn[0].why, at('and on a tap, in a message'));
         }
-        // The round (the owner, round 4): subtly but prominently shown: a pill in the ink's own colour and weight, a
-        // small dot of the accent before its words.
-        const rdl = await ev(() => { const rd = document.querySelector('.head > .meta > .rd'); if (!rd) return null; const c = getComputedStyle(rd), d = getComputedStyle(rd, '::before');
-          return { w: +c.fontWeight, col: c.color, ink: colour('var(--ink)'), dot: d.content !== 'none' && parseFloat(d.width) >= 6 && parseFloat(d.width) <= 8 && parseFloat(d.height) === parseFloat(d.width) ? d.backgroundColor : '', accent: colour('var(--accent)') }; });
-        expect(!!rdl && rdl.w >= 600 && rdl.col === rdl.ink && rdl.dot === rdl.accent, at('the round shows subtly but prominently: its words in the ink at 600, a small accent dot before them (' + JSON.stringify(rdl) + ')'));
+        // The round (the owner, round 5: less generic, more intentional): words, not a badge (the research: a status dot
+        // means a live state, and tags and pills read as filler): no fill, edge or dot; "Round" in the second ink and its
+        // number alone in the ink at 600, the line's one bold.
+        const rdl = await ev(() => { const rd = document.querySelector('.head > .meta > .rd'); if (!rd) return null; const c = getComputedStyle(rd), d = getComputedStyle(rd, '::before'), b = rd.querySelector(':scope > b'), bc = b && getComputedStyle(b);
+          return { bg: c.backgroundColor, shadow: c.boxShadow, dot: d.content !== 'none' && d.content !== 'normal', col: c.color, ink2: colour('var(--ink-2)'), num: b ? b.textContent : '', nw: bc ? +bc.fontWeight : 0, ncol: bc ? bc.color : '', ink: colour('var(--ink)'), text: rd.textContent.trim() }; });
+        expect(!!rdl && (rdl.bg === 'rgba(0, 0, 0, 0)' || rdl.bg === 'transparent') && rdl.shadow === 'none' && !rdl.dot && rdl.col === rdl.ink2 && /^\d+$/.test(rdl.num) && rdl.text.endsWith(rdl.num) && rdl.nw >= 600 && rdl.ncol === rdl.ink,
+          at('the round is words, not a badge: no fill, edge or dot, “Round” in the second ink, its number alone in the ink at 600 (' + JSON.stringify(rdl) + ')'));
         await shot('header', '.head');
       });
 
@@ -4645,6 +4660,7 @@ async function check() {
         // Round 3's plain list again (the owner, round 4), wider: no heading, bar or track; the one in view on a soft block;
         // each link says its state in words to a screen reader and shows its whole title, never cut; at 1280 px the rail is
         // at least 340 px wide, so a title of up to 48 characters fits on one line.
+        await p.evaluate(() => document.querySelectorAll('#rail a').forEach(a => a.getAnimations().forEach(x => x.finish())));   // the block's 0.1 s fade in, done
         const rd = await ev(() => { const r = document.querySelector('#rail'), cur = r.querySelector('a[aria-current]'), links = [...r.querySelectorAll('a')];
           const bg = cur ? getComputedStyle(cur).backgroundColor : '', mk = cur ? getComputedStyle(cur, '::before') : null;
           return { extra: !!r.querySelector('.rail-h, .rail-prog') || getComputedStyle(r.querySelector('ol'), '::before').content !== 'none', width: Math.round(r.getBoundingClientRect().width),
@@ -4760,6 +4776,18 @@ async function check() {
         expect(wd.panels > 0 && wd.soft === wd.panels && wd.facts > 0 && wd.iconed === wd.facts, at(`Details is a soft panel of rows, each with its icon and label (${wd.soft} of ${wd.panels} panels soft, ${wd.iconed} of ${wd.facts} rows with icons)`));
         expect(wd.ck > 0 && wd.ckRows.every(rs => rs.length >= 3 && rs.every(r => r.icon && r.k && r.v && (r.col === wd.ink || r.col === wd.ink2))), at(`Checks shows its result, then a row for each fact about the run, each with its icon and label, in the ink, not one block (${wd.ck} checks: ` + wd.ckRows.map(rs => rs.map(r => r.k).join('/')).join('; ') + ')'));
         const flat = wd.bodies.filter(b => !b.length || b.some(r => !r.row || !r.icon || !r.lbl));
+        // The owner (round 5): Where it stands with its emphasis back, as before: its words in the ink on a 2 px rule of
+        // the status's colour; Next prominent, not an afterthought: a soft tile, its arrow in the accent, "Next" in the ink
+        // at 600 and its words in the ink.
+        const sn = await ev(() => {
+          const ns = [...document.querySelectorAll('#view-work .w:not([data-folded]) .w-note')].filter(vis).map(n => { const c = n.querySelector(':scope > .w-c'), cs = getComputedStyle(c), w = getComputedStyle(c.querySelector(':scope > .md'));
+            return { rule: parseFloat(cs.borderLeftWidth), rc: cs.borderLeftColor, mark: getComputedStyle(n).getPropertyValue('--tone-mark').trim() ? colour(getComputedStyle(n).getPropertyValue('--tone-mark')) : colour('var(--line-strong)'), col: w.color, fw: +w.fontWeight }; });
+          const xs = [...document.querySelectorAll('#view-work .w:not([data-folded]) .w-next')].filter(vis).map(n => { const cs = getComputedStyle(n), l = getComputedStyle(n.querySelector('.w-lbl')), i = getComputedStyle(n.querySelector(':scope > .i')), w = getComputedStyle(n.querySelector('.md'));
+            return { bg: cs.backgroundColor, rad: parseFloat(cs.borderTopLeftRadius), pad: parseFloat(cs.paddingLeft), lc: l.color, lw: +l.fontWeight, ic: i.color, col: w.color }; });
+          return { ns, xs, ink: colour('var(--ink)'), fill: colour('var(--fill-2)'), accent: colour('var(--accent-ink)') };
+        });
+        expect(sn.ns.length > 0 && sn.ns.every(n => n.rule === 2 && n.rc === n.mark && n.col === sn.ink && n.fw >= 500), at('Where it stands has its emphasis back: its words in the ink on a 2 px rule of the status’s colour (' + JSON.stringify(sn.ns.slice(0, 2)) + ')'));
+        expect(sn.xs.length > 0 && sn.xs.every(n => n.bg === sn.fill && n.rad >= 8 && n.pad >= 8 && n.lc === sn.ink && n.lw >= 600 && n.ic === sn.accent && n.col === sn.ink), at('Next stands out: a soft tile, its arrow in the accent, “Next” in the ink at 600, its words in the ink (' + JSON.stringify(sn.xs.slice(0, 2)) + ')'));
         expect(wd.bodies.length > 0 && !flat.length, at(`a task’s own words are rows, each with its icon and label (${wd.bodies.length} tasks: ` + [...new Set(wd.bodies.flatMap(b => b.map(r => r.lbl)))].join(', ') + (flat.length ? '; off: ' + JSON.stringify(flat[0]) : '') + ')'));
         const unevenChips = wd.chipRows.filter(r => r.pads.some(([l, rr]) => l !== rr) || r.gaps.some(g => Math.abs(g - 8) > 0.5));
         expect(wd.chipRows.length > 0 && !unevenChips.length, at(`chips have the same space either side of their words, and 8 px between them (${wd.chipRows.length} rows` + (unevenChips.length ? '; off: ' + JSON.stringify(unevenChips[0]) : '') + ')'));

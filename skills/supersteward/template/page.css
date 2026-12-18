@@ -115,10 +115,11 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 /* One meta row under the title, phones and wide screens alike: the round as a pill, then when the page last heard from
    Claude (the exact time on hover); the clock turns green while updates are live. */
 .head .meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:8px 0 0;font-size:13px;line-height:18px;color:var(--ink-3);font-variant-numeric:tabular-nums}
-/* The round: subtly but prominently (the owner, round 4): the first thing on the line, in the ink at 600 on a soft pill,
-   a small accent dot before it. */
-.rd{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:var(--r-full);background:var(--fill-2);box-shadow:inset 0 0 0 1px var(--line-soft);color:var(--ink);font-weight:600;letter-spacing:.01em;white-space:nowrap}
-.rd::before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+/* The round: words, not a badge (the owner, round 5: less generic, more intentional). The first thing on the line,
+   "Round" in the second ink, its number alone in the ink at 600, the line's one bold. No fill or dot: a dot means a live
+   state, and a pill reads as a tag. */
+.rd{color:var(--ink-2);font-weight:500;white-space:nowrap}
+.rd > b{color:var(--ink);font-weight:600}
 .upd{display:inline-flex;align-items:center;gap:6px}
 .upd > .i{width:14px;height:14px;stroke-width:2.57;color:var(--ink-3)}
 .upd[data-on] > .i{color:var(--good-mark)}
@@ -441,17 +442,17 @@ details.more{margin:8px 0 0}
    opens a panel of its own above the bar (after its button in the page's order, so Tab reaches it next): each card that
    goes, with exactly the lines the message carries for it. */
 .sendbar .inner{position:relative}
-/* Each action is a small pill, a secondary button (the owner, round 4). On a touch screen its tap area reaches past it
-   (::after) to 44 px; rows of actions sit at least twice that reach apart, so a tap on one never lands on the one
-   wrapped below it (Drop the rest under What's left). */
+/* Each action is a secondary button in Send's own shape (the owner, round 5, from the research: tell the preferred
+   button by style, not size; an outlined button reads as a chip): Send's height and corner, a soft fill, no edge, 14 px
+   words in the ink. On a touch screen it is 44 px tall itself, as Send is; rows of actions sit 8 px apart. */
 .sendbar p > .acts{grid-column:2;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .sendbar p > .acts:not(:has(> .what:not([hidden]), #baracts > *)){display:none}
 #baracts{display:contents}
-.sendbar .acts .what{position:relative;display:inline-flex;align-items:center;height:28px;padding:0 12px;border:1px solid var(--line-strong);border-radius:var(--r-full);background:var(--page);color:var(--ink);font-size:13px;line-height:18px;font-weight:500;white-space:nowrap;transition:background-color .1s var(--ease)}
-.sendbar .acts .what::after{content:"";position:absolute;inset:-4px -4px}
-.sendbar .acts .what:hover{background:var(--fill)}
+.sendbar .acts .what{display:inline-flex;align-items:center;justify-content:center;height:36px;padding:0 14px;border:0;border-radius:var(--r);background:var(--fill-2);color:var(--ink);font-size:14px;line-height:20px;font-weight:500;white-space:nowrap;transition:background-color .1s var(--ease)}
+.sendbar .acts .what:active,.sendbar .acts .what[aria-expanded=true]{background:var(--fill-3)}
+@media (hover:hover){.sendbar .acts .what:hover{background:var(--fill-3)}}
 /* The last row keeps its reach above the screen's edge and clear of Send below it. */
-@media (pointer:coarse){.sendbar p > .acts{gap:18px 12px;margin:8px 0 8px}.sendbar .acts .what::after{inset:-9px -5px}}
+@media (pointer:coarse){.sendbar p > .acts{gap:8px;margin:8px 0}.sendbar .acts .what{height:44px}}
 .whatgoes{position:absolute;left:0;right:0;bottom:calc(100% + 8px);max-height:min(50vh,360px);overflow:auto;padding:12px 16px;background:var(--pop);border-radius:var(--r-field);box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft)}
 .whatgoes ul{display:flex;flex-direction:column;gap:12px;margin:0;padding:0;list-style:none}
 .whatgoes li{display:flex;flex-direction:column}
@@ -488,15 +489,22 @@ details.more{margin:8px 0 0}
 .w-meta a{color:var(--ink-2)}
 .w-meta a:hover{color:var(--ink)}
 .w-chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}
-/* A task's own words as rows (the owner, round 4): its icon on the gutter, a small label, then Claude's words; where it
-   stands carries its status's colour on the icon. Spacing separates the rows, never a rule. */
+/* A task's own words as rows (the owner, round 4): its icon on the gutter, a small label, then Claude's words. Where it
+   stands has its emphasis back (the owner, round 5): its words in the ink at 500 on a 2 px rule of its status's colour,
+   as in 0.5. Next is not an afterthought: a soft tile, its arrow in the accent, its label and words in the ink. */
 .w-body{display:flex;flex-direction:column;gap:12px;margin:12px 0 0}
 .w-row{display:grid;grid-template-columns:16px minmax(0,1fr);column-gap:8px;align-items:start}
 .w-row > .i{width:16px;height:18px;color:var(--ink-3)}
 .w-row[data-tone] > .i{color:var(--tone-mark)}
 .w-lbl{margin:0;color:var(--ink-3);font-size:13px;line-height:18px;font-weight:500}
 .w-c > .md{margin-top:2px;color:var(--ink);font-size:15px}
-.w-sum > .w-c > .md,.w-next > .w-c > .md{color:var(--ink-2)}
+.w-sum > .w-c > .md{color:var(--ink-2)}
+.w-note > .w-c{padding-left:10px;border-left:2px solid var(--line-strong)}
+.w-note[data-tone] > .w-c{border-left-color:var(--tone-mark)}
+.w-note > .w-c > .md{font-weight:500}
+.w-next{margin:0 0 0 -12px;padding:8px 12px;border-radius:var(--r-tile);background:var(--fill-2)}
+.w-next > .i{color:var(--accent-ink)}
+.w-next .w-lbl{color:var(--ink);font-weight:600}
 .w-show{display:grid;grid-template-columns:repeat(2,minmax(0,calc(240px*var(--arn))));gap:12px;margin:12px 0 0}
 .w-show figure{margin:0}
 .w-show .cap{margin-top:4px;color:var(--ink-2)}
@@ -639,7 +647,8 @@ details.more{margin:8px 0 0}
   .sendbar .inner:has(#baracts > *) > p{display:contents}
   .sendbar .inner:has(#baracts > *) > p > .g{grid-area:1/1;margin-top:var(--lead)}
   .sendbar .inner:has(#baracts > *) #barmsg{grid-area:1/2;padding-top:var(--lead)}
-  .sendbar .inner:has(#baracts > *) > p > .acts{grid-area:2/2/3/4;margin:16px 0 9px}
+  .sendbar .inner:has(#baracts > *) > p > .acts{grid-area:2/2/3/4;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px;margin:12px 0 4px}
+  .sendbar .inner:has(#baracts > *) .acts .what{min-width:0;padding:0 12px;overflow:hidden;text-overflow:ellipsis}
   .sendbar .inner:has(#baracts > *) #send{grid-area:1/3;margin-left:4px}
 }
 @media (max-width:560px) and (pointer:coarse){.sendbar .inner{--lead:13px}}
