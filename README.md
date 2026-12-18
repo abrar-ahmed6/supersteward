@@ -5,7 +5,7 @@
 It's for anyone building with Claude, technical or not. You don't run any commands: Claude does the setup and keeps the page up to date. You look, tap and talk.
 
 <p align="center">
-  <img src="docs/review-light.png" width="260" alt="Review on a phone, in Light: a decision with short films of each option and Claude's pick">
+  <img src="docs/review-light.png" width="260" alt="Review on a phone, in Light: the first decision, 1 of 5, with short films of each option">
   <img src="docs/work-dark.png" width="260" alt="Work on a phone, in Dark: each piece of work with who is on it, where it lives in git and its checks">
 </p>
 
