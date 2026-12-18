@@ -99,7 +99,8 @@ def ref_snapshot(c):
     opt = lambda o: ({'id': o['id'], 'label': o.get('label') or '', 'type': 'text', 'text': o['text']} if o['type'] == 'text'
                      else {'id': o['id'], 'label': o.get('label') or '', 'type': o['type'], 'src': o['src'], 'hash': o.get('hash') or ''})
     return {'sig': c['sig'], 'title': c['title'], 'line': c.get('line') or '', 'mode': c['mode'], 'pick': c.get('pick') or '',
-            'options': [opt(o) for o in c['options']], 'choices': [{'id': x['id'], 'label': x.get('label') or ''} for x in c['choices']],
+            'work': c.get('work') or '', 'options': [opt(o) for o in c['options']],
+            'choices': [{'id': x['id'], 'label': x.get('label') or ''} for x in c['choices']],
             'evidence': c.get('evidence'), 'reversible': c.get('reversible') or ''}
 
 
@@ -1838,7 +1839,7 @@ class Cards(Folder):
         for c in r['cards']:
             self.assertEqual(H.card_snapshot(c), ref_snapshot(c), c['id'])
         w, look, c = (H.card_snapshot(x) for x in r['cards'])
-        self.assertEqual(set(w), {'sig', 'title', 'line', 'mode', 'pick', 'options', 'choices', 'evidence', 'reversible'})
+        self.assertEqual(set(w), {'sig', 'title', 'line', 'mode', 'pick', 'work', 'options', 'choices', 'evidence', 'reversible'})
         self.assertEqual(w['options'][0], {'id': 'p', 'label': '', 'type': 'text', 'text': 'Nothing here yet.\nAdd your first note.'})
         self.assertEqual(look['options'][0], {'id': 'o1', 'label': 'One', 'type': 'image', 'src': 'media/a.png',
                                               'hash': hashlib.sha1(b'one').hexdigest()[:12]})
@@ -1870,6 +1871,19 @@ class Cards(Folder):
         self.assertEqual(run('build', self.dir)[0], 0)
         self.assertEqual(run('published', self.dir, '--no-cost')[0], 0)
         self.assertEqual((pub()['round'], pub()['cards']['a']), ('r2', {self.snaps['a']['sig']: self.snaps['a']}))
+
+    def test_s4a_the_snapshot_keeps_the_work_id_without_changing_the_signature(self):
+        card = dict(ROUND['cards'][0], work='list-films')
+        r, p = self.build_round([card])
+        self.assertFalse(p.errors, p.errors)
+        snap = H.card_snapshot(r['cards'][0])
+        self.assertEqual(snap['work'], 'list-films')
+        self.assertEqual(snap, ref_snapshot(r['cards'][0]))
+        r_plain, _ = self.build_round([ROUND['cards'][0]])
+        self.assertEqual(snap['sig'], H.card_snapshot(r_plain['cards'][0])['sig'], 'the work id is not part of the decision')
+        old = {k: v for k, v in snap.items() if k != 'work'}
+        self.assertEqual(H.read_card(old)['work'], '', 'an older snapshot without work still reads')
+        self.assertEqual(H.read_card(snap)['work'], 'list-films')
 
 
 class Work(Folder):
@@ -1983,6 +1997,206 @@ class Work(Folder):
         H.load_work(self.dir, p)
         self.assertTrue(any('how' in e for e in p.errors) and any('https' in e for e in p.errors), p.errors)
         self.assertTrue(any('w2' in e for e in p.errors), 'a plain "Verified" on work is refused too: ' + repr(p.errors))
+
+    def test_s5_checks_stale_compares_a_commit_like_rev_with_the_branch_head(self):
+        head = '4c1e9b2' + 'a' * 33
+        self.assertFalse(H.checks_stale({'rev': '4c1e9b2'}, {'head': head}), 'a short sha matching the branch head')
+        self.assertFalse(H.checks_stale({'rev': head.upper()}, {'head': head}), 'a full sha, in any case')
+        self.assertTrue(H.checks_stale({'rev': '9f3e2a1'}, {'head': head}), 'another commit')
+        self.assertTrue(H.checks_stale({'rev': head}, {'head': '0' * 40}), 'the branch moved on')
+        for rev, git in (({'rev': '4c1e9b2'}, {}), ({'rev': 'main'}, {'head': head}), ({'rev': '4c1e9b2-dirty'}, {'head': head}),
+                         ({'rev': '4c1e9b2'}, {'head': 'not-a-sha'}), ({}, {'head': head}), (None, {'head': head})):
+            self.assertFalse(H.checks_stale(rev, git), f'not comparable, so unknown, never stale: {rev!r} {git!r}')
+
+    def git(self, *args):
+        return H.run(['git', '-C', self.dir, *args])
+
+    def test_s5_refresh_keeps_the_head_and_marks_a_recorded_run_stale(self):
+        self.git('init', '-q')
+        self.git('config', 'user.email', 'test@example.com')
+        self.git('config', 'user.name', 'Test')
+        with open(os.path.join(self.dir, 'a.txt'), 'w', encoding='utf-8') as f:
+            f.write('one\n')
+        self.git('add', 'a.txt')
+        self.git('commit', '-q', '-m', 'first')
+        self.git('checkout', '-q', '-b', 'feat')
+        with open(os.path.join(self.dir, 'a.txt'), 'w', encoding='utf-8') as f:
+            f.write('two\n')
+        self.git('commit', '-q', '-am', 'second')
+        head = self.git('rev-parse', 'HEAD').strip()
+        code, out = self.work('add', '--id', 'w1', '--title', 'A fix', '--branch', 'feat', '--no-github',
+                              '--checks-run', '3', '--checks-passed', '3', '--checks-what', 'Unit tests',
+                              '--checks-where', 'Node 22', '--checks-rev', head[:7])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.item()['git']['head'], head, 'refresh stores the branch head sha')
+        code, out = run('sync', self.dir)
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.dir, 'out', 'progress.json'), encoding='utf-8') as f:
+            rec = json.load(f)
+        self.assertFalse(rec['work'][0].get('checksStale'), 'checks at the branch head are not stale')
+        self.assertEqual(self.item()['checks']['rev'], head[:7], 'the stored check record is unchanged')
+        # A new commit moves the branch on: refresh keeps the new head, and the recorded run is now stale.
+        with open(os.path.join(self.dir, 'a.txt'), 'w', encoding='utf-8') as f:
+            f.write('three\n')
+        self.git('commit', '-q', '-am', 'third')
+        moved = self.git('rev-parse', 'HEAD').strip()
+        code, out = self.work('refresh', '--id', 'w1', '--no-github')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.item()['git']['head'], moved)
+        self.assertEqual(self.item()['checks'], {'run': 3, 'passed': 3, 'what': 'Unit tests', 'where': 'Node 22',
+                                                 'rev': head[:7], 'at': self.item()['checks']['at']})
+        code, out = run('sync', self.dir)
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.dir, 'out', 'progress.json'), encoding='utf-8') as f:
+            rec = json.load(f)
+        self.assertTrue(rec['work'][0].get('checksStale'), 'the built/live work data carries the stale fact')
+        # A free-text rev is never called stale, and an old work.json with no head still validates.
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'old', 'title': 'Old', 'status': 'working',
+                                  'checks': {'run': 2, 'passed': 2, 'what': 'Tests', 'where': 'Here', 'rev': 'release branch'},
+                                  'git': {'branch': 'feat', 'head': moved}}]}, f)
+        p = H.Problems()
+        H.load_work(self.dir, p)
+        self.assertFalse(p.errors, p.errors)
+        code, out = run('sync', self.dir)
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.dir, 'out', 'progress.json'), encoding='utf-8') as f:
+            self.assertFalse(json.load(f)['work'][0].get('checksStale'))
+
+
+class RoundIndex(Folder):
+    """The compact index of saved rounds, and lessons kept apart from the reviewer's words."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_round([dict(ROUND['cards'][0], work='list-films'), *ROUND['cards'][1:]])
+
+    def index_path(self):
+        return os.path.join(self.dir, 'rounds', 'index.md')
+
+    def index(self):
+        with open(self.index_path(), encoding='utf-8') as f:
+            return f.read()
+
+    def test_s4b_answered_and_sync_write_a_compact_deterministic_index(self):
+        self.publish()
+        s1 = posted3('s1', {'a': self.e3('a', 'answer', ['x']), 'b': self.e3('b', 'later', verdict='later')})
+        code, out = self.answered(s1)
+        self.assertEqual(code, 0, out)
+        idx = self.index()
+        # Card C has nothing to pick (mode none): with no note it is not "unanswered", it had nothing to decide.
+        for want in ('# Answered rounds', '## r1 · Round 1', '3 cards', '1 answered', '1 left for later', '0 unanswered',
+                     '1 with nothing to decide', '**Card A** [a]', 'Picked: X', 'work: list-films', '**Card B** [b]', 'Decide later',
+                     '**Card C** [c]: Nothing to decide'):
+            self.assertIn(want, idx)
+        self.assertNotIn('No answer', idx)
+        self.assertNotIn(self.dir, idx)
+        first = self.index()
+        # Same saved rounds give the same bytes, from answered and from sync; a draft alone never changes the index.
+        self.assertEqual(self.answered(s1)[0], 0)
+        self.assertEqual(self.index(), first)
+        code, out = run('sync', self.dir)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.index(), first)
+        self.answered(self.draft3('c', ['x'], rev=4))
+        self.assertEqual(self.index(), first)
+        # Settling a replied send is visible on the card's line.
+        code, out = self.answered(s1, args=('--send', 's1', '--status', 'replied'))
+        self.assertEqual(code, 0, out)
+        idx = self.index()
+        self.assertIn('**Card A** [a]', idx)
+        self.assertIn('settled (send s1)', idx)
+        # A later send replaces an earlier answer, and a withdrawal says so.
+        s2 = posted3('s2', {'a': self.e3('a', 'answer', ['y'], rev=2, supersedes=['s1'])}, thread='t2', at=2000)
+        code, out = self.answered(s2)
+        self.assertEqual(code, 0, out)
+        idx = self.index()
+        self.assertIn('Picked: Y', idx)
+        self.assertIn('supersedes send s1', idx)
+        s3 = posted3('s3', {'a': self.e3('a', 'withdrawn', rev=3, supersedes=['s2'])}, thread='t3', at=3000)
+        code, out = self.answered(s3)
+        self.assertEqual(code, 0, out)
+        idx = self.index()
+        self.assertIn('Withdrawn', idx)
+        self.assertIn('withdrawn', idx)
+
+    def test_s4b_old_saved_rounds_are_indexed_and_unsafe_text_is_scrubbed(self):
+        os.makedirs(os.path.join(self.dir, 'rounds'), exist_ok=True)
+        old = {'id': 'r0', 'title': 'Round 0', 'cards': [{'id': 'q', 'title': 'Old card', 'work': 'old-work'}],
+               'answers': {'q': {'picked': [{'id': 'x', 'label': 'X'}], 'note': 'Their words stay verbatim'}}}
+        with open(os.path.join(self.dir, 'rounds', 'r0-answered.json'), 'w', encoding='utf-8') as f:
+            json.dump(old, f)
+        H.write_round_index(self.dir)
+        idx = self.index()
+        self.assertIn('## r0 · Round 0', idx)
+        self.assertIn('Picked: X', idx)
+        self.assertIn('work: old-work', idx)
+        self.assertNotIn('Their words stay', idx, 'notes are not copied into the index')
+        self.assertNotIn('settled', idx, 'an old saved round does not say what is unknown')
+        # A title or lesson that somehow holds a key or a home folder is scrubbed in the index.
+        bad = {'id': 'r9', 'title': 'Round 9', 'cards': [{'id': 'z', 'title': 'Path /Users/alice/private and key sk-' + 'a1' * 15}],
+               'answers': {'z': {'kind': 'later', 'verdict': 'later'}}}
+        with open(os.path.join(self.dir, 'rounds', 'r9-answered.json'), 'w', encoding='utf-8') as f:
+            json.dump(bad, f)
+        with open(os.path.join(self.dir, 'rounds', 'r9-lessons.json'), 'w', encoding='utf-8') as f:
+            json.dump({'round': 'r9', 'why': 'Read /Users/alice/private/file'}, f)
+        H.write_round_index(self.dir)
+        idx = self.index()
+        self.assertNotIn('/Users/alice', idx)
+        self.assertNotIn('sk-' + 'a1' * 15, idx)
+        self.assertIn('[removed]', idx)
+
+    def test_s4c_lessons_are_kept_separate_from_the_reviewers_words(self):
+        self.publish()
+        code, out = self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['x'])}))
+        self.assertEqual(code, 0, out)
+        with open(self.saved_path, 'rb') as f:
+            archive_before = f.read()
+        code, out = run('lessons', self.dir, '--why', 'Chose the calmer option.', '--dead-end', 'Tried the loud one first',
+                        '--dead-end', 'Wait for the film crew', '--next', 'Film earlier')
+        self.assertEqual(code, 0, out)
+        path = os.path.join(self.dir, 'rounds', 'r1-lessons.json')
+        with open(path, encoding='utf-8') as f:
+            rec = json.load(f)
+        self.assertEqual((rec['round'], rec['why'], rec['deadEnds'], rec['next']),
+                         ('r1', 'Chose the calmer option.', ['Tried the loud one first', 'Wait for the film crew'], 'Film earlier'))
+        idx = self.index()
+        self.assertIn("Claude's lessons (not the reviewer's words):", idx)
+        self.assertIn('Chose the calmer option.', idx)
+        self.assertIn('Tried the loud one first', idx)
+        # Updating keeps fields not given, and the reviewer's saved round is never touched.
+        code, out = run('lessons', self.dir, '--why', 'Chose the calmer one.', '--text', 'A short note.')
+        self.assertEqual(code, 0, out)
+        with open(path, encoding='utf-8') as f:
+            rec = json.load(f)
+        self.assertEqual((rec['why'], rec['deadEnds'], rec['next'], rec['notes']),
+                         ('Chose the calmer one.', ['Tried the loud one first', 'Wait for the film crew'], 'Film earlier', 'A short note.'))
+        with open(self.saved_path, 'rb') as f:
+            self.assertEqual(f.read(), archive_before, 'the saved round is untouched')
+        # --file reads text or JSON; secrets and absolute paths are refused and nothing changes.
+        notes = os.path.join(self.dir, 'notes.md')
+        with open(notes, 'w', encoding='utf-8') as f:
+            f.write('From a file.\n')
+        self.assertEqual(run('lessons', self.dir, '--file', notes)[0], 0)
+        with open(path, encoding='utf-8') as f:
+            self.assertEqual(json.load(f)['notes'], 'From a file.')
+        with open(path, 'rb') as f:
+            before = f.read()
+        for bad in ('/Users/alice/private/notes', 'key sk-' + 'b2' * 15, 'Read $HOME/notes', 'See /etc',
+                    'C:\\secret\\file', '~/notes/todo.md'):
+            code, out = run('lessons', self.dir, '--why', bad)
+            self.assertNotEqual(code, 0, out)
+            with open(path, 'rb') as f:
+                self.assertEqual(f.read(), before)
+        # Relative paths and ordinary https links are still allowed.
+        for allowed in ('./notes.md', '../old/notes.md', 'time / cost'):
+            code, out = run('lessons', self.dir, '--why', allowed)
+            self.assertEqual(code, 0, f'{allowed}: {out}')
+        code, out = run('lessons', self.dir, '--why', 'See notes/todo.md and https://example.com/a/b')
+        self.assertEqual(code, 0, out)
+        showed = run('lessons', self.dir, '--show')
+        self.assertEqual(showed[0], 0)
+        self.assertIn('See notes/todo.md and https://example.com/a/b', showed[1])
 
 
 class Example(unittest.TestCase):
@@ -2371,6 +2585,179 @@ class Costs(Folder):
         self.assertEqual(self.rec()['break'], 'Switched to Opus 5.5')
         self.ok('cost', self.dir, 'break', '--round', 'r1', '--text', '')
         self.assertIsNone(self.rec()['break'])
+
+    # --- exact money and warnings before a round starts
+    def set_budgets(self, **budgets):
+        path = os.path.join(self.dir, 'config.json')
+        with open(path, encoding='utf-8') as f:
+            cfg = json.load(f)
+        cfg['budgets'] = budgets
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(cfg, f)
+
+    def test_k15_usd_and_budgets_never_drift(self):
+        self.set_budgets(roundUsd=0.3)
+        p = H.Problems()
+        cfg = H.load_config(self.dir, p)
+        self.assertFalse(p.errors, p.errors)
+        self.assertEqual(H.money_dec(cfg['budgets']['roundUsd']), H.Decimal('0.3'))
+        # 0.24 is exactly 80% of 0.30 in decimal; binary floats make 0.24 / 0.3 come out just below 0.8.
+        code, out = run('cost', self.dir, 'start', '--round', 'r2', '--title', 'Round 2', '--at', '2026-12-18T10:00Z', '--usd', '0.24')
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.dir, 'costs.json'), encoding='utf-8') as f:
+            raw = f.read()
+        self.assertIn('"usd": 0.24', raw)
+        code, out = run('cost', self.dir, 'start', '--round', 'r3', '--at', '2026-12-18T11:00Z')
+        self.assertEqual(code, 0, out)
+        self.assertIn('warning:', out)
+        self.assertIn('near budget', out)
+        self.assertIn('money', out)
+        self.assertIn('cannot stop', out)
+        # A hair over the budget is over it, and a negative or non-finite amount is refused.
+        self.ok('cost', self.dir, 'start', '--round', 'r4', '--at', '2026-12-18T12:00Z', '--usd', '0.31')
+        code, out = run('cost', self.dir, 'start', '--round', 'r5', '--at', '2026-12-18T13:00Z')
+        self.assertEqual(code, 0, out)
+        self.assertIn('over budget', out)
+        before = self.costs()
+        for bad in ('-0.01', 'abc', 'NaN', 'inf'):
+            code, out = run('cost', self.dir, 'start', '--round', 'r5', '--usd', bad)
+            self.assertNotEqual(code, 0, bad + ': ' + out)
+        self.assertEqual(self.costs(), before)
+        self.assertIn('$0.24', self.ok('cost', self.dir, 'show'))
+
+    def test_k15_budgets_must_be_finite_positive_decimals(self):
+        for bad in (0, -1, 'NaN', 'inf', 'abc'):
+            with self.subTest(bad=bad):
+                self.set_budgets(roundUsd=bad)
+                p = H.Problems()
+                H.load_config(self.dir, p)
+                self.assertTrue(p.errors, f'budget {bad!r} accepted')
+        self.set_budgets(roundUsd='0.30', roundHours=2)
+        p = H.Problems()
+        cfg = H.load_config(self.dir, p)
+        self.assertFalse(p.errors, p.errors)
+        self.assertEqual((H.money_dec(cfg['budgets']['roundUsd']), cfg['budgets']['roundHours']), (H.Decimal('0.3'), 2.0))
+
+    def test_k15_start_warns_when_the_weekly_limit_is_near_or_used_up(self):
+        self.set_budgets()
+        code, out = run('cost', self.dir, 'start', '--round', 'r2', '--at', '2026-12-18T10:00Z', '--usage', '92')
+        self.assertEqual(code, 0, out)
+        self.assertIn('warning:', out)
+        self.assertIn('weekly', out)
+        self.assertIn('92%', out)
+        self.assertIn('cannot stop', out)
+        code, out = run('cost', self.dir, 'start', '--round', 'r3', '--at', '2026-12-18T11:00Z', '--usage', '40')
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('warning:', out)
+
+    def test_k15_start_weekly_warning_uses_the_newest_dated_reading(self):
+        self.set_budgets()
+        with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+            json.dump({'weekly': {'percent': 40, 'at': '2026-12-17T08:00+00:00'},
+                       'rounds': [{'round': 'r1', 'title': 'Round 1', 'started': '2026-12-17T09:00+00:00',
+                                   'weeklyUsage': {'atStart': 30}, 'agents': []}]}, f)
+        self.ok('cost', self.dir, 'answered', '--round', 'r1', '--usage', '92', '--at', '2026-12-18T09:00Z')
+        # The old costs.weekly reading (40) must not hide the newer round answer reading (92).
+        code, out = run('cost', self.dir, 'start', '--round', 'r2', '--at', '2026-12-19T09:00Z')
+        self.assertEqual(code, 0, out)
+        self.assertIn('warning:', out)
+        self.assertIn('92%', out)
+        self.assertIn('nearly used up', out)
+        # A newer weekly reading beats the older round answer reading again.
+        self.ok('cost', self.dir, 'usage', '--usage', '40', '--at', '2026-12-19T10:00Z')
+        code, out = run('cost', self.dir, 'start', '--round', 'r3', '--at', '2026-12-20T09:00Z')
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('warning:', out)
+        # An explicit --usage at start always wins and warns.
+        code, out = run('cost', self.dir, 'start', '--round', 'r4', '--at', '2026-12-21T09:00Z', '--usage', '100')
+        self.assertEqual(code, 0, out)
+        self.assertIn('used up (100%)', out)
+
+    def test_k15_a_config_problem_never_stops_cost_logging(self):
+        """Budgets are the only thing cost reads from config.json: a problem elsewhere in it (a link without https)
+        must not block step 0's `cost answered`, and `start` logs the round and says the budgets went unchecked."""
+        path = os.path.join(self.dir, 'config.json')
+        with open(path, encoding='utf-8') as f:
+            cfg = json.load(f)
+        cfg['links'] = [{'label': 'Docs', 'url': 'http://example.com'}]
+        cfg['budgets'] = {'roundHours': 1}
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(cfg, f)
+        code, out = run('cost', self.dir, 'start', '--round', 'r1', '--at', '2026-12-18T09:00Z')
+        self.assertEqual(code, 0, out)
+        self.assertIn("budgets weren't checked", out)
+        self.assertIn('https', out)
+        code, out = run('cost', self.dir, 'answered', '--round', 'r1', '--usage', '50', '--at', '2026-12-18T10:00Z')
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.dir, 'costs.json'), encoding='utf-8') as f:
+            r = json.load(f)['rounds'][0]
+        self.assertEqual((r['round'], r['weeklyUsage'].get('atAnswer')), ('r1', 50))
+
+    def test_k15_shown_money_rounds_like_the_saved_figure(self):
+        r = {'round': 'r1', 'agents': [{'name': 'a', 'price': {'usd': 0.125}}]}
+        self.assertEqual(H.round_record(r, False)['listUsd'], 0.13)
+        with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+            json.dump({'rounds': [r]}, f)
+        self.assertIn('$0.13 at list price', self.ok('cost', self.dir, 'show'))
+
+    def test_k15_a_negative_work_figure_never_crashes_start(self):
+        self.set_budgets(workMinutes=100, workTokens=1000)
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'w1', 'title': 'A fix', 'status': 'working', 'minutes': -5, 'tokens': -10}]}, f)
+        code, out = run('cost', self.dir, 'start', '--round', 'r2', '--at', '2026-12-19T09:00Z')
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('Traceback', out)
+        self.assertNotIn('Work "A fix"', out)
+
+    def test_k15_start_weekly_warning_never_uses_a_past_week(self):
+        """A reading from a week that has ended says nothing about this week: unknown stays unknown."""
+        self.set_budgets()
+        def start(weekly, rid, at):
+            with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+                json.dump({'weekly': weekly, 'rounds': []}, f)
+            code, out = run('cost', self.dir, 'start', '--round', rid, '--at', at)
+            self.assertEqual(code, 0, out)
+            return out
+        # Its reset has passed: a month-old 95% is not this week's.
+        out = start({'percent': 95, 'at': '2026-11-20T09:00Z', 'resetsAt': '2026-11-24T09:00Z'}, 'r2', '2026-12-18T09:00Z')
+        self.assertNotIn("This week's limit", out)
+        # No reset time and more than a week old: it can't be this week's either.
+        out = start({'percent': 95, 'at': '2026-12-01T09:00Z'}, 'r3', '2026-12-18T09:00Z')
+        self.assertNotIn("This week's limit", out)
+        # Read before the week now running began (its reset is ahead, but the reading is older than seven days before it).
+        out = start({'percent': 95, 'at': '2026-12-10T09:00Z', 'resetsAt': '2026-12-23T09:00Z'}, 'r4', '2026-12-18T09:00Z')
+        self.assertNotIn("This week's limit", out)
+        # This week's reading still warns.
+        out = start({'percent': 95, 'at': '2026-12-18T08:00Z', 'resetsAt': '2026-12-23T09:00Z'}, 'r5', '2026-12-18T09:00Z')
+        self.assertIn("This week's limit is nearly used up (95%)", out)
+
+    def test_k15_start_warns_for_round_hours_tokens_points_and_work_budgets(self):
+        self.set_budgets(roundHours=2, roundTokens=1000, roundPoints=10, workMinutes=100, workTokens=1000)
+        with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+            json.dump({'rounds': [{'round': 'r1', 'title': 'Round 1', 'started': '2026-12-18T09:00+00:00',
+                                   'published': '2026-12-18T11:30+00:00',
+                                   'weeklyUsage': {'atStart': 10, 'atAnswer': 30},
+                                   'agents': [{'name': 'round work', 'tokens': 900, 'minutes': 10}]}]}, f)
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'w1', 'title': 'A fix', 'status': 'working', 'minutes': 90, 'tokens': 3000}]}, f)
+        code, out = run('cost', self.dir, 'start', '--round', 'r2', '--at', '2026-12-19T09:00Z')
+        self.assertEqual(code, 0, out)
+        self.assertIn('warning: Round 1 is over budget on time to prepare (2h 30m of 2h).', out)
+        self.assertIn('warning: Round 1 is near budget on tokens (900 of 1k).', out)
+        self.assertIn('warning: Round 1 is over budget on weekly usage (20% of 10%).', out)
+        self.assertIn('warning: Work "A fix" is near budget on minutes (1h 30m of 1h 40m).', out)
+        self.assertIn('warning: Work "A fix" is over budget on tokens (3k of 1k).', out)
+        self.assertIn('cannot stop', out)
+
+    def test_k15_list_price_adds_up_exactly(self):
+        r = {'round': 'r1', 'agents': [{'name': 'a', 'price': {'usd': 0.1}}, {'name': 'b', 'price': {'usd': 0.2}}]}
+        f = H.round_figures(r)
+        self.assertEqual(str(f['listUsd']), '0.3')
+        rec = H.round_record(r, False)
+        self.assertEqual(rec['listUsd'], 0.3)
+        with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f2:
+            json.dump({'rounds': [r]}, f2)
+        self.assertIn('$0.30 at list price', self.ok('cost', self.dir, 'show'))
 
 
 class Dropped(Folder):

@@ -12,6 +12,8 @@
   supersteward.py answered DIR --db FILE [--summary FILE] [--note TEXT]     the sends in the db: what Claude acts on
   supersteward.py answered DIR --db FILE --thread ID|--send ID --status replied|resolved   settle that one send
   supersteward.py answered DIR --db FILE --use-drafts   only when the reviewer says in chat to use their saved answers
+  supersteward.py lessons DIR --round R --why TEXT --dead-end TEXT --next TEXT [--text TEXT | --file F] [--show]
+                                                Claude's lessons for a round, kept apart from the reviewer's words
   supersteward.py cost DIR start|agent|transcript|published|answered|usage|break|note|show ...
   supersteward.py work DIR add|update|refresh|show ...   who is working on what, where, and its git state
   supersteward.py sync DIR                      the live Progress record for the page's db (out/progress.json)
@@ -24,6 +26,7 @@ Needs Python 3.9+, ffmpeg and ffprobe for media, and git for work. Nothing else.
 """
 import argparse
 import datetime as dt
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import hashlib
 import html
 import json
@@ -56,6 +59,7 @@ ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')
 SAFE_PATH = re.compile(r'^[A-Za-z0-9._/-]+$')   # media paths go into URLs as they are
 WORK_STATUS = ('working', 'waiting', 'review', 'stuck', 'done', 'dropped')
 WORK_MAX, ROUNDS_MAX = 60, 30     # what the live record holds at most (totals says how much there is)
+MONEY_NEAR = Decimal('0.8')       # Near budget from 80% of it, Over budget past it (as on the page)
 SOURCES = ('hand', 'notification', 'transcript', 'host')     # where a token figure was read
 WHO_KINDS = ('main', 'session', 'subagent', 'person')
 EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
@@ -191,6 +195,37 @@ def die(msg, code=2):
     """Stops: 2 when the command couldn't run or was used wrongly, 1 when it ran and the answer is no."""
     print('error: ' + msg)
     sys.exit(code)
+
+
+def money_dec(value, what='money', positive=False):
+    """A USD amount or budget as an exact Decimal: finite, not negative (and above zero when positive)."""
+    if isinstance(value, bool) or value is None:
+        raise ValueError(f'{what} must be a number')
+    try:
+        d = Decimal(str(value).strip())
+    except (InvalidOperation, ValueError):
+        raise ValueError(f'{what} must be a number')
+    if not d.is_finite() or d < 0 or (positive and d <= 0):
+        raise ValueError(f'{what} must be a positive number' if positive else f'{what} must be a number of 0 or more')
+    return d
+
+
+def money_json(d):
+    """A Decimal money amount as a JSON number (compatible with the page and old files; exact decimal text for cents)."""
+    return float(d)
+
+
+def money_arg(text):
+    try:
+        return money_dec(text, '--usd')
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e))
+
+
+def money_text(d):
+    """Dollars to the cent, half up, as round_record saves them (a float is read by its shortest decimal)."""
+    d = d if isinstance(d, Decimal) else Decimal(str(d))
+    return f'${d.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)}'
 
 
 def read_json(path, what):
@@ -478,11 +513,8 @@ def load_config(d, p):
     for k in ('roundHours', 'roundTokens', 'roundPoints', 'roundUsd', 'workMinutes', 'workTokens'):
         if k in budgets:
             try:
-                v = float(budgets[k])
-                if v <= 0:
-                    raise ValueError
-                out['budgets'][k] = v
-            except (TypeError, ValueError):
+                out['budgets'][k] = money_json(money_dec(budgets[k], f'budgets.{k}', positive=True))
+            except ValueError:
                 p.error(f'config: budgets.{k} must be a positive number')
     return out
 
@@ -817,8 +849,9 @@ def snapshot_sig(shot):
 
 def card_snapshot(c):
     """A built card as the reviewer's page shows it (references/answers.md, the card snapshot): its signature, question,
-    mode, Claude's pick, each option (a wording with its full text, a picture or film by its file and content hash), each
-    choice, what the pick rests on and how easy it is to undo. Every answer the page sends carries this copy, and
+    mode, Claude's pick, the id of the piece of work it belongs to, each option (a wording with its full text, a picture
+    or film by its file and content hash), each choice, what the pick rests on and how easy it is to undo. Every answer
+    the page sends carries this copy, and
     published.json keeps it for each signature published, so an answer keeps its meaning when Claude later relabels or
     removes an option. page.js builds the identical object from the same built card."""
     def opt(o):
@@ -826,6 +859,7 @@ def card_snapshot(c):
             return {'id': o['id'], 'label': o.get('label') or '', 'type': 'text', 'text': o.get('text') or ''}
         return {'id': o['id'], 'label': o.get('label') or '', 'type': o.get('type'), 'src': o.get('src') or '', 'hash': o.get('hash') or ''}
     return {'sig': c['sig'], 'title': c['title'], 'line': c.get('line') or '', 'mode': c['mode'], 'pick': c.get('pick') or '',
+            'work': c.get('work') or '',
             'options': [opt(o) for o in c['options']], 'choices': [{'id': x['id'], 'label': x.get('label') or ''} for x in c['choices']],
             'evidence': c.get('evidence') if c.get('evidence') is not None else None, 'reversible': c.get('reversible') or ''}
 
@@ -899,12 +933,25 @@ def round_figures(r):
     known = lambda k: [a[k] for a in agents if isinstance(a.get(k), (int, float)) and not isinstance(a.get(k), bool)]
     tokens = int(sum(known('tokens'))) if known('tokens') else None
     minutes = float(sum(known('minutes'))) if known('minutes') else None
-    usd = [a['price']['usd'] for a in agents if isinstance(a.get('price'), dict) and isinstance(a['price'].get('usd'), (int, float))]
+    def price_of(a):
+        raw = a['price'].get('usd') if isinstance(a.get('price'), dict) else None
+        if not isinstance(raw, (int, float, Decimal)) or isinstance(raw, bool):
+            return None
+        try:
+            return money_dec(raw)
+        except ValueError:
+            return None
+    usd = [x for x in (price_of(a) for a in agents) if x is not None]
+    raw_usd = r.get('usd')
+    try:
+        round_usd = money_dec(raw_usd) if isinstance(raw_usd, (int, float, str)) and not isinstance(raw_usd, bool) else None
+    except ValueError:
+        round_usd = None
     usage = r.get('weeklyUsage') or {}
     u0, u1 = usage.get('atStart'), usage.get('atAnswer', usage.get('atEnd'))
     return {'started': started, 'published': published, 'answered': answered, 'agents': len(agents), 'tokens': tokens,
-            'minutes': minutes, 'u0': u0, 'u1': u1, 'usd': r.get('usd'), 'missing': len(agents) - len(known('tokens')),
-            'listUsd': sum(usd) if usd else None, 'listMissing': len(agents) - len(usd)}
+            'minutes': minutes, 'u0': u0, 'u1': u1, 'usd': round_usd, 'missing': len(agents) - len(known('tokens')),
+            'listUsd': sum(usd, Decimal(0)) if usd else None, 'listMissing': len(agents) - len(usd)}
 
 
 def iso(t):
@@ -935,11 +982,12 @@ def round_record(r, current, asked=None, pieces=None):
             'started': iso(f['started']), 'published': iso(f['published']), 'answered': iso(f['answered']),
             'tokens': f['tokens'], 'tokensMissing': f['missing'], 'agents': agents,
             'agentMinutes': round(f['minutes'], 1) if f['minutes'] is not None else None,
-            'listUsd': round(f['listUsd'], 2) if f['listUsd'] is not None else None, 'listMissing': f['listMissing'],
+            'listUsd': money_json(f['listUsd'].quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) if f['listUsd'] is not None else None,
+            'listMissing': f['listMissing'],
             'asked': r['asked'] if isint(r.get('asked')) else asked, 'pieces': pieces, 'break': str(r.get('break') or '') or None,
             'usageStart': f['u0'] if isinstance(f['u0'], (int, float)) else None,
             'usageEnd': f['u1'] if isinstance(f['u1'], (int, float)) else None,
-            'usd': f['usd'] if isinstance(f['usd'], (int, float)) else None, 'note': str(r.get('notes') or r.get('note') or '')}
+            'usd': money_json(f['usd']) if f['usd'] is not None else None, 'note': str(r.get('notes') or r.get('note') or '')}
 
 
 def load_work(d, p=None):
@@ -1040,6 +1088,8 @@ def work_links(x, root, repo, cache=None):
     where the host has it: at the commit the remote holds for the branch (or the base, once merged), so a file added
     in commits not pushed yet shows without a link, as only on this computer."""
     x = {k: x[k] for k in WORK_FIELDS if k in x}
+    if checks_stale(x.get('checks'), x.get('git')):
+        x['checksStale'] = True
     if 'evidence' in x:
         ev = parse_evidence(x['evidence'], 'work', Problems())
         if ev:
@@ -1151,6 +1201,21 @@ def work_media(d, x, cfg, p):
         p.error(f'{where}: before and after must both be films or both be stills')
         return None
     return out
+
+
+def checks_stale(checks, g):
+    """Whether a recorded check run's commit-like rev is behind the branch head stored by refresh. Free text, a missing
+    rev or a missing head is unknown, never stale; never blocks, just a visible fact on the page."""
+    if not (isinstance(checks, dict) and isinstance(g, dict)):
+        return False
+    rev, head = checks.get('rev'), g.get('head')
+    if not (isinstance(rev, str) and isinstance(head, str)):
+        return False
+    commit = re.compile(r'^[0-9a-f]{7,40}$')
+    rev, head = rev.strip().lower(), head.strip().lower()
+    if not (commit.match(rev) and commit.match(head)):
+        return False
+    return head[:len(rev)] != rev and rev[:len(head)] != head
 
 
 def shown_there(d, work):
@@ -1377,7 +1442,7 @@ def build(d, quiet=False, secrets=None):
         merged = bool(wg.get('merged')) or ((wg.get('pr') or {}).get('state') == 'MERGED')
         ref = c.get('ref') or ((wg.get('base') or base_ref) if merged else wg.get('branch')) or base_ref
         pushed = (True if merged else bool(wg.get('pushed'))) if wg.get('branch') and not c.get('ref') else None
-        cards.append({**{k: v for k, v in c.items() if k not in ('ref', 'work')},
+        cards.append({**{k: v for k, v in c.items() if k != 'ref'},
                       'code': [resolve_code(e, root, repo, e.get('ref') or ref, None if e.get('ref') else pushed, link_cache) for e in c.get('code') or []]})
     data = {'round': {'id': rnd['id'], 'title': rnd['title']}, 'cards': cards, 'progress': progress}
     check_leaks(d, {**data, 'title': cfg['title'], 'subtitle': rnd['subtitle'], 'links': cfg['links']}, cfg, p,
@@ -1784,13 +1849,13 @@ def read_card(x, sig=None):
     ev = x.get('evidence')
     ev = {'state': txt(ev.get('state')), 'how': txt(ev.get('how'))} if isinstance(ev, dict) else ev if isinstance(ev, str) else None
     return {'sig': x['sig'] if isinstance(x.get('sig'), str) else (sig or ''), 'title': txt(x.get('title')), 'line': txt(x.get('line')),
-            'mode': x['mode'], 'pick': txt(x.get('pick')), 'options': options, 'choices': choices, 'evidence': ev,
+            'mode': x['mode'], 'pick': txt(x.get('pick')), 'work': txt(x.get('work')), 'options': options, 'choices': choices, 'evidence': ev,
             'reversible': txt(x.get('reversible'))}
 
 
 def bare_card(cid):
     """A card nothing kept a copy of, and that is no longer in round.json: its id for a title and nothing to pick."""
-    return {'sig': '', 'title': cid, 'line': '', 'mode': 'one', 'pick': '', 'options': [], 'choices': [], 'evidence': None, 'reversible': ''}
+    return {'sig': '', 'title': cid, 'line': '', 'mode': 'one', 'pick': '', 'work': '', 'options': [], 'choices': [], 'evidence': None, 'reversible': ''}
 
 
 def option_label(o):
@@ -2808,6 +2873,302 @@ def answer_marks(d, rid, card_ids=None):
     return entries, settled, counts, False
 
 
+# ---------------------------------------------------------------- the round index and lessons
+
+def lessons_path(d, rid):
+    return os.path.join(d, 'rounds', f'{rid}-lessons.json')
+
+
+def read_lessons(d, rid):
+    """Claude's lessons for a round, kept apart from the saved answers and the reviewer's words."""
+    try:
+        with open(lessons_path(d, rid), encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(data, dict) or data.get('round') not in (None, rid):
+        return {}
+    out = {}
+    for k in ('why', 'next', 'notes'):
+        if isinstance(data.get(k), str) and data[k].strip():
+            out[k] = data[k].strip()
+    if isinstance(data.get('deadEnds'), list):
+        xs = [x.strip() for x in data['deadEnds'] if isinstance(x, str) and x.strip()]
+        if xs:
+            out['deadEnds'] = xs
+    return out
+
+
+def index_safe(text):
+    """A line for rounds/index.md: keys and home or temporary folders removed (the public-repo rule and the page's
+    leak rule apply to this local record too)."""
+    t = str(text if text is not None else '')
+    for _, shape in SECRET_SHAPES:
+        t = shape.sub('[removed]', t)
+    return PATH_SHAPES.sub('[removed]', t)
+
+
+def index_outcome(a):
+    """(outcome, category) for one saved answer: what the reviewer decided, in a few plain words."""
+    a = a if isinstance(a, dict) else {}
+    kind = a.get('kind')
+    if kind == 'conflict':
+        return 'Two different answers', 'conflict'
+    if kind == 'later' or (kind is None and a.get('verdict') == 'later'):
+        return 'Decide later', 'later'
+    if kind == 'withdrawn' or a.get('withdrawn') is True:
+        return 'Withdrawn', 'withdrawn'
+    if kind == 'note':
+        return 'Note only (not an answer)', 'note'
+    picks = [p for p in (a.get('picked') or []) if isinstance(p, dict)]
+    if kind == 'answer' or picks or a.get('verdict') == 'none' or a.get('useNote'):
+        if a.get('verdict') == 'none':
+            return 'None of these', 'answer'
+        if picks:
+            labels = [str(p.get('label') or p.get('id') or '') for p in picks]
+            return 'Picked: ' + ', '.join(x for x in labels if x), 'answer'
+        if a.get('useNote'):
+            return 'Answered in a note', 'answer'
+        return 'Answered', 'answer'
+    return 'No answer', 'none'
+
+
+def round_index_text(d, costs=None):
+    """The compact Markdown index of saved rounds, built only from rounds/<round>-answered.json and lessons files."""
+    if costs is None:
+        try:
+            with open(os.path.join(d, 'costs.json'), encoding='utf-8') as f:
+                costs = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            costs = {}
+    rounds = archived_rounds(d, costs if isinstance(costs, dict) else {})
+    if not rounds:
+        return None
+    lines = ['# Answered rounds', '']
+    for rid, data in rounds:
+        title = one_line(data.get('title') or rid)
+        raw_cards = [c for c in (data.get('cards') or []) if isinstance(c, dict) and isinstance(c.get('id'), str)]
+        card_map = {c['id']: c for c in raw_cards}
+        answers = data.get('answers') if isinstance(data.get('answers'), dict) else {}
+        v3 = isinstance(data.get('answered'), dict) and data['answered'].get('v') == 3
+        subs = archived_subs(data) if v3 else {}
+        per = entries_by_card(subs) if subs else {}
+        order = [c['id'] for c in raw_cards]
+        extra = list(answers) + [cid for s in subs.values() for cid in s['cards']]
+        for cid in extra:
+            if isinstance(cid, str) and cid not in order:
+                order.append(cid)
+        counts = {'answer': 0, 'later': 0, 'withdrawn': 0, 'conflict': 0, 'note': 0, 'none': 0, 'info': 0, 'settled': 0, 'supersedes': 0}
+        rows = []
+        for cid in order:
+            a = answers.get(cid) if isinstance(answers.get(cid), dict) else {}
+            shot = a.get('card') if isinstance(a.get('card'), dict) else {}
+            saved = card_map.get(cid) or {}
+            card_title = one_line(shot.get('title') or saved.get('title') or cid) or cid
+            work = ''
+            for src in (shot, saved):
+                if isinstance(src, dict) and isinstance(src.get('work'), str) and src['work'].strip():
+                    work = src['work'].strip()
+                    break
+            outcome, cat = index_outcome(a)
+            # A card with nothing to pick (mode none): its note is the answer, and without one it had nothing to decide.
+            if (shot.get('mode') or saved.get('mode')) == 'none':
+                if cat == 'note':
+                    outcome, cat = 'Note', 'answer'
+                elif cat == 'none':
+                    outcome, cat = 'Nothing to decide', 'info'
+            counts[cat] += 1
+            states = []
+            if cat == 'withdrawn':
+                states.append('withdrawn')
+            if v3:
+                hs = heads_of(per.get(cid, []))
+                mark = settled_of(hs)
+                if mark:
+                    states.append(f'settled (send {one_line(mark["sub"])})')
+                    counts['settled'] += 1
+            repl = a.get('replaces') if isinstance(a.get('replaces'), list) else []
+            if repl:
+                states.append('supersedes send ' + ', '.join(one_line(x) for x in repl))
+                counts['supersedes'] += 1
+            tail = [outcome]
+            if work:
+                tail.append('work: ' + one_line(work))
+            tail.extend(states)
+            rows.append(f'- **{card_title}** [{cid}]: ' + ' · '.join(tail))
+        lines.append(f'## {rid} · {title}')
+        count_line = (f'Counts: {len(order)} cards · {counts["answer"]} answered · {counts["later"]} left for later · '
+                      f'{counts["withdrawn"]} withdrawn · {counts["conflict"]} two answers · {counts["none"]} unanswered')
+        if counts['note']:
+            count_line += f' · {counts["note"]} note only'
+        if counts['info']:
+            count_line += f' · {counts["info"]} with nothing to decide'
+        if counts['settled']:
+            count_line += f' · {counts["settled"]} settled'
+        if counts['supersedes']:
+            count_line += f' · {counts["supersedes"]} superseding'
+        lines.append(count_line)
+        lines.extend(rows)
+        lessons = read_lessons(d, rid)
+        if lessons:
+            lines.append("")
+            lines.append("Claude's lessons (not the reviewer's words):")
+            if lessons.get('why'):
+                lines.append('- Why chosen: ' + one_line(lessons['why']))
+            if lessons.get('deadEnds'):
+                lines.append('- Dead ends:')
+                lines.extend('  - ' + one_line(x) for x in lessons['deadEnds'])
+            if lessons.get('next'):
+                lines.append('- Do differently next time: ' + one_line(lessons['next']))
+            if lessons.get('notes'):
+                lines.append('- Notes: ' + one_line(lessons['notes']))
+        lines.append('')
+    return index_safe('\n'.join(lines).rstrip() + '\n')
+
+
+def write_round_index(d, costs=None):
+    """Write rounds/index.md when there are saved rounds and its content changed; returns its path or None."""
+    text = round_index_text(d, costs)
+    if text is None:
+        return None
+    path = os.path.join(d, 'rounds', 'index.md')
+    try:
+        with open(path, encoding='utf-8') as f:
+            if f.read() == text:
+                return path
+    except OSError:
+        pass
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(text)
+    return path
+
+
+def lesson_problem(text):
+    """Why a lesson may not be stored: a key, home folder or absolute path token (/..., ~/..., $HOME/..., C:\\...);
+    the kind only, never its value."""
+    found = leaks_in(text)
+    if found:
+        return sorted(kind for kind, _ in found)[0]
+    path_token = re.compile(
+        r'(?<![\w:/.])(?:'
+        r'/(?!/)[^\s"\'<>)\]]+'
+        r'|~[\\/][^\s"\'<>)\]]*'
+        r'|\$(?:HOME|\{HOME\})[\\/][^\s"\'<>)\]]*'
+        r'|%[A-Za-z_][A-Za-z0-9_]*%[\\/][^\s"\'<>)\]]*'
+        r'|[A-Za-z]:[\\/][^\s"\'<>)\]]*'
+        r'|\\\\[^\s"\'<>)\]]+'
+        r')')
+    if path_token.search(text):
+        return 'an absolute path'
+    return None
+
+
+def cmd_lessons(a):
+    d = os.path.abspath(a.dir)
+    rid = a.round
+    if not rid:
+        try:
+            with open(os.path.join(d, 'round.json'), encoding='utf-8') as f:
+                rid = round_id(json.load(f))
+        except (OSError, json.JSONDecodeError):
+            saved = archived_rounds(d)
+            rid = saved[-1][0] if saved else None
+    if not rid or not ID.match(str(rid)):
+        die('no round to keep lessons for: give --round <round id> (letters, digits, - and _)')
+    rid = str(rid)
+    path = lessons_path(d, rid)
+    if os.path.exists(path):
+        try:
+            with open(path, encoding='utf-8') as f:
+                raw = json.load(f)
+        except (OSError, json.JSONDecodeError) as e:
+            die(f'{show(path)} is not readable as a lessons record: {e}. Fix or remove it. Nothing was changed.')
+        if not isinstance(raw, dict) or raw.get('round') not in (None, rid):
+            die(f'{show(path)} is not a lessons record for {rid}. Fix or remove it. Nothing was changed.')
+    existing = read_lessons(d, rid)
+    updates = {}
+    if a.file is not None:
+        try:
+            with open(a.file, encoding='utf-8') as f:
+                text = f.read()
+        except OSError:
+            die(f'cannot read the lessons file {show(a.file)}')
+        if a.file.lower().endswith('.json'):
+            try:
+                data = json.loads(text)
+            except json.JSONDecodeError as e:
+                die(f'the lessons file is not valid JSON (line {e.lineno}): {e.msg}')
+            if not isinstance(data, dict):
+                die('the lessons JSON file must be an object with why, deadEnds, next or notes')
+            unknown = sorted(set(data) - {'why', 'deadEnds', 'dead_ends', 'next', 'notes', 'text'})
+            if unknown:
+                die('the lessons JSON file has unknown fields: ' + ', '.join(unknown))
+            for k in ('why', 'next', 'notes'):
+                if k in data:
+                    if not isinstance(data[k], str):
+                        die(f'the lessons file field "{k}" must be words')
+                    updates[k] = data[k]
+            if 'text' in data:
+                if not isinstance(data['text'], str):
+                    die('the lessons file field "text" must be words')
+                updates['notes'] = data['text']
+            dead = data.get('deadEnds', data.get('dead_ends'))
+            if dead is not None:
+                if not (isinstance(dead, list) and all(isinstance(x, str) for x in dead)):
+                    die('the lessons file field "deadEnds" must be a list of lines')
+                updates['deadEnds'] = dead
+        else:
+            updates['notes'] = text
+    for key, val in (('why', a.why), ('next', a.next), ('notes', a.text)):
+        if val is not None:
+            updates[key] = val
+    if a.dead_end is not None:
+        updates['deadEnds'] = list(a.dead_end)
+    show_only = a.show or not updates
+    if show_only:
+        if not existing:
+            print(f'No lessons recorded for {rid}.')
+            return
+        print(f'Lessons for {rid} (Claude’s notes, not the reviewer’s words):')
+        if existing.get('why'):
+            print('  Why chosen: ' + existing['why'])
+        for x in existing.get('deadEnds', []):
+            print('  Dead end: ' + x)
+        if existing.get('next'):
+            print('  Do differently next time: ' + existing['next'])
+        if existing.get('notes'):
+            print('  Notes: ' + existing['notes'])
+        return
+    rec = {k: existing[k] for k in ('why', 'deadEnds', 'next', 'notes') if k in existing}
+    for key, val in updates.items():
+        val = val.strip() if isinstance(val, str) else val
+        if key == 'deadEnds':
+            xs = [x.strip() for x in val if x.strip()]
+            if xs:
+                rec['deadEnds'] = xs
+            else:
+                rec.pop('deadEnds', None)
+        elif val:
+            rec[key] = val
+        else:
+            rec.pop(key, None)
+    for key in ('why', 'next', 'notes'):
+        if key in rec:
+            bad = lesson_problem(rec[key])
+            if bad:
+                die(f'the lessons for {rid} contain {bad}; remove it (lessons are stored in the project folder, never keys or absolute paths). Nothing was changed.')
+    for x in rec.get('deadEnds', []):
+        bad = lesson_problem(x)
+        if bad:
+            die(f'the lessons for {rid} contain {bad}; remove it (lessons are stored in the project folder, never keys or absolute paths). Nothing was changed.')
+    out = {'round': rid, 'updatedAt': now_iso(), **rec}
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    write_json(path, out)
+    write_round_index(d)
+    print(f'Saved lessons for {rid} in {show(path)} (kept apart from the reviewer’s words).')
+
+
 def cmd_answered(a):
     d = os.path.abspath(a.dir)
     p = Problems()
@@ -3109,6 +3470,7 @@ def cmd_answered(a):
         out['answered']['updatedAt'] = now_iso()
         os.makedirs(os.path.dirname(path), exist_ok=True)
         write_json(path, out)
+    write_round_index(d)
 
     print('\n\n'.join(digest))
     if was_v2:
@@ -3193,6 +3555,145 @@ def say_left_for_later(d, costs):
                   + (f'. Their note: “{one_line(x["note"])}”' if x['note'].strip() else ''))
 
 
+def dec_text(d):
+    """A Decimal in plain decimal words: 92, 92.5, 0.24 (never 9.2E+1)."""
+    d = d if isinstance(d, Decimal) else money_dec(d)
+    s = format(d.normalize(), 'f')
+    return '0' if s in ('-0', '') else s
+
+
+def fig_dec(v):
+    """A work figure as a Decimal, or None when it can't be one (negative or not finite): no figure, never a crash."""
+    try:
+        return money_dec(v)
+    except ValueError:
+        return None
+
+
+def ratio_level(used, budget):
+    """Near budget from 80% of it, Over budget past it, in exact decimal arithmetic."""
+    if used is None or budget is None or used <= 0 or budget <= 0:
+        return None
+    r = used / budget
+    return 'over' if r > 1 else 'near' if r >= MONEY_NEAR else None
+
+
+def budget_warnings(d, cfg, costs, usage_now=None, now=None):
+    """Plain warnings before a round starts, when a configured budget is near or over, or this week's limit is near
+    or used up. Alerts only: nothing here reserves or stops the host's own spend."""
+    b = cfg.get('budgets') or {}
+    out = []
+    rounds = [r for r in costs.get('rounds') or [] if isinstance(r, dict)]
+    chosen = None
+    for r in reversed(rounds):
+        f = round_figures(r)
+        if ((f['started'] and f['published']) or f['tokens'] is not None or f['usd'] is not None
+                or (isinstance(f['u0'], (int, float)) and isinstance(f['u1'], (int, float)))):
+            chosen = r
+            break
+    if chosen is not None and b:
+        f = round_figures(chosen)
+        name = str(chosen.get('title') or chosen.get('round') or 'The last round')
+
+        def warn(what, used, budget, used_s, budget_s):
+            lvl = ratio_level(used, budget)
+            if lvl:
+                out.append(f'warning: {name} is {lvl} budget on {what} ({used_s} of {budget_s}).')
+
+        if 'roundHours' in b and f['started'] and f['published']:
+            budget = money_dec(b['roundHours'])
+            used = Decimal(str((f['published'] - f['started']).total_seconds())) / Decimal(3600)
+            warn('time to prepare', used, budget, fmt_minutes(float(used * 60)), fmt_minutes(float(budget * 60)))
+        if 'roundTokens' in b and f['tokens'] is not None:
+            budget = money_dec(b['roundTokens'])
+            used = Decimal(f['tokens'])
+            warn('tokens', used, budget, fmt_tokens(int(used)), fmt_tokens(int(budget)))
+        if 'roundPoints' in b and isinstance(f['u0'], (int, float)) and isinstance(f['u1'], (int, float)):
+            try:
+                used = max(Decimal(0), money_dec(f['u1']) - money_dec(f['u0']))
+                budget = money_dec(b['roundPoints'])
+                warn('weekly usage', used, budget, dec_text(used) + '%', dec_text(budget) + '%')
+            except ValueError:
+                pass
+        if 'roundUsd' in b and f['usd'] is not None:
+            budget = money_dec(b['roundUsd'])
+            used = f['usd']
+            warn('money', used, budget, money_text(used), money_text(budget))
+    # Work budgets: the pieces still logged in work.json.
+    if ('workMinutes' in b or 'workTokens' in b) and os.path.exists(os.path.join(d, 'work.json')):
+        try:
+            with open(os.path.join(d, 'work.json'), encoding='utf-8') as f:
+                items = json.load(f).get('items') or []
+        except (OSError, json.JSONDecodeError, AttributeError):
+            items = []
+        for x in items:
+            if not (isinstance(x, dict) and x.get('id')):
+                continue
+            name = f'Work "{one_line(x.get("title") or x["id"])}"'
+            if 'workMinutes' in b and isinstance(x.get('minutes'), (int, float)) and not isinstance(x.get('minutes'), bool):
+                budget = money_dec(b['workMinutes'])
+                used = fig_dec(x['minutes'])
+                lvl = ratio_level(used, budget)
+                if lvl:
+                    out.append(f'warning: {name} is {lvl} budget on minutes ({fmt_minutes(float(used))} of {fmt_minutes(float(budget))}).')
+            if 'workTokens' in b and isinstance(x.get('tokens'), (int, float)) and not isinstance(x.get('tokens'), bool):
+                budget = money_dec(b['workTokens'])
+                used = fig_dec(x['tokens'])
+                lvl = ratio_level(used, budget)
+                if lvl:
+                    out.append(f'warning: {name} is {lvl} budget on tokens ({fmt_tokens(int(used))} of {fmt_tokens(int(budget))}).')
+    # This week's limit: from --usage at this start when given; otherwise the newest dated reading among costs.weekly
+    # (weekly.at) and each round's weeklyUsage (atAnswer/atEnd timed by answered, atStart timed by started), counted only
+    # when it was read in the week now running: after the reset that began it (seven days before weekly.resetsAt), or in
+    # the last seven days when no reset is known. An undated reading, or one from a week that has ended, says nothing about
+    # this week (the page hides it too).
+    pct = None
+    now = now or dt.datetime.now(dt.timezone.utc)
+    weekly = costs.get('weekly') if isinstance(costs.get('weekly'), dict) else None
+    reset = parse_time(weekly.get('resetsAt')) if weekly else None
+    week_start = (reset - dt.timedelta(days=7)) if reset and reset > now else None if reset else now - dt.timedelta(days=7)
+    if usage_now is not None and isinstance(usage_now, (int, float)) and math.isfinite(usage_now):
+        try:
+            pct = money_dec(usage_now)
+        except ValueError:
+            pct = None
+    if pct is None:
+        readings, order = [], 0
+
+        def add_reading(val, when, prio):
+            nonlocal order
+            if not (isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)):
+                return
+            if week_start is None or when is None or not (week_start < when <= now):
+                return
+            order += 1
+            try:
+                readings.append((when.timestamp() if when else None, prio, order, money_dec(val)))
+            except ValueError:
+                pass
+
+        if weekly:
+            add_reading(weekly.get('percent'), parse_time(weekly.get('at')), 1)
+        for r in rounds:
+            usage = r.get('weeklyUsage') if isinstance(r.get('weeklyUsage'), dict) else {}
+            start_t, ans_t = parse_time(r.get('started')), parse_time(r.get('answered'))
+            add_reading(usage.get('atStart'), start_t, 1)
+            for k in ('atAnswer', 'atEnd'):
+                add_reading(usage.get(k), ans_t, 2)
+        if readings:
+            pct = max(readings, key=lambda x: (x[0], x[1], x[2]))[3]
+    if pct is not None:
+        if pct >= 100:
+            out.append(f"warning: This week's limit is used up ({dec_text(pct)}%).")
+        elif pct >= 90:
+            out.append(f"warning: This week's limit is nearly used up ({dec_text(pct)}%).")
+        elif pct >= 75:
+            out.append(f"warning: This week's limit is running low ({dec_text(pct)}%).")
+    if out:
+        out.append("warning: Warnings only: Supersteward cannot stop or cap the host's usage or spend.")
+    return out
+
+
 def log_agent(r, new):
     """Puts one agent's figures in a round, once: an entry with the same id is updated, and the same figures under the same
     name are the same agent. A transcript holds the whole run, so a notification or a hand figure never replaces it."""
@@ -3226,7 +3727,9 @@ def call_usd(prices, model, u, day):
     over = row.get('over')
     if over and u['input'] + u['write5m'] + u['write1h'] + u['read'] > over['prompt']:
         row = over
-    return sum(u[k] * row[k] for k in ('input', 'write5m', 'write1h', 'read', 'output')) / 1e6 * (1.1 if u['geo'] == 'us' else 1)
+    total = sum((Decimal(str(u[k])) * money_dec(row[k]) for k in ('input', 'write5m', 'write1h', 'read', 'output')), Decimal(0))
+    total = total / Decimal(1000000)
+    return total * Decimal('1.1') if u['geo'] == 'us' else total
 
 
 def read_calls(path, seen):
@@ -3308,7 +3811,8 @@ def log_transcripts(a, costs, r):
         if bare:
             print(f'{entry["id"]}: no list price here for {", ".join(bare)} (or it ran in fast mode), so its cost is left out')
         else:
-            entry['price'] = {'usd': round(sum(each), 4), 'id': sorted(by), 'asOf': prices['asOf']}
+            entry['price'] = {'usd': money_json(sum(each, Decimal(0)).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)),
+                              'id': sorted(by), 'asOf': prices['asOf']}
         before = next((x for x in r.get('agents') or [] if isinstance(x, dict) and x.get('id') == entry['id']), None)
         if before is not None and bare:
             before.pop('price', None)
@@ -3317,7 +3821,7 @@ def log_transcripts(a, costs, r):
         log_agent(r, entry)
         logged += 1
         print(f'{entry["id"]}: {len(calls)} calls, {fmt_tokens(entry["tokens"])} new tokens, {fmt_tokens(total["read"])} read again from the cache'
-              + (f', ${entry["price"]["usd"]:.2f} at list price' if 'price' in entry else ''))
+              + (f', {money_text(entry["price"]["usd"])} at list price' if 'price' in entry else ''))
     if not logged:
         die('nothing to log from there', 1)
 
@@ -3325,6 +3829,14 @@ def log_transcripts(a, costs, r):
 def cmd_cost(a):
     d = os.path.abspath(a.dir)
     costs = cost_load(d)
+    # Budgets are all cost reads from config.json. A problem in a config it can read never stops cost logging (step 0
+    # must land); `start` says its budgets weren't checked, and why. A file that isn't JSON still stops it (load_config).
+    cfg, cfg_problem = {'budgets': {}}, ''
+    if os.path.exists(os.path.join(d, 'config.json')):
+        p = Problems()
+        cfg = load_config(d, p)
+        if p.errors:
+            cfg, cfg_problem = {'budgets': {}}, '; '.join(p.errors)
     rid = a.round
     if not rid:
         if a.action == 'start':
@@ -3342,11 +3854,11 @@ def cmd_cost(a):
             if f['agents']:
                 parts.append(agents_line(f) + (f', {fmt_minutes(f["minutes"])} agent time' if f['minutes'] is not None else ''))
             if f['listUsd'] is not None:
-                parts.append(f'${f["listUsd"]:.2f} at list price' + (f' ({f["listMissing"]} not priced)' if f['listMissing'] else ''))
+                parts.append(f'{money_text(f["listUsd"])} at list price' + (f' ({f["listMissing"]} not priced)' if f['listMissing'] else ''))
             if f['u0'] is not None:
                 parts.append(f'weekly {f["u0"]:g}%' + (f' → {f["u1"]:g}%' if f['u1'] is not None else ''))
             if f['usd'] is not None:
-                parts.append(f'${f["usd"]}')
+                parts.append(money_text(f['usd']))
             if r.get('break'):
                 parts.append(f'the usual starts again here: {r["break"]}')
             print(' · '.join(parts))
@@ -3371,6 +3883,9 @@ def cmd_cost(a):
     if a.usage is not None and a.action not in ('start', 'answered'):
         die('--usage goes with start (the weekly limit when the round begins), answered (when the answers arrive) or usage (this week now)')
     if a.action == 'start':
+        warns = budget_warnings(d, cfg, costs, a.usage, parse_time(at))
+        if cfg_problem:
+            warns.insert(0, f"warning: config.json has a problem ({cfg_problem}), so budgets weren't checked. Fix it, then start again to check them.")
         if r is None:
             r = {'round': rid, 'title': a.title or rid, 'started': at, 'agents': []}
             costs['rounds'].append(r)
@@ -3384,6 +3899,8 @@ def cmd_cost(a):
         if a.usage is not None:
             r.setdefault('weeklyUsage', {})['atStart'] = a.usage
         say_left_for_later(d, costs)
+        for w in warns:
+            print(w)
     else:
         if r is None:
             die(f'no time and cost entry for {rid}; start it first: supersteward.py cost {a.dir} start --round {rid}')
@@ -3412,7 +3929,7 @@ def cmd_cost(a):
         elif a.action == 'note':
             r['notes'] = a.text or ''
     if a.usd is not None:
-        r['usd'] = a.usd
+        r['usd'] = money_json(a.usd)
     write_json(os.path.join(d, 'costs.json'), costs)
     f = round_figures(r)
     print(f'{rid}: {agents_line(f)}'
@@ -3542,6 +4059,7 @@ def git_state(root, g, use_github=True):
     head = git(['rev-parse', '--verify', '--quiet', f'refs/heads/{branch}'], root)
     g['exists'] = bool(head)
     if head:
+        g['head'] = head
         up = git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', f'{branch}@{{upstream}}'], root)
         g['upstream'] = up
         if up:
@@ -3834,6 +4352,7 @@ def cmd_sync(a):
     check_leaks(d, rec, cfg, p, secret_values(a.secrets) if a.secrets else None)
     p.stop_if_any('CANNOT SYNC')
     _, _, counts, old = answer_marks(d, rnd['id'], ids)
+    write_round_index(d, costs)
     if old:
         print(f'warning: rounds/{rnd["id"]}-answered.json is from an earlier Supersteward, so nothing shows as sent or settled from it; '
               f'run supersteward.py answered {a.dir} --db <the answers> to update it')
@@ -4201,6 +4720,16 @@ def main(argv=None):
     s.add_argument('--note', default='', help='anything still open, in a few words')
     s.add_argument('--no-cost', action='store_true', help='leave costs.json alone')
     s.set_defaults(fn=cmd_answered)
+    s = sub.add_parser('lessons', help='record why a round went as it did, apart from the reviewer’s words')
+    s.add_argument('dir')
+    s.add_argument('--round', help='round id (default: the one in round.json)')
+    s.add_argument('--why', help='why the chosen option was chosen')
+    s.add_argument('--dead-end', action='append', dest='dead_end', help='an approach that did not work; repeat for more')
+    s.add_argument('--next', help='what to do differently next time')
+    s.add_argument('--text', help='further lesson notes')
+    s.add_argument('--file', help='read lesson notes from a text or JSON file')
+    s.add_argument('--show', action='store_true', help='show the lessons recorded for the round')
+    s.set_defaults(fn=cmd_lessons)
     s = sub.add_parser('cost', help='log a round’s time and cost')
     s.add_argument('dir')
     s.add_argument('action', choices=('start', 'agent', 'transcript', 'published', 'answered', 'usage', 'break', 'note', 'show'))
@@ -4216,7 +4745,7 @@ def main(argv=None):
     s.add_argument('--minutes', type=float, help='agent minutes, from its task notification')
     s.add_argument('--model', help='agent model, e.g. "Opus 5.5"')
     s.add_argument('--effort', help='agent effort: low, medium, high, xhigh or max')
-    s.add_argument('--usd', type=float, help='money spent on the round, where you know it')
+    s.add_argument('--usd', type=money_arg, help='money spent on the round, where you know it (an exact decimal amount)')
     s.add_argument('--text', help='a note on the round; with break, why the usual starts again')
     s.add_argument('--at', help='an ISO time instead of now')
     s.set_defaults(fn=cmd_cost)
