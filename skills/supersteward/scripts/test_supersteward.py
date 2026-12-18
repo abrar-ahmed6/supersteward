@@ -2100,7 +2100,7 @@ class RoundIndex(Folder):
         self.assertNotIn('Their words stay', idx, 'notes are not copied into the index')
         self.assertNotIn('settled', idx, 'an old saved round does not say what is unknown')
         # A title or lesson that somehow holds a key or a home folder is scrubbed in the index.
-        bad = {'id': 'r9', 'title': 'Round 9', 'cards': [{'id': 'z', 'title': 'Path /Users/alice/private and key sk-' + 'a' * 30}],
+        bad = {'id': 'r9', 'title': 'Round 9', 'cards': [{'id': 'z', 'title': 'Path /Users/alice/private and key sk-' + 'a1' * 15}],
                'answers': {'z': {'kind': 'later', 'verdict': 'later'}}}
         with open(os.path.join(self.dir, 'rounds', 'r9-answered.json'), 'w', encoding='utf-8') as f:
             json.dump(bad, f)
@@ -2109,7 +2109,7 @@ class RoundIndex(Folder):
         H.write_round_index(self.dir)
         idx = self.index()
         self.assertNotIn('/Users/alice', idx)
-        self.assertNotIn('sk-' + 'a' * 30, idx)
+        self.assertNotIn('sk-' + 'a1' * 15, idx)
         self.assertIn('[removed]', idx)
 
     def test_s4c_lessons_are_kept_separate_from_the_reviewers_words(self):
@@ -2148,7 +2148,7 @@ class RoundIndex(Folder):
             self.assertEqual(json.load(f)['notes'], 'From a file.')
         with open(path, 'rb') as f:
             before = f.read()
-        for bad in ('/Users/alice/private/notes', 'key sk-' + 'b' * 30, 'Read $HOME/notes', 'See /etc',
+        for bad in ('/Users/alice/private/notes', 'key sk-' + 'b2' * 15, 'Read $HOME/notes', 'See /etc',
                     'C:\\secret\\file', '~/notes/todo.md'):
             code, out = run('lessons', self.dir, '--why', bad)
             self.assertNotEqual(code, 0, out)
