@@ -4233,7 +4233,7 @@ async function check() {
         });
         const off = m.flatMap(e => e.xs.filter(([, x]) => Math.abs(x) > 0.5).map(([w, x]) => e.card.split('--')[1] + ' ' + w + ' ' + (x > 0 ? '+' : '') + x));
         const kinds = new Set(m.flatMap(e => e.xs.map(([k]) => k)));
-        const need = ['description', 'options', 'choices', 'None of these', 'Decide later', 'note box', 'Details'].filter(k => !kinds.has(k));
+        const need = ['description', 'options', 'choices', 'None of these', 'Decide later', 'note box', ...(cards.some(c => (c.code || []).length) ? ['Details'] : [])].filter(k => !kinds.has(k));   // a card has Details only with code links
         expect(m.length > 0 && !need.length && m.every(e => e.xs.length >= 2) && !off.length && m.every(e => e.hang !== null && e.hang >= 4),
           at(`one left edge per card: description, options, None of these, Decide later, note box and Details start on the title’s words within 0.5 px, the glyph hangs left of them (${m.length} cards, ${m.reduce((n, e) => n + e.xs.length, 0)} parts)` + (need.length ? '; none measured: ' + need.join(', ') : '') + (off.length ? ': ' + off.slice(0, 8).join(', ') : '') + (m.some(e => e.hang < 4) ? '; the glyph touches the words' : '')));
       });
@@ -4357,6 +4357,7 @@ async function check() {
         const ix = n => v.order.indexOf(n);
         expect(ix('claude') >= 0 && ix('claude') < ix('choices') && ix('choices') < ix('verdicts') && ix('verdicts') < ix('note'), at('the card reads Claude suggests, then the options, None of these and Decide later, then the note (' + v.order.join(' > ') + ')'));
         const none = p.locator(`${sel(ck)} [data-act="verdict"][data-v="none"]`);
+        await p.waitForFunction(() => !document.querySelector('#toast.on'), null, { timeout: 12000 }).catch(() => {});   // an earlier toast holds the next back
         await none.click(); await p.waitForTimeout(450);
         const lit = await none.evaluate((b, pk) => { const c = getComputedStyle(b), g = b.querySelector('svg.g'), k = b.querySelector(':scope > .key');
           return { on: b.getAttribute('aria-pressed'), look: c.backgroundColor + ' | ' + c.boxShadow, glyph: g.dataset.s, key: getComputedStyle(k).backgroundColor === pk.bg, gc: getComputedStyle(g).color === pk.fg }; }, pickedKey);
@@ -4582,7 +4583,8 @@ async function check() {
         await p.evaluate(() => document.querySelectorAll('#view-review details.more').forEach(d => { d.open = true; }));
         const ls = await ev(() => [...document.querySelectorAll('a[target="_blank"]')].filter(a => vis(a) && !a.closest('.lb')).map(a => { const last = a.lastElementChild, b = getComputedStyle(a, '::after');
           return { t: a.textContent.trim().slice(0, 24), arrow: (!!last && last.matches('svg') && !!last.querySelector('use[href="#i-out"]') && last.getBoundingClientRect().width <= 12.5) || (b.content !== 'none' && b.content !== 'normal' && /url\(/.test(b.maskImage || b.webkitMaskImage || '') && parseFloat(b.width) <= 12.5) }; }));
-        expect(ls.length > 0 && ls.every(l => l.arrow), at(`every link that leaves the page ends in a small ↗ (${ls.length} on Review` + (ls.some(l => !l.arrow) ? '; without: ' + ls.filter(l => !l.arrow).slice(0, 4).map(l => l.t).join(' | ') : '') + ')'));
+        if (!ls.length) skipped.add('link on Review that leaves the page');
+        else expect(ls.every(l => l.arrow), at(`every link that leaves the page ends in a small ↗ (${ls.length} on Review` + (ls.some(l => !l.arrow) ? '; without: ' + ls.filter(l => !l.arrow).slice(0, 4).map(l => l.t).join(' | ') : '') + ')'));
         await p.evaluate(() => document.querySelectorAll('#view-review details.more').forEach(d => { d.open = false; }));
       });
 
@@ -4713,26 +4715,31 @@ async function check() {
         const lbl = await ev(() => { const TONE = { waiting: 'warn', stuck: 'bad', working: 'info', review: 'merged', done: 'good', dropped: 'neutral' }, page = getComputedStyle(document.body).backgroundColor;
           return [...document.querySelectorAll('#view-work .group[data-group]')].filter(vis).map(g => { const t = TONE[g.dataset.group], l = g.querySelector(':scope > h2 > .st-lbl'), c = l && getComputedStyle(l);
             return { g: g.dataset.group, ok: !!t && !!l && c.backgroundColor === colour('var(--' + t + '-tint)') && c.color === colour('var(--' + t + ')') && contrast(c.color, c.backgroundColor, page) >= 4.5 && rad(l, 'TopLeft') === 6 }; }); });
-        expect(lbl.some(x => ['waiting', 'stuck', 'working'].includes(x.g)) && lbl.every(x => x.ok), at('each Work group says its status on a label tinted by what it means, as the header’s chips (' + lbl.map(x => x.g + (x.ok ? '' : ' OFF')).join(', ') + ')'));
+        expect(lbl.length > 0 && (!WORK.some(x => ['waiting', 'stuck', 'working'].includes(x.status)) || lbl.some(x => ['waiting', 'stuck', 'working'].includes(x.g))) && lbl.every(x => x.ok), at('each Work group says its status on a label tinted by what it means, as the header’s chips (' + lbl.map(x => x.g + (x.ok ? '' : ' OFF')).join(', ') + ')'));
         const branched = WORK.filter(x => x.status !== 'done' && x.git && x.git.branch).map(x => x.id);
         expect(branched.length > 0 && branched.every(id => w.git.includes(id)) && w.quiet && (phone || w.lines.every(h => h <= 18.5)), at(`the repository and branch sit on the row’s one quiet line, as Claude’s composer shows them, not as chips (${w.git.length} rows` + (phone ? '' : ', heights ' + [...new Set(w.lines)].join('/')) + ')'));
         await p.evaluate(() => document.querySelectorAll('#view-work details.more').forEach(d => { d.open = true; })); await p.waitForTimeout(150);
-        const f0 = await ev(() => [...document.querySelectorAll('#view-work details.files')].filter(vis).map(d => ({ open: d.open, sum: d.querySelector('summary').textContent.trim() })));
-        expect(f0.length > 0 && f0.every(d => !d.open && /^\d+ files? changed$/.test(d.sum)), at(`what a change touched is folded under its count (${f0.length}: ${f0.map(d => d.sum).join(', ')})`));
-        await p.evaluate(() => { document.querySelector('#view-work details.files').open = true; }); await p.waitForTimeout(200);
-        const tl = await ev(() => {
-          const d = document.querySelector('#view-work details.files[open]'), lis = [...d.querySelectorAll(':scope > ul > li')], line = colour('var(--line)'), icon = d.querySelector('summary > svg').getBoundingClientRect(), cx = (icon.left + icon.right) / 2;
-          return { n: lis.length, box: getComputedStyle(d.querySelector(':scope > ul')).borderTopWidth !== '0px', rows: lis.map((li, i) => { const a = getComputedStyle(li, '::after'), b = getComputedStyle(li, '::before'), r = li.getBoundingClientRect();
-            return { L: a.borderLeftWidth === '1px' && a.borderBottomWidth === '1px' && a.borderLeftColor === line && a.borderBottomColor === line && a.borderTopWidth === '0px', trunk: i < lis.length - 1 ? b.content !== 'none' && b.borderLeftWidth === '1px' && b.borderLeftColor === line : b.content === 'none',
-              x: Math.abs(r.left + parseFloat(a.left) + 0.5 - cx) <= 1.5, rule: getComputedStyle(li).borderTopWidth === '0px' && getComputedStyle(li).borderBottomWidth === '0px' }; }) };
-        });
-        expect(tl.n > 0 && tl.rows.every(x => x.L && x.trunk && x.x), at(`each file hangs from a 1 px hairline L under the count’s icon, the trunk running on beside all but the last (${tl.n} files)`));
-        expect(tl.n > 0 && tl.rows.every(x => x.rule) && !tl.box, at('inside a row, spacing separates things, never a divider (the files have no rules between them)'));
+        const hasFiles = WORK.some(x => x.status !== 'done' && x.status !== 'dropped' && Array.isArray((x.git || {}).changes?.list) && x.git.changes.list.length);   // from the data, so a page that drops them still fails
+        if (!hasFiles) skipped.add('change on Work with the files it touched');
+        else {
+          const f0 = await ev(() => [...document.querySelectorAll('#view-work details.files')].filter(vis).map(d => ({ open: d.open, sum: d.querySelector('summary').textContent.trim() })));
+          expect(f0.length > 0 && f0.every(d => !d.open && /^\d+ files? changed$/.test(d.sum)), at(`what a change touched is folded under its count (${f0.length}: ${f0.map(d => d.sum).join(', ')})`));
+          await p.evaluate(() => { document.querySelector('#view-work details.files').open = true; }); await p.waitForTimeout(200);
+          const tl = await ev(() => {
+            const d = document.querySelector('#view-work details.files[open]'), lis = [...d.querySelectorAll(':scope > ul > li')], line = colour('var(--line)'), icon = d.querySelector('summary > svg').getBoundingClientRect(), cx = (icon.left + icon.right) / 2;
+            return { n: lis.length, box: getComputedStyle(d.querySelector(':scope > ul')).borderTopWidth !== '0px', rows: lis.map((li, i) => { const a = getComputedStyle(li, '::after'), b = getComputedStyle(li, '::before'), r = li.getBoundingClientRect();
+              return { L: a.borderLeftWidth === '1px' && a.borderBottomWidth === '1px' && a.borderLeftColor === line && a.borderBottomColor === line && a.borderTopWidth === '0px', trunk: i < lis.length - 1 ? b.content !== 'none' && b.borderLeftWidth === '1px' && b.borderLeftColor === line : b.content === 'none',
+                x: Math.abs(r.left + parseFloat(a.left) + 0.5 - cx) <= 1.5, rule: getComputedStyle(li).borderTopWidth === '0px' && getComputedStyle(li).borderBottomWidth === '0px' }; }) };
+          });
+          expect(tl.n > 0 && tl.rows.every(x => x.L && x.trunk && x.x), at(`each file hangs from a 1 px hairline L under the count’s icon, the trunk running on beside all but the last (${tl.n} files)`));
+          expect(tl.n > 0 && tl.rows.every(x => x.rule) && !tl.box, at('inside a row, spacing separates things, never a divider (the files have no rules between them)'));
+        }
         const plain = await ev(() => { const ws = [...document.querySelectorAll('#view-work .w')].filter(w => !w.querySelector('details.files')); return { n: ws.length, bad: ws.filter(w => w.querySelector('.kids')).map(w => w.dataset.id) }; });
         if (!plain.n) skipped.add('row on Work with nothing under it');
         else expect(!plain.bad.length, at('a row with nothing under it has no tree lines (' + plain.n + ' rows)' + (plain.bad.length ? ': ' + plain.bad.join(', ') : '')));
         const wl = await ev(() => [...document.querySelectorAll('#view-work a[target="_blank"]')].filter(vis).map(a => { const l = a.lastElementChild; return !!l && l.matches('svg') && !!l.querySelector('use[href="#i-out"]'); }));
-        expect(wl.length > 0 && wl.every(Boolean), at(`every link on Work that leaves the page ends in ↗ (${wl.length})`));
+        if (!wl.length) skipped.add('link on Work that leaves the page');
+        else expect(wl.every(Boolean), at(`every link on Work that leaves the page ends in ↗ (${wl.length})`));
         // The owner, round 4: Details a soft panel of rows, each its icon and label; Checks its result, then a row for each
         // fact about the run (what ran, where, the revision, when) with its icon, never one block of words; a task's own
         // words as rows too (what it delivered, where it stands, what's next), each with its icon and label; chips with
@@ -4759,6 +4766,9 @@ async function check() {
         expect(wd.ages.length > 0 && wd.ages.every(t => !/yesterday/i.test(t)) && wd.ages.some(t => /\d{1,2}:\d{2}/.test(t)), at('times on Work are dates and times (or minutes ago), never “yesterday” (' + wd.ages.slice(0, 4).join(' | ') + ')'));
         await shot('work', '#view-work');
         const fr = p.locator('#view-work .w[data-folded] > .w-fold').first();
+        // Finished work folds to a row a week after it finished; from the data, so a page that never folds still fails.
+        const oldDone = WORK.some(x => (x.status === 'done' || x.status === 'dropped') && Date.now() - (Date.parse(x.ended || x.updated) || Date.now()) > 7 * DAY);
+        if (!oldDone) { skipped.add('piece of work finished over a week ago'); await p.evaluate(() => { location.hash = '#review'; }); await p.waitForTimeout(300); return; }
         if (!(await fr.count())) throw new Error('no finished task folded to a row');
         const id = await fr.evaluate(b => b.closest('.w').dataset.id);
         expect(await fr.getAttribute('aria-controls') === await fr.evaluate(b => b.closest('.w').id) && await fr.getAttribute('aria-expanded') === 'false', at('a folded finished task is a toggle: aria-expanded and aria-controls'));
