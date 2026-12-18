@@ -20,6 +20,11 @@ import shutil
 import tempfile
 import unittest
 
+# Run from a git hook or a linked worktree, GIT_DIR and friends name the caller's repository, and the fixtures' git
+# init, config and commit would act on it: the suite runs with no GIT_* variables at all.
+for _k in [k for k in os.environ if k.startswith('GIT_')]:
+    del os.environ[_k]
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 PATH = os.environ.get('SUPERSTEWARD_PY') or os.path.join(HERE, 'supersteward.py')
 spec = importlib.util.spec_from_file_location('supersteward_under_test', PATH)
@@ -2100,9 +2105,22 @@ class RoundIndex(Folder):
         self.assertNotIn('work:', line)
         self.assertIn('Picked: X', line)
 
+    def test_s4b_two_answers_never_take_todays_work_link(self):
+        """Two different answers, each sent for a card with no work link: the index says so without today's link."""
+        plain = dict(self.snaps['a'], work='')
+        self.publish(snaps={**self.snaps, 'a': plain})
+        s1 = posted3('s1', {'a': self.e3('a', 'answer', ['x'], card=plain)})
+        s2 = posted3('s2', {'a': self.e3('a', 'answer', ['y'], card=plain)}, thread='t2', at=2000, visit='v2')
+        code, out = self.answered(s1, s2)
+        self.assertEqual(code, 0, out)
+        line = next(x for x in self.index().splitlines() if '[a]' in x)
+        self.assertIn('Two different answers', line)
+        self.assertNotIn('work:', line)
+
     def test_s4b_old_saved_rounds_are_indexed_and_unsafe_text_is_scrubbed(self):
         os.makedirs(os.path.join(self.dir, 'rounds'), exist_ok=True)
-        old = {'id': 'r0', 'title': 'Round 0', 'cards': [{'id': 'q', 'title': 'Old card', 'work': 'old-work'}],
+        old = {'id': 'r0', 'title': 'Round 0', 'cards': [{'id': 'q', 'title': 'Old card', 'work': 'old-work'},
+                                                         {'id': 'u', 'title': 'Unanswered card', 'work': 'w2'}],
                'answers': {'q': {'picked': [{'id': 'x', 'label': 'X'}], 'note': 'Their words stay verbatim'}}}
         with open(os.path.join(self.dir, 'rounds', 'r0-answered.json'), 'w', encoding='utf-8') as f:
             json.dump(old, f)
@@ -2110,7 +2128,8 @@ class RoundIndex(Folder):
         idx = self.index()
         self.assertIn('## r0 · Round 0', idx)
         self.assertIn('Picked: X', idx)
-        self.assertIn('work: old-work', idx)
+        self.assertNotIn('work: old-work', idx, 'an old answer kept no copy of its card: its work link is unknown')
+        self.assertIn('**Unanswered card** [u]: No answer · work: w2', idx, 'a card nobody answered shows its saved link')
         self.assertNotIn('Their words stay', idx, 'notes are not copied into the index')
         self.assertNotIn('settled', idx, 'an old saved round does not say what is unknown')
         # A title or lesson that somehow holds a key or a home folder is scrubbed in the index.
@@ -2647,6 +2666,15 @@ class Costs(Folder):
             json.dump({'rounds': [r]}, f)
         self.assertIn('$0.13 at list price', self.ok('cost', self.dir, 'show'))
 
+    def test_k15_a_rounds_own_usd_is_saved_to_the_cent_it_shows(self):
+        """--usd 0.145: the CLI shows $0.15 (half up), so the page's record holds 0.15 too, never 0.145, which a
+        browser rounds to 0.14."""
+        r = {'round': 'r1', 'usd': 0.145}
+        self.assertEqual(H.round_record(r, False)['usd'], 0.15)
+        with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+            json.dump({'rounds': [r]}, f)
+        self.assertIn('$0.15', self.ok('cost', self.dir, 'show'))
+
     def test_k15_a_negative_work_figure_never_crashes_start(self):
         self.set_budgets(workMinutes=100, workTokens=1000)
         with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
@@ -2677,6 +2705,24 @@ class Costs(Folder):
         # This week's reading still warns.
         out = start({'percent': 95, 'at': '2026-12-18T08:00Z', 'resetsAt': '2026-12-23T09:00Z'}, 'r5', '2026-12-18T09:00Z')
         self.assertIn("This week's limit is nearly used up (95%)", out)
+
+    def test_k15_start_weekly_warning_knows_the_week_after_a_reset(self):
+        """A recorded reset that has passed starts the week now running (resets come every seven days); with no
+        reset recorded, a recent reading still warns but says it may be from before a reset."""
+        self.set_budgets()
+        def start(weekly, rid, at):
+            with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+                json.dump({'weekly': weekly, 'rounds': []}, f)
+            code, out = run('cost', self.dir, 'start', '--round', rid, '--at', at)
+            self.assertEqual(code, 0, out)
+            return out
+        out = start({'percent': 85, 'at': '2026-12-19T00:30Z', 'resetsAt': '2026-12-19T00:00Z'}, 'r2', '2026-12-19T01:00Z')
+        self.assertIn("This week's limit is running low (85%)", out)
+        out = start({'percent': 100, 'at': '2026-12-18T23:00Z', 'resetsAt': '2026-12-12T00:00Z'}, 'r3', '2026-12-19T01:00Z')
+        self.assertNotIn("This week's limit", out)
+        out = start({'percent': 100, 'at': '2026-12-18T23:00Z'}, 'r4', '2026-12-19T01:00Z')
+        self.assertIn("This week's limit is used up (100%)", out)
+        self.assertIn('no reset time is recorded', out)
 
     def test_k15_start_warns_for_round_hours_tokens_points_and_work_budgets(self):
         self.set_budgets(roundHours=2, roundTokens=1000, roundPoints=10, workMinutes=100, workTokens=1000)
@@ -3000,6 +3046,13 @@ class CheckPageOnly(unittest.TestCase):
         self.assertIn('--only p1-race checked nothing', out)
         self.assertNotIn('All ', out.split('PROBLEMS')[0] if 'PROBLEMS' in out else out)
 
+
+
+class CallerRepository(unittest.TestCase):
+    def test_the_suite_never_reaches_a_callers_repository(self):
+        """Run from a git hook or a linked worktree, GIT_DIR and friends name the caller's repository; the suite's
+        fixtures run git init, config and commit, so it runs with none of them."""
+        self.assertEqual([k for k in os.environ if k.startswith('GIT_')], [])
 
 if __name__ == '__main__':
     print('Checking ' + PATH)
