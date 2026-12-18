@@ -1,0 +1,59 @@
+{
+ "slug": null,
+ "url": null,
+ "files": {},
+ "round": "r1",
+ "sigs": {
+  "enter": "6d4df10f4609",
+  "ship": "6dbbcf8a7987"
+ },
+ "cards": {
+  "enter": {
+   "6d4df10f4609": {
+    "sig": "6d4df10f4609",
+    "title": "How a new card arrives in the list",
+    "line": "Pick the calmer entrance. The cards are text choices here; there is no media in this eval fixture.",
+    "mode": "one",
+    "pick": "fade",
+    "work": "list-films",
+    "options": [],
+    "choices": [
+     {
+      "id": "fade",
+      "label": "Fades and rises"
+     },
+     {
+      "id": "slide",
+      "label": "Slides up"
+     }
+    ],
+    "evidence": null,
+    "reversible": ""
+   }
+  },
+  "ship": {
+   "6dbbcf8a7987": {
+    "sig": "6dbbcf8a7987",
+    "title": "Ship on Friday, or wait for the sync fix?",
+    "line": "The sync bug can lose a note. Waiting is the safer choice.",
+    "mode": "one",
+    "pick": "wait",
+    "work": "sync-fix",
+    "options": [],
+    "choices": [
+     {
+      "id": "friday",
+      "label": "Ship Friday"
+     },
+     {
+      "id": "wait",
+      "label": "Wait for the fix"
+     }
+    ],
+    "evidence": null,
+    "reversible": ""
+   }
+  }
+ },
+ "shown": {}
+}

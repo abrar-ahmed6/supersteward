@@ -987,7 +987,8 @@ def round_record(r, current, asked=None, pieces=None):
             'asked': r['asked'] if isint(r.get('asked')) else asked, 'pieces': pieces, 'break': str(r.get('break') or '') or None,
             'usageStart': f['u0'] if isinstance(f['u0'], (int, float)) else None,
             'usageEnd': f['u1'] if isinstance(f['u1'], (int, float)) else None,
-            'usd': money_json(f['usd']) if f['usd'] is not None else None, 'note': str(r.get('notes') or r.get('note') or '')}
+            'usd': money_json(f['usd'].quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) if f['usd'] is not None else None,
+            'note': str(r.get('notes') or r.get('note') or '')}
 
 
 def load_work(d, p=None):
@@ -2965,10 +2966,20 @@ def round_index_text(d, costs=None):
             shot = a.get('card') if isinstance(a.get('card'), dict) else {}
             saved = card_map.get(cid) or {}
             card_title = one_line(shot.get('title') or saved.get('title') or cid) or cid
-            # The work link the answer was given under: the card as sent, even when that had none; the saved card only
-            # for an answer kept without one (older rounds).
-            src = shot if shot else saved
-            work = src['work'].strip() if isinstance(src.get('work'), str) else ''
+            # The work link the answer was given under: the card as sent, even when that had none. Two different
+            # answers keep one only where every send that holds them agrees; an older answer kept no copy of its card,
+            # so its link is unknown. Only a card nobody answered shows its saved link.
+            if not a:
+                links = [saved.get('work')]
+            elif shot:
+                links = [shot.get('work')]
+            elif a.get('kind') == 'conflict' and v3:
+                links = [(e.get('card') or {}).get('work') if isinstance(e.get('card'), dict) else None
+                         for _, e in heads_of(per.get(cid, []))]
+            else:
+                links = [None]
+            links = {x.strip() if isinstance(x, str) else '' for x in links}
+            work = links.pop() if len(links) == 1 else ''
             outcome, cat = index_outcome(a)
             # A card with nothing to pick (mode none): its note is the answer, and without one it had nothing to decide.
             if (shot.get('mode') or saved.get('mode')) == 'none':
@@ -3650,7 +3661,12 @@ def budget_warnings(d, cfg, costs, usage_now=None, now=None):
     now = now or dt.datetime.now(dt.timezone.utc)
     weekly = costs.get('weekly') if isinstance(costs.get('weekly'), dict) else None
     reset = parse_time(weekly.get('resetsAt')) if weekly else None
-    week_start = (reset - dt.timedelta(days=7)) if reset and reset > now else None if reset else now - dt.timedelta(days=7)
+    week = dt.timedelta(days=7)
+    if reset:   # resets come every seven days: the week now running began at the last one before now
+        week_start = reset - week if reset > now else reset + ((now - reset) // week) * week
+    else:       # no reset recorded: the last seven days, said plainly, since a reading may be from before a reset
+        week_start = now - week
+    read_at = None
     if usage_now is not None and isinstance(usage_now, (int, float)) and math.isfinite(usage_now):
         try:
             pct = money_dec(usage_now)
@@ -3680,14 +3696,19 @@ def budget_warnings(d, cfg, costs, usage_now=None, now=None):
             for k in ('atAnswer', 'atEnd'):
                 add_reading(usage.get(k), ans_t, 2)
         if readings:
-            pct = max(readings, key=lambda x: (x[0], x[1], x[2]))[3]
+            newest = max(readings, key=lambda x: (x[0], x[1], x[2]))
+            pct, read_at = newest[3], newest[0]
     if pct is not None:
+        unsure = ''
+        if read_at is not None and not reset:
+            when = dt.datetime.fromtimestamp(read_at, dt.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
+            unsure = f' Read {when}; no reset time is recorded, so it may be from before the last reset.'
         if pct >= 100:
-            out.append(f"warning: This week's limit is used up ({dec_text(pct)}%).")
+            out.append(f"warning: This week's limit is used up ({dec_text(pct)}%).{unsure}")
         elif pct >= 90:
-            out.append(f"warning: This week's limit is nearly used up ({dec_text(pct)}%).")
+            out.append(f"warning: This week's limit is nearly used up ({dec_text(pct)}%).{unsure}")
         elif pct >= 75:
-            out.append(f"warning: This week's limit is running low ({dec_text(pct)}%).")
+            out.append(f"warning: This week's limit is running low ({dec_text(pct)}%).{unsure}")
     if out:
         out.append("warning: Warnings only: Supersteward cannot stop or cap the host's usage or spend.")
     return out

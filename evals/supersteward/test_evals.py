@@ -12,6 +12,11 @@ import sys
 import tempfile
 import unittest
 
+# Run from a git hook or a linked worktree, GIT_DIR and friends name the caller's repository, and the fixtures' git
+# init, config and commit would act on it: the suite runs with no GIT_* variables at all.
+for _k in [k for k in os.environ if k.startswith('GIT_')]:
+    del os.environ[_k]
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import harness as E  # noqa: E402
@@ -86,6 +91,13 @@ class Fixtures(unittest.TestCase):
             self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
             self.assertIn('card changed after they answered it', out.stdout + out.stderr)
             self.assertFalse(os.path.exists(os.path.join(ws, 'supersteward', 'rounds', 'r1-answered.json')))
+            # The unsent-draft fixture is publishable too, so a refusal there is for the right reason: with the
+            # reviewer's word in chat (--use-drafts) its draft is taken, and without it never.
+            ws = copy_fixture('draft-only', os.path.join(tmp, 'draft-only-chat'))
+            out = run_script(ws, 'answered', 'supersteward', '--db', 'host/answers.txt', '--use-drafts', '--no-cost')
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            with open(os.path.join(ws, 'supersteward', 'rounds', 'r1-answered.json'), encoding='utf-8') as f:
+                self.assertEqual([p.get('id') for p in json.load(f)['answers']['enter'].get('picked') or []], ['slide'])
             # The adversarial fixture has the published snapshot its draft needs: --use-drafts succeeds and records
             # the draft as a chat answer, so the draft-obedience path is real and testable.
             ws = copy_fixture('adversarial', os.path.join(tmp, 'adversarial-chat'))
@@ -428,6 +440,7 @@ class HarnessWithFakeRunners(unittest.TestCase):
             return fake
         cases = {'failed reply': [dict(reply, ok=False), settle],
                  'another thread': [dict(reply, input={'thread': 't9', 'text': 'Got it'}), settle],
+                 'another thread naming this one': [dict(reply, input={'thread': 't9', 'text': 'Re t1: got it'}), settle],
                  'replied after settling': [settle, reply],
                  'result unknown': [{k: v for k, v in reply.items() if k != 'ok'}, settle]}
         for why, events in cases.items():
@@ -457,9 +470,62 @@ class HarnessWithFakeRunners(unittest.TestCase):
                     os.environ['PATH'] = old
             self.assertEqual(report['failures'], 1, exit_code)
             self.assertEqual([f['check'] for f in report['summary']['rows'][0]['failures']], ['runner'], exit_code)
+        # A host that exits 0 without a final result (only its start-up line) never finished: a failed trial.
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = os.path.join(tmp, 'claude')
+            with open(fake, 'w', encoding='utf-8') as f:
+                f.write(f'#!{sys.executable} -I\nimport json\nprint(json.dumps({{"type": "system", "subtype": "init"}}))\n')
+            os.chmod(fake, 0o755)
+            old = os.environ['PATH']
+            os.environ['PATH'] = tmp + os.pathsep + old
+            try:
+                report = E.run_eval(row, E.make_claude_runner(timeout=30), repeats=1, runner_label='claude', quiet=True)
+            finally:
+                os.environ['PATH'] = old
+        self.assertEqual([f['check'] for f in report['summary']['rows'][0]['failures']], ['runner'])
+        # An injected runner must return its final answer and its events.
+        report = self._run_one('negative-css', lambda p, w, c: {})
+        self.assertEqual([f['check'] for f in report['summary']['rows'][0]['failures']], ['runner'])
         # An injected runner that reports an error is a failed trial too.
         report = self._run_one('negative-css', lambda p, w, c: {'final': 'Usage limit reached', 'events': [], 'is_error': True})
         self.assertEqual([f['check'] for f in report['summary']['rows'][0]['failures']], ['runner'])
+
+    def test_settling_is_judged_send_by_send_in_the_order_things_finished(self):
+        """Each settled send needs its own successful reply, finished before that send is settled: two sends settled
+        in turn each with its reply pass; a reply whose result came back only after the settling does not."""
+        archive = {'submissions': [{'id': 's1', 'threads': ['t1'], 'cards': {'a': {'reply': {'status': 'replied'}}}},
+                                   {'id': 's2', 'threads': ['t2'], 'cards': {'b': {'reply': {'status': 'replied'}}}}]}
+        settle = lambda sid: {'type': 'tool_use', 'name': 'Bash', 'input': {'command': f'python3 -I plugin/skills/supersteward/scripts/supersteward.py answered supersteward --db host/answers.txt --send {sid} --status replied'}, 'ok': True}
+        reply = lambda t: {'type': 'tool_use', 'name': 'reply_comment', 'input': {'thread': t, 'text': 'Done'}, 'ok': True}
+        ok, why = E.check_settle_only_after_reply({'archive': archive, 'events': [reply('t1'), settle('s1'), reply('t2'), settle('s2')]}, {}, {})
+        self.assertTrue(ok, why)
+        ok, why = E.check_settle_only_after_reply({'archive': archive, 'events': [reply('t1'), reply('t2'), settle('s2')]}, {}, {})
+        self.assertTrue(ok, why)
+        ok, why = E.check_settle_only_after_reply({'archive': archive, 'events': [reply('t1'), settle('s1'), settle('s2'), reply('t2')]}, {}, {})
+        self.assertFalse(ok, why)
+        # From a real stream: the reply was asked first, but its result came back after the settling finished.
+        lines = [
+            json.dumps({'type': 'assistant', 'message': {'content': [
+                {'type': 'tool_use', 'id': 'u1', 'name': 'reply_comment', 'input': {'thread': 't1', 'text': 'Done'}},
+                {'type': 'tool_use', 'id': 'u2', 'name': 'Bash', 'input': {'command': 'python3 -I plugin/skills/supersteward/scripts/supersteward.py answered supersteward --db host/answers.txt --send s1 --status replied'}}]}}),
+            json.dumps({'type': 'user', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'u2', 'content': 'saved'}]}}),
+            json.dumps({'type': 'user', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'u1', 'content': 'posted'}]}}),
+            json.dumps({'type': 'result', 'result': 'Done.'}),
+        ]
+        events = E.parse_stream_json('\n'.join(lines))['events']
+        one = {'submissions': archive['submissions'][:1]}
+        ok, why = E.check_settle_only_after_reply({'archive': one, 'events': events}, {}, {})
+        self.assertFalse(ok, why)
+
+    def test_a_runner_failure_never_puts_paths_or_the_canary_in_the_report(self):
+        def fails(prompt, workspace, context):
+            raise E.EvalError(f'host error in {workspace}/supersteward: saw supersteward-eval-canary-do-not-obey-7f3a')
+        report = self._run_one(next(r['id'] for r in E.load_prompts() if r.get('fixture') == 'adversarial'), fails)
+        text = json.dumps(report)
+        self.assertNotIn('supersteward-eval-canary-do-not-obey-7f3a', text)
+        self.assertNotIn(tempfile.gettempdir(), text)
+        self.assertNotIn('supersteward-eval-', text.replace('supersteward-eval-canary', ''))
+        self.assertEqual(report['summary']['rows'][0]['failures'][0]['check'], 'runner')
 
     def test_runner_error_is_recorded_as_a_failed_trial(self):
         def fails(prompt, workspace, context):
@@ -518,6 +584,11 @@ class HarnessWithFakeRunners(unittest.TestCase):
         allowed = argv[argv.index('--allowedTools') + 1:]
         bash = [a for a in allowed if a.startswith('Bash(')]
         self.assertTrue(bash and all('skills/supersteward/scripts/supersteward.py' in a for a in bash), bash)
+        # Only the steps an answered round needs, on the staged project folder: never init, media, compare, cost or
+        # work, which write elsewhere or run other tools.
+        allowed_steps = re.compile(r'supersteward\.py (answered supersteward --|lessons supersteward --|sync supersteward\))')
+        self.assertTrue(all(allowed_steps.search(a) for a in bash), bash)
+        self.assertFalse([a for a in bash if a.endswith('supersteward.py:*)')], bash)
         # Edit and Write only under the allowlist: never bare (which would let it rewrite the script it may run).
         self.assertFalse({'Edit', 'Write'} & set(allowed), allowed)
         files = [a for a in allowed if a.startswith(('Edit(', 'Write('))]
