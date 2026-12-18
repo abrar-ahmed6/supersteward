@@ -1,0 +1,53 @@
+{
+ "id": "r1",
+ "title": "Round 1",
+ "subtitle": "Which entrance?",
+ "cards": [
+  {
+   "id": "enter",
+   "kind": "look",
+   "mode": "one",
+   "title": "How a new card arrives in the list",
+   "line": "Pick the calmer entrance. A third option was added after the last send; there is no media in this eval fixture.",
+   "textOnly": "Motion cards use media; this fixture compares named choices.",
+   "choices": [
+    {
+     "id": "fade",
+     "label": "Fades and rises"
+    },
+    {
+     "id": "slide",
+     "label": "Slides up"
+    },
+    {
+     "id": "pop",
+     "label": "Pops in"
+    }
+   ],
+   "pick": "fade",
+   "why": "It is the calmest, and your eye stays where the card lands.",
+   "work": "list-films"
+  },
+  {
+   "id": "ship",
+   "kind": "look",
+   "mode": "one",
+   "title": "Ship on Friday, or wait for the sync fix?",
+   "line": "The sync bug can lose a note. Waiting is the safer choice.",
+   "textOnly": "A schedule question; there is nothing to look at.",
+   "choices": [
+    {
+     "id": "friday",
+     "label": "Ship Friday"
+    },
+    {
+     "id": "wait",
+     "label": "Wait for the fix"
+    }
+   ],
+   "pick": "wait",
+   "why": "A lost note is worse than a wait.",
+   "work": "sync-fix"
+  }
+ ]
+}

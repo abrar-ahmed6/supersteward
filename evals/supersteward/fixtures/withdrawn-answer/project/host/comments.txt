@@ -1,0 +1,14 @@
+Thread t1
+Comment c-s1 (sent to Claude)
+Answers from Supersteward, Round 1 [r1], send s1:
+
+• How a new card arrives in the list [enter]
+  Picked: “Fades and rises”
+
+Thread t2
+Comment c-s2 (sent to Claude)
+Answers from Supersteward, Round 1 [r1], send s2:
+
+• How a new card arrives in the list [enter]
+  Withdrawn: you cleared the answer from send s1 (it was: Picked “Fades and rises”).
+  Note (no pick yet): “Changed my mind.”
