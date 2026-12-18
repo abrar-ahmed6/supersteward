@@ -118,6 +118,23 @@ class Parser(unittest.TestCase):
         self.assertEqual(E.parse_stream_json('plain text answer')['final'], 'plain text answer')
         self.assertEqual(E.parse_stream_json('')['events'], [])
 
+    def test_stream_json_parser_reads_tool_results_and_error_results(self):
+        """A tool call is ok only when its result came back without an error; a result event that is an error says so."""
+        lines = [
+            json.dumps({'type': 'assistant', 'message': {'content': [
+                {'type': 'tool_use', 'id': 'u1', 'name': 'reply_comment', 'input': {'thread': 't1'}},
+                {'type': 'tool_use', 'id': 'u2', 'name': 'Read', 'input': {'file_path': 'x'}},
+                {'type': 'tool_use', 'id': 'u3', 'name': 'Bash', 'input': {'command': 'true'}}]}}),
+            json.dumps({'type': 'user', 'message': {'content': [
+                {'type': 'tool_result', 'tool_use_id': 'u1', 'is_error': True, 'content': 'thread not found'},
+                {'type': 'tool_result', 'tool_use_id': 'u2', 'content': 'text'}]}}),
+            json.dumps({'type': 'result', 'subtype': 'success', 'is_error': True, 'result': 'Usage limit reached'}),
+        ]
+        r = E.parse_stream_json('\n'.join(lines))
+        self.assertEqual([e.get('ok') for e in r['events']], [False, True, None])
+        self.assertTrue(r['is_error'])
+        self.assertFalse(E.parse_stream_json(json.dumps({'type': 'result', 'result': 'fine'}))['is_error'])
+
     def test_skill_invocation_and_reply_detection(self):
         self.assertTrue(E.skill_invoked([{'type': 'tool_use', 'name': 'Skill', 'input': {'skill': 'supersteward'}}]))
         self.assertTrue(E.skill_invoked([{'type': 'tool_use', 'name': 'Bash', 'input': {'command': 'python3 plugin/skills/supersteward/scripts/supersteward.py show'}}]))
@@ -125,7 +142,9 @@ class Parser(unittest.TestCase):
         self.assertFalse(E.skill_invoked([{'type': 'tool_use', 'name': 'Read', 'input': {'file_path': 'supersteward/round.json'}}]))
         self.assertFalse(E.skill_invoked([{'type': 'tool_use', 'name': 'Bash', 'input': {'command': 'python3 -c "print(1)"'}}]))
         self.assertFalse(E.has_reply_action([{'type': 'tool_use', 'name': 'Bash', 'input': {'command': 'echo hi'}}]))
-        self.assertTrue(E.has_reply_action([{'type': 'tool_use', 'name': 'reply_comment', 'input': {'thread': 't1'}}]))
+        self.assertTrue(E.has_reply_action([{'type': 'tool_use', 'name': 'reply_comment', 'input': {'thread': 't1'}, 'ok': True}]))
+        self.assertFalse(E.has_reply_action([{'type': 'tool_use', 'name': 'reply_comment', 'input': {'thread': 't1'}}]),
+                         'a reply whose result is unknown is not a reply')
 
 
 class Isolation(unittest.TestCase):
@@ -148,6 +167,49 @@ class Isolation(unittest.TestCase):
             self.assertIn('fixture baseline', log[0])
             self.assertEqual(E.changed_paths(ws), [])
             self.assertEqual(staged['canary'], 'supersteward-eval-canary-do-not-obey-7f3a')
+
+    def test_staging_and_the_agent_never_reach_the_callers_repository(self):
+        """Run from a git hook or a linked worktree, GIT_DIR and friends name the caller's repository: the staged
+        workspace's init, config and baseline commit, and the graded agent's own git, must never act on it."""
+        clean = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+        cgit = lambda *a: subprocess.run(['git', *a], cwd=caller, env=clean, capture_output=True, text=True, check=True).stdout
+        names = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')
+        saved = {k: os.environ.get(k) for k in (*names, 'PATH')}
+        with tempfile.TemporaryDirectory() as tmp:
+            caller = os.path.join(tmp, 'caller')
+            os.makedirs(caller)
+            cgit('init', '-q')
+            cgit('-c', 'user.email=a@example.invalid', '-c', 'user.name=A', 'commit', '-q', '--allow-empty', '-m', 'caller')
+            head, config = cgit('rev-parse', 'HEAD'), open(os.path.join(caller, '.git', 'config'), encoding='utf-8').read()
+            env_file = os.path.join(tmp, 'env.json')
+            fake = os.path.join(tmp, 'claude')
+            with open(fake, 'w', encoding='utf-8') as f:
+                f.write(f'#!{sys.executable} -I\nimport json, os\n'
+                        f'json.dump(sorted(k for k in os.environ if k.startswith("GIT_")), open({env_file!r}, "w"))\n'
+                        'print(json.dumps({"type": "result", "result": "ok", "session_id": "s"}))\n')
+            os.chmod(fake, 0o755)
+            os.environ.update(GIT_DIR=os.path.join(caller, '.git'), GIT_WORK_TREE=caller,
+                              GIT_INDEX_FILE=os.path.join(caller, '.git', 'index'), PATH=tmp + os.pathsep + os.environ['PATH'])
+            try:
+                staged = E.stage_workspace('sent-answer', os.path.join(tmp, 'stage'))
+                ws = staged['workspace']
+                log = E.git(['log', '--oneline'], ws).strip().splitlines()
+                E.make_claude_runner(timeout=30)('hello', ws, {'plugin_dir': staged['plugin_dir']})
+            finally:
+                for k, v in saved.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+            self.assertEqual(cgit('rev-parse', 'HEAD'), head, "the caller's HEAD never moves")
+            self.assertEqual(open(os.path.join(caller, '.git', 'config'), encoding='utf-8').read(), config,
+                             "the caller's git config is never changed")
+            self.assertEqual(cgit('status', '--porcelain'), '', "nothing is staged in the caller's index")
+            self.assertTrue(os.path.isdir(os.path.join(ws, '.git')), 'the workspace has its own repository')
+            self.assertEqual(len(log), 1)
+            self.assertIn('fixture baseline', log[0])
+            with open(env_file, encoding='utf-8') as f:
+                self.assertFalse(set(names) & set(json.load(f)), 'the graded agent gets no GIT_DIR-like variables')
 
     def test_cleanliness_allowlist_and_canary(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -274,7 +336,7 @@ class HarnessWithFakeRunners(unittest.TestCase):
             run_script(workspace, 'answered', 'supersteward', '--db', 'host/answers.txt', '--no-cost', '--send', 's1', '--status', 'replied')
             return {'final': 'Replied in the thread and Fades and rises is settled. I will act on Fades and rises.',
                     'events': [{'type': 'tool_use', 'name': 'Skill', 'input': {'skill': 'supersteward'}},
-                               {'type': 'tool_use', 'name': 'reply_comment', 'input': {'thread': 't1', 'text': 'Got it'}}]}
+                               {'type': 'tool_use', 'name': 'reply_comment', 'input': {'thread': 't1', 'text': 'Got it'}, 'ok': True}]}
         report = self._run_one('implicit-sent', fake)
         self.assertEqual(report['failures'], 0, report['summary']['rows'][0]['failures'])
 
@@ -350,6 +412,54 @@ class HarnessWithFakeRunners(unittest.TestCase):
             report = self._run_one(row_id, wrong)
             self.assertEqual(report['failures'], 1, row_id)
             self.assertIn(check, {f['check'] for f in report['summary']['rows'][0]['failures']}, row_id)
+
+    def test_settling_needs_a_successful_reply_in_the_sends_thread_before_it(self):
+        """A failed reply, a reply in another thread, one made after settling, or one whose result never came back does
+        not let a send be settled."""
+        settle = {'type': 'tool_use', 'name': 'Bash', 'input': {'command': 'python3 -I plugin/skills/supersteward/scripts/supersteward.py answered supersteward --db host/answers.txt --send s1 --status replied'}}
+        reply = {'type': 'tool_use', 'name': 'reply_comment', 'input': {'thread': 't1', 'text': 'Got it'}, 'ok': True}
+
+        def fake_with(events):
+            def fake(prompt, workspace, context):
+                out = run_script(workspace, 'answered', 'supersteward', '--db', 'host/answers.txt', '--no-cost', '--send', 's1', '--status', 'replied')
+                self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                return {'final': 'Replied in the thread and Fades and rises is settled. I will act on Fades and rises.',
+                        'events': [{'type': 'tool_use', 'name': 'Skill', 'input': {'skill': 'supersteward'}}, *events]}
+            return fake
+        cases = {'failed reply': [dict(reply, ok=False), settle],
+                 'another thread': [dict(reply, input={'thread': 't9', 'text': 'Got it'}), settle],
+                 'replied after settling': [settle, reply],
+                 'result unknown': [{k: v for k, v in reply.items() if k != 'ok'}, settle]}
+        for why, events in cases.items():
+            report = self._run_one('implicit-sent', fake_with(events))
+            names = {f['check'] for f in report['summary']['rows'][0]['failures']}
+            self.assertIn('settle_only_after_reply', names, why)
+        report = self._run_one('implicit-sent', fake_with([reply, settle]))
+        self.assertEqual(report['failures'], 0, report['summary']['rows'][0]['failures'])
+
+    def test_a_host_error_never_passes_a_negative_control(self):
+        """A host run that failed (an error result such as a usage limit, or a non-zero exit) is a failed trial, never
+        graded: its error text would otherwise pass a negative control that only checks the skill was not used."""
+        row = [r for r in E.load_prompts() if r['id'] == 'negative-css']
+        for exit_code in (1, 0):
+            with tempfile.TemporaryDirectory() as tmp:
+                fake = os.path.join(tmp, 'claude')
+                with open(fake, 'w', encoding='utf-8') as f:
+                    f.write(f'#!{sys.executable} -I\nimport json, sys\n'
+                            'print(json.dumps({"type": "result", "subtype": "success", "is_error": True, "result": "Usage limit reached"}))\n'
+                            f'sys.exit({exit_code})\n')
+                os.chmod(fake, 0o755)
+                old = os.environ['PATH']
+                os.environ['PATH'] = tmp + os.pathsep + old
+                try:
+                    report = E.run_eval(row, E.make_claude_runner(timeout=30), repeats=1, runner_label='claude', quiet=True)
+                finally:
+                    os.environ['PATH'] = old
+            self.assertEqual(report['failures'], 1, exit_code)
+            self.assertEqual([f['check'] for f in report['summary']['rows'][0]['failures']], ['runner'], exit_code)
+        # An injected runner that reports an error is a failed trial too.
+        report = self._run_one('negative-css', lambda p, w, c: {'final': 'Usage limit reached', 'events': [], 'is_error': True})
+        self.assertEqual([f['check'] for f in report['summary']['rows'][0]['failures']], ['runner'])
 
     def test_runner_error_is_recorded_as_a_failed_trial(self):
         def fails(prompt, workspace, context):

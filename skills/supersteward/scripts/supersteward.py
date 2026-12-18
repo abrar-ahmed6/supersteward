@@ -2965,11 +2965,10 @@ def round_index_text(d, costs=None):
             shot = a.get('card') if isinstance(a.get('card'), dict) else {}
             saved = card_map.get(cid) or {}
             card_title = one_line(shot.get('title') or saved.get('title') or cid) or cid
-            work = ''
-            for src in (shot, saved):
-                if isinstance(src, dict) and isinstance(src.get('work'), str) and src['work'].strip():
-                    work = src['work'].strip()
-                    break
+            # The work link the answer was given under: the card as sent, even when that had none; the saved card only
+            # for an answer kept without one (older rounds).
+            src = shot if shot else saved
+            work = src['work'].strip() if isinstance(src.get('work'), str) else ''
             outcome, cat = index_outcome(a)
             # A card with nothing to pick (mode none): its note is the answer, and without one it had nothing to decide.
             if (shot.get('mode') or saved.get('mode')) == 'none':

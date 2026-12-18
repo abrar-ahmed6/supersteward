@@ -2120,6 +2120,17 @@ class RoundIndex(Folder):
         self.assertIn('Withdrawn', idx)
         self.assertIn('withdrawn', idx)
 
+    def test_s4b_the_index_reads_work_from_the_card_as_sent(self):
+        """A card linked to work after the reviewer answered: the index keeps the link the answer was given under (none),
+        never today's (references/answers.md: read against the card as sent, never today's round.json)."""
+        plain = dict(self.snaps['a'], work='')
+        self.publish(snaps={**self.snaps, 'a': plain})
+        code, out = self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['x'], card=plain)}))
+        self.assertEqual(code, 0, out)
+        line = next(x for x in self.index().splitlines() if '[a]' in x)
+        self.assertNotIn('work:', line)
+        self.assertIn('Picked: X', line)
+
     def test_s4b_old_saved_rounds_are_indexed_and_unsafe_text_is_scrubbed(self):
         os.makedirs(os.path.join(self.dir, 'rounds'), exist_ok=True)
         old = {'id': 'r0', 'title': 'Round 0', 'cards': [{'id': 'q', 'title': 'Old card', 'work': 'old-work'}],
