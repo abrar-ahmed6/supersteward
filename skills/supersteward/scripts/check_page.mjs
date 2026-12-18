@@ -4788,7 +4788,11 @@ async function check() {
           return { kept, focus: document.activeElement === before }; });
         expect(mod.kept === false, at('a click with Cmd or Ctrl on the rail goes to the decision, as a plain click does (' + JSON.stringify(mod) + ')'));
         const target = cards[1] || cards[0];
-        await p.click(`#rail a[data-key="${target.key}"]`); await p.waitForTimeout(1000);
+        // A long way down the page a smooth scroll takes more than a second: wait until it stops (still for 300 ms), at
+        // most 5 s, then measure where it landed.
+        await p.click(`#rail a[data-key="${target.key}"]`);
+        await p.evaluate(() => new Promise(done => { let y = -1, calm = 0; const end = Date.now() + 5000;
+          const tick = () => { calm = scrollY === y ? calm + 1 : 0; y = scrollY; if (calm >= 3 || Date.now() > end) done(); else setTimeout(tick, 100); }; setTimeout(tick, 300); }));
         const after = await ev(key => { const r = document.getElementById('item-' + key).getBoundingClientRect(), rl = document.querySelector('#rail').getBoundingClientRect(); return { top: Math.round(r.top), rail: Math.round(rl.top), focus: document.activeElement === document.querySelector('#item-' + CSS.escape(key) + ' h2.title'), cur: [...document.querySelectorAll('#rail a[aria-current="location"]')].map(a => a.dataset.key) }; }, target.key);
         expect(after.top >= 0 && after.top < 120 && after.rail >= 0 && after.rail < 60 && after.focus && after.cur.join() === target.key, at('a click goes to the decision (focus on its title), the rail stays in view, and that decision is marked (' + JSON.stringify(after) + ')'));
         // A click on the decision already in place scrolls nothing, and leaves nothing behind that later pulls the page
