@@ -2592,6 +2592,16 @@ class ExitCodes(Folder):
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
 
 
+class RoundTitle(unittest.TestCase):
+    """The header's round in words: a number that ends the title, after a space, is bold; nothing else is."""
+
+    def test_only_a_round_number_after_a_space_is_bold(self):
+        self.assertEqual(H.round_title_html('Round 6'), 'Round <b>6</b>')
+        self.assertEqual(H.round_title_html('A & B 3'), 'A &amp; B <b>3</b>')
+        for t in ('2026-12-18', 'v0.6', 'Round 3 (fixes)', 'r12', '42'):
+            self.assertNotIn('<b>', H.round_title_html(t), t)
+
+
 class CheckPageOnly(unittest.TestCase):
     """check_page.mjs --only: a name it doesn't know, or one that checked nothing, is a failure, never "All passed" (§D)."""
     CHECK = os.path.join(HERE, 'check_page.mjs')

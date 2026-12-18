@@ -54,9 +54,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const argv = process.argv.slice(2);
 const opt = (name, d) => { const i = argv.indexOf(name); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
 const positional = argv.filter((a, i) => !a.startsWith('--') && !['--out', '--port', '--only', '--browser'].includes(argv[i - 1]));
-const ONLY = opt('--only', '').split(',').filter(Boolean);
+const ONLY = opt('--only', '').split(',').filter(Boolean);       // while working on the page: only these passes and flows
 const ENGINE = opt('--browser', 'chromium');     // chromium, or webkit for Safari's engine
-if (!['chromium', 'webkit'].includes(ENGINE)) { console.log('--browser takes chromium or webkit'); process.exit(2); }       // while working on the page: only these passes and flows
+if (!['chromium', 'webkit'].includes(ENGINE)) { console.log('--browser takes chromium or webkit'); process.exit(2); }
 if (!positional.length) { console.log('usage: node check_page.mjs <review-dir> [--out <dir>] | --serve [--port N]'); process.exit(2); }
 // --only names passes and flows this file defines: a name in a call (runFlow, flow, dbFlow, said), one that heads a list of
 // passes or flows ([['r3-two', …]]), or ux. A name it doesn't know would check nothing and still say All passed (§D).
@@ -1965,7 +1965,7 @@ async function check() {
         if (trace) await browser.stopTracing(); else skipped.add('restyle count, which only Chromium can trace');
         const counts = !trace ? [] : JSON.parse(readFileSync(tp, 'utf8')).traceEvents.filter(e => e.name === 'UpdateLayoutTree' && e.ph === 'X').map(e => (e.args && (e.args.elementCount ?? (e.args.endData || {}).elementCount)) || 0);
         const most = Math.max(0, ...counts), all = await p.evaluate(() => document.getElementsByTagName('*').length);
-        if (grew) expect(grew.h1 > grew.h0 && Math.abs(grew.pad - (grew.h1 + 24)) <= 1 && most <= 20, at(`when Send grows (${grew.h0} to ${grew.h1} px), Review pads by its new height (${grew.pad} px) and the page restyles only what uses it (at most ${most} of ${all} elements at once)`));
+        if (grew) expect(grew.h1 > grew.h0 && Math.abs(grew.pad - (grew.h1 + 24)) <= 1 && (!trace || most <= 20), at(`when Send grows (${grew.h0} to ${grew.h1} px), Review pads by its new height (${grew.pad} px)` + (trace ? ` and the page restyles only what uses it (at most ${most} of ${all} elements at once)` : '')));
         else skipped.add('Send showing, for its height');
       }
     }
@@ -2447,6 +2447,19 @@ async function check() {
     const b1 = await barText(p), l1 = await sendLabel(p);
     expect(r1.done === 1 && /^1 of \d parts sent\. Couldn’t confirm part 2: check Comments before trying again\./.test(b1) && l1 === 'Post it',
       at('S4: a reload while a reply was on its way, on a device that keeps nothing, finds the send in the db at the part it reached, and offers to post the unconfirmed part only after Comments is checked (' + JSON.stringify([b1, l1]) + ')'));
+    // Beside Post it the bar holds three actions (What's left, It's there, Drop the rest): on a phone, down to 320 px,
+    // each shows its whole words inside its own edges and the screen's, none over another.
+    for (const width of [390, 320]) {
+      await p.setViewportSize({ width, height: 844 }); await p.waitForTimeout(250);
+      const fit = await p.evaluate(() => { const bs = [...document.querySelectorAll('#sendbar .acts .what')].filter(b => !b.hidden && b.getClientRects().length);
+        const rs = bs.map(b => b.getBoundingClientRect());
+        return { n: bs.length, vw: document.documentElement.clientWidth, bad: bs.filter((b, i) => { const r = rs[i], c = getComputedStyle(b), g = document.createRange(); g.selectNodeContents(b); const t = g.getBoundingClientRect();
+          return b.scrollWidth > b.clientWidth || t.left < r.left + parseFloat(c.paddingLeft) - 1 || t.right > r.right - parseFloat(c.paddingRight) + 1 || r.left < 0 || r.right > document.documentElement.clientWidth; }).map(b => b.textContent.trim()),
+          overlap: rs.some((a, i) => rs.some((b, j) => j > i && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1)) }; });
+      expect(fit.n >= 3 && !fit.bad.length && !fit.overlap, at('at ' + width + ' px the bar’s three actions beside Post it each show their whole words, inside the screen, none over another (' + JSON.stringify(fit) + ')'));
+      await p.locator('#sendbar .inner').screenshot({ path: join(out, 'p1-cut-bar-' + width + '.png') }).catch(() => {});
+    }
+    await p.setViewportSize({ width: 390, height: 844 }); await p.waitForTimeout(250);
     await p.click('#what'); await p.waitForTimeout(150);
     const left = await p.$$eval('#whatgoes li a', as => as.map(a => a.getAttribute('href').replace('#item-', ''))), restKeys = longCards.filter(c => !wentIn(r1, c.id)).map(c => c.key);
     const whatName = ((await p.locator('#what').textContent()) || '').trim();
