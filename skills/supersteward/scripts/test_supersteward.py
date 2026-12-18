@@ -1886,6 +1886,42 @@ class Cards(Folder):
         self.assertEqual(H.read_card(snap)['work'], 'list-films')
 
 
+class Verdict(Folder):
+    """A verdict card (mode "verdict"): finished work to approve or send back, one tap each (references/cards.md)."""
+    build_round = Cards.build_round
+    CARD = {'id': 'list', 'kind': 'look', 'mode': 'verdict', 'title': 'The new list is ready',
+            'textOnly': 'Try it in the preview build', 'evidence': {'state': 'verified', 'how': 'Tried on the phone build'}}
+    WANT = [{'id': 'approve', 'label': 'Approve'}, {'id': 'changes', 'label': 'Needs changes'}]
+
+    def test_v1_a_verdict_card_builds_as_approve_or_needs_changes(self):
+        r, p = self.build_round([dict(self.CARD)])
+        self.assertFalse(p.errors, p.errors)
+        c = r['cards'][0]
+        self.assertEqual((c['mode'], c['choices'], c.get('approval')), ('one', self.WANT, True))
+        self.assertIsNone(c['pick'], 'nothing is picked or suggested on a verdict card')
+        self.assertEqual(H.card_snapshot(c), ref_snapshot(c), 'its snapshot is a one-pick card with two choices')
+        r2, p = self.build_round([dict(self.CARD, options=[{'id': 'o1', 'label': 'The list', 'media': 'media/a.png'}])])
+        self.assertFalse(p.errors, 'a verdict card may show the work as one picture: ' + repr(p.errors))
+        self.assertEqual(r2['cards'][0]['choices'], self.WANT)
+
+    def test_v2_a_verdict_card_takes_no_choices_and_no_pick(self):
+        for extra, word in (({'choices': [{'id': 'ok', 'label': 'Ok'}]}, 'choices'),
+                            ({'pick': 'approve', 'why': 'It is done.'}, 'pick')):
+            with self.subTest(extra=extra):
+                r, p = self.build_round([dict(self.CARD, **extra)])
+                self.assertTrue(any('verdict' in e and word in e for e in p.errors), p.errors)
+        r, p = self.build_round([dict(self.CARD, mode='verdicts')])
+        self.assertTrue(any('verdict' in e for e in p.errors), 'the error names the new mode: ' + repr(p.errors))
+
+    def test_v3_needs_changes_reads_back_with_its_note(self):
+        self.write_round([dict(self.CARD), *ROUND['cards'][1:]])
+        code, out = self.answered(posted3('s1', {'list': self.e3('list', 'answer', ['changes'], note='The empty state is too loud')}))
+        self.assertEqual(code, 0, out)
+        self.assertIn('Picked: “Needs changes”', out)
+        self.assertIn('Also: “The empty state is too loud”', out)
+        self.assertEqual(self.saved()['answers']['list']['picked'], [{'id': 'changes', 'label': 'Needs changes'}])
+
+
 class Work(Folder):
     def work(self, *args):
         return run('work', self.dir, *args)

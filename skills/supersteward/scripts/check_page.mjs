@@ -3374,6 +3374,39 @@ async function check() {
     await P.keyboard.press('Escape');
     expect(!!lines && lines.includes('Note: “Only the new note”') && !lines.some(l => /^Picked/.test(l)), at('C6: a card that became note-only goes as its note, never its old pick (' + JSON.stringify(lines) + ')'));
   });
+  // A verdict card (mode "verdict"): finished work, Approve or Needs changes, one tap each. Nothing is picked or
+  // suggested for the reviewer; None of these and Use my note as the answer aren't offered (the two answers cover it),
+  // Decide later is; Needs changes takes the reviewer to the note, which asks what needs to change; the note goes with it.
+  await dbFlow('v-verdict', FRESH_SEED, async ({ open, serve, recs, at }) => {
+    let data;
+    try { data = rebuild(r => { r.cards.push({ id: 'ready', kind: 'look', mode: 'verdict', title: 'The new list is ready', line: 'Try it, then approve it or say what needs to change.', textOnly: 'Try it in the preview build' }); }); }
+    catch (e) { return problems.push(at('a verdict card builds: ' + String(e.message))); }
+    const c = data.cards.find(k => k.id === 'ready');
+    if (!c) return problems.push(at('the verdict card is in the built page'));
+    serve(data);
+    const P = await open(); await openCard(P, c);
+    const shown = await P.evaluate(s => {
+      const el = document.querySelector(s), bs = [...el.querySelectorAll('[data-act="choose"]')];
+      return { labels: bs.map(b => b.querySelector('.l')?.textContent), roles: bs.map(b => b.getAttribute('role')), on: bs.map(b => b.getAttribute('aria-checked')), group: el.querySelector('.choices')?.getAttribute('role'),
+        none: !!el.querySelector('[data-act="verdict"][data-v="none"]'), later: !!el.querySelector('[data-act="verdict"][data-v="later"]'), suggest: !!el.querySelector('.claude'), useNote: !!el.querySelector('[data-act="use-note"]') };
+    }, sel(c));
+    expect(JSON.stringify(shown.labels) === '["Approve","Needs changes"]' && shown.roles.every(r => r === 'radio') && shown.group === 'radiogroup' && shown.on.every(x => x === 'false'),
+      at('a verdict card offers Approve and Needs changes as one pick, nothing chosen (' + JSON.stringify(shown) + ')'));
+    expect(!shown.none && shown.later && !shown.suggest && !shown.useNote, at('a verdict card offers Decide later, not None of these, Use my note as the answer or a suggestion of Claude’s (' + JSON.stringify(shown) + ')'));
+    // One tap: Needs changes, and the note is where the reviewer is, asking what needs to change.
+    await P.click(`${sel(c)} [data-act="choose"][data-choice="changes"]`); await P.waitForTimeout(200);
+    const after = await P.evaluate(([s, ta]) => ({ on: [...document.querySelectorAll(s + ' [data-act="choose"]')].map(b => b.getAttribute('aria-checked')), focused: document.activeElement === document.querySelector(ta), ph: document.querySelector(ta)?.placeholder || '' }), [sel(c), noteTa(c)]);
+    expect(JSON.stringify(after.on) === '["false","true"]' && after.focused && after.ph === 'What needs to change?', at('one tap on Needs changes picks it and takes focus to the note, which asks what needs to change (' + JSON.stringify(after) + ')'));
+    await P.keyboard.type('The empty state is too loud'); await P.waitForTimeout(1500);
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);
+    const m = (await log(P)).sent[0] || '', lines = blocksOf(m)[c.id] || [], r = recs().find(x => x.sub === subOf(m)), e = r && r.entries[c.id];
+    expect(lines.includes('Picked: “Needs changes”') && lines.includes('Also: “The empty state is too loud”'), at('Needs changes goes with its note (' + JSON.stringify(lines) + ')'));
+    expect(!!e && JSON.stringify(e.card.choices) === '[{"id":"approve","label":"Approve"},{"id":"changes","label":"Needs changes"}]' && e.card.mode === 'one', at('the send keeps the verdict card as the reviewer saw it (' + JSON.stringify(e && e.card) + ')'));
+    // One tap the other way: Approve replaces Needs changes; the note stays the reviewer's.
+    await openCard(P, c); await P.click(`${sel(c)} [data-act="choose"][data-choice="approve"]`); await P.waitForTimeout(200);
+    const ok = await P.evaluate(([s, ta]) => ({ on: [...document.querySelectorAll(s + ' [data-act="choose"]')].map(b => b.getAttribute('aria-checked')), ph: document.querySelector(ta)?.placeholder || '', note: document.querySelector(ta)?.value || '' }), [sel(c), noteTa(c)]);
+    expect(JSON.stringify(ok.on) === '["true","false"]' && ok.ph === 'Add a note' && ok.note === 'The empty state is too loud', at('one tap on Approve replaces Needs changes and keeps the note (' + JSON.stringify(ok) + ')'));
+  });
   // C6: after an option with a note was removed and the reviewer answered again, what goes, its hash and the card it
   // names agree.
   await dbFlow('r3-removed', FRESH_SEED, async ({ open, serve, recs, at }) => {
