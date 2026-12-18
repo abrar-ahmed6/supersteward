@@ -198,6 +198,25 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 .md em{font-style:italic}
 code{padding:2px 4px;border-radius:var(--r-chip);background:var(--code-bg);font:400 13px/1 var(--mono);color:var(--ink);white-space:pre-wrap}
 .md a{color:var(--accent-ink);text-decoration:underline 1px color-mix(in srgb,currentColor 40%,transparent);text-underline-offset:3px}
+/* What I heard from you (the owner, round 5: lines of text, boring to read): counts on chips of each colour, then a row
+   for each note: what became of it as a mark and a word in its colour, the topic in bold, its words under it, and Not
+   quite at the end, which starts a correction in the card's note. Rows are told apart by space, never a rule. */
+.md > .h-sum{margin:12px 0 0;padding:0}
+.md > .h-sum li{padding-inline-start:8px}
+.md > .h-sum li + li{margin-top:0}
+.md > ul.heard{display:flex;flex-direction:column;gap:14px;margin:14px 0 0;padding:0;list-style:none}
+.md > ul.heard + p{margin-top:16px}
+.heard > li{display:grid;grid-template-columns:16px minmax(0,1fr) auto;column-gap:12px;align-items:start;margin:0;padding:0}
+.heard > li > svg.g,.heard > li > svg.i{width:16px;height:16px;margin-top:3px;color:var(--tone-mark)}
+.heard > li > svg.i{stroke-width:2}
+.heard .h-c{min-width:0}
+.heard .h-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;margin:0}
+.heard .h-t{color:var(--ink);font-weight:600}
+.heard .h-s{color:var(--tone);font-size:12px;line-height:16px;font-weight:500;white-space:nowrap}
+.heard .h-d{margin:2px 0 0;color:var(--ink-2)}
+.heard .h-fix{align-self:start;margin:-6px -8px 0 0;color:var(--ink-3)}
+@media (hover:hover){.heard > li:hover .h-fix{color:var(--ink-2)}}
+.dec:has(> .dec-body > .note textarea[readonly]) .h-fix{display:none}
 .md a:hover{text-decoration-color:currentColor}
 .md a[target]::after{content:"";display:inline-block;width:12px;height:12px;margin-left:2px;vertical-align:-1px;background:currentColor;opacity:.7;-webkit-mask:var(--out) center/contain no-repeat;mask:var(--out) center/contain no-repeat}
 svg.i.out{width:12px;height:12px;stroke-width:3;opacity:.7}

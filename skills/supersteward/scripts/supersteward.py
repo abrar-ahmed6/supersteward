@@ -361,6 +361,49 @@ def lint_case(what, text, p, warn=False):
         p.warn(f'{what} "{t}" looks like Title Case; sentence case reads only the first word and names with a capital')
 
 
+HEARD = ('done', 'kept', 'later', 'answer', 'ask')   # what became of each note in a "What I heard from you" list
+STATUS_TAG = re.compile(r'^\[([A-Za-z-]+)\]\s+')
+
+
+def lint_line(where, text, p):
+    """A card's line reads like the rest of the page: each list item and each paragraph starts with a capital, past any
+    bold or italics (a start in `code` is left alone). A status list ("What I heard from you": `- [done] **Topic.** …`)
+    takes a known tag on every item, which the page shows as the row's icon, colour and word."""
+    lists, cur, start = [], None, True
+    def first(t, what):
+        t = t.strip()
+        bare = re.sub(r'^(?:\*\*|\*|__|_|&gt;|>|\s)+', '', t)
+        if bare and not bare.startswith('`') and case_problem(bare):
+            p.error(f'{where}: {what} "{t}" should start with a capital: sentence case, as in Claude\'s own interface (names such as iPhone and GitHub may keep theirs)')
+    for raw in str(text or '').replace('\r\n', '\n').replace('\r', '\n').split('\n'):
+        m = re.match(r'^\s*(?:[-*•]|\d{1,4}[.)])\s+(.+)$', raw)
+        if m:
+            if cur is None:
+                cur = []
+                lists.append(cur)
+            cur.append(m.group(1))
+            continue
+        if not raw.strip():
+            cur, start = None, True
+            continue
+        if cur is not None and re.match(r'^\s{2,}\S', raw):
+            continue
+        cur = None
+        if start:
+            first(raw, 'the line')
+        start = False
+    for items in lists:
+        tags = [STATUS_TAG.match(i) for i in items]
+        if any(tags):
+            for i, t in zip(items, tags):
+                if not t:
+                    p.error(f'{where}: a list that says what became of each note needs a tag on every item; "{i}" has none ([done], [kept], [later], [answer] or [ask])')
+                elif t.group(1) not in HEARD:
+                    p.error(f'{where}: "[{t.group(1)}]" is not a tag the page knows; use done, kept, later, answer or ask')
+        for i, t in zip(items, tags):
+            first(i[t.end():] if t else i, 'the list item')
+
+
 def lint_round(cfg, rnd, p):
     """Sentence case on what the page shows as a heading, a title, an option, a choice or a link. Only build runs it:
     answered and sync read the same files, and a label's case must never stop an answer being saved."""
@@ -372,6 +415,7 @@ def lint_round(cfg, rnd, p):
     for c in rnd['cards']:
         where = f'card "{c["id"]}"'
         lint_case(f'{where}: the title', c['title'], p)
+        lint_line(where, c['line'], p)
         for o in c['options']:
             lint_case(f'{where}: the label of option "{o["id"]}"', o.get('label'), p)
         for ch in c['choices']:

@@ -65,11 +65,29 @@
     }
     return s.replace(/\u0000(\d+)\u0000/g, (m, i) => kept[+i]);
   };
-  const md = t => {
+  // What became of each note in a "What I heard from you" list (`- [done] **Topic.** Words`): its tone, its mark, its
+  // word and its word on the count chip. The colours are the page's own: done green, kept grey, later blue (queued, like
+  // work in progress), answered purple (Claude's reply, like a send), asking you amber (needs you).
+  const HEARD = { done: ['good', 'done', 'Done', 'done'], kept: ['neutral', 'i:check', 'Kept', 'kept'], later: ['info', 'later', 'Later', 'for later'],
+    answer: ['merged', 'i:note', 'Answered', 'answered'], ask: ['warn', 'needs', 'Asking you', 'for you'] };
+  const HEARD_ITEM = /^\[(done|kept|later|answer|ask)\]\s+(.+)$/;
+  // The rows: the mark in its colour, the topic in bold with its word, the words under it, and Not quite on a card,
+  // which starts a correction in the card's note. Counts first, on chips of each colour; no rule between rows.
+  const heardList = (items, fix) => {
+    const rows = items.map(x => { const [, k, rest] = HEARD_ITEM.exec(x), t = /^\*\*(?=\S)(.{1,200}?\S)\*\*\s*(.*)$/.exec(rest); return { k, topic: t ? t[1].replace(/[.:]$/, '') : '', text: t ? t[2] : rest }; });
+    const n = {}; rows.forEach(r => { n[r.k] = (n[r.k] || 0) + 1; });
+    const chips = Object.keys(HEARD).filter(k => n[k]).map(k => '<li data-tone="' + HEARD[k][0] + '"><b>' + n[k] + '</b> ' + HEARD[k][3] + '</li>').join('');
+    const mark = m => m.startsWith('i:') ? ic(m.slice(2)) : '<svg class="g" aria-hidden="true"><use href="#g-' + m + '"/></svg>';
+    return '<ul class="summary h-sum" aria-label="What became of your notes">' + chips + '</ul><ul class="heard">' + rows.map(r => { const [tone, m, word] = HEARD[r.k];
+      return '<li data-h="' + r.k + '" data-tone="' + tone + '">' + mark(m) + '<div class="h-c"><p class="h-head">' + (r.topic ? '<b class="h-t">' + mdInline(r.topic) + '</b>' : '') + '<span class="h-s">' + word + '</span></p>'
+        + (r.text ? '<div class="h-d">' + mdInline(r.text) + '</div>' : '') + '</div>'
+        + (fix ? '<button type="button" class="btn ghost small h-fix" data-act="heard-fix" data-topic="' + r.topic + '"' + (r.topic ? ' aria-label="Not quite: ' + r.topic.replace(/[*_`]/g, '') + '"' : '') + '>Not quite</button>' : '') + '</li>'; }).join('') + '</ul>';
+  };
+  const md = (t, fix = false) => {
     const lines = esc(String(t ?? '').replace(/\r\n?/g, '\n').replace(/\u0000/g, '')).split('\n'), out = [];
     let para = [], list = null;
     const endPara = () => { if (para.length) out.push('<p>' + para.map(mdInline).join('<br>') + '</p>'); para = []; };
-    const endList = () => { if (list) out.push('<' + list.tag + (list.start > 1 ? ' start="' + list.start + '"' : '') + '>' + list.items.map(x => '<li>' + mdInline(x) + '</li>').join('') + '</' + list.tag + '>'); list = null; };
+    const endList = () => { if (list && list.tag === 'ul' && list.items.every(x => HEARD_ITEM.test(x))) { out.push(heardList(list.items, fix)); list = null; } if (list) out.push('<' + list.tag + (list.start > 1 ? ' start="' + list.start + '"' : '') + '>' + list.items.map(x => '<li>' + mdInline(x) + '</li>').join('') + '</' + list.tag + '>'); list = null; };
     for (const line of lines) {
       const ul = /^\s*[-*•]\s+(.+)$/.exec(line), ol = /^\s*(\d{1,4})[.)]\s+(.+)$/.exec(line), qt = /^\s*&gt;\s?(.*)$/.exec(line);
       if (ul || ol) {
@@ -632,7 +650,7 @@
       + posLine(c, s)
       // `from` quotes the reviewer: their words exactly as written, never formatted.
       + (c.from ? '<p class="from">' + ic('note') + '<span>' + esc(c.from) + '</span></p>' : '')
-      + (c.line ? '<div class="line md">' + md(c.line) + '</div>' : '') + (c.live ? '<p class="live-note">' + mdLine(c.live) + '</p>' : '')
+      + (c.line ? '<div class="line md">' + md(c.line, true) + '</div>' : '') + (c.live ? '<p class="live-note">' + mdLine(c.live) + '</p>' : '')
       // What changed since the reviewer answered (Claude's change), or on another device just before Send; filled in place.
       + '<div class="changed" role="note" hidden></div><div class="elsewhere" role="note" hidden></div><div class="conflict" role="note" hidden></div>'
       // How easy it is to undo and what the pick rests on come before the options, so they inform the choice (T6).
@@ -1236,6 +1254,7 @@
     if (act === 'verdict') return setVerdict(key, b.dataset.v);
     if (act === 'verdict-undo') return undoVerdict(key);
     if (act === 'use-note') return useNote(key);
+    if (act === 'heard-fix') return heardFix(key, b.dataset.topic);
     if (act === 'keep') return keepAnswer(key);
     if (act === 'conflict') return settleConflict(key, b.dataset.field || 'picks', b.dataset.side, b.dataset.sub);
     if (act === 'bar-drop') return settleSend('drop');
@@ -1406,6 +1425,16 @@
       if (!pickable(c)) { s.picks = []; s.verdict = ''; s.useNote = false; s.useNoteFor = null; s.cleared = null; }
     }
     $$('.elsewhere', document.getElementById('item-' + key) || document.body).forEach(x => { x.hidden = true; });
+  };
+  // Not quite, on a row of What I heard from you: the card's note gets "About <topic>: " on a line of its own, once, with
+  // the cursor after it, and saves as any typing does.
+  const heardFix = (key, topic) => {
+    const ta = $('#item-' + CSS.escape(key) + ' > .dec-body > .note textarea'); if (!ta || ta.readOnly || !canEdit(key)) return;
+    const lead = 'About ' + (topic || 'this') + ': ';
+    let at = ta.value.indexOf(lead.trimEnd());
+    if (at < 0) { ta.value = ta.value.trim() ? ta.value.replace(/\s*$/, '\n') + lead : lead; at = ta.value.length - lead.length; ta.dispatchEvent(new Event('input', { bubbles: true })); }
+    const end = ta.value.indexOf('\n', at); const to = end < 0 ? ta.value.length : end;
+    ta.focus({ preventScroll: true }); ta.setSelectionRange(to, to); ta.scrollIntoView({ block: 'nearest', behavior: reduce.matches ? 'auto' : 'smooth' });
   };
   const useNote = key => {
     const s = get(key), c = itemsById.get(key); if (!c || !canEdit(key) || !pickable(c)) return;

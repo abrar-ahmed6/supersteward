@@ -2097,6 +2097,28 @@ class SentenceCase(Folder):
         for text in ('easing', 'round 4', 'my app', 'the repo'):
             self.assertEqual(len(self.case_errors(p, text)), 1, (text, p.errors))
 
+    def test_u2_a_line_whose_list_items_or_paragraphs_start_lowercase_fails(self):
+        # The owner, round 5: "who starts with lowercase in the beginning of each sentence". A card's line is read
+        # like the rest: each list item and each paragraph starts with a capital, past any bold or italics.
+        p = self.problems([self.card(line='From your notes:\n- keep the list calm\n- **the rail** wider\n- Dark gets its own colours\n\ntell me if any of it is wrong.')])
+        for text in ('keep the list calm', '**the rail** wider', 'tell me if any of it is wrong.'):
+            self.assertEqual(len(self.case_errors(p, text)), 1, (text, p.errors))
+        self.assertEqual(len([e for e in p.errors if 'sentence case' in e]), 3, p.errors)
+        p = self.problems([self.card(line='- `src/list.js` keeps its easing\n- iPhone first\n- 3 cards left')])
+        self.assertEqual([e for e in p.errors if 'sentence case' in e], [], p.errors)
+
+    def test_u2_a_status_list_takes_known_tags_on_every_item(self):
+        # "What I heard from you": each item says what became of a note: [done], [kept], [later], [answer] or [ask].
+        ok = '- [done] **The rail.** Back to the plain list.\n- [kept] **Dark.** As it was.\n- [later] **Search.** On the 0.7 list.\n- [answer] **Details.** The fold under each task.\n- [ask] **Build buttons.** Which did you mean?'
+        p = self.problems([self.card(mode='none', choices=[], line=ok)])
+        self.assertEqual(p.errors, [])
+        p = self.problems([self.card(mode='none', choices=[], line='- [dun] **The rail.** Back.\n- [done] **Dark.** As it was.')])
+        self.assertTrue(any('[dun]' in e and 'done, kept, later, answer or ask' in e for e in p.errors), p.errors)
+        p = self.problems([self.card(mode='none', choices=[], line='- [done] **The rail.** Back.\n- Dark as it was.')])
+        self.assertTrue(any('every item' in e and 'Dark as it was.' in e for e in p.errors), p.errors)
+        p = self.problems([self.card(mode='none', choices=[], line='- [done] **the rail.** back.')])
+        self.assertEqual(len(self.case_errors(p, '**the rail.** back.')), 1, p.errors)
+
     def test_u2_names_digits_symbols_and_caseless_letters_may_start_as_they_are(self):
         fine = ['iPhone 17 layout', 'iOS first', "iPhone's notch", 'eSIM setup', 'gRPC or REST', 'npm scripts', '3 columns',
                 '“Quoted” words', 'GitHub Actions', 'UI only', 'macOS', '+ New item', '`code` first', '中文标题', 'العربية أولا']

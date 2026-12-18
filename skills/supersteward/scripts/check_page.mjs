@@ -4224,6 +4224,20 @@ async function check() {
           return out;
         });
         expect(r.n >= 20 && !r.bad.length, at(`every control, heading, label, chip and tooltip starts with a capital, as Claude’s own interface does (${r.n} read, ${r.tips} tooltips)` + (r.bad.length ? ': ' + [...new Set(r.bad)].slice(0, 8).join(' | ') : '')));
+        // A card's line too (the owner, round 5: who starts each sentence with a lowercase letter?): each paragraph and
+        // list item, past bold or italics; one that starts in code is left alone.
+        const ln = await ev(() => {
+          const out = { n: 0, bad: [] };
+          for (const el of document.querySelectorAll('#view-review .dec-body > .line > p, #view-review .dec-body > .line li')) {
+            if (!vis(el)) continue;
+            const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n, t = '', code = false;
+            while ((n = w.nextNode())) { if (n.parentElement.closest('svg, .vh, button, .h-s')) continue; if (!n.textContent.trim()) continue; code = !!n.parentElement.closest('code'); t = n.textContent.trim(); break; }
+            if (!t || code) continue;
+            out.n++; const f = t.split(/[\s.,:;!?’'"()/]/)[0]; if (/^\p{Ll}/u.test(f) && !/\p{Lu}/u.test(f.slice(1))) out.bad.push(t.slice(0, 40));
+          }
+          return out;
+        });
+        expect(ln.n > 0 && !ln.bad.length, at(`every paragraph and list item in a card’s line starts with a capital (${ln.n} read)` + (ln.bad.length ? ': ' + ln.bad.slice(0, 6).join(' | ') : '')));
       });
 
       // 3. Letters: each option a key of its own (A, B, C… then AA), its label beside it, never "A:" in the words.
@@ -4660,6 +4674,48 @@ async function check() {
         expect(t.length > 0 && t.every(([h, l]) => l < h), at(`the line under each card’s title is smaller than the title (${t.length} cards: ${[...new Set(t.map(x => x.join('/')))].join(', ')})`));
         const look = sugg.find(c => c.options.some(o => o.type !== 'text'));
         if (look) { await p.locator(`${sel(look)} .claude`).scrollIntoViewIfNeeded().catch(() => {}); await shot('suggestion', sel(look)); }
+      });
+
+      // The owner (round 5): What I heard from you was lines of text, boring to read. Each note is a row: what became of
+      // it as an icon and a word in its colour (done, kept, later, answered, asking you), a bold topic in the ink, its
+      // words, and Not quite, which starts a correction in the card's note. Counts on chips above; no rule between rows.
+      const heardCard = cards.find(c => /^\s*[-*•]\s+\[(done|kept|later|answer|ask)\]\s/m.test(c.line || ''));
+      if (!heardCard) skipped.add('card that says what became of each note');
+      else await part('what I heard', async () => {
+        await p.locator(`${sel(heardCard)} > .fold button`).click({ timeout: 1500 }).catch(() => {});
+        const want = [...heardCard.line.matchAll(/^\s*[-*•]\s+\[(\w+)\]/gm)].map(m => m[1]);
+        const r = await ev(key => {
+          const b = document.querySelector('#item-' + CSS.escape(key) + ' > .dec-body > .line');
+          if (!b) return null;
+          const cap = t => !/^\p{Ll}/u.test(t);
+          return { ink: colour('var(--ink)'), raw: /\[(done|kept|later|answer|ask)\]/.test(b.textContent),
+            chips: [...b.querySelectorAll('.h-sum > li')].filter(vis).map(li => { const cs = getComputedStyle(li); return { t: li.textContent.trim(), bg: cs.backgroundColor, tint: colour(cs.getPropertyValue('--tone-tint')), col: cs.color, tone: colour(cs.getPropertyValue('--tone')) }; }),
+            rows: [...b.querySelectorAll('ul.heard > li')].map(li => { const cs = getComputedStyle(li), g = li.querySelector(':scope > svg'), t = li.querySelector('.h-t'), s = li.querySelector('.h-s'), d = li.querySelector('.h-d'), btn = li.querySelector('button[data-act="heard-fix"]');
+              return { h: li.dataset.h, icon: !!g && vis(g), ic: g ? getComputedStyle(g).color : '', mark: colour(cs.getPropertyValue('--tone-mark')), tone: colour(cs.getPropertyValue('--tone')),
+                topic: t ? t.textContent.trim() : '', tw: t ? +getComputedStyle(t).fontWeight : 0, tc: t ? getComputedStyle(t).color : '', word: s ? s.textContent.trim() : '', sc: s ? getComputedStyle(s).color : '',
+                text: d ? d.textContent.trim() : '', caps: cap(t ? t.textContent.trim() : '') && cap(d ? d.textContent.trim() : ''), btn: !!btn && vis(btn), bh: btn ? Math.round(btn.getBoundingClientRect().height) : 0,
+                edges: [cs.borderTopWidth, cs.borderBottomWidth].map(parseFloat) }; }) };
+        }, heardCard.key);
+        if (!r) return problems.push(at('What I heard from you: its card has no line'));
+        const kinds = [...new Set(want)], rs = r.rows;
+        expect(rs.length === want.length && rs.every((x, i) => x.h === want[i]) && !r.raw, at(`What I heard from you shows each note as a row, its tag read, never printed (${rs.length} of ${want.length} rows)`));
+        expect(rs.length > 0 && rs.every(x => x.icon && x.ic === x.mark && x.word && x.sc === x.tone && x.topic && x.tw >= 600 && x.tc === r.ink && x.text && x.caps && x.edges.every(e => e === 0)),
+          at('each note: an icon and a word in the colour of what became of it, a bold topic in the ink, its words, each starting with a capital, and no rule between rows (' + JSON.stringify(rs.slice(0, 2)) + ')'));
+        const toneOf = k => (rs.find(x => x.h === k) || {}).tone;
+        expect(!kinds.includes('done') || !kinds.includes('kept') || toneOf('done') !== toneOf('kept'), at('done and kept are told apart by colour'));
+        expect(r.chips.length === kinds.length && r.chips.every(c => /^\d+ \S/.test(c.t) && c.bg === c.tint && c.col === c.tone) && r.chips.reduce((n, c) => n + parseInt(c.t), 0) === want.length,
+          at('above the rows, a chip for each kind with its count, on its colour’s tint (' + r.chips.map(c => c.t).join(', ') + '; ' + JSON.stringify(r.chips.find(c => c.bg !== c.tint || c.col !== c.tone) || '') + ')'));
+        expect(rs.every(x => x.btn && x.bh >= (phone ? 44 : 28)), at(`each row has Not quite, ${phone ? 44 : 28} px or more to tap (` + rs.map(x => x.bh).join(', ') + ')'));
+        if (phone && colorScheme === 'light') {
+          const ta = p.locator(noteTa(heardCard)), i = Math.min(1, rs.length - 1), topic = rs[i].topic.replace(/[.:]$/, '');
+          const press = () => p.locator(`${sel(heardCard)} ul.heard > li`).nth(i).locator('button[data-act="heard-fix"]').click({ timeout: 2000 });
+          await press(); await p.waitForTimeout(250);
+          const v1 = await ta.inputValue(), f1 = await ta.evaluate(t => document.activeElement === t);
+          await press(); await p.waitForTimeout(250);
+          const v2 = await ta.inputValue();
+          expect(f1 && v1.endsWith('About ' + topic + ': ') && v2.split('About ' + topic + ':').length === 2, at('Not quite starts a correction in the card’s note, “About ' + topic + ': ”, with the cursor after it, and pressing it again adds nothing (' + JSON.stringify([v1, v2]) + ')'));
+        }
+        await p.locator(sel(heardCard)).scrollIntoViewIfNeeded().catch(() => {}); await shot('heard', sel(heardCard));
       });
 
       // 13. The rail: on a window 1100 px wide or more, every decision with its glyph and title, beside them; a click goes to
