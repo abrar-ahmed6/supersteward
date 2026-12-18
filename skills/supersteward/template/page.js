@@ -81,7 +81,7 @@
     return '<ul class="summary h-sum" aria-label="What became of your notes">' + chips + '</ul><ul class="heard">' + rows.map(r => { const [tone, m, word] = HEARD[r.k];
       return '<li data-h="' + r.k + '" data-tone="' + tone + '">' + mark(m) + '<div class="h-c"><p class="h-head">' + (r.topic ? '<b class="h-t">' + mdInline(r.topic) + '</b>' : '') + '<span class="h-s">' + word + '</span></p>'
         + (r.text ? '<div class="h-d">' + mdInline(r.text) + '</div>' : '') + '</div>'
-        + (fix ? '<button type="button" class="btn ghost small h-fix" data-act="heard-fix" data-topic="' + r.topic + '"' + (r.topic ? ' aria-label="Not quite: ' + r.topic.replace(/[*_`]/g, '') + '"' : '') + '>Not quite</button>' : '') + '</li>'; }).join('') + '</ul>';
+        + (fix ? '<button type="button" class="btn ghost small h-fix" data-act="heard-fix" data-topic="' + r.topic.replace(/[*`]/g, '') + '"' + (r.topic ? ' aria-label="Not quite: ' + r.topic.replace(/[*`]/g, '') + '"' : '') + '>Not quite</button>' : '') + '</li>'; }).join('') + '</ul>';
   };
   const md = (t, fix = false) => {
     const lines = esc(String(t ?? '').replace(/\r\n?/g, '\n').replace(/\u0000/g, '')).split('\n'), out = [];

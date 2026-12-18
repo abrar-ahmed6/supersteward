@@ -1100,8 +1100,13 @@ async function check() {
     // Claude's words are Markdown: what was bold is bold, a list is a list, and no tag the words carried became one.
     for (const c of cards.filter(c => c.line)) {
       const bold = [...c.line.matchAll(/\*\*(?=\S)([^\n]*?\S)\*\*/g)].map(m => plainMd(m[1])), items = c.line.split('\n').filter(l => /^\s*([-*•]|\d{1,4}[.)])\s+\S/.test(l)).length;
-      const got = await p.locator(`${sel(c)} .dec-body > .line`).evaluate(el => ({ bold: [...el.querySelectorAll('strong')].map(b => b.textContent), items: el.querySelectorAll('li').length, tags: [...el.querySelectorAll('*')].map(x => x.tagName.toLowerCase()).filter(t => !['p', 'br', 'strong', 'em', 'code', 'a', 'ul', 'ol', 'li', 'blockquote'].includes(t)) })).catch(() => null);
-      expect(!!got && bold.every(b => got.bold.includes(b)) && got.items === items && !got.tags.length, at(`card ${c.id}: its line is Claude’s Markdown (${got ? got.bold.length + ' bold, ' + got.items + ' list items' : 'missing'})`));
+      const got = await p.locator(`${sel(c)} .dec-body > .line`).evaluate(line => {
+        // What I heard from you: its count chips aren't Claude's words, and each row stands for a list item whose topic was bold.
+        const el = line.cloneNode(true); el.querySelectorAll('.h-sum').forEach(x => x.remove());
+        el.querySelectorAll('ul.heard > li').forEach(li => { const t = li.querySelector('.h-t'), n = document.createElement('li'); if (t) { const b = document.createElement('strong'); b.textContent = t.textContent; n.append(b); } li.replaceWith(n); });
+        return ({ bold: [...el.querySelectorAll('strong')].map(b => b.textContent), items: el.querySelectorAll('li').length, tags: [...el.querySelectorAll('*')].map(x => x.tagName.toLowerCase()).filter(t => !['p', 'br', 'strong', 'em', 'code', 'a', 'ul', 'ol', 'li', 'blockquote'].includes(t)) }); }).catch(() => null);
+      const stem = b => b.replace(/[.:]$/, '');
+      expect(!!got && bold.every(b => got.bold.map(stem).includes(stem(b))) && got.items === items && !got.tags.length, at(`card ${c.id}: its line is Claude’s Markdown (${got ? got.bold.length + ' bold, ' + got.items + ' list items' : 'missing'})`));
     }
     await layout(p, at, 'review', touch);
     const broken = await brokenImages(p);
@@ -4285,7 +4290,7 @@ async function check() {
         const hd = await ev(() => {
           const meta = document.querySelector('.head > .meta'), rd = meta && meta.querySelector(':scope > .rd'), upd = meta && meta.querySelector(':scope > .upd'), page = getComputedStyle(document.body).backgroundColor;
           const rr = rd && rd.getBoundingClientRect(), ur = upd && vis(upd) && upd.getBoundingClientRect();
-          const chips = [...document.querySelectorAll('.summary li')].filter(vis).map(li => { const c = getComputedStyle(li), icon = li.querySelector('svg'), words = li.querySelector('span:not(.vh)');
+          const chips = [...document.querySelectorAll('#summary > li')].filter(vis).map(li => { const c = getComputedStyle(li), icon = li.querySelector('svg'), words = li.querySelector('span:not(.vh)');
             const t = li.dataset.tone, wc = words ? getComputedStyle(words).color : '';
             return { tone: t || '', bg: c.backgroundColor, bw: c.borderTopWidth, text: wc, icon: icon ? getComputedStyle(icon).color : '', mark: t ? colour('var(--' + t + '-mark)') : '', tint: t ? colour('var(--' + t + '-tint)') : '', tc: t ? colour('var(--' + t + ')') : '',
               ratio: t ? contrast(wc, c.backgroundColor, page) : 0, why: li.querySelector('button.why')?.title || '', fill: (() => { const w = li.querySelector('button.why'); if (!w) return true; const a = w.getBoundingClientRect(), b = li.getBoundingClientRect(); return Math.abs(a.top - b.top) <= 0.5 && Math.abs(a.bottom - b.bottom) <= 0.5 && Math.abs(a.left - b.left) <= 0.5 && Math.abs(a.right - b.right) <= 0.5; })() }; });
@@ -4303,7 +4308,7 @@ async function check() {
         const warn = hd.chips.filter(c => c.tone === 'warn' || c.tone === 'bad');
         expect(warn.length > 0 && warn.every(c => c.why.length > 12), at(`a chip that warns says why on hover (${warn.length}: ` + warn.map(c => c.why).join(' | ').slice(0, 120) + ')'));
         if (warn.length) {
-          await p.locator('.summary li button.why').first().click(); await p.waitForTimeout(250);
+          await p.locator('#summary > li button.why').first().click(); await p.waitForTimeout(250);
           expect(((await p.locator('#toast').textContent()) || '').trim() === warn[0].why, at('and on a tap, in a message'));
         }
         // The round (the owner, round 5: less generic, more intentional): words, not a badge (the research: a status dot
@@ -4710,7 +4715,7 @@ async function check() {
           const ta = p.locator(noteTa(heardCard)), i = Math.min(1, rs.length - 1), topic = rs[i].topic.replace(/[.:]$/, '');
           const press = () => p.locator(`${sel(heardCard)} ul.heard > li`).nth(i).locator('button[data-act="heard-fix"]').click({ timeout: 2000 });
           await press(); await p.waitForTimeout(250);
-          const v1 = await ta.inputValue(), f1 = await ta.evaluate(t => document.activeElement === t);
+          const v1 = await ta.inputValue(), f1 = await ta.evaluate(t => document.activeElement === t && t.selectionStart === t.value.length && t.selectionEnd === t.value.length);
           await press(); await p.waitForTimeout(250);
           const v2 = await ta.inputValue();
           expect(f1 && v1.endsWith('About ' + topic + ': ') && v2.split('About ' + topic + ':').length === 2, at('Not quite starts a correction in the card’s note, “About ' + topic + ': ”, with the cursor after it, and pressing it again adds nothing (' + JSON.stringify([v1, v2]) + ')'));

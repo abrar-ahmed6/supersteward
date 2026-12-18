@@ -372,16 +372,22 @@ def lint_line(where, text, p):
     lists, cur, start = [], None, True
     def first(t, what):
         t = t.strip()
-        bare = re.sub(r'^(?:\*\*|\*|__|_|&gt;|>|\s)+', '', t)
+        if t.startswith(('>', '&gt;')):
+            return      # a quote: the reviewer's words, as written
+        bare = re.sub(r'^(?:\*\*|\*|__|_|\s)+', '', t)
+        word = bare.split(None, 1)[0] if bare else ''
+        if any(ch.isdigit() for ch in word) or re.match(r'[a-z][a-z0-9+.-]*://', bare) or re.match(r'(?:e\.g\.|i\.e\.|etc\.|vs\.|cf\.)', bare):
+            return      # a version, a link or an abbreviation, not a sentence's first word
         if bare and not bare.startswith('`') and case_problem(bare):
             p.error(f'{where}: {what} "{t}" should start with a capital: sentence case, as in Claude\'s own interface (names such as iPhone and GitHub may keep theirs)')
     for raw in str(text or '').replace('\r\n', '\n').replace('\r', '\n').split('\n'):
-        m = re.match(r'^\s*(?:[-*•]|\d{1,4}[.)])\s+(.+)$', raw)
+        m = re.match(r'^\s*([-*•]|\d{1,4}[.)])\s+(.+)$', raw)
         if m:
-            if cur is None:
-                cur = []
+            numbered = m.group(1)[0].isdigit()
+            if cur is None or cur[0] != numbered:
+                cur = [numbered]
                 lists.append(cur)
-            cur.append(m.group(1))
+            cur.append(m.group(2))
             continue
         if not raw.strip():
             cur, start = None, True
@@ -392,10 +398,14 @@ def lint_line(where, text, p):
         if start:
             first(raw, 'the line')
         start = False
-    for items in lists:
+    for numbered, *items in lists:
         tags = [STATUS_TAG.match(i) for i in items]
-        if any(tags):
+        if any(tags) and numbered:
+            p.error(f'{where}: a list that says what became of each note is bulleted ("- [done] …"), not numbered; the page shows a numbered one as it is')
+        elif any(tags):
             for i, t in zip(items, tags):
+                if t and not re.match(r'\*\*\S(?:.*?\S)?\*\*', i[t.end():]):
+                    p.error(f'{where}: "{i}" needs its topic in bold first, like "- [done] **The rail.** Back to the plain list."')
                 if not t:
                     p.error(f'{where}: a list that says what became of each note needs a tag on every item; "{i}" has none ([done], [kept], [later], [answer] or [ask])')
                 elif t.group(1) not in HEARD:

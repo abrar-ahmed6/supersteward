@@ -2107,6 +2107,17 @@ class SentenceCase(Folder):
         p = self.problems([self.card(line='- `src/list.js` keeps its easing\n- iPhone first\n- 3 cards left')])
         self.assertEqual([e for e in p.errors if 'sentence case' in e], [], p.errors)
 
+    def test_u2_a_line_may_quote_the_reviewer_or_start_with_a_version_a_link_or_an_abbreviation(self):
+        # Their words are kept as written, and a start that isn't a sentence's first word is left alone (review, round 6).
+        p = self.problems([self.card(line='You wrote:\n\n> make it darker\n\nv0.6 ships this.\n\nhttps://example.com has it.\n\ne.g. the rail.\n\n- v2 of the list\n- i.e. the header')])
+        self.assertEqual([e for e in p.errors if 'sentence case' in e], [], p.errors)
+
+    def test_u2_a_status_list_is_bulleted_and_each_item_starts_with_its_topic_in_bold(self):
+        p = self.problems([self.card(mode='none', choices=[], line='1. [done] **The rail.** Back.\n2. [kept] **Dark.** As it was.')])
+        self.assertTrue(any('numbered' in e for e in p.errors), p.errors)
+        p = self.problems([self.card(mode='none', choices=[], line='- [done] Back to the plain list.\n- [kept] **Dark.** As it was.')])
+        self.assertTrue(any('topic in bold' in e and 'Back to the plain list.' in e for e in p.errors), p.errors)
+
     def test_u2_a_status_list_takes_known_tags_on_every_item(self):
         # "What I heard from you": each item says what became of a note: [done], [kept], [later], [answer] or [ask].
         ok = '- [done] **The rail.** Back to the plain list.\n- [kept] **Dark.** As it was.\n- [later] **Search.** On the 0.7 list.\n- [answer] **Details.** The fold under each task.\n- [ask] **Build buttons.** Which did you mean?'
