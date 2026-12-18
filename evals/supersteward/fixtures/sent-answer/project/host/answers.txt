@@ -12,7 +12,7 @@
    "total": 1,
    "parts": [
     {
-     "text": "Answers from Supersteward, Round 1 [r1], send s1:",
+     "text": "Answers from Supersteward, Round 1 [r1], send s1:\n\n• How a new card arrives in the list [enter]\n  Picked: “Fades and rises”",
      "cards": [
       "enter"
      ]
