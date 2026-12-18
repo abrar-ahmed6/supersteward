@@ -3772,8 +3772,8 @@ def log_transcripts(a, costs, r):
 def cmd_cost(a):
     d = os.path.abspath(a.dir)
     costs = cost_load(d)
-    # Budgets are all cost reads from config.json. A problem in it never stops cost logging (step 0 must always land);
-    # `start` says that its budgets weren't checked, and why.
+    # Budgets are all cost reads from config.json. A problem in a config it can read never stops cost logging (step 0
+    # must land); `start` says its budgets weren't checked, and why. A file that isn't JSON still stops it (load_config).
     cfg, cfg_problem = {'budgets': {}}, ''
     if os.path.exists(os.path.join(d, 'config.json')):
         p = Problems()

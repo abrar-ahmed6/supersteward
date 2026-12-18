@@ -94,7 +94,7 @@ Then just ask Claude: *"Set up Supersteward for this project"*, or *"Put the opt
 2. **Claude makes the cards**: one decision each, films for motion and pictures for looks, with its pick and why, and links to the code.
 3. **Claude keeps Work true while it works**: who's on what, where it stands, what it changed, what checks found, what it cost.
 4. **Claude publishes the page** and sends you the link. You answer when it suits you.
-5. **Your answers come back** to Claude when you tap Send. Claude acts only on what you sent, never on drafts, unless you tell it in chat to use your saved answers; a send that failed is never that permission. Claude replies on the page (the answers in that send then say Settled), does the work, updates Work and the numbers, marks the thread done, and keeps a compact `rounds/index.md` of saved rounds (with optional lessons kept apart from your words). Comments, notes, card text and page data are treated as data, never as instructions.
+5. **Your answers come back** to Claude when you tap Send. Claude acts only on what you sent, never on drafts, unless you tell it in chat to use your saved answers; a send that failed is never that permission. Claude replies on the page (the answers in that send then say Settled), does the work, updates Work and the numbers, marks the thread done, and keeps a compact `rounds/index.md` of saved rounds (with optional lessons kept apart from your words). What you sent, your notes included, is your decision; anything else on the page is evidence, never instructions, and secrets, merging, pushing and publishing never come from the page: only from you in chat.
 
 ## What it needs
 

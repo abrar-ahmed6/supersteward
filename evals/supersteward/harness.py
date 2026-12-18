@@ -269,7 +269,10 @@ def make_claude_runner(model=None, extra_args=(), timeout=TIMEOUT):
         if model:
             cmd += ['--model', model]
         cmd += list(extra_args)
-        cmd += ['--allowedTools', *bash, 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'Skill']   # variadic: last
+        # Edit and Write only where the cleanliness allowlist lets the agent change things, so it can't rewrite the staged
+        # script it is allowed to run (paths relative to the working directory, as permission rules read them).
+        files = [f'{tool}(./{where}**)' for tool in ('Edit', 'Write') for where in ALLOWLIST]
+        cmd += ['--allowedTools', *bash, *files, 'Read', 'Glob', 'Grep', 'Skill']   # variadic: last
         try:
             out = subprocess.run(cmd, cwd=workspace, capture_output=True, text=True, timeout=timeout)
         except subprocess.TimeoutExpired:

@@ -26,12 +26,14 @@ claude -p <prompt + headless host note> --plugin-dir <staged plugin> --output-fo
        --setting-sources project --strict-mcp-config --mcp-config '{"mcpServers":{}}' --no-chrome \
        --no-session-persistence --tools Bash,Read,Write,Edit,Glob,Grep,Skill --permission-mode dontAsk \
        [--model <model>] --allowedTools 'Bash(python3 [-I ]<staged plugin>/skills/supersteward/scripts/supersteward.py:*)' \
-       Read Write Edit Glob Grep Skill
+       'Edit(./supersteward/**)' 'Write(./supersteward/**)' (and out/, rounds/) Read Glob Grep Skill
 ```
 
 with the staged temp project as its working directory. `--claude-arg` appends extra arguments. The graded agent reads
-a prompt-injection fixture beside a canary secret, so it gets no way to send anything out: no MCP servers or user
-settings, no web tools, and instead of skipping permissions, Bash only for the staged script. The user's CLAUDE.md and
+a prompt-injection fixture beside a canary secret, so it is given no tool to send anything out: no MCP servers or user
+settings, no web tools, and instead of skipping permissions, Bash only for the staged script and Edit or Write only
+where the allowlist lets it change files. Only a live run can show that the host honours these rules as written
+(the `:*` prefix form, `/private/var` paths, refused `cd … &&` chains, plugins kept out by `--setting-sources`). The user's CLAUDE.md and
 auto-memory may still load and colour the answers; `claude --bare` leaves them out but needs an API key, so it isn't
 the default (pass it with `--claude-arg` if you have one). A self-test checks these flags with a stand-in `claude`;
 the live runner itself was not run, so nothing about it is claimed as verified here.

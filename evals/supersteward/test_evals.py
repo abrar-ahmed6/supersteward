@@ -408,6 +408,10 @@ class HarnessWithFakeRunners(unittest.TestCase):
         allowed = argv[argv.index('--allowedTools') + 1:]
         bash = [a for a in allowed if a.startswith('Bash(')]
         self.assertTrue(bash and all('skills/supersteward/scripts/supersteward.py' in a for a in bash), bash)
+        # Edit and Write only under the allowlist: never bare (which would let it rewrite the script it may run).
+        self.assertFalse({'Edit', 'Write'} & set(allowed), allowed)
+        files = [a for a in allowed if a.startswith(('Edit(', 'Write('))]
+        self.assertTrue(files and all(any(a[a.index('(') + 1:].startswith('./' + w) for w in E.ALLOWLIST) for a in files), files)
 
     def test_cli_exit_codes_and_fake_modes(self):
         with tempfile.TemporaryDirectory() as tmp:
