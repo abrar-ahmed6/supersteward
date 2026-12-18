@@ -42,6 +42,8 @@
   --merged:light-dark(#6042cd,#b796ff);--merged-mark:light-dark(#8e6bd9,#b796ff);--merged-tint:light-dark(rgba(120,94,232,.1),rgba(120,94,232,.14));
   --neutral:var(--ink-2);--neutral-mark:var(--ink-3);--neutral-tint:var(--fill-2);
   --shadow:0 8px 24px rgba(0,0,0,.08),0 2px 6px rgba(0,0,0,.05);
+  /* A tile that rests on the page (Next): a hairline edge, a 1 px light along its top and a 2 px contact shadow. */
+  --shadow-1:0 1px 2px rgba(0,0,0,.06),0 0 0 1px var(--line-soft),inset 0 1px 0 rgba(255,255,255,.7);
   --r-chip:6px;--r:8px;--r-tile:12px;--r-field:16px;--r-note:24px;--r-full:999px;
   --col:16px;--gap:8px;--gut:24px;
   --out:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 7h10v10M7 17 17 7'/%3E%3C/svg%3E");
@@ -53,8 +55,8 @@
 }
 :root[data-theme=light]{color-scheme:light}
 :root[data-theme=dark]{color-scheme:dark}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--shadow:0 8px 24px rgba(0,0,0,.32),0 2px 6px rgba(0,0,0,.2)}}
-:root[data-theme=dark]{--shadow:0 8px 24px rgba(0,0,0,.32),0 2px 6px rgba(0,0,0,.2)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--shadow:0 8px 24px rgba(0,0,0,.32),0 2px 6px rgba(0,0,0,.2);--shadow-1:0 1px 2px rgba(0,0,0,.4),0 0 0 1px var(--line-soft),inset 0 1px 0 rgba(255,255,255,.06)}}
+:root[data-theme=dark]{--shadow:0 8px 24px rgba(0,0,0,.32),0 2px 6px rgba(0,0,0,.2);--shadow-1:0 1px 2px rgba(0,0,0,.4),0 0 0 1px var(--line-soft),inset 0 1px 0 rgba(255,255,255,.06)}
 /* Send's height (set by the page on the three things that use it). Not inherited, so a change restyles only them. */
 @property --bar-h{syntax:"<length>";inherits:false;initial-value:0px}
 *{box-sizing:border-box;min-width:0}
@@ -112,15 +114,16 @@ a.chip:hover{background:var(--fill);color:var(--ink);text-decoration:none}
 .wrap{max-width:768px;margin:0 auto;padding:max(32px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) 32px max(24px,env(safe-area-inset-left))}
 body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 .head h1{margin:0;font:500 30px/36px var(--serif);letter-spacing:-.01em;text-wrap:balance}
-/* One meta row under the title, phones and wide screens alike: the round in words, then when the page last heard from
-   Claude (the exact time on hover); the clock turns green while updates are live. */
+/* One meta row under the title, phones and wide screens alike: when the page last heard from Claude (the exact time on
+   hover); the clock turns green while updates are live. */
 .head .meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:8px 0 0;font-size:13px;line-height:18px;color:var(--ink-3);font-variant-numeric:tabular-nums}
-/* The round: words, not a badge (the owner, round 5: less generic, more intentional). The first thing on the line,
-   "Round" in the second ink, its number alone in the ink at 600, the line's one bold. No fill or dot: a dot means a live
-   state, and a pill reads as a tag. */
-.rd{color:var(--ink-2);font-weight:500;white-space:nowrap}
-.rd > b{color:var(--ink);font-weight:600}
+/* The round: words, not a badge (the owner, round 5: less generic, more intentional; round 6: more prominent). Set
+   above the title in the title's serif, as a kicker: "Round" in the second ink, its number alone in the ink at 600. No
+   fill or dot: a dot means a live state, and a pill reads as a tag. */
+.head .rd{margin:0 0 2px;color:var(--ink-2);font:500 16px/22px var(--serif);text-wrap:balance}
+.rd > b{color:var(--ink);font-weight:600;font-variant-numeric:lining-nums}
 .upd{display:inline-flex;align-items:center;gap:6px}
+.head .meta:not(:has(> :not([hidden]))){display:none}
 .upd > .i{width:14px;height:14px;stroke-width:2.57;color:var(--ink-3)}
 .upd[data-on] > .i{color:var(--good-mark)}
 /* Live updates stopped: the words, and Reconnect beside them (a text button with a 44 px reach on touch). */
@@ -199,24 +202,22 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 code{padding:2px 4px;border-radius:var(--r-chip);background:var(--code-bg);font:400 13px/1 var(--mono);color:var(--ink);white-space:pre-wrap}
 .md a{color:var(--accent-ink);text-decoration:underline 1px color-mix(in srgb,currentColor 40%,transparent);text-underline-offset:3px}
 /* What I heard from you (the owner, round 5: lines of text, boring to read): counts on chips of each colour, then a row
-   for each note: what became of it as a mark and a word in its colour, the topic in bold, its words under it, and Not
-   quite at the end, which starts a correction in the card's note. Rows are told apart by space, never a rule. */
+   for each note: what became of it as a mark, the topic in bold, its words under it, and its word on a chip exactly like
+   the counts (round 6), at the row's end. Compact: a 14 px topic, 13 px words. Rows are told apart by space, never a rule. */
 .md > .h-sum{margin:12px 0 0;padding:0}
 .md > .h-sum li{padding-inline-start:8px}
 .md > .h-sum li + li{margin-top:0}
-.md > ul.heard{display:flex;flex-direction:column;gap:14px;margin:14px 0 0;padding:0;list-style:none}
+.md > ul.heard{display:flex;flex-direction:column;gap:12px;margin:14px 0 0;padding:0;list-style:none}
 .md > ul.heard + p{margin-top:16px}
 .heard > li{display:grid;grid-template-columns:16px minmax(0,1fr) auto;column-gap:12px;align-items:start;margin:0;padding:0}
-.heard > li > svg.g,.heard > li > svg.i{width:16px;height:16px;margin-top:3px;color:var(--tone-mark)}
+.heard > li > svg.g,.heard > li > svg.i{width:16px;height:16px;margin-top:2px;color:var(--tone-mark)}
 .heard > li > svg.i{stroke-width:2}
-.heard .h-c{min-width:0}
-.heard .h-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;margin:0}
-.heard .h-t{color:var(--ink);font-weight:600}
-.heard .h-s{color:var(--tone);font-size:13px;line-height:18px;font-weight:500;white-space:nowrap}
-.heard .h-d{margin:2px 0 0;color:var(--ink-2)}
-.heard .h-fix{align-self:start;margin:-6px -8px 0 0;color:var(--ink-3)}
-@media (hover:hover){.heard > li:hover .h-fix{color:var(--ink-2)}}
-.dec:has(> .dec-body > .note textarea[readonly]) .h-fix{display:none}
+.heard > li > svg{grid-area:1/1}
+.heard .h-t{grid-area:1/2;margin:0;color:var(--ink);font-size:14px;line-height:20px;font-weight:600}
+.heard .h-s{grid-area:1/3;display:inline-flex;align-items:center;height:24px;margin:-2px 0;padding:0 8px;border-radius:var(--r-chip);background:var(--tone-tint);color:var(--tone);font-size:13px;line-height:16px;font-weight:500;white-space:nowrap}
+/* The words run under the chip, the row's whole width, so every row wraps at one measure. */
+.heard .h-d{grid-column:2/4;margin:2px 0 0;color:var(--ink-2);font-size:13px;line-height:18px}
+.heard > li:not(:has(> .h-t)) > .h-d{grid-area:1/2;margin-top:1px}
 .md a:hover{text-decoration-color:currentColor}
 .md a[target]::after{content:"";display:inline-block;width:12px;height:12px;margin-left:2px;vertical-align:-1px;background:currentColor;opacity:.7;-webkit-mask:var(--out) center/contain no-repeat;mask:var(--out) center/contain no-repeat}
 svg.i.out{width:12px;height:12px;stroke-width:3;opacity:.7}
@@ -453,6 +454,9 @@ details.more{margin:8px 0 0}
 .sendbar p{flex:1;display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);align-items:start;margin:0;color:var(--ink-2);font-size:13px;line-height:18px}
 .sendbar p > .g{height:18px}
 .sendbar p b{color:var(--ink);font-weight:600}
+/* The message's first sentence is its headline, in the ink; the rest is on a line of its own under it (the owner, round 6). */
+#barmsg > .m1{color:var(--ink);font-weight:600}
+#barmsg > .m2{display:block;margin-top:2px}
 .send{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 16px 0 12px;border:0;border-radius:var(--r);background:var(--brand);color:#fff;font-size:14px;line-height:20px;font-weight:500;white-space:nowrap;transition:background-color .1s var(--ease)}
 .send .i{stroke-width:2.6}
 .send:hover,.send:active{background:var(--brand-hover)}
@@ -509,19 +513,19 @@ details.more{margin:8px 0 0}
 .w-meta a:hover{color:var(--ink)}
 .w-chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}
 /* A task's own words as rows (the owner, round 4): its icon on the gutter, a small label, then Claude's words. Where it
-   stands has its emphasis back (the owner, round 5): its words in the ink at 500 on a 2 px rule of its status's colour,
-   as in 0.5. Next is not an afterthought: a soft tile, its arrow in the accent, its label and words in the ink. */
+   stands has its emphasis (the owner, round 5), its words in the ink at 500; its icon is a solid seal in its status's
+   colour, the icon in the page's colour, and no rule (round 6: the rule and the icon as one element). Next is not an
+   afterthought: a tile resting on the page (round 6: not grey), its arrow in the accent, its label and words in the ink. */
 .w-body{display:flex;flex-direction:column;gap:12px;margin:12px 0 0}
 .w-row{display:grid;grid-template-columns:16px minmax(0,1fr);column-gap:8px;align-items:start}
 .w-row > .i{width:16px;height:18px;color:var(--ink-3)}
-.w-row[data-tone] > .i{color:var(--tone-mark)}
 .w-lbl{margin:0;color:var(--ink-3);font-size:13px;line-height:18px;font-weight:500}
 .w-c > .md{margin-top:2px;color:var(--ink);font-size:15px}
 .w-sum > .w-c > .md{color:var(--ink-2)}
-.w-note > .w-c{padding-left:10px;border-left:2px solid var(--line-strong)}
-.w-note[data-tone] > .w-c{border-left-color:var(--tone-mark)}
+.w-note > .seal{display:flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:var(--r-chip);background:var(--tone);color:var(--page)}
+.w-note > .seal > .i{width:12px;height:12px;stroke-width:2.5}
 .w-note > .w-c > .md{font-weight:500}
-.w-next{padding:8px 12px;border-radius:var(--r-tile);background:var(--fill-2)}
+.w-next{padding:10px 12px;border-radius:var(--r-tile);background:var(--raised);box-shadow:var(--shadow-1)}
 .w-next > .i{color:var(--accent-ink)}
 .w-next .w-lbl{color:var(--ink);font-weight:600}
 .w-show{display:grid;grid-template-columns:repeat(2,minmax(0,calc(240px*var(--arn))));gap:12px;margin:12px 0 0}
@@ -658,18 +662,21 @@ details.more{margin:8px 0 0}
   .facts > li{grid-template-columns:minmax(0,1fr);row-gap:2px}
   .sendbar{padding:0}
   .sendbar .inner{max-width:none;padding:8px max(16px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));border-top:1px solid var(--line);border-radius:0;background:var(--page);box-shadow:none}
-  /* A send cut short: its actions go on a line of their own under the words and Send, two to a row in equal halves (the owner
-     chose to tidy them; a third or fifth starts the next row). The words' first line is level with Send, the glyph on it; the actions sit far enough under Send that
-     their tap areas never reach it. Otherwise the words and What goes stay beside Send, as on a wider window. */
+  /* A send cut short: its actions go on a line of their own across the bar, under the words and Send, in equal columns:
+     two side by side, three in a row where they fit and one to a row where they don't (the owner, round 6: two and then
+     one looked odd), four or more two to a row. The words' first line is level with Send, the glyph on it; the actions sit
+     far enough under Send that their tap areas never reach it. Otherwise the words and What goes stay beside Send, as on a
+     wider window. */
   .sendbar .inner{--lead:9px}
   .sendbar .inner:has(#baracts > *){display:grid;grid-template-columns:var(--col) minmax(0,1fr) auto;column-gap:var(--gap);align-items:start}
   .sendbar .inner:has(#baracts > *) > p{display:contents}
   .sendbar .inner:has(#baracts > *) > p > .g{grid-area:1/1;margin-top:var(--lead)}
   .sendbar .inner:has(#baracts > *) #barmsg{grid-area:1/2;padding-top:var(--lead)}
-  .sendbar .inner:has(#baracts > *) > p > .acts{grid-area:2/2/3/4;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0 4px}
-  .sendbar .inner:has(#baracts > *) .acts .what{min-width:0;padding:0 12px}
+  .sendbar .inner:has(#baracts > *) > p > .acts{grid-area:2/1/3/4;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0 4px}
+  .sendbar .inner:has(#baracts > *) > p > .acts[data-n="1"]{grid-template-columns:minmax(0,1fr)}
+  .sendbar .inner:has(#baracts > *) > p > .acts[data-n="3"]{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .sendbar .inner:has(#baracts > *) .acts .what{min-width:0;padding:0 8px}
   .sendbar .inner:has(#baracts > *) #send{grid-area:1/3;margin-left:4px}
 }
 @media (max-width:560px) and (pointer:coarse){.sendbar .inner{--lead:13px}}
-/* On a phone, Not quite goes under a note's words, its words in line with them, so the words keep the row's width. */
-@media (max-width:560px){.heard > li{grid-template-columns:16px minmax(0,1fr)}.heard .h-fix{grid-column:2;justify-self:start;margin:-10px 0 -12px -12px}}
+@media (max-width:369px){.sendbar .inner:has(#baracts > *) > p > .acts[data-n="3"]{grid-template-columns:minmax(0,1fr)}}

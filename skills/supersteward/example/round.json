@@ -171,7 +171,7 @@
    "kind": "look",
    "mode": "none",
    "title": "What I heard from you",
-   "line": "From your last notes:\n- [done] **A calm list.** It settles with no bounce.\n- [done] **Dark.** Its own colours now, not inverted ones.\n- [kept] **The fonts.** As they were, as you asked.\n- [later] **The empty list.** It needs a picture; one is drawn for the next round.\n- [answer] **Search.** It stays in the toolbar: under the title there’s no room for it.\n- [ask] **The header.** Did you mean the title bar or the line under it?\n\nTell me if I got any of it wrong.",
+   "line": "From your last notes:\n- [done] **A calm list.** It settles with no bounce.\n- [done] **Dark.** Its own colours now, not inverted ones.\n- [kept] **The fonts.** As they were, as you asked.\n- [later] **The empty list.** It needs a picture; one is drawn for the next round.\n- [answer] **Search.** It stays in the toolbar: under the title there’s no room for it.\n- [ask] **The header.** Did you mean the title bar or the line under it?\n\nGot something wrong? Say so in the note below.",
    "textOnly": "A summary of your notes, for you to correct."
   }
  ]

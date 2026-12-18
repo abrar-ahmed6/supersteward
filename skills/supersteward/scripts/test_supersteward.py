@@ -2626,11 +2626,12 @@ class ExitCodes(Folder):
 
 
 class RoundTitle(unittest.TestCase):
-    """The header's round in words: a number that ends the title, after a space, is bold; nothing else is."""
+    """The header's round in words: a number that ends the title, after a space, is bold and never wraps away from the
+    word before it; nothing else is bold."""
 
     def test_only_a_round_number_after_a_space_is_bold(self):
-        self.assertEqual(H.round_title_html('Round 6'), 'Round <b>6</b>')
-        self.assertEqual(H.round_title_html('A & B 3'), 'A &amp; B <b>3</b>')
+        self.assertEqual(H.round_title_html('Round 6'), 'Round\u00a0<b>6</b>')
+        self.assertEqual(H.round_title_html('A & B 3'), 'A &amp; B\u00a0<b>3</b>')
         for t in ('2026-12-18', 'v0.6', 'Round 3 (fixes)', 'r12', '42'):
             self.assertNotIn('<b>', H.round_title_html(t), t)
 
