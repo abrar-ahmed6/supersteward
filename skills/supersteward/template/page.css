@@ -502,7 +502,7 @@ details.more{margin:8px 0 0}
 .w-note > .w-c{padding-left:10px;border-left:2px solid var(--line-strong)}
 .w-note[data-tone] > .w-c{border-left-color:var(--tone-mark)}
 .w-note > .w-c > .md{font-weight:500}
-.w-next{margin:0 0 0 -12px;padding:8px 12px;border-radius:var(--r-tile);background:var(--fill-2)}
+.w-next{padding:8px 12px;border-radius:var(--r-tile);background:var(--fill-2)}
 .w-next > .i{color:var(--accent-ink)}
 .w-next .w-lbl{color:var(--ink);font-weight:600}
 .w-show{display:grid;grid-template-columns:repeat(2,minmax(0,calc(240px*var(--arn))));gap:12px;margin:12px 0 0}

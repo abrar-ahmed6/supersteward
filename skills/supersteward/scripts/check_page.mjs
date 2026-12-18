@@ -4718,7 +4718,7 @@ async function check() {
           const rows = [...document.querySelectorAll('#view-work .w:not([data-folded])')].filter(vis), out = { rows: rows.length, edge: [], git: [], quiet: true, lines: [] };
           for (const row of rows) {
             const t = firstChar(row.querySelector(':scope > .w-top > .w-title')), g = row.querySelector(':scope > .w-top > svg.g'); if (!t) continue;
-            for (const [k, s, how] of [['quiet line', ':scope > .w-meta', 'i'], ['chips', ':scope > .w-chips', 'b'], ['words', ':scope > .w-body > .w-row', 'i'], ['Details', ':scope > details.more > summary', 'i'], ['time', ':scope > .w-time', 'i']])
+            for (const [k, s, how] of [['quiet line', ':scope > .w-meta', 'i'], ['chips', ':scope > .w-chips', 'b'], ['words', ':scope > .w-body > .w-row:not(.w-next)', 'i'], ['Next’s tile', ':scope > .w-body > .w-next', 'b'], ['Details', ':scope > details.more > summary', 'i'], ['time', ':scope > .w-time', 'i']])
               for (const el of row.querySelectorAll(s)) if (vis(el)) { const x = how === 'b' ? el.getBoundingClientRect().left : ink(el); if (Math.abs(x - t.left) > 0.5) out.edge.push(row.dataset.id + ' ' + k + ' ' + Math.round((x - t.left) * 10) / 10); else out.edge.push(''); }
             if (g && t.left - g.getBoundingClientRect().right < 7.5) out.edge.push(row.dataset.id + ' glyph');
             const gl = row.querySelector(':scope > .w-meta > .w-git');
