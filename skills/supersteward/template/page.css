@@ -212,7 +212,7 @@ code{padding:2px 4px;border-radius:var(--r-chip);background:var(--code-bg);font:
 .heard .h-c{min-width:0}
 .heard .h-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;margin:0}
 .heard .h-t{color:var(--ink);font-weight:600}
-.heard .h-s{color:var(--tone);font-size:12px;line-height:16px;font-weight:500;white-space:nowrap}
+.heard .h-s{color:var(--tone);font-size:13px;line-height:18px;font-weight:500;white-space:nowrap}
 .heard .h-d{margin:2px 0 0;color:var(--ink-2)}
 .heard .h-fix{align-self:start;margin:-6px -8px 0 0;color:var(--ink-3)}
 @media (hover:hover){.heard > li:hover .h-fix{color:var(--ink-2)}}
