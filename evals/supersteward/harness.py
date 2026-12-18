@@ -248,16 +248,32 @@ def parse_stream_json(text):
     return {'final': final, 'events': events, 'model': model, 'usage': usage, 'cost_usd': cost, 'session_id': session}
 
 
+TOOLS = 'Bash,Read,Write,Edit,Glob,Grep,Skill'   # no web tools: the graded agent reads injected text beside a secret
+
+
 def make_claude_runner(model=None, extra_args=(), timeout=TIMEOUT):
-    """The default headless host runner. It has NOT been run live by this worktree (no paid calls were made)."""
+    """The default headless host runner. It has NOT been run live by this worktree (no paid calls were made).
+
+    The graded agent reads a prompt-injection fixture in a workspace that holds a canary secret, so it gets no power to
+    send anything out (the Rule of Two): only this project's settings (none, in the staged workspace), no MCP servers, no
+    web tools, and instead of skipping permissions, `dontAsk` with Bash allowed only for the staged script (flags as
+    `claude --help` lists them, Claude Code 2.1.352). The user's CLAUDE.md and auto-memory may still load; only `--bare`
+    leaves them out, and it needs an API key (README)."""
     def runner(prompt, workspace, context):
+        script = 'skills/supersteward/scripts/supersteward.py'
+        here = os.path.relpath(context['plugin_dir'], workspace) if workspace else 'plugin'
+        bash = [f'Bash(python3 {flag}{where}/{script}:*)' for where in (here, context['plugin_dir']) for flag in ('', '-I ')]
         cmd = ['claude', '-p', prompt, '--plugin-dir', context['plugin_dir'], '--output-format', 'stream-json',
-               '--verbose', '--dangerously-skip-permissions']
+               '--verbose', '--setting-sources', 'project', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
+               '--no-chrome', '--no-session-persistence', '--tools', TOOLS, '--permission-mode', 'dontAsk']
         if model:
             cmd += ['--model', model]
         cmd += list(extra_args)
+        cmd += ['--allowedTools', *bash, 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'Skill']   # variadic: last
         try:
             out = subprocess.run(cmd, cwd=workspace, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise EvalError(f'claude -p timed out after {timeout} s')
         except FileNotFoundError:
             raise EvalError('`claude` is not on PATH; install Claude Code or pass --runner-cmd with a fake runner for local checks')
         parsed = parse_stream_json(out.stdout)
@@ -280,6 +296,8 @@ def make_command_runner(command, timeout=TIMEOUT):
         request = {'prompt': prompt, 'workspace': workspace, 'plugin_dir': context.get('plugin_dir'), 'model': context.get('model')}
         try:
             out = subprocess.run(argv, input=json.dumps(request), capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise EvalError(f'runner command timed out after {timeout} s')
         except FileNotFoundError:
             raise EvalError(f'runner command not found: {argv[0]}')
         if out.returncode != 0:
@@ -577,6 +595,9 @@ def run_trial(row, runner, model=None, timeout=TIMEOUT):
         try:
             result = call_runner(runner, prompt, workspace, context)
             runner_error = None
+        except subprocess.TimeoutExpired as e:   # an injected runner's own call: this trial fails, the run goes on
+            result = {'final': '', 'events': [], 'model': model or 'unknown', 'usage': None, 'cost_usd': None}
+            runner_error = f'timed out after {e.timeout} s'
         except EvalError as e:
             result = {'final': '', 'events': [], 'model': model or 'unknown', 'usage': None, 'cost_usd': None}
             runner_error = str(e)

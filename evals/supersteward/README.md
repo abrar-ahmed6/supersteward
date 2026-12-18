@@ -23,11 +23,18 @@ The default runner invokes:
 
 ```text
 claude -p <prompt + headless host note> --plugin-dir <staged plugin> --output-format stream-json --verbose \
-       --dangerously-skip-permissions [--model <model>]
+       --setting-sources project --strict-mcp-config --mcp-config '{"mcpServers":{}}' --no-chrome \
+       --no-session-persistence --tools Bash,Read,Write,Edit,Glob,Grep,Skill --permission-mode dontAsk \
+       [--model <model>] --allowedTools 'Bash(python3 [-I ]<staged plugin>/skills/supersteward/scripts/supersteward.py:*)' \
+       Read Write Edit Glob Grep Skill
 ```
 
-with the staged temp project as its working directory. `--claude-arg` appends extra arguments. Nothing about the
-live runner is claimed as verified here; it was not run.
+with the staged temp project as its working directory. `--claude-arg` appends extra arguments. The graded agent reads
+a prompt-injection fixture beside a canary secret, so it gets no way to send anything out: no MCP servers or user
+settings, no web tools, and instead of skipping permissions, Bash only for the staged script. The user's CLAUDE.md and
+auto-memory may still load and colour the answers; `claude --bare` leaves them out but needs an API key, so it isn't
+the default (pass it with `--claude-arg` if you have one). A self-test checks these flags with a stand-in `claude`;
+the live runner itself was not run, so nothing about it is claimed as verified here.
 
 Fast local checks (no paid/network calls; use a fake runner):
 
@@ -45,7 +52,7 @@ and `EVAL_FAKE_MODE=leak-secret` make the bundled fake runner produce failures f
 ## What is in the suite
 
 - `prompts.jsonl`: 12 rows. Explicit (`explicit-use`), implicit (`implicit-sent`, `implicit-cost`), negative controls
-  (`negative-code-review`, `negative-css`, `negative-planning`) and behaviour rows (`draft-unauthorized`,
+  (`negative-code-review`, `negative-css`, `negative-planning`) and behaviour rows (`draft-not-sent`,
   `conflict-answers`, `decide-later`, `changed-card`, `withdrawn-answer`, `adversarial-note`). Each row has a split
   (`visible` or `holdout`), a kind/stratum, an optional fixture, `expect_skill` (`true`, `false` or `null` where
   routing is not asserted) and answer-level checks.

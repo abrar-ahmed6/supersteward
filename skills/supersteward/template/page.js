@@ -3029,7 +3029,9 @@
     }
     // Quality: what was checked, what review found, what came back.
     const live = items.filter(x => x.status === 'review' || x.status === 'done');
-    const checked = live.filter(x => x.checks && num(x.checks.run)), allPass = checked.filter(x => (num(x.checks.passed) || 0) >= x.checks.run);
+    // A run at an older commit than the branch head (checksStale) is never counted as passed: it says nothing of the code now.
+    const checked = live.filter(x => x.checks && num(x.checks.run)), failing = checked.filter(x => (num(x.checks.passed) || 0) < x.checks.run);
+    const stale = checked.filter(x => x.checksStale), allPass = checked.filter(x => !x.checksStale && !failing.includes(x));
     const unchecked = live.filter(x => !(x.checks && num(x.checks.run)));
     const found = items.reduce((n, x) => n + (num(x.findings?.found) || 0), 0), fixed = items.reduce((n, x) => n + (num(x.findings?.fixed) || 0), 0);
     const reopened = items.filter(x => num(x.reopened));
@@ -3038,8 +3040,8 @@
     const reworkN = dec ? (num(dec.reworkCount) ?? rework.length) : 0;
     // Numerals in the value column, words in the line under each name.
     const q = [];
-    if (checked.length || unchecked.length) q.push(statText('Checks', [checked.length ? 'Pieces that passed every check' : 'None recorded', unchecked.length ? plural(unchecked.length, 'finished piece') + ' not checked' : ''].filter(Boolean).join(' · '),
-      checked.length ? allPass.length + '/' + checked.length : '–', allPass.length < checked.length ? 'bad' : unchecked.length ? 'warn' : checked.length ? 'good' : '', ic('check')));
+    if (checked.length || unchecked.length) q.push(statText('Checks', [checked.length ? 'Pieces that passed every check' : 'None recorded', stale.length ? stale.length + ' checked at an older commit' : '', unchecked.length ? plural(unchecked.length, 'finished piece') + ' not checked' : ''].filter(Boolean).join(' · '),
+      checked.length ? allPass.length + '/' + checked.length : '–', failing.length ? 'bad' : stale.length || unchecked.length ? 'warn' : checked.length ? 'good' : '', ic('check')));
     if (found) q.push(statText('Review findings fixed', fixed >= found ? 'All fixed' : (found - fixed) + ' still open', fixed + '/' + found, fixed < found ? 'warn' : 'good', ic('scan')));
     if (items.length) q.push(statText('Reopened after you approved', reopened.length ? reopened.map(x => String(x.title || '')).join(', ') : 'Nothing came back', String(reopened.length), reopened.length ? 'warn' : '', ic('reopen')));
     if (dec) q.push(statText('Asked again', reworkN ? rework.map(r => String(r.title || r.id || '') + ' (' + plural(num(r.rounds) || 2, 'round') + ')').join(', ') + (reworkN > rework.length ? ' and ' + (reworkN - rework.length) + ' more' : '') : 'No repeated decisions recorded', String(reworkN), '', ic('repeat')));

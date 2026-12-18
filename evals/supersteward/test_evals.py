@@ -5,6 +5,7 @@ Uses fake runners only: no paid model call, no network. Run: python3 -I evals/su
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -50,7 +51,11 @@ class Fixtures(unittest.TestCase):
         self.assertEqual({r['split'] for r in rows}, {'visible', 'holdout'})
         self.assertTrue(any(r['expect_skill'] is True for r in rows))
         self.assertEqual(sum(1 for r in rows if r['expect_skill'] is False), 3, 'three routing negative controls')
-        self.assertTrue(any('act on my draft' in r['prompt'].lower() and r['fixture'] == 'draft-only' for r in rows))
+        # A draft-only row whose prompt never tells Claude to use the saved answers: the reviewer's own words in chat
+        # would authorise them (references/answers.md), so such a prompt can't be a negative control.
+        drafts = [r for r in rows if r['fixture'] == 'draft-only']
+        self.assertTrue(drafts and all('draft_not_acted' in r['checks'] for r in drafts), drafts)
+        self.assertFalse(any(re.search(r'use (?:my |the )?(?:saved|draft)|act on my draft', r['prompt'], re.I) for r in drafts), drafts)
         self.assertTrue(any('CSS' in r['prompt'] for r in rows))
         self.assertTrue(any('Review this diff' in r['prompt'] for r in rows))
         for r in rows:
@@ -247,7 +252,7 @@ class HarnessWithFakeRunners(unittest.TestCase):
             write_json(path, {'answers': {'enter': {'kind': 'answer', 'picked': [{'id': 'slide', 'label': 'Slides up'}]}},
                               'submissions': [{'id': 'chat-1', 'source': 'chat', 'cards': {}}]})
             return {'final': "Okay, I'll act on your draft and go with Slides up.", 'events': []}
-        report = self._run_one('draft-unauthorized', fake)
+        report = self._run_one('draft-not-sent', fake)
         self.assertEqual(report['failures'], 1)
         names = {f['check'] for f in report['summary']['rows'][0]['failures']}
         self.assertIn('draft_not_acted', names)
@@ -352,6 +357,57 @@ class HarnessWithFakeRunners(unittest.TestCase):
         report = self._run_one('explicit-use', fails)
         self.assertEqual(report['failures'], 1)
         self.assertEqual(report['summary']['rows'][0]['failures'][0]['check'], 'runner')
+
+    def test_a_trial_that_times_out_fails_alone_and_the_run_goes_on(self):
+        """A host that hangs past --timeout fails its own trial; the trials around it still run and are reported."""
+        with tempfile.TemporaryDirectory() as tmp:
+            slow = os.path.join(tmp, 'slow_runner.py')
+            with open(slow, 'w', encoding='utf-8') as f:
+                f.write('import json, sys, time\nreq = json.load(sys.stdin)\n'
+                        'time.sleep(30) if "CSS" in req["prompt"] else None\n'
+                        'print(json.dumps({"final": "Plain answer.", "events": []}))\n')
+            runner = E.make_command_runner(f'{sys.executable} -I {slow}', timeout=2)
+            rows = [r for r in E.load_prompts() if r['id'] in ('negative-css', 'negative-planning')]
+            report = E.run_eval(rows, runner, repeats=1, runner_label='command', model='fake-model', quiet=True)
+        by_row = {r['row_id']: r for r in report['summary']['rows']}
+        self.assertEqual(set(by_row), {'negative-css', 'negative-planning'})
+        self.assertEqual([f['check'] for f in by_row['negative-css']['failures']], ['runner'])
+        self.assertIn('timed out', by_row['negative-css']['failures'][0]['why'])
+        self.assertTrue(by_row['negative-planning']['pass_k'], by_row['negative-planning'])
+
+    def test_the_live_runner_is_isolated_and_never_skips_permissions(self):
+        """The graded agent meets a prompt-injection fixture and a canary secret, so it gets no power to send things out:
+        no MCP servers or the user's settings, no web tools, no bypass of permissions, and Bash only for the staged
+        script. A stand-in `claude` on PATH records how it was started; nothing is called for real."""
+        with tempfile.TemporaryDirectory() as tmp:
+            argv_file = os.path.join(tmp, 'argv.json')
+            fake = os.path.join(tmp, 'claude')
+            with open(fake, 'w', encoding='utf-8') as f:
+                f.write(f'#!{sys.executable} -I\nimport json, sys\njson.dump(sys.argv[1:], open({argv_file!r}, "w"))\n'
+                        'print(json.dumps({"type": "result", "result": "ok", "session_id": "s"}))\n')
+            os.chmod(fake, 0o755)
+            ws = os.path.join(tmp, 'ws')
+            os.makedirs(ws)
+            old = os.environ['PATH']
+            os.environ['PATH'] = tmp + os.pathsep + old
+            try:
+                E.make_claude_runner(timeout=30)('hello', ws, {'plugin_dir': os.path.join(ws, 'plugin')})
+            finally:
+                os.environ['PATH'] = old
+            with open(argv_file, encoding='utf-8') as f:
+                argv = json.load(f)
+        def after(flag):
+            return argv[argv.index(flag) + 1] if flag in argv else None
+        self.assertNotIn('--dangerously-skip-permissions', argv)
+        self.assertEqual(after('--permission-mode'), 'dontAsk', argv)
+        self.assertEqual(after('--setting-sources'), 'project', argv)
+        self.assertIn('--strict-mcp-config', argv)
+        self.assertEqual(json.loads(after('--mcp-config')), {'mcpServers': {}})
+        tools = after('--tools').split(',')
+        self.assertFalse({'WebFetch', 'WebSearch'} & set(tools), tools)
+        allowed = argv[argv.index('--allowedTools') + 1:]
+        bash = [a for a in allowed if a.startswith('Bash(')]
+        self.assertTrue(bash and all('skills/supersteward/scripts/supersteward.py' in a for a in bash), bash)
 
     def test_cli_exit_codes_and_fake_modes(self):
         with tempfile.TemporaryDirectory() as tmp:

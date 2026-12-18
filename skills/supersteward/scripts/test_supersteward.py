@@ -2053,9 +2053,12 @@ class RoundIndex(Folder):
         code, out = self.answered(s1)
         self.assertEqual(code, 0, out)
         idx = self.index()
-        for want in ('# Answered rounds', '## r1 · Round 1', '3 cards', '1 answered', '1 left for later', '1 unanswered',
-                     '**Card A** [a]', 'Picked: X', 'work: list-films', '**Card B** [b]', 'Decide later', '**Card C** [c]', 'No answer'):
+        # Card C has nothing to pick (mode none): with no note it is not "unanswered", it had nothing to decide.
+        for want in ('# Answered rounds', '## r1 · Round 1', '3 cards', '1 answered', '1 left for later', '0 unanswered',
+                     '1 with nothing to decide', '**Card A** [a]', 'Picked: X', 'work: list-films', '**Card B** [b]', 'Decide later',
+                     '**Card C** [c]: Nothing to decide'):
             self.assertIn(want, idx)
+        self.assertNotIn('No answer', idx)
         self.assertNotIn(self.dir, idx)
         first = self.index()
         # Same saved rounds give the same bytes, from answered and from sync; a draft alone never changes the index.
@@ -2605,6 +2608,64 @@ class Costs(Folder):
         code, out = run('cost', self.dir, 'start', '--round', 'r4', '--at', '2026-12-21T09:00Z', '--usage', '100')
         self.assertEqual(code, 0, out)
         self.assertIn('used up (100%)', out)
+
+    def test_k15_a_config_problem_never_stops_cost_logging(self):
+        """Budgets are the only thing cost reads from config.json: a problem elsewhere in it (a link without https)
+        must not block step 0's `cost answered`, and `start` logs the round and says the budgets went unchecked."""
+        path = os.path.join(self.dir, 'config.json')
+        with open(path, encoding='utf-8') as f:
+            cfg = json.load(f)
+        cfg['links'] = [{'label': 'Docs', 'url': 'http://example.com'}]
+        cfg['budgets'] = {'roundHours': 1}
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(cfg, f)
+        code, out = run('cost', self.dir, 'start', '--round', 'r1', '--at', '2026-12-18T09:00Z')
+        self.assertEqual(code, 0, out)
+        self.assertIn("budgets weren't checked", out)
+        self.assertIn('https', out)
+        code, out = run('cost', self.dir, 'answered', '--round', 'r1', '--usage', '50', '--at', '2026-12-18T10:00Z')
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.dir, 'costs.json'), encoding='utf-8') as f:
+            r = json.load(f)['rounds'][0]
+        self.assertEqual((r['round'], r['weeklyUsage'].get('atAnswer')), ('r1', 50))
+
+    def test_k15_shown_money_rounds_like_the_saved_figure(self):
+        r = {'round': 'r1', 'agents': [{'name': 'a', 'price': {'usd': 0.125}}]}
+        self.assertEqual(H.round_record(r, False)['listUsd'], 0.13)
+        with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+            json.dump({'rounds': [r]}, f)
+        self.assertIn('$0.13 at list price', self.ok('cost', self.dir, 'show'))
+
+    def test_k15_a_negative_work_figure_never_crashes_start(self):
+        self.set_budgets(workMinutes=100, workTokens=1000)
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'w1', 'title': 'A fix', 'status': 'working', 'minutes': -5, 'tokens': -10}]}, f)
+        code, out = run('cost', self.dir, 'start', '--round', 'r2', '--at', '2026-12-19T09:00Z')
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('Traceback', out)
+        self.assertNotIn('Work "A fix"', out)
+
+    def test_k15_start_weekly_warning_never_uses_a_past_week(self):
+        """A reading from a week that has ended says nothing about this week: unknown stays unknown."""
+        self.set_budgets()
+        def start(weekly, rid, at):
+            with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+                json.dump({'weekly': weekly, 'rounds': []}, f)
+            code, out = run('cost', self.dir, 'start', '--round', rid, '--at', at)
+            self.assertEqual(code, 0, out)
+            return out
+        # Its reset has passed: a month-old 95% is not this week's.
+        out = start({'percent': 95, 'at': '2026-11-20T09:00Z', 'resetsAt': '2026-11-24T09:00Z'}, 'r2', '2026-12-18T09:00Z')
+        self.assertNotIn("This week's limit", out)
+        # No reset time and more than a week old: it can't be this week's either.
+        out = start({'percent': 95, 'at': '2026-12-01T09:00Z'}, 'r3', '2026-12-18T09:00Z')
+        self.assertNotIn("This week's limit", out)
+        # Read before the week now running began (its reset is ahead, but the reading is older than seven days before it).
+        out = start({'percent': 95, 'at': '2026-12-10T09:00Z', 'resetsAt': '2026-12-23T09:00Z'}, 'r4', '2026-12-18T09:00Z')
+        self.assertNotIn("This week's limit", out)
+        # This week's reading still warns.
+        out = start({'percent': 95, 'at': '2026-12-18T08:00Z', 'resetsAt': '2026-12-23T09:00Z'}, 'r5', '2026-12-18T09:00Z')
+        self.assertIn("This week's limit is nearly used up (95%)", out)
 
     def test_k15_start_warns_for_round_hours_tokens_points_and_work_budgets(self):
         self.set_budgets(roundHours=2, roundTokens=1000, roundPoints=10, workMinutes=100, workTokens=1000)

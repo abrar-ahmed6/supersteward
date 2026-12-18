@@ -226,7 +226,9 @@ def money_arg(text):
 
 
 def money_text(d):
-    return f'${d:.2f}'
+    """Dollars to the cent, half up, as round_record saves them (a float is read by its shortest decimal)."""
+    d = d if isinstance(d, Decimal) else Decimal(str(d))
+    return f'${d.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)}'
 
 
 def read_json(path, what):
@@ -2899,7 +2901,7 @@ def round_index_text(d, costs=None):
         for cid in extra:
             if isinstance(cid, str) and cid not in order:
                 order.append(cid)
-        counts = {'answer': 0, 'later': 0, 'withdrawn': 0, 'conflict': 0, 'note': 0, 'none': 0, 'settled': 0, 'supersedes': 0}
+        counts = {'answer': 0, 'later': 0, 'withdrawn': 0, 'conflict': 0, 'note': 0, 'none': 0, 'info': 0, 'settled': 0, 'supersedes': 0}
         rows = []
         for cid in order:
             a = answers.get(cid) if isinstance(answers.get(cid), dict) else {}
@@ -2912,6 +2914,12 @@ def round_index_text(d, costs=None):
                     work = src['work'].strip()
                     break
             outcome, cat = index_outcome(a)
+            # A card with nothing to pick (mode none): its note is the answer, and without one it had nothing to decide.
+            if (shot.get('mode') or saved.get('mode')) == 'none':
+                if cat == 'note':
+                    outcome, cat = 'Note', 'answer'
+                elif cat == 'none':
+                    outcome, cat = 'Nothing to decide', 'info'
             counts[cat] += 1
             states = []
             if cat == 'withdrawn':
@@ -2936,6 +2944,8 @@ def round_index_text(d, costs=None):
                       f'{counts["withdrawn"]} withdrawn · {counts["conflict"]} two answers · {counts["none"]} unanswered')
         if counts['note']:
             count_line += f' · {counts["note"]} note only'
+        if counts['info']:
+            count_line += f' · {counts["info"]} with nothing to decide'
         if counts['settled']:
             count_line += f' · {counts["settled"]} settled'
         if counts['supersedes']:
@@ -3495,6 +3505,14 @@ def dec_text(d):
     return '0' if s in ('-0', '') else s
 
 
+def fig_dec(v):
+    """A work figure as a Decimal, or None when it can't be one (negative or not finite): no figure, never a crash."""
+    try:
+        return money_dec(v)
+    except ValueError:
+        return None
+
+
 def ratio_level(used, budget):
     """Near budget from 80% of it, Over budget past it, in exact decimal arithmetic."""
     if used is None or budget is None or used <= 0 or budget <= 0:
@@ -3503,7 +3521,7 @@ def ratio_level(used, budget):
     return 'over' if r > 1 else 'near' if r >= MONEY_NEAR else None
 
 
-def budget_warnings(d, cfg, costs, usage_now=None):
+def budget_warnings(d, cfg, costs, usage_now=None, now=None):
     """Plain warnings before a round starts, when a configured budget is near or over, or this week's limit is near
     or used up. Alerts only: nothing here reserves or stops the host's own spend."""
     b = cfg.get('budgets') or {}
@@ -3557,19 +3575,26 @@ def budget_warnings(d, cfg, costs, usage_now=None):
             name = f'Work "{one_line(x.get("title") or x["id"])}"'
             if 'workMinutes' in b and isinstance(x.get('minutes'), (int, float)) and not isinstance(x.get('minutes'), bool):
                 budget = money_dec(b['workMinutes'])
-                used = money_dec(x['minutes'])
+                used = fig_dec(x['minutes'])
                 lvl = ratio_level(used, budget)
                 if lvl:
                     out.append(f'warning: {name} is {lvl} budget on minutes ({fmt_minutes(float(used))} of {fmt_minutes(float(budget))}).')
             if 'workTokens' in b and isinstance(x.get('tokens'), (int, float)) and not isinstance(x.get('tokens'), bool):
                 budget = money_dec(b['workTokens'])
-                used = money_dec(x['tokens'])
+                used = fig_dec(x['tokens'])
                 lvl = ratio_level(used, budget)
                 if lvl:
                     out.append(f'warning: {name} is {lvl} budget on tokens ({fmt_tokens(int(used))} of {fmt_tokens(int(budget))}).')
     # This week's limit: from --usage at this start when given; otherwise the newest dated reading among costs.weekly
-    # (weekly.at) and each round's weeklyUsage (atAnswer/atEnd timed by answered, atStart timed by started).
+    # (weekly.at) and each round's weeklyUsage (atAnswer/atEnd timed by answered, atStart timed by started), counted only
+    # when it was read in the week now running: after the reset that began it (seven days before weekly.resetsAt), or in
+    # the last seven days when no reset is known. An undated reading, or one from a week that has ended, says nothing about
+    # this week (the page hides it too).
     pct = None
+    now = now or dt.datetime.now(dt.timezone.utc)
+    weekly = costs.get('weekly') if isinstance(costs.get('weekly'), dict) else None
+    reset = parse_time(weekly.get('resetsAt')) if weekly else None
+    week_start = (reset - dt.timedelta(days=7)) if reset and reset > now else None if reset else now - dt.timedelta(days=7)
     if usage_now is not None and isinstance(usage_now, (int, float)) and math.isfinite(usage_now):
         try:
             pct = money_dec(usage_now)
@@ -3582,13 +3607,14 @@ def budget_warnings(d, cfg, costs, usage_now=None):
             nonlocal order
             if not (isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)):
                 return
+            if week_start is None or when is None or not (week_start < when <= now):
+                return
             order += 1
             try:
                 readings.append((when.timestamp() if when else None, prio, order, money_dec(val)))
             except ValueError:
                 pass
 
-        weekly = costs.get('weekly') if isinstance(costs.get('weekly'), dict) else None
         if weekly:
             add_reading(weekly.get('percent'), parse_time(weekly.get('at')), 1)
         for r in rounds:
@@ -3598,9 +3624,7 @@ def budget_warnings(d, cfg, costs, usage_now=None):
             for k in ('atAnswer', 'atEnd'):
                 add_reading(usage.get(k), ans_t, 2)
         if readings:
-            dated = [x for x in readings if x[0] is not None]
-            chosen = max(dated, key=lambda x: (x[0], x[1], x[2])) if dated else max(readings, key=lambda x: (x[1], x[2]))
-            pct = chosen[3]
+            pct = max(readings, key=lambda x: (x[0], x[1], x[2]))[3]
     if pct is not None:
         if pct >= 100:
             out.append(f"warning: This week's limit is used up ({dec_text(pct)}%).")
@@ -3740,7 +3764,7 @@ def log_transcripts(a, costs, r):
         log_agent(r, entry)
         logged += 1
         print(f'{entry["id"]}: {len(calls)} calls, {fmt_tokens(entry["tokens"])} new tokens, {fmt_tokens(total["read"])} read again from the cache'
-              + (f', ${entry["price"]["usd"]:.2f} at list price' if 'price' in entry else ''))
+              + (f', {money_text(entry["price"]["usd"])} at list price' if 'price' in entry else ''))
     if not logged:
         die('nothing to log from there', 1)
 
@@ -3748,12 +3772,14 @@ def log_transcripts(a, costs, r):
 def cmd_cost(a):
     d = os.path.abspath(a.dir)
     costs = cost_load(d)
-    cfg = {'budgets': {}}
+    # Budgets are all cost reads from config.json. A problem in it never stops cost logging (step 0 must always land);
+    # `start` says that its budgets weren't checked, and why.
+    cfg, cfg_problem = {'budgets': {}}, ''
     if os.path.exists(os.path.join(d, 'config.json')):
         p = Problems()
         cfg = load_config(d, p)
         if p.errors:
-            die('; '.join(p.errors) + '. Nothing was changed.')
+            cfg, cfg_problem = {'budgets': {}}, '; '.join(p.errors)
     rid = a.round
     if not rid:
         if a.action == 'start':
@@ -3771,7 +3797,7 @@ def cmd_cost(a):
             if f['agents']:
                 parts.append(agents_line(f) + (f', {fmt_minutes(f["minutes"])} agent time' if f['minutes'] is not None else ''))
             if f['listUsd'] is not None:
-                parts.append(f'${f["listUsd"]:.2f} at list price' + (f' ({f["listMissing"]} not priced)' if f['listMissing'] else ''))
+                parts.append(f'{money_text(f["listUsd"])} at list price' + (f' ({f["listMissing"]} not priced)' if f['listMissing'] else ''))
             if f['u0'] is not None:
                 parts.append(f'weekly {f["u0"]:g}%' + (f' → {f["u1"]:g}%' if f['u1'] is not None else ''))
             if f['usd'] is not None:
@@ -3800,7 +3826,9 @@ def cmd_cost(a):
     if a.usage is not None and a.action not in ('start', 'answered'):
         die('--usage goes with start (the weekly limit when the round begins), answered (when the answers arrive) or usage (this week now)')
     if a.action == 'start':
-        warns = budget_warnings(d, cfg, costs, a.usage)
+        warns = budget_warnings(d, cfg, costs, a.usage, parse_time(at))
+        if cfg_problem:
+            warns.insert(0, f"warning: config.json has a problem ({cfg_problem}), so budgets weren't checked. Fix it, then start again to check them.")
         if r is None:
             r = {'round': rid, 'title': a.title or rid, 'started': at, 'agents': []}
             costs['rounds'].append(r)

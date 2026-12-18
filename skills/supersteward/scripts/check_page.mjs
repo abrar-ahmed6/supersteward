@@ -2230,6 +2230,18 @@ async function check() {
     const details = await p.evaluate(() => Object.fromEntries(['old', 'old-failed'].map(id => [id, (document.querySelector(`#view-work .w[data-id="${id}"] > details.more .facts`)?.textContent || '').replace(/\s+/g, ' ').trim()])));
     expect(/Checked at 9f3e2a1; branch has moved on/.test(details.old) && !/Revision 9f3e2a1/.test(details.old), at('Details says the run is stale and at which revision (' + details.old + ')'));
     expect(/Checked at 9f3e2a1; branch has moved on/.test(details['old-failed']) && /1 of 3 checks passed/.test(details['old-failed']), at('Details keeps the failing tally beside the stale line (' + details['old-failed'] + ')'));
+    // Insights' Checks tile counts only runs at the branch head as passed, and says how many are from an older commit.
+    await p.goto(base + '/?stale=1#insights'); await p.waitForTimeout(700);
+    const tile = await p.evaluate(() => { const li = [...document.querySelectorAll('#view-insights .sec[data-k="quality"] .stat')].find(x => /Checks/.test(x.textContent)), v = li && li.querySelector('.stat-v');
+      return { text: li ? li.textContent.replace(/\s+/g, ' ').trim() : '', value: v ? v.textContent.trim() : '', tone: v ? v.dataset.tone || '' : '' }; });
+    expect(tile.value === '1/3' && tile.tone === 'bad' && /2 checked at an older commit/.test(tile.text), at('Insights never counts a stale pass as passed (' + JSON.stringify(tile) + ')'));
+    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work: [work[0], work[1]], totals: { work: 2, rounds: 0 }, weekly: null, budgets: {} } });
+    await p.goto(base + '/?stale=2#insights'); await p.waitForTimeout(700);
+    const tile2 = await p.evaluate(() => { const li = [...document.querySelectorAll('#view-insights .sec[data-k="quality"] .stat')].find(x => /Checks/.test(x.textContent)), v = li && li.querySelector('.stat-v');
+      return { value: v ? v.textContent.trim() : '', tone: v ? v.dataset.tone || '' : '' }; });
+    expect(tile2.value === '1/2' && tile2.tone === 'warn', at('a stale pass with nothing failing is amber, not green (' + JSON.stringify(tile2) + ')'));
+    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: 3, rounds: 0 }, weekly: null, budgets: {} } });
+    await p.goto(base + '/?stale=3#work'); await p.waitForTimeout(900);
     // The same fact in a live record from the db, without a republish.
     const live = piece('live-old', { checks: checks('1111111', 3), checksStale: true });
     await p.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, round: DATA.round.id, updated: new Date(Date.now() + 1000).toISOString(), seq: (PROGRESS.seq || 0) + 1000,
