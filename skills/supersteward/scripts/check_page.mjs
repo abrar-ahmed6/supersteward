@@ -470,7 +470,7 @@ function measure({ tab, scale, radii, phone }) {
       [':scope > .dec-body > .verdicts > .opt[data-v="none"]', 'b'], [':scope > .dec-body > .verdicts > .opt[data-v="later"]', 'b'], [':scope > .dec-body > .verdicts > .v-note', 't'], [':scope > .dec-body > .note > .field', 'b'],
       [':scope > .dec-body > details.more > summary', 'i'], [':scope > .fold .fold-t', 't']]] },
     work: { 'a piece of work': ['#view-work .group', [[':scope > h2 > .st-lbl', 'b'], [':scope > .rows > .w > .w-top > .w-title', 't'], [':scope > .rows > .w > .w-meta', 'i'], [':scope > .rows > .w > .w-chips', 'b'],
-      [':scope > .rows > .w > .w-body > .w-row', 'i'], [':scope > .rows > .w > details.more > summary', 'i'],
+      [':scope > .rows > .w > .w-body > .w-row:not(.w-next)', 'i'], [':scope > .rows > .w > .w-body > .w-next', 'b'], [':scope > .rows > .w > details.more > summary', 'i'],
       [':scope > .rows > .w > .w-time', 'i'], [':scope > .rows > .w > .w-fold .w-title', 't']]] },
   };
   const ink = el => { const g = [...el.querySelectorAll('svg')].find(vis), c = firstChar(el); return Math.min(g ? g.getBoundingClientRect().left : Infinity, c ? c.left : Infinity); };
@@ -1947,10 +1947,11 @@ async function check() {
       expect(reached > 0 && !covered.length && end !== null && end >= 0, at(`Send never covers a decision: ${reached} controls reached by the keyboard each stop above it, and the last clears it by ${end} px at the end of the page` + (covered.length ? ' (covered: ' + [...new Set(covered)].slice(0, 5).join(', ') + ')' : '')));
       // Send's height reaches only what uses it: when Send grows (its line wraps), Review pads by the new height and the
       // page restyles a handful of elements, never the whole page (an inherited variable on the root once restyled all).
-      if (name === 'phone-light' && typeof browser.startTracing === 'function') {
+      if (name === 'phone-light') {
+        const trace = ENGINE === 'chromium' && typeof browser.startTracing === 'function';   // tracing is Chromium's alone
         await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(200);
         const tp = join(out, 'send-grows-trace.json');
-        await browser.startTracing(p, { path: tp, categories: ['devtools.timeline'] });
+        if (trace) await browser.startTracing(p, { path: tp, categories: ['devtools.timeline'] });
         const grew = await p.evaluate(async () => {
           const bar = document.querySelector('#sendbar'), t = bar && bar.querySelector('p span');
           if (!t || bar.hidden) return null;
@@ -1961,8 +1962,8 @@ async function check() {
           t.textContent = was;
           return { h0, h1, pad };
         });
-        await browser.stopTracing();
-        const counts = JSON.parse(readFileSync(tp, 'utf8')).traceEvents.filter(e => e.name === 'UpdateLayoutTree' && e.ph === 'X').map(e => (e.args && (e.args.elementCount ?? (e.args.endData || {}).elementCount)) || 0);
+        if (trace) await browser.stopTracing(); else skipped.add('restyle count, which only Chromium can trace');
+        const counts = !trace ? [] : JSON.parse(readFileSync(tp, 'utf8')).traceEvents.filter(e => e.name === 'UpdateLayoutTree' && e.ph === 'X').map(e => (e.args && (e.args.elementCount ?? (e.args.endData || {}).elementCount)) || 0);
         const most = Math.max(0, ...counts), all = await p.evaluate(() => document.getElementsByTagName('*').length);
         if (grew) expect(grew.h1 > grew.h0 && Math.abs(grew.pad - (grew.h1 + 24)) <= 1 && most <= 20, at(`when Send grows (${grew.h0} to ${grew.h1} px), Review pads by its new height (${grew.pad} px) and the page restyles only what uses it (at most ${most} of ${all} elements at once)`));
         else skipped.add('Send showing, for its height');
