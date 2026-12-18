@@ -510,6 +510,10 @@
       : '<p class="later"><button type="button" class="btn small"' + at + '>' + gl(on ? 'later-on' : 'later') + '<span>' + VERDICT.later + '</span></button><span class="d" id="vl-' + k + '">Keep it open; Claude won’t act on it yet.</span></p>';
   };
   const pickable = c => c.mode !== 'none' && (c.options.length > 0 || c.choices.length > 0);
+  // A verdict card (built from mode "verdict"): finished work, Approve or Needs changes, one tap each. The two cover every
+  // answer, so it offers no None of these and no note as the answer; Decide later stays. Needs changes asks for the note.
+  const CHANGES = 'changes';
+  const noteAsks = (c, s) => (c.approval && s.picks.includes(CHANGES) ? 'What needs to change?' : s.verdict === 'none' && !s.note.trim() ? 'What would work better? (optional)' : c.mode === 'none' ? 'Anything to change?' : 'Add a note');
   // What counts: the moment a film note starts with is no note on its own (N3, noteText with the answer hash below);
   // picks and notes on options that are gone from the card no longer count (R5).
   const optsOf = c => (c.choices.length ? c.choices : c.options);
@@ -623,10 +627,10 @@
       // Claude's suggestion: its own quiet box (never picked for the reviewer): the pick, and why in Claude's message type.
       + (c.pick && c.why ? '<div class="claude"><p class="suggest">' + ICON.sparkle + '<span>Claude suggests <b>' + esc(pickLabel || c.pick) + '</b></span></p><div class="why md">' + md(sentence(c.why)) + '</div></div>' : '')
       // None of these and Decide later, and under them what was chosen, when it goes, and Undo while the card is open.
-      + (pickable(c) ? '<div class="verdicts">' + verdictBtn('none', s, k) + verdictBtn('later', s, k) + '<p class="v-note" hidden></p></div>' : '')
+      + (pickable(c) ? '<div class="verdicts">' + (c.approval ? '' : verdictBtn('none', s, k)) + verdictBtn('later', s, k) + '<p class="v-note" hidden></p></div>' : '')
       + noteBlock(c.key, null, s.note, c.mode === 'none' ? 'Anything to change?' : 'Add a note')
       // A note answers a card that asks for a pick only when the reviewer says so (R1).
-      + (pickable(c) ? '<p class="note-use" hidden><button type="button" class="btn ghost small quiet" data-act="use-note" aria-pressed="false" aria-describedby="t-' + k + '">' + gl('box') + '<span>Use my note as the answer</span></button></p>' : '')
+      + (pickable(c) && !c.approval ? '<p class="note-use" hidden><button type="button" class="btn ghost small quiet" data-act="use-note" aria-pressed="false" aria-describedby="t-' + k + '">' + gl('box') + '<span>Use my note as the answer</span></button></p>' : '')
       + details('c:' + c.key, codeLinks(c.code))
       + '</div></article>';
   };
@@ -1241,7 +1245,8 @@
     $$('[data-act="verdict"]', el).forEach(x => { const on = s.verdict === x.dataset.v; x.disabled = !canEdit(key); x.setAttribute('aria-pressed', on); setGlyph($('.g', x), on ? x.dataset.v + '-on' : x.dataset.v); });
     syncVNote(key);
     const nt = $('.dec-body > .note textarea', el);
-    if (nt && canEdit(key)) nt.placeholder = s.verdict === 'none' && !s.note.trim() ? 'What would work better? (optional)' : (c.mode === 'none' ? 'Anything to change?' : 'Add a note');
+    // On a verdict card its name says it too, so focus taken there by Needs changes is heard as the question.
+    if (nt && canEdit(key)) { nt.placeholder = noteAsks(c, s); if (c.approval) nt.setAttribute('aria-label', nt.placeholder); }
     // A note on a card that asks for a pick: the offer to make it the answer, while nothing is picked (R1). It answers
     // only for the words it was given for: changed elsewhere, it is offered again.
     const nu = $('.note-use', el), nb = nu && $('[data-act="use-note"]', nu);
@@ -1372,7 +1377,7 @@
     $$('.elsewhere', document.getElementById('item-' + key) || document.body).forEach(x => { x.hidden = true; });
   };
   const useNote = key => {
-    const s = get(key), c = itemsById.get(key); if (!c || !canEdit(key) || !pickable(c)) return;
+    const s = get(key), c = itemsById.get(key); if (!c || !canEdit(key) || !pickable(c) || c.approval) return;
     if (noteOk(s)) { s.useNote = false; s.useNoteFor = null; } else { s.useNote = true; s.useNoteFor = textHash(noteText(s.note)); }
     touch(key); showAnswer(key); save(key);
   };
@@ -1382,11 +1387,13 @@
     else s.picks = c.mode === 'one' ? [opt] : [...validPicks(c, s), opt];
     s.verdict = ''; s.useNote = false; s.useNoteFor = null; s.cleared = null;
     touch(key); showAnswer(key); save(key);
+    // Needs changes, one tap: the reviewer is taken to the note, which asks what needs to change.
+    if (c.approval && opt === CHANGES && s.picks.includes(CHANGES)) $('#item-' + CSS.escape(key) + ' > .dec-body > .note textarea')?.focus();
   };
   // None of these, or Decide later: either one stands in for the picks. Pressing it again, or Undo, takes it back, and
   // the picks it cleared come back with it (kept with the answer, so Undo works after a reload too).
   const setVerdict = (key, v) => {
-    const c = itemsById.get(key), s = get(key); if (!c || !pickable(c) || !canEdit(key) || !VERDICT[v]) return;
+    const c = itemsById.get(key), s = get(key); if (!c || !pickable(c) || !canEdit(key) || !VERDICT[v] || (c.approval && v === 'none')) return;
     if (s.verdict === v) { s.verdict = ''; s.picks = s.cleared ? [...s.cleared.picks] : []; s.cleared = null; }
     else { if (!s.verdict) s.cleared = { picks: [...s.picks] }; s.verdict = v; s.picks = []; s.useNote = false; s.useNoteFor = null; }
     touch(key); showAnswer(key); save(key);

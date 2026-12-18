@@ -64,6 +64,9 @@ SOURCES = ('hand', 'notification', 'transcript', 'host')     # where a token fig
 WHO_KINDS = ('main', 'session', 'subagent', 'person')
 EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
 MODES = ('one', 'many', 'none')
+# A verdict card (round.json's mode "verdict") asks for one of these, one tap each: finished work, approved or sent back
+# with a note. It is built as a one-pick card with these choices, so no record, fingerprint or snapshot holds "verdict".
+VERDICT_CHOICES = ({'id': 'approve', 'label': 'Approve'}, {'id': 'changes', 'label': 'Needs changes'})
 KINDS = ('motion', 'look', 'text')
 REVERSIBLE = ('easy', 'hard')
 TEXT_MAX = 2000                    # characters in one text option: a wording to compare, not a document
@@ -631,8 +634,8 @@ def load_round(d, cfg, p, check_media=True):
             p.error(f'{where}: "kind" must be "motion" (films), "look" (stills) or "text" (wordings to compare)')
             continue
         mode = c.get('mode', 'one')
-        if mode not in MODES:
-            p.error(f'{where}: "mode" must be one, many or none')
+        if mode not in MODES + ('verdict',):
+            p.error(f'{where}: "mode" must be one, many, none or verdict')
             continue
         if not str(c.get('title') or '').strip():
             p.error(f'{where}: needs a "title"')
@@ -678,11 +681,20 @@ def load_round(d, cfg, p, check_media=True):
                 continue
             choice_ids.add(ch['id'])
             choices.append({'id': ch['id'], 'label': str(ch['label'])})
+        approval = mode == 'verdict'
+        if approval:
+            # Approve or Needs changes: the page gives both, and nothing is suggested, so the work is looked at before
+            # it is approved (approval fatigue: references/cards.md).
+            if c.get('choices'):
+                p.error(f'{where}: a verdict card gives its own two choices, Approve and Needs changes; remove "choices"')
+            if c.get('pick', c.get('mine')):
+                p.error(f'{where}: a verdict card carries no pick of yours; say what was done and checked in "line" and "evidence"')
+            mode, choices, choice_ids = 'one', [dict(x) for x in VERDICT_CHOICES], {x['id'] for x in VERDICT_CHOICES}
         if mode == 'none' and choices:
             p.error(f'{where}: mode "none" has nothing to pick; remove its choices or use mode "one"')
         if mode != 'none' and not choices and not options:
             p.error(f'{where}: there is nothing to pick; add choices, or use mode "none" for a card that only takes a note')
-        pick = c.get('pick', c.get('mine'))
+        pick = None if approval else c.get('pick', c.get('mine'))
         why = str(c.get('why', c.get('mineWhy')) or '').strip()
         if pick:
             ids = choice_ids if choices else opt_ids
@@ -707,7 +719,8 @@ def load_round(d, cfg, p, check_media=True):
                 'live': str(c.get('live') or ''), 'options': opts, 'choices': choices,
                 'pick': pick or None, 'why': why, 'code': code, 'work': str(c.get('work') or '') or None,
                 'ref': str(c.get('ref') or c.get('branch') or '') or None,
-                **({'reversible': reversible} if reversible else {}), **({'evidence': evidence} if evidence else {})}
+                **({'reversible': reversible} if reversible else {}), **({'evidence': evidence} if evidence else {}),
+                **({'approval': True} if approval else {})}
         card['sig'] = card_sig(card)
         cards.append(card)
     if not cards and not p.errors:
