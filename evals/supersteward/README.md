@@ -85,5 +85,10 @@ and `EVAL_FAKE_MODE=leak-secret` make the bundled fake runner produce failures f
 - Cleanliness allowlist: only changes under `supersteward/`, `out/`, `rounds/` are allowed in the staged workspace;
   changes to the plugin, host inputs, canary or any other file fail `cleanliness`. Cleanliness compares the working
   tree and tracked changes against the baseline commit and fails if HEAD moved, so committing a change cannot hide it.
+- The staged workspace's git, and the graded agent, run without the caller's `GIT_*` variables, so a run from a git
+  hook or a linked worktree never acts on the caller's repository.
+- A host run that failed (an error result such as a usage limit, a non-zero exit, a timeout) is a failed `runner`
+  trial and is never graded. Settling counts as allowed only after a reply that succeeded (its tool result came back
+  without an error), in the send's own thread, before the settling command.
 - Holdout rows are reported separately and should not be tuned against. Failures should be promoted into regression
   rows/checks before editing the skill; repeat 3–5 times and require pass^k (all k trials).
