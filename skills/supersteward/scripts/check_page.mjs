@@ -3490,6 +3490,21 @@ async function check() {
     const d = await look(D);
     expect(d.btn.length > 5 && d.btn.every(x => x.h === 40) && d.nav.every(x => x.w === 44 && x.h === 44), at('with a mouse the viewer keeps its compact buttons (' + JSON.stringify({ h: [...new Set(d.btn.map(x => x.h))], nav: d.nav.map(x => x.w) }) + ')'));
   });
+  // The viewer's speeds keep their short marks (¼× ½× 1×) and are named in words, as a group: Quarter, Half and Full
+  // speed, the one playing pressed.
+  await dbFlow('x-speeds', FRESH_SEED, async ({ open, at }) => {
+    if (!vidCard) return skipped.add('a film card for the viewer’s speeds');
+    const vo = vidCard.options.find(o => o.type === 'video'), P = await open();
+    await openCard(P, vidCard); await P.click(`${tileSel(vidCard, vo)} [data-act="open"]`); await P.waitForTimeout(400);
+    const read = () => P.evaluate(() => { const g = document.querySelector('#viewer .lb-rates');
+      return { group: g && g.getAttribute('role') + ':' + g.getAttribute('aria-label'), rates: [...document.querySelectorAll('#viewer [data-rate]')].map(b => [b.textContent.trim(), b.getAttribute('aria-label'), b.getAttribute('title'), b.getAttribute('aria-pressed')].join('|')), rate: document.querySelector('#viewer video')?.playbackRate }; });
+    const a = await read();
+    expect(a.group === 'group:Speed' && a.rates.join() === '¼×|Quarter speed|Quarter speed|false,½×|Half speed|Half speed|false,1×|Full speed|Full speed|true',
+      at('the speeds are named in words, as a group, with Full speed pressed (' + JSON.stringify(a) + ')'));
+    await P.click('#viewer [data-rate="0.5"]'); await P.waitForTimeout(150);
+    const b = await read();
+    expect(b.rate === 0.5 && b.rates.map(r => r.split('|')[3]).join() === 'false,true,false', at('Half speed plays at half speed and is the one pressed (' + JSON.stringify(b) + ')'));
+  });
   // Earlier rounds, under the decisions: one line per round the reviewer answered (its name, when, whether Claude
   // replied, what was decided), newest first, closed; opened, each card of that round with its outcome. Read-only.
   await dbFlow('v-rounds', FRESH_SEED, async ({ open, at }) => {
