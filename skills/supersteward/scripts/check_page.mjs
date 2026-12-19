@@ -1624,7 +1624,7 @@ async function check() {
           const recS = subS ? await p.evaluate(id => window.__doc('answers', id), DATA.round.id + '--send.' + subS) : null;
           const sentAt = (recS && recS.at) || 0;
           if (shortCardForSeed) expect(msg.includes('[' + shortCardForSeed.id + ']\n  Answered in a note: “ok”'), at('R1: a note the reviewer chose as the answer goes as “Answered in a note”'));
-          const local = await p.evaluate(ms => { const d = new Date(ms); return 'Sent ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }, sentAt);
+          const local = await p.evaluate(ms => { const d = new Date(ms); return 'Sent ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); }, sentAt);     // the reviewer's own clock
           const s1 = await all(), g1 = await glyphsNow();
           expect(s0 === SEEDED.map(() => 'Draft').join(', ') && sentAt > 0 && SEEDED.every(c => recS.entries?.[c.id]) && s1 === SEEDED.map(() => local).join(', ') && await p.locator(`${sel(SEEDED[0])} .fold-s`).isVisible(),
             at('a folded answer says Draft, then Sent with the local time of the send (' + s0 + ' → ' + s1 + ')'));
@@ -1796,7 +1796,7 @@ async function check() {
 
     // The reviewer's own words are never read as Markdown: a folded row's answer is plain text.
     // Only rows that show words count: an empty shell has nothing to format.
-    const foldA = await p.locator('#view-review .fold-a').evaluateAll(xs => xs.filter(x => x.getClientRects().length && x.textContent.trim()).map(x => x.children.length));
+    const foldA = await p.locator('#view-review .fold-a').evaluateAll(xs => xs.filter(x => x.getClientRects().length && x.textContent.trim()).map(x => x.querySelectorAll(':scope > :not(time)').length));     // a round's date is a <time>, not formatting
     if (foldA.length) expect(foldA.every(n => n === 0), at('the reviewer’s answers and notes show as typed, never as Markdown (' + foldA.length + ' folded rows with words)'));
     else skipped.add('folded answer with words on screen for plain text');
 
