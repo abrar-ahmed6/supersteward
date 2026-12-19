@@ -317,10 +317,15 @@
   const startOpen = Object.fromEntries(Object.values(TAB).map(t => [t, device.get('supersteward.details.' + t) === 'open']));
   const detailsState = new Map();    // a Details the reviewer opened or closed on this visit keeps that when Work redraws
   // Its summary, the same everywhere: an icon, a label ("Details", or on Work "Worked 41m"), a hint, a chevron last.
+  // A Details that repeats says whose it is to a screen reader (o.whose: "for <title>"), so a list of the page's
+  // controls never reads the same "Details" ten times.
+  const whose = w => (w ? '<span class="vh"> ' + esc(w) + '</span>' : '');
+  // Two of one title differ by their place on the page, "Details for Header colours (2 of 2)", as two sends in one minute do.
+  const twin = (n, m) => (m > 1 ? ' (' + n + ' of ' + m + ')' : '');
   const details = (id, inner, o = {}) => {
     if (!inner) return '';
     const open = detailsState.has(id) ? detailsState.get(id) : startOpen[tabOf(id)];
-    return '<details class="more" data-id="' + esc(id) + '" data-was="' + (open ? 'open' : 'closed') + '"' + (open ? ' open' : '') + '><summary>' + ic(o.icon || 'code') + '<span>' + (o.label || 'Details') + '</span>'
+    return '<details class="more" data-id="' + esc(id) + '" data-was="' + (open ? 'open' : 'closed') + '"' + (open ? ' open' : '') + '><summary>' + ic(o.icon || 'code') + '<span>' + (o.label || 'Details') + whose(o.whose) + '</span>'
       + (o.hint ? '<span class="hint">' + esc(o.hint) + '</span>' : '') + ICON.chev + '</summary><div class="more-body">' + inner + '</div></details>';
   };
   // A file list the reviewer opened stays open when Work redraws (each minute, or when a newer record arrives).
@@ -660,7 +665,7 @@
     return t === 'Settled' ? 'settled' : t.startsWith('Sent') || t === 'Accepted in chat' ? 'sent' : t === 'Draft' || t === 'Not saved' || t === 'Saving…' ? 'draft' : 'open';
   };
   const card = c => {
-    const s = get(c.key), k = esc(c.key), st = cardState(c);
+    const s = get(c.key), k = esc(c.key), st = cardState(c), same = DATA.cards.filter(d => d.title === c.title);
     const pickLabel = c.pick ? ((c.choices.find(x => x.id === c.pick) || c.options.find(x => x.id === c.pick) || {}).label || '') : '';
     // How easy the decision is to change later, and what Claude's pick rests on: each an icon and its words.
     const meta = [REVERSIBLE[c.reversible] ? '<span class="meta-i">' + ic(c.reversible === 'hard' ? 'lock' : 'undo') + '<span>' + esc(REVERSIBLE[c.reversible]) + '</span></span>' : '',
@@ -692,7 +697,7 @@
       + noteBlock(c.key, null, s.note, c.mode === 'none' ? 'Anything to change?' : 'Add a note')
       // A note answers a card that asks for a pick only when the reviewer says so (R1).
       + (pickable(c) && !c.approval ? '<p class="note-use" hidden><button type="button" class="btn ghost small quiet" data-act="use-note" aria-pressed="false" aria-describedby="t-' + k + '">' + gl('box') + '<span>Use my note as the answer</span></button></p>' : '')
-      + details('c:' + c.key, codeLinks(c.code))
+      + details('c:' + c.key, codeLinks(c.code), { whose: 'for ' + c.title + twin(same.indexOf(c) + 1, same.length) })
       + '</div></article>';
   };
   const views = { review: $('#view-review'), work: $('#view-work'), insights: $('#view-insights') };
@@ -2965,6 +2970,7 @@
   const workRow = (x, ref, b) => {
     const who = x.who || {}, g = x.git || {}, ch = g.changes && typeof g.changes === 'object' ? g.changes : null;
     const upd = when(x.updated), tok = fig(x.tokens), min = fig(x.minutes), ctx = share(x.context), done = x.status === 'done', over = done || x.status === 'dropped';
+    const nth = (ref.nth.get(x.title) || 0) + 1, title = x.title + twin(nth, ref.titles.get(x.title) || 0); ref.nth.set(x.title, nth);
     const ck = x.checks && typeof x.checks === 'object' ? x.checks : null;
     // Being checked or done with no checks recorded says so on the row, plainly, rather than looking finished.
     const unchecked = (x.status === 'review' || done) && !(ck && num(ck.run)), mark = workMark(x);
@@ -3023,7 +3029,7 @@
     const kinds = files.some(f => FILE_KINDS[f.status] || f.gone === true);       // a column of letters only when any is known
     const inner = (props.length ? '<ul class="facts">' + props.map(([i, k, v, t]) => '<li' + (t ? ' data-tone="' + t + '"' : '') + '><span class="k">' + ic(i) + k + '</span><span class="v">' + v + '</span></li>').join('') + '</ul>' : '')
       + codeLinks(x.code)
-      + (files.length ? '<details class="files" data-id="' + esc(x.id) + '"' + (openFiles.has(x.id) ? ' open' : '') + '><summary>' + ic('file') + '<span>' + esc(plural(num(ch.files) || files.length, 'file') + ' changed') + '</span>' + ICON.chev + '</summary><ul class="kids">'
+      + (files.length ? '<details class="files" data-id="' + esc(x.id) + '"' + (openFiles.has(x.id) ? ' open' : '') + '><summary>' + ic('file') + '<span>' + esc(plural(num(ch.files) || files.length, 'file') + ' changed') + whose('in ' + title) + '</span>' + ICON.chev + '</summary><ul class="kids">'
         + files.map(f => '<li>' + (kinds ? fileKind(f) : '') + '<span class="p">' + (https(f.url) ? '<a href="' + esc(f.url) + '" target="_blank" rel="noopener">' + pathHtml(f.path) + ICON.out + '</a>' : pathHtml(f.path)) + '</span>'
           + '<span class="n">' + addDel(num(f.added), num(f.removed)) + '</span></li>').join('')
         + ((num(ch.files) || 0) > files.length ? '<li class="more">' + plural(ch.files - files.length, 'more file') + '</li>' : '') + '</ul></details>' : '');
@@ -3045,7 +3051,7 @@
       + (body ? '<div class="w-body">' + body + '</div>' : '')
       + shown
       // Time worked opens Details; with nothing behind it, it's a plain line.
-      + (inner ? details('w:' + x.id, inner, { label: worked || 'Details', icon: min ? 'clock' : 'list-checks' })
+      + (inner ? details('w:' + x.id, inner, { label: worked || 'Details', icon: min ? 'clock' : 'list-checks', whose: (worked ? 'on ' : 'for ') + title })
         : worked ? '<p class="w-time">' + ic('clock') + '<span>' + worked + '</span></p>' : '')
       + '</li>';
   };
@@ -3053,7 +3059,9 @@
     const rec = progressRec, b = rec.budgets || {}, items = workItems();
     const byTime = (p, q) => (when(q.updated) || 0) - (when(p.updated) || 0);
     const toks = items.map(x => num(x.tokens)), mins = items.map(x => num(x.minutes));
-    const ref = { usualTok: median(toks), usualMin: median(mins) };
+    // Each title counted, so rows that share one are told apart in the order they're drawn.
+    const ref = { usualTok: median(toks), usualMin: median(mins), titles: new Map(), nth: new Map() };
+    items.forEach(x => ref.titles.set(x.title, (ref.titles.get(x.title) || 0) + 1));
     let html = '';
     for (const k of GROUPS) {
       const list = items.filter(x => x.status === k).sort(byTime);
