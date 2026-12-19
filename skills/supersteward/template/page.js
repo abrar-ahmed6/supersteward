@@ -298,20 +298,38 @@
   const sentence = t => { t = String(t || '').trim(); t = t.charAt(0).toUpperCase() + t.slice(1); return /[.!?…]$/.test(t) ? t : t + '.'; };
   // Times are the reviewer's own: their locale's clock (12- or 24-hour) in their time zone. Each carries its exact date,
   // time and zone (`datetime`, and on hover); one that stands alone, outside another control, is a button that shows the
-  // exact time in place and back (stamp(…, true)), and stays so through redraws.
+  // exact time in place and back. `place` names where it sits ('upd', 'w:<id>'…), so only that time turns, even when
+  // another shows the same instant, and it stays turned through redraws; `hid` is a word read before it, not shown.
   const hm = d => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   const sentWhen = ms => { const d = new Date(ms); return d.toDateString() === new Date().toDateString() ? hm(d) : day(ms) + ', ' + hm(d); };
   const exact = ms => new Date(ms).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
   const exactShown = new Set();
-  const stamp = (ms, lead, rel, tap) => {
-    const ex = exact(ms), t = '<time datetime="' + new Date(ms).toISOString() + '" title="' + esc(ex) + '">' + esc(lead + (tap && exactShown.has(ms) ? ex : rel)) + '</time>';
-    return tap ? '<button type="button" class="tm" data-act="exact" data-at="' + ms + '" data-rel="' + esc(lead + rel) + '" data-ex="' + esc(lead + ex) + '">' + t + '</button>' : t;
+  const stamp = (ms, lead, rel, place, hid) => {
+    const key = place ? place + '@' + ms : '', on = !!key && exactShown.has(key), ex = exact(ms);
+    const t = '<time datetime="' + new Date(ms).toISOString() + '" title="' + esc(ex) + '">' + esc(lead + (on ? ex : rel)) + '</time>';
+    return key ? '<button type="button" class="tm" data-act="exact" data-tm="' + esc(key) + '" data-rel="' + esc(lead + rel) + '" data-ex="' + esc(lead + ex) + '"' + (on ? ' data-on' : '') + '>'
+      + (hid ? '<span class="vh">' + esc(hid) + '</span>' : '') + t + '</button>' : t;
   };
-  // A sent time inside a line of words: the line escaped, its time a stamp.
-  const timed = (text, ms, tap) => { const w = sentWhen(ms); return esc(text).replace(esc(w), () => stamp(ms, '', w, tap)); };
+  // A sent time inside a line of words: the line escaped, its time a stamp with the word before it ("Sent 4:05 PM").
+  const timed = (text, ms, place) => {
+    const w = sentWhen(ms), i = text.indexOf(w); if (i < 0) return esc(text);
+    const lead = /(\S+ )?$/.exec(text.slice(0, i))[0];
+    return esc(text.slice(0, i - lead.length)) + stamp(ms, lead, w, place) + esc(text.slice(i + w.length));
+  };
   const toggleExact = b => {
-    const ms = Number(b.dataset.at); if (exactShown.has(ms)) exactShown.delete(ms); else exactShown.add(ms);
-    $$('[data-act="exact"][data-at="' + ms + '"]').forEach(x => { const t = $('time', x); if (t) t.textContent = exactShown.has(ms) ? x.dataset.ex : x.dataset.rel; });
+    const key = b.dataset.tm, on = !exactShown.has(key); if (on) exactShown.add(key); else exactShown.delete(key);
+    $$('[data-act="exact"][data-tm="' + CSS.escape(key) + '"]').forEach(x => { const t = $('time', x); if (t) t.textContent = on ? x.dataset.ex : x.dataset.rel; x.toggleAttribute('data-on', on); });
+    say(on ? b.dataset.ex : b.dataset.rel);      // the button's own words changed under the focus: said, not left silent
+  };
+  // Drawn again in place: what had the keyboard's focus keeps it, found by its time's place, else its action and order.
+  const paint = (el, html) => {
+    if (el.innerHTML === html) return;
+    const ctl = 'button, a, summary, [tabindex]', a = document.activeElement, had = !!a && a !== el && el.contains(a);
+    const at = had ? $$(ctl, el).indexOf(a) : -1, tm = had ? a.dataset.tm || '' : '', act = had ? a.dataset.act || '' : '';
+    el.innerHTML = html;
+    if (!had) return;
+    const xs = $$(ctl, el), same = (tm && xs.find(x => x.dataset.tm === tm)) || (xs[at] && (xs[at].dataset.act || '') === act ? xs[at] : xs.find(x => act && x.dataset.act === act));
+    if (same) same.focus({ preventScroll: true });
   };
   const hash = t => { let h = 5381; for (const ch of String(t)) h = (Math.imul(h, 33) + ch.codePointAt(0)) >>> 0; return h.toString(36); };
 
@@ -1370,8 +1388,8 @@
     const when = sent ? (h.source === 'chat' ? ' Accepted in chat.' : ' Sent ' + sentWhen(h.at) + '.') : heldOf(key) ? ' Held until you choose or check this card.' : ' Included in your next send.';
     const t = s.verdict === 'later' ? 'Left for later.' + when : s.verdict === 'none' ? 'None of these.' + when : '';
     vn.hidden = !t;
-    const html = t ? '<span>' + (sent && h.source !== 'chat' ? timed(t, h.at, true) : esc(t)) + '</span>' + (canEdit(key) ? '<button type="button" class="btn ghost small" data-act="verdict-undo">' + ic('undo') + '<span>Undo</span></button>' : '') : '';
-    if (vn.innerHTML !== html) vn.innerHTML = html;
+    const html = t ? '<span>' + (sent && h.source !== 'chat' ? timed(t, h.at, 'vn:' + key) : esc(t)) + '</span>' + (canEdit(key) ? '<button type="button" class="btn ghost small" data-act="verdict-undo">' + ic('undo') + '<span>Undo</span></button>' : '') : '';
+    paint(vn, html);
   };
   // Claude changed the card after it was answered: what changed, and Keep my answer (when the answer still fits the
   // card). Changing the answer clears it too; a note or a film's moment alone does not.
@@ -2933,7 +2951,7 @@
       const ok = (num(ck.passed) || 0) >= ck.run, ran = when(ck.at);
       const about = [ck.what && 'What ran: ' + ck.what, ck.where && 'Where: ' + ck.where,
         stale ? 'Checked at ' + String(ck.rev || 'an earlier revision') + '; branch has moved on' : ck.rev && 'Revision ' + ck.rev].filter(x => typeof x === 'string').map(esc);
-      if (ran) about.push('Ran ' + stamp(ran, '', ago(ran), true));
+      if (ran) about.push(stamp(ran, 'Ran ', ago(ran), 'ck:' + x.id));
       if (typeof ck.skipped === 'string' && ck.skipped) about.push(esc('Not covered: ' + ck.skipped));
       props.push([ok ? 'check' : 'x', 'Checks', '<span class="ln">' + esc(ok ? 'All ' + ck.run + ' checks passed' : (num(ck.passed) || 0) + ' of ' + ck.run + ' checks passed') + '</span>'
         + about.map(t => '<span class="ln">' + t + '</span>').join('') + (https(ck.url) ? '<span class="ln"><a href="' + esc(ck.url) + '" target="_blank" rel="noopener">The evidence' + ICON.out + '</a></span>' : ''), ok && !stale ? 'good' : ok ? 'warn' : 'bad']);
@@ -2961,7 +2979,7 @@
         + (o.type === 'video' ? '<span class="dur">' + ICON.play + fmtDur(num(o.dur) || 0) + '</span>' : '') + '</button><figcaption class="cap">' + o.label + '</figcaption></figure>').join('') + '</div>' : '';
     const worked = min ? esc('Worked ' + fmtMin(min)) : '', h = hash(x.id), reopen = over && upd && Date.now() - upd > DAY;
     return '<li class="w" id="w-' + h + '" data-id="' + esc(x.id) + '" data-status="' + esc(x.status) + '">'
-      + '<div class="w-top">' + glyph + '<p class="w-title" id="wt-' + h + '">' + esc(x.title) + mark + '</p>' + (upd ? '<span class="w-age"><span class="vh">Updated </span>' + stamp(upd, '', ago(upd), true) + '</span>' : '') + '</div>'
+      + '<div class="w-top">' + glyph + '<p class="w-title" id="wt-' + h + '">' + esc(x.title) + mark + '</p>' + (upd ? '<span class="w-age">' + stamp(upd, '', ago(upd), 'w:' + x.id, 'Updated ') + '</span>' : '') + '</div>'
       + (reopen ? foldUp('work-close', 'w-' + h, 'wt-' + h, true) : '')
       + (meta.length ? '<p class="w-meta">' + meta.join('') + '</p>' : '')
       + (chipRow.length ? '<div class="w-chips">' + chipRow.join('') + '</div>' : '')
@@ -2997,13 +3015,14 @@
     // The live record has room for so many pieces: what it leaves out is said, never silently cut.
     const all = totalOf('work', items.length);
     if (all > items.length) html += '<p class="note-line">Showing ' + items.length + ' of ' + all + ' pieces of work: what isn’t finished, then the latest finished.</p>';
-    // Drawn again in place: what had the keyboard's focus keeps it, found by its row and its place among the row's controls.
+    // Drawn again in place: what had the keyboard's focus keeps it, found by its row and its place among the row's controls
+    // (a time by its place).
     const ctl = 'button, a, summary, [tabindex]', a = document.activeElement, had = a && a !== views.work && views.work.contains(a), row = had ? a.closest('.w') : null;
-    const at = had ? $$(ctl, row || views.work).indexOf(a) : -1, id = row ? row.dataset.id : null, act = had ? a.dataset.act || '' : '';
+    const at = had ? $$(ctl, row || views.work).indexOf(a) : -1, id = row ? row.dataset.id : null, act = had ? a.dataset.act || '' : '', tm = had ? a.dataset.tm || '' : '';
     unwatchSeen(views.work); views.work.innerHTML = html; watchSeen(views.work);
     if (!had) return;
     const now = id === null ? views.work : $('.w[data-id="' + CSS.escape(id) + '"]', views.work), xs = now ? $$(ctl, now) : [];
-    const same = act && (xs[at]?.dataset.act === act ? xs[at] : xs.find(x => x.dataset.act === act)) || (act ? null : xs[at]) || xs[0];
+    const same = (tm && xs.find(x => x.dataset.tm === tm)) || act && (xs[at]?.dataset.act === act ? xs[at] : xs.find(x => x.dataset.act === act)) || (act ? null : xs[at]) || xs[0];
     if (same) same.focus({ preventScroll: true });
   };
 
@@ -3119,7 +3138,7 @@
         // A round that is over with no figure is named: it wasn't free, nobody wrote it down.
         const gone = m.unmarked ? [] : rounds.filter((r, i) => vals[i] === null && !r.current).map(r => r.title || r.id).reverse();
         if (gone.length) say += (say ? ' ' : '') + 'Not recorded for ' + andList(gone) + '.';
-        parts.push(section('measure', m.name, say, rounds.map((r, i) => (vals[i] !== null ? statBar(r.title || r.id, [when(r.started) ? stamp(when(r.started), '', day(when(r.started)), true) : '', m.sized && num(r.asked) ? esc(plural(r.asked, 'decision')) : '', esc(m.note(r))].filter(Boolean).join(', '), vals[i], max, m.fmt(vals[i]), lvs[i], null) : '')).filter(Boolean), '', 'h3', m.icon, spark(vals.slice().reverse())));
+        parts.push(section('measure', m.name, say, rounds.map((r, i) => (vals[i] !== null ? statBar(r.title || r.id, [when(r.started) ? stamp(when(r.started), '', day(when(r.started)), 'rs:' + r.id, 'Started ') : '', m.sized && num(r.asked) ? esc(plural(r.asked, 'decision')) : '', esc(m.note(r))].filter(Boolean).join(', '), vals[i], max, m.fmt(vals[i]), lvs[i], null) : '')).filter(Boolean), '', 'h3', m.icon, spark(vals.slice().reverse())));
       }
       html += '<section class="sec" data-k="moved"><h2>' + ic('trend') + '<span>What moved</span></h2>' + whatMoved(rounds, M)
         + details('i:rounds', parts.join(''), { icon: 'calendar', hint: (allRounds > rounds.length ? rounds.length + ' of ' : '') + plural(allRounds, 'round') + ', measure by measure' }) + '</section>';
@@ -3137,8 +3156,8 @@
       }
       // A reading from before the last reset is last week's: said so, greyed and never marked, apart from this week's.
       const stale = !!resets && resets <= now;
-      const sub = stale ? (read ? 'Last recorded ' + stamp(read, '', day(read), true) + ', before the reset' : 'Recorded before the reset')
-        : [resets ? stamp(resets, 'Resets ', new Date(resets).toLocaleString(undefined, { weekday: 'long', hour: 'numeric', minute: '2-digit' }), true) : '', read ? 'read ' + stamp(read, '', ago(read), true) : ''].filter(Boolean).join(' · ');     // sub: HTML
+      const sub = stale ? (read ? stamp(read, 'Last recorded ', day(read), 'wk-read') + ', before the reset' : 'Recorded before the reset')
+        : [resets ? stamp(resets, 'Resets ', new Date(resets).toLocaleString(undefined, { weekday: 'long', hour: 'numeric', minute: '2-digit' }), 'wk-resets') : '', read ? stamp(read, 'read ', ago(read), 'wk-read') : ''].filter(Boolean).join(' · ');     // sub: HTML
       const lv = stale ? null : wk.percent >= 90 ? ['very', 'Nearly used up'] : wk.percent >= 75 ? ['high', 'Running low'] : null;
       html += section('week', 'This week', say, [statBar('Weekly limit', sub, wk.percent, 100, Math.round(wk.percent) + '%', lv, nowPct, ic('gauge'), stale)],
         nowPct !== null ? esc('The mark is today: day ' + (Math.floor((now - start) / 864e5) + 1) + ' of 7.') : '', 'h2', 'calendar');
@@ -3187,7 +3206,7 @@
       html += section('work', 'Work', '', w, totalOf('work', items.length) > items.length ? 'Counted from ' + items.length + ' of ' + totalOf('work', items.length) + ' pieces: what isn’t finished, then the latest finished.' : '', 'h2', 'layers');
     }
     if (rec.note) html += '<p class="note-line">' + mdLine(rec.note) + '</p>';
-    views.insights.innerHTML = html || '<p class="empty">There are no recorded rounds yet. The numbers show here after Claude logs the first round.</p>';
+    paint(views.insights, html || '<p class="empty">There are no recorded rounds yet. The numbers show here after Claude logs the first round.</p>');
   };
 
   // ---------- at a glance ----------
@@ -3245,7 +3264,7 @@
     // Figures over a day old say so, in words and with the clock in amber: the newest record Claude wrote is that old.
     const upd = when(progressRec.updated), old = !!upd && Date.now() - upd > DAY;
     const lead = old ? (progressLive ? 'Live, not updated since ' : 'Not updated since ') : progressLive ? 'Live, updated ' : 'Updated ';
-    $$('.upd').forEach(el => { el.innerHTML = upd ? ic('clock') + stamp(upd, lead, ago(upd), true) : ''; el.hidden = !upd; el.toggleAttribute('data-on', progressLive); el.toggleAttribute('data-old', old); });
+    $$('.upd').forEach(el => { paint(el, upd ? ic('clock') + stamp(upd, lead, ago(upd), 'upd') : ''); el.hidden = !upd; el.toggleAttribute('data-on', progressLive); el.toggleAttribute('data-old', old); });
   };
   const rerender = () => { if (!views.work.hidden) safely(renderWork); safely(renderSummary); safely(syncFolds); safely(renderBar); DATA.cards.forEach(c => safely(() => syncVNote(c.key))); renderLive(); };     // renderSummary redraws Insights when it shows
   const startProgressLive = () => {

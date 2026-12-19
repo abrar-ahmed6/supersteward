@@ -477,6 +477,8 @@ details.more{margin:8px 0 0}
 .w-top > .g{height:22px}
 .w-title{margin:0;font-size:15px;line-height:22px;font-weight:600}
 .w-age{color:var(--ink-3);font-size:13px;line-height:22px;white-space:nowrap;font-variant-numeric:tabular-nums}
+/* Its exact time, tapped open on a phone, takes the line under the title rather than squeezing the title beside it. */
+@media (max-width:560px){.w-age:has(> .tm[data-on]){grid-column:2/-1;white-space:normal}}
 .w > .fold-up{top:11px}
 @media (pointer:coarse){.w > .fold-up{top:5px}}
 .w-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:4px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
