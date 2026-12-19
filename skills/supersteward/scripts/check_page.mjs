@@ -4484,8 +4484,10 @@ async function check() {
       const w = Object.fromEntries(await words());
       expect(/film/.test(w[o.id] || ''), at('a film that can’t load says so in its place (' + JSON.stringify(w) + ')'));
       expect(all(w0, ([, t]) => !t), at('control: films and pictures that load say nothing (' + JSON.stringify(w0) + ')'));
+      // Full screen, from a film that did load (the one that didn't tries again in place, v-retry).
+      const o2 = c.options.find(x => x.type === 'video' && x !== o) || o;
       await P.route('**/*.{mp4,webm,mov}', r => r.abort());
-      await P.click(`${tileSel(c, o)} [data-act="open"]`); await P.waitForTimeout(900);
+      await P.click(`${tileSel(c, o2)} [data-act="open"]`); await P.waitForTimeout(900);
       const full = await P.evaluate(() => (document.querySelector('#viewer .fail') || {}).textContent || '');
       expect(/film/.test(full), at('a film that can’t load full screen says so there (' + JSON.stringify(full) + ')'));
     });
@@ -4541,6 +4543,7 @@ async function check() {
       const s1 = await look(cs, os), f1 = await look(cf, of);
       for (const [w, x] of [['still', s1], ['film', f1]])
         expect(x && x.failed && /Couldn’t load/.test(x.fail) && /Try again/.test(x.fail) && /Try again/.test(x.name) && x.h >= 44, at('a ' + w + ' that can’t load says so and offers Try again in its place (' + JSON.stringify(x) + ')'));
+      await P.locator(tileSel(cs, os)).scrollIntoViewIfNeeded(); await P.screenshot({ path: join(out, 'v-retry-tile.png') });
       await heard();
       block.delete(os.id); block.delete(of.id);
       await P.locator(tileSel(cs, os) + ' .media').focus(); await P.keyboard.press('Enter'); await P.waitForTimeout(1200);
@@ -4556,7 +4559,7 @@ async function check() {
       await P.click('#viewer .lb-nav.next'); await P.waitForTimeout(900);
       const vs = () => P.evaluate(() => { const f = document.querySelector('#viewer .frame'), b = f && f.querySelector('button'), m = f && f.querySelector('img'), r = b && b.getBoundingClientRect();
         return { fail: ((f && f.querySelector('.fail')) || {}).textContent || '', btn: b ? (b.getAttribute('aria-label') || b.textContent).trim() : '', h: r ? Math.round(Math.min(r.height, r.width)) : 0, loaded: !!m && m.complete && m.naturalWidth > 0 }; });
-      const v1 = await vs(); await heard();
+      const v1 = await vs(); await heard(); await P.screenshot({ path: join(out, 'v-retry-viewer.png') });
       expect(v0 && /Couldn’t load/.test(v1.fail) && /Try again/.test(v1.btn) && v1.h >= 44 && !v1.loaded, at('a still that can’t load full screen offers Try again there (' + JSON.stringify({ v0, v1 }) + ')'));
       await P.click('#viewer .frame button'); await P.waitForTimeout(900);
       const v2 = await vs(), h3 = await heard();
