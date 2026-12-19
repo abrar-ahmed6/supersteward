@@ -812,8 +812,15 @@
   // tab's width to the new one's). Placed again when the tabs change size (fonts loading, a count appearing).
   const tabsEl = $('.tabs'), pill = $('.tabs .pill');
   let pillAt = null;
+  // A row too narrow for every tab scrolls sideways; the tab shown is brought into it (the page itself never moves).
+  const showTab = a => {
+    const L = a.offsetLeft - 4, R = a.offsetLeft + a.offsetWidth + 4, at = tabsEl.scrollLeft, w = tabsEl.clientWidth;
+    const to = L < at ? L : R > at + w ? R - w : at;
+    if (to !== at) tabsEl.scrollTo({ left: Math.max(0, to), behavior: reduce.matches ? 'auto' : 'smooth' });
+  };
   const placePill = slide => {
     const a = $('.tabs a[aria-current="page"]'); if (!a || !pill) return;
+    if (tabsEl.scrollWidth > tabsEl.clientWidth) showTab(a);
     const x = a.offsetLeft, w = a.offsetWidth, from = pillAt;
     if (from && from.x === x && from.w === w) return;
     pillAt = { x, w }; pill.style.width = w + 'px';

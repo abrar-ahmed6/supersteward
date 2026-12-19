@@ -145,10 +145,13 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 .nav{position:sticky;top:env(safe-area-inset-top,0px);z-index:15;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin:16px 0;padding:8px 0}
 .nav::before{content:"";position:absolute;z-index:-1;top:calc(-1 * env(safe-area-inset-top,0px));bottom:0;left:calc(-1 * var(--nav-l,0px));right:calc(-1 * var(--nav-r,0px));background:var(--page);box-shadow:0 1px 0 var(--line),0 4px 12px light-dark(rgba(0,0,0,.06),rgba(0,0,0,.32));opacity:0;transition:opacity .2s var(--ease)}
 .nav[data-stuck]::before{opacity:1}
-/* The tabs: a segmented control whose pill slides to the tab you pick (transform only). */
-.tabs{position:relative;display:flex;gap:4px;width:max-content;max-width:100%;padding:4px;border-radius:var(--r-tile);background:var(--fill-2)}
+/* The tabs: a segmented control whose pill slides to the tab you pick (transform only). Each tab keeps its whole label;
+   on a narrow phone they draw closer (8 px sides at 380 px and less, no icons at 340 and less), and where they still
+   can't all fit the row scrolls sideways, with no scrollbar, and brings the tab shown into view. */
+.tabs{position:relative;display:flex;gap:4px;width:max-content;max-width:100%;padding:4px;border-radius:var(--r-tile);background:var(--fill-2);overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.tabs::-webkit-scrollbar{display:none}
 .tabs .pill{position:absolute;left:0;top:4px;bottom:4px;width:0;border-radius:var(--r);background:light-dark(#ffffff,rgba(255,255,255,.1));box-shadow:0 1px 2px light-dark(rgba(0,0,0,.08),transparent),0 0 0 .5px light-dark(rgba(0,0,0,.12),transparent);transform-origin:0 50%;transition:transform .2s var(--ease);pointer-events:none}
-.tabs a{position:relative;display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 12px;border-radius:var(--r);color:var(--ink-2);font-size:14px;line-height:20px;font-weight:500;text-decoration:none;white-space:nowrap;transition:color .15s var(--ease)}
+.tabs a{position:relative;flex:none;display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 12px;border-radius:var(--r);color:var(--ink-2);font-size:14px;line-height:20px;font-weight:500;text-decoration:none;white-space:nowrap;transition:color .15s var(--ease)}
 .tabs a:hover{color:var(--ink);text-decoration:none}
 .tabs a[aria-current=page]{color:var(--ink)}
 .tabs a .i{color:var(--ink-3);transition:color .15s var(--ease)}
@@ -156,6 +159,8 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 .tabs .n{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:var(--r-full);background:var(--fill-2);color:var(--ink-2);font-size:13px;line-height:16px;font-weight:500;font-variant-numeric:tabular-nums}
 .tabs a[aria-current=page] .n{background:var(--fill-3);color:var(--ink)}
 .tabs .n:empty{display:none}
+@media (max-width:380px){.tabs a{gap:6px;padding:0 8px}}
+@media (max-width:340px){.tabs a .i{display:none}}
 @keyframes view-in{from{opacity:0}}
 .view.fade{animation:view-in .12s linear}
 .empty{margin:0;color:var(--ink-2)}
