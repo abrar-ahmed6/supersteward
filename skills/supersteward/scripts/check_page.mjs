@@ -1146,7 +1146,9 @@ async function check() {
         const box = t.querySelector('.media, .txt'); return { ring: getComputedStyle(box).boxShadow.includes(sel), badge: getComputedStyle(t.querySelector('.tick')).opacity === '1', glyph: t.querySelector('[data-act="pick"] svg.g')?.dataset.s, other: [...t.parentElement.querySelectorAll('.tile:not([data-picked]) [data-act="pick"] svg.g')].map(g => g.dataset.s).join() }; });
       expect(look.ring && look.badge && look.glyph === 'picked' && look.other.split(',').every(x => x === 'pick'), at('a picked option has the accent ring, a check badge and a filled Pick; the others keep an empty ring (' + JSON.stringify(look) + ')'));
       if (signedIn) { await p.waitForTimeout(1000); const w = await lastWrite(p, 'answers', oneCard.key); expect(w && w.data.picks.join() === o2.id && w.data.round === DATA.round.id && w.data.card === oneCard.id, at('the pick saves as {round, card, picks}')); }
-      // None of these: quiet, not a filled button; it stands in for the pick, saves, and Undo brings the pick back.
+      // None of these: quiet, not a filled button; it stands in for the pick, saves, and Undo brings the pick back. The
+      // card folded after its pick (the owner, round 8): its row opens it again.
+      await openCard(p, oneCard);
       const none = p.locator(`${sel(oneCard)} [data-act="verdict"][data-v="none"]`);
       expect(await none.evaluate(b => getComputedStyle(b).backgroundColor === 'rgba(0, 0, 0, 0)' && !b.classList.contains('primary')), at('None of these is a quiet text action, not a filled button'));
       await none.click();
@@ -1225,7 +1227,7 @@ async function check() {
       expect(n1 === 'false,false,true' && n2 === 'false,true,false', at('None of these clears the pick and a pick clears None of these, each in its state (' + n1 + ' / ' + n2 + ')'));
       // The toast's Undo is for None of these only while it stands: after a pick it takes nothing back.
       await p.click('#toast .toast-act'); await p.waitForTimeout(100); const n3 = await states();
-      await p.click(r2); await p.waitForTimeout(100);
+      await openCard(p, textCard); await p.click(r2); await p.waitForTimeout(100);     // a pick folds the card a moment later: its row opens it
       expect(n3 === 'false,true,false' && await states() === 'false,false,false', at('Undo after a later pick leaves the pick alone (' + n3 + ')'));
     }
 
@@ -1432,12 +1434,12 @@ async function check() {
           await openCard(p, textCard);
           await p.click(`${tileSel(textCard, a1)} [data-act="pick"]`); await p.waitForTimeout(1100);
           await other({ note: 'From the other tab' });
-          await p.click(`${tileSel(textCard, a2)} [data-act="pick"]`); await p.waitForTimeout(1100);
+          await openCard(p, textCard); await p.click(`${tileSel(textCard, a2)} [data-act="pick"]`); await p.waitForTimeout(1100);     // the pick folded it: its row opens it
           let w = await lastWrite(p, 'answers', key);
           expect(w && w.data.picks.join() === a2.id && w.data.note === 'From the other tab' && await p.inputValue(noteTa(textCard)) === 'From the other tab',
             at('a pick made here keeps a note another tab saved, and the note shows here (' + JSON.stringify(w && { picks: w.data.picks, note: w.data.note }) + ')'));
           await other({ note: 'From the other tab, and more' });
-          await p.locator(noteTa(textCard)).evaluate(t => { t.focus(); t.setSelectionRange(t.value.length, t.value.length); }); await p.keyboard.type(' plus mine'); await p.waitForTimeout(1100);
+          await openCard(p, textCard); await p.locator(noteTa(textCard)).evaluate(t => { t.focus(); t.setSelectionRange(t.value.length, t.value.length); }); await p.keyboard.type(' plus mine'); await p.waitForTimeout(1100);
           w = await lastWrite(p, 'answers', key);
           const cfShown = await p.locator(`${sel(textCard)} .conflict`).isVisible().catch(() => false), cfText = await p.locator(`${sel(textCard)} .conflict`).textContent().catch(() => '');
           const barH = await barText(p), held = /two different answers/.test(barH) && !(await p.evaluate(() => document.getElementById('whatgoes').textContent)).includes('plus mine');
@@ -2592,7 +2594,8 @@ async function check() {
     await fillNote(p, fix, 'Do not ship'); await p.waitForTimeout(1400);
     const b2 = await barText(p), l2 = await sendLabel(p);
     const two = await p.evaluate(() => ({ acts: [...document.querySelectorAll('#sendbar #baracts .act')].filter(b => !b.hidden && b.getClientRects().length).map(b => [b.textContent.trim(), b.dataset.tier, Math.round((b.querySelector('svg').getBoundingClientRect().left - document.querySelector('#barmsg').getBoundingClientRect().left) * 10) / 10]),
-      what: (b => !b.hidden && !!b.getClientRects().length && b.getBoundingClientRect().top >= document.querySelector('#barmsg').getBoundingClientRect().bottom - 1)(document.querySelector('#what')) }));
+      // Its words under the message's (its 44 px reach overlaps the message's line space by design, as What goes does).
+      what: (b => !b.hidden && !!b.getClientRects().length && b.querySelector('span').getBoundingClientRect().top >= document.querySelector('#barmsg').getBoundingClientRect().bottom - 1)(document.querySelector('#what')) }));
     expect(!two.acts.length && two.what, at('beside It’s there: no other action in the bar, and What’s left under the words (' + JSON.stringify(two) + ')'));
     await p.click('#what'); await p.waitForTimeout(150);
     const nowLines = await p.locator('#whatgoes .now').allTextContents().catch(() => []), drop = ((await p.locator('#whatgoes [data-act="drop-rest"]:visible').textContent().catch(() => '')) || '').trim();
@@ -2754,7 +2757,7 @@ async function check() {
   await dbFlow('p3-what', FRESH_SEED, async ({ open, at }) => {
     const c = oneOf(); if (!c) return skipped.add('one-pick card for What goes');
     const [x1, x2] = optsOf(c), p = await open();
-    const up = async x => { const s = c.choices.length ? `${sel(c)} [data-act="choose"][data-choice="${x.id}"]` : `${tileSel(c, x)} [data-act="pick"]`; await p.locator(s).evaluate(b => { b.scrollIntoView({ block: 'start' }); scrollBy(0, -140); }); await p.click(s); };
+    const up = async x => { await openCard(p, c); const s = c.choices.length ? `${sel(c)} [data-act="choose"][data-choice="${x.id}"]` : `${tileSel(c, x)} [data-act="pick"]`; await p.locator(s).evaluate(b => { b.scrollIntoView({ block: 'start' }); scrollBy(0, -140); }); await p.click(s); };
     await up(x1); await p.waitForTimeout(1300);
     await p.click('#what'); await p.waitForTimeout(150);
     const before = (await p.locator('#whatgoes').textContent()) || '';
@@ -3091,7 +3094,7 @@ async function check() {
       if (!r.ok || !s.ok) return problems.push(at('supersteward.py answered/sync failed: ' + tailOf(r.ok ? s : r)));
       put('progress', 'now', progNow(d)); await P.waitForTimeout(1500);
       const f0 = await foldWord(P, c);
-      await openCard(P, c); await pickIn(P, c, x2); await P.waitForTimeout(1300); await pickIn(P, c, x1); await P.waitForTimeout(1500);
+      await openCard(P, c); await pickIn(P, c, x2); await P.waitForTimeout(1300); await openCard(P, c); await pickIn(P, c, x1); await P.waitForTimeout(1500);
       const f1 = await foldWord(P, c), b1 = await barText(P);
       expect(f0 === 'Settled' && f1 !== 'Settled' && !/^Sent/.test(f1) && /^1 updated answer ready\./.test(b1), at('B9: an answer settled at one revision, changed and changed back, is ready again, never Sent or Settled (' + JSON.stringify({ f0, f1, b1 }) + ')'));
     } finally { rmSync(d, { recursive: true, force: true }); }
@@ -3432,7 +3435,8 @@ async function check() {
     // Each of the bar's actions takes a tap anywhere on its words, top to bottom: the tap area of one wrapped below
     // never covers it.
     // Sampled across the words as well as down them (a 3 × 3 grid inside each); over no actions it checks nothing.
-    await P.click('#what'); await P.waitForTimeout(200);     // What's left open: its Don't send the rest is measured too
+    await P.click('#what'); await P.waitForTimeout(200);     // What's left open: its Don't send the rest, at its end, is measured too
+    await P.evaluate(() => document.querySelector('#whatgoes [data-act="drop-rest"]')?.scrollIntoView({ block: 'nearest' })); await P.waitForTimeout(100);
     const taps = await P.evaluate(() => { const bs = [...document.querySelectorAll('#sendbar #what, #sendbar #baracts .act, #sendbar #whatgoes [data-act="drop-rest"]')].filter(b => !b.hidden && b.getClientRects().length);
       return { n: bs.length, covered: bs.filter(b => { const r = b.getBoundingClientRect(), k = Math.max(2, parseFloat(getComputedStyle(b).borderTopLeftRadius) || 0), xs = [r.left + k, r.left + r.width / 2, r.right - k], ys = [r.top + 1, r.top + r.height / 2, r.bottom - 1];   // inside its rounded corners
         return !xs.every(x => ys.every(y => b.contains(document.elementFromPoint(x, y)))); }).map(b => b.textContent.trim()) }; });
@@ -4050,7 +4054,7 @@ async function check() {
       await P.evaluate(() => { window.__slowTry = 3000; });
       await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);
       if (how === 'round') put('progress', 'now', { ...PROGRESS, round: 'r-next', order: [DATA.round.id, 'r-next'], rounds: [], work: [], updated: new Date(Date.now() + 5000).toISOString(), seq: (PROGRESS.seq || 0) + 60000 });
-      else await pickIn(P, c, x2);
+      else { await openCard(P, c); await pickIn(P, c, x2); }
       await P.waitForTimeout(3500); await idle(P);
       const n = (await log(P)).sent.length - n0, b = await barText(P);
       expect(!n && !/Check Comments/.test(b), at('R6: ' + (how === 'round' ? 'a newer round' : 'another pick') + ' while the attempt is being written stops the post, and nothing is left uncertain (' + JSON.stringify({ posts: n, b }) + ')'));
@@ -4336,7 +4340,16 @@ async function check() {
     expect(!lat && undone === 'false', at('Decide later leaves the card open, and its Undo still takes it back (' + JSON.stringify({ folded: lat, pressed: undone }) + ')'));
     await P.click(`${sel(c2)} [data-act="verdict"][data-v="none"]`); await P.waitForTimeout(1200);
     expect(!(await folded(P, c2)), at('None of these leaves the card open'));
-    await P.click(`${sel(c2)} [data-act="verdict"][data-v="none"]`); await P.waitForTimeout(300);
+    await P.click(`${sel(c2)} [data-act="verdict"][data-v="none"]`); await P.waitForTimeout(200);
+    // A fold that was waiting is over once the reviewer does something else: a pick, then None of these at once, then its
+    // Undo gives the pick back, and the card stays open; a pick, folded at once, and its row opened again stays open.
+    await pickIn(P, c2, firstOf(c2)); await P.click(`${sel(c2)} [data-act="verdict"][data-v="none"]`); await P.click('#toast .toast-act').catch(() => {}); await P.waitForTimeout(1200);
+    const after = { folded: await folded(P, c2), back: await P.locator(pickCtl(c2, firstOf(c2))).getAttribute('aria-checked').catch(() => null) };
+    await openCard(P, c); await pickIn(P, c, x); await P.click(`${sel(c)} .fold-up`); await P.waitForTimeout(150);
+    const foldedNow = await folded(P, c); await openCard(P, c); await P.waitForTimeout(1000);
+    const reopened = await folded(P, c);
+    expect(!after.folded && after.back === 'true' && foldedNow && !reopened, at('a waiting fold never fires after the reviewer did something else on the card, or opened it again (' + JSON.stringify({ after, foldedNow, reopened }) + ')'));
+    await openCard(P, c2); await P.click(`${sel(c2)} [data-act="verdict"][data-v="none"]`); await P.waitForTimeout(300);
     await pickIn(P, c2, firstOf(c2)); await P.fill(noteTa(c2), 'Typing a note right after the pick'); await P.waitForTimeout(1200);
     const typing = { folded: await folded(P, c2), inNote: await P.evaluate(s => document.activeElement === document.querySelector(s), noteTa(c2)) };
     expect(!typing.folded && typing.inNote, at('a card whose note is being typed doesn’t fold by itself (' + JSON.stringify(typing) + ')'));
@@ -4368,6 +4381,7 @@ async function check() {
     expect(!!side && side.vis && side.after && /sent/i.test(side.why) && /stay/i.test(side.why) && side.bg !== side.fill,
       at('Clear all my answers is a quiet control at the end of Review, saying beside it that sent answers stay as they are (' + JSON.stringify(side) + ')'));
     if (!side || !side.vis) return;
+    await P.waitForFunction(() => !document.querySelector('#toast.on'), null, { timeout: 15000 }).catch(() => {});     // Decide later's own Undo has gone
     await ctl.click(); await P.waitForTimeout(250);
     const conf = await P.evaluate(() => { const g = document.querySelector('#view-review .clear-confirm'), a = document.activeElement;
       return g && !g.hidden && g.getClientRects().length ? { text: g.textContent.replace(/\s+/g, ' ').trim(), focus: a && a.dataset.act, yes: !!g.querySelector('[data-act="clear-yes"]'), no: !!g.querySelector('[data-act="clear-no"]') } : null; });
@@ -4381,7 +4395,7 @@ async function check() {
     const blank = d => !!d && !(d.picks || []).length && !d.verdict && !(d.note || '').trim() && !Object.keys(d.notes || {}).length && !d.useNote;
     const docs = cleared.map(c => [c.id, doc('answers', c.key)]), sent1 = doc('answers', sentC.key), word1 = await foldWord(P, sentC);
     const t = ((await P.locator('#toast').textContent().catch(() => '')) || '').trim(), undo = await P.locator('#toast .toast-act').isVisible().catch(() => false);
-    expect(docs.every(([, d]) => blank(d)) && !!sent1 && JSON.stringify([sent1.picks, sent1.rev, sent1.hash]) === JSON.stringify([sent0.picks, sent0.rev, sent0.hash]) && /^Sent /.test(word0) && word1 === word0 && undo && /Undo/.test(t),
+    expect(docs.every(([, d]) => blank(d)) && !!sent1 && JSON.stringify([sent1.picks, sent1.rev, sent1.hash]) === JSON.stringify([sent0.picks, sent0.rev, sent0.hash]) && /^Sent /.test(word0) && word1 === word0 && undo && new RegExp('^Cleared ' + cleared.length + ' answers\\.').test(t),
       at('Clear them saves every answer not yet sent as cleared, leaves the sent answer as it was, and offers Undo (' + JSON.stringify({ docs: docs.map(([id, d]) => [id, d && [d.picks, d.verdict || '', d.note, d.rev]]), sent: [word0, word1], toast: t }) + ')'));
     const Q = await open();
     const seen = await Q.evaluate(([ks, nk]) => ({ checked: ks.flatMap(k => [...document.querySelectorAll('#item-' + k + ' [aria-checked="true"], #item-' + k + ' [data-act="verdict"][aria-pressed="true"]')]).length, note: nk ? (document.querySelector('#item-' + nk + ' > .dec-body > .note textarea') || {}).value : '' }), [cleared.map(c => c.key), none ? none.key : '']);
@@ -4409,10 +4423,11 @@ async function check() {
     await P.click('#what'); await P.waitForTimeout(200);
     const lk = await P.evaluate(() => { const b = document.querySelector('#whatgoes [data-act="drop-rest"]'); if (!b || !b.getClientRects().length) return null;
       const col = v => { const i = document.createElement('i'); i.style.color = v; document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; }, c = getComputedStyle(b), r = b.getBoundingClientRect(), list = document.querySelector('#whatgoes ul');
-      return { t: b.textContent.trim(), tag: b.tagName, bg: c.backgroundColor, quiet: [col('var(--ink-2)'), col('var(--ink-3)')].includes(c.color), h: Math.round(r.height), afterList: !!list && !!(list.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) }; });
-    expect(!!lk && lk.t === 'Don’t send the rest' && lk.tag === 'BUTTON' && (lk.bg === 'rgba(0, 0, 0, 0)' || lk.bg === 'transparent') && lk.quiet && lk.h >= 44 && lk.afterList,
-      at('What’s left ends with a quiet Don’t send the rest: no fill, the second or third ink, 44 px to tap, after the list (' + JSON.stringify(lk) + ')'));
-    await looks(P, 'r9-cut-left', '#sendbar');
+      const box = document.querySelector('#whatgoes').getBoundingClientRect();
+      return { t: b.textContent.trim(), tag: b.tagName, inView: r.top >= box.top - 1 && r.bottom <= box.bottom + 1, bg: c.backgroundColor, quiet: [col('var(--ink-2)'), col('var(--ink-3)')].includes(c.color), h: Math.round(r.height), afterList: !!list && !!(list.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) }; });
+    expect(!!lk && lk.t === 'Don’t send the rest' && lk.tag === 'BUTTON' && lk.inView && (lk.bg === 'rgba(0, 0, 0, 0)' || lk.bg === 'transparent') && lk.quiet && lk.h >= 44 && lk.h <= 48 && lk.afterList,
+      at('What’s left ends with a quiet Don’t send the rest, in view however long the list: on one line, no fill, the second or third ink, 44 px to tap, after the list (' + JSON.stringify(lk) + ')'));
+    await looks(P, 'r9-cut-left', () => P);
     await P.click('#what').catch(() => {}); await P.waitForTimeout(150);
     if (!(await P.locator('#whatgoes').isVisible())) { await P.click('#what'); await P.waitForTimeout(150); }
     const L0 = await log(P), n0 = L0.sent.length + L0.replies.length;
@@ -4440,7 +4455,7 @@ async function check() {
         // Redrawing Work throws (here the date formatting breaks while it shows): Undo pressed there still saves.
         await openCard(p, oneCard);
         await p.click(`${tileSel(oneCard, oneCard.options[0])} [data-act="pick"]`); await p.waitForTimeout(900);
-        await p.click(`${sel(oneCard)} [data-act="verdict"][data-v="none"]`); await p.waitForTimeout(900);
+        await openCard(p, oneCard); await p.click(`${sel(oneCard)} [data-act="verdict"][data-v="none"]`); await p.waitForTimeout(900);
         await p.evaluate(() => { location.hash = '#work'; }); await p.waitForTimeout(300);
         await p.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, updated: new Date(Date.now() + 9000).toISOString(), seq: (PROGRESS.seq || 0) + 9000, weekly: { percent: 41, at: new Date().toISOString(), resetsAt: new Date(Date.now() + 3 * DAY).toISOString() } });
         await p.waitForTimeout(400);
@@ -5359,7 +5374,8 @@ async function check() {
         const lift = await liftOf(media + ':hover');
         await p.mouse.move(5, 5);
         // A picked picture keeps its ring under the pointer (this throwaway page picks one first).
-        if (!still) { await p.click('[data-r9=press]'); await p.waitForTimeout(300); }
+        // The pick folds its card a moment later (the owner, round 8): its row opens it again.
+        if (!still) { await p.click('[data-r9=press]'); await p.waitForTimeout(900); await p.evaluate(() => document.querySelector('#view-review > .dec[data-folded] > .fold button')?.click()); await p.waitForTimeout(300); }
         const pk = '#view-review .tile[data-picked] .media';
         if (!still && await p.locator(pk).count()) {
           await p.locator(pk).first().scrollIntoViewIfNeeded(); const pb = await p.locator(pk).first().boundingBox();

@@ -705,10 +705,14 @@
   };
   const spySoon = () => { if (!spyAt) spyAt = requestAnimationFrame(spy); };
   addEventListener('scroll', spySoon, { passive: true }); addEventListener('resize', spySoon, { passive: true });
+  // Clear all my answers, at the end of Review: a quiet control, its confirm drawn by the page (see clearAll).
+  const CLEAR_HTML = '<div class="clear-all" hidden><p class="clear-row"><button type="button" class="btn ghost small quiet" data-act="clear-all" aria-expanded="false" aria-controls="clear-confirm" aria-describedby="clear-why">' + ic('x') + '<span>Clear all my answers</span></button>'
+    + '<span id="clear-why" class="clear-why">Answers you’ve sent, or started to send, stay as they are.</span></p>'
+    + '<div id="clear-confirm" class="clear-confirm" role="group" aria-labelledby="clear-q" hidden><p id="clear-q"></p><div class="row"><button type="button" class="btn small" data-act="clear-yes">Clear them</button><button type="button" class="btn ghost small" data-act="clear-no">Keep them</button></div></div></div>';
   const renderItems = () => {
     unwatchSeen(views.review);
     // Who can read the answers is said before anything is written (T8).
-    views.review.innerHTML = DATA.cards.length ? '<p class="audience">' + ic('user') + '<span>People who can open this page can read your saved answers.</span></p>' + DATA.cards.map(card).join('')
+    views.review.innerHTML = DATA.cards.length ? '<p class="audience">' + ic('user') + '<span>People who can open this page can read your saved answers.</span></p>' + DATA.cards.map(card).join('') + CLEAR_HTML
       : '<div class="empty"><h2>Nothing to decide yet</h2><p>When Claude adds decisions, open this page again to see them.</p></div>';     // the top line says there are none (E2)
     $$('#view-review .new').forEach(m => { m.hidden = true; });       // shown once the saved answers say the card has none
     watchSeen(views.review);
@@ -1056,12 +1060,14 @@
     setTimeout(tick, 2000);
   };
   const timers = dict(), writing = dict(), again = dict(), retry = dict(), checks = dict(), failedAt = dict();
+  const foldSoon = dict();           // a one-pick card's fold after its pick, waiting (see foldAfterPick): any later change, fold or opening cancels it
   // This visit holds a change the db hasn't confirmed: its answer isn't the one the db last gave or took.
   const pending = key => bodySig(get(key)) !== bodySig(has(base, key) ? base[key] : blank());
   // Saving…, Saved and Not saved, under each note of the card: shown, not announced (the bar says what didn't save).
   const setState = (key, text) => $$('.note[data-item="' + CSS.escape(key) + '"] .state').forEach(el => { el.textContent = text; });
   // A change: the answer's revision moves past what this visit and the db hold, and it saves a moment later.
   const save = key => {
+    clearTimeout(foldSoon[key]);
     const s = get(key);
     // An answer always says which card it answered (contract §3): the card as shown when it got its first words.
     if (!(s.seen && s.seen.sig) && (s.picks.length || s.verdict || s.note.trim() || Object.values(s.notes).some(t => typeof t === 'string' && t.trim()))) s.seen = snapOf(itemsById.get(key));
@@ -1261,7 +1267,10 @@
     if (act === 'use-note') return useNote(key);
     if (act === 'keep') return keepAnswer(key);
     if (act === 'conflict') return settleConflict(key, b.dataset.field || 'picks', b.dataset.side, b.dataset.sub);
-    if (act === 'bar-drop') return settleSend('drop');
+    if (act === 'clear-all') return off ? undefined : openClear();
+    if (act === 'clear-no') return closeClear(true);
+    if (act === 'clear-yes') return clearAll();
+    if (act === 'drop-rest') return settleSend('drop');
     if (act === 'bar-there') return settleSend('there');
     if (act === 'bar-retry') { for (const k of unsaved) { clearTimeout(retry[k]); retry[k] = 0; flush(k); } return; }
     if (act === 'bar-show') { const k = [...unsaved][0]; return k && goTo(k); }
@@ -1441,6 +1450,7 @@
     else s.picks = c.mode === 'one' ? [opt] : [...validPicks(c, s), opt];
     s.verdict = ''; s.useNote = false; s.useNoteFor = null; s.cleared = null;
     touch(key); showAnswer(key); save(key);
+    if (c.mode === 'one' && s.picks.includes(opt)) foldAfterPick(key, opt);
   };
   // None of these, or Decide later: either one stands in for the picks. Pressing it again, or Undo, takes it back, and
   // the picks it cleared come back with it (kept with the answer, so Undo works after a reload too).
@@ -1461,6 +1471,53 @@
     touch(key); showAnswer(key); save(key);
     $('[data-act="verdict"][data-v="' + was + '"]', el || document.body)?.focus({ preventScroll: true });
     say(was === 'later' ? 'Decide later taken back.' : 'None of these taken back.');
+  };
+  // Clear all my answers (the owner, round 8): every answer not yet sent (picks, None of these, Decide later, notes),
+  // after a confirm the page draws itself, through the same save as an un-pick, so the db and other devices agree. A
+  // card whose answer was sent, or is in a send still going (it may be in Comments), or that holds two answers to
+  // choose between, is left as it is. Undo gives back each cleared answer the reviewer hasn't answered again since.
+  const hasWords = t => !!noteText(t);
+  const clearKeys = () => {
+    const rec = recovering(), going = new Set(rec ? rec.left.map(([cid]) => cid) : []);
+    return DATA.cards.filter(c => { const s = get(c.key); return canEdit(c.key) && !going.has(c.id) && !headsOf(c.id).length && !s.conflict && !headsSplit(c.key)
+      && (s.picks.length > 0 || !!s.verdict || hasWords(s.note) || Object.values(s.notes).some(hasWords)); }).map(c => c.key);
+  };
+  const clearQ = n => 'Clear your answers on ' + plural(n, 'card') + '? Answers you’ve sent stay as they are.';
+  const syncClear = () => {
+    const box = $('.clear-all', views.review); if (!box) return;
+    const keys = clearKeys(), b = $('[data-act="clear-all"]', box), cf = $('.clear-confirm', box);
+    box.hidden = viewOnly || !canWrite || !ready;
+    b.setAttribute('aria-disabled', String(!keys.length || !!sending));
+    if (!cf.hidden) { if (!keys.length || sending) closeClear(cf.contains(document.activeElement)); else $('#clear-q').textContent = clearQ(keys.length); }
+  };
+  const openClear = () => {
+    const box = $('.clear-all', views.review), keys = clearKeys(); if (!box || !keys.length) return;
+    $('#clear-q').textContent = clearQ(keys.length); $('.clear-confirm', box).hidden = false;
+    $('[data-act="clear-all"]', box).setAttribute('aria-expanded', 'true'); $('[data-act="clear-no"]', box).focus();     // the safe choice first
+  };
+  const closeClear = back => {
+    const box = $('.clear-all', views.review); if (!box) return;
+    $('.clear-confirm', box).hidden = true; const b = $('[data-act="clear-all"]', box); b.setAttribute('aria-expanded', 'false'); if (back) b.focus();
+  };
+  document.addEventListener('keydown', ev => { const cf = $('.clear-confirm'); if (ev.key === 'Escape' && cf && !cf.hidden && cf.contains(document.activeElement)) closeClear(true); });
+  const clearAll = () => {
+    const keys = clearKeys(); closeClear(true); if (!keys.length) return;
+    const was = new Map(keys.map(k => { const s = get(k); return [k, JSON.parse(JSON.stringify({ picks: s.picks, verdict: s.verdict || '', note: s.note || '', notes: s.notes, useNote: !!s.useNote, useNoteFor: s.useNoteFor || null, cleared: s.cleared || null }))]; }));
+    for (const k of keys) {
+      const s = get(k); s.picks = []; s.verdict = ''; s.note = ''; s.notes = dict(); s.useNote = false; s.useNoteFor = null; s.cleared = null;
+      touch(k); showCard(k); save(k);
+    }
+    toast('Cleared ' + plural(keys.length, 'answer') + '.', () => undoClear(was));
+  };
+  const undoClear = was => {
+    let n = 0;
+    for (const [k, v] of was) {
+      const s = get(k);
+      if (!canEdit(k) || s.picks.length || s.verdict || hasWords(s.note) || Object.values(s.notes).some(hasWords)) continue;     // answered again since: that newer answer stays
+      s.picks = [...v.picks]; s.verdict = v.verdict; s.note = v.note; s.notes = toDict(v.notes); s.useNote = v.useNote; s.useNoteFor = v.useNoteFor; s.cleared = v.cleared;
+      touch(k); showCard(k); save(k); n++;
+    }
+    say(n ? (n === 1 ? 'One answer is back.' : n + ' answers are back.') : 'Nothing to give back: you answered those cards again.');
   };
   document.addEventListener('input', ev => {
     const ta = ev.target.closest('.note textarea'); if (!ta) return;
@@ -1547,6 +1604,7 @@
   const anchorOff = (el, on) => { if (on) gliding.add(el); else gliding.delete(el); document.documentElement.toggleAttribute('data-glide', gliding.size > 0); };
   const setFold = (el, on) => {
     const c = itemsById.get(el.dataset.item); if (!c) return;
+    clearTimeout(foldSoon[c.key]);      // folded or opened meanwhile, by the reviewer or by moving on: a waiting fold is over
     const fold = $('.fold', el), body = $('.dec-body', el), run = glides.get(el), was = el.hasAttribute('data-folded');
     if (run && was === on) { if (on) syncFold(c.key); return; }      // already gliding there
     const r = was !== on && (glyphsMove || run) && !reduce.matches && typeof el.animate === 'function' ? el.getBoundingClientRect() : null;
@@ -1598,6 +1656,22 @@
     setFold(el, false); enter(el.dataset.item);
     $$('textarea', el).forEach(grow);
     $('.dec-body h2', el).focus({ preventScroll: true });
+  };
+  // A one-pick card folds to its row a moment after the pick (the owner, round 8: it shouldn't wait for them to move on):
+  // long enough to see the tick, at once with Reduce Motion. Only while that pick still stands and the card can fold,
+  // and never while something is being written in it (a note typed, dictated or improved) or it is open in the viewer.
+  // Focus that was on the card goes to its folded row, never to nothing; focus the reviewer moved elsewhere stays.
+  const foldAfterPick = (key, opt) => {
+    clearTimeout(foldSoon[key]);
+    foldSoon[key] = setTimeout(() => {
+      delete foldSoon[key];
+      const c = itemsById.get(key), el = document.getElementById('item-' + key), s = get(key), a = document.activeElement;
+      if (!c || !el || el.hasAttribute('data-folded') || !foldable(c) || cur || s.picks.length !== 1 || s.picks[0] !== opt) return;
+      if ((a && el.contains(a) && a.matches('textarea, input')) || (busy && !!micTa && el.contains(micTa)) || [...runs.keys()].some(b => el.contains(b)) || $$('.tidy', el).some(p => !p.hidden)) return;
+      const had = !a || a === document.body || el.contains(a);
+      keepPlace(() => setFold(el, true));
+      if (had) $('.fold button', el).focus({ preventScroll: true });
+    }, reduce.matches ? 0 : 600);
   };
   // The card the reviewer works in: where they click, or where keyboard focus goes. Moving to another card folds the
   // answered ones left behind.
@@ -2199,7 +2273,7 @@
   const WHY_OFF = { no_session: 'Claude isn’t connected. Ask Claude in chat to use your saved answers.', writers_only: 'Only editors of this page can send answers to Claude.', off: 'Comments aren’t available here.',
     no_lease: 'This page can’t make sure answers are sent only once here, so it doesn’t send. Ask Claude in chat to use your saved answers.' };
   let sayTimer = 0, actsHtml = '', barPrimary = 'send';
-  const ACT_LOOK = { 'bar-there': [2, 'check'], 'bar-retry': [2, 'repeat'], 'bar-drop': [3, 'x'], 'bar-show': [3, 'scan'] };
+  const ACT_LOOK = { 'bar-there': [2, 'check'], 'bar-retry': [2, 'repeat'], 'bar-show': [3, 'scan'] };
   const announce = msg => { barSay.textContent = msg; clearTimeout(sayTimer); sayTimer = setTimeout(() => { barSay.textContent = ''; }, 10000); };
   // The bar says only what it knows (C5, S2, S7). Send stays in the Tab order when it can't send, with its reason beside
   // it (E16, E17). What Send did, and a change that didn't save, is also said to screen readers from a status outside
@@ -2218,22 +2292,22 @@
     else if (sending) {
       g = 'draft'; label = 'Sending…';
       msg = sending === 'checking' ? 'Checking for changes from other devices…' : sending === 'waiting' ? 'Waiting for another tab to finish sending…'
-        : sending === 'confirming' ? 'Noting that it’s there…' : sending === 'dropping' ? 'Dropping the rest…'
+        : sending === 'confirming' ? 'Noting that it’s there…' : sending === 'dropping' ? 'Noting that the rest won’t be sent…'
         : sendTotal > 1 ? 'Sending part ' + Math.min(sendPart + 1, sendTotal) + ' of ' + sendTotal + '…' : 'Sending…';
     }
     else if (!verified) { msg = slowLoad ? 'Your saved answers haven’t loaded yet. Send waits for them.' : 'Loading your saved answers…'; loud = false; }
     else if (rec) {
       // A send that started and isn't finished comes first. A part that may have posted is never posted again on its
-      // own: the reviewer checks Comments, then says it's there, posts it, or drops it. Once an answer in it changed
-      // here, or Claude changed a card in it, its old words never post again.
+      // own: the reviewer checks Comments, then says it's there or posts it. The bar offers only the way forward (the
+      // owner, round 8: no one would send like that); not sending the rest is a quiet link at the end of What's left.
+      // Once an answer in it changed here, or Claude changed a card in it, its old words never post again.
       const head = rec.done ? rec.done + ' of ' + rec.total + ' parts sent.' : '', moved = rec.changed ? ' ' + (rec.changed === 1 ? 'One answer has' : rec.changed + ' answers have') + ' changed since.' : '';
       g = rec.done ? 'sent' : 'waiting'; what = 'What’s left';
       if (rec.unsure) {
         msg = (rec.done ? head + ' Couldn’t confirm part ' + (rec.k + 1) + ': check' : 'Couldn’t confirm delivery. Check') + ' Comments before trying again.';
         if (rec.stale) label = 'It’s there'; else { label = 'Post it'; acts.push(['bar-there', 'It’s there']); }
-        acts.push(['bar-drop', rec.done ? 'Drop the rest' : 'Drop it']);
-      } else if (rec.stale) { msg = head + (moved || (rec.moved ? ' Claude changed a card in it since.' : ' An answer in it isn’t the one it holds any more.')); label = leftNow(rec).length ? 'Send as it is now' : 'Send to Claude'; if (label !== 'Send as it is now' && why) msg = [head, why].filter(Boolean).join(' '); acts.push(['bar-drop', 'Drop the rest']); }
-      else { msg = head + ' ' + (sendErrorFor === rec.sub && sendError ? sendError : 'The rest hasn’t gone yet.'); label = 'Send the rest'; acts.push(['bar-drop', 'Drop the rest']); }
+      } else if (rec.stale) { msg = head + (moved || (rec.moved ? ' Claude changed a card in it since.' : ' An answer in it isn’t the one it holds any more.')); label = leftNow(rec).length ? 'Send as it is now' : 'Send to Claude'; if (label !== 'Send as it is now' && why) msg = [head, why].filter(Boolean).join(' '); }
+      else { msg = head + ' ' + (sendErrorFor === rec.sub && sendError ? sendError : 'The rest hasn’t gone yet.'); label = 'Send the rest'; }
       can = label === 'It’s there' ? leases : avail && label !== 'Send to Claude';
       if (!leases) { acts = []; msg = head ? head + ' This page can’t finish it safely: ask Claude in chat to use your saved answers.' : WHY_OFF.no_lease; }
     }
@@ -2270,21 +2344,22 @@
     if (what && whatLabel.textContent !== what) whatLabel.textContent = what;
     if (whatBtn.hidden) { if (!whatBox.hidden) closeWhat(); } else renderWhat();
     // Each action looks like what it does (the owner, round 7): one that settles something (It's there, Retry) is
-    // outlined, with its icon; one that gives up or only looks (Drop the rest, Show) is quiet, words and an icon on no
-    // fill. Send is the only filled button. The ones about the send come first; Retry and Show, about a change that
+    // outlined, with its icon; one that only looks (Show) is quiet, words and an icon on no fill. Send is the only
+    // filled button. The ones about the send come first; Retry and Show, about a change that
     // didn't save, keep together after them (on a row of their own when both are there). Outlined first in each.
     const btn = ([a, t]) => '<button type="button" class="act" data-tier="' + ACT_LOOK[a][0] + '" data-act="' + a + '">' + ic(ACT_LOOK[a][1]) + '<span>' + esc(t) + '</span></button>';
     const grp = xs => (xs.length ? '<span class="grp">' + xs.sort((x, y) => ACT_LOOK[x[0]][0] - ACT_LOOK[y[0]][0]).map(btn).join('') + '</span>' : '');
     const SAVE = ['bar-retry', 'bar-show'];
     const ah = show ? grp(acts.filter(x => !SAVE.includes(x[0]))) + grp(acts.filter(x => SAVE.includes(x[0]))) : '';
     if (ah !== actsHtml) {
-      // An action that goes (Retry that worked, a Drop done) leaves focus on Send, never on nothing (E2).
+      // An action that goes (Retry that worked, It's there done) leaves focus on Send, never on nothing (E2).
       const f = document.activeElement && barActs.contains(document.activeElement) ? document.activeElement.dataset.act : '';
       actsHtml = ah; barActs.innerHTML = ah;
       if (f) { const b = $('[data-act="' + f + '"]', barActs); if (b) b.focus(); else if (!sendBtn.hidden) sendBtn.focus(); }
     }
     bar.hidden = !!bar.dataset.away || !DATA.cards.length || !show;
     if (!barWatch) barHeight();
+    safely(syncClear);
   };
   // The page knows how tall Send is (--bar-h): Review pads its end by that, anything scrolled to (a control the
   // keyboard reaches) stops above it, and a toast sits above it, so Send never covers a decision. Measured again
@@ -2312,7 +2387,9 @@
     if (whatBox.hidden) return;
     const rec = recovering();
     let html = '';
-    if (rec) html = whatItems(rec.left.map(([cid, e]) => [cid, e, nowOf(cid, e)])) + '<p>' + (rec.total - rec.done) + ' of ' + plural(rec.total, 'part') + ' still to go.</p>';
+    // Under what's left, not sending it: a quiet link, out of the bar's way (the owner, round 8). It posts nothing.
+    if (rec) html = whatItems(rec.left.map(([cid, e]) => [cid, e, nowOf(cid, e)])) + '<p>' + (rec.total - rec.done) + ' of ' + plural(rec.total, 'part') + ' still to go.</p>'
+      + (leases && !sending ? '<p class="drop-rest"><button type="button" data-act="drop-rest">' + (rec.done ? 'Don’t send the rest' : 'Don’t send it') + '</button></p>' : '');
     else {
       const list = outgoing().map(k => [itemsById.get(k).id, entryFor(k)]); if (!list.length) return closeWhat();
       const parts = messages(list, nextSub).length;
@@ -2481,7 +2558,7 @@
       safely(() => afterLoad(joinDocs(docs, tick), false));
       const rec = docs.find(d => String(d.id) === PRE + sub);
       if (!rec) return halt('Couldn’t read this send back, so ' + rests() + '. Try again.', sub);
-      if (asKept(rec.data) !== f.raw) return halt('The record of this send isn’t what this page wrote, so ' + rests() + '. Drop the rest, then send again.', sub);
+      if (asKept(rec.data) !== f.raw) return halt('The record of this send isn’t what this page wrote, so ' + rests() + '. Under What’s left, choose Don’t send the rest, then send again.', sub);
       if (f.drop) return;
       if (confirmed(f, i)) { sendPart = doneOf(f); continue; }
       if (uncertain(f, i) && o.repost !== i) return;
@@ -2606,8 +2683,8 @@
     } catch (e) { oddStop(e); }
     finally { letGo(lease); sending = ''; renderBar(); renderSummary(); syncFolds(); DATA.cards.forEach(c => safely(() => syncVNote(c.key))); checkSend(); }
   };
-  // Drop the rest, and It's there: under the lease, from the send's records read fresh. A part confirmed meanwhile is
-  // never dropped (a drop covers only parts without a confirmation); It's there confirms the part the reviewer found.
+  // Don't send the rest (a drop), and It's there: under the lease, from the send's records read fresh. A part confirmed
+  // meanwhile is never dropped (a drop covers only parts without a confirmation); It's there confirms the part found.
   const settleSend = async how => {
     const rec = recovering(); if (!rec || sending || (how === 'there' && !rec.unsure)) return;
     const back = !document.activeElement || document.activeElement === document.body || bar.contains(document.activeElement);
@@ -2615,20 +2692,20 @@
     let lease = '', msg = '', did = false;
     try {
       lease = await takeLease();
-      if (lease !== 'held') { msg = how === 'drop' ? 'Couldn’t drop it yet. Try again.' : 'Couldn’t note that yet. Try again.'; return; }
+      if (lease !== 'held') { msg = 'Couldn’t note that yet. Try again.'; return; }
       sending = how === 'drop' ? 'dropping' : 'confirming'; renderBar();
       try { (await within(store.roundAnswers(ROUND.id, true), 8000)).forEach(d => takeDoc(d.id, d.data)); }
-      catch (e) { msg = how === 'drop' ? 'Couldn’t drop it yet. Try again.' : 'Couldn’t note that yet. Try again.'; return; }
+      catch (e) { msg = 'Couldn’t note that yet. Try again.'; return; }
       const f = fam.get(rec.sub), visit = newVisit();
       if (firstLeft(f) < 0) { msg = 'That send had already gone in full.'; return; }
       if (f.drop) return;
       if (how === 'drop') {
         const d = { kind: 'drop', v: 3, round: ROUND.id, send: rec.sub, by: visit, at: Date.now() };
-        try { await within(store.put(PRE + rec.sub + '.drop', d), 8000); } catch (e) { msg = 'Couldn’t drop it yet. Try again.'; return; }
+        try { await within(store.put(PRE + rec.sub + '.drop', d), 8000); } catch (e) { msg = 'Couldn’t note that yet. Try again.'; return; }
         takeDoc(PRE + rec.sub + '.drop', d); did = true;
         // Ready only where nothing in it is held back; the bar says what waits (D1).
         const free = Object.keys(f.rec.entries).every(cid => !byId.has(cid) || !heldOf(byId.get(cid).key)) && outgoing().length > 0;
-        msg = (doneOf(f) ? 'Dropped the rest of that send.' : 'Dropped that send.') + (free ? ' Your answers as they are now are ready to send.' : '');
+        msg = (doneOf(f) ? 'The rest won’t be sent.' : 'Those answers won’t be sent.') + (free ? ' Your answers as they are now are ready to send.' : '');
       } else {
         if (confirmed(f, rec.k)) return;
         const id = PRE + rec.sub + '.' + rec.k + '.ok.' + visit, ok = { kind: 'ok', v: 3, round: ROUND.id, send: rec.sub, part: rec.k, by: visit, at: Date.now(), thread: null, reviewer: true };
