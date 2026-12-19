@@ -38,19 +38,28 @@
       {
        "path": "src/list/CardList.tsx",
        "added": 96,
-       "removed": 18
+       "removed": 18,
+       "status": "modified"
       },
       {
        "path": "src/list/motion.ts",
        "added": 40,
-       "removed": 4
+       "removed": 4,
+       "status": "modified"
       },
       {
        "path": "src/list/CardList.test.tsx",
        "added": 12,
-       "removed": 0
+       "removed": 0,
+       "status": "added"
       }
-     ]
+     ],
+     "statuses": {
+      "added": 1,
+      "modified": 2,
+      "deleted": 0,
+      "renamed": 0
+     }
     }
    },
    "started": "2026-12-04T09:20+00:00",
@@ -107,15 +116,25 @@
       {
        "path": "src/theme/colors.ts",
        "added": 27,
-       "removed": 9
+       "removed": 9,
+       "status": "modified"
       },
       {
        "path": "src/theme/colors.test.ts",
        "added": 4,
-       "removed": 0
+       "removed": 0,
+       "status": "modified"
       }
-     ]
-    }
+     ],
+     "statuses": {
+      "added": 0,
+      "modified": 2,
+      "deleted": 0,
+      "renamed": 0
+     }
+    },
+    "head": "4c1e9b2a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a",
+    "lastCommit": "2026-12-04T11:10+00:00"
    },
    "started": "2026-12-04T09:30+00:00",
    "updated": "2026-12-04T11:10+00:00",
@@ -173,30 +192,44 @@
       {
        "path": "src/sync/merge.ts",
        "added": 220,
-       "removed": 140
+       "removed": 140,
+       "status": "modified"
       },
       {
        "path": "src/sync/queue.ts",
        "added": 96,
-       "removed": 31
+       "removed": 31,
+       "status": "added"
       },
       {
        "path": "src/sync/clock.ts",
        "added": 40,
-       "removed": 0
+       "removed": 0,
+       "status": "renamed",
+       "from": "src/sync/time.ts"
       },
       {
        "path": "src/sync/merge.test.ts",
        "added": 48,
-       "removed": 10
+       "removed": 10,
+       "status": "modified"
       },
       {
        "path": "src/sync/queue.test.ts",
        "added": 8,
-       "removed": 6
+       "removed": 6,
+       "status": "added"
       }
-     ]
-    }
+     ],
+     "statuses": {
+      "added": 2,
+      "modified": 3,
+      "deleted": 0,
+      "renamed": 1
+     }
+    },
+    "head": "9f3e2a1b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b",
+    "lastCommit": "2026-12-04T08:00+00:00"
    },
    "started": "2026-12-02T08:40+00:00",
    "updated": "2026-12-04T08:00+00:00",
@@ -256,20 +289,31 @@
       {
        "path": "src/list/Empty.tsx",
        "added": 41,
-       "removed": 0
+       "removed": 0,
+       "status": "added"
       },
       {
        "path": "assets/empty-list.svg",
        "added": 12,
-       "removed": 0
+       "removed": 0,
+       "status": "added"
       },
       {
        "path": "src/list/CardList.tsx",
        "added": 5,
-       "removed": 4
+       "removed": 4,
+       "status": "modified"
       }
-     ]
-    }
+     ],
+     "statuses": {
+      "added": 2,
+      "modified": 1,
+      "deleted": 0,
+      "renamed": 0
+     }
+    },
+    "head": "7d20c4ec8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c",
+    "lastCommit": "2026-12-04T10:20+00:00"
    },
    "started": "2026-12-04T09:40+00:00",
    "updated": "2026-12-04T10:20+00:00",
