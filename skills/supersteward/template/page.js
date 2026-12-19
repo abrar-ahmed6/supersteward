@@ -2755,6 +2755,7 @@
       if (f) { const b = $('[data-act="' + f + '"]', barActs); if (b) b.focus(); else if (!sendBtn.hidden) sendBtn.focus(); }
     }
     bar.hidden = !!bar.dataset.away || !DATA.cards.length || !show;
+    const skip = $('.skip'); if (skip && skip.hidden !== (bar.hidden || sendBtn.hidden)) skip.hidden = bar.hidden || sendBtn.hidden;     // Skip to Send, only where Send is
     if (!barWatch) barHeight();
     safely(syncClear);
   };

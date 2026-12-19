@@ -562,7 +562,9 @@ details.more{margin:8px 0 0}
 .skip{position:fixed;top:max(8px,env(safe-area-inset-top));left:max(16px,env(safe-area-inset-left));z-index:30;display:inline-flex;align-items:center;height:36px;padding:0 12px;border-radius:var(--r);background:var(--primary);color:var(--on-primary);font-size:14px;line-height:20px;font-weight:500;white-space:nowrap;box-shadow:var(--shadow)}
 .skip:hover{text-decoration:none}
 .skip:not(:focus){width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);box-shadow:none}
-body:has(#sendbar[hidden]) .skip,body:has(#send[hidden]) .skip{display:none}
+/* Not there while Send isn't: the page sets hidden (renderBar). A body:has() here, beside the bar's own :has() rules,
+   made every change to the bar's words restyle the whole page's glyphs and paragraphs. */
+.skip[hidden]{display:none}
 .sendbar{position:fixed;left:0;right:0;bottom:0;z-index:20;padding:8px max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));pointer-events:none}
 .sendbar .inner{pointer-events:auto;display:flex;flex-wrap:wrap;align-items:center;gap:12px;max-width:720px;margin:0 auto;padding:8px 8px 8px 16px;background:var(--raised);border-radius:var(--r-float);box-shadow:var(--shadow),inset 0 0 0 1px var(--line)}
 .sendbar p{flex:1;display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);align-items:start;margin:0;color:var(--ink-2);font-size:13px;line-height:18px}
