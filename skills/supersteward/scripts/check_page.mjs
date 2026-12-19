@@ -2299,7 +2299,7 @@ async function check() {
     const head = '4c1e9b2' + 'd'.repeat(33), older = '9f3e2a1' + 'e'.repeat(33);
     const checks = (rev, more) => ({ run: 3, passed: 3, what: 'Unit tests', where: 'Node 22', rev, at: day(0.05), ...more });
     const piece = (id, git, more) => ({ id, title: 'Piece ' + id, status: 'review', updated: day(0.01), git: { branch: 'feat/' + id, exists: true, ...git }, ...more });
-    const work = [piece('c', { head, lastCommit: new Date(Date.now() - 2 * 3600e3).toISOString() }, { checks: checks('4c1e9b2'), checksAt: 'head' }),
+    const work = [piece('c', { head, ahead: 1, lastCommit: new Date(Date.now() - 2 * 3600e3).toISOString() }, { checks: checks('4c1e9b2'), checksAt: 'head' }),
       piece('s', { head, lastCommit: day(0.2) }, { checks: checks(older), checksStale: true }),
       piece('n', {}, { checks: checks('release build') })];
     serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: 3, rounds: 0 }, weekly: null, budgets: {} } });
@@ -2319,6 +2319,12 @@ async function check() {
     expect(/At the latest commit 4c1e9b2/.test((c.Checks || {}).v || '') && !/Revision/.test((c.Checks || {}).v || ''), at('checks at the latest commit say so (' + JSON.stringify(c.Checks) + ')'));
     expect(/Checked at 9f3e2a1; branch has moved on/.test((s.Checks || {}).v || '') && !(s.Checks || {}).v.includes(older), at('a long run id reads short in Details (' + JSON.stringify(s.Checks) + ')'));
     expect(/Revision release build/.test((n.Checks || {}).v || ''), at('a run named in words stays in words (' + JSON.stringify(n.Checks) + ')'));
+    // Each property row carries its own icon: two rows with one glyph tell nothing apart.
+    const twins = await p.evaluate(() => [...document.querySelectorAll('#view-work .w > details.more .facts')].flatMap(f => {
+      const ids = [...f.querySelectorAll(':scope > li > .k use')].map(u => u.getAttribute('href'));
+      return ids.filter((h, i) => ids.indexOf(h) !== i);
+    }));
+    expect(!twins.length, at('no two property rows share an icon (' + JSON.stringify(twins) + ')'));
     const chip = await p.evaluate(() => (document.querySelector('#view-work .w[data-id="s"] > .w-chips .chip.checks')?.textContent || '').replace(/\s+/g, ' ').trim());
     expect(chip === 'Checked at 9f3e2a1; branch has moved on', at('a long run id reads short on the chip (' + JSON.stringify(chip) + ')'));
     // Copy puts the whole id on the clipboard and says so.
@@ -2329,10 +2335,28 @@ async function check() {
     // Where the clipboard is refused, the whole id is shown selected, to copy by hand: never a false "Copied".
     await p.waitForFunction(() => !document.querySelector('#toast').classList.contains('on'), null, { timeout: 10000 }).catch(() => {});
     await p.waitForTimeout(300);
-    await p.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('no clipboard here'); } } }));
+    // The narrowest phone: the whole id shown in place never squeezes Copy or pushes its label out of the button.
+    const size = p.viewportSize(); await p.setViewportSize({ width: 320, height: size.height }); await p.waitForTimeout(200);
+    const copyBox = () => p.evaluate(() => {
+      const b = document.querySelector('#view-work .w[data-id="c"] [data-act="copy-commit"]'), r = b.getBoundingClientRect(), v = b.closest('.v').getBoundingClientRect();
+      const kids = [...b.children].map(k => k.getBoundingClientRect());
+      return { w: Math.round(r.width), fits: b.scrollWidth <= b.clientWidth + 1 && kids.every(k => k.left >= r.left - 1 && k.right <= r.right + 1) && r.right <= v.right + 1 };
+    });
+    const wide = await copyBox();
+    // Where the clipboard is refused but the page may copy its own selection, it does, and says so.
+    await p.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('no clipboard here'); } } }); document.execCommand = c => c === 'copy' && (window.__exec = String(getSelection()), true); });
+    await p.click('#view-work .w[data-id="c"] [data-act="copy-commit"]'); await p.waitForTimeout(300);
+    const exec = await p.evaluate(() => ({ copied: window.__exec || null, toast: (document.querySelector('#toast')?.textContent || '').trim() }));
+    expect(exec.copied === head && /^Copied/.test(exec.toast), at('a refused clipboard copies the selected id itself where it can (' + JSON.stringify(exec) + ')'));
+    await p.waitForFunction(() => !document.querySelector('#toast').classList.contains('on'), null, { timeout: 10000 }).catch(() => {});
+    await p.waitForTimeout(300);
+    await p.evaluate(() => { document.execCommand = () => false; });
     await p.click('#view-work .w[data-id="c"] [data-act="copy-commit"]'); await p.waitForTimeout(300);
     const hand = await p.evaluate(() => ({ sel: String(getSelection()), toast: (document.querySelector('#toast')?.textContent || '').trim() }));
     expect(hand.sel === head && !/^Copied/.test(hand.toast) && /select/i.test(hand.toast), at('a refused clipboard selects the whole id instead (' + JSON.stringify(hand) + ')'));
+    const narrow = await copyBox();
+    expect(narrow.fits && narrow.w >= wide.w, at('Copy keeps its width and its label beside the whole id at 320 px (' + JSON.stringify({ wide, narrow }) + ')'));
+    await p.setViewportSize(size); await p.waitForTimeout(200);
     expect(!(await sideways(p)), at('the commit row fits at phone width'));
     await p.screenshot({ path: join(out, 'k-commit.png'), fullPage: true });
   });
