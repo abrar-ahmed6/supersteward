@@ -278,9 +278,11 @@
   const say = t => { if (!sayEl) return; sayEl.textContent = ''; requestAnimationFrame(() => { sayEl.textContent = t; }); };
   const day = ms => { try { return new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }); } catch (e) { return ''; } };
   const num = x => (typeof x === 'number' && isFinite(x) ? x : null);
-  // A figure read off the host (tokens, minutes, money, a share of the limit): a number of 0 or more. Below 0 it can't be
+  // A figure read off the host (tokens, minutes): a number of 0 or more. Below 0 it can't be
   // true, so it is no figure, never shown as 0.
   const fig = x => (num(x) !== null && x >= 0 ? x : null);
+  // A share (how full memory is, how much of the week's limit is used): a figure of at most 100%. More can't be true.
+  const share = x => (fig(x) !== null && x <= 100 ? x : null);
   const plural = (n, w, ws) => n + ' ' + (n === 1 ? w : ws || w + 's');
   // Figures as data, compact and whole: 182k and 1.2M tokens; 45s, 41m, 2h 15m and 3d 4h (two units at most, joined by a
   // no-break space, so a value never parts from its unit or its pair). Words ("3 minutes") only inside sentences.
@@ -2877,7 +2879,7 @@
   // property rows (Details).
   const workRow = (x, ref, b) => {
     const who = x.who || {}, g = x.git || {}, ch = g.changes && typeof g.changes === 'object' ? g.changes : null;
-    const upd = when(x.updated), tok = fig(x.tokens), min = fig(x.minutes), ctx = fig(x.context), done = x.status === 'done', over = done || x.status === 'dropped';
+    const upd = when(x.updated), tok = fig(x.tokens), min = fig(x.minutes), ctx = share(x.context), done = x.status === 'done', over = done || x.status === 'dropped';
     const ck = x.checks && typeof x.checks === 'object' ? x.checks : null;
     // Being checked or done with no checks recorded says so on the row, plainly, rather than looking finished.
     const unchecked = (x.status === 'review' || done) && !(ck && num(ck.run)), mark = workMark(x);
@@ -2960,7 +2962,7 @@
   const renderWork = () => {
     const rec = progressRec, b = rec.budgets || {}, items = workItems();
     const byTime = (p, q) => (when(q.updated) || 0) - (when(p.updated) || 0);
-    const toks = items.map(x => fig(x.tokens)), mins = items.map(x => fig(x.minutes));
+    const toks = items.map(x => num(x.tokens)), mins = items.map(x => num(x.minutes));
     const ref = { usualTok: median(toks), usualMin: median(mins) };
     let html = '';
     for (const k of GROUPS) {
@@ -3003,46 +3005,38 @@
     + '<span class="stat-v"' + (tone ? ' data-tone="' + tone + '"' : '') + '>' + esc(valText) + '</span></li>';
   const section = (key, title, say, rows, after, h = 'h2', icon = '', extra = '') => '<section class="sec" data-k="' + key + '"><' + h + '>' + (icon ? ic(icon) : '') + '<span>' + esc(title) + '</span>' + extra + '</' + h + '>' + (say ? '<p class="say">' + esc(say) + '</p>' : '')
     + (rows.length ? '<ul class="stats">' + rows.join('') + '</ul>' : '') + (after ? '<p class="note-line">' + after + '</p>' : '') + '</section>';
-  // A sparkline of the recent rounds, oldest to newest: the usual as a dashed line, the area under the line a fine still
-  // dot pattern. Only with three rounds or more that have a figure. A round with no figure leaves a gap: the line and its
-  // area stop and start again, a figure alone between gaps is a dot, and the newest is marked only when it has a figure.
-  // Nothing is drawn for a missing figure: a mark on the baseline would read as 0. It takes its colour from where it sits
-  // (what the change means, or grey).
+  // A sparkline of the recent rounds, oldest to newest, the newest marked: the usual as a dashed line, the area under
+  // the line a fine still dot pattern. Only with three rounds or more that have a figure. It takes its colour from where
+  // it sits (what the change means, or grey).
   let sparks = 0;
   const spark = (vals, W = 64, H = 28) => {
-    const ys = vals.filter(v => v !== null); if (ys.length < 3) return '';
-    const P = 3, n = Math.max(1, vals.length - 1), usual = median(ys), lo = Math.min(...ys, usual || Infinity), hi = Math.max(...ys), id = 'sp' + (++sparks);
+    const pts = vals.map((v, i) => [i, v]).filter(([, v]) => v !== null); if (pts.length < 3) return '';
+    const P = 3, n = Math.max(1, vals.length - 1), ys = pts.map(q => q[1]), usual = median(ys), lo = Math.min(...ys, usual || Infinity), hi = Math.max(...ys);
     const y = v => +(hi === lo ? H / 2 : P + (H - 2 * P) * (1 - (v - lo) / (hi - lo))).toFixed(1);
-    const runs = []; let run = null;
-    vals.forEach((v, i) => { if (v === null) { run = null; return; } if (!run) runs.push(run = []); run.push([+(P + (W - 2 * P) * i / n).toFixed(1), y(v)]); });
-    const line = r => r.map(q => q.join(',')).join(' '), last = vals[vals.length - 1] !== null ? runs[runs.length - 1][runs[runs.length - 1].length - 1] : null;
-    const none = vals.length - ys.length, said = 'The last ' + vals.length + ' rounds' + (none ? ', ' + none + ' without a figure' : '') + (usual ? ', with a line at the usual' : '');
+    const xy = pts.map(([i, v]) => [+(P + (W - 2 * P) * i / n).toFixed(1), y(v)]);
+    const line = xy.map(q => q.join(',')).join(' '), last = xy[xy.length - 1], id = 'sp' + (++sparks);
+    const said = 'The last ' + vals.length + ' rounds' + (usual ? ', with a line at the usual' : '');
     return '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + said + '"><defs><pattern id="' + id + '" width="4" height="4" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".8" fill="currentColor" stroke="none"/></pattern></defs>'
-      + runs.filter(r => r.length > 1).map(r => '<polygon class="area" fill="url(#' + id + ')" points="' + r[0][0] + ',' + H + ' ' + line(r) + ' ' + r[r.length - 1][0] + ',' + H + '"/>').join('')
+      + '<polygon class="area" fill="url(#' + id + ')" points="' + xy[0][0] + ',' + H + ' ' + line + ' ' + last[0] + ',' + H + '"/>'
       + (usual ? '<line class="usual" x1="0" x2="' + W + '" y1="' + y(usual) + '" y2="' + y(usual) + '"/>' : '')
-      + runs.map(r => (r.length > 1 ? '<polyline points="' + line(r) + '"/>' : r[0] === last ? '' : '<circle class="dot" cx="' + r[0][0] + '" cy="' + r[0][1] + '" r="1.75"/>')).join('')
-      + (last ? '<circle class="end" cx="' + last[0] + '" cy="' + last[1] + '" r="2.5"/>' : '') + '</svg>';
+      + '<polyline points="' + line + '"/><circle class="end" cx="' + last[0] + '" cy="' + last[1] + '" r="2.5"/></svg>';
   };
   // Each round's measures: null where nothing was recorded, which is never 0. More of any of them is worse, except waiting on you: that is shown, never marked (it's the
   // reviewer's time to spend), so it has no level on its bars and no place in What moved.
-  // A figure that can't be true is none, never 0, and its why is said: times out of order, or a weekly reading that went
-  // down (the limit reset during the round, so what the round used is unknown).
   const roundMeasures = b => {
-    const span = (t0, t1) => (t1 >= t0 ? (t1 - t0) / 60000 : null);
-    const prep = r => { const s0 = when(r.started), p1 = when(r.published); return s0 && p1 ? span(s0, p1) : s0 && r.current && !p1 ? span(s0, Date.now()) : null; };
-    const wait = r => { const p1 = when(r.published), a1 = when(r.answered); return p1 && a1 ? span(p1, a1) : p1 && r.current && !a1 ? span(p1, Date.now()) : null; };
-    const pts = r => { const u0 = fig(r.usageStart), u1 = fig(r.usageEnd); return u0 !== null && u1 !== null && u1 >= u0 ? u1 - u0 : null; };
-    const before = (a, b, why) => r => { const t0 = when(r[a]), t1 = when(r[b]); return t0 && t1 && t1 < t0 ? why : ''; };
+    const prep = r => { const s0 = when(r.started), p1 = when(r.published); return s0 && p1 ? (p1 - s0) / 60000 : s0 && r.current && !p1 ? (Date.now() - s0) / 60000 : null; };
+    const wait = r => { const p1 = when(r.published), a1 = when(r.answered); return p1 && a1 ? (a1 - p1) / 60000 : p1 && r.current && !a1 ? (Date.now() - p1) / 60000 : null; };
+    const pts = r => (num(r.usageEnd) !== null && num(r.usageStart) !== null ? Math.max(0, r.usageEnd - r.usageStart) : null);
     // Some agents' figures weren't recorded: the sum says it is at least that much, and how many are missing.
     const least = (n, what) => (num(n) > 0 ? 'at least: ' + plural(n, 'agent') + ' ' + what : '');
     return [
-      { name: 'Time to prepare', icon: 'clock', f: prep, why: before('started', 'published', 'it shows as published before it started'), sized: true, fmt: fmtMin, budget: (b.roundHours || 0) * 60, note: r => (when(r.published) ? '' : r.current ? 'so far' : ''), done: r => !!when(r.published), more: 'took longer to prepare', less: 'was quicker to prepare' },
-      { name: 'Waiting on you', icon: 'user', f: wait, why: before('published', 'answered', 'it shows as answered before it was published'), fmt: fmtMin, budget: 0, unmarked: true, note: r => (when(r.answered) ? '' : r.current && when(r.published) ? 'still waiting' : ''), done: r => !!when(r.answered) },
-      { name: 'Agent tokens', icon: 'coins', f: r => fig(r.tokens), sized: true, fmt: fmtTok, budget: b.roundTokens || 0, note: r => least(r.tokensMissing, 'not recorded'), done: r => !r.current, more: 'used more agent tokens', less: 'used fewer agent tokens' },
-      { name: 'Weekly limit used', icon: 'gauge', f: pts, why: r => (fig(r.usageStart) !== null && fig(r.usageEnd) !== null && r.usageEnd < r.usageStart ? 'the weekly limit reset during it' : ''), fmt: v => Math.round(v * 10) / 10 + '%', budget: b.roundPoints || 0, note: () => '', done: r => fig(r.usageEnd) !== null, more: 'used more of the weekly limit', less: 'used less of the weekly limit' },
-      { name: 'Money', icon: 'dollar', f: r => fig(r.usd), fmt: v => '$' + v.toFixed(2), budget: b.roundUsd || 0, note: () => '', done: r => !r.current, more: 'cost more', less: 'cost less' },
+      { name: 'Time to prepare', icon: 'clock', f: prep, sized: true, fmt: fmtMin, budget: (b.roundHours || 0) * 60, note: r => (when(r.published) ? '' : r.current ? 'so far' : ''), done: r => !!when(r.published), more: 'took longer to prepare', less: 'was quicker to prepare' },
+      { name: 'Waiting on you', icon: 'user', f: wait, fmt: fmtMin, budget: 0, unmarked: true, note: r => (when(r.answered) ? '' : r.current && when(r.published) ? 'still waiting' : ''), done: r => !!when(r.answered) },
+      { name: 'Agent tokens', icon: 'coins', f: r => num(r.tokens), sized: true, fmt: fmtTok, budget: b.roundTokens || 0, note: r => least(r.tokensMissing, 'not recorded'), done: r => !r.current, more: 'used more agent tokens', less: 'used fewer agent tokens' },
+      { name: 'Weekly limit used', icon: 'gauge', f: pts, fmt: v => Math.round(v * 10) / 10 + '%', budget: b.roundPoints || 0, note: () => '', done: r => num(r.usageEnd) !== null, more: 'used more of the weekly limit', less: 'used less of the weekly limit' },
+      { name: 'Money', icon: 'dollar', f: r => num(r.usd), fmt: v => '$' + v.toFixed(2), budget: b.roundUsd || 0, note: () => '', done: r => !r.current, more: 'cost more', less: 'cost less' },
       // What the same calls cost on the API: a way to compare work, so never marked, and never money.
-      { name: 'At list price', icon: 'dollar', f: r => fig(r.listUsd), fmt: v => '$' + v.toFixed(2), budget: 0, unmarked: true, about: 'What these calls would cost on the API, not what you paid.', note: r => least(r.listMissing, 'not priced'), done: r => !r.current },
+      { name: 'At list price', icon: 'dollar', f: r => num(r.listUsd), fmt: v => '$' + v.toFixed(2), budget: 0, unmarked: true, about: 'What these calls would cost on the API, not what you paid.', note: r => least(r.listMissing, 'not priced'), done: r => !r.current },
     ];
   };
   // What moved: the newest round against the usual (the median of three or more rounds), in one plain sentence and the
@@ -3109,19 +3103,16 @@
         let say = flagged >= 0 ? (rounds[flagged].title || rounds[flagged].id) + ': ' + lvs[flagged][1].toLowerCase() + (usual && !m.budget ? ' (usual is ' + m.fmt(usual) + ')' : m.budget ? ' (budget ' + m.fmt(m.budget) + ')' : '') + '.' : usual ? 'Usual is about ' + m.fmt(usual) + ' a round.' : '';
         if (flagged >= 0 && rounds[flagged].note) say += ' ' + rounds[flagged].note;
         if (m.about) say = m.about;
-        // A round that is over with no figure is named: it wasn't free, nobody wrote it down. One whose figure can't be true
-        // says why it has none.
-        const why = rounds.map(r => (m.why ? m.why(r) : ''));
-        const gone = m.unmarked ? [] : rounds.filter((r, i) => vals[i] === null && !r.current && !why[i]).map(r => r.title || r.id).reverse();
+        // A round that is over with no figure is named: it wasn't free, nobody wrote it down.
+        const gone = m.unmarked ? [] : rounds.filter((r, i) => vals[i] === null && !r.current).map(r => r.title || r.id).reverse();
         if (gone.length) say += (say ? ' ' : '') + 'Not recorded for ' + andList(gone) + '.';
-        for (let i = rounds.length - 1; i >= 0; i--) if (why[i]) say += (say ? ' ' : '') + (rounds[i].title || rounds[i].id) + ' has no figure: ' + why[i] + '.';
         parts.push(section('measure', m.name, say, rounds.map((r, i) => (vals[i] !== null ? statBar(r.title || r.id, [r.started ? day(when(r.started)) : '', m.sized && num(r.asked) ? plural(r.asked, 'decision') : '', m.note(r)].filter(Boolean).join(', '), vals[i], max, m.fmt(vals[i]), lvs[i], null) : '')).filter(Boolean), '', 'h3', m.icon, spark(vals.slice().reverse())));
       }
       html += '<section class="sec" data-k="moved"><h2>' + ic('trend') + '<span>What moved</span></h2>' + whatMoved(rounds, M)
         + details('i:rounds', parts.join(''), { icon: 'calendar', hint: (allRounds > rounds.length ? rounds.length + ' of ' : '') + plural(allRounds, 'round') + ', measure by measure' }) + '</section>';
     }
     // This week, as claude.ai's own usage page shows it: the share used, where today falls, and the pace.
-    const wk = rec.weekly && fig(rec.weekly.percent) !== null ? rec.weekly : null;
+    const wk = rec.weekly && num(rec.weekly.percent) !== null ? rec.weekly : null;
     if (wk) {
       const resets = when(wk.resetsAt), start = resets ? resets - 7 * 864e5 : null, read = when(wk.at), now = Date.now();
       const nowPct = start && now > start && now < resets ? (now - start) / (resets - start) * 100 : null;
@@ -3207,7 +3198,7 @@
     const open = asks.filter(c => !answered(c) && !deferred(c)).length, later = asks.filter(deferred).length;
     const items = workItems(), count = k => items.filter(x => x.status === k).length;
     const wr = progressRec.weekly, resets = wr ? when(wr.resetsAt) : null;
-    const wk = wr && (!resets || resets > Date.now()) ? fig(wr.percent) : null, out = [];
+    const wk = wr && (!resets || resets > Date.now()) ? share(wr.percent) : null, out = [];
     // Each with the glyph of its state and that state's colour, always in words too. With nothing left to decide it says
     // the review is complete; with decisions left for later, how many (never "complete").
     if (!DATA.cards.length) out.push('<li>' + gl('open') + '<span>No decisions in this round</span></li>');

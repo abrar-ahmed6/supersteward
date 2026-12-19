@@ -868,12 +868,12 @@ def load_costs(d, p):
             name = f'costs.json: {r.get("title") or r.get("round")}'
             unfigured(name, r, ('usd',), p, fig_dec)
             if isinstance(r.get('weeklyUsage'), dict):
-                unfigured(name + ', weeklyUsage', r['weeklyUsage'], ('atStart', 'atAnswer', 'atEnd'), p)
+                unfigured(name + ', weeklyUsage', r['weeklyUsage'], ('atStart', 'atAnswer', 'atEnd'), p, share)
             for a in r.get('agents') or []:
                 if isinstance(a, dict):
                     unfigured(f'{name}, agent "{a.get("name") or a.get("id")}"', a, ('tokens', 'minutes'), p)
     if isinstance(data.get('weekly'), dict):
-        unfigured('costs.json: weekly', data['weekly'], ('percent',), p)
+        unfigured('costs.json: weekly', data['weekly'], ('percent',), p, share)
     return data
 
 
@@ -910,15 +910,26 @@ def figure(v):
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0 else None
 
 
-def figure_arg(kind):
-    """The type of a figure's option: what figure() would leave out is refused, so it is never logged."""
+def share(v):
+    """A share in percent (how full an agent's memory is, how much of the weekly limit is used): a figure of at most 100,
+    else None. More can't be true."""
+    return v if figure(v) is not None and v <= 100 else None
+
+
+# Work's figures, and which of them is a share.
+WORK_FIGURES = {'tokens': figure, 'minutes': figure, 'context': share}
+
+
+def figure_arg(kind, ok=figure):
+    """The type of a figure's option: what figure() or share() would leave out is refused, so it is never logged."""
     def parse(text):
         try:
             v = kind(text)
         except ValueError:
             v = None
-        if figure(v) is None:
-            raise argparse.ArgumentTypeError(f'"{text}" is not a figure: give a number of 0 or more, or leave it out when you couldn\'t read it')
+        if ok(v) is None:
+            most = ', and at most 100' if ok is share else ''
+            raise argparse.ArgumentTypeError(f'"{text}" is not a figure: give a number of 0 or more{most}, or leave it out when you couldn\'t read it')
         return v
     return parse
 
@@ -929,7 +940,7 @@ def unfigured(where, holder, keys, p, ok=figure):
     for k in keys:
         v = holder.get(k)
         if v is not None and ok(v) is None:
-            p.warn(f'{where}: {k} is {v!r}, which can\'t be a figure (not a number, infinite or below 0): left out as not recorded')
+            p.warn(f'{where}: {k} is {v!r}, which can\'t be a figure (not a number, infinite, below 0{", or above 100%" if ok is share else ""}): left out as not recorded')
 
 
 def not_finite(v, where):
@@ -974,8 +985,15 @@ def round_figures(r):
     except ValueError:
         round_usd = None
     usage = r.get('weeklyUsage') if isinstance(r.get('weeklyUsage'), dict) else {}
-    u0, u1 = figure(usage.get('atStart')), figure(usage.get('atAnswer', usage.get('atEnd')))
+    u0, u1 = share(usage.get('atStart')), share(usage.get('atAnswer', usage.get('atEnd')))
+    # What a span or the weekly limit's change can't be is unknown, never 0, with the reason why.
+    early = started and published and published < started
+    reset = u0 is not None and u1 is not None and u1 < u0
     return {'started': started, 'published': published, 'answered': answered, 'agents': len(agents), 'tokens': tokens,
+            'prep': None if early or not (started and published) else published - started,
+            'prepWhy': 'it shows as published before it started' if early else '',
+            'points': None if reset or u0 is None or u1 is None else u1 - u0,
+            'pointsWhy': 'the weekly limit reset during it' if reset else '',
             'minutes': minutes, 'u0': u0, 'u1': u1, 'usd': round_usd, 'missing': len(agents) - len(known('tokens')),
             'listUsd': sum(usd, Decimal(0)) if usd else None, 'listMissing': len(agents) - len(usd)}
 
@@ -1040,13 +1058,13 @@ def load_work(d, p=None):
             else:
                 parse_evidence(x.get('evidence'), where, p)
                 check_checks(x.get('checks'), where, p)
-                unfigured(where, x, WORK_FIGURES, p)
+                for k, ok in WORK_FIGURES.items():
+                    unfigured(where, x, (k,), p, ok)
     return data
 
 
 WORK_FIELDS = ('id', 'title', 'status', 'round', 'who', 'model', 'effort', 'context', 'tokens', 'minutes', 'git', 'started',
                'updated', 'note', 'summary', 'next', 'reason', 'checks', 'findings', 'reopened', 'code', 'evidence')
-WORK_FIGURES = ('tokens', 'minutes', 'context')
 
 
 def decision_stats(d):
@@ -1326,10 +1344,10 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
     cache = {}
     shows = shows or {}
     # A figure that can't be true goes as none (load_work and load_costs say which).
-    items = [{**{k: v for k, v in work_links(x, root, repo, cache).items() if k not in WORK_FIGURES or figure(v) is not None},
+    items = [{**{k: v for k, v in work_links(x, root, repo, cache).items() if k not in WORK_FIGURES or WORK_FIGURES[k](v) is not None},
               **({'show': shows[x['id']]} if x['id'] in shows else {})} for x in keep_work(logged)]
     weekly = costs.get('weekly') if isinstance(costs.get('weekly'), dict) else None
-    weekly = {**weekly, 'percent': figure(weekly.get('percent'))} if weekly else None
+    weekly = {**weekly, 'percent': share(weekly.get('percent'))} if weekly else None
     updated = dt.datetime.now().astimezone().isoformat(timespec='seconds')
     entries, settled, _, _ = answer_marks(d, rnd['id'], card_ids)
     # published: sigs say how the cards were published, so none of them means every card went, not that nobody knows.
@@ -3698,7 +3716,7 @@ def budget_warnings(d, cfg, costs, usage_now=None, now=None):
     for r in reversed(rounds):
         f = round_figures(r)
         if ((f['started'] and f['published']) or f['tokens'] is not None or f['usd'] is not None
-                or (isinstance(f['u0'], (int, float)) and isinstance(f['u1'], (int, float)))):
+                or (f['u0'] is not None and f['u1'] is not None)):
             chosen = r
             break
     if chosen is not None and b:
@@ -3710,17 +3728,24 @@ def budget_warnings(d, cfg, costs, usage_now=None, now=None):
             if lvl:
                 out.append(f'warning: {name} is {lvl} budget on {what} ({used_s} of {budget_s}).')
 
-        if 'roundHours' in b and f['started'] and f['published']:
+        def unknown(what, why):
+            out.append(f'warning: {name} has no {what}: {why}, so its budget can\'t be checked.')
+
+        if 'roundHours' in b and f['prepWhy']:
+            unknown('time to prepare', f['prepWhy'])
+        elif 'roundHours' in b and f['prep'] is not None:
             budget = money_dec(b['roundHours'])
-            used = Decimal(str((f['published'] - f['started']).total_seconds())) / Decimal(3600)
+            used = Decimal(str(f['prep'].total_seconds())) / Decimal(3600)
             warn('time to prepare', used, budget, fmt_minutes(float(used * 60)), fmt_minutes(float(budget * 60)))
         if 'roundTokens' in b and f['tokens'] is not None:
             budget = money_dec(b['roundTokens'])
             used = Decimal(f['tokens'])
             warn('tokens', used, budget, fmt_tokens(int(used)), fmt_tokens(int(budget)))
-        if 'roundPoints' in b and isinstance(f['u0'], (int, float)) and isinstance(f['u1'], (int, float)):
+        if 'roundPoints' in b and f['pointsWhy']:
+            unknown('weekly usage figure', f['pointsWhy'])
+        elif 'roundPoints' in b and f['points'] is not None:
             try:
-                used = max(Decimal(0), money_dec(f['u1']) - money_dec(f['u0']))
+                used = money_dec(f['u1']) - money_dec(f['u0'])
                 budget = money_dec(b['roundPoints'])
                 warn('weekly usage', used, budget, dec_text(used) + '%', dec_text(budget) + '%')
             except ValueError:
@@ -3969,8 +3994,8 @@ def cmd_cost(a):
         for r in costs['rounds']:
             f = round_figures(r)
             parts = [str(r.get('title') or r.get('round'))]
-            if f['started'] and f['published']:
-                parts.append('prepared ' + fmt_minutes((f['published'] - f['started']).total_seconds() / 60))
+            if f['prep'] is not None:
+                parts.append('prepared ' + fmt_minutes(f['prep'].total_seconds() / 60))
             if f['published'] and f['answered']:
                 parts.append('answered after ' + fmt_minutes((f['answered'] - f['published']).total_seconds() / 60))
             if f['agents']:
@@ -3978,7 +4003,7 @@ def cmd_cost(a):
             if f['listUsd'] is not None:
                 parts.append(f'{money_text(f["listUsd"])} at list price' + (f' ({f["listMissing"]} not priced)' if f['listMissing'] else ''))
             if f['u0'] is not None:
-                parts.append(f'weekly {f["u0"]:g}%' + (f' → {f["u1"]:g}%' if f['u1'] is not None else ''))
+                parts.append(f'weekly {f["u0"]:g}%' + (f' → {f["u1"]:g}%' if f['u1'] is not None else '') + (f' ({f["pointsWhy"].replace("the weekly limit", "the limit")})' if f['pointsWhy'] else ''))
             if f['usd'] is not None:
                 parts.append(money_text(f['usd']))
             if r.get('break'):
@@ -4853,7 +4878,7 @@ def main(argv=None):
     s.add_argument('action', choices=('start', 'agent', 'transcript', 'published', 'answered', 'usage', 'break', 'note', 'show'))
     s.add_argument('--round', help='round id (default: the round in round.json, or the last one logged)')
     s.add_argument('--title', help='round title, at start')
-    s.add_argument('--usage', type=figure_arg(float), help='weekly limit used, in percent (from get_usage or /usage)')
+    s.add_argument('--usage', type=figure_arg(float, share), help='weekly limit used, in percent (from get_usage or /usage)')
     s.add_argument('--resets', help='with usage: when the weekly limit resets (ISO time)')
     s.add_argument('--name', help='agent name')
     s.add_argument('--id', help='the agent\'s own id: logging it again updates its entry instead of adding one')
@@ -4879,7 +4904,7 @@ def main(argv=None):
     s.add_argument('--agent', help='the agent type, e.g. general-purpose or reviewer')
     s.add_argument('--model', help='model, e.g. claude-opus-5-5 or "Opus 5.5"')
     s.add_argument('--effort', choices=EFFORTS, help='reasoning effort')
-    s.add_argument('--context', type=figure_arg(float), help='how full its context window is, in percent (get_usage)')
+    s.add_argument('--context', type=figure_arg(float, share), help='how full its context window is, in percent (get_usage)')
     s.add_argument('--tokens', type=figure_arg(int), help='tokens so far (from its task notification)')
     s.add_argument('--minutes', type=figure_arg(float), help='minutes so far')
     s.add_argument('--branch', help='its git branch')

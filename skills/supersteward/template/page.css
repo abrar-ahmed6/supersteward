@@ -592,7 +592,6 @@ details.more{margin:8px 0 0}
 .spark .area{stroke:none;opacity:.6}
 .spark .usual{stroke:var(--ink-3);stroke-width:1;stroke-dasharray:2 3;stroke-linecap:butt}
 .spark .end{fill:currentColor;stroke:var(--raised);stroke-width:2}
-.spark .dot{fill:currentColor;stroke:none}
 .sec h3 .spark{width:64px;height:20px}
 .sec h3 .spark .end{stroke:var(--page)}
 .note-line{max-width:62ch;margin:12px 0 0 var(--gut);color:var(--ink-3);font-size:13px;line-height:18px}

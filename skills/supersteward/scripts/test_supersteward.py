@@ -2928,7 +2928,7 @@ class Costs(Folder):
         self.assertEqual(code, 0, out)
         self.assertIn('Round 4 has no weekly usage figure: the weekly limit reset during it, so its budget can\'t be checked.', out)
         self.assertIn('Round 4 has no time to prepare: it shows as published before it started, so its budget can\'t be checked.', out)
-        self.assertNotIn('0%', out)
+        self.assertNotRegex(out, r'budget on (weekly usage|time to prepare)')
         shown = self.ok('cost', self.dir, 'show')
         self.assertNotIn('prepared', shown)
         self.assertIn('weekly 80% → 10% (the limit reset during it)', shown)
