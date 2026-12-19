@@ -3433,6 +3433,7 @@ async function check() {
       return { shown: true, inside: d.contains(t) && d.contains(document.getElementById('say')), onTop: !!top && (top === u || u.contains(top)), covers };
     });
     expect(t.shown && t.inside && t.onTop && !t.covers.length, at('a toast and its Undo show above the viewer, inside it so they are heard, clear of its controls (' + JSON.stringify(t) + ')'));
+    await P.screenshot({ path: join(out, 'x-viewer-toast.png') });
     let reached = false;
     for (let i = 0; i < 14 && !reached; i++) { await P.keyboard.press('Tab'); reached = await P.evaluate(() => !!document.activeElement?.classList.contains('toast-act') && !!document.activeElement.closest('#viewer')); }
     expect(reached, at('Tab inside the viewer reaches the toast’s Undo'));
@@ -3460,6 +3461,34 @@ async function check() {
     const small = await P.evaluate(() => [...document.querySelectorAll('#viewer button')].filter(b => b.checkVisibility({ visibilityProperty: true }))
       .map(b => { const r = b.getBoundingClientRect(); return { n: b.getAttribute('aria-label') || b.textContent.trim(), w: Math.round(r.width), h: Math.round(r.height) }; }).filter(x => x.w < 44 || x.h < 44));
     expect(!small.length, at('on a phone every button in the viewer is at least 44 px each way (' + JSON.stringify(small) + ')'));
+  });
+  // The film viewer on a phone: every control has a 44 px touch area, the arrows 48; the scrubber is a 44 px band
+  // wide enough to seek with, even at 320 px, where nothing runs off the screen or over another control. With a mouse
+  // the viewer keeps its compact buttons.
+  await dbFlow('x-lb-touch', FRESH_SEED, async ({ open, at }) => {
+    if (!vidCard) return skipped.add('a film card for the viewer’s touch areas');
+    const vo = vidCard.options.find(o => o.type === 'video');
+    const look = P => P.evaluate(() => {
+      const box = el => { const r = el.getBoundingClientRect(); return { n: el.getAttribute('aria-label') || el.textContent.trim(), l: r.left, r: r.right, t: r.top, b: r.bottom, w: Math.round(r.width), h: Math.round(r.height) }; };
+      const ctl = [...document.querySelectorAll('#viewer button, #viewer input')].filter(b => b.checkVisibility({ visibilityProperty: true }) && !b.closest('.toast')).map(box);
+      const over = [];
+      ctl.forEach((a, i) => ctl.slice(i + 1).forEach(b => { if (a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5) over.push(a.n + ' / ' + b.n); }));
+      return { ctl, over, nav: [...document.querySelectorAll('#viewer .lb-nav')].map(box), btn: [...document.querySelectorAll('#viewer .lb-btn')].filter(b => b.checkVisibility()).map(box), scrub: box(document.querySelector('#lb-scrub')), vw: innerWidth };
+    });
+    const showFilm = async P => { await openCard(P, vidCard); await P.click(`${tileSel(vidCard, vo)} [data-act="open"]`); await P.waitForTimeout(400); };
+    const P = await open(); await showFilm(P);
+    const a = await look(P);
+    expect(a.nav.length === 2 && a.nav.every(x => x.w >= 48 && x.h >= 48), at('on a phone the viewer’s arrows are 48 px (' + JSON.stringify(a.nav.map(x => [x.w, x.h])) + ')'));
+    expect(a.scrub.h >= 44, at('on a phone the scrubber is a 44 px band (' + a.scrub.h + ' px)'));
+    await P.setViewportSize({ width: 320, height: 640 }); await P.waitForTimeout(300);
+    const b = await look(P);
+    await P.screenshot({ path: join(out, 'x-lb-touch-320.png') });
+    const off = b.ctl.filter(x => x.l < -0.5 || x.r > b.vw + 0.5).map(x => x.n), small = b.ctl.filter(x => x.h < 44 || x.w < 44).map(x => x.n + ' ' + x.w + 'x' + x.h);
+    expect(!off.length && !b.over.length && !small.length, at('at 320 px every control in the film viewer is 44 px or more, on the screen and clear of the others (' + JSON.stringify({ off, over: b.over, small }) + ')'));
+    expect(b.scrub.w >= 200, at('at 320 px the scrubber is wide enough to seek with (' + b.scrub.w + ' px)'));
+    const D = await open('', { width: 1280, height: 900 }); await showFilm(D);
+    const d = await look(D);
+    expect(d.btn.length > 5 && d.btn.every(x => x.h === 40) && d.nav.every(x => x.w === 44 && x.h === 44), at('with a mouse the viewer keeps its compact buttons (' + JSON.stringify({ h: [...new Set(d.btn.map(x => x.h))], nav: d.nav.map(x => x.w) }) + ')'));
   });
   // Earlier rounds, under the decisions: one line per round the reviewer answered (its name, when, whether Claude
   // replied, what was decided), newest first, closed; opened, each card of that round with its outcome. Read-only.
