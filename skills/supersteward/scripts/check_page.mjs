@@ -1971,7 +1971,7 @@ async function check() {
       expect(JSON.stringify(Object.keys(marks).sort().map(k => k + ':' + marks[k])) === JSON.stringify(Object.keys(wantMarks).sort().map(k => k + ':' + wantMarks[k])),
         at((loads < 2 ? 'A8: a first visit takes what it opened with as seen, once; what arrives during it is marked New, or Updated where the note, checks, findings, evidence or git changed, each alone' : 'Work marks pieces New since you looked, and Updated where the note, checks, findings, evidence or git changed, each alone, and nothing else') + ' (' + JSON.stringify(marks) + ', changed alone: ' + JSON.stringify(aloneWhy) + ')'));
       expect(await p.locator('#view-work .w[data-id="live-check"]').count() === 1 && /^Live, updated/.test(await p.locator('.upd:visible').textContent()), at('a newer progress record in the db shows at once, and the header says it’s live'));
-      expect(await p.locator('#view-work .w[data-id="fresh-done"]:not([data-folded]) .w-chips').count() === 1 && /^Worked 12m$/.test(await p.locator('#view-work .w[data-id="fresh-done"] > :is(details.more > summary, .w-time)').first().evaluate(e => { const c = e.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return c.textContent.trim(); })),
+      expect(await p.locator('#view-work .w[data-id="fresh-done"]:not([data-folded]) .w-chips').count() === 1 && /^Worked 12m$/.test(await p.locator('#view-work .w[data-id="fresh-done"] > details.more > summary, #view-work .w[data-id="fresh-done"] > .w-time').first().evaluate(e => { const c = e.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return c.textContent.trim(); })),
         at('work finished within the day shows in full, with its time worked'));
       if (changed.length) expect(await p.locator(`#view-work details.files[data-id="${changed[0].id}"][open]`).count() === 1 && await p.locator(`#view-work .w[data-id="${changed[0].id}"] > details.more[open]`).count() === 1,
         at('Details and a file list opened before stay open when Work redraws'));
@@ -5642,7 +5642,7 @@ async function check() {
     // Seen two days later on a device in German, whose dates carry full stops ("17. Dez."): the bar's one sentence is
     // one line, never cut inside its date.
     const Q = await open('bare=1&skew=' + 2 * 864e5, null, { locale: 'de-DE' }), q = await barLines(Q);
-    expect(/^Sent \d{1,2}\. \S+, \d{1,2}:\d\d\.$/.test(q.head) && !q.rest, at('a send from another day is one line in the bar, its date whole, in a locale whose dates have full stops (' + JSON.stringify(q) + ')'));
+    expect(/^Sent to Claude \d{1,2}\. \S+, \d{1,2}:\d\d\.$/.test(q.head) && !q.rest, at('a send from another day is one line in the bar, its date whole, in a locale whose dates have full stops (' + JSON.stringify(q) + ')'));
   });
   // D2: no room for another comment thread is said in a line, with what to do.
   await dbFlow('r3-thread-limit', FRESH_SEED, async ({ open, at }) => {
@@ -7730,7 +7730,8 @@ async function check() {
             if (el.closest('svg, .vh') || !vis(el) || ![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
             out.n++;
             const fs = getComputedStyle(el).fontSize;
-            const want = el.closest('.w-title') ? '15px' : el.closest('.w-c > .md, .w-note > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
+            // A task title is 15; the New or Updated word beside it is a scanned word, 13 (0.7's marks in 0.6's scale).
+            const want = el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
             if (fs !== want) out.bad[name(el)] = fs + ' (want ' + want + ')';
           }
           return out;
