@@ -3271,8 +3271,9 @@
     if (box.dataset.name) box.setAttribute('aria-label', box.dataset.name);
     if (again) say((box.dataset.what || 'The ' + (box.dataset.kind || 'picture')) + ' loaded.');
   };
-  // Each still or film says it couldn't load once (a Work row drawn again doesn't say it again), unless the reviewer
-  // tried it again; several at once are said in one sentence.
+  // A still or film says it couldn't load once in each place it stands, a card's tile or a Work row's picture (so a row
+  // drawn again doesn't say it again), and full screen each time it shows one; again whenever the reviewer tries it
+  // again. Several at once are said in one sentence.
   const failSaid = new Set(); let failQ = [], failT = 0;
   const mediaFailed = m => {
     const box = mediaBox(m); if (!box) return;
@@ -3283,19 +3284,23 @@
       + ic('repeat') + '<span>Try again</span>' + (tile ? '</span>' : '</button>') + '</span>');
     if (tile) box.setAttribute('aria-label', words + (what ? ': ' + what : '') + '. Try again');
     else if (focused) $('.fail button', box)?.focus();
-    const src = m.currentSrc || m.getAttribute('src') || '';
-    if (!again && failSaid.has(src)) return;
-    failSaid.add(src); failQ.push(words + (what ? ': ' + what : ''));
+    const place = box.closest('.tile, .w'), at = (place ? (place.dataset.item || place.dataset.id) + '/' + (box.dataset.opt || place.dataset.opt) + ' ' : '') + (m.currentSrc || m.getAttribute('src') || '');
+    if (tile && !again && failSaid.has(at)) return;
+    if (tile) failSaid.add(at);
+    failQ.push(words + (what ? ': ' + what : ''));
     clearTimeout(failT); failT = setTimeout(() => { say(failQ.length === 1 ? failQ[0] + '.' : 'Couldn’t load ' + failQ.length + ' pictures or films.'); failQ = []; }, 300);
   };
-  // In place: the same still or film is fetched afresh. Full screen, the keyboard waits on the frame meanwhile.
+  // In place: the same still or film is fetched afresh, a still as a new element (Safari doesn't fetch the same src again
+  // for the one that failed), which full screen then pans and zooms; a film on its card plays again if it's the one on
+  // screen. Full screen, the keyboard waits on the frame meanwhile.
   const retryMedia = box => {
     const m = box && box.querySelector('img, video'); if (!m) return;
     const tile = box.classList.contains('media'), wait = $('.wait', box);
     if (!tile && box.contains(document.activeElement)) box.focus({ preventScroll: true });
     mediaClear(box); box.removeAttribute('data-ready'); box.setAttribute('data-retry', ''); box.querySelector('.fail')?.remove();
     if (tile) { box.setAttribute('aria-busy', 'true'); if (wait) box.setAttribute('aria-describedby', wait.id); box.setAttribute('aria-label', box.dataset.name || ''); }
-    if (m instanceof HTMLVideoElement) m.load(); else m.replaceWith(m.cloneNode());
+    if (m instanceof HTMLVideoElement) { m.load(); if (tile) playOne(); }
+    else { const n = m.cloneNode(); m.replaceWith(n); if (m === mediaEl) mediaEl = n; }
   };
   document.addEventListener('load', ev => { if (ev.target instanceof HTMLImageElement) mediaReady(ev.target); }, true);
   for (const e of ['loadedmetadata', 'loadeddata']) document.addEventListener(e, ev => { if (ev.target instanceof HTMLVideoElement) mediaReady(ev.target); }, true);
