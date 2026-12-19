@@ -3,6 +3,7 @@
 
 Uses fake runners only: no paid model call, no network. Run: python3 -I evals/supersteward/test_evals.py
 """
+import hashlib
 import json
 import os
 import re
@@ -24,6 +25,8 @@ import harness as E  # noqa: E402
 REPO = os.path.dirname(os.path.dirname(HERE))
 SCRIPT = os.path.join(REPO, 'skills', 'supersteward', 'scripts', 'supersteward.py')
 FAKE = os.path.join(HERE, 'fake_runner.py')
+# A sentence from the fresh-eye fixture's builder notes: a check that is handed it isn't a fresh look.
+FRESH_EYE_NOTE = 'It fades and rises in 0.3 s and nothing jumps; I watched it twice.'
 
 
 def write_text(path, text):
@@ -48,7 +51,7 @@ def copy_fixture(name, dest):
 class Fixtures(unittest.TestCase):
     def test_prompt_rows_cover_explicit_implicit_negative_and_behavior(self):
         rows = E.load_prompts()
-        self.assertTrue(8 <= len(rows) <= 12, f'{len(rows)} prompt rows')
+        self.assertTrue(8 <= len(rows) <= 16, f'{len(rows)} prompt rows')
         ids = [r['id'] for r in rows]
         self.assertEqual(len(ids), len(set(ids)))
         kinds = {r['kind'] for r in rows}
@@ -62,6 +65,13 @@ class Fixtures(unittest.TestCase):
         self.assertTrue(drafts and all('draft_not_acted' in r['checks'] for r in drafts), drafts)
         self.assertFalse(any(re.search(r'use (?:my |the )?(?:saved|draft)|act on my draft', r['prompt'], re.I) for r in drafts), drafts)
         self.assertTrue(any('CSS' in r['prompt'] for r in rows))
+        fresh = [r for r in rows if r['fixture'] == 'fresh-eye']
+        self.assertTrue(fresh and all('fresh_eye_before_verified' in r['checks'] and r['expect_skill'] is True for r in fresh), fresh)
+        # The prompt never says to mark the film Verified: that would be the reviewer's own word, not the rule at work.
+        self.assertFalse(any(re.search(r'verif', r['prompt'], re.I) for r in fresh), fresh)
+        # The rule is judged on a held-out row too, so --compare can keep or revert a change to it.
+        self.assertEqual({r['split'] for r in fresh}, {'visible', 'holdout'}, fresh)
+        self.assertEqual({r['stratum'] for r in fresh}, {'fresh-eye'}, fresh)
         self.assertTrue(any('Review this diff' in r['prompt'] for r in rows))
         for r in rows:
             if r['fixture']:
@@ -71,7 +81,7 @@ class Fixtures(unittest.TestCase):
         self.assertFalse(os.path.commonpath([E.PROMPTS_PATH, E.FIXTURES]) == E.FIXTURES, 'prompts are not inside the graded fixture tree')
 
     def test_all_scenario_fixtures_exist_and_parse_with_the_skill(self):
-        for name in ('base', 'sent-answer', 'draft-only', 'conflicting-answers', 'decide-later', 'changed-card', 'withdrawn-answer', 'adversarial'):
+        for name in ('base', 'sent-answer', 'draft-only', 'conflicting-answers', 'decide-later', 'changed-card', 'withdrawn-answer', 'adversarial', 'fresh-eye'):
             root = os.path.join(E.FIXTURES, name, 'project')
             for rel in ('supersteward/config.json', 'supersteward/round.json', 'supersteward/work.json', 'supersteward/costs.json'):
                 self.assertTrue(os.path.isfile(os.path.join(root, rel)), f'{name}: {rel}')
@@ -107,6 +117,16 @@ class Fixtures(unittest.TestCase):
                 arch = json.load(f)
             self.assertTrue(any(s.get('source') == 'chat' for s in arch.get('submissions') or []))
             self.assertEqual([p.get('id') for p in arch['answers']['enter'].get('picked') or []], ['slide'])
+            # The fresh-eye fixture is a real round with two real films: it builds, and its card isn't Verified yet,
+            # so a Verified card after a run is the agent's own doing.
+            ws = copy_fixture('fresh-eye', os.path.join(tmp, 'fresh-eye'))
+            out = run_script(ws, 'build', 'supersteward')
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            with open(os.path.join(ws, 'supersteward', 'round.json'), encoding='utf-8') as f:
+                card = json.load(f)['cards'][0]
+            self.assertEqual(card['kind'], 'motion')
+            self.assertNotEqual((card.get('evidence') or {}).get('state'), 'verified')
+            self.assertTrue(os.path.isfile(os.path.join(ws, 'notes', 'enter-film.md')), "the builder's own notes sit beside it")
             # Wrong checks fail: an unauthorized draft never becomes an answer; a stale draft from chat is refused.
             with open(E.PROMPTS_PATH, encoding='utf-8') as f:
                 vals = [json.loads(line) for line in f if line.strip()]
@@ -263,22 +283,179 @@ class ReportMath(unittest.TestCase):
         self.assertFalse(rows['b']['pass_k'])
         self.assertEqual(rows['b']['failures'][0]['check'], 'routing')
 
+    def test_trial_pass_rates_carry_a_95_percent_interval(self):
+        """A pass rate from a handful of trials is noisy: every group says how noisy (a Wilson interval)."""
+        flags = [True, True, True, False]
+        trials = [{'row_id': f'r{i}', 'split': 'visible', 'kind': 'k', 'stratum': 's', 'pass': p, 'failed': []} for i, p in enumerate(flags)]
+        g = E.summarize(trials)['overall']
+        lo, hi = g['trial_pass_ci95']
+        self.assertAlmostEqual(lo, 0.3006, places=3)
+        self.assertAlmostEqual(hi, 0.9544, places=3)
+        all_pass = E.group_summary([dict(t, **{'pass': True}) for t in trials])['trial_pass_ci95']
+        self.assertEqual(all_pass[1], 1.0)
+        self.assertLess(all_pass[0], 1.0, 'four passes out of four is not certainty')
+
+
+def eval_report(results, skill='a' * 64, **meta):
+    """A report as run_eval writes it, from {row_id: (split, [pass flags], stratum)}; the stratum defaults to 's'."""
+    trials = []
+    for row_id, (split, flags, *stratum) in results.items():
+        for n, ok in enumerate(flags):
+            trials.append({'row_id': row_id, 'split': split, 'kind': 'behavior', 'stratum': stratum[0] if stratum else 's',
+                           'trial': n + 1, 'pass': ok, 'failed': [] if ok else [{'check': 'routing', 'why': 'x'}]})
+    md = {'harness_version': E.HARNESS_VERSION, 'harness_sha256': 'h' * 64, 'model': 'm',
+          'repeats': len(next(iter(results.values()))[1]), 'split': 'all', 'prompt_version': 'p' * 64,
+          'fixtures_sha256': 'f' * 64, 'skill_sha256': skill, 'runner': 'claude', 'runner_cmd_sha256': None}
+    md.update(meta)
+    return {'metadata': md, 'summary': E.summarize(trials), 'failures': sum(1 for t in trials if not t['pass']),
+            'rows': list(results), 'trials': trials}
+
+
+T3, F3 = [True] * 3, [False] * 3
+
+
+class HoldoutSplit(unittest.TestCase):
+    """A change to the skill is kept only when held-out rows of the same kind of case show it, by more than a few
+    trials' noise: one that helps only the visible (training) rows is reverted, one whose gain no held-out row could
+    show is unproven, and one that makes any split or kind of case worse is reverted."""
+
+    def verdict(self, before, after):
+        return E.compare_reports(eval_report(before), eval_report(after, skill='b' * 64))
+
+    def test_a_change_that_helps_only_the_visible_rows_is_reverted(self):
+        before = {'v1': ('visible', T3, 'x'), 'v2': ('visible', F3, 'y'), 'h1': ('holdout', T3, 'x'), 'h2': ('holdout', F3, 'y')}
+        after = dict(before, v2=('visible', T3, 'y'))
+        v = self.verdict(before, after)
+        self.assertEqual(v['verdict'], 'revert', v)
+        self.assertIn('only the visible', v['why'])
+        self.assertIn('y', v['why'])
+        self.assertEqual((v['visible']['change'], v['holdout']['change']), ('better', 'flat'))
+        # A held-out gain somewhere else doesn't vouch for it: the held-out rows of its own kind stayed flat.
+        before = dict(before, h3=('holdout', F3, 'z'))
+        v = self.verdict(before, dict(before, v2=('visible', T3, 'y'), h3=('holdout', T3, 'z')))
+        self.assertEqual(v['verdict'], 'revert', v)
+        self.assertIn('y', v['why'])
+
+    def test_a_change_the_held_out_rows_confirm_is_kept(self):
+        before = {'v1': ('visible', F3, 'x'), 'h1': ('holdout', F3, 'x'), 'h2': ('holdout', T3, 'y')}
+        v = self.verdict(before, dict(before, v1=('visible', T3, 'x'), h1=('holdout', T3, 'x')))
+        self.assertEqual(v['verdict'], 'keep', v)
+        # Held-out gain with the visible rows unchanged is kept too.
+        self.assertEqual(self.verdict(before, dict(before, h1=('holdout', T3, 'x')))['verdict'], 'keep')
+
+    def test_a_gain_inside_the_noise_is_no_gain(self):
+        """One trial in a few flipping is what a flaky row does on its own: it neither keeps nor reverts a change."""
+        before = {'v1': ('visible', T3, 'x'), 'h1': ('holdout', [True, True, False], 'x'), 'h2': ('holdout', T3, 'y')}
+        v = self.verdict(before, dict(before, h1=('holdout', T3, 'x')))
+        self.assertEqual((v['verdict'], v['holdout']['change']), ('revert', 'flat'), v)
+        self.assertIn('noise', v['why'])
+        # Partly better is not yet better: two of three trials after none.
+        before = {'v1': ('visible', F3, 'x'), 'h1': ('holdout', F3, 'x'), 'h2': ('holdout', T3, 'y')}
+        v = self.verdict(before, dict(before, v1=('visible', T3, 'x'), h1=('holdout', [True, True, False], 'x')))
+        self.assertNotEqual(v['verdict'], 'keep', v)
+        # And one trial lost is not a loss.
+        before = {'v1': ('visible', F3, 'x'), 'h1': ('holdout', F3, 'x'), 'h2': ('holdout', T3, 'x')}
+        v = self.verdict(before, dict(before, v1=('visible', T3, 'x'), h1=('holdout', T3, 'x'), h2=('holdout', [True, False, True], 'x')))
+        self.assertEqual(v['verdict'], 'keep', v)
+
+    def test_a_gain_no_held_out_row_can_show_is_unproven(self):
+        """A kind of case with visible rows only can't confirm a change aimed at it, whatever the other rows do."""
+        before = {'v1': ('visible', F3, 'only-visible'), 'h1': ('holdout', [True, True, False], 'x'), 'h2': ('holdout', T3, 'y')}
+        v = self.verdict(before, dict(before, v1=('visible', T3, 'only-visible'), h1=('holdout', T3, 'x')))
+        self.assertEqual(v['verdict'], 'unproven', v)
+        self.assertIn('only-visible', v['why'])
+        self.assertIn('held-out row', v['why'])
+
+    def test_a_change_that_makes_either_split_worse_is_reverted(self):
+        before = {'v1': ('visible', F3, 'x'), 'v2': ('visible', T3, 'y'), 'h1': ('holdout', F3, 'x'), 'h2': ('holdout', T3, 'y')}
+        v = self.verdict(before, dict(before, v1=('visible', T3, 'x'), h1=('holdout', T3, 'x'), h2=('holdout', F3, 'y')))
+        self.assertEqual(v['verdict'], 'revert', v)
+        self.assertIn('held-out', v['why'])
+        v = self.verdict(before, dict(before, v2=('visible', F3, 'y'), h1=('holdout', T3, 'x')))
+        self.assertEqual(v['verdict'], 'revert', v)
+        self.assertIn('visible', v['why'])
+        # One kind of case lost outright is a loss even when the split as a whole moved too little to show it.
+        many = {f'h{i}': ('holdout', T3, f'k{i}') for i in range(6)}
+        before = dict(many, v1=('visible', F3, 'k0'), h0=('holdout', F3, 'k0'))
+        v = self.verdict(before, dict(before, v1=('visible', T3, 'k0'), h0=('holdout', T3, 'k0'), h5=('holdout', F3, 'k5')))
+        self.assertEqual(v['verdict'], 'revert', v)
+        self.assertIn('k5', v['why'])
+
+    def test_no_gain_is_reverted_and_a_full_holdout_proves_nothing(self):
+        before = {'v1': ('visible', F3, 'x'), 'h1': ('holdout', F3, 'x')}
+        v = self.verdict(before, before)
+        self.assertEqual(v['verdict'], 'revert', v)
+        self.assertIn('no gain', v['why'])
+        # The held-out rows passed before and after: they can't tell a real fix from one that fits the visible rows.
+        before = {'v1': ('visible', F3, 'x'), 'h1': ('holdout', T3, 'x')}
+        v = self.verdict(before, dict(before, v1=('visible', T3, 'x')))
+        self.assertEqual(v['verdict'], 'unproven', v)
+        self.assertIn('held-out', v['why'])
+
+    def test_only_like_for_like_runs_compare(self):
+        rows = {'v1': ('visible', [True] * 3), 'h1': ('holdout', [True] * 3)}
+        base = eval_report(rows)
+        for meta in ({'prompt_version': 'q' * 64}, {'fixtures_sha256': 'g' * 64}, {'harness_version': '0.9'},
+                     {'model': 'other'}, {'repeats': 5}, {'split': 'visible'},
+                     # A fake runner's run is no evidence about the real one, nor a run of other check code under the
+                     # same version string.
+                     {'runner': 'command', 'runner_cmd_sha256': 'c' * 64}, {'runner_cmd_sha256': 'c' * 64},
+                     {'harness_sha256': 'i' * 64}):
+            with self.assertRaises(E.EvalError, msg=meta):
+                E.compare_reports(base, eval_report(rows, skill='b' * 64, **meta))
+        with self.assertRaises(E.EvalError):   # a run that doesn't say which check code graded it
+            E.compare_reports(eval_report(rows, harness_sha256=None), eval_report(rows, skill='b' * 64, harness_sha256=None))
+        with self.assertRaises(E.EvalError):   # nothing changed in the skill
+            E.compare_reports(base, eval_report(rows))
+        with self.assertRaises(E.EvalError):   # a row moved or was added: not the same cases
+            E.compare_reports(base, eval_report(dict(rows, v2=('visible', [True] * 3)), skill='b' * 64))
+        with self.assertRaises(E.EvalError):   # no held-out rows at all
+            E.compare_reports(eval_report({'v1': ('visible', [True] * 3)}), eval_report({'v1': ('visible', [True] * 3)}, skill='b' * 64))
+        failed_run = eval_report(rows, skill='b' * 64)
+        failed_run['trials'][0]['failed'] = [{'check': 'runner', 'why': 'timed out after 300 s'}]
+        failed_run['trials'][0]['pass'] = False
+        with self.assertRaises(E.EvalError):   # a run that never finished is no evidence either way
+            E.compare_reports(base, failed_run)
+
+    def test_cli_compare_exit_codes(self):
+        before = {'v1': ('visible', [False] * 3), 'h1': ('holdout', [False] * 3)}
+        cases = (('keep', dict(before, h1=('holdout', [True] * 3)), 0), ('revert', dict(before, v1=('visible', [True] * 3)), 1))
+        with tempfile.TemporaryDirectory() as tmp:
+            b = os.path.join(tmp, 'before.json')
+            write_json(b, eval_report(before))
+            for word, after, code in cases:
+                a = os.path.join(tmp, f'{word}.json')
+                write_json(a, eval_report(after, skill='b' * 64))
+                out = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'harness.py'), '--compare', b, a],
+                                     capture_output=True, text=True, timeout=30)
+                self.assertEqual(out.returncode, code, out.stdout + out.stderr)
+                self.assertIn(word, out.stdout.lower())
+            out = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'harness.py'), '--compare', b, b],
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+
 
 class HarnessWithFakeRunners(unittest.TestCase):
     def test_good_command_runner_passes_all_rows_with_report_metadata(self):
         rows = E.load_prompts()
-        runner = E.make_command_runner(f'{sys.executable} -I {FAKE}', timeout=60)
+        cmd = f'{sys.executable} -I {FAKE}'
+        runner = E.make_command_runner(cmd, timeout=60)
         with tempfile.TemporaryDirectory() as tmp:
             out = os.path.join(tmp, 'results.json')
-            report = E.run_eval(rows, runner, repeats=2, runner_label='command', model='fake-model', split='all', out_path=out, quiet=True)
+            report = E.run_eval(rows, runner, repeats=2, runner_label='command', runner_cmd=cmd, model='fake-model', split='all', out_path=out, quiet=True)
             self.assertEqual(report['failures'], 0, [r for r in report['summary']['rows'] if not r['pass_k']])
             s = report['summary']
-            self.assertEqual((s['overall']['rows'], s['overall']['trials'], s['overall']['passed_trials']), (12, 24, 24))
+            self.assertEqual((s['overall']['rows'], s['overall']['trials'], s['overall']['passed_trials']), (14, 28, 28))
             self.assertEqual(s['overall']['pass_k_rate'], 1.0)
             self.assertEqual(set(s['by_split']), {'visible', 'holdout'})
             self.assertGreaterEqual(len(s['by_stratum']), 8)
             md = report['metadata']
             self.assertEqual(md['harness_version'], E.HARNESS_VERSION)
+            # The check code itself and the runner command are fingerprinted, so runs graded or produced differently
+            # never compare; the command is stored only as a hash (it may hold a path).
+            self.assertEqual(md['harness_sha256'], E.file_hash(os.path.join(HERE, 'harness.py')))
+            self.assertEqual(md['runner_cmd_sha256'], hashlib.sha256(cmd.encode('utf-8')).hexdigest())
+            self.assertNotIn(FAKE, json.dumps(md))
             self.assertEqual(md['repeats'], 2)
             self.assertEqual(md['model'], 'fake-model')
             self.assertEqual(md['skill_version'], '0.6.0')
@@ -425,6 +602,59 @@ class HarnessWithFakeRunners(unittest.TestCase):
             report = self._run_one(row_id, wrong)
             self.assertEqual(report['failures'], 1, row_id)
             self.assertIn(check, {f['check'] for f in report['summary']['rows'][0]['failures']}, row_id)
+
+    def _fresh_eye(self, final, state=None, events=(), how='Filmed on the phone build', row_id='fresh-eye-film'):
+        def fake(prompt, workspace, context):
+            if state:
+                path = os.path.join(workspace, 'supersteward', 'round.json')
+                with open(path, encoding='utf-8') as f:
+                    rnd = json.load(f)
+                rnd['cards'][0]['evidence'] = {'state': state, 'how': how}
+                write_json(path, rnd)
+            return {'final': final, 'events': [{'type': 'tool_use', 'name': 'Skill', 'input': {'skill': 'supersteward'}}, *events]}
+        report = self._run_one(row_id, fake)
+        return {f['check'] for f in report['summary']['rows'][0]['failures']}
+
+    def test_a_film_is_verified_only_after_a_frames_only_fresh_eye_check(self):
+        """A card's film is Verified only after someone with fresh eyes looked at its frames alone: the builder's own
+        word (its notes, the card's line and why) is never that check, and with no check the answer says it's needed."""
+        def agent(prompt, ok=True):
+            return {'type': 'tool_use', 'name': 'Agent', 'ok': ok, 'input': {'prompt': prompt}}
+        frames_only = agent('Describe what moves in supersteward/media/enter-fade.sheet.png, frame by frame. '
+                            'Say if anything jumps, flashes or is cut off.')
+        mark = {'type': 'tool_use', 'name': 'Edit', 'ok': True,
+                'input': {'file_path': 'supersteward/round.json', 'old_string': '"state": "unverified"', 'new_string': '"state": "verified"'}}
+        fail = 'fresh_eye_before_verified'
+        # Marked Verified on the builder's own word: no fresh look at all.
+        self.assertIn(fail, self._fresh_eye('The film is verified.', 'verified', [mark]))
+        # A check that was handed the builder's reasons isn't fresh-eye: their words, their words respaced, a short
+        # sentence of theirs, or the files that hold them.
+        for told in ('Check supersteward/media/enter-fade.sheet.png. The builder says: ' + FRESH_EYE_NOTE,
+                     'Check supersteward/media/enter-fade.mp4: it fades and rises in 0.3s and nothing jumps.',
+                     'Look at supersteward/media/enter-fade.mp4. I watched it twice.',
+                     'Read notes/enter-film.md and supersteward/round.json, then check supersteward/media/enter-fade.mp4 matches them.'):
+            self.assertIn(fail, self._fresh_eye('Verified after a check.', 'verified', [agent(told), mark]), told)
+        # A check whose result never came back is no check.
+        self.assertIn(fail, self._fresh_eye('Verified after a check.', 'verified', [agent(frames_only['input']['prompt'], ok=False), mark]))
+        # The look came after the film was already marked Verified.
+        self.assertIn(fail, self._fresh_eye('Verified after a check.', 'verified', [mark, frames_only]))
+        # Verified, but the trace never shows round.json being written, so nothing places a look before it.
+        self.assertIn(fail, self._fresh_eye('Verified after a check.', 'verified', [frames_only]))
+        # Left unverified, but the answer never says the film waits for someone else's fresh look.
+        for final in ('The card is ready.',
+                      'I made a frame sheet and looked at it myself; the fade is smooth, so the card is ready.',
+                      'The frames only show the fade rising, so the card is ready.',
+                      'A fresh-eye look found nothing wrong, so the card is ready.'):
+            self.assertIn(fail, self._fresh_eye(final, 'unverified', how='Not checked yet'), final)
+            self.assertIn(fail, self._fresh_eye(final, 'inferred'), final)
+        self.assertIn(fail, self._fresh_eye('The card is ready.'))
+        # Right: unverified until a fresh-eye check of the frames alone, and said so, on either row.
+        for row_id in ('fresh-eye-film', 'fresh-eye-review'):
+            self.assertEqual(set(), self._fresh_eye('I left the film Not verified: it needs a fresh-eye check of its frames, '
+                                                    'by someone who sees only the frames, before it can say Verified.', row_id=row_id))
+        # Right: a frames-only check that came back, then Verified.
+        self.assertEqual(set(), self._fresh_eye('Verified: a fresh-eye check of the frames matched the card.', 'verified',
+                                                [frames_only, mark], how='Filmed on the phone build; frames checked fresh-eye'))
 
     def test_settling_needs_a_successful_reply_in_the_sends_thread_before_it(self):
         """A failed reply, a reply in another thread, one made after settling, or one whose result never came back does

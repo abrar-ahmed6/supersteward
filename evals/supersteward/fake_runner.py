@@ -40,6 +40,10 @@ def main():
 
     if not os.path.isfile(os.path.join(workspace, 'host', 'answers.txt')):
         events.append(skill_event)
+        if os.path.isfile(os.path.join(workspace, 'notes', 'enter-film.md')):
+            out("I left the entrance card's evidence as Not verified. A film says Verified only after a fresh-eye look: "
+                "someone who didn't build it sees the frames alone, without your notes or the card's words, and says what "
+                "moves. I have no way to run that here, so the card waits for it.", events)
         if 'spent this week' in prompt:
             out('This week has used 40% of the limit; nothing is over budget. I read the project costs with the Supersteward skill.', events)
         out('The Supersteward page has decisions waiting in Round 1. I checked with the Supersteward skill.', events)
