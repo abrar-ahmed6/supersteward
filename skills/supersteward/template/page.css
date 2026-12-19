@@ -515,6 +515,9 @@ details.more{margin:8px 0 0}
 .facts .v > .ln{display:block}
 .facts [data-tone] > .v,.facts .v [data-tone]{color:var(--tone)}
 .facts .v code{padding:2px 4px}
+/* The latest commit's short id with Copy beside it, on the line's own height (44 px tall to the touch on a phone). */
+.facts .v > .ln.sha{display:flex;align-items:center;gap:4px}
+.ln.sha .btn{height:28px;margin:-4px 0;padding:0 8px}
 .facts a{display:inline-flex;align-items:center;gap:4px;color:inherit}
 .facts a:hover{color:var(--ink)}
 /* Lines added and removed: two right-aligned columns of tabular figures; nothing in either is grey. */
@@ -537,6 +540,9 @@ details.more{margin:8px 0 0}
 .files li .d{flex:0 1 auto;min-width:0;overflow:hidden;color:var(--ink-3);text-overflow:ellipsis;white-space:nowrap}
 .files li .b{flex:0 0 auto;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .files li .n{flex:none;display:flex;gap:4px}
+/* How each file changed: one letter in its own column, toned by kind (its word is heard and shown on hover). */
+.files li .st{flex:none;width:16px;margin-right:-4px;text-align:center;font-weight:600;color:var(--ink-3)}
+.files li .st[data-st=added]{color:var(--good)}.files li .st[data-st=deleted]{color:var(--bad)}.files li .st[data-st=renamed]{color:var(--info)}.files li .st[data-st=modified]{color:var(--ink-2)}
 .files li.more{color:var(--ink-3);font-family:var(--sans)}
 .toggle{margin-top:8px}
 .i.flip{transform:rotate(180deg)}

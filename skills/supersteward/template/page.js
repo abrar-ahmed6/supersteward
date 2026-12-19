@@ -1291,6 +1291,7 @@
     if (act === 'bar-retry') { for (const k of unsaved) { clearTimeout(retry[k]); retry[k] = 0; flush(k); } return; }
     if (act === 'bar-show') { const k = [...unsaved][0]; return k && goTo(k); }
     if (act === 'copy-answers') return copyAnswers(b);
+    if (act === 'copy-commit') return copyCommit(b);
     if (act === 'relive') return liveTrying ? undefined : startProgressLive();
     if (act === 'goto') { ev.preventDefault(); if (b.closest('#rail')) railKey = b.dataset.key; return goTo(b.dataset.key); }
     if (act === 'done-toggle') { doneOpen = !doneOpen; return renderWork(); }
@@ -2858,6 +2859,38 @@
   const nextHtml = t => { const h = md(t); return h.startsWith('<p>') ? '<p><b>Next:</b> ' + h.slice(3) : '<p><b>Next:</b></p>' + h; };
   // Lines added and removed: two columns of tabular figures, each right-aligned; a zero is grey.
   const addDel = (a, d) => '<span class="add' + (a ? '' : ' z') + '">+' + (a ?? '·') + '</span><span class="del' + (d ? '' : ' z') + '">−' + (d ?? '·') + '</span>';
+  // How a changed file changed: its letter in its own column (as code review tools show it), its word heard and on hover;
+  // a renamed file says where it came from. Data from before statuses were read has none, unless git called it gone.
+  const FILE_KINDS = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R' };
+  const fileKind = f => {
+    const k = FILE_KINDS[f.status] ? f.status : f.gone === true ? 'deleted' : '';
+    if (!k) return '<span class="st"></span>';
+    const word = k[0].toUpperCase() + k.slice(1) + (k === 'renamed' && typeof f.from === 'string' && f.from ? ' from ' + f.from : '');
+    return '<span class="st" data-st="' + k + '" title="' + esc(word) + '"><span aria-hidden="true">' + FILE_KINDS[k] + '</span><span class="vh">' + esc(word) + '</span></span>';
+  };
+  // "1 added, 2 modified, 1 deleted": each kind counted over every file, only where refresh counted them.
+  const kindCounts = ch => {
+    const st = ch.statuses && typeof ch.statuses === 'object' ? ch.statuses : null;
+    return st ? Object.keys(FILE_KINDS).filter(k => num(st[k])).map(k => st[k] + ' ' + k).join(', ') : '';
+  };
+  // A commit's id as people say it: seven characters. A run named in words stays in words.
+  const shortRev = r => { const t = String(r ?? '').trim(); return /^[0-9a-f]{8,40}$/i.test(t) ? t.slice(0, 7) : t; };
+  // The branch's latest commit, for Details: its short id, Copy (the whole id), and how long ago it was made.
+  const commitRow = g => {
+    const sha = typeof g.head === 'string' && /^[0-9a-f]{7,40}$/i.test(g.head.trim()) ? g.head.trim() : '', t = when(g.lastCommit);
+    if (!sha) return '';
+    return '<span class="ln sha"><code>' + esc(sha.slice(0, 7)) + '</code><button type="button" class="btn ghost small" data-act="copy-commit" data-sha="' + esc(sha) + '" aria-label="Copy the commit id">Copy</button></span>'
+      + (t ? '<span class="ln">' + esc('Committed ' + ago(t)) + '</span>' : '');
+  };
+  // Copy puts the whole id on the clipboard; where the clipboard is refused, the whole id is shown selected instead.
+  const copyCommit = async b => {
+    const sha = b.dataset.sha || ''; let ok = false;
+    try { await navigator.clipboard.writeText(sha); ok = true; } catch (e) {}
+    if (ok) return toast('Copied the commit id ' + sha.slice(0, 7) + '.');
+    const code = b.parentElement && b.parentElement.querySelector('code');
+    if (code) { code.textContent = sha; const r = document.createRange(); r.selectNodeContents(code); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+    toast('Couldn’t copy here: the whole id is selected, to copy yourself.');
+  };
   // A path cut in its middle when it must be: the folders give way first, the file's own name stays whole.
   const pathHtml = p => { const i = p.lastIndexOf('/') + 1; return (i ? '<span class="d">' + esc(p.slice(0, i)) + '</span>' : '') + '<span class="b">' + esc(p.slice(i)) + '</span>'; };
   // Time and tokens running high are one alarm on the row, naming each: "Time and tokens far above usual"; levels that
@@ -2890,7 +2923,7 @@
     const stale = x.checksStale === true;
     if (ck && num(ck.run)) {
       const passed = num(ck.passed) || 0, allPassed = passed >= ck.run;
-      chips.push(stale && allPassed ? chip(ic('clock'), 'Checked at ' + esc(String(ck.rev || 'an earlier revision')) + '; branch has moved on', 'warn', 'checks stale')
+      chips.push(stale && allPassed ? chip(ic('clock'), 'Checked at ' + esc(shortRev(ck.rev) || 'an earlier revision') + '; branch has moved on', 'warn', 'checks stale')
         : allPassed ? chip(ic('check'), passed + '/' + ck.run + '<span class="vh"> checks passed</span>', 'good', 'checks')
         : chip(ic('x'), (ck.run - passed) + ' failed<span class="vh">: ' + passed + ' of ' + ck.run + ' checks passed</span>', 'bad', 'checks'));
     }
@@ -2906,16 +2939,20 @@
     if (who.name) props.push([KIND_ICON[who.kind] || 'user', 'Agent', '<code>' + esc(who.name) + '</code>']);
     if (x.model || x.effort) props.push(['cpu', 'Model', esc([prettyModel(x.model), x.effort ? x.effort + ' effort' : ''].filter(Boolean).join(', '))]);
     if (g.branch) props.push(['branch', 'Branch', '<code>' + esc(g.branch) + '</code>']);
+    const cm = g.branch ? commitRow(g) : '';
+    if (cm) props.push(['commit', 'Commit', cm]);
     const facts = gitFacts(g);
     if (facts.length) props.push(['commit', 'Git', facts.map(([t, h]) => '<span class="ln"' + (t ? ' data-tone="' + t + '"' : '') + '>' + h + '</span>').join('')]);
     if (ch && num(ch.files)) {
-      const text = esc(plural(ch.files, 'file')) + ' ' + addDel(num(ch.added) || 0, num(ch.removed) || 0);
-      props.push(['file', 'Changes', https(ch.url) ? '<a href="' + esc(ch.url) + '" target="_blank" rel="noopener" title="All the changes, in a new tab">' + text + ICON.out + '</a>' : text]);
+      const text = esc(plural(ch.files, 'file')) + ' ' + addDel(num(ch.added) || 0, num(ch.removed) || 0), kc = kindCounts(ch);
+      props.push(['file', 'Changes', (https(ch.url) ? '<a href="' + esc(ch.url) + '" target="_blank" rel="noopener" title="All the changes, in a new tab">' + text + ICON.out + '</a>' : text)
+        + (kc ? '<span class="ln kinds">' + esc(kc) + '</span>' : '')]);
     }
     if (ck && num(ck.run)) {
       const ok = (num(ck.passed) || 0) >= ck.run, ran = when(ck.at);
       const about = [ck.what && 'What ran: ' + ck.what, ck.where && 'Where: ' + ck.where,
-        stale ? 'Checked at ' + String(ck.rev || 'an earlier revision') + '; branch has moved on' : ck.rev && 'Revision ' + ck.rev,
+        stale ? 'Checked at ' + (shortRev(ck.rev) || 'an earlier revision') + '; branch has moved on'
+          : x.checksAt === 'head' && ck.rev ? 'At the latest commit ' + shortRev(ck.rev) : ck.rev && 'Revision ' + shortRev(ck.rev),
         ran && 'Ran ' + ago(ran), ck.skipped && 'Not covered: ' + ck.skipped].filter(x => typeof x === 'string');
       props.push([ok ? 'check' : 'x', 'Checks', '<span class="ln">' + esc(ok ? 'All ' + ck.run + ' checks passed' : (num(ck.passed) || 0) + ' of ' + ck.run + ' checks passed') + '</span>'
         + about.map(t => '<span class="ln">' + esc(t) + '</span>').join('') + (https(ck.url) ? '<span class="ln"><a href="' + esc(ck.url) + '" target="_blank" rel="noopener">The evidence' + ICON.out + '</a></span>' : ''), ok && !stale ? 'good' : ok ? 'warn' : 'bad']);
@@ -2926,10 +2963,11 @@
     if (tok) props.push(['coins', 'Tokens', esc(fmtTok(tok)) + lvHtml(tokLv)]);
     if (ctx !== null && !over) props.push(['memory', 'Memory', esc(Math.round(ctx) + '% full'), ctx >= 90 ? 'bad' : ctx >= 70 ? 'warn' : '']);
     const files = ch && Array.isArray(ch.list) ? ch.list.filter(f => f && typeof f.path === 'string') : [];
+    const kinds = files.some(f => FILE_KINDS[f.status] || f.gone === true);       // a column of letters only when any is known
     const inner = (props.length ? '<ul class="facts">' + props.map(([i, k, v, t]) => '<li' + (t ? ' data-tone="' + t + '"' : '') + '><span class="k">' + ic(i) + k + '</span><span class="v">' + v + '</span></li>').join('') + '</ul>' : '')
       + codeLinks(x.code)
       + (files.length ? '<details class="files" data-id="' + esc(x.id) + '"' + (openFiles.has(x.id) ? ' open' : '') + '><summary>' + ic('file') + '<span>' + esc(plural(num(ch.files) || files.length, 'file') + ' changed') + '</span>' + ICON.chev + '</summary><ul class="kids">'
-        + files.map(f => '<li><span class="p">' + (https(f.url) ? '<a href="' + esc(f.url) + '" target="_blank" rel="noopener">' + pathHtml(f.path) + ICON.out + '</a>' : pathHtml(f.path)) + '</span>'
+        + files.map(f => '<li>' + (kinds ? fileKind(f) : '') + '<span class="p">' + (https(f.url) ? '<a href="' + esc(f.url) + '" target="_blank" rel="noopener">' + pathHtml(f.path) + ICON.out + '</a>' : pathHtml(f.path)) + '</span>'
           + '<span class="n">' + addDel(num(f.added), num(f.removed)) + '</span></li>').join('')
         + ((num(ch.files) || 0) > files.length ? '<li class="more">' + plural(ch.files - files.length, 'more file') + '</li>' : '') + '</ul></details>' : '');
     const chipRow = chips.filter(Boolean);

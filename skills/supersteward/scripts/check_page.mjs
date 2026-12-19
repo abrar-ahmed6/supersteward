@@ -2254,7 +2254,7 @@ async function check() {
     await p.screenshot({ path: join(out, 'k-checks-stale.png'), fullPage: true });
   });
   // Changed files say how each changed: a letter in its own column (A, M, D, R), its word heard and on hover, a renamed
-  // file naming where it came from; the list's summary counts each kind in words. Data from before statuses were read
+  // file naming where it came from; Details' Changes counts each kind in words. Data from before statuses were read
   // shows no letter and no counts (unknown is never guessed), except a file git called gone, which is deleted.
   await flow('k-file-status', 'all', FRESH_SEED, async (p, at, serve) => {
     const day = n => new Date(Date.now() - n * 864e5).toISOString();
@@ -2270,19 +2270,21 @@ async function check() {
     await p.waitForTimeout(200);
     const read = id => p.evaluate(id => {
       const d = document.querySelector(`#view-work details.files[data-id="${id}"]`), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
-      return { sum: txt(d && d.querySelector('summary')), rows: [...(d ? d.querySelectorAll(':scope > ul > li:not(.more)') : [])].map(li => {
+      const ch = [...document.querySelectorAll(`#view-work .w[data-id="${id}"] > details.more .facts > li`)].find(li => /Changes/.test(li.querySelector('.k').textContent));
+      return { sum: txt(d && d.querySelector('summary')), kinds: txt(ch && ch.querySelector('.kinds')), rows: [...(d ? d.querySelectorAll(':scope > ul > li:not(.more)') : [])].map(li => {
         const st = li.querySelector('.st'), shown = st && st.querySelector('[aria-hidden="true"]'), heard = st && st.querySelector('.vh'), r = st && st.getBoundingClientRect();
-        return { letter: txt(shown), word: txt(heard), title: st ? st.title : '', tone: st ? st.dataset.st || '' : '', x: r ? Math.round(r.left) : null, w: r ? Math.round(r.width) : 0 };
+        return { letter: txt(shown), word: txt(heard), title: st ? st.title : '', tone: st ? st.dataset.st || '' : '', colour: st ? getComputedStyle(st).color : '', x: r ? Math.round(r.left) : null, w: r ? Math.round(r.width) : 0 };
       }) };
     }, id);
     const st = await read('st'), old = await read('old');
-    expect(st.sum === '5 files changed: 1 added, 2 modified, 1 deleted, 1 renamed', at('the summary counts each kind in words (' + JSON.stringify(st.sum) + ')'));
+    expect(st.kinds === '1 added, 2 modified, 1 deleted, 1 renamed' && st.sum === '5 files changed', at('Changes counts each kind in words, under the file count (' + JSON.stringify([st.kinds, st.sum]) + ')'));
     expect(JSON.stringify(st.rows.map(r => r.letter)) === '["M","A","D","R","M"]', at('each file shows its letter (' + JSON.stringify(st.rows.map(r => r.letter)) + ')'));
     expect(JSON.stringify(st.rows.map(r => r.word)) === '["Modified","Added","Deleted","Renamed from src/list/old/Row.tsx","Modified"]' && st.rows.every(r => r.title === r.word),
       at('each letter is heard and shown on hover as its word; a renamed file says where it came from (' + JSON.stringify(st.rows.map(r => [r.word, r.title])) + ')'));
-    expect(JSON.stringify(st.rows.map(r => r.tone)) === '["modified","added","deleted","renamed","modified"]', at('each kind has its own tone (' + JSON.stringify(st.rows.map(r => r.tone)) + ')'));
+    expect(JSON.stringify(st.rows.map(r => r.tone)) === '["modified","added","deleted","renamed","modified"]' && new Set(st.rows.slice(0, 4).map(r => r.colour)).size === 4,
+      at('each kind has its own tone, drawn in its own colour (' + JSON.stringify(st.rows.map(r => [r.tone, r.colour])) + ')'));
     expect(st.rows.every(r => r.x !== null && r.x === st.rows[0].x && r.w >= 12), at('the letters stand in one column (' + JSON.stringify(st.rows.map(r => [r.x, r.w])) + ')'));
-    expect(old.sum === '3 files changed', at('without statuses the summary gives no counts, never guessed (' + JSON.stringify(old.sum) + ')'));
+    expect(old.sum === '3 files changed' && old.kinds === '', at('without statuses there are no counts, never guessed (' + JSON.stringify([old.kinds, old.sum]) + ')'));
     expect(JSON.stringify(old.rows.map(r => r.letter)) === '["","D",""]', at('without statuses only a file git called gone says Deleted (' + JSON.stringify(old.rows.map(r => r.letter)) + ')'));
     expect(!(await sideways(p)), at('the letters fit at phone width'));
     await p.screenshot({ path: join(out, 'k-file-status.png'), fullPage: true });
@@ -2325,6 +2327,8 @@ async function check() {
     const got = await p.evaluate(() => ({ copied: window.__copied, toast: (document.querySelector('#toast')?.textContent || '').trim() }));
     expect(got.copied === head && /Copied/.test(got.toast), at('Copy puts the whole commit id on the clipboard and says so (' + JSON.stringify(got) + ')'));
     // Where the clipboard is refused, the whole id is shown selected, to copy by hand: never a false "Copied".
+    await p.waitForFunction(() => !document.querySelector('#toast').classList.contains('on'), null, { timeout: 10000 }).catch(() => {});
+    await p.waitForTimeout(300);
     await p.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('no clipboard here'); } } }));
     await p.click('#view-work .w[data-id="c"] [data-act="copy-commit"]'); await p.waitForTimeout(300);
     const hand = await p.evaluate(() => ({ sel: String(getSelection()), toast: (document.querySelector('#toast')?.textContent || '').trim() }));
