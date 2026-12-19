@@ -618,8 +618,8 @@
   const choiceBtn = (c, x, on, i) => '<button type="button" class="btn opt" data-act="choose" data-choice="' + esc(x.id) + '"' + (c.mode === 'none' ? '' : ' role="' + pickRole(c) + '" aria-checked="' + on + '"' + stop(c, x.id))
     + (c.mode === 'none' || !canEdit(c.key) ? ' disabled' : '') + '>' + kbd(i) + '<span class="l">' + esc(x.label) + '</span></button>';
   // Where a card stands, under its title: its place among the cards with something to pick ("2 of 5", "Decision 2 of 5"
-  // to a screen reader), and on a many-pick card how many are picked, kept
-  // up by showAnswer. Nothing on a card with nothing to pick, and no place when there is only one.
+  // to a screen reader), and on a many-pick card how many are picked, kept up by showAnswer. Nothing on a card with
+  // nothing to pick, and no place when there is only one.
   const picksWord = (c, s) => validPicks(c, s).length + ' of ' + optsOf(c).length + ' picked';
   const posLine = (c, s) => {
     if (!pickable(c)) return '';
@@ -678,7 +678,7 @@
   // Clear all my answers, at the end of Review: a quiet control, its confirm drawn by the page (see clearAll).
   const CLEAR_HTML = '<div class="clear-all" hidden><button type="button" class="btn" data-act="clear-all" aria-expanded="false" aria-controls="clear-confirm" aria-describedby="clear-why">' + ic('x') + '<span>Clear all my answers</span></button>'
     + '<p id="clear-why" class="clear-why">Answers you’ve sent, or started to send, stay as they are.</p>'
-    + '<div id="clear-confirm" class="clear-confirm" role="group" aria-labelledby="clear-q" hidden><p id="clear-q"></p><div class="row"><button type="button" class="btn danger" data-act="clear-yes">Clear them</button><button type="button" class="btn ghost" data-act="clear-no">Keep them</button></div></div></div>';
+    + '<div id="clear-confirm" class="clear-confirm" role="group" aria-labelledby="clear-q" aria-describedby="clear-why" hidden><p id="clear-q"></p><div class="row"><button type="button" class="btn danger" data-act="clear-yes">Clear them</button><button type="button" class="btn ghost" data-act="clear-no">Keep them</button></div></div></div>';
   const renderItems = () => {
     unwatchSeen(views.review);
     // Who can read the answers is said before anything is written (T8).
@@ -1451,7 +1451,7 @@
     return DATA.cards.filter(c => { const s = get(c.key); return canEdit(c.key) && !going.has(c.id) && !headsOf(c.id).length && !s.conflict && !headsSplit(c.key)
       && (s.picks.length > 0 || !!s.verdict || hasWords(s.note) || Object.values(s.notes).some(hasWords)); }).map(c => c.key);
   };
-  const clearQ = n => 'Clear your answers on ' + plural(n, 'card') + '? Answers you’ve sent stay as they are.';
+  const clearQ = n => 'Clear your answers on ' + plural(n, 'card') + '?';      // what it never touches is said once, under the button, and read with this
   // The cards the confirm named: Clear them clears those and no others, whatever arrives while it is open.
   let clearNamed = [], clearing = false;
   const syncClear = () => {
@@ -1482,7 +1482,7 @@
     try { const tick = ++clock, docs = await within(store.roundAnswers(ROUND.id, true), 8000); afterLoad(joinDocs(docs, tick), false); } catch (e) { read = false; }
     clearing = false; renderBar();
     if (!read) { syncClear(); return toast('Couldn’t check for answers sent from another device, so nothing was cleared. Try again.'); }
-    if (sending) { syncClear(); return toast('Nothing was cleared: a send began meanwhile.'); }
+    if (sending) { syncClear(); return toast('Nothing was cleared: ' + (sending === 'dropping' ? 'Don’t send ' + ((recovering() || {}).done ? 'the rest' : 'it') + ' was being noted' : sending === 'confirming' ? 'It’s there was being noted' : 'a send began') + ' meanwhile. Try again once it’s done.'); }
     const now = new Set(clearKeys()), keys = named.filter(k => now.has(k));
     if (!keys.length) { syncClear(); return toast('Nothing was cleared: those answers were sent or changed meanwhile.'); }
     // Undo gives each answer back as it was, with the card it was given against (seen) and whether it was kept: an
@@ -2282,6 +2282,7 @@
         : sending === 'confirming' ? 'Noting that it’s there…' : sending === 'dropping' ? 'Noting that the rest won’t be sent…'
         : sendTotal > 1 ? 'Sending part ' + Math.min(sendPart + 1, sendTotal) + ' of ' + sendTotal + '…' : 'Sending…';
     }
+    else if (clearing) { g = 'draft'; msg = 'Checking your answers before clearing…'; }       // why Send waits (the review of round 10)
     else if (!verified) { msg = slowLoad ? 'Your saved answers haven’t loaded yet. Send waits for them.' : 'Loading your saved answers…'; loud = false; }
     else if (rec) {
       // A send that started and isn't finished comes first. A part that may have posted is never posted again on its
@@ -2299,8 +2300,9 @@
       // Where the bar can't send what's left as it is, it says where not sending it is (D2), in words that follow on and
       // stay short (the review of round 9): after something to do (check, choose), in the same sentence; after a
       // statement (it changed since), as a short sentence of its own.
-      const rest = 'don’t send ' + (rec.done ? 'the rest' : 'it') + ' (under What’s left).';
-      if (leases && (label === 'It’s there' || label === 'Send to Claude')) msg = rec.unsure || (why && label === 'Send to Claude') ? msg.replace(/\.$/, ', or ' + rest) : msg + ' To stop here, ' + rest;
+      // It names the control, never an order (the review of round 10).
+      const rest = 'choose ' + (rec.done ? 'Don’t send the rest' : 'Don’t send it') + ' under What’s left.';
+      if (leases && (label === 'It’s there' || label === 'Send to Claude')) msg = rec.unsure || (why && label === 'Send to Claude') ? msg.replace(/\.$/, ', or ' + rest) : msg + ' You can ' + rest;
       if (!leases) { acts = []; msg = head ? head + ' This page can’t finish it safely: ask Claude in chat to use your saved answers.' : WHY_OFF.no_lease; }
     }
     else if (sendError) { g = 'waiting'; msg = sendError; can = avail && n > 0; what = n ? 'What goes' : ''; }
@@ -2329,7 +2331,8 @@
     if (barMsg.textContent !== msg) { const m = cut ? [msg, msg.slice(0, cut), ' ', msg.slice(cut + 1)] : one ? null : /^(.*?[.!?…])(\s+)(\S[\s\S]*)$/.exec(msg); barMsg.innerHTML = '<span class="m1">' + esc(m ? m[1] : msg) + '</span>' + (m ? '<span class="m2">' + esc(m[2] + m[3]) + '</span>' : ''); }
     // Long words take the bar's whole width on a narrow phone, Send under them (see .sendbar[data-long]).
     if (bar.hasAttribute('data-long') !== msg.length > 60) bar.toggleAttribute('data-long', msg.length > 60);
-    if (sendWhy.textContent !== off) sendWhy.textContent = off;      // why Send can't send, read with Send (E16)
+    const offWhy = clearing && !sending ? msg : off;
+    if (sendWhy.textContent !== offWhy) sendWhy.textContent = offWhy;      // why Send can't send, read with Send (E16)
     sendBtn.hidden = !show; sendBtn.removeAttribute('disabled');
     sendBtn.setAttribute('aria-disabled', String(!can || !!sending || clearing));
     if (sendLabel.textContent !== label) sendLabel.textContent = label;
@@ -2954,31 +2957,47 @@
   };
   // The words of a part the page drew, without its icons or what only a screen reader hears (read, never run: DOMParser).
   const plainOf = h => { if (!h) return ''; const d = new DOMParser().parseFromString(h, 'text/html').body; d.querySelectorAll('svg, .vh').forEach(e => e.remove()); return d.textContent.replace(/\s+/g, ' ').trim(); };
-  // Sentence case for what the page shows as a value (the owner, round 9: a Where row read "this Mac"): a first word
-  // written all in small letters gets its capital. A name with a capital further in (iPhone), a path, a file, a version,
-  // a command or a unit stays as written.
-  const KEEP_LOWER = new Set(['px', 'npm', 'pnpm', 'npx', 'git', 'yarn', 'pip']);
-  const capital = t => { const s = String(t ?? ''), w = (/^[^\s,:;.!?()]+/.exec(s) || [''])[0]; return /^\p{Ll}+$/u.test(w) && !KEEP_LOWER.has(w) ? s.charAt(0).toUpperCase() + s.slice(1) : s; };
-  // Claude's words in Work, easy to scan (the owner, round 9: "big blocks of mashed up text"). Words written as lines or a
-  // list keep them. A run-on paragraph (three sentences or more, or two past 160 characters), or one sentence of three or
-  // more clauses joined by semicolons, shows its first sentence as a lead and each one after it as a row of its own.
-  // The words are Claude's, unchanged but for a capital where a clause now starts a row. Code, links and abbreviations
-  // (e.g., i.e., etc.) are never split.
-  const SPLIT_KEEP = /`[^`]*`|\[[^\]]*\]\([^)]*\)|https?:\/\/\S+/g, ABBR = /\b(?:e\.g|i\.e|etc|vs|cf|approx|incl)\.$/i;
-  const sentencesOf = t => {
-    const keep = [], s = t.replace(SPLIT_KEEP, m => '\u0001' + (keep.push(m) - 1) + '\u0002'), out = [];
-    const re = /[.!?…]["”’)*_]*\s+(?=["“‘(*_\u0001]*[\p{Lu}\d\u0001])/gu; let from = 0, m;
-    while ((m = re.exec(s))) { const end = m.index + m[0].trimEnd().length; if (ABBR.test(s.slice(from, end))) continue; out.push(s.slice(from, end)); from = m.index + m[0].length; }
-    out.push(s.slice(from));
-    return out.map(x => x.replace(/\u0001(\d+)\u0002/g, (_, i) => keep[+i]).trim()).filter(Boolean);
+  // Sentence case for what the page shows as a value, and for Claude's words in Work (the owner, round 9: a Where row
+  // read "this Mac"): only a first word that is a plain word, all small letters and followed by a space, a comma or the
+  // end, gets its capital. A word joined to . : / _ - or a digit (a file, a link, a version), one followed by a flag or a
+  // path (a command), and the commands, branches and hosts named here stay as written; when unsure, as written.
+  const KEEP_LOWER = new Set(('px npm pnpm npx yarn bun pip uv poetry git gh make cmake pytest tox jest vitest mocha playwright node deno python python3 ruby php java go cargo '
+    + 'rustc swift xcodebuild xcrun flutter dart gradle mvn dotnet rake bundle rspec composer bash zsh sh brew curl wget ssh docker kubectl terraform tsc vite webpack eslint ruff '
+    + 'main master trunk develop dev localhost http https www').split(' '));
+  const capital = t => {
+    const s = String(t ?? ''), m = /^(\p{Ll}{2,})(?=$|[ ,;!?)])/u.exec(s); if (!m || KEEP_LOWER.has(m[1])) return s;
+    const next = (/^\S+ +(\S+)/.exec(s) || [])[1] || '';
+    return /^[-/~.]/.test(next) ? s : s.charAt(0).toUpperCase() + s.slice(1);
   };
+  // Claude's words in Work, easy to scan (the owner, round 9: "big blocks of mashed up text"). Words that start as a list
+  // or are written in lines keep them. Steps numbered in the line ("Steps: 1. … 2. …") become a numbered list. A run-on
+  // paragraph (three sentences or more, or two past 160 characters), or one sentence of three or more clauses joined by
+  // semicolons, shows its first sentence as a lead and each one after it as a row of its own; clauses read as clauses,
+  // with no full stop on any. The words are Claude's, unchanged but for a capital where a clause now starts a row. Code,
+  // bold, links and abbreviations (e.g., Fig., Mr., No. and any short capitalised word) are never split, nor text with
+  // an unclosed ** or `.
+  const SPLIT_KEEP = /`[^`]*`|\*\*[^*]*?\*\*|\[[^\]]*\]\([^)]*\)|https?:\/\/\S+/g;
+  const ABBR = /\b(?:e\.g|i\.e|etc|vs|cf|approx|incl|fig|figs|no|nos|vol|pp?|ch|sec|eq|ref|mr|mrs|ms|dr|st|jr|sr)\.$/i, SHORT_CAP = /(?:^|[\s(“"])\p{Lu}\p{Ll}{0,2}\.$/u;
+  const hide = t => { const keep = []; return [t.replace(SPLIT_KEEP, m => '\u0001' + (keep.push(m) - 1) + '\u0002'), x => x.replace(/\u0001(\d+)\u0002/g, (_, i) => keep[+i])]; };
+  const sentencesOf = s => {
+    const out = [], re = /[.!?…]["”’)]*\s+(?=["“‘(\u0001]*[\p{Lu}\d\u0001])/gu; let from = 0, m;
+    while ((m = re.exec(s))) { const end = m.index + m[0].trimEnd().length, head = s.slice(from, end); if (ABBR.test(head) || SHORT_CAP.test(head)) continue; out.push(head); from = m.index + m[0].length; }
+    out.push(s.slice(from));
+    return out.map(x => x.trim()).filter(Boolean);
+  };
+  const rowsHtml = (lead, rows, tag) => (lead ? '<p class="w-lead">' + mdLine(lead) + '</p>' : '') + '<' + tag + ' class="w-pts">' + rows.map(x => '<li>' + mdLine(x) + '</li>').join('') + '</' + tag + '>';
   const points = t => {
     const s = capital(String(t ?? '').trim());
-    if (!s || /\n/.test(s)) return md(s);
-    let parts = sentencesOf(s);
-    if (parts.length === 1) { const keep = [], k = s.replace(SPLIT_KEEP, m => '\u0001' + (keep.push(m) - 1) + '\u0002'), cl = k.split(/;\s+/); if (cl.length >= 3) parts = cl.map((c, i) => { c = c.replace(/\u0001(\d+)\u0002/g, (_, j) => keep[+j]); return i ? capital(c) : c; }); }
+    if (!s || /\n/.test(s) || /^\s*(?:[-*•]|\d{1,4}[.)])\s/.test(s)) return md(s);
+    const [h, back] = hide(s);
+    if (/\*\*|`/.test(h)) return md(s);      // an unclosed mark: never split inside it
+    // Steps numbered in the line, from 1, each after a space.
+    const st = h.split(/\s+(?=\d{1,2}[.)]\s)/), lead0 = /^\d{1,2}[.)]\s/.test(st[0]) ? '' : st.shift();
+    if (st.length >= 2 && st.every((x, i) => x.startsWith((i + 1) + '.') || x.startsWith((i + 1) + ')'))) return rowsHtml(back(lead0 || ''), st.map(x => back(x.replace(/^\d{1,2}[.)]\s+/, ''))), 'ol');
+    let parts = sentencesOf(h);
+    if (parts.length === 1) { const cl = h.split(/;\s+/); if (cl.length >= 3) parts = cl.map((c, i) => { c = i === cl.length - 1 ? c.replace(/\.$/, '') : c; return i ? capital(c) : c; }); }
     if (parts.length < 2 || (parts.length === 2 && s.length <= 160)) return md(s);
-    return '<p class="w-lead">' + mdLine(parts[0]) + '</p><ul class="w-pts">' + parts.slice(1).map(x => '<li>' + mdLine(x) + '</li>').join('') + '</ul>';
+    return rowsHtml(back(parts[0]), parts.slice(1).map(back), 'ul');
   };
   // A task's own words as rows (the owner, round 4): an icon on the gutter, a small label, then Claude's words.
   // Where it stands is a band (the owner's idea, picked in round 7): its icon and label on one solid strip in its status's
@@ -3053,8 +3072,9 @@
     if (ck && num(ck.run)) {
       // The result, then one row for each fact about the run, each with its icon (the owner, round 4: never one block). A run
       // at an older commit than the branch head says so on its Revision row, and its result is amber, never green.
-      const passed = num(ck.passed) || 0, ok = passed >= ck.run, ran = when(ck.at), str = v => (typeof v === 'string' && v.trim() ? esc(capital(v.trim())) : '');
-      const rows = [['flask', 'Suite', str(ck.what)], ['laptop', 'Where', str(ck.where)], stale ? ['clock', 'Revision', 'Checked at <code>' + esc(String(ck.rev || 'an earlier revision')) + '</code>; branch has moved on'] : ['commit', 'Revision', str(ck.rev) && '<code>' + esc(ck.rev) + '</code>'], ['clock', 'Ran', ran ? esc(whenLong(ran)) : ''],
+      const passed = num(ck.passed) || 0, ok = passed >= ck.run, ran = when(ck.at), str = (v, as) => (typeof v === 'string' && v.trim() ? esc(as ? v.trim() : capital(v.trim())) : '');
+      const rows = [['flask', 'Suite', str(ck.what, true)],      // a suite is often a command: never touched
+         ['laptop', 'Where', str(ck.where)], stale ? ['clock', 'Revision', 'Checked at <code>' + esc(String(ck.rev || 'an earlier revision')) + '</code>; branch has moved on'] : ['commit', 'Revision', str(ck.rev) && '<code>' + esc(ck.rev) + '</code>'], ['clock', 'Ran', ran ? esc(whenLong(ran)) : ''],
         ['dashed', 'Not covered', str(ck.skipped)], ['out', 'Evidence', https(ck.url) ? '<a href="' + esc(ck.url) + '" target="_blank" rel="noopener">Open' + ICON.out + '</a>' : '']].filter(r => r[2]);
       props.push([ok ? 'check' : 'x', 'Checks', '<p class="ck-head" data-tone="' + (ok && !stale ? 'good' : ok ? 'warn' : 'bad') + '">' + esc(ok ? 'All ' + ck.run + ' checks passed' : passed + ' of ' + ck.run + ' checks passed') + (ok ? '' : '<span class="ck-fail"> · ' + (ck.run - passed) + ' failed</span>') + '</p>'
         + (rows.length ? '<ul class="ck">' + rows.map(([i, k, v]) => '<li><span class="ck-k">' + ic(i) + k + '</span><span class="ck-v">' + v + '</span></li>').join('') + '</ul>' : ''), ok && !stale ? 'good' : ok ? 'warn' : 'bad']);
@@ -3134,7 +3154,7 @@
   // Answered: a pick, None of these, or the note chosen as the answer (a card with nothing to pick: its note). Decide
   // later is apart: neither answered nor waiting on the reviewer now, and counted where it can be found. A card Claude
   // changed after it was answered needs the reviewer again.
-  // One account of state (C9): the header and the bar count the same way. A card holding two answers is
+  // One account of state (C9): the header's chips, the tabs' counts and the bar count the same way. A card holding two answers is
   // neither answered nor left for later: it needs the reviewer.
   const deferred = c => kindOf(c, get(c.key)) === 'later' && !heldOf(c.key);
   const answered = c => kindOf(c, get(c.key)) === 'answer' && !heldOf(c.key);
