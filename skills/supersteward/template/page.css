@@ -606,7 +606,7 @@ details.more{margin:8px 0 0}
 .toast.on{opacity:1;visibility:visible;transform:translate(-50%,0);transition-delay:0s}
 .toast.act{padding-right:0;pointer-events:auto}
 .toast-act{flex:none;align-self:stretch;display:inline-flex;align-items:center;gap:8px;min-height:36px;margin:-8px 0;padding:0 14px 0 12px;border:0;border-radius:0 var(--r-tile) var(--r-tile) 0;background:var(--fill-2);color:var(--ink);font-size:14px;line-height:20px;font-weight:500;transition:background-color .1s var(--ease)}
-.toast-act::before{content:"";width:14px;height:14px;border-radius:50%;background:conic-gradient(currentColor var(--p),var(--line) 0);-webkit-mask:radial-gradient(closest-side,transparent 70%,#000 72%);mask:radial-gradient(closest-side,transparent 70%,#000 72%);animation:drain var(--t,8s) linear forwards}
+.toast-act::before{content:"";width:14px;height:14px;border-radius:50%;background:conic-gradient(currentColor var(--p),var(--line) 0);-webkit-mask:radial-gradient(closest-side,transparent 70%,#000 72%);mask:radial-gradient(closest-side,transparent 70%,#000 72%);animation:drain var(--t,8s) linear var(--d,0s) forwards}
 .toast:focus-within .toast-act::before{animation:none}
 @media (hover:hover){.toast:hover .toast-act::before{animation:none}}
 .toast-act:hover,.toast-act:active{background:var(--fill-3)}
@@ -642,9 +642,11 @@ details.more{margin:8px 0 0}
 .lb-vid{display:flex;align-items:center;gap:12px}
 .lb-vid input{flex:1;accent-color:#fff}
 .lb-vid .t{color:rgba(255,255,255,.7);font-size:13px;line-height:18px;white-space:nowrap;font-variant-numeric:tabular-nums}
-/* On a touch screen the arrows are 48 px, and the scrubber is a 44 px band on a row of its own, the screen's width, over
-   play and the frame steps, with the time at the row's end. */
-@media (pointer:coarse){.lb-nav{width:48px;height:48px}.lb-vid{flex-wrap:wrap;row-gap:0}.lb-vid input{flex:1 0 100%;order:-1;height:44px;margin:0}.lb-vid .t{margin-left:auto}}
+/* On a touch screen the arrows are 48 px and the scrubber a 44 px band. On a narrow screen it has a row of its own, the
+   screen's width, over play and the frame steps, with the time at the row's end; wider (a phone on its side) it stays
+   beside play, so the film keeps its height. */
+@media (pointer:coarse){.lb-nav{width:48px;height:48px}.lb-vid input{height:44px;margin:0}}
+@media (pointer:coarse) and (max-width:560px){.lb-vid{flex-wrap:wrap;row-gap:0}.lb-vid input{flex:1 0 100%;order:-1}.lb-vid .t{margin-left:auto}}
 .lb-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .lb-hint{color:rgba(255,255,255,.5);font-size:13px;line-height:18px}
 @media (pointer:coarse){.lb-hint .keys{display:none}}

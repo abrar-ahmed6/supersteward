@@ -242,10 +242,10 @@
   const canEdit = key => ready && !viewOnly && canWrite && !behind.has(key);
 
   // ---------- small things ----------
-  const toastEl = $('#toast'); let toastTimer = 0, toastUndo = null, toastAt = 0, toastMin = 0, toastHeld = false;
+  const toastEl = $('#toast'); let toastTimer = 0, toastUndo = null, toastAt = 0, toastMin = 0, toastHeld = false, ringAt = 0;
   const toastQueue = []; let toastGap = false;     // the pause between one toast and the next: a toast then waits too (P3)
   const holdToast = () => { toastHeld = true; clearTimeout(toastTimer); };
-  const letToastGo = () => { toastHeld = false; if (toastEl.classList.contains('on')) { clearTimeout(toastTimer); const ms = Math.max(1500, toastMin - (Date.now() - toastAt)); toastEl.style.setProperty('--t', ms + 'ms'); toastTimer = setTimeout(hideToast, ms); } };
+  const letToastGo = () => { toastHeld = false; if (toastEl.classList.contains('on')) { clearTimeout(toastTimer); const ms = Math.max(1500, toastMin - (Date.now() - toastAt)); ringAt = Date.now(); toastEl.style.setProperty('--t', ms + 'ms'); toastEl.style.setProperty('--d', '0ms'); toastTimer = setTimeout(hideToast, ms); } };
   // A toast stays at least 5 seconds, or 50 ms for each character, whichever is longer; with Undo, at least 8 seconds.
   const toastFor = (msg, undo) => Math.max(undo ? 8000 : 5000, 50 * String(msg).length);
   toastEl.addEventListener('pointerenter', holdToast); toastEl.addEventListener('focusin', holdToast);
@@ -263,7 +263,7 @@
     showToast(msg, undo);
   };
   const showToast = (msg, undo) => {
-    toastUndo = undo || null; toastAt = Date.now(); toastMin = toastFor(msg, !!undo); toastEl.style.setProperty('--t', toastMin + 'ms');
+    toastUndo = undo || null; toastAt = ringAt = Date.now(); toastMin = toastFor(msg, !!undo); toastEl.style.setProperty('--t', toastMin + 'ms'); toastEl.style.setProperty('--d', '0ms');
     toastEl.replaceChildren(document.createTextNode(msg));
     if (undo) {
       const b = document.createElement('button'); b.type = 'button'; b.className = 'toast-act'; b.textContent = 'Undo';
@@ -2686,11 +2686,15 @@
     const j = (list.findIndex(o => o.id === cur.opt) + d + n) % n; cur.opt = list[j].id; show();
     say((list[j].label || cur.c.title) + ', ' + (j + 1) + ' of ' + n);
   };
-  // While the viewer is open it is the page (a modal dialog), so what the page says goes inside it: the status line,
-  // and the toast with its Undo, just above the viewer's controls, where it is seen, heard and reached with Tab. Both
-  // go back when it closes: one toast and one queue either way.
-  const lbBottom = $('.lb-bottom', lb);
-  const outlets = into => { if (into) { lb.append(sayEl); lbBottom.prepend(toastEl); } else lb.before(sayEl, toastEl); };
+  // While the viewer is open it is the page (a modal dialog), so what the page says goes inside it: both status lines
+  // (the page's and the send bar's), and the toast with its Undo, just above the viewer's controls, where it is seen,
+  // heard and reached with Tab. All go back when it closes: one toast and one queue either way. Moving a node starts
+  // its animations again, so Undo's ring is set back to where it had drained.
+  const lbBottom = $('.lb-bottom', lb), barSayEl = $('#barsay');
+  const outlets = into => {
+    if (into) { lb.append(barSayEl, sayEl); lbBottom.prepend(toastEl); } else lb.before(barSayEl, sayEl, toastEl);
+    toastEl.style.setProperty('--d', (ringAt - Date.now()) + 'ms');
+  };
   // It opens a card's media by the card's key, or what a piece of work shows (c, from showOf), held as it was when opened.
   const openViewer = (id, opt, from, c = itemsById.get(id)) => {
     if (!c) return;
