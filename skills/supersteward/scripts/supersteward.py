@@ -1136,8 +1136,11 @@ def work_links(x, root, repo, cache=None):
     where the host has it: at the commit the remote holds for the branch (or the base, once merged), so a file added
     in commits not pushed yet shows without a link, as only on this computer."""
     x = {k: x[k] for k in WORK_FIELDS if k in x}
-    if checks_stale(x.get('checks'), x.get('git')):
+    at_commit = checks_commit(x.get('checks'), x.get('git'))
+    if at_commit == 'older':
         x['checksStale'] = True
+    elif at_commit == 'head':
+        x['checksAt'] = 'head'           # the run is tied to the commit Details names
     if 'evidence' in x:
         ev = parse_evidence(x['evidence'], 'work', Problems())
         if ev:
@@ -1279,19 +1282,24 @@ def work_media(d, x, cfg, p):
     return out
 
 
-def checks_stale(checks, g):
-    """Whether a recorded check run's commit-like rev is behind the branch head stored by refresh. Free text, a missing
-    rev or a missing head is unknown, never stale; never blocks, just a visible fact on the page."""
+def checks_commit(checks, g):
+    """Where a recorded check run stands against the branch head stored by refresh: 'head' (it ran at the latest commit),
+    'older' (the branch has moved on) or None (unknown: free text, a missing rev or a missing head). Never blocks."""
     if not (isinstance(checks, dict) and isinstance(g, dict)):
-        return False
+        return None
     rev, head = checks.get('rev'), g.get('head')
     if not (isinstance(rev, str) and isinstance(head, str)):
-        return False
+        return None
     commit = re.compile(r'^[0-9a-f]{7,40}$')
     rev, head = rev.strip().lower(), head.strip().lower()
     if not (commit.match(rev) and commit.match(head)):
-        return False
-    return head[:len(rev)] != rev and rev[:len(head)] != head
+        return None
+    return 'head' if head[:len(rev)] == rev or rev[:len(head)] == head else 'older'
+
+
+def checks_stale(checks, g):
+    """Whether a recorded check run's commit-like rev is behind the branch head: a visible fact on the page."""
+    return checks_commit(checks, g) == 'older'
 
 
 def shown_there(d, work):
@@ -4181,8 +4189,52 @@ def default_base(root):
     return head.split('/', 1)[1] if head and '/' in head else 'main'
 
 
-def git_state(root, g, use_github=True):
-    """What git says about a piece of work's branch and folder, in plain fields the page turns into words."""
+FILE_KINDS = ('added', 'modified', 'deleted', 'renamed')
+# git's letters for how a file changed (diff --name-status): a copy is a new file, a type change a modified one.
+FILE_KIND = {'A': 'added', 'C': 'added', 'M': 'modified', 'T': 'modified', 'D': 'deleted', 'R': 'renamed'}
+
+
+def name_status(out):
+    """git diff --name-status -z, as {path: (kind, path it came from)}: a rename or copy names its old path, then its new.
+    A letter git may add later is left unnamed, never guessed."""
+    toks, kinds, i = out.split('\0'), {}, 0
+    while i < len(toks):
+        code = toks[i][:1]
+        if not code:
+            i += 1
+            continue
+        if code in 'RC' and i + 2 < len(toks):
+            kinds[toks[i + 2]] = (FILE_KIND[code], toks[i + 1] if code == 'R' else None)
+            i += 3
+        elif i + 1 < len(toks):
+            kinds[toks[i + 1]] = (FILE_KIND.get(code), None)
+            i += 2
+        else:
+            i += 1
+    return kinds
+
+
+def uncommitted(folder, own=None):
+    """How many uncommitted changes git sees in a work's folder, or None when git can't tell. The Supersteward folder
+    (its records change with every work command) and other worktrees nested in the checkout are left out: neither is
+    the work's own change. A Supersteward folder that is the checkout itself can't be told apart, so it still counts."""
+    top = git(['rev-parse', '--show-toplevel'], folder)
+    if not top:
+        return None
+    real = os.path.realpath(top)
+    listed = git(['worktree', 'list', '--porcelain'], top) or ''
+    skip = []
+    for path in [own] + [ln[len('worktree '):] for ln in listed.splitlines() if ln.startswith('worktree ')]:
+        rp = os.path.realpath(path) if path else None
+        if rp and rp.startswith(real + os.sep):
+            skip.append(':(exclude,literal)' + os.path.relpath(rp, real).replace(os.sep, '/'))
+    status = git(['status', '--porcelain', '--', '.', *skip], top)
+    return len([ln for ln in status.splitlines() if ln.strip()]) if status is not None else None
+
+
+def git_state(root, g, use_github=True, own=None):
+    """What git says about a piece of work's branch and folder, in plain fields the page turns into words.
+    own: the Supersteward folder, left out of the folder's uncommitted changes."""
     g = {k: v for k, v in (g or {}).items() if k in ('branch', 'worktree', 'base', 'pr', 'hadCommits', 'changes')}
     g['repo'], g['host'] = repo_name(root)
     base = g.get('base') or default_base(root)
@@ -4197,8 +4249,7 @@ def git_state(root, g, use_github=True):
             b = git(['rev-parse', '--abbrev-ref', 'HEAD'], full)
             if b and b != 'HEAD':
                 branch = b
-            status = git(['status', '--porcelain'], full)
-            g['dirty'] = len([ln for ln in (status or '').splitlines() if ln.strip()]) if status is not None else None
+            g['dirty'] = uncommitted(full, own)
         else:
             g['folder'] = 'gone'
     if not branch:
@@ -4230,7 +4281,8 @@ def git_state(root, g, use_github=True):
         if base_head and g['newCommits']:
             # NUL-separated, so renames keep their whole new path and odd file names arrive unquoted.
             toks = (git(['diff', '--numstat', '-z', '-M', f'{base_ref}...{branch}'], root) or '').split('\0')
-            gone = set((git(['diff', '--name-only', '-z', '-M', '--diff-filter=D', f'{base_ref}...{branch}'], root) or '').split('\0'))
+            kinds = name_status(git(['diff', '--name-status', '-z', '-M', f'{base_ref}...{branch}'], root) or '')
+            gone = {path for path, (kind, _) in kinds.items() if kind == 'deleted'}
             files, i = [], 0
             while i < len(toks):
                 parts = toks[i].split('\t')
@@ -4243,11 +4295,16 @@ def git_state(root, g, use_github=True):
                 else:
                     i += 1
                 if path:
+                    kind, was = kinds.get(path, (None, None))
                     files.append({'path': path, 'added': int(parts[0]) if parts[0].isdigit() else None,
-                                  'removed': int(parts[1]) if parts[1].isdigit() else None, **({'gone': True} if path in gone else {})})
+                                  'removed': int(parts[1]) if parts[1].isdigit() else None, **({'gone': True} if path in gone else {}),
+                                  **({'status': kind} if kind else {}), **({'from': was} if was else {})})
             if files:
                 g['changes'] = {'files': len(files), 'added': sum(f['added'] or 0 for f in files),
                                 'removed': sum(f['removed'] or 0 for f in files), 'list': files[:40]}
+                # How many of each kind, over every file (the list keeps the first 40); only when git named every one.
+                if all(f.get('status') for f in files):
+                    g['changes']['statuses'] = {k: sum(f['status'] == k for f in files) for k in FILE_KINDS}
     if use_github and g.get('host') == 'GitHub' and shutil.which('gh'):
         try:
             out = subprocess.run(['gh', 'pr', 'list', '--head', branch, '--state', 'all', '--limit', '1', '--json', 'number,state,url'],
@@ -4299,7 +4356,7 @@ def cmd_work(a):
         done = 0
         for x in items:
             if (not a.id or x.get('id') == a.id) and ((x.get('git') or {}).get('branch') or (x.get('git') or {}).get('worktree')):
-                x['git'] = git_state(root, x.get('git'), not a.no_github)
+                x['git'] = git_state(root, x.get('git'), not a.no_github, d)
                 done += 1
         if a.id and not done:
             die(f'no work called {a.id} with a branch or folder to read')
@@ -4468,7 +4525,27 @@ def cmd_work(a):
     if g:
         if not root and g.get('worktree') and os.path.isabs(g['worktree']):
             g['worktree'] = os.path.basename(os.path.normpath(g['worktree']))    # no repository to be relative to
-        x['git'] = git_state(root, g, not a.no_github) if root and (g.get('branch') or g.get('worktree')) else g
+        x['git'] = git_state(root, g, not a.no_github, d) if root and (g.get('branch') or g.get('worktree')) else g
+    if ck is not None and str(ck.get('rev', '')).upper() == 'HEAD':
+        # The run is tied to the commit checked out in the work's folder, read in this same command, and only when that is
+        # the branch's latest commit. With no commit, no folder to read, a folder at another commit, or uncommitted edits
+        # in it (the run covered more than the commit), HEAD would be a guess: refused.
+        gg = x.get('git') or {}
+        if not gg.get('head'):
+            die('--checks-rev HEAD needs a branch with a commit to tie the run to (--branch or --worktree, in a git '
+                'repository); otherwise name the revision in words. Nothing was changed.')
+        if gg.get('folder') != 'here':
+            die('--checks-rev HEAD needs the folder the run happened in (--worktree, "." for the main checkout), to read the '
+                'commit it was at; otherwise name the revision. Nothing was changed.')
+        at = git(['rev-parse', '--verify', '--quiet', 'HEAD'], os.path.join(root, gg['worktree']))
+        if at != gg['head']:
+            die(f'--checks-rev HEAD: the folder is at {(at or "no commit")[:7]}, not the branch {gg.get("branch")}\'s latest commit '
+                f'{gg["head"][:7]}. Name the commit the run was at instead. Nothing was changed.')
+        if gg.get('dirty'):
+            die(f'--checks-rev HEAD: the folder has {gg["dirty"]} uncommitted change{"s" if gg["dirty"] != 1 else ""}, so the run covered more than '
+                'its latest commit. Commit first, or name the revision in words. Nothing was changed.')
+        ck['rev'] = gg['head']
+        x['checks'] = ck
     x['updated'] = now_iso()
     write_json(os.path.join(d, 'work.json'), data)
     gg = x.get('git') or {}
@@ -4922,7 +4999,7 @@ def main(argv=None):
     s.add_argument('--checks-passed', type=int, help='of those, how many passed')
     s.add_argument('--checks-what', help='what ran, in plain words (e.g. "Unit tests for the merge")')
     s.add_argument('--checks-where', help='where it ran (e.g. "iPhone 17 Simulator", "Chromium at phone width")')
-    s.add_argument('--checks-rev', help='the revision the run covered (a commit)')
+    s.add_argument('--checks-rev', help='the revision the run covered: a commit, or HEAD for the commit in the work'"'"'s folder (--worktree), refused unless it is the branch'"'"'s latest and the folder is clean')
     s.add_argument('--checks-at', help='when it ran, as an ISO time (default: now, with a new --checks-run)')
     s.add_argument('--checks-skipped', help='what the run didn’t cover (e.g. "a real phone", "Dark mode")')
     s.add_argument('--checks-url', help='an https:// link to the run’s evidence')
