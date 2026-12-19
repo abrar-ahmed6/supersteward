@@ -2,6 +2,7 @@
 
 ## 0.7.0 (unreleased)
 
+- **New and Updated follow you across devices.** What has been on screen is kept in the page's db (`seen/marks`) as well as on the device, joined across devices; a first visit on a new device takes the page's marks before counting anything as seen, and opening the page drops a mark another device has seen since. A device that keeps nothing of its own now follows the page's marks. Adapters add `store.seenMarks` and `store.keepMarks` (`references/hosts.md`).
 - **Unfinished work comes back with its history.** `cost start` lists verdict cards answered Needs changes beside those left for later; a card asked again under the same id shows under its title what the reviewer said each time (round, outcome, their note as typed; keys and home folders removed), with nothing picked (`card_history`).
 - **Earlier rounds on the page.** Review ends with a list of the rounds answered before, newest first: one line each (when, Claude replied or Answered, and its counts, with verdict cards as approved or needs changes), opening on each card's outcome. `build` reads it from the saved rounds with the round index's rules (no note's words; keys and home folders removed); the index and the list share one reading of a round (`round_summary`).
 - **The film scrubber speaks.** In the full-screen viewer the scrubber is named Scrub film and gives its place in words ("1.25 seconds of 4.20 seconds"; "Playing, 4.20 seconds long" while it plays); a pause or a frame step says the time once, and the visible time isn't read a second time.

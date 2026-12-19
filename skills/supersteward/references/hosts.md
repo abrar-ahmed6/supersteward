@@ -16,6 +16,7 @@ There are two seams, one on each side of the page:
 | `store.answer(id)` | One record, or `null` | Nothing saves over it |
 | `store.saveAnswer(id, body)`, `store.put(id, body)` | Replace one whole record, and resolve only once it is stored | The page says Not saved |
 | `store.lease(round, holder, ms)` | `true` for one holder at a time, until it ends or `ms` passes; `false` to everyone else | `null`: no lease. The page must then keep the drafts and offer chat instead of sending |
+| `store.seenMarks()`, `store.keepMarks(body)` | Read and replace one shared record of what has been on screen | New and Updated stay per device |
 | `store.progressNow()` | The live record as stored now, never from a cache, or `null` | Nothing is sent |
 | `store.watchProgress(fn)` | Call `fn(record)` on each change, `fn({})` when it works and there is none yet, `fn(null, error)` when the line drops; return a way to stop | The page says live updates stopped, and offers Reconnect |
 | `toClaude.can()` | `available`, or why not: `no_session`, `writers_only`, `off` | Answers stay drafts; the bar says why |

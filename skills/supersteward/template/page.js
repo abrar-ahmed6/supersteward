@@ -171,6 +171,10 @@
         const x = await r.acquire({ holder, ttlMs, data: { kind: 'lease', v: 3, round } });
         return !!(x && x.acquired);
       },
+      // What has been on screen, kept on the page so it follows the reviewer across devices ("seen", document "marks"):
+      // { c: {<card key>: 1}, w: {<work id>: <its signature when seen>} }, or null.
+      seenMarks: async () => { const snap = await db.collection('seen').doc('marks').get(); return snap && snap.exists ? copy(snap.data()) : null; },
+      keepMarks: body => db.collection('seen').doc('marks').set(body),
       // Claude's live record as the db holds it now (never from this device's cache), or null.
       progressNow: async () => {
         const snap = await db.collection('progress').doc('now').get();
@@ -325,17 +329,19 @@
     } else if (d.matches?.('details.files[data-id]')) { if (d.open) openFiles.add(d.dataset.id); else openFiles.delete(d.dataset.id); }
   }, true);
 
-  // ---------- new since you looked, on this device ----------
-  // One quiet word: New on a card or a piece of work this device hasn't had on screen, Updated on a piece of work whose
-  // state, note, summary, next step, checks or findings changed since it was last on screen. The first visit is where
-  // looking starts: everything it knows when it opens counts as seen, once, and work that arrives or changes while it
+  // ---------- new since you looked, on any of the reviewer's devices ----------
+  // One quiet word: New on a card or a piece of work the reviewer hasn't had on screen, Updated on a piece of work whose
+  // state, note, summary, next step, checks or findings changed since it was last on screen. What has been on screen is
+  // kept on the device and on the page (the db's "seen" record, joined with what other devices kept), so a card read on
+  // the phone isn't New on the laptop. The first visit is where looking starts: when neither the device nor the page
+  // has kept anything, everything it knows when it opens counts as seen, once, and work that arrives or changes while it
   // is open is marked (A8). After that an item counts as seen once most of it has been on screen: 60% of the card or row,
-  // or of the screen when it is taller than the screen; its word stays until the page is opened again. A card that has
-  // an answer shows no New (the reviewer answered it, here or elsewhere), but counts as seen only once it has been on
-  // screen here. Where the page can't keep anything, every visit is a first one and nothing is marked.
+  // or of the screen when it is taller than the screen; its word stays until the page is opened again, unless the page
+  // says, as it opens, that another device has seen it. A card that has an answer shows no New (the reviewer answered
+  // it, here or elsewhere). Where the page can't keep anything on the device or on the page, nothing is marked.
   const SEEN = 'supersteward.seen.' + hash(document.title);
   const seenRec = (() => { try { const v = JSON.parse(device.get(SEEN) || 'null'); return v && typeof v === 'object' && v.c && v.w ? { c: toDict(v.c), w: toDict(v.w) } : null; } catch (e) { return null; } })();
-  const firstLook = !seenRec;
+  let firstLook = !seenRec;
   const seenHere = seenRec || { c: dict(), w: dict() };
   // What makes a piece of work Updated: its state and words, its checks, findings and evidence, and its git state.
   // What a piece of work shows, in the shape the viewer takes: before and after, or after alone; null when there is none.
@@ -356,11 +362,52 @@
     let now = null; try { now = JSON.parse(device.get(SEEN) || 'null'); } catch (e) {}
     const trim = o => Object.fromEntries(Object.entries(o).slice(-400));
     device.set(SEEN, JSON.stringify({ c: trim({ ...(now && now.c), ...seenHere.c }), w: trim({ ...(now && now.w), ...seenHere.w }) }));
+    pushMarks();
   };
-  const keepSeen = () => { if (device.ok && !keepAt) keepAt = setTimeout(writeSeen, 300); };
+  const keepSeen = () => { if ((device.ok || marksIn) && !keepAt) keepAt = setTimeout(writeSeen, 300); };
+  // Joined with another device's marks: a card seen anywhere is seen; for a piece of work, the signature it has now wins
+  // (seen as it is), else this device's.
+  const marksOk = v => !!v && typeof v === 'object' && !!v.c && typeof v.c === 'object' && !!v.w && typeof v.w === 'object';
+  const joinMarks = (mine, theirs) => {
+    const now = Object.fromEntries(workItems().map(x => [x.id, workSig(x)])), w = { ...toDict(theirs.w), ...mine.w };
+    for (const [k, v] of Object.entries(toDict(theirs.w))) if (v === own(now, k)) w[k] = v;
+    const trim = o => Object.fromEntries(Object.entries(o).slice(-400));
+    return { c: trim({ ...toDict(theirs.c), ...mine.c }), w: trim(w) };
+  };
+  // Kept on the page a moment after it changes here (read first, then joined, as answers are); on leaving, written at
+  // once from what was read last. Marks are a convenience: a write that fails leaves this device's own, nothing else.
+  let marksIn = false, marksDb = false, marksAt = 0, marksRead = null;
+  const pushMarks = (now = false) => {
+    if (!marksIn || !marksDb || viewOnly || !canWrite || (now && !marksRead)) return;      // never written blind over another device's
+    clearTimeout(marksAt); marksAt = 0;
+    const go = async () => { try { const got = now ? marksRead : await store.seenMarks(); marksRead = joinMarks(seenHere, marksOk(got) ? got : { c: {}, w: {} }); await store.keepMarks(marksRead); } catch (e) {} };
+    if (now) go(); else marksAt = setTimeout(go, 1500);
+  };
+  // The page's marks, as it opens: joined in; when this device had none but the page has, this is not a first look, and
+  // what neither has seen is New; when this device had marks, what another device has seen since is no longer marked.
+  const takeMarks = got => {
+    if (marksIn) return;
+    marksIn = true;
+    if (marksOk(got)) {
+      marksRead = joinMarks(seenHere, got);
+      Object.assign(seenHere.c, marksRead.c); Object.assign(seenHere.w, marksRead.w);
+      if (firstLook) {
+        firstLook = false;
+        DATA.cards.forEach(c => { const el = document.getElementById('item-' + c.key), tt = el && $('.dec-body > h2.title .tt', el);
+          if (tt && !$('.new', tt)) { const h = cardMark(c); if (h) { tt.insertAdjacentHTML('beforeend', h); const m = $('.new', tt); m.hidden = !ready || !['', null, undefined, false, 'note'].includes(kindOf(c, get(c.key))); watchSeen(el); } } });
+      } else {
+        for (const [k, w] of [...words]) {
+          const id = k.slice(2), x = k.startsWith('w:') && workItems().find(v => v.id === id);
+          if (k.startsWith('c:') ? has(seenHere.c, id) : x && own(seenHere.w, id) === workSig(x)) { words.delete(k); $$('[data-seen="' + CSS.escape(k) + '"]').forEach(m => m.remove()); }
+        }
+      }
+      safely(rerender);
+    }
+    baseline(); keepSeen();
+  };
   let baselined = false;
   const baseline = () => {           // the first visit: everything it knows when it opens counts as seen, once
-    if (!firstLook || !device.ok || baselined) return;
+    if (!firstLook || !(device.ok || marksIn) || baselined) return;
     baselined = true;
     DATA.cards.forEach(c => { seenHere.c[c.key] = 1; });
     workItems().forEach(x => { seenHere.w[x.id] = workSig(x); });
@@ -374,7 +421,7 @@
     return markHtml(k, words.get(k));
   };
   const workMark = x => {
-    if (firstLook && !device.ok) return '';         // nothing can be kept here: every visit is a first one
+    if (firstLook && !device.ok && !marksIn) return '';         // nothing can be kept here: every visit is a first one
     const k = 'w:' + x.id, had = own(seenHere.w, x.id);
     if (had === undefined) words.set(k, 'New');
     else if (had !== workSig(x) && words.get(k) !== 'New') words.set(k, 'Updated');
@@ -732,7 +779,7 @@
     if (document.visibilityState !== 'visible') { $$('video').forEach(v => v.pause()); saveNow(); if (keepAt) writeSeen(); }
     else { watchVideos(); checkSend(); refreshAnswers(); watchSeen(document); }       // what another tab or device saved meanwhile joins in
   });
-  addEventListener('pagehide', () => { saveNow(); if (keepAt) writeSeen(); });
+  addEventListener('pagehide', () => { saveNow(); if (keepAt) writeSeen(); if (marksAt) pushMarks(true); });
 
   // ---------- routing ----------
   const ALIAS = { waiting: 'review', progress: 'work', plan: 'work', board: 'review' };   // the addresses of earlier versions
@@ -3188,7 +3235,8 @@
   setInterval(() => { if (document.visibilityState === 'visible') rerender(); }, 60000);   // keeps "updated 3m ago" true
 
   // ---------- start ----------
-  baseline(); renderItems(); route(); renderLive();
+  renderItems(); route(); renderLive();      // the first look's baseline waits for the page's marks (takeMarks)
+  setTimeout(() => { if (!marksIn && !viewOnly) takeMarks(null); }, 8000);      // a db that never connects holds nothing up
   // A picture says it's loading until it has, and says so in its frame if it can't, rather than leaving it blank.
   document.addEventListener('load', ev => { const m = ev.target; if (m instanceof HTMLImageElement) m.closest('.media')?.setAttribute('data-ready', ''); }, true);
   document.addEventListener('loadeddata', ev => { if (ev.target instanceof HTMLVideoElement) ev.target.closest('.media, #viewer .frame')?.querySelector('.fail')?.remove(); }, true);
@@ -3259,8 +3307,9 @@
   const retryLoad = n => setTimeout(() => within(loadAnswers(), 8000).then(r => { afterLoad(r, !settledOnce); settledOnce = true; }, () => { if (n < 5) retryLoad(n + 1); }), 3000 * n);
   store.connect().then(async ok => {
     // Signed out: read-only, also when that is learned after the fields opened for writing (A1).
-    if (!ok) { loaded = true; viewOnly = true; clearTimeout(loadTimer); showViewOnly(); if (ready) redraw(); else openEditing(); renderBar(); syncAllTools(); return; }
+    if (!ok) { loaded = true; viewOnly = true; clearTimeout(loadTimer); showViewOnly(); if (ready) redraw(); else openEditing(); renderBar(); syncAllTools(); baseline(); return; }
     startProgressLive();                   // Work and Insights go live at once, whatever the answers take
+    marksDb = true; within(store.seenMarks(), 5000).then(takeMarks, () => takeMarks(null));       // a read that fails leaves this device's marks
     let r = null;
     try { r = await within(loadAnswers(), 10000); } catch (e) { r = null; }      // a first read that never answers is tried again (A4)
     linked = true; loaded = true; clearTimeout(loadTimer); leases = store.leases(ROUND.id);

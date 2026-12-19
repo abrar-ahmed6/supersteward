@@ -1902,8 +1902,8 @@ async function check() {
         at('pieces done or being checked without checks say Not checked, folded or not (' + ckLive + ')'));
       const marks = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#view-work .w')].filter(w => w.querySelector('.new')).map(w => [w.dataset.id, w.querySelector('.new').textContent.replace(/,|since you looked/g, '').trim()])));
       const wantMarks = { 'live-check': 'New', 'fresh-done': 'New', 'unchecked-review': 'New', 'old-unchecked': 'New', ...Object.fromEntries([...alone.keys()].map(id => [id, 'Updated'])) };
-      if (which === 'bare') expect(!Object.keys(marks).length, at('where the page can’t keep anything, nothing is marked New'));
-      else expect(JSON.stringify(Object.keys(marks).sort().map(k => k + ':' + marks[k])) === JSON.stringify(Object.keys(wantMarks).sort().map(k => k + ':' + wantMarks[k])),
+      // A device that can't keep anything still marks New: the page keeps what was seen (seen/marks), as on any device.
+      expect(JSON.stringify(Object.keys(marks).sort().map(k => k + ':' + marks[k])) === JSON.stringify(Object.keys(wantMarks).sort().map(k => k + ':' + wantMarks[k])),
         at((loads < 2 ? 'A8: a first visit takes what it opened with as seen, once; what arrives during it is marked New, or Updated where the note, checks, findings, evidence or git changed, each alone' : 'Work marks pieces New since you looked, and Updated where the note, checks, findings, evidence or git changed, each alone, and nothing else') + ' (' + JSON.stringify(marks) + ', changed alone: ' + JSON.stringify(aloneWhy) + ')'));
       expect(await p.locator('#view-work .w[data-id="live-check"]').count() === 1 && /^Live, updated/.test(await p.locator('.upd:visible').textContent()), at('a newer progress record in the db shows at once, and the header says it’s live'));
       expect(await p.locator('#view-work .w[data-id="fresh-done"]:not([data-folded]) .w-chips').count() === 1 && /^Worked 12m$/.test((await p.locator('#view-work .w[data-id="fresh-done"] > :is(details.more > summary, .w-time)').textContent()).trim()),
@@ -3454,6 +3454,10 @@ async function check() {
     expect(added.key in marksNow(), at('the added card, once on screen on the second device, is kept as seen on the page'));
     await A.reload(); await A.waitForTimeout(2500);
     expect(!(await isNew(A, added)), at('back on the first device, the card seen on the second isn’t New'));
+    // A device that can't keep anything of its own follows the page's marks too.
+    const C = await open('bare=1'); await C.waitForTimeout(2500);
+    const onC = await C.evaluate(() => [...document.querySelectorAll('#view-review > .dec h2.title .new')].filter(m => !m.hidden).length);
+    expect(onC === 0, at('a device that keeps nothing of its own shows nothing as New that another device has seen (' + onC + ')'));
   });
   // A verdict card (mode "verdict"): finished work, Approve or Needs changes, one tap each. Nothing is picked or
   // suggested for the reviewer; None of these and Use my note as the answer aren't offered (the two answers cover it),
