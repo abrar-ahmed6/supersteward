@@ -306,7 +306,49 @@ function runtime(seed, which, serve, opts) {
   window.__docs = c => [...coll(c).entries()].map(([id, v]) => [id, clone(v)]);
   if (opts.db) { let ver = sx('ver', {}); setInterval(() => { let v; try { v = sx('ver', {}); } catch (e) { return; } if (v !== ver) { ver = v; listeners.forEach(l => { if (heard(l)) setTimeout(() => l.next(run(l.c, l.q)), 5); }); } }, 120); }
   const caps = which === 'bare' ? { db, comments } : { db, comments, dictation, sample };
-  window.claude = Object.freeze({ use: async name => { await wait(5); return caps[name] ?? null; } });
+  // Each time the page asks the claude.ai runtime for a capability (__runtimeUses): on a host with its own adapter, never.
+  window.__runtimeUses = 0;
+  window.claude = Object.freeze({ use: async name => { window.__runtimeUses++; await wait(5); return caps[name] ?? null; } });
+  // opts.host: a second host, as one that embeds the page would give it (references/hosts.md): an adapter at
+  // window.superstewardHost with the page's own calls, written here over the flow's records without the runtime's shapes
+  // (no collection, where, doc or onSnapshot), and found before the runtime, which stays as a decoy. Its posts are
+  // logged with the rest, and each call it took is counted in __hostCalls. ?hostbroken=<call> leaves that call out of
+  // its store; ?hostv=<n> says another version of the contract; ?hostsync=1 answers every call at once, with a plain value
+  // and no promise (hosts.md lets a call do either); ?hostthrow=<call> makes that call throw at once, before it answers
+  // anything (a line call is named line.<call>), and __escaped counts what the page let get away from it uncaught. Its
+  // writes land in the flow's db and its log, as the runtime's do.
+  if (opts.host && opts.db) {
+    const calls = window.__hostCalls = {}, now = qs.get('hostsync') === '1', thrown = qs.get('hostthrow');
+    const escaped = window.__escaped = [];
+    window.addEventListener('error', e => escaped.push(String(e.message)));
+    window.addEventListener('unhandledrejection', e => escaped.push(String(e.reason && e.reason.message || e.reason)));
+    const throws = (k, f) => (k === thrown ? (...a) => { calls[k] = (calls[k] || 0) + 1; throw new Error('thrown at once: ' + k); } : f);
+    const took = (k, f) => throws(k, now ? (...a) => { calls[k] = (calls[k] || 0) + 1; return f(...a); } : async (...a) => { calls[k] = (calls[k] || 0) + 1; await wait(5); return f(...a); });
+    const answers = () => coll('answers'), keep = d => (d === undefined || d === null ? null : clone(d));
+    const stable = v => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(q => [q, x[q]])) : x));
+    const set = (id, body) => { answers().set(id, clone(body)); notify('answers'); };
+    const store = {
+      connect: took('connect', () => true),
+      roundAnswers: took('roundAnswers', round => [...answers().entries()].filter(([, d]) => d && d.round === round).map(([id, d]) => ({ id, data: clone(d), sure: true }))),
+      answer: took('answer', id => keep(answers().get(id))),
+      saveAnswer: took('saveAnswer', set), put: took('put', set),
+      holds: took('holds', (id, body) => answers().has(id) && stable(answers().get(id)) === stable(body)),
+      remove: took('remove', id => { answers().delete(id); notify('answers'); return answers().has(id) === false; }),
+      leases: throws('leases', () => true),
+      lease: took('lease', (round, holder, ttlMs) => !!sx('acquire', { c: 'answers', id: round + '--lease.send', holder: String(holder), ttl: Math.min(600000, Math.max(1000, +ttlMs || 30000)), data: { kind: 'lease', v: 3, round } }).acquired),
+      seenMarks: took('seenMarks', () => keep(coll('seen').get('marks'))),
+      keepMarks: took('keepMarks', body => { coll('seen').set('marks', clone(body)); }),
+      progressNow: took('progressNow', () => keep(coll('progress').get('now'))),
+      watchProgress: throws('watchProgress', fn => { calls.watchProgress = (calls.watchProgress || 0) + 1; const l = { c: 'progress', q: { where: [], order: null }, next: s => { const d = s.docs.find(x => x.id === 'now'); fn(d ? clone(d.data()) : {}); }, err: e => fn(null, e || {}) }; listeners.add(l); setTimeout(() => l.next(run('progress', l.q)), 20); return () => listeners.delete(l); }),
+    };
+    const gone = qs.get('hostbroken'); if (gone) delete store[gone];
+    const line = {
+      connect: took('line.connect', () => true), can: took('can', () => 'available'), anchor: took('anchor', () => null),
+      start: took('start', (anchor, text) => { const out = sx('send', { text }); tell('Sent to ' + opts.host.agent, text); return out; }),
+      reply: took('reply', (thread, text) => sx('reply', { threadId: thread, text })),
+    };
+    window.superstewardHost = Object.freeze({ v: qs.get('hostv') ? +qs.get('hostv') : 1, id: 'stand-in', name: opts.host.name, agent: opts.host.agent, channel: opts.host.channel, store, line });
+  }
 }
 const stub = (which, serve = false, seed = SEED, opts = null) => `<script>(${runtime.toString()})(${JSON.stringify(seed)}, ${JSON.stringify(which)}, ${serve}, ${JSON.stringify(opts)});</script>`;
 // The stand-in dbs held by this server, by flow: documents, a version that counts every write, the writes, and the
@@ -722,14 +764,14 @@ async function check() {
   ];
   const PASSES = ONLY.length ? ALL_PASSES.filter(x => ONLY.includes(x[0])) : ALL_PASSES;
   const runFlow = name => !ONLY.length || ONLY.includes(name);
-  // Every db and comment call goes through the page's store and its line to Claude: nothing else in the page meets the
-  // runtime's own shapes, so another host could stand in for them.
+  // Every call to the claude.ai runtime (db, comments, voice, Improve) is in its adapter, claudeHost, and where the page
+  // picks its host: nothing else in the page meets the runtime's own shapes, so another host's adapter stands in for them.
   {
     const js = (html.match(/<script>\n?([\s\S]*?)<\/script>\s*<\/body>/) || [])[1] || '';
-    const a = js.indexOf('const store = (() =>'), b = js.indexOf('const device = (() =>');
+    const a = js.indexOf('const claudeHost = () =>'), b = js.indexOf('const named = (');
     const rest = a > 0 && b > a ? js.slice(0, a) + js.slice(b) : '';
-    const leaks = rest ? [...rest.matchAll(/\.(collection|where|onSnapshot|doc|sendToClaude|anchorFor|canSendToClaude)\(|use\('(db|comments)'\)/g)].map(m => m[1] || m[2]) : ['no store found'];
-    expect(!leaks.length, 'every db and comment call goes through the page’s store' + (leaks.length ? ' (outside it: ' + [...new Set(leaks)].join(', ') + ')' : ''));
+    const leaks = rest ? [...rest.matchAll(/\.(collection|where|onSnapshot|doc|sendToClaude|anchorFor|canSendToClaude)\(|use\('(db|comments|dictation|sample)'\)|(window\.claude)\b/g)].map(m => m[1] || m[2] || m[3]) : ['no adapter found'];
+    expect(!leaks.length, 'every call to the claude.ai runtime goes through its adapter' + (leaks.length ? ' (outside it: ' + [...new Set(leaks)].join(', ') + ')' : ''));
   }
   // Claude's words, through the page's own Markdown (read from the built page): the edge cases render as they should,
   // and no line, however long, stalls the page (each under 50 ms once warm; Work redraws every minute).
@@ -1403,7 +1445,7 @@ async function check() {
       if (whatLines) { const B = blocksOf(sent); expect(all(whatLines, ([k, L]) => { const c = cards.find(x => x.key === k); return !!c && JSON.stringify(B[c.id]) === JSON.stringify(L); }) && whatLines.length === inMsg.length, at('S10: What goes showed each card with exactly the lines the message carried for it (' + whatLines.length + ' cards)')); }
       // S7, C5: Sent means posted to Comments, at its time; the page never says Claude has the answers.
       const after = await barText(p);
-      expect(await sendOff(p) && /^Sent \d\d:\d\d\.$/.test(after) && !/Claude has your answers|has been sent/.test(await p.evaluate(() => document.body.innerText)), at('S7: after sending, the bar says “Sent” and its time, and never that Claude has the answers (' + after + ')'));
+      expect(await sendOff(p) && /^Sent to Claude \d\d:\d\d\.$/.test(after) && !/Claude has your answers|has been sent/.test(await p.evaluate(() => document.body.innerText)), at('S7: after sending, the bar says “Sent” and its time, and never that Claude has the answers (' + after + ')'));
       // Long answers: split into parts of at most 4 KiB, the first sent to Claude, the rest as replies in its thread.
       // Enough words across the cards (or inside the one card) to need more than one comment; a C1 control in them.
       const longCards = cards.slice(0, 3), words = Math.ceil(520 / longCards.length);
@@ -1456,7 +1498,7 @@ async function check() {
         const L5 = await log(p), more = L5.replies.slice(repliesBefore);
         const rec5 = await sendView(p, sub4);
         const b5 = await barText(p);
-        expect(L5.sent.length === sentBefore && all(more, r => r.threadId === thread && r.text.includes(', send ' + sub4)) && !!rec5 && rec5.complete && all(longCards, c => wentIn(rec5, c.id)) && /^Sent \d\d:\d\d\./.test(b5),
+        expect(L5.sent.length === sentBefore && all(more, r => r.threadId === thread && r.text.includes(', send ' + sub4)) && !!rec5 && rec5.complete && all(longCards, c => wentIn(rec5, c.id)) && /^Sent to Claude \d\d:\d\d\./.test(b5),
           at('N16: Send the rest carries on in the same thread, as the same send, and then says Sent and its time (' + JSON.stringify([L5.sent.length - sentBefore, more.map(r => r.threadId + (r.text.includes(', send ' + sub4) ? '' : ' other send')), rec5 && rec5.done, rec5 && rec5.total, b5]) + ')'));
         // A message that fails to build never leaves Send stuck on "Sending…".
         await fillNote(p, tc, 'One more thought'); await p.waitForTimeout(1000);
@@ -1642,7 +1684,7 @@ async function check() {
           const recS = subS ? await p.evaluate(id => window.__doc('answers', id), DATA.round.id + '--send.' + subS) : null;
           const sentAt = (recS && recS.at) || 0;
           if (shortCardForSeed) expect(msg.includes('[' + shortCardForSeed.id + ']\n  Answered in a note: “ok”'), at('R1: a note the reviewer chose as the answer goes as “Answered in a note”'));
-          const local = await p.evaluate(ms => { const d = new Date(ms); return 'Sent ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }, sentAt);
+          const local = await p.evaluate(ms => { const d = new Date(ms); return 'Sent to Claude ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }, sentAt);
           const s1 = await all(), g1 = await glyphsNow();
           expect(s0 === SEEDED.map(() => 'Draft').join(', ') && sentAt > 0 && SEEDED.every(c => recS.entries?.[c.id]) && s1 === SEEDED.map(() => local).join(', ') && await p.locator(`${sel(SEEDED[0])} .fold-s`).isVisible(),
             at('a folded answer says Draft, then Sent with the local time of the send (' + s0 + ' → ' + s1 + ')'));
@@ -1662,7 +1704,7 @@ async function check() {
           expect(g2 === [SEEDED[0] && 'settled', SEEDED[1] && 'sent'].filter(Boolean).join(', ') && (!laterOne || await gs(laterOne) === 'later'), at('a settled answer has the full disc with its check; the others keep theirs (' + g2 + ')'));
           if (laterOne) {
             const row = await p.evaluate(s => document.querySelector(s + ' .fold-a').textContent + ' · ' + document.querySelector(s + ' .fold-s').textContent, sel(laterOne));
-            expect(/^Left for later( · .+)? · Sent \d/.test(row) && !/Settled/.test(row), at('a card left for later that went along with a send says Sent, never Settled (' + row + ')'));
+            expect(/^Left for later( · .+)? · Sent to Claude \d/.test(row) && !/Settled/.test(row), at('a card left for later that went along with a send says Sent, never Settled (' + row + ')'));
           } else skipped.add('card to leave for later');
           // Changed after it was sent: a draft again until the next send.
           const c0 = SEEDED[0];
@@ -2460,7 +2502,7 @@ async function check() {
     if (c2) expect(/^1 answer ready\. 1 decision left for later\./.test(b2), at('the bar names answers and decisions left for later apart (' + b2 + ')'));
     await p.locator(SEND).click({ timeout: 3000 }); await p.waitForTimeout(800);
     const L = await log(p), b3 = await barText(p);
-    expect(L.sent.length === 1 && /^Sent \d\d:\d\d\.$/.test(b3) && await sendOff(p) && !/Claude has your answers/.test(await p.evaluate(() => document.body.innerText)), at('S7: after sending, the bar says “Sent” and its time; nothing says Claude has the answers (' + b3 + ')'));
+    expect(L.sent.length === 1 && /^Sent to Claude \d\d:\d\d\.$/.test(b3) && await sendOff(p) && !/Claude has your answers/.test(await p.evaluate(() => document.body.innerText)), at('S7: after sending, the bar says “Sent” and its time; nothing says Claude has the answers (' + b3 + ')'));
     const sub1 = subOf(L.sent[0]);
     const heard = () => p.evaluate(() => { const s = document.getElementById('barsay'); return s && s.getAttribute('role') === 'status' && !s.closest('[hidden]') ? s.textContent.trim() : null; });
     const h3 = await heard();
@@ -2549,7 +2591,7 @@ async function check() {
     expect(/^1 of \d parts sent\. Couldn’t confirm part 2: check Comments before trying again\./.test(b2) && l2 === 'Post it', at('S5: after a reload, the send cut short still comes first, and says to check Comments before trying again (' + JSON.stringify([b2, l2]) + ')'));
     await p.locator(SEND).click({ timeout: 3000 }).catch(() => {}); await p.waitForTimeout(2600);
     const L = await log(p), view = sub ? sendsIn(await p.evaluate(() => window.__docs('answers'))).find(v => v.sub === sub) : null;
-    expect(!L.sent.length && all(L.replies, r => r.threadId === 't1' && r.text.includes(', send ' + sub + ', part ')) && !!view && view.complete && /^Sent \d\d:\d\d\./.test(await barText(p)),
+    expect(!L.sent.length && all(L.replies, r => r.threadId === 't1' && r.text.includes(', send ' + sub + ', part ')) && !!view && view.complete && /^Sent to Claude \d\d:\d\d\./.test(await barText(p)),
       at('N16: Post it posts what remains in the same thread as the same send, and only then says Sent'));
   });
   // Changed since you answered: Claude changes a card after the reviewer answered it.
@@ -2631,6 +2673,106 @@ async function check() {
   const shipCard = () => cards.find(c => c.mode === 'one' && c.choices.length >= 2) || null;
   // A send in parts: each card gets a pick (where it takes one) and a note long enough to fill a part of its own.
   const fillLong = async (p, cs) => { for (const [i, c] of cs.entries()) { await openCard(p, c); if (pickable(c)) await pickIn(p, c, firstOf(c)); await p.fill(noteTa(c), longOf(i + 1)); await p.waitForTimeout(80); } await p.waitForTimeout(1300); };
+  // Another host (references/hosts.md): the page runs on any host that gives it the adapter, finds that adapter before
+  // the claude.ai runtime, and writes nothing of Claude's: Send, the receipts and every line it writes name the agent
+  // the host says. Claude's own words in the round are renamed first, so what still says Claude is the page's. An
+  // adapter that breaks the contract is refused by name, and saves nothing.
+  const strip = v => (typeof v === 'string' ? v.replace(/Claude/g, 'the agent') : Array.isArray(v) ? v.map(strip) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, strip(x)])) : v);
+  await dbFlow('x-host', FRESH_SEED, async ({ open, doc, recs, at }) => {
+    const c = oneOf(); if (!c) return skipped.add('a one-pick card for another host');
+    const wording = p => p.evaluate(async () => {
+      const out = [];
+      for (const h of ['#review', '#work', '#insights']) {
+        location.hash = h; await new Promise(r => setTimeout(r, 250));
+        out.push(document.body.innerText);
+        for (const el of document.querySelectorAll('*')) for (const a of ['aria-label', 'title', 'placeholder', 'aria-description', 'alt']) { const v = el.getAttribute(a); if (v) out.push(v); }
+      }
+      location.hash = '#review'; await new Promise(r => setTimeout(r, 250));
+      return out.join('\n').split('\n').filter(l => /Claude/.test(l));
+    });
+    const p = await open(); await p.waitForTimeout(1500);
+    const calls0 = await p.evaluate(() => ({ ...(window.__hostCalls || {}) }));
+    expect(calls0.connect >= 1 && calls0.roundAnswers >= 1, at('the page finds the host’s adapter before the claude.ai runtime, and reads the answers through it (' + JSON.stringify(calls0) + ')'));
+    const said = await wording(p);
+    expect(!said.length, at('on another host nothing the page writes says Claude (' + JSON.stringify(said.slice(0, 6)) + ')'));
+    const w0 = (await log(p)).writes.length, saves0 = calls0.saveAnswer || 0;
+    await pickIn(p, c, firstOf(c)); await p.waitForTimeout(1300);
+    const label = await p.evaluate(() => (document.querySelector('#send') || {}).textContent || '');
+    const w1 = (await log(p)).writes.length, saves1 = await p.evaluate(() => (window.__hostCalls || {}).saveAnswer || 0);
+    expect(!!doc('answers', c.key) && label.trim() === 'Send to Codex', at('a pick saves through the adapter, and Send names the host’s agent (' + JSON.stringify(label) + ')'));
+    // What the adapter saves is counted with every other write, so "saves nothing" below can fail.
+    expect(saves1 > saves0 && w1 > w0, at('a save through the adapter is counted in the flow’s writes (' + JSON.stringify({ saves: saves1 - saves0, writes: w1 - w0 }) + ')'));
+    await p.locator(SEND).click({ timeout: 3000 }).catch(() => {}); await p.waitForTimeout(1600);
+    const L = await log(p), rs = recs(), r = rs.find(x => x.complete), raw = r && doc('answers', DATA.round.id + '--send.' + r.sub);
+    const fw = await foldWord(p, c), bar = await barText(p);
+    await p.screenshot({ path: join(out, 'x-host-sent.png') }).catch(() => {});
+    expect(L.sent.length === 1 && !!raw && raw.to === 'Codex' && /^Sent to Codex \d\d:\d\d$/.test(fw) && /^Sent to Codex \d\d:\d\d\.$/.test(bar),
+      at('Send posts once through the adapter, the send record names where it went, and the receipts say so (' + JSON.stringify({ posts: L.sent.length, to: raw && raw.to, fw, bar }) + ')'));
+    // A folded row keeps room for the decision and its answer, whatever the receipt says: today's ("Sent to Codex 08:14"),
+    // an older day's, and the longest a host's name allows, at phone widths and on a desktop.
+    const fit = [];
+    if (!(await folded(p, c))) await p.locator(`${sel(c)} > .dec-body > .fold-up`).click({ timeout: 3000 }).catch(() => {});
+    for (const width of [320, 360, 390, 768, 1280]) {
+      await p.setViewportSize({ width, height: 844 }); await p.waitForTimeout(150);
+      fit.push(...await p.evaluate(([s, width]) => {
+        const b = document.querySelector(s + ' .fold button'), st = b && b.querySelector('.fold-s'), l = b && b.querySelector('.fold-l'), was = st ? st.textContent : '', out = [];
+        if (!st || !l) return [{ width, missing: true }];
+        for (const t of [was, 'Sent to Codex Dec 18, 08:14', 'Sent to ' + 'W'.repeat(40) + ' Dec 18, 08:14']) {
+          st.textContent = t;
+          const bs = getComputedStyle(b), inner = b.clientWidth - parseFloat(bs.paddingLeft) - parseFloat(bs.paddingRight) - parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--col'));
+          const B = b.getBoundingClientRect(), S = st.getBoundingClientRect(), share = l.getBoundingClientRect().width / inner;
+          const whole = st.scrollWidth <= st.clientWidth + 1 && S.left >= B.left - 0.5 && S.right <= B.right + 0.5;
+          if (share < 0.5 || !whole) out.push({ width, receipt: t.length > 40 ? t.slice(0, 12) + '…(' + t.length + ')' : t, title: Math.round(l.getBoundingClientRect().width), of: Math.round(inner), whole });
+        }
+        st.textContent = was; return out;
+      }, [sel(c), width]));
+      if (width === 320 || width === 1280) await p.locator(sel(c)).screenshot({ path: join(out, 'x-host-fold-' + width + '.png') }).catch(() => {});
+    }
+    await p.setViewportSize({ width: 390, height: 844 });
+    expect(!fit.length, at('a folded row’s receipt leaves the decision at least half the row, and shows whole (' + JSON.stringify(fit.slice(0, 6)) + ')'));
+    await p.reload(); await p.waitForTimeout(2000);
+    const fw2 = await foldWord(p, c), said2 = await wording(p);
+    expect(/^Sent to Codex \d\d:\d\d$/.test(fw2) && !said2.length, at('after a reload the receipt still names the host, and nothing says Claude (' + JSON.stringify([fw2, said2.slice(0, 4)]) + ')'));
+    // An adapter missing a call the page needs, or of a version the page doesn't know, is refused by name: nothing saves.
+    for (const [q, word] of [['hostbroken=saveAnswer', 'saveAnswer'], ['hostv=2', 'version 2']]) {
+      const B = await open(q); await B.waitForTimeout(1500);
+      const note = await B.evaluate(() => [...document.querySelectorAll('.viewonly')].map(x => x.textContent).join(' '));
+      const writes0 = (await log(B)).writes.length;
+      const d = cards.find(x => x !== c && pickable(x));
+      if (d) { await pickIn(B, d, firstOf(d)).catch(() => {}); await B.waitForTimeout(1300); }
+      const writes1 = (await log(B)).writes.length, sent = await B.evaluate(() => { const s = document.querySelector('#send'); return !!s && !s.hidden && s.getAttribute('aria-disabled') !== 'true'; });
+      const uses = await B.evaluate(() => window.__runtimeUses);
+      expect(note.includes(word) && note.includes('Codex') && writes1 === writes0 && !sent && uses === 0, at('an adapter that breaks the contract (' + q + ') is named in a notice, saves nothing, can’t send, and the claude.ai runtime goes unused (' + JSON.stringify({ note, writes: writes1 - writes0, sent, uses }) + ')'));
+    }
+    expect(await p.evaluate(() => window.__runtimeUses) === 0, at('on a host with its own adapter the page never asks the claude.ai runtime for anything'));
+    // Any call may throw, at once as well as later (hosts.md), and the page takes that as the call's failure: nothing
+    // escapes it uncaught, the saved answers still load, and a live line that throws says live updates stopped and
+    // offers Reconnect.
+    for (const k of ['watchProgress', 'leases', 'seenMarks', 'line.connect', 'can']) {
+      const T = await open('hostthrow=' + k); await T.waitForTimeout(2500);
+      const got = await T.evaluate(() => ({ calls: { ...(window.__hostCalls || {}) }, escaped: window.__escaped.slice(0, 3), bar: (document.querySelector('#sendbar') || {}).textContent || '',
+        upd: [...document.querySelectorAll('.upd:not([hidden])')].map(x => x.textContent).join(' | '), relive: !!document.querySelector('.upd:not([hidden]) [data-act="relive"]') }));
+      const live = k !== 'watchProgress' || (/Live updates stopped/.test(got.upd) && got.relive);
+      expect(got.calls[k] >= 1 && !got.escaped.length && got.calls.roundAnswers >= 1 && !/haven’t loaded yet/.test(got.bar) && live,
+        at('a ' + k + ' that throws at once is a failure the page handles: nothing escapes, the answers load' + (k === 'watchProgress' ? ', and live updates say they stopped, with Reconnect' : '') + ' (' + JSON.stringify(got) + ')'));
+    }
+    // An adapter whose calls answer at once (a plain value, no promise), as hosts.md allows: saves, the edit records a
+    // later save replaces, a reload, a send and its lease all work as with one that answers later.
+    const d2 = cards.find(x => x !== c && pickable(x));
+    if (d2) {
+      const S = await open('hostsync=1'); await S.waitForTimeout(1500);
+      await pickIn(S, d2, firstOf(d2)).catch(() => {}); await S.waitForTimeout(1300);
+      await fillNote(S, d2, 'Words that answer at once').catch(() => {}); await S.waitForTimeout(1300);
+      await S.fill(noteTa(d2), 'Words that answer at once, again').catch(() => {}); await S.waitForTimeout(1500);
+      const st = await S.locator(`${noteBox(d2)} .state`).textContent().catch(() => ''), removed = await S.evaluate(() => (window.__hostCalls || {}).remove || 0);
+      await S.locator(SEND).click({ timeout: 3000 }).catch(() => {}); await S.waitForTimeout(1600);
+      const bar = await barText(S);
+      await S.reload(); await S.waitForTimeout(2000);
+      const kept = await S.evaluate(s => (document.querySelector(s) || {}).value || '', noteTa(d2)).catch(() => ''), fw3 = await foldWord(S, d2), dd = doc('answers', d2.key);
+      expect(st === 'Saved' && removed >= 1 && /^Sent to Codex \d\d:\d\d\.$/.test(bar) && !!dd && dd.note === 'Words that answer at once, again' && (kept === dd.note || /^Sent to Codex \d\d:\d\d$/.test(fw3)),
+        at('an adapter whose calls return plain values saves, replaces its edit records, sends and loads again (' + JSON.stringify({ st, removed, bar, note: dd && dd.note, fw3 }) + ')'));
+    }
+  }, strip(DATA), { stub: { host: { name: 'Codex', agent: 'Codex', channel: 'the Codex thread' } } });
   // B1, B11: a send records the revision and hash of what was saved; a save that lands late never confirms a newer edit;
   // a read that fails before a save leaves the change unsaved.
   await dbFlow('p1-revisions', FRESH_SEED, async ({ open, doc, at }) => {
@@ -2695,7 +2837,7 @@ async function check() {
       const post2 = (L.posts || [])[1], sub2 = subOf(post2 && post2.text), before = recs().find(r => r.id === sub2);
       await p.reload(); await p.waitForTimeout(2600);
       const after = recs().find(r => r.id === sub2), b3 = await barText(p);
-      expect(!!post2 && !!before && before.done === 0 && !!after && after.complete && /^Sent \d\d:\d\d\./.test(b3),
+      expect(!!post2 && !!before && before.done === 0 && !!after && after.complete && /^Sent to Claude \d\d:\d\d\./.test(b3),
         at('B2: a part that posted while its record couldn’t be saved is recorded on the next visit, from the receipt this device kept (' + JSON.stringify([before && before.done, after && after.done, b3]) + ')'));
     }
   });
@@ -2830,7 +2972,7 @@ async function check() {
     await A.reload(); await A.waitForTimeout(1500);
     const picked = await A.locator(c.choices.length ? `${sel(c)} [data-act="choose"][aria-checked="true"]` : `${sel(c)} .tile[data-picked]`).evaluateAll(xs => xs.map(x => x.dataset.choice || x.dataset.opt).join());
     const fw = await foldWord(A, c), bA = await barText(A);
-    expect(picked === x2.id && /^Sent (.+, )?\d\d:\d\d$/.test(fw) && /^Sent (.+, )?\d\d:\d\d\.$/.test(bA), at('B9: the phone ahead shows the newer answer, sent (' + JSON.stringify([picked, fw, bA]) + ')'));
+    expect(picked === x2.id && /^Sent to Claude (.+, )?\d\d:\d\d$/.test(fw) && /^Sent to Claude (.+, )?\d\d:\d\d\.$/.test(bA), at('B9: the phone ahead shows the newer answer, sent (' + JSON.stringify([picked, fw, bA]) + ')'));
   });
   // B12: Undo rewrite never puts old words over newer ones from elsewhere.
   await dbFlow('p1-undo', FRESH_SEED, async ({ open, doc, at }) => {
@@ -3048,7 +3190,7 @@ async function check() {
       expect(r.ok && !/inconsistent/i.test(r.out), at('round trip: supersteward.py finds every record the page wrote consistent (' + tail(r) + ')'));
       if (r.ok && s.ok) { put('progress', 'now', prog()); await A.waitForTimeout(1500); }
       const f1 = await foldWord(A, c1), f2 = await foldWord(A, c2), bar = await barText(A);
-      expect(r.ok && s.ok && f1 === 'Settled' && /^Sent \d\d:\d\d$/.test(f2) && /^Claude replied to your \d\d:\d\d send\./.test(bar),
+      expect(r.ok && s.ok && f1 === 'Settled' && /^Sent to Claude \d\d:\d\d$/.test(f2) && /^Claude replied to your \d\d:\d\d send\./.test(bar),
         at('round trip: after Claude replies and syncs, the answer says Settled (a card left for later stays Sent) and the bar says Claude replied (' + JSON.stringify(r.ok && s.ok ? [f1, f2, bar] : [tail(r), tail(s)]) + ')'));
       // C9: Claude's records are ordered by seq, never by a time to the second: each sync's is greater, and a record
       // written in the same second as the last still reaches the page.
@@ -3075,7 +3217,7 @@ async function check() {
       await A.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await A.waitForTimeout(900);
       const pickedA = await A.locator(c1.choices.length ? `${sel(c1)} [data-act="choose"][aria-checked="true"]` : `${sel(c1)} .tile[data-picked]`).evaluateAll(xs => xs.map(x => x.dataset.choice || x.dataset.opt).join());
       const f3 = await foldWord(A, c1);
-      expect(pickedA === x2.id && /^Sent ([A-Z][a-z]{2} \d{1,2}, )?\d\d:\d\d$/.test(f3), at('round trip: the first device shows the newer answer as Sent, not Settled: Claude hasn’t replied to it (' + JSON.stringify([pickedA, f3]) + ')'));
+      expect(pickedA === x2.id && /^Sent to Claude ([A-Z][a-z]{2} \d{1,2}, )?\d\d:\d\d$/.test(f3), at('round trip: the first device shows the newer answer as Sent, not Settled: Claude hasn’t replied to it (' + JSON.stringify([pickedA, f3]) + ')'));
       // B4: an option renamed after it was sent keeps the words it had, in Claude's digest.
       try { rebuildIn(d, round => { const k = round.cards.find(x => x.id === c1.id); (k.choices && k.choices.length ? k.choices : k.options).find(o => o.id === x2.id).label = 'Renamed after sending'; }); } catch (e) { return problems.push(at(String(e.message))); }
       r = py('answered', d, '--db', exportDb(), '--no-cost');
@@ -3142,7 +3284,7 @@ async function check() {
     await P.reload(); await P.waitForTimeout(2600);
     const L = await log(P), sub = subOf(L.sent[0] || ''), r1 = recs().find(r => r.id === sub), b = await barText(P);
     const C = await open('bare=1'), fw = await foldWord(C, c), bC = await barText(C);
-    expect(L.sent.length === 1 && !L.replies.length && !!before && !before.complete && !!r1 && r1.complete && /^Sent \d\d:\d\d\./.test(b) && /^Sent /.test(fw) && !/ready/.test(bC),
+    expect(L.sent.length === 1 && !L.replies.length && !!before && !before.complete && !!r1 && r1.complete && /^Sent to Claude \d\d:\d\d\./.test(b) && /^Sent /.test(fw) && !/ready/.test(bC),
       at('C2: a part posted while its record couldn’t be saved, refreshed and reloaded before the retry, is recorded from this device’s receipt and never posts again (' + JSON.stringify({ before: before && before.done, after: r1 && r1.done, bar: b, fold: fw }) + ')'));
   });
   // C2: while a part that posted can't be recorded, the next part waits (its record first), and the bar says so; once
@@ -4890,7 +5032,7 @@ async function check() {
     const A = await open('skew=' + 3 * DAY); await pickIn(A, c1, firstOf(c1)); await A.waitForTimeout(1300); await A.locator(SEND).click({ timeout: 3000 }); await A.waitForTimeout(1800);
     const B = await open(); await openCard(B, c2); await pickIn(B, c2, firstOf(c2)); await B.waitForTimeout(1300); await B.locator(SEND).click({ timeout: 3000 }); await B.waitForTimeout(1800);
     const C = await open('bare=1'), b = await barText(C);
-    expect(/^Sent \d\d:\d\d\.$/.test(b), at('R15: the bar names the later of two sends, not the one from a device whose clock runs ahead (' + JSON.stringify(b) + ')'));
+    expect(/^Sent to Claude \d\d:\d\d\.$/.test(b), at('R15: the bar names the later of two sends, not the one from a device whose clock runs ahead (' + JSON.stringify(b) + ')'));
   });
   // R2: a correction that said Saved outlives its closed tab and another tab's delayed write: a clean device shows it.
   await dbFlow('r4-closed', FRESH_SEED, async ({ open, exportDb, at }) => {

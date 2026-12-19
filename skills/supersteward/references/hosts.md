@@ -1,13 +1,36 @@
 # What a host must offer
 
-Supersteward runs on claude.ai today, and only there. This page is the contract another host (ChatGPT, Codex, a page you serve yourself) would have to meet, so that moving it is writing one adapter and not a second Supersteward. **No other adapter is built yet.** What claude.ai itself was seen to do is in `references/runtime.md`.
+Supersteward runs on claude.ai today. This page is the contract another host (ChatGPT, Codex, a page you serve yourself) meets by writing one adapter, not a second Supersteward. What claude.ai itself was seen to do is in `references/runtime.md`.
 
 There are two seams, one on each side of the page:
 
-- **The page's**: `store` and `toClaude` near the top of `template/page.js`. Every call to the host's storage and to the agent goes through them; nothing else in the page uses the host's own shapes.
+- **The page's**: one adapter, contract version 1, at the top of `template/page.js`. A host that embeds the page sets `window.superstewardHost` before the page's script runs; on claude.ai the page makes the adapter itself from the runtime's capabilities (`claudeHost`). A page opened as a plain file has no host: it shows the round and saves nothing. Nothing else in the page meets a host's own shapes.
 - **The agent's**: `supersteward.py` reads a saved copy of the answers (`answered --db FILE`) and writes the live record (`out/progress.json`). It never talks to a host itself; the agent carries the files.
 
+## The adapter
+
+```
+window.superstewardHost = {
+  v: 1,                       // the contract's version; any other is refused
+  id: 'my-host',              // for the host's own use
+  name: 'Codex',              // the host, where the reviewer signs in ("open this page signed in to Codex")
+  agent: 'Codex',             // who reads the answers: "Send to Codex", "Sent to Codex 08:14", "Codex suggests"
+  channel: 'the Codex thread',// where a send lands, when it may not have: "Check the Codex thread before trying again"
+  store: { … },               // below
+  line: { … },                // optional: no line, no Send (answers stay drafts, and the bar says why)
+  dictation: () => …,         // optional: resolves to the voice capability (claude.ai's shape), or null
+  sample: () => …,            // optional: resolves to the Improve capability (claude.ai's shape), or null
+  voiceWhere: 'Voice works in Chrome.', // optional, up to 200 characters: where voice works, when dictation gives none here
+}
+```
+
+Every name is 1 to 40 characters (code points) with no control characters, byte order marks or `< > & "`, and no spaces at either end. An adapter of another version, without a name or an agent, or missing a call the page needs, is refused by name: the page says, on the host's name, what is missing ("This page can't save answers on Codex: its adapter has no store.saveAnswer."), saves nothing and can't send. It is never half used. `check_page.mjs` flow `x-host` runs the page on a stand-in adapter written over plain records (none of claude.ai's shapes) and checks this.
+
+The wording follows the adapter: Send, the receipts and every line the page writes name `agent`, `name` and `channel`; nothing the page writes says Claude on another host. A page with no host names the agent given at build (`config.json` `"agent"`, `Claude` when not set).
+
 ## The page's side
+
+The adapter's `store` and `line`; a call marked optional may be left out, and then the page does what the last column says. A call may answer with a value or a promise, and may throw, at once or later; the page treats a throw as that call's failure, as the last column says, and nothing else stops. Only `store.leases` and `store.watchProgress` must answer at once: a `watchProgress` that throws is a live line that dropped. `check_page.mjs` flow `x-host` makes calls throw at once and checks this.
 
 | The page calls | It must | If the host can't |
 | --- | --- | --- |
@@ -15,13 +38,17 @@ There are two seams, one on each side of the page:
 | `store.roundAnswers(round, fresh)` | Give every record of the round as `[{id, data}]`. With `fresh`, only what the store itself holds now, never a cache: throw instead | Nothing is sent |
 | `store.answer(id)` | One record, or `null` | Nothing saves over it |
 | `store.saveAnswer(id, body)`, `store.put(id, body)` | Replace one whole record, and resolve only once it is stored | The page says Not saved |
-| `store.lease(round, holder, ms)` | `true` for one holder at a time, until it ends or `ms` passes; `false` to everyone else | `null`: no lease. The page must then keep the drafts and offer chat instead of sending |
-| `store.seenMarks()`, `store.keepMarks(body)` | Read and replace one shared record of what has been on screen | New and Updated stay per device |
+| `store.leases(round)` (optional) | Say at once whether `lease` works here | `false`: as below |
+| `store.lease(round, holder, ms)` (optional) | `true` for one holder at a time, until it ends or `ms` passes; `false` to everyone else | `null`: no lease. The page must then keep the drafts and offer chat instead of sending |
+| `store.holds(id, body)` | Whether the store itself holds that record, word for word | Nothing is sent |
+| `store.remove(id)` (optional) | Remove one record | Nothing is removed |
+| `store.seenMarks()`, `store.keepMarks(body)` (optional, both or neither) | Read and replace one shared record of what has been on screen | New and Updated stay per device |
 | `store.progressNow()` | The live record as stored now, never from a cache, or `null` | Nothing is sent |
 | `store.watchProgress(fn)` | Call `fn(record)` on each change, `fn({})` when it works and there is none yet, `fn(null, error)` when the line drops; return a way to stop | The page says live updates stopped, and offers Reconnect |
-| `toClaude.can()` | `available`, or why not: `no_session`, `writers_only`, `off` | Answers stay drafts; the bar says why |
-| `toClaude.start(text)` → `{threadId, commentId}`, `toClaude.reply(threadId, text)` → `{commentId}` | Deliver the words as the reviewer's, and return an id only when they were taken. An error means not taken; no answer means unknown | Unknown delivery is never posted again by itself |
-| `dictation`, `sample` | Optional: voice, and Improve | Hidden, or dimmed with the reason |
+| `line.connect()` | Say whether this viewer has a line to the agent | `false`: Send is off |
+| `line.can()` | `available`, or why not: `no_session`, `writers_only`, `off` | Answers stay drafts; the bar says why |
+| `line.anchor()`, then `line.start(anchor, text)` → `{threadId, commentId}`, `line.reply(threadId, text)` → `{commentId}` | Deliver the words as the reviewer's, and return an id only when they were taken. An error means not taken; no answer means unknown | Unknown delivery is never posted again by itself |
+| `dictation()`, `sample()` (optional) | Voice, and Improve | Hidden; where the adapter gives `voiceWhere` (claude.ai's does), the microphone is dimmed with it |
 
 ## The agent's side
 
@@ -39,6 +66,7 @@ There are two seams, one on each side of the page:
 - **One writer of state.** The page shows what `supersteward.py` worked out (`entries`, `settled`, `totals`); an adapter passes it on and works out nothing again.
 - **A failure has a name.** Keep apart *not there* (no record yet), *refused* (this viewer may not), *unavailable* (the host is down) and *unknown* (it may have gone through). Only the first three can be tried again without asking.
 - **The live record says when and how much**: `updated`, `seq` (only goes up) and `totals`.
+- **A send says where it went.** The page writes the agent's name into each send record (`to`), and its receipts say it: **Sent to Codex 08:14**. A record with no `to` came from a page before 0.7, on claude.ai, and reads Sent to Claude. `supersteward.py answered` keeps `to` with the send and the answer, and `sync` passes it on in `entries`. A `to` that isn't a name makes the record inconsistent, on both sides.
 - **Nothing is picked for the reviewer**, and no adapter adds a way to accept everything at once, whatever the host's own approval buttons do.
 
 ## How Codex would map
@@ -58,3 +86,5 @@ So for Codex the missing part is the store, with a lease; a small local server c
 ## Before an adapter counts as working
 
 Run `check_page.mjs` with the adapter in place of its stand-in, and see these on the real host, with two devices: a send arrives once; a send cut short is finished from the other device; two devices sending at once post once; a save refused says Not saved; live updates that drop say so and come back. Write what was seen, and when, as `references/runtime.md` does.
+
+So far only claude.ai's adapter has run on a real host. The stand-in adapter of flow `x-host` runs only in `check_page.mjs`.

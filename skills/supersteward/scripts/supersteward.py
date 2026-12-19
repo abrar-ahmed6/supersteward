@@ -448,6 +448,10 @@ def load_config(d, p):
     out = {'title': cfg.get('title') or 'Supersteward', 'subtitle': cfg.get('subtitle') or '', 'lang': cfg.get('lang') or 'en',
            'links': [], 'repo': None, 'limits': {'filmMB': 16, 'stillMB': 6}, 'budgets': {},
            'allowPaths': [x for x in cfg.get('allowPaths') or [] if isinstance(x, str)] if isinstance(cfg.get('allowPaths') or [], list) else []}
+    # Who reads the answers, named on a page opened with no host (a host's adapter names its own agent).
+    out['agent'] = cfg.get('agent', 'Claude')
+    if not short_name(out['agent']):
+        p.error('config: "agent" must be a name of 1 to 40 characters, like "Codex"')
     for link in cfg.get('links') or []:
         if not (isinstance(link, dict) and link.get('label') and str(link.get('url', '')).startswith('https://')):
             p.error('config: each link needs a label and an https:// url')
@@ -1527,7 +1531,7 @@ def build(d, quiet=False, secrets=None):
         pushed = (True if merged else bool(wg.get('pushed'))) if wg.get('branch') and not c.get('ref') else None
         cards.append({**{k: v for k, v in c.items() if k != 'ref'}, **({'earlier': said[c['id']]} if said.get(c['id']) else {}),
                       'code': [resolve_code(e, root, repo, e.get('ref') or ref, None if e.get('ref') else pushed, link_cache) for e in c.get('code') or []]})
-    data = {'round': {'id': rnd['id'], 'title': rnd['title']}, 'cards': cards, 'progress': progress,
+    data = {'round': {'id': rnd['id'], 'title': rnd['title']}, 'agent': cfg['agent'], 'cards': cards, 'progress': progress,
             'history': round_history(d, rnd['id'], costs)}
     check_leaks(d, {**data, 'title': cfg['title'], 'subtitle': rnd['subtitle'], 'links': cfg['links']}, cfg, p,
                 secret_values(secrets) if secrets else None)
@@ -2197,6 +2201,8 @@ def read_send(data, sub, flat, v, published=None):
         return None, 'it holds no answers'
     if not all(isinstance(cid, str) and ID.match(cid) for cid in cards):
         return None, 'a card id in it is not letters, digits, - and _'
+    if 'to' in data and not short_name(data['to']):
+        return None, 'where it went (to) is not a name of 1 to 40 characters'
     if v == 2:
         status, posted = data.get('status'), data.get('postedParts')
         if status not in V2_STATUS:
@@ -2225,7 +2231,8 @@ def read_send(data, sub, flat, v, published=None):
             missing = unsaid(cid, x, text)
             if missing:
                 return None, f'card {one_line(cid)}: its comment does not say {missing} as the record holds it'
-    return {'total': total, 'parts': [list(p['cards']) for p in data['parts']], 'entries': entries}, ''
+    return {'total': total, 'parts': [list(p['cards']) for p in data['parts']], 'entries': entries,
+            **({'to': data['to']} if 'to' in data else {})}, ''
 
 
 def read_first_build(data, sub):
@@ -2413,7 +2420,7 @@ def read_records(docs, rid, cards=(), published=None):
         part_thread = [min(t)[1] if t else None for t in threads]      # the confirmation whose name sorts first
         went = [min((send_time(d.get('at')) for _, d, j in valid['ok'].get(sub, []) if j == i and send_time(d.get('at'))), default=0) for i in range(n)]
         out['sends'][sub] = {
-            'id': sub, 'source': 'page', 'at': send_time(data.get('at')),
+            'id': sub, 'source': 'page', 'at': send_time(data.get('at')), **({'to': got['to']} if got.get('to') else {}),
             'thread': next((part_thread[i] for i in range(n) if part_thread[i]), None),
             'threads': sorted({t for ts in threads for _, t in ts}), 'total': n,
             'started': any(confirmed) or any(out_) or dropped,
@@ -2478,6 +2485,13 @@ def stamp(ms):
 def visible(t):
     """Text with control characters shown as escapes, never sent to the terminal (a joiner inside an emoji stays)."""
     return ''.join(ch if ch == '‍' or unicodedata.category(ch) not in ('Cc', 'Cf', 'Cs') else f'\\u{ord(ch):04x}' for ch in t)
+
+
+def short_name(x):
+    """A name the page shows and a send record may carry (`to`, where the send went): 1 to 40 characters, no control
+    characters, byte order marks or < > & ", no spaces at either end, counted in characters (code points); page.js's
+    shortName holds it to the same rule."""
+    return isinstance(x, str) and 1 <= len(x) <= 40 and x.strip() == x and not re.search('[\x00-\x1f\x7f-\x9f\ufeff<>&"]', x)
 
 
 def one_line(t):
@@ -2668,7 +2682,7 @@ def saved_answer(sub, e, card, also=()):
     card the reviewer saw, the final words, the send it came in and that card (card: today's, where an older page kept
     no copy). also: other sends that carried the same answer."""
     st, kind = e['state'], e['kind']
-    out = {'kind': kind, 'send': sub['id'], 'source': sub['source'], 'thread': sub.get('thread'),
+    out = {'kind': kind, 'send': sub['id'], 'source': sub['source'], **({'to': sub['to']} if sub.get('to') else {}), 'thread': sub.get('thread'),
            'acceptedAt' if sub['source'] == 'chat' else 'sentAt': stamp(sub.get('at')), 'rev': e['rev'], 'hash': e['hash']}
     if e.get('part') is not None:
         out['part'] = e['part']
@@ -2748,6 +2762,8 @@ def archived_subs(data):
                      if isinstance(x, dict) and isinstance(x.get('cards'), list) and x.get('state') in PART_RANK]
             sub.update(threads=[t for t in s.get('threads') or [] if isinstance(t, str) and t], parts=parts,
                        total=len(parts) or (s['total'] if isint(s.get('total')) else 1))
+            if short_name(s.get('to')):
+                sub['to'] = s['to']
         if s['source'] == 'legacy':
             sub['waiting'] = [c for c in s.get('waiting') or [] if isinstance(c, str)]
         sub['status'] = sub_status(sub)
@@ -2942,7 +2958,7 @@ def answer_marks(d, rid, card_ids=None):
             continue
         entries[cid] = []
         for s, e in sorted(items, key=lambda x: (x[0]['at'] or 0, x[0]['id'])):
-            x = {'sub': s['id'], 'source': s['source'], 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash'], 'kind': e['kind'], 'at': went_at(s, e),
+            x = {'sub': s['id'], 'source': s['source'], **({'to': s['to']} if s.get('to') else {}), 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash'], 'kind': e['kind'], 'at': went_at(s, e),
                  'supersedes': list(e['supersedes']), 'state': {k: e['state'][k] for k in ('picks', 'verdict', 'note', 'notes', 'useNote', 'kept')}}
             if e.get('resolves'):
                 x['resolves'] = list(e['resolves'])
@@ -3362,6 +3378,8 @@ def cmd_answered(a):
                 old['parts'], old['total'] = g['parts'], g['total']
             old['threads'] = sorted(set(old.get('threads') or []) | set(g.get('threads') or []))
         old['thread'] = old.get('thread') or g.get('thread')
+        if g.get('to') and not old.get('to'):
+            old['to'] = g['to']
         new = [cid for cid in g['cards'] if cid not in old['cards']]
         for cid in new:
             old['cards'][cid] = g['cards'][cid]
@@ -3562,7 +3580,7 @@ def cmd_answered(a):
             head = f'From the chat ({sid}): their saved answers, accepted because they asked in chat'
         else:
             head = (f'Sent from an older page (send {sid})' if sub['source'] == 'legacy' else f'Send {sid}') \
-                + (f', thread {one_line(sub["thread"])}' if sub.get('thread') else '')
+                + (f' to {one_line(sub["to"])}' if sub.get('to') else '') + (f', thread {one_line(sub["thread"])}' if sub.get('thread') else '')
             n = sum(1 for x in sub.get('parts') or [] if x['state'] == 'confirmed')
             if sub['source'] == 'page' and n < len(sub['parts']):
                 head += f', {n} of {len(sub["parts"])} parts confirmed'
@@ -3596,7 +3614,7 @@ def cmd_answered(a):
     first = before['answered'].get('at') if isinstance(before.get('answered'), dict) else None
     out['answered'] = {'v': 3, 'at': first or now_iso(), 'updatedAt': old.get('updatedAt'), 'status': a.status or old.get('status') or 'open',
                        'statusFor': named['id'] if named else old.get('statusFor'), 'note': a.note or old.get('note') or ''}
-    keep = {'page': ('id', 'source', 'at', 'time', 'thread', 'threads', 'status', 'total', 'parts', 'cards'),
+    keep = {'page': ('id', 'source', 'to', 'at', 'time', 'thread', 'threads', 'status', 'total', 'parts', 'cards'),
             'legacy': ('id', 'source', 'at', 'time', 'thread', 'status', 'waiting', 'cards'),
             'chat': ('id', 'source', 'at', 'time', 'thread', 'status', 'cards')}
     out['submissions'] = [{k: s[k] for k in keep[s['source']] if k in s} for s in sorted(subs.values(), key=lambda s: (s.get('at') or 0, s['id']))]
