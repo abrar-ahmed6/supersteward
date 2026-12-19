@@ -2594,11 +2594,10 @@ async function check() {
     await fillNote(p, fix, 'Do not ship'); await p.waitForTimeout(1400);
     const b2 = await barText(p), l2 = await sendLabel(p);
     // Uncertain and changed since, at 320 px (the review of round 9: five or six lines): four lines at most.
-    await p.setViewportSize({ width: 320, height: 700 }); await p.waitForTimeout(300);
-    const n2 = await p.evaluate(() => { const m = document.querySelector('#barmsg'); return Math.round(m.getBoundingClientRect().height / parseFloat(getComputedStyle(m).lineHeight)); });
-    await p.screenshot({ path: join(out, 'r10-bar-unsure-320.png') }).catch(() => {});
+    const n2 = {};
+    for (const w of [320, 375, 390]) { await p.setViewportSize({ width: w, height: 700 }); await p.waitForTimeout(300); n2[w] = await p.evaluate(() => { const m = document.querySelector('#barmsg'); return Math.round(m.getBoundingClientRect().height / parseFloat(getComputedStyle(m).lineHeight)); }); await p.screenshot({ path: join(out, 'r10-bar-unsure-' + w + '.png') }).catch(() => {}); }
     await p.setViewportSize({ width: 390, height: 844 }); await p.waitForTimeout(250);
-    expect(n2 <= 4, at('at 320 px, the bar’s words for a part that may have posted and an answer changed since take four lines at most (' + n2 + ': ' + JSON.stringify(b2) + ')'));
+    expect(Object.values(n2).every(n => n <= 4) && /, or choose Don’t send the rest under What’s left\.$/.test(b2), at('at 320, 375 and 390 px, the bar’s words for a part that may have posted and an answer changed since take four lines at most, and name Don’t send the rest (' + JSON.stringify(n2) + ': ' + JSON.stringify(b2) + ')'));
     const two = await p.evaluate(() => ({ acts: [...document.querySelectorAll('#sendbar #baracts .act')].filter(b => !b.hidden && b.getClientRects().length).map(b => [b.textContent.trim(), b.dataset.tier, Math.round((b.querySelector('svg').getBoundingClientRect().left - document.querySelector('#barmsg').getBoundingClientRect().left) * 10) / 10]),
       // Its words under the message's (its 44 px reach overlaps the message's line space by design, as What goes does).
       what: (b => !b.hidden && !!b.getClientRects().length && b.querySelector('span').getBoundingClientRect().top >= document.querySelector('#barmsg').getBoundingClientRect().bottom - 1)(document.querySelector('#what')) }));
@@ -2606,7 +2605,7 @@ async function check() {
     await p.click('#what'); await p.waitForTimeout(150);
     const nowLines = await p.locator('#whatgoes .now').allTextContents().catch(() => []), drop = ((await p.locator('#whatgoes [data-act="drop-rest"]:visible').textContent().catch(() => '')) || '').trim();
     await p.keyboard.press('Escape');
-    expect(/check Comments/.test(b2) && /don’t send the rest \(under What’s left\)/.test(b2) && l2 === 'It’s there' && drop === 'Don’t send the rest' && nowLines.some(x => x.includes('Do not ship')),
+    expect(/check Comments/.test(b2) && /or choose Don’t send the rest under What’s left/.test(b2) && l2 === 'It’s there' && drop === 'Don’t send the rest' && nowLines.some(x => x.includes('Do not ship')),
       at('B6: an answer still to go that changed since never lets the old part post again: It’s there (the reviewer found it in Comments), and What’s left shows the answer as it is now, with Don’t send the rest under it (' + JSON.stringify([b2, l2, drop]) + ')'));
     // A change that doesn't save while the send waits on It's there (the design review, round 8): Retry and Show save a
     // change, not the send, so they keep together on a row of their own, Retry (outlined) first; the row starts at the
@@ -4240,7 +4239,7 @@ async function check() {
     const d = doc('answers', cs[1].key); put('answers', cs[1].key, { ...d, conflict: { note: 'Another note' }, rev: d.rev + 1, by: 'elsewhere', writes: { ...d.writes, elsewhere: 1 } });
     await P.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await P.waitForTimeout(1200);
     const b1 = await barText(P);
-    expect(/choose|check/i.test(b1) && /don’t send the rest \(under What’s left\)/.test(b1) && short(b1), at('D2: what’s left of a send that now has two answers is said in two sentences at most, and says to choose (' + JSON.stringify(b1) + ')'));
+    expect(/choose|check/i.test(b1) && /or choose Don’t send the rest under What’s left/.test(b1) && short(b1), at('D2: what’s left of a send that now has two answers is said in two sentences at most, and says to choose (' + JSON.stringify(b1) + ')'));
     if (!(await dropRest(P))) problems.push(at('What’s left offers no Don’t send the rest'));
     await P.waitForTimeout(1500);
     const toast = ((await P.locator('#toast, .toast').first().textContent()) || '').trim(), b2 = await barText(P);
@@ -4608,7 +4607,7 @@ async function check() {
         const rule = el => cs(el).borderTopWidth + ' ' + cs(el).borderTopColor;
         return { gut: Math.round(gut * 10) / 10, note: [note.left, note.right].map(x => Math.round(x * 10) / 10), btn: Math.round(R(btn).left * 10) / 10, why: Math.round(R(why).left * 10) / 10,
           cf: [R(cf).left, R(cf).right].map(x => Math.round(x * 10) / 10), pad: cs(box).paddingTop, decPad: open_.length ? cs(open_[0]).paddingTop : '', rule: rule(box), decRule: rule(decs[decs.length - 1]),
-          whyFs: cs(why).fontSize, q: cs(q).fontSize + ' ' + cs(q).lineHeight, cfR: cs(cf).borderTopLeftRadius,
+          whyFs: cs(why).fontSize, q: cs(q).fontSize + ' ' + cs(q).lineHeight, cfR: cs(cf).borderTopLeftRadius, said: (box.textContent.match(/stay as they are/g) || []).length, cfWhy: (cf.getAttribute('aria-describedby') || '').split(' ').includes('clear-why'),
           bs: [...box.querySelectorAll('button')].filter(vis).map(b => ({ t: b.textContent.trim(), fs: cs(b).fontSize, r: cs(b).borderTopLeftRadius, h: Math.round(R(b).height) })) };
       });
       const tag = w + ' px ' + scheme, H = touch ? 44 : 36;
@@ -4616,6 +4615,8 @@ async function check() {
         at(tag + ': Clear all, its words and its confirm start on the cards’ words, and the confirm is as wide as a card’s note box (' + JSON.stringify({ gut: m.gut, btn: m.btn, why: m.why, cf: m.cf, note: m.note }) + ')'));
       expect(m.pad === m.decPad && m.pad === '32px' && m.rule === m.decRule,
         at(tag + ': it opens after the same rule and space as a card (' + JSON.stringify({ pad: m.pad, decPad: m.decPad, rule: m.rule, decRule: m.decRule }) + ')'));
+      // What it never touches is said once, under the button (the review of round 10), and read with the confirm.
+      expect(m.said === 1 && m.cfWhy, at(tag + ': what Clear all never touches is said once, and read with its confirm (' + JSON.stringify({ said: m.said, cfWhy: m.cfWhy }) + ')'));
       expect(m.whyFs === '13px' && m.q === '15px 22px' && m.cfR === '12px' && m.bs.length === 3 && m.bs.every(b => b.fs === '14px' && b.r === '8px' && b.h === H),
         at(tag + ': its words 13 and 15 px, its buttons the page’s (14 px, an 8 px corner, ' + H + ' px tall), its confirm a card’s corner (' + JSON.stringify({ whyFs: m.whyFs, q: m.q, cfR: m.cfR, bs: m.bs }) + ')'));
       if (!touch) { await P.mouse.move(2, 2); await P.waitForTimeout(200); }
@@ -4653,10 +4654,12 @@ async function check() {
     await P.click('#view-review [data-act="clear-all"]'); await P.waitForTimeout(250);
     await P.evaluate(() => { window.__slowQuery = 2500; });
     await P.click('#view-review [data-act="clear-yes"]'); await P.waitForTimeout(300);
-    const mid = await P.evaluate(() => ({ off: document.querySelector('#send').getAttribute('aria-disabled'), label: (document.querySelector('#send span') || {}).textContent }));
+    const mid = await P.evaluate(() => ({ off: document.querySelector('#send').getAttribute('aria-disabled'), label: (document.querySelector('#send span') || {}).textContent, msg: (document.querySelector('#barmsg') || {}).textContent, said: (document.querySelector('#barsay') || {}).textContent, why: (document.querySelector('#sendwhy') || {}).textContent }));
     await P.evaluate(() => document.querySelector('#send').click());
     await P.waitForTimeout(3500); await P.evaluate(() => { window.__slowQuery = 0; }); await idle(P);
     const L = await log(P), bar = await barText(P), t = ((await P.locator('#toast').textContent().catch(() => '')) || '').trim(), da = doc('answers', a.key) || {}, dbb = doc('answers', b.key) || {};
+    // Send says why it waits, on screen and to a screen reader (the review of round 10).
+    expect(mid.msg === 'Checking your answers before clearing…' && mid.said === mid.msg && mid.why === mid.msg, at('while Clear them reads, the bar says why Send waits, on screen and to a screen reader (' + JSON.stringify(mid) + ')'));
     expect(mid.off === 'true' && !L.sent.length && !recs().length && !/another device/.test(bar) && !(da.picks || []).length && !(dbb.picks || []).length && /^Cleared 2 answers\./.test(t),
       at('while Clear them reads the answers, Send waits: a press on it sends nothing and leaves no send behind, and the answers are cleared (' + JSON.stringify({ mid, sent: L.sent.length, recs: recs().length, bar, t }) + ')'));
   });
@@ -4673,12 +4676,11 @@ async function check() {
     const d = doc('answers', cs[1].key), st = { ...d, picks: [], note: '', notes: {}, useNote: false };
     put('answers', cs[1].key, { ...st, rev: (d.rev || 0) + 1, hash: answerHashN(st), by: 'elsewhere', writes: { ...(d.writes || {}), elsewhere: 1 } });
     await P.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await P.waitForTimeout(1200);
-    const b1 = await barText(P), l1 = await sendLabel(P);
-    await P.setViewportSize({ width: 320, height: 700 }); await P.waitForTimeout(300);
-    const n1 = await barRows(P);
-    await P.screenshot({ path: join(out, 'r10-bar-words-320.png') }).catch(() => {});
-    expect(/don’t send (the rest|it)/.test(b1) && !/(since|more|again)[,.]? or\b/.test(b1) && !/, or, /.test(b1) && n1 <= 4,
-      at('after an answer still to go was cleared elsewhere, the bar says what to do, then that the rest needn’t go, in words that follow on, in four lines at most at 320 px (' + JSON.stringify({ b1, l1, lines: n1 }) + ')'));
+    const b1 = await barText(P), l1 = await sendLabel(P), n1 = {};
+    for (const w of [320, 375, 390]) { await P.setViewportSize({ width: w, height: 700 }); await P.waitForTimeout(300); n1[w] = await barRows(P); await P.screenshot({ path: join(out, 'r10-bar-words-' + w + '.png') }).catch(() => {}); }
+    // The control is named, never an order (the review of round 10: "To stop here, don't send the rest" read as one).
+    expect(/choose Don’t send the rest under What’s left\.$/.test(b1) && !/To stop here/.test(b1) && !/(since|more|again)[,.]? or\b/.test(b1) && !/, or, /.test(b1) && Object.values(n1).every(n => n <= 4),
+      at('after an answer still to go was cleared elsewhere, the bar says what changed, then names Don’t send the rest under What’s left, in four lines at most at 320, 375 and 390 px (' + JSON.stringify({ b1, l1, lines: n1 }) + ')'));
   });
   // Work's words, easy to scan (the owner: "big blocks of mashed up text"): a run-on Summary or Where it stands shows its
   // first sentence as a lead and the rest as rows, one sentence (or clause) to a row; words written as lines or a list
@@ -4757,10 +4759,121 @@ async function check() {
     } catch (e) { problems.push(at('stopped part-way: ' + String(e && e.message || e).split('\n')[0])); }
     await ctx.close().catch(() => {});
   }
+  // Round 10, after its independent review. Claude's own words keep what isn't a plain word (a file, a link, a command, a
+  // branch, a host): only a first word written in small letters that is a plain word gets its capital, and Suite is
+  // never touched. The splitter keeps numbered steps, abbreviations, bold and a list Claude wrote; a semicolon list reads
+  // with one punctuation; Where it stands keeps its rows at full reading colour; a dot row and a list Claude wrote put
+  // their words on one edge. Fixed strings, each with what must show.
+  await flow('r10-words', 'all', FRESH_SEED, async (p, at, serve) => {
+    const now = new Date().toISOString(), w = (id, more) => ({ id, title: 'Case ' + id, status: 'working', updated: now, ...more });
+    const work = [
+      w('c1', { summary: 'page.js now draws the rows.', note: 'main gets the merge after review.', next: 'supersteward.py itself is unchanged.' }),
+      w('c2', { summary: 'https://example.com/a is where it lives.', note: 'tidy the list first.', checks: { run: 2, passed: 2, what: 'pytest -q', where: 'localhost on port 8080' } }),
+      w('c3', { summary: 'Fig. 3 shows the gap. Mr. Smith agreed. The fix is in.', note: 'Steps: 1. Record the slide. 2. Record the fade. 3. Trim both.', checks: { run: 1, passed: 1, what: 'make check', where: 'this Mac' } }),
+      w('c4', { summary: '**Done. Next** we ship it. Then we tidy. Then we rest.', note: '- Fixed A. Fixed B. Fixed C.' }),
+      w('c5', { summary: 'Merged the fix; ran the tests twice; pushed it to the branch.', note: 'Waiting on your pick. The header blocks the rest of the work. Nothing else is open.' }),
+    ];
+    serve({ ...DATA, progress: { ...PROGRESS, work, rounds: PROGRESS.rounds || [], weekly: null, budgets: {} } });
+    await p.setViewportSize({ width: 1280, height: 900 });
+    await p.goto(base + '/?w=' + Math.random() + '#work'); await p.waitForTimeout(1000);
+    await p.evaluate(() => document.querySelectorAll('#view-work details').forEach(d => { d.open = true; })); await p.waitForTimeout(200);
+    const got = await p.evaluate(() => {
+      const t = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : null);
+      const part = md => md && { lead: t(md.querySelector(':scope > .w-lead')), rows: [...md.querySelectorAll(':scope > ul > li, :scope > ol > li')].map(t), ps: [...md.querySelectorAll(':scope > p:not(.w-lead)')].map(t),
+        ol: !!md.querySelector(':scope > ol'), strong: t(md.querySelector('strong')), link: (md.querySelector('a') || {}).href || null, star: /\*/.test(md.textContent) };
+      const out = {};
+      for (const row of document.querySelectorAll('#view-work .w')) {
+        const id = row.dataset.id, ck = [...row.querySelectorAll('.ck > li')].map(li => [t(li.querySelector('.ck-k')), t(li.querySelector('.ck-v'))]);
+        out[id] = { sum: part(row.querySelector('.w-sum .md')), note: part(row.querySelector('.w-note .md')), next: part(row.querySelector('.w-next .md')), suite: (ck.find(x => x[0] === 'Suite') || [])[1] || null, where: (ck.find(x => x[0] === 'Where') || [])[1] || null };
+      }
+      // Where it stands: its rows in the lead's colour; the words of a dot row, a numbered row and a list Claude wrote on one edge.
+      const edge = li => { const md = li.closest('.md'), w = document.createTreeWalker(li, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode()) && !n.textContent.trim()); const r = document.createRange(); r.setStart(n, n.textContent.search(/\S/)); r.setEnd(n, n.textContent.search(/\S/) + 1); return Math.round((r.getBoundingClientRect().left - md.getBoundingClientRect().left) * 10) / 10; };
+      const c5 = document.querySelector('.w[data-id="c5"] .w-note .md'), c3 = document.querySelector('.w[data-id="c3"] .w-note .md li'), c4 = document.querySelector('.w[data-id="c4"] .w-note .md li');
+      out.colour = c5 ? { lead: getComputedStyle(c5.querySelector('.w-lead')).color, row: getComputedStyle(c5.querySelector('li')).color } : null;
+      out.edges = [c5 && c5.querySelector('li'), c3, c4].map(li => (li ? edge(li) : null));
+      return out;
+    });
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const want = [
+      ['c1 Summary', got.c1?.sum, { lead: null, rows: [], ps: ['page.js now draws the rows.'] }],
+      ['c1 Where it stands', got.c1?.note, { lead: null, rows: [], ps: ['main gets the merge after review.'] }],
+      ['c1 Next', got.c1?.next, { lead: null, rows: [], ps: ['supersteward.py itself is unchanged.'] }],
+      ['c2 Summary', got.c2?.sum, { lead: null, rows: [], ps: ['https://example.com/a is where it lives.'], link: 'https://example.com/a' }],
+      ['c2 Where it stands', got.c2?.note, { lead: null, rows: [], ps: ['Tidy the list first.'] }],
+      ['c3 Summary', got.c3?.sum, { lead: 'Fig. 3 shows the gap.', rows: ['Mr. Smith agreed.', 'The fix is in.'], ps: [] }],
+      ['c3 Where it stands', got.c3?.note, { lead: 'Steps:', rows: ['Record the slide.', 'Record the fade.', 'Trim both.'], ps: [], ol: true }],
+      ['c4 Summary', got.c4?.sum, { lead: 'Done. Next we ship it.', rows: ['Then we tidy.', 'Then we rest.'], ps: [], strong: 'Done. Next', star: false }],
+      ['c4 Where it stands', got.c4?.note, { lead: null, rows: ['Fixed A. Fixed B. Fixed C.'], ps: [] }],
+      ['c5 Summary', got.c5?.sum, { lead: 'Merged the fix', rows: ['Ran the tests twice', 'Pushed it to the branch'], ps: [] }],
+      ['c5 Where it stands', got.c5?.note, { lead: 'Waiting on your pick.', rows: ['The header blocks the rest of the work.', 'Nothing else is open.'], ps: [] }],
+    ];
+    const bad = want.filter(([, g, x]) => !g || Object.keys(x).some(k => !same(g[k], x[k]))).map(([n, g, x]) => n + ': got ' + JSON.stringify(g && Object.fromEntries(Object.keys(x).map(k => [k, g[k]]))) + ', want ' + JSON.stringify(x));
+    expect(!bad.length, at('the splitter keeps files, links, commands and branches as written, numbered steps, abbreviations, bold and a list Claude wrote, and a semicolon list reads with one punctuation (' + want.length + ' strings)' + (bad.length ? ': ' + bad.join(' | ') : '')));
+    const vals = [['c2 Suite', got.c2?.suite, 'pytest -q'], ['c2 Where', got.c2?.where, 'localhost on port 8080'], ['c3 Suite', got.c3?.suite, 'make check'], ['c3 Where', got.c3?.where, 'This Mac']].filter(([, g, x]) => g !== x);
+    expect(!vals.length, at('Suite is never touched, a host stays as written, and “this Mac” shows as “This Mac”' + (vals.length ? ': ' + vals.map(([n, g, x]) => n + ' ' + JSON.stringify(g) + ' (want ' + JSON.stringify(x) + ')').join(', ') : '')));
+    expect(!!got.colour && got.colour.lead === got.colour.row && got.edges.every(x => x !== null && Math.abs(x - got.edges[0]) <= 0.5),
+      at('Where it stands keeps its rows in the lead’s colour, and a dot row, a numbered row and a list Claude wrote put their words on one edge (' + JSON.stringify({ colour: got.colour, edges: got.edges }) + ')'));
+    await p.locator('#view-work .w[data-id="c3"]').screenshot({ path: join(out, 'r10-words-c3-1280.png') }).catch(() => {});
+    await p.locator('#view-work .w[data-id="c5"]').screenshot({ path: join(out, 'r10-words-c5-1280.png') }).catch(() => {});
+  });
+  // A link in What goes goes to its card (the rail's checks, moved here when the rail went, round 10's review): the
+  // card's top lands near the top with focus on its title; a click with Cmd or Ctrl goes there too; a second click on
+  // the card already in place, and the reviewer's own scroll after it (by the wheel or the scrollbar), stay put.
+  await dbFlow('r10-goto', FRESH_SEED, async ({ open, at }) => {
+    const ones = cards.filter(c => c.mode === 'one' && pickable(c) && optsOf(c).length >= 2); if (ones.length < 2) return skipped.add('two one-pick cards for a jump from What goes');
+    const [first, other] = ones, P = await open('', { width: 1280, height: 900 });
+    for (const k of [first, other]) { await openCard(P, k); await pickIn(P, k, firstOf(k)); await P.waitForTimeout(200); }
+    await P.waitForTimeout(1500); await P.waitForFunction(() => !document.querySelector('#toast.on'), null, { timeout: 15000 }).catch(() => {});
+    const link = `#whatgoes a[data-key="${first.key}"]`;
+    const openWhat = async () => { if (!(await P.locator('#whatgoes').isVisible().catch(() => false))) { await P.click('#what'); await P.waitForTimeout(200); } };
+    const calm = () => P.evaluate(() => new Promise(done => { let y = -1, n = 0; const end = Date.now() + 5000; const tick = () => { n = scrollY === y ? n + 1 : 0; y = scrollY; if (n >= 3 || Date.now() > end) done(); else setTimeout(tick, 100); }; setTimeout(tick, 300); }));
+    await P.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); await P.waitForTimeout(300);
+    await openWhat();
+    const mod = await P.evaluate(s => { const a = document.querySelector(s); if (!a) return null; let kept = null; const last = x => { kept = !x.defaultPrevented; x.preventDefault(); }; addEventListener('click', last, { once: true });
+      a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true, ctrlKey: true })); removeEventListener('click', last); return { kept }; }, link);
+    expect(!!mod && mod.kept === false, at('a click with Cmd or Ctrl on a link in What goes goes to the card, as a plain click does (' + JSON.stringify(mod) + ')'));
+    await calm();
+    await P.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); await P.waitForTimeout(300);
+    await openWhat(); await P.click(link); await calm();
+    const after = await P.evaluate(key => { const r = document.getElementById('item-' + key).getBoundingClientRect(); return { top: Math.round(r.top), focus: document.activeElement === document.querySelector('#item-' + CSS.escape(key) + ' h2.title'), open: !document.getElementById('item-' + key).hasAttribute('data-folded') }; }, first.key);
+    expect(after.top >= 0 && after.top < 120 && after.focus && after.open, at('a link in What goes lands its card near the top, open, with focus on its title (' + JSON.stringify(after) + ')'));
+    await openWhat(); await P.click(link); await P.waitForTimeout(500);
+    const y0 = await P.evaluate(() => scrollY); await P.mouse.move(900, 300); await P.mouse.wheel(0, 100); await P.waitForTimeout(1200);
+    const y1 = await P.evaluate(() => scrollY); await P.mouse.move(0, 0);
+    expect(y1 - y0 >= 80, at(`after a second click on the same link, the reviewer’s own scroll stays (${y0} → ${y1})`));
+    await openWhat(); await P.click(link); await P.waitForTimeout(1200);
+    await openWhat(); await P.click(link); await P.waitForTimeout(400);
+    const y2 = await P.evaluate(() => scrollY); await P.evaluate(() => scrollBy(0, 100)); await P.waitForTimeout(1200);
+    const y3 = await P.evaluate(() => scrollY);
+    expect(y3 - y2 >= 80, at(`after a click on the link of the card in place, a scroll by the scrollbar stays too (${y2} → ${y3})`));
+  });
+  // Clear them and Don't send the rest never race (the review of round 10: the message said "a send began" for a drop).
+  await dbFlow('r10-clear-busy', FRESH_SEED, async ({ open, doc, at }) => {
+    const ps = cards.filter(pickable), cs = ps.slice(0, 2), third = cards.find(c => !cs.includes(c) && c.mode === 'one' && pickable(c) && optsOf(c).length >= 2);
+    if (cs.length < 2 || !third) return skipped.add('three pickable cards for Clear them while the rest is dropped');
+    const P = await open(); await fillLong(P, cs);
+    await P.evaluate(() => { window.__failReply = 'rate_limited'; });
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2500); await idle(P);
+    await P.evaluate(() => { window.__failReply = false; });
+    await openCard(P, third); await pickIn(P, third, firstOf(third)); await P.waitForTimeout(1500);
+    await P.waitForFunction(() => !document.querySelector('#toast.on'), null, { timeout: 15000 }).catch(() => {});
+    await P.click('#view-review [data-act="clear-all"]'); await P.waitForTimeout(250);
+    await P.evaluate(() => { window.__slowQuery = 2000; });
+    await P.click('#view-review [data-act="clear-yes"]'); await P.waitForTimeout(100);
+    const dropped = await dropRest(P);
+    await P.waitForFunction(() => /^Nothing was cleared/.test((document.querySelector('#toast') || {}).textContent || ''), null, { timeout: 6000 }).catch(() => {});
+    const t = ((await P.locator('#toast').textContent().catch(() => '')) || '').trim();
+    await P.evaluate(() => { window.__slowQuery = 0; }); await P.waitForTimeout(2500);
+    const d3 = doc('answers', third.key) || {};
+    // While Clear them reads, the bar says so and offers nothing that starts a send or a drop, so Don't send the rest
+    // can't run under it (were one running all the same, the message names it, never "a send began").
+    expect(!dropped && /^Cleared 1 answer\./.test(t) && !(d3.picks || []).length,
+      at('while Clear them reads, Don’t send the rest isn’t offered, and the clear goes through (' + JSON.stringify({ dropped, t, picks: d3.picks }) + ')'));
+  });
   // ---------- 0.7: the UX round (one pass each at 390 and 1280, Light and Dark, on a page of its own) ----------
   // The owner's 0.5 notes, each measured on the page; each check first asserts that what it measures is there. Sentence
   // case; a letter for each option; one left edge per card and per row; None of these an option row and Decide later a
-  // button that shows its shape, each saying what it does; the note box's mic in its round end, and Improve always
+  // button that shows its shape, each saying what it does; the note box's mic in its end, concentric with it, and Improve always
   // there; one radius scale, nested corners concentric; a picked picture's ring and chip; one meta row in the header;
   // a fold control on open cards and opened finished work; tree lines where a thing has children; links that leave the
   // page; the Undo ring; no rail; no dividers inside a card. Screenshots: ux-<width>-<scheme>-<what>.png.
@@ -4948,7 +5061,7 @@ async function check() {
         await p.evaluate(() => { location.hash = '#review'; }); await p.waitForTimeout(300);
       });
 
-      // 6. The note box: the mic a circle centred in its round end (the same gap above, below and at the end), concentric
+      // 6. The note box: the mic in its end (the same gap above, below and at the end), concentric
       // with the box; Improve on every note box, dimmed until there are a few words; a focus ring 2 px out.
       await part('note box', async () => {
         const nb = await ev(() => [...document.querySelectorAll('#view-review .dec-body > .note > .field')].filter(vis).map(f => {
