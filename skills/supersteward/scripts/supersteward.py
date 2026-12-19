@@ -190,6 +190,7 @@ class Problems:
     def stop_if_any(self, what='BUILD FAILED'):
         for w in self.warnings:
             print('warning: ' + w)
+        self.warnings = []                     # said once, however many times a command stops to look
         if self.errors:
             print(f'{what}: {len(self.errors)} problem{"s" if len(self.errors) != 1 else ""}')
             for e in self.errors:
@@ -862,6 +863,17 @@ def load_costs(d, p):
     if not isinstance(data, dict) or not isinstance(data.get('rounds', []), list):
         p.error('costs.json needs "rounds": a list (supersteward.py cost start makes one)')
         return {'rounds': []}
+    for r in data.get('rounds') or []:
+        if isinstance(r, dict):
+            name = f'costs.json: {r.get("title") or r.get("round")}'
+            unfigured(name, r, ('usd',), p, fig_dec)
+            if isinstance(r.get('weeklyUsage'), dict):
+                unfigured(name + ', weeklyUsage', r['weeklyUsage'], ('atStart', 'atAnswer', 'atEnd'), p)
+            for a in r.get('agents') or []:
+                if isinstance(a, dict):
+                    unfigured(f'{name}, agent "{a.get("name") or a.get("id")}"', a, ('tokens', 'minutes'), p)
+    if isinstance(data.get('weekly'), dict):
+        unfigured('costs.json: weekly', data['weekly'], ('percent',), p)
     return data
 
 
@@ -892,12 +904,59 @@ def fmt_when(t):
     return f'{t.day} {t.strftime("%b")}, {t.strftime("%H:%M")}'
 
 
+def figure(v):
+    """A figure read off the host (tokens, minutes, a share of the weekly limit): a finite number of 0 or more, else None.
+    Not a number, infinity or below 0 can't be true: it is not recorded, never 0."""
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0 else None
+
+
+def figure_arg(kind):
+    """The type of a figure's option: what figure() would leave out is refused, so it is never logged."""
+    def parse(text):
+        try:
+            v = kind(text)
+        except ValueError:
+            v = None
+        if figure(v) is None:
+            raise argparse.ArgumentTypeError(f'"{text}" is not a figure: give a number of 0 or more, or leave it out when you couldn\'t read it')
+        return v
+    return parse
+
+
+def unfigured(where, holder, keys, p, ok=figure):
+    """Warns, by name, about each figure in a file (edited by hand, or written before figures were checked) that can't be
+    true: it is left out, as not recorded."""
+    for k in keys:
+        v = holder.get(k)
+        if v is not None and ok(v) is None:
+            p.warn(f'{where}: {k} is {v!r}, which can\'t be a figure (not a number, infinite or below 0): left out as not recorded')
+
+
+def not_finite(v, where):
+    """Where a value holds NaN or infinity: JSON has neither, and one anywhere in the page's data stops the page reading
+    any of it."""
+    if isinstance(v, float) and not math.isfinite(v):
+        yield where
+    elif isinstance(v, dict):
+        for k, x in v.items():
+            yield from not_finite(x, f'{where}.{k}')
+    elif isinstance(v, list):
+        for i, x in enumerate(v):
+            yield from not_finite(x, f'{where}[{i}]')
+
+
+def refuse_not_finite(v, where, p):
+    for at in not_finite(v, where):
+        p.error(f"{at} is not a number (NaN or infinity), which the page can't read: fix it in the file it comes from")
+
+
 def round_figures(r):
     """What a costs.json round adds up to: wall times, agents, tokens, the weekly limit, money."""
     started, published, answered = (parse_time(r.get(k)) for k in ('started', 'published', 'answered'))
     agents = [a for a in r.get('agents') or [] if isinstance(a, dict)]
     # A figure nobody read is unknown, never 0: no figures at all give None, and some missing are counted beside the sum.
-    known = lambda k: [a[k] for a in agents if isinstance(a.get(k), (int, float)) and not isinstance(a.get(k), bool)]
+    # One that can't be true (figure()) is unknown too.
+    known = lambda k: [a[k] for a in agents if figure(a.get(k)) is not None]
     tokens = int(sum(known('tokens'))) if known('tokens') else None
     minutes = float(sum(known('minutes'))) if known('minutes') else None
     def price_of(a):
@@ -914,8 +973,8 @@ def round_figures(r):
         round_usd = cents(money_dec(raw_usd)) if isinstance(raw_usd, (int, float, str)) and not isinstance(raw_usd, bool) else None
     except ValueError:
         round_usd = None
-    usage = r.get('weeklyUsage') or {}
-    u0, u1 = usage.get('atStart'), usage.get('atAnswer', usage.get('atEnd'))
+    usage = r.get('weeklyUsage') if isinstance(r.get('weeklyUsage'), dict) else {}
+    u0, u1 = figure(usage.get('atStart')), figure(usage.get('atAnswer', usage.get('atEnd')))
     return {'started': started, 'published': published, 'answered': answered, 'agents': len(agents), 'tokens': tokens,
             'minutes': minutes, 'u0': u0, 'u1': u1, 'usd': round_usd, 'missing': len(agents) - len(known('tokens')),
             'listUsd': sum(usd, Decimal(0)) if usd else None, 'listMissing': len(agents) - len(usd)}
@@ -944,7 +1003,8 @@ def round_record(r, current, asked=None, pieces=None):
     agents = []
     for x in r.get('agents') or []:
         if isinstance(x, dict):
-            agents.append({k: x[k] for k in ('name', 'tokens', 'minutes', 'model', 'effort', 'source') if x.get(k) is not None})
+            agents.append({k: x[k] for k in ('name', 'tokens', 'minutes', 'model', 'effort', 'source')
+                           if x.get(k) is not None and (k not in ('tokens', 'minutes') or figure(x[k]) is not None)})
     return {'id': r.get('round'), 'title': str(r.get('title') or r.get('round') or 'A round'), 'current': current,
             'started': iso(f['started']), 'published': iso(f['published']), 'answered': iso(f['answered']),
             'tokens': f['tokens'], 'tokensMissing': f['missing'], 'agents': agents,
@@ -952,8 +1012,7 @@ def round_record(r, current, asked=None, pieces=None):
             'listUsd': money_json(f['listUsd'].quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) if f['listUsd'] is not None else None,
             'listMissing': f['listMissing'],
             'asked': r['asked'] if isint(r.get('asked')) else asked, 'pieces': pieces, 'break': str(r.get('break') or '') or None,
-            'usageStart': f['u0'] if isinstance(f['u0'], (int, float)) else None,
-            'usageEnd': f['u1'] if isinstance(f['u1'], (int, float)) else None,
+            'usageStart': f['u0'], 'usageEnd': f['u1'],
             'usd': money_json(f['usd'].quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) if f['usd'] is not None else None,
             'note': str(r.get('notes') or r.get('note') or '')}
 
@@ -981,11 +1040,13 @@ def load_work(d, p=None):
             else:
                 parse_evidence(x.get('evidence'), where, p)
                 check_checks(x.get('checks'), where, p)
+                unfigured(where, x, WORK_FIGURES, p)
     return data
 
 
 WORK_FIELDS = ('id', 'title', 'status', 'round', 'who', 'model', 'effort', 'context', 'tokens', 'minutes', 'git', 'started',
                'updated', 'note', 'summary', 'next', 'reason', 'checks', 'findings', 'reopened', 'code', 'evidence')
+WORK_FIGURES = ('tokens', 'minutes', 'context')
 
 
 def decision_stats(d):
@@ -1264,8 +1325,11 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
             rounds.append(round_record(r, current, held.get(rid), sum(1 for x in logged if x.get('round') == rid) or None))
     cache = {}
     shows = shows or {}
-    items = [{**work_links(x, root, repo, cache), **({'show': shows[x['id']]} if x['id'] in shows else {})} for x in keep_work(logged)]
+    # A figure that can't be true goes as none (load_work and load_costs say which).
+    items = [{**{k: v for k, v in work_links(x, root, repo, cache).items() if k not in WORK_FIGURES or figure(v) is not None},
+              **({'show': shows[x['id']]} if x['id'] in shows else {})} for x in keep_work(logged)]
     weekly = costs.get('weekly') if isinstance(costs.get('weekly'), dict) else None
+    weekly = {**weekly, 'percent': figure(weekly.get('percent'))} if weekly else None
     updated = dt.datetime.now().astimezone().isoformat(timespec='seconds')
     entries, settled, _, _ = answer_marks(d, rnd['id'], card_ids)
     # published: sigs say how the cards were published, so none of them means every card went, not that nobody knows.
@@ -1438,6 +1502,7 @@ def build(d, quiet=False, secrets=None):
             'history': round_history(d, rnd['id'], costs)}
     check_leaks(d, {**data, 'title': cfg['title'], 'subtitle': rnd['subtitle'], 'links': cfg['links']}, cfg, p,
                 secret_values(secrets) if secrets else None)
+    refuse_not_finite(data, 'the page data', p)
     p.stop_if_any()
     data_json = json.dumps(data, ensure_ascii=False).replace('<', '\\u003c')
     links = ''.join(f'<a href="{esc(l["url"])}" target="_blank" rel="noopener">{esc(l["label"])}{icon("out")}</a>' for l in cfg['links'])
@@ -4402,6 +4467,7 @@ def cmd_sync(a):
     shows, waiting = shown_there(d, work)
     rec = progress_data(d, cfg, rnd, costs, work, ids, shows=shows)
     check_leaks(d, rec, cfg, p, secret_values(a.secrets) if a.secrets else None)
+    refuse_not_finite(rec, 'the record', p)
     p.stop_if_any('CANNOT SYNC')
     _, _, counts, old = answer_marks(d, rnd['id'], ids)
     write_round_index(d, costs)
@@ -4787,14 +4853,14 @@ def main(argv=None):
     s.add_argument('action', choices=('start', 'agent', 'transcript', 'published', 'answered', 'usage', 'break', 'note', 'show'))
     s.add_argument('--round', help='round id (default: the round in round.json, or the last one logged)')
     s.add_argument('--title', help='round title, at start')
-    s.add_argument('--usage', type=float, help='weekly limit used, in percent (from get_usage or /usage)')
+    s.add_argument('--usage', type=figure_arg(float), help='weekly limit used, in percent (from get_usage or /usage)')
     s.add_argument('--resets', help='with usage: when the weekly limit resets (ISO time)')
     s.add_argument('--name', help='agent name')
     s.add_argument('--id', help='the agent\'s own id: logging it again updates its entry instead of adding one')
-    s.add_argument('--tokens', type=int, help='agent tokens, from its task notification (its last request, not the whole run); leave out what you can\'t read')
+    s.add_argument('--tokens', type=figure_arg(int), help='agent tokens, from its task notification (its last request, not the whole run); leave out what you can\'t read')
     s.add_argument('--source', choices=SOURCES, help='where the tokens were read (default: notification)')
     s.add_argument('--file', action='append', help='with transcript: a Claude Code transcript (.jsonl) or a folder of them; repeat for more')
-    s.add_argument('--minutes', type=float, help='agent minutes, from its task notification')
+    s.add_argument('--minutes', type=figure_arg(float), help='agent minutes, from its task notification')
     s.add_argument('--model', help='agent model, e.g. "Opus 5.5"')
     s.add_argument('--effort', help='agent effort: low, medium, high, xhigh or max')
     s.add_argument('--usd', type=money_arg, help='money spent on the round, where you know it (an exact decimal amount)')
@@ -4813,9 +4879,9 @@ def main(argv=None):
     s.add_argument('--agent', help='the agent type, e.g. general-purpose or reviewer')
     s.add_argument('--model', help='model, e.g. claude-opus-5-5 or "Opus 5.5"')
     s.add_argument('--effort', choices=EFFORTS, help='reasoning effort')
-    s.add_argument('--context', type=float, help='how full its context window is, in percent (get_usage)')
-    s.add_argument('--tokens', type=int, help='tokens so far (from its task notification)')
-    s.add_argument('--minutes', type=float, help='minutes so far')
+    s.add_argument('--context', type=figure_arg(float), help='how full its context window is, in percent (get_usage)')
+    s.add_argument('--tokens', type=figure_arg(int), help='tokens so far (from its task notification)')
+    s.add_argument('--minutes', type=figure_arg(float), help='minutes so far')
     s.add_argument('--branch', help='its git branch')
     s.add_argument('--worktree', help='its folder (a git worktree): relative to the repository, or absolute; stored relative')
     s.add_argument('--base', help='the branch it merges into (default: the repository’s default branch)')

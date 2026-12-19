@@ -526,9 +526,13 @@ async function check() {
   const median = xs => { const v = xs.filter(x => x !== null && x >= 0).sort((a, b) => a - b); if (v.length < 3) return 0; const m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
   const lvl = (val, usual, budget) => !(val > 0) ? null : budget > 0 ? (val / budget > 1 + 1e-9 ? 'very' : val / budget >= 0.8 - 1e-9 ? 'high' : null) : !usual ? null : val / usual > 2 ? 'very' : val / usual > 1.3 ? 'high' : null;
   const num = x => (typeof x === 'number' && isFinite(x) ? x : null), at0 = v => { const t = Date.parse(v || ''); return isNaN(t) ? null : t; };
+  // A figure below 0, a span whose times are out of order, or a weekly reading that went down (the limit reset during the
+  // round) is no figure, never 0.
+  const figure = x => (num(x) !== null && x >= 0 ? x : null), span = (t0, t1) => (t0 && t1 && t1 >= t0 ? (t1 - t0) / 60000 : null);
+  const usedPts = r => (figure(r.usageEnd) !== null && figure(r.usageStart) !== null && r.usageEnd >= r.usageStart ? r.usageEnd - r.usageStart : null);
   const roundLevels = (() => {
-    const P = COSTS.map(r => (at0(r.started) && at0(r.published) ? (at0(r.published) - at0(r.started)) / 60000 : null));
-    const T = COSTS.map(r => num(r.tokens)), W = COSTS.map(r => (num(r.usageEnd) !== null && num(r.usageStart) !== null ? Math.max(0, r.usageEnd - r.usageStart) : null)), U = COSTS.map(r => num(r.usd));
+    const P = COSTS.map(r => span(at0(r.started), at0(r.published)));
+    const T = COSTS.map(r => figure(r.tokens)), W = COSTS.map(usedPts), U = COSTS.map(r => figure(r.usd));
     const live = COSTS.some(r => at0(r.started) && !at0(r.published) && r.current && !r.answered);     // its time so far keeps growing: not counted
     let n = 0;
     COSTS.forEach((r, i) => { n += [lvl(P[i], median(P), B.roundHours && B.roundHours * 60), lvl(T[i], median(T), B.roundTokens), lvl(W[i], median(W), B.roundPoints), lvl(U[i], median(U), B.roundUsd)].filter(Boolean).length; });
@@ -540,12 +544,12 @@ async function check() {
   const movedExpect = (() => {
     const R = COSTS.filter(r => r && typeof r === 'object').slice().reverse(), now = Date.now();
     if (!R.length) return null;
-    const prep = r => { const s0 = at0(r.started), p1 = at0(r.published); return s0 && p1 ? (p1 - s0) / 60000 : s0 && r.current && !p1 ? (now - s0) / 60000 : null; };
-    const pts = r => (num(r.usageEnd) !== null && num(r.usageStart) !== null ? Math.max(0, r.usageEnd - r.usageStart) : null);
+    const prep = r => { const s0 = at0(r.started), p1 = at0(r.published); return s0 && p1 ? span(s0, p1) : s0 && r.current && !p1 ? span(s0, now) : null; };
+    const pts = usedPts;
     const mins = m => { m = Math.max(0, m); if (m > 0 && m < 1) return Math.round(m * 60) + 's'; m = Math.round(m); if (m < 60) return m + 'm'; const d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60), r = m % 60; return d ? d + 'd' + (h ? '\u00a0' + h + 'h' : '') : h + 'h' + (r ? '\u00a0' + r + 'm' : ''); };
     const toks = t => (t >= 999500 ? (t / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : t >= 1e3 ? Math.round(t / 1e3) + 'k' : String(Math.round(t)));
-    const M = [['Time to prepare', prep, r => !!at0(r.published), mins], ['Agent tokens', r => num(r.tokens), r => !r.current, toks],
-      ['Weekly limit used', pts, r => num(r.usageEnd) !== null, v => Math.round(v * 10) / 10 + '%'], ['Money', r => num(r.usd), r => !r.current, v => '$' + v.toFixed(2)]];
+    const M = [['Time to prepare', prep, r => !!at0(r.published), mins], ['Agent tokens', r => figure(r.tokens), r => !r.current, toks],
+      ['Weekly limit used', pts, r => figure(r.usageEnd) !== null, v => Math.round(v * 10) / 10 + '%'], ['Money', r => figure(r.usd), r => !r.current, v => '$' + v.toFixed(2)]];
     const n = R.filter(r => M.some(([, f]) => f(r) !== null)).length, top = [];
     if (n >= 3) for (const [name, f, done, fmt] of M) {
       const vals = R.map(f), v = vals[0], usual = median(vals);
