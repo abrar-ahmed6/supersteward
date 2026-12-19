@@ -1385,7 +1385,7 @@ async function check() {
       if (whatLines) { const B = blocksOf(sent); expect(all(whatLines, ([k, L]) => { const c = cards.find(x => x.key === k); return !!c && JSON.stringify(B[c.id]) === JSON.stringify(L); }) && whatLines.length === inMsg.length, at('S10: What goes showed each card with exactly the lines the message carried for it (' + whatLines.length + ' cards)')); }
       // S7, C5: Sent means posted to Comments, at its time; the page never says Claude has the answers.
       const after = await barText(p);
-      expect(await sendOff(p) && /^Sent \d\d:\d\d\.$/.test(after) && !/Claude has your answers|has been sent/.test(await p.evaluate(() => document.body.innerText)), at('S7: after sending, the bar says “Sent” and its time, and never that Claude has the answers (' + after + ')'));
+      expect(await sendOff(p) && /^Sent \d{1,2}:\d\d(?:\s[AP]M)?\.$/.test(after) && !/Claude has your answers|has been sent/.test(await p.evaluate(() => document.body.innerText)), at('S7: after sending, the bar says “Sent” and its time, and never that Claude has the answers (' + after + ')'));
       // Long answers: split into parts of at most 4 KiB, the first sent to Claude, the rest as replies in its thread.
       // Enough words across the cards (or inside the one card) to need more than one comment; a C1 control in them.
       const longCards = cards.slice(0, 3), words = Math.ceil(520 / longCards.length);
@@ -1438,7 +1438,7 @@ async function check() {
         const L5 = await log(p), more = L5.replies.slice(repliesBefore);
         const rec5 = await sendView(p, sub4);
         const b5 = await barText(p);
-        expect(L5.sent.length === sentBefore && all(more, r => r.threadId === thread && r.text.includes(', send ' + sub4)) && !!rec5 && rec5.complete && all(longCards, c => wentIn(rec5, c.id)) && /^Sent \d\d:\d\d\./.test(b5),
+        expect(L5.sent.length === sentBefore && all(more, r => r.threadId === thread && r.text.includes(', send ' + sub4)) && !!rec5 && rec5.complete && all(longCards, c => wentIn(rec5, c.id)) && /^Sent \d{1,2}:\d\d(?:\s[AP]M)?\./.test(b5),
           at('N16: Send the rest carries on in the same thread, as the same send, and then says Sent and its time (' + JSON.stringify([L5.sent.length - sentBefore, more.map(r => r.threadId + (r.text.includes(', send ' + sub4) ? '' : ' other send')), rec5 && rec5.done, rec5 && rec5.total, b5]) + ')'));
         // A message that fails to build never leaves Send stuck on "Sending…".
         await fillNote(p, tc, 'One more thought'); await p.waitForTimeout(1000);
@@ -2316,7 +2316,7 @@ async function check() {
     if (c2) expect(/^1 answer ready\. 1 decision left for later\./.test(b2), at('the bar names answers and decisions left for later apart (' + b2 + ')'));
     await p.locator(SEND).click({ timeout: 3000 }); await p.waitForTimeout(800);
     const L = await log(p), b3 = await barText(p);
-    expect(L.sent.length === 1 && /^Sent \d\d:\d\d\.$/.test(b3) && await sendOff(p) && !/Claude has your answers/.test(await p.evaluate(() => document.body.innerText)), at('S7: after sending, the bar says “Sent” and its time; nothing says Claude has the answers (' + b3 + ')'));
+    expect(L.sent.length === 1 && /^Sent \d{1,2}:\d\d(?:\s[AP]M)?\.$/.test(b3) && await sendOff(p) && !/Claude has your answers/.test(await p.evaluate(() => document.body.innerText)), at('S7: after sending, the bar says “Sent” and its time; nothing says Claude has the answers (' + b3 + ')'));
     const sub1 = subOf(L.sent[0]);
     const heard = () => p.evaluate(() => { const s = document.getElementById('barsay'); return s && s.getAttribute('role') === 'status' && !s.closest('[hidden]') ? s.textContent.trim() : null; });
     const h3 = await heard();
@@ -2405,7 +2405,7 @@ async function check() {
     expect(/^1 of \d parts sent\. Couldn’t confirm part 2: check Comments before trying again\./.test(b2) && l2 === 'Post it', at('S5: after a reload, the send cut short still comes first, and says to check Comments before trying again (' + JSON.stringify([b2, l2]) + ')'));
     await p.locator(SEND).click({ timeout: 3000 }).catch(() => {}); await p.waitForTimeout(2600);
     const L = await log(p), view = sub ? sendsIn(await p.evaluate(() => window.__docs('answers'))).find(v => v.sub === sub) : null;
-    expect(!L.sent.length && all(L.replies, r => r.threadId === 't1' && r.text.includes(', send ' + sub + ', part ')) && !!view && view.complete && /^Sent \d\d:\d\d\./.test(await barText(p)),
+    expect(!L.sent.length && all(L.replies, r => r.threadId === 't1' && r.text.includes(', send ' + sub + ', part ')) && !!view && view.complete && /^Sent \d{1,2}:\d\d(?:\s[AP]M)?\./.test(await barText(p)),
       at('N16: Post it posts what remains in the same thread as the same send, and only then says Sent'));
   });
   // Changed since you answered: Claude changes a card after the reviewer answered it.
@@ -2463,7 +2463,7 @@ async function check() {
     };
     const go = async (p, q) => { await p.goto(base + '/' + (q ? '?' + q : '') + '#review'); await p.waitForTimeout(1100); return p; };
     // A device: its own storage and clock; the flow's db and comments.
-    const open = async (q = '', vp = null) => { const ctx = await browser.newContext(vp ? { viewport: vp } : { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }); ctxs.push(ctx); const p = await ctx.newPage(); watch(p, 'device ' + (++n)); return go(p, q); };
+    const open = async (q = '', vp = null, more = {}) => { const ctx = await browser.newContext({ ...(vp ? { viewport: vp } : { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }), ...more }); ctxs.push(ctx); const p = await ctx.newPage(); watch(p, 'device ' + (++n)); return go(p, q); };
     // Another tab of a device (it shares that device's storage).
     const tab = async (p, q = '') => { const x = await p.context().newPage(); watch(x, 'tab ' + (++n)); return go(x, q); };
     const db = () => dbOf(dbName);
@@ -2551,7 +2551,7 @@ async function check() {
       const post2 = (L.posts || [])[1], sub2 = subOf(post2 && post2.text), before = recs().find(r => r.id === sub2);
       await p.reload(); await p.waitForTimeout(2600);
       const after = recs().find(r => r.id === sub2), b3 = await barText(p);
-      expect(!!post2 && !!before && before.done === 0 && !!after && after.complete && /^Sent \d\d:\d\d\./.test(b3),
+      expect(!!post2 && !!before && before.done === 0 && !!after && after.complete && /^Sent \d{1,2}:\d\d(?:\s[AP]M)?\./.test(b3),
         at('B2: a part that posted while its record couldn’t be saved is recorded on the next visit, from the receipt this device kept (' + JSON.stringify([before && before.done, after && after.done, b3]) + ')'));
     }
   });
@@ -2686,7 +2686,7 @@ async function check() {
     await A.reload(); await A.waitForTimeout(1500);
     const picked = await A.locator(c.choices.length ? `${sel(c)} [data-act="choose"][aria-checked="true"]` : `${sel(c)} .tile[data-picked]`).evaluateAll(xs => xs.map(x => x.dataset.choice || x.dataset.opt).join());
     const fw = await foldWord(A, c), bA = await barText(A);
-    expect(picked === x2.id && /^Sent (.+, )?\d\d:\d\d$/.test(fw) && /^Sent (.+, )?\d\d:\d\d\.$/.test(bA), at('B9: the phone ahead shows the newer answer, sent (' + JSON.stringify([picked, fw, bA]) + ')'));
+    expect(picked === x2.id && /^Sent (.+, )?\d{1,2}:\d\d(?:\s[AP]M)?$/.test(fw) && /^Sent (.+, )?\d{1,2}:\d\d(?:\s[AP]M)?\.$/.test(bA), at('B9: the phone ahead shows the newer answer, sent (' + JSON.stringify([picked, fw, bA]) + ')'));
   });
   // B12: Undo rewrite never puts old words over newer ones from elsewhere.
   await dbFlow('p1-undo', FRESH_SEED, async ({ open, doc, at }) => {
@@ -2869,7 +2869,7 @@ async function check() {
       expect(r.ok && !/inconsistent/i.test(r.out), at('round trip: supersteward.py finds every record the page wrote consistent (' + tail(r) + ')'));
       if (r.ok && s.ok) { put('progress', 'now', prog()); await A.waitForTimeout(1500); }
       const f1 = await foldWord(A, c1), f2 = await foldWord(A, c2), bar = await barText(A);
-      expect(r.ok && s.ok && f1 === 'Settled' && /^Sent \d\d:\d\d$/.test(f2) && /^Claude replied to your \d\d:\d\d send\./.test(bar),
+      expect(r.ok && s.ok && f1 === 'Settled' && /^Sent \d{1,2}:\d\d(?:\s[AP]M)?$/.test(f2) && /^Claude replied to your \d{1,2}:\d\d(?:\s[AP]M)? send\./.test(bar),
         at('round trip: after Claude replies and syncs, the answer says Settled (a card left for later stays Sent) and the bar says Claude replied (' + JSON.stringify(r.ok && s.ok ? [f1, f2, bar] : [tail(r), tail(s)]) + ')'));
       // C9: Claude's records are ordered by seq, never by a time to the second: each sync's is greater, and a record
       // written in the same second as the last still reaches the page.
@@ -2896,7 +2896,7 @@ async function check() {
       await A.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await A.waitForTimeout(900);
       const pickedA = await A.locator(c1.choices.length ? `${sel(c1)} [data-act="choose"][aria-checked="true"]` : `${sel(c1)} .tile[data-picked]`).evaluateAll(xs => xs.map(x => x.dataset.choice || x.dataset.opt).join());
       const f3 = await foldWord(A, c1);
-      expect(pickedA === x2.id && /^Sent ([A-Z][a-z]{2} \d{1,2}, )?\d\d:\d\d$/.test(f3), at('round trip: the first device shows the newer answer as Sent, not Settled: Claude hasn’t replied to it (' + JSON.stringify([pickedA, f3]) + ')'));
+      expect(pickedA === x2.id && /^Sent ([A-Z][a-z]{2} \d{1,2}, )?\d{1,2}:\d\d(?:\s[AP]M)?$/.test(f3), at('round trip: the first device shows the newer answer as Sent, not Settled: Claude hasn’t replied to it (' + JSON.stringify([pickedA, f3]) + ')'));
       // B4: an option renamed after it was sent keeps the words it had, in Claude's digest.
       try { rebuildIn(d, round => { const k = round.cards.find(x => x.id === c1.id); (k.choices && k.choices.length ? k.choices : k.options).find(o => o.id === x2.id).label = 'Renamed after sending'; }); } catch (e) { return problems.push(at(String(e.message))); }
       r = py('answered', d, '--db', exportDb(), '--no-cost');
@@ -2963,7 +2963,7 @@ async function check() {
     await P.reload(); await P.waitForTimeout(2600);
     const L = await log(P), sub = subOf(L.sent[0] || ''), r1 = recs().find(r => r.id === sub), b = await barText(P);
     const C = await open('bare=1'), fw = await foldWord(C, c), bC = await barText(C);
-    expect(L.sent.length === 1 && !L.replies.length && !!before && !before.complete && !!r1 && r1.complete && /^Sent \d\d:\d\d\./.test(b) && /^Sent /.test(fw) && !/ready/.test(bC),
+    expect(L.sent.length === 1 && !L.replies.length && !!before && !before.complete && !!r1 && r1.complete && /^Sent \d{1,2}:\d\d(?:\s[AP]M)?\./.test(b) && /^Sent /.test(fw) && !/ready/.test(bC),
       at('C2: a part posted while its record couldn’t be saved, refreshed and reloaded before the retry, is recorded from this device’s receipt and never posts again (' + JSON.stringify({ before: before && before.done, after: r1 && r1.done, bar: b, fold: fw }) + ')'));
   });
   // C2: while a part that posted can't be recorded, the next part waits (its record first), and the bar says so; once
@@ -3416,6 +3416,69 @@ async function check() {
     await P.click('#view-review .history details.round:first-of-type summary'); await P.waitForTimeout(200);
     const opened = await P.evaluate(() => [...document.querySelectorAll('#view-review .history details.round')][0].querySelectorAll('.r-cards li').length ? [...[...document.querySelectorAll('#view-review .history details.round')][0].querySelectorAll('.r-cards li')].map(li => li.textContent.replace(/\s+/g, ' ').trim()) : []);
     expect(opened.length === first.cards.length && first.cards.every((c, i) => opened[i].includes(c.title) && opened[i].includes(c.outcome)), at('opened, a round lists each of its cards with what was decided (' + JSON.stringify(opened) + ')'));
+  });
+  // Times. Every time the page shows is in the reviewer's own locale and time zone (here 12-hour, India, half an hour
+  // off the hour) and carries its exact date, time and zone (`datetime`, and on hover); one that stands alone shows it
+  // in place on a tap. Coming back to the page brings relative times up to date at once, and figures over a day old say
+  // so in the header.
+  await dbFlow('x-times', FRESH_SEED, async ({ open, serve, at }) => {
+    const ZONE = 'Asia/Kolkata', T = { locale: 'en-US', timezoneId: ZONE };
+    serve({ ...DATA, progress: { ...DATA.progress, updated: new Date().toISOString() } });      // updated as the page opens
+    const P = await open('', null, T);
+    const hm = iso => new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: ZONE }).format(new Date(iso)).replace(/\s/g, ' ');
+    // Each time-like phrase in the page's own words (not Claude's or the reviewer's), and whether a <time> carries it.
+    const scan = () => P.evaluate(() => {
+      const RE = /\b(just now|\d+[mhd] ago|yesterday|\d{1,2}:\d\d(\s?[AP]M)?|(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2})\b/;
+      const SKIP = '.md, .body, .said, q, .w-note, .w-sum, .w-next, .sendbar, #sendbar, textarea, script, style, .earlier, .r-cards, #toast, #say, .vh, .dur, .lb-vid';     // .dur, .lb-vid: a film's length, not a moment
+      const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        const el = n.parentElement; if (!el || el.closest(SKIP) || !RE.test(n.textContent)) continue;
+        const t = el.closest('time');
+        out.push({ text: n.textContent.trim(), where: (el.closest('[id]')?.id || el.className || el.tagName), dt: t ? t.getAttribute('datetime') : null, title: t ? (t.getAttribute('title') || t.closest('[title]')?.getAttribute('title') || '') : '' });
+      }
+      return out;
+    });
+    const judge = async tab => {
+      if (tab !== 'review') { await P.evaluate(h => { location.hash = '#' + h; }, tab); await P.waitForTimeout(500); }
+      await P.evaluate(() => document.querySelectorAll('#view-work details, #view-review details').forEach(d => { d.open = true; })); await P.waitForTimeout(150);
+      const got = await scan(), bare = got.filter(x => !x.dt), wrong = got.filter(x => x.dt && !(/GMT\+5:30/.test(x.title) && /\b20\d\d\b/.test(x.title) && x.title.replace(/\s/g, ' ').includes(hm(x.dt))));
+      expect(got.length > 0, at(tab + ': the page shows times (' + got.length + ')'));
+      expect(!bare.length, at(tab + ': every time the page shows carries its exact moment (' + JSON.stringify(bare.slice(0, 20)) + ')'));
+      expect(!wrong.length, at(tab + ': each says its exact local date, time and zone on hover (' + JSON.stringify(wrong.slice(0, 6)) + ')'));
+    };
+    await judge('review'); await judge('work'); await judge('insights');
+    await P.evaluate(() => { location.hash = '#review'; }); await P.waitForTimeout(400);
+    // A tap on the header's time shows the exact one in place; a second tap goes back. The keyboard does the same.
+    const upd = () => P.evaluate(() => { const u = document.querySelector('.meta .upd'); const b = u && u.querySelector('button'); return { text: (u?.textContent || '').trim(), btn: !!b, old: !!u?.hasAttribute('data-old') }; });
+    const u0 = await upd();
+    expect(u0.btn, at('the header’s time is a control (' + JSON.stringify(u0) + ')'));
+    if (u0.btn) {
+      await P.click('.meta .upd button'); await P.waitForTimeout(150); const u1 = await upd();
+      await P.focus('.meta .upd button'); await P.keyboard.press('Enter'); await P.waitForTimeout(150); const u2 = await upd();
+      expect(/GMT\+5:30/.test(u1.text) && !/GMT/.test(u0.text) && u2.text === u0.text, at('a tap shows the exact time in place and Enter takes it back (' + JSON.stringify([u0.text, u1.text, u2.text]) + ')'));
+    }
+    // Back on the page after a while: "just now" doesn't stay just now until the next minute's redraw.
+    const back = await P.evaluate(async () => {
+      const real = Date.now; Date.now = () => real() + 12 * 60000;
+      document.dispatchEvent(new Event('visibilitychange')); await new Promise(r => setTimeout(r, 200));
+      const t = (document.querySelector('.meta .upd')?.textContent || '').trim(); Date.now = real; return t;
+    });
+    expect(/^Updated 1[23]m ago$/.test(back), at('coming back to the page brings its times up to date at once (' + back + ')'));
+    // A sent answer's time in the reviewer's 12-hour clock, as everywhere else.
+    const c = oneOf();
+    if (c) {
+      await openCard(P, c); await pickIn(P, c, firstOf(c)); await P.waitForTimeout(1300);
+      await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);
+      const fs = await P.evaluate(s => { const f = document.querySelector(s + ' .fold-s'), t = f && f.querySelector('time'); return { text: (f?.textContent || '').trim(), title: t ? t.getAttribute('title') : null }; }, sel(c));
+      expect(/^Sent \d{1,2}:\d\d\s[AP]M$/.test(fs.text) && /GMT\+5:30/.test(fs.title || ''), at('a sent answer’s time follows the reviewer’s clock and says its exact moment (' + JSON.stringify(fs) + ')'));
+    } else skipped.add('a one-pick card for the sent time');
+    expect(!u0.old, at('fresh figures aren’t marked old (' + JSON.stringify(u0) + ')'));
+    // Figures over a day old say so in the header, beside their time, in words and with the clock in amber.
+    serve({ ...DATA, progress: { ...DATA.progress, updated: new Date(Date.now() - 3 * 864e5).toISOString() } });
+    const Q = await open('', null, T);
+    const o = await Q.evaluate(() => { const u = document.querySelector('.meta .upd'), i = u && u.querySelector('.i'); const probe = document.createElement('i'); probe.style.color = 'var(--warn-mark)'; document.body.appendChild(probe); const warn = getComputedStyle(probe).color; probe.remove();
+      return { text: (u?.textContent || '').trim(), old: !!u?.hasAttribute('data-old'), amber: !!i && getComputedStyle(i).color === warn }; });
+    expect(o.old && /^Not updated since /.test(o.text) && o.amber, at('figures over a day old are marked old in the header (' + JSON.stringify(o) + ')'));
   });
   // A card asked again (the same id as in an earlier round) shows what was said each time, oldest first, the reviewer's
   // words exactly as typed; a card asked for the first time shows none. Nothing is picked from it.
@@ -3972,7 +4035,7 @@ async function check() {
     await P.evaluate(() => { window.__afterPost = () => { window.__holdNext = true; setTimeout(() => window.__jump(61000), 30); }; });
     await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(700);
     await P.evaluate(() => window.__releaseNext && window.__releaseNext()); await P.waitForTimeout(1500);
-    const heard = await P.evaluate(() => window.__said), b = await barText(P), fw = await foldWord(P, c), t = x => (/(\d\d:\d\d)/.exec(x) || [])[1];
+    const heard = await P.evaluate(() => window.__said), b = await barText(P), fw = await foldWord(P, c), t = x => (/(\d{1,2}:\d\d(?:\s[AP]M)?)/.exec(x) || [])[1];
     const times = heard.filter(x => /^Sent /.test(x)).map(t);
     expect(times.length > 0 && !!t(b) && times.every(x => x === t(b)) && t(b) === t(fw), at('E3: a send is said, shown in the bar and on its card at the time Comments took it, every time it is said (' + JSON.stringify({ said: heard, bar: b, fold: fw }) + ')'));
   });
@@ -4159,7 +4222,7 @@ async function check() {
     const A = await open('skew=' + 3 * DAY); await pickIn(A, c1, firstOf(c1)); await A.waitForTimeout(1300); await A.locator(SEND).click({ timeout: 3000 }); await A.waitForTimeout(1800);
     const B = await open(); await openCard(B, c2); await pickIn(B, c2, firstOf(c2)); await B.waitForTimeout(1300); await B.locator(SEND).click({ timeout: 3000 }); await B.waitForTimeout(1800);
     const C = await open('bare=1'), b = await barText(C);
-    expect(/^Sent \d\d:\d\d\.$/.test(b), at('R15: the bar names the later of two sends, not the one from a device whose clock runs ahead (' + JSON.stringify(b) + ')'));
+    expect(/^Sent \d{1,2}:\d\d(?:\s[AP]M)?\.$/.test(b), at('R15: the bar names the later of two sends, not the one from a device whose clock runs ahead (' + JSON.stringify(b) + ')'));
   });
   // R2: a correction that said Saved outlives its closed tab and another tab's delayed write: a clean device shows it.
   await dbFlow('r4-closed', FRESH_SEED, async ({ open, exportDb, at }) => {
@@ -4592,8 +4655,8 @@ async function check() {
           const text = el => { let t = ''; const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { if (n.parentElement.closest('.vh, svg, textarea, .key')) continue; t += n.textContent; } return t.trim(); };
           const lower = t => { const w = t.split(/[\s.,:;!?’'"()/]/)[0]; return /^\p{Ll}/u.test(w) && !/\p{Lu}/u.test(w.slice(1)) && !['npm', 'pnpm', 'npx'].includes(w); };
           const out = { n: 0, tips: 0, bad: [] };
-          for (const el of document.querySelectorAll('button, summary, a, h1, h2, h3, .cap .label, .opt .l, .d, .chip, .summary li, .fold-t, .stat-l b, .mv-l, .w-title, .rd, .upd > span, .w-meta > span:not(.w-git), .facts .k, .code em, .v-note, .later .d, .empty, .audience > span')) {
-            if (!vis(el) || el.closest('.md, .txt, .from, .lb, .facts .v, .kids, code, .fold-a, .w-git, .rail')) continue;
+          for (const el of document.querySelectorAll('button, summary, a, h1, h2, h3, .cap .label, .opt .l, .d, .chip, .summary li, .fold-t, .stat-l b, .mv-l, .w-title, .rd, .upd, .w-meta > span:not(.w-git), .facts .k, .code em, .v-note, .later .d, .empty, .audience > span')) {
+            if (!vis(el) || el.closest('.md, .txt, .from, .lb, .facts .v, .kids, code, .fold-a, .w-git, .rail') || el.matches('.tm')) continue;     // .tm: a time inside a line, checked with its line (.upd)
             const t = text(el.matches('.code a') ? el.querySelector('em') || document.createElement('i') : el); if (!t) continue;
             out.n++; if (lower(t)) out.bad.push(t.slice(0, 40));
           }
@@ -4650,7 +4713,7 @@ async function check() {
           const rr = rd && rd.getBoundingClientRect(), ur = upd && vis(upd) && upd.getBoundingClientRect();
           const chips = [...document.querySelectorAll('.summary li')].filter(vis).map(li => { const c = getComputedStyle(li), icon = li.querySelector('svg'), words = li.querySelector('span:not(.vh)');
             return { tone: li.dataset.tone || '', bg: c.backgroundColor, bw: c.borderTopWidth, text: words ? getComputedStyle(words).color : '', icon: icon ? getComputedStyle(icon).color : '', mark: li.dataset.tone ? colour('var(--' + li.dataset.tone + '-mark)') : '', why: li.querySelector('button.why')?.title || '' }; });
-          return { rd: !!rd && vis(rd), rdBg: rd ? getComputedStyle(rd).backgroundColor : '', rdRound: rd ? rad(rd, 'TopLeft') >= rr.height / 2 - 0.5 : false, upd: !!ur, clock: !!(upd && upd.querySelector('svg use[href="#i-clock"]')), updText: upd ? upd.textContent.trim() : '', tip: upd ? upd.title : '',
+          return { rd: !!rd && vis(rd), rdBg: rd ? getComputedStyle(rd).backgroundColor : '', rdRound: rd ? rad(rd, 'TopLeft') >= rr.height / 2 - 0.5 : false, upd: !!ur, clock: !!(upd && upd.querySelector('svg use[href="#i-clock"]')), updText: upd ? upd.textContent.trim() : '', tip: upd ? upd.querySelector('time')?.title || '' : '',
             sameRow: !!(rr && ur) && Math.abs((rr.top + rr.bottom) / 2 - (ur.top + ur.bottom) / 2) < 1.5, elsewhere: [...document.querySelectorAll('.upd')].filter(e => !e.closest('.head > .meta')).length, chips, page };
         });
         expect(hd.rd && hd.rdBg !== 'rgba(0, 0, 0, 0)' && hd.rdRound && hd.upd && hd.clock && /^(Live, updated|Updated) /.test(hd.updText) && /\d/.test(hd.tip) && hd.sameRow && !hd.elsewhere,
