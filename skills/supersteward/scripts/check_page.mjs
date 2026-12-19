@@ -3738,6 +3738,7 @@ async function check() {
       // Open again, the card says so too, not only its folded row (whose words hide while it is open).
       await openCard(P, c); const g1o = await row();
       expect(/Recorded, not run/.test(g1o.line) && g1o.shown, at('the open card says its approval has not run yet (' + JSON.stringify(g1o) + ')'));
+      await P.locator(sel(c)).screenshot({ path: join(out, 'v-ran-recorded.png') }).catch(() => {});
       // Claude's side, for real: answered, then ran, then sync, read by the page as a live record.
       const step = (...a) => { const x = py(...a); if (!x.ok) problems.push(at('supersteward.py ' + a[0] + ' failed: ' + tailOf(x))); return x.ok; };
       if (!step('answered', d, '--db', exportDb(d), '--no-cost') || !step('ran', d, '--card', id) || !step('sync', d)) return;

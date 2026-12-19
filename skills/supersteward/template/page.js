@@ -681,7 +681,7 @@
       + '<div class="changed" role="note" hidden></div><div class="elsewhere" role="note" hidden></div><div class="conflict" role="note" hidden></div>'
       // How easy it is to undo and what the pick rests on come before the options, so they inform the choice (T6).
       + metaHtml
-      // Whether what the answer set going ran, or why it didn't: Claude's record, apart from the answer (runOf).
+      // Whether what the answer set going ran, has not run yet, or why it didn't: Claude's record, apart from the answer (runOf).
       + (c.action ? '<p class="claude-meta ran-line" hidden></p>' : '')
       + (c.options.length ? '<div class="opts' + (c.options.every(o => o.type === 'text') ? ' text' : '') + '"' + (tilesPick ? groupAttrs(c) : '') + '>' + (tilesPick ? howMany(c) : '') + c.options.map(o => tile(c, o)).join('') + '</div>' : '')
       + (c.choices.length ? '<div class="choices"' + (c.mode === 'none' ? '' : groupAttrs(c)) + '>' + (c.mode === 'none' ? '' : howMany(c)) + c.choices.map((x, i) => choiceBtn(c, x, s.picks.includes(x.id), i)).join('') + '</div>' : '')
@@ -1572,8 +1572,11 @@
     if (fa) fa.textContent = answerText(c, s);
     if (fs) fs.textContent = word;
     if (fn) { fn.textContent = run ? run.word : ''; if (run) fn.dataset.run = run.ran ? 'ran' : run.why !== undefined ? 'failed' : 'not'; else delete fn.dataset.run; }
+    // On the open card too, where the folded row's words are hidden: Recorded, not run in the quiet meta ink with a
+    // clock; Ran and Didn't run in their tone, with Claude's reason.
     if (rl) {
-      const html = run && (run.ran || run.why !== undefined) ? '<span class="meta-i" data-tone="' + (run.ran ? 'good' : 'warn') + '">' + ic(run.ran ? 'check' : 'x') + '<span><b>' + esc(run.word) + '</b>' + (run.why ? ': ' + esc(run.why) : '') + '</span></span>' : '';
+      const done = run && (run.ran || run.why !== undefined);
+      const html = !run ? '' : '<span class="meta-i"' + (done ? ' data-tone="' + (run.ran ? 'good' : 'warn') + '"' : '') + '>' + ic(!done ? 'clock' : run.ran ? 'check' : 'x') + '<span><b>' + esc(run.word) + '</b>' + (run.why ? ': ' + esc(run.why) : '') + '</span></span>';
       rl.hidden = !html; if (rl.innerHTML !== html) rl.innerHTML = html;
     }
     if (sw) sw.textContent = (word ? ', ' + word : '') + (run ? ', ' + run.word : '');

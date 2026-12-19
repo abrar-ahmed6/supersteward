@@ -88,7 +88,7 @@ A send in several parts says `, part 1 of 3` after its id. The first part ends `
 
 ## Where each answer stands, on the page
 
-An answered card folds to one row that says where its answer stands, the first of these that applies: **Not saved**, **Two answers saved**, **Changed since you answered**, **Settled**, **Accepted in chat**, **Sent 08:14**, **Saving…**, **Draft**. An answer changed after it was sent is a Draft again until the next send. On a card with an `action`, a second line under the answer says whether it ran: **Recorded, not run**, **Ran 09:12** or **Didn't run** (Recording what ran, below).
+An answered card folds to one row that says where its answer stands, the first of these that applies: **Not saved**, **Two answers saved**, **Changed since you answered**, **Settled**, **Accepted in chat**, **Sent 08:14**, **Saving…**, **Draft**. An answer changed after it was sent is a Draft again until the next send. On a card with an `action`, a second line under the answer says whether it ran: **Recorded, not run**, **Ran 09:12** or **Didn't run** (Recording what ran, below); opened, the card says it too, beside "Once approved: …", with your reason when it didn't run.
 
 **Changed since you answered** comes from a fingerprint. `supersteward.py build` gives every card a `sig` (`references/cards.md`, Changing a card after it was answered), and each answer keeps the `sig` it was given against. When you change the decision a card asks after the reviewer answered it, the card opens again and shows what changed ("Option C added", "Claude's pick changed from B to C", "The question changed") until they keep or change their answer. Answers saved before 0.6 carry no `sig`, so they never say it.
 
@@ -157,7 +157,7 @@ A sent answer is the reviewer's decision, its note included: act on it as step 5
 
 ## Recording what ran
 
-On a card with an `action`, an answer that sets it going (a pick or a note given as the answer, Approve on a verdict card; never None of these, Decide later, Needs changes or a withdrawal) is a decision, recorded once it was sent. Whether the action ran is a second fact, and only you know it. `answered` lists those answers under **Recorded, not run**. Once you have run it, or tried and it didn't run, record that, then sync:
+On a card with an `action`, an answer that sets it going (a pick or a note given as the answer, Approve on a verdict card; never None of these, Decide later, Needs changes or a withdrawal) is a decision, recorded once it was sent. Whether the action ran is a second fact, and only you know it. `answered` lists those answers under **Recorded, not run**, and those you recorded as not run under **Didn't run**, with your reason, until a run is recorded; each line repeats that merging, pushing and publishing still wait for the reviewer's words in chat. Once you have run it, or tried and it didn't run, record that, then sync:
 
 ```
 supersteward.py ran supersteward --card <id>                    it ran

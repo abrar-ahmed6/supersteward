@@ -71,6 +71,10 @@ KINDS = ('motion', 'look', 'text')
 REVERSIBLE = ('easy', 'hard')
 TEXT_MAX = 2000                    # characters in one text option: a wording to compare, not a document
 EVIDENCE_MAX = 80                  # characters in a card's evidence line, or in its "how"
+# What never comes from the page (references/answers.md): an action that does it runs only on the reviewer's own words
+# in chat, whatever the page recorded. The build warns when a card's action says it; the answered digest always says it.
+OWNER_ONLY_ACTION = re.compile(r'\b(merg|push|publish)', re.I)
+OWNER_ONLY_RUN = 'only the reviewer\'s own words in chat do, whatever the page recorded'
 # What a pick (or a piece of work) rests on, in three states, each shown with a glyph and its word, never colour alone:
 # verified (seen: run, measured or filmed), inferred (reasoned from code, docs or data, not run) or unverified.
 EVIDENCE_STATES = ('verified', 'inferred', 'unverified')
@@ -722,13 +726,16 @@ def load_round(d, cfg, p, check_media=True):
         if action is not None:
             if not isinstance(action, str) or not action.strip() or '\n' in action or len(action.strip()) > EVIDENCE_MAX:
                 p.error(f'{where}: "action" is one short plain line, at most {EVIDENCE_MAX} characters: what you do once it is '
-                        'answered, like "Merge the branch into main"')
+                        'answered, like "Deploy to the test server"')
                 action = None
             elif mode == 'none':
                 p.error(f'{where}: "action" is for a card with something to answer; a card with mode "none" only takes a note')
                 action = None
             else:
                 action = action.strip()
+                if OWNER_ONLY_ACTION.search(action):
+                    p.warn(f'{where}: "action" "{action}" merges, pushes or publishes: an answer on the page never sets that going, '
+                           f'{OWNER_ONLY_RUN}. Ask for it in chat, or name a step the answer can set going')
         code = [x for x in (parse_code(e, where, p) for e in (c.get('code') or [])) if x] if isinstance(c.get('code') or [], list) else []
         if c.get('code') is not None and not isinstance(c.get('code'), list):
             p.error(f'{where}: "code" is a list, like ["src/list.js:42", {{"path": "src/Card.swift", "line": 12, "label": "The card"}}]')
@@ -3661,13 +3668,24 @@ def cmd_answered(a):
     if waiting_reply:
         print(f'Waiting for your reply: send {", ".join(waiting_reply)}. After you reply to one, run this again with --send <its id> '
               '(or --thread <its thread>) and --status replied, then sync: the page then shows its answers as Settled.')
-    # A decision is not the action it sets going: until Claude records the run, the page says Recorded, not run.
-    waiting_run = in_order(cid for cid, (s, e) in latest.items() if sets_going(by_id.get(cid), e) and not ran_of(heads[cid]))
+    # A decision is not the action it sets going: until Claude records the run, the page says Recorded, not run. One that
+    # didn't run is still to do. Either way, what merges, pushes or publishes waits for the reviewer's words in chat.
+    going = {cid: ran_of(heads[cid]) for cid, (s, e) in latest.items() if sets_going(by_id.get(cid), e)}
+    def actions(ids, why=False):
+        return '; '.join(f'{one_line(view(cid, latest[cid][1])["title"] or cid)} [{cid}]: {one_line(latest[cid][1]["card"]["action"])}'
+                         + (f' ({one_line(going[cid].get("why") or "no reason given")})' if why else '') for cid in ids)
+    owner_only = (' An action that merges, pushes or publishes never runs on the page\'s answer: ' + OWNER_ONLY_RUN
+                  + ', so ask for them there first.')
+    waiting_run = in_order(cid for cid, r in going.items() if not r)
     if waiting_run:
-        print('Recorded, not run: ' + '; '.join(f'{one_line(view(cid, latest[cid][1])["title"] or cid)} [{cid}]: '
-                                                 f'{one_line(latest[cid][1]["card"]["action"])}' for cid in waiting_run)
+        print('Recorded, not run: ' + actions(waiting_run)
               + f'. Once you have run it, record that: supersteward.py ran {a.dir} --card <id> (--failed "<why>" when it '
-              'didn\'t run), then sync. The page shows Ran, or Didn\'t run with your reason.')
+              'didn\'t run), then sync. The page shows Ran, or Didn\'t run with your reason.' + owner_only)
+    failed_run = in_order(cid for cid, r in going.items() if r and not r['ok'])
+    if failed_run:
+        print('Didn\'t run: ' + actions(failed_run, why=True)
+              + f'. Run it again and record it (supersteward.py ran {a.dir} --card <id>, then sync), or tell the reviewer '
+              'why it can\'t run.' + owner_only)
     if not a.no_cost:
         costs = cost_load(d)
         r = cost_round(costs, rid, title)
