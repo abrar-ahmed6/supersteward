@@ -693,6 +693,8 @@
       + noteBlock(c, null, s.note)
       // A note answers a card that asks for a pick only when the reviewer says so (R1).
       + (pickable(c) && !c.approval ? '<p class="note-use" hidden><button type="button" class="btn ghost small quiet" data-act="use-note" aria-pressed="false" aria-describedby="t-' + k + '">' + gl('box') + '<span>Use my note as the answer</span></button></p>' : '')
+      // Not saved, for the card as a whole, when no note's words are what didn't save (setState).
+      + '<p class="card-st" data-tone="warn"></p>'
       + details('c:' + c.key, codeLinks(c.code))
       + '</div></article>';
   };
@@ -1093,12 +1095,15 @@
   // saved (`bad`) shows only on a note whose words the db doesn't hold: with the bar's glyph for it, in its colour, an
   // edge of its own, and marked invalid, so a screen reader hears why from its state (its description). The card's
   // other notes, whose words did save, say nothing, so the note that didn't save is told by words and glyph, never by
-  // its edge's colour alone. A card whose pick didn't save marks no note: the bar says so.
+  // its edge's colour alone. When no note's words are what didn't save (a pick, a verdict or Use my note), the card says
+  // it once, on a line of its own under its notes, with the same glyph and colour, and describes no note.
   const setState = (key, text, bad) => {
     const was = has(base, key) ? base[key] : blank(), s = get(key), words = (st, o) => (o ? own(st.notes || {}, o) || '' : st.note || '');
-    $$('.note[data-item="' + CSS.escape(key) + '"]').forEach(box => {
-      const el = $('.state', box), ta = $('textarea', box), o = box.dataset.opt;
-      const off = !!bad && words(s, o) !== words(was, o), say = bad && !off ? '' : text;
+    const boxes = $$('.note[data-item="' + CSS.escape(key) + '"]'), offs = boxes.map(box => !!bad && words(s, box.dataset.opt) !== words(was, box.dataset.opt));
+    const line = $('#item-' + CSS.escape(key) + ' > .dec-body > .card-st'), whole = bad && !offs.some(Boolean) ? text : '';
+    if (line && line.textContent !== whole) line.innerHTML = whole ? gl('waiting') + '<span>' + esc(whole) + '</span>' : '';
+    boxes.forEach((box, i) => {
+      const el = $('.state', box), ta = $('textarea', box), off = offs[i], say = bad && !off ? '' : text;
       if (el && (el.textContent !== say || el.hasAttribute('data-tone') !== off)) {
         el.innerHTML = off ? gl('waiting') + '<span>' + esc(say) + '</span>' : esc(say);
         if (off) el.dataset.tone = 'warn'; else delete el.dataset.tone;
@@ -3402,7 +3407,8 @@
   const refuse = e => {
     if (!canWrite) return;
     canWrite = false; syncAllTools();
-    DATA.cards.forEach(c => { const st = $('.note[data-item="' + CSS.escape(c.key) + '"] .state'); if (st && st.textContent) setState(c.key, 'Not saved', true); });
+    // Every card holding a change the db hasn't taken says Not saved now, where it said it was saving or trying again.
+    DATA.cards.forEach(c => { if (pending(c.key) || unsaved.has(c.key)) setState(c.key, 'Not saved', true); });
     if (!$('.readonly')) views.review.insertAdjacentHTML('afterbegin', '<div class="viewonly readonly"><p>' + ic('lock') + '<span>This page couldn’t save your answers' + (canSend === 'writers_only' ? ': only its editors can.' : '.') + ' Copy them to paste in chat with Claude.</span></p>'
       + '<button type="button" class="btn small" data-act="copy-answers">' + ic('note') + '<span>Copy my answers</span></button><textarea class="copybox" readonly hidden aria-label="Your answers"></textarea></div>');
     safely(redraw); safely(renderBar);
