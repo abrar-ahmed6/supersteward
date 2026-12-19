@@ -2561,6 +2561,12 @@
     if (ns === 1) { z.x = 0; z.y = 0; }
     clampPan(); apply();
   };
+  // Where the film is, in words, for the scrubber's value ("1.25 seconds of 4.20 seconds"): set while the film stands
+  // still; while it plays the value says so ("Playing, 4.20 seconds long"), never a time per frame, so a screen reader
+  // isn't talked over. A pause or a frame step says the time once.
+  const secs = t => (t >= 60 ? Math.floor(t / 60) + (t < 120 ? ' minute ' : ' minutes ') + (t % 60).toFixed(2) : t.toFixed(2)) + ' seconds';
+  const filmAt = () => secs(mediaEl.currentTime || 0) + ' of ' + secs(mediaEl.duration || 0);
+  const sayWhere = (pre = '') => { if (mediaEl?.tagName !== 'VIDEO') return; const w = filmAt(); scrub.setAttribute('aria-valuetext', w); if (pre !== null) say(pre + w); };
   const tick = () => { if (!mediaEl || mediaEl.tagName !== 'VIDEO') return; const d = mediaEl.duration || 0; scrub.value = d ? Math.round(mediaEl.currentTime / d * 1000) : 0; timeEl.textContent = mediaEl.currentTime.toFixed(2) + ' / ' + d.toFixed(2) + ' s'; raf = requestAnimationFrame(tick); };
   const syncViewer = () => {
     if (!cur) return;
@@ -2588,6 +2594,9 @@
       const v = mediaEl; v.playbackRate = 1;
       const upd = () => { if (v !== mediaEl) return; playBtn.innerHTML = v.paused ? ICON.play : ICON.pause; playBtn.setAttribute('aria-label', v.paused ? 'Play' : 'Pause'); };
       v.addEventListener('play', upd); v.addEventListener('pause', upd); upd();
+      v.addEventListener('pause', () => { if (v === mediaEl) sayWhere('Paused at '); });
+      v.addEventListener('play', () => { if (v === mediaEl) scrub.setAttribute('aria-valuetext', 'Playing, ' + secs(v.duration || 0) + ' long'); });
+      for (const e of ['loadedmetadata', 'seeked']) v.addEventListener(e, () => { if (v === mediaEl && v.paused) sayWhere(null); });
     }
     syncViewer();
   };
@@ -2632,7 +2641,7 @@
     grow(ta); t.scrollIntoView({ block: 'center', behavior: reduce.matches ? 'auto' : 'smooth' }); ta.focus({ preventScroll: true });
   });
   playBtn.addEventListener('click', () => { if (mediaEl?.tagName === 'VIDEO') mediaEl.paused ? mediaEl.play().catch(() => {}) : mediaEl.pause(); });
-  scrub.addEventListener('input', () => { if (mediaEl?.tagName === 'VIDEO' && mediaEl.duration) { mediaEl.pause(); mediaEl.currentTime = scrub.value / 1000 * mediaEl.duration; } });
+  scrub.addEventListener('input', () => { if (mediaEl?.tagName === 'VIDEO' && mediaEl.duration) { mediaEl.pause(); mediaEl.currentTime = scrub.value / 1000 * mediaEl.duration; sayWhere(null); } });
   lb.addEventListener('click', ev => {
     const st = ev.target.closest('[data-step]'); if (st) return frameStep(+st.dataset.step);
     const b = ev.target.closest('[data-rate]'); if (!b || mediaEl?.tagName !== 'VIDEO') return; mediaEl.playbackRate = +b.dataset.rate; $$('#viewer [data-rate]').forEach(x => x.setAttribute('aria-pressed', x === b));
@@ -2641,6 +2650,7 @@
     if (mediaEl?.tagName !== 'VIDEO') return;
     const o = cur && cur.c.options.find(x => x.id === cur.opt), fps = num(o?.fps) || 30;
     mediaEl.pause(); mediaEl.currentTime = Math.max(0, Math.min(mediaEl.duration || 0, mediaEl.currentTime + d / fps));
+    sayWhere();
   };
   document.addEventListener('keydown', ev => {
     if (!cur) return;

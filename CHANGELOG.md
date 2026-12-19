@@ -2,6 +2,7 @@
 
 ## 0.7.0 (unreleased)
 
+- **The film scrubber speaks.** In the full-screen viewer the scrubber is named Scrub film and gives its place in words ("1.25 seconds of 4.20 seconds"; "Playing, 4.20 seconds long" while it plays); a pause or a frame step says the time once, and the visible time isn't read a second time.
 - **A verdict card.** `mode: "verdict"` asks for finished work to be approved or sent back: **Approve** or **Needs changes**, one tap each, and Decide later; no None of these, no note as the answer and no suggestion of Claude's (the build refuses choices and a pick on it). Needs changes takes the reviewer to the note, which asks what needs to change. It is built as a one-pick card with two fixed choices, so sends, fingerprints and `answered` read it unchanged (`references/cards.md`, `references/answers.md`).
 
 ## 0.6.0, learnings from OpenAI Developers (18 Dec 2026)
