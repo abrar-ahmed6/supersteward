@@ -123,7 +123,7 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
    the line under the title, in the page's own sans, in the ink at 600, word and number alike (round 7: a serif kicker
    with a bolder number read as two fonts, and its old-style figure sat below the line). No fill or dot: a dot means a
    live state, and a pill reads as a tag. */
-.head .rd{min-width:0;color:var(--ink);font-size:14px;font-weight:600;font-variant-numeric:lining-nums tabular-nums}
+.head .rd{min-width:0;overflow-wrap:anywhere;color:var(--ink);font-size:14px;font-weight:600;font-variant-numeric:lining-nums tabular-nums}
 .upd{display:inline-flex;align-items:center;gap:6px}
 .head .meta:not(:has(> :not([hidden]))){display:none}
 .upd > .i{width:14px;height:14px;stroke-width:2.57;color:var(--ink-3)}
@@ -477,7 +477,7 @@ details.more{margin:8px 0 0}
 .sendbar p > .acts{grid-column:2;display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
 .sendbar p > .acts:not(:has(#baracts > *)){display:none}
 #baracts{display:contents}
-.sendbar .grp{display:flex;align-items:center;gap:8px}
+.sendbar .grp{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .sendbar .grp + .grp{flex-basis:100%}
 .sendbar .grp > .act[data-tier="3"]:first-child{margin-left:-10px}
 .sendbar .act{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 12px;border:0;border-radius:var(--r);background:transparent;color:var(--ink-2);font-size:14px;line-height:20px;font-weight:500;white-space:nowrap;transition:background-color .1s var(--ease),color .1s var(--ease)}

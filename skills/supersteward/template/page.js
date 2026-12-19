@@ -53,15 +53,17 @@
   const EM_OPEN = '(^|[\\s(\\[\\u201c\\u2018;>\\u0000])', EM_SHUT = '(?=$|[\\s.,;:!?)\\]\\u201d\\u2019&<\\u0000])';
   const EM_STAR = new RegExp(EM_OPEN + '\\*(?=[^\\s*])([^*\\n]{0,300}?[^\\s*])\\*' + EM_SHUT, 'g');
   const EM_LINE = new RegExp(EM_OPEN + '_(?=[^\\s_])([^_\\n]{0,300}?[^\\s_])_' + EM_SHUT, 'g');
+  // A negative figure takes a true minus (−3, not -3), bold, in italics or quoted too (−40%), but only at the start of a
+  // word: a hyphen inside a name, a glob, a range or a date (app_-1, *-2024, 3-4, 2026-12-19) is left, and so is code
+  // (a command's flag belongs there: `git log -3`) and a link's address.
+  const minus = s => s.replace(/(^|[\s(\[“‘~]|&quot;|&#39;)([*_]{0,3})-(?=\d)/g, '$1$2\u2212');
   const mdInline = s => {
     const kept = [], hold = h => '\u0000' + (kept.push(h) - 1) + '\u0000';
     s = s.replace(/`([^`\n]+)`/g, (m, c) => hold('<code>' + c + '</code>'));
     const long = s.length > MD_LONG;
-    if (!long) s = s.replace(/\[([^\]\n\u0000]{1,300})\]\((https:\/\/(?:[^\s&<>()\u0000]|&amp;|\([^\s&<>()\u0000]{0,200}\))+)\)/g, (m, t, u) => hold(mdLink(u, t)));
+    if (!long) s = s.replace(/\[([^\]\n\u0000]{1,300})\]\((https:\/\/(?:[^\s&<>()\u0000]|&amp;|\([^\s&<>()\u0000]{0,200}\))+)\)/g, (m, t, u) => hold(mdLink(u, minus(t))));
     s = s.replace(MD_URL, m => { const [u, tail] = trimUrl(m); return (u.length > 8 ? hold(mdLink(u, u)) : u) + tail; });
-    // A negative figure takes a true minus (−3, not -3), outside code and links, bold, in italics or quoted too (−40%);
-    // ranges and dates (3-4, 2026-12-19) are left. A command's flag belongs in code (`git log -3`), where it stays.
-    s = s.replace(/(^|[\s(\[*_“‘~]|&quot;|&#39;)-(?=\d)/g, '$1\u2212');
+    s = minus(s);
     if (!long) {
       s = s.replace(/\*\*(?=[^\s*])((?:[^*\n]|\*(?!\*)){0,300}?\S)\*\*/g, '<strong>$1</strong>');
       s = s.replace(EM_STAR, '$1<em>$2</em>').replace(EM_LINE, '$1<em>$2</em>');

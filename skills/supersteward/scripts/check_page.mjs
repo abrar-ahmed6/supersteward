@@ -705,6 +705,8 @@ async function check() {
         ['https://en.wikipedia.org/wiki/Foo_(bar) and (see https://x.io/a)', o => o.includes(link('https://en.wikipedia.org/wiki/Foo_(bar)')) && o.includes(link('https://x.io/a')) && o.includes('</a>)'), 'a link keeps the brackets it opens, not the one round it'],
         ['[x](https://a.io/(b)) after', o => o.includes(link('https://a.io/(b)')) && o.includes('>x</a> after'), 'a written link may hold brackets'],
         ['use src/*.ts and lib/*.ts', o => !o.includes('<em>'), 'globs stay as written'],
+        ['down **-55%**, "-3", ~-2, _-4_ and [-3%](https://x.io/a)', o => o.includes('<strong>\u221255%</strong>') && o.includes('&quot;\u22123&quot;') && o.includes('~\u22122') && o.includes('<em>\u22124</em>') && o.includes('>\u22123%</a>'), 'a negative figure takes a true minus, bold, quoted, after a tilde, in italics and in a link’s words'],
+        ['logs/*-2024.log, app_-1.txt, **3**-5, 3-4, 2026-12-19, `git log -3`, https://x.io/a-3', o => !o.includes('\u2212'), 'a hyphen inside a name, a glob, a range, a date, code or a link’s address stays a hyphen'],
         ['my_var_name and _x_ and *calm* and **bold**', o => o.includes('my_var_name') && o.includes('<em>x</em>') && o.includes('<em>calm</em>') && o.includes('<strong>bold</strong>'), 'emphasis only at word edges'],
       ];
       const wrong = cases.filter(([t, ok]) => !ok(md(t))).map(([t, , what]) => what + ' (' + JSON.stringify(md(t)) + ')');
@@ -2326,6 +2328,17 @@ async function check() {
     return { words: msg.textContent.trim().slice(0, 60), glyph: gr && line ? Math.round(Math.abs(mid(gr) - mid(line)) * 10) / 10 : 99, level: line ? Math.round(Math.abs(mid(line) - mid(sr)) * 10) / 10 : 99,
       h: Math.round(ir.height), fit: Math.round(Math.max(bottom - top, sr.height) + parseFloat(c.paddingTop) + parseFloat(c.paddingBottom) + parseFloat(c.borderTopWidth) + parseFloat(c.borderBottomWidth)), offSend: off, acts: acts.length };
   });
+  // The bar's groups of actions, each a list of its actions: where each sits, and where its words (a quiet action's
+  // icon, an outlined one's edge) start against the bar's words.
+  const barGroups = P => P.evaluate(() => {
+    const msg = document.querySelector('#barmsg').getBoundingClientRect(), vw = document.documentElement.clientWidth;
+    const grps = [...document.querySelectorAll('#sendbar #baracts > .grp')].filter(x => x.getClientRects().length).map(x => [...x.querySelectorAll(':scope > .act')].map(b => { const r = b.getBoundingClientRect(), i = b.querySelector('svg').getBoundingClientRect();
+      return { a: b.dataset.act, top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), ink: Math.round((b.dataset.tier === '3' ? i.left : r.left) - msg.left), whole: b.scrollWidth <= b.clientWidth }; }));
+    return { vw, send: (document.querySelector('#send span') || {}).textContent || '', grps };
+  });
+  const twoRows = (g, first, second) => { const [s1 = [], s2 = []] = g.grps, rowOf = gr => gr.every(b => Math.abs(b.top - gr[0].top) <= 1);
+    return g.grps.length === 2 && s1.map(b => b.a).join() === first && s2.map(b => b.a).join() === second && rowOf(s1) && rowOf(s2) && s2[0].top >= s1[0].bottom - 1
+      && [s1[0], s2[0]].every(b => Math.abs(b.ink) <= 1) && [...s1, ...s2].every(b => b.whole && b.left >= 0 && b.right <= g.vw); };
   const dbFlow = async (name, seed, fn, data = null, extra = {}) => {
     if (!runFlow(name)) return;
     if (!cards.length) { skipped.add('card for the trust flows'); return; }
@@ -2539,6 +2552,25 @@ async function check() {
       expect(!fit.bad.length && !fit.overlap && fit.row, at('at ' + width + ' px the two actions show their whole words, inside the screen, none over another, in one row from the words’ edge (' + JSON.stringify({ bad: fit.bad, overlap: fit.overlap, row: fit.row }) + ')'));
       await p.locator('#sendbar .inner').screenshot({ path: join(out, 'p1-cut-bar-' + width + '.png') }).catch(() => {});
     }
+    // Beside Post it, a change that doesn't save on a card outside the send (the design review, round 8): It's there and
+    // Drop the rest on one row, Retry and Show on a row of their own under it, down to 320 px. The change is undone after.
+    const other = cards.find(c => !longCards.includes(c));
+    if (other) {
+      await p.setViewportSize({ width: 390, height: 844 }); await p.waitForTimeout(250);
+      await p.evaluate(() => { window.__failDraft = true; });
+      await fillNote(p, other, 'Check the colours'); await p.waitForTimeout(2600);
+      for (const width of [390, 320]) {
+        await p.setViewportSize({ width, height: 844 }); await p.waitForTimeout(250);
+        const g = await barGroups(p);
+        expect(g.send === 'Post it' && twoRows(g, 'bar-there,bar-drop', 'bar-retry,bar-show'),
+          at('at ' + width + ' px, a change that didn’t save beside Post it: It’s there and Drop the rest on one row, Retry and Show together on a row of their own under it, each row from the words’ edge, whole words inside the screen (' + JSON.stringify(g) + ')'));
+      }
+      await p.setViewportSize({ width: 390, height: 844 }); await p.waitForTimeout(250);
+      await p.evaluate(() => { window.__failDraft = false; });
+      await p.click('#baracts [data-act="bar-retry"]'); await p.waitForTimeout(1500);
+      await fillNote(p, other, ''); await p.waitForTimeout(1400);
+      expect(!(await p.locator('#baracts [data-act="bar-retry"]').count()) && (await sendLabel(p)) === 'Post it', at('the change outside the send saves and is undone; the bar is back to Post it'));
+    } else skipped.add('a card outside a send in parts, for a change that doesn’t save');
     await p.setViewportSize({ width: 390, height: 844 }); await p.waitForTimeout(250);
     await p.click('#what'); await p.waitForTimeout(150);
     const left = await p.$$eval('#whatgoes li a', as => as.map(a => a.getAttribute('href').replace('#item-', ''))), restKeys = longCards.filter(c => !wentIn(r1, c.id)).map(c => c.key);
@@ -2563,21 +2595,14 @@ async function check() {
     await fillNote(p, fix, 'Do not ship yet'); await p.waitForTimeout(2600);
     for (const width of [390, 320]) {
       await p.setViewportSize({ width, height: 844 }); await p.waitForTimeout(250);
-      const g = await p.evaluate(() => {
-        const msg = document.querySelector('#barmsg').getBoundingClientRect(), vw = document.documentElement.clientWidth;
-        const grps = [...document.querySelectorAll('#sendbar #baracts > .grp')].filter(x => x.getClientRects().length).map(x => [...x.querySelectorAll(':scope > .act')].map(b => { const r = b.getBoundingClientRect(), i = b.querySelector('svg').getBoundingClientRect();
-          return { a: b.dataset.act, top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), ink: Math.round((b.dataset.tier === '3' ? i.left : r.left) - msg.left), whole: b.scrollWidth <= b.clientWidth }; }));
-        return { vw, grps };
-      });
-      const [s1 = [], s2 = []] = g.grps, rowOf = gr => gr.every(b => Math.abs(b.top - gr[0].top) <= 1);
-      expect(g.grps.length === 2 && s1.map(b => b.a).join() === 'bar-drop' && s2.map(b => b.a).join() === 'bar-retry,bar-show' && rowOf(s1) && rowOf(s2) && s2[0].top >= s1[0].bottom - 1
-        && [s1[0], s2[0]].every(b => Math.abs(b.ink) <= 1) && [...s1, ...s2].every(b => b.whole && b.left >= 0 && b.right <= g.vw),
+      const g = await barGroups(p);
+      expect(g.send === 'It’s there' && twoRows(g, 'bar-drop', 'bar-retry,bar-show'),
         at('at ' + width + ' px, a change that didn’t save beside It’s there: Drop the rest, then Retry and Show together on a row of their own under it, each row from the words’ edge, whole words inside the screen (' + JSON.stringify(g) + ')'));
     }
     await p.setViewportSize({ width: 390, height: 844 }); await p.waitForTimeout(250);
     await p.evaluate(() => { window.__failDraft = false; });
-    await p.click('#baracts [data-act="bar-retry"]').catch(() => {}); await p.waitForTimeout(1500);
-    expect(!(await p.locator('#baracts [data-act="bar-retry"]').count()), at('Retry saves the change, and Retry and Show go'));
+    await p.click('#baracts [data-act="bar-retry"]'); await p.waitForTimeout(1500);
+    expect(!(await p.locator('#baracts [data-act="bar-retry"]').count()), at('once the db answers, the change saves, and Retry and Show go'));
     const q = await open('bare=1');
     await Promise.all([p.locator(SEND).click({ timeout: 3000 }), q.locator(SEND).click({ timeout: 3000 })]);
     // The tab reloaded above held the send lease while its reply hung; nothing can tell a tab gone from a tab on another
@@ -4426,10 +4451,10 @@ async function check() {
         expect(!!rdl && (rdl.bg === 'rgba(0, 0, 0, 0)' || rdl.bg === 'transparent') && rdl.shadow === 'none' && !rdl.dot && !!rdl.text && !rdl.loose && !rdl.kids && rdl.col === rdl.ink && rdl.fw >= 600 && rdl.sans && rdl.size === '14px' && /lining-nums/.test(rdl.nums),
           at('the round leads the line under the title in the page’s sans at 14 px: no fill, edge or dot, in the ink at 600, word and number in one weight, lining figures, its number kept with the word before it (' + JSON.stringify(rdl) + ')'));
         const longRd = await ev(() => { const rd = document.querySelector('.head > .meta > .rd'), was = rd.textContent, de = document.documentElement;
-          rd.textContent = 'Round 12: the dark header, the bar’s new buttons and the polish from the design review\u00a012';
-          const r = rd.getBoundingClientRect(), o = { sw: de.scrollWidth, cw: de.clientWidth, right: Math.round(r.right), lines: Math.round(r.height / parseFloat(getComputedStyle(rd).lineHeight || '20')) };
+          const fit = t => { rd.textContent = t; const r = rd.getBoundingClientRect(); return { sw: de.scrollWidth, cw: de.clientWidth, right: Math.round(r.right) }; };
+          const o = [fit('Round 12: the dark header, the bar’s new buttons and the polish from the design review\u00a012'), fit('Round_12_the_dark_header_the_bar_buttons_and_the_polish_from_review')];
           rd.textContent = was; return o; });
-        expect(longRd.sw <= longRd.cw && longRd.right <= longRd.cw, at('a long round title wraps inside the screen (' + JSON.stringify(longRd) + ')'));
+        expect(longRd.every(r => r.sw <= r.cw && r.right <= r.cw), at('a long round title wraps inside the screen, with spaces or without (' + JSON.stringify(longRd) + ')'));
         await shot('header', '.head');
       });
 
@@ -4448,7 +4473,7 @@ async function check() {
               words: ins.map(e => getComputedStyle(e).color), marks: ins.filter(e => e.classList.contains('ln')).map(e => getComputedStyle(e, '::before').content).filter(x => x !== 'none' && x !== 'normal').length }; }).filter(r => r.worst || r.tone);
           const outs = [...document.querySelectorAll('svg.i.out')].filter(vis).map(s => { const c = getComputedStyle(s); return [Math.round(s.getBoundingClientRect().width), Math.round(s.getBoundingClientRect().height), c.color, c.opacity].join(' '); });
           const mdOuts = [...document.querySelectorAll('.md a[target]')].filter(vis).map(a => { const c = getComputedStyle(a, '::after'); return [c.width, c.height, c.backgroundColor, c.opacity].join(' '); });
-          const words = [...document.querySelectorAll('.md')].filter(vis).map(m => { const el = m.cloneNode(true); el.querySelectorAll('code, a').forEach(x => x.remove()); return el.textContent; }).join(' ');
+          const words = [...document.querySelectorAll('.md')].filter(vis).map(m => { const el = m.cloneNode(true); el.querySelectorAll('code, a').forEach(x => x.replaceWith('•')); return el.textContent; }).join(' ');
           const figs = ['.w-time', '.w-chips', '#barmsg', '.h-sum b', '.tabs .n', '.facts .v'].map(q => [...document.querySelectorAll(q)].filter(vis).map(e => [q, getComputedStyle(e).fontVariantNumeric])).flat();
           return { ink: colour('var(--ink)'), ink3: colour('var(--ink-3)'), rows, outs: [...new Set(outs)], mdOuts: [...new Set(mdOuts)], hyphen: (words.match(/(^|[\s(\["'“‘~])-\d[^\s]*/g) || []).slice(0, 4), minus: /\u2212\d/.test(words), figs: figs.filter(([, v]) => !/tabular-nums/.test(v)).map(([q]) => q) };
         });
