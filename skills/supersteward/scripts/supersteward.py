@@ -228,6 +228,11 @@ def money_arg(text):
         raise argparse.ArgumentTypeError(str(e))
 
 
+def cents(d):
+    """Money to the cent, half up: the one amount a round saves and every surface compares."""
+    return d.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+
 def money_text(d):
     """Dollars to the cent, half up, as round_record saves them (a float is read by its shortest decimal)."""
     d = d if isinstance(d, Decimal) else Decimal(str(d))
@@ -906,7 +911,7 @@ def round_figures(r):
     usd = [x for x in (price_of(a) for a in agents) if x is not None]
     raw_usd = r.get('usd')
     try:
-        round_usd = money_dec(raw_usd) if isinstance(raw_usd, (int, float, str)) and not isinstance(raw_usd, bool) else None
+        round_usd = cents(money_dec(raw_usd)) if isinstance(raw_usd, (int, float, str)) and not isinstance(raw_usd, bool) else None
     except ValueError:
         round_usd = None
     usage = r.get('weeklyUsage') or {}
@@ -3655,16 +3660,18 @@ def budget_warnings(d, cfg, costs, usage_now=None, now=None):
             newest = max(readings, key=lambda x: (x[0], x[1], x[2]))
             pct, read_at = newest[3], newest[0]
     if pct is not None:
-        unsure = ''
         if read_at is not None and not reset:
+            # A past reading with no reset known: said as that, never as the limit being used up now.
             when = dt.datetime.fromtimestamp(read_at, dt.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
-            unsure = f' Read {when}; no reset time is recorded, so it may be from before the last reset.'
-        if pct >= 100:
-            out.append(f"warning: This week's limit is used up ({dec_text(pct)}%).{unsure}")
+            if pct >= 75:
+                out.append(f"warning: This week's limit was read at {dec_text(pct)}% on {when}; no reset time is recorded, "
+                           f"so current usage is unknown.")
+        elif pct >= 100:
+            out.append(f"warning: This week's limit is used up ({dec_text(pct)}%).")
         elif pct >= 90:
-            out.append(f"warning: This week's limit is nearly used up ({dec_text(pct)}%).{unsure}")
+            out.append(f"warning: This week's limit is nearly used up ({dec_text(pct)}%).")
         elif pct >= 75:
-            out.append(f"warning: This week's limit is running low ({dec_text(pct)}%).{unsure}")
+            out.append(f"warning: This week's limit is running low ({dec_text(pct)}%).")
     if out:
         out.append("warning: Warnings only: Supersteward cannot stop or cap the host's usage or spend.")
     return out
@@ -3905,7 +3912,7 @@ def cmd_cost(a):
         elif a.action == 'note':
             r['notes'] = a.text or ''
     if a.usd is not None:
-        r['usd'] = money_json(a.usd)
+        r['usd'] = money_json(cents(a.usd))
     write_json(os.path.join(d, 'costs.json'), costs)
     f = round_figures(r)
     print(f'{rid}: {agents_line(f)}'
