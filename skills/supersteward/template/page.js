@@ -483,7 +483,7 @@
       + '<button type="button" class="btn ghost icon mic" data-act="mic" aria-label="Speak your note" title="Speak your note" hidden' + (wait ? ' disabled' : '') + '>' + ICON.mic + '</button></div></div>'
       + '<span class="vh" id="ask-' + esc(id) + '">' + (ask === 'Add a note' ? '' : esc(ask)) + '</span>'
       + '<div class="partial" aria-live="polite"></div>'
-      + '<div class="note-foot"><span class="why" aria-live="polite"></span><span class="state" id="st-' + esc(id) + '"></span><button type="button" class="btn ghost small" data-act="tidy-undo" hidden>' + ic('undo') + '<span>Undo rewrite</span></button></div>'
+      + '<div class="note-foot"><span class="dict"></span><span class="why" aria-live="polite"></span><span class="state" id="st-' + esc(id) + '"></span><button type="button" class="btn ghost small" data-act="tidy-undo" hidden>' + ic('undo') + '<span>Undo rewrite</span></button></div>'
       + '<div class="tidy" hidden></div></div>';
   };
   // A card's picks are a radio group on a "one" card and a group of checkboxes on a "many" card. Space or Enter picks
@@ -1774,13 +1774,39 @@
   };
 
   // ---------- voice ----------
-  let micBtn = null, micTa = null, busy = false;
-  const micState = st => { busy = st !== 'idle'; if (micBtn) { micBtn.dataset.state = st; micBtn.setAttribute('aria-label', busy ? 'Stop listening' : 'Speak your note'); micBtn.title = micBtn.getAttribute('aria-label'); } $$('[data-act="mic"]').forEach(b => { if (b !== micBtn && dictState === 'on') b.disabled = busy; }); };
+  // Where dictation is, in words as well as the microphone's red, under the note it fills: Starting, Listening (and how
+  // to stop), Finishing while the last words arrive, then Finished, or Voice stopped when it ended without the
+  // reviewer. Starting, Listening and Finished are said too; an end they didn't ask for is said once, by its toast or
+  // the line that says how to turn voice on (a stop when the page was hidden has neither, so it is said here). While it
+  // listens, the button shows a stop mark. A start that never listened leaves nothing: its rejection says why.
+  const DICT = { starting: ['Starting the microphone…', 'Starting the microphone'], listening: ['Listening… Tap stop to finish.', 'Listening'], finishing: ['Finishing…', ''] };
+  const VOICE_ASKED = ['stopped', 'viewer_stopped'], VOICE_QUIET = [...VOICE_ASKED, 'hidden', 'time_limit', 'not_granted', 'dismissed'];
+  let micBtn = null, micTa = null, busy = false, micWas = 'idle', micHeard = false;
+  // The line's words, until it says something else; Finished and Voice stopped stay six seconds.
+  const dictLine = (line, text, keep) => { const n = line.dataset.n = String(+(line.dataset.n || 0) + 1); line.textContent = text; if (keep) setTimeout(() => { if (line.dataset.n === n) line.textContent = ''; }, keep); };
+  const micState = (st, reason) => {
+    busy = st !== 'idle';
+    const was = micWas; micWas = st;
+    if (micBtn) {
+      micBtn.dataset.state = st; micBtn.setAttribute('aria-label', busy ? 'Stop listening' : 'Speak your note'); micBtn.title = micBtn.getAttribute('aria-label');
+      const u = $('use', micBtn); if (u) u.setAttribute('href', '#i-' + (st === 'listening' ? 'stop' : 'mic'));
+      const line = $('.dict', micBtn.closest('.note'));
+      if (line && st !== was) {
+        if (busy) { dictLine(line, DICT[st] ? DICT[st][0] : ''); if (DICT[st] && DICT[st][1]) say(DICT[st][1]); if (st === 'listening') micHeard = true; }
+        else if (micHeard) {
+          const asked = !reason || VOICE_ASKED.includes(reason);
+          dictLine(line, asked ? 'Finished.' : 'Voice stopped.', 6000);
+          if (asked) say('Finished'); else if (reason === 'hidden') say('Voice stopped.');
+        } else dictLine(line, '');
+      }
+    }
+    $$('[data-act="mic"]').forEach(b => { if (b !== micBtn && dictState === 'on') b.disabled = busy; });
+  };
   const mic = b => {
     if (!dictCap || viewOnly || (!ready && cardKeys.has(b.closest('.note')?.dataset.item))) return;
     if (micBtn === b && busy) { dictCap.stop().catch(() => {}); return; }
     if (busy) return;
-    micBtn = b; micTa = $('textarea', b.closest('.note')); micState('starting');
+    micBtn = b; micTa = $('textarea', b.closest('.note')); micHeard = false; micState('starting');
     dictCap.start().catch(e => {
       const code = e && e.code;
       if (code === 'not_granted') { dictState = 'off'; syncAllTools(); explain(b); }        // the reviewer can turn it back on
@@ -1793,14 +1819,17 @@
   const wireVoice = d => {
     dictCap = d; dictState = 'on';
     d.onState(({ state: st, reason }) => {
-      micState(st || 'idle');
+      const heard = micHeard;
+      micState(st || 'idle', reason);
       if (st === 'idle') {
         if (micTa) $('.partial', micTa.closest('.note')).textContent = '';
-        if (reason === 'time_limit') toast('Voice stopped at its time limit. Tap the microphone to carry on.');
         if (reason === 'not_granted') { dictState = 'off'; syncAllTools(); }
         if (reason === 'unavailable') { dictState = 'none'; syncAllTools(); }
-        if (reason === 'rate_limited' || reason === 'upstream_error' || reason === 'unavailable') toast('Voice stopped. Typing still works.');
-        micBtn = null;
+        // Said once: a start that never listened is told by its rejection (mic); an end after listening, here. A reason
+        // the runtime adds later is taken as the service failing.
+        if (heard && reason === 'time_limit') toast('Voice stopped at its time limit. Tap the microphone to carry on.');
+        else if (heard && reason && !VOICE_QUIET.includes(reason)) toast('Voice stopped. Typing still works.');
+        micBtn = null; micHeard = false;
       }
     });
     d.onPartial(({ text }) => { if (micTa) $('.partial', micTa.closest('.note')).textContent = text; });

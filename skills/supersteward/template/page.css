@@ -414,7 +414,11 @@ details.more{margin:8px 0 0}
 .note-foot [data-act=tidy-undo]{flex:none;margin:0 -4px 0 0}
 .note-foot .why{flex:1 1 12em;min-width:0;color:var(--ink-2)}
 .note-foot .state{flex:0 1 auto;min-width:0;margin-left:auto;text-align:right}
-.note-foot:has(.state:empty):has(.why:empty){min-height:0;margin:0}
+.note-foot .dict{flex:1 1 12em;min-width:0;color:var(--ink-2)}
+.note-foot .dict:empty{display:none}
+/* An empty reason takes no room (it stays drawn, so what it says next is still heard). */
+.note-foot .why:empty{flex:0 0 0}
+.note-foot:has(.state:empty):has(.why:empty):has(.dict:empty){min-height:0;margin:0}
 /* Not saved: the bar's glyph for it and its words in the warning colour; the note whose words didn't save takes an edge
    in it too, kept while it has focus (the focus ring stays outside). */
 .note-foot .state[data-tone]{display:inline-flex;align-items:flex-start;gap:4px;color:var(--tone);text-align:left}

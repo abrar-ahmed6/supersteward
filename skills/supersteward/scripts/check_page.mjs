@@ -4637,6 +4637,7 @@ async function check() {
     const starting = await look();
     await P.waitForTimeout(800);
     const listening = await look();
+    await P.locator(box).screenshot({ path: join(out, 'x-dictation-listening.png') }).catch(() => {});
     await P.evaluate(() => window.__say('a few words'));
     await P.click(`${box} [data-act="mic"]`); await P.waitForTimeout(250);
     const finishing = await look();
