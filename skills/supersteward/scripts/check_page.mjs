@@ -4772,6 +4772,16 @@ async function check() {
       w('c3', { summary: 'Fig. 3 shows the gap. Mr. Smith agreed. The fix is in.', note: 'Steps: 1. Record the slide. 2. Record the fade. 3. Trim both.', checks: { run: 1, passed: 1, what: 'make check', where: 'this Mac' } }),
       w('c4', { summary: '**Done. Next** we ship it. Then we tidy. Then we rest.', note: '- Fixed A. Fixed B. Fixed C.' }),
       w('c5', { summary: 'Merged the fix; ran the tests twice; pushed it to the branch.', note: 'Waiting on your pick. The header blocks the rest of the work. Nothing else is open.' }),
+      // The second review: numbers that aren't steps stay as written, with every word and number.
+      w('c6', { summary: 'It was 1. Then 2. Then 3.', note: 'Step 1. Read it. Step 2. Fix it.', next: 'a send is waiting.' }),
+      w('c7', { summary: 'Phase 1. Done. Phase 2. Next.', note: 'blocked: needs your pick.', next: 'make sure the header is right.' }),
+      // Plain first words get their capital: one letter, before : or ., and plain words that are also tool names.
+      w('c8', { summary: 'i think so.', note: 'done.', next: 'go ahead with the slate.' }),
+      w('c9', { summary: 'fixed. Then shipped.', note: 'update: done', next: 'dev server is up.' }),
+      w('c10', { summary: 'master plan is set.', note: 'bundle size is down.', next: 'node ordering is fixed.' }),
+      // Italic and strikethrough are never split; a semicolon list keeps an abbreviation's full stop.
+      w('c11', { summary: '*Done. Next* step. Then we tidy. Then we rest.', note: 'note: the list is calm.' }),
+      w('c12', { summary: 'Fixed the tabs; tidied the list; shipped to the U.K.', note: 'Moved the files; renamed the tests; and so on etc.' }),
     ];
     serve({ ...DATA, progress: { ...PROGRESS, work, rounds: PROGRESS.rounds || [], weekly: null, budgets: {} } });
     await p.setViewportSize({ width: 1280, height: 900 });
@@ -4780,7 +4790,7 @@ async function check() {
     const got = await p.evaluate(() => {
       const t = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : null);
       const part = md => md && { lead: t(md.querySelector(':scope > .w-lead')), rows: [...md.querySelectorAll(':scope > ul > li, :scope > ol > li')].map(t), ps: [...md.querySelectorAll(':scope > p:not(.w-lead)')].map(t),
-        ol: !!md.querySelector(':scope > ol'), strong: t(md.querySelector('strong')), link: (md.querySelector('a') || {}).href || null, star: /\*/.test(md.textContent) };
+        ol: !!md.querySelector(':scope > ol'), strong: t(md.querySelector('strong')), em: t(md.querySelector('em')), link: (md.querySelector('a') || {}).href || null, star: /\*/.test(md.textContent) };
       const out = {};
       for (const row of document.querySelectorAll('#view-work .w')) {
         const id = row.dataset.id, ck = [...row.querySelectorAll('.ck > li')].map(li => [t(li.querySelector('.ck-k')), t(li.querySelector('.ck-v'))]);
@@ -4806,6 +4816,25 @@ async function check() {
       ['c4 Where it stands', got.c4?.note, { lead: null, rows: ['Fixed A. Fixed B. Fixed C.'], ps: [] }],
       ['c5 Summary', got.c5?.sum, { lead: 'Merged the fix', rows: ['Ran the tests twice', 'Pushed it to the branch'], ps: [] }],
       ['c5 Where it stands', got.c5?.note, { lead: 'Waiting on your pick.', rows: ['The header blocks the rest of the work.', 'Nothing else is open.'], ps: [] }],
+      ['c6 Summary', got.c6?.sum, { lead: null, rows: [], ps: ['It was 1. Then 2. Then 3.'] }],
+      ['c6 Where it stands', got.c6?.note, { lead: null, rows: [], ps: ['Step 1. Read it. Step 2. Fix it.'] }],
+      ['c6 Next', got.c6?.next, { ps: ['A send is waiting.'] }],
+      ['c7 Summary', got.c7?.sum, { lead: null, rows: [], ps: ['Phase 1. Done. Phase 2. Next.'] }],
+      ['c7 Where it stands', got.c7?.note, { ps: ['Blocked: needs your pick.'] }],
+      ['c7 Next', got.c7?.next, { ps: ['Make sure the header is right.'] }],
+      ['c8 Summary', got.c8?.sum, { ps: ['I think so.'] }],
+      ['c8 Where it stands', got.c8?.note, { ps: ['Done.'] }],
+      ['c8 Next', got.c8?.next, { ps: ['Go ahead with the slate.'] }],
+      ['c9 Summary', got.c9?.sum, { ps: ['Fixed. Then shipped.'] }],
+      ['c9 Where it stands', got.c9?.note, { ps: ['Update: done'] }],
+      ['c9 Next', got.c9?.next, { ps: ['Dev server is up.'] }],
+      ['c10 Summary', got.c10?.sum, { ps: ['Master plan is set.'] }],
+      ['c10 Where it stands', got.c10?.note, { ps: ['Bundle size is down.'] }],
+      ['c10 Next', got.c10?.next, { ps: ['Node ordering is fixed.'] }],
+      ['c11 Summary', got.c11?.sum, { lead: 'Done. Next step.', rows: ['Then we tidy.', 'Then we rest.'], em: 'Done. Next', star: false }],
+      ['c11 Where it stands', got.c11?.note, { ps: ['Note: the list is calm.'] }],
+      ['c12 Summary', got.c12?.sum, { lead: 'Fixed the tabs', rows: ['Tidied the list', 'Shipped to the U.K.'] }],
+      ['c12 Where it stands', got.c12?.note, { lead: 'Moved the files', rows: ['Renamed the tests', 'And so on etc.'] }],
     ];
     const bad = want.filter(([, g, x]) => !g || Object.keys(x).some(k => !same(g[k], x[k]))).map(([n, g, x]) => n + ': got ' + JSON.stringify(g && Object.fromEntries(Object.keys(x).map(k => [k, g[k]]))) + ', want ' + JSON.stringify(x));
     expect(!bad.length, at('the splitter keeps files, links, commands and branches as written, numbered steps, abbreviations, bold and a list Claude wrote, and a semicolon list reads with one punctuation (' + want.length + ' strings)' + (bad.length ? ': ' + bad.join(' | ') : '')));
@@ -4831,8 +4860,9 @@ async function check() {
     await openWhat();
     const mod = await P.evaluate(s => { const a = document.querySelector(s); if (!a) return null; let kept = null; const last = x => { kept = !x.defaultPrevented; x.preventDefault(); }; addEventListener('click', last, { once: true });
       a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true, ctrlKey: true })); removeEventListener('click', last); return { kept }; }, link);
-    expect(!!mod && mod.kept === false, at('a click with Cmd or Ctrl on a link in What goes goes to the card, as a plain click does (' + JSON.stringify(mod) + ')'));
     await calm();
+    const modAt = await P.evaluate(key => { const r = document.getElementById('item-' + key).getBoundingClientRect(); return { top: Math.round(r.top), focus: document.activeElement === document.querySelector('#item-' + CSS.escape(key) + ' h2.title') }; }, first.key);
+    expect(!!mod && mod.kept === false && modAt.top >= 0 && modAt.top < 120 && modAt.focus, at('a click with Cmd or Ctrl on a link in What goes goes to the card, as a plain click does: it lands near the top with focus on its title (' + JSON.stringify({ mod, modAt }) + ')'));
     await P.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); await P.waitForTimeout(300);
     await openWhat(); await P.click(link); await calm();
     const after = await P.evaluate(key => { const r = document.getElementById('item-' + key).getBoundingClientRect(); return { top: Math.round(r.top), focus: document.activeElement === document.querySelector('#item-' + CSS.escape(key) + ' h2.title'), open: !document.getElementById('item-' + key).hasAttribute('data-folded') }; }, first.key);
