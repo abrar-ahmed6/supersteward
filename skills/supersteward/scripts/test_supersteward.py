@@ -1663,7 +1663,7 @@ class Hosts(Folder):
                     self.assertIn('"agent"', out)
 
     def test_a_to_that_is_not_a_short_name_is_inconsistent(self):
-        for bad in ('', 5, 'x' * 41, 'Co\ndex', ['Codex'], '<b>Codex</b>', ' Codex'):
+        for bad in ('', 5, 'x' * 41, '\U0001F600' * 41, 'Co\ndex', ['Codex'], '<b>Codex</b>', ' Codex', 'Codex\ufeff', '\ufeffCodex'):
             with self.subTest(bad=bad):
                 self.forget()
                 docs = posted3('s1', {'a': self.e3('a', 'answer', ['x'])})
