@@ -3422,9 +3422,12 @@ async function check() {
   // in place on a tap. Coming back to the page brings relative times up to date at once, and figures over a day old say
   // so in the header.
   await dbFlow('x-times', FRESH_SEED, async ({ open, serve, at }) => {
-    const ZONE = 'Asia/Kolkata', T = { locale: 'en-US', timezoneId: ZONE };
-    serve({ ...DATA, progress: { ...DATA.progress, updated: new Date().toISOString() } });      // updated as the page opens
+    const ZONE = 'Asia/Kolkata', T = { locale: 'en-US', timezoneId: ZONE }, NOW = new Date().toISOString();
+    // Updated as the page opens; two pieces of work stamped by that same sync, so one instant shows in three places.
+    const FIX = { ...DATA, progress: { ...DATA.progress, updated: NOW, work: (DATA.progress.work || []).map((x, i) => (i < 2 ? { ...x, updated: NOW } : x)) } };
+    serve(FIX);
     const P = await open('', null, T);
+    const shown = () => [...document.querySelectorAll('.tm')].filter(b => b.checkVisibility());
     const hm = iso => new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: ZONE }).format(new Date(iso)).replace(/\s/g, ' ');
     // Each time-like phrase in the page's own words (not Claude's or the reviewer's), and whether a <time> carries it.
     const scan = () => P.evaluate(() => {
@@ -3445,6 +3448,23 @@ async function check() {
       expect(got.length > 0, at(tab + ': the page shows times (' + got.length + ')'));
       expect(!bare.length, at(tab + ': every time the page shows carries its exact moment (' + JSON.stringify(bare.slice(0, 20)) + ')'));
       expect(!wrong.length, at(tab + ': each says its exact local date, time and zone on hover (' + JSON.stringify(wrong.slice(0, 6)) + ')'));
+      // A time you can tap says what it is the time of ("Updated 3m ago", "Ran 3m ago"), not only the time: that is
+      // all a screen reader hears of the control.
+      const names = await P.evaluate(`(${shown})().map(b => b.textContent.replace(/\\s+/g, ' ').trim())`);
+      const TIME = /\b(just now|\d+[mhd] ago|yesterday|\d{1,2}:\d\d(\s?[AP]M)?|(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}(, \d{4})?|(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|GMT[+-][\d:]+)\b/gi;
+      const mute = names.filter(n => !/[A-Za-z]{3,}/.test(n.replace(TIME, '')));
+      expect(!mute.length, at(tab + ': each time you can tap names what it is the time of (' + JSON.stringify(mute.slice(0, 8)) + ' of ' + names.length + ')'));
+      // Keyboard focus on a time stays on it through the page's redraws: the minute's, coming back to the page, a new
+      // live record (all one redraw). Each step moves the clock on, so every redraw says something new.
+      const kept = await P.evaluate(`(async () => { const vis = ${shown}, real = Date.now, lost = [], n = Math.min(vis().length, 12);
+        for (let i = 0; i < n; i++) {
+          const b = vis()[i], name = b.textContent.trim(); b.focus();
+          Date.now = () => real() + (i + 1) * 7 * 60000; document.dispatchEvent(new Event('visibilitychange')); await new Promise(r => setTimeout(r, 150));
+          const a = document.activeElement; if (!(a && a.matches('.tm') && vis().indexOf(a) === i)) lost.push(name + ' -> ' + (a ? a.tagName + '.' + a.className : 'nothing'));
+        }
+        Date.now = real; document.activeElement?.blur(); document.dispatchEvent(new Event('visibilitychange')); await new Promise(r => setTimeout(r, 150));
+        return { n, lost }; })()`);
+      expect(kept.n > 0 && !kept.lost.length, at(tab + ': a time with the keyboard’s focus keeps it when the page redraws (' + JSON.stringify(kept) + ')'));
     };
     await judge('review'); await judge('work'); await judge('insights');
     await P.evaluate(() => { location.hash = '#review'; }); await P.waitForTimeout(400);
@@ -3457,6 +3477,22 @@ async function check() {
       await P.focus('.meta .upd button'); await P.keyboard.press('Enter'); await P.waitForTimeout(150); const u2 = await upd();
       expect(/GMT\+5:30/.test(u1.text) && !/GMT/.test(u0.text) && u2.text === u0.text, at('a tap shows the exact time in place and Enter takes it back (' + JSON.stringify([u0.text, u1.text, u2.text]) + ')'));
     }
+    // A Work row's time does the same, alone: the other row and the header stamped by the same sync stay as they were.
+    // The change is said aloud, as the button's own words change under the reviewer's focus.
+    await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(400);
+    const rowT = () => P.evaluate(() => { const xs = [...document.querySelectorAll('.w-age .tm')], dt = b => b.querySelector('time')?.getAttribute('datetime');
+      const i = xs.findIndex((b, k) => xs.some((c, j) => j !== k && dt(c) === dt(b))), j = i < 0 ? -1 : xs.findIndex((c, k) => k !== i && dt(c) === dt(xs[i]));
+      return { i, mine: xs[i]?.textContent.trim(), twin: xs[j]?.textContent.trim(), head: (document.querySelector('.meta .upd')?.textContent || '').trim(), headAt: document.querySelector('.meta .upd time')?.getAttribute('datetime'), at: dt(xs[i] || document.body), said: document.getElementById('say')?.textContent || '' }; });
+    const r0 = await rowT();
+    if (r0.i < 0 || r0.headAt !== r0.at) expect(false, at('the check’s two pieces of work and the header share one instant (' + JSON.stringify(r0) + ')'));
+    else {
+      await P.locator('.w-age .tm').nth(r0.i).click(); await P.waitForTimeout(250); const r1 = await rowT();
+      await P.locator('.w-age .tm').nth(r0.i).click(); await P.waitForTimeout(250); const r2 = await rowT();
+      expect(/GMT\+5:30/.test(r1.mine) && !/GMT/.test(r1.twin) && !/GMT/.test(r1.head) && r2.mine === r0.mine,
+        at('a tap on a Work row’s time shows its exact time and back, and only there (' + JSON.stringify([r0, r1, r2].map(r => [r.mine, r.twin, r.head])) + ')'));
+      expect(/GMT\+5:30/.test(r1.said), at('the exact time a tap shows is said to a screen reader (' + JSON.stringify(r1.said) + ')'));
+    }
+    await P.evaluate(() => { location.hash = '#review'; }); await P.waitForTimeout(400);
     // Back on the page after a while: "just now" doesn't stay just now until the next minute's redraw.
     const back = await P.evaluate(async () => {
       const real = Date.now; Date.now = () => real() + 12 * 60000;
@@ -3479,6 +3515,22 @@ async function check() {
     const o = await Q.evaluate(() => { const u = document.querySelector('.meta .upd'), i = u && u.querySelector('.i'); const probe = document.createElement('i'); probe.style.color = 'var(--warn-mark)'; document.body.appendChild(probe); const warn = getComputedStyle(probe).color; probe.remove();
       return { text: (u?.textContent || '').trim(), old: !!u?.hasAttribute('data-old'), amber: !!i && getComputedStyle(i).color === warn }; });
     expect(o.old && /^Not updated since /.test(o.text) && o.amber, at('figures over a day old are marked old in the header (' + JSON.stringify(o) + ')'));
+    // On the narrowest phone, every time tapped open fits: inside the screen, and a Work row's title keeps most of its
+    // line rather than breaking a word to a line beside a long exact time.
+    serve(FIX);
+    const S = await open('', { width: 320, height: 640 }, { ...T, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+    for (const tab of ['review', 'work', 'insights']) {
+      if (tab !== 'review') { await S.evaluate(h => { location.hash = '#' + h; }, tab); await S.waitForTimeout(500); }
+      await S.evaluate(() => document.querySelectorAll('#view-work details, #view-review details, #view-insights details').forEach(d => { d.open = true; })); await S.waitForTimeout(150);
+      const n = await S.evaluate(`(${shown})().length`);
+      for (let i = 0; i < n; i++) { const b = S.locator('.tm >> visible=true').nth(i); if (!/GMT/.test(await b.textContent())) { await b.tap({ timeout: 3000 }); await S.waitForTimeout(120); } }     // the header's, open already, is left open
+      const m = await S.evaluate(`(() => { const W = innerWidth, tms = (${shown})();
+        return { n: tms.length, exact: tms.filter(b => /GMT\\+5:30/.test(b.textContent)).length, scroll: document.documentElement.scrollWidth, W,
+          out: tms.filter(b => { const r = b.getBoundingClientRect(); return r.left < -0.5 || r.right > W + 0.5; }).map(b => b.textContent.trim()),
+          crushed: [...document.querySelectorAll('.w-top')].filter(t => t.checkVisibility()).map(t => [t.querySelector('.w-title'), t.getBoundingClientRect().width])
+            .filter(([x, w]) => x && x.getBoundingClientRect().width < 0.6 * w).map(([x, w]) => x.textContent.slice(0, 30) + ': ' + Math.round(x.getBoundingClientRect().width) + ' of ' + Math.round(w) + ' px') }; })()`);
+      expect(m.n > 0 && m.exact === m.n && !m.out.length && m.scroll <= m.W && !m.crushed.length, at(tab + ' at 320 px: every time tapped open shows its exact time and fits (' + JSON.stringify(m) + ')'));
+    }
   });
   // A card asked again (the same id as in an earlier round) shows what was said each time, oldest first, the reviewer's
   // words exactly as typed; a card asked for the first time shows none. Nothing is picked from it.
