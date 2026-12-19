@@ -2160,30 +2160,50 @@ class Work(Folder):
                             'git': {'branch': 'feat', 'head': head}}, None, None)
         self.assertEqual((old.get('checksAt'), old.get('checksStale')), (None, True))
 
-    def test_g2_checks_rev_head_records_the_branch_head_and_never_guesses(self):
+    def test_g2_checks_rev_head_records_the_folder_commit_and_never_guesses(self):
         self.repo()
         with open(os.path.join(self.dir, 'a.txt'), 'a', encoding='utf-8') as f:
             f.write('more\n')
         self.git('commit', '-q', '-am', 'second')
         head = self.git('rev-parse', 'HEAD').strip()
-        run_at = ('--checks-run', '2', '--checks-passed', '2', '--checks-what', 'Unit tests', '--checks-where', 'Node 22', '--checks-rev', 'HEAD')
-        code, out = self.work('add', '--id', 'w1', '--title', 'A fix', '--branch', 'feat', '--base', 'main', '--no-github', *run_at)
-        self.assertEqual(code, 0, out)
-        self.assertEqual(self.item()['checks']['rev'], head, '--checks-rev HEAD is the branch head read in the same command')
-        # Work with no branch has no commit to tie a run to: refused, nothing changed.
-        code, out = self.work('add', '--id', 'w2', '--title', 'No branch', '--no-github', *run_at)
-        self.assertNotEqual(code, 0, out)
-        self.assertIn('commit', out)
-        # Uncommitted edits in its folder: the run covered more than the commit, so HEAD would be a guess. Refused.
         self.git('checkout', '-q', 'main')
         self.git('worktree', 'add', '-q', os.path.join(self.dir, 'wt'), 'feat')
+        run_at = ('--checks-run', '2', '--checks-passed', '2', '--checks-what', 'Unit tests', '--checks-where', 'Node 22', '--checks-rev', 'HEAD')
+        code, out = self.work('add', '--id', 'w1', '--title', 'A fix', '--branch', 'feat', '--worktree', 'wt', '--base', 'main',
+                              '--no-github', *run_at)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.item()['checks']['rev'], head, '--checks-rev HEAD is the commit checked out in the work\'s folder')
+        before = self.item()['checks']
+        refused = []
+        # Work with no branch has no commit to tie a run to.
+        refused.append(('no branch', ('add', '--id', 'w2', '--title', 'No branch'), 'commit'))
+        # A branch with no folder: which commit the run saw is unknown (the main checkout here is on main, not feat).
+        refused.append(('no folder', ('add', '--id', 'w3', '--title', 'No folder', '--branch', 'feat'), '--worktree'))
+        for why, args, said in refused:
+            code, out = self.work(*args, '--no-github', *run_at)
+            self.assertNotEqual(code, 0, f'{why}: {out}')
+            self.assertIn(said, out, why)
+            self.assertIn('Nothing was changed', out, why)
+        # The folder is at an older commit than the branch's tip: the run was not at the branch head.
+        self.git('-C', os.path.join(self.dir, 'wt'), 'checkout', '-q', '--detach', 'feat~1')
+        code, out = self.work('update', '--id', 'w1', '--no-github', *run_at)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('not the branch', out)
+        self.assertEqual(self.item()['checks'], before, 'nothing was changed')
+        # Uncommitted edits in its folder: the run covered more than the commit, so HEAD would be a guess.
+        self.git('-C', os.path.join(self.dir, 'wt'), 'checkout', '-q', 'feat')
         with open(os.path.join(self.dir, 'wt', 'a.txt'), 'a', encoding='utf-8') as f:
             f.write('dirty\n')
-        before = self.item()['checks']
-        code, out = self.work('update', '--id', 'w1', '--worktree', 'wt', '--no-github', *run_at)
+        code, out = self.work('update', '--id', 'w1', '--no-github', *run_at)
         self.assertNotEqual(code, 0, out)
         self.assertIn('uncommitted', out)
+        # The folder is gone: nothing to read the commit from.
+        self.git('worktree', 'remove', '--force', os.path.join(self.dir, 'wt'))
+        code, out = self.work('update', '--id', 'w1', '--no-github', *run_at)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('--worktree', out)
         self.assertEqual(self.item()['checks'], before, 'nothing was changed')
+        self.assertEqual([x['id'] for x in json.load(open(os.path.join(self.dir, 'work.json'), encoding='utf-8'))['items']], ['w1'])
 
 
 class RoundIndex(Folder):
