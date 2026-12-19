@@ -3529,6 +3529,38 @@ async function check() {
     expect(sets.length && sets.every(g => g.pos === g.want), at('each option says where it sits: Option 2 of 4 (' + JSON.stringify(sets.map(g => g.pos)) + ')'));
     expect(sets.length && sets.every(g => g.how === (g.kind === 'radiogroup' ? 'Pick one' : 'Pick any')), at('each group says how many to pick (' + JSON.stringify(sets.map(g => g.kind + ':' + g.how)) + ')'));
   });
+  // Live Work changes are said once to screen readers (the page's status line), in one message for changes that come
+  // together: a piece new to Claude's record, one Done, one Updated (as its mark counts it). Tokens or minutes alone,
+  // a record that changes no work, another round's record and the record the page starts from say nothing.
+  {
+    const live = WORK.filter(x => x.status !== 'done' && x.status !== 'dropped');
+    const seq0 = PROGRESS.seq || 0, rec = (n, work) => ({ ...PROGRESS, updated: new Date(Date.now() + n * 1000).toISOString(), seq: seq0 + n * 10, work });
+    const startWork = (PROGRESS.work || []).map(x => (live[0] && x.id === live[0].id ? { ...x, note: (x.note || '') + ' (changed before the page opened)' } : x));
+    await dbFlow('x-live-work', { ...FRESH_SEED, progress: { now: rec(1, startWork) } }, async ({ open, at }) => {
+      if (live.length < 3) return skipped.add('three unfinished pieces of work for the live announcements');
+      const [fin, upd, quiet] = live, fresh = { id: 'arrived-live', title: 'Arrived while you were here', status: 'working', updated: new Date().toISOString() };
+      const P = await open(); await P.waitForTimeout(1500);
+      const atStart = ((await P.locator('#say').textContent()) || '').trim();
+      expect(!WORK.some(x => atStart.includes(x.title)), at('the record the page opens with is where it starts, not news (' + JSON.stringify(atStart) + ')'));
+      await P.evaluate(() => { window.__said = []; const s = document.getElementById('say'); new MutationObserver(() => { const t = s.textContent.trim(); if (t) window.__said.push(t); }).observe(s, { childList: true, characterData: true, subtree: true }); });
+      const write = r => P.evaluate(v => window.__write('progress', 'now', v), r), said = () => P.evaluate(() => window.__said.splice(0));
+      const w2 = [...startWork.map(x => (x.id === fin.id ? { ...x, status: 'done' } : x.id === upd.id ? { ...x, note: (x.note || '') + ' (changed live)' } : x.id === quiet.id ? { ...x, tokens: (Number(x.tokens) || 0) + 1000, minutes: (Number(x.minutes) || 0) + 5 } : x)), fresh];
+      await write(rec(2, w2)); await P.waitForTimeout(2000);
+      const s2 = await said(), m = s2.join(' | ');
+      expect(s2.length === 1 && /^Work: /.test(m) && new RegExp('New: [^.]*“' + fresh.title + '”').test(m) && new RegExp('Done: [^.]*“' + fin.title + '”').test(m) && new RegExp('Updated: [^.]*“' + upd.title + '”').test(m) && !m.includes(quiet.title),
+        at('a live record says, once, what is New, Done and Updated on Work, and not tokens or minutes alone (' + JSON.stringify(s2) + ')'));
+      await write(rec(3, w2)); await P.waitForTimeout(400);
+      await write(rec(4, w2.map(x => (x.id === quiet.id ? { ...x, tokens: (Number(x.tokens) || 0) + 2000 } : x)))); await P.waitForTimeout(400);
+      await write({ ...rec(5, [...w2, { id: 'other-round', title: 'From another round', status: 'working' }]), round: 'another-round', seq: seq0 + 1000 }); await P.waitForTimeout(1600);
+      const s3 = await said();
+      expect(!s3.length, at('a newer record that changes no work, only tokens, or comes from another round says nothing (' + JSON.stringify(s3) + ')'));
+      const w6 = w2.map(x => (x.id === upd.id ? { ...x, note: x.note + ' again' } : x)), w7 = w6.map(x => (x.id === quiet.id ? { ...x, title: x.title + ' (renamed)' } : x));
+      await write(rec(6, w6)); await P.waitForTimeout(100); await write(rec(7, w7)); await P.waitForTimeout(2000);
+      const s4 = await said(), m4 = s4.join(' | ');
+      expect(s4.length === 1 && m4.includes('“' + upd.title + '”') && m4.includes('“' + quiet.title + ' (renamed)”') && !m4.includes(fin.title) && !m4.includes(fresh.title),
+        at('records that come close together are said in one message, each change once (' + JSON.stringify(s4) + ')'));
+    });
+  }
   // High contrast. Forced colours (Windows): what was drawn with tints and shadows (a pick, a button's edge, Send, a
   // toast) keeps a system-colour edge or fill, and a pick (Highlight fill) stays apart from focus (an outline).
   // Increase contrast (Mac): the quieter inks and hairlines get stronger. Status never rests on colour alone: the
