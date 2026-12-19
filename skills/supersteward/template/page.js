@@ -428,14 +428,16 @@
     return markHtml(k, words.get(k));
   };
   // On screen: 60% of the card or row in sight (of the screen, for one taller than it) while the page is in front, the
-  // part under Send's bar not counted (E1). One partly in sight is looked at again as the page scrolls.
+  // part under Send's bar (E1) or under the tabs stuck at the top not counted. One partly in sight is looked at again as
+  // the page scrolls.
   const seenRow = el => el.closest('#view-review > .dec, #view-work .w') || el;
   const nearly = new Set();
+  const navEl = $('.nav');
   const enough = el => {
     let under = 0; try { under = el.closest('#view-review') && !bar.hidden ? Math.max(0, barH) : 0; } catch (e) {}
-    const r = el.getBoundingClientRect(), low = innerHeight - under;
-    if (!r.height || low <= 0) return false;
-    return Math.max(0, Math.min(r.bottom, low) - Math.max(r.top, 0)) / Math.min(r.height, low) >= 0.6;
+    const r = el.getBoundingClientRect(), low = innerHeight - under, high = navEl ? Math.max(0, navEl.getBoundingClientRect().bottom) : 0;
+    if (!r.height || low - high <= 0) return false;
+    return Math.max(0, Math.min(r.bottom, low) - Math.max(r.top, high)) / Math.min(r.height, low - high) >= 0.6;
   };
   const markSeen = el => {
     const id = el.dataset.seenRow; if (!id) return;
@@ -800,7 +802,7 @@
     if (view === 'work') renderWork();
     if (view === 'insights') safely(renderInsights);
     bar.dataset.away = view === 'review' ? '' : '1'; renderBar();
-    placePill(!!was && was !== view);
+    placePill(!!was && was !== view); bandEdges();
     // The new tab's content fades in (120 ms, opacity only); the tab left goes at once.
     if (was && was !== view && !reduce.matches) { const el = views[view]; el.classList.remove('fade'); el.getBoundingClientRect(); el.classList.add('fade'); }
   };
@@ -822,6 +824,17 @@
     pill.style.transition = ''; pill.style.transform = 'translateX(' + x + 'px)';
   };
   if (typeof ResizeObserver === 'function' && tabsEl) new ResizeObserver(() => placePill(false)).observe(tabsEl);
+  // The tabs stick to the top as the page scrolls (CSS); once they have, the band under them shows (data-stuck). The band
+  // reaches the screen's edges: the gaps beside the tabs' row are measured when its place or the window changes.
+  let stuckAt = 0, stickTop = null;
+  const stick = () => { stuckAt = 0; if (!navEl) return; if (stickTop === null) stickTop = parseFloat(getComputedStyle(navEl).top) || 0;
+    navEl.toggleAttribute('data-stuck', scrollY > 0 && navEl.getBoundingClientRect().top <= stickTop + 0.5); };
+  const bandEdges = () => { if (!navEl) return; const r = navEl.getBoundingClientRect(), w = document.documentElement.clientWidth;
+    navEl.style.setProperty('--nav-l', Math.max(0, r.left) + 'px'); navEl.style.setProperty('--nav-r', Math.max(0, w - r.right) + 'px'); };
+  addEventListener('scroll', () => { if (!stuckAt) stuckAt = requestAnimationFrame(stick); }, { passive: true });
+  addEventListener('resize', () => { stickTop = null; bandEdges(); stick(); }, { passive: true });
+  if (typeof ResizeObserver === 'function' && navEl) new ResizeObserver(bandEdges).observe(navEl);
+  bandEdges(); stuckAt = requestAnimationFrame(stick);
   // A redraw that meets data it can't draw leaves what's shown, never the step that called it (a save, a send).
   const safely = fn => { try { fn(); } catch (e) { if (window.console) console.warn('Supersteward: could not draw', e); } };
 

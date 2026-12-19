@@ -56,7 +56,7 @@
 /* Send's height (set by the page on the three things that use it). Not inherited, so a change restyles only them. */
 @property --bar-h{syntax:"<length>";inherits:false;initial-value:0px}
 *{box-sizing:border-box;min-width:0}
-html{-webkit-text-size-adjust:100%;scroll-padding-top:24px;scroll-padding-bottom:calc(var(--bar-h,0px) + 16px)}
+html{-webkit-text-size-adjust:100%;scroll-padding-top:calc(env(safe-area-inset-top,0px) + var(--nav-h) + 16px);scroll-padding-bottom:calc(var(--bar-h,0px) + 16px)}
 body{margin:0;background:var(--page);color:var(--ink);font:15px/22px var(--sans);-webkit-font-smoothing:antialiased;overflow-x:clip}
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;-webkit-tap-highlight-color:transparent}
@@ -136,7 +136,15 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 .links{display:flex;flex-wrap:wrap;gap:4px 16px;margin:12px 0 0;font-size:15px;line-height:22px}
 .links a{display:inline-flex;align-items:center;gap:4px}
 .links a svg{width:12px;height:12px;stroke-width:3;opacity:.7}
-.nav{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin:24px 0}
+/* The tabs stay in reach: stuck to the top as the page scrolls, over a band of the page's colour that fades in, with a
+   hairline and a soft shadow, once they stick (data-stuck). The band reaches the screen's edges by the gaps the page
+   measures (--nav-l, --nav-r), never past them (a wider band would widen a phone's page). --nav-h is its height (the
+   tabs, 42 or 52 on touch, and 8 above and below): anything scrolled to stops below it, and the wide rail starts below. */
+:root{--nav-h:58px}
+@media (pointer:coarse){:root{--nav-h:68px}}
+.nav{position:sticky;top:env(safe-area-inset-top,0px);z-index:15;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin:16px 0;padding:8px 0}
+.nav::before{content:"";position:absolute;z-index:-1;top:calc(-1 * env(safe-area-inset-top,0px));bottom:0;left:calc(-1 * var(--nav-l,0px));right:calc(-1 * var(--nav-r,0px));background:var(--page);box-shadow:0 1px 0 var(--line),0 4px 12px light-dark(rgba(0,0,0,.06),rgba(0,0,0,.32));opacity:0;transition:opacity .2s var(--ease)}
+.nav[data-stuck]::before{opacity:1}
 /* The tabs: a segmented control whose pill slides to the tab you pick (transform only). */
 .tabs{position:relative;display:flex;gap:4px;width:max-content;max-width:100%;padding:4px;border-radius:var(--r-tile);background:var(--fill-2)}
 .tabs .pill{position:absolute;left:0;top:4px;bottom:4px;width:0;border-radius:var(--r);background:light-dark(#ffffff,rgba(255,255,255,.1));box-shadow:0 1px 2px light-dark(rgba(0,0,0,.08),transparent),0 0 0 .5px light-dark(rgba(0,0,0,.12),transparent);transform-origin:0 50%;transition:transform .2s var(--ease);pointer-events:none}
@@ -645,7 +653,7 @@ details.more{margin:8px 0 0}
 @media (min-width:1100px){
   body[data-view=review] .wrap:has(> .rail:not([hidden])){display:grid;grid-template-columns:200px minmax(0,1fr);column-gap:48px;max-width:1064px}
   body[data-view=review] .wrap:has(> .rail:not([hidden])) > :not(.rail){grid-column:2}
-  body[data-view=review] .rail:not([hidden]){display:block;grid-column:1;grid-row:3;position:sticky;top:24px;align-self:start;max-height:calc(100vh - 136px);overflow:auto;margin:0 -8px;padding:0 8px}
+  body[data-view=review] .rail:not([hidden]){display:block;grid-column:1;grid-row:3;position:sticky;top:calc(var(--nav-h) + 24px);align-self:start;max-height:calc(100vh - var(--nav-h) - 136px);overflow:auto;margin:0 -8px;padding:0 8px}
   body[data-view=review] .wrap:has(> .rail:not([hidden])) ~ .sendbar{padding-left:264px}
   body[data-view=review] .wrap:has(> .rail:not([hidden])) ~ .toast{left:calc(50% + 124px)}
 }

@@ -1664,16 +1664,18 @@ async function check() {
           const topNew = await mark(top).isVisible() && (await mark(top).textContent()).includes('New'), farMarked = await mark(far).count() === 1 && !(await mark(far).evaluate(m => m.hidden));
           // A note alone on a card that asks for a pick is no answer: never seen here, it says New (P3).
           const answeredNew = (await Promise.all(SEEDED.filter(c => !pickable(c)).map(c => mark(c).evaluate(m => !m.hidden).catch(() => false)))).some(Boolean);
-          const r1 = await record(), topShown = await p.locator(sel(top)).evaluate(el => { const b = document.getElementById('sendbar'), bt = b && !b.hidden && b.getClientRects().length ? Math.min(innerHeight, b.getBoundingClientRect().top) : innerHeight, r = el.getBoundingClientRect(), d = Math.min(r.height, bt); return Math.round((Math.min(r.bottom, bt) - Math.max(r.top, 0)) / d * 100); });
+          const r1 = await record(), topShown = await p.locator(sel(top)).evaluate(el => { const b = document.getElementById('sendbar'), bt = b && !b.hidden && b.getClientRects().length ? Math.min(innerHeight, b.getBoundingClientRect().top) : innerHeight, r = el.getBoundingClientRect(), nb = Math.max(0, document.querySelector('.nav').getBoundingClientRect().bottom), d = Math.min(r.height, bt - nb); return Math.round((Math.min(r.bottom, bt) - Math.max(r.top, nb)) / d * 100); });
           expect(topNew && farMarked && !answeredNew && (topShown < 60 || (top.key in r1.c)) && !(far.key in r1.c),
             at('a card not seen on this device says New, counts as seen once on screen (not before), and an answered card is never New (' + JSON.stringify({ topNew, farMarked, answeredNew, topShown, topSeen: top.key in r1.c, farSeen: far.key in r1.c }) + ')'));
-          // The card is what counts, not its mark, and only the part not under Send's bar: with the New word in full view
-          // but only 30% of the card (or of the screen above the bar, for a card taller than that) in sight, the card isn't
-          // seen; mostly on screen but under 60% of it above the bar, it isn't either (E1); at 70% above the bar, it is.
+          // The card is what counts, not its mark, and only the part not under Send's bar or the tabs stuck at the top: with
+          // the New word in full view but only 30% of the card (or of the screen between them, for a card taller than that)
+          // in sight, the card isn't seen; mostly on screen but under 60% of it above the bar, it isn't either (E1); at 70% in
+          // sight, it is.
           const showCard = (f, under) => p.locator(sel(far)).evaluate((el, [f, under]) => {
             const b = document.getElementById('sendbar'), bt = b && !b.hidden && b.getClientRects().length ? Math.min(innerHeight, b.getBoundingClientRect().top) : innerHeight;
-            const r = el.getBoundingClientRect(), d = Math.min(r.height, bt);
-            scrollTo(0, scrollY + r.top - (under ? innerHeight : bt) + d * f);
+            const nb = () => Math.max(0, document.querySelector('.nav').getBoundingClientRect().bottom);
+            const place = () => { const r = el.getBoundingClientRect(), d = Math.min(r.height, bt - nb()); scrollTo(0, scrollY + r.top - (under ? innerHeight : bt) + d * f); return d; };
+            place(); const d = place();      // again: the tabs stick (and cover the top) only once the page has scrolled
             const q = el.getBoundingClientRect(), m = el.querySelector('h2.title .new').getBoundingClientRect();
             return { shown: Math.round((innerHeight - q.top) / d * 100), above: Math.round((bt - q.top) / d * 100), bar: Math.round(innerHeight - bt), mark: m.top >= 0 && m.bottom <= innerHeight };
           }, [f, under]);
@@ -1685,28 +1687,18 @@ async function check() {
           if (!(u.key in (await record()).c)) {
             const under = await p.locator(sel(u)).evaluate(el => {
               const b = document.getElementById('sendbar'), bt = b && !b.hidden && b.getClientRects().length ? Math.min(innerHeight, b.getBoundingClientRect().top) : innerHeight;
-              const r = el.getBoundingClientRect(), h = r.height, d = Math.min(h, bt);
-              scrollTo(0, scrollY + r.top - (bt - 0.56 * d));
+              const nb = () => Math.max(0, document.querySelector('.nav').getBoundingClientRect().bottom);
+              const h = el.getBoundingClientRect().height, place = () => { const r = el.getBoundingClientRect(), d = Math.min(h, bt - nb()); scrollTo(0, scrollY + r.top - (bt - 0.56 * d)); return d; };
+              place(); const d = place();
               const q = el.getBoundingClientRect();
-              return { shown: Math.round((Math.min(q.bottom, innerHeight) - Math.max(q.top, 0)) / Math.min(h, innerHeight) * 100), above: Math.round((Math.min(q.bottom, bt) - Math.max(q.top, 0)) / d * 100), bar: Math.round(innerHeight - bt) };
+              return { shown: Math.round((Math.min(q.bottom, innerHeight) - Math.max(q.top, 0)) / Math.min(h, innerHeight) * 100), above: Math.round((Math.min(q.bottom, bt) - Math.max(q.top, nb())) / d * 100), bar: Math.round(innerHeight - bt) };
             });
             await p.waitForTimeout(900);
             if (under.shown >= 61 && under.above < 59) expect(!(u.key in (await record()).c), at('E1: a card ' + under.shown + '% on screen but only ' + under.above + '% of it above Send’s bar (' + under.bar + ' px) isn’t seen yet'));
             else skipped.add('a card mostly under Send’s bar (' + JSON.stringify(under) + ')');
-            // The same for the tabs at the top: a card with 45% of what can be in sight under them isn't seen yet.
-            const hid = await p.locator(sel(u)).evaluate(el => {
-              const b = document.getElementById('sendbar'), bt = b && !b.hidden && b.getClientRects().length ? Math.min(innerHeight, b.getBoundingClientRect().top) : innerHeight;
-              const nb = () => Math.max(0, document.querySelector('.nav').getBoundingClientRect().bottom);
-              const place = () => { const r = el.getBoundingClientRect(), d = Math.min(r.height, bt - nb()); scrollTo(0, scrollY + r.top - (nb() - 0.45 * d)); return d; };
-              place(); const d = place(), q = el.getBoundingClientRect(), n = nb();
-              return { shown: Math.round((Math.min(q.bottom, innerHeight) - Math.max(q.top, 0)) / Math.min(q.height, innerHeight) * 100), clear: Math.round((Math.min(q.bottom, bt) - Math.max(q.top, n)) / d * 100), tabs: Math.round(n) };
-            });
-            await p.waitForTimeout(900);
-            if (hid.tabs > 0 && hid.shown >= 61 && hid.clear < 59) expect(!(u.key in (await record()).c), at('a card ' + hid.shown + '% on screen but with only ' + hid.clear + '% of it clear of the tabs at the top (' + hid.tabs + ' px) isn’t seen yet'));
-            else skipped.add('a card mostly under the tabs at the top (' + JSON.stringify(hid) + ')');
           } else skipped.add('a card mostly under Send’s bar (each was on screen at the top)');
           const at30 = await showCard(0.3, false); await p.waitForTimeout(900);
-          expect(at30.mark && at30.above <= 35 && !(far.key in (await record()).c), at('a card whose New word shows in full but only ' + at30.above + '% of it is in sight isn’t seen yet'));
+          expect(at30.mark && at30.above <= 35 && !(far.key in (await record()).c), at('a card whose New word shows in full but only ' + at30.above + '% of it is in sight isn’t seen yet (' + JSON.stringify({ ...at30, seen: far.key in (await record()).c }) + ')'));
           const at70 = await showCard(0.7, false); await p.waitForTimeout(900);
           const r2 = await record();
           expect(at70.above >= 65 && (far.key in r2.c), at('at ' + at70.above + '% of the card in sight above Send’s bar, it is seen'));
@@ -3473,7 +3465,7 @@ async function check() {
   // The section tabs stay in reach: scrolled down a long page, on a phone and on a desktop, they stay at the top over a
   // band of the page's own colour (a hairline and soft shadow fading in once they stick, none under Reduce Motion), each
   // tab is there to tap, and anything the page or the keyboard scrolls to stops below them, the wide rail too.
-  await dbFlow('x-sticky', FRESH_SEED, async ({ open, at }) => {
+  await dbFlow('x-sticky', FRESH_SEED, async ({ open, serve, doc, at }) => {
     for (const [dev, vp] of [['phone', null], ['desktop', { width: 1280, height: 900 }]]) {
       const P = await open('', vp), say = w => at(dev + ': ' + w);
       const band = () => P.evaluate(() => {
@@ -3504,7 +3496,8 @@ async function check() {
       expect(f.h >= f.nav - 1, say('a heading the keyboard goes to stops below the tabs (' + JSON.stringify(f) + ')'));
       if (vp) {
         await P.evaluate(() => scrollTo(0, document.documentElement.scrollHeight)); await P.waitForTimeout(300);
-        await P.click(`#rail a[data-key="${first.key}"]`).catch(() => {}); await P.waitForTimeout(900);
+        await P.click(`#rail a[data-key="${first.key}"]`).catch(() => {});
+        for (let i = 0, y = -1; i < 25; i++) { await P.waitForTimeout(150); const now = await P.evaluate(() => scrollY); if (now === y) break; y = now; }      // a smooth scroll ends
         const g = await P.evaluate(s => ({ card: document.querySelector(s).getBoundingClientRect().top, nav: document.querySelector('.nav').getBoundingClientRect().bottom }), sel(first));
         expect(g.card >= g.nav - 1, say('a card the rail goes to starts below the tabs (' + JSON.stringify(g) + ')'));
       }
@@ -3512,6 +3505,31 @@ async function check() {
       const still = await band();
       expect(/^0s(, 0s)*$/.test(still.fade), say('with Reduce Motion the band shows at once, no fade (' + still.fade + ')'));
     }
+    // Like the part under Send's bar, the part under the tabs isn't in sight: a card added since this device looked, with
+    // 45% of what can be in sight under the tabs, isn't seen yet; clear of them, it is.
+    if (cards.length < 3) return skipped.add('three cards for a card under the tabs');
+    const A = await open(); await A.waitForTimeout(2500);
+    let data, id = 'under-tabs';
+    while (cards.some(k => k.id === id)) id += '-x';
+    try { data = rebuild(r => { r.cards.splice(2, 0, { id, kind: 'look', mode: 'none', title: 'A card added later', textOnly: 'Only a note' }); }); }
+    catch (e) { return problems.push(at(String(e.message))); }
+    serve(data);
+    const added = data.cards.find(k => k.id === id);
+    await A.evaluate(() => scrollTo(0, 0)); await A.reload(); await A.waitForTimeout(2500);
+    const seenNow = () => A.evaluate(k => { const key = Object.keys(localStorage).find(x => x.startsWith('supersteward.seen.')), r = key && JSON.parse(localStorage.getItem(key)); return !!r && !!r.c && k in r.c; }, added.key);
+    if (await seenNow()) return skipped.add('a card added below the first screen, for a card under the tabs');
+    const hid = await A.locator(sel(added)).evaluate(el => {
+      const b = document.getElementById('sendbar'), bt = b && !b.hidden && b.getClientRects().length ? Math.min(innerHeight, b.getBoundingClientRect().top) : innerHeight;
+      const nb = () => Math.max(0, document.querySelector('.nav').getBoundingClientRect().bottom);
+      const place = () => { const r = el.getBoundingClientRect(), d = Math.min(r.height, bt - nb()); scrollTo(0, scrollY + r.top - (nb() - 0.45 * d)); return d; };
+      place(); const d = place(), q = el.getBoundingClientRect(), n = nb();
+      return { shown: Math.round((Math.min(q.bottom, innerHeight) - Math.max(q.top, 0)) / Math.min(q.height, innerHeight) * 100), clear: Math.round((Math.min(q.bottom, bt) - Math.max(q.top, n)) / d * 100), tabs: Math.round(n) };
+    });
+    await A.waitForTimeout(1500);
+    expect(hid.tabs > 0 && hid.shown >= 61 && hid.clear < 59, at('a card can be placed ' + hid.shown + '% on screen with ' + hid.clear + '% of it clear of the tabs (' + hid.tabs + ' px)'));
+    expect(!(await seenNow()) && !(added.key in ((doc('seen', 'marks') || {}).c || {})), at('a card ' + hid.shown + '% on screen but only ' + hid.clear + '% of it clear of the tabs at the top isn’t seen yet'));
+    await A.evaluate(s => { const el = document.querySelector(s); scrollTo(0, scrollY + el.getBoundingClientRect().top - document.querySelector('.nav').getBoundingClientRect().bottom - 8); }, sel(added)); await A.waitForTimeout(1500);
+    expect(await seenNow(), at('clear of the tabs, the card is seen'));
   });
   // The tabs stay whole and reachable on narrow phones: on one line, nothing cut off, overlapping or off the screen;
   // where they can't all fit, the row scrolls sideways (no scrollbar) and the tab shown is scrolled into view.
