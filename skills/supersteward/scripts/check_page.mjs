@@ -298,10 +298,16 @@ function runtime(seed, which, serve, opts) {
   // (no collection, where, doc or onSnapshot), and found before the runtime, which stays as a decoy. Its posts are
   // logged with the rest, and each call it took is counted in __hostCalls. ?hostbroken=<call> leaves that call out of
   // its store; ?hostv=<n> says another version of the contract; ?hostsync=1 answers every call at once, with a plain value
-  // and no promise (hosts.md lets a call do either). Its writes land in the flow's db and its log, as the runtime's do.
+  // and no promise (hosts.md lets a call do either); ?hostthrow=<call> makes that call throw at once, before it answers
+  // anything (a line call is named line.<call>), and __escaped counts what the page let get away from it uncaught. Its
+  // writes land in the flow's db and its log, as the runtime's do.
   if (opts.host && opts.db) {
-    const calls = window.__hostCalls = {}, now = qs.get('hostsync') === '1';
-    const took = (k, f) => (now ? (...a) => { calls[k] = (calls[k] || 0) + 1; return f(...a); } : async (...a) => { calls[k] = (calls[k] || 0) + 1; await wait(5); return f(...a); });
+    const calls = window.__hostCalls = {}, now = qs.get('hostsync') === '1', thrown = qs.get('hostthrow');
+    const escaped = window.__escaped = [];
+    window.addEventListener('error', e => escaped.push(String(e.message)));
+    window.addEventListener('unhandledrejection', e => escaped.push(String(e.reason && e.reason.message || e.reason)));
+    const throws = (k, f) => (k === thrown ? (...a) => { calls[k] = (calls[k] || 0) + 1; throw new Error('thrown at once: ' + k); } : f);
+    const took = (k, f) => throws(k, now ? (...a) => { calls[k] = (calls[k] || 0) + 1; return f(...a); } : async (...a) => { calls[k] = (calls[k] || 0) + 1; await wait(5); return f(...a); });
     const answers = () => coll('answers'), keep = d => (d === undefined || d === null ? null : clone(d));
     const stable = v => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(q => [q, x[q]])) : x));
     const set = (id, body) => { answers().set(id, clone(body)); notify('answers'); };
@@ -312,12 +318,12 @@ function runtime(seed, which, serve, opts) {
       saveAnswer: took('saveAnswer', set), put: took('put', set),
       holds: took('holds', (id, body) => answers().has(id) && stable(answers().get(id)) === stable(body)),
       remove: took('remove', id => { answers().delete(id); notify('answers'); return answers().has(id) === false; }),
-      leases: () => true,
+      leases: throws('leases', () => true),
       lease: took('lease', (round, holder, ttlMs) => !!sx('acquire', { c: 'answers', id: round + '--lease.send', holder: String(holder), ttl: Math.min(600000, Math.max(1000, +ttlMs || 30000)), data: { kind: 'lease', v: 3, round } }).acquired),
       seenMarks: took('seenMarks', () => keep(coll('seen').get('marks'))),
       keepMarks: took('keepMarks', body => { coll('seen').set('marks', clone(body)); }),
       progressNow: took('progressNow', () => keep(coll('progress').get('now'))),
-      watchProgress: fn => { calls.watchProgress = (calls.watchProgress || 0) + 1; const l = { c: 'progress', q: { where: [], order: null }, next: s => { const d = s.docs.find(x => x.id === 'now'); fn(d ? clone(d.data()) : {}); }, err: e => fn(null, e || {}) }; listeners.add(l); setTimeout(() => l.next(run('progress', l.q)), 20); return () => listeners.delete(l); },
+      watchProgress: throws('watchProgress', fn => { calls.watchProgress = (calls.watchProgress || 0) + 1; const l = { c: 'progress', q: { where: [], order: null }, next: s => { const d = s.docs.find(x => x.id === 'now'); fn(d ? clone(d.data()) : {}); }, err: e => fn(null, e || {}) }; listeners.add(l); setTimeout(() => l.next(run('progress', l.q)), 20); return () => listeners.delete(l); }),
     };
     const gone = qs.get('hostbroken'); if (gone) delete store[gone];
     const line = {
@@ -2595,6 +2601,17 @@ async function check() {
       expect(note.includes(word) && note.includes('Codex') && writes1 === writes0 && !sent && uses === 0, at('an adapter that breaks the contract (' + q + ') is named in a notice, saves nothing, can’t send, and the claude.ai runtime goes unused (' + JSON.stringify({ note, writes: writes1 - writes0, sent, uses }) + ')'));
     }
     expect(await p.evaluate(() => window.__runtimeUses) === 0, at('on a host with its own adapter the page never asks the claude.ai runtime for anything'));
+    // Any call may throw, at once as well as later (hosts.md), and the page takes that as the call's failure: nothing
+    // escapes it uncaught, the saved answers still load, and a live line that throws says live updates stopped and
+    // offers Reconnect.
+    for (const k of ['watchProgress', 'leases', 'seenMarks', 'line.connect', 'can']) {
+      const T = await open('hostthrow=' + k); await T.waitForTimeout(2500);
+      const got = await T.evaluate(() => ({ calls: { ...(window.__hostCalls || {}) }, escaped: window.__escaped.slice(0, 3), bar: (document.querySelector('#sendbar') || {}).textContent || '',
+        upd: [...document.querySelectorAll('.upd:not([hidden])')].map(x => x.textContent).join(' | '), relive: !!document.querySelector('.upd:not([hidden]) [data-act="relive"]') }));
+      const live = k !== 'watchProgress' || (/Live updates stopped/.test(got.upd) && got.relive);
+      expect(got.calls[k] >= 1 && !got.escaped.length && got.calls.roundAnswers >= 1 && !/haven’t loaded yet/.test(got.bar) && live,
+        at('a ' + k + ' that throws at once is a failure the page handles: nothing escapes, the answers load' + (k === 'watchProgress' ? ', and live updates say they stopped, with Reconnect' : '') + ' (' + JSON.stringify(got) + ')'));
+    }
     // An adapter whose calls answer at once (a plain value, no promise), as hosts.md allows: saves, the edit records a
     // later save replaces, a reload, a send and its lease all work as with one that answers later.
     const d2 = cards.find(x => x !== c && pickable(x));
