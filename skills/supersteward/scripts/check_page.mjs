@@ -4172,7 +4172,8 @@ async function check() {
       });
     } else if (runFlow('r4-chooser')) skipped.add('one-pick card for a second answer that arrives');
   }
-  // P3: the bar's last action can be tapped over its whole 44 px, also at the screen's edge.
+  // P3: the bar's last action can be tapped over its whole 44 px, also at the screen's edge. A tap on its icon or label
+  // presses it too, so a point anywhere inside the button counts; anything else on top of it doesn't.
   await dbFlow('r4-edge', FRESH_SEED, async ({ open, at }) => {
     const cs = cards.filter(pickable).slice(0, 2); if (cs.length < 2) return skipped.add('two pickable cards for the bar’s tap areas');
     for (const w of [320, 390, 430]) {
@@ -4180,7 +4181,7 @@ async function check() {
       // This device is a phone: the rules for a finger, whatever the browser of the check says.
       await P.evaluate(() => { for (const sh of document.styleSheets) for (const r of [...sh.cssRules]) if (r.media && /pointer/.test(r.media.mediaText) && /coarse/.test(r.media.mediaText)) r.media.mediaText = 'all'; });
       await pickIn(P, cs[0], firstOf(cs[0])); await P.evaluate(() => { window.__failWrites = true; }); await P.waitForTimeout(1500);
-      const t = await P.evaluate(() => [...document.querySelectorAll('#sendbar .acts button')].filter(b => b.getClientRects().length).map(b => { const r = b.getBoundingClientRect(), x = r.left + r.width / 2; let n = 0; for (let y = Math.floor(r.top) - 30; y < r.bottom + 30; y++) if (y >= 0 && y < innerHeight && document.elementFromPoint(x, y) === b) n++; return [b.textContent, n]; }));
+      const t = await P.evaluate(() => [...document.querySelectorAll('#sendbar .acts button')].filter(b => b.getClientRects().length).map(b => { const r = b.getBoundingClientRect(), x = r.left + r.width / 2; let n = 0; for (let y = Math.floor(r.top) - 30; y < r.bottom + 30; y++) if (y >= 0 && y < innerHeight && b.contains(document.elementFromPoint(x, y))) n++; return [b.textContent, n]; }));
       expect(all(t, ([, n]) => n >= 44), at('P3: at ' + w + ' px each of the bar’s actions can be tapped over 44 px, none of it past the screen’s edge (' + JSON.stringify(t) + ')'));
     }
   });
