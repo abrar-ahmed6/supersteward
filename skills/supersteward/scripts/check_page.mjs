@@ -2272,17 +2272,22 @@ async function check() {
     await p.waitForTimeout(200);
     const facts = id => p.evaluate(id => Object.fromEntries([...document.querySelectorAll(`#view-work .w[data-id="${id}"] > details.more .facts > li`)].map(li => {
       const b = li.querySelector('button'), r = b && b.getBoundingClientRect();
-      return [li.querySelector('.k').textContent.trim(), { v: li.querySelector('.v').textContent.replace(/\s+/g, ' ').trim(), code: li.querySelector('.v code')?.textContent || '',
+      // Checks' facts are rows of their own (0.6, round 4): each by its label.
+      const ck = Object.fromEntries([...li.querySelectorAll('.ck > li')].map(r => [r.querySelector('.ck-k').textContent.trim(), r.querySelector('.ck-v').textContent.replace(/\s+/g, ' ').trim()]));
+      return [li.querySelector('.k').textContent.trim(), { v: li.querySelector('.v').textContent.replace(/\s+/g, ' ').trim(), ck, code: li.querySelector('.v code')?.textContent || '',
         btn: b ? { act: b.dataset.act || '', name: b.getAttribute('aria-label') || b.textContent.trim(), h: Math.round(r.height) } : null }];
     })), id);
     const c = await facts('c'), s = await facts('s'), n = await facts('n');
     const cm = c.Commit || {};
-    expect(cm.code === '4c1e9b2' && /Committed 2h ago/.test(cm.v), at('Details names the latest commit by its short id and its age (' + JSON.stringify(cm) + ')'));
+    // Its age as round 4 asked: "12m ago" within the hour, then a date and time, never "yesterday"; two hours ago is a date.
+    const twoAgo = new Date(work[0].git.lastCommit);
+    const cmWant = await p.evaluate(t => { const d = new Date(t); return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ', ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); }, twoAgo.getTime());
+    expect(cm.code === '4c1e9b2' && cm.v.includes('Committed ' + cmWant), at('Details names the latest commit by its short id and when it was made (' + JSON.stringify({ cm, want: cmWant }) + ')'));
     expect(cm.btn && cm.btn.act === 'copy-commit' && /^Copy/.test(cm.btn.name) && cm.btn.h >= 44, at('a Copy button, 44 px tall on a phone (' + JSON.stringify(cm.btn) + ')'));
     expect(!n.Commit, at('no head known, no commit row (' + JSON.stringify(Object.keys(n)) + ')'));
-    expect(/At the latest commit 4c1e9b2/.test((c.Checks || {}).v || '') && !/Revision/.test((c.Checks || {}).v || ''), at('checks at the latest commit say so (' + JSON.stringify(c.Checks) + ')'));
+    expect(((c.Checks || {}).ck || {}).Revision === 'At the latest commit 4c1e9b2', at('checks at the latest commit say so on their Revision row (' + JSON.stringify(c.Checks) + ')'));
     expect(/Checked at 9f3e2a1; branch has moved on/.test((s.Checks || {}).v || '') && !(s.Checks || {}).v.includes(older), at('a long run id reads short in Details (' + JSON.stringify(s.Checks) + ')'));
-    expect(/Revision release build/.test((n.Checks || {}).v || ''), at('a run named in words stays in words (' + JSON.stringify(n.Checks) + ')'));
+    expect(((n.Checks || {}).ck || {}).Revision === 'release build', at('a run named in words stays in words (' + JSON.stringify(n.Checks) + ')'));
     // Each property row carries its own icon: two rows with one glyph tell nothing apart.
     const twins = await p.evaluate(() => [...document.querySelectorAll('#view-work .w > details.more .facts')].flatMap(f => {
       const ids = [...f.querySelectorAll(':scope > li > .k use')].map(u => u.getAttribute('href'));
@@ -4211,6 +4216,9 @@ async function check() {
       for (const c of dc) {
         await openCard(P, c);
         await P.evaluate(s => document.querySelectorAll(s + ' details').forEach(x => { x.open = true; }), sel(c)); await P.waitForTimeout(120);
+        // Measured once the card has finished opening: 0.6's glide (180 ms) clips the card while its height moves, and
+        // Details slide in (0.6, round 8).
+        await P.waitForFunction(s => !document.querySelector('.dec[data-glide]') && !document.querySelector(s).getAnimations({ subtree: true }).some(a => a.playState === 'running'), sel(c), { timeout: 3000 }).catch(() => {});
         const caps = await P.evaluate(s => [...document.querySelectorAll(s + ' .tile')].map(t => [t.dataset.opt, t.querySelector('.cap .label')?.textContent ?? '']), sel(c));
         const short = caps.filter(([id, l]) => { const o = c.options.find(x => x.id === id); return o && o.label && l !== o.label; });
         expect(!short.length, at(w + `, card ${c.id}: each option's caption is its whole label` + (short.length ? ' (' + JSON.stringify(short) + ')' : '')));
@@ -4315,6 +4323,8 @@ async function check() {
         for (let i = 0, y = -1; i < 25; i++) { await P.waitForTimeout(150); const now = await P.evaluate(() => scrollY); if (now === y) break; y = now; }      // a smooth scroll ends
         const g = await P.evaluate(s => ({ card: document.querySelector(s).getBoundingClientRect().top, nav: document.querySelector('.nav').getBoundingClientRect().bottom, h: innerHeight }), sel(one));
         expect(g.card >= g.nav - 1 && g.card < g.h / 2, say('a card a link in What goes goes to starts below the tabs (' + JSON.stringify(g) + ')'));
+        // Taken back, so the checks after this one start, as before, with nothing ready to send.
+        await openCard(P, one); await pickIn(P, one, firstOf(one)); await P.waitForTimeout(1500);
       }
       await P.emulateMedia({ reducedMotion: 'reduce' }); await P.waitForTimeout(100);
       const still = await band();
@@ -4417,7 +4427,9 @@ async function check() {
       await P.setViewportSize({ width: w, height: 760 }); await P.goto(P.url().replace(/#.*$/, '') + '#review'); await P.waitForTimeout(300);
       await counts(r, k); await P.waitForTimeout(450);
       await P.evaluate(() => { const row = document.querySelector('.tabs'); row.scrollLeft = 0; row.querySelector('a').focus(); }); await P.waitForTimeout(200);
-      for (const key of ['Tab', 'Tab', 'Shift+Tab', 'Shift+Tab']) {
+      // Along the row and back: to the last tab and back to the first (two tabs since Insights went, round 4).
+      const nTabs = await P.evaluate(() => document.querySelectorAll('.tabs a').length);
+      for (const key of [...Array(nTabs - 1).fill('Tab'), ...Array(nTabs - 1).fill('Shift+Tab')]) {
         await P.keyboard.press(key); await P.waitForTimeout(450);
         const f = await P.evaluate(() => {
           const a = document.activeElement, row = document.querySelector('.tabs'); if (!row.contains(a)) return { away: a.tagName + '.' + a.className };
