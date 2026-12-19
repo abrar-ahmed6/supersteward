@@ -3459,6 +3459,26 @@ async function check() {
     const onC = await C.evaluate(() => [...document.querySelectorAll('#view-review > .dec h2.title .new')].filter(m => !m.hidden).length);
     expect(onC === 0, at('a device that keeps nothing of its own shows nothing as New that another device has seen (' + onC + ')'));
   });
+  // A chosen answer says so without colour: a tick and the word Selected on its row, nothing on the others. Screen
+  // readers hear where an option sits (Option 2 of 4) and how many to pick (Pick one, Pick any).
+  await dbFlow('x-selected', FRESH_SEED, async ({ open, at }) => {
+    if (!choiceCard) return skipped.add('a card with choices for Selected');
+    const P = await open(); await openCard(P, choiceCard);
+    const ch = choiceCard.choices[choiceCard.choices.length - 1];
+    await P.click(`${sel(choiceCard)} [data-act="choose"][data-choice="${ch.id}"]`); await P.waitForTimeout(300);
+    const rows = await P.evaluate(s => [...document.querySelectorAll(s + ' [data-act="choose"]')].map(b => {
+      const w = b.querySelector('.sel-w'), r = w && w.getBoundingClientRect();
+      return { on: b.getAttribute('aria-checked'), shown: !!r && r.width > 0 && getComputedStyle(w).visibility !== 'hidden' && +getComputedStyle(w).opacity > 0, word: w ? w.textContent.trim() : '', tick: !!(w && w.querySelector('svg')), name: b.textContent.includes('Selected') && w && w.getAttribute('aria-hidden') !== 'true' };
+    }), sel(choiceCard));
+    expect(rows.length && rows.every(r => (r.on === 'true') === r.shown) && rows.filter(r => r.shown).every(r => r.word === 'Selected' && r.tick) && !rows.some(r => r.name),
+      at('the chosen row alone shows a tick and Selected, kept out of its name (' + JSON.stringify(rows) + ')'));
+    const sets = await P.evaluate(() => [...document.querySelectorAll('#view-review :is([role="radiogroup"],[role="group"]):has(> [role="radio"], > [role="checkbox"], > .tile [role="radio"], > .tile [role="checkbox"])')].map(g => {
+      const bs = [...g.querySelectorAll('[role="radio"],[role="checkbox"]')], d = (g.getAttribute('aria-describedby') || '').split(' ').map(id => document.getElementById(id)?.textContent.trim() || '').join(' ').trim();
+      return { kind: g.getAttribute('role'), how: d, pos: bs.map(b => b.getAttribute('aria-posinset') + '/' + b.getAttribute('aria-setsize')).join(), want: bs.map((b, i) => (i + 1) + '/' + bs.length).join() };
+    }));
+    expect(sets.length && sets.every(g => g.pos === g.want), at('each option says where it sits: Option 2 of 4 (' + JSON.stringify(sets.map(g => g.pos)) + ')'));
+    expect(sets.length && sets.every(g => g.how === (g.kind === 'radiogroup' ? 'Pick one' : 'Pick any')), at('each group says how many to pick (' + JSON.stringify(sets.map(g => g.kind + ':' + g.how)) + ')'));
+  });
   // High contrast. Forced colours (Windows): what was drawn with tints and shadows (a pick, a button's edge, Send, a
   // toast) keeps a system-colour edge or fill, and a pick (Highlight fill) stays apart from focus (an outline).
   // Increase contrast (Mac): the quieter inks and hairlines get stronger. Status never rests on colour alone: the
