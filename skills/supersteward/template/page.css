@@ -3,10 +3,14 @@
    danger, info, violet) on tinted chips. One family of outline icons beside words, and one status glyph per state that
    fills as a thing moves along. Clay only on Send and Claude's mark.
    The scales (0.5.1). Type: 13 meta and chips, 14 tabs and buttons, 15 body and rows, 16 section headings and fields,
-   18 a decision, 28 a figure, 30 the title (28 on phones); nothing else, no half sizes. Space: 4, 8, 12, 16, 24, 32.
-   Radius (0.7): 6 chips, code and letter keys; 8 controls; 12 tiles, options, cards, lists and toasts; 16 Send and
-   panels; 24 the note box; full for pills and dots. Nested corners are concentric: the outer radius is the inner one
-   plus the gap between them (a 16 px tick 4 px inside a 12 px picture, a 24 px key 6 px inside a 12 px option).
+   18 a decision, 28 a figure, 30 the title (28 on phones); nothing else, no half sizes. Work (round 9) uses three:
+   15 the task titles, 14 Claude's words a reader reads (Summary, Where it stands, Next), 13 everything scanned, its
+   group headings and code included. Space: 4, 8, 12, 16, 24, 32.
+   Radius (round 9): 6 chips, code and letter keys; 8 controls; 12 tiles, options, cards and panels in the page; 16 what
+   floats (the bar, What goes, a message); 24 the note box (a capsule on one line); full for pills and dots. Nothing in
+   a view is rounder than a card but the note box and a touch option row. Nested corners are concentric: the outer
+   radius is the inner one plus the gap between them (a 16 px tick 4 px inside a 12 px picture, a key 6 px inside a
+   12 px option row, 10 px inside a 16 px one on touch). Drawn as continuous (squircle) corners where the browser can.
    One left edge (0.7): a card's or a row's status glyph hangs in its own 16 px column with an 8 px gap; everything else
    in it, icons included, starts on the title's words, 24 px in, phones too. An icon is centred in a box as tall as the
    line it leads. Inside a card, spacing separates things, never a divider. */
@@ -46,7 +50,7 @@
   --shadow-1:0 1px 2px rgba(0,0,0,.06),0 0 0 1px var(--line-soft),inset 0 1px 0 rgba(255,255,255,.7);
   --next-bg:linear-gradient(rgba(255,255,255,.4),rgba(255,255,255,0) 45%) #eef2f7;
   --shadow-next:0 0 0 1px rgba(23,43,77,.09),0 1px 1px rgba(23,43,77,.08),0 6px 16px -6px rgba(23,43,77,.16),inset 0 1px 0 #fff;
-  --r-chip:6px;--r:8px;--r-tile:12px;--r-field:16px;--r-note:24px;--r-full:999px;
+  --r-chip:6px;--r:8px;--r-tile:12px;--r-float:16px;--r-note:24px;--r-full:999px;
   --col:16px;--gap:8px;--gut:24px;
   --out:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 7h10v10M7 17 17 7'/%3E%3C/svg%3E");
   --sans:ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
@@ -54,6 +58,12 @@
   --mono:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono",monospace;
   /* Material 3's effects curve: no overshoot. Presses 100 ms, selection 150 ms, a chevron 160 ms, the tab pill 200 ms. */
   --ease:cubic-bezier(.31,.94,.34,1);
+}
+/* Apple's corners: a continuous curve (a squircle) where the browser draws one, at the same radii, so nested corners stay
+   concentric; a capsule or a circle stays round. */
+@supports (corner-shape:squircle){
+  *,::before,::after{corner-shape:squircle}
+  .field,.field .tools .ghost,.field .tools .icon,.tick,.tabs .n,.lb-nav,.toast-act::before{corner-shape:round}
 }
 :root[data-theme=light]{color-scheme:light}
 :root[data-theme=dark]{color-scheme:dark}
@@ -248,10 +258,11 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
    fills. On a row it sits 6 px in from the row's corner (10 px on touch), so the corners are concentric. */
 .key{flex:none;display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 4px;border-radius:var(--r-chip);background:var(--fill-2);color:var(--ink-2);font-size:13px;line-height:16px;font-weight:600;transition:background-color .15s var(--ease),color .15s var(--ease)}
 .tile[data-picked] .cap .key,.opt[aria-checked=true] > .key{background:var(--accent-ink);color:var(--page)}
-/* Choices, and None of these: one option to a row, its letter (or its glyph) on the left, its words beside it. */
+/* Choices, and None of these: one option to a row, its letter (or its glyph) on the left, its words beside it. The row's
+   corner is its key's plus the gap around the key (--in), so the two stay concentric on touch too. */
 .choices{display:flex;flex-direction:column;gap:8px;margin-top:16px}
 .choices,.verdicts,.claude,.dec-body > :is(.note,.changed,.elsewhere,.conflict){max-width:68ch}
-.btn.opt{justify-content:flex-start;align-items:flex-start;gap:8px;width:100%;height:auto;min-height:36px;padding:6px 12px 6px 6px;border-radius:var(--r-tile);background:transparent;box-shadow:inset 0 0 0 1px var(--line);font-size:15px;line-height:22px;text-align:left;white-space:normal}
+.btn.opt{--in:6px;justify-content:flex-start;align-items:flex-start;gap:8px;width:100%;height:auto;min-height:36px;padding:var(--in) 12px var(--in) var(--in);border-radius:calc(var(--r-chip) + var(--in));background:transparent;box-shadow:inset 0 0 0 1px var(--line);font-size:15px;line-height:22px;text-align:left;white-space:normal}
 .btn.opt:hover{background:var(--fill)}
 .btn.opt[aria-checked=true],.btn.opt[aria-pressed=true]{background:var(--sel-tint);color:var(--accent-ink);box-shadow:inset 0 0 0 2px var(--sel)}
 .opt > .key,.tile .cap .key{min-width:24px;height:24px}
@@ -260,7 +271,7 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 .opt[aria-pressed=true] > .key{background:var(--accent-ink);color:var(--page)}
 .opt[aria-pressed=true] > .key .g{color:var(--page);--g-on:var(--accent-ink)}
 .opt > .l{padding-top:1px}
-@media (pointer:coarse){.btn.opt{padding:10px 12px 10px 10px;border-radius:var(--r-field)}.tile .cap{padding-left:10px}}
+@media (pointer:coarse){.btn.opt{--in:10px}.tile .cap{padding-left:10px}}
 
 /* ---------- a decision: its glyph hangs in a column of its own; everything else starts on the title's words ---------- */
 .dec{padding:32px 0;border-top:1px solid var(--line-soft)}
@@ -446,7 +457,7 @@ details.more{margin:8px 0 0}
 .note-foot:has(.state:empty):has(.why:empty){min-height:0;margin:0}
 .tools .is-off{opacity:.45}
 .tools .is-off:hover{background:transparent;color:var(--ink-2)}
-.tidy{margin-top:8px;padding:12px 16px;border-radius:var(--r-field);background:var(--fill)}
+.tidy{margin-top:8px;padding:12px 16px;border-radius:var(--r-tile);background:var(--fill)}
 .tidy-text{margin:0 0 12px;font-size:15px;line-height:24px;white-space:pre-wrap}
 .tidy-text.is-wait{color:var(--ink-3);font-size:13px;line-height:18px}
 .tidy .row{display:flex;flex-wrap:wrap;gap:8px}
@@ -454,7 +465,7 @@ details.more{margin:8px 0 0}
 
 /* ---------- send: never over a decision (the page pads by its height, --bar-h) ---------- */
 .sendbar{position:fixed;left:0;right:0;bottom:0;z-index:20;padding:8px max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));pointer-events:none}
-.sendbar .inner{pointer-events:auto;display:flex;flex-wrap:wrap;align-items:center;gap:12px;max-width:720px;margin:0 auto;padding:8px 8px 8px 16px;background:var(--raised);border-radius:var(--r-field);box-shadow:var(--shadow),inset 0 0 0 1px var(--line)}
+.sendbar .inner{pointer-events:auto;display:flex;flex-wrap:wrap;align-items:center;gap:12px;max-width:720px;margin:0 auto;padding:8px 8px 8px 16px;background:var(--raised);border-radius:var(--r-float);box-shadow:var(--shadow),inset 0 0 0 1px var(--line)}
 .sendbar p{flex:1;display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);align-items:start;margin:0;color:var(--ink-2);font-size:13px;line-height:18px}
 .sendbar p > .g{height:18px}
 .sendbar p b{color:var(--ink);font-weight:600}
@@ -494,7 +505,7 @@ details.more{margin:8px 0 0}
 @media (hover:hover){#what:hover{color:var(--ink)}}
 /* The last row keeps its reach above the screen's edge and clear of Send below it; What goes keeps a 44 px reach. */
 @media (pointer:coarse){.sendbar p > .acts{margin:8px 0 4px}.sendbar .act{height:44px}#what{height:44px;margin:-8px 0 -12px}}
-.whatgoes{position:absolute;left:0;right:0;bottom:calc(100% + 8px);max-height:min(50vh,360px);overflow:auto;padding:12px 16px;background:var(--pop);border-radius:var(--r-field);box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft)}
+.whatgoes{position:absolute;left:0;right:0;bottom:calc(100% + 8px);max-height:min(50vh,360px);overflow:auto;padding:12px 16px;background:var(--pop);border-radius:var(--r-float);box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft)}
 .whatgoes ul{display:flex;flex-direction:column;gap:12px;margin:0;padding:0;list-style:none}
 .whatgoes li{display:flex;flex-direction:column}
 .whatgoes a{align-self:start;color:var(--ink);font-size:15px;line-height:22px;font-weight:500}
@@ -508,7 +519,7 @@ details.more{margin:8px 0 0}
    and where the work lives; chips only for what needs a look; Claude's words; Details ---------- */
 .group{margin-top:32px}
 .group:first-child{margin-top:0}
-.group h2{display:grid;grid-template-columns:var(--col) auto auto;justify-content:start;align-items:center;column-gap:var(--gap);margin:0;padding-bottom:8px;border-bottom:1px solid var(--line);font-size:16px;line-height:24px;font-weight:600;color:var(--ink)}
+.group h2{display:grid;grid-template-columns:var(--col) auto auto;justify-content:start;align-items:center;column-gap:var(--gap);margin:0;padding-bottom:8px;border-bottom:1px solid var(--line);font-size:13px;line-height:24px;font-weight:600;color:var(--ink)}
 .group h2 .n{color:var(--ink-3);font-weight:500;font-variant-numeric:tabular-nums}
 /* Each group's status on a label tinted by what it means, as the header's chips are. */
 .st-lbl{display:inline-flex;align-items:center;height:24px;padding:0 8px;border-radius:var(--r-chip);background:var(--tone-tint);color:var(--tone);font-size:13px;line-height:16px;font-weight:600}
@@ -538,7 +549,8 @@ details.more{margin:8px 0 0}
 .w-row{display:grid;grid-template-columns:16px minmax(0,1fr);column-gap:8px;align-items:start}
 .w-row > .i{width:16px;height:18px;color:var(--ink-3)}
 .w-lbl{margin:0;color:var(--ink-3);font-size:13px;line-height:18px;font-weight:500}
-.w-c > .md{margin-top:2px;color:var(--ink);font-size:15px}
+.w-c > .md,.w-note > .md{font-size:14px;line-height:22px}
+.w-c > .md{margin-top:2px;color:var(--ink)}
 .w-sum > .w-c > .md{color:var(--ink-2)}
 /* Where it stands (the owner's band, round 7): its icon and label on one solid strip in its status's text colour, the
    icon and words in the page's colour (4.5:1 or more, Light and Dark); its words under it in the ink at 500, from the
@@ -623,11 +635,11 @@ details.more{margin:8px 0 0}
    while the toast is held, still with Reduce Motion). ---------- */
 @property --p{syntax:"<percentage>";inherits:false;initial-value:100%}
 @keyframes drain{to{--p:0%}}
-.toast{position:fixed;left:50%;bottom:max(calc(var(--bar-h,0px) + var(--what-h,0px) + 16px),calc(env(safe-area-inset-bottom) + 16px));z-index:40;display:flex;align-items:center;gap:12px;width:max-content;max-width:min(92vw,460px);min-height:36px;padding:8px 16px;border-radius:var(--r-tile);background:var(--pop);color:var(--ink);font-size:15px;line-height:20px;box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft);opacity:0;visibility:hidden;transform:translate(-50%,8px);transition:opacity .14s var(--ease),transform .14s var(--ease),visibility 0s linear .14s;pointer-events:none}
+.toast{position:fixed;left:50%;bottom:max(calc(var(--bar-h,0px) + var(--what-h,0px) + 16px),calc(env(safe-area-inset-bottom) + 16px));z-index:40;display:flex;align-items:center;gap:12px;width:max-content;max-width:min(92vw,460px);min-height:36px;padding:8px 16px;border-radius:var(--r-float);background:var(--pop);color:var(--ink);font-size:15px;line-height:20px;box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft);opacity:0;visibility:hidden;transform:translate(-50%,8px);transition:opacity .14s var(--ease),transform .14s var(--ease),visibility 0s linear .14s;pointer-events:none}
 /* A message arrives over 0.32 s and leaves faster, over 0.14 s. */
 .toast.on{opacity:1;visibility:visible;transform:translate(-50%,0);transition:opacity .32s var(--ease),transform .32s var(--ease),visibility 0s}
 .toast.act{padding-right:0;pointer-events:auto}
-.toast-act{flex:none;align-self:stretch;display:inline-flex;align-items:center;gap:8px;min-height:36px;margin:-8px 0;padding:0 14px 0 12px;border:0;border-radius:0 var(--r-tile) var(--r-tile) 0;background:var(--fill-2);color:var(--ink);font-size:14px;line-height:20px;font-weight:500;transition:background-color .1s var(--ease)}
+.toast-act{flex:none;align-self:stretch;display:inline-flex;align-items:center;gap:8px;min-height:36px;margin:-8px 0;padding:0 14px 0 12px;border:0;border-radius:0 var(--r-float) var(--r-float) 0;background:var(--fill-2);color:var(--ink);font-size:14px;line-height:20px;font-weight:500;transition:background-color .1s var(--ease)}
 .toast-act::before{content:"";width:14px;height:14px;border-radius:50%;background:conic-gradient(currentColor var(--p),var(--line) 0);-webkit-mask:radial-gradient(closest-side,transparent 70%,#000 72%);mask:radial-gradient(closest-side,transparent 70%,#000 72%);animation:drain var(--t,8s) linear forwards}
 .toast:focus-within .toast-act::before{animation:none}
 @media (hover:hover){.toast:hover .toast-act::before{animation:none}}
@@ -681,6 +693,20 @@ details.more{margin:8px 0 0}
 .rail a[aria-current]{background:var(--fill-2);color:var(--ink);font-weight:500}
 .rail a > .g{flex:none;height:18px}
 
+/* A little more motion (the owner, round 8), none of it with Reduce Motion: a button sinks to .97 while pressed (an
+   option row, as wide as the card, only darkens); a picture lifts 1 px under the pointer, a pick's ring kept; Details
+   and a file list slide in from 4 px above. */
+@media (prefers-reduced-motion:no-preference){
+  .btn,.send,.sendbar .act,.lb-btn{transition-property:background-color,box-shadow,color,opacity,transform}
+  :is(.btn:not(.opt),.lb-btn,.sendbar .act):active:not(:disabled),.send:active:not([aria-disabled=true]){transform:scale(.97)}
+  .media{transition:box-shadow .15s var(--ease),border-color .15s var(--ease),transform .15s var(--ease)}
+  @media (hover:hover){
+    .media:hover{transform:translateY(-1px);box-shadow:0 6px 16px -8px rgba(0,0,0,.25)}
+    .tile[data-picked] .media:hover{box-shadow:0 0 0 2px var(--page),0 0 0 4px var(--sel),0 6px 16px -8px rgba(0,0,0,.25)}
+  }
+  @keyframes slide-in{from{opacity:0;transform:translateY(-4px)}}
+  details.more[open] > .more-body,details.files[open] > .kids{animation:slide-in .18s var(--ease)}
+}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 
 /* ---------- phones: the same gutter and hanging icons; a tighter frame; Send a footer of its own ---------- */

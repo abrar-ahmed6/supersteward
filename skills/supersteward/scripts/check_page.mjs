@@ -5207,7 +5207,8 @@ async function check() {
         await p.mouse.move(mb.x + mb.width / 2, mb.y + mb.height / 2); await p.waitForTimeout(300);
         const lift = await liftOf(media + ':hover');
         await p.mouse.move(5, 5);
-        // A picked picture keeps its ring under the pointer.
+        // A picked picture keeps its ring under the pointer (this throwaway page picks one first).
+        if (!still) { await p.click('[data-r9=press]'); await p.waitForTimeout(300); }
         const pk = '#view-review .tile[data-picked] .media';
         if (!still && await p.locator(pk).count()) {
           await p.locator(pk).first().scrollIntoViewIfNeeded(); const pb = await p.locator(pk).first().boundingBox();
