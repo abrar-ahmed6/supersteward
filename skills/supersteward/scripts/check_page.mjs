@@ -3476,8 +3476,12 @@ async function check() {
       return { ctl, over, nav: [...document.querySelectorAll('#viewer .lb-nav')].map(box), btn: [...document.querySelectorAll('#viewer .lb-btn')].filter(b => b.checkVisibility()).map(box), scrub: box(document.querySelector('#lb-scrub')), vw: innerWidth };
     });
     const showFilm = async P => { await openCard(P, vidCard); await P.click(`${tileSel(vidCard, vo)} [data-act="open"]`); await P.waitForTimeout(400); };
+    // The bigger controls leave the picture less room: it shrinks to fit, never cut off.
+    const fit = Q => Q.evaluate(() => { const s = document.querySelector('#viewer .lb-stage').getBoundingClientRect(), m = document.querySelector('#viewer .frame > *').getBoundingClientRect();
+      return { cut: Math.round(Math.max(0, s.top - m.top, m.bottom - s.bottom, s.left - m.left, m.right - s.right)), h: Math.round(m.height) }; });
     const P = await open(); await showFilm(P);
-    const a = await look(P);
+    const a = await look(P), f1 = await fit(P);
+    expect(f1.cut <= 1 && f1.h > 200, at('on a phone the film fits the room the controls leave, nothing of it cut off (' + JSON.stringify(f1) + ')'));
     expect(a.nav.length === 2 && a.nav.every(x => x.w >= 48 && x.h >= 48), at('on a phone the viewer’s arrows are 48 px (' + JSON.stringify(a.nav.map(x => [x.w, x.h])) + ')'));
     expect(a.scrub.h >= 44, at('on a phone the scrubber is a 44 px band (' + a.scrub.h + ' px)'));
     await P.setViewportSize({ width: 320, height: 640 }); await P.waitForTimeout(300);
@@ -3486,6 +3490,8 @@ async function check() {
     const off = b.ctl.filter(x => x.l < -0.5 || x.r > b.vw + 0.5).map(x => x.n), small = b.ctl.filter(x => x.h < 44 || x.w < 44).map(x => x.n + ' ' + x.w + 'x' + x.h);
     expect(!off.length && !b.over.length && !small.length, at('at 320 px every control in the film viewer is 44 px or more, on the screen and clear of the others (' + JSON.stringify({ off, over: b.over, small }) + ')'));
     expect(b.scrub.w >= 200, at('at 320 px the scrubber is wide enough to seek with (' + b.scrub.w + ' px)'));
+    const f2 = await fit(P);
+    expect(f2.cut <= 1 && f2.h > 120, at('at 320 px the film still fits, nothing of it cut off (' + JSON.stringify(f2) + ')'));
     const D = await open('', { width: 1280, height: 900 }); await showFilm(D);
     const d = await look(D);
     expect(d.btn.length > 5 && d.btn.every(x => x.h === 40) && d.nav.every(x => x.w === 44 && x.h === 44), at('with a mouse the viewer keeps its compact buttons (' + JSON.stringify({ h: [...new Set(d.btn.map(x => x.h))], nav: d.nav.map(x => x.w) }) + ')'));
