@@ -2515,6 +2515,80 @@ class Costs(Folder):
         r = self.rec()
         self.assertEqual((r['tokens'], r['tokensMissing']), (0, 0))
 
+    def test_k4_a_figure_that_cant_be_true_is_refused_where_it_is_logged(self):
+        """Not a number, infinity or below 0 is no reading: the command refuses it and leaves the files as they were."""
+        self.ok('work', self.dir, 'add', '--id', 'w1', '--title', 'A fix')
+        def files():
+            out = []
+            for n in ('costs.json', 'work.json'):
+                with open(os.path.join(self.dir, n), encoding='utf-8') as f:
+                    out.append(f.read())
+            return out
+        before = files()
+        for argv in (('cost', 'start', '--usage', 'nan'), ('cost', 'answered', '--usage', 'inf'), ('cost', 'answered', '--usage', '-1'),
+                     ('cost', 'usage', '--usage', 'nan'), ('cost', 'agent', '--name', 'a', '--tokens', '-5'),
+                     ('cost', 'agent', '--name', 'a', '--minutes', 'nan'), ('cost', 'agent', '--name', 'a', '--minutes', '-1'),
+                     ('work', 'update', '--id', 'w1', '--tokens', '-1'), ('work', 'update', '--id', 'w1', '--minutes', 'inf'),
+                     ('work', 'update', '--id', 'w1', '--context', 'nan'), ('work', 'update', '--id', 'w1', '--context', '-3')):
+            with self.subTest(argv=argv):
+                code, out = run(argv[0], self.dir, *argv[1:])
+                self.assertEqual(code, 2, out)
+        self.assertEqual(files(), before)
+        # 0 is a reading, and stays one.
+        self.ok('cost', self.dir, 'agent', '--name', 'cached', '--tokens', '0', '--minutes', '0')
+        self.ok('work', self.dir, 'update', '--id', 'w1', '--tokens', '0', '--minutes', '0', '--context', '0')
+
+    def test_k4_a_file_holding_figures_that_cant_be_true_shows_them_as_not_recorded(self):
+        """A costs.json or work.json edited by hand, or written before figures were checked, can hold NaN, Infinity or a
+        figure below 0. The page's data is JSON, which has no NaN: one would stop the whole page. Each is left out (not
+        recorded, never 0), and build and sync say which."""
+        nan, inf = float('nan'), float('inf')
+        with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+            json.dump({'weekly': {'percent': nan, 'at': '2026-12-18T09:30Z'},
+                       'rounds': [{'round': 'r1', 'title': 'Round 1', 'started': '2026-12-18T09:00Z', 'weeklyUsage': {'atStart': 10, 'atAnswer': inf},
+                                   'agents': [{'name': 'a', 'tokens': nan, 'minutes': inf}, {'name': 'b', 'tokens': -500, 'minutes': -3},
+                                              {'name': 'c', 'tokens': 500, 'minutes': 4}]}]}, f)
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'w1', 'title': 'A fix', 'status': 'working', 'tokens': nan, 'minutes': -5, 'context': inf}]}, f)
+
+        def strict(text):
+            return json.loads(text, parse_constant=lambda c: self.fail(f'{c} reached the page'))
+        code, out = run('sync', self.dir)
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.dir, 'out', 'progress.json'), encoding='utf-8') as f:
+            rec = strict(f.read())
+        r, w = rec['rounds'][0], rec['work'][0]
+        self.assertEqual((r['tokens'], r['tokensMissing'], r['agentMinutes'], r['usageStart'], r['usageEnd']), (500, 2, 4.0, 10, None))
+        self.assertEqual([sorted(set(a) & {'tokens', 'minutes'}) for a in r['agents']], [[], [], ['minutes', 'tokens']])
+        self.assertIsNone(rec['weekly'].get('percent'))
+        self.assertFalse({'tokens', 'minutes', 'context'} & set(w), w)
+        for said in ('costs.json', 'work.json', '"a"', '"b"', '"w1"', 'atAnswer', 'percent', 'not recorded'):
+            self.assertIn(said, out)
+        self.assertIn('Round 1 · 3 agents, 500 tokens (2 without a figure)', self.ok('cost', self.dir, 'show'))
+        if shutil.which('ffmpeg') and shutil.which('ffprobe'):
+            code, out = run('build', self.dir)
+            self.assertEqual(code, 0, out)
+            with open(os.path.join(self.dir, 'out', 'index.html'), encoding='utf-8') as f:
+                page = f.read()
+            data = strict(re.search(r'<script type="application/json" id="rv-data">(.*?)</script>', page, re.S).group(1))
+            self.assertEqual(data['progress']['rounds'][0]['usageEnd'], None)
+            self.assertEqual(out.count('agent "a": tokens'), 1, 'each warning is said once: ' + out)
+
+    def test_k4_nan_anywhere_else_in_the_page_data_stops_build_and_sync_by_name(self):
+        """JSON has no NaN or infinity, and one anywhere in the page's data would stop the page reading any of it: build
+        and sync refuse it and say where, whichever field it is in."""
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'w1', 'title': 'A fix', 'status': 'working', 'reopened': float('nan'),
+                                  'findings': {'found': float('inf'), 'fixed': 0}}]}, f)
+        for cmd in ('sync', 'build'):
+            if cmd == 'build' and not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+                continue
+            code, out = run(cmd, self.dir)
+            self.assertEqual(code, 1, out)
+            self.assertIn('work[0].reopened', out)
+            self.assertIn('work[0].findings.found', out)
+            self.assertFalse(os.path.exists(os.path.join(self.dir, 'out', 'progress.json')), out)
+
     # --- transcripts
     def test_k2_one_message_written_three_times_counts_once(self):
         u = used(inp=2, w1=1000, read=5000, out=100)
