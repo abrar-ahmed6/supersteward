@@ -15,7 +15,8 @@
 // colour (cards through Draft, Sent, Settled, Later and Changed since you answered; work rows and groups; the top line), Claude's words that
 // don't render as Markdown or that render anything unsafe (tags, script, a link other than https), the reviewer's notes
 // formatted, a missing card, a saved note cut short, decision text cut off (titles, captions, choices, folded rows, the
-// rail, the viewer's title: whole at any width, never "…"), or a broken
+// rail, What goes, an earlier round's rows, the viewer's title: whole at any width with a word longer than the screen,
+// never "…"), or a broken
 // flow: picking (one, many, choices, wordings; a radio group with one Tab stop and arrow keys, or a group of
 // checkboxes, by keyboard too, named by the option and never by its state, a second tap clearing it, nothing chosen
 // for the reviewer and no accept-all), None of these and Decide later (with Undo, under Claude's pick, beside the
@@ -3450,12 +3451,20 @@ async function check() {
     return [...new Set(out)];
   }, roots);
   await dbFlow('x-wrap', FRESH_SEED, async ({ open, serve, at }) => {
-    const WORD = 'CardListArrivalAnimationController', MORE = ' when the list is long, the window narrow and the words run on well past one line';
+    // WORD is one unbroken run longer than a 320 px phone is wide at any of the page's sizes, as a file name can be.
+    const WORD = 'CardListArrivalAnimationControllerSpringTransitionTiming', MORE = ' when the list is long, the window narrow and the words run on well past one line';
     let data; const d = scratchCopy();
     try {
       for (const h of DATA.history || []) {
         const f = join(d, 'rounds', h.id + '-answered.json'); if (!existsSync(f)) continue;
-        const r = JSON.parse(readFileSync(f, 'utf8')); r.title = (r.title || h.id) + ', with a name long enough to need a second line on a phone'; writeFileSync(f, JSON.stringify(r, null, 1));
+        const r = JSON.parse(readFileSync(f, 'utf8')); r.title = (r.title || h.id) + ', with a name long enough to need a second line on a phone';
+        // Its rows too: each card's title and the labels it was answered with.
+        for (const c of r.cards || []) if (typeof c.title === 'string') c.title += ' in ' + WORD;
+        for (const a of Object.values(r.answers || {})) {
+          if (a && a.card && typeof a.card.title === 'string') a.card.title += ' in ' + WORD;
+          for (const x of (a && Array.isArray(a.picked) ? a.picked : [])) if (x && typeof x.label === 'string') x.label += ' in ' + WORD;
+        }
+        writeFileSync(f, JSON.stringify(r, null, 1));
       }
       data = rebuildIn(d, r => r.cards.forEach((c, i) => {
         c.title = c.title.replace(/[.?]$/, '') + MORE + (i ? '' : ' in ' + WORD);
@@ -3488,10 +3497,19 @@ async function check() {
       say(w + ', folded', await cutIn(P, ['#view-review', '#rail']));
       await P.screenshot({ path: join(out, 'x-wrap-' + vp.width + '.png') }).catch(() => {});
       if (vp.width >= 1100) continue;
-      if (await P.locator('#view-review .history details.round').count()) {
+      if (!await P.locator('#view-review .history details.round').count()) skipped.add('an earlier round for whole rows');
+      else {
         await P.evaluate(() => document.querySelectorAll('#view-review .history details.round').forEach(x => { x.open = true; })); await P.waitForTimeout(150);
+        const long = await P.evaluate(w => [...document.querySelectorAll('#view-review .history .r-t, #view-review .history .r-a')].some(e => e.textContent.includes(w)), WORD);
+        expect(long, at(w + ': an earlier round’s rows carry the long word, so their wrapping is tested'));
         say(w + ', earlier rounds open', await cutIn(P, ['#view-review .history']));
       }
+      // What goes lists each card's whole title.
+      await P.click('#what', { timeout: 3000 }).catch(() => {}); await P.waitForTimeout(250);
+      const goes = await P.evaluate(() => { const b = document.getElementById('whatgoes'); return b && !b.hidden && b.getClientRects().length ? [...b.querySelectorAll('li a')].map(a => a.textContent) : null; });
+      expect(!!goes && mine.every(c => goes.includes(c.title)), at(w + ': What goes opens and lists each answered card’s whole title (' + JSON.stringify(goes && goes.slice(0, 3)) + ')'));
+      if (goes) say(w + ', What goes', await cutIn(P, ['#whatgoes']));
+      await P.keyboard.press('Escape'); await P.waitForTimeout(150);
       // Each card opened, with its Details open: the title, the options' captions, the choices, Claude's words, the code.
       for (const c of dc) {
         await openCard(P, c);
@@ -3509,6 +3527,9 @@ async function check() {
       const lt = await P.evaluate(() => document.querySelector('#viewer .lb-title b')?.textContent ?? '');
       expect(lt === mo.label, at(w + ': the viewer’s title is the option’s whole label (' + JSON.stringify(lt) + ')'));
       say(w + ', viewer', await cutIn(P, ['#viewer']));
+      const under = await P.evaluate(() => { const c = document.getElementById('lb-close')?.getBoundingClientRect(), t = document.querySelector('#viewer .lb-title'); if (!c || !t) return 'no title or Close';
+        const r = document.createRange(); r.selectNodeContents(t); return [...r.getClientRects()].some(q => q.width > 0.5 && q.right > c.left + 0.5 && q.bottom > c.top && q.top < c.bottom) ? 'runs under Close' : ''; });
+      expect(!under, at(w + ': the viewer’s title wraps clear of Close (' + under + ')'));
       await P.keyboard.press('Escape'); await P.waitForTimeout(200);
     }
   });
