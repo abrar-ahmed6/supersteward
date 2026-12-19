@@ -422,6 +422,9 @@
     return key ? '<button type="button" class="tm" data-act="exact" data-tm="' + esc(key) + '" data-rel="' + esc(lead + rel) + '" data-ex="' + esc(lead + ex) + '"' + (on ? ' data-on' : '') + '>'
       + (hid ? '<span class="vh">' + esc(hid) + '</span>' : '') + t + '</button>' : t;
   };
+  // A row whose value is a time that says its own word ("Ran Dec 4, 8:10 PM") hides the row's word from screen readers,
+  // so it is heard once.
+  const saysOwn = v => /^<button type="button" class="tm"[^>]*><span class="vh">/.test(v) ? ' aria-hidden="true"' : '';
   // A sent time inside a line of words: the line escaped, its time a stamp with the word before it ("Sent 4:05 PM").
   const timed = (text, ms, place) => {
     const w = sentWhen(ms), i = text.indexOf(w); if (i < 0) return esc(text);
@@ -3604,7 +3607,7 @@
          ['laptop', 'Where', str(ck.where)], [stale ? 'clock' : 'commit', 'Revision', revHtml], ['clock', 'Ran', ran ? stamp(ran, '', whenLong(ran), 'ck:' + x.id, 'Ran ') : ''],
         ['dashed', 'Not covered', str(ck.skipped)], ['out', 'Evidence', https(ck.url) ? '<a href="' + esc(ck.url) + '" target="_blank" rel="noopener">Open' + ICON.out + '</a>' : '']].filter(r => r[2]);
       props.push([ok ? 'check' : 'x', 'Checks', '<p class="ck-head" data-tone="' + (ok && !stale ? 'good' : ok ? 'warn' : 'bad') + '">' + esc(ok ? 'All ' + ck.run + ' checks passed' : passed + ' of ' + ck.run + ' checks passed') + (ok ? '' : '<span class="ck-fail"> · ' + (ck.run - passed) + ' failed</span>') + '</p>'
-        + (rows.length ? '<ul class="ck">' + rows.map(([i, k, v]) => '<li><span class="ck-k">' + ic(i) + k + '</span><span class="ck-v">' + v + '</span></li>').join('') + '</ul>' : ''), ok && !stale ? 'good' : ok ? 'warn' : 'bad']);
+        + (rows.length ? '<ul class="ck">' + rows.map(([i, k, v]) => '<li><span class="ck-k"' + saysOwn(v) + '>' + ic(i) + k + '</span><span class="ck-v">' + v + '</span></li>').join('') + '</ul>' : ''), ok && !stale ? 'good' : ok ? 'warn' : 'bad']);
     }
     const ev = x.evidence && typeof x.evidence === 'object' ? EVIDENCE[x.evidence.state] : null;
     if (ev) props.push([ev[0], 'Evidence', esc(ev[1]) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : ''), ev[2]]);
@@ -3615,7 +3618,7 @@
     if (upd && (!end || Math.abs(upd - end) > 60e3)) props.push(['clock', 'Updated', stamp(upd, '', whenLong(upd), 'upd:' + x.id, 'Updated ')]);
     const files = ch && Array.isArray(ch.list) ? ch.list.filter(f => f && typeof f.path === 'string') : [];
     const kinds = files.some(f => FILE_KINDS[f.status] || f.gone === true);       // a column of letters only when any is known
-    const inner = (props.length ? '<ul class="facts">' + props.map(([i, k, v, t]) => '<li' + (t ? ' data-tone="' + t + '"' : '') + '><span class="k">' + ic(i) + k + '</span><span class="v">' + v + '</span></li>').join('') + '</ul>' : '')
+    const inner = (props.length ? '<ul class="facts">' + props.map(([i, k, v, t]) => '<li' + (t ? ' data-tone="' + t + '"' : '') + '><span class="k"' + saysOwn(v) + '>' + ic(i) + k + '</span><span class="v">' + v + '</span></li>').join('') + '</ul>' : '')
       + codeLinks(x.code)
       + (files.length ? '<details class="files" data-id="' + esc(x.id) + '"' + (openFiles.has(x.id) ? ' open' : '') + '><summary>' + ic('file') + '<span>' + esc(plural(num(ch.files) || files.length, 'file') + ' changed') + whose('in ' + title) + '</span>' + ICON.chev + '</summary><ul class="kids">'
         + files.map(f => '<li>' + (kinds ? fileKind(f) : '') + '<span class="p">' + (https(f.url) ? '<a href="' + esc(f.url) + '" target="_blank" rel="noopener">' + pathHtml(f.path) + ICON.out + '</a>' : pathHtml(f.path)) + '</span>'

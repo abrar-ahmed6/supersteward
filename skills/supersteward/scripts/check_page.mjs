@@ -581,6 +581,7 @@ async function check() {
     const c = await browser.newContext(), K = Object.getPrototypeOf((await c.newPage()).keyboard), press = K.press;
     K.press = function (key, o) { return press.call(this, /^(Shift\+)?Tab$/.test(key) ? key.replace('Tab', 'Alt+Tab') : key, o); };
     await c.close();
+    console.log('In Safari’s engine every Tab is pressed as Option-Tab, so links are reached as in other browsers.');
   }
 
   const cards = DATA.cards;
@@ -2080,7 +2081,7 @@ async function check() {
           t.textContent = was;
           return { h0, h1, pad };
         });
-        if (trace) await browser.stopTracing(); else skipped.add('restyle count, which only Chromium can trace');
+        if (trace) await browser.stopTracing(); else chromiumOnly.add('phone-light: how much the page restyles when Send grows (tracing)');
         const counts = !trace ? [] : JSON.parse(readFileSync(tp, 'utf8')).traceEvents.filter(e => e.name === 'UpdateLayoutTree' && e.ph === 'X').map(e => (e.args && (e.args.elementCount ?? (e.args.endData || {}).elementCount)) || 0);
         const most = Math.max(0, ...counts), all = await p.evaluate(() => document.getElementsByTagName('*').length);
         if (grew) expect(grew.h1 > grew.h0 && Math.abs(grew.pad - (grew.h1 + 24)) <= 1 && (!trace || most <= 20), at(`when Send grows (${grew.h0} to ${grew.h1} px), Review pads by its new height (${grew.pad} px)` + (trace ? ` and the page restyles only what uses it (at most ${most} of ${all} elements at once)` : '')));
@@ -2297,9 +2298,10 @@ async function check() {
     })), id);
     const c = await facts('c'), s = await facts('s'), n = await facts('n');
     const cm = c.Commit || {};
-    // Its age as round 4 asked: "12m ago" within the hour, then a date and time, never "yesterday"; two hours ago is a date.
+    // Its age as round 4 asked: "12m ago" within the hour, then a date and time, never "yesterday"; two hours ago is a date,
+    // with its year when that isn't this one (two hours ago, just after New Year).
     const twoAgo = new Date(work[0].git.lastCommit);
-    const cmWant = await p.evaluate(t => { const d = new Date(t); return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ', ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); }, twoAgo.getTime());
+    const cmWant = await p.evaluate(t => { const d = new Date(t); return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) }) + ', ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); }, twoAgo.getTime());
     expect(cm.code === '4c1e9b2' && cm.v.includes('Committed ' + cmWant), at('Details names the latest commit by its short id and when it was made (' + JSON.stringify({ cm, want: cmWant }) + ')'));
     expect(cm.btn && cm.btn.act === 'copy-commit' && /^Copy/.test(cm.btn.name) && cm.btn.h >= 44, at('a Copy button, 44 px tall on a phone (' + JSON.stringify(cm.btn) + ')'));
     expect(!n.Commit, at('no head known, no commit row (' + JSON.stringify(Object.keys(n)) + ')'));
@@ -5326,6 +5328,36 @@ async function check() {
       return { name: (n.name && n.name.value) || '', description: (n.description && n.description.value) || '', invalid: String((prop('invalid') || {}).value ?? 'false') };
     } finally { await s.detach().catch(() => {}); }
   };
+  // A time in a row of Work's Details (Ran, Finished, Updated) is heard once: the button says "Ran Dec 4, 8:10 PM" on its
+  // own, so the row's word beside it isn't read again. Read from the accessibility tree, each row's words in order.
+  await dbFlow('x-times-heard', FRESH_SEED, async ({ open, at }) => {
+    if (!AX) return chromiumOnly.add('x-times-heard (the accessibility tree)');
+    const P = await open('', { width: 1280, height: 900 });
+    await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(400);
+    await P.evaluate(() => document.querySelectorAll('#view-work details.more').forEach(d => { d.open = true; })); await P.waitForTimeout(200);
+    const rows = await P.evaluate(() => [...document.querySelectorAll('#view-work .facts > li, #view-work .ck > li')].filter(li => li.querySelector('.tm .vh') && !li.querySelector('li')).map((li, i) => { li.dataset.xt = i; return { i, word: li.querySelector('.tm .vh').textContent.trim() }; }));
+    const cdp = await P.context().newCDPSession(P); await cdp.send('Accessibility.enable');
+    const words = async (id, seen = new Set()) => {      // what the row reads: each button by its name, each text outside one as it is
+      const { nodes } = await cdp.send('Accessibility.getChildAXNodes', { id }); let out = [];
+      for (const n of nodes) {
+        if (n.parentId !== id || seen.has(n.nodeId)) continue; seen.add(n.nodeId);
+        const role = n.role && n.role.value;
+        if (!n.ignored && role === 'button') { out.push(String(n.name?.value || '')); continue; }
+        if (!n.ignored && role === 'StaticText') { out.push(String(n.name?.value || '')); continue; }
+        if (role !== 'InlineTextBox') out = out.concat(await words(n.nodeId, seen));
+      }
+      return out;
+    };
+    const twice = [];
+    for (const r of rows) {
+      const { root } = await cdp.send('DOM.getDocument', { depth: 0 }), { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: `[data-xt="${r.i}"]` });
+      const li = (await cdp.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false })).nodes[0];
+      const heard = (await words(li.nodeId)).join(' ').replace(/\s+/g, ' ').trim(), n = heard.split(r.word).length - 1;
+      if (n !== 1) twice.push(heard);
+    }
+    await cdp.detach().catch(() => {});
+    expect(rows.length >= 3 && !twice.length, at('each time in Work’s Details is heard once, with its word (' + rows.length + ' rows' + (twice.length ? ': ' + JSON.stringify(twice.slice(0, 4)) : '') + ')'));
+  });
   // Every note field has a label you can see above it, which stays while you type, and a screen reader hears which
   // decision (and which option) it is for. A save that fails shows on the note whose words didn't save: its words kept,
   // Not saved beside a glyph, an edge of its own, marked invalid and described by why; the card's other notes, whose
