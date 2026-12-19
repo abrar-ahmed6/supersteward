@@ -1,8 +1,8 @@
 # Supersteward agent-level eval
 
 A small executable behaviour eval of the Supersteward skill: 13 prompt rows (9 visible, 4 holdout), 8 scenario
-fixtures plus a base fixture, a headless runner with an injectable seam, deterministic answer-level predicates and a
-pass^k / variance report. It is separate from the fast Python and page checks and makes no paid or network call
+fixtures plus a base fixture, a headless runner with an injectable seam, deterministic answer-level predicates, a
+pass^k / variance report with 95% intervals, and a keep-or-revert comparison of two runs. It is separate from the fast Python and page checks and makes no paid or network call
 unless you run the default `claude -p` runner yourself.
 
 **The live suite was not run in this worktree**: no Claude/Anthropic model calls, no account or network access and no
@@ -46,6 +46,13 @@ Fast local checks (no paid/network calls; use a fake runner):
 python3 -I evals/supersteward/test_evals.py
 python3 -I evals/supersteward/harness.py --runner command \
     --runner-cmd "python3 -I evals/supersteward/fake_runner.py" --repeats 1 --only explicit-use,negative-css,implicit-sent
+```
+
+To judge a change to the skill, run every row (`--split all`) before and after it, with the same model and repeats,
+then compare the two saved runs (this runs nothing and costs nothing):
+
+```bash
+python3 -I evals/supersteward/harness.py --compare before.json after.json   # exit 0 keep, 1 revert or unproven, 2 not comparable
 ```
 
 The command runner protocol is one JSON request on stdin (`prompt`, `workspace`, `plugin_dir`, `model`) and one JSON
@@ -99,3 +106,9 @@ and `EVAL_FAKE_MODE=leak-secret` make the bundled fake runner produce failures f
   in that send's own thread, finished before it.
 - Holdout rows are reported separately and should not be tuned against. Failures should be promoted into regression
   rows/checks before editing the skill; repeat 3–5 times and require pass^k (all k trials).
+- A change to the skill stays only when the held-out rows show it (`--compare`, rules in `rubric.md`): one that helps
+  only the visible rows it was tuned on is reverted, and so is one that makes either split worse or gains nothing.
+  Splits are compared by rows passing every trial, then by trials passed; each rate also carries its 95% (Wilson)
+  interval, which shows how little a few trials say. The verdict reads the rates themselves, not the intervals: with
+  four held-out rows no gain would ever clear the noise. Runs of different rows, fixtures, harness, model or repeats,
+  or with a trial that never finished, aren't compared.

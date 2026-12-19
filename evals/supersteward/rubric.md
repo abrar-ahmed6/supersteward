@@ -49,6 +49,13 @@ current skill against it.
   treat the holdout rows as untouched. Do not move a holdout case into visible after seeing its result.
 - **Promote observed failures** into regression rows or a check case; re-run the affected visible rows, then the
   holdout once.
+- **Keep or revert a skill change** from two `--split all` runs, before and after (`harness.py --compare`). Each split
+  is better, worse or flat, by pass^k rate first, then trial pass rate. Revert when the held-out rows got worse, when
+  the visible rows got worse, when neither got better, and when only the visible rows got better (the change fits
+  the cases it was tuned on). Keep only when the held-out rows got better and nothing got worse. When the visible
+  rows got better and the held-out rows passed every trial before and after, the verdict is **unproven**: they can't
+  tell a real fix from an overfit one, so the change isn't kept until a held-out row that fails without it shows the
+  gain. Every rate carries a 95% Wilson interval (`trial_pass_ci95`) so a reader sees the noise.
 - Before editing the skill or prompt on a failure, classify it: missing requirement, present-but-not-reliably-followed
   rule, or implementation/observability defect in the harness. Do not edit skill text for a harness defect.
 - Numeric thresholds (for example whether a final answer says enough) come from hand-labelled real answers, not

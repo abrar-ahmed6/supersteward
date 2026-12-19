@@ -9,6 +9,7 @@ pass --runner-cmd and never make a paid or network call.
 Usage:
   python3 -I evals/supersteward/harness.py [--repeats 3] [--split all|visible|holdout] [--model MODEL]
       [--runner claude|command] [--runner-cmd CMD] [--only id,id] [--out FILE]
+  python3 -I evals/supersteward/harness.py --compare BEFORE.json AFTER.json   (keep or revert a skill change)
 
 Layout:
   evals/supersteward/prompts.jsonl    the 13 prompt rows (9 visible, 4 holdout)
@@ -36,7 +37,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 PROMPTS_PATH = os.path.join(HERE, 'prompts.jsonl')
 FIXTURES = os.path.join(HERE, 'fixtures')
 RESULTS = os.path.join(HERE, 'results')
-HARNESS_VERSION = '1.1'   # 1.1: failed runs are never graded; settling is judged send by send
+HARNESS_VERSION = '1.2'   # 1.1: failed runs are never graded; settling is judged send by send. 1.2: 95% intervals
 ALLOWLIST = ('supersteward/', 'out/', 'rounds/')
 TIMEOUT = 300
 
@@ -817,6 +818,17 @@ def run_trial(row, runner, model=None, timeout=TIMEOUT):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def wilson(passed, n, z=1.96):
+    """The 95% Wilson interval of a pass rate: a few trials say little, and this says how little."""
+    if not n:
+        return None
+    p = passed / n
+    d = 1 + z * z / n
+    mid = (p + z * z / (2 * n)) / d
+    half = z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5) / d
+    return [round(max(0.0, mid - half), 4), round(min(1.0, mid + half), 4)]
+
+
 def variance(xs):
     if not xs:
         return None
@@ -838,6 +850,7 @@ def group_summary(trials):
         'trials': len(trials),
         'passed_trials': int(sum(flags)),
         'trial_pass_rate': round(rate, 4),
+        'trial_pass_ci95': wilson(int(sum(flags)), len(flags)),
         'pass_k_rate': round(sum(1 for v in by_row.values() if all(v)) / len(by_row), 4),
         'trial_variance': round(variance(flags), 6),
         'row_rate_variance': round(variance(row_rates), 6),
@@ -896,6 +909,68 @@ def build_report(rows, trials, repeats, runner_label, model, split):
             'trials': trials}
 
 
+SAME_RUN = ('harness_version', 'prompt_version', 'fixtures_sha256', 'model', 'repeats', 'split')
+
+
+def split_change(before, after):
+    """better, worse or flat, by rows passing every trial first, then by trials passed."""
+    a = (after['pass_k_rate'], after['trial_pass_rate'])
+    b = (before['pass_k_rate'], before['trial_pass_rate'])
+    return 'better' if a > b else 'worse' if a < b else 'flat'
+
+
+def compare_reports(before, after):
+    """Whether a change to the skill stays: two runs of the same rows, fixtures, harness, model and repeats, before
+    and after it. Kept only when the held-out rows show the gain and nothing got worse; a change that helps only the
+    visible rows it was tuned on is reverted (rubric.md)."""
+    mb, ma = before.get('metadata') or {}, after.get('metadata') or {}
+    for k in SAME_RUN:
+        if mb.get(k) != ma.get(k):
+            raise EvalError(f'the two runs differ in {k}: compare runs of the same cases, harness, model and repeats')
+    if mb.get('split') != 'all':
+        raise EvalError('compare needs runs of every row (--split all): the held-out rows are the evidence')
+    if mb.get('skill_sha256') == ma.get('skill_sha256'):
+        raise EvalError('the skill is the same in both runs: there is no change to judge')
+    rows_of = lambda r: sorted((t.get('row_id'), t.get('split')) for t in r.get('trials') or [])
+    if rows_of(before) != rows_of(after):
+        raise EvalError('the two runs did not run the same rows in the same splits')
+    for label, r in (('before', before), ('after', after)):
+        if any(f.get('check') == 'runner' for t in r.get('trials') or [] for f in t.get('failed') or []):
+            raise EvalError(f'the {label} run has trials that never finished: run it again before comparing')
+    sb, sa = (before.get('summary') or {}).get('by_split') or {}, (after.get('summary') or {}).get('by_split') or {}
+    if not all(k in sb and k in sa for k in ('visible', 'holdout')):
+        raise EvalError('compare needs visible and held-out rows in both runs')
+    out = {}
+    for k in ('visible', 'holdout'):
+        out[k] = {'change': split_change(sb[k], sa[k]),
+                  'before': {x: sb[k].get(x) for x in ('pass_k_rate', 'trial_pass_rate', 'trial_pass_ci95')},
+                  'after': {x: sa[k].get(x) for x in ('pass_k_rate', 'trial_pass_rate', 'trial_pass_ci95')}}
+    vis, hold = out['visible']['change'], out['holdout']['change']
+    if hold == 'worse':
+        verdict, why = 'revert', 'the held-out rows got worse'
+    elif vis == 'worse':
+        verdict, why = 'revert', 'the visible rows got worse'
+    elif hold == 'better':
+        verdict, why = 'keep', 'the held-out rows got better and nothing got worse'
+    elif vis == 'flat':
+        verdict, why = 'revert', 'no gain on either split'
+    elif sb['holdout']['pass_k_rate'] == 1.0:
+        verdict, why = 'unproven', ('the held-out rows passed before and after, so they cannot tell a real fix from one '
+                                    'that fits only the visible rows: add a held-out row that fails without the change')
+    else:
+        verdict, why = 'revert', 'it helps only the visible rows it was tuned on; the held-out rows stayed flat'
+    return {'verdict': verdict, 'why': why, **out}
+
+
+def print_compare(c):
+    print(f"Verdict: {c['verdict']}: {c['why']}")
+    for k in ('visible', 'holdout'):
+        b, a = c[k]['before'], c[k]['after']
+        ci = lambda g: f" (95% {g['trial_pass_ci95'][0]:.2f}-{g['trial_pass_ci95'][1]:.2f})" if g.get('trial_pass_ci95') else ''
+        print(f"  {k:8s} {c[k]['change']:6s} pass^k {b['pass_k_rate']:.2f} -> {a['pass_k_rate']:.2f}, "
+              f"trial-rate {b['trial_pass_rate']:.2f}{ci(b)} -> {a['trial_pass_rate']:.2f}{ci(a)}")
+
+
 def run_eval(rows, runner, repeats=3, runner_label='callable', model=None, split='all', out_path=None, timeout=TIMEOUT, quiet=False):
     if repeats < 1:
         raise EvalError('--repeats must be 1 or more (3 to 5 recommended)')
@@ -935,8 +1010,9 @@ def print_summary(report):
     print(f"skill {md['skill_version']} ({md['skill_sha256'][:12]}) · prompts {md['prompt_version'][:12]} · fixtures {md['fixtures_sha256'][:12]} · judge used: {md['judge']['used']}")
     for label, g in [('all', s['overall'])] + [(f'split:{k}', v) for k, v in s['by_split'].items()] + [(f'stratum:{k}', v) for k, v in s['by_stratum'].items()]:
         if g:
+            lo, hi = g['trial_pass_ci95']
             print(f"  {label:24s} rows {g['rows']:2d} trials {g['trials']:2d} pass {g['passed_trials']:2d} "
-                  f"pass^k {g['pass_k_rate']:.2f} trial-rate {g['trial_pass_rate']:.2f} variance {g['trial_variance']:.3f}")
+                  f"pass^k {g['pass_k_rate']:.2f} trial-rate {g['trial_pass_rate']:.2f} (95% {lo:.2f}-{hi:.2f}) variance {g['trial_variance']:.3f}")
     for r in s['rows']:
         status = 'PASS' if r['pass_k'] else 'FAIL'
         print(f"  [{status}] {r['row_id']} ({r['split']}/{r['kind']}): {r['passed']}/{r['trials']}" +
@@ -954,8 +1030,20 @@ def main(argv=None):
     ap.add_argument('--out', default=None, help='results JSON path (default: evals/supersteward/results/; "-" prints JSON)')
     ap.add_argument('--claude-arg', action='append', default=[], help='extra argument passed to claude -p (repeatable)')
     ap.add_argument('--timeout', type=int, default=TIMEOUT, help='seconds per trial (default 300)')
+    ap.add_argument('--compare', nargs=2, metavar=('BEFORE', 'AFTER'),
+                    help='judge a skill change from two saved runs (exit 0 keep, 1 revert or unproven); runs nothing')
     a = ap.parse_args(argv)
     try:
+        if a.compare:
+            runs = []
+            for path in a.compare:
+                r = read_json(path)
+                if not isinstance(r, dict):
+                    raise EvalError(f'not a saved run: {os.path.basename(path)}')
+                runs.append(r)
+            c = compare_reports(*runs)
+            print_compare(c)
+            sys.exit(0 if c['verdict'] == 'keep' else 1)
         rows = load_prompts()
         if a.only:
             wanted = [x.strip() for x in a.only.split(',') if x.strip()]
