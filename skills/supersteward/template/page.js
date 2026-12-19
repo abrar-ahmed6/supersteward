@@ -766,11 +766,12 @@
   };
 
   // One film plays at a time, so a phone isn't decoding three at once: the one the reviewer pointed at or tapped, else
-  // the first that is mostly on screen. Never with Reduce Motion, and never while the page is hidden.
+  // the first that is mostly on screen. Never with Reduce Motion, and never while the page is hidden. Reduce Motion is
+  // followed as it changes, without a reload: turned on, the film stops; turned off, the one in view plays again.
   let io = null, chosen = null;
   const seen = new Set();
   const playOne = () => {
-    const films = $$('#view-review video'), live = document.visibilityState === 'visible' && !cur;
+    const films = $$('#view-review video'), live = document.visibilityState === 'visible' && !cur && !reduce.matches;
     const pick = live ? (seen.has(chosen) ? chosen : films.find(v => seen.has(v)) || null) : null;
     films.forEach(v => { if (v === pick) v.play().catch(() => {}); else if (!v.paused) v.pause(); });
   };
@@ -780,6 +781,7 @@
     io = new IntersectionObserver(es => { es.forEach(e => { if (e.isIntersecting && e.intersectionRatio >= 0.6) seen.add(e.target); else seen.delete(e.target); }); playOne(); }, { threshold: [0, 0.6, 1] });
     $$('#view-review video').forEach(v => io.observe(v));
   };
+  reduce.addEventListener('change', watchVideos);
   const choose = el => { const v = el.closest('.tile')?.querySelector('video'); if (v && v !== chosen) { chosen = v; playOne(); } };
   document.addEventListener('pointerover', ev => { if (ev.pointerType === 'mouse' && ev.target.closest?.('.tile .media')) choose(ev.target); });
   document.addEventListener('visibilitychange', () => {
@@ -2626,7 +2628,7 @@
   const lb = $('#viewer'), stage = $('.lb-stage', lb), frame = $('.frame', lb);
   const lbTitle = $('.lb-title b', lb), lbCount = $('.lb-title span', lb), lbPick = $('#lb-pick'), lbNote = $('#lb-note'), lbVid = $('.lb-vid', lb);
   const playBtn = $('#lb-play'), scrub = $('#lb-scrub'), timeEl = $('.lb-vid .t', lb);
-  let cur = null, opener = null, z = { s: 1, x: 0, y: 0 }, mediaEl = null, raf = 0;
+  let cur = null, opener = null, z = { s: 1, x: 0, y: 0 }, mediaEl = null, raf = 0, held = null;
   const apply = () => { frame.style.transform = 'translate(' + z.x + 'px,' + z.y + 'px) scale(' + z.s + ')'; stage.classList.toggle('zoomed', z.s > 1.01); };
   const clampPan = () => {
     if (!mediaEl) return;
@@ -2661,9 +2663,9 @@
     const c = cur.c, list = media(c), i = list.findIndex(o => o.id === cur.opt), o = list[i];
     z = { s: 1, x: 0, y: 0 }; apply();
     frame.innerHTML = o.type === 'video'
-      ? '<video src="' + esc(o.src) + '" poster="' + esc(o.poster) + '" playsinline muted loop' + (reduce.matches ? '' : ' autoplay') + '></video>'
+      ? '<video src="' + esc(o.src) + '" poster="' + esc(o.poster) + '" playsinline muted loop></video>'
       : '<img src="' + esc(o.src) + '" alt="' + esc(o.label) + '" draggable="false">';
-    mediaEl = frame.firstElementChild;
+    mediaEl = frame.firstElementChild; held = null;
     lbTitle.textContent = (o.label || c.title);
     lbCount.textContent = c.title + (list.length > 1 ? ' · ' + (i + 1) + ' of ' + list.length : '');
     $('.lb-nav.prev', lb).hidden = $('.lb-nav.next', lb).hidden = list.length < 2;
@@ -2677,9 +2679,18 @@
       v.addEventListener('pause', () => { if (v === mediaEl) sayWhere('Paused at '); });
       v.addEventListener('play', () => { if (v === mediaEl) scrub.setAttribute('aria-valuetext', 'Playing, ' + secs(v.duration || 0) + ' long'); });
       for (const e of ['loadedmetadata', 'seeked']) v.addEventListener(e, () => { if (v === mediaEl && v.paused) sayWhere(null); });
+      if (reduce.matches) held = v; else v.play().catch(() => {});
     }
     syncViewer();
   };
+  // A film in the viewer plays as it opens, unless Reduce Motion is on, and follows the setting as it changes: turned
+  // on, a playing film stops; turned off, a film the setting stopped or kept from starting plays, unless the reviewer
+  // has played, paused, stepped or scrubbed it since.
+  reduce.addEventListener('change', () => {
+    if (mediaEl?.tagName !== 'VIDEO') return;
+    if (reduce.matches) { if (!mediaEl.paused) { held = mediaEl; mediaEl.pause(); } }
+    else if (held === mediaEl) { held = null; mediaEl.play().catch(() => {}); }
+  });
   const step = d => { const list = media(cur.c), n = list.length; if (n < 2) return; const i = list.findIndex(o => o.id === cur.opt); cur.opt = list[(i + d + n) % n].id; show(); };
   // It opens a card's media by the card's key, or what a piece of work shows (c, from showOf), held as it was when opened.
   const openViewer = (id, opt, from, c = itemsById.get(id)) => {
@@ -2720,8 +2731,8 @@
     }
     grow(ta); t.scrollIntoView({ block: 'center', behavior: reduce.matches ? 'auto' : 'smooth' }); ta.focus({ preventScroll: true });
   });
-  playBtn.addEventListener('click', () => { if (mediaEl?.tagName === 'VIDEO') mediaEl.paused ? mediaEl.play().catch(() => {}) : mediaEl.pause(); });
-  scrub.addEventListener('input', () => { if (mediaEl?.tagName === 'VIDEO' && mediaEl.duration) { mediaEl.pause(); mediaEl.currentTime = scrub.value / 1000 * mediaEl.duration; sayWhere(null); } });
+  playBtn.addEventListener('click', () => { held = null; if (mediaEl?.tagName === 'VIDEO') mediaEl.paused ? mediaEl.play().catch(() => {}) : mediaEl.pause(); });
+  scrub.addEventListener('input', () => { held = null; if (mediaEl?.tagName === 'VIDEO' && mediaEl.duration) { mediaEl.pause(); mediaEl.currentTime = scrub.value / 1000 * mediaEl.duration; sayWhere(null); } });
   lb.addEventListener('click', ev => {
     const st = ev.target.closest('[data-step]'); if (st) return frameStep(+st.dataset.step);
     const b = ev.target.closest('[data-rate]'); if (!b || mediaEl?.tagName !== 'VIDEO') return; mediaEl.playbackRate = +b.dataset.rate; $$('#viewer [data-rate]').forEach(x => x.setAttribute('aria-pressed', x === b));
@@ -2729,7 +2740,7 @@
   const frameStep = d => {
     if (mediaEl?.tagName !== 'VIDEO') return;
     const o = cur && cur.c.options.find(x => x.id === cur.opt), fps = num(o?.fps) || 30;
-    mediaEl.pause(); mediaEl.currentTime = Math.max(0, Math.min(mediaEl.duration || 0, mediaEl.currentTime + d / fps));
+    held = null; mediaEl.pause(); mediaEl.currentTime = Math.max(0, Math.min(mediaEl.duration || 0, mediaEl.currentTime + d / fps));
     sayWhere();
   };
   document.addEventListener('keydown', ev => {
