@@ -1696,6 +1696,48 @@
     const o = box.dataset.opt && c.options.find(x => x.id === box.dataset.opt);
     return c.title + (o && o.label ? ', ' + o.label : '');
   };
+  // What Improve changed, word by word, shown before the reviewer takes it. The words the note and the rewrite share, in
+  // order (the longest such run), stay as written; each stretch between them is one change, the words it removes
+  // before the words it adds. Words keep their punctuation; the rewrite keeps its own spacing and line breaks. Past a
+  // million pairs of words (a very long note) it marks nothing, and says so.
+  const wordDiff = (from, to) => {
+    const A = from.match(/\S+/g) || [], B = [...to.matchAll(/(\s*)(\S+)/g)].map(m => [m[1], m[2]]);
+    let p = 0, q = 0;
+    while (p < A.length && p < B.length && A[p] === B[p][1]) p++;
+    while (q < A.length - p && q < B.length - p && A[A.length - 1 - q] === B[B.length - 1 - q][1]) q++;
+    const a = A.slice(p, A.length - q), b = B.slice(p, B.length - q), n = a.length, m = b.length, w = m + 1;
+    if (n * m > 1e6) return null;
+    const L = new Uint32Array((n + 1) * w);      // L[i * w + j]: words a[i..] and b[j..] share, in order
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i * w + j] = a[i] === b[j][1] ? L[(i + 1) * w + j + 1] + 1 : Math.max(L[(i + 1) * w + j], L[i * w + j + 1]);
+    const segs = [], same = x => { const l = segs[segs.length - 1]; if (l && l.same) l.same.push(x); else segs.push({ same: [x] }); };
+    const change = () => { let l = segs[segs.length - 1]; if (!l || l.same) segs.push(l = { del: [], ins: [] }); return l; };
+    B.slice(0, p).forEach(same);
+    for (let i = 0, j = 0; i < n || j < m;) {
+      if (i < n && j < m && a[i] === b[j][1]) { same(b[j]); i++; j++; }
+      else if (j < m && (i === n || L[i * w + j + 1] >= L[(i + 1) * w + j])) { change().ins.push(b[j]); j++; }
+      else { change().del.push(a[i]); i++; }
+    }
+    B.slice(B.length - q).forEach(same);
+    return segs;
+  };
+  // The rewrite with its changes: removed words struck through, added words underlined, each named to a screen reader;
+  // above it, how many changes and a key in words, and the same as one sentence.
+  const diffHtml = segs => {
+    let h = '';
+    for (const x of segs) {
+      if (x.same) { x.same.forEach(([ws, wd]) => { h += (h ? ws || ' ' : '') + esc(wd); }); continue; }
+      if (x.del.length) h += (h ? ' ' : '') + '<del><span class="vh">Removed: </span>' + esc(x.del.join(' ')) + '</del>';
+      if (x.ins.length) h += (h ? x.ins[0][0] || ' ' : '') + '<ins><span class="vh">Added: </span>' + x.ins.map(([ws, wd], k) => (k ? ws || ' ' : '') + esc(wd)).join('') + '</ins>';
+    }
+    return h;
+  };
+  const diffSum = segs => {
+    if (!segs) return ['Too long to mark each change: the rewrite is below.', ''];
+    const ch = segs.filter(x => !x.same), rm = ch.reduce((n, x) => n + x.del.length, 0), ad = ch.reduce((n, x) => n + x.ins.length, 0);
+    if (!ch.length) return ['No changes to the words.', ''];
+    const said = plural(ch.length, 'change') + ': ' + [rm ? plural(rm, 'word') + ' removed' : '', ad ? (rm ? ad : plural(ad, 'word')) + ' added' : ''].filter(Boolean).join(', ') + '.';
+    return [said, '<span aria-hidden="true">' + plural(ch.length, 'change') + '</span>' + (rm ? '<span class="k-del" aria-hidden="true">Removed</span>' : '') + (ad ? '<span class="k-ins" aria-hidden="true">Added</span>' : '')];
+  };
   const tidy = async (box, focusIn) => {
     if (!sample || sampleState !== 'on' || runs.has(box) || !canEdit(box.dataset.item)) return;
     const ta = $('textarea', box), panel = $('.tidy', box), note = ta.value.trim(); if (!note) return;
@@ -1726,7 +1768,12 @@
       if (res && res.truncated) { runs.delete(box); failWith('The rewrite was cut short. Your note is unchanged.', true); syncTools(box); return; }
       run.text = String((res && res.text) || '').trim(); run.done = true;
       if (!run.text) { runs.delete(box); failWith('Claude sent back no rewrite. Your note is unchanged.', true); syncTools(box); return; }
-      out.classList.remove('is-wait'); out.textContent = run.text;
+      // Done: the changes, marked, replace the streamed words (no longer read out as they change), and how many is said once.
+      const segs = wordDiff(note, run.text), [said, legend] = diffSum(segs);
+      out.classList.remove('is-wait'); out.removeAttribute('aria-live');
+      if (segs) out.innerHTML = diffHtml(segs); else out.textContent = run.text;
+      out.insertAdjacentHTML('beforebegin', '<p class="tidy-sum">' + (legend ? legend + '<span class="vh">' + esc(said) + '</span>' : esc(said)) + '</p>');
+      say('Rewrite ready. ' + said);
       $('[data-act="tidy-use"]', panel).disabled = !run.text;
     } catch (e) {
       clearTimeout(timer);

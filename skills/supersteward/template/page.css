@@ -431,6 +431,11 @@ details.more{margin:8px 0 0}
 .tidy-text.is-wait{color:var(--ink-3);font-size:13px;line-height:18px}
 .tidy .row{display:flex;flex-wrap:wrap;gap:8px}
 .tidy-msg{margin:0;color:var(--ink-2);font-size:13px;line-height:18px}
+/* Improve's changes: removed words struck through in the danger colour, added words underlined in ink, so colour is
+   never alone; above them, how many changes and a key drawn the same way. */
+.tidy-sum{display:flex;flex-wrap:wrap;gap:4px 12px;margin:0 0 8px;color:var(--ink-2);font-size:13px;line-height:18px}
+.tidy-text del,.tidy-sum .k-del{color:var(--bad);text-decoration:line-through;text-decoration-thickness:1px}
+.tidy-text ins,.tidy-sum .k-ins{color:var(--ink);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
 
 /* ---------- send: never over a decision (the page pads by its height, --bar-h) ---------- */
 .sendbar{position:fixed;left:0;right:0;bottom:0;z-index:20;padding:8px max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));pointer-events:none}

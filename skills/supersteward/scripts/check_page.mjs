@@ -3902,6 +3902,8 @@ async function check() {
       }, box);
     };
     const d = await improve();
+    for (const scheme of ['light', 'dark']) { await P.emulateMedia({ colorScheme: scheme }); await P.locator(`${box} .tidy`).screenshot({ path: join(out, 'x-improve-' + scheme + '.png') }).catch(() => {}); }
+    await P.emulateMedia({ colorScheme: null });
     expect(d.now === theirs, at('the rewrite reads as Claude wrote it, once the removed words are left out (' + JSON.stringify(d.now) + ')'));
     expect(JSON.stringify(d.del) === '["please","less grey"]' && JSON.stringify(d.ins) === '["Please","lighter"]' && d.order === 'DIDI', at('each change shows once, the words it removes before the words it adds (' + JSON.stringify(d) + ')'));
     expect(d.struck && d.under, at('removed words are struck through in the danger colour and added words underlined, so colour isn’t alone (' + JSON.stringify(d) + ')'));
