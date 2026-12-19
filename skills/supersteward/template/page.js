@@ -1476,13 +1476,14 @@
   // a read that fails clears nothing and says so.
   const clearAll = async () => {
     const named = clearNamed; closeClear(true); if (!named.length || clearing) return;
+    const restWord = (recovering() || {}).done ? 'the rest' : 'it';      // as the bar names it now, before anything changes
     // Send waits while the answers are read (the review of round 9): a send begun meanwhile would stop on the clear.
     clearing = true; syncClear(); renderBar();
     let read = true;
     try { const tick = ++clock, docs = await within(store.roundAnswers(ROUND.id, true), 8000); afterLoad(joinDocs(docs, tick), false); } catch (e) { read = false; }
     clearing = false; renderBar();
     if (!read) { syncClear(); return toast('Couldn’t check for answers sent from another device, so nothing was cleared. Try again.'); }
-    if (sending) { syncClear(); return toast('Nothing was cleared: ' + (sending === 'dropping' ? 'Don’t send ' + ((recovering() || {}).done ? 'the rest' : 'it') + ' was being noted' : sending === 'confirming' ? 'It’s there was being noted' : 'a send began') + ' meanwhile. Try again once it’s done.'); }
+    if (sending) { syncClear(); return toast('Nothing was cleared: ' + (sending === 'dropping' ? 'Don’t send ' + restWord + ' was being noted' : sending === 'confirming' ? 'It’s there was being noted' : 'a send began') + ' meanwhile. Try again once it’s done.'); }
     const now = new Set(clearKeys()), keys = named.filter(k => now.has(k));
     if (!keys.length) { syncClear(); return toast('Nothing was cleared: those answers were sent or changed meanwhile.'); }
     // Undo gives each answer back as it was, with the card it was given against (seen) and whether it was kept: an
@@ -2958,14 +2959,15 @@
   // The words of a part the page drew, without its icons or what only a screen reader hears (read, never run: DOMParser).
   const plainOf = h => { if (!h) return ''; const d = new DOMParser().parseFromString(h, 'text/html').body; d.querySelectorAll('svg, .vh').forEach(e => e.remove()); return d.textContent.replace(/\s+/g, ' ').trim(); };
   // Sentence case for what the page shows as a value, and for Claude's words in Work (the owner, round 9: a Where row
-  // read "this Mac"): only a first word that is a plain word, all small letters and followed by a space, a comma or the
-  // end, gets its capital. A word joined to . : / _ - or a digit (a file, a link, a version), one followed by a flag or a
-  // path (a command), and the commands, branches and hosts named here stay as written; when unsure, as written.
-  const KEEP_LOWER = new Set(('px npm pnpm npx yarn bun pip uv poetry git gh make cmake pytest tox jest vitest mocha playwright node deno python python3 ruby php java go cargo '
-    + 'rustc swift xcodebuild xcrun flutter dart gradle mvn dotnet rake bundle rspec composer bash zsh sh brew curl wget ssh docker kubectl terraform tsc vite webpack eslint ruff '
-    + 'main master trunk develop dev localhost http https www').split(' '));
+  // read "this Mac"): only a first word that is a plain word, all small letters (one letter only for "a" and "i") and
+  // followed by a space, a comma, ". " or ": " or the end, gets its capital. A word joined to . : / _ - or a digit (a
+  // file, a link, a version), one followed by a flag or a path (a command), and the commands, branches and hosts named
+  // here (never a plain English word) stay as written; when unsure, as written.
+  const KEEP_LOWER = new Set(('px npm pnpm npx yarn pip uv git gh cmake pytest tox vitest deno python3 cargo rustc xcodebuild xcrun gradle mvn dotnet rspec '
+    + 'bash zsh wget ssh kubectl terraform tsc webpack eslint ruff main localhost http https www').split(' '));
   const capital = t => {
-    const s = String(t ?? ''), m = /^(\p{Ll}{2,})(?=$|[ ,;!?)])/u.exec(s); if (!m || KEEP_LOWER.has(m[1])) return s;
+    const s = String(t ?? ''), m = /^(\p{Ll}+)(?=$|[ ,;!?)]|[.:](?:\s|$))/u.exec(s);
+    if (!m || (m[1].length === 1 && !/^[ai]$/.test(m[1])) || KEEP_LOWER.has(m[1])) return s;
     const next = (/^\S+ +(\S+)/.exec(s) || [])[1] || '';
     return /^[-/~.]/.test(next) ? s : s.charAt(0).toUpperCase() + s.slice(1);
   };
@@ -2976,7 +2978,7 @@
   // with no full stop on any. The words are Claude's, unchanged but for a capital where a clause now starts a row. Code,
   // bold, links and abbreviations (e.g., Fig., Mr., No. and any short capitalised word) are never split, nor text with
   // an unclosed ** or `.
-  const SPLIT_KEEP = /`[^`]*`|\*\*[^*]*?\*\*|\[[^\]]*\]\([^)]*\)|https?:\/\/\S+/g;
+  const SPLIT_KEEP = /`[^`]*`|\*\*[^*]*?\*\*|\*[^*\s][^*]*?\*|(?<![\p{L}\d])_[^_\s][^_]*?_(?![\p{L}\d])|~~[^~]*?~~|\[[^\]]*\]\([^)]*\)|https?:\/\/\S+/gu;
   const ABBR = /\b(?:e\.g|i\.e|etc|vs|cf|approx|incl|fig|figs|no|nos|vol|pp?|ch|sec|eq|ref|mr|mrs|ms|dr|st|jr|sr)\.$/i, SHORT_CAP = /(?:^|[\s(“"])\p{Lu}\p{Ll}{0,2}\.$/u;
   const hide = t => { const keep = []; return [t.replace(SPLIT_KEEP, m => '\u0001' + (keep.push(m) - 1) + '\u0002'), x => x.replace(/\u0001(\d+)\u0002/g, (_, i) => keep[+i])]; };
   const sentencesOf = s => {
@@ -2990,12 +2992,17 @@
     const s = capital(String(t ?? '').trim());
     if (!s || /\n/.test(s) || /^\s*(?:[-*•]|\d{1,4}[.)])\s/.test(s)) return md(s);
     const [h, back] = hide(s);
-    if (/\*\*|`/.test(h)) return md(s);      // an unclosed mark: never split inside it
-    // Steps numbered in the line, from 1, each after a space.
-    const st = h.split(/\s+(?=\d{1,2}[.)]\s)/), lead0 = /^\d{1,2}[.)]\s/.test(st[0]) ? '' : st.shift();
-    if (st.length >= 2 && st.every((x, i) => x.startsWith((i + 1) + '.') || x.startsWith((i + 1) + ')'))) return rowsHtml(back(lead0 || ''), st.map(x => back(x.replace(/^\d{1,2}[.)]\s+/, ''))), 'ol');
+    if (/[*`]|~~/.test(h)) return md(s);      // an unclosed mark: never split inside it
+    // Steps numbered in the line ("Steps: 1. … 2. …"): only when what leads them is nothing or ends in a colon, they count
+    // from 1, and each number starts a step, after the last one's full stop (never "was 1." or "Step 1."). A number like
+    // that anywhere else leaves the words as written: when unsure, nothing is split and nothing dropped.
+    if (/(?:^|\s)\d{1,2}[.)]\s/.test(h)) {
+      const st = h.split(/\s+(?=\d{1,2}[.)]\s)/), lead0 = /^\d{1,2}[.)]\s/.test(st[0]) ? '' : st.shift();
+      const ok = st.length >= 2 && (!lead0 || /:$/.test(lead0)) && st.every((x, i) => new RegExp('^' + (i + 1) + '[.)]\\s').test(x) && (i === st.length - 1 || /[.!?;]$/.test(x)));
+      return ok ? rowsHtml(back(lead0 || ''), st.map(x => back(x.replace(/^\d{1,2}[.)]\s+/, ''))), 'ol') : md(s);
+    }
     let parts = sentencesOf(h);
-    if (parts.length === 1) { const cl = h.split(/;\s+/); if (cl.length >= 3) parts = cl.map((c, i) => { c = i === cl.length - 1 ? c.replace(/\.$/, '') : c; return i ? capital(c) : c; }); }
+    if (parts.length === 1) { const cl = h.split(/;\s+/); if (cl.length >= 3) parts = cl.map((c, i) => { c = i === cl.length - 1 && !ABBR.test(c) && !SHORT_CAP.test(c) && !/(?:^|\s)(?:\p{L}\.){2,}$/u.test(c) ? c.replace(/\.$/, '') : c; return i ? capital(c) : c; }); }
     if (parts.length < 2 || (parts.length === 2 && s.length <= 160)) return md(s);
     return rowsHtml(back(parts[0]), parts.slice(1).map(back), 'ul');
   };
