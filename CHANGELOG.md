@@ -32,6 +32,7 @@
 - **The tabs stay in reach.** Review, Work and Insights stay at the top as the page scrolls, over a band of the page's colour that fades in with a hairline and soft shadow once they stick (no fade under Reduce Motion). Whatever the page or the keyboard scrolls to stops below them, and the wide rail starts below them. The part of a card or piece of work under the stuck tabs doesn't count towards it being seen, as with Send's bar.
 - **Tabs on narrow phones.** Each tab keeps its whole label: at 380 px and less the tabs draw closer, at 340 px and less their icons go, and where they still can't fit the row slides sideways (no scrollbar) and keeps the tab you're on in view.
 - **Skip to Send.** With a keyboard, the first Tab on Review shows Skip to Send, which puts focus on Send (and its reason, if it can't send yet) without changing the address. It isn't there where Send isn't showing.
+- **What an answer sets going, and whether it ran.** A card can say what Claude does once it is answered (`action`, shown as “Once approved: …”). After the answer goes, its row says **Recorded, not run** until Claude records the run with `supersteward.py ran`: then **Ran 09:12**, or **Didn’t run** with the reason. An approval reads as a decision, apart from whether its action ran.
 
 ## 0.6.0, learnings from OpenAI Developers (18 Dec 2026)
 
