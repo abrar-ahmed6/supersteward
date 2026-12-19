@@ -157,9 +157,10 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 .head .update{display:flex;flex-direction:column;gap:4px;max-width:62ch;margin:8px 0 0;padding:0;list-style:none;color:var(--ink-2);font-size:15px;line-height:22px;text-wrap:pretty}
 .head .update li{margin:0}
 .head .update b{color:var(--ink);font-weight:600}
-/* At a glance: a chip with no state is neutral; one with a state sits on its meaning's tint, its words in its meaning's
+/* At a glance: what the tabs' counts don't say (how many decisions wait is Review's count, never a chip again). A chip with no state is neutral; one with a state sits on its meaning's tint, its words in its meaning's
    colour (the owner, 17 Dec: the colours of 0.5.2). One that warns says why on hover, and on a tap. */
 .summary{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0;padding:0;list-style:none}
+.summary:empty{display:none}
 .summary li{position:relative;display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border-radius:var(--r-chip);background:var(--neutral-tint);color:var(--ink-2);font-size:13px;line-height:16px;font-weight:500;white-space:nowrap}
 .summary li svg{width:14px;height:14px}
 .summary li .g{stroke-width:1.71}

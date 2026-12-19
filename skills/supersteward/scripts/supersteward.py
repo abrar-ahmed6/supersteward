@@ -3862,18 +3862,18 @@ def cmd_answered(a):
         print(f'Not marked {a.status}: {", ".join(in_order(not_marked))}. This copy of the records doesn\'t confirm their part of send '
               f'{one_line(named["id"])}, so they still wait for your reply; run this again with a copy that does.')
     if newly:
-        print(f'Settled on the page once you sync: {", ".join(newly)}. Run: supersteward.py sync {a.dir}, then db_write "progress/now".')
+        print(f'Claude replied, on the page, once you sync: {", ".join(newly)}. Run: supersteward.py sync {a.dir}, then db_write "progress/now".')
     if reopened:
         print(f'Open again on the page once you sync: {", ".join(reopened)}. Run: supersteward.py sync {a.dir}, then db_write "progress/now".')
     if a.status in ('replied', 'resolved') and not newly:
         print("Nothing new to mark settled: that send's answers were settled before, were replaced by a later send, or were left for later.")
     waiting_reply = sorted({s['id'] for cid, (s, e) in latest.items() if e['kind'] != 'later' and not settled_of(heads[cid])})
     if made and made in waiting_reply:
-        print(f'After you reply in chat, run this again with --send {made} --status replied, then sync: the page then shows those answers as Settled.')
+        print(f'After you reply in chat, run this again with --send {made} --status replied, then sync: the page then shows those answers as Claude replied.')
         waiting_reply.remove(made)
     if waiting_reply:
         print(f'Waiting for your reply: send {", ".join(waiting_reply)}. After you reply to one, run this again with --send <its id> '
-              '(or --thread <its thread>) and --status replied, then sync: the page then shows its answers as Settled.')
+              '(or --thread <its thread>) and --status replied, then sync: the page then shows its answers as Claude replied.')
     # A decision is not the action it sets going: until Claude records the run, the page says Recorded, not run. One that
     # didn't run is still to do. Either way, what merges, pushes or publishes waits for the reviewer's words in chat.
     going = {cid: ran_of(heads[cid]) for cid, (s, e) in latest.items() if sets_going(by_id.get(cid), e)}
@@ -5184,7 +5184,7 @@ def main(argv=None):
     s.add_argument('--summary', help='a JSON file {"<card id>": "what they decided"}')
     s.add_argument('--status', choices=('open', 'replied', 'resolved'),
                    help='replied or resolved: you replied to (or resolved) the send named by --send or --thread, so the answers it '
-                        'holds show as Settled on the page after the next sync (never Decide later); open: take that mark back')
+                        'holds show as Claude replied on the page after the next sync (never Decide later); open: take that mark back')
     s.add_argument('--note', default='', help='anything still open, in a few words')
     s.add_argument('--no-cost', action='store_true', help='leave costs.json alone')
     s.set_defaults(fn=cmd_answered)
