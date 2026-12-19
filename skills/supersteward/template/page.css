@@ -633,6 +633,10 @@ details.more{margin:8px 0 0}
 .lb-stage.zoomed{cursor:grab}.lb-stage.dragging{cursor:grabbing}
 .frame{display:grid;place-items:center;max-width:100%;max-height:100%;transform-origin:center;will-change:transform}
 .frame video,.frame img{display:block;max-width:calc(100vw - 32px);max-height:calc(100vh - 224px);border-radius:var(--r-tile);user-select:none;-webkit-user-drag:none}
+/* The picture fits the room the viewer's controls leave it, however tall they grow (44 px on a phone): the stage is
+   its measure, 8 px clear above and below. */
+.lb-stage{container-type:size}
+@supports (height:1cqh){.frame video,.frame img{max-width:calc(100cqw - 32px);max-height:calc(100cqh - 16px)}}
 .lb-nav{position:absolute;top:50%;display:grid;place-items:center;width:44px;height:44px;border:0;border-radius:50%;background:rgba(255,255,255,.12);color:#fff;transform:translateY(-50%)}
 .lb-nav.prev{left:12px}.lb-nav.next{right:12px}
 .lb-vid{display:flex;align-items:center;gap:12px}
