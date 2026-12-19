@@ -4044,6 +4044,46 @@ async function check() {
     expect(!/\bSettled\b/.test(h.words), at('the page never says Settled'));
     await P.locator('.head').screenshot({ path: join(out, 'v-header.png') }).catch(() => {});
   });
+  // Scrolled past the header, the round's title and its chips' counts come along in a slim strip on the band the tabs
+  // stick to: on the tabs' row, never over them and never taller than it, whole items only (what doesn't fit is left out,
+  // never cut), heard once (the header has it). It fades in with the band, and at once under Reduce Motion; back at the
+  // top it's gone. On a short screen, where the tabs don't stick, there is none.
+  await dbFlow('x-strip', FRESH_SEED, async ({ open, at }) => {
+    const look = P => P.evaluate(() => {
+      const nav = document.querySelector('.nav'), s = nav && nav.querySelector('.strip'), tabs = document.querySelector('.tabs'); if (!s) return null;
+      const cs = getComputedStyle(s), r = s.getBoundingClientRect(), t = tabs.getBoundingClientRect(), n = nav.getBoundingClientRect();
+      const items = [...s.children].filter(x => !x.hidden && x.getClientRects().length).map(x => { const b = x.getBoundingClientRect(); return { text: x.textContent.replace(/\s+/g, ' ').trim(), whole: b.left >= r.left - 0.5 && b.right <= r.right + 0.5 && x.scrollWidth <= Math.ceil(b.width) + 0.5 }; });
+      return { shown: cs.visibility !== 'hidden' && +cs.opacity === 1 && items.length > 0, stuck: nav.hasAttribute('data-stuck'), hidden: s.getAttribute('aria-hidden') === 'true', dur: cs.transitionDuration,
+        items, navH: Math.round(n.height), over: r.width > 0 && r.left < t.right - 0.5 && r.right > t.left + 0.5, inRow: r.top >= n.top - 0.5 && r.bottom <= n.bottom + 0.5,
+        rd: (document.querySelector('.head .rd')?.textContent || '').replace(/\s+/g, ' ').trim(), chips: [...document.querySelectorAll('#summary > li')].map(li => li.textContent.replace(/\s+/g, ' ').trim()),
+        wide: document.documentElement.scrollWidth > document.documentElement.clientWidth };
+    });
+    for (const [vp, tag] of [[null, '390 px'], [{ width: 1280, height: 900 }, '1280 px'], [{ width: 320, height: 640 }, '320 px']]) {
+      const P = await open('', vp);
+      const top = await look(P);
+      expect(!!top && !top.shown && top.hidden, at(tag + ': at the top there is no strip (the header says it), and it is hidden from screen readers (' + JSON.stringify(top) + ')'));
+      if (!top) continue;
+      await P.evaluate(() => scrollTo(0, 1200)); await P.waitForTimeout(450);
+      let s = await look(P); if (s && !s.shown) { await P.waitForTimeout(300); s = await look(P); }
+      const want = s ? [s.rd, ...s.chips] : [];
+      expect(!!s && s.stuck && s.shown && s.items[0].text === s.rd && s.items.every((x, i) => x.whole && x.text === want[i]) && !s.over && s.inRow && s.navH === top.navH && !s.wide,
+        at(tag + ': scrolled, the strip shows the round and then its counts, whole, in order, on the tabs’ row and never over them, the band no taller (' + JSON.stringify(s) + ')'));
+      if (tag === '1280 px') expect(!!s && s.items.length === want.length, at(tag + ': on a wide screen every count comes along (' + JSON.stringify(s && s.items.map(x => x.text)) + ' of ' + JSON.stringify(want) + ')'));
+      expect(!!s && parseFloat(s.dur) > 0, at(tag + ': it fades in with the band (' + (s && s.dur) + ')'));
+      await P.locator('.nav').screenshot({ path: join(out, 'x-strip-' + tag.replace(' ', '') + '.png') }).catch(() => {});
+      await P.emulateMedia({ reducedMotion: 'reduce' }); await P.waitForTimeout(100);
+      const rm = await look(P);
+      expect(!!rm && rm.shown && parseFloat(rm.dur) === 0, at(tag + ': under Reduce Motion it is there at once (' + JSON.stringify(rm && rm.dur) + ')'));
+      await P.emulateMedia({ reducedMotion: 'no-preference' });
+      await P.evaluate(() => scrollTo(0, 0)); await P.waitForTimeout(450);
+      const back = await look(P);
+      expect(!!back && !back.shown, at(tag + ': back at the top the strip goes'));
+    }
+    const S = await open('', { width: 844, height: 390 });
+    await S.evaluate(() => scrollTo(0, 900)); await S.waitForTimeout(450);
+    const short = await look(S);
+    expect(!!short && !short.shown, at('on a short screen, where the tabs scroll away, there is no strip (' + JSON.stringify(short) + ')'));
+  });
   // Earlier rounds, under the decisions: one line per round the reviewer answered (its name, when, whether Claude
   // replied, what was decided), newest first, closed; opened, each card of that round with its outcome. Read-only.
   await dbFlow('v-rounds', FRESH_SEED, async ({ open, at }) => {
