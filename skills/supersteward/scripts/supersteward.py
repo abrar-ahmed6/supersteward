@@ -473,6 +473,8 @@ def lint_round(cfg, rnd, p):
         lint_case('config: link label', link['label'], p)
     if rnd['title'] != rnd['id']:
         lint_case('round.json: the round title', rnd['title'], p)
+    for k, _ in UPDATE if rnd.get('update') else ():
+        lint_case(f'round.json: "update" "{k}"', rnd['update'][k], p)
     for c in rnd['cards']:
         where = f'card "{c["id"]}"'
         lint_case(f'{where}: the title', c['title'], p)
@@ -811,7 +813,39 @@ def load_round(d, cfg, p, check_media=True):
         p.warn('round.json has no cards yet; the page says there are no decisions in this round')
     if len(cards) > 20:
         p.warn(f'{len(cards)} cards is a long round; the decisions that matter get lost. Keep a round to the cards that need the reviewer')
-    return {'id': rid, 'title': str(title), 'subtitle': str(r.get('subtitle') or cfg['subtitle'] or ''), 'cards': cards}
+    return {'id': rid, 'title': str(title), 'subtitle': str(r.get('subtitle') or cfg['subtitle'] or ''),
+            'update': parse_update(r.get('update'), p), 'cards': cards}
+
+
+UPDATE = (('done', 'Done'), ('needs', 'Needs you'), ('next', 'Next'))   # the round's update, in the order the header says it
+UPDATE_MAX = 200                   # characters in one of its sentences
+
+
+def parse_update(u, p):
+    """The round's update, at the top of the page in the subtitle's place: three plain sentences, what was done, what
+    needs the reviewer and what's next ({"done", "needs", "next"}). Gives them stripped, or None when there is none."""
+    if u is None:
+        return None
+    how = ('"update" is three plain sentences, one line each and at most %d characters: {"done": "What this round did", '
+           '"needs": "What needs the reviewer", "next": "What comes after"}' % UPDATE_MAX)
+    keys = [k for k, _ in UPDATE]
+    if not isinstance(u, dict) or set(u) != set(keys):
+        p.error(f'round.json: {how}' + (f'; it has {", ".join(sorted(map(str, u)))}' if isinstance(u, dict) else ''))
+        return None
+    out = {}
+    for k in keys:
+        t = u[k].strip() if isinstance(u[k], str) else ''
+        if not t or '\n' in t or len(t) > UPDATE_MAX:
+            p.error(f'round.json: "update" "{k}" ' + ('is too long' if len(t) > UPDATE_MAX else 'is empty or not one line') + f'; {how}')
+            return None
+        out[k] = t
+    return out
+
+
+def update_html(u):
+    """The update for the header: each sentence after its word, as one short list (a screen reader hears it as one)."""
+    return ('<ul class="update" aria-label="This round">'
+            + ''.join(f'<li><b>{word}</b> {esc(u[k])}</li>' for k, word in UPDATE) + '</ul>')
 
 
 def parse_evidence(ev, where, p):
@@ -1617,13 +1651,14 @@ def build(d, quiet=False, secrets=None):
                       'code': [resolve_code(e, root, repo, e.get('ref') or ref, None if e.get('ref') else pushed, link_cache) for e in c.get('code') or []]})
     data = {'round': {'id': rnd['id'], 'title': rnd['title']}, 'agent': cfg['agent'], 'cards': cards, 'progress': progress,
             'history': round_history(d, rnd['id'], costs)}
-    check_leaks(d, {**data, 'title': cfg['title'], 'subtitle': rnd['subtitle'], 'links': cfg['links']}, cfg, p,
+    check_leaks(d, {**data, 'title': cfg['title'], 'subtitle': rnd['subtitle'], 'update': rnd.get('update'), 'links': cfg['links']}, cfg, p,
                 secret_values(secrets) if secrets else None)
     refuse_not_finite(data, 'the page data', p)
     p.stop_if_any()
     data_json = json.dumps(data, ensure_ascii=False).replace('<', '\\u003c')
     links = ''.join(f'<a href="{esc(l["url"])}" target="_blank" rel="noopener">{esc(l["label"])}{icon("out")}</a>' for l in cfg['links'])
-    subtitle = f'<p class="sub">{esc(rnd["subtitle"])}</p>' if rnd['subtitle'] else ''
+    # The round's update takes the subtitle's place: where things stand reads before any card.
+    subtitle = update_html(rnd['update']) if rnd.get('update') else f'<p class="sub">{esc(rnd["subtitle"])}</p>' if rnd['subtitle'] else ''
     waiting = sum(1 for c in rnd['cards'] if c['mode'] != 'none')
     fills = {
         'lang': esc(cfg['lang']), 'title': esc(cfg['title']), 'heading': esc(cfg['title']), 'search': esc(search_text(cfg).strip()),

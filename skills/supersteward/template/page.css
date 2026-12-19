@@ -152,6 +152,11 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 .relive:hover{text-decoration:underline;text-underline-offset:2px}
 @media (pointer:coarse){.relive::after{inset:-13px -8px}}
 .head .sub{margin:8px 0 0;max-width:62ch;color:var(--ink-2);font-size:15px;line-height:22px;text-wrap:pretty}
+/* The round's update, in the subtitle's place: three sentences (Done, Needs you, Next), each after its word in the ink,
+   on the subtitle's measure and type, 4 px apart, so where things stand reads before any card. */
+.head .update{display:flex;flex-direction:column;gap:4px;max-width:62ch;margin:8px 0 0;padding:0;list-style:none;color:var(--ink-2);font-size:15px;line-height:22px;text-wrap:pretty}
+.head .update li{margin:0}
+.head .update b{color:var(--ink);font-weight:600}
 /* At a glance: a chip with no state is neutral; one with a state sits on its meaning's tint, its words in its meaning's
    colour (the owner, 17 Dec: the colours of 0.5.2). One that warns says why on hover, and on a tap. */
 .summary{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0;padding:0;list-style:none}

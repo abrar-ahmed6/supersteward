@@ -1,7 +1,11 @@
 {
  "id": "r4",
  "title": "Round 4",
- "subtitle": "Example review. All films and pictures are mock-ups.",
+ "update": {
+  "done": "Made the entrance films, header colours and spacing pictures: all mock-ups drawn for this example.",
+  "needs": "Pick an entrance, the colours that work, the spacing, the empty list’s words and when to ship.",
+  "next": "Film your pick on a phone build, then check it in Dark."
+ },
  "cards": [
   {
    "id": "enter",
