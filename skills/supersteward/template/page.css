@@ -291,6 +291,11 @@ svg.i.out{width:12px;height:12px;stroke-width:3;opacity:.7}
 .fold-t{display:-webkit-box;overflow:hidden;font-weight:500;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .fold-a{display:block;overflow:hidden;color:var(--ink-2);font-size:13px;line-height:18px;text-overflow:ellipsis;white-space:nowrap}
 .fold-a:empty{display:none}
+/* Whether what the answer set going ran: Claude's record, under the answer, in words; a tone only beside them. */
+.fold-n{display:block;color:var(--ink-3);font-size:13px;line-height:18px}
+.fold-n:empty{display:none}
+.fold-n[data-run=ran]{color:var(--good)}
+.fold-n[data-run=failed]{color:var(--warn)}
 .fold-s{color:var(--ink-3);font-size:13px;line-height:22px;font-weight:500;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .fold-s:empty{display:none}
 .dec[data-state=draft] .fold-s{color:var(--info)}
@@ -372,6 +377,7 @@ svg.i.out{width:12px;height:12px;stroke-width:3;opacity:.7}
 .claude .why{margin:4px 0 0 var(--gut);color:var(--ink);font-size:15px}
 .claude-meta{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
 .dec-body > .claude-meta{margin-top:16px}
+.dec-body > .claude-meta + .ran-line{margin-top:8px}
 /* Each part an icon and its words; when the words wrap, the icon stays centred on their first line. */
 .meta-i{display:inline-flex;align-items:flex-start;gap:6px}
 .meta-i > .i{width:14px;height:18px;stroke-width:2.57}

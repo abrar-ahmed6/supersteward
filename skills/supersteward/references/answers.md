@@ -16,6 +16,7 @@ One word for each state, on the page, in your replies and here:
 - **Withdrawn**: the reviewer cleared an answer they had sent. Stop acting on it. A withdrawal can keep a note: read it.
 - **Two answers saved**: two devices saved different answers for one card. The page asks the reviewer to choose, and nothing on that card goes until they do. On your side, two sends that both stand with different answers for one card are the same thing: don't act on that card; ask which answer holds.
 - **Changed since you answered**: you changed the card after the reviewer answered it (below).
+- **Recorded, not run**: on a card that says what you do once it is answered (`action`), the answer that sets it going was sent or accepted in chat, and you haven't recorded the run. The answer is the decision; it is never the action. **Ran 09:12** and **Didn't run** (with your reason) come only from your record (Recording what ran, below), for that exact answer.
 
 A **send** is one tap of **Send to Claude**: one comment, or, when the answers are long, a first comment and replies in the same thread. One id names it, however many parts it has. What `--use-drafts` records is not a send, because nothing posted: it's a **record from the chat** (`chat-<hex>`), kept beside the sends. You name it with `--send` like one, and its answers read Accepted in chat.
 
@@ -95,7 +96,7 @@ Pasted in your chat, it is the reviewer's message, but its answer lines are thei
 
 ## Where each answer stands, on the page
 
-An answered card folds to one row that says where its answer stands, the first of these that applies: **Not saved**, **Two answers saved**, **Changed since you answered**, **Settled**, **Accepted in chat**, **Sent to Claude 08:14**, **Saving…**, **Draft**. An answer changed after it was sent is a Draft again until the next send. Where it stands takes at most 40% of the row and wraps beyond that; on a phone it sits under the decision, so the decision and its answer keep the row's width.
+An answered card folds to one row that says where its answer stands, the first of these that applies: **Not saved**, **Two answers saved**, **Changed since you answered**, **Settled**, **Accepted in chat**, **Sent to Claude 08:14**, **Saving…**, **Draft**. An answer changed after it was sent is a Draft again until the next send. Where it stands takes at most 40% of the row and wraps beyond that; on a phone it sits under the decision, so the decision and its answer keep the row's width. On a card with an `action`, a second line under the answer says whether it ran: **Recorded, not run**, **Ran 09:12** or **Didn't run** (Recording what ran, below); opened, the card says it too, beside "Once approved: …", with your reason when it didn't run.
 
 **Changed since you answered** comes from a fingerprint. `supersteward.py build` gives every card a `sig` (`references/cards.md`, Changing a card after it was answered), and each answer keeps the `sig` it was given against. When you change the decision a card asks after the reviewer answered it, the card opens again and shows what changed ("Option C added", "Claude's pick changed from B to C", "The question changed") until they keep or change their answer. Answers saved before 0.6 carry no `sig`, so they never say it.
 
@@ -105,6 +106,7 @@ An answered card folds to one row that says where its answer stands, the first o
 - `settled`: `{"<card id>": {"sub", "part", "rev", "hash"}}` for each card whose latest answer is in a send you replied to or resolved, and your reply was for exactly that part, revision and fingerprint. Never for Decide later, and never while two different answers stand. The same answer in two sends is settled by a reply to either.
 - `sigs`: each card's `sig` as last published. A page opened before you changed the round compares its own and holds Send until the reviewer reloads.
 - `published`: the round has been published, so a card that `sigs` doesn't hold is gone. Without it the page treats what's missing as not known yet.
+- `ran`: `{"<card id>": {"sub", "part", "rev", "hash", "ok", "at", "why"}}` for each card whose latest answer you recorded as run (`ok: true`) or not run (`ok: false`, with `why`), from `supersteward.py ran`. The page shows it beside that answer only while it is the card's latest, at that revision and fingerprint.
 
 The page shows **Settled** only while the card's draft has the same revision and fingerprint as the answer in `settled`, and that send still holds the card's latest answer. An answer the reviewer changed or sent again after your reply reads Draft or Sent until you settle its send too.
 
@@ -124,12 +126,12 @@ Every record is in the collection `answers`. Records of this version carry `"v":
   "entries": { "<card id>": { "kind": "answer" | "note" | "later" | "withdrawn", "rev": 4, "hash": "…", "sig": "…",
                               "supersedes": ["<id of a send it replaces>", …], "resolves": [ … ],
                               "state": { "picks": [], "verdict": "", "note": "", "notes": {}, "useNote": false, "kept": false },
-                              "card": { "sig", "title", "line", "mode", "pick", "work", "options", "choices", "evidence", "reversible" },
+                              "card": { "sig", "title", "line", "mode", "pick", "work", "options", "choices", "evidence", "reversible", "action" },
                               "was": { "sub", "kind", "state", "card" } } } }
 ```
 
 - `to` is the agent the page's host named, where the send went (1 to 40 characters; absent on records from before 0.7, which all went to Claude on claude.ai).
-- `card` is the card as the reviewer saw it: its question, Claude's pick, the `work` id it belongs to (empty when none; not part of the signature or fingerprint) and every option, a wording with its full text. `answered`, the digest, Insights and the round index read the answer against it, never against today's `round.json`, so an answer keeps its meaning after you relabel or remove an option. `was` is the answer it replaces, with the card as it was then, for the "it was" wording.
+- `card` is the card as the reviewer saw it: its question, Claude's pick, the `work` id it belongs to (empty when none; not part of the signature or fingerprint), its `action` when it has one, and every option, a wording with its full text. `answered`, the digest, Insights and the round index read the answer against it, never against today's `round.json`, so an answer keeps its meaning after you relabel or remove an option. `was` is the answer it replaces, with the card as it was then, for the "it was" wording.
 
 **An attempt** (`<round>--send.<id>.<part>.try.<tab>`): `send`, `part` (from 0), `by`, `at`, `state`: `out` (the part may have gone out) or `failed` (Comments refused it: nothing posted).
 
@@ -158,9 +160,21 @@ A sent answer is the reviewer's decision, its note included: act on it as step 5
 2. **Read the records**: `db_query` on collection `answers` with `where` round `==` this round's id. Save the result to a file as it came. A comment notification can drop; the send record stays, so this read is how you find every send.
 3. **Save the round**: `supersteward.py answered supersteward --db <that file>`. It shows each send with the cards whose current answer it holds, oldest first; a send or card you haven't read before says *new*, and a send cut short says how many parts arrived. A send with parts that aren't confirmed says so under its name, part by part: a part that may be in the thread unconfirmed, a dropped part (ignore it if it's there) or a part not sent yet; don't act on what they hold. Then what needs a look before you act: **Two different answers**, **Not confirmed as sent, so nothing in these counts** (no answer in a confirmed part yet, or never started), **Not used** (a record that doesn't add up) and **Confirm with the reviewer** (Rounds answered on an older page, below). It writes `rounds/<round>-answered.json` (The saved round, below) only when something changed. Drafts are not read as answers: it lists the cards with drafts not sent yet, and when nothing in the db was sent it stops and changes nothing. Add `--summary <file>` with `{"<card id>": "what they decided, in a few words"}` to keep your reading of each answer beside it.
 4. **Reply in the thread** (`reply_comment`): one short line per card, saying what you'll do with each answer; answer their questions there. Plain text, few marks. Never put another person's data, or things they didn't ask about, in a reply. Then mark that send: `supersteward.py answered supersteward --db <the same file> --send <its id> --status replied` (or `--thread <thread id>`; give both and both must match; a thread holding two sends asks for `--send`), `supersteward.py sync supersteward`, and write `out/progress.json` to `progress/now` (`references/progress.md`). Only the answers that send holds in this copy of the records, in confirmed parts, are marked: a card whose part arrives later stays open and shows as new, and the output names what it didn't mark. Run it with a copy that doesn't hold that send and it stops. `--status open` takes the mark back. Without `--send` or `--thread`, `--status` changes nothing and says why.
-5. **Act.** A pick becomes the plan. A note is a task: do it, or answer it. Approve: that work is accepted. Needs changes: make the changes in its note (none: ask what). None of these: ask what would fit. Decide later: nothing to do yet. Withdrawn: stop. Two different answers: ask. A card with no answer is undecided: ask again next round only if it still matters. Disagreement with your pick is information, not a debate to reopen.
+5. **Act.** A pick becomes the plan. A note is a task: do it, or answer it. Approve: that work is accepted; on a card with an `action`, the approval is the decision to run it, not the run (Recording what ran, below). Needs changes: make the changes in its note (none: ask what). None of these: ask what would fit. Decide later: nothing to do yet. Withdrawn: stop. Two different answers: ask. A card with no answer is undecided: ask again next round only if it still matters. Disagreement with your pick is information, not a debate to reopen.
 6. **Update Work** (`supersteward.py work … update`: status, note, summary, evidence, and checks and findings from real runs; then sync: `references/progress.md`).
 7. **Leave the thread open** after you reply: claude.ai hides resolved threads (they only show under "Show resolved" in the comments panel), so a reply in a resolved thread is one the reviewer won't find. Resolve it (`resolve_comment`) once the reviewer has seen your reply, for example when their next send arrives, or when they ask you to; then run `answered` once more with the same file, the same `--send` and `--status resolved` (and sync).
+
+## Recording what ran
+
+On a card with an `action`, an answer that sets it going (a pick or a note given as the answer, Approve on a verdict card; never None of these, Decide later, Needs changes or a withdrawal) is a decision, recorded once it was sent. Whether the action ran is a second fact, and only you know it. `answered` lists those answers under **Recorded, not run**, and those you recorded as not run under **Didn't run**, with your reason, until a run is recorded; each line repeats that merging, pushing and publishing still wait for the reviewer's words in chat. Once you have run it, or tried and it didn't run, record that, then sync:
+
+```
+supersteward.py ran supersteward --card <id>                    it ran
+supersteward.py ran supersteward --card <id> --failed "<why>"   it didn't run: why, one plain line (no keys or paths)
+supersteward.py ran supersteward --card <id> --open             take the mark back
+```
+
+The mark is kept on the send entry that holds the card's latest answer (`ran`: `ok`, `at`, `rev`, `hash`, and `why` when it didn't run), for that exact answer: once the reviewer sends a different answer, it reads Recorded, not run again. It refuses a card with no action in the copy the reviewer saw, an answer that sets nothing going, two different answers, and an answer not saved by `answered`. The secrets rule still holds: an action that merges, pushes or publishes runs only on the reviewer's words in chat, whatever the page recorded.
 
 ## When they say to use their saved answers
 

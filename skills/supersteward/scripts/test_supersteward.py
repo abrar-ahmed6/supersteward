@@ -106,7 +106,8 @@ def ref_snapshot(c):
     return {'sig': c['sig'], 'title': c['title'], 'line': c.get('line') or '', 'mode': c['mode'], 'pick': c.get('pick') or '',
             'work': c.get('work') or '', 'options': [opt(o) for o in c['options']],
             'choices': [{'id': x['id'], 'label': x.get('label') or ''} for x in c['choices']],
-            'evidence': c.get('evidence'), 'reversible': c.get('reversible') or ''}
+            'evidence': c.get('evidence'), 'reversible': c.get('reversible') or '',
+            **({'action': c['action']} if c.get('action') else {})}
 
 
 # ---------------------------------------------------------------- a round, and records as the page writes them
@@ -1973,6 +1974,147 @@ class Verdict(Folder):
         self.assertIn('Picked: “Needs changes”', out)
         self.assertIn('Also: “The empty state is too loud”', out)
         self.assertEqual(self.saved()['answers']['list']['picked'], [{'id': 'changes', 'label': 'Needs changes'}])
+
+
+class Ran(Folder):
+    """An answer is a decision, apart from whether what it sets going ran: a card says what Claude does once it is
+    answered (action), and Claude records whether that ran (supersteward.py ran). Until then the page says "Recorded, not
+    run" (references/answers.md)."""
+    build_round = Cards.build_round
+    CARD = dict(Verdict.CARD, action='Deploy to the test server')
+    # What never comes from the page (AGENTS.md, references/answers.md): an action that does it needs the reviewer's
+    # own words in chat, whatever the page recorded.
+    OWNER_ONLY = re.compile(r'\b(merg|push|publish)', re.I)
+
+    def setUp(self):
+        super().setUp()
+        self.write_round([dict(self.CARD), *ROUND['cards'][1:]])
+
+    def approve(self, sid='s1', picks=('approve',), rev=1, **more):
+        return posted3(sid, {'list': self.e3('list', 'answer', list(picks), rev=rev, **more)})
+
+    def saved_text(self):
+        with open(self.saved_path, encoding='utf-8') as f:
+            return f.read()
+
+    def ran(self, *args, card='list'):
+        return run('ran', self.dir, '--card', card, *args)
+
+    def test_n1_an_action_builds_counts_in_the_signature_and_goes_with_the_card(self):
+        r, p = self.build_round([dict(self.CARD)])
+        self.assertFalse(p.errors, p.errors)
+        c = r['cards'][0]
+        self.assertEqual(c.get('action'), 'Deploy to the test server')
+        bare, _ = self.build_round([dict(Verdict.CARD)])
+        self.assertNotEqual(c['sig'], bare['cards'][0]['sig'], 'what an answer sets going is part of the decision')
+        self.assertNotIn('action', bare['cards'][0], 'a card without one is as before')
+        self.assertNotIn('action', H.card_snapshot(bare['cards'][0]), 'and its snapshot, so older signatures stand')
+        self.assertEqual(H.card_snapshot(c), ref_snapshot(c))
+        self.assertEqual(H.snapshot_sig(H.read_card(H.card_snapshot(c))), c['sig'], 'the copy a send keeps gives its signature back')
+        other, _ = self.build_round([dict(self.CARD, action='Turn the new list on for everyone')])
+        self.assertNotEqual(c['sig'], other['cards'][0]['sig'])
+
+    def test_n2_an_action_is_one_short_line_on_a_card_with_something_to_answer(self):
+        for bad in ('', 'Deploy\nand announce', 'x' * 81, ['Deploy'], 7):
+            with self.subTest(action=bad):
+                r, p = self.build_round([dict(self.CARD, action=bad)])
+                self.assertTrue(any('"action"' in e for e in p.errors), p.errors)
+                for e in p.errors:
+                    self.assertIsNone(self.OWNER_ONLY.search(e), 'the build never offers, as an example, an action that '
+                                      'only the reviewer\'s words in chat can set going: ' + e)
+        r, p = self.build_round([dict(ROUND['cards'][2], action='Deploy to the test server')])
+        self.assertTrue(any('"action"' in e and 'none' in e for e in p.errors), 'a card that only takes a note sets nothing going: ' + repr(p.errors))
+
+    def test_n2_an_action_that_merges_pushes_or_publishes_is_flagged_at_build(self):
+        for act in ('Merge the branch into main', 'Push the fix to the remote', 'Publish the page for everyone'):
+            with self.subTest(action=act):
+                r, p = self.build_round([dict(self.CARD, action=act)])
+                self.assertFalse(p.errors, p.errors)
+                self.assertTrue(any('"action"' in w and 'own words in chat' in w for w in p.warnings),
+                                'approving on the page never sets it going, so the build says so: ' + repr(p.warnings))
+        r, p = self.build_round([dict(self.CARD)])
+        self.assertFalse([w for w in p.warnings if '"action"' in w], 'an ordinary action builds quietly')
+
+    def test_n3_ran_marks_the_answer_that_stands_and_sync_carries_it(self):
+        db = self.approve()
+        code, out = self.answered(db)
+        self.assertEqual(code, 0, out)
+        self.assertIn('Recorded, not run', out, 'the digest says which decisions wait for their action')
+        self.assertIn('Deploy to the test server', out)
+        line = next(x for x in out.splitlines() if x.startswith('Recorded, not run'))
+        self.assertIn('own words in chat', line, 'the line that says to run it also says what the page never sets going')
+        self.assertRegex(line, r'merg.*push.*publish', line)
+        self.assertEqual(self.progress()['ran'], {}, 'nothing ran until Claude says so')
+        code, out = self.ran()
+        self.assertEqual(code, 0, out)
+        h = self.sub('s1')['cards']['list']['hash']
+        (x,) = self.progress()['ran'].values()
+        self.assertEqual({k: x[k] for k in ('sub', 'part', 'rev', 'hash', 'ok')}, {'sub': 's1', 'part': 0, 'rev': 1, 'hash': h, 'ok': True})
+        self.assertIsInstance(x['at'], int)
+        code, out = self.answered(db)
+        self.assertEqual(code, 0, out)
+        self.assertIn('list', self.progress()['ran'], 'reading the same send again keeps the mark')
+        self.assertNotIn('Recorded, not run', out)
+
+    def test_n4_a_run_that_failed_says_why_and_open_takes_the_mark_back(self):
+        self.answered(self.approve())
+        code, out = self.ran('--failed', 'The deploy stopped on a full disk')
+        self.assertEqual(code, 0, out)
+        x = self.progress()['ran']['list']
+        self.assertEqual((x['ok'], x['why']), (False, 'The deploy stopped on a full disk'))
+        code, out = self.ran('--open')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.progress()['ran'], {})
+        for why in ('', 'See /Users/someone/log.txt', 'line\nbreak', 'x' * 201):
+            with self.subTest(why=why):
+                before = self.saved_text()
+                code, out = self.ran('--failed', why)
+                self.assertNotEqual(code, 0, out)
+                self.assertEqual(self.saved_text(), before, 'nothing changed')
+
+    def test_n5_only_a_decision_that_sets_the_action_going_can_run(self):
+        code, out = self.ran()
+        self.assertNotEqual(code, 0, 'no answer yet: ' + out)
+        cases = (('Needs changes', self.approve(picks=('changes',))),
+                 ('Decide later', posted3('s1', {'list': self.e3('list', 'later', verdict='later')})))
+        for name, db in cases:
+            with self.subTest(name):
+                self.forget()
+                self.answered(db)
+                before = self.saved_text()
+                code, out = self.ran()
+                self.assertNotEqual(code, 0, out)
+                self.assertEqual(self.saved_text(), before)
+        self.forget()
+        self.answered(posted3('s1', {'b': self.e3('b', 'answer', ['q'])}))
+        code, out = self.ran(card='b')
+        self.assertNotEqual(code, 0, 'a card that says nothing runs: ' + out)
+        self.assertIn('action', out)
+
+    def test_n6_a_run_that_failed_stays_on_the_list(self):
+        db = self.approve()
+        self.answered(db)
+        self.ran('--failed', 'The test server was down')
+        code, out = self.answered(db)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('Recorded, not run', out)
+        line = next((x for x in out.splitlines() if x.startswith('Didn\'t run')), '')
+        self.assertIn('[list]', line, 'a failed run is still something to do: ' + out)
+        self.assertIn('The test server was down', line)
+        self.assertIn('own words in chat', line)
+        self.ran()
+        code, out = self.answered(db)
+        self.assertNotIn('Didn\'t run', out, 'once it ran, it is off the list')
+
+    def test_n7_a_new_answer_has_not_run(self):
+        s1 = self.approve()
+        self.answered(s1)
+        self.ran()
+        s2 = posted3('s2', {'list': self.e3('list', 'answer', ['approve'], note='Ship it today', rev=2, supersedes=['s1'])}, thread='t2')
+        code, out = self.answered(s1, s2)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.progress()['ran'], {}, 'the mark was for the answer it was given for')
+        self.assertIn('Recorded, not run', out)
 
 
 class History(Folder):

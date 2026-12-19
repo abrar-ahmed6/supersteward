@@ -71,6 +71,10 @@ KINDS = ('motion', 'look', 'text')
 REVERSIBLE = ('easy', 'hard')
 TEXT_MAX = 2000                    # characters in one text option: a wording to compare, not a document
 EVIDENCE_MAX = 80                  # characters in a card's evidence line, or in its "how"
+# What never comes from the page (references/answers.md): an action that does it runs only on the reviewer's own words
+# in chat, whatever the page recorded. The build warns when a card's action says it; the answered digest always says it.
+OWNER_ONLY_ACTION = re.compile(r'\b(merg|push|publish)', re.I)
+OWNER_ONLY_RUN = 'only the reviewer\'s own words in chat do, whatever the page recorded'
 # What a pick (or a piece of work) rests on, in three states, each shown with a glyph and its word, never colour alone:
 # verified (seen: run, measured or filmed), inferred (reasoned from code, docs or data, not run) or unverified.
 EVIDENCE_STATES = ('verified', 'inferred', 'unverified')
@@ -724,6 +728,22 @@ def load_round(d, cfg, p, check_media=True):
             p.error(f'{where}: "reversible" is "easy" (easy to change later) or "hard" (hard to undo)')
             reversible = None
         evidence = parse_evidence(c.get('evidence'), where, p)
+        # What Claude does once the card is answered (approved, on a verdict card): shown before the reviewer answers,
+        # and apart from the answer once it went, as Recorded, not run until Claude records the run (cmd_ran).
+        action = c.get('action')
+        if action is not None:
+            if not isinstance(action, str) or not action.strip() or '\n' in action or len(action.strip()) > EVIDENCE_MAX:
+                p.error(f'{where}: "action" is one short plain line, at most {EVIDENCE_MAX} characters: what you do once it is '
+                        'answered, like "Deploy to the test server"')
+                action = None
+            elif mode == 'none':
+                p.error(f'{where}: "action" is for a card with something to answer; a card with mode "none" only takes a note')
+                action = None
+            else:
+                action = action.strip()
+                if OWNER_ONLY_ACTION.search(action):
+                    p.warn(f'{where}: "action" "{action}" merges, pushes or publishes: an answer on the page never sets that going, '
+                           f'{OWNER_ONLY_RUN}. Ask for it in chat, or name a step the answer can set going')
         code = [x for x in (parse_code(e, where, p) for e in (c.get('code') or [])) if x] if isinstance(c.get('code') or [], list) else []
         if c.get('code') is not None and not isinstance(c.get('code'), list):
             p.error(f'{where}: "code" is a list, like ["src/list.js:42", {{"path": "src/Card.swift", "line": 12, "label": "The card"}}]')
@@ -733,7 +753,7 @@ def load_round(d, cfg, p, check_media=True):
                 'pick': pick or None, 'why': why, 'code': code, 'work': str(c.get('work') or '') or None,
                 'ref': str(c.get('ref') or c.get('branch') or '') or None,
                 **({'reversible': reversible} if reversible else {}), **({'evidence': evidence} if evidence else {}),
-                **({'approval': True} if approval else {})}
+                **({'approval': True} if approval else {}), **({'action': action} if action else {})}
         card['sig'] = card_sig(card)
         cards.append(card)
     if not cards and not p.errors:
@@ -801,7 +821,8 @@ def card_sig(c):
     """The decision a card asks, as a short fingerprint: the question (title and line, by their words), how many answers
     it takes, each option by id with its label, its kind and its content (a picture or film by its content's hash, so a
     renamed file is the same and a new film under the old name is not; a wording by its words), each choice, Claude's
-    pick, what the pick rests on and how easy it is to undo. Not the why, code links, the from line or the live line, and
+    pick, what the pick rests on, how easy it is to undo and what Claude does once it is answered (only when the card says:
+    a card without one keeps the signature it had). Not the why, code links, the from line or the live line, and
     not the order of options: new words there are no new decision. An answer keeps the fingerprint it was given against,
     so the page can say when the card changed after it."""
     ev = c.get('evidence')
@@ -810,6 +831,8 @@ def card_sig(c):
                    for o in c['options']),
             sorted([x['id'], plain(x['label'])] for x in c['choices']), c['pick'],
             [ev['state'], plain(ev.get('how'))] if isinstance(ev, dict) else plain(ev), c.get('reversible') or '']
+    if c.get('action'):
+        body.append(plain(c['action']))
     return hashlib.sha1(json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode('utf-8')).hexdigest()[:12]
 
 
@@ -825,7 +848,8 @@ def snapshot_sig(shot):
 def card_snapshot(c):
     """A built card as the reviewer's page shows it (references/answers.md, the card snapshot): its signature, question,
     mode, Claude's pick, the id of the piece of work it belongs to, each option (a wording with its full text, a picture
-    or film by its file and content hash), each choice, what the pick rests on and how easy it is to undo. Every answer
+    or film by its file and content hash), each choice, what the pick rests on, how easy it is to undo and what Claude
+    does once it is answered (when it says). Every answer
     the page sends carries this copy, and
     published.json keeps it for each signature published, so an answer keeps its meaning when Claude later relabels or
     removes an option. page.js builds the identical object from the same built card."""
@@ -836,7 +860,8 @@ def card_snapshot(c):
     return {'sig': c['sig'], 'title': c['title'], 'line': c.get('line') or '', 'mode': c['mode'], 'pick': c.get('pick') or '',
             'work': c.get('work') or '',
             'options': [opt(o) for o in c['options']], 'choices': [{'id': x['id'], 'label': x.get('label') or ''} for x in c['choices']],
-            'evidence': c.get('evidence') if c.get('evidence') is not None else None, 'reversible': c.get('reversible') or ''}
+            'evidence': c.get('evidence') if c.get('evidence') is not None else None, 'reversible': c.get('reversible') or '',
+            **({'action': c['action']} if c.get('action') else {})}
 
 
 def check_checks(ck, where, p):
@@ -1342,7 +1367,7 @@ def keep_work(items):
 def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None):
     """Everything Work and Insights draw: work in flight, each round's time and cost, this week's limit, budgets and
     the answered rounds; and for Review, every answer Claude knows for each card with what it replaced (entries), the
-    cards whose latest answer Claude replied to (settled) and each card's signature as published (sigs; a build passes
+    cards whose latest answer Claude replied to (settled), those whose action Claude recorded as run or not (ran) and each card's signature as published (sigs; a build passes
     its own). shows is each piece's checked before and after, by id. The page shows this as built, and the same record from the db (supersteward.py sync) when its seq is
     greater."""
     root = git(['rev-parse', '--show-toplevel'], d)
@@ -1364,12 +1389,12 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
     weekly = costs.get('weekly') if isinstance(costs.get('weekly'), dict) else None
     weekly = {**weekly, 'percent': share(weekly.get('percent'))} if weekly else None
     updated = dt.datetime.now().astimezone().isoformat(timespec='seconds')
-    entries, settled, _, _ = answer_marks(d, rnd['id'], card_ids)
+    entries, settled, _, _, ran = answer_marks(d, rnd['id'], card_ids)
     # published: sigs say how the cards were published, so none of them means every card went, not that nobody knows.
     published = sigs is not None or read_published(d).get('round') == rnd['id']
     return {'seq': next_seq(d), 'updated': updated, 'round': rnd['id'], 'rounds': rounds[-ROUNDS_MAX:], 'order': round_order(costs, rnd),
             'totals': {'work': len(logged), 'rounds': len(rounds)}, 'work': items, 'weekly': weekly, 'budgets': cfg['budgets'], 'decisions': decision_stats(d), 'entries': entries,
-            'settled': settled, 'sigs': published_sigs(d, rnd['id']) if sigs is None else sigs, 'published': published, 'note': str(costs.get('note') or '')}
+            'settled': settled, 'ran': ran, 'sigs': published_sigs(d, rnd['id']) if sigs is None else sigs, 'published': published, 'note': str(costs.get('note') or '')}
 
 
 def send_time(v):
@@ -1939,7 +1964,7 @@ def read_card(x, sig=None):
     ev = {'state': txt(ev.get('state')), 'how': txt(ev.get('how'))} if isinstance(ev, dict) else ev if isinstance(ev, str) else None
     return {'sig': x['sig'] if isinstance(x.get('sig'), str) else (sig or ''), 'title': txt(x.get('title')), 'line': txt(x.get('line')),
             'mode': x['mode'], 'pick': txt(x.get('pick')), 'work': txt(x.get('work')), 'options': options, 'choices': choices, 'evidence': ev,
-            'reversible': txt(x.get('reversible'))}
+            'reversible': txt(x.get('reversible')), **({'action': x['action']} if isinstance(x.get('action'), str) and x['action'] else {})}
 
 
 def bare_card(cid):
@@ -2669,6 +2694,29 @@ def settled_of(heads):
     return None
 
 
+def sets_going(card, e):
+    """Whether this answer sets the card's action going: an answer (a pick, or a note given as the answer), not None of
+    these, Decide later, a note alone or a withdrawal; on a verdict card only Approve. card is the card in round.json;
+    the action is the one the reviewer saw (the answer's copy of the card)."""
+    if not (card and e['kind'] == 'answer' and not e['state']['verdict'] and (e.get('card') or {}).get('action')):
+        return False
+    return not card.get('approval') or e['state']['picks'] == ['approve']
+
+
+def ran_of(heads):
+    """{sub, part, rev, hash, ok, at, why} while Claude's record of the run is for exactly the card's latest answer;
+    None otherwise (Recorded, not run), and never while two different answers stand."""
+    top = latest_of(heads)
+    if not top:
+        return None
+    for s, e in [top] + [x for x in heads if x is not top and x[1]['hash'] == top[1]['hash']]:
+        r = e.get('ran')
+        if isinstance(r, dict) and (r.get('rev'), r.get('hash')) == (e['rev'], e['hash']):
+            return {'sub': s['id'], 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash'], 'ok': r['ok'], 'at': r['at'],
+                    **({'why': r['why']} if r.get('why') else {})}
+    return None
+
+
 def picked_item(card, oid):
     o = find_option(card, oid)
     x = {'id': oid, 'label': option_label(o) if o else oid}
@@ -2739,6 +2787,10 @@ def archived_entry(e):
     if isinstance(r, dict) and r.get('status') in ('replied', 'resolved'):
         x['reply'] = {'status': r['status'], 'part': r['part'] if isint(r.get('part')) else None,
                       'rev': r['rev'] if isint(r.get('rev')) else 0, 'hash': r['hash'] if isinstance(r.get('hash'), str) else ''}
+    r = e.get('ran')
+    if isinstance(r, dict) and isinstance(r.get('ok'), bool) and isint(r.get('at')) and isint(r.get('rev')) and isinstance(r.get('hash'), str):
+        x['ran'] = {'ok': r['ok'], 'at': r['at'], 'rev': r['rev'], 'hash': r['hash'],
+                    **({'why': r['why']} if not r['ok'] and isinstance(r.get('why'), str) and r['why'] else {})}
     was = read_was(e.get('was'))
     if was:
         x['was'] = was
@@ -2941,18 +2993,19 @@ def went_at(s, e):
 def answer_marks(d, rid, card_ids=None):
     """From rounds/<round>-answered.json, for the page: every answer Claude knows for each card (sent, accepted in chat,
     or sent from an older page), with what it replaced; the cards whose latest answer Claude replied to or resolved; and
-    how many cards' latest answer was sent and how many accepted in chat. (entries, settled, counts, old): old is True
-    when the file is from an earlier version and says nothing here until answered reads it again."""
+    how many cards' latest answer was sent and how many accepted in chat; and the cards whose latest answer Claude
+    recorded as run, or as failed to run (ran_of). (entries, settled, counts, old, ran): old is True when the file is
+    from an earlier version and says nothing here until answered reads it again."""
     counts = {'sent': 0, 'chat': 0}
     path = os.path.join(d, 'rounds', f'{rid}-answered.json')
     try:
         with open(path, encoding='utf-8') as f:
             data = json.load(f)
     except (OSError, json.JSONDecodeError):
-        return {}, {}, counts, False
+        return {}, {}, counts, False, {}
     if not (isinstance(data, dict) and isinstance(data.get('answered'), dict) and data['answered'].get('v') == 3):
-        return {}, {}, counts, True
-    entries, settled = {}, {}
+        return {}, {}, counts, True, {}
+    entries, settled, ran = {}, {}, {}
     for cid, items in entries_by_card(archived_subs(data)).items():
         if card_ids is not None and cid not in card_ids:
             continue
@@ -2966,12 +3019,14 @@ def answer_marks(d, rid, card_ids=None):
                 x['card'] = e['card']
             entries[cid].append(x)
         heads = heads_of(items)
-        mark, top = settled_of(heads), latest_of(heads)
+        mark, top, run = settled_of(heads), latest_of(heads), ran_of(heads)
         if mark:
             settled[cid] = mark
+        if run:
+            ran[cid] = run
         if top:
             counts['chat' if top[0]['source'] == 'chat' else 'sent'] += 1
-    return entries, settled, counts, False
+    return entries, settled, counts, False, ran
 
 
 # ---------------------------------------------------------------- the round index and lessons
@@ -3323,6 +3378,61 @@ def cmd_lessons(a):
     print(f'Saved lessons for {rid} in {show(path)} (kept apart from the reviewer’s words).')
 
 
+def cmd_ran(a):
+    """Claude's record that what a card's latest answer set going (its action) ran, or didn't (--failed, with why), or
+    neither yet (--open). Only for that exact answer: a later answer is Recorded, not run again. The page shows it after
+    sync, beside the answer, never as the answer."""
+    d = os.path.abspath(a.dir)
+    p = Problems()
+    cfg = load_config(d, p)
+    rnd = load_round(d, cfg, p, check_media=False)
+    p.warnings = []
+    p.stop_if_any('ROUND HAS PROBLEMS')
+    rid, cid = rnd['id'], a.card
+    card = next((c for c in rnd['cards'] if c['id'] == cid), None)
+    if not card:
+        die(f'no card "{cid}" in {rid}. Nothing was changed.')
+    path = os.path.join(d, 'rounds', f'{rid}-answered.json')
+    if not os.path.exists(path):
+        die(f'no answers saved for {rid} yet: read them with supersteward.py answered first. Nothing was changed.')
+    data, subs, _, converted = load_archive(path)
+    if converted:
+        die(f'{show(path)} is from an earlier Supersteward: run supersteward.py answered once to update it. Nothing was changed.')
+    heads = heads_of(entries_by_card(subs).get(cid, []))
+    top = latest_of(heads)
+    if not top:
+        die(f'"{cid}" has ' + ('two different answers: ask the reviewer which holds' if heads else 'no answer that was sent')
+            + '. Nothing was changed.')
+    sub, e = top
+    if not (e.get('card') or {}).get('action'):
+        die(f'"{cid}" as the reviewer saw it says nothing runs once it is answered (no "action" on the card), so there is no run '
+            'to record. Nothing was changed.')
+    if not sets_going(card, e):
+        die(f'"{cid}"\'s answer ({full_words(e["card"], e["state"])}) sets nothing going: only an answer does (Approve, on a '
+            'verdict card), never None of these, Decide later or Needs changes. Nothing was changed.')
+    why = a.failed
+    if why is not None:
+        why = why.strip()
+        bad = lesson_problem(why) if why else None
+        if not why or '\n' in why or len(why) > 200 or bad:
+            die('--failed "<why>" is one plain line of at most 200 characters'
+                + (f', with no {bad} in it' if bad else '') + '. Nothing was changed.')
+    same = [(s, x) for s, x in heads if x['hash'] == e['hash']]
+    for s in data.get('submissions') or []:
+        for x_sub, x in same:
+            if isinstance(s, dict) and s.get('id') == x_sub['id'] and isinstance((s.get('cards') or {}).get(cid), dict):
+                s['cards'][cid].pop('ran', None)
+    if not a.open:
+        rec = next(s for s in data['submissions'] if isinstance(s, dict) and s.get('id') == sub['id'])
+        rec['cards'][cid]['ran'] = {'ok': why is None, 'at': int(dt.datetime.now().timestamp() * 1000), 'rev': e['rev'], 'hash': e['hash'],
+                                    **({'why': why} if why else {})}
+    data['answered']['updatedAt'] = now_iso()
+    write_json(path, data)
+    said = 'not run yet (Recorded, not run)' if a.open else 'ran' if why is None else 'didn\'t run'
+    print(f'Marked "{cid}" as {said}, for its answer in send {one_line(sub["id"])}. The page shows it once you sync: '
+          f'supersteward.py sync {a.dir}, then db_write "progress/now".')
+
+
 def cmd_answered(a):
     d = os.path.abspath(a.dir)
     p = Problems()
@@ -3670,6 +3780,24 @@ def cmd_answered(a):
     if waiting_reply:
         print(f'Waiting for your reply: send {", ".join(waiting_reply)}. After you reply to one, run this again with --send <its id> '
               '(or --thread <its thread>) and --status replied, then sync: the page then shows its answers as Settled.')
+    # A decision is not the action it sets going: until Claude records the run, the page says Recorded, not run. One that
+    # didn't run is still to do. Either way, what merges, pushes or publishes waits for the reviewer's words in chat.
+    going = {cid: ran_of(heads[cid]) for cid, (s, e) in latest.items() if sets_going(by_id.get(cid), e)}
+    def actions(ids, why=False):
+        return '; '.join(f'{one_line(view(cid, latest[cid][1])["title"] or cid)} [{cid}]: {one_line(latest[cid][1]["card"]["action"])}'
+                         + (f' ({one_line(going[cid].get("why") or "no reason given")})' if why else '') for cid in ids)
+    owner_only = (' An action that merges, pushes or publishes never runs on the page\'s answer: ' + OWNER_ONLY_RUN
+                  + ', so ask for them there first.')
+    waiting_run = in_order(cid for cid, r in going.items() if not r)
+    if waiting_run:
+        print('Recorded, not run: ' + actions(waiting_run)
+              + f'. Once you have run it, record that: supersteward.py ran {a.dir} --card <id> (--failed "<why>" when it '
+              'didn\'t run), then sync. The page shows Ran, or Didn\'t run with your reason.' + owner_only)
+    failed_run = in_order(cid for cid, r in going.items() if r and not r['ok'])
+    if failed_run:
+        print('Didn\'t run: ' + actions(failed_run, why=True)
+              + f'. Run it again and record it (supersteward.py ran {a.dir} --card <id>, then sync), or tell the reviewer '
+              'why it can\'t run.' + owner_only)
     if not a.no_cost:
         costs = cost_load(d)
         r = cost_round(costs, rid, title)
@@ -4592,7 +4720,7 @@ def cmd_sync(a):
     check_leaks(d, rec, cfg, p, secret_values(a.secrets) if a.secrets else None)
     refuse_not_finite(rec, 'the record', p)
     p.stop_if_any('CANNOT SYNC')
-    _, _, counts, old = answer_marks(d, rnd['id'], ids)
+    _, _, counts, old, _ = answer_marks(d, rnd['id'], ids)
     write_round_index(d, costs)
     if old:
         print(f'warning: rounds/{rnd["id"]}-answered.json is from an earlier Supersteward, so nothing shows as sent or settled from it; '
@@ -4961,6 +5089,13 @@ def main(argv=None):
     s.add_argument('--note', default='', help='anything still open, in a few words')
     s.add_argument('--no-cost', action='store_true', help='leave costs.json alone')
     s.set_defaults(fn=cmd_answered)
+    s = sub.add_parser('ran', help='record whether what an answer set going ran (the page shows it beside the answer)')
+    s.add_argument('dir')
+    s.add_argument('--card', required=True, help='the card whose action you ran')
+    g = s.add_mutually_exclusive_group()
+    g.add_argument('--failed', metavar='WHY', help='it did not run: why, in one plain line')
+    g.add_argument('--open', action='store_true', help='take the mark back: not run yet')
+    s.set_defaults(fn=cmd_ran)
     s = sub.add_parser('lessons', help='record why a round went as it did, apart from the reviewer’s words')
     s.add_argument('dir')
     s.add_argument('--round', help='round id (default: the one in round.json)')

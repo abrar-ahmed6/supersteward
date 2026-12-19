@@ -4681,6 +4681,93 @@ async function check() {
     const ok = await P.evaluate(([s, ta]) => ({ on: [...document.querySelectorAll(s + ' [data-act="choose"]')].map(b => b.getAttribute('aria-checked')), ph: document.querySelector(ta)?.placeholder || '', note: document.querySelector(ta)?.value || '' }), [sel(c), noteTa(c)]);
     expect(JSON.stringify(ok.on) === '["true","false"]' && ok.ph === 'Add a note' && ok.note === 'The empty state is too loud', at('one tap on Approve replaces Needs changes and keeps the note (' + JSON.stringify(ok) + ')'));
   });
+  // An approval is a decision, apart from whether what it sets going ran. A card can say what Claude does once it is
+  // answered (action); once the answer went, its row says Recorded, not run until Claude records the run (supersteward.py
+  // ran, then sync): Ran, or Didn't run with Claude's reason. Needs changes, Decide later and None of these set nothing going.
+  await dbFlow('v-ran', FRESH_SEED, async ({ open, serve, put, recs, exportDb, at }) => {
+    let data, id = 'deploy-ready';
+    while (cards.some(k => k.id === id)) id += '-v';
+    const one = oneOf(), d = scratchCopy();
+    try {
+      try { data = rebuildIn(d, r => { r.cards.push({ id, kind: 'look', mode: 'verdict', title: 'The new list is ready for the test server', line: 'Try it, then approve it or say what needs to change.', textOnly: 'Try it in the preview build', action: 'Deploy to the test server' }); if (one) Object.assign(r.cards.find(k => k.id === one.id), { action: 'Ship the chosen build' }); }); }
+      catch (e) { return problems.push(at('a card with an action builds: ' + String(e.message))); }
+      const c = data.cards.find(k => k.id === id), o = one && data.cards.find(k => k.id === one.id);
+      if (!c || c.action !== 'Deploy to the test server') return problems.push(at('the action is in the built page (' + JSON.stringify(c && c.action) + ')'));
+      let r = py('published', d, '--no-cost'); if (!r.ok) return problems.push(at('supersteward.py published failed: ' + tailOf(r)));
+      serve(data);
+      const P = await open(); await openCard(P, c);
+      // line: the run line on the card itself; shown: whether it is drawn while the card is open.
+      const row = () => P.evaluate(s => { const el = document.querySelector(s), l = el.querySelector('.ran-line:not([hidden])'); return { fold: el.querySelector('.fold-s')?.textContent || '', run: el.querySelector('.fold-n')?.textContent || '', heard: el.querySelector('.st-word')?.textContent || '', line: l?.textContent || '', shown: !!l && l.getClientRects().length > 0 && l.getBoundingClientRect().height > 0 }; }, sel(c));
+      const meta = await P.evaluate(s => document.querySelector(s + ' .claude-meta')?.textContent || '', sel(c));
+      expect(/Once approved: Deploy to the test server/.test(meta), at('the card says what Claude does once it is approved, before the reviewer answers (' + JSON.stringify(meta) + ')'));
+      if (o) { await openCard(P, o); const m2 = await P.evaluate(s => document.querySelector(s + ' .claude-meta')?.textContent || '', sel(o)); expect(/Once you answer: Ship the chosen build/.test(m2), at('a card that takes a pick says what Claude does once it is answered (' + JSON.stringify(m2) + ')')); }
+      await openCard(P, c); await P.click(`${sel(c)} [data-act="choose"][data-choice="approve"]`); await P.waitForTimeout(1500);
+      const g0 = await row();
+      expect(!g0.run, at('a draft is not yet recorded: no word about running it (' + JSON.stringify(g0) + ')'));
+      await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);
+      if (!(await log(P)).sent.length) { await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1800); }
+      const g1 = await row();
+      expect(/^Sent /.test(g1.fold) && g1.run === 'Recorded, not run' && /Recorded, not run/.test(g1.heard), at('an approval that went is recorded, and says it has not run (' + JSON.stringify(g1) + ')'));
+      // Open again, the card says so too, not only its folded row (whose words hide while it is open).
+      await openCard(P, c); const g1o = await row();
+      expect(/Recorded, not run/.test(g1o.line) && g1o.shown, at('the open card says its approval has not run yet (' + JSON.stringify(g1o) + ')'));
+      await P.locator(sel(c)).screenshot({ path: join(out, 'v-ran-recorded.png') }).catch(() => {});
+      // Claude's side, for real: answered, then ran, then sync, read by the page as a live record.
+      const step = (...a) => { const x = py(...a); if (!x.ok) problems.push(at('supersteward.py ' + a[0] + ' failed: ' + tailOf(x))); return x.ok; };
+      if (!step('answered', d, '--db', exportDb(d), '--no-cost') || !step('ran', d, '--card', id) || !step('sync', d)) return;
+      put('progress', 'now', progNow(d)); await P.waitForTimeout(1500);
+      const g2 = await row();
+      expect(/^Ran /.test(g2.run) && /^Sent /.test(g2.fold) && /Ran /.test(g2.heard), at('once Claude records the run, the row says Ran, and the answer is still Sent (' + JSON.stringify(g2) + ')'));
+      await P.click(`${sel(c)} .fold-up`).catch(() => {}); await P.waitForTimeout(400);
+      await P.locator(sel(c)).screenshot({ path: join(out, 'v-ran-folded.png') }).catch(() => {});
+      if (!step('ran', d, '--card', id, '--failed', 'The test server was down') || !step('sync', d)) return;
+      put('progress', 'now', progNow(d)); await P.waitForTimeout(1500); await openCard(P, c);
+      const g3 = await row();
+      expect(g3.run === 'Didn’t run' && /The test server was down/.test(g3.line) && g3.shown, at('a run that failed says so, with Claude’s reason on the card (' + JSON.stringify(g3) + ')'));
+      await P.locator(sel(c)).screenshot({ path: join(out, 'v-ran-failed.png') }).catch(() => {});
+      // The run line on the open card and the run word on the folded row, on a phone and in Dark: inside the card, the
+      // page not wider than the screen, the words at 4.5:1 on what is behind them; in forced colours, still drawn.
+      const fit = which => P.evaluate(([s, which]) => {
+        const el = document.querySelector(s), t = el.querySelector(which === 'open' ? '.ran-line:not([hidden]) b' : '.fold-n');
+        if (!t || !t.getClientRects().length) return { drawn: false };
+        const rgb = v => (v.match(/[\d.]+/g) || []).map(Number), lum = ([r, g, b]) => [r, g, b].map(x => { x /= 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }).reduce((q, x, i) => q + x * [0.2126, 0.7152, 0.0722][i], 0);
+        let bg = null; for (let n = t; n && !bg; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c.length === 3 || c[3] > 0.99) bg = c; }
+        bg = bg || rgb(getComputedStyle(document.body).backgroundColor);
+        const L = [lum(rgb(getComputedStyle(t).color)), lum(bg)].sort((x, y) => y - x), box = el.getBoundingClientRect(), r = t.getBoundingClientRect();
+        return { drawn: r.width > 0 && r.height > 0, ratio: +((L[0] + 0.05) / (L[1] + 0.05)).toFixed(2), inside: r.left >= box.left - 0.5 && r.right <= box.right + 0.5, wide: document.documentElement.scrollWidth > innerWidth };
+      }, [sel(c), which]);
+      for (const [width, scheme] of [[320, 'light'], [320, 'dark'], [390, 'dark']]) {
+        await P.setViewportSize({ width, height: 844 }); await P.emulateMedia({ colorScheme: scheme }); await P.waitForTimeout(250);
+        await openCard(P, c); const o1 = await fit('open');
+        await P.click(`${sel(c)} .fold-up`).catch(() => {}); await P.waitForTimeout(400); const f1 = await fit('fold');
+        for (const [what, x] of [['the open card’s run line', o1], ['the folded row’s run word', f1]])
+          expect(x.drawn && x.inside && !x.wide && x.ratio >= 4.5, at(`${width} px, ${scheme}: ${what} fits the card and reads at 4.5:1 (` + JSON.stringify(x) + ')'));
+        if (width === 320) await P.locator(sel(c)).screenshot({ path: join(out, `v-ran-320-${scheme}.png`) }).catch(() => {});
+      }
+      await P.emulateMedia({ colorScheme: null, forcedColors: 'active' }); await P.waitForTimeout(200);
+      const fc = await fit('fold'); await openCard(P, c); const oc = await fit('open');
+      expect(fc.drawn && oc.drawn && fc.ratio >= 4.5 && oc.ratio >= 4.5, at('forced colours: the run word and line are still drawn and read (' + JSON.stringify([fc, oc]) + ')'));
+      await P.emulateMedia({ forcedColors: 'none' }); await P.setViewportSize({ width: 390, height: 844 }); await P.waitForTimeout(200);
+      // A mark for another answer says nothing about this one.
+      const prog = progNow(d); prog.ran[id] = { ...prog.ran[id], ok: true, hash: 'not-this-one' }; prog.seq += 1000;
+      put('progress', 'now', prog); await P.waitForTimeout(1500);
+      const g4 = await row();
+      expect(g4.run === 'Recorded, not run' && /Recorded, not run/.test(g4.line) && !/down|Ran /.test(g4.line), at('a run recorded for another answer leaves this one Recorded, not run (' + JSON.stringify(g4) + ')'));
+      // Needs changes sets nothing going: no word about running it, before or after it goes.
+      await openCard(P, c); await P.click(`${sel(c)} [data-act="choose"][data-choice="changes"]`); await P.waitForTimeout(1500);
+      await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);
+      if (!/^Sent /.test((await row()).fold)) { await P.locator(SEND).click({ timeout: 3000 }).catch(() => {}); await P.waitForTimeout(1800); }
+      const g5 = await row();
+      expect(/^Sent /.test(g5.fold) && !g5.run && !/run/i.test(g5.heard), at('Needs changes sets nothing going, so its row says nothing about running (' + JSON.stringify(g5) + ')'));
+      if (o) {
+        await openCard(P, o); await P.click(`${sel(o)} [data-act="verdict"][data-v="none"]`); await P.waitForTimeout(1500);
+        await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);
+        if (!/^Sent /.test(await foldWord(P, o))) { await P.locator(SEND).click({ timeout: 3000 }).catch(() => {}); await P.waitForTimeout(1800); }
+        const n = await P.evaluate(s => document.querySelector(s + ' .fold-n')?.textContent || '', sel(o));
+        expect(/^Sent /.test(await foldWord(P, o)) && !n, at('None of these sets nothing going (' + JSON.stringify(n) + ')'));
+      }
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
   // C6: after an option with a note was removed and the reviewer answered again, what goes, its hash and the card it
   // names agree.
   await dbFlow('r3-removed', FRESH_SEED, async ({ open, serve, recs, at }) => {

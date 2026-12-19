@@ -712,12 +712,12 @@
   };
   // The card as the reviewer saw it when they answered, and what Claude changed in it since: the question, how many
   // answers it takes, each option (its words, and its picture, film or wording by content) and choice, Claude's pick,
-  // the evidence and how easy it is to undo. Answers saved before 0.6 carry no signature and give no signal; those of
-  // 0.6's first build say what they knew (the question, the options and Claude's pick), and only a real change there
-  // counts.
+  // the evidence, how easy it is to undo and what Claude does once it is answered. Answers saved before 0.6 carry no
+  // signature and give no signal; those of 0.6's first build say what they knew (the question, the options and
+  // Claude's pick), and only a real change there counts.
   const qNorm = t => String(t || '').normalize('NFC').replace(/\s+/g, ' ').trim();     // the words as written: marks count (C6)
   const evKey = e => (!e ? '' : typeof e === 'string' ? 'text:' + e : (e.state || '') + ':' + (e.how || ''));
-  const snapOf = c => ({ sig: c.sig || '', q: hash(qNorm(c.title) + '\u0001' + qNorm(c.line)), m: c.mode, p: c.pick || '', e: evKey(c.evidence), r: c.reversible || '',
+  const snapOf = c => ({ sig: c.sig || '', q: hash(qNorm(c.title) + '\u0001' + qNorm(c.line)), m: c.mode, p: c.pick || '', e: evKey(c.evidence), r: c.reversible || '', a: c.action || '',
     o: Object.fromEntries(c.options.map(x => [x.id, [x.label || '', hash([x.type || '', x.hash || x.src || '', x.text || ''].join('\u0001'))]])),
     ch: Object.fromEntries(c.choices.map(x => [x.id, x.label || ''])) });
   const readSnap = v => {
@@ -725,7 +725,7 @@
     const str = t => (typeof t === 'string' ? t : ''), o = dict();
     for (const [k, a] of Object.entries(v.o && typeof v.o === 'object' ? v.o : {})) if (Array.isArray(a)) o[k] = [str(a[0]), str(a[1])];
     const s = { sig: v.sig, q: str(v.q), p: str(v.p), o };
-    if (typeof v.m === 'string') { s.m = v.m; s.e = str(v.e); s.r = str(v.r); s.ch = dict(); for (const [k, x] of Object.entries(v.ch && typeof v.ch === 'object' ? v.ch : {})) s.ch[k] = str(x); }
+    if (typeof v.m === 'string') { s.m = v.m; s.e = str(v.e); s.r = str(v.r); s.a = str(v.a); s.ch = dict(); for (const [k, x] of Object.entries(v.ch && typeof v.ch === 'object' ? v.ch : {})) s.ch[k] = str(x); }
     return s;
   };
   const EV_WORD = { verified: 'Verified', inferred: 'Inferred', unverified: 'Not verified' };
@@ -754,6 +754,7 @@
     if ((was.p || '') !== now.p) out.push(was.p && now.p ? AGENT + '’s pick changed from ' + name(W, was.p) + ' to ' + name(N, now.p) + '.' : now.p ? AGENT + ' now suggests ' + name(N, now.p) + '.' : AGENT + ' no longer suggests ' + name(W, was.p) + '.');
     if (v2 && was.e !== now.e) out.push(evWord(was.e) !== evWord(now.e) ? 'The evidence is now ' + evWord(now.e) + ' (it was ' + evWord(was.e) + ').' : AGENT + '’s evidence changed.');
     if (v2 && was.r !== now.r) out.push(now.r === 'hard' ? 'It is now hard to undo.' : now.r === 'easy' ? 'It is now easy to change later.' : 'It no longer says how easy it is to undo.');
+    if (v2 && (was.a || '') !== now.a) out.push(now.a ? 'What ' + AGENT + ' does once it is answered is now: ' + now.a + '.' : 'It no longer says what ' + AGENT + ' does once it is answered.');
     return out.length ? out : v2 ? ['The card changed.'] : null;
   };
   // A card Claude changed after it was answered (or left for later): its answer as saved counts here, even when the
@@ -790,11 +791,13 @@
     const pickLabel = c.pick ? ((c.choices.find(x => x.id === c.pick) || c.options.find(x => x.id === c.pick) || {}).label || '') : '';
     // How easy the decision is to change later, and what Claude's pick rests on: each an icon and its words.
     const meta = [REVERSIBLE[c.reversible] ? '<span class="meta-i">' + ic(c.reversible === 'hard' ? 'lock' : 'undo') + '<span>' + esc(REVERSIBLE[c.reversible]) + '</span></span>' : '',
-      evidenceHtml(c.evidence)].filter(Boolean);
+      evidenceHtml(c.evidence),
+      // What Claude does once it is answered (approved, on a verdict card): said before the reviewer answers. Plain words.
+      c.action ? '<span class="meta-i" data-action>' + ic('next') + '<span>' + (c.approval ? 'Once approved: ' : 'Once you answer: ') + esc(c.action) + '</span></span>' : ''].filter(Boolean);
     const tilesPick = picksOnTiles(c), metaHtml = meta.length ? '<p class="claude-meta">' + meta.join('') + '</p>' : '';
     return '<article class="dec" id="item-' + k + '" data-item="' + k + '" data-state="' + st + '">'
       // Folded once answered: the decision, the answer and where it stands on one row; opening it shows the card again.
-      + '<h2 class="fold" hidden><button type="button" data-act="unfold" aria-expanded="false" aria-controls="body-' + k + '">' + gl(st) + '<span class="fold-l"><span class="fold-t">' + esc(c.title) + '</span><span class="fold-a"></span></span><span class="fold-s"></span>' + ICON.chev + '</button></h2>'
+      + '<h2 class="fold" hidden><button type="button" data-act="unfold" aria-expanded="false" aria-controls="body-' + k + '">' + gl(st) + '<span class="fold-l"><span class="fold-t">' + esc(c.title) + '</span><span class="fold-a"></span><span class="fold-n"></span></span><span class="fold-s"></span>' + ICON.chev + '</button></h2>'
       + '<div class="dec-body" id="body-' + k + '">'
       + '<h2 class="title" tabindex="-1">' + gl(st) + '<span class="tt"><span id="t-' + k + '">' + esc(c.title) + '</span><span class="vh st-word"></span>' + cardMark(c) + '</span></h2>'
       + foldUp('fold', 'body-' + k, 't-' + k)
@@ -809,6 +812,8 @@
       + '<div class="changed" role="note" hidden></div><div class="elsewhere" role="note" hidden></div><div class="conflict" role="note" hidden></div>'
       // How easy it is to undo and what the pick rests on come before the options, so they inform the choice (T6).
       + metaHtml
+      // Whether what the answer set going ran, has not run yet, or why it didn't: Claude's record, apart from the answer (runOf).
+      + (c.action ? '<p class="claude-meta ran-line" hidden></p>' : '')
       + (c.options.length ? '<div class="opts' + (c.options.every(o => o.type === 'text') ? ' text' : '') + '"' + (tilesPick ? groupAttrs(c) : '') + '>' + (tilesPick ? howMany(c) : '') + c.options.map(o => tile(c, o)).join('') + '</div>' : '')
       + (c.choices.length ? '<div class="choices"' + (c.mode === 'none' ? '' : groupAttrs(c)) + '>' + (c.mode === 'none' ? '' : howMany(c)) + c.choices.map((x, i) => choiceBtn(c, x, s.picks.includes(x.id), i)).join('') + '</div>' : '')
       // Claude's suggestion: its own quiet box (never picked for the reviewer): the pick, and why in Claude's message type.
@@ -1743,13 +1748,35 @@
     if (pending(c.key)) return 'Saving…';
     return kind === 'note' ? '' : 'Draft';
   };
+  // An answer is a decision, apart from whether what it sets going ran. A card that says what Claude does once it is
+  // answered (action), answered so that it goes (a pick, or a note given as the answer; Approve on a verdict card) and
+  // sent or accepted in chat, reads Recorded, not run until Claude records the run for that very answer (supersteward.py
+  // ran): then Ran 09:12, or Didn't run with Claude's reason. Never from silence, never by time; Claude's record of an
+  // earlier answer says nothing about this one.
+  const ranFor = cid => { const m = progressRec.ran, x = isObj(m) ? own(m, cid) : null; return isObj(x) && typeof x.sub === 'string' && typeof x.hash === 'string' && Number.isInteger(x.rev) && typeof x.ok === 'boolean' && Number.isFinite(x.at) ? x : null; };
+  const setsGoing = (c, s) => !!c.action && kindOf(c, s) === 'answer' && !s.verdict && (!c.approval || validPicks(c, s).join() === 'approve');
+  const runOf = (c, s) => {
+    const t = setsGoing(c, s) ? statusOf(c, s) : ''; if (!(t === 'Settled' || t === 'Accepted in chat' || t.startsWith('Sent'))) return null;
+    const h = headOf(c.id), x = ranFor(c.id);
+    if (!h || !x || x.hash !== h.hash || !headsOf(c.id).some(y => settles(x, y))) return { word: 'Recorded, not run' };
+    return x.ok ? { word: 'Ran ' + sentWhen(x.at), ran: true } : { word: 'Didn’t run', why: typeof x.why === 'string' ? x.why : '' };
+  };
   const syncFold = key => {
     const c = itemsById.get(key), el = document.getElementById('item-' + key); if (!c || !el) return;
     const s = get(key), fa = $('.fold-a', el), fs = $('.fold-s', el), st = cardState(c), word = statusOf(c, s), sw = $('.st-word', el);
+    const run = runOf(c, s), fn = $('.fold-n', el), rl = $('.ran-line', el);
     if (fa) fa.textContent = answerText(c, s);
     const hd = word.startsWith('Sent ') && !readyOf(key) ? headOf(c.id) : null, fh = hd ? timed(word, hd.at) : esc(word);
     if (fs && fs.innerHTML !== fh) fs.innerHTML = fh;
-    if (sw) sw.textContent = word ? ', ' + word : '';
+    if (fn) { fn.textContent = run ? run.word : ''; if (run) fn.dataset.run = run.ran ? 'ran' : run.why !== undefined ? 'failed' : 'not'; else delete fn.dataset.run; }
+    // On the open card too, where the folded row's words are hidden: Recorded, not run in the quiet meta ink with a
+    // clock; Ran and Didn't run in their tone, with Claude's reason.
+    if (rl) {
+      const done = run && (run.ran || run.why !== undefined);
+      const html = !run ? '' : '<span class="meta-i"' + (done ? ' data-tone="' + (run.ran ? 'good' : 'warn') + '"' : '') + '>' + ic(!done ? 'clock' : run.ran ? 'check' : 'x') + '<span><b>' + esc(run.word) + '</b>' + (run.why ? ': ' + esc(run.why) : '') + '</span></span>';
+      rl.hidden = !html; if (rl.innerHTML !== html) rl.innerHTML = html;
+    }
+    if (sw) sw.textContent = (word ? ', ' + word : '') + (run ? ', ' + run.word : '');
     el.toggleAttribute('data-alert', st === 'changed' || unsaved.has(key));
     const fu = $('.fold-up', el); if (fu) fu.hidden = !foldable(c);
     if (el.dataset.state !== st) { el.dataset.state = st; [...$$('.fold button > .g, .dec-body > h2.title > .g', el), $('#rail [data-key="' + CSS.escape(key) + '"] > .g')].forEach(g => setGlyph(g, st)); }
@@ -2089,7 +2116,7 @@
   // card (B4, C10). An option's label for messages: its label, else a wording's first line, else its id.
   const snapshot = c => ({ sig: c.sig || '', title: c.title, line: c.line || '', mode: c.mode, pick: c.pick || '', work: c.work || '',
     options: c.options.map(o => (o.type === 'text' ? { id: o.id, label: o.label || '', type: 'text', text: o.text } : { id: o.id, label: o.label || '', type: o.type, src: o.src, hash: o.hash || '' })),
-    choices: c.choices.map(x => ({ id: x.id, label: x.label || '' })), evidence: c.evidence ?? null, reversible: c.reversible || '' });
+    choices: c.choices.map(x => ({ id: x.id, label: x.label || '' })), evidence: c.evidence ?? null, reversible: c.reversible || '', ...(c.action ? { action: c.action } : {}) });
   const optLabel = x => (x.label || (x.type === 'text' && typeof x.text === 'string' && x.text.trim() ? x.text.trim().split('\n')[0].trim() : '') || x.id);
   // A card in the words an answer was given for (its `seen`), where they differ from today's: for showing that answer.
   const asSeen = (c, sn) => {
@@ -2130,7 +2157,7 @@
   const asked = k => {
     const byName = xs => xs.map(x => JSON.stringify(x)).sort(), ev = k.evidence;
     return JSON.stringify([plain(k.title), plain(k.line), k.mode, byName(k.options.map(o => [o.id, plain(o.label), o.type || '', o.hash || (o.type === 'text' ? plain(o.text) : o.src || '')])),
-      byName(k.choices.map(x => [x.id, plain(x.label)])), k.pick || '', isObj(ev) ? [ev.state, plain(ev.how)] : plain(ev), k.reversible || '']);
+      byName(k.choices.map(x => [x.id, plain(x.label)])), k.pick || '', isObj(ev) ? [ev.state, plain(ev.how)] : plain(ev), k.reversible || '', ...(k.action ? [plain(k.action)] : [])]);
   };
   const sameAsked = (a, b) => asked(a) === asked(b);
   const readEntry = (e, cid, sub) => {
