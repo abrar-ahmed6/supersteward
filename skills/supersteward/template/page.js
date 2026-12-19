@@ -92,9 +92,6 @@
   // One line of Claude's words inside other text (an evidence phrase, a round's note): inline marks only.
   const mdLine = t => mdInline(esc(String(t ?? '').replace(/\u0000/g, '')));
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
-  // The runtime gives window.claude.use; outside it (a file opened locally) every capability is absent.
-  const inRuntime = !!(window.claude && typeof window.claude.use === 'function');
-  const use = name => (inRuntime ? Promise.resolve(window.claude.use(name)).catch(() => null) : Promise.resolve(null));
   const cardKeys = new Set(DATA.cards.map(c => c.key));
   const itemsById = new Map(DATA.cards.map(c => [c.key, c]));
   const order = new Map(DATA.cards.map((c, i) => [c.key, i]));
@@ -131,15 +128,43 @@
   // A read that never answers (a dropped connection) must not hold anything up: past its time it counts as failed.
   const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no({ code: 'timeout' }), ms))]);
 
-  // ---------- the page's store: every db call goes through here ----------
-  // The rest of the page asks for what it needs (this round's answers, one card's answer, saving one, the live progress
-  // record) and never meets the runtime's own shapes (collection, where, doc, onSnapshot), so another host could stand
-  // in by giving the same few calls. Delivered data is frozen: every read hands back a copy.
-  const store = (() => {
-    let db = null, col = null;
+  // ---------- the host: everything the page needs from where it runs ----------
+  // One adapter (references/hosts.md, contract version 1) gives the page its names (the host's, the agent's who reads
+  // the answers, and where a send lands), its store, its line to the agent, and, if it has them, voice and Improve. A
+  // host that embeds the page puts its adapter at window.superstewardHost before this script runs; on claude.ai the
+  // runtime's own capabilities make one (claudeHost); a file opened on its own has none, and every capability is absent.
+  // An adapter that doesn't keep the contract is refused, by name, and never half used: the page then saves nothing.
+  const HOST_V = 1;
+  const HOST_NEEDS = { store: ['connect', 'roundAnswers', 'answer', 'saveAnswer', 'put', 'holds', 'progressNow', 'watchProgress'], line: ['connect', 'can', 'anchor', 'start', 'reply'] };
+  const HOST_MAY = ['remove', 'leases', 'lease', 'seenMarks', 'keepMarks'];
+  // A name the page shows (a host, an agent, where a send lands, and a send record's `to`): 1 to 40 characters, no
+  // control characters or < > & ", no spaces at either end. supersteward.py holds a send's `to` to the same rule.
+  const shortName = x => typeof x === 'string' && x.length >= 1 && x.length <= 40 && !/[\u0000-\u001f\u007f-\u009f<>&"]/.test(x) && x.trim() === x;
+  const isFn = f => typeof f === 'function';
+  const hostFaults = h => {
+    if (!h || typeof h !== 'object') return ['its adapter isn’t one'];
+    if (h.v !== HOST_V) return ['its adapter is version ' + String(h.v).slice(0, 12) + ', and this page knows version ' + HOST_V];
+    const out = [];
+    if (!shortName(h.name)) out.push('its adapter gives no name for the host');
+    if (!shortName(h.agent)) out.push('its adapter gives no name for the agent');
+    if (!h.store || typeof h.store !== 'object') out.push('its adapter has no store');
+    else { const gone = [...HOST_NEEDS.store.filter(k => !isFn(h.store[k])), ...HOST_MAY.filter(k => h.store[k] !== undefined && !isFn(h.store[k]))]; if (gone.length) out.push('its adapter has no ' + gone.map(k => 'store.' + k).join(', ')); }
+    if (h.line !== undefined && h.line !== null) {
+      if (typeof h.line !== 'object') out.push('its adapter’s line isn’t one');
+      else { const gone = HOST_NEEDS.line.filter(k => !isFn(h.line[k])); if (gone.length) out.push('its adapter has no ' + gone.map(k => 'line.' + k).join(', ')); if (!shortName(h.channel)) out.push('its adapter doesn’t say where a send lands (channel)'); }
+    }
+    for (const k of ['dictation', 'sample']) if (h[k] !== undefined && h[k] !== null && !isFn(h[k])) out.push('its adapter’s ' + k + ' isn’t a call');
+    return out;
+  };
+  // claude.ai: the artifact runtime's window.claude.use, whose db, comments, dictation and sample the adapter wraps.
+  // Nothing else in the page meets the runtime's own shapes (collection, where, doc, onSnapshot, sendToClaude).
+  // Delivered data is frozen: every read hands back a copy.
+  const claudeHost = () => {
+    const use = name => Promise.resolve(window.claude.use(name)).catch(() => null);
     const copy = d => JSON.parse(JSON.stringify(d || {}));
+    let db = null, col = null, c = null;
     const answers = () => (col ||= db.collection('answers'));     // asked for on first use, after the live record starts
-    return {
+    const store = {
       connect: async () => { db = await use('db'); return !!db; },
       // This round's saved answers as [{id, data}]; where the db can't filter, all of them (the caller keeps this round's).
       // `fresh`: only what the db itself holds now; an answer from this device's cache (offline) is refused.
@@ -188,20 +213,55 @@
         try { return db.collection('progress').onSnapshot(snap => { const d = snap.docs.find(x => x.id === 'now'); fn(d ? copy(d.data()) : {}); }, e => fn(null, e || {})); } catch (e) { fn(null, e || {}); return null; }
       },
     };
-  })();
-  // ---------- the line to Claude: Send's comment calls go through here ----------
-  const toClaude = (() => {
-    let c = null;
-    return {
+    // Send's line: the page's Comments, which reach the Claude session that published it.
+    const line = {
       connect: async () => { c = await use('comments'); return !!c; },
-      on: () => !!c,
       // 'available', or why not: 'no_session' (no Claude session watching), 'writers_only', 'off'.
-      can: async () => { if (!c || !c.canSendToClaude) return 'off'; try { return await c.canSendToClaude(); } catch (e) { return 'off'; } },
-      // { threadId, commentId } and { commentId }: what Comments took.
+      can: async () => (c && c.canSendToClaude ? c.canSendToClaude() : 'off'),
       // The place on the page the comment goes to is found first, on its own: once `start` is called, the comment goes.
-      anchor: () => c.anchorFor($('.head h1')),
+      // No place found is a failure: nothing posts.
+      anchor: async () => { const a = await c.anchorFor($('.head h1')); if (!a) throw { code: 'no_anchor' }; return a; },
+      // { threadId, commentId } and { commentId }: what Comments took.
       start: (anchor, text) => c.sendToClaude({ anchor, text }),
       reply: (thread, text) => c.reply(thread, text),
+    };
+    return { v: HOST_V, id: 'claude', name: 'Claude', agent: 'Claude', channel: 'Comments', voiceWhere: 'Voice works in Chrome, or in the Claude desktop app’s main window.',
+      store, line, dictation: () => use('dictation'), sample: () => use('sample') };
+  };
+  const given = window.superstewardHost;
+  const hostFault = given !== undefined ? hostFaults(given) : [];
+  const HOST = given !== undefined ? (hostFault.length ? null : given) : window.claude && isFn(window.claude.use) ? claudeHost() : null;
+  // The names the page writes: the host's (where the reviewer signs in), the agent's (who reads the answers and acts on
+  // them) and where a send lands. A host gives them; a page on no host takes the agent named at build (config "agent").
+  const named = (k, d) => (HOST ? HOST[k] : given && shortName(given[k]) ? given[k] : d);
+  const AGENT = named('agent', shortName(DATA.agent) ? DATA.agent : 'Claude'), HOST_NAME = named('name', AGENT), CHANNEL = (HOST && HOST.channel) || 'the thread';
+  const SEND_TO = 'Send to ' + AGENT;
+  // A send record of a page from before hosts were named (no `to`) came from claude.ai, the only host then.
+  const sentTo = h => (h && shortName(h.to) ? h.to : 'Claude');
+  // ---------- the page's store: every db call goes through here ----------
+  // The rest of the page asks for what it needs (this round's answers, one card's answer, saving one, the live progress
+  // record) and never meets the host's own shapes. A call the host's adapter may leave out means what hosts.md says:
+  // no lease (nothing is sent), no shared seen marks (they stay on the device), nothing to remove.
+  const store = (() => {
+    const s = HOST ? HOST.store : null, fn = (k, d) => (s && isFn(s[k]) ? s[k].bind(s) : d);
+    return {
+      connect: fn('connect', async () => false), roundAnswers: fn('roundAnswers', null), answer: fn('answer', null), saveAnswer: fn('saveAnswer', null), put: fn('put', null),
+      holds: fn('holds', null), progressNow: fn('progressNow', null), watchProgress: fn('watchProgress', null),
+      remove: fn('remove', () => Promise.resolve()), leases: fn('leases', () => false), lease: fn('lease', async () => null),
+      marks: !!s && isFn(s.seenMarks) && isFn(s.keepMarks), seenMarks: fn('seenMarks', async () => null), keepMarks: fn('keepMarks', () => Promise.resolve()),
+    };
+  })();
+  // ---------- the line to the agent: Send's posts go through here ----------
+  const toAgent = (() => {
+    const l = HOST && HOST.line ? HOST.line : null; let on = false;
+    return {
+      connect: async () => { if (!l) return false; try { on = !!(await l.connect()); } catch (e) { on = false; } return on; },
+      on: () => on,
+      // 'available', or why not: 'no_session' (no session of the agent watching), 'writers_only', 'off'.
+      can: async () => { if (!on) return 'off'; try { return await l.can(); } catch (e) { return 'off'; } },
+      anchor: () => l.anchor(),
+      start: (anchor, text) => l.start(anchor, text),
+      reply: (thread, text) => l.reply(thread, text),
     };
   })();
   // ---------- this device's memory ----------
@@ -557,7 +617,7 @@
   const verdictBtn = (v, s, k) => {
     const on = s.verdict === v, at = ' data-act="verdict" data-v="' + v + '" aria-pressed="' + on + '" aria-describedby="v' + v[0] + '-' + k + '"' + (canEdit(k) ? '' : ' disabled');
     return v === 'none' ? '<button type="button" class="btn opt"' + at + ' aria-label="' + VERDICT.none + '"><span class="key gk">' + gl(on ? 'none-on' : 'none') + '</span><span class="l">' + VERDICT.none + '<span class="d" id="vn-' + k + '">None of them works; say why in your note.</span></span></button>'
-      : '<p class="later"><button type="button" class="btn small"' + at + '>' + gl(on ? 'later-on' : 'later') + '<span>' + VERDICT.later + '</span></button><span class="d" id="vl-' + k + '">Keep it open; Claude won’t act on it yet.</span></p>';
+      : '<p class="later"><button type="button" class="btn small"' + at + '>' + gl(on ? 'later-on' : 'later') + '<span>' + VERDICT.later + '</span></button><span class="d" id="vl-' + k + '">Keep it open; ' + esc(AGENT) + ' won’t act on it yet.</span></p>';
   };
   const pickable = c => c.mode !== 'none' && (c.options.length > 0 || c.choices.length > 0);
   // A verdict card (built from mode "verdict"): finished work, Approve or Needs changes, one tap each. The two cover every
@@ -620,8 +680,8 @@
     }
     const all = sn => { const d = dict(); for (const [k, v] of Object.entries(sn.o || {})) d[k] = v; for (const [k, v] of Object.entries(sn.ch || {})) d[k] = [v]; return d; };
     const W = all(was), N = v2 ? all(now) : no;
-    if ((was.p || '') !== now.p) out.push(was.p && now.p ? 'Claude’s pick changed from ' + name(W, was.p) + ' to ' + name(N, now.p) + '.' : now.p ? 'Claude now suggests ' + name(N, now.p) + '.' : 'Claude no longer suggests ' + name(W, was.p) + '.');
-    if (v2 && was.e !== now.e) out.push(evWord(was.e) !== evWord(now.e) ? 'The evidence is now ' + evWord(now.e) + ' (it was ' + evWord(was.e) + ').' : 'Claude’s evidence changed.');
+    if ((was.p || '') !== now.p) out.push(was.p && now.p ? AGENT + '’s pick changed from ' + name(W, was.p) + ' to ' + name(N, now.p) + '.' : now.p ? AGENT + ' now suggests ' + name(N, now.p) + '.' : AGENT + ' no longer suggests ' + name(W, was.p) + '.');
+    if (v2 && was.e !== now.e) out.push(evWord(was.e) !== evWord(now.e) ? 'The evidence is now ' + evWord(now.e) + ' (it was ' + evWord(was.e) + ').' : AGENT + '’s evidence changed.');
     if (v2 && was.r !== now.r) out.push(now.r === 'hard' ? 'It is now hard to undo.' : now.r === 'easy' ? 'It is now easy to change later.' : 'It no longer says how easy it is to undo.');
     return out.length ? out : v2 ? ['The card changed.'] : null;
   };
@@ -681,7 +741,7 @@
       + (c.options.length ? '<div class="opts' + (c.options.every(o => o.type === 'text') ? ' text' : '') + '"' + (tilesPick ? groupAttrs(c) : '') + '>' + (tilesPick ? howMany(c) : '') + c.options.map(o => tile(c, o)).join('') + '</div>' : '')
       + (c.choices.length ? '<div class="choices"' + (c.mode === 'none' ? '' : groupAttrs(c)) + '>' + (c.mode === 'none' ? '' : howMany(c)) + c.choices.map((x, i) => choiceBtn(c, x, s.picks.includes(x.id), i)).join('') + '</div>' : '')
       // Claude's suggestion: its own quiet box (never picked for the reviewer): the pick, and why in Claude's message type.
-      + (c.pick && c.why ? '<div class="claude"><p class="suggest">' + ICON.sparkle + '<span>Claude suggests <b>' + esc(pickLabel || c.pick) + '</b></span></p><div class="why md">' + md(sentence(c.why)) + '</div></div>' : '')
+      + (c.pick && c.why ? '<div class="claude"><p class="suggest">' + ICON.sparkle + '<span>' + esc(AGENT) + ' suggests <b>' + esc(pickLabel || c.pick) + '</b></span></p><div class="why md">' + md(sentence(c.why)) + '</div></div>' : '')
       // None of these and Decide later, and under them what was chosen, when it goes, and Undo while the card is open.
       + (pickable(c) ? '<div class="verdicts">' + (c.approval ? '' : verdictBtn('none', s, k)) + verdictBtn('later', s, k) + '<p class="v-note" hidden></p></div>' : '')
       + noteBlock(c.key, null, s.note, c.mode === 'none' ? 'Anything to change?' : 'Add a note')
@@ -728,7 +788,7 @@
     return '<section class="history group" aria-labelledby="h-rounds"><h2 id="h-rounds">' + ic('clock') + '<span>Earlier rounds</span><span class="n">' + hs.length + '</span></h2><ol class="rounds">'
       + hs.map(h => { const st = h.status === 'replied' ? 'settled' : 'sent';
         return '<li><details class="round" data-state="' + st + '"><summary>' + gl(st) + '<span class="fold-l"><span class="fold-t">' + esc(h.title) + '</span><span class="fold-a">' + esc(roundLine(h)) + '</span></span>'
-          + '<span class="fold-s">' + (st === 'settled' ? 'Claude replied' : 'Answered') + '</span>' + ICON.chev + '</summary>'
+          + '<span class="fold-s">' + (st === 'settled' ? esc(AGENT) + ' replied' : 'Answered') + '</span>' + ICON.chev + '</summary>'
           + '<ul class="r-cards">' + (h.cards || []).map(c => '<li><span class="r-t">' + esc(c.title) + '</span><span class="r-a">' + esc(c.outcome) + '</span></li>').join('') + '</ul></details></li>'; }).join('')
       + '</ol></section>';
   };
@@ -736,7 +796,7 @@
     unwatchSeen(views.review);
     // Who can read the answers is said before anything is written (T8).
     views.review.innerHTML = DATA.cards.length ? '<p class="audience">' + ic('user') + '<span>People who can open this page can read your saved answers.</span></p>' + DATA.cards.map(card).join('')
-      : '<p class="empty">When Claude adds decisions, open this page again to see them.</p>';     // the top line says there are none (E2)
+      : '<p class="empty">When ' + esc(AGENT) + ' adds decisions, open this page again to see them.</p>';     // the top line says there are none (E2)
     views.review.insertAdjacentHTML('beforeend', history());
     $$('#view-review .new').forEach(m => { m.hidden = true; });       // shown once the saved answers say the card has none
     watchSeen(views.review);
@@ -1093,7 +1153,7 @@
     // Changed back to what the db holds before anything was written: it is that answer still, and that revision (R15).
     if (!writing[key] && !pending(key)) { delete failedAt[key]; s.rev = has(base, key) ? base[key].rev || 0 : 0; s.updatedAt = has(base, key) ? base[key].updatedAt || 0 : 0; }
     else { s.rev = Math.max(s.rev || 0, has(base, key) ? base[key].rev || 0 : 0) + 1; s.updatedAt = Date.now(); }
-    setState(key, linked || !loaded ? 'Saving…' : 'Not saved: open this page signed in to Claude to keep your answers.');
+    setState(key, linked || !loaded ? 'Saving…' : 'Not saved: open this page signed in to ' + HOST_NAME + ' to keep your answers.');
     clearTimeout(timers[key]); timers[key] = setTimeout(() => { timers[key] = 0; flush(key); }, 700);
     safely(renderBar); safely(renderSummary); safely(() => syncFold(key));
   };
@@ -1128,7 +1188,7 @@
   // keeps what another tab or device saved before it; a save of this visit that another replaced is joined again (see
   // joinRead). One write at a time per card. A read that fails leaves the change unsaved, and says so.
   const flush = async key => {
-    if (!linked) { setState(key, loaded ? 'Not saved: open this page signed in to Claude to keep your answers.' : 'Saving once your saved answers load…'); return; }
+    if (!linked) { setState(key, loaded ? 'Not saved: open this page signed in to ' + HOST_NAME + ' to keep your answers.' : 'Saving once your saved answers load…'); return; }
     if (!canWrite) return;
     if (writing[key]) { again[key] = true; return; }
     writing[key] = true; clearTimeout(retry[key]); retry[key] = 0; clearTimeout(checks[key]);
@@ -1351,7 +1411,7 @@
     const c = itemsById.get(key), s = get(key), el = document.getElementById('item-' + key), vn = el && $('.v-note', el); if (!c || !vn) return;
     const h = s.verdict ? headOf(c.id) : null, sent = !!h && !readyOf(key) && h.kind !== 'withdrawn';
     // It says only what is so (D1): sent (and when), accepted in chat, held back until the reviewer looks, or going next.
-    const when = sent ? (h.source === 'chat' ? ' Accepted in chat.' : ' Sent ' + sentWhen(h.at) + '.') : heldOf(key) ? ' Held until you choose or check this card.' : ' Included in your next send.';
+    const when = sent ? (h.source === 'chat' ? ' Accepted in chat.' : ' Sent to ' + sentTo(h) + ' ' + sentWhen(h.at) + '.') : heldOf(key) ? ' Held until you choose or check this card.' : ' Included in your next send.';
     const t = s.verdict === 'later' ? 'Left for later.' + when : s.verdict === 'none' ? 'None of these.' + when : '';
     vn.hidden = !t;
     const html = t ? '<span>' + esc(t) + '</span>' + (canEdit(key) ? '<button type="button" class="btn ghost small" data-act="verdict-undo">' + ic('undo') + '<span>Undo</span></button>' : '') : '';
@@ -1364,7 +1424,7 @@
     const c = itemsById.get(key), s = get(key), el = document.getElementById('item-' + key), box = el && $('.changed', el); if (!box) return;
     const list = changedOf(c), fits = !!list && !!kindOf(c, s) && fitsNow(c, s);
     const old = behind.has(key); box.hidden = !list && !old;
-    if (old) box.innerHTML = '<p>' + gl('changed') + '<span><b>Claude changed this card since you opened the page.</b> Reload the page to answer it as it is now.</span></p>';
+    if (old) box.innerHTML = '<p>' + gl('changed') + '<span><b>' + esc(AGENT) + ' changed this card since you opened the page.</b> Reload the page to answer it as it is now.</span></p>';
     // What changed is a list, one change to a line (D2).
     else if (list) box.innerHTML = '<p>' + gl('changed') + '<span><b>Changed since you answered.</b>' + (fits ? '' : ' Your answer no longer fits it: answer again.') + '</span></p>'
       + '<ul>' + list.map(t => '<li>' + esc(t) + '</li>').join('') + '</ul>'
@@ -1385,7 +1445,7 @@
       // Answers sent in the same minute are numbered, so no two go by one name.
       const times = hs.map(h => sentWhen(h.at)), whenOf = h => { const i = hs.indexOf(h), same = times.filter(t => t === times[i]).length; return times[i] + (same > 1 ? ' (' + (times.slice(0, i + 1).filter(t => t === times[i]).length) + ' of ' + same + ')' : ''); };
       rows.push(row('head', [['Yours:', linesOf({ kind: kindOf(c, s) || 'answer', state: stateOf(s), card: asSeen(c, s.seen), was: null }).join(' ') || 'no answer'],
-        ...hs.filter(h => !(h.state && h.hash === answerHash(s))).map(h => ['Sent ' + whenOf(h) + ':', h.state && h.card ? linesOf({ kind: h.kind, state: h.state, card: h.card, was: null }).join(' ') : 'an answer'])],
+        ...hs.filter(h => !(h.state && h.hash === answerHash(s))).map(h => ['Sent to ' + sentTo(h) + ' ' + whenOf(h) + ':', h.state && h.card ? linesOf({ kind: h.kind, state: h.state, card: h.card, was: null }).join(' ') : 'an answer'])],
         [['this', 'Keep your answer', true], ...hs.filter(h => h.state && h.hash !== answerHash(s)).map((h, i, a) => ['other', a.length > 1 ? 'Use the answer sent ' + whenOf(h) : 'Use the answer sent', false, h.sub])], 'Your answer'));
     }
     if (x && x.picks) {
@@ -1541,7 +1601,7 @@
     if (changedOf(c)) return CHANGED;
     const kind = kindOf(c, s); if (!kind) return '';
     const h = readyOf(c.key) ? null : headOf(c.id);
-    if (h) return kind !== 'later' && settledOf(c, s, h) ? 'Settled' : h.source === 'chat' ? 'Accepted in chat' : 'Sent ' + sentWhen(h.at);
+    if (h) return kind !== 'later' && settledOf(c, s, h) ? 'Settled' : h.source === 'chat' ? 'Accepted in chat' : 'Sent to ' + sentTo(h) + ' ' + sentWhen(h.at);
     if (pending(c.key)) return 'Saving…';
     return kind === 'note' ? '' : 'Draft';
   };
@@ -1648,9 +1708,9 @@
   };
   const syncAllTools = () => $$('.note').forEach(syncTools);
   const WHY = {
-    browser: 'Voice works in Chrome, or in the Claude desktop app’s main window.',
+    browser: (HOST && HOST.voiceWhere) || '',
     off: 'Voice is off. Allow it in this page’s Permissions menu, or in your browser.',
-    declined: 'Improve needs your OK to use Claude: reload the page to be asked again.',
+    declined: 'Improve needs your OK to use ' + AGENT + ': reload the page to be asked again.',
     few: 'Write a few words first.',
   };
   const explain = b => {
@@ -1682,7 +1742,7 @@
     };
     const shut = () => { const had = panel.contains(document.activeElement); panel.hidden = true; panel.innerHTML = ''; if (had) ta.focus({ preventScroll: true }); };
     // A rewrite that takes longer than 30 seconds stops and says so, whether or not the host stops it (N7).
-    const timer = setTimeout(() => { run.late = true; run.ctl.abort(); if (runs.get(box) === run) { runs.delete(box); failWith('Claude took too long. Your note is unchanged.', true); syncTools(box); } }, 30000);
+    const timer = setTimeout(() => { run.late = true; run.ctl.abort(); if (runs.get(box) === run) { runs.delete(box); failWith(AGENT + ' took too long. Your note is unchanged.', true); syncTools(box); } }, 30000);
     try {
       const res = await sample(TIDY + (ctx ? '\n\nThe note is about “' + ctx + '”. Use that only to understand the note; add nothing from it.' : '') + '\n\nThe note:\n<<<\n' + note + '\n>>>', {
         modelTier: 'quick', signal: run.ctl.signal,
@@ -1693,7 +1753,7 @@
       // A rewrite cut short is never offered as the note (N7).
       if (res && res.truncated) { runs.delete(box); failWith('The rewrite was cut short. Your note is unchanged.', true); syncTools(box); return; }
       run.text = String((res && res.text) || '').trim(); run.done = true;
-      if (!run.text) { runs.delete(box); failWith('Claude sent back no rewrite. Your note is unchanged.', true); syncTools(box); return; }
+      if (!run.text) { runs.delete(box); failWith(AGENT + ' sent back no rewrite. Your note is unchanged.', true); syncTools(box); return; }
       out.classList.remove('is-wait'); out.textContent = run.text;
       $('[data-act="tidy-use"]', panel).disabled = !run.text;
     } catch (e) {
@@ -1707,8 +1767,8 @@
         const b = $('[data-act="tidy"]', box); if (b) explain(b);
       } else {
         if (NEVER.includes(code)) { sampleState = 'none'; syncAllTools(); }
-        const msg = run.late ? 'Claude took too long. Your note is unchanged.' : NEVER.includes(code) ? 'Improving isn’t available here. Your note is unchanged.' : code === 'rate_limited' ? 'Too many requests just now. Try again in a minute.'
-          : code === 'refused' ? 'Claude couldn’t rewrite this one. Your note is unchanged.' : code === 'session_expired' ? 'Sign in to Claude again to improve notes.' : 'Couldn’t improve it just now. Your note is unchanged.';
+        const msg = run.late ? AGENT + ' took too long. Your note is unchanged.' : NEVER.includes(code) ? 'Improving isn’t available here. Your note is unchanged.' : code === 'rate_limited' ? 'Too many requests just now. Try again in a minute.'
+          : code === 'refused' ? AGENT + ' couldn’t rewrite this one. Your note is unchanged.' : code === 'session_expired' ? 'Sign in to ' + HOST_NAME + ' again to improve notes.' : 'Couldn’t improve it just now. Your note is unchanged.';
         failWith(msg, !NEVER.includes(code) && code !== 'session_expired');
       }
       syncTools(box);
@@ -1898,7 +1958,7 @@
     if (!sub || !isObj(r) || r.kind !== 'send' || r.round !== ROUND.id) return null;
     if (r.v === 3) {
       const parts = r.parts, ents = r.entries;
-      if (r.id !== sub || !Array.isArray(parts) || !parts.length || r.total !== parts.length || !isObj(ents)) return null;
+      if (r.id !== sub || !Array.isArray(parts) || !parts.length || r.total !== parts.length || !isObj(ents) || (r.to !== undefined && !shortName(r.to))) return null;
       const where = dict(), entries = dict();
       for (const [i, p] of parts.entries()) {
         if (!isObj(p) || typeof p.text !== 'string' || !strList(p.cards)) return null;
@@ -1906,7 +1966,7 @@
       }
       for (const [cid, e] of Object.entries(ents)) { if (!has(where, cid)) return null; const x = readEntry(e, cid, sub); if (!x) return null; entries[cid] = x; }
       const text = commentSays(parts); if (!Object.entries(entries).every(([cid, e]) => saidIn(cid, e, text))) return null;
-      return { v: 3, id: sub, n: Number.isInteger(r.n) && r.n > 0 ? r.n : 0, at: num(r.at) || 0, total: r.total, parts, where, entries };
+      return { v: 3, id: sub, n: Number.isInteger(r.n) && r.n > 0 ? r.n : 0, at: num(r.at) || 0, total: r.total, parts, where, entries, to: r.to };
     }
     if (r.v === 2) {
       const parts = Array.isArray(r.parts) ? r.parts : null, cards = isObj(r.cards) ? r.cards : null;
@@ -1983,14 +2043,14 @@
       }
       if (!has(r.where, cid) || !confirmed(f, r.where[cid])) continue;
       const e = r.entries[cid];
-      out.push({ sub: f.sub, source: 'page', part: r.where[cid], rev: e.rev, hash: e.hash, kind: e.kind, at: okAt(f, r.where[cid]), state: e.state, card: e.card, sig: e.sig, supersedes: e.supersedes, resolves: e.resolves, was: e.was });
+      out.push({ sub: f.sub, source: 'page', to: r.to, part: r.where[cid], rev: e.rev, hash: e.hash, kind: e.kind, at: okAt(f, r.where[cid]), state: e.state, card: e.card, sig: e.sig, supersedes: e.supersedes, resolves: e.resolves, was: e.was });
       subs.add(f.sub);
     }
     const told = isObj(progressRec.entries) ? own(progressRec.entries, cid) : null;
     if (Array.isArray(told)) for (const e of told) {
       if (!isObj(e) || typeof e.sub !== 'string' || subs.has(e.sub) || typeof e.hash !== 'string') continue;
       const legacy = e.source === 'legacy', st = readState(e.state), k = readCard(e.card);
-      out.push({ sub: e.sub, source: e.source === 'chat' ? 'chat' : legacy ? 'legacy' : 'page', loose: legacy, part: Number.isInteger(e.part) ? e.part : null, rev: Number.isInteger(e.rev) ? e.rev : 0, hash: e.hash, kind: KINDS.includes(e.kind) ? e.kind : 'answer',
+      out.push({ sub: e.sub, source: e.source === 'chat' ? 'chat' : legacy ? 'legacy' : 'page', to: shortName(e.to) ? e.to : undefined, loose: legacy, part: Number.isInteger(e.part) ? e.part : null, rev: Number.isInteger(e.rev) ? e.rev : 0, hash: e.hash, kind: KINDS.includes(e.kind) ? e.kind : 'answer',
         at: num(e.at) || 0, state: st, card: k, sig: k ? k.sig : '', supersedes: strList(e.supersedes) ? e.supersedes : [], resolves: strList(e.resolves) ? e.resolves : [] });
       subs.add(e.sub);
     }
@@ -2067,7 +2127,7 @@
     if (h && h.state) e.was = { sub: h.sub, kind: h.kind, state: h.state, ...(h.card ? { card: h.card } : {}) };
     return e;
   };
-  const checkSend = async () => { canSend = await toClaude.can(); if (linked) leases = store.leases(ROUND.id); renderBar(); syncAllTools(); };
+  const checkSend = async () => { canSend = await toAgent.can(); if (linked) leases = store.leases(ROUND.id); renderBar(); syncAllTools(); };
   const LIMIT = 3900;                                // bytes per comment; the runtime takes at most 4 KiB
   const enc = new TextEncoder(), size = t => enc.encode(t).length;
   // Plain text for Comments (P2): every kind of line break a line break, direction controls dropped, other controls a space.
@@ -2144,8 +2204,8 @@
         + (n > 1 && i === 0 ? '\n\n(' + (n === 2 ? 'Part 2 follows' : 'Parts 2 to ' + n + ' follow') + ' in this thread.)' : '') }));
   };
   // Why a send didn't go, in the bar beside Send (E10 to E12): it stays until the next send.
-  const failText = code => (code === 'thread_limit' ? 'No room for another comment thread here. Ask Claude in chat to use your answers.' : 'That didn’t send. ' + (code === 'rate_limited' ? 'Wait a moment, then send again.'
-    : code === 'claude_unavailable' ? 'Claude can’t take answers right now. Try again soon.'
+  const failText = code => (code === 'thread_limit' ? 'No room for another comment thread here. Ask ' + AGENT + ' in chat to use your answers.' : 'That didn’t send. ' + (code === 'rate_limited' ? 'Wait a moment, then send again.'
+    : code === 'claude_unavailable' ? AGENT + ' can’t take answers right now. Try again soon.'
     : code === 'consent_required' ? 'Sending needs your OK first.'
     : code === 'forbidden' || code === 'not_granted' ? 'Sending isn’t allowed here.'
     : 'Try again.'));
@@ -2191,8 +2251,8 @@
     return es.length > 0 && es.every(([cid, e]) => { const x = settledFor(cid); return !!x && x.hash === e.hash && headsOf(cid).some(y => y.sub === f.sub) && headsOf(cid).some(y => settles(x, y)); });
   };
   // ---------- the bar ----------
-  const WHY_OFF = { no_session: 'Claude isn’t connected. Ask Claude in chat to use your saved answers.', writers_only: 'Only editors of this page can send answers to Claude.', off: 'Comments aren’t available here.',
-    no_lease: 'This page can’t make sure answers are sent only once here, so it doesn’t send. Ask Claude in chat to use your saved answers.' };
+  const WHY_OFF = { no_session: AGENT + ' isn’t connected. Ask ' + AGENT + ' in chat to use your saved answers.', writers_only: 'Only editors of this page can send answers to ' + AGENT + '.', off: HOST && HOST.id === 'claude' ? 'Comments aren’t available here.' : 'Sending isn’t available here.',
+    no_lease: 'This page can’t make sure answers are sent only once here, so it doesn’t send. Ask ' + AGENT + ' in chat to use your saved answers.' };
   let sayTimer = 0, actsHtml = '', barPrimary = 'send';
   const announce = msg => { barSay.textContent = msg; clearTimeout(sayTimer); sayTimer = setTimeout(() => { barSay.textContent = ''; }, 10000); };
   // The bar says only what it knows (C5, S2, S7). Send stays in the Tab order when it can't send, with its reason beside
@@ -2205,10 +2265,10 @@
     const why = nConf && nChg ? held.length + ' cards wait for you to choose or check them.' : [nConf ? (nConf === 1 ? 'One card has' : nConf + ' cards have') + ' two different answers: choose one before it goes.' : '',
       nChg ? (nChg === 1 ? 'One card' : nChg + ' cards') + ' changed since you answered: check ' + (nChg === 1 ? 'it before it goes.' : 'them before they go.') : ''].filter(Boolean).join(' ');
     const off = avail ? '' : canSend === 'available' ? WHY_OFF.no_lease : WHY_OFF[canSend] || WHY_OFF.off;
-    let g = 'open', msg = '', can = false, show = true, acts = [], what = '', loud = true, label = 'Send to Claude';
+    let g = 'open', msg = '', can = false, show = true, acts = [], what = '', loud = true, label = SEND_TO;
     if (viewOnly || !canWrite) show = false;           // the notice at the top says why; no second line here
-    else if (newerRound) { g = 'waiting'; msg = 'Claude has started a newer round. Reload the page to see it.'; }
-    else if (roundChanged) { g = 'waiting'; msg = 'Claude changed this round since you opened it. Reload the page to see it.'; }
+    else if (newerRound) { g = 'waiting'; msg = AGENT + ' has started a newer round. Reload the page to see it.'; }
+    else if (roundChanged) { g = 'waiting'; msg = AGENT + ' changed this round since you opened it. Reload the page to see it.'; }
     else if (sending) {
       g = 'draft'; label = 'Sending…';
       msg = sending === 'checking' ? 'Checking for changes from other devices…' : sending === 'waiting' ? 'Waiting for another tab to finish sending…'
@@ -2223,13 +2283,13 @@
       const head = rec.done ? rec.done + ' of ' + rec.total + ' parts sent.' : '', moved = rec.changed ? ' ' + (rec.changed === 1 ? 'One answer has' : rec.changed + ' answers have') + ' changed since.' : '';
       g = rec.done ? 'sent' : 'waiting'; what = 'What’s left';
       if (rec.unsure) {
-        msg = (rec.done ? head + ' Couldn’t confirm part ' + (rec.k + 1) + ': check' : 'Couldn’t confirm delivery. Check') + ' Comments before trying again.';
+        msg = (rec.done ? head + ' Couldn’t confirm part ' + (rec.k + 1) + ': check' : 'Couldn’t confirm delivery. Check') + ' ' + CHANNEL + ' before trying again.';
         if (rec.stale) label = 'It’s there'; else { label = 'Post it'; acts.push(['bar-there', 'It’s there']); }
         acts.push(['bar-drop', rec.done ? 'Drop the rest' : 'Drop it']);
-      } else if (rec.stale) { msg = head + (moved || (rec.moved ? ' Claude changed a card in it since.' : ' An answer in it isn’t the one it holds any more.')); label = leftNow(rec).length ? 'Send as it is now' : 'Send to Claude'; if (label !== 'Send as it is now' && why) msg = [head, why].filter(Boolean).join(' '); acts.push(['bar-drop', 'Drop the rest']); }
+      } else if (rec.stale) { msg = head + (moved || (rec.moved ? ' ' + AGENT + ' changed a card in it since.' : ' An answer in it isn’t the one it holds any more.')); label = leftNow(rec).length ? 'Send as it is now' : SEND_TO; if (label !== 'Send as it is now' && why) msg = [head, why].filter(Boolean).join(' '); acts.push(['bar-drop', 'Drop the rest']); }
       else { msg = head + ' ' + (sendErrorFor === rec.sub && sendError ? sendError : 'The rest hasn’t gone yet.'); label = 'Send the rest'; acts.push(['bar-drop', 'Drop the rest']); }
-      can = label === 'It’s there' ? leases : avail && label !== 'Send to Claude';
-      if (!leases) { acts = []; msg = head ? head + ' This page can’t finish it safely: ask Claude in chat to use your saved answers.' : WHY_OFF.no_lease; }
+      can = label === 'It’s there' ? leases : avail && label !== SEND_TO;
+      if (!leases) { acts = []; msg = head ? head + ' This page can’t finish it safely: ask ' + AGENT + ' in chat to use your saved answers.' : WHY_OFF.no_lease; }
     }
     else if (sendError) { g = 'waiting'; msg = sendError; can = avail && n > 0; what = n ? 'What goes' : ''; }
     else if (stopped) { g = 'waiting'; msg = stopped.why; can = avail && n > 0; what = n ? 'What goes' : ''; }
@@ -2238,7 +2298,7 @@
     else if (why) { g = 'waiting'; msg = why; loud = false; }
     else {
       const lp = lastPosted();
-      if (lp) { const rep = repliedTo(lp.f); g = rep ? 'settled' : 'sent'; msg = rep ? 'Claude replied to your ' + sentWhen(lp.t) + ' send.' : 'Sent ' + sentWhen(lp.t) + '.'; }
+      if (lp) { const rep = repliedTo(lp.f); g = rep ? 'settled' : 'sent'; msg = rep ? sentTo(lp.f.rec) + ' replied to your ' + sentWhen(lp.t) + ' send.' : 'Sent to ' + sentTo(lp.f.rec) + ' ' + sentWhen(lp.t) + '.'; }
       else if (DATA.cards.some(c => headsOf(c.id).length)) { msg = 'Nothing new to send.'; loud = false; }
       else { msg = 'No answers yet.'; loud = false; }
     }
@@ -2434,8 +2494,8 @@
       for (const [id, ok] of Object.entries(receipts())) if (isObj(ok) && ok.send === sub && !(await writeOk(id, ok, 1))) {
         lag(true); return halt('Couldn’t record part ' + (num(ok.part) + 1) + ', which has gone, so the rest waits.', sub);
       }
-      let anchor = null;
-      if (!threadFor(f, i)) { try { anchor = await within(toClaude.anchor(), 10000); } catch (e) { return halt('That didn’t send. Try again.', sub); } }
+      let anchor = null, anchored = false;
+      if (!threadFor(f, i)) { try { anchor = await within(toAgent.anchor(), 10000); anchored = true; } catch (e) { return halt('That didn’t send. Try again.', sub); } }
       const p0 = performance.now(), d0 = Date.now(), spent = () => Math.max(performance.now() - p0, Date.now() - d0);    // either clock can stop while the computer sleeps
       let mine = false; try { mine = await within(store.lease(ROUND.id, ME, LEASE), 8000); } catch (e) {}
       if (!mine) return halt('Another tab is sending the rest of this.', sub);
@@ -2452,7 +2512,7 @@
       if (confirmed(f, i)) { sendPart = doneOf(f); continue; }
       if (uncertain(f, i) && o.repost !== i) return;
       const th = threadFor(f, i);
-      if (!th && !anchor) return halt('Couldn’t read this send back, so ' + rests() + '. Try again.', sub);
+      if (!th && !anchored) return halt('Couldn’t read this send back, so ' + rests() + '. Try again.', sub);
       const rest = Object.keys(f.rec.entries).filter(cid => f.rec.where[cid] >= i).map(cid => (byId.get(cid) || {}).key);
       if (!stands(i) || rest.some(k => !docs.some(d => d.id === k))) return doneOf(f) ? undefined : halt('An answer changed while this was going, so nothing was sent. Check it, then send.', '');
       const att = o.visit, my = { v: 3, round: ROUND.id, send: sub, part: i, by: att }, tid = PRE + sub + '.' + i + '.try.' + att;
@@ -2469,7 +2529,7 @@
       sendPart = i; safely(renderBar);
       const text = f.rec.parts[i].text;
       let res;
-      try { res = await within(th ? toClaude.reply(th, text) : toClaude.start(anchor, text), 20000); }
+      try { res = await within(th ? toAgent.reply(th, text) : toAgent.start(anchor, text), 20000); }
       catch (e) {
         const code = e && e.code;
         if (DEFINITE.includes(code)) { await notGone(code); return halt(failText(code), sub); }
@@ -2483,7 +2543,7 @@
       if (!(await writeOk(okId, ok))) { lag(true); safely(renderBar); return; }
     }
     halt('');
-    if (firstLeft(f) < 0) { let t = 0; for (let i = 0; i < f.rec.total; i++) t = Math.max(t, okAt(f, i)); announce('Sent ' + sentWhen(t) + '.'); }
+    if (firstLeft(f) < 0) { let t = 0; for (let i = 0; i < f.rec.total; i++) t = Math.max(t, okAt(f, i)); announce('Sent to ' + sentTo(f.rec) + ' ' + sentWhen(t) + '.'); }
   };
   // Every included card's own changes saved first: a card still saving is waited for, one that can't be saved stops it.
   const savedAll = async keys => {
@@ -2551,7 +2611,7 @@
       const sub = nextSub, visit = newVisit(); nextSub = newSub();
       let parts;
       try { parts = messages(list, sub); } catch (e) { return halt('That didn’t send: the message couldn’t be put together. Try again.'); }
-      const body = { kind: 'send', v: 3, round: ROUND.id, id: sub, n: 1 + Math.max(0, ...[...fam.values()].map(f => (f.rec && f.rec.n) || 0)), by: visit, at: Date.now(), total: parts.length, parts: parts.map(p => ({ text: p.text, cards: p.done })), entries: Object.fromEntries(list) };
+      const body = { kind: 'send', v: 3, round: ROUND.id, id: sub, to: AGENT, n: 1 + Math.max(0, ...[...fam.values()].map(f => (f.rec && f.rec.n) || 0)), by: visit, at: Date.now(), total: parts.length, parts: parts.map(p => ({ text: p.text, cards: p.done })), entries: Object.fromEntries(list) };
       try { await within(store.put(PRE + sub, body), 8000); }
       catch (e) { return halt('Couldn’t record this send, so nothing was sent. Try again.'); }     // landing late, it never starts: it holds nothing
       if (!readSend(sub, body)) return halt('That didn’t send: an answer doesn’t fit its card any more. Open it and answer again.');
@@ -2613,7 +2673,7 @@
     if (sending || sendBtn.getAttribute('aria-disabled') === 'true') return;
     const rec = recovering();
     if (rec && barPrimary === 'there') return settleSend('there');
-    if (!toClaude.on()) return;
+    if (!toAgent.on()) return;
     // What's left changed since: the rest is dropped, and the answers go as they are now, in a send of their own.
     if (rec && barPrimary === 'redo') {
       const only = new Map(leftNow(rec).map(k => [k, askedFor(k)]));
@@ -3150,7 +3210,7 @@
     if (open.length) d.push(statBar('This round', done === open.length ? 'All answered' : [open.length - done - later ? (open.length - done - later) + ' still need you' : '', later ? later + ' left for later' : ''].filter(Boolean).join(', '), done, open.length, done + ' of ' + open.length, null, null, ic('inbox')));
     if (dec && num(dec.asked)) {
       d.push(statText('Answered before', 'In ' + plural(dec.rounds, 'round'), dec.answered + ' of ' + dec.asked, '', gl('settled')));
-      if (num(dec.withPick)) d.push(statText('Went with Claude’s pick', 'Of the decisions where Claude had one. A count, not a score', dec.matched + ' of ' + dec.withPick, '', ic('sparkle')));
+      if (num(dec.withPick)) d.push(statText('Went with ' + AGENT + '’s pick', 'Of the decisions where ' + AGENT + ' had one. A count, not a score', dec.matched + ' of ' + dec.withPick, '', ic('sparkle')));
       if (num(dec.noneFit)) d.push(statText('None of these', 'Times none of the options fit', String(dec.noneFit), '', gl('none')));
       if (num(dec.noteOnly)) d.push(statText('A note instead of a pick', 'No option picked, a note left instead', String(dec.noteOnly), '', ic('note')));
       if (num(dec.later)) d.push(statText('Left for later', 'Decisions put off to a later round', String(dec.later), '', gl('later')));
@@ -3169,7 +3229,7 @@
       html += section('work', 'Work', '', w, totalOf('work', items.length) > items.length ? 'Counted from ' + items.length + ' of ' + totalOf('work', items.length) + ' pieces: what isn’t finished, then the latest finished.' : '', 'h2', 'layers');
     }
     if (rec.note) html += '<p class="note-line">' + mdLine(rec.note) + '</p>';
-    views.insights.innerHTML = html || '<p class="empty">There are no recorded rounds yet. The numbers show here after Claude logs the first round.</p>';
+    views.insights.innerHTML = html || '<p class="empty">There are no recorded rounds yet. The numbers show here after ' + esc(AGENT) + ' logs the first round.</p>';
   };
 
   // ---------- at a glance ----------
@@ -3198,12 +3258,12 @@
     // the review is complete; with decisions left for later, how many (never "complete").
     if (!DATA.cards.length) out.push('<li>' + gl('open') + '<span>No decisions in this round</span></li>');
     else if (open) {
-      out.push(whyLi('warn', gl('waiting') + '<span><b>' + open + '</b> ' + (open === 1 ? 'decision needs you' : 'decisions need you') + '</span>', 'Not answered yet: answer below, then send them to Claude.'));
+      out.push(whyLi('warn', gl('waiting') + '<span><b>' + open + '</b> ' + (open === 1 ? 'decision needs you' : 'decisions need you') + '</span>', 'Not answered yet: answer below, then send them to ' + AGENT + '.'));
       if (later) out.push('<li>' + gl('later') + '<span><b>' + later + '</b> left for later</span></li>');
     } else if (later) out.push('<li>' + gl('later') + '<span><b>' + later + '</b> ' + (later === 1 ? 'decision' : 'decisions') + ' left for later</span></li>');
     // Everything answered says so; only once nothing waits to go does it say the answers were sent (MY a).
     else out.push('<li data-tone="good">' + gl('done') + '<span>' + (!asks.length ? 'No decisions waiting' : outgoing().length || DATA.cards.some(c => pending(c.key)) ? 'All decisions answered' : sentWord(asks)) + '</span></li>');
-    if (count('stuck')) out.push(whyLi('bad', gl('stuck') + '<span><b>' + count('stuck') + '</b> stuck</span>', 'Claude can’t go on with ' + (count('stuck') === 1 ? 'this task' : 'these tasks') + ' without help. See Work.'));
+    if (count('stuck')) out.push(whyLi('bad', gl('stuck') + '<span><b>' + count('stuck') + '</b> stuck</span>', AGENT + ' can’t go on with ' + (count('stuck') === 1 ? 'this task' : 'these tasks') + ' without help. See Work.'));
     if (count('working') + count('review')) out.push('<li data-tone="info">' + gl('working') + '<span><b>' + (count('working') + count('review')) + '</b> in progress</span></li>');
     if (wk !== null) { const html = ic('gauge') + '<span><b>' + Math.round(wk) + '%</b> of this week’s limit</span>'; out.push(wk >= 75 ? whyLi(wk >= 90 ? 'bad' : 'warn', html, (wk >= 90 ? 'Almost all' : 'Most') + ' of this week’s usage limit is used' + (resets ? '; it resets ' + new Date(resets).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '') + '.') : '<li>' + html + '</li>'); }
     $('#summary').innerHTML = out.join('');
@@ -3286,14 +3346,14 @@
   const openEditing = () => { if (ready) return; ready = true; redraw(); settle(); };
   // Past ten seconds the cards open for writing; the bar says Send waits for the saved answers (no toast).
   const loadTimer = setTimeout(() => { if (!loaded) { slowLoad = true; openEditing(); renderBar(); } }, 10000);
-  const showViewOnly = () => { if (!$('.viewonly')) views.review.insertAdjacentHTML('afterbegin', '<p class="viewonly">' + ic('lock') + '<span>This page can’t save answers yet. Open it signed in to Claude; if you already are, ask Claude to switch saving on.</span></p>'); };
+  const showViewOnly = () => { if (!$('.viewonly')) views.review.insertAdjacentHTML('afterbegin', '<p class="viewonly">' + ic('lock') + '<span>' + esc(hostFault.length ? 'This page can’t save answers on ' + HOST_NAME + ': ' + andList(hostFault) + '.' : 'This page can’t save answers yet. Open it signed in to ' + HOST_NAME + '; if you already are, ask ' + AGENT + ' to switch saving on.') + '</span></p>'); };
   // The db refused a save for good (this viewer may not save here): everything turns read-only, says why, and offers
   // the answers to copy into chat, so nothing written is lost (A2, direction 10).
   const refuse = e => {
     if (!canWrite) return;
     canWrite = false; syncAllTools();
     $$('.note .state').forEach(el => { if (el.textContent) el.textContent = 'Not saved'; });
-    if (!$('.readonly')) views.review.insertAdjacentHTML('afterbegin', '<div class="viewonly readonly"><p>' + ic('lock') + '<span>This page couldn’t save your answers' + (canSend === 'writers_only' ? ': only its editors can.' : '.') + ' Copy them to paste in chat with Claude.</span></p>'
+    if (!$('.readonly')) views.review.insertAdjacentHTML('afterbegin', '<div class="viewonly readonly"><p>' + ic('lock') + '<span>This page couldn’t save your answers' + (canSend === 'writers_only' ? ': only its editors can.' : '.') + ' Copy them to paste in chat with ' + esc(AGENT) + '.</span></p>'
       + '<button type="button" class="btn small" data-act="copy-answers">' + ic('note') + '<span>Copy my answers</span></button><textarea class="copybox" readonly hidden aria-label="Your answers"></textarea></div>');
     safely(redraw); safely(renderBar);
   };
@@ -3308,7 +3368,7 @@
     try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {}
     const box = $('.copybox');
     if (!ok && box) { box.hidden = false; box.value = text; grow(box); box.focus(); box.select(); try { ok = document.execCommand('copy'); } catch (e) {} }
-    toast(ok ? 'Copied. Paste them in chat with Claude.' : 'Select the answers below and copy them.');
+    toast(ok ? 'Copied. Paste them in chat with ' + AGENT + '.' : 'Select the answers below and copy them.');
   };
   // A read that fails, or never answers, is tried again a few times (3, 6, 9, 12, 15 s); meanwhile each card reads its own saved answer
   // before it saves.
@@ -3318,7 +3378,7 @@
     // Signed out: read-only, also when that is learned after the fields opened for writing (A1).
     if (!ok) { loaded = true; viewOnly = true; clearTimeout(loadTimer); showViewOnly(); if (ready) redraw(); else openEditing(); renderBar(); syncAllTools(); baseline(); return; }
     startProgressLive();                   // Work and Insights go live at once, whatever the answers take
-    marksDb = true; within(store.seenMarks(), 5000).then(takeMarks, () => takeMarks(null));       // a read that fails leaves this device's marks
+    marksDb = store.marks; within(store.seenMarks(), 5000).then(takeMarks, () => takeMarks(null));       // a read that fails leaves this device's marks
     let r = null;
     try { r = await within(loadAnswers(), 10000); } catch (e) { r = null; }      // a first read that never answers is tried again (A4)
     linked = true; loaded = true; clearTimeout(loadTimer); leases = store.leases(ROUND.id);
@@ -3327,8 +3387,11 @@
     slowLoad = true; renderBar(); retryLoad(1); settle();      // the bar says Send waits for them
     Object.keys(timers).forEach(k => { if (!timers[k]) flush(k); });      // edits made before the page connected: each card reads its own first
   });
-  use('dictation').then(d => { if (d) wireVoice(d); else { dictState = inRuntime ? 'browser' : 'none'; syncAllTools(); } });
-  toClaude.connect().then(checkSend);
-  use('sample').then(s => { if (typeof s === 'function') { sample = s; sampleState = 'on'; } else sampleState = 'none'; syncAllTools(); });
+  // Voice and Improve, where the host has them: a host that says where voice works shows the microphone dimmed with that
+  // line; any other hides it.
+  const optional = k => (HOST && isFn(HOST[k]) ? Promise.resolve().then(() => HOST[k]()).catch(() => null) : Promise.resolve(null));
+  optional('dictation').then(d => { if (d) wireVoice(d); else { dictState = HOST && HOST.voiceWhere ? 'browser' : 'none'; syncAllTools(); } });
+  toAgent.connect().then(checkSend);
+  optional('sample').then(s => { if (typeof s === 'function') { sample = s; sampleState = 'on'; } else sampleState = 'none'; syncAllTools(); });
   renderBar();
 }

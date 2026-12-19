@@ -739,14 +739,14 @@ async function check() {
   ];
   const PASSES = ONLY.length ? ALL_PASSES.filter(x => ONLY.includes(x[0])) : ALL_PASSES;
   const runFlow = name => !ONLY.length || ONLY.includes(name);
-  // Every db and comment call goes through the page's store and its line to Claude: nothing else in the page meets the
-  // runtime's own shapes, so another host could stand in for them.
+  // Every call to the claude.ai runtime (db, comments, voice, Improve) is in its adapter, claudeHost, and where the page
+  // picks its host: nothing else in the page meets the runtime's own shapes, so another host's adapter stands in for them.
   {
     const js = (html.match(/<script>\n?([\s\S]*?)<\/script>\s*<\/body>/) || [])[1] || '';
-    const a = js.indexOf('const store = (() =>'), b = js.indexOf('const device = (() =>');
+    const a = js.indexOf('const claudeHost = () =>'), b = js.indexOf('const named = (');
     const rest = a > 0 && b > a ? js.slice(0, a) + js.slice(b) : '';
-    const leaks = rest ? [...rest.matchAll(/\.(collection|where|onSnapshot|doc|sendToClaude|anchorFor|canSendToClaude)\(|use\('(db|comments)'\)/g)].map(m => m[1] || m[2]) : ['no store found'];
-    expect(!leaks.length, 'every db and comment call goes through the page’s store' + (leaks.length ? ' (outside it: ' + [...new Set(leaks)].join(', ') + ')' : ''));
+    const leaks = rest ? [...rest.matchAll(/\.(collection|where|onSnapshot|doc|sendToClaude|anchorFor|canSendToClaude)\(|use\('(db|comments|dictation|sample)'\)|(window\.claude)\b/g)].map(m => m[1] || m[2] || m[3]) : ['no adapter found'];
+    expect(!leaks.length, 'every call to the claude.ai runtime goes through its adapter' + (leaks.length ? ' (outside it: ' + [...new Set(leaks)].join(', ') + ')' : ''));
   }
   // Claude's words, through the page's own Markdown (read from the built page): the edge cases render as they should,
   // and no line, however long, stalls the page (each under 50 ms once warm; Work redraws every minute).
@@ -2548,6 +2548,7 @@ async function check() {
     await p.locator(SEND).click({ timeout: 3000 }).catch(() => {}); await p.waitForTimeout(1600);
     const L = await log(p), rs = recs(), r = rs.find(x => x.complete), raw = r && doc('answers', DATA.round.id + '--send.' + r.sub);
     const fw = await foldWord(p, c), bar = await barText(p);
+    await p.screenshot({ path: join(out, 'x-host-sent.png') }).catch(() => {});
     expect(L.sent.length === 1 && !!raw && raw.to === 'Codex' && /^Sent to Codex \d\d:\d\d$/.test(fw) && /^Sent to Codex \d\d:\d\d\.$/.test(bar),
       at('Send posts once through the adapter, the send record names where it went, and the receipts say so (' + JSON.stringify({ posts: L.sent.length, to: raw && raw.to, fw, bar }) + ')'));
     await p.reload(); await p.waitForTimeout(2000);

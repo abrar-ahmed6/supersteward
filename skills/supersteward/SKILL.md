@@ -13,7 +13,7 @@ The page has three tabs:
 - **Work**: each piece of work, who is on it, where it stands in git, its files, checks and findings: `references/progress.md`.
 - **Insights**: what moved in the newest round against the usual, then time, tokens, the weekly limit and quality: `references/costs.md`.
 
-It's a claude.ai artifact using four runtime capabilities: `db` (answers, live progress), `comments` (Send to Claude), `dictation` (voice notes) and `sample` (Improve). What the real runtime does, consent prompts and public pages included, is in `references/runtime.md`; what another host would have to offer is in `references/hosts.md`.
+It's a claude.ai artifact using four runtime capabilities: `db` (answers, live progress), `comments` (Send to Claude), `dictation` (voice notes) and `sample` (Improve). What the real runtime does, consent prompts and public pages included, is in `references/runtime.md`; another host (Codex, ChatGPT, a page you serve) gives the page one adapter with the same few calls, and the page then names that host's agent on Send and on every receipt: `references/hosts.md`.
 
 Everything lives in one **Supersteward folder** in the project, `supersteward/` unless the project has one (a `heimdall/` folder from before the plugin was renamed counts: keep using it):
 
