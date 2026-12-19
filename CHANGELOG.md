@@ -2,6 +2,7 @@
 
 ## 0.7.0 (unreleased)
 
+- **Reduce Motion follows the setting at once.** Turned on while the page is open, a film playing in the grid or the full-screen viewer stops at once, and none starts by itself: pointing at a film or closing the viewer no longer starts one. Turned off, the film in view plays again, and a viewer film the setting kept still plays, unless the reviewer has played, paused, stepped or scrubbed it since. Colour and edge fades already stopped with the setting as it changed; a page check (`x-motion`) now holds every transition and animation to it.
 - **Hover names and focus rings.** Icon-only buttons (the note and microphone buttons, and the viewer's close, previous, next, play and frame steps) show their names on hover as well as to screen readers. Every focus stop on Review is checked for a 2 px ring at 3:1 in Light and Dark.
 - **A chosen answer says so.** The chosen choice row shows a tick and Selected, not only its fill. Screen readers hear where each option sits (2 of 4) and whether to pick one or any.
 - **High-contrast modes.** Under forced colours (Windows) buttons, Send, the current tab and floating surfaces keep a system-colour edge, a pick is filled with Highlight, a picked picture keeps a Highlight ring, and focus stays an outline apart from selection. Increase contrast strengthens the quieter inks to 7:1 and the hairlines. The rail now says each card's state in words to screen readers, and a sparkline names the rounds it shows.
