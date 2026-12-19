@@ -3740,10 +3740,13 @@ async function check() {
       put('progress', 'now', progNow(d)); await P.waitForTimeout(1500);
       const g2 = await row();
       expect(/^Ran /.test(g2.run) && /^Sent /.test(g2.fold) && /Ran /.test(g2.heard), at('once Claude records the run, the row says Ran, and the answer is still Sent (' + JSON.stringify(g2) + ')'));
+      await P.click(`${sel(c)} .fold-up`).catch(() => {}); await P.waitForTimeout(400);
+      await P.locator(sel(c)).screenshot({ path: join(out, 'v-ran-folded.png') }).catch(() => {});
       if (!step('ran', d, '--card', id, '--failed', 'The merge hit a conflict') || !step('sync', d)) return;
       put('progress', 'now', progNow(d)); await P.waitForTimeout(1500); await openCard(P, c);
       const g3 = await row();
       expect(g3.run === 'Didn’t run' && /The merge hit a conflict/.test(g3.line), at('a run that failed says so, with Claude’s reason on the card (' + JSON.stringify(g3) + ')'));
+      await P.locator(sel(c)).screenshot({ path: join(out, 'v-ran-failed.png') }).catch(() => {});
       // A mark for another answer says nothing about this one.
       const prog = progNow(d); prog.ran[id] = { ...prog.ran[id], ok: true, hash: 'not-this-one' }; prog.seq += 1000;
       put('progress', 'now', prog); await P.waitForTimeout(1500);
