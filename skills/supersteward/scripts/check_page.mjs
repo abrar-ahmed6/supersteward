@@ -3529,9 +3529,11 @@ async function check() {
     expect(sets.length && sets.every(g => g.pos === g.want), at('each option says where it sits: Option 2 of 4 (' + JSON.stringify(sets.map(g => g.pos)) + ')'));
     expect(sets.length && sets.every(g => g.how === (g.kind === 'radiogroup' ? 'Pick one' : 'Pick any')), at('each group says how many to pick (' + JSON.stringify(sets.map(g => g.kind + ':' + g.how)) + ')'));
   });
-  // Live Work changes are said once to screen readers (the page's status line), in one message for changes that come
-  // together: a piece new to Claude's record, one Done, one Updated (as its mark counts it). Tokens or minutes alone,
-  // a record that changes no work, another round's record and the record the page starts from say nothing.
+  // Live Work changes are said once to screen readers (the page's status line), while Work is on screen, in one message
+  // for changes that come together: what they add up to, each piece once: one new to Claude's record, one Done, one
+  // Updated (as its mark counts it, git aside). Three names of each, then "and N more"; a long name is cut. Tokens,
+  // minutes or git alone, a record that changes no work, another round's record, the record the page starts from and
+  // changes while another tab is on screen say nothing.
   {
     const live = WORK.filter(x => x.status !== 'done' && x.status !== 'dropped');
     const seq0 = PROGRESS.seq || 0, rec = (n, work) => ({ ...PROGRESS, updated: new Date(Date.now() + n * 1000).toISOString(), seq: seq0 + n * 10, work });
@@ -3539,7 +3541,7 @@ async function check() {
     await dbFlow('x-live-work', { ...FRESH_SEED, progress: { now: rec(1, startWork) } }, async ({ open, at }) => {
       if (live.length < 3) return skipped.add('three unfinished pieces of work for the live announcements');
       const [fin, upd, quiet] = live, fresh = { id: 'arrived-live', title: 'Arrived while you were here', status: 'working', updated: new Date().toISOString() };
-      const P = await open(); await P.waitForTimeout(1500);
+      const P = await open(); await P.evaluate(() => { location.hash = '#work'; }); await P.reload(); await P.waitForTimeout(1500);
       const atStart = ((await P.locator('#say').textContent()) || '').trim();
       expect(!WORK.some(x => atStart.includes(x.title)), at('the record the page opens with is where it starts, not news (' + JSON.stringify(atStart) + ')'));
       await P.evaluate(() => { window.__said = []; const s = document.getElementById('say'); new MutationObserver(() => { const t = s.textContent.trim(); if (t) window.__said.push(t); }).observe(s, { childList: true, characterData: true, subtree: true }); });
@@ -3550,15 +3552,38 @@ async function check() {
       expect(s2.length === 1 && /^Work: /.test(m) && new RegExp('New: [^.]*“' + fresh.title + '”').test(m) && new RegExp('Done: [^.]*“' + fin.title + '”').test(m) && new RegExp('Updated: [^.]*“' + upd.title + '”').test(m) && !m.includes(quiet.title),
         at('a live record says, once, what is New, Done and Updated on Work, and not tokens or minutes alone (' + JSON.stringify(s2) + ')'));
       await write(rec(3, w2)); await P.waitForTimeout(400);
-      await write(rec(4, w2.map(x => (x.id === quiet.id ? { ...x, tokens: (Number(x.tokens) || 0) + 2000 } : x)))); await P.waitForTimeout(400);
+      // Git alone (pushed, files changed: what every sync refreshes) is no news either.
+      const gitOn = x => ({ ...x, git: { ...(x.git || {}), pushed: !(x.git && x.git.pushed), changes: { ...((x.git && x.git.changes) || {}), files: (Number(x.git && x.git.changes && x.git.changes.files) || 0) + 1 } } });
+      await write(rec(4, w2.map(x => (x.id === quiet.id ? { ...x, tokens: (Number(x.tokens) || 0) + 2000 } : x.id === upd.id || x.id === fin.id ? gitOn(x) : x)))); await P.waitForTimeout(400);
       await write({ ...rec(5, [...w2, { id: 'other-round', title: 'From another round', status: 'working' }]), round: 'another-round', seq: seq0 + 1000 }); await P.waitForTimeout(1600);
       const s3 = await said();
-      expect(!s3.length, at('a newer record that changes no work, only tokens, or comes from another round says nothing (' + JSON.stringify(s3) + ')'));
-      const w6 = w2.map(x => (x.id === upd.id ? { ...x, note: x.note + ' again' } : x)), w7 = w6.map(x => (x.id === quiet.id ? { ...x, title: x.title + ' (renamed)' } : x));
+      expect(!s3.length, at('a newer record that changes no work, only tokens or git, or comes from another round says nothing (' + JSON.stringify(s3) + ')'));
+      const w6 = w2.map(x => (x.id === upd.id ? { ...x, note: x.note + ' again' } : x)), w7 = w6.map(x => (x.id === quiet.id ? { ...x, title: x.title + ' (renamed)' } : x.id === upd.id ? { ...x, note: x.note + ' and again' } : x));
       await write(rec(6, w6)); await P.waitForTimeout(100); await write(rec(7, w7)); await P.waitForTimeout(2000);
-      const s4 = await said(), m4 = s4.join(' | ');
-      expect(s4.length === 1 && m4.includes('“' + upd.title + '”') && m4.includes('“' + quiet.title + ' (renamed)”') && !m4.includes(fin.title) && !m4.includes(fresh.title),
-        at('records that come close together are said in one message, each change once (' + JSON.stringify(s4) + ')'));
+      const s4 = await said(), m4 = s4.join(' | '), times = (m, t) => m.split('“' + t + '”').length - 1;
+      expect(s4.length === 1 && times(m4, upd.title) === 1 && m4.includes('“' + quiet.title + ' (renamed)”') && !m4.includes(fin.title) && !m4.includes(fresh.title),
+        at('records that come close together are said in one message, each piece once though it changed twice (' + JSON.stringify(s4) + ')'));
+      // What a second's records add up to: a piece marked Done and reopened in it is Updated, not Done; one that came
+      // and went in it is not New.
+      const blink = { id: 'came-and-went', title: 'Came and went', status: 'working' };
+      await write(rec(8, [...w7.map(x => (x.id === upd.id ? { ...x, status: 'done' } : x)), blink])); await P.waitForTimeout(100);
+      await write(rec(9, w7.map(x => (x.id === upd.id ? { ...x, reopened: (Number(x.reopened) || 0) + 1 } : x)))); await P.waitForTimeout(2000);
+      const s5 = await said(), m5 = s5.join(' | ');
+      expect(s5.length === 1 && /Updated: [^.]*“/.test(m5) && times(m5, upd.title) === 1 && !/Done:|New:/.test(m5) && !m5.includes(blink.title),
+        at('a second’s records are said as they leave Work: done and reopened is Updated, come and gone is nothing (' + JSON.stringify(s5) + ')'));
+      // Three names of each kind, then "and N more"; a name over 80 characters is cut to 79 and an ellipsis.
+      const long = 'A very long title for a piece of work that goes on well past what a status line should read out loud to anyone';
+      const many = [long, 'Second arrival', 'Third arrival', 'Fourth arrival', 'Fifth arrival'].map((t, i) => ({ id: 'many-' + i, title: t, status: 'working' }));
+      const w10 = [...w7.map(x => (x.id === upd.id ? { ...x, reopened: (Number(x.reopened) || 0) + 1 } : x)), ...many];
+      await write(rec(10, w10)); await P.waitForTimeout(2000);
+      const s6 = await said();
+      expect(s6.length === 1 && s6[0] === 'Work: New: “' + long.slice(0, 79) + '…”, “Second arrival”, “Third arrival” and 2 more.',
+        at('three names of each, then "and N more", a long name cut (' + JSON.stringify(s6) + ')'));
+      // On another tab, Work's news waits for its New and Updated words; nothing is said over the reviewer's writing.
+      await P.evaluate(() => { location.hash = '#review'; }); await P.waitForTimeout(300); await said();
+      await write(rec(11, [...w10, { id: 'while-away', title: 'Arrived while on Review', status: 'working' }])); await P.waitForTimeout(2000);
+      const s7 = await said();
+      expect(!s7.length, at('Work’s news is not said while another tab is on screen (' + JSON.stringify(s7) + ')'));
     });
   }
   // High contrast. Forced colours (Windows): what was drawn with tints and shadows (a pick, a button's edge, Send, a
