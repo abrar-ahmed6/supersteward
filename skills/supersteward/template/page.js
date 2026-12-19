@@ -1090,18 +1090,19 @@
   // This visit holds a change the db hasn't confirmed: its answer isn't the one the db last gave or took.
   const pending = key => bodySig(get(key)) !== bodySig(has(base, key) ? base[key] : blank());
   // Saving…, Saved and Not saved, under each note of the card: shown, not announced (the bar says what didn't save). Not
-  // saved (`bad`) comes with the bar's glyph for it, in its colour, so it is never told by colour alone. A note whose
-  // words the db doesn't hold then has an edge of its own and is marked invalid, so the note that didn't save is the one
-  // marked, and a screen reader hears why from its state (its description). A card whose pick didn't save marks no note.
+  // saved (`bad`) shows only on a note whose words the db doesn't hold: with the bar's glyph for it, in its colour, an
+  // edge of its own, and marked invalid, so a screen reader hears why from its state (its description). The card's
+  // other notes, whose words did save, say nothing, so the note that didn't save is told by words and glyph, never by
+  // its edge's colour alone. A card whose pick didn't save marks no note: the bar says so.
   const setState = (key, text, bad) => {
     const was = has(base, key) ? base[key] : blank(), s = get(key), words = (st, o) => (o ? own(st.notes || {}, o) || '' : st.note || '');
     $$('.note[data-item="' + CSS.escape(key) + '"]').forEach(box => {
       const el = $('.state', box), ta = $('textarea', box), o = box.dataset.opt;
-      if (el && (el.textContent !== text || el.hasAttribute('data-tone') !== !!bad)) {
-        el.innerHTML = bad ? gl('waiting') + '<span>' + esc(text) + '</span>' : esc(text);
-        if (bad) el.dataset.tone = 'warn'; else delete el.dataset.tone;
+      const off = !!bad && words(s, o) !== words(was, o), say = bad && !off ? '' : text;
+      if (el && (el.textContent !== say || el.hasAttribute('data-tone') !== off)) {
+        el.innerHTML = off ? gl('waiting') + '<span>' + esc(say) + '</span>' : esc(say);
+        if (off) el.dataset.tone = 'warn'; else delete el.dataset.tone;
       }
-      const off = !!bad && words(s, o) !== words(was, o);
       box.toggleAttribute('data-unsaved', off);
       if (ta) { if (off) ta.setAttribute('aria-invalid', 'true'); else ta.removeAttribute('aria-invalid'); }
     });
@@ -1823,11 +1824,13 @@
   // ---------- voice ----------
   // Where dictation is, in words as well as the microphone's red, under the note it fills: Starting, Listening (and how
   // to stop), Finishing while the last words arrive, then Finished, or Voice stopped when it ended without the
-  // reviewer. Starting, Listening and Finished are said too; an end they didn't ask for is said once, by its toast or
-  // the line that says how to turn voice on (a stop when the page was hidden has neither, so it is said here). While it
-  // listens, the button shows a stop mark. A start that never listened leaves nothing: its rejection says why.
+  // reviewer. Starting, Listening and Finished are said too; an end they didn't ask for is said once, by its toast when
+  // it has one, else here as Voice stopped. While the button is named Stop (starting, listening, finishing), it shows a
+  // stop mark. A start that never listened leaves nothing: its rejection says why.
   const DICT = { starting: ['Starting the microphone…', 'Starting the microphone'], listening: ['Listening… Tap stop to finish.', 'Listening'], finishing: ['Finishing…', ''] };
-  const VOICE_ASKED = ['stopped', 'viewer_stopped'], VOICE_QUIET = [...VOICE_ASKED, 'hidden', 'time_limit', 'not_granted', 'dismissed'];
+  const VOICE_ASKED = ['stopped', 'viewer_stopped'], VOICE_QUIET = [...VOICE_ASKED, 'hidden', 'not_granted', 'dismissed'];
+  // The toast an end after listening gets, or '' when the note's own line says it (and is said aloud from there).
+  const voiceToast = reason => reason === 'time_limit' ? 'Voice stopped at its time limit. Tap the microphone to carry on.' : reason && !VOICE_QUIET.includes(reason) ? 'Voice stopped. Typing still works.' : '';
   let micBtn = null, micTa = null, busy = false, micWas = 'idle', micHeard = false;
   // The line's words, until it says something else; Finished and Voice stopped stay six seconds.
   const dictLine = (line, text, keep) => { const n = line.dataset.n = String(+(line.dataset.n || 0) + 1); line.textContent = text; if (keep) setTimeout(() => { if (line.dataset.n === n) line.textContent = ''; }, keep); };
@@ -1836,14 +1839,14 @@
     const was = micWas; micWas = st;
     if (micBtn) {
       micBtn.dataset.state = st; micBtn.setAttribute('aria-label', busy ? 'Stop listening' : 'Speak your note'); micBtn.title = micBtn.getAttribute('aria-label');
-      const u = $('use', micBtn); if (u) u.setAttribute('href', '#i-' + (st === 'listening' ? 'stop' : 'mic'));
+      const u = $('use', micBtn); if (u) u.setAttribute('href', '#i-' + (busy ? 'stop' : 'mic'));
       const line = $('.dict', micBtn.closest('.note'));
       if (line && st !== was) {
         if (busy) { dictLine(line, DICT[st] ? DICT[st][0] : ''); if (DICT[st] && DICT[st][1]) say(DICT[st][1]); if (st === 'listening') micHeard = true; }
         else if (micHeard) {
           const asked = !reason || VOICE_ASKED.includes(reason);
           dictLine(line, asked ? 'Finished.' : 'Voice stopped.', 6000);
-          if (asked) say('Finished'); else if (reason === 'hidden') say('Voice stopped.');
+          if (asked) say('Finished'); else if (!voiceToast(reason)) say('Voice stopped.');
         } else dictLine(line, '');
       }
     }
@@ -1874,8 +1877,7 @@
         if (reason === 'unavailable') { dictState = 'none'; syncAllTools(); }
         // Said once: a start that never listened is told by its rejection (mic); an end after listening, here. A reason
         // the runtime adds later is taken as the service failing.
-        if (heard && reason === 'time_limit') toast('Voice stopped at its time limit. Tap the microphone to carry on.');
-        else if (heard && reason && !VOICE_QUIET.includes(reason)) toast('Voice stopped. Typing still works.');
+        if (heard && voiceToast(reason)) toast(voiceToast(reason));
         micBtn = null; micHeard = false;
       }
     });
