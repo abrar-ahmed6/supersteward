@@ -59,8 +59,9 @@
     const long = s.length > MD_LONG;
     if (!long) s = s.replace(/\[([^\]\n\u0000]{1,300})\]\((https:\/\/(?:[^\s&<>()\u0000]|&amp;|\([^\s&<>()\u0000]{0,200}\))+)\)/g, (m, t, u) => hold(mdLink(u, t)));
     s = s.replace(MD_URL, m => { const [u, tail] = trimUrl(m); return (u.length > 8 ? hold(mdLink(u, u)) : u) + tail; });
-    // A negative figure takes a true minus (−3, not -3), outside code and links; ranges and dates (3-4, 2026-12-19) are left.
-    s = s.replace(/(^|[\s(\[])-(?=\d)/g, '$1\u2212');
+    // A negative figure takes a true minus (−3, not -3), outside code and links, bold, in italics or quoted too (−40%);
+    // ranges and dates (3-4, 2026-12-19) are left. A command's flag belongs in code (`git log -3`), where it stays.
+    s = s.replace(/(^|[\s(\[*_“‘~]|&quot;|&#39;)-(?=\d)/g, '$1\u2212');
     if (!long) {
       s = s.replace(/\*\*(?=[^\s*])((?:[^*\n]|\*(?!\*)){0,300}?\S)\*\*/g, '<strong>$1</strong>');
       s = s.replace(EM_STAR, '$1<em>$2</em>').replace(EM_LINE, '$1<em>$2</em>');
@@ -2266,11 +2267,14 @@
     whatBtn.hidden = !(what && show);
     if (what && whatLabel.textContent !== what) whatLabel.textContent = what;
     if (whatBtn.hidden) { if (!whatBox.hidden) closeWhat(); } else renderWhat();
-    // Each action looks like what it does (the owner, round 7): one that settles the send (It's there, Retry) is outlined,
-    // with its icon; one that gives up or only looks (Drop the rest, Show) is quiet, words and an icon on no fill. Send is
-    // the only filled button. The outlined ones come first.
-    const ah = show ? acts.slice().sort((x, y) => ACT_LOOK[x[0]][0] - ACT_LOOK[y[0]][0]).map(([a, t]) => '<button type="button" class="act" data-tier="' + ACT_LOOK[a][0] + '" data-act="' + a + '">' + ic(ACT_LOOK[a][1]) + '<span>' + esc(t) + '</span></button>').join('') : '';
-    barActs.parentElement.dataset.n = show ? acts.length : 0;     // how many actions, for their layout on a phone
+    // Each action looks like what it does (the owner, round 7): one that settles something (It's there, Retry) is
+    // outlined, with its icon; one that gives up or only looks (Drop the rest, Show) is quiet, words and an icon on no
+    // fill. Send is the only filled button. The ones about the send come first; Retry and Show, about a change that
+    // didn't save, keep together after them (on a row of their own when both are there). Outlined first in each.
+    const btn = ([a, t]) => '<button type="button" class="act" data-tier="' + ACT_LOOK[a][0] + '" data-act="' + a + '">' + ic(ACT_LOOK[a][1]) + '<span>' + esc(t) + '</span></button>';
+    const grp = xs => (xs.length ? '<span class="grp">' + xs.sort((x, y) => ACT_LOOK[x[0]][0] - ACT_LOOK[y[0]][0]).map(btn).join('') + '</span>' : '');
+    const SAVE = ['bar-retry', 'bar-show'];
+    const ah = show ? grp(acts.filter(x => !SAVE.includes(x[0]))) + grp(acts.filter(x => SAVE.includes(x[0]))) : '';
     if (ah !== actsHtml) {
       // An action that goes (Retry that worked, a Drop done) leaves focus on Send, never on nothing (E2).
       const f = document.activeElement && barActs.contains(document.activeElement) ? document.activeElement.dataset.act : '';
@@ -2939,7 +2943,9 @@
     if (x.model || x.effort) props.push(['cpu', 'Model', esc([prettyModel(x.model), x.effort ? x.effort + ' effort' : ''].filter(Boolean).join(', '))]);
     if (g.branch) props.push(['branch', 'Branch', '<code>' + esc(g.branch) + '</code>']);
     const facts = gitFacts(g);
-    if (facts.length) props.push(['commit', 'Git', facts.map(([t, h]) => '<span class="ln"' + (t ? ' data-tone="' + t + '"' : '') + '>' + h + '</span>').join('')]);
+    // Each fact on a line in the ink; the row's icon takes the worst of their colours (the design review, round 7).
+    const gitTone = ['bad', 'warn'].find(t => facts.some(f => f[0] === t)) || (facts.find(f => f[0]) || [''])[0];
+    if (facts.length) props.push(['commit', 'Git', facts.map(([t, h]) => '<span class="ln"' + (t ? ' data-tone="' + t + '"' : '') + '>' + h + '</span>').join(''), gitTone]);
     if (ch && num(ch.files)) {
       const text = esc(plural(ch.files, 'file')) + ' ' + addDel(num(ch.added) || 0, num(ch.removed) || 0);
       props.push(['file', 'Changes', https(ch.url) ? '<a href="' + esc(ch.url) + '" target="_blank" rel="noopener" title="All the changes, in a new tab">' + text + ICON.out + '</a>' : text]);
@@ -2951,12 +2957,12 @@
       const rows = [['flask', 'Suite', str(ck.what)], ['laptop', 'Where', str(ck.where)], stale ? ['clock', 'Revision', 'Checked at <code>' + esc(String(ck.rev || 'an earlier revision')) + '</code>; branch has moved on'] : ['commit', 'Revision', str(ck.rev) && '<code>' + esc(ck.rev) + '</code>'], ['clock', 'Ran', ran ? esc(whenLong(ran)) : ''],
         ['dashed', 'Not covered', str(ck.skipped)], ['out', 'Evidence', https(ck.url) ? '<a href="' + esc(ck.url) + '" target="_blank" rel="noopener">Open' + ICON.out + '</a>' : '']].filter(r => r[2]);
       props.push([ok ? 'check' : 'x', 'Checks', '<p class="ck-head" data-tone="' + (ok && !stale ? 'good' : ok ? 'warn' : 'bad') + '">' + esc(ok ? 'All ' + ck.run + ' checks passed' : passed + ' of ' + ck.run + ' checks passed') + (ok ? '' : '<span class="ck-fail"> · ' + (ck.run - passed) + ' failed</span>') + '</p>'
-        + (rows.length ? '<ul class="ck">' + rows.map(([i, k, v]) => '<li><span class="ck-k">' + ic(i) + k + '</span><span class="ck-v">' + v + '</span></li>').join('') + '</ul>' : '')]);
+        + (rows.length ? '<ul class="ck">' + rows.map(([i, k, v]) => '<li><span class="ck-k">' + ic(i) + k + '</span><span class="ck-v">' + v + '</span></li>').join('') + '</ul>' : ''), ok && !stale ? 'good' : ok ? 'warn' : 'bad']);
     }
     const ev = x.evidence && typeof x.evidence === 'object' ? EVIDENCE[x.evidence.state] : null;
     if (ev) props.push([ev[0], 'Evidence', esc(ev[1]) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : ''), ev[2]]);
     if (fd && num(fd.found)) props.push(['scan', 'Review', esc(fd.found + ' found, ' + fixed + ' fixed'), open > 0 ? 'warn' : '']);
-    if (tok) props.push(['coins', 'Tokens', esc(fmtTok(tok)) + lvHtml(tokLv)]);
+    if (tok) props.push(['coins', 'Tokens', esc(fmtTok(tok)) + lvHtml(tokLv), tokLv ? (tokLv[0] === 'very' ? 'bad' : 'warn') : '']);
     if (ctx !== null && !over) props.push(['memory', 'Memory', esc(Math.round(ctx) + '% full'), ctx >= 90 ? 'bad' : ctx >= 70 ? 'warn' : '']);
     if (end) props.push(['clock', done ? 'Finished' : 'Dropped', esc(whenLong(end))]);
     if (upd && (!end || Math.abs(upd - end) > 60e3)) props.push(['clock', 'Updated', esc(whenLong(upd))]);

@@ -44,7 +44,7 @@
   --shadow:0 8px 24px rgba(0,0,0,.08),0 2px 6px rgba(0,0,0,.05);
   /* A tile that rests on the page (Next): a hairline edge, a 1 px light along its top and a 2 px contact shadow. */
   --shadow-1:0 1px 2px rgba(0,0,0,.06),0 0 0 1px var(--line-soft),inset 0 1px 0 rgba(255,255,255,.7);
-  --next-bg:linear-gradient(rgba(255,255,255,.75),rgba(255,255,255,0) 70%) #f3f6fa;
+  --next-bg:linear-gradient(rgba(255,255,255,.4),rgba(255,255,255,0) 45%) #eef2f7;
   --shadow-next:0 0 0 1px rgba(23,43,77,.09),0 1px 1px rgba(23,43,77,.08),0 6px 16px -6px rgba(23,43,77,.16),inset 0 1px 0 #fff;
   --r-chip:6px;--r:8px;--r-tile:12px;--r-field:16px;--r-note:24px;--r-full:999px;
   --col:16px;--gap:8px;--gut:24px;
@@ -123,7 +123,7 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
    the line under the title, in the page's own sans, in the ink at 600, word and number alike (round 7: a serif kicker
    with a bolder number read as two fonts, and its old-style figure sat below the line). No fill or dot: a dot means a
    live state, and a pill reads as a tag. */
-.head .rd{color:var(--ink);font-size:14px;font-weight:600;font-variant-numeric:lining-nums tabular-nums;white-space:nowrap}
+.head .rd{min-width:0;color:var(--ink);font-size:14px;font-weight:600;font-variant-numeric:lining-nums tabular-nums}
 .upd{display:inline-flex;align-items:center;gap:6px}
 .head .meta:not(:has(> :not([hidden]))){display:none}
 .upd > .i{width:14px;height:14px;stroke-width:2.57;color:var(--ink-3)}
@@ -150,7 +150,6 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 @media (pointer:coarse){.summary .why::after{inset:-11px -2px}}
 .links{display:flex;flex-wrap:wrap;gap:4px 16px;margin:12px 0 0;font-size:15px;line-height:22px}
 .links a{display:inline-flex;align-items:center;gap:4px}
-
 .nav{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin:24px 0}
 /* The tabs: a segmented control whose pill slides to the tab you pick (transform only). */
 .tabs{position:relative;display:flex;gap:4px;width:max-content;max-width:100%;padding:4px;border-radius:var(--r-tile);background:var(--fill-2)}
@@ -478,6 +477,9 @@ details.more{margin:8px 0 0}
 .sendbar p > .acts{grid-column:2;display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
 .sendbar p > .acts:not(:has(#baracts > *)){display:none}
 #baracts{display:contents}
+.sendbar .grp{display:flex;align-items:center;gap:8px}
+.sendbar .grp + .grp{flex-basis:100%}
+.sendbar .grp > .act[data-tier="3"]:first-child{margin-left:-10px}
 .sendbar .act{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 12px;border:0;border-radius:var(--r);background:transparent;color:var(--ink-2);font-size:14px;line-height:20px;font-weight:500;white-space:nowrap;transition:background-color .1s var(--ease),color .1s var(--ease)}
 .sendbar .act > .i{width:16px;height:16px;stroke-width:2.2}
 .sendbar .act[data-tier="2"]{padding:0 14px 0 12px;background:var(--raised);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line-strong),0 1px 1px rgba(0,0,0,.05)}
@@ -576,13 +578,10 @@ details.more{margin:8px 0 0}
 .facts .k{display:flex;align-items:center;gap:6px;height:20px;color:var(--ink-3);font-size:13px;line-height:20px;white-space:nowrap}
 .facts .v{color:var(--ink);font-size:13px;line-height:20px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .facts .v > .ln{display:block}
-/* A warning in Details is words in the ink with its icon in its colour (the design review, round 7: whole sentences in
-   amber or red were hard to read); a short result word inside a line keeps its colour. */
+/* Details: words in the ink, and the row's icon in its colour, the worst of its lines' (the design review, round 7:
+   whole sentences in amber or red were hard to read). */
 .facts [data-tone] > .k > .i{color:var(--tone-mark)}
-.facts .v [data-tone]{color:var(--tone)}
-.facts .v .ln[data-tone]{color:var(--ink)}
-.facts .v .ln[data-tone]::before{content:"";display:inline-block;width:8px;height:8px;margin:0 6px 1px 0;background:var(--tone-mark);vertical-align:middle}
-/* Checks: the result, then a row for each fact about the run, each with its icon; only the result is coloured. */
+/* Checks: the result, then a row for each fact about the run, each with its icon; the row's icon carries the result's colour. */
 .ck-head{margin:0;font-weight:600}
 .ck-fail{font-weight:500}
 .ck{margin:6px 0 0;padding:0;list-style:none}
@@ -598,7 +597,7 @@ details.more{margin:8px 0 0}
 .add{color:var(--good)}.del{color:var(--bad)}
 .add.z,.del.z{color:var(--ink-3)}
 .lv{display:inline-flex;align-items:center;gap:4px;margin-left:4px;font-size:13px;line-height:18px;font-weight:500;white-space:nowrap}
-.lv[data-l=high]{color:var(--warn)}.lv[data-l=very]{color:var(--bad)}
+.lv[data-l=high] > .i{color:var(--warn-mark)}.lv[data-l=very] > .i{color:var(--bad-mark)}
 /* What a thing holds (the files a change touched): folded under its count; open, each hangs from a 1 px hairline, an L
    from the trunk under the count's icon, the trunk running on beside all but the last. One level, never a box. */
 .files{margin:8px 0 0}

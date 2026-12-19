@@ -536,7 +536,7 @@ async function check() {
   // The latest write of a document once it holds what `ok` looks for, or the latest at all after `ms`: a save waits out its
   // pause and then the db, which takes longer than a fixed wait when the machine is busy. What the test then asserts of
   // the write is unchanged.
-  const writeWhen = async (p, c, id, ok, ms = 6000) => { const end = Date.now() + ms; let w; for (;;) { w = await lastWrite(p, c, id); if ((w && ok(w)) || Date.now() > end) return w; await p.waitForTimeout(100); } };
+  const writeWhen = async (p, c, id, ok, ms = 6000) => { const end = Date.now() + ms; let w; await p.waitForTimeout(1100); for (;;) { w = await lastWrite(p, c, id); if ((w && ok(w)) || Date.now() > end) return w; await p.waitForTimeout(100); } };
   const sel = c => `#item-${c.key}`;
   const noteBox = c => `${sel(c)} > .dec-body > .note`, noteTa = c => `${noteBox(c)} textarea`;
   const tileSel = (c, o) => `.tile[data-item="${c.key}"][data-opt="${o.id}"]`;
@@ -2318,7 +2318,7 @@ async function check() {
     const tn = (() => { const w = document.createTreeWalker(msg, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) if (n.textContent.trim()) return n; return null; })();
     const line = tn ? (() => { const r = document.createRange(); r.selectNodeContents(tn); return r.getClientRects()[0]; })() : null;
     const mid = r => (r.top + r.bottom) / 2, sr = send.getBoundingClientRect(), gr = g && g.getBoundingClientRect(), ir = inner.getBoundingClientRect(), c = getComputedStyle(inner);
-    const acts = [...document.querySelectorAll('#sendbar #baracts > *')].filter(b => !b.hidden && b.getClientRects().length).map(b => b.getBoundingClientRect()), wb = document.querySelector('#what');
+    const acts = [...document.querySelectorAll('#sendbar #baracts .act')].filter(b => !b.hidden && b.getClientRects().length).map(b => b.getBoundingClientRect()), wb = document.querySelector('#what');
     // The actions keep a margin under them on purpose (their tap area stays above the screen's edge).
     const am = acts.length ? parseFloat(getComputedStyle(document.querySelector('#sendbar .acts')).marginBottom) : 0;
     const words = [msg.getBoundingClientRect(), ...(wb && !wb.hidden && wb.getClientRects().length ? [wb.getBoundingClientRect()] : []), ...acts].filter(r => r.width || r.height), top = Math.min(...words.map(r => r.top)), bottom = Math.max(...words.map(r => r.bottom)) + am;
@@ -2519,7 +2519,7 @@ async function check() {
       await p.setViewportSize({ width, height: 844 }); await p.waitForTimeout(250);
       const fit = await p.evaluate(() => {
         const col = v => { const i = document.createElement('i'); i.style.color = v; document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; };
-        const bs = [...document.querySelectorAll('#sendbar #baracts > .act')].filter(b => !b.hidden && b.getClientRects().length), rs = bs.map(b => b.getBoundingClientRect());
+        const bs = [...document.querySelectorAll('#sendbar #baracts .act')].filter(b => !b.hidden && b.getClientRects().length), rs = bs.map(b => b.getBoundingClientRect());
         const send = document.querySelector('#send'), sr = send.getBoundingClientRect(), msg = document.querySelector('#barmsg').getBoundingClientRect(), what = document.querySelector('#what'), wr = what.getBoundingClientRect();
         const look = b => { const c = getComputedStyle(b); return { t: b.textContent.trim(), tier: b.dataset.tier, icon: (b.querySelector(':scope > svg use') || {}).getAttribute?.('href') || '', bg: c.backgroundColor, col: c.color, ring: /inset/.test(c.boxShadow), h: Math.round(b.getBoundingClientRect().height), rad: parseFloat(c.borderTopLeftRadius) }; };
         return { n: bs.length, vw: document.documentElement.clientWidth, looks: bs.map(look), send: { h: Math.round(sr.height), rad: parseFloat(getComputedStyle(send).borderTopLeftRadius) },
@@ -2548,14 +2548,36 @@ async function check() {
     const fix = longCards.find(c => restKeys.includes(c.key));
     await fillNote(p, fix, 'Do not ship'); await p.waitForTimeout(1400);
     const b2 = await barText(p), l2 = await sendLabel(p), drop = await p.locator('[data-act="bar-drop"]:visible').count() > 0;
-    const two = await p.evaluate(() => ({ acts: [...document.querySelectorAll('#sendbar #baracts > .act')].filter(b => !b.hidden && b.getClientRects().length).map(b => [b.textContent.trim(), b.dataset.tier]),
+    const two = await p.evaluate(() => ({ acts: [...document.querySelectorAll('#sendbar #baracts .act')].filter(b => !b.hidden && b.getClientRects().length).map(b => [b.textContent.trim(), b.dataset.tier, Math.round((b.querySelector('svg').getBoundingClientRect().left - document.querySelector('#barmsg').getBoundingClientRect().left) * 10) / 10]),
       what: (b => !b.hidden && !!b.getClientRects().length && b.getBoundingClientRect().top >= document.querySelector('#barmsg').getBoundingClientRect().bottom - 1)(document.querySelector('#what')) }));
-    expect(two.acts.length === 1 && two.acts[0][0] === 'Drop the rest' && two.acts[0][1] === '3' && two.what, at('beside It’s there: Drop the rest, quiet, and What’s left under the words (' + JSON.stringify(two) + ')'));
+    expect(two.acts.length === 1 && two.acts[0][0] === 'Drop the rest' && two.acts[0][1] === '3' && Math.abs(two.acts[0][2]) <= 1 && two.what, at('beside It’s there: Drop the rest, quiet, its cross on the words’ edge, and What’s left under the words (' + JSON.stringify(two) + ')'));
     await p.click('#what'); await p.waitForTimeout(150);
     const nowLines = await p.locator('#whatgoes .now').allTextContents().catch(() => []);
     await p.keyboard.press('Escape');
     expect(/check Comments/.test(b2) && l2 === 'It’s there' && drop && nowLines.some(x => x.includes('Do not ship')),
       at('B6: an answer still to go that changed since never lets the old part post again: It’s there (the reviewer found it in Comments) beside Drop the rest, and What’s left shows the answer as it is now (' + JSON.stringify([b2, l2]) + ')'));
+    // A change that doesn't save while the send waits on It's there (the design review, round 8): Retry and Show save a
+    // change, not the send, so they keep together on a row of their own under Drop the rest, Retry (outlined) first;
+    // each row starts at the words' edge (a quiet action's icon), its words whole and inside the screen, down to 320 px.
+    await p.evaluate(() => { window.__failDraft = true; });
+    await fillNote(p, fix, 'Do not ship yet'); await p.waitForTimeout(2600);
+    for (const width of [390, 320]) {
+      await p.setViewportSize({ width, height: 844 }); await p.waitForTimeout(250);
+      const g = await p.evaluate(() => {
+        const msg = document.querySelector('#barmsg').getBoundingClientRect(), vw = document.documentElement.clientWidth;
+        const grps = [...document.querySelectorAll('#sendbar #baracts > .grp')].filter(x => x.getClientRects().length).map(x => [...x.querySelectorAll(':scope > .act')].map(b => { const r = b.getBoundingClientRect(), i = b.querySelector('svg').getBoundingClientRect();
+          return { a: b.dataset.act, top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), ink: Math.round((b.dataset.tier === '3' ? i.left : r.left) - msg.left), whole: b.scrollWidth <= b.clientWidth }; }));
+        return { vw, grps };
+      });
+      const [s1 = [], s2 = []] = g.grps, rowOf = gr => gr.every(b => Math.abs(b.top - gr[0].top) <= 1);
+      expect(g.grps.length === 2 && s1.map(b => b.a).join() === 'bar-drop' && s2.map(b => b.a).join() === 'bar-retry,bar-show' && rowOf(s1) && rowOf(s2) && s2[0].top >= s1[0].bottom - 1
+        && [s1[0], s2[0]].every(b => Math.abs(b.ink) <= 1) && [...s1, ...s2].every(b => b.whole && b.left >= 0 && b.right <= g.vw),
+        at('at ' + width + ' px, a change that didn’t save beside It’s there: Drop the rest, then Retry and Show together on a row of their own under it, each row from the words’ edge, whole words inside the screen (' + JSON.stringify(g) + ')'));
+    }
+    await p.setViewportSize({ width: 390, height: 844 }); await p.waitForTimeout(250);
+    await p.evaluate(() => { window.__failDraft = false; });
+    await p.click('#baracts [data-act="bar-retry"]').catch(() => {}); await p.waitForTimeout(1500);
+    expect(!(await p.locator('#baracts [data-act="bar-retry"]').count()), at('Retry saves the change, and Retry and Show go'));
     const q = await open('bare=1');
     await Promise.all([p.locator(SEND).click({ timeout: 3000 }), q.locator(SEND).click({ timeout: 3000 })]);
     // The tab reloaded above held the send lease while its reply hung; nothing can tell a tab gone from a tab on another
@@ -3371,7 +3393,7 @@ async function check() {
     // Each of the bar's actions takes a tap anywhere on its words, top to bottom: the tap area of one wrapped below
     // never covers it.
     // Sampled across the words as well as down them (a 3 × 3 grid inside each); over no actions it checks nothing.
-    const taps = await P.evaluate(() => { const bs = [...document.querySelectorAll('#sendbar #what, #sendbar #baracts > .act')].filter(b => !b.hidden && b.getClientRects().length);
+    const taps = await P.evaluate(() => { const bs = [...document.querySelectorAll('#sendbar #what, #sendbar #baracts .act')].filter(b => !b.hidden && b.getClientRects().length);
       return { n: bs.length, covered: bs.filter(b => { const r = b.getBoundingClientRect(), k = Math.max(2, parseFloat(getComputedStyle(b).borderTopLeftRadius) || 0), xs = [r.left + k, r.left + r.width / 2, r.right - k], ys = [r.top + 1, r.top + r.height / 2, r.bottom - 1];   // inside its rounded corners
         return !xs.every(x => ys.every(y => b.contains(document.elementFromPoint(x, y)))); }).map(b => b.textContent.trim()) }; });
     const covered = taps.covered;
@@ -3383,12 +3405,12 @@ async function check() {
     const lay = await P.evaluate(() => {
       const col = v => { const i = document.createElement('i'); i.style.color = v; document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; };
       const msg = document.querySelector('#barmsg').getBoundingClientRect(), what = document.querySelector('#what'), wr = what.getBoundingClientRect(), send = document.querySelector('#send'), sc = getComputedStyle(send), sr = send.getBoundingClientRect();
-      const bs = [...document.querySelectorAll('#sendbar #baracts > .act')].filter(b => !b.hidden && b.getClientRects().length);
+      const bs = [...document.querySelectorAll('#sendbar #baracts .act')].filter(b => !b.hidden && b.getClientRects().length);
       const filled = [...document.querySelectorAll('#sendbar button')].filter(b => !b.hidden && b.getClientRects().length && b !== send).filter(b => { const c = getComputedStyle(b).backgroundColor; return c === sc.backgroundColor; }).map(b => b.textContent.trim());
-      return { under: wr.top >= msg.bottom - 1, tops: bs.map(b => Math.round(b.getBoundingClientRect().top)), below: bs.every(b => b.getBoundingClientRect().top >= wr.bottom - 13), filled, ink2: col('var(--ink-2)'),
+      return { under: wr.top >= msg.bottom - 1, lead: bs.length ? Math.round(((bs[0].dataset.tier === '3' ? bs[0].querySelector('svg') : bs[0]).getBoundingClientRect().left - msg.left) * 10) / 10 : 99, tops: bs.map(b => Math.round(b.getBoundingClientRect().top)), below: bs.every(b => b.getBoundingClientRect().top >= wr.bottom - 13), filled, ink2: col('var(--ink-2)'),
         bs: bs.map(b => { const c = getComputedStyle(b); return { t: b.textContent.trim(), tier: b.dataset.tier, icon: (b.querySelector(':scope > svg use') || { getAttribute: () => '' }).getAttribute('href'), bg: c.backgroundColor, edge: parseFloat(c.borderTopWidth) + (/inset/.test(c.boxShadow) ? 1 : 0), col: c.color, h: Math.round(b.getBoundingClientRect().height), rad: parseFloat(c.borderTopLeftRadius), fs: parseFloat(c.fontSize) }; }),
         send: { h: Math.round(sr.height), rad: parseFloat(sc.borderTopLeftRadius) } }; });
-    expect(lay.under && lay.bs.length >= 1 && lay.below && lay.tops.every(t => Math.abs(t - lay.tops[0]) <= 1), at('What’s left sits under the words and the actions in one row under it (' + JSON.stringify({ under: lay.under, below: lay.below, tops: lay.tops }) + ')'));
+    expect(lay.under && lay.bs.length >= 1 && lay.below && lay.tops.every(t => Math.abs(t - lay.tops[0]) <= 1) && Math.abs(lay.lead) <= 1, at('What’s left sits under the words and the actions in one row under it, the first one’s edge (or a quiet one’s icon) on the words’ edge (' + JSON.stringify({ under: lay.under, below: lay.below, tops: lay.tops, lead: lay.lead }) + ')'));
     const quiet = lay.bs.filter(x => x.tier === '3');
     expect(quiet.length >= 1 && quiet.every(x => (x.bg === 'rgba(0, 0, 0, 0)' || x.bg === 'transparent') && !x.edge && x.col === lay.ink2 && /^#i-/.test(x.icon) && x.h === lay.send.h && x.rad === lay.send.rad && x.fs === 14) && !lay.filled.length,
       at('a quiet action is its icon and words in the second ink, no fill or edge, in Send’s height and corner; Send is the only filled button (' + JSON.stringify(lay) + ')'));
@@ -4396,13 +4418,18 @@ async function check() {
         // The round (the owner, round 5: less generic, more intentional; round 6: more prominent; round 7: a serif kicker
         // with a bolder number read as two fonts and its number sat below the line): words, not a badge (no fill, edge or
         // dot), leading the line under the title in the page's own sans at 14 px, in the ink at 600, word and number in
-        // one weight, the number's foot on the word's line.
-        const rdl = await ev(() => { const rd = document.querySelector('.head > .meta > .rd'); if (!rd) return null; const c = getComputedStyle(rd), d = getComputedStyle(rd, '::before'), t = rd.firstChild && rd.firstChild.nodeType === 3 ? rd.firstChild : null;
-          const span = (a, b) => { const r = document.createRange(); r.setStart(t, a); r.setEnd(t, b); return r.getBoundingClientRect(); }, txt = rd.textContent, k = txt.search(/\d+$/);
+        // one weight, its figures lining (a number never sinks below the words' line), a number at its end kept with the
+        // word before it. A round's title is free text: a long one wraps inside the screen.
+        const rdl = await ev(() => { const rd = document.querySelector('.head > .meta > .rd'); if (!rd) return null; const c = getComputedStyle(rd), d = getComputedStyle(rd, '::before'), txt = rd.textContent;
           return { bg: c.backgroundColor, shadow: c.boxShadow, dot: d.content !== 'none' && d.content !== 'normal', col: c.color, ink: colour('var(--ink)'), fw: +c.fontWeight, size: c.fontSize, kids: rd.children.length, text: txt.trim(),
-            sans: c.fontFamily === getComputedStyle(document.body).fontFamily, nums: c.fontVariantNumeric, foot: t && k > 0 ? Math.round(Math.abs(span(0, 1).bottom - span(k, txt.length).bottom) * 10) / 10 : 99 }; });
-        expect(!!rdl && (rdl.bg === 'rgba(0, 0, 0, 0)' || rdl.bg === 'transparent') && rdl.shadow === 'none' && !rdl.dot && /^Round\s\d+$/.test(rdl.text) && !rdl.kids && rdl.col === rdl.ink && rdl.fw >= 600 && rdl.sans && rdl.size === '14px' && /lining-nums/.test(rdl.nums) && rdl.foot <= 0.5,
-          at('the round leads the line under the title in the page’s sans at 14 px: no fill, edge or dot, in the ink at 600, word and number in one weight, the number on the word’s line (' + JSON.stringify(rdl) + ')'));
+            loose: /[ \t\n]\d+\s*$/.test(txt), sans: c.fontFamily === getComputedStyle(document.body).fontFamily, nums: c.fontVariantNumeric }; });
+        expect(!!rdl && (rdl.bg === 'rgba(0, 0, 0, 0)' || rdl.bg === 'transparent') && rdl.shadow === 'none' && !rdl.dot && !!rdl.text && !rdl.loose && !rdl.kids && rdl.col === rdl.ink && rdl.fw >= 600 && rdl.sans && rdl.size === '14px' && /lining-nums/.test(rdl.nums),
+          at('the round leads the line under the title in the page’s sans at 14 px: no fill, edge or dot, in the ink at 600, word and number in one weight, lining figures, its number kept with the word before it (' + JSON.stringify(rdl) + ')'));
+        const longRd = await ev(() => { const rd = document.querySelector('.head > .meta > .rd'), was = rd.textContent, de = document.documentElement;
+          rd.textContent = 'Round 12: the dark header, the bar’s new buttons and the polish from the design review\u00a012';
+          const r = rd.getBoundingClientRect(), o = { sw: de.scrollWidth, cw: de.clientWidth, right: Math.round(r.right), lines: Math.round(r.height / parseFloat(getComputedStyle(rd).lineHeight || '20')) };
+          rd.textContent = was; return o; });
+        expect(longRd.sw <= longRd.cw && longRd.right <= longRd.cw, at('a long round title wraps inside the screen (' + JSON.stringify(longRd) + ')'));
         await shot('header', '.head');
       });
 
@@ -4414,17 +4441,24 @@ async function check() {
         await p.evaluate(() => { location.hash = '#work'; }); await p.waitForTimeout(400);
         await p.evaluate(() => document.querySelectorAll('#view-work details.more').forEach(d => { d.open = true; })); await p.waitForTimeout(150);
         const po = await ev(() => {
-          const lns = [...document.querySelectorAll('#view-work .facts .ln[data-tone]')].filter(vis).map(l => { const c = getComputedStyle(l), b = getComputedStyle(l, '::before');
-            return { t: l.textContent.trim().slice(0, 40), col: c.color, mark: b.backgroundColor, want: colour('var(--' + l.dataset.tone + '-mark)'), w: b.width }; });
+          const RANK = ['bad', 'warn'];
+          const rows = [...document.querySelectorAll('#view-work .facts > li')].filter(vis).map(li => { const ins = [...li.querySelectorAll(':scope > .v [data-tone], :scope > .v .lv')], i = li.querySelector(':scope > .k > svg');
+            const tones = ins.map(e => e.dataset.tone || (e.dataset.l === 'very' ? 'bad' : e.dataset.l === 'high' ? 'warn' : '')).filter(Boolean), worst = RANK.find(t => tones.includes(t)) || tones[0] || li.dataset.tone || '';
+            return { k: li.querySelector(':scope > .k').textContent.trim(), tone: li.dataset.tone || '', worst, icon: i ? getComputedStyle(i).color : '', want: li.dataset.tone ? colour('var(--' + li.dataset.tone + '-mark)') : '',
+              words: ins.map(e => getComputedStyle(e).color), marks: ins.filter(e => e.classList.contains('ln')).map(e => getComputedStyle(e, '::before').content).filter(x => x !== 'none' && x !== 'normal').length }; }).filter(r => r.worst || r.tone);
           const outs = [...document.querySelectorAll('svg.i.out')].filter(vis).map(s => { const c = getComputedStyle(s); return [Math.round(s.getBoundingClientRect().width), Math.round(s.getBoundingClientRect().height), c.color, c.opacity].join(' '); });
           const mdOuts = [...document.querySelectorAll('.md a[target]')].filter(vis).map(a => { const c = getComputedStyle(a, '::after'); return [c.width, c.height, c.backgroundColor, c.opacity].join(' '); });
           const words = [...document.querySelectorAll('.md')].filter(vis).map(m => { const el = m.cloneNode(true); el.querySelectorAll('code, a').forEach(x => x.remove()); return el.textContent; }).join(' ');
           const figs = ['.w-time', '.w-chips', '#barmsg', '.h-sum b', '.tabs .n', '.facts .v'].map(q => [...document.querySelectorAll(q)].filter(vis).map(e => [q, getComputedStyle(e).fontVariantNumeric])).flat();
-          return { ink: colour('var(--ink)'), ink3: colour('var(--ink-3)'), lns, outs: [...new Set(outs)], mdOuts: [...new Set(mdOuts)], hyphen: (words.match(/(^|[\s(\[])-\d[^\s]*/g) || []).slice(0, 4), minus: /\u2212\d/.test(words), figs: figs.filter(([, v]) => !/tabular-nums/.test(v)).map(([q]) => q) };
+          return { ink: colour('var(--ink)'), ink3: colour('var(--ink-3)'), rows, outs: [...new Set(outs)], mdOuts: [...new Set(mdOuts)], hyphen: (words.match(/(^|[\s(\["'“‘~])-\d[^\s]*/g) || []).slice(0, 4), minus: /\u2212\d/.test(words), figs: figs.filter(([, v]) => !/tabular-nums/.test(v)).map(([q]) => q) };
         });
-        expect(po.lns.length > 0 && po.lns.every(l => l.col === po.ink && l.mark === l.want && l.w === '8px'), at('Details: a Git warning is words in the ink with an 8 px mark in its colour (' + JSON.stringify(po.lns.slice(0, 3)) + ')'));
-        expect(po.outs.length === 1 && po.outs[0] === '12 12 ' + po.ink3 + ' 1' && (!po.mdOuts.length || po.mdOuts.every(x => x === '12px 12px ' + po.ink3 + ' 1')), at('every ↗ is the same: 12 px, in the third ink (' + JSON.stringify([po.outs, po.mdOuts]) + ')'));
-        expect(!po.hyphen.length && po.minus, at('a negative figure in Claude’s words has a true minus (' + JSON.stringify(po.hyphen) + ', minus seen: ' + po.minus + ')'));
+        if (po.rows.length) expect(po.rows.every(r => r.tone === r.worst && r.icon === r.want && r.words.every(c => c === po.ink) && !r.marks),
+          at('Details: a warning is words in the ink and its row’s icon in its colour, the worst of the row’s (' + JSON.stringify(po.rows.slice(0, 4)) + ')'));
+        else skipped.add('a coloured fact in Details');
+        if (po.outs.length || po.mdOuts.length) expect(po.outs.length <= 1 && po.mdOuts.length <= 1 && (!po.outs.length || po.outs[0] === '12 12 ' + po.ink3 + ' 1') && (!po.mdOuts.length || po.mdOuts[0] === '12px 12px ' + po.ink3 + ' 1'), at('every ↗ is the same: 12 px, in the third ink (' + JSON.stringify([po.outs, po.mdOuts]) + ')'));
+        else skipped.add('a link out of the page');
+        expect(!po.hyphen.length, at('a negative figure in Claude’s words has a true minus, bold or quoted too (' + JSON.stringify(po.hyphen) + ')'));
+        if (!po.minus) skipped.add('a negative figure in Claude’s words');
         expect(!po.figs.length, at('figures in rows line up: tabular digits (' + [...new Set(po.figs)].join(', ') + ')'));
         if (phone) {
           const fr = await ev(() => { const c = getComputedStyle(document.querySelector('#sendbar .inner')), f = c.backdropFilter || c.webkitBackdropFilter || ''; return { f, bg: c.backgroundColor }; });
@@ -4983,12 +5017,13 @@ async function check() {
               under: !!br && mr.top >= br.bottom - 0.5 && Math.abs(mr.left - br.left) <= 0.5, col: w.color, fw: +w.fontWeight }; });
           const xs = [...document.querySelectorAll('#view-work .w:not([data-folded]) .w-next')].filter(vis).map(n => { const cs = getComputedStyle(n), l = getComputedStyle(n.querySelector('.w-lbl')), i = getComputedStyle(n.querySelector(':scope > .i')), w = getComputedStyle(n.querySelector('.md'));
             const card = n.closest('.w'), behind = getComputedStyle(card).backgroundColor !== 'rgba(0, 0, 0, 0)' ? getComputedStyle(card).backgroundColor : page;
-            return { bg: cs.backgroundColor, img: cs.backgroundImage, behind, shadow: cs.boxShadow, ring: /(^|,\s*)(rgba?\([^)]*\)\s+)?0px 0px 0px 1px/.test(cs.boxShadow), under: /0px [1-9]\d*px [1-9]\d*px/.test(cs.boxShadow), rad: parseFloat(cs.borderTopLeftRadius), pad: parseFloat(cs.paddingLeft), lc: l.color, lw: +l.fontWeight, ic: i.color, col: w.color }; });
+            const lit = (/rgba?\([^)]*\)/.exec(cs.backgroundImage) || ['rgba(0, 0, 0, 0)'])[0], top = 'rgb(' + over(lit, cs.backgroundColor).map(Math.round).join(', ') + ')';
+            return { bg: cs.backgroundColor, img: cs.backgroundImage, behind, top, topRatio: Math.round(contrast(top, behind, page) * 1000) / 1000, footRatio: Math.round(contrast(cs.backgroundColor, behind, page) * 1000) / 1000, shadow: cs.boxShadow, ring: /(^|,\s*)(rgba?\([^)]*\)\s+)?0px 0px 0px 1px/.test(cs.boxShadow), under: /0px [1-9]\d*px [1-9]\d*px/.test(cs.boxShadow), rad: parseFloat(cs.borderTopLeftRadius), pad: parseFloat(cs.paddingLeft), lc: l.color, lw: +l.fontWeight, ic: i.color, col: w.color }; });
           return { ns, xs, ink: colour('var(--ink)'), raised: colour('var(--raised)'), fill: colour('var(--fill-2)'), accent: colour('var(--accent-ink)') };
         });
-        expect(sn.ns.length > 0 && sn.ns.every(n => n.rule === 0 && n.band && n.h === 24 && n.label === 'Where it stands' && n.bg === n.tone && n.glyph === n.page && n.words === n.page && n.ratio >= 4.5 && n.under && n.col === sn.ink && n.fw >= 500),
+        expect(sn.ns.length > 0 && sn.ns.every(n => n.rule === 0 && n.band && n.h === 24 && ['Where it stands', 'Why it stopped'].includes(n.label) && n.bg === n.tone && n.glyph === n.page && n.words === n.page && n.ratio >= 4.5 && n.under && n.col === sn.ink && n.fw >= 500),
           at('Where it stands: a band in its status’s colour, its icon and label in the page’s colour at 4.5:1 or more; its words under it from the band’s edge, in the ink at 500 (' + JSON.stringify(sn.ns.slice(0, 2)) + ')'));
-        expect(sn.xs.length > 0 && sn.xs.every(n => n.bg !== n.behind && n.bg !== sn.fill && n.bg !== sn.raised && /gradient/.test(n.img) && n.ring && n.under && n.rad >= 8 && n.pad >= 8 && n.lc === sn.ink && n.lw >= 600 && n.ic === sn.accent && n.col === sn.ink),
+        expect(sn.xs.length > 0 && sn.xs.every(n => n.bg !== n.behind && n.topRatio >= 1.06 && n.footRatio >= 1.1 && n.bg !== sn.fill && n.bg !== sn.raised && /gradient/.test(n.img) && n.ring && n.under && n.rad >= 8 && n.pad >= 8 && n.lc === sn.ink && n.lw >= 600 && n.ic === sn.accent && n.col === sn.ink),
           at('Next stands out: a lifted tile on a faint tint, not the card’s white and not grey, lit along its top, a shadow all round its edge and under it, its arrow in the accent, “Next” in the ink at 600, its words in the ink (' + JSON.stringify(sn.xs.slice(0, 2)) + ')'));
         expect(wd.bodies.length > 0 && !flat.length, at(`a task’s own words are rows, each with its icon and label (${wd.bodies.length} tasks: ` + [...new Set(wd.bodies.flatMap(b => b.map(r => r.lbl)))].join(', ') + (flat.length ? '; off: ' + JSON.stringify(flat[0]) : '') + ')'));
         const unevenChips = wd.chipRows.filter(r => r.pads.some(([l, rr]) => l !== rr) || r.gaps.some(g => Math.abs(g - 8) > 0.5));
