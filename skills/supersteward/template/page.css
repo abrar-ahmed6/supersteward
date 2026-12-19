@@ -110,12 +110,20 @@ a.chip:hover{background:var(--fill);color:var(--ink);text-decoration:none}
 body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 .head h1{margin:0;font:500 30px/36px var(--serif);letter-spacing:-.01em;text-wrap:balance}
 /* One meta row under the title, phones and wide screens alike: the round as a pill, then when the page last heard from
-   Claude (the exact time on hover); the clock turns green while updates are live. */
+   Claude (the exact time on hover or a tap); the clock turns green while updates are live, amber once the figures are
+   over a day old. */
 .head .meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:8px 0 0;font-size:13px;line-height:18px;color:var(--ink-3);font-variant-numeric:tabular-nums}
 .rd{display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:var(--r-full);background:var(--fill-2);color:var(--ink-2);font-weight:500;white-space:nowrap}
 .upd{display:inline-flex;align-items:center;gap:6px}
 .upd > .i{width:14px;height:14px;stroke-width:2.57;color:var(--ink-3)}
 .upd[data-on] > .i{color:var(--good-mark)}
+.upd[data-old] > .i{color:var(--warn-mark)}
+/* A time that stands alone: its own words, a dotted underline to say a tap shows the exact time (and its zone) in
+   place, with a 44 px reach on touch. */
+.tm{position:relative;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:inherit;text-decoration:underline dotted;text-decoration-color:var(--line-strong);text-underline-offset:3px}
+.tm::after{content:"";position:absolute;inset:-8px -4px}
+.tm:hover{text-decoration-color:currentColor}
+@media (pointer:coarse){.tm::after{inset:-13px -4px}}
 /* Live updates stopped: the words, and Reconnect beside them (a text button with a 44 px reach on touch). */
 .relive{position:relative;padding:0;border:0;background:none;color:var(--accent-ink);font-weight:500}
 .relive::after{content:"";position:absolute;inset:-8px -6px}
@@ -499,6 +507,8 @@ details.more{margin:8px 0 0}
 .w-top > .g{height:22px}
 .w-title{margin:0;font-size:15px;line-height:22px;font-weight:600}
 .w-age{color:var(--ink-3);font-size:13px;line-height:22px;white-space:nowrap;font-variant-numeric:tabular-nums}
+/* Its exact time, tapped open on a phone, takes the line under the title rather than squeezing the title beside it. */
+@media (max-width:560px){.w-age:has(> .tm[data-on]){grid-column:2/-1;white-space:normal}}
 .w > .fold-up{top:11px}
 @media (pointer:coarse){.w > .fold-up{top:5px}}
 .w-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:4px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
