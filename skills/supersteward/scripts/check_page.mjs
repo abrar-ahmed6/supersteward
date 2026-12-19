@@ -3531,30 +3531,44 @@ async function check() {
   });
   // A disclosure that repeats (a card's Details, a piece of work's Worked 41m and its files changed) says whose it is:
   // a screen reader's list of controls reads "Details for <title>", never ten "Details" in a row. On every tab, each
-  // summary's name is its own, and a card's or a piece of work's names the card or the work.
+  // summary's name is its own, and a card's or a piece of work's names the card or the work. The name is the one the
+  // browser gives a screen reader (its accessibility tree), so a label or hidden text is heard as it would be. A card
+  // and a piece of work that share another's title are added, so two of the same title still differ.
+  const twinCard = DATA.cards.find(c => c.code), twinWork = WORK.find(x => num(x.minutes) && x.git && x.git.changes);
+  const twins = { ...DATA, cards: twinCard ? [...DATA.cards, { ...twinCard, key: twinCard.key + '-twin', id: twinCard.id + '-twin' }] : DATA.cards,
+    progress: { ...PROGRESS, work: [...(PROGRESS.work || []), ...(twinWork ? [{ ...twinWork, id: twinWork.id + '-twin' }] : [])] } };
   await dbFlow('x-details', FRESH_SEED, async ({ open, at }) => {
-    const P = await open('', { width: 1280, height: 900 });
+    if (!twinCard || !twinWork) skipped.add('a card with code links and a piece of work with time and files, to repeat their titles');
+    const P = await open('', { width: 1280, height: 900 }), cdp = await P.context().newCDPSession(P);
     let total = 0;
     for (const t of ['review', 'work', 'insights']) {
       await P.evaluate(h => { location.hash = h; }, '#' + t); await P.waitForTimeout(400);
+      await P.evaluate(() => document.querySelectorAll('details.more').forEach(d => { d.open = true; })); await P.waitForTimeout(150);
       const got = await P.evaluate(t => {
-        // The name a screen reader gives a summary: its text, less what is hidden from it.
-        const said = el => [...el.childNodes].map(n => n.nodeType === 3 ? n.textContent : n.nodeType === 1 && n.getAttribute('aria-hidden') !== 'true' ? said(n) : '').join('');
         const plain = el => el ? [...el.childNodes].map(n => n.nodeType === 3 ? n.textContent : n.nodeType === 1 && !n.matches('.new, .vh, svg') ? plain(n) : '').join('').replace(/\s+/g, ' ').trim() : '';
         return [...document.querySelectorAll('#view-' + t + ' details > summary')].map(s => {
           const owner = s.closest('li.w')?.querySelector('.w-title') || s.closest('article')?.querySelector('h2.title [id^="t-"]');
-          return { kind: s.parentElement.className.split(' ')[0], name: said(s).replace(/\s+/g, ' ').trim(), title: plain(owner) };
+          return { kind: s.parentElement.className.split(' ')[0], title: plain(owner) };
         });
       }, t);
-      total += got.length;
-      const seen = new Map(); got.forEach(g => seen.set(g.name, (seen.get(g.name) || 0) + 1));
+      // The same summaries, in the same order, as the browser's accessibility tree names them.
+      const { root } = await cdp.send('DOM.getDocument', { depth: 0 }), { nodeIds } = await cdp.send('DOM.querySelectorAll', { nodeId: root.nodeId, selector: '#view-' + t + ' details > summary' });
+      for (const [i, nodeId] of nodeIds.entries()) {
+        const ax = (await cdp.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false })).nodes[0] || {};
+        if (got[i]) Object.assign(got[i], { heard: !ax.ignored, name: String(ax.name?.value || '').replace(/\s+/g, ' ').trim() });
+      }
+      const said = got.filter(g => g.heard);
+      expect(nodeIds.length === got.length, at(t + ': the accessibility tree has every summary (' + nodeIds.length + ' of ' + got.length + ')'));
+      total += said.length;
+      const seen = new Map(); said.forEach(g => seen.set(g.name, (seen.get(g.name) || 0) + 1));
       const twice = [...seen].filter(([, n]) => n > 1).map(([k, n]) => k + ' ×' + n);
-      expect(!twice.length, at(t + ': every disclosure has a name of its own (' + twice.join('; ') + ')'));
-      const nameless = got.filter(g => g.title && !g.name.includes(g.title)).map(g => g.kind + ': ' + g.name);
+      expect(!twice.length, at(t + ': every disclosure has a name of its own, two of the same title too (' + twice.join('; ') + ')'));
+      const nameless = said.filter(g => g.title && !g.name.includes(g.title)).map(g => g.kind + ': ' + g.name);
       expect(!nameless.length, at(t + ': a card’s or a piece of work’s disclosure names its title (' + nameless.slice(0, 6).join('; ') + (nameless.length > 6 ? '; …' : '') + ')'));
+      if (t !== 'insights') expect(said.filter(g => g.title === (t === 'review' ? twinCard : twinWork)?.title).length >= 2, at(t + ': the title that repeats is on the page twice (' + said.map(g => g.name).join('; ') + ')'));
     }
     expect(total > 3, at('the example has disclosures to name (' + total + ')'));
-  });
+  }, twins);
   // High contrast. Forced colours (Windows): what was drawn with tints and shadows (a pick, a button's edge, Send, a
   // toast) keeps a system-colour edge or fill, and a pick (Highlight fill) stays apart from focus (an outline).
   // Increase contrast (Mac): the quieter inks and hairlines get stronger. Status never rests on colour alone: the
@@ -4885,7 +4899,7 @@ async function check() {
         const branched = WORK.filter(x => x.status !== 'done' && x.git && x.git.branch).map(x => x.id);
         expect(branched.length > 0 && branched.every(id => w.git.includes(id)) && w.quiet && (phone || w.lines.every(h => h <= 18.5)), at(`the repository and branch sit on the row’s one quiet line, as Claude’s composer shows them, not as chips (${w.git.length} rows` + (phone ? '' : ', heights ' + [...new Set(w.lines)].join('/')) + ')'));
         await p.evaluate(() => document.querySelectorAll('#view-work details.more').forEach(d => { d.open = true; })); await p.waitForTimeout(150);
-        const f0 = await ev(() => [...document.querySelectorAll('#view-work details.files')].filter(vis).map(d => ({ open: d.open, sum: d.querySelector('summary').textContent.trim() })));
+        const f0 = await ev(() => [...document.querySelectorAll('#view-work details.files')].filter(vis).map(d => ({ open: d.open, sum: (c => (c.querySelectorAll('.vh').forEach(v => v.remove()), c.textContent.trim()))(d.querySelector('summary').cloneNode(true)) })));
         expect(f0.length > 0 && f0.every(d => !d.open && /^\d+ files? changed$/.test(d.sum)), at(`what a change touched is folded under its count (${f0.length}: ${f0.map(d => d.sum).join(', ')})`));
         await p.evaluate(() => { document.querySelector('#view-work details.files').open = true; }); await p.waitForTimeout(200);
         const tl = await ev(() => {
