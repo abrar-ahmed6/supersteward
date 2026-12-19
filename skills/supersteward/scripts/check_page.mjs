@@ -3558,11 +3558,12 @@ async function check() {
       await write({ ...rec(5, [...w2, { id: 'other-round', title: 'From another round', status: 'working' }]), round: 'another-round', seq: seq0 + 1000 }); await P.waitForTimeout(1600);
       const s3 = await said();
       expect(!s3.length, at('a newer record that changes no work, only tokens or git, or comes from another round says nothing (' + JSON.stringify(s3) + ')'));
-      const w6 = w2.map(x => (x.id === upd.id ? { ...x, note: x.note + ' again' } : x)), w7 = w6.map(x => (x.id === quiet.id ? { ...x, title: x.title + ' (renamed)' } : x.id === upd.id ? { ...x, note: x.note + ' and again' } : x));
+      // The window's records add up: quiet changes in the first record only, upd in both.
+      const w6 = w2.map(x => (x.id === quiet.id ? { ...x, title: x.title + ' (renamed)' } : x.id === upd.id ? { ...x, note: x.note + ' again' } : x)), w7 = w6.map(x => (x.id === upd.id ? { ...x, note: x.note + ' and again' } : x));
       await write(rec(6, w6)); await P.waitForTimeout(100); await write(rec(7, w7)); await P.waitForTimeout(2000);
       const s4 = await said(), m4 = s4.join(' | '), times = (m, t) => m.split('“' + t + '”').length - 1;
       expect(s4.length === 1 && times(m4, upd.title) === 1 && m4.includes('“' + quiet.title + ' (renamed)”') && !m4.includes(fin.title) && !m4.includes(fresh.title),
-        at('records that come close together are said in one message, each piece once though it changed twice (' + JSON.stringify(s4) + ')'));
+        at('records that come close together are said in one message, a piece changed only in the first record named, each piece once though it changed twice (' + JSON.stringify(s4) + ')'));
       // What a second's records add up to: a piece marked Done and reopened in it is Updated, not Done; one that came
       // and went in it is not New.
       const blink = { id: 'came-and-went', title: 'Came and went', status: 'working' };
