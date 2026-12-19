@@ -630,7 +630,7 @@ details.more{margin:8px 0 0}
 
 /* ---------- toast: floating, so a soft shadow and a faint inner edge instead of a border. Undo is its whole right end,
    its corners the toast's; a thin ring beside the word drains over as long as Undo lasts (one CSS animation, full
-   while the toast is held, still with Reduce Motion). ---------- */
+   while the toast is held: under the pointer, focused, or with the page hidden; still with Reduce Motion). ---------- */
 @property --p{syntax:"<percentage>";inherits:false;initial-value:100%}
 @keyframes drain{to{--p:0%}}
 .toast{position:fixed;left:50%;bottom:max(calc(var(--bar-h,0px) + var(--what-h,0px) + 16px),calc(env(safe-area-inset-bottom) + 16px));z-index:40;display:flex;align-items:center;gap:12px;width:max-content;max-width:min(92vw,460px);min-height:36px;padding:8px 16px;border-radius:var(--r-tile);background:var(--pop);color:var(--ink);font-size:15px;line-height:20px;box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft);opacity:0;visibility:hidden;transform:translate(-50%,8px);transition:opacity .2s var(--ease),transform .2s var(--ease),visibility 0s linear .2s;pointer-events:none}
@@ -638,8 +638,7 @@ details.more{margin:8px 0 0}
 .toast.act{padding-right:0;pointer-events:auto}
 .toast-act{flex:none;align-self:stretch;display:inline-flex;align-items:center;gap:8px;min-height:36px;margin:-8px 0;padding:0 14px 0 12px;border:0;border-radius:0 var(--r-tile) var(--r-tile) 0;background:var(--fill-2);color:var(--ink);font-size:14px;line-height:20px;font-weight:500;transition:background-color .1s var(--ease)}
 .toast-act::before{content:"";width:14px;height:14px;border-radius:50%;background:conic-gradient(currentColor var(--p),var(--line) 0);-webkit-mask:radial-gradient(closest-side,transparent 70%,#000 72%);mask:radial-gradient(closest-side,transparent 70%,#000 72%);animation:drain var(--t,8s) linear var(--d,0s) forwards}
-.toast:focus-within .toast-act::before{animation:none}
-@media (hover:hover){.toast:hover .toast-act::before{animation:none}}
+.toast.held .toast-act::before{animation:none}
 .toast-act:hover,.toast-act:active{background:var(--fill-3)}
 @media (pointer:coarse){.toast-act{min-height:44px}}
 

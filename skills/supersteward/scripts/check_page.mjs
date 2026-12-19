@@ -2918,6 +2918,41 @@ async function check() {
       }, data);
     } else skipped.add('one-pick card for toasts');
   }
+  // A toast's time runs only while it can be read: while the page is hidden, or the toast is held under the pointer or
+  // has focus, its clock stops (the ring stays full); afterwards it has the rest of its time, not a last moment, and then
+  // goes. One that comes while the page is hidden waits for the page to show before its time starts. A hold left by the
+  // last toast (Undo pressed from the keyboard) never stops the next one.
+  await dbFlow('x-toast', FRESH_SEED, async ({ open, at }) => {
+    const ks = cards.filter(pickable).slice(0, 5); if (ks.length < 5) return skipped.add('five pickable cards for toast pauses');
+    const P = await open('', { width: 1280, height: 800 }), later = k => `${sel(k)} [data-act="verdict"][data-v="later"]`;
+    const shown = v => P.evaluate(h => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (h ? 'hidden' : 'visible') }); Object.defineProperty(document, 'hidden', { configurable: true, get: () => h }); document.dispatchEvent(new Event('visibilitychange')); }, !v);
+    const on = () => P.evaluate(() => { const t = document.getElementById('toast'); return t.classList.contains('on') ? (t.firstChild ? t.firstChild.textContent : '') : ''; });
+    const lasts = async () => { const t0 = Date.now(); while (await on() && Date.now() - t0 < 12000) await P.waitForTimeout(100); return Date.now() - t0; };
+    const tap = async k => { await openCard(P, k); await P.click(later(k)); await P.mouse.move(2, 2); };
+    // The Undo toast has 8 seconds; the rest of it, and then it goes (lasts() gives up at 12 s, so a toast that never goes fails).
+    const rest = (r, left) => r >= left - 1000 && r <= left + 1500;
+    const ringFull = () => P.evaluate(() => { const t = document.getElementById('toast'), b = t.querySelector('.toast-act'); return t.classList.contains('held') && !!b && getComputedStyle(b, '::before').animationName === 'none'; });
+    // Hidden a second after it shows: still there when the page comes back, with about 7 of its 8 seconds left.
+    await tap(ks[0]); await P.waitForTimeout(1000); await shown(false); await P.waitForTimeout(9000);
+    const m1 = await on(); await shown(true); const r1 = await lasts();
+    expect(/^Left for later\./.test(m1) && rest(r1, 7000), at('a toast waits while the page is hidden, then has the rest of its time and goes (' + JSON.stringify([m1, r1]) + ')'));
+    // Shown while the page is hidden: its time starts when the page shows.
+    await shown(false); await tap(ks[1]); await P.waitForTimeout(9000);
+    const m2 = await on(); await shown(true); const r2 = await lasts();
+    expect(/^Left for later\./.test(m2) && rest(r2, 8000), at('a toast that comes while the page is hidden starts its time when the page shows, and then goes (' + JSON.stringify([m2, r2]) + ')'));
+    // Held under the pointer for longer than its time: let go, it has the rest of its time, not a moment and a half.
+    await tap(ks[2]); await P.waitForTimeout(1000); await P.hover('#toast'); await P.waitForTimeout(9000);
+    const m3 = await on(), f3 = await ringFull(); await P.mouse.move(2, 2); const r3 = await lasts();
+    expect(/^Left for later\./.test(m3) && f3 && rest(r3, 7000), at('a toast held under the pointer keeps its ring full, then has the rest of its time and goes (' + JSON.stringify([m3, f3, r3]) + ')'));
+    // Focus on Undo from the keyboard holds it the same way; focus moving on lets it go.
+    await tap(ks[3]); await P.waitForTimeout(1000); await P.focus('#toast .toast-act'); await P.waitForTimeout(9000);
+    const m4 = await on(), f4 = await ringFull(); await P.evaluate(() => document.activeElement.blur()); const r4 = await lasts();
+    expect(/^Left for later\./.test(m4) && f4 && rest(r4, 7000), at('a toast with focus in it keeps its ring full, then has the rest of its time and goes (' + JSON.stringify([m4, f4, r4]) + ')'));
+    // Undo pressed from the keyboard takes the focused button away with no focusout; the next toast still runs its time.
+    await tap(ks[4]); await P.waitForTimeout(300); await P.focus('#toast .toast-act'); await P.keyboard.press('Enter'); await P.waitForTimeout(600);
+    await tap(ks[4]); const m5 = await on(), r5 = await lasts();
+    expect(/^Left for later\./.test(m5) && rest(r5, 8000), at('after Undo pressed from the keyboard, the next toast runs its time and goes (' + JSON.stringify([m5, r5]) + ')'));
+  });
   // What goes, left open, follows the answers; Tab reaches it before Send; the top says answered, then sent.
   await dbFlow('p3-what', FRESH_SEED, async ({ open, at }) => {
     const c = oneOf(); if (!c) return skipped.add('one-pick card for What goes');

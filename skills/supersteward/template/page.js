@@ -242,20 +242,31 @@
   const canEdit = key => ready && !viewOnly && canWrite && !behind.has(key);
 
   // ---------- small things ----------
-  const toastEl = $('#toast'); let toastTimer = 0, toastUndo = null, toastAt = 0, toastMin = 0, toastHeld = false, ringAt = 0;
+  const toastEl = $('#toast'); let toastTimer = 0, toastUndo = null, toastMin = 0, toastRan = 0, toastFrom = 0, ringAt = 0;
   const toastQueue = []; let toastGap = false;     // the pause between one toast and the next: a toast then waits too (P3)
-  const holdToast = () => { toastHeld = true; clearTimeout(toastTimer); };
-  const letToastGo = () => { toastHeld = false; if (toastEl.classList.contains('on')) { clearTimeout(toastTimer); const ms = Math.max(1500, toastMin - (Date.now() - toastAt)); ringAt = Date.now(); toastEl.style.setProperty('--t', ms + 'ms'); toastEl.style.setProperty('--d', '0ms'); toastTimer = setTimeout(hideToast, ms); } };
+  // A toast's time runs only while it can be read: under the pointer, with focus in it, or with the page hidden, its clock
+  // stands still, and afterwards it has the rest of its time (at least a second and a half), never a last moment.
+  const toastHolds = new Set();
+  const toastSpent = () => toastRan + (toastFrom ? Date.now() - toastFrom : 0);
+  const runToast = () => {
+    clearTimeout(toastTimer); toastEl.classList.toggle('held', toastHolds.size > 0);
+    if (toastHolds.size || !toastEl.classList.contains('on')) return;
+    const ms = Math.max(1500, toastMin - toastRan); toastFrom = ringAt = Date.now(); toastEl.style.setProperty('--t', ms + 'ms'); toastEl.style.setProperty('--d', '0ms'); toastTimer = setTimeout(hideToast, ms);
+  };
+  const holdToast = why => { if (toastFrom) { toastRan += Date.now() - toastFrom; toastFrom = 0; } toastHolds.add(why); runToast(); };
+  const letToastGo = why => { toastHolds.delete(why); runToast(); };
   // A toast stays at least 5 seconds, or 50 ms for each character, whichever is longer; with Undo, at least 8 seconds.
   const toastFor = (msg, undo) => Math.max(undo ? 8000 : 5000, 50 * String(msg).length);
-  toastEl.addEventListener('pointerenter', holdToast); toastEl.addEventListener('focusin', holdToast);
-  toastEl.addEventListener('pointerleave', letToastGo); toastEl.addEventListener('focusout', letToastGo);
+  toastEl.addEventListener('pointerenter', () => holdToast('pointer')); toastEl.addEventListener('focusin', () => holdToast('focus'));
+  toastEl.addEventListener('pointerleave', () => letToastGo('pointer')); toastEl.addEventListener('focusout', () => letToastGo('focus'));
+  if (document.visibilityState === 'hidden') toastHolds.add('hidden');
+  document.addEventListener('visibilitychange', () => (document.visibilityState === 'hidden' ? holdToast('hidden') : letToastGo('hidden')));
   // The next waiting toast shows once this one has had its time.
-  const hideToast = () => { toastEl.classList.remove('on', 'act'); toastUndo = null; if (toastQueue.length) { const n = toastQueue.shift(); toastGap = true; setTimeout(() => { toastGap = false; showToast(n.msg, n.undo); }, 200); } };
+  const hideToast = () => { clearTimeout(toastTimer); toastFrom = 0; toastEl.classList.remove('on', 'act'); toastUndo = null; if (toastQueue.length) { const n = toastQueue.shift(); toastGap = true; setTimeout(() => { toastGap = false; showToast(n.msg, n.undo); }, 200); } };
   // A toast can carry Undo for the step it reports; it stays a little longer then. A second toast never cuts the first
   // short: it waits its turn (once each).
   const toast = (msg, undo) => {
-    if (toastGap || (toastEl.classList.contains('on') && (toastHeld || Date.now() - toastAt < toastMin))) {
+    if (toastGap || (toastEl.classList.contains('on') && (toastHolds.size || toastSpent() < toastMin))) {
       if (toastEl.firstChild && toastEl.firstChild.textContent === msg && !undo) return;
       if (!toastQueue.some(x => x.msg === msg)) toastQueue.push({ msg, undo });
       return;
@@ -263,7 +274,7 @@
     showToast(msg, undo);
   };
   const showToast = (msg, undo) => {
-    toastUndo = undo || null; toastAt = ringAt = Date.now(); toastMin = toastFor(msg, !!undo); toastEl.style.setProperty('--t', toastMin + 'ms'); toastEl.style.setProperty('--d', '0ms');
+    toastUndo = undo || null; toastRan = 0; toastFrom = 0; toastMin = toastFor(msg, !!undo); toastEl.style.setProperty('--t', toastMin + 'ms');
     toastEl.replaceChildren(document.createTextNode(msg));
     if (undo) {
       const b = document.createElement('button'); b.type = 'button'; b.className = 'toast-act'; b.textContent = 'Undo';
@@ -271,7 +282,8 @@
       toastEl.append(b);
     }
     toastEl.classList.toggle('act', !!undo); toastEl.classList.add('on');
-    clearTimeout(toastTimer); if (!toastHeld) toastTimer = setTimeout(hideToast, toastMin);
+    if (!toastEl.contains(document.activeElement)) toastHolds.delete('focus');     // focus went with the toast before
+    runToast();
   };
   // A quiet word for screen readers about something that changed on its own (an answer arriving, a choice taken).
   const sayEl = $('#say');
