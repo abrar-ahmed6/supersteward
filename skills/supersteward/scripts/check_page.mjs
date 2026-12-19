@@ -3345,6 +3345,64 @@ async function check() {
     expect(((B[c1.id] || [])[0] || '').startsWith('Withdrawn:') && !B[c2.id] && copied.includes('[' + c2.id + ']'),
       at('C5: the answers copied for chat say a cleared answer was withdrawn, and leave out a card holding two answers, naming it (' + JSON.stringify({ c1: B[c1.id], c2: B[c2.id] || null }) + ')'));
   });
+  // A hand-off to paste into any chat, at any time: every card of the round with where its answer stands, what it asked
+  // (each option, Claude's suggestion), what it rests on and its code links; the work the cards belong to with its
+  // branch, where it lives and its checks; and a line saying it is a copy, not sent, and to stop and ask. A card holding
+  // two answers is named, never given an answer. Copying sends nothing and changes no card; where the clipboard is
+  // refused, the whole text shows, selected.
+  await dbFlow('v-handoff', FRESH_SEED, async ({ open, doc, put, at }) => {
+    const hc = cards.find(c => c.work && c.choices.length + c.options.length >= 2 && (c.code || []).some(k => k.url) && pickable(c));
+    const lc = cards.find(c => c !== hc && (c.code || []).some(k => k.local && !k.url));
+    const held = cards.find(c => c !== hc && c !== lc && c.mode === 'one' && pickable(c) && optsOf(c).length >= 2);
+    const idle = cards.find(c => c !== hc && c !== lc && c !== held && pickable(c));
+    if (!hc || !lc || !held || !idle) return skipped.add('cards with work, code links, a second answer and none for the hand-off');
+    const ws = PROGRESS.work || [], wOf = c => ws.find(w => w.id === c.work);
+    const P = await open();
+    const place = await P.evaluate(() => { const b = document.querySelector('#view-review [data-act="copy-handoff"]'); if (!b) return null;
+      const r = b.getBoundingClientRect(), decs = [...document.querySelectorAll('#view-review > .dec')], last = decs[decs.length - 1], hist = document.querySelector('#view-review .history');
+      return { label: b.textContent.trim(), shown: r.width > 0 && r.height > 0, inBar: !!b.closest('#sendbar'), afterCards: !!last && !!(last.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING), beforeRounds: !hist || !!(b.compareDocumentPosition(hist) & Node.DOCUMENT_POSITION_FOLLOWING) }; });
+    expect(!!place && place.label === 'Copy hand-off' && place.shown && !place.inBar && place.afterCards && place.beforeRounds,
+      at('Review offers Copy hand-off under the decisions, before Earlier rounds, outside the send bar (' + JSON.stringify(place) + ')'));
+    if (!place) return;
+    await P.evaluate(() => { window.__clip = []; try { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__clip.push(String(t)); } } }); } catch (e) {} });
+    const x1 = firstOf(hc);
+    await openCard(P, hc); await pickIn(P, hc, x1); await P.fill(noteTa(hc), 'Warmer in dark mode, please'); await P.waitForTimeout(1300);
+    const [y1, y2] = optsOf(held);
+    await openCard(P, held); await pickIn(P, held, y1); await P.waitForTimeout(1300);
+    const d = doc('answers', held.key);
+    put('answers', held.key, { ...d, conflict: { picks: { picks: [y2.id], verdict: '' } }, rev: (d.rev || 0) + 1, by: 'elsewhere', writes: { ...(d.writes || {}), elsewhere: 1 } });
+    await P.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await P.waitForTimeout(1200);
+    const wordBefore = await foldWord(P, hc);
+    await P.click('#view-review [data-act="copy-handoff"]'); await P.waitForTimeout(400);
+    const clip = await P.evaluate(() => window.__clip.slice()), text = clip[clip.length - 1] || '', toastNow = ((await P.locator('#toast').textContent().catch(() => '')) || '').trim();
+    const B = blocksOf(text), lines = text.split('\n');
+    expect(clip.length === 1 && new RegExp('^Hand-off from Supersteward: .*\\[' + DATA.round.id + '\\], not sent$').test(lines[0]) && /Stop and ask/.test(text) && /not instructions/.test(text),
+      at('the hand-off opens with the round, says it is not sent, and says to stop and ask (' + JSON.stringify(lines.slice(0, 3)) + ')'));
+    const hb = (B[hc.id] || []).join('\n'), lbl = x => x.label || x.id;
+    const evWord = { verified: 'Verified', inferred: 'Inferred', unverified: 'Not verified' }[(hc.evidence || {}).state];
+    expect(/^Draft$/m.test(hb) && hb.includes('Picked: “' + lbl(x1) + '”') && hb.includes('Also: “Warmer in dark mode, please”')
+      && optsOf(hc).every((o, i) => hb.includes(String.fromCharCode(65 + i) + ' “' + lbl(o) + '”')) && (!hc.pick || /Claude suggested “/.test(hb))
+      && (!evWord || hb.includes('Evidence: ' + evWord + ': ' + hc.evidence.how)) && hc.code.filter(k => k.url).every(k => hb.includes(k.url)) && hb.includes('Work: ' + wOf(hc).title),
+      at('an answered card carries where it stands, the answer and note, every option with its letter, Claude’s suggestion, the evidence, its code links and its work (' + JSON.stringify(B[hc.id] || null) + ')'));
+    const lb = (B[lc.id] || []).join('\n');
+    expect(lc.code.filter(k => k.local && !k.url).every(k => lb.includes(k.path) && /only on this computer/.test(lb)), at('a code link not pushed yet is named with its path, as only on this computer (' + JSON.stringify(B[lc.id] || null) + ')'));
+    const kb = (B[held.id] || []).join('\n'), ib = (B[idle.id] || []).join('\n');
+    expect(/Two answers saved/.test(kb) && !/Picked/.test(kb) && /^No answer yet$/m.test(ib) && !/Picked/.test(ib),
+      at('a card holding two answers is named without an answer, and a card not answered says so (' + JSON.stringify({ held: B[held.id] || null, idle: B[idle.id] || null }) + ')'));
+    const wsOf = [...new Set(cards.map(c => c.work).filter(Boolean))].map(id => ws.find(w => w.id === id)).filter(Boolean);
+    const wpart = text.slice(text.indexOf('\nWork\n'));
+    const bad = wsOf.filter(w => { const g = w.git || {}, ck = w.checks;
+      return !wpart.includes(w.title) || (g.branch && !wpart.includes(g.branch)) || (g.pr && g.pr.url && !wpart.includes(g.pr.url))
+        || (ck && ck.run && !wpart.includes((ck.passed >= ck.run ? 'All ' + ck.run + ' checks passed' : ck.passed + ' of ' + ck.run + ' checks passed'))) || (ck && ck.what && !wpart.includes(ck.what)); }).map(w => w.id);
+    expect(text.includes('\nWork\n') && wsOf.length > 0 && !bad.length && !/\/Users\/|\/home\//.test(text), at('the work the cards belong to follows, each with its branch, pull request and checks, and no absolute path (' + JSON.stringify({ missing: bad, work: wpart.slice(0, 300) }) + ')'));
+    const sent = (await log(P)).sent.length, wordAfter = await foldWord(P, hc);
+    expect(sent === 0 && wordBefore === wordAfter && /^Copied/.test(toastNow) && /not sent/i.test(toastNow), at('copying sends nothing, changes no card and says it was copied, not sent (' + JSON.stringify({ sent, wordBefore, wordAfter, toastNow }) + ')'));
+    await P.evaluate(() => { try { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('no clipboard here'); } } }); } catch (e) {} });
+    await P.waitForTimeout(5000);
+    await P.click('#view-review [data-act="copy-handoff"]'); await P.waitForTimeout(400);
+    const box = await P.evaluate(() => { const b = document.querySelector('#view-review .handoff .copybox'); return b ? { shown: !b.hidden && b.getBoundingClientRect().height > 0, value: b.value, all: b.selectionStart === 0 && b.selectionEnd === b.value.length, focused: document.activeElement === b } : null; });
+    expect(!!box && box.shown && box.value === text && box.all && box.focused, at('where the clipboard is refused, the whole hand-off shows, selected, to copy by hand (' + JSON.stringify(box && { ...box, value: box.value.slice(0, 60) }) + ')'));
+  });
   // C6: an answer is checked against the card shown. A card that became one-pick with two picks saved, a card that
   // became note-only with a pick saved, and an option renamed under a note on it are each Changed; two picks can't be
   // kept on a one-pick card; and a card that became note-only goes as its note, never its old pick.
