@@ -134,7 +134,10 @@ function runtime(seed, which, serve, opts) {
   // opts.db: the db and the comments live in the check's server, by name: every tab and device of a flow shares them,
   // they outlive reloads, and they are apart from the device's storage (which ?bare=1 takes away). Calls are
   // synchronous to the page's own origin, so the page's async store sees them as a real db.
-  const sx = (op, a) => { const x = new XMLHttpRequest(); x.open('POST', '/__db', false); x.setRequestHeader('content-type', 'application/json'); x.send(JSON.stringify({ db: opts.db, op, ...a })); if (x.status !== 200) throw new Error('the stand-in db said ' + x.status); return JSON.parse(x.responseText).out; };
+  // While the page is going away, both engines refuse a synchronous request (nothing lands); Safari's engine also
+  // reports it as a page error, even caught. The stand-in fails the call itself then, as a real db's write may fail.
+  let leaving = false; addEventListener('pagehide', () => { leaving = true; }); addEventListener('pageshow', () => { leaving = false; });
+  const sx = (op, a) => { if (leaving) throw new Error('the page is going away'); const x = new XMLHttpRequest(); x.open('POST', '/__db', false); x.setRequestHeader('content-type', 'application/json'); x.send(JSON.stringify({ db: opts.db, op, ...a })); if (x.status !== 200) throw new Error('the stand-in db said ' + x.status); return JSON.parse(x.responseText).out; };
   const remote = c => ({ get: id => sx('get', { c, id }) ?? undefined, has: id => sx('has', { c, id }), set: (id, v) => sx('set', { c, id, data: v, by: opts.who || '' }), delete: id => sx('delete', { c, id }), entries: () => sx('entries', { c })[Symbol.iterator]() });
   const stores = {};
   const lasting = !!opts.db || which === 'race' || which === 'keep';      // a db that outlives a reload, as the real one does
@@ -6936,6 +6939,17 @@ async function check() {
     const y2 = await P.evaluate(() => scrollY); await P.evaluate(() => scrollBy(0, 100)); await P.waitForTimeout(1200);
     const y3 = await P.evaluate(() => scrollY);
     expect(y3 - y2 >= 80, at(`after a click on the link of the card in place, a scroll by the scrollbar stays too (${y2} → ${y3})`));
+  });
+  // Leaving the page: what it writes as it goes (the answers, the seen marks) never shows as a page error. Both engines
+  // refuse a synchronous request while a page is going away; Safari's engine also reports it as an error, even caught,
+  // so the stand-in db fails such a call itself, as both engines did, without asking the server.
+  await dbFlow('x-leaving', FRESH_SEED, async ({ open, at }) => {
+    const P = await open(), errs = []; P.on('pageerror', e => errs.push(e.message));
+    for (let i = 0; i < 3; i++) {
+      await P.evaluate(i => scrollTo(0, i % 2 ? 0 : document.documentElement.scrollHeight), i); await P.waitForTimeout(700);
+      await P.reload(); await P.waitForTimeout(1500);
+    }
+    expect(!errs.length, at('leaving the page raises no page error, a seen mark waiting to be kept included (' + JSON.stringify(errs.slice(0, 3)) + ')'));
   });
   // Clear them and Don't send the rest never race (the review of round 10: the message said "a send began" for a drop).
   await dbFlow('r10-clear-busy', FRESH_SEED, async ({ open, doc, at }) => {
