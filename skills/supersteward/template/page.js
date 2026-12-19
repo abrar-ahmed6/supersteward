@@ -535,7 +535,7 @@
     const wide = o.type === 'text' ? '' : c.options.length === 1 ? ' solo' : o.w / o.h > 1.25 ? ' wide' : '';
     const body = o.type === 'text'
       ? '<div class="txt">' + esc(o.text) + '<span class="tick">' + ICON.tick + '</span></div>'
-      : '<button type="button" class="media" data-act="open" style="--ar:' + o.w + '/' + o.h + '" aria-label="Open ' + esc(o.label || 'this') + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(o.dur) + ')' : '') + '">'
+      : '<button type="button" class="media" data-act="open" aria-haspopup="dialog" style="--ar:' + o.w + '/' + o.h + '" aria-label="Open ' + esc(o.label || 'this') + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(o.dur) + ')' : '') + '">'
         + (o.type === 'video'
           ? '<video muted loop playsinline preload="metadata" poster="' + esc(o.poster) + '" src="' + esc(o.src) + '"></video><span class="dur">' + ICON.play + fmtDur(o.dur) + '</span>'
           : '<span class="wait">Loading picture…</span><img loading="lazy" decoding="async" src="' + esc(o.src) + '" alt="' + esc(o.label) + '">')
@@ -2680,13 +2680,23 @@
     }
     syncViewer();
   };
-  const step = d => { const list = media(cur.c), n = list.length; if (n < 2) return; const i = list.findIndex(o => o.id === cur.opt); cur.opt = list[(i + d + n) % n].id; show(); };
+  // A step says where it landed: what shows now and its place ("Fades and rises, 2 of 3"), from inside the dialog.
+  const step = d => {
+    const list = media(cur.c), n = list.length; if (n < 2) return;
+    const j = (list.findIndex(o => o.id === cur.opt) + d + n) % n; cur.opt = list[j].id; show();
+    say((list[j].label || cur.c.title) + ', ' + (j + 1) + ' of ' + n);
+  };
+  // While the viewer is open it is the page (a modal dialog), so what the page says goes inside it: the status line,
+  // and the toast with its Undo, just above the viewer's controls, where it is seen, heard and reached with Tab. Both
+  // go back when it closes: one toast and one queue either way.
+  const lbBottom = $('.lb-bottom', lb);
+  const outlets = into => { if (into) { lb.append(sayEl); lbBottom.prepend(toastEl); } else lb.before(sayEl, toastEl); };
   // It opens a card's media by the card's key, or what a piece of work shows (c, from showOf), held as it was when opened.
   const openViewer = (id, opt, from, c = itemsById.get(id)) => {
     if (!c) return;
     cur = { id, opt, c }; opener = from;
     $$('.view video').forEach(v => v.pause());
-    lb.hidden = false; requestAnimationFrame(() => lb.classList.add('on'));
+    outlets(true); lb.hidden = false; requestAnimationFrame(() => lb.classList.add('on'));
     document.documentElement.style.overflow = 'hidden';
     show(); $('#lb-close').focus();
   };
@@ -2694,11 +2704,20 @@
     if (!cur) return;
     // A Work row may have been drawn again meanwhile: focus goes to the picture last shown, found afresh.
     if (cur.c.showWork) opener = $('#view-work .w[data-id="' + CSS.escape(cur.c.showWork) + '"] [data-act="open-work"][data-opt="' + cur.opt + '"]') || opener;
-    cancelAnimationFrame(raf); lb.classList.remove('on'); lb.hidden = true; frame.innerHTML = ''; mediaEl = null; cur = null;
+    cancelAnimationFrame(raf); lb.classList.remove('on'); lb.hidden = true; frame.innerHTML = ''; mediaEl = null; cur = null; outlets(false);
     document.documentElement.style.overflow = '';
     opener?.focus(); playOne();
   };
   $('#lb-close').addEventListener('click', closeViewer);
+  // Focus never goes behind the open viewer, whatever moves it there (Undo's return to its card, a card drawn again):
+  // it goes back to where it was in the viewer, or to Close when that was the toast, which is going, or is gone.
+  let lbFocus = null;
+  document.addEventListener('focusin', ev => {
+    if (!cur) return;
+    if (lb.contains(ev.target)) { lbFocus = ev.target; return; }
+    if (lbFocus && lb.contains(lbFocus) && !toastEl.contains(lbFocus)) lbFocus.focus();
+    if (!lb.contains(document.activeElement)) $('#lb-close').focus();
+  });
   $('.lb-nav.prev', lb).addEventListener('click', () => step(-1));
   $('.lb-nav.next', lb).addEventListener('click', () => step(1));
   lbPick.addEventListener('click', () => cur && pick(cur.id, cur.opt));
@@ -2746,7 +2765,7 @@
     else if (k === '-') { const r = stage.getBoundingClientRect(); zoomAt(z.s / 1.5, r.left + r.width / 2, r.top + r.height / 2); }
     else if (k === '0') zoomAt(1, 0, 0);
     else if (k === 'Tab') {
-      const f = [...lb.querySelectorAll('button:not([hidden]):not([disabled]),input:not([hidden])')].filter(el => el.offsetParent !== null);
+      const f = [...lb.querySelectorAll('button:not([hidden]):not([disabled]),input:not([hidden])')].filter(el => el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden');
       if (!f.length) return; const i = f.indexOf(document.activeElement);
       if (ev.shiftKey && i <= 0) { ev.preventDefault(); f[f.length - 1].focus(); } else if (!ev.shiftKey && i === f.length - 1) { ev.preventDefault(); f[0].focus(); }
     }
@@ -2938,7 +2957,7 @@
     // Before and after stand side by side at one size; a film shows its poster and loads only when opened.
     const sw = showOf(x), last = sw && sw.options[sw.options.length - 1];
     const shown = sw ? '<div class="w-show" role="group" aria-label="' + esc(sw.options.map(o => o.label).join(' and ')) + '" style="--ar:' + last.w + '/' + last.h + ';--arn:' + (last.w / last.h).toFixed(3) + '">'
-      + sw.options.map(o => '<figure><button type="button" class="media" data-act="open-work" data-opt="' + o.id + '" aria-label="Open ' + o.id + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(num(o.dur) || 0) + ')' : '') + '">'
+      + sw.options.map(o => '<figure><button type="button" class="media" data-act="open-work" aria-haspopup="dialog" data-opt="' + o.id + '" aria-label="Open ' + o.id + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(num(o.dur) || 0) + ')' : '') + '">'
         + '<span class="wait">Loading picture…</span><img loading="lazy" decoding="async" src="' + esc(o.type === 'video' ? o.poster : o.src) + '" alt="">'
         + (o.type === 'video' ? '<span class="dur">' + ICON.play + fmtDur(num(o.dur) || 0) + '</span>' : '') + '</button><figcaption class="cap">' + o.label + '</figcaption></figure>').join('') + '</div>' : '';
     const worked = min ? esc('Worked ' + fmtMin(min)) : '', h = hash(x.id), reopen = over && upd && Date.now() - upd > DAY;

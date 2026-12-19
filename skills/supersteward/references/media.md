@@ -4,6 +4,7 @@ The page plays on phones (the Claude iOS app, Safari) and desktops. What every o
 
 - **Films**: MP4, H.264, `yuv420p` pixels, index at the front (`+faststart`) so playback starts at once. At least half a second long. Films play muted, looping, and only while on screen; the full-screen viewer adds ¼×, ½× and 1× speed and frame steps (`,` `.`), so you never need slowed copies. Its scrubber tells a screen reader where the film is in words ("1.25 seconds of 4.20 seconds"), and a pause or a frame step says the time once.
 - **Stills**: JPEG, PNG, WebP or GIF. A GIF plays as it is on a look card; for a card about motion, turn it into a film (`supersteward.py media loop.gif --as film`): smaller, sharper, and it gets the viewer's ¼× and frame stepping.
+- **The viewer**: a film or still opens full screen in a dialog named by what it shows and described by its place ("How a new card arrives in the list · 2 of 3"); each step to another option says the new place ("Fades and rises, 2 of 3"). A toast, Undo included, shows inside it, above its controls. On a phone its buttons are 44 px.
 - **Not accepted**: MOV, M4V, WebM, HEIC, AVIF, TIFF, including a HEIC file renamed `.jpg` (the build reads the format inside). Convert them with `supersteward.py media`. (HEIC and AVIF also stop the page from being opened outside the owner's organization.)
 - **File names**: letters, digits, `-`, `_`, `.` and `/` only, since they go into web addresses as they are. `supersteward.py media` writes names like that.
 
