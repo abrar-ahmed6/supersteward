@@ -3399,6 +3399,68 @@ async function check() {
     const b = await read(), want = b.now.toFixed(2) + ' seconds of 4.20 seconds';
     expect(b.now > 1.25 && b.text === want && b.said === want, at('a frame step moves the film and says the new time (' + JSON.stringify(b) + ')'));
   });
+  // The viewer is a dialog named by what it shows and described by where it is ("Header colour · 2 of 3"), and a step
+  // says the new place from inside it. What the page says while it is open (its status line, a toast and its Undo) is
+  // inside it too: drawn above it, clear of its controls, heard and reached with Tab. On a phone its buttons are 44 px.
+  await dbFlow('x-viewer', FRESH_SEED, async ({ open, at }) => {
+    const shown = c => c.options.filter(o => o.type !== 'text');
+    const mc = cards.find(c => pickable(c) && c.options.filter(o => o.type === 'image').length >= 2) || cards.find(c => pickable(c) && shown(c).length >= 2);
+    if (!mc) return skipped.add('a card with two pictures or films for the viewer');
+    const list = shown(mc), P = await open(), nameOf = o => o.label || mc.title;
+    await openCard(P, mc);
+    const how = await P.evaluate(() => [...document.querySelectorAll('[data-act="open"], [data-act="open-work"]')].filter(b => b.getAttribute('aria-haspopup') !== 'dialog').length);
+    expect(how === 0, at('every picture and film says it opens a dialog (' + how + ' don’t)'));
+    // An Undo first, then the viewer opened over it.
+    await P.click(`${sel(mc)} [data-act="verdict"][data-v="none"]`); await P.waitForTimeout(300);
+    await P.click(`${tileSel(mc, list[0])} [data-act="open"]`); await P.waitForTimeout(400);
+    const named = () => P.evaluate(() => {
+      const d = document.querySelector('#viewer'), text = a => (d.getAttribute(a) || '').split(/\s+/).filter(Boolean).map(id => document.getElementById(id)?.textContent.trim() || '').join(' ').trim();
+      return { role: d.getAttribute('role'), modal: d.getAttribute('aria-modal'), label: d.getAttribute('aria-label'), name: text('aria-labelledby'), desc: text('aria-describedby'),
+        live: [...d.querySelectorAll('[role="status"], [aria-live]')].map(x => x.textContent.trim()).filter(Boolean) };
+    });
+    const n1 = await named();
+    expect(n1.role === 'dialog' && n1.modal === 'true' && !n1.label && n1.name === nameOf(list[0]) && n1.desc.includes('1 of ' + list.length), at('the viewer is a dialog named by what it shows and described by where it is (' + JSON.stringify(n1) + ')'));
+    await P.keyboard.press('ArrowRight'); await P.waitForTimeout(300);
+    const n2 = await named(), want = nameOf(list[1]) + ', 2 of ' + list.length;
+    expect(n2.name === nameOf(list[1]) && n2.desc.includes('2 of ' + list.length) && n2.live.includes(want), at('a step says the new place from inside the dialog (' + JSON.stringify({ want, ...n2 }) + ')'));
+    const keys = await P.evaluate(() => ['#lb-close', '.lb-nav.prev', '.lb-nav.next', '[data-step="-1"]', '[data-step="1"]'].map(s => document.querySelector('#viewer ' + s)?.getAttribute('aria-keyshortcuts') || ''));
+    expect(keys.join(' ') === 'Escape ArrowLeft ArrowRight , .', at('its buttons tell a screen reader their keys (' + JSON.stringify(keys) + ')'));
+    const t = await P.evaluate(() => {
+      const d = document.querySelector('#viewer'), t = document.querySelector('#toast'), u = t && t.querySelector('.toast-act');
+      if (!u || !t.classList.contains('on')) return { shown: false };
+      const r = u.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2), tr = t.getBoundingClientRect();
+      const covers = [...d.querySelectorAll('button, input')].filter(b => !t.contains(b) && b.checkVisibility({ visibilityProperty: true })).filter(b => { const q = b.getBoundingClientRect(); return q.left < tr.right && q.right > tr.left && q.top < tr.bottom && q.bottom > tr.top; }).map(b => b.getAttribute('aria-label') || b.textContent.trim());
+      return { shown: true, inside: d.contains(t) && d.contains(document.getElementById('say')), onTop: !!top && (top === u || u.contains(top)), covers };
+    });
+    expect(t.shown && t.inside && t.onTop && !t.covers.length, at('a toast and its Undo show above the viewer, inside it so they are heard, clear of its controls (' + JSON.stringify(t) + ')'));
+    let reached = false;
+    for (let i = 0; i < 14 && !reached; i++) { await P.keyboard.press('Tab'); reached = await P.evaluate(() => !!document.activeElement?.classList.contains('toast-act') && !!document.activeElement.closest('#viewer')); }
+    expect(reached, at('Tab inside the viewer reaches the toast’s Undo'));
+    // Undo pressed there takes None of these back, says so, and leaves focus in the viewer (never on a button behind it).
+    const noneBtn = P.locator(`${sel(mc)} [data-act="verdict"][data-v="none"]`);
+    if (reached) {
+      await P.keyboard.press('Enter'); await P.waitForTimeout(400);
+      const u = await P.evaluate(() => ({ inside: !!document.activeElement?.closest('#viewer'), said: [...document.querySelectorAll('#viewer [role="status"]')].map(x => x.textContent.trim()).filter(Boolean) }));
+      expect(await noneBtn.getAttribute('aria-pressed') === 'false' && u.inside && u.said.includes('None of these taken back.'), at('Undo in the viewer takes None of these back, says so there, and keeps focus in the viewer (' + JSON.stringify(u) + ')'));
+    }
+    await P.click('#lb-close'); await P.waitForTimeout(300);
+    const outside = () => P.evaluate(() => { const d = document.querySelector('#viewer'), t = document.querySelector('#toast'); return !d.contains(t) && !d.contains(document.getElementById('say')) && !!t.parentElement && !!document.getElementById('say')?.parentElement; });
+    expect(await outside(), at('closed, the page’s status line and toast are back on the page'));
+    // An Undo still running when the viewer closes is still there, and still works.
+    await P.click(`${sel(mc)} [data-act="verdict"][data-v="none"]`); await P.waitForTimeout(300);
+    await P.click(`${tileSel(mc, list[0])} [data-act="open"]`); await P.waitForTimeout(300);
+    await P.click('#lb-close'); await P.waitForTimeout(300);
+    const on = await P.evaluate(() => document.querySelector('#toast').classList.contains('on'));
+    expect(await outside() && on, at('closed, a toast still running is back on the page with its Undo'));
+    await P.click('#toast .toast-act', { timeout: 3000 }).catch(() => {}); await P.waitForTimeout(400);
+    expect(await noneBtn.getAttribute('aria-pressed') === 'false', at('Undo still takes None of these back'));
+    // A film shows every button the viewer has.
+    const fc = vidCard || mc, fo = fc.options.find(o => o.type === 'video') || list[0];
+    await openCard(P, fc); await P.click(`${tileSel(fc, fo)} [data-act="open"]`); await P.waitForTimeout(400);
+    const small = await P.evaluate(() => [...document.querySelectorAll('#viewer button')].filter(b => b.checkVisibility({ visibilityProperty: true }))
+      .map(b => { const r = b.getBoundingClientRect(); return { n: b.getAttribute('aria-label') || b.textContent.trim(), w: Math.round(r.width), h: Math.round(r.height) }; }).filter(x => x.w < 44 || x.h < 44));
+    expect(!small.length, at('on a phone every button in the viewer is at least 44 px each way (' + JSON.stringify(small) + ')'));
+  });
   // Earlier rounds, under the decisions: one line per round the reviewer answered (its name, when, whether Claude
   // replied, what was decided), newest first, closed; opened, each card of that round with its outcome. Read-only.
   await dbFlow('v-rounds', FRESH_SEED, async ({ open, at }) => {
