@@ -3858,7 +3858,14 @@ async function check() {
     expect(!!badAx && badAx.invalid === 'true' && /Not saved/.test(badAx.description), at('a screen reader hears that note as invalid, described by why (' + JSON.stringify(badAx) + ')'));
     expect(!!ok && bad.edge !== ok.edge, at('the note that didn’t save has an edge apart from a saved note’s (' + JSON.stringify([bad.edge, ok && ok.edge]) + ')'));
     expect(!okAx || okAx.invalid !== 'true', at('a note on another card isn’t marked invalid (' + JSON.stringify(okAx) + ')'));
-    if (ownAx) expect(ownAx.invalid !== 'true', at('the card’s own note, whose words did save, isn’t marked invalid: only the note that didn’t is (' + JSON.stringify(ownAx) + ')'));
+    if (ownAx) expect(ownAx.invalid !== 'true' && !/Not saved/.test(ownAx.description), at('the card’s own note, whose words did save, isn’t marked invalid or described as not saved: only the note that didn’t is (' + JSON.stringify(ownAx) + ')'));
+    // Only the note that didn't save says so: no other note on the page, its own card's included, shows Not saved, the
+    // warning glyph or the warning tone, so the reviewer never has to tell them apart by the edge's colour alone.
+    const others = await P.evaluate(s => [...document.querySelectorAll('#view-review .note')].filter(b => b.getClientRects().length && !b.contains(document.querySelector(s))).map(b => {
+      const st = b.querySelector('.state'), g = st && [...st.querySelectorAll('svg')].some(x => x.getClientRects().length);
+      return { item: b.dataset.item, opt: b.dataset.opt || '', state: (st ? st.textContent : '').trim(), glyph: !!g, tone: !!(st && st.dataset.tone) };
+    }).filter(x => /Not saved/.test(x.state) || x.glyph || x.tone), t1);
+    expect(!others.length, at('only the note that didn’t save says Not saved with the glyph; every other note, the same card’s included, says neither (' + JSON.stringify(others.slice(0, 3)) + ')'));
     await P.click('#baracts [data-act="bar-show"]'); await P.waitForTimeout(800);
     const went = await look(t1);
     expect(went.focused, at('Show takes the reviewer to the note that didn’t save, not only to its card (' + await P.evaluate(() => { const a = document.activeElement; return a ? a.tagName + '.' + a.className + (a.dataset.act ? '[' + a.dataset.act + ']' : '') : ''; }) + ')'));
@@ -4622,8 +4629,9 @@ async function check() {
     expect(/stop/i.test(b) && !/stop/i.test(a) && z === a, at('the microphone’s name says Stop while it listens, and goes back after (' + JSON.stringify([a, b, z]) + ')'));
   });
   // Dictation says where it is in words, not by the microphone's red alone: Starting, Listening (and how to stop),
-  // Finishing while the last words arrive, then Finished, each shown by the note and said to a screen reader; while it
-  // listens the button shows a stop mark. Voice that stops by itself says it stopped, never Finished.
+  // Finishing while the last words arrive, then Finished, shown by the note; Starting, Listening and Finished said to a
+  // screen reader. While the button is named Stop it shows a stop mark. Voice that stops by itself says it stopped,
+  // never Finished, and is heard to.
   await dbFlow('x-dictation', FRESH_SEED, async ({ open, at }) => {
     const c = noneCard || cards[0], box = noteBox(c), P = await open(); await openCard(P, c);
     await P.evaluate(() => { window.__heard = []; for (const id of ['say', 'toast']) { const s = document.getElementById(id); new MutationObserver(() => { const t = s.textContent.trim(); if (t) window.__heard.push(t); }).observe(s, { childList: true, characterData: true, subtree: true }); } });
@@ -4648,6 +4656,7 @@ async function check() {
     expect(/Starting/.test(starting.shown), at('while the microphone starts, the note says Starting (' + JSON.stringify(starting) + ')'));
     expect(/Listening/.test(listening.shown) && /stop/i.test(listening.shown), at('while it listens, the note says Listening and how to stop (' + JSON.stringify(listening) + ')'));
     expect(listening.icon !== idle.icon && /stop/i.test(listening.name), at('while it listens, the button shows a stop mark, not only red (' + JSON.stringify([idle, listening]) + ')'));
+    expect([starting, finishing].every(x => x.icon === listening.icon && x.name === listening.name), at('while the button is named Stop (starting and finishing too), it shows the stop mark: its icon and name agree (' + JSON.stringify([starting, listening, finishing]) + ')'));
     expect(/Finishing/.test(finishing.shown), at('while the last words arrive, the note says Finishing (' + JSON.stringify(finishing) + ')'));
     expect(/Finished/.test(finished.shown) && !/Starting|Listening|Finishing/.test(finished.shown) && finished.icon === idle.icon, at('once done, the note says Finished and the microphone is back (' + JSON.stringify(finished) + ')'));
     expect(['Starting', 'Listening', 'Finished'].every(w => h1.some(t => t.includes(w))), at('a screen reader hears Starting, Listening and Finished (' + JSON.stringify(h1) + ')'));
@@ -4656,6 +4665,18 @@ async function check() {
     await P.evaluate(() => window.__endWith('upstream_error')); await P.waitForTimeout(300);
     const cut = await look(), h2 = await heard();
     expect(/stopped/i.test(cut.shown) && !/Finished|Listening/.test(cut.shown) && h2.some(t => /stopped/i.test(t)) && !h2.some(t => /Finished/.test(t)), at('voice that stops by itself says it stopped, never Finished (' + JSON.stringify([cut, h2]) + ')'));
+    // Every end the reviewer didn't ask for is heard as well as shown, whatever its reason: one the runtime explains with
+    // a toast, the page hidden, or voice turned off for the page while it listened.
+    const unheard = [];
+    for (const reason of ['time_limit', 'hidden', 'not_granted']) {
+      // The last round's toast is put away first, so this round's isn't left waiting its turn behind it.
+      await P.evaluate(() => { window.__heard = []; document.getElementById('toast').classList.remove('on'); });
+      await P.click(`${box} [data-act="mic"]`); await P.waitForTimeout(200);
+      await P.evaluate(r => window.__endWith(r), reason); await P.waitForTimeout(300);
+      const end = await look(), h = await heard();
+      if (!(/stopped/i.test(end.shown) && h.some(t => /stopped/i.test(t)) && !h.some(t => /Finished/.test(t)))) unheard.push({ reason, shown: end.shown, heard: h });
+    }
+    expect(!unheard.length, at('voice that stops by itself is heard as stopped, whatever the reason (' + JSON.stringify(unheard) + ')'));
   });
   // Work drawn again (Claude's record, or the minute passing) keeps the keyboard's place.
   await dbFlow('r4-workfocus', FRESH_SEED, async ({ open, put, at }) => {
