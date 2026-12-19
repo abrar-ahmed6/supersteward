@@ -709,7 +709,12 @@ async function check() {
   const PASSES = ONLY.length ? ALL_PASSES.filter(x => ONLY.includes(x[0])) : ALL_PASSES;
   // Opt-in flows run only when --only names them: a default run checks and takes what it did before.
   const OPT_IN = new Set(['x-faults']);
-  const runFlow = name => ONLY.length ? ONLY.includes(name) : !OPT_IN.has(name);
+  const heldBack = new Set();                  // the opt-in flows a default run passed over, named at the end
+  const runFlow = name => {
+    if (ONLY.length) return ONLY.includes(name);
+    if (OPT_IN.has(name)) { heldBack.add(name); return false; }
+    return true;
+  };
   // Every db and comment call goes through the page's store and its line to Claude: nothing else in the page meets the
   // runtime's own shapes, so another host could stand in for them.
   {
@@ -3683,8 +3688,9 @@ async function check() {
   // meant fail: a stutter (something moving under a transition or animation leaps more than 2 px in one frame against
   // its own pace), a settle hop (something that came to rest after moving shifts 0.5 to 2 px a moment later with
   // nothing running), a flicker (something at rest leaves its place by more than 2 px, or vanishes, and is back within
-  // three frames) and a hole (what shows falls under a fifth of the smaller of before and after for two frames or
-  // more). A move at once with nothing animating is the page's own way (no layout animates) and is only counted.
+  // three frames, unless it comes back with an entrance of its own) and a hole (what shows falls under a fifth of the
+  // smaller of before and after for two frames or more). A move at once with nothing animating is the page's own way
+  // (no layout animates) and is only counted.
   // Frames that came late or while the page scrolled are not judged, and a step with too few judged frames is a
   // problem, never a pass. Faults planted on the page first prove each of the four can be caught here.
   const filmBoxes = () => {
@@ -3698,11 +3704,14 @@ async function check() {
       return ids.get(el);
     };
     const movesBox = a => { if (a.transitionProperty) return geo.test(a.transitionProperty); try { return a.effect.getKeyframes().some(k => Object.keys(k).some(p => geo.test(p.replace(/[A-Z]/g, m => '-' + m.toLowerCase())))); } catch { return false; } };
+    // An entrance: an animation on the box itself (not its ::before or ::after) whose first frame has it unseen or
+    // smaller, as a glyph popping in on a change of state.
+    const enters = a => { try { const k = a.effect.getKeyframes()[0] || {}, sc = /scale\(\s*([\d.]+)/.exec(k.transform || '') || /^\s*([\d.]+)/.exec(k.scale || ''); return !a.effect.pseudoElement && ((k.opacity !== undefined && k.opacity !== null && k.opacity !== '' && +k.opacity <= 0.05) || (!!sc && +sc[1] < 1)); } catch { return false; } };
     const R = window.__mf = { on: false, frames: [] };
     const tick = () => {
       if (!R.on) return;
       const t = performance.now(), W = innerWidth, H = innerHeight, op = new Map(), items = [];
-      const running = document.getAnimations().filter(a => a.playState === 'running' && a.effect && a.effect.target), moving = running.filter(movesBox).map(a => a.effect.target), any = running.map(a => a.effect.target);
+      const running = document.getAnimations().filter(a => a.playState === 'running' && a.effect && a.effect.target), moving = running.filter(movesBox).map(a => a.effect.target), entering = new Set(running.filter(enters).map(a => a.effect.target));
       const opOf = el => { if (!el || el === document.documentElement) return 1; if (op.has(el)) return op.get(el); const v = +getComputedStyle(el).opacity * opOf(el.parentElement); op.set(el, v); return v; };
       for (const el of document.body.querySelectorAll('*')) {
         if (el instanceof SVGElement && !(el instanceof SVGSVGElement)) continue;
@@ -3717,7 +3726,7 @@ async function check() {
         // Where it is: the middle of its box (a turn or a scale about the middle doesn't move it); how big: its laid-out
         // size, which a transform doesn't change (a turning chevron's box swells and shrinks; the chevron doesn't).
         const lw = parseFloat(cs.width), lh = parseFloat(cs.height), w = lw >= 0 ? lw : r.width, h = lh >= 0 ? lh : r.height;
-        items.push([idOf(el), +(r.left + r.width / 2).toFixed(2), +(r.top + r.height / 2).toFixed(2), +w.toFixed(2), +h.toFixed(2), moving.some(m => m === el || m.contains(el)) ? 1 : 0, any.some(m => m === el || m.contains(el)) ? 1 : 0]);
+        items.push([idOf(el), +(r.left + r.width / 2).toFixed(2), +(r.top + r.height / 2).toFixed(2), +w.toFixed(2), +h.toFixed(2), moving.some(m => m === el || m.contains(el)) ? 1 : 0, entering.has(el) ? 1 : 0]);
       }
       R.frames.push({ t, sx: scrollX, sy: scrollY, items });
       requestAnimationFrame(tick);
@@ -3739,6 +3748,9 @@ async function check() {
     const add = (key, line) => { if (!faults.has(key)) faults.set(key, line); };
     const near = (p, q, e) => !!p && !!q && K.every(([, ax]) => Math.abs(p[ax] - q[ax]) <= e);
     const calmAll = (f0, f1) => { for (let f = f0; f <= f1; f++) if (late(f)) return false; return true; };
+    // Frames where what shows is under a fifth of the smaller of before and after, two or more in a row: a hole.
+    const base = F ? Math.min(frames[0].items.length, frames[F - 1].items.length) : 0;
+    const thin = f => f > 0 && f < F && base >= 10 && !late(f) && frames[f].items.length < base / 5;
     let moves = 0;
     const st = new Map();
     for (let f = 1; f < F; f++) {
@@ -3767,18 +3779,24 @@ async function check() {
         }
         s.still = 0;
       }
-      // A blink: something at rest is gone for one to three frames and comes back in the same place, with nothing
-      // bringing it in (one that comes back fading or popping in, as a glyph changing state does, is an entrance).
+      // A blink: something at rest is gone for one to three frames and comes back in the same place, without an
+      // entrance of its own (one that comes back fading or popping in, as a glyph changing state does, is an entrance).
+      // Inside a hole, the hole is the one fault; more than three boxes gone together are one flicker, not one each.
+      const gone = [];
       for (const [id, b] of at[f - 1]) {
         if (at[f].has(id) || f < 2 || !near(at[f - 2].get(id), b, 0.01) || b[5]) continue;
         const back = [1, 2, 3].find(k => f + k < F && calmAll(f, f + k) && near(at[f + k].get(id), b, 0.5) && !at[f + k].get(id)[6]);
-        if (back) add('flicker ' + id, `flicker: ${name(id)} vanished for ${back} frame${back > 1 ? 's' : ''} and came back in its place, at ${when(f)}`);
+        if (back) gone.push([id, back]);
+      }
+      if (gone.length && !(thin(f) && (thin(f - 1) || thin(f + 1)))) {
+        const fr = k => k + ' frame' + (k > 1 ? 's' : '');
+        if (gone.length > 3) add('blink ' + f, `flicker: ${gone.length} boxes vanished together for up to ${fr(Math.max(...gone.map(g => g[1])))} and came back in their places (${gone.slice(0, 3).map(([id]) => name(id)).join(', ')} …), at ${when(f)}`);
+        else for (const [id, back] of gone) add('flicker ' + id, `flicker: ${name(id)} vanished for ${fr(back)} and came back in its place, at ${when(f)}`);
       }
     }
     // A hole: what shows falls under a fifth of the smaller of before and after, for two frames or more.
-    const base = F ? Math.min(frames[0].items.length, frames[F - 1].items.length) : 0;
     for (let f = 1, run = 0; f < F && base >= 10; f++) {
-      run = !late(f) && frames[f].items.length < base / 5 ? run + 1 : 0;
+      run = thin(f) ? run + 1 : 0;
       if (run === 2) add('hole ' + f, `hole: what shows fell to ${frames[f].items.length} of ${base} boxes for two frames or more, at ${when(f - 1)}`);
     }
     return { faults: [...faults.values()], moves, frames: F, judged: F - lateN, why };
@@ -5184,8 +5202,8 @@ async function check() {
   }
   await browser.close(); server.close();
   if (process.env.VERBOSE) console.log('Passed:\n' + passed.map(x => '  + ' + x).join('\n'));
-  if (skipped.size) console.log('Not checked (this round has no ' + [...skipped].join(', no ') + ')');
-  if (!ONLY.length) console.log('Opt-in, not run: x-faults (motion faults, filmed frame by frame; name it in --only)');
+  if (skipped.size) console.log('Not checked (this round has no ' + [...skipped].map(x => x.replace(/^an? /, '')).join(', no ') + ')');
+  if (heldBack.size) console.log('Opt-in, not run: ' + [...heldBack].join(', ') + ' (slow; name it in --only to run it)');
   // Each name in --only checked something: its own checks say its name first (a pass or flow "<name>: …", the UX
   // round "ux-<width>-…"). One that checked nothing is no pass.
   for (const n of ONLY) {
