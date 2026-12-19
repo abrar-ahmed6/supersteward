@@ -279,6 +279,113 @@ class ReportMath(unittest.TestCase):
         self.assertFalse(rows['b']['pass_k'])
         self.assertEqual(rows['b']['failures'][0]['check'], 'routing')
 
+    def test_trial_pass_rates_carry_a_95_percent_interval(self):
+        """A pass rate from a handful of trials is noisy: every group says how noisy (a Wilson interval)."""
+        flags = [True, True, True, False]
+        trials = [{'row_id': f'r{i}', 'split': 'visible', 'kind': 'k', 'stratum': 's', 'pass': p, 'failed': []} for i, p in enumerate(flags)]
+        g = E.summarize(trials)['overall']
+        lo, hi = g['trial_pass_ci95']
+        self.assertAlmostEqual(lo, 0.3006, places=3)
+        self.assertAlmostEqual(hi, 0.9544, places=3)
+        all_pass = E.group_summary([dict(t, **{'pass': True}) for t in trials])['trial_pass_ci95']
+        self.assertEqual(all_pass[1], 1.0)
+        self.assertLess(all_pass[0], 1.0, 'four passes out of four is not certainty')
+
+
+def eval_report(results, skill='a' * 64, **meta):
+    """A report as run_eval writes it, from {row_id: (split, [pass flags])}."""
+    trials = []
+    for row_id, (split, flags) in results.items():
+        for n, ok in enumerate(flags):
+            trials.append({'row_id': row_id, 'split': split, 'kind': 'behavior', 'stratum': row_id, 'trial': n + 1,
+                           'pass': ok, 'failed': [] if ok else [{'check': 'routing', 'why': 'x'}]})
+    md = {'harness_version': E.HARNESS_VERSION, 'model': 'm', 'repeats': len(next(iter(results.values()))[1]), 'split': 'all',
+          'prompt_version': 'p' * 64, 'fixtures_sha256': 'f' * 64, 'skill_sha256': skill, 'runner': 'claude'}
+    md.update(meta)
+    return {'metadata': md, 'summary': E.summarize(trials), 'failures': sum(1 for t in trials if not t['pass']),
+            'rows': list(results), 'trials': trials}
+
+
+class HoldoutSplit(unittest.TestCase):
+    """A change to the skill is kept only when the held-out rows show it: one that helps only the visible (training)
+    rows is reverted, and so is one that makes any split worse."""
+
+    def verdict(self, before, after):
+        return E.compare_reports(eval_report(before), eval_report(after, skill='b' * 64))
+
+    def test_a_change_that_helps_only_the_visible_rows_is_reverted(self):
+        before = {'v1': ('visible', [True] * 3), 'v2': ('visible', [False] * 3), 'h1': ('holdout', [True] * 3), 'h2': ('holdout', [False] * 3)}
+        after = dict(before, v2=('visible', [True] * 3))
+        v = self.verdict(before, after)
+        self.assertEqual(v['verdict'], 'revert', v)
+        self.assertIn('only the visible', v['why'])
+        self.assertEqual((v['visible']['change'], v['holdout']['change']), ('better', 'flat'))
+
+    def test_a_change_the_held_out_rows_confirm_is_kept(self):
+        before = {'v1': ('visible', [False] * 3), 'h1': ('holdout', [False] * 3), 'h2': ('holdout', [True] * 3)}
+        self.assertEqual(self.verdict(before, dict(before, v1=('visible', [True] * 3), h1=('holdout', [True] * 3)))['verdict'], 'keep')
+        # Held-out gain with the visible rows unchanged is kept too.
+        self.assertEqual(self.verdict(before, dict(before, h1=('holdout', [True] * 3)))['verdict'], 'keep')
+        # More held-out trials passing counts, even before a whole row passes all of them.
+        v = self.verdict(before, dict(before, h1=('holdout', [True, True, False])))
+        self.assertEqual((v['verdict'], v['holdout']['change']), ('keep', 'better'))
+
+    def test_a_change_that_makes_either_split_worse_is_reverted(self):
+        before = {'v1': ('visible', [False] * 3), 'v2': ('visible', [True] * 3), 'h1': ('holdout', [False] * 3), 'h2': ('holdout', [True] * 3)}
+        v = self.verdict(before, dict(before, v1=('visible', [True] * 3), h2=('holdout', [True, False, True])))
+        self.assertEqual(v['verdict'], 'revert', v)
+        self.assertIn('held-out', v['why'])
+        v = self.verdict(before, dict(before, v2=('visible', [False] * 3), h1=('holdout', [True] * 3)))
+        self.assertEqual(v['verdict'], 'revert', v)
+        self.assertIn('visible', v['why'])
+
+    def test_no_gain_is_reverted_and_a_full_holdout_proves_nothing(self):
+        before = {'v1': ('visible', [False] * 3), 'h1': ('holdout', [False] * 3)}
+        v = self.verdict(before, before)
+        self.assertEqual(v['verdict'], 'revert', v)
+        self.assertIn('no gain', v['why'])
+        # The held-out rows passed before and after: they can't tell a real fix from one that fits the visible rows.
+        before = {'v1': ('visible', [False] * 3), 'h1': ('holdout', [True] * 3)}
+        v = self.verdict(before, dict(before, v1=('visible', [True] * 3)))
+        self.assertEqual(v['verdict'], 'unproven', v)
+        self.assertIn('held-out', v['why'])
+
+    def test_only_like_for_like_runs_compare(self):
+        rows = {'v1': ('visible', [True] * 3), 'h1': ('holdout', [True] * 3)}
+        base = eval_report(rows)
+        for meta in ({'prompt_version': 'q' * 64}, {'fixtures_sha256': 'g' * 64}, {'harness_version': '0.9'},
+                     {'model': 'other'}, {'repeats': 5}, {'split': 'visible'}):
+            with self.assertRaises(E.EvalError, msg=meta):
+                E.compare_reports(base, eval_report(rows, skill='b' * 64, **meta))
+        with self.assertRaises(E.EvalError):   # nothing changed in the skill
+            E.compare_reports(base, eval_report(rows))
+        with self.assertRaises(E.EvalError):   # a row moved or was added: not the same cases
+            E.compare_reports(base, eval_report(dict(rows, v2=('visible', [True] * 3)), skill='b' * 64))
+        with self.assertRaises(E.EvalError):   # no held-out rows at all
+            E.compare_reports(eval_report({'v1': ('visible', [True] * 3)}), eval_report({'v1': ('visible', [True] * 3)}, skill='b' * 64))
+        failed_run = eval_report(rows, skill='b' * 64)
+        failed_run['trials'][0]['failed'] = [{'check': 'runner', 'why': 'timed out after 300 s'}]
+        failed_run['trials'][0]['pass'] = False
+        with self.assertRaises(E.EvalError):   # a run that never finished is no evidence either way
+            E.compare_reports(base, failed_run)
+
+    def test_cli_compare_exit_codes(self):
+        before = {'v1': ('visible', [False] * 3), 'h1': ('holdout', [False] * 3)}
+        cases = (('keep', dict(before, h1=('holdout', [True] * 3)), 0), ('revert', dict(before, v1=('visible', [True] * 3)), 1))
+        with tempfile.TemporaryDirectory() as tmp:
+            b = os.path.join(tmp, 'before.json')
+            write_json(b, eval_report(before))
+            for word, after, code in cases:
+                a = os.path.join(tmp, f'{word}.json')
+                write_json(a, eval_report(after, skill='b' * 64))
+                out = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'harness.py'), '--compare', b, a],
+                                     capture_output=True, text=True, timeout=30)
+                self.assertEqual(out.returncode, code, out.stdout + out.stderr)
+                self.assertIn(word, out.stdout.lower())
+            out = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'harness.py'), '--compare', b, b],
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+
 
 class HarnessWithFakeRunners(unittest.TestCase):
     def test_good_command_runner_passes_all_rows_with_report_metadata(self):
