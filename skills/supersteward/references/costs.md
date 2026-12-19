@@ -54,6 +54,7 @@ supersteward.py cost supersteward show
 ## Rules
 
 - Never estimate a figure you can't read. Leave it out, and if the reviewer asks, say what's missing and why.
+- **A figure that can't be true is none, never 0.** `cost` and `work` refuse not a number, infinity, a figure below 0 and a share above 100% (`--usage`, `--context`). One already in `costs.json` or `work.json` (edited by hand, or from an older version) is left out as not recorded, and `build` and `sync` warn naming it; NaN or infinity anywhere else in the page's data stops them, naming the field, because the page couldn't read any of it. A weekly reading that went down within a round means the limit reset during it, and a round published before it started has no time to prepare: `start` says that round's figure is unknown, so its budget can't be checked, and `show` says the limit reset.
 - Log each agent when its notification arrives, not from memory at the end.
 - An agent sent back for a second pass is logged again, with a name that says so, unless you log transcripts: there its own entry grows.
 - `scripts/prices.json` is copied from Anthropic's pricing page on the day in its `asOf`. When a price changes, close the old row with its last day in `to`, add the new one with the same day in `from`, and move `asOf`. A model with no row is left unpriced and said so; so is fast mode.

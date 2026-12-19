@@ -2206,6 +2206,23 @@ async function check() {
     const ins = await p.evaluate(() => (document.querySelector('#view-insights .sec[data-k="work"]')?.textContent || '').replace(/\s+/g, ' '));
     expect(/Dropped.*reason ?2/.test(ins) && !/Files not merged/.test(ins) && /4 of 18 pieces/.test(ins), at('Insights counts dropped work, never its files, and says what the counts cover (' + JSON.stringify(ins) + ')'));
   });
+  // Numbers are honest wherever usage still shows: a figure that can't be true (below 0, or a share above 100%) is no
+  // figure on Work and in the header's weekly-limit chip, never "Worked 0m", "-10" tokens, "-5%" or "250% full". A real
+  // figure beside it still shows, so the check can't pass on a page that shows nothing.
+  await flow('k-gaps', 'all', FRESH_SEED, async (p, at, serve) => {
+    const day = n => new Date(Date.now() - n * 864e5).toISOString();
+    const piece = (id, more) => ({ id, title: 'Piece ' + id, status: 'working', updated: day(0.1), who: { kind: 'main', name: 'main' }, ...more });
+    const cases = [['a real figure', { minutes: 5, tokens: 12000, context: 95 }, 40, true], ['a figure below 0', { minutes: -5, tokens: -10, context: -3 }, -5, false],
+      ['a share above 100%', { context: 250 }, 120, false]];
+    for (const [name, figs, percent, shown] of cases) {
+      serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work: [piece('g', figs)], totals: { work: 1, rounds: 0 }, weekly: { percent, at: day(0.1), resetsAt: day(-3) }, budgets: {} } });
+      await p.goto(base + '/?g=' + Math.random() + '#work'); await p.waitForTimeout(900);
+      const w = await p.evaluate(() => ({ row: (document.querySelector('#view-work .w[data-id="g"]')?.textContent || '').replace(/\s+/g, ' '), top: (document.querySelector('#summary')?.textContent || '').replace(/\s+/g, ' ') }));
+      expect(!!w.row && (shown ? /Worked 5m/.test(w.row) && /Memory 95% full/.test(w.row) && /40% of this week’s limit/.test(w.top)
+        : !/Worked|Tokens|Memory|-10|−10|250/.test(w.row) && !/this week’s limit/.test(w.top)),
+        at(name + (shown ? ' shows' : ' shows as none') + ' on Work and in the header (' + JSON.stringify(w) + ')'));
+    }
+  });
   // Checks tied to a revision: a recorded run against the branch head shows green; once the branch has moved on (the
   // built/live work data says checksStale), the green ✓ is replaced by "Checked at <rev>; branch has moved on", with
   // the same words in Details; a stale failing run stays red and says it is stale. Never a hard block.

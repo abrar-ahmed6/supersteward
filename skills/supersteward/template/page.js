@@ -278,6 +278,11 @@
   const say = t => { if (!sayEl) return; sayEl.textContent = ''; requestAnimationFrame(() => { sayEl.textContent = t; }); };
   const day = ms => { try { return new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }); } catch (e) { return ''; } };
   const num = x => (typeof x === 'number' && isFinite(x) ? x : null);
+  // A figure read off the host (tokens, minutes): a number of 0 or more. Below 0 it can't be
+  // true, so it is no figure, never shown as 0.
+  const fig = x => (num(x) !== null && x >= 0 ? x : null);
+  // A share (how full memory is, how much of the week's limit is used): a figure of at most 100%. More can't be true.
+  const share = x => (fig(x) !== null && x <= 100 ? x : null);
   const plural = (n, w, ws) => n + ' ' + (n === 1 ? w : ws || w + 's');
   // Figures as data, compact and whole: 182k and 1.2M tokens; 45s, 41m, 2h 15m and 3d 4h (two units at most, joined by a
   // no-break space, so a value never parts from its unit or its pair). Words ("3 minutes") only inside sentences.
@@ -2885,7 +2890,7 @@
   // property rows (Details).
   const workRow = (x, ref, b) => {
     const who = x.who || {}, g = x.git || {}, ch = g.changes && typeof g.changes === 'object' ? g.changes : null;
-    const upd = when(x.updated), tok = num(x.tokens), min = num(x.minutes), ctx = num(x.context), done = x.status === 'done', over = done || x.status === 'dropped';
+    const upd = when(x.updated), tok = fig(x.tokens), min = fig(x.minutes), ctx = share(x.context), done = x.status === 'done', over = done || x.status === 'dropped';
     const ck = x.checks && typeof x.checks === 'object' ? x.checks : null;
     // Being checked or done with no checks recorded says so on the row, plainly, rather than looking finished.
     const unchecked = (x.status === 'review' || done) && !(ck && num(ck.run)), mark = workMark(x);
@@ -3204,7 +3209,7 @@
     const open = asks.filter(c => !answered(c) && !deferred(c)).length, later = asks.filter(deferred).length;
     const items = workItems(), count = k => items.filter(x => x.status === k).length;
     const wr = progressRec.weekly, resets = wr ? when(wr.resetsAt) : null;
-    const wk = wr && (!resets || resets > Date.now()) ? num(wr.percent) : null, out = [];
+    const wk = wr && (!resets || resets > Date.now()) ? share(wr.percent) : null, out = [];
     // Each with the glyph of its state and that state's colour, always in words too. With nothing left to decide it says
     // the review is complete; with decisions left for later, how many (never "complete").
     if (!DATA.cards.length) out.push('<li>' + gl('open') + '<span>No decisions in this round</span></li>');
