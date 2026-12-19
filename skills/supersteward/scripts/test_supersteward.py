@@ -2206,6 +2206,49 @@ class Work(Folder):
         with open(os.path.join(self.dir, 'work.json'), encoding='utf-8') as f:
             self.assertEqual([x['id'] for x in json.load(f)['items']], ['w1'], 'no refused work was added')
 
+    def test_g2_the_main_checkout_leaves_out_the_supersteward_folder_and_nested_worktrees(self):
+        # The usual layout: the Supersteward folder inside the project, and a helper's worktree nested in the checkout.
+        # Neither is the work's own uncommitted change, so --worktree . with --checks-rev HEAD is accepted, again and again.
+        proj = tempfile.mkdtemp(prefix='supersteward-proj-')
+        self.addCleanup(shutil.rmtree, proj, True)
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.dir = os.path.join(proj, 'supersteward')
+        self.assertEqual(run('init', self.dir)[0], 0)
+        g = lambda *args: H.run(['git', '-C', proj, *args])
+        g('init', '-q', '-b', 'main')
+        g('config', 'user.email', 'test@example.com')
+        g('config', 'user.name', 'Test')
+        with open(os.path.join(proj, 'a.txt'), 'w', encoding='utf-8') as f:
+            f.write('one\n')
+        g('add', 'a.txt')
+        g('commit', '-q', '-m', 'first')
+        g('worktree', 'add', '-q', os.path.join(proj, '.claude', 'worktrees', 'helper'), '-b', 'helper')
+        head = g('rev-parse', 'HEAD').strip()
+        run_at = ('--checks-run', '2', '--checks-passed', '2', '--checks-what', 'Unit tests', '--checks-where', 'Node 22', '--checks-rev', 'HEAD')
+        code, out = self.work('add', '--id', 'w1', '--title', 'A fix', '--branch', 'main', '--worktree', '.', '--no-github', *run_at)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.item()['checks']['rev'], head)
+        self.assertFalse(self.item()['git'].get('dirty'), 'the Supersteward folder and the nested worktree are not the work\'s changes')
+        # Committed, its records change with every work command: still not the work's change.
+        g('add', 'supersteward')
+        g('commit', '-q', '-m', 'records')
+        head = g('rev-parse', 'HEAD').strip()
+        for _ in range(2):
+            code, out = self.work('update', '--id', 'w1', '--no-github', *run_at)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(self.item()['checks']['rev'], head)
+        # A real edit to the code, and a new file beside it, are counted and refused.
+        with open(os.path.join(proj, 'a.txt'), 'a', encoding='utf-8') as f:
+            f.write('dirty\n')
+        with open(os.path.join(proj, 'new.txt'), 'w', encoding='utf-8') as f:
+            f.write('new\n')
+        code, out = self.work('update', '--id', 'w1', '--no-github', *run_at)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('2 uncommitted changes', out)
+        code, out = self.work('refresh', '--id', 'w1', '--no-github')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.item()['git'].get('dirty'), 2, 'the page counts only the work\'s own changes')
+
 
 class RoundIndex(Folder):
     """The compact index of saved rounds, and lessons kept apart from the reviewer's words."""
