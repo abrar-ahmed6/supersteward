@@ -654,11 +654,32 @@
   };
   const spySoon = () => { if (!spyAt) spyAt = requestAnimationFrame(spy); };
   addEventListener('scroll', spySoon, { passive: true }); addEventListener('resize', spySoon, { passive: true });
+  // Earlier rounds, under the decisions: one closed row per round the reviewer answered, newest first, its name, when,
+  // whether Claude replied and what was decided; opened, each card with its outcome. Read-only, from the saved rounds
+  // (supersteward.py build), with none of the reviewer's notes.
+  const roundLine = h => {
+    const n = [h.approved ? h.approved + ' approved' : '', h.changes ? h.changes + (h.changes === 1 ? ' needs' : ' need') + ' changes' : '',
+      h.answered ? h.answered + ' answered' : '', h.later ? h.later + ' left for later' : '', h.unanswered ? h.unanswered + ' not answered' : '',
+      h.withdrawn ? h.withdrawn + ' withdrawn' : '', h.conflict ? plural(h.conflict, 'with two answers', 'with two answers') : ''].filter(Boolean);
+    const when = Date.parse(h.at || '');
+    return [isFinite(when) ? day(when) : '', ...n].filter(Boolean).join(' · ');
+  };
+  const history = () => {
+    const hs = Array.isArray(DATA.history) ? DATA.history : [];
+    if (!hs.length) return '';
+    return '<section class="history group" aria-labelledby="h-rounds"><h2 id="h-rounds">' + ic('clock') + '<span>Earlier rounds</span><span class="n">' + hs.length + '</span></h2><ol class="rounds">'
+      + hs.map(h => { const st = h.status === 'replied' ? 'settled' : 'sent';
+        return '<li><details class="round" data-state="' + st + '"><summary>' + gl(st) + '<span class="fold-l"><span class="fold-t">' + esc(h.title) + '</span><span class="fold-a">' + esc(roundLine(h)) + '</span></span>'
+          + '<span class="fold-s">' + (st === 'settled' ? 'Claude replied' : 'Answered') + '</span>' + ICON.chev + '</summary>'
+          + '<ul class="r-cards">' + (h.cards || []).map(c => '<li><span class="r-t">' + esc(c.title) + '</span><span class="r-a">' + esc(c.outcome) + '</span></li>').join('') + '</ul></details></li>'; }).join('')
+      + '</ol></section>';
+  };
   const renderItems = () => {
     unwatchSeen(views.review);
     // Who can read the answers is said before anything is written (T8).
     views.review.innerHTML = DATA.cards.length ? '<p class="audience">' + ic('user') + '<span>People who can open this page can read your saved answers.</span></p>' + DATA.cards.map(card).join('')
       : '<p class="empty">When Claude adds decisions, open this page again to see them.</p>';     // the top line says there are none (E2)
+    views.review.insertAdjacentHTML('beforeend', history());
     $$('#view-review .new').forEach(m => { m.hidden = true; });       // shown once the saved answers say the card has none
     watchSeen(views.review);
     growAll($$('#view-review .note textarea'));

@@ -1406,7 +1406,8 @@ def build(d, quiet=False, secrets=None):
         pushed = (True if merged else bool(wg.get('pushed'))) if wg.get('branch') and not c.get('ref') else None
         cards.append({**{k: v for k, v in c.items() if k != 'ref'},
                       'code': [resolve_code(e, root, repo, e.get('ref') or ref, None if e.get('ref') else pushed, link_cache) for e in c.get('code') or []]})
-    data = {'round': {'id': rnd['id'], 'title': rnd['title']}, 'cards': cards, 'progress': progress}
+    data = {'round': {'id': rnd['id'], 'title': rnd['title']}, 'cards': cards, 'progress': progress,
+            'history': round_history(d, rnd['id'], costs)}
     check_leaks(d, {**data, 'title': cfg['title'], 'subtitle': rnd['subtitle'], 'links': cfg['links']}, cfg, p,
                 secret_values(secrets) if secrets else None)
     p.stop_if_any()
@@ -2895,6 +2896,99 @@ def index_outcome(a):
     return 'No answer', 'none'
 
 
+def round_summary(data):
+    """One saved round, read for the index and the page's earlier rounds: its cards in order, each with what was
+    decided (outcome and category), the work link the answer was given under and its states, and the round's counts.
+    Built only from the saved round file; never a note's words."""
+    raw_cards = [c for c in (data.get('cards') or []) if isinstance(c, dict) and isinstance(c.get('id'), str)]
+    card_map = {c['id']: c for c in raw_cards}
+    answers = data.get('answers') if isinstance(data.get('answers'), dict) else {}
+    v3 = isinstance(data.get('answered'), dict) and data['answered'].get('v') == 3
+    subs = archived_subs(data) if v3 else {}
+    per = entries_by_card(subs) if subs else {}
+    order = [c['id'] for c in raw_cards]
+    extra = list(answers) + [cid for s in subs.values() for cid in s['cards']]
+    for cid in extra:
+        if isinstance(cid, str) and cid not in order:
+            order.append(cid)
+    counts = {'answer': 0, 'later': 0, 'withdrawn': 0, 'conflict': 0, 'note': 0, 'none': 0, 'info': 0, 'settled': 0, 'supersedes': 0,
+              'approved': 0, 'changes': 0}
+    rows = []
+    for cid in order:
+        a = answers.get(cid) if isinstance(answers.get(cid), dict) else {}
+        shot = a.get('card') if isinstance(a.get('card'), dict) else {}
+        saved = card_map.get(cid) or {}
+        card_title = one_line(shot.get('title') or saved.get('title') or cid) or cid
+        # The work link the answer was given under: the card as sent, even when that had none. Two different
+        # answers keep one only where every send that holds them agrees; an older answer kept no copy of its card,
+        # so its link is unknown. Only a card nobody answered shows its saved link.
+        if not a:
+            links = [saved.get('work')]
+        elif shot:
+            links = [shot.get('work')]
+        elif a.get('kind') == 'conflict' and v3:
+            links = [(e.get('card') or {}).get('work') if isinstance(e.get('card'), dict) else None
+                     for _, e in heads_of(per.get(cid, []))]
+        else:
+            links = [None]
+        links = {x.strip() if isinstance(x, str) else '' for x in links}
+        work = links.pop() if len(links) == 1 else ''
+        outcome, cat = index_outcome(a)
+        # A card with nothing to pick (mode none): its note is the answer, and without one it had nothing to decide.
+        if (shot.get('mode') or saved.get('mode')) == 'none':
+            if cat == 'note':
+                outcome, cat = 'Note', 'answer'
+            elif cat == 'none':
+                outcome, cat = 'Nothing to decide', 'info'
+        # A verdict card (Approve or Needs changes) is counted as approved or needing changes.
+        verdict = None
+        choices = shot.get('choices') or saved.get('choices') or []
+        ids = [p.get('id') for p in a.get('picked') or [] if isinstance(p, dict)]
+        if cat == 'answer' and [(x.get('id'), x.get('label')) for x in choices if isinstance(x, dict)] == \
+                [(x['id'], x['label']) for x in VERDICT_CHOICES] and len(ids) == 1:
+            verdict = 'approved' if ids[0] == 'approve' else 'changes'
+            counts[verdict] += 1
+        counts[cat] += 1
+        states = []
+        if cat == 'withdrawn':
+            states.append('withdrawn')
+        if v3:
+            mark = settled_of(heads_of(per.get(cid, [])))
+            if mark:
+                states.append(f'settled (send {one_line(mark["sub"])})')
+                counts['settled'] += 1
+        repl = a.get('replaces') if isinstance(a.get('replaces'), list) else []
+        if repl:
+            states.append('supersedes send ' + ', '.join(one_line(x) for x in repl))
+            counts['supersedes'] += 1
+        rows.append({'id': cid, 'title': card_title, 'outcome': outcome, 'cat': cat, 'work': work, 'states': states, 'verdict': verdict})
+    return {'title': one_line(data.get('title') or ''), 'rows': rows, 'counts': counts}
+
+
+def round_history(d, current=None, costs=None):
+    """The rounds the reviewer answered before this one, newest first, for the page's Earlier rounds: each round's id,
+    title, when its answers arrived, whether Claude replied, its counts and each card's outcome. From the saved rounds
+    only, with no note's words, and keys and home folders removed (the round index's rule)."""
+    if costs is None:
+        try:
+            with open(os.path.join(d, 'costs.json'), encoding='utf-8') as f:
+                costs = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            costs = {}
+    out = []
+    for rid, data in archived_rounds(d, costs if isinstance(costs, dict) else {}):
+        if rid == current:
+            continue
+        sm, ans = round_summary(data), data.get('answered') if isinstance(data.get('answered'), dict) else {}
+        n = sm['counts']
+        out.append({'id': index_safe(rid), 'title': index_safe(sm['title'] or rid), 'at': index_safe(ans.get('at') or ''),
+                    'status': 'replied' if ans.get('status') in ('replied', 'resolved') else 'answered',
+                    'answered': n['answer'] - n['approved'] - n['changes'], 'approved': n['approved'], 'changes': n['changes'],
+                    'later': n['later'], 'unanswered': n['none'] + n['note'], 'withdrawn': n['withdrawn'], 'conflict': n['conflict'],
+                    'cards': [{'title': index_safe(r['title']), 'outcome': index_safe(r['outcome'])} for r in sm['rows']]})
+    return out[::-1]
+
+
 def round_index_text(d, costs=None):
     """The compact Markdown index of saved rounds, built only from rounds/<round>-answered.json and lessons files."""
     if costs is None:
@@ -2909,64 +3003,15 @@ def round_index_text(d, costs=None):
     lines = ['# Answered rounds', '']
     for rid, data in rounds:
         title = one_line(data.get('title') or rid)
-        raw_cards = [c for c in (data.get('cards') or []) if isinstance(c, dict) and isinstance(c.get('id'), str)]
-        card_map = {c['id']: c for c in raw_cards}
-        answers = data.get('answers') if isinstance(data.get('answers'), dict) else {}
-        v3 = isinstance(data.get('answered'), dict) and data['answered'].get('v') == 3
-        subs = archived_subs(data) if v3 else {}
-        per = entries_by_card(subs) if subs else {}
-        order = [c['id'] for c in raw_cards]
-        extra = list(answers) + [cid for s in subs.values() for cid in s['cards']]
-        for cid in extra:
-            if isinstance(cid, str) and cid not in order:
-                order.append(cid)
-        counts = {'answer': 0, 'later': 0, 'withdrawn': 0, 'conflict': 0, 'note': 0, 'none': 0, 'info': 0, 'settled': 0, 'supersedes': 0}
+        sm = round_summary(data)
+        counts, order = sm['counts'], sm['rows']
         rows = []
-        for cid in order:
-            a = answers.get(cid) if isinstance(answers.get(cid), dict) else {}
-            shot = a.get('card') if isinstance(a.get('card'), dict) else {}
-            saved = card_map.get(cid) or {}
-            card_title = one_line(shot.get('title') or saved.get('title') or cid) or cid
-            # The work link the answer was given under: the card as sent, even when that had none. Two different
-            # answers keep one only where every send that holds them agrees; an older answer kept no copy of its card,
-            # so its link is unknown. Only a card nobody answered shows its saved link.
-            if not a:
-                links = [saved.get('work')]
-            elif shot:
-                links = [shot.get('work')]
-            elif a.get('kind') == 'conflict' and v3:
-                links = [(e.get('card') or {}).get('work') if isinstance(e.get('card'), dict) else None
-                         for _, e in heads_of(per.get(cid, []))]
-            else:
-                links = [None]
-            links = {x.strip() if isinstance(x, str) else '' for x in links}
-            work = links.pop() if len(links) == 1 else ''
-            outcome, cat = index_outcome(a)
-            # A card with nothing to pick (mode none): its note is the answer, and without one it had nothing to decide.
-            if (shot.get('mode') or saved.get('mode')) == 'none':
-                if cat == 'note':
-                    outcome, cat = 'Note', 'answer'
-                elif cat == 'none':
-                    outcome, cat = 'Nothing to decide', 'info'
-            counts[cat] += 1
-            states = []
-            if cat == 'withdrawn':
-                states.append('withdrawn')
-            if v3:
-                hs = heads_of(per.get(cid, []))
-                mark = settled_of(hs)
-                if mark:
-                    states.append(f'settled (send {one_line(mark["sub"])})')
-                    counts['settled'] += 1
-            repl = a.get('replaces') if isinstance(a.get('replaces'), list) else []
-            if repl:
-                states.append('supersedes send ' + ', '.join(one_line(x) for x in repl))
-                counts['supersedes'] += 1
-            tail = [outcome]
-            if work:
-                tail.append('work: ' + one_line(work))
-            tail.extend(states)
-            rows.append(f'- **{card_title}** [{cid}]: ' + ' · '.join(tail))
+        for r in order:
+            tail = [r['outcome']]
+            if r['work']:
+                tail.append('work: ' + one_line(r['work']))
+            tail.extend(r['states'])
+            rows.append(f'- **{r["title"]}** [{r["id"]}]: ' + ' · '.join(tail))
         lines.append(f'## {rid} · {title}')
         count_line = (f'Counts: {len(order)} cards · {counts["answer"]} answered · {counts["later"]} left for later · '
                       f'{counts["withdrawn"]} withdrawn · {counts["conflict"]} two answers · {counts["none"]} unanswered')

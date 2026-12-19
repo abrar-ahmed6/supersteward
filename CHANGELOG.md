@@ -2,6 +2,7 @@
 
 ## 0.7.0 (unreleased)
 
+- **Earlier rounds on the page.** Review ends with a list of the rounds answered before, newest first: one line each (when, Claude replied or Answered, and its counts, with verdict cards as approved or needs changes), opening on each card's outcome. `build` reads it from the saved rounds with the round index's rules (no note's words; keys and home folders removed); the index and the list share one reading of a round (`round_summary`).
 - **The film scrubber speaks.** In the full-screen viewer the scrubber is named Scrub film and gives its place in words ("1.25 seconds of 4.20 seconds"; "Playing, 4.20 seconds long" while it plays); a pause or a frame step says the time once, and the visible time isn't read a second time.
 - **A verdict card.** `mode: "verdict"` asks for finished work to be approved or sent back: **Approve** or **Needs changes**, one tap each, and Decide later; no None of these, no note as the answer and no suggestion of Claude's (the build refuses choices and a pick on it). Needs changes takes the reviewer to the note, which asks what needs to change. It is built as a one-pick card with two fixed choices, so sends, fingerprints and `answered` read it unchanged (`references/cards.md`, `references/answers.md`).
 
