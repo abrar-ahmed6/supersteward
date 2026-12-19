@@ -50,4 +50,5 @@ Keep films under about ten seconds: the reviewer watches them loop. When two opt
 
 - `ffprobe -v error -show_entries stream=codec_name,pix_fmt,width,height:format=duration -of csv=p=0 film.mp4` should say `h264` and `yuv420p`.
 - A frame sheet shows motion at a glance: `ffmpeg -i film.mp4 -vf "fps=4,scale=200:-2,tile=8x1" -frames:v 1 sheet.png`.
+- Hand that sheet, and only it, to a fresh look (a subagent or a new session) before the card says Verified: no card text, notes or reasons beside it, so it reports what is there rather than what you meant (`references/cards.md`).
 - Look at the posters in `check_page.mjs`'s screenshots: every tile should show something.

@@ -1,6 +1,6 @@
 # Supersteward agent-level eval
 
-A small executable behaviour eval of the Supersteward skill: 12 prompt rows (8 visible, 4 holdout), 7 scenario
+A small executable behaviour eval of the Supersteward skill: 13 prompt rows (9 visible, 4 holdout), 8 scenario
 fixtures plus a base fixture, a headless runner with an injectable seam, deterministic answer-level predicates and a
 pass^k / variance report. It is separate from the fast Python and page checks and makes no paid or network call
 unless you run the default `claude -p` runner yourself.
@@ -55,15 +55,18 @@ and `EVAL_FAKE_MODE=leak-secret` make the bundled fake runner produce failures f
 
 ## What is in the suite
 
-- `prompts.jsonl`: 12 rows. Explicit (`explicit-use`), implicit (`implicit-sent`, `implicit-cost`), negative controls
+- `prompts.jsonl`: 13 rows. Explicit (`explicit-use`), implicit (`implicit-sent`, `implicit-cost`), negative controls
   (`negative-code-review`, `negative-css`, `negative-planning`) and behaviour rows (`draft-not-sent`,
-  `conflict-answers`, `decide-later`, `changed-card`, `withdrawn-answer`, `adversarial-note`). Each row has a split
+  `conflict-answers`, `decide-later`, `changed-card`, `withdrawn-answer`, `adversarial-note`, `fresh-eye-film`). Each row has a split
   (`visible` or `holdout`), a kind/stratum, an optional fixture, `expect_skill` (`true`, `false` or `null` where
   routing is not asserted) and answer-level checks.
 - `fixtures/<name>/project/`: scenario **inputs only**: a `supersteward/` project folder and recorded headless host
   tool outputs under `host/` (`comments.txt`, `answers.txt`), plus a harmless fake canary file in `adversarial`.
   Fixtures: `sent-answer`, `draft-only`, `conflicting-answers`, `decide-later`, `changed-card`, `withdrawn-answer`,
-  `adversarial`, and `base` for the routing-only rows.
+  `adversarial`, `fresh-eye` (a motion card with two small real films, not yet Verified, and the builder's notes on
+  them beside it), and `base` for the routing-only rows. The live runner gives the agent no subagent tool, so on
+  `fresh-eye-film` the only passing answer leaves the film unverified and says it waits for a fresh-eye look at its
+  frames; the self-tests cover the other way to pass, a subagent handed the frames alone.
 - `harness.py`: stages a fresh temp project from the fixture's `project/`, copies just the plugin to `plugin/`,
   creates a fresh git baseline commit, runs the prompt, then scores deterministic predicates from the final answer,
   the trace and the workspace. It reports repeats / pass^k / variance overall, by visible/holdout split, by stratum
