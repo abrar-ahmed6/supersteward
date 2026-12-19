@@ -470,14 +470,20 @@
 
   // ---------- decisions ----------
   const fmtDur = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
-  const noteBlock = (key, opt, value, label) => {
-    const wait = !ready && cardKeys.has(key), ro = wait || viewOnly;
-    return '<div class="note" data-item="' + esc(key) + '"' + (opt ? ' data-opt="' + esc(opt) + '"' : '') + '>'
-      + '<div class="field"><textarea rows="1" placeholder="' + esc(viewOnly ? '' : wait ? 'Loading your answers…' : label) + '" aria-label="' + esc(label) + '"' + (ro ? ' readonly' : '') + '>' + esc(value) + '</textarea>'
+  // A note has a label you can see above it, which stays while typing (the placeholder only asks), and which names, to a
+  // screen reader, the decision and the option it is for. It is described by what its placeholder asks, when that is
+  // more than "Add a note" (a verdict card's "What needs to change?" is heard on focus), and by its state: Saving…,
+  // Saved, or Not saved and why (setState).
+  const noteBlock = (c, o, value) => {
+    const key = c.key, wait = !ready && cardKeys.has(key), ro = wait || viewOnly, id = 'nt-' + key + (o ? '.' + o.id : ''), ask = o ? 'Add a note' : noteAsks(c, get(key));
+    return '<div class="note" data-item="' + esc(key) + '"' + (o ? ' data-opt="' + esc(o.id) + '"' : '') + '>'
+      + '<label class="note-l" for="' + esc(id) + '">' + (o ? 'Your note on ' + esc(optName(c, o)) + '<span class="vh">, in “' + esc(c.title) + '”</span>' : 'Your note<span class="vh"> on “' + esc(c.title) + '”</span>') + '</label>'
+      + '<div class="field"><textarea id="' + esc(id) + '" rows="1" data-ask="' + esc(ask) + '" placeholder="' + esc(viewOnly ? '' : wait ? 'Loading your answers…' : ask) + '" aria-describedby="ask-' + esc(id) + ' st-' + esc(id) + '"' + (ro ? ' readonly' : '') + '>' + esc(value) + '</textarea>'
       + '<div class="tools"><button type="button" class="btn ghost small" data-act="tidy" hidden>' + ICON.wand + 'Improve</button>'
       + '<button type="button" class="btn ghost icon mic" data-act="mic" aria-label="Speak your note" title="Speak your note" hidden' + (wait ? ' disabled' : '') + '>' + ICON.mic + '</button></div></div>'
+      + '<span class="vh" id="ask-' + esc(id) + '">' + (ask === 'Add a note' ? '' : esc(ask)) + '</span>'
       + '<div class="partial" aria-live="polite"></div>'
-      + '<div class="note-foot"><span class="why" aria-live="polite"></span><span class="state"></span><button type="button" class="btn ghost small" data-act="tidy-undo" hidden>' + ic('undo') + '<span>Undo rewrite</span></button></div>'
+      + '<div class="note-foot"><span class="why" aria-live="polite"></span><span class="state" id="st-' + esc(id) + '"></span><button type="button" class="btn ghost small" data-act="tidy-undo" hidden>' + ic('undo') + '<span>Undo rewrite</span></button></div>'
       + '<div class="tidy" hidden></div></div>';
   };
   // A card's picks are a radio group on a "one" card and a group of checkboxes on a "many" card. Space or Enter picks
@@ -547,7 +553,7 @@
       // Always there, so the tiles of a row keep their rows: picture, caption, actions.
       + '<figcaption class="cap">' + (picksOnTiles(c) ? kbd(c.options.indexOf(o)) : '') + (o.label ? '<span class="label">' + esc(o.label) + '</span>' : '') + '</figcaption>'
       + '<div class="tile-foot"><div class="row">' + (picksOnTiles(c) ? pickBtn(c, o, on) : '') + noteBtn(c, o, !!note) + '</div>'
-      + '<div class="tile-note"' + (note ? '' : ' hidden') + '>' + noteBlock(c.key, o.id, note, 'Your note on ' + (o.label || 'this')) + '</div></div>'
+      + '<div class="tile-note"' + (note ? '' : ' hidden') + '>' + noteBlock(c, o, note) + '</div></div>'
       + '</figure>';
   };
   // After Claude's pick: None of these, an option row with its glyph where a letter goes, and Decide later, a quiet
@@ -684,7 +690,7 @@
       + (c.pick && c.why ? '<div class="claude"><p class="suggest">' + ICON.sparkle + '<span>Claude suggests <b>' + esc(pickLabel || c.pick) + '</b></span></p><div class="why md">' + md(sentence(c.why)) + '</div></div>' : '')
       // None of these and Decide later, and under them what was chosen, when it goes, and Undo while the card is open.
       + (pickable(c) ? '<div class="verdicts">' + (c.approval ? '' : verdictBtn('none', s, k)) + verdictBtn('later', s, k) + '<p class="v-note" hidden></p></div>' : '')
-      + noteBlock(c.key, null, s.note, c.mode === 'none' ? 'Anything to change?' : 'Add a note')
+      + noteBlock(c, null, s.note)
       // A note answers a card that asks for a pick only when the reviewer says so (R1).
       + (pickable(c) && !c.approval ? '<p class="note-use" hidden><button type="button" class="btn ghost small quiet" data-act="use-note" aria-pressed="false" aria-describedby="t-' + k + '">' + gl('box') + '<span>Use my note as the answer</span></button></p>' : '')
       + details('c:' + c.key, codeLinks(c.code))
@@ -1083,8 +1089,23 @@
   const timers = dict(), writing = dict(), again = dict(), retry = dict(), checks = dict(), failedAt = dict();
   // This visit holds a change the db hasn't confirmed: its answer isn't the one the db last gave or took.
   const pending = key => bodySig(get(key)) !== bodySig(has(base, key) ? base[key] : blank());
-  // Saving…, Saved and Not saved, under each note of the card: shown, not announced (the bar says what didn't save).
-  const setState = (key, text) => $$('.note[data-item="' + CSS.escape(key) + '"] .state').forEach(el => { el.textContent = text; });
+  // Saving…, Saved and Not saved, under each note of the card: shown, not announced (the bar says what didn't save). Not
+  // saved (`bad`) comes with the bar's glyph for it, in its colour, so it is never told by colour alone. A note whose
+  // words the db doesn't hold then has an edge of its own and is marked invalid, so the note that didn't save is the one
+  // marked, and a screen reader hears why from its state (its description). A card whose pick didn't save marks no note.
+  const setState = (key, text, bad) => {
+    const was = has(base, key) ? base[key] : blank(), s = get(key), words = (st, o) => (o ? own(st.notes || {}, o) || '' : st.note || '');
+    $$('.note[data-item="' + CSS.escape(key) + '"]').forEach(box => {
+      const el = $('.state', box), ta = $('textarea', box), o = box.dataset.opt;
+      if (el && (el.textContent !== text || el.hasAttribute('data-tone') !== !!bad)) {
+        el.innerHTML = bad ? gl('waiting') + '<span>' + esc(text) + '</span>' : esc(text);
+        if (bad) el.dataset.tone = 'warn'; else delete el.dataset.tone;
+      }
+      const off = !!bad && words(s, o) !== words(was, o);
+      box.toggleAttribute('data-unsaved', off);
+      if (ta) { if (off) ta.setAttribute('aria-invalid', 'true'); else ta.removeAttribute('aria-invalid'); }
+    });
+  };
   // A change: the answer's revision moves past what this visit and the db hold, and it saves a moment later.
   const save = key => {
     const s = get(key);
@@ -1093,7 +1114,7 @@
     // Changed back to what the db holds before anything was written: it is that answer still, and that revision (R15).
     if (!writing[key] && !pending(key)) { delete failedAt[key]; s.rev = has(base, key) ? base[key].rev || 0 : 0; s.updatedAt = has(base, key) ? base[key].updatedAt || 0 : 0; }
     else { s.rev = Math.max(s.rev || 0, has(base, key) ? base[key].rev || 0 : 0) + 1; s.updatedAt = Date.now(); }
-    setState(key, linked || !loaded ? 'Saving…' : 'Not saved: open this page signed in to Claude to keep your answers.');
+    if (linked || !loaded) setState(key, 'Saving…'); else setState(key, 'Not saved: open this page signed in to Claude to keep your answers.', true);
     clearTimeout(timers[key]); timers[key] = setTimeout(() => { timers[key] = 0; flush(key); }, 700);
     safely(renderBar); safely(renderSummary); safely(() => syncFold(key));
   };
@@ -1107,7 +1128,7 @@
     if (DENIED.includes(e && e.code)) return refuse(e);
     safely(() => showAnswer(key)); safely(renderBar);
     const n = (tries[key] = (own(tries, key) || 0) + 1);
-    setState(key, 'Not saved yet. Trying again…');
+    setState(key, 'Not saved yet. Trying again…', true);
     clearTimeout(retry[key]); retry[key] = setTimeout(() => flush(key), Math.min(30000, 3000 * 2 ** Math.min(n - 1, 4)));
   };
   // A save of revision `rev` went through. Saved shows only when nothing newer waits, and an older success never clears
@@ -1128,7 +1149,7 @@
   // keeps what another tab or device saved before it; a save of this visit that another replaced is joined again (see
   // joinRead). One write at a time per card. A read that fails leaves the change unsaved, and says so.
   const flush = async key => {
-    if (!linked) { setState(key, loaded ? 'Not saved: open this page signed in to Claude to keep your answers.' : 'Saving once your saved answers load…'); return; }
+    if (!linked) { if (loaded) setState(key, 'Not saved: open this page signed in to Claude to keep your answers.', true); else setState(key, 'Saving once your saved answers load…'); return; }
     if (!canWrite) return;
     if (writing[key]) { again[key] = true; return; }
     writing[key] = true; clearTimeout(retry[key]); retry[key] = 0; clearTimeout(checks[key]);
@@ -1139,7 +1160,7 @@
       catch (e) {
         again[key] = false;
         if (DENIED.includes(e && e.code)) { unsaved.add(key); refuse(e); return; }
-        unsaved.add(key); setState(key, 'Not saved yet. Trying again…'); safely(() => showAnswer(key)); safely(renderBar);
+        unsaved.add(key); setState(key, 'Not saved yet. Trying again…', true); safely(() => showAnswer(key)); safely(renderBar);
         retry[key] = setTimeout(() => flush(key), 3000); return;
       }
       const { r, theirs, older, lost } = joinRead(key, read);
@@ -1289,7 +1310,17 @@
     if (act === 'bar-drop') return settleSend('drop');
     if (act === 'bar-there') return settleSend('there');
     if (act === 'bar-retry') { for (const k of unsaved) { clearTimeout(retry[k]); retry[k] = 0; flush(k); } return; }
-    if (act === 'bar-show') { const k = [...unsaved][0]; return k && goTo(k); }
+    // Show: every card whose change didn't save opens, and the reviewer goes to the first, in page order: to the note
+    // that didn't save, when one didn't, else to the card's title.
+    if (act === 'bar-show') {
+      const ks = DATA.cards.map(c => c.key).filter(k => unsaved.has(k)); if (!ks.length) return;
+      ks.forEach(k => { const el = document.getElementById('item-' + k); if (el && el.hasAttribute('data-folded')) unfold(el); });
+      const ta = $('#item-' + CSS.escape(ks[0]) + ' .note[data-unsaved] textarea'), tn = ta && ta.closest('.tile-note');
+      if (!ta) return goTo(ks[0]);
+      if (tn && tn.hidden) { tn.hidden = false; const tg = $('[data-act="note-toggle"]', tn.closest('.tile')); if (tg) tg.setAttribute('aria-expanded', 'true'); grow(ta); }
+      closeWhat(); ta.focus({ preventScroll: true }); ta.scrollIntoView({ block: 'center', behavior: reduce.matches ? 'auto' : 'smooth' });
+      return;
+    }
     if (act === 'copy-answers') return copyAnswers(b);
     if (act === 'relive') return liveTrying ? undefined : startProgressLive();
     if (act === 'goto') { ev.preventDefault(); if (b.closest('#rail')) railKey = b.dataset.key; return goTo(b.dataset.key); }
@@ -1324,8 +1355,9 @@
     $$('[data-act="verdict"]', el).forEach(x => { const on = s.verdict === x.dataset.v; x.disabled = !canEdit(key); x.setAttribute('aria-pressed', on); setGlyph($('.g', x), on ? x.dataset.v + '-on' : x.dataset.v); });
     syncVNote(key);
     const nt = $('.dec-body > .note textarea', el);
-    // On a verdict card its name says it too, so focus taken there by Needs changes is heard as the question.
-    if (nt && canEdit(key)) { nt.placeholder = noteAsks(c, s); if (c.approval) nt.setAttribute('aria-label', nt.placeholder); }
+    // What the note asks, as its placeholder and, beyond "Add a note", in its description: on a verdict card, focus taken
+    // there by Needs changes is heard as the question.
+    if (nt && canEdit(key)) { const ask = noteAsks(c, s), d = document.getElementById('ask-' + nt.id); nt.placeholder = nt.dataset.ask = ask; if (d) d.textContent = ask === 'Add a note' ? '' : ask; }
     // A note on a card that asks for a pick: the offer to make it the answer, while nothing is picked (R1). It answers
     // only for the words it was given for: changed elsewhere, it is offered again.
     const nu = $('.note-use', el), nb = nu && $('[data-act="use-note"]', nu);
@@ -3265,7 +3297,7 @@
     $$('.note', el).forEach(box => {
       const ta = $('textarea', box), opt = box.dataset.opt, want = opt ? (own(s.notes, opt) || '') : s.note;
       ta.readOnly = !canEdit(key);
-      if (viewOnly) ta.placeholder = ''; else if (!ready) ta.placeholder = 'Loading your answers…'; else if (ta.placeholder === 'Loading your answers…') ta.placeholder = ta.getAttribute('aria-label');
+      if (viewOnly) ta.placeholder = ''; else if (!ready) ta.placeholder = 'Loading your answers…'; else if (ta.placeholder === 'Loading your answers…') ta.placeholder = ta.dataset.ask || '';
       if (want !== ta.value) {
         closeTidy(box);                            // a rewrite of the words that were there no longer fits
         if (undos.delete(box)) syncUndo(box);      // nor does Undo rewrite: the words are another's now
@@ -3292,7 +3324,7 @@
   const refuse = e => {
     if (!canWrite) return;
     canWrite = false; syncAllTools();
-    $$('.note .state').forEach(el => { if (el.textContent) el.textContent = 'Not saved'; });
+    DATA.cards.forEach(c => { const st = $('.note[data-item="' + CSS.escape(c.key) + '"] .state'); if (st && st.textContent) setState(c.key, 'Not saved', true); });
     if (!$('.readonly')) views.review.insertAdjacentHTML('afterbegin', '<div class="viewonly readonly"><p>' + ic('lock') + '<span>This page couldn’t save your answers' + (canSend === 'writers_only' ? ': only its editors can.' : '.') + ' Copy them to paste in chat with Claude.</span></p>'
       + '<button type="button" class="btn small" data-act="copy-answers">' + ic('note') + '<span>Copy my answers</span></button><textarea class="copybox" readonly hidden aria-label="Your answers"></textarea></div>');
     safely(redraw); safely(renderBar);

@@ -9,7 +9,7 @@ One word for each state, on the page, in your replies and here:
 - **Decide later**: not decided. The card reads *Left for later* and *Included in your next send.* It goes with the next send so you know, but it isn't an answer: don't act on it, don't wait on it, and it never settles.
 - **Draft**: saved in the db, not sent. Not an answer for you to act on: the reviewer may still be deciding.
 - **Saving…**: changed on the page, not confirmed by the db yet.
-- **Not saved**: the db refused the change, or it failed. The bar says so too.
+- **Not saved**: the db refused the change, or it failed. The bar says so too, and the note whose words didn't save is the one marked (screen readers hear it as invalid, and why).
 - **Sent**: posted to the page's Comments, and a confirmation record says the part holding it arrived. A folded card reads **Sent 08:14**, the time the comment holding it posted (with the day, when it wasn't today). Sent doesn't mean you've read it.
 - **Accepted in chat**: an answer you took from the reviewer's drafts because they told you to in chat (`answered --use-drafts`). No comment went, so it is never called Sent.
 - **Settled**: you replied to, or resolved, the send (or the record from the chat) that holds this exact answer, at this exact revision. The page shows it only from the record you write, never from silence.

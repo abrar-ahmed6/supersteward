@@ -3839,6 +3839,7 @@ async function check() {
       if (!(f.labels === 1 && f.shown && f.above && ax && ax.name.includes(f.title) && (!f.opt || ax.name.includes(f.opt)))) bare.push({ ...f, name: ax && ax.name });
     }
     expect(fields.length >= cards.length && !bare.length, at('every note field has a label you can see above it, and its name says which decision (and option) it is for (' + fields.length + ' fields' + (bare.length ? ': ' + JSON.stringify(bare.slice(0, 3)) : '') + ')'));
+    if (oc) await P.locator(tileSel(oc, oc.options[0])).screenshot({ path: join(out, 'x-notes-label.png') }).catch(() => {});
     // A save that fails: on an option's note when there is one, so the card's own note (its words saved) is there to compare.
     const c1 = oc || noneCard || cards[0], c2 = cards.find(c => c !== c1) || null;
     const t1 = oc ? `${tileSel(oc, oc.options[0])} .note textarea` : noteTa(c1);
@@ -3851,6 +3852,8 @@ async function check() {
     await P.fill(t1, 'Words the db never took'); await P.waitForTimeout(2600);
     await P.evaluate(() => document.activeElement && document.activeElement.blur()); await P.waitForTimeout(150);
     const bad = await look(t1), badAx = await axOf(P, t1), ok = c2 ? await look(noteTa(c2)) : null, okAx = c2 ? await axOf(P, noteTa(c2)) : null, ownAx = oc ? await axOf(P, noteTa(oc)) : null;
+    for (const scheme of ['light', 'dark']) { await P.emulateMedia({ colorScheme: scheme }); await P.locator(oc ? `${tileSel(oc, oc.options[0])} .note` : noteBox(c1)).screenshot({ path: join(out, 'x-notes-unsaved-' + scheme + '.png') }).catch(() => {}); }
+    await P.emulateMedia({ colorScheme: null });
     expect(bad.value === 'Words the db never took' && /^Not saved/.test(bad.state) && bad.glyph, at('a note that didn’t save keeps its words and says Not saved beside a glyph (' + JSON.stringify(bad) + ')'));
     expect(!!badAx && badAx.invalid === 'true' && /Not saved/.test(badAx.description), at('a screen reader hears that note as invalid, described by why (' + JSON.stringify(badAx) + ')'));
     expect(!!ok && bad.edge !== ok.edge, at('the note that didn’t save has an edge apart from a saved note’s (' + JSON.stringify([bad.edge, ok && ok.edge]) + ')'));
