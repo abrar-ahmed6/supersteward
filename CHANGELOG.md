@@ -2,6 +2,7 @@
 
 ## 0.7.0 (unreleased)
 
+- **Hover names and focus rings.** Icon-only buttons (the note and microphone buttons, and the viewer's close, previous, next, play and frame steps) show their names on hover as well as to screen readers. Every focus stop on Review is checked for a 2 px ring at 3:1 in Light and Dark.
 - **A chosen answer says so.** The chosen choice row shows a tick and Selected, not only its fill. Screen readers hear where each option sits (2 of 4) and whether to pick one or any.
 - **High-contrast modes.** Under forced colours (Windows) buttons, Send, the current tab and floating surfaces keep a system-colour edge, a pick is filled with Highlight, a picked picture keeps a Highlight ring, and focus stays an outline apart from selection. Increase contrast strengthens the quieter inks to 7:1 and the hairlines. The rail now says each card's state in words to screen readers, and a sparkline names the rounds it shows.
 - **New and Updated follow you across devices.** What has been on screen is kept in the page's db (`seen/marks`) as well as on the device, joined across devices; a first visit on a new device takes the page's marks before counting anything as seen, and opening the page drops a mark another device has seen since. A device that keeps nothing of its own now follows the page's marks. Adapters add `store.seenMarks` and `store.keepMarks` (`references/hosts.md`).

@@ -475,7 +475,7 @@
     return '<div class="note" data-item="' + esc(key) + '"' + (opt ? ' data-opt="' + esc(opt) + '"' : '') + '>'
       + '<div class="field"><textarea rows="1" placeholder="' + esc(viewOnly ? '' : wait ? 'Loading your answers…' : label) + '" aria-label="' + esc(label) + '"' + (ro ? ' readonly' : '') + '>' + esc(value) + '</textarea>'
       + '<div class="tools"><button type="button" class="btn ghost small" data-act="tidy" hidden>' + ICON.wand + 'Improve</button>'
-      + '<button type="button" class="btn ghost icon mic" data-act="mic" aria-label="Speak your note" hidden' + (wait ? ' disabled' : '') + '>' + ICON.mic + '</button></div></div>'
+      + '<button type="button" class="btn ghost icon mic" data-act="mic" aria-label="Speak your note" title="Speak your note" hidden' + (wait ? ' disabled' : '') + '>' + ICON.mic + '</button></div></div>'
       + '<div class="partial" aria-live="polite"></div>'
       + '<div class="note-foot"><span class="why" aria-live="polite"></span><span class="state"></span><button type="button" class="btn ghost small" data-act="tidy-undo" hidden>' + ic('undo') + '<span>Undo rewrite</span></button></div>'
       + '<div class="tidy" hidden></div></div>';
@@ -518,14 +518,14 @@
   const noteName = (o, has) => (has ? 'Your note on ' : 'Add a note on ') + (o.label || 'this');
   const noteBtn = (c, o, has) => {
     const alone = !picksOnTiles(c);
-    return '<button type="button" class="btn ghost ' + (alone ? 'small' : 'icon') + ' note-btn" data-act="note-toggle" aria-expanded="' + has + '"' + (alone ? '' : ' aria-label="' + esc(noteName(o, has)) + '"') + '>'
+    return '<button type="button" class="btn ghost ' + (alone ? 'small' : 'icon') + ' note-btn" data-act="note-toggle" aria-expanded="' + has + '"' + (alone ? '' : ' aria-label="' + esc(noteName(o, has)) + '" title="' + esc(noteName(o, has)) + '"') + '>'
       + ic('note') + (alone ? '<span>' + (has ? 'Note' : 'Add a note') + '</span>' : '') + '</button>';
   };
   // A note that arrived (saved elsewhere, or just written) opens its field, and its button says there's a note.
   const syncNoteBtn = (b, has) => {
     const t = b.closest('.tile'), c = t && itemsById.get(t.dataset.item), o = c && c.options.find(x => x.id === t.dataset.opt); if (!o) return;
     b.setAttribute('aria-expanded', 'true');
-    if (b.hasAttribute('aria-label')) b.setAttribute('aria-label', noteName(o, has)); else { const w = $('span', b); if (w) w.textContent = has ? 'Note' : 'Add a note'; }
+    if (b.hasAttribute('aria-label')) { b.setAttribute('aria-label', noteName(o, has)); b.title = noteName(o, has); } else { const w = $('span', b); if (w) w.textContent = has ? 'Note' : 'Add a note'; }
   };
   const tile = (c, o) => {
     const s = get(c.key), on = s.picks.includes(o.id);
@@ -1743,7 +1743,7 @@
 
   // ---------- voice ----------
   let micBtn = null, micTa = null, busy = false;
-  const micState = st => { busy = st !== 'idle'; if (micBtn) { micBtn.dataset.state = st; micBtn.setAttribute('aria-label', busy ? 'Stop listening' : 'Speak your note'); } $$('[data-act="mic"]').forEach(b => { if (b !== micBtn && dictState === 'on') b.disabled = busy; }); };
+  const micState = st => { busy = st !== 'idle'; if (micBtn) { micBtn.dataset.state = st; micBtn.setAttribute('aria-label', busy ? 'Stop listening' : 'Speak your note'); micBtn.title = micBtn.getAttribute('aria-label'); } $$('[data-act="mic"]').forEach(b => { if (b !== micBtn && dictState === 'on') b.disabled = busy; }); };
   const mic = b => {
     if (!dictCap || viewOnly || (!ready && cardKeys.has(b.closest('.note')?.dataset.item))) return;
     if (micBtn === b && busy) { dictCap.stop().catch(() => {}); return; }
@@ -2672,7 +2672,7 @@
     $$('#viewer [data-rate]').forEach(b => b.setAttribute('aria-pressed', b.dataset.rate === '1'));
     if (o.type === 'video') {
       const v = mediaEl; v.playbackRate = 1;
-      const upd = () => { if (v !== mediaEl) return; playBtn.innerHTML = v.paused ? ICON.play : ICON.pause; playBtn.setAttribute('aria-label', v.paused ? 'Play' : 'Pause'); };
+      const upd = () => { if (v !== mediaEl) return; playBtn.innerHTML = v.paused ? ICON.play : ICON.pause; playBtn.setAttribute('aria-label', v.paused ? 'Play' : 'Pause'); playBtn.title = v.paused ? 'Play' : 'Pause'; };
       v.addEventListener('play', upd); v.addEventListener('pause', upd); upd();
       v.addEventListener('pause', () => { if (v === mediaEl) sayWhere('Paused at '); });
       v.addEventListener('play', () => { if (v === mediaEl) scrub.setAttribute('aria-valuetext', 'Playing, ' + secs(v.duration || 0) + ' long'); });
