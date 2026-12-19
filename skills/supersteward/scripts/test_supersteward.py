@@ -3599,6 +3599,29 @@ class CheckPageOnly(unittest.TestCase):
         self.assertIn('--only p1-race checked nothing', out)
         self.assertNotIn('All ', out.split('PROBLEMS')[0] if 'PROBLEMS' in out else out)
 
+    def test_d3_opt_in_flows_run_only_when_named(self):
+        # The motion-fault film (x-faults) is slow and wants a quiet machine: a default run neither checks it nor
+        # waits for it, and naming it in --only runs it.
+        with open(self.CHECK, encoding='utf-8') as f:
+            src = f.read()
+        m = re.search(r"const OPT_IN = new Set\(\[([^\]]*)\]\);", src)
+        self.assertTrue(m, 'no OPT_IN set in check_page.mjs')
+        self.assertIn("'x-faults'", m.group(1))
+        # runFlow decides, and it alone notes each opt-in flow it held back; the closing line names those, never a
+        # list of its own (one that drifted from OPT_IN, or kept naming a flow nothing held back, would mislead).
+        m = re.search(r"const runFlow = name => \{(.*?)\};\n", src, re.S)
+        self.assertTrue(m, 'runFlow is not the one place opt-in flows are held back')
+        self.assertIn("if (ONLY.length) return ONLY.includes(name);", m.group(1))
+        self.assertIn("if (OPT_IN.has(name)) { heldBack.add(name); return false; }", m.group(1))
+        self.assertIn("if (heldBack.size) console.log('Opt-in, not run: ' + [...heldBack].join(', ')", src)
+        self.assertNotRegex(src, r"console\.log\('Opt-in, not run: [a-z]", 'the closing line names a flow by hand')
+        dbf = re.search(r"const dbFlow = async \(name[^\n]*\n\s*(.*)\n", src)
+        self.assertTrue(dbf and dbf.group(1).strip() == 'if (!runFlow(name)) return;', 'dbFlow asks runFlow first')
+        self.assertRegex(src, r"await dbFlow\('x-faults',")
+        code, out = self.run_only('x-faults,doesnt-exist')
+        self.assertEqual(code, 2, out)
+        self.assertRegex(out, r'Unknown name in --only: doesnt-exist\s*$|Unknown name in --only: doesnt-exist\n')
+
 
 
 class CallerRepository(unittest.TestCase):

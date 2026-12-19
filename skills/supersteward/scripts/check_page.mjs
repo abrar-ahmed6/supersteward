@@ -42,6 +42,8 @@
 // corners only from their scales, Send never over a decision's controls, Send's height restyling only what uses it;
 // Claude's Markdown edge cases and an 80 KB line
 // in under 50 ms; the reviewer's quoted words never formatted; a save no redraw can stop.
+// Opt-in, run only when --only names it: x-faults films the page's own transitions frame by frame and fails on a
+// stutter, a settle hop, a flicker or a hole (a default run neither checks it nor waits for it).
 // Needs Node 18+ and Playwright (npm i -D playwright && npx playwright install chromium), found from the current
 // folder, the Supersteward folder or this script's folder; or set PLAYWRIGHT_PATH to its index.mjs.
 import { createServer } from 'node:http';
@@ -763,7 +765,14 @@ async function check() {
     ['phone-race', { width: 390, height: 844 }, 'light', 'race'],
   ];
   const PASSES = ONLY.length ? ALL_PASSES.filter(x => ONLY.includes(x[0])) : ALL_PASSES;
-  const runFlow = name => !ONLY.length || ONLY.includes(name);
+  // Opt-in flows run only when --only names them: a default run checks and takes what it did before.
+  const OPT_IN = new Set(['x-faults']);
+  const heldBack = new Set();                  // the opt-in flows a default run passed over, named at the end
+  const runFlow = name => {
+    if (ONLY.length) return ONLY.includes(name);
+    if (OPT_IN.has(name)) { heldBack.add(name); return false; }
+    return true;
+  };
   // Every call to the claude.ai runtime (db, comments, voice, Improve) is in its adapter, claudeHost, and where the page
   // picks its host: nothing else in the page meets the runtime's own shapes, so another host's adapter stands in for them.
   {
@@ -4647,6 +4656,198 @@ async function check() {
     expect(moved.length >= 4, at('with motion allowed, the same steps fade, so the reading above sees fades where there are any (' + moved.length + ' steps: ' + moved.join('; ').slice(0, 300) + ')'));
     await motion(null);
   });
+  // Motion faults (opt-in: --only x-faults; it films every frame, so it is slow and wants a quiet machine). The page's
+  // own transitions are filmed frame by frame (each visible box, every animation frame) and four faults that are never
+  // meant fail: a stutter (something moving under a transition or animation leaps more than 2 px in one frame against
+  // its own pace), a settle hop (something that came to rest after moving shifts 0.5 to 2 px a moment later with
+  // nothing running), a flicker (something at rest leaves its place by more than 2 px, or vanishes, and is back within
+  // three frames, unless it comes back with an entrance of its own) and a hole (what shows falls under a fifth of the
+  // smaller of before and after for two frames or more). A move at once with nothing animating is the page's own way
+  // (no layout animates) and is only counted.
+  // Frames that came late or while the page scrolled are not judged, and a step with too few judged frames is a
+  // problem, never a pass. Faults planted on the page first prove each of the four can be caught here.
+  const filmBoxes = () => {
+    const ids = new WeakMap(), names = {}, geo = /^(transform|translate|scale|rotate|top|left|right|bottom|inset|width|height|margin|padding)/;
+    let n = 0;
+    const idOf = el => {
+      if (!ids.has(el)) {
+        const t = (el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 24), c = typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/)[0] : '';
+        ids.set(el, n); names[n++] = (el.id ? '#' + el.id : el.tagName.toLowerCase() + c) + (t ? ' “' + t + '”' : '');
+      }
+      return ids.get(el);
+    };
+    const movesBox = a => { if (a.transitionProperty) return geo.test(a.transitionProperty); try { return a.effect.getKeyframes().some(k => Object.keys(k).some(p => geo.test(p.replace(/[A-Z]/g, m => '-' + m.toLowerCase())))); } catch { return false; } };
+    // An entrance: an animation on the box itself (not its ::before or ::after) whose first frame has it unseen or
+    // smaller, as a glyph popping in on a change of state.
+    const enters = a => { try { const k = a.effect.getKeyframes()[0] || {}, sc = /scale\(\s*([\d.]+)/.exec(k.transform || '') || /^\s*([\d.]+)/.exec(k.scale || ''); return !a.effect.pseudoElement && ((k.opacity !== undefined && k.opacity !== null && k.opacity !== '' && +k.opacity <= 0.05) || (!!sc && +sc[1] < 1)); } catch { return false; } };
+    const R = window.__mf = { on: false, frames: [] };
+    const tick = () => {
+      if (!R.on) return;
+      const t = performance.now(), W = innerWidth, H = innerHeight, op = new Map(), items = [];
+      const running = document.getAnimations().filter(a => a.playState === 'running' && a.effect && a.effect.target), moving = running.filter(movesBox).map(a => a.effect.target), entering = new Set(running.filter(enters).map(a => a.effect.target));
+      const opOf = el => { if (!el || el === document.documentElement) return 1; if (op.has(el)) return op.get(el); const v = +getComputedStyle(el).opacity * opOf(el.parentElement); op.set(el, v); return v; };
+      for (const el of document.body.querySelectorAll('*')) {
+        if (el instanceof SVGElement && !(el instanceof SVGSVGElement)) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width * r.height < 16 || r.bottom < 0 || r.right < 0 || r.top > H || r.left > W) continue;
+        const cs = getComputedStyle(el);
+        if (cs.visibility === 'hidden') continue;
+        const paints = cs.backgroundColor !== 'rgba(0, 0, 0, 0)' || cs.backgroundImage !== 'none' || cs.boxShadow !== 'none' || /^(svg|img|video|input|textarea|canvas)$/i.test(el.tagName)
+          || ['Top', 'Right', 'Bottom', 'Left'].some(s => cs['border' + s + 'Style'] !== 'none' && parseFloat(cs['border' + s + 'Width']) > 0);
+        if (!paints && ![...el.childNodes].some(c => c.nodeType === 3 && c.textContent.trim())) continue;
+        if (opOf(el) <= 0.02) continue;
+        // Where it is: the middle of its box (a turn or a scale about the middle doesn't move it); how big: its laid-out
+        // size, which a transform doesn't change (a turning chevron's box swells and shrinks; the chevron doesn't).
+        const lw = parseFloat(cs.width), lh = parseFloat(cs.height), w = lw >= 0 ? lw : r.width, h = lh >= 0 ? lh : r.height;
+        items.push([idOf(el), +(r.left + r.width / 2).toFixed(2), +(r.top + r.height / 2).toFixed(2), +w.toFixed(2), +h.toFixed(2), moving.some(m => m === el || m.contains(el)) ? 1 : 0, entering.has(el) ? 1 : 0]);
+      }
+      R.frames.push({ t, sx: scrollX, sy: scrollY, items });
+      requestAnimationFrame(tick);
+    };
+    R.start = () => { R.frames = []; R.on = true; requestAnimationFrame(tick); };
+    R.stop = () => { R.on = false; const frames = R.frames; R.frames = []; return { frames, names }; };
+  };
+  // What one filmed step shows: the faults (each named once, with the element and when), the moves at once, and
+  // whether enough frames could be judged.
+  const motionFaults = ({ frames, names }) => {
+    const F = frames.length, gaps = frames.slice(1).map((f, i) => f.t - frames[i].t).sort((a, b) => a - b), med = gaps[Math.floor(gaps.length / 2)] || 0;
+    const late = f => f > 0 && f < F && (frames[f].t - frames[f - 1].t > med * 1.6 || frames[f].sx !== frames[f - 1].sx || frames[f].sy !== frames[f - 1].sy);
+    const lateN = frames.filter((_, f) => late(f)).length, why = [];
+    if (F < 20) why.push(F + ' frames');
+    if (med > 34) why.push('a frame every ' + Math.round(med) + ' ms');
+    if (F && lateN > F / 4) why.push(lateN + ' of ' + F + ' frames late or scrolling');
+    const at = frames.map(fr => new Map(fr.items.map(i => [i[0], i]))), faults = new Map(), name = id => names[id] || '?';
+    const when = f => Math.round(frames[f].t - frames[0].t) + ' ms', K = [['x', 1], ['y', 2], ['width', 3], ['height', 4]];
+    const add = (key, line) => { if (!faults.has(key)) faults.set(key, line); };
+    const near = (p, q, e) => !!p && !!q && K.every(([, ax]) => Math.abs(p[ax] - q[ax]) <= e);
+    const calmAll = (f0, f1) => { for (let f = f0; f <= f1; f++) if (late(f)) return false; return true; };
+    // Frames where what shows is under a fifth of the smaller of before and after, two or more in a row: a hole.
+    const base = F ? Math.min(frames[0].items.length, frames[F - 1].items.length) : 0;
+    const thin = f => f > 0 && f < F && base >= 10 && !late(f) && frames[f].items.length < base / 5;
+    let moves = 0;
+    const st = new Map();
+    for (let f = 1; f < F; f++) {
+      if (late(f)) { st.clear(); continue; }
+      for (const [id, it] of at[f]) {
+        const b = at[f - 1].get(id); if (!b) continue;
+        const s = st.get(id) || { still: 0, lastMv: -1e9 }; st.set(id, s);
+        if (it[5]) s.lastMv = frames[f].t;
+        const moved = Math.max(...K.map(([, ax]) => Math.abs(it[ax] - b[ax])));
+        // A stutter: moving under a transition in this frame and the one before, it leaps against its own pace.
+        if (it[5] && b[5] && f >= 2 && f + 1 < F && calmAll(f - 1, f + 1)) {
+          const a = at[f - 2].get(id), c = at[f + 1].get(id);
+          if (a && c) for (const [k, ax] of K) {
+            const d = it[ax] - b[ax], pace = Math.max(Math.abs(b[ax] - a[ax]), Math.abs(c[ax] - it[ax]), 0.4);
+            if (Math.abs(d) > 2 && Math.abs(d) > 3 * pace) add('stutter ' + id, `stutter: ${name(id)} leaps ${d.toFixed(1)} px (${k}) in one frame while moving, at ${when(f)}`);
+          }
+        }
+        if (moved < 0.01) { s.still++; continue; }
+        // A settle hop: at rest after moving, it shifts a little a moment later with nothing running on it.
+        if (!it[5] && !b[5] && moved >= 0.5 && moved <= 2 && s.still >= 2 && frames[f].t - s.lastMv < 1000) add('settle ' + id, `settle hop: ${name(id)} came to rest after moving, then shifted ${moved.toFixed(1)} px with nothing running, at ${when(f)}`);
+        // A flicker: at rest, it leaves its place by more than 2 px and is back within three frames.
+        else if (!it[5] && !b[5] && moved > 2 && s.still >= 1) {
+          const back = [1, 2, 3].find(k => f + k + 1 < F && calmAll(f, f + k + 1) && near(at[f + k].get(id), b, 0.5) && near(at[f + k + 1].get(id), b, 0.5));
+          if (back) add('flicker ' + id, `flicker: ${name(id)} left its place by ${moved.toFixed(1)} px for ${back} frame${back > 1 ? 's' : ''}, at ${when(f)}`);
+          else moves++;
+        }
+        s.still = 0;
+      }
+      // A blink: something at rest is gone for one to three frames and comes back in the same place, without an
+      // entrance of its own (one that comes back fading or popping in, as a glyph changing state does, is an entrance).
+      // Inside a hole, the hole is the one fault; more than three boxes gone together are one flicker, not one each.
+      const gone = [];
+      for (const [id, b] of at[f - 1]) {
+        if (at[f].has(id) || f < 2 || !near(at[f - 2].get(id), b, 0.01) || b[5]) continue;
+        const back = [1, 2, 3].find(k => f + k < F && calmAll(f, f + k) && near(at[f + k].get(id), b, 0.5) && !at[f + k].get(id)[6]);
+        if (back) gone.push([id, back]);
+      }
+      if (gone.length && !(thin(f) && (thin(f - 1) || thin(f + 1)))) {
+        const fr = k => k + ' frame' + (k > 1 ? 's' : '');
+        if (gone.length > 3) add('blink ' + f, `flicker: ${gone.length} boxes vanished together for up to ${fr(Math.max(...gone.map(g => g[1])))} and came back in their places (${gone.slice(0, 3).map(([id]) => name(id)).join(', ')} …), at ${when(f)}`);
+        else for (const [id, back] of gone) add('flicker ' + id, `flicker: ${name(id)} vanished for ${fr(back)} and came back in its place, at ${when(f)}`);
+      }
+    }
+    // A hole: what shows falls under a fifth of the smaller of before and after, for two frames or more.
+    for (let f = 1, run = 0; f < F && base >= 10; f++) {
+      run = thin(f) ? run + 1 : 0;
+      if (run === 2) add('hole ' + f, `hole: what shows fell to ${frames[f].items.length} of ${base} boxes for two frames or more, at ${when(f - 1)}`);
+    }
+    return { faults: [...faults.values()], moves, frames: F, judged: F - lateN, why };
+  };
+  await dbFlow('x-faults', FRESH_SEED, async ({ open, at }) => {
+    const J = JSON.stringify;
+    for (const vp of [null, { width: 1280, height: 900 }]) {
+      const P = await open('', vp), w = vp ? 'desktop' : 'phone';
+      await P.addInitScript(filmBoxes); await P.reload(); await P.waitForTimeout(1100);
+      const film = async act => {
+        await P.waitForTimeout(400); await P.evaluate(() => window.__mf.start());
+        let ok = true;
+        try { ok = (await act()) !== false; } finally { await P.waitForTimeout(1000); }
+        const r = motionFaults(await P.evaluate(() => window.__mf.stop()));
+        return ok ? r : null;
+      };
+      // The four faults, planted on probes fixed to the page (scrolling can't move them), must each be caught, each by
+      // its own rule: a flicker both ways (leaving its place, and vanishing, alone and under an unrelated running
+      // animation), each apart from the hole so the hole can't stand in for it. A box that pops back in with its own
+      // entrance (as a glyph changing state does) is no flicker.
+      const planted = await film(() => P.evaluate(() => new Promise(done => {
+        const mk = (id, top, into = document.body) => { const d = document.createElement('div'); d.id = id; d.style.cssText = `position:fixed;left:20px;top:${top}px;width:40px;height:20px;background:#c33;z-index:99`; into.appendChild(d); return d; };
+        const go = mk('mf-stutter', 60), settle = mk('mf-settle', 100), still = mk('mf-flicker', 140), raf = () => new Promise(r => requestAnimationFrame(() => r()));
+        const blink = mk('mf-blink', 180), calm = mk('mf-calm', 220), under = mk('mf-blink-under', 222, calm), pop = mk('mf-pop', 260), wait = ms => new Promise(r => setTimeout(r, ms));
+        calm.style.width = '60px'; calm.style.height = '30px'; calm.style.background = '#3c3';
+        calm.animate([{ backgroundColor: '#3c3' }, { backgroundColor: '#3c4' }], { duration: 5000 });             // runs, moving and fading nothing
+        go.style.transition = 'transform .5s linear'; settle.style.transition = 'transform .15s linear';
+        (async () => {
+          await raf(); await raf();
+          go.getBoundingClientRect(); go.style.transform = 'translateX(200px)';
+          settle.getBoundingClientRect(); settle.style.transform = 'translateX(40px)';
+          await wait(200); go.style.left = '60px';                                                           // a leap mid-move
+          await wait(150); settle.style.transition = 'none'; settle.style.transform = 'translateX(41px)';      // a hop after rest
+          await wait(150); still.style.top = '160px'; await raf(); still.style.top = '140px';                 // a flicker: leaves its place
+          await wait(150); blink.style.visibility = 'hidden'; await raf(); blink.style.visibility = '';         // a flicker: vanishes
+          await wait(150); under.style.visibility = 'hidden'; await raf(); under.style.visibility = '';        // the same, under a running animation
+          await wait(150); pop.style.visibility = 'hidden'; await raf(); pop.style.visibility = '';            // an entrance, not a flicker
+          pop.animate([{ opacity: 0, transform: 'scale(.55)' }, { opacity: 1, transform: 'none' }], { duration: 160 });
+          await wait(300); blink.remove(); calm.remove(); pop.remove();
+          await wait(150); document.documentElement.style.visibility = 'hidden'; await raf(); await raf(); await raf();
+          document.documentElement.style.visibility = '';                                                    // a hole
+          await wait(300); go.remove(); settle.remove(); still.remove(); done();
+        })();
+      })));
+      const kinds = ['stutter: #mf-stutter', 'settle hop: #mf-settle', 'flicker: #mf-flicker left its place', 'flicker: #mf-blink vanished', 'flicker: #mf-blink-under vanished', 'hole: '];
+      const missed = kinds.filter(k => !planted.faults.some(l => l.startsWith(k))), wrong = planted.faults.filter(l => /#mf-(pop|calm)\b/.test(l));
+      expect(!planted.why.length && !missed.length && !wrong.length, at(w + ': each planted fault is caught, and the planted entrance is not (' + (planted.why.length ? 'could not judge: ' + planted.why.join(', ') : 'missed: ' + J(missed) + ', wrongly caught: ' + J(wrong) + ', found: ' + J(planted.faults).slice(0, 1500)) + ')'));
+      // The page's own transitions, one step at a time, each target in view first so nothing scrolls while filmed.
+      const steps = [], show = async s => { const l = P.locator(s + ':visible').first(); if (!(await l.count())) return null; await l.scrollIntoViewIfNeeded(); return l; };
+      const step = async (what, act) => { const r = await film(act); if (!r) skipped.add('a control for “' + what + '” to film'); else steps.push([what, r]); };
+      // Show first, then film: a tap's own scroll would hide what moved.
+      const shownTap = s => async () => { const l = P.locator(s + ':visible').first(); if (!(await l.count())) return false; await l.click(); };
+      const pre = async s => { const l = await show(s); if (l) await P.waitForTimeout(300); return !!l; };
+      const tabTo = async h => { await pre(`.tabs a[href="#${h}"]`); await step('switching to ' + h, shownTap(`.tabs a[href="#${h}"]`)); };
+      await tabTo('work'); await tabTo('insights'); await tabTo('review');
+      if (choiceCard) {
+        const c = `${sel(choiceCard)} [data-act="choose"][data-choice="${choiceCard.choices[0].id}"]`;
+        await openCard(P, choiceCard); await pre(c); await step('choosing an answer', shownTap(c));
+        const none = `${sel(choiceCard)} [data-act="verdict"][data-v="none"]`;
+        await openCard(P, choiceCard); await pre(none); await step('None of these, and its message', shownTap(none));
+        await step('Undo in the message', shownTap('.toast.on .toast-act'));
+      } else skipped.add('a card with choices to film');
+      const tc = cards.find(c => c.mode !== 'none' && c.options.length >= 2 && !c.choices.length);
+      if (tc) { const s = `${tileSel(tc, tc.options[0])} [data-act="pick"]`; await openCard(P, tc); await pre(s); await step('picking a picture', shownTap(s)); }
+      else skipped.add('an option card to film');
+      await pre('#view-review details.more:not([open]) > summary'); await step('opening Details', shownTap('#view-review details.more:not([open]) > summary'));
+      const mc = cards.find(c => c.options.some(o => o.type !== 'text'));
+      if (mc) {
+        const s = `${tileSel(mc, mc.options.find(o => o.type !== 'text'))} [data-act="open"]`;
+        await openCard(P, mc); await pre(s); await step('opening the viewer', shownTap(s));
+        await step('closing the viewer', async () => { await P.keyboard.press('Escape'); });
+      } else skipped.add('a picture to open in the viewer to film');
+      const bad = steps.flatMap(([what, r]) => r.faults.map(l => what + ': ' + l)), unsure = steps.filter(([, r]) => r.why.length).map(([what, r]) => what + ' (' + r.why.join(', ') + ')');
+      const sum = (k) => steps.reduce((n, [, r]) => n + r[k], 0);
+      expect(!unsure.length, at(w + ': every step had enough frames to judge (' + (unsure.join('; ') || steps.length + ' steps, ' + sum('judged') + ' of ' + sum('frames') + ' frames judged') + ')'));
+      expect(steps.length >= 6 && !bad.length, at(w + ': the page’s transitions show no stutter, settle hop, flicker or hole (' + steps.length + ' steps; ' + (bad.join('; ') || sum('moves') + ' moves at once left to the eye') + ')'));
+    }
+  });
   // A verdict card (mode "verdict"): finished work, Approve or Needs changes, one tap each. Nothing is picked or
   // suggested for the reviewer; None of these and Use my note as the answer aren't offered (the two answers cover it),
   // Decide later is; Needs changes takes the reviewer to the note, which asks what needs to change; the note goes with it.
@@ -6396,7 +6597,8 @@ async function check() {
   }
   await browser.close(); server.close();
   if (process.env.VERBOSE) console.log('Passed:\n' + passed.map(x => '  + ' + x).join('\n'));
-  if (skipped.size) console.log('Not checked (this round has no ' + [...skipped].join(', no ') + ')');
+  if (skipped.size) console.log('Not checked (this round has no ' + [...skipped].map(x => x.replace(/^an? /, '')).join(', no ') + ')');
+  if (heldBack.size) console.log('Opt-in, not run: ' + [...heldBack].join(', ') + ' (slow; name it in --only to run it)');
   // Each name in --only checked something: its own checks say its name first (a pass or flow "<name>: …", the UX
   // round "ux-<width>-…"). One that checked nothing is no pass.
   for (const n of ONLY) {
