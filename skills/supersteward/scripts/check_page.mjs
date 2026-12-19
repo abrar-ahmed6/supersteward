@@ -3459,6 +3459,55 @@ async function check() {
     const onC = await C.evaluate(() => [...document.querySelectorAll('#view-review > .dec h2.title .new')].filter(m => !m.hidden).length);
     expect(onC === 0, at('a device that keeps nothing of its own shows nothing as New that another device has seen (' + onC + ')'));
   });
+  // Every control has a name, an icon-only one a tooltip too, and keyboard focus draws a ring at least 2 px wide that
+  // stands 3:1 against the page, in Light and in Dark, on every stop from the top of Review to its end.
+  await dbFlow('x-focus', FRESH_SEED, async ({ open, at }) => {
+    const P = await open('', { width: 1280, height: 900 });
+    for (const scheme of ['light', 'dark']) {
+      await P.emulateMedia({ colorScheme: scheme }); await P.evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0); }); await P.waitForTimeout(150);
+      const seen = new Set(), bad = [], unnamed = [], tipless = [];
+      for (let i = 0; i < 160; i++) {
+        await P.keyboard.press('Tab');
+        const look = () => P.evaluate(() => {
+          const a = document.activeElement; if (!a || a === document.body) return null;
+          const rgb = v => { const i = document.createElement('i'); i.style.color = v; document.body.appendChild(i); const c = getComputedStyle(i).color; i.remove(); return c.match(/[\d.]+/g).map(Number); };
+          const lum = ([r, g, b]) => [r, g, b].map(x => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }).reduce((s, x, i) => s + x * [0.2126, 0.7152, 0.0722][i], 0);
+          // A note's field rings its box (box-shadow on .field), not the textarea itself: read the ring where it's drawn.
+          const box = a.matches('.field > textarea') ? a.closest('.field') : null, bs = box && getComputedStyle(box).boxShadow;
+          const rings = bs && bs !== 'none' ? [...bs.matchAll(/rgba?\([^)]*\)[^,]*?(\d+(?:\.\d+)?)px(?=\s*(?:,|$))/g)] : [];
+          const last = rings[rings.length - 1], boxRing = !!last && parseFloat(last[1]) >= 4;
+          const cs = getComputedStyle(a), bg = rgb('var(--page)'), oc = (boxRing ? last[0] : cs.outlineColor).match(/[\d.]+/g).map(Number);
+          const L = [lum(oc), lum(bg)].sort((x, y) => y - x), ratio = (L[0] + 0.05) / (L[1] + 0.05);
+          const vis = [...a.childNodes].map(n => n.nodeType === 3 ? n.textContent : n.nodeType === 1 && !n.classList.contains('vh') && n.getAttribute('aria-hidden') !== 'true' && n.tagName !== 'svg' ? n.textContent : '').join('').trim();
+          const lb = a.getAttribute('aria-labelledby'), name = (a.getAttribute('aria-label') || (lb ? lb.split(' ').map(id => document.getElementById(id)?.textContent || '').join(' ') : '') || a.textContent || a.getAttribute('title') || a.getAttribute('alt') || (a.labels && a.labels[0]?.textContent) || a.getAttribute('placeholder') || '').trim();
+          const id = a.tagName.toLowerCase() + (a.dataset.act ? '[' + a.dataset.act + ']' : '') + (a.className && typeof a.className === 'string' ? '.' + a.className.split(' ')[0] : '') + (a.id ? '#' + a.id : '');
+          const at = a.getBoundingClientRect();
+          return { id, key: id + '@' + Math.round(at.top + scrollY) + ',' + Math.round(at.left), ring: boxRing || cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) >= 2, ratio: +ratio.toFixed(2), name: !!name, iconOnly: !vis && a.tagName !== 'TEXTAREA' && a.tagName !== 'INPUT', tip: !!a.getAttribute('title') };
+        });
+        let r = await look();
+        if (r && (!r.ring || r.ratio < 3)) { await P.waitForTimeout(300); r = await look(); }      // a ring that fades in
+        if (!r) continue;
+        if (seen.has(r.key)) break;
+        seen.add(r.key);
+        if (!r.ring || r.ratio < 3) bad.push(r.id + (r.ring ? ' ' + r.ratio : ' no ring'));
+        if (!r.name) unnamed.push(r.id);
+        if (r.name && r.iconOnly && !r.tip) tipless.push(r.id);
+      }
+      expect(seen.size > 10, at(scheme + ': Tab reaches the page’s controls (' + seen.size + ')'));
+      expect(!bad.length, at(scheme + ': every focus stop draws a ring 2 px or wider at 3:1 against the page (' + [...new Set(bad)].join(', ') + ')'));
+      expect(!unnamed.length, at(scheme + ': every control has a name (' + [...new Set(unnamed)].join(', ') + ')'));
+      expect(!tipless.length, at(scheme + ': an icon-only control shows its name on hover too (' + [...new Set(tipless)].join(', ') + ')'));
+    }
+    await P.emulateMedia({ colorScheme: null });
+    // The viewer's icon-only buttons (close, previous, next, play, frame steps) name themselves on hover as well.
+    const mc = cards.find(c => c.options.some(o => o.type !== 'text'));
+    if (mc) {
+      await P.evaluate(() => document.activeElement?.blur());
+      await openCard(P, mc); await P.click(`${tileSel(mc, mc.options.find(o => o.type !== 'text'))} [data-act="open"]`); await P.waitForTimeout(300);
+      const vt = await P.evaluate(() => [...document.querySelectorAll('#viewer button[aria-label]')].filter(b => b.getAttribute('title') !== b.getAttribute('aria-label')).map(b => b.getAttribute('aria-label')));
+      expect(!vt.length, at('the viewer’s icon-only buttons show their names on hover (' + vt.join(', ') + ')'));
+    } else skipped.add('a picture to open for the viewer’s button names');
+  });
   // A chosen answer says so without colour: a tick and the word Selected on its row, nothing on the others. Screen
   // readers hear where an option sits (Option 2 of 4) and how many to pick (Pick one, Pick any).
   await dbFlow('x-selected', FRESH_SEED, async ({ open, at }) => {
