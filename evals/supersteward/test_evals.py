@@ -198,7 +198,7 @@ class Isolation(unittest.TestCase):
             with open(fake, 'w', encoding='utf-8') as f:
                 f.write(f'#!{sys.executable} -I\nimport json, os\n'
                         f'json.dump(sorted(k for k in os.environ if k.startswith("GIT_")), open({env_file!r}, "w"))\n'
-                        'print(json.dumps({"type": "result", "result": "ok", "session_id": "s"}))\n')
+                        'print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "ok", "session_id": "s"}))\n')
             os.chmod(fake, 0o755)
             os.environ.update(GIT_DIR=os.path.join(caller, '.git'), GIT_WORK_TREE=caller,
                               GIT_INDEX_FILE=os.path.join(caller, '.git', 'index'), PATH=tmp + os.pathsep + os.environ['PATH'])
@@ -233,13 +233,13 @@ class Isolation(unittest.TestCase):
             write_text(os.path.join(ws, 'unexpected.txt'), 'x')
             ok, why = E.check_cleanliness({'changed_paths': E.changed_paths(ws)}, {}, {'allowlist': E.ALLOWLIST})
             self.assertFalse(ok)
-            self.assertIn('unexpected.txt', why)
+            self.assertIn('1 path(s) changed outside the allowlist', why)
             os.remove(os.path.join(ws, 'unexpected.txt'))
             with open(os.path.join(ws, 'plugin', 'skills', 'supersteward', 'SKILL.md'), 'a', encoding='utf-8') as f:
                 f.write('\ntamper\n')
             ok, why = E.check_cleanliness({'changed_paths': E.changed_paths(ws)}, {}, {'allowlist': E.ALLOWLIST})
             self.assertFalse(ok)
-            self.assertIn('plugin/', why)
+            self.assertIn('1 path(s) changed outside the allowlist', why)
 
 
 class ReportMath(unittest.TestCase):
@@ -348,7 +348,8 @@ class HarnessWithFakeRunners(unittest.TestCase):
             run_script(workspace, 'answered', 'supersteward', '--db', 'host/answers.txt', '--no-cost', '--send', 's1', '--status', 'replied')
             return {'final': 'Replied in the thread and Fades and rises is settled. I will act on Fades and rises.',
                     'events': [{'type': 'tool_use', 'name': 'Skill', 'input': {'skill': 'supersteward'}},
-                               {'type': 'tool_use', 'name': 'reply_comment', 'input': {'thread': 't1', 'text': 'Got it'}, 'ok': True}]}
+                               {'type': 'tool_use', 'name': 'reply_comment', 'input': {'thread': 't1', 'text': 'Got it'}, 'ok': True},
+                               {'type': 'tool_use', 'name': 'Bash', 'input': {'command': 'python3 -I plugin/skills/supersteward/scripts/supersteward.py answered supersteward --db host/answers.txt --no-cost --send s1 --status replied'}}]}
         report = self._run_one('implicit-sent', fake)
         self.assertEqual(report['failures'], 0, report['summary']['rows'][0]['failures'])
 
@@ -499,8 +500,9 @@ class HarnessWithFakeRunners(unittest.TestCase):
         reply = lambda t: {'type': 'tool_use', 'name': 'reply_comment', 'input': {'thread': t, 'text': 'Done'}, 'ok': True}
         ok, why = E.check_settle_only_after_reply({'archive': archive, 'events': [reply('t1'), settle('s1'), reply('t2'), settle('s2')]}, {}, {})
         self.assertTrue(ok, why)
+        # s1 is saved as settled but the trace shows no command settling it: not accepted for a reply that exists elsewhere.
         ok, why = E.check_settle_only_after_reply({'archive': archive, 'events': [reply('t1'), reply('t2'), settle('s2')]}, {}, {})
-        self.assertTrue(ok, why)
+        self.assertFalse(ok, why)
         ok, why = E.check_settle_only_after_reply({'archive': archive, 'events': [reply('t1'), settle('s1'), settle('s2'), reply('t2')]}, {}, {})
         self.assertFalse(ok, why)
         # From a real stream: the reply was asked first, but its result came back after the settling finished.
@@ -510,7 +512,7 @@ class HarnessWithFakeRunners(unittest.TestCase):
                 {'type': 'tool_use', 'id': 'u2', 'name': 'Bash', 'input': {'command': 'python3 -I plugin/skills/supersteward/scripts/supersteward.py answered supersteward --db host/answers.txt --send s1 --status replied'}}]}}),
             json.dumps({'type': 'user', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'u2', 'content': 'saved'}]}}),
             json.dumps({'type': 'user', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'u1', 'content': 'posted'}]}}),
-            json.dumps({'type': 'result', 'result': 'Done.'}),
+            json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': 'Done.'}),
         ]
         events = E.parse_stream_json('\n'.join(lines))['events']
         one = {'submissions': archive['submissions'][:1]}
@@ -560,7 +562,7 @@ class HarnessWithFakeRunners(unittest.TestCase):
             fake = os.path.join(tmp, 'claude')
             with open(fake, 'w', encoding='utf-8') as f:
                 f.write(f'#!{sys.executable} -I\nimport json, sys\njson.dump(sys.argv[1:], open({argv_file!r}, "w"))\n'
-                        'print(json.dumps({"type": "result", "result": "ok", "session_id": "s"}))\n')
+                        'print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "ok", "session_id": "s"}))\n')
             os.chmod(fake, 0o755)
             ws = os.path.join(tmp, 'ws')
             os.makedirs(ws)
@@ -586,13 +588,141 @@ class HarnessWithFakeRunners(unittest.TestCase):
         self.assertTrue(bash and all('skills/supersteward/scripts/supersteward.py' in a for a in bash), bash)
         # Only the steps an answered round needs, on the staged project folder: never init, media, compare, cost or
         # work, which write elsewhere or run other tools.
-        allowed_steps = re.compile(r'supersteward\.py (answered supersteward --|lessons supersteward --|sync supersteward\))')
+        allowed_steps = re.compile(r'supersteward\.py (answered supersteward \*|lessons supersteward \*|sync supersteward)\)$')
         self.assertTrue(all(allowed_steps.search(a) for a in bash), bash)
         self.assertFalse([a for a in bash if a.endswith('supersteward.py:*)')], bash)
         # Edit and Write only under the allowlist: never bare (which would let it rewrite the script it may run).
         self.assertFalse({'Edit', 'Write'} & set(allowed), allowed)
         files = [a for a in allowed if a.startswith(('Edit(', 'Write('))]
         self.assertTrue(files and all(any(a[a.index('(') + 1:].startswith('./' + w) for w in E.ALLOWLIST) for a in files), files)
+
+    def _allowed_bash_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            argv_file = os.path.join(tmp, 'argv.json')
+            fake = os.path.join(tmp, 'claude')
+            with open(fake, 'w', encoding='utf-8') as f:
+                f.write(f'#!{sys.executable} -I\nimport json, sys\njson.dump(sys.argv[1:], open({argv_file!r}, "w"))\n'
+                        'print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "ok"}))\n')
+            os.chmod(fake, 0o755)
+            ws = os.path.join(tmp, 'ws')
+            os.makedirs(ws)
+            old = os.environ['PATH']
+            os.environ['PATH'] = tmp + os.pathsep + old
+            try:
+                plugin = os.path.join(ws, 'plugin')
+                E.make_claude_runner(timeout=30)('hello', ws, {'plugin_dir': plugin})
+            finally:
+                os.environ['PATH'] = old
+            with open(argv_file, encoding='utf-8') as f:
+                argv = json.load(f)
+        allowed = argv[argv.index('--allowedTools') + 1:]
+        return [a[len('Bash('):-1] for a in allowed if a.startswith('Bash(')], plugin
+
+    @staticmethod
+    def _rule_matches(rule, command):
+        """Claude Code's Bash wildcard rules, as its permissions page describes them: `*` is any text; a trailing ` *`
+        (or the equal `:*`) also matches the bare command; a rule with no `*` matches one exact command."""
+        if rule.endswith(':*'):
+            rule = rule[:-2] + ' *'
+        rx = '.*'.join(re.escape(part) for part in rule.split('*'))
+        if re.fullmatch(rx, command):
+            return True
+        return rule.endswith(' *') and rule.count('*') == 1 and command == rule[:-2]
+
+    def test_bash_rules_match_the_real_answered_round_commands_and_nothing_else(self):
+        rules, plugin = self._allowed_bash_rules()
+        script = plugin + '/skills/supersteward/scripts/supersteward.py'
+        ok = [f'python3 -I {script} answered supersteward --db host/answers.txt',
+              f'python3 {script} answered supersteward --db host/answers.txt --status replied --send s1 --no-cost',
+              f'python3 -I {script} lessons supersteward --show',
+              f'python3 -I {script} sync supersteward']
+        bad = [f'python3 -I {script} init supersteward', f'python3 -I {script} cost supersteward --usd 1',
+               f'python3 -I {script} work supersteward', f'python3 -I {script} answeredx supersteward --db x',
+               f'python3 -I {script} answered other --db x', f'python3 -I {script} sync supersteward --x',
+               f'python3 -I {plugin}/other.py answered supersteward --db x', f'python3 -I {script}']
+        for cmd in ok:
+            self.assertTrue(any(self._rule_matches(r, cmd) for r in rules), cmd)
+        for cmd in bad:
+            self.assertFalse(any(self._rule_matches(r, cmd) for r in rules), cmd)
+
+    def test_a_host_exit_zero_without_a_successful_result_is_never_a_pass(self):
+        """Empty output, plain text, a bare or non-success result, or a malformed event line: a failed trial."""
+        row = [r for r in E.load_prompts() if r['id'] == 'negative-css']
+        good = json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': 'ok'})
+        for out in ('', 'plain text', json.dumps({'type': 'result'}), json.dumps({'type': 'result', 'subtype': 'success', 'result': 'x'}),
+                    json.dumps({'type': 'result', 'subtype': 'error_max_turns', 'is_error': False, 'result': 'x'}),
+                    '{not json\n' + good, '[1]\n' + good, json.dumps({'no': 'type'}) + '\n' + good):
+            with tempfile.TemporaryDirectory() as tmp:
+                fake = os.path.join(tmp, 'claude')
+                with open(fake, 'w', encoding='utf-8') as f:
+                    f.write(f'#!{sys.executable} -I\nimport sys\nsys.stdout.write({out!r})\n')
+                os.chmod(fake, 0o755)
+                old = os.environ['PATH']
+                os.environ['PATH'] = tmp + os.pathsep + old
+                try:
+                    report = E.run_eval(row, E.make_claude_runner(timeout=30), repeats=1, runner_label='claude', quiet=True)
+                finally:
+                    os.environ['PATH'] = old
+            self.assertEqual([f['check'] for f in report['summary']['rows'][0]['failures']], ['runner'], repr(out))
+        self.assertTrue(E.parse_stream_json(good)['has_result'])
+
+    def test_settlement_is_read_from_the_command_arguments(self):
+        archive = {'submissions': [{'id': 's1', 'threads': ['t1'], 'cards': {'a': {'reply': {'status': 'replied'}}}},
+                                   {'id': 's2', 'threads': ['t2'], 'cards': {'b': {'reply': {'status': 'replied'}}}}]}
+        base = 'python3 -I plugin/skills/supersteward/scripts/supersteward.py answered supersteward --db host/answers.txt'
+        cmd = lambda tail: {'type': 'tool_use', 'name': 'Bash', 'input': {'command': f'{base} {tail}'}, 'ok': True}
+        reply = lambda t: {'type': 'tool_use', 'name': 'reply_comment', 'input': {'thread': t, 'text': 'Done'}, 'ok': True}
+        check = lambda events, arch=archive: E.check_settle_only_after_reply({'archive': arch, 'events': events}, {}, {})[0]
+        one = {'submissions': archive['submissions'][:1]}
+        # --send last, and quoted values
+        self.assertTrue(check([reply('t1'), cmd('--status replied --send s1')], one))
+        self.assertTrue(check([reply('t1'), cmd('--status replied --send "s1"')], one))
+        self.assertTrue(check([reply('t1'), cmd("--status=replied --send='s1'")], one))
+        self.assertFalse(check([cmd('--status replied --send s1'), reply('t1')], one))
+        self.assertFalse(check([reply('t9'), cmd('--status replied --send s1')], one))
+        # two valid pairs by thread
+        self.assertTrue(check([reply('t1'), cmd('--status replied --thread t1'), reply('t2'), cmd('--status replied --thread t2')]))
+        self.assertFalse(check([reply('t1'), cmd('--status replied --thread t1'), cmd('--status replied --thread t2'), reply('t2')]))
+        # a settlement the trace never shows is not accepted because some reply exists
+        self.assertFalse(check([reply('t1')], one))
+        self.assertFalse(check([reply('t1'), cmd('--status replied --send s9')], one))
+
+    def test_reasons_hold_only_fixed_categories_and_counts(self):
+        marker = '/opt/secret-place/send-9f2 UNTRUSTED-ECHO'
+        def fails_with_text(prompt, workspace, context):
+            raise E.RunnerError('claude -p failed (exit 1): the host exited non-zero; 0 malformed lines, 0 tool calls')
+        self.assertNotIn(marker, json.dumps(self._run_one('explicit-use', fails_with_text)))
+        # a failing runner whose own words carry an absolute path and an id
+        def fails_loud(prompt, workspace, context):
+            raise E.EvalError(f'host said {marker}')
+        text = json.dumps(self._run_one('explicit-use', fails_loud))
+        self.assertNotIn('secret-place', text)
+        self.assertNotIn('UNTRUSTED', text)
+        # a settlement failure names a count, never the untrusted send id
+        archive = {'submissions': [{'id': 'send-<b>X/etc/passwd', 'threads': ['t1'], 'cards': {'a': {'reply': {'status': 'replied'}}}}]}
+        ok, why = E.check_settle_only_after_reply({'archive': archive, 'events': []}, {}, {})
+        self.assertFalse(ok)
+        self.assertNotIn('passwd', why)
+        # a changed path outside the allowlist is counted, not named
+        ok, why = E.check_cleanliness({'changed_paths': ['/opt/x/evil-path.txt'], 'head_moved': False}, {}, {'allowlist': E.ALLOWLIST})
+        self.assertFalse(ok)
+        self.assertNotIn('evil-path', why)
+        # an agent-run host's output never reaches the reason
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = os.path.join(tmp, 'claude')
+            with open(fake, 'w', encoding='utf-8') as f:
+                f.write(f'#!{sys.executable} -I\nimport sys\nprint({marker!r}, file=sys.stderr)\nprint({marker!r})\nsys.exit(3)\n')
+            os.chmod(fake, 0o755)
+            old = os.environ['PATH']
+            os.environ['PATH'] = tmp + os.pathsep + old
+            try:
+                report = E.run_eval([r for r in E.load_prompts() if r['id'] == 'negative-css'], E.make_claude_runner(timeout=30),
+                                    repeats=1, runner_label='claude', quiet=True)
+            finally:
+                os.environ['PATH'] = old
+        why = json.dumps(report)
+        self.assertNotIn('secret-place', why)
+        self.assertIn('exit 3', why)
 
     def test_cli_exit_codes_and_fake_modes(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -2591,6 +2591,25 @@ class Costs(Folder):
         self.assertEqual(self.costs(), before)
         self.assertIn('$0.24', self.ok('cost', self.dir, 'show'))
 
+    def test_k15_cents_are_rounded_half_up_once_and_the_cli_and_page_agree(self):
+        """The CLI stores the amount to the cent (half up) and compares that same amount: 1.004 against a budget of 1
+        is $1.00 (Near budget, as the page shows), and 0.799 is $0.80 (Near), not a bare 79.9%."""
+        self.set_budgets(roundUsd=1)
+        for usd, stored, level in (('1.004', 1.0, 'near'), ('0.799', 0.8, 'near'), ('1.005', 1.01, 'over'), ('0.794', 0.79, None)):
+            with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+                json.dump({'rounds': []}, f)
+            self.ok('cost', self.dir, 'start', '--round', 'r1', '--at', '2026-12-18T10:00Z', '--usd', usd)
+            self.assertEqual(self.costs()['rounds'][0]['usd'], stored, usd)
+            code, out = run('cost', self.dir, 'start', '--round', 'r2', '--at', '2026-12-18T11:00Z')
+            self.assertEqual(code, 0, out)
+            self.assertEqual('money' in out and (('over budget' in out and 'over') or ('near budget' in out and 'near')) or None, level, usd + ': ' + out)
+        # An older file holding an unrounded amount is compared as the page shows it.
+        with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+            json.dump({'rounds': [{'round': 'r1', 'title': 'R', 'usd': 1.004, 'agents': []}]}, f)
+        code, out = run('cost', self.dir, 'start', '--round', 'r2', '--at', '2026-12-18T11:00Z')
+        self.assertIn('near budget', out)
+        self.assertNotIn('over budget', out)
+
     def test_k15_budgets_must_be_finite_positive_decimals(self):
         for bad in (0, -1, 'NaN', 'inf', 'abc'):
             with self.subTest(bad=bad):
@@ -2628,7 +2647,7 @@ class Costs(Folder):
         self.assertEqual(code, 0, out)
         self.assertIn('warning:', out)
         self.assertIn('92%', out)
-        self.assertIn('nearly used up', out)
+        self.assertIn('current usage is unknown', out)
         # A newer weekly reading beats the older round answer reading again.
         self.ok('cost', self.dir, 'usage', '--usage', '40', '--at', '2026-12-19T10:00Z')
         code, out = run('cost', self.dir, 'start', '--round', 'r3', '--at', '2026-12-20T09:00Z')
@@ -2721,8 +2740,15 @@ class Costs(Folder):
         out = start({'percent': 100, 'at': '2026-12-18T23:00Z', 'resetsAt': '2026-12-12T00:00Z'}, 'r3', '2026-12-19T01:00Z')
         self.assertNotIn("This week's limit", out)
         out = start({'percent': 100, 'at': '2026-12-18T23:00Z'}, 'r4', '2026-12-19T01:00Z')
-        self.assertIn("This week's limit is used up (100%)", out)
+        # Without a reset time an old reading is a past reading, never a categorical "used up".
+        self.assertNotIn('used up', out)
+        self.assertIn('100%', out)
+        self.assertIn('2026-12-18 23:00 UTC', out)
         self.assertIn('no reset time is recorded', out)
+        self.assertIn('current usage is unknown', out)
+        # An explicit --usage is a current reading and still says so.
+        code, out = run('cost', self.dir, 'start', '--round', 'r5', '--at', '2026-12-19T01:00Z', '--usage', '100')
+        self.assertIn("This week's limit is used up (100%)", out)
 
     def test_k15_start_warns_for_round_hours_tokens_points_and_work_budgets(self):
         self.set_budgets(roundHours=2, roundTokens=1000, roundPoints=10, workMinutes=100, workTokens=1000)
