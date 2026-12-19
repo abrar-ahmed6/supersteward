@@ -3504,6 +3504,29 @@ async function check() {
       await P.emulateMedia({ reducedMotion: 'reduce' }); await P.waitForTimeout(100);
       const still = await band();
       expect(/^0s(, 0s)*$/.test(still.fade), say('with Reduce Motion the band shows at once, no fade (' + still.fade + ')'));
+      // Forced colours drop the band's shadow and hairline (box-shadow): the stuck band keeps a line of its own.
+      await P.emulateMedia({ reducedMotion: 'reduce', forcedColors: 'active' });
+      await P.evaluate(() => scrollTo(0, (document.documentElement.scrollHeight - innerHeight) * 0.6)); await P.waitForTimeout(400);
+      const fc = await P.evaluate(() => { const n = document.querySelector('.nav'), b = getComputedStyle(n, '::before'); return { stuck: n.hasAttribute('data-stuck'), width: b.borderBottomWidth, style: b.borderBottomStyle, shadow: b.boxShadow }; });
+      expect(fc.stuck && parseFloat(fc.width) >= 1 && fc.style !== 'none', say('in forced colours the stuck tabs keep a line between them and the page (' + JSON.stringify(fc) + ')'));
+      await P.emulateMedia({ forcedColors: 'none' });
+    }
+    // On a short screen (a phone on its side, a window zoomed to 400%) the tabs and Send's bar together would cover much
+    // of it: scrolled down on Review with Send showing, what stays over the page covers at most a third of the screen,
+    // and a card the page goes to isn't pushed down by room kept for tabs that have scrolled away.
+    for (const [w, h, touch] of [[320, 225, false], [568, 320, true], [844, 390, true], [932, 430, true]]) {
+      const S = touch ? await open() : await open('', { width: w, height: h }), what = w + '×' + h + (touch ? ' touch' : '');
+      if (touch) { await S.setViewportSize({ width: w, height: h }); await S.waitForTimeout(400); }
+      await S.evaluate(() => scrollTo(0, (document.documentElement.scrollHeight - innerHeight) * 0.6)); await S.waitForTimeout(500);
+      const c = await S.evaluate(() => {
+        const n = document.querySelector('.nav').getBoundingClientRect(), b = document.getElementById('sendbar'), shown = !b.hidden && b.getClientRects().length > 0;
+        const top = n.top <= 1 && n.bottom > 0 ? n.bottom : 0, bottom = shown ? innerHeight - b.querySelector('.inner').getBoundingClientRect().top : 0;
+        return { tabs: Math.round(top), send: Math.round(bottom), shown, covered: Math.round((top + bottom) / innerHeight * 100) };
+      });
+      expect(c.shown && c.covered <= 33, at(what + ': scrolled down on Review with Send showing, the tabs and Send’s bar cover at most a third of the screen (' + JSON.stringify(c) + ')'));
+      await S.evaluate(() => scrollTo(0, document.documentElement.scrollHeight)); await S.waitForTimeout(300);
+      const f = await S.evaluate(s => { const el = document.querySelector(s); el.scrollIntoView({ block: 'start' }); const n = document.querySelector('.nav').getBoundingClientRect(); return { card: Math.round(el.getBoundingClientRect().top), tabs: n.top <= 1 && n.bottom > 0 ? Math.round(n.bottom) : 0 }; }, sel(cards[0]));
+      expect(f.card >= f.tabs - 1 && f.card <= f.tabs + 24, at(what + ': a card the page goes to stops just below what covers the top (' + JSON.stringify(f) + ')'));
     }
     // Like the part under Send's bar, the part under the tabs isn't in sight: a card added since this device looked, with
     // 45% of what can be in sight under the tabs, isn't seen yet; clear of them, it is.
@@ -3556,6 +3579,38 @@ async function check() {
           expect(!t.side && t.oneLine && !t.overlap && !t.cut.length && t.inScreen, at(what + ': the tabs are on one line, whole, apart and on the screen (' + JSON.stringify(t) + ')'));
           expect(t.allIn || (t.scroller && t.curIn && t.extra <= 0), at(what + ': every tab is in view, or the row scrolls sideways without a scrollbar and the tab shown is in view (' + JSON.stringify(t) + ')'));
         }
+      }
+    }
+    // A count that changes while a tab is shown (an answer, a refresh) moves the tabs inside a row that keeps its size:
+    // the pill stays on the tab shown, and that tab stays in view.
+    const counts = (r, k) => P.evaluate(([r, k]) => { document.getElementById('n-review').textContent = r; document.getElementById('n-work').textContent = k; }, [r, k]);
+    for (const [w, view, from, to] of [[390, 'review', ['10', '24'], ['9', '24']], [390, 'insights', ['9', '24'], ['10', '24']], [390, 'insights', ['9', '24'], ['10', '124']],
+      [360, 'work', ['9', '24'], ['128', '24']], [360, 'insights', ['128', '124'], ['9', '2']]]) {
+      await P.setViewportSize({ width: w, height: 760 }); await P.goto(P.url().replace(/#.*$/, '') + '#' + view); await P.waitForTimeout(300);
+      await counts(...from); await P.waitForTimeout(450);
+      await counts(...to); await P.waitForTimeout(450);
+      const t = await P.evaluate(() => {
+        const row = document.querySelector('.tabs'), R = row.getBoundingClientRect(), L = R.left + row.clientLeft, E = L + row.clientWidth;
+        const cur = row.querySelector('a[aria-current="page"]').getBoundingClientRect(), pl = row.querySelector('.pill').getBoundingClientRect();
+        return { pill: [Math.round(pl.left), Math.round(pl.right)], tab: [Math.round(cur.left), Math.round(cur.right)], row: [Math.round(L), Math.round(E)],
+          on: Math.abs(pl.left - cur.left) <= 1 && Math.abs(pl.right - cur.right) <= 1, curIn: cur.left >= L - 0.5 && cur.right <= E + 0.5 };
+      });
+      expect(t.on && t.curIn, at(w + ' px, on ' + view + ', counts ' + from.join('/') + ' to ' + to.join('/') + ': the pill stays on the tab shown and that tab stays in view (' + JSON.stringify(t) + ')'));
+    }
+    // Keyboard focus on a tab partly out of the row brings it into view, its focus ring whole.
+    for (const [w, r, k] of [[390, '12', '24'], [360, '12', '24'], [300, '128', '24']]) {
+      await P.setViewportSize({ width: w, height: 760 }); await P.goto(P.url().replace(/#.*$/, '') + '#review'); await P.waitForTimeout(300);
+      await counts(r, k); await P.waitForTimeout(450);
+      await P.evaluate(() => { const row = document.querySelector('.tabs'); row.scrollLeft = 0; row.querySelector('a').focus(); }); await P.waitForTimeout(200);
+      for (const key of ['Tab', 'Tab', 'Shift+Tab', 'Shift+Tab']) {
+        await P.keyboard.press(key); await P.waitForTimeout(450);
+        const f = await P.evaluate(() => {
+          const a = document.activeElement, row = document.querySelector('.tabs'); if (!row.contains(a)) return { away: a.tagName + '.' + a.className };
+          const cs = getComputedStyle(a), e = cs.outlineStyle === 'none' ? 0 : parseFloat(cs.outlineWidth) + parseFloat(cs.outlineOffset);
+          const q = a.getBoundingClientRect(), R = row.getBoundingClientRect(), L = R.left + row.clientLeft, E = L + row.clientWidth;
+          return { tab: a.textContent.trim(), ring: e, left: Math.round(q.left - e - L), right: Math.round(E - q.right - e), inside: q.left - e >= L - 0.5 && q.right + e <= E + 0.5 };
+        });
+        expect(f.ring >= 4 && f.inside, at(w + ' px, counts ' + r + '/' + k + ', ' + key + ': the tab with keyboard focus is in the row with its whole focus ring (' + JSON.stringify(f) + ')'));
       }
     }
   });
