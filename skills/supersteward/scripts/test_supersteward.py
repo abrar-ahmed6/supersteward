@@ -2367,6 +2367,9 @@ class SentenceCase(Folder):
         ok = '- [done] **The rail.** Back to the plain list.\n- [kept] **Dark.** As it was.\n- [later] **Search.** On the 0.7 list.\n- [answer] **Details.** The fold under each task.\n- [ask] **Build buttons.** Which did you mean?'
         p = self.problems([self.card(mode='none', choices=[], line=ok)])
         self.assertEqual(p.errors, [])
+        # A topic one letter long (an option's key) is a topic, with or without its full stop, and words in bold may follow.
+        p = self.problems([self.card(mode='none', choices=[], line='- [answer] **B** Fades and rises.\n- [done] **C.** Its own colours, **not** inverted.')])
+        self.assertEqual(p.errors, [])
         p = self.problems([self.card(mode='none', choices=[], line='- [dun] **The rail.** Back.\n- [done] **Dark.** As it was.')])
         self.assertTrue(any('[dun]' in e and 'done, kept, later, answer or ask' in e for e in p.errors), p.errors)
         p = self.problems([self.card(mode='none', choices=[], line='- [done] **The rail.** Back.\n- Dark as it was.')])
