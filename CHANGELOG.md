@@ -33,6 +33,8 @@
 - **Tabs on narrow phones.** Each tab keeps its whole label: at 380 px and less the tabs draw closer, at 340 px and less their icons go, and where they still can't fit the row slides sideways (no scrollbar) and keeps the tab you're on in view.
 - **Skip to Send.** With a keyboard, the first Tab on Review shows Skip to Send, which puts focus on Send (and its reason, if it can't send yet) without changing the address. It isn't there where Send isn't showing.
 - **What an answer sets going, and whether it ran.** A card can say what Claude does once it is answered (`action`, shown as “Once approved: …”). After the answer goes, its row says **Recorded, not run** until Claude records the run with `supersteward.py ran`: then **Ran 09:12**, or **Didn’t run** with the reason. An approval reads as a decision, apart from whether its action ran.
+- **Try again on a still or film.** A still or film that couldn't load says so in its place with Try again: tap it and it loads afresh where it is, on its card, in Work and full screen, as often as needed.
+- **Loading and Couldn't load, heard.** Film and still tiles say Loading and Couldn't load to screen readers: busy with Loading picture or Loading film until loaded, then named for what they open; a failure is in the tile's name and said once.
 
 ## 0.6.0, learnings from OpenAI Developers (18 Dec 2026)
 
