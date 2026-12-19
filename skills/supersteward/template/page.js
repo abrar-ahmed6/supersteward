@@ -246,13 +246,15 @@
   // record) and never meets the host's own shapes. A call the host's adapter may leave out means what hosts.md says:
   // no lease (nothing is sent), no shared seen marks (they stay on the device), nothing to remove.
   // A host's call may answer with a value or a promise, and may throw: the page always gets a promise (`later`). Only
-  // leases (whether a lease works here) and watchProgress (a way to stop) answer at once.
+  // leases (whether a lease works here) and watchProgress (a way to stop) answer at once; a throw from either is still
+  // a failure, never the page's: no lease, and a live line that dropped.
   const later = f => (...a) => new Promise(r => r(f(...a)));
+  const watching = s => fn => { try { return s.watchProgress(fn); } catch (e) { fn(null, e || {}); return null; } };
   const store = (() => {
     const s = HOST ? HOST.store : null, fn = (k, d) => (s && isFn(s[k]) ? later(s[k].bind(s)) : d);
     return {
       connect: fn('connect', async () => false), roundAnswers: fn('roundAnswers', null), answer: fn('answer', null), saveAnswer: fn('saveAnswer', null), put: fn('put', null),
-      holds: fn('holds', null), progressNow: fn('progressNow', null), watchProgress: s && isFn(s.watchProgress) ? s.watchProgress.bind(s) : null,
+      holds: fn('holds', null), progressNow: fn('progressNow', null), watchProgress: s && isFn(s.watchProgress) ? watching(s) : null,
       remove: fn('remove', () => Promise.resolve()), leases: r => { try { return !!(s && isFn(s.leases) && s.leases(r) === true); } catch (e) { return false; } }, lease: fn('lease', async () => null),
       marks: !!s && isFn(s.seenMarks) && isFn(s.keepMarks), seenMarks: fn('seenMarks', async () => null), keepMarks: fn('keepMarks', () => Promise.resolve()),
     };

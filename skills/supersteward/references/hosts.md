@@ -30,7 +30,7 @@ The wording follows the adapter: Send, the receipts and every line the page writ
 
 ## The page's side
 
-The adapter's `store` and `line`; a call marked optional may be left out, and then the page does what the last column says. A call may answer with a value or a promise, and may throw; the page treats a throw as a failure. Only `store.leases` and `store.watchProgress` must answer at once.
+The adapter's `store` and `line`; a call marked optional may be left out, and then the page does what the last column says. A call may answer with a value or a promise, and may throw, at once or later; the page treats a throw as that call's failure, as the last column says, and nothing else stops. Only `store.leases` and `store.watchProgress` must answer at once: a `watchProgress` that throws is a live line that dropped. `check_page.mjs` flow `x-host` makes calls throw at once and checks this.
 
 | The page calls | It must | If the host can't |
 | --- | --- | --- |
