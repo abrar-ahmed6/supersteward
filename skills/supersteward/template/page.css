@@ -350,8 +350,15 @@ svg.i.out{width:12px;height:12px;stroke-width:3;opacity:.7}
 .media{isolation:isolate}
 .media .wait{position:absolute;inset:0;z-index:-1;display:flex;align-items:center;justify-content:center;color:var(--ink-3);font-size:13px;line-height:18px}
 .media[data-ready] .wait{display:none}
-.media:has(.fail) img{visibility:hidden}
-.media .fail{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:6px;padding:12px;color:var(--ink-3);font-size:13px;line-height:18px;text-align:center}
+/* Couldn't load: the words, and Try again under them, in place of the still or film (the whole tile tries again; full
+   screen, Try again is a button of its own). */
+.media:has(.fail) :is(img,video,.dur),.frame:has(.fail) :is(img,video){visibility:hidden}
+.media .fail,.frame .fail{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:12px;color:var(--ink-3);font-size:13px;line-height:18px;text-align:center}
+.media .fail{position:absolute;inset:0}
+.frame:has(.fail) :is(img,video){position:absolute}
+.frame .fail{color:rgba(255,255,255,.7)}
+.frame:focus{outline:none}
+@media (pointer:coarse){.lb-retry{min-height:44px}}
 .txt{position:relative;margin:0;padding:12px 40px 12px 16px;border:1px solid var(--line-soft);border-radius:var(--r-tile);background:var(--raised);font:16px/24px var(--serif);color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;transition:box-shadow .15s var(--ease),border-color .15s var(--ease)}
 /* Picked: a gap in the page colour, then the accent ring, so it shows on any picture; the check sits on the picture's
    corner on a small solid chip, its corner concentric with the picture's (8 + 4 = 12). The others stay as they were. */

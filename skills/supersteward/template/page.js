@@ -658,6 +658,15 @@
     b.setAttribute('aria-expanded', 'true');
     if (b.hasAttribute('aria-label')) { b.setAttribute('aria-label', noteName(o, has)); b.title = noteName(o, has); } else { const w = $('span', b); if (w) w.textContent = has ? 'Note' : 'Add a note'; }
   };
+  // A still or film's button says Loading picture or Loading film, in words and as busy, until it has loaded; then it is
+  // named for what it opens. Couldn't load and Try again come later (mediaFailed); its name and words are kept on it
+  // (data-name, data-what) for when it is tried again.
+  let mediaN = 0;
+  const mediaBtn = (act, attrs, name, what, film) => {
+    const id = 'mw-' + (++mediaN), kind = film ? 'film' : 'picture';
+    return '<button type="button" class="media" data-act="' + act + '"' + attrs + ' aria-label="' + esc(name) + '" data-name="' + esc(name) + '" data-what="' + esc(what || '') + '" data-kind="' + kind + '" aria-busy="true" aria-describedby="' + id + '">'
+      + '<span class="wait" id="' + id + '">Loading ' + kind + '…</span>';
+  };
   const tile = (c, o) => {
     const s = get(c.key), on = s.picks.includes(o.id);
     const note = own(s.notes, o.id) || '';
@@ -666,10 +675,10 @@
     const wide = o.type === 'text' ? '' : c.options.length === 1 ? ' solo' : o.w / o.h > 1.25 ? ' wide' : '';
     const body = o.type === 'text'
       ? '<div class="txt">' + esc(o.text) + '<span class="tick">' + ICON.tick + '</span></div>'
-      : '<button type="button" class="media" data-act="open" aria-haspopup="dialog" style="--ar:' + o.w + '/' + o.h + '" aria-label="Open ' + esc(o.label || 'this') + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(o.dur) + ')' : '') + '">'
+      : mediaBtn('open', ' aria-haspopup="dialog" style="--ar:' + o.w + '/' + o.h + '"', 'Open ' + (o.label || 'this') + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(o.dur) + ')' : ''), o.label, o.type === 'video')
         + (o.type === 'video'
           ? '<video muted loop playsinline preload="metadata" poster="' + esc(o.poster) + '" src="' + esc(o.src) + '"></video><span class="dur">' + ICON.play + fmtDur(o.dur) + '</span>'
-          : '<span class="wait">Loading picture…</span><img loading="lazy" decoding="async" src="' + esc(o.src) + '" alt="' + esc(o.label) + '">')
+          : '<img loading="lazy" decoding="async" src="' + esc(o.src) + '" alt="' + esc(o.label) + '">')
         + '<span class="tick">' + ICON.tick + '</span></button>';
     return '<figure class="tile' + wide + (o.type === 'text' ? ' text' : '') + '" data-item="' + esc(c.key) + '" data-opt="' + esc(o.id) + '"' + (on ? ' data-picked' : '') + (wide === ' solo' && o.h ? ' style="--solo-ar:' + (o.w / o.h).toFixed(3) + '"' : '') + '>'
       + body
@@ -1501,6 +1510,8 @@
       const row = $('#view-work .w[data-id="' + CSS.escape(id) + '"] ' + (act === 'work-open' ? '.w-title' : '.w-fold')); if (row) { if (act === 'work-open') row.tabIndex = -1; row.focus({ preventScroll: act === 'work-open' }); }
       return;
     }
+    if ((act === 'open' || act === 'open-work') && b.hasAttribute('data-failed')) return retryMedia(b);
+    if (act === 'media-retry') return retryMedia(b.closest('.frame'));
     if (act === 'open-work') return openViewer('', b.dataset.opt, b, showOf(workItems().find(x => x.id === b.closest('.w').dataset.id)));
     if (act === 'open' && tileEl) return openViewer(key, tileEl.dataset.opt, b);
     if (act === 'pick' && tileEl) return pick(key, tileEl.dataset.opt);
@@ -2952,6 +2963,7 @@
 
   // ---------- viewer ----------
   const lb = $('#viewer'), stage = $('.lb-stage', lb), frame = $('.frame', lb);
+  frame.tabIndex = -1;        // holds the keyboard while a still or film is tried again (retryMedia)
   const lbTitle = $('.lb-title b', lb), lbCount = $('.lb-title span', lb), lbPick = $('#lb-pick'), lbNote = $('#lb-note'), lbVid = $('.lb-vid', lb);
   const playBtn = $('#lb-play'), scrub = $('#lb-scrub'), timeEl = $('.lb-vid .t', lb);
   let cur = null, opener = null, z = { s: 1, x: 0, y: 0 }, mediaEl = null, raf = 0, held = null;
@@ -2992,6 +3004,7 @@
       ? '<video src="' + esc(o.src) + '" poster="' + esc(o.poster) + '" playsinline muted loop></video>'
       : '<img src="' + esc(o.src) + '" alt="' + esc(o.label) + '" draggable="false">';
     mediaEl = frame.firstElementChild; held = null;
+    mediaClear(frame); frame.removeAttribute('data-ready'); frame.dataset.kind = o.type === 'video' ? 'film' : 'picture'; frame.dataset.what = o.label || '';
     lbTitle.textContent = (o.label || c.title);
     lbCount.textContent = c.title + (list.length > 1 ? ' · ' + (i + 1) + ' of ' + list.length : '');
     $('.lb-nav.prev', lb).hidden = $('.lb-nav.next', lb).hidden = list.length < 2;
@@ -3121,7 +3134,7 @@
   const mid = (a, b) => { const r = stage.getBoundingClientRect(); return { x: (a.x + b.x) / 2 - (r.left + r.width / 2), y: (a.y + b.y) / 2 - (r.top + r.height / 2) }; };
   stage.addEventListener('pointerdown', ev => {
     lastType = ev.pointerType;
-    if (ev.target.closest('.lb-nav')) return;
+    if (ev.target.closest('button')) return;      // the arrows and Try again keep their own press (capture would take it)
     stage.setPointerCapture(ev.pointerId); ptrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: z.s, x: z.x, y: z.y, m: mid(a, b) }; drag = swipe = null; }
     else if (z.s > 1.01) { drag = { x: ev.clientX - z.x, y: ev.clientY - z.y }; stage.classList.add('dragging'); }
@@ -3349,8 +3362,8 @@
     // Before and after stand side by side at one size; a film shows its poster and loads only when opened.
     const sw = showOf(x), last = sw && sw.options[sw.options.length - 1];
     const shown = sw ? '<div class="w-show" role="group" aria-label="' + esc(sw.options.map(o => o.label).join(' and ')) + '" style="--ar:' + last.w + '/' + last.h + ';--arn:' + (last.w / last.h).toFixed(3) + '">'
-      + sw.options.map(o => '<figure><button type="button" class="media" data-act="open-work" aria-haspopup="dialog" data-opt="' + o.id + '" aria-label="Open ' + o.id + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(num(o.dur) || 0) + ')' : '') + '">'
-        + '<span class="wait">Loading picture…</span><img loading="lazy" decoding="async" src="' + esc(o.type === 'video' ? o.poster : o.src) + '" alt="">'
+      + sw.options.map(o => '<figure>' + mediaBtn('open-work', ' aria-haspopup="dialog" data-opt="' + o.id + '"', 'Open ' + o.id + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(num(o.dur) || 0) + ')' : ''), o.label, o.type === 'video')
+        + '<img loading="lazy" decoding="async" src="' + esc(o.type === 'video' ? o.poster : o.src) + '" alt="">'
         + (o.type === 'video' ? '<span class="dur">' + ICON.play + fmtDur(num(o.dur) || 0) + '</span>' : '') + '</button><figcaption class="cap">' + o.label + '</figcaption></figure>').join('') + '</div>' : '';
     const worked = min ? esc('Worked ' + fmtMin(min)) : '', h = hash(x.id), reopen = over && upd && Date.now() - upd > DAY;
     return '<li class="w" id="w-' + h + '" data-id="' + esc(x.id) + '" data-status="' + esc(x.status) + '">'
@@ -3663,14 +3676,53 @@
   // ---------- start ----------
   renderItems(); route(); renderLive();      // the first look's baseline waits for the page's marks (takeMarks)
   setTimeout(() => { if (!marksIn && !viewOnly) takeMarks(null); }, 8000);      // a db that never connects holds nothing up
-  // A picture says it's loading until it has, and says so in its frame if it can't, rather than leaving it blank.
-  document.addEventListener('load', ev => { const m = ev.target; if (m instanceof HTMLImageElement) m.closest('.media')?.setAttribute('data-ready', ''); }, true);
-  document.addEventListener('loadeddata', ev => { if (ev.target instanceof HTMLVideoElement) ev.target.closest('.media, #viewer .frame')?.querySelector('.fail')?.remove(); }, true);
-  document.addEventListener('error', ev => {
-    const m = ev.target, film = m instanceof HTMLVideoElement; if (!film && !(m instanceof HTMLImageElement)) return;
-    const box = m.closest('.media, #viewer .frame'); if (!box) return;
-    box.setAttribute('data-ready', ''); if (!box.querySelector('.fail')) box.insertAdjacentHTML('beforeend', '<span class="fail">Couldn’t load this ' + (film ? 'film' : 'picture') + '</span>');
-  }, true);
+  // A still or film says it's loading until it has (mediaBtn), and says so in its place if it can't, rather than leaving
+  // it blank: Couldn't load in its name, said once out loud, with Try again right there. A tile's own button tries again
+  // (it would open nothing full screen); full screen has a Try again button of its own. Tried again, it says how it went.
+  const mediaBox = m => m.closest('.media, #viewer .frame');
+  const mediaClear = box => { for (const a of ['aria-busy', 'aria-describedby', 'data-failed', 'data-retry']) box.removeAttribute(a); };
+  const mediaReady = m => {
+    const box = mediaBox(m); if (!box || (box.hasAttribute('data-ready') && !box.hasAttribute('data-failed'))) return;
+    const again = box.hasAttribute('data-retry');
+    mediaClear(box); box.setAttribute('data-ready', ''); box.querySelector('.fail')?.remove();
+    if (box.dataset.name) box.setAttribute('aria-label', box.dataset.name);
+    if (again) say((box.dataset.what || 'The ' + (box.dataset.kind || 'picture')) + ' loaded.');
+  };
+  // A still or film says it couldn't load once in each place it stands, a card's tile or a Work row's picture (so a row
+  // drawn again doesn't say it again), and full screen each time it shows one; again whenever the reviewer tries it
+  // again. Several at once are said in one sentence.
+  const failSaid = new Set(); let failQ = [], failT = 0;
+  const mediaFailed = m => {
+    const box = mediaBox(m); if (!box) return;
+    const kind = box.dataset.kind || (m instanceof HTMLVideoElement ? 'film' : 'picture'), what = box.dataset.what || '', tile = box.classList.contains('media');
+    const again = box.hasAttribute('data-retry'), focused = box.contains(document.activeElement), words = 'Couldn’t load this ' + kind;
+    mediaClear(box); box.setAttribute('data-ready', ''); box.setAttribute('data-failed', '');
+    if (!box.querySelector('.fail')) box.insertAdjacentHTML('beforeend', '<span class="fail"><span>' + words + '</span>' + (tile ? '<span class="btn small">' : '<button type="button" class="lb-btn lb-retry" data-act="media-retry">')
+      + ic('repeat') + '<span>Try again</span>' + (tile ? '</span>' : '</button>') + '</span>');
+    if (tile) { box.setAttribute('aria-label', words + (what ? ': ' + what : '') + '. Try again'); box.removeAttribute('aria-haspopup'); }      // it tries again rather than opening the viewer
+    else if (focused) $('.fail button', box)?.focus();
+    const place = box.closest('.tile, .w'), at = (place ? (place.dataset.item || place.dataset.id) + '/' + (box.dataset.opt || place.dataset.opt) + ' ' : '') + (m.currentSrc || m.getAttribute('src') || '');
+    if (tile && !again && failSaid.has(at)) return;
+    if (tile) failSaid.add(at);
+    failQ.push(words + (what ? ': ' + what : ''));
+    clearTimeout(failT); failT = setTimeout(() => { say(failQ.length === 1 ? failQ[0] + '.' : 'Couldn’t load ' + failQ.length + ' pictures or films.'); failQ = []; }, 300);
+  };
+  // In place: the same still or film is fetched afresh, a still as a new element (Safari doesn't fetch the same src again
+  // for the one that failed), which full screen then pans and zooms; a film on its card plays again if it's the one on
+  // screen. Full screen, the keyboard waits on the frame meanwhile.
+  const retryMedia = box => {
+    const m = box && box.querySelector('img, video'); if (!m) return;
+    const tile = box.classList.contains('media'), wait = $('.wait', box);
+    if (!tile && box.contains(document.activeElement)) box.focus({ preventScroll: true });
+    mediaClear(box); box.removeAttribute('data-ready'); box.setAttribute('data-retry', ''); box.querySelector('.fail')?.remove();
+    if (tile) { box.setAttribute('aria-busy', 'true'); if (wait) box.setAttribute('aria-describedby', wait.id); box.setAttribute('aria-label', box.dataset.name || ''); box.setAttribute('aria-haspopup', 'dialog'); }
+    // Full screen, a film tried again plays as one that opened does, unless Reduce Motion holds it (show).
+    if (m instanceof HTMLVideoElement) { m.load(); if (tile) playOne(); else if (m === mediaEl) { if (reduce.matches) held = m; else m.play().catch(() => {}); } }
+    else { const n = m.cloneNode(); m.replaceWith(n); if (m === mediaEl) mediaEl = n; }
+  };
+  document.addEventListener('load', ev => { if (ev.target instanceof HTMLImageElement) mediaReady(ev.target); }, true);
+  for (const e of ['loadedmetadata', 'loadeddata']) document.addEventListener(e, ev => { if (ev.target instanceof HTMLVideoElement) mediaReady(ev.target); }, true);
+  document.addEventListener('error', ev => { const m = ev.target; if (m instanceof HTMLVideoElement || m instanceof HTMLImageElement) mediaFailed(m); }, true);
   // Glyphs move once the saved answers have settled in, so the page doesn't animate what it only now learned.
   const settle = () => setTimeout(() => { glyphsMove = true; }, 300);
   // One card's answers as they stand, in place: nothing is drawn again, so the field being typed in keeps its caret, a
