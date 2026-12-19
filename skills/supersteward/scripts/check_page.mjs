@@ -2028,11 +2028,14 @@ async function check() {
     if (full && cards.length) {
       // Send never covers a decision's controls: each one the keyboard reaches stops above it, and at the very end of
       // the page the last one clears it (Review pads its end by Send's height; anything scrolled to stops above Send).
+      // Each is measured where it comes to rest: Safari's engine scrolls a focused text field into view a frame after
+      // Tab returns, so measuring at once caught it mid-way (still behind Send, though it then stops above it).
       await p.goto(base + '/#review'); await p.reload(); await p.waitForTimeout(900);
       const covered = [];
       let reached = 0;
       for (let i = 0; i < 90; i++) {
         await p.keyboard.press('Tab');
+        await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
         const r = await p.evaluate(() => {
           const a = document.activeElement, bar = document.querySelector('#sendbar');
           if (!a || !a.closest('#view-review') || bar.hidden) return null;
