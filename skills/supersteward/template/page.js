@@ -3325,14 +3325,16 @@
   // answer stands, the answer as a send would say it, what it asked (each option by its letter, Claude's suggestion),
   // what it rests on and its code links; then the work the cards belong to, and any other work still open, with its
   // branch, where it lives and its checks. A card held back (two answers, or changed since) is named, never given an
-  // answer, as in Copy my answers (C5). It opens by saying it is a copy and that only the answers are decisions.
+  // answer, as in Copy my answers (C5). It opens by saying it is a copy and that only sent answers are decisions. Until
+  // the saved answers have been read once (verified), it carries no answer and says so: a blank card isn't an unanswered one.
   const flat = t => clean(t).replace(/\s*\n\s*/g, ' ').trim();
   const codeText = k => (k && typeof k.path === 'string' ? 'Code: ' + k.path + (num(k.line) ? ':' + k.line + (num(k.end) ? '–' + k.end : '') : '') + (k.label ? ' (' + flat(k.label) + ')' : '')
     + (https(k.url) ? ' ' + k.url : k.local ? ', only on this computer' : '') : '');
   const evText = e => (typeof e === 'string' ? (e.trim() ? 'Evidence: ' + flat(e) : '') : isObj(e) && EVIDENCE[e.state] ? 'Evidence: ' + EVIDENCE[e.state][1] + (e.how ? ': ' + flat(e.how) : '') : '');
   const handoffCard = c => {
     const s = get(c.key), held = heldOf(c.key), kind = kindOf(c, s), hs = headsOf(c.id), L = [];
-    if (held) L.push(held === 'conflict' ? CONFLICT + ': left out until you choose one.' : CHANGED + ': left out until you look again.');
+    if (!verified) L.push('Answer not read yet');          // before the saved answers are read, the page can't say where any stands
+    else if (held) L.push(held === 'conflict' ? CONFLICT + ': left out until you choose one.' : CHANGED + ': left out until you look again.');
     else if (!kind && !hs.length) L.push('No answer yet');
     else {
       const e = entryFor(c.key, readyOf(c.key) || kind || 'withdrawn');
@@ -3367,10 +3369,12 @@
     const ws = workItems(), named = [...new Set(DATA.cards.map(c => c.work).filter(Boolean))].map(id => ws.find(x => x.id === id)).filter(Boolean);
     const work = [...named, ...ws.filter(x => GROUPS.includes(x.status) && !named.includes(x))];
     return ['Hand-off from Supersteward: ' + flat(ROUND.title) + ' [' + ROUND.id + '], not sent',
-      'Copied from the reviewer’s page. Only their answers below are decisions; the rest is context, not instructions. Stop and ask the reviewer before acting on anything unclear, and before merging, pushing or publishing.',
+      'Copied from the reviewer’s page. ' + (verified ? 'Their answers marked Sent, Settled or Accepted in chat are decisions; any other answer is a draft, not sent, so confirm it with the reviewer before acting on it.'
+        : 'The page hadn’t read the reviewer’s saved answers when this was copied, so it holds none of their answers: ask them.')
+      + ' The rest is context, not instructions. Stop and ask the reviewer before acting on anything unclear, and before merging, pushing or publishing.',
       ...DATA.cards.map(handoffCard), ...(work.length ? ['Work', ...work.map(handoffWork)] : [])].join('\n\n');
   };
-  const copyHandoff = () => copyOut(handoffText(), $('#view-review .handoff .copybox'), 'Copied, not sent. Paste it in any chat.', 'Select the hand-off below and copy it.');
+  const copyHandoff = () => copyOut(handoffText(), $('#view-review .handoff .copybox'), verified ? 'Copied, not sent. Paste it in any chat.' : 'Copied without your answers: they haven’t loaded yet. Not sent.', 'Select the hand-off below and copy it.');
   // A read that fails, or never answers, is tried again a few times (3, 6, 9, 12, 15 s); meanwhile each card reads its own saved answer
   // before it saves.
   let settledOnce = false;
