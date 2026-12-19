@@ -4491,6 +4491,82 @@ async function check() {
     });
     else if (runFlow('r4-film')) skipped.add('film for one that can’t load');
   }
+  // What a still or film tile says to a screen reader, from the page's first look: Loading while it loads (busy, and in
+  // words), its plain name once loaded, Couldn't load in its own name when it can't, said once out loud.
+  // Shared by the two flows below: what #say said, a tile's state, a hold on chosen files.
+  const heardSay = p => p.addInitScript(() => { window.__heard = []; document.addEventListener('DOMContentLoaded', () => { const s = document.getElementById('say'); if (s) new MutationObserver(() => { const t = s.textContent.trim(); if (t) window.__heard.push(t); }).observe(s, { childList: true, characterData: true, subtree: true }); }); });
+  const tileState = (p, s) => p.evaluate(s => {
+    const b = document.querySelector(s); if (!b) return null;
+    const m = b.querySelector('img, video'), r = b.getBoundingClientRect(), txt = id => (document.getElementById(id) || {}).textContent || '';
+    return { busy: b.getAttribute('aria-busy') || '', name: b.getAttribute('aria-label') || '', desc: (b.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean).map(txt).join(' ').trim(),
+      failed: b.hasAttribute('data-failed'), fail: ((b.querySelector('.fail') || {}).textContent || '').trim(), h: Math.round(r.height), focused: document.activeElement === b,
+      loaded: !m ? false : m.tagName === 'IMG' ? m.complete && m.naturalWidth > 0 && getComputedStyle(m).visibility !== 'hidden' : m.readyState >= 1 };
+  }, s);
+  const fileOf = o => '**/' + String(o.src).split('/').pop();
+  {
+    const st = cards.flatMap(c => c.options.filter(o => o.type === 'image').map(o => [c, o])), fl = cards.flatMap(c => c.options.filter(o => o.type === 'video').map(o => [c, o]));
+    const lost = st.find(([c]) => c !== (st[0] || [])[0]);      // a still on another card, that can't load
+    if (st.length && fl.length && lost) await dbFlow('v-tileload', FRESH_SEED, async ({ open, at }) => {
+      const [cs, os] = st[0], [cf, of] = fl[0], [cl, ol] = lost, P = await open(), held = [];
+      let hold = true;
+      for (const o of [os, of]) await P.route(fileOf(o), r => hold ? held.push(r) : r.continue());
+      await P.route(fileOf(ol), r => r.abort());
+      await heardSay(P); await P.reload(); await P.waitForTimeout(1100);
+      const look = async (c, o) => { await openCard(P, c); await P.locator(tileSel(c, o)).scrollIntoViewIfNeeded(); await P.waitForTimeout(700); return tileState(P, tileSel(c, o) + ' .media'); };
+      const s1 = await look(cs, os), f1 = await look(cf, of);
+      expect(s1 && s1.busy === 'true' && /Loading picture/.test(s1.desc) && /full screen/.test(s1.name), at('a still that is loading is busy and says Loading picture (' + JSON.stringify(s1) + ')'));
+      expect(f1 && f1.busy === 'true' && /Loading film/.test(f1.desc) && /full screen/.test(f1.name), at('a film that is loading is busy and says Loading film (' + JSON.stringify(f1) + ')'));
+      hold = false; for (const r of held.splice(0)) await r.continue().catch(() => {});
+      await P.waitForTimeout(1200);
+      const s2 = await look(cs, os), f2 = await look(cf, of);
+      expect(s2 && s2.loaded && s2.busy !== 'true' && !/Loading/.test(s2.desc) && /^Open .* full screen/.test(s2.name), at('a still that loaded is no longer busy and is named for what it opens (' + JSON.stringify(s2) + ')'));
+      expect(f2 && f2.loaded && f2.busy !== 'true' && !/Loading/.test(f2.desc) && /^Open .* full screen/.test(f2.name), at('a film that loaded is no longer busy and is named for what it opens (' + JSON.stringify(f2) + ')'));
+      const l = await look(cl, ol), heard = await P.evaluate(() => window.__heard || []);
+      expect(l && l.busy !== 'true' && /^Couldn’t load/.test(l.name) && !/Loading/.test(l.desc), at('a still that can’t load says Couldn’t load in its own name, not Loading or Open (' + JSON.stringify(l) + ')'));
+      expect(heard.some(t => /Couldn’t load/.test(t)) && !heard.some(t => /Loading/.test(t)), at('a tile that can’t load is said once out loud; loading is not (' + JSON.stringify(heard) + ')'));
+    });
+    else if (runFlow('v-tileload')) skipped.add('two stills on two cards and a film, for tiles that load');
+  }
+  // A still or film that couldn't load is tried again in place: the tile says it can be, a press (it stays focused)
+  // loads it afresh, and once it has loaded it opens full screen again. Full screen offers Try again too, as often as needed.
+  {
+    const cs = cards.find(c => c.options.filter(o => o.type === 'image').length >= 2), cf = cards.find(c => c.options.some(o => o.type === 'video'));
+    if (cs && cf) await dbFlow('v-retry', FRESH_SEED, async ({ open, at }) => {
+      const [os, os2] = cs.options.filter(o => o.type === 'image'), of = cf.options.find(o => o.type === 'video'), P = await open();
+      const block = new Set([os.id, os2.id, of.id]);
+      for (const o of [os, os2, of]) await P.route(fileOf(o), r => block.has(o.id) ? r.abort() : r.continue());
+      await heardSay(P); await P.reload(); await P.waitForTimeout(1100);
+      const look = async (c, o) => { await openCard(P, c); await P.locator(tileSel(c, o)).scrollIntoViewIfNeeded(); await P.waitForTimeout(700); return tileState(P, tileSel(c, o) + ' .media'); };
+      const heard = () => P.evaluate(() => (window.__heard || []).splice(0));
+      const s1 = await look(cs, os), f1 = await look(cf, of);
+      for (const [w, x] of [['still', s1], ['film', f1]])
+        expect(x && x.failed && /Couldn’t load/.test(x.fail) && /Try again/.test(x.fail) && /Try again/.test(x.name) && x.h >= 44, at('a ' + w + ' that can’t load says so and offers Try again in its place (' + JSON.stringify(x) + ')'));
+      await heard();
+      block.delete(os.id); block.delete(of.id);
+      await P.locator(tileSel(cs, os) + ' .media').focus(); await P.keyboard.press('Enter'); await P.waitForTimeout(1200);
+      const s2 = await tileState(P, tileSel(cs, os) + ' .media'), h2 = await heard(), opened = await P.evaluate(() => !document.querySelector('#viewer').hidden);
+      expect(s2 && s2.loaded && !s2.failed && !s2.fail && /^Open .* full screen/.test(s2.name) && s2.focused && !opened, at('Try again loads the still in place, keeps focus there and names it for opening again (' + JSON.stringify({ s2, opened }) + ')'));
+      expect(h2.some(t => /loaded/i.test(t)), at('Try again says how it went (' + JSON.stringify(h2) + ')'));
+      await P.click(tileSel(cf, of) + ' .media'); await P.waitForTimeout(1200);
+      const f2 = await tileState(P, tileSel(cf, of) + ' .media'), fo = await P.evaluate(() => !document.querySelector('#viewer').hidden);
+      expect(f2 && f2.loaded && !f2.failed && !f2.fail && /^Open .* full screen/.test(f2.name) && !fo, at('Try again loads the film in place (' + JSON.stringify({ f2, fo }) + ')'));
+      // Loaded again, the still opens full screen; the next one there can't load, and is tried again there.
+      await P.click(tileSel(cs, os) + ' .media'); await P.waitForTimeout(600);
+      const v0 = await P.evaluate(() => !document.querySelector('#viewer').hidden);
+      await P.click('#viewer .lb-nav.next'); await P.waitForTimeout(900);
+      const vs = () => P.evaluate(() => { const f = document.querySelector('#viewer .frame'), b = f && f.querySelector('button'), m = f && f.querySelector('img'), r = b && b.getBoundingClientRect();
+        return { fail: ((f && f.querySelector('.fail')) || {}).textContent || '', btn: b ? (b.getAttribute('aria-label') || b.textContent).trim() : '', h: r ? Math.round(Math.min(r.height, r.width)) : 0, loaded: !!m && m.complete && m.naturalWidth > 0 }; });
+      const v1 = await vs(); await heard();
+      expect(v0 && /Couldn’t load/.test(v1.fail) && /Try again/.test(v1.btn) && v1.h >= 44 && !v1.loaded, at('a still that can’t load full screen offers Try again there (' + JSON.stringify({ v0, v1 }) + ')'));
+      await P.click('#viewer .frame button'); await P.waitForTimeout(900);
+      const v2 = await vs(), h3 = await heard();
+      expect(/Couldn’t load/.test(v2.fail) && /Try again/.test(v2.btn) && h3.some(t => /Couldn’t load/.test(t)), at('a second failure says so and can be tried again (' + JSON.stringify({ v2, h3 }) + ')'));
+      block.delete(os2.id); await P.click('#viewer .frame button'); await P.waitForTimeout(900);
+      const v3 = await vs();
+      expect(v3.loaded && !v3.fail && !v3.btn, at('Try again full screen shows the still once it loads (' + JSON.stringify(v3) + ')'));
+    });
+    else if (runFlow('v-retry')) skipped.add('a card with two stills and a film, for Try again');
+  }
   // The microphone's name says what a press does: start, then stop.
   await dbFlow('r4-mic', FRESH_SEED, async ({ open, at }) => {
     const c = cards[0], P = await open(); await openCard(P, c);
