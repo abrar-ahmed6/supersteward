@@ -809,12 +809,15 @@
   addEventListener('hashchange', route);
   views.review.parentElement.addEventListener('animationend', ev => { if (ev.target.classList.contains('view')) ev.target.classList.remove('fade'); });
   // The tabs' pill sits under the tab shown and slides to the next (transform only: it moves, and scales from the old
-  // tab's width to the new one's). Placed again when the tabs change size (fonts loading, a count appearing).
+  // tab's width to the new one's). Placed again when the row or any tab changes size (fonts loading, a count changing:
+  // in a row at its widest, a tab can grow or shrink while the row keeps its size).
   const tabsEl = $('.tabs'), pill = $('.tabs .pill');
   let pillAt = null;
   // A row too narrow for every tab scrolls sideways; the tab shown is brought into it (the page itself never moves).
+  // Measured to the pixel's fraction (offsetLeft and offsetWidth round), so a ring 4 px wide is never cut by one.
   const showTab = a => {
-    const L = a.offsetLeft - 4, R = a.offsetLeft + a.offsetWidth + 4, at = tabsEl.scrollLeft, w = tabsEl.clientWidth;
+    const q = a.getBoundingClientRect(), x = tabsEl.getBoundingClientRect().left + tabsEl.clientLeft, at = tabsEl.scrollLeft, w = tabsEl.clientWidth;
+    const L = Math.floor(q.left - x + at - 4), R = Math.ceil(q.right - x + at + 4);
     const to = L < at ? L : R > at + w ? R - w : at;
     if (to !== at) tabsEl.scrollTo({ left: Math.max(0, to), behavior: reduce.matches ? 'auto' : 'smooth' });
   };
@@ -830,11 +833,15 @@
     pill.getBoundingClientRect();
     pill.style.transition = ''; pill.style.transform = 'translateX(' + x + 'px)';
   };
-  if (typeof ResizeObserver === 'function' && tabsEl) new ResizeObserver(() => placePill(false)).observe(tabsEl);
-  // The tabs stick to the top as the page scrolls (CSS); once they have, the band under them shows (data-stuck). The band
-  // reaches the screen's edges: the gaps beside the tabs' row are measured when its place or the window changes.
+  if (typeof ResizeObserver === 'function' && tabsEl) { const ro = new ResizeObserver(() => placePill(false)); ro.observe(tabsEl); $$('a', tabsEl).forEach(a => ro.observe(a)); }
+  // A tab the keyboard reaches is brought into the row whole, its focus ring too (4 px each side, as showTab leaves).
+  tabsEl?.addEventListener('focusin', ev => { const a = ev.target.closest('a'); if (a && tabsEl.scrollWidth > tabsEl.clientWidth) showTab(a); });
+  // The tabs stick to the top as the page scrolls (CSS, not on a short screen); once they have, the band under them shows
+  // (data-stuck). The band reaches the screen's edges: the gaps beside the tabs' row are measured when its place or the
+  // window changes.
   let stuckAt = 0, stickTop = null;
-  const stick = () => { stuckAt = 0; if (!navEl) return; if (stickTop === null) stickTop = parseFloat(getComputedStyle(navEl).top) || 0;
+  const stick = () => { stuckAt = 0; if (!navEl) return;
+    if (stickTop === null) { const cs = getComputedStyle(navEl); stickTop = cs.position === 'sticky' ? parseFloat(cs.top) || 0 : NaN; }
     navEl.toggleAttribute('data-stuck', scrollY > 0 && navEl.getBoundingClientRect().top <= stickTop + 0.5); };
   const bandEdges = () => { if (!navEl) return; const r = navEl.getBoundingClientRect(), w = document.documentElement.clientWidth;
     navEl.style.setProperty('--nav-l', Math.max(0, r.left) + 'px'); navEl.style.setProperty('--nav-r', Math.max(0, w - r.right) + 'px'); };

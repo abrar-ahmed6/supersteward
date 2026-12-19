@@ -145,6 +145,9 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 .nav{position:sticky;top:env(safe-area-inset-top,0px);z-index:15;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin:16px 0;padding:8px 0}
 .nav::before{content:"";position:absolute;z-index:-1;top:calc(-1 * env(safe-area-inset-top,0px));bottom:0;left:calc(-1 * var(--nav-l,0px));right:calc(-1 * var(--nav-r,0px));background:var(--page);box-shadow:0 1px 0 var(--line),0 4px 12px light-dark(rgba(0,0,0,.06),rgba(0,0,0,.32));opacity:0;transition:opacity .2s var(--ease)}
 .nav[data-stuck]::before{opacity:1}
+/* On a short screen (a phone on its side, a window zoomed in a lot) the tabs and Send's bar would cover much of it: there
+   the tabs scroll away with the page, and nothing scrolled to keeps room for them. */
+@media (max-height:480px){:root{--nav-h:0px}.nav{position:relative;top:auto}}
 /* The tabs: a segmented control whose pill slides to the tab you pick (transform only). Each tab keeps its whole label;
    on a narrow phone they draw closer (8 px sides at 380 px and less, no icons at 340 and less), and where they still
    can't all fit the row scrolls sideways, with no scrollbar, and brings the tab shown into view. */
@@ -683,6 +686,7 @@ body:has(#sendbar[hidden]) .skip,body:has(#send[hidden]) .skip{display:none}
 @media (forced-colors:active){
   .btn,.send,.tabs .pill{border:1px solid ButtonText}
   .sendbar .inner,.whatgoes,.toast,.skip{border:1px solid CanvasText}
+  .nav[data-stuck]::before{border-bottom:1px solid CanvasText}
   .btn[aria-checked=true],.btn.opt[aria-checked=true],.btn.opt[aria-pressed=true]{forced-color-adjust:none;background:Highlight;color:HighlightText;border-color:Highlight;box-shadow:none}
   .btn[aria-checked=true] *,.btn.opt[aria-pressed=true] *{forced-color-adjust:none;color:HighlightText}
   .opt[aria-checked=true] > .key,.tile[data-picked] .cap .key{forced-color-adjust:none;background:HighlightText;color:Highlight}
