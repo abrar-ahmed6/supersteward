@@ -14,7 +14,8 @@
 // page's symbols, isn't hidden from screen readers or stands without words, a state shown with two glyphs or the wrong
 // colour (cards through Draft, Sent, Settled, Later and Changed since you answered; work rows and groups; the top line), Claude's words that
 // don't render as Markdown or that render anything unsafe (tags, script, a link other than https), the reviewer's notes
-// formatted, a missing card, a saved note cut short, or a broken
+// formatted, a missing card, a saved note cut short, decision text cut off (titles, captions, choices, folded rows, the
+// rail, the viewer's title: whole at any width, never "…"), or a broken
 // flow: picking (one, many, choices, wordings; a radio group with one Tab stop and arrow keys, or a group of
 // checkboxes, by keyboard too, named by the option and never by its state, a second tap clearing it, nothing chosen
 // for the reviewer and no accept-all), None of these and Decide later (with Undo, under Claude's pick, beside the
@@ -3416,6 +3417,100 @@ async function check() {
     await P.click('#view-review .history details.round:first-of-type summary'); await P.waitForTimeout(200);
     const opened = await P.evaluate(() => [...document.querySelectorAll('#view-review .history details.round')][0].querySelectorAll('.r-cards li').length ? [...[...document.querySelectorAll('#view-review .history details.round')][0].querySelectorAll('.r-cards li')].map(li => li.textContent.replace(/\s+/g, ' ').trim()) : []);
     expect(opened.length === first.cards.length && first.cards.every((c, i) => opened[i].includes(c.title) && opened[i].includes(c.outcome)), at('opened, a round lists each of its cards with what was decided (' + JSON.stringify(opened) + ')'));
+  });
+  // Decision text is never cut off. Every card's title, its options' captions and choices, Claude's words, the code it
+  // points to, a folded card's title and answer, an earlier round's row, the rail's titles and the viewer's title show
+  // in full at any width, a long name from the code breaking to fit: no "…", no clamp, no sideways scroll, nothing past
+  // the screen's edge. Each text's laid-out lines are measured against every box above it that would clip them (an
+  // ellipsis or a clamp clips where the words run past their own box) and against the screen; a box that scrolls up and
+  // down is reachable, so the walk stops there; words only for screen readers are left out.
+  const cutIn = (p, roots) => p.evaluate(rs => {
+    const out = [], hides = v => v !== 'visible', scrolls = v => v === 'auto' || v === 'scroll';
+    for (const root of rs.flatMap(s => [...document.querySelectorAll(s)])) {
+      const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n = tw.nextNode(); n; n = tw.nextNode()) {
+        const el = n.parentElement;
+        if (!n.textContent.trim() || !el || el.closest('.vh, textarea, script, style') || getComputedStyle(el).visibility !== 'visible') continue;
+        const r = document.createRange(); r.selectNodeContents(n);
+        const lines = [...r.getClientRects()].filter(q => q.width > 0.5 && q.height > 0.5);
+        if (!lines.length) continue;
+        let how = '';
+        for (let a = el; a && a !== document.documentElement && !how; a = a.parentElement) {
+          const s = getComputedStyle(a);
+          if (s.display === 'inline' || s.display === 'contents') continue;      // overflow doesn't apply to them
+          const b = a.getBoundingClientRect(), L = b.left + a.clientLeft, T = b.top + a.clientTop, R = L + a.clientWidth, B = T + a.clientHeight;
+          if (hides(s.overflowX) && (lines.some(q => q.left < L - 1 || q.right > R + 1) || (a === el && a.scrollWidth > a.clientWidth + 1))) how = scrolls(s.overflowX) ? 'needs a sideways scroll' : 'cut at the side';
+          else if (hides(s.overflowY) && !scrolls(s.overflowY) && (lines.some(q => q.top < T - 1 || q.bottom > B + 1) || (a === el && a.scrollHeight > a.clientHeight + 1))) how = 'cut at the foot';
+          if (scrolls(s.overflowY) || s.position === 'fixed') break;
+        }
+        if (!how && lines.some(q => q.left < -1 || q.right > innerWidth + 1)) how = 'past the screen’s edge';
+        if (how) out.push(el.tagName.toLowerCase() + (typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).join('.') : '') + ' “' + n.textContent.trim().slice(0, 28) + '” ' + how);
+      }
+    }
+    return [...new Set(out)];
+  }, roots);
+  await dbFlow('x-wrap', FRESH_SEED, async ({ open, serve, at }) => {
+    const WORD = 'CardListArrivalAnimationController', MORE = ' when the list is long, the window narrow and the words run on well past one line';
+    let data; const d = scratchCopy();
+    try {
+      for (const h of DATA.history || []) {
+        const f = join(d, 'rounds', h.id + '-answered.json'); if (!existsSync(f)) continue;
+        const r = JSON.parse(readFileSync(f, 'utf8')); r.title = (r.title || h.id) + ', with a name long enough to need a second line on a phone'; writeFileSync(f, JSON.stringify(r, null, 1));
+      }
+      data = rebuildIn(d, r => r.cards.forEach((c, i) => {
+        c.title = c.title.replace(/[.?]$/, '') + MORE + (i ? '' : ' in ' + WORD);
+        for (const [j, o] of (c.options || []).entries()) if (o.label) o.label += ', a caption long enough to need a second line' + (j ? '' : ' in ' + WORD);
+        if (Array.isArray(c.choices)) c.choices = c.choices.map(x => (typeof x === 'string' ? x + MORE : { ...x, label: x.label + MORE }));
+        if (c.code) c.code = [...c.code, { path: 'src/list/arrival/' + WORD + '/' + WORD + 'Spring.tsx', line: 120, label: 'Where the spring every new card rides in on is tuned' }];
+      }));
+    } catch (e) { return problems.push(at(String(e.message))); } finally { rmSync(d, { recursive: true, force: true }); }
+    serve(data);
+    const dc = data.cards, picked = new Map(), mine = dc.filter(c => pickable(c) && !c.approval);
+    if (!mine.length) return skipped.add('a card to answer for whole folded rows');
+    // One device answers every card (the first option, which carries the long name; two on a pick-any card) ...
+    const A = await open('', { width: 1280, height: 900 });
+    for (const c of mine) {
+      const xs = c.choices.length ? c.choices : c.options, want = c.mode === 'many' ? xs.slice(0, 2) : xs.slice(0, 1);
+      await openCard(A, c);
+      for (const x of want) { await pickIn(A, c, x); await A.waitForTimeout(80); }
+      picked.set(c.key, want.map(x => x.label || x.id));
+    }
+    await A.waitForTimeout(1500);
+    const say = (where, cut) => expect(!cut.length, at(where + ': no words are cut off or run past the screen (' + cut.slice(0, 8).join('; ') + (cut.length > 8 ? '; and ' + (cut.length - 8) + ' more' : '') + ')'));
+    // ... and others open on it, wide (with the rail) and on a narrow phone, where the answered cards start folded.
+    for (const vp of [{ width: 1280, height: 900 }, { width: 320, height: 640 }]) {
+      const P = await open('', vp), w = vp.width + ' px';
+      await P.waitForFunction(n => document.querySelectorAll('#view-review > .dec[data-folded]').length >= n, picked.size, { timeout: 6000 }).catch(() => {});
+      const rows = await P.evaluate(ks => ks.map(k => { const el = document.getElementById('item-' + k), rl = document.querySelector('#rail:not([hidden]) [data-key="' + CSS.escape(k) + '"] > span:not(.vh)');
+        return { k, folded: !!el && el.hasAttribute('data-folded'), t: el?.querySelector('.fold-t')?.textContent ?? '', a: el?.querySelector('.fold-a')?.textContent ?? '', rail: rl && rl.getClientRects().length ? rl.textContent : null }; }), [...picked.keys()]);
+      const whole = rows.filter(r => { const c = dc.find(x => x.key === r.k); return !r.folded || r.t !== c.title || !picked.get(r.k).every(l => r.a.includes(l)) || (vp.width >= 1100 && dc.length > 1 && r.rail !== c.title); });
+      expect(!whole.length, at(w + ': each answered card folds to its whole title and its whole answer' + (vp.width >= 1100 ? ', and the rail holds each whole title' : '') + (whole.length ? ' (' + JSON.stringify(whole.slice(0, 3)) + ')' : '')));
+      say(w + ', folded', await cutIn(P, ['#view-review', '#rail']));
+      await P.screenshot({ path: join(out, 'x-wrap-' + vp.width + '.png') }).catch(() => {});
+      if (vp.width >= 1100) continue;
+      if (await P.locator('#view-review .history details.round').count()) {
+        await P.evaluate(() => document.querySelectorAll('#view-review .history details.round').forEach(x => { x.open = true; })); await P.waitForTimeout(150);
+        say(w + ', earlier rounds open', await cutIn(P, ['#view-review .history']));
+      }
+      // Each card opened, with its Details open: the title, the options' captions, the choices, Claude's words, the code.
+      for (const c of dc) {
+        await openCard(P, c);
+        await P.evaluate(s => document.querySelectorAll(s + ' details').forEach(x => { x.open = true; }), sel(c)); await P.waitForTimeout(120);
+        const caps = await P.evaluate(s => [...document.querySelectorAll(s + ' .tile')].map(t => [t.dataset.opt, t.querySelector('.cap .label')?.textContent ?? '']), sel(c));
+        const short = caps.filter(([id, l]) => { const o = c.options.find(x => x.id === id); return o && o.label && l !== o.label; });
+        expect(!short.length, at(w + `, card ${c.id}: each option's caption is its whole label` + (short.length ? ' (' + JSON.stringify(short) + ')' : '')));
+        say(w + `, card ${c.id} open`, await cutIn(P, [sel(c)]));
+      }
+      await P.screenshot({ path: join(out, 'x-wrap-' + vp.width + '-open.png'), fullPage: true }).catch(() => {});
+      // The viewer's title is the option's whole label.
+      const mc = dc.find(c => c.options.some(o => o.type !== 'text')), mo = mc && mc.options.find(o => o.type !== 'text');
+      if (!mo) { skipped.add('a picture or film for the viewer’s whole title'); continue; }
+      await openCard(P, mc); await P.click(`${tileSel(mc, mo)} [data-act="open"]`); await P.waitForTimeout(400);
+      const lt = await P.evaluate(() => document.querySelector('#viewer .lb-title b')?.textContent ?? '');
+      expect(lt === mo.label, at(w + ': the viewer’s title is the option’s whole label (' + JSON.stringify(lt) + ')'));
+      say(w + ', viewer', await cutIn(P, ['#viewer']));
+      await P.keyboard.press('Escape'); await P.waitForTimeout(200);
+    }
   });
   // A card asked again (the same id as in an earlier round) shows what was said each time, oldest first, the reviewer's
   // words exactly as typed; a card asked for the first time shows none. Nothing is picked from it.
