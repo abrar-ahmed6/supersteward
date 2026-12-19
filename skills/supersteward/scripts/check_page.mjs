@@ -290,15 +290,18 @@ function runtime(seed, which, serve, opts) {
   window.__docs = c => [...coll(c).entries()].map(([id, v]) => [id, clone(v)]);
   if (opts.db) { let ver = sx('ver', {}); setInterval(() => { let v; try { v = sx('ver', {}); } catch (e) { return; } if (v !== ver) { ver = v; listeners.forEach(l => { if (heard(l)) setTimeout(() => l.next(run(l.c, l.q)), 5); }); } }, 120); }
   const caps = which === 'bare' ? { db, comments } : { db, comments, dictation, sample };
-  window.claude = Object.freeze({ use: async name => { await wait(5); return caps[name] ?? null; } });
+  // Each time the page asks the claude.ai runtime for a capability (__runtimeUses): on a host with its own adapter, never.
+  window.__runtimeUses = 0;
+  window.claude = Object.freeze({ use: async name => { window.__runtimeUses++; await wait(5); return caps[name] ?? null; } });
   // opts.host: a second host, as one that embeds the page would give it (references/hosts.md): an adapter at
   // window.superstewardHost with the page's own calls, written here over the flow's records without the runtime's shapes
   // (no collection, where, doc or onSnapshot), and found before the runtime, which stays as a decoy. Its posts are
   // logged with the rest, and each call it took is counted in __hostCalls. ?hostbroken=<call> leaves that call out of
-  // its store; ?hostv=<n> says another version of the contract.
+  // its store; ?hostv=<n> says another version of the contract; ?hostsync=1 answers every call at once, with a plain value
+  // and no promise (hosts.md lets a call do either). Its writes land in the flow's db and its log, as the runtime's do.
   if (opts.host && opts.db) {
-    const calls = window.__hostCalls = {};
-    const took = (k, f) => async (...a) => { calls[k] = (calls[k] || 0) + 1; await wait(5); return f(...a); };
+    const calls = window.__hostCalls = {}, now = qs.get('hostsync') === '1';
+    const took = (k, f) => (now ? (...a) => { calls[k] = (calls[k] || 0) + 1; return f(...a); } : async (...a) => { calls[k] = (calls[k] || 0) + 1; await wait(5); return f(...a); });
     const answers = () => coll('answers'), keep = d => (d === undefined || d === null ? null : clone(d));
     const stable = v => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(q => [q, x[q]])) : x));
     const set = (id, body) => { answers().set(id, clone(body)); notify('answers'); };
@@ -308,7 +311,7 @@ function runtime(seed, which, serve, opts) {
       answer: took('answer', id => keep(answers().get(id))),
       saveAnswer: took('saveAnswer', set), put: took('put', set),
       holds: took('holds', (id, body) => answers().has(id) && stable(answers().get(id)) === stable(body)),
-      remove: took('remove', id => { answers().delete(id); notify('answers'); }),
+      remove: took('remove', id => { answers().delete(id); notify('answers'); return answers().has(id) === false; }),
       leases: () => true,
       lease: took('lease', (round, holder, ttlMs) => !!sx('acquire', { c: 'answers', id: round + '--lease.send', holder: String(holder), ttl: Math.min(600000, Math.max(1000, +ttlMs || 30000)), data: { kind: 'lease', v: 3, round } }).acquired),
       seenMarks: took('seenMarks', () => keep(coll('seen').get('marks'))),
@@ -2542,15 +2545,40 @@ async function check() {
     expect(calls0.connect >= 1 && calls0.roundAnswers >= 1, at('the page finds the host’s adapter before the claude.ai runtime, and reads the answers through it (' + JSON.stringify(calls0) + ')'));
     const said = await wording(p);
     expect(!said.length, at('on another host nothing the page writes says Claude (' + JSON.stringify(said.slice(0, 6)) + ')'));
+    const w0 = (await log(p)).writes.length, saves0 = calls0.saveAnswer || 0;
     await pickIn(p, c, firstOf(c)); await p.waitForTimeout(1300);
     const label = await p.evaluate(() => (document.querySelector('#send') || {}).textContent || '');
+    const w1 = (await log(p)).writes.length, saves1 = await p.evaluate(() => (window.__hostCalls || {}).saveAnswer || 0);
     expect(!!doc('answers', c.key) && label.trim() === 'Send to Codex', at('a pick saves through the adapter, and Send names the host’s agent (' + JSON.stringify(label) + ')'));
+    // What the adapter saves is counted with every other write, so "saves nothing" below can fail.
+    expect(saves1 > saves0 && w1 > w0, at('a save through the adapter is counted in the flow’s writes (' + JSON.stringify({ saves: saves1 - saves0, writes: w1 - w0 }) + ')'));
     await p.locator(SEND).click({ timeout: 3000 }).catch(() => {}); await p.waitForTimeout(1600);
     const L = await log(p), rs = recs(), r = rs.find(x => x.complete), raw = r && doc('answers', DATA.round.id + '--send.' + r.sub);
     const fw = await foldWord(p, c), bar = await barText(p);
     await p.screenshot({ path: join(out, 'x-host-sent.png') }).catch(() => {});
     expect(L.sent.length === 1 && !!raw && raw.to === 'Codex' && /^Sent to Codex \d\d:\d\d$/.test(fw) && /^Sent to Codex \d\d:\d\d\.$/.test(bar),
       at('Send posts once through the adapter, the send record names where it went, and the receipts say so (' + JSON.stringify({ posts: L.sent.length, to: raw && raw.to, fw, bar }) + ')'));
+    // A folded row keeps room for the decision and its answer, whatever the receipt says: today's ("Sent to Codex 08:14"),
+    // an older day's, and the longest a host's name allows, at phone widths and on a desktop.
+    const fit = [];
+    if (!(await folded(p, c))) await p.locator(`${sel(c)} > .dec-body > .fold-up`).click({ timeout: 3000 }).catch(() => {});
+    for (const width of [320, 360, 390, 768, 1280]) {
+      await p.setViewportSize({ width, height: 844 }); await p.waitForTimeout(150);
+      fit.push(...await p.evaluate(([s, width]) => {
+        const b = document.querySelector(s + ' .fold button'), st = b && b.querySelector('.fold-s'), l = b && b.querySelector('.fold-l'), was = st ? st.textContent : '', out = [];
+        if (!st || !l) return [{ width, missing: true }];
+        for (const t of [was, 'Sent to Codex Dec 18, 08:14', 'Sent to ' + 'W'.repeat(40) + ' Dec 18, 08:14']) {
+          st.textContent = t;
+          const bs = getComputedStyle(b), inner = b.clientWidth - parseFloat(bs.paddingLeft) - parseFloat(bs.paddingRight) - parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--col'));
+          const B = b.getBoundingClientRect(), S = st.getBoundingClientRect(), share = l.getBoundingClientRect().width / inner;
+          const whole = st.scrollWidth <= st.clientWidth + 1 && S.left >= B.left - 0.5 && S.right <= B.right + 0.5;
+          if (share < 0.5 || !whole) out.push({ width, receipt: t.length > 40 ? t.slice(0, 12) + '…(' + t.length + ')' : t, title: Math.round(l.getBoundingClientRect().width), of: Math.round(inner), whole });
+        }
+        st.textContent = was; return out;
+      }, [sel(c), width]));
+    }
+    await p.setViewportSize({ width: 390, height: 844 });
+    expect(!fit.length, at('a folded row’s receipt leaves the decision at least half the row, and shows whole (' + JSON.stringify(fit.slice(0, 6)) + ')'));
     await p.reload(); await p.waitForTimeout(2000);
     const fw2 = await foldWord(p, c), said2 = await wording(p);
     expect(/^Sent to Codex \d\d:\d\d$/.test(fw2) && !said2.length, at('after a reload the receipt still names the host, and nothing says Claude (' + JSON.stringify([fw2, said2.slice(0, 4)]) + ')'));
@@ -2562,7 +2590,25 @@ async function check() {
       const d = cards.find(x => x !== c && pickable(x));
       if (d) { await pickIn(B, d, firstOf(d)).catch(() => {}); await B.waitForTimeout(1300); }
       const writes1 = (await log(B)).writes.length, sent = await B.evaluate(() => { const s = document.querySelector('#send'); return !!s && !s.hidden && s.getAttribute('aria-disabled') !== 'true'; });
-      expect(note.includes(word) && note.includes('Codex') && writes1 === writes0 && !sent, at('an adapter that breaks the contract (' + q + ') is named in a notice, saves nothing and can’t send (' + JSON.stringify({ note, writes: writes1 - writes0, sent }) + ')'));
+      const uses = await B.evaluate(() => window.__runtimeUses);
+      expect(note.includes(word) && note.includes('Codex') && writes1 === writes0 && !sent && uses === 0, at('an adapter that breaks the contract (' + q + ') is named in a notice, saves nothing, can’t send, and the claude.ai runtime goes unused (' + JSON.stringify({ note, writes: writes1 - writes0, sent, uses }) + ')'));
+    }
+    expect(await p.evaluate(() => window.__runtimeUses) === 0, at('on a host with its own adapter the page never asks the claude.ai runtime for anything'));
+    // An adapter whose calls answer at once (a plain value, no promise), as hosts.md allows: saves, the edit records a
+    // later save replaces, a reload, a send and its lease all work as with one that answers later.
+    const d2 = cards.find(x => x !== c && pickable(x));
+    if (d2) {
+      const S = await open('hostsync=1'); await S.waitForTimeout(1500);
+      await pickIn(S, d2, firstOf(d2)).catch(() => {}); await S.waitForTimeout(1300);
+      await fillNote(S, d2, 'Words that answer at once').catch(() => {}); await S.waitForTimeout(1300);
+      await S.fill(noteTa(d2), 'Words that answer at once, again').catch(() => {}); await S.waitForTimeout(1500);
+      const st = await S.locator(`${noteBox(d2)} .state`).textContent().catch(() => ''), removed = await S.evaluate(() => (window.__hostCalls || {}).remove || 0);
+      await S.locator(SEND).click({ timeout: 3000 }).catch(() => {}); await S.waitForTimeout(1600);
+      const bar = await barText(S);
+      await S.reload(); await S.waitForTimeout(2000);
+      const kept = await S.evaluate(s => (document.querySelector(s) || {}).value || '', noteTa(d2)).catch(() => ''), fw3 = await foldWord(S, d2), dd = doc('answers', d2.key);
+      expect(st === 'Saved' && removed >= 1 && /^Sent to Codex \d\d:\d\d\.$/.test(bar) && !!dd && dd.note === 'Words that answer at once, again' && (kept === dd.note || /^Sent to Codex \d\d:\d\d$/.test(fw3)),
+        at('an adapter whose calls return plain values saves, replaces its edit records, sends and loads again (' + JSON.stringify({ st, removed, bar, note: dd && dd.note, fw3 }) + ')'));
     }
   }, strip(DATA), { stub: { host: { name: 'Codex', agent: 'Codex', channel: 'the Codex thread' } } });
   // B1, B11: a send records the revision and hash of what was saved; a save that lands late never confirms a newer edit;
