@@ -3410,9 +3410,13 @@ async function check() {
     await openCard(P, mc);
     const how = await P.evaluate(() => [...document.querySelectorAll('[data-act="open"], [data-act="open-work"]')].filter(b => b.getAttribute('aria-haspopup') !== 'dialog').length);
     expect(how === 0, at('every picture and film says it opens a dialog (' + how + ' don’t)'));
-    // An Undo first, then the viewer opened over it.
+    // An Undo first, then the viewer opened over it. Every status line the page has (each live region of its own at the
+    // page's top level) is inside the viewer while it is open, so a modal dialog hides none of them.
+    const outletIds = await P.evaluate(() => [...document.querySelectorAll('body > [role="status"], body > [aria-live], body > [role="alert"]')].map(x => x.id));
     await P.click(`${sel(mc)} [data-act="verdict"][data-v="none"]`); await P.waitForTimeout(300);
     await P.click(`${tileSel(mc, list[0])} [data-act="open"]`); await P.waitForTimeout(400);
+    const left = await P.evaluate(ids => { const d = document.querySelector('#viewer'); return ids.filter(id => { const x = id && document.getElementById(id); return !x || !d.contains(x); }); }, outletIds);
+    expect(outletIds.length >= 3 && !left.length, at('open, the viewer holds every status line the page has (' + JSON.stringify({ outletIds, left }) + ')'));
     const named = () => P.evaluate(() => {
       const d = document.querySelector('#viewer'), text = a => (d.getAttribute(a) || '').split(/\s+/).filter(Boolean).map(id => document.getElementById(id)?.textContent.trim() || '').join(' ').trim();
       return { role: d.getAttribute('role'), modal: d.getAttribute('aria-modal'), label: d.getAttribute('aria-label'), name: text('aria-labelledby'), desc: text('aria-describedby'),
@@ -3445,12 +3449,18 @@ async function check() {
       expect(await noneBtn.getAttribute('aria-pressed') === 'false' && u.inside && u.said.includes('None of these taken back.'), at('Undo in the viewer takes None of these back, says so there, and keeps focus in the viewer (' + JSON.stringify(u) + ')'));
     }
     await P.click('#lb-close'); await P.waitForTimeout(300);
-    const outside = () => P.evaluate(() => { const d = document.querySelector('#viewer'), t = document.querySelector('#toast'); return !d.contains(t) && !d.contains(document.getElementById('say')) && !!t.parentElement && !!document.getElementById('say')?.parentElement; });
+    const outside = () => P.evaluate(ids => { const d = document.querySelector('#viewer'); return ids.every(id => { const x = id && document.getElementById(id); return !!x && !!x.parentElement && !d.contains(x); }); }, outletIds);
     expect(await outside(), at('closed, the page’s status line and toast are back on the page'));
-    // An Undo still running when the viewer closes is still there, and still works.
-    await P.click(`${sel(mc)} [data-act="verdict"][data-v="none"]`); await P.waitForTimeout(300);
+    // An Undo still running when the viewer closes is still there, and still works. Its ring keeps draining through
+    // the viewer opening and closing: it never starts again from full while Undo's time runs on.
+    const ring = () => P.evaluate(() => { const a = document.getAnimations().find(x => x.animationName === 'drain' && x.playState === 'running'); return a ? +a.effect.getComputedTiming().progress.toFixed(3) : null; });
+    await P.click(`${sel(mc)} [data-act="verdict"][data-v="none"]`); await P.waitForTimeout(1500);
+    const g0 = await ring();
     await P.click(`${tileSel(mc, list[0])} [data-act="open"]`); await P.waitForTimeout(300);
+    const g1 = await ring();
     await P.click('#lb-close'); await P.waitForTimeout(300);
+    const g2 = await ring();
+    expect(g0 > 0.1 && g1 >= g0 && g2 >= g1, at('Undo’s ring keeps draining as the viewer opens and closes over it (progress ' + JSON.stringify([g0, g1, g2]) + ')'));
     const on = await P.evaluate(() => document.querySelector('#toast').classList.contains('on'));
     expect(await outside() && on, at('closed, a toast still running is back on the page with its Undo'));
     await P.click('#toast .toast-act', { timeout: 3000 }).catch(() => {}); await P.waitForTimeout(400);
@@ -3492,6 +3502,16 @@ async function check() {
     expect(b.scrub.w >= 200, at('at 320 px the scrubber is wide enough to seek with (' + b.scrub.w + ' px)'));
     const f2 = await fit(P);
     expect(f2.cut <= 1 && f2.h > 120, at('at 320 px the film still fits, nothing of it cut off (' + JSON.stringify(f2) + ')'));
+    // A phone turned on its side is wide enough for the scrubber beside play: it keeps its row, so the film, which the
+    // reviewer turned the phone to see bigger, keeps the height (at least 35% of the screen's), whole and clear.
+    for (const [w, h] of [[844, 390], [667, 375]]) {
+      await P.setViewportSize({ width: w, height: h }); await P.waitForTimeout(300);
+      const c = await look(P), f = await fit(P), play = c.ctl.find(x => x.n === 'Play' || x.n === 'Pause');
+      if (w === 844) await P.screenshot({ path: join(out, 'x-lb-touch-landscape.png') });
+      const row = !!play && c.scrub.t < play.b && c.scrub.b > play.t;
+      const bad = c.ctl.filter(x => x.l < -0.5 || x.r > c.vw + 0.5 || x.h < 44 || x.w < 44).map(x => x.n + ' ' + x.w + 'x' + x.h);
+      expect(row && f.cut <= 1 && f.h >= 0.35 * h && !bad.length && !c.over.length, at('at ' + w + 'x' + h + ' the scrubber shares play’s row and the film keeps its height, whole, every control 44 px, on the screen and clear (' + JSON.stringify({ row, film: f, bad, over: c.over }) + ')'));
+    }
     const D = await open('', { width: 1280, height: 900 }); await showFilm(D);
     const d = await look(D);
     expect(d.btn.length > 5 && d.btn.every(x => x.h === 40) && d.nav.every(x => x.w === 44 && x.h === 44), at('with a mouse the viewer keeps its compact buttons (' + JSON.stringify({ h: [...new Set(d.btn.map(x => x.h))], nav: d.nav.map(x => x.w) }) + ')'));
