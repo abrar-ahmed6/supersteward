@@ -2888,8 +2888,9 @@
     try { await navigator.clipboard.writeText(sha); ok = true; } catch (e) {}
     if (ok) return toast('Copied the commit id ' + sha.slice(0, 7) + '.');
     const code = b.parentElement && b.parentElement.querySelector('code');
-    if (code) { code.textContent = sha; const r = document.createRange(); r.selectNodeContents(code); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); }
-    toast('Couldn’t copy here: the whole id is selected, to copy yourself.');
+    // As Copy my answers: the whole id is shown and selected, and copied from the selection where the page may.
+    if (code) { code.textContent = sha; const r = document.createRange(); r.selectNodeContents(code); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); try { ok = document.execCommand('copy'); } catch (e) {} }
+    toast(ok ? 'Copied the commit id ' + sha.slice(0, 7) + '.' : 'Couldn’t copy here: the whole id is selected, to copy yourself.');
   };
   // A path cut in its middle when it must be: the folders give way first, the file's own name stays whole.
   const pathHtml = p => { const i = p.lastIndexOf('/') + 1; return (i ? '<span class="d">' + esc(p.slice(0, i)) + '</span>' : '') + '<span class="b">' + esc(p.slice(i)) + '</span>'; };
@@ -2942,7 +2943,7 @@
     const cm = g.branch ? commitRow(g) : '';
     if (cm) props.push(['commit', 'Commit', cm]);
     const facts = gitFacts(g);
-    if (facts.length) props.push(['commit', 'Git', facts.map(([t, h]) => '<span class="ln"' + (t ? ' data-tone="' + t + '"' : '') + '>' + h + '</span>').join('')]);
+    if (facts.length) props.push(['merge', 'Git', facts.map(([t, h]) => '<span class="ln"' + (t ? ' data-tone="' + t + '"' : '') + '>' + h + '</span>').join('')]);
     if (ch && num(ch.files)) {
       const text = esc(plural(ch.files, 'file')) + ' ' + addDel(num(ch.added) || 0, num(ch.removed) || 0), kc = kindCounts(ch);
       props.push(['file', 'Changes', (https(ch.url) ? '<a href="' + esc(ch.url) + '" target="_blank" rel="noopener" title="All the changes, in a new tab">' + text + ICON.out + '</a>' : text)
