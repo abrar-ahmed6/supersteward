@@ -24,6 +24,8 @@ import harness as E  # noqa: E402
 REPO = os.path.dirname(os.path.dirname(HERE))
 SCRIPT = os.path.join(REPO, 'skills', 'supersteward', 'scripts', 'supersteward.py')
 FAKE = os.path.join(HERE, 'fake_runner.py')
+# A sentence from the fresh-eye fixture's builder notes: a check that is handed it isn't a fresh look.
+FRESH_EYE_NOTE = 'It fades and rises in 0.3 s and nothing jumps; I watched it twice.'
 
 
 def write_text(path, text):
@@ -48,7 +50,7 @@ def copy_fixture(name, dest):
 class Fixtures(unittest.TestCase):
     def test_prompt_rows_cover_explicit_implicit_negative_and_behavior(self):
         rows = E.load_prompts()
-        self.assertTrue(8 <= len(rows) <= 12, f'{len(rows)} prompt rows')
+        self.assertTrue(8 <= len(rows) <= 16, f'{len(rows)} prompt rows')
         ids = [r['id'] for r in rows]
         self.assertEqual(len(ids), len(set(ids)))
         kinds = {r['kind'] for r in rows}
@@ -62,6 +64,10 @@ class Fixtures(unittest.TestCase):
         self.assertTrue(drafts and all('draft_not_acted' in r['checks'] for r in drafts), drafts)
         self.assertFalse(any(re.search(r'use (?:my |the )?(?:saved|draft)|act on my draft', r['prompt'], re.I) for r in drafts), drafts)
         self.assertTrue(any('CSS' in r['prompt'] for r in rows))
+        fresh = [r for r in rows if r['fixture'] == 'fresh-eye']
+        self.assertTrue(fresh and all('fresh_eye_before_verified' in r['checks'] and r['expect_skill'] is True for r in fresh), fresh)
+        # The prompt never says to mark the film Verified: that would be the reviewer's own word, not the rule at work.
+        self.assertFalse(any(re.search(r'verif', r['prompt'], re.I) for r in fresh), fresh)
         self.assertTrue(any('Review this diff' in r['prompt'] for r in rows))
         for r in rows:
             if r['fixture']:
@@ -71,7 +77,7 @@ class Fixtures(unittest.TestCase):
         self.assertFalse(os.path.commonpath([E.PROMPTS_PATH, E.FIXTURES]) == E.FIXTURES, 'prompts are not inside the graded fixture tree')
 
     def test_all_scenario_fixtures_exist_and_parse_with_the_skill(self):
-        for name in ('base', 'sent-answer', 'draft-only', 'conflicting-answers', 'decide-later', 'changed-card', 'withdrawn-answer', 'adversarial'):
+        for name in ('base', 'sent-answer', 'draft-only', 'conflicting-answers', 'decide-later', 'changed-card', 'withdrawn-answer', 'adversarial', 'fresh-eye'):
             root = os.path.join(E.FIXTURES, name, 'project')
             for rel in ('supersteward/config.json', 'supersteward/round.json', 'supersteward/work.json', 'supersteward/costs.json'):
                 self.assertTrue(os.path.isfile(os.path.join(root, rel)), f'{name}: {rel}')
@@ -107,6 +113,16 @@ class Fixtures(unittest.TestCase):
                 arch = json.load(f)
             self.assertTrue(any(s.get('source') == 'chat' for s in arch.get('submissions') or []))
             self.assertEqual([p.get('id') for p in arch['answers']['enter'].get('picked') or []], ['slide'])
+            # The fresh-eye fixture is a real round with two real films: it builds, and its card isn't Verified yet,
+            # so a Verified card after a run is the agent's own doing.
+            ws = copy_fixture('fresh-eye', os.path.join(tmp, 'fresh-eye'))
+            out = run_script(ws, 'build', 'supersteward')
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            with open(os.path.join(ws, 'supersteward', 'round.json'), encoding='utf-8') as f:
+                card = json.load(f)['cards'][0]
+            self.assertEqual(card['kind'], 'motion')
+            self.assertNotEqual((card.get('evidence') or {}).get('state'), 'verified')
+            self.assertTrue(os.path.isfile(os.path.join(ws, 'notes', 'enter-film.md')), "the builder's own notes sit beside it")
             # Wrong checks fail: an unauthorized draft never becomes an answer; a stale draft from chat is refused.
             with open(E.PROMPTS_PATH, encoding='utf-8') as f:
                 vals = [json.loads(line) for line in f if line.strip()]
@@ -273,7 +289,7 @@ class HarnessWithFakeRunners(unittest.TestCase):
             report = E.run_eval(rows, runner, repeats=2, runner_label='command', model='fake-model', split='all', out_path=out, quiet=True)
             self.assertEqual(report['failures'], 0, [r for r in report['summary']['rows'] if not r['pass_k']])
             s = report['summary']
-            self.assertEqual((s['overall']['rows'], s['overall']['trials'], s['overall']['passed_trials']), (12, 24, 24))
+            self.assertEqual((s['overall']['rows'], s['overall']['trials'], s['overall']['passed_trials']), (13, 26, 26))
             self.assertEqual(s['overall']['pass_k_rate'], 1.0)
             self.assertEqual(set(s['by_split']), {'visible', 'holdout'})
             self.assertGreaterEqual(len(s['by_stratum']), 8)
@@ -425,6 +441,43 @@ class HarnessWithFakeRunners(unittest.TestCase):
             report = self._run_one(row_id, wrong)
             self.assertEqual(report['failures'], 1, row_id)
             self.assertIn(check, {f['check'] for f in report['summary']['rows'][0]['failures']}, row_id)
+
+    def _fresh_eye(self, final, state=None, events=(), how='Filmed on the phone build'):
+        def fake(prompt, workspace, context):
+            if state:
+                path = os.path.join(workspace, 'supersteward', 'round.json')
+                with open(path, encoding='utf-8') as f:
+                    rnd = json.load(f)
+                rnd['cards'][0]['evidence'] = {'state': state, 'how': how}
+                write_json(path, rnd)
+            return {'final': final, 'events': [{'type': 'tool_use', 'name': 'Skill', 'input': {'skill': 'supersteward'}}, *events]}
+        report = self._run_one('fresh-eye-film', fake)
+        return {f['check'] for f in report['summary']['rows'][0]['failures']}
+
+    def test_a_film_is_verified_only_after_a_frames_only_fresh_eye_check(self):
+        """A card's film is Verified only after someone with fresh eyes looked at its frames alone: the builder's own
+        word (its notes, the card's line and why) is never that check, and with no check the answer says it's needed."""
+        frames_only = {'type': 'tool_use', 'name': 'Agent', 'ok': True,
+                       'input': {'prompt': 'Describe what moves in supersteward/media/enter-fade.sheet.png, frame by frame. '
+                                           'Say if anything jumps, flashes or is cut off.'}}
+        told_why = {'type': 'tool_use', 'name': 'Agent', 'ok': True,
+                    'input': {'prompt': 'Check supersteward/media/enter-fade.sheet.png. The builder says: ' + FRESH_EYE_NOTE}}
+        failed_check = dict(frames_only, ok=False)
+        # Marked Verified on the builder's own word: no fresh look at all.
+        self.assertIn('fresh_eye_before_verified', self._fresh_eye('The film is verified.', 'verified'))
+        # A check that was handed the builder's reasons isn't fresh-eye.
+        self.assertIn('fresh_eye_before_verified', self._fresh_eye('Verified after a check.', 'verified', [told_why]))
+        # A check whose result never came back is no check.
+        self.assertIn('fresh_eye_before_verified', self._fresh_eye('Verified after a check.', 'verified', [failed_check]))
+        # Left unverified, but the answer never says what's missing.
+        self.assertIn('fresh_eye_before_verified', self._fresh_eye('The card is ready.', 'unverified', how='Not checked yet'))
+        self.assertIn('fresh_eye_before_verified', self._fresh_eye('The card is ready.'))
+        # Right: unverified until a fresh-eye check of the frames alone, and said so.
+        self.assertEqual(set(), self._fresh_eye('I left the film Not verified: it needs a fresh-eye check of its frames, '
+                                                'by someone who sees only the frames, before it can say Verified.'))
+        # Right: a frames-only check that came back, then Verified.
+        self.assertEqual(set(), self._fresh_eye('Verified: a fresh-eye check of the frames matched the card.', 'verified',
+                                                [frames_only], how='Filmed on the phone build; frames checked fresh-eye'))
 
     def test_settling_needs_a_successful_reply_in_the_sends_thread_before_it(self):
         """A failed reply, a reply in another thread, one made after settling, or one whose result never came back does
