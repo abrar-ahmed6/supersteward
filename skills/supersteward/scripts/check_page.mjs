@@ -3511,6 +3511,42 @@ async function check() {
     const b = await read();
     expect(b.rate === 0.5 && b.rates.map(r => r.split('|')[3]).join() === 'false,true,false', at('Half speed plays at half speed and is the one pressed (' + JSON.stringify(b) + ')'));
   });
+  // Two fingers zoom about the point between them and carry the picture as they move: the spot under the fingers stays
+  // under them. Lifting one, the other carries on moving the zoomed picture. Zoom stays within five times.
+  await dbFlow('x-pinch', FRESH_SEED, async ({ open, at }) => {
+    if (!imgPair) return skipped.add('a picture to pinch');
+    const [ic, io] = imgPair, P = await open();
+    await openCard(P, ic); await P.click(`${tileSel(ic, io)} [data-act="open"]`);
+    await P.waitForFunction(() => { const i = document.querySelector('#viewer .frame img'); return !!i && i.complete && i.naturalWidth > 0; }, null, { timeout: 4000 }).catch(() => {});
+    await P.waitForTimeout(300);
+    const cdp = await P.context().newCDPSession(P);
+    const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y, id]) => ({ x, y, id })) });
+    const img = () => P.evaluate(() => { const r = document.querySelector('#viewer .frame img').getBoundingClientRect(); return { l: r.left, t: r.top, w: r.width, h: r.height }; });
+    const c = await P.evaluate(() => { const r = document.querySelector('#viewer .lb-stage').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; });
+    const r0 = await img();
+    if (!(r0.w > 50)) { expect(false, at('the picture shows in the viewer (' + JSON.stringify(r0) + ')')); return; }
+    // The spot under a point, as a share of the picture; where that spot is now.
+    const share = (r, x, y) => ({ fx: (x - r.l) / r.w, fy: (y - r.t) / r.h }), spot = (r, s) => ({ x: r.l + s.fx * r.w, y: r.t + s.fy * r.h });
+    const s0 = share(r0, c.x, c.y);
+    await touch('touchStart', [[c.x - 50, c.y, 0], [c.x + 50, c.y, 1]]);
+    let A, B;
+    for (let k = 1; k <= 8; k++) { A = [c.x - 50 - 7 * k + 6 * k, c.y + 4 * k, 0]; B = [c.x + 50 + 7 * k + 6 * k, c.y + 4 * k, 1]; await touch('touchMove', [A, B]); await P.waitForTimeout(16); }
+    const r1 = await img(), m1 = { x: (A[0] + B[0]) / 2, y: (A[1] + B[1]) / 2 }, p1 = spot(r1, s0);
+    expect(r1.w > r0.w * 2 && Math.hypot(p1.x - m1.x, p1.y - m1.y) < 3, at('pinching zooms in and the spot between the fingers moves with them (' + JSON.stringify({ zoom: +(r1.w / r0.w).toFixed(2), off: [Math.round(p1.x - m1.x), Math.round(p1.y - m1.y)] }) + ')'));
+    // One finger lifts; the other carries on moving the picture.
+    const s1 = share(r1, B[0], B[1]);
+    await touch('touchMove', [B]); await P.waitForTimeout(16);
+    for (let k = 1; k <= 5; k++) { await touch('touchMove', [[B[0] - 6 * k, B[1] - 4 * k, 1]]); await P.waitForTimeout(16); }
+    const B2 = [B[0] - 30, B[1] - 20], r2 = await img(), p2 = spot(r2, s1);
+    expect(Math.hypot(p2.x - B2[0], p2.y - B2[1]) < 3, at('lifting one finger, the other carries on moving the picture (' + JSON.stringify({ off: [Math.round(p2.x - B2[0]), Math.round(p2.y - B2[1])] }) + ')'));
+    await touch('touchEnd', []); await P.waitForTimeout(100);
+    // However far the fingers spread, zoom stops at five times.
+    await touch('touchStart', [[c.x - 20, c.y, 0], [c.x + 20, c.y, 1]]);
+    for (let k = 1; k <= 6; k++) { await touch('touchMove', [[c.x - 20 - 25 * k, c.y, 0], [c.x + 20 + 25 * k, c.y, 1]]); await P.waitForTimeout(16); }
+    await touch('touchEnd', []); await P.waitForTimeout(100);
+    const r3 = await img();
+    expect(r3.w <= r0.w * 5 + 1, at('zoom stops at five times (' + (r3.w / r0.w).toFixed(2) + ')'));
+  });
   // Earlier rounds, under the decisions: one line per round the reviewer answered (its name, when, whether Claude
   // replied, what was decided), newest first, closed; opened, each card of that round with its outcome. Read-only.
   await dbFlow('v-rounds', FRESH_SEED, async ({ open, at }) => {
