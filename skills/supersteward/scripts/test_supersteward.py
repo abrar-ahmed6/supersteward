@@ -3076,6 +3076,32 @@ class Later(Folder):
         self.assertNotIn('Card A', run('cost', self.dir, 'start')[1], 'it was answered in r2')
 
 
+    def test_c1_needs_changes_is_listed_beside_left_for_later(self):
+        verdict = {'id': 'ok', 'kind': 'look', 'mode': 'verdict', 'title': 'The list is ready', 'textOnly': 'In the preview'}
+        self.write_round([verdict, *ROUND['cards'][1:]])
+        self.publish()
+        self.answered(posted3('s1', {'ok': self.e3('ok', 'answer', ['changes'], note='Too loud'), 'b': self.e3('b', 'answer', ['p'])}))
+        self.write_round([{**ROUND['cards'][1], 'id': 'z'}], rid='r2')
+        code, out = run('cost', self.dir, 'start')
+        self.assertEqual(code, 0, out)
+        self.assertIn('The list is ready [ok], needs changes since r1', out)
+        self.assertIn('Too loud', out)
+        self.assertNotIn('Card B', out)
+
+    def test_c2_a_card_asked_again_carries_what_was_said_each_time(self):
+        self.publish()
+        note = 'After the beta; key sk-ant-abc123def456ghi789jkl'
+        self.answered(posted3('s1', {'a': self.e3('a', 'later', verdict='later', note=note), 'b': self.e3('b', 'answer', ['p'])}))
+        self.write_round(ROUND['cards'], rid='r2')
+        hist = H.card_history(self.dir, current='r2')
+        self.assertEqual(set(hist), {'a', 'b'})
+        a, = hist['a']
+        self.assertEqual((a['round'], a['outcome']), ('Round 1', 'Decide later'))
+        self.assertTrue(a['note'].startswith('After the beta'), a)
+        self.assertNotIn('sk-ant', a['note'], 'keys are removed from the words carried')
+        self.assertEqual([(x['outcome'], x['note']) for x in hist['b']], [('Picked: P', '')])
+        self.assertEqual(H.card_history(self.dir, current='r1'), {}, 'the round on the page is not history')
+
 class ExitCodes(Folder):
     def test_k11_one_means_the_content_is_wrong_two_means_it_couldnt_run(self):
         missing = os.path.join(self.dir, 'nothing-here')

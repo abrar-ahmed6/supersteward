@@ -3417,6 +3417,22 @@ async function check() {
     const opened = await P.evaluate(() => [...document.querySelectorAll('#view-review .history details.round')][0].querySelectorAll('.r-cards li').length ? [...[...document.querySelectorAll('#view-review .history details.round')][0].querySelectorAll('.r-cards li')].map(li => li.textContent.replace(/\s+/g, ' ').trim()) : []);
     expect(opened.length === first.cards.length && first.cards.every((c, i) => opened[i].includes(c.title) && opened[i].includes(c.outcome)), at('opened, a round lists each of its cards with what was decided (' + JSON.stringify(opened) + ')'));
   });
+  // A card asked again (the same id as in an earlier round) shows what was said each time, oldest first, the reviewer's
+  // words exactly as typed; a card asked for the first time shows none. Nothing is picked from it.
+  await dbFlow('v-carry', FRESH_SEED, async ({ open, at }) => {
+    const back = cards.filter(c => (c.earlier || []).length), fresh = cards.filter(c => !(c.earlier || []).length);
+    if (!back.length) { expect(false, at('the example asks a card again, and the page carries its history (' + JSON.stringify(cards.map(c => [c.id, c.earlier ?? null])) + ')')); return; }
+    const P = await open();
+    for (const c of back) {
+      const got = await P.evaluate(s => [...document.querySelectorAll(s + ' .earlier li')].map(li => ({ text: li.textContent.replace(/\s+/g, ' ').trim(), q: li.querySelector('q, .said')?.innerHTML ?? null })), sel(c));
+      expect(got.length === c.earlier.length && c.earlier.every((e, i) => got[i].text.includes(e.round) && got[i].text.includes(e.outcome) && (!e.note || got[i].text.includes('“' + e.note + '”'))),
+        at(`card ${c.id}: what was said each time it was asked, oldest first (` + JSON.stringify(got) + ')'));
+      const picked = await P.evaluate(s => document.querySelectorAll(s + ' [aria-checked="true"], ' + s + ' [aria-pressed="true"]').length, sel(c));
+      expect(picked === 0, at(`card ${c.id}: nothing is picked from its history`));
+    }
+    const none = await P.evaluate(ss => ss.filter(s => document.querySelector(s + ' .earlier')).length, fresh.map(sel));
+    expect(none === 0, at('a card asked for the first time shows no history'));
+  });
   // A verdict card (mode "verdict"): finished work, Approve or Needs changes, one tap each. Nothing is picked or
   // suggested for the reviewer; None of these and Use my note as the answer aren't offered (the two answers cover it),
   // Decide later is; Needs changes takes the reviewer to the note, which asks what needs to change; the note goes with it.
