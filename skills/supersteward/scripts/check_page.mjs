@@ -4525,7 +4525,7 @@ async function check() {
       expect(f2 && f2.loaded && f2.busy !== 'true' && !/Loading/.test(f2.desc) && /^Open .* full screen/.test(f2.name), at('a film that loaded is no longer busy and is named for what it opens (' + JSON.stringify(f2) + ')'));
       const l = await look(cl, ol), heard = await P.evaluate(() => window.__heard || []);
       expect(l && l.busy !== 'true' && /^Couldn’t load/.test(l.name) && !/Loading/.test(l.desc), at('a still that can’t load says Couldn’t load in its own name, not Loading or Open (' + JSON.stringify(l) + ')'));
-      expect(heard.some(t => /Couldn’t load/.test(t)) && !heard.some(t => /Loading/.test(t)), at('a tile that can’t load is said once out loud; loading is not (' + JSON.stringify(heard) + ')'));
+      expect(heard.filter(t => /Couldn’t load/.test(t)).length === 1 && !heard.some(t => /Loading/.test(t)), at('a tile that can’t load is said once out loud; loading is not (' + JSON.stringify(heard) + ')'));
     });
     else if (runFlow('v-tileload')) skipped.add('two stills on two cards and a film, for tiles that load');
   }
@@ -4550,25 +4550,74 @@ async function check() {
       const s2 = await tileState(P, tileSel(cs, os) + ' .media'), h2 = await heard(), opened = await P.evaluate(() => !document.querySelector('#viewer').hidden);
       expect(s2 && s2.loaded && !s2.failed && !s2.fail && /^Open .* full screen/.test(s2.name) && s2.focused && !opened, at('Try again loads the still in place, keeps focus there and names it for opening again (' + JSON.stringify({ s2, opened }) + ')'));
       expect(h2.some(t => /loaded/i.test(t)), at('Try again says how it went (' + JSON.stringify(h2) + ')'));
-      await P.click(tileSel(cf, of) + ' .media'); await P.waitForTimeout(1200);
+      await P.locator(tileSel(cf, of) + ' .media').tap(); await P.waitForTimeout(1200);       // a tap, as on a phone (a mouse also picks the film)
       const f2 = await tileState(P, tileSel(cf, of) + ' .media'), fo = await P.evaluate(() => !document.querySelector('#viewer').hidden);
       expect(f2 && f2.loaded && !f2.failed && !f2.fail && /^Open .* full screen/.test(f2.name) && !fo, at('Try again loads the film in place (' + JSON.stringify({ f2, fo }) + ')'));
+      // and it plays there again, as a film on screen does (one at a time).
+      const pl = await P.evaluate(() => { const vis = v => { const r = v.getBoundingClientRect(); return r.height > 0 && (Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)) / r.height >= 0.6; };
+        const on = [...document.querySelectorAll('#view-review video')].filter(vis); return { reduce: matchMedia('(prefers-reduced-motion: reduce)').matches, on: on.length, playing: on.filter(v => !v.paused).map(v => (v.getAttribute('src') || '').split('/').pop()) }; });
+      expect(!pl.reduce && pl.on > 0 && pl.playing.length === 1, at('a film tried again plays while it is on screen (' + JSON.stringify(pl) + ')'));
       // Loaded again, the still opens full screen; the next one there can't load, and is tried again there.
       await P.click(tileSel(cs, os) + ' .media'); await P.waitForTimeout(600);
       const v0 = await P.evaluate(() => !document.querySelector('#viewer').hidden);
+      // Zoomed in, a still pans with a drag: here (it loaded) and below once it has been tried again full screen.
+      const pan = async () => {
+        await P.keyboard.press('0'); for (let i = 0; i < 3; i++) await P.keyboard.press('+'); await P.waitForTimeout(150);
+        const r = await P.locator('#viewer .lb-stage').boundingBox(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+        await P.mouse.move(x, y); await P.mouse.down(); await P.mouse.move(x + 120, y + 160, { steps: 8 }); await P.mouse.up(); await P.waitForTimeout(150);
+        const t = await P.evaluate(() => document.querySelector('#viewer .frame').style.transform); await P.keyboard.press('0');
+        const m = /translate\((-?[\d.]+)px, ?(-?[\d.]+)px\)/.exec(t) || [];
+        return { t, moved: +m[1] > 0 && +m[2] > 0 };
+      };
+      const p0 = await pan();
+      expect(p0.moved, at('control: a still that loaded pans when zoomed in (' + JSON.stringify(p0) + ')'));
       await P.click('#viewer .lb-nav.next'); await P.waitForTimeout(900);
       const vs = () => P.evaluate(() => { const f = document.querySelector('#viewer .frame'), b = f && f.querySelector('button'), m = f && f.querySelector('img'), r = b && b.getBoundingClientRect();
         return { fail: ((f && f.querySelector('.fail')) || {}).textContent || '', btn: b ? (b.getAttribute('aria-label') || b.textContent).trim() : '', h: r ? Math.round(Math.min(r.height, r.width)) : 0, loaded: !!m && m.complete && m.naturalWidth > 0 }; });
-      const v1 = await vs(); await heard(); await P.screenshot({ path: join(out, 'v-retry-viewer.png') });
+      const v1 = await vs(), h1 = await heard(); await P.screenshot({ path: join(out, 'v-retry-viewer.png') });
       expect(v0 && /Couldn’t load/.test(v1.fail) && /Try again/.test(v1.btn) && v1.h >= 44 && !v1.loaded, at('a still that can’t load full screen offers Try again there (' + JSON.stringify({ v0, v1 }) + ')'));
+      expect(h1.some(t => /Couldn’t load/.test(t)), at('reached full screen, a still that can’t load says so out loud there, though its card already did (' + JSON.stringify(h1) + ')'));
       await P.click('#viewer .frame button'); await P.waitForTimeout(900);
       const v2 = await vs(), h3 = await heard();
       expect(/Couldn’t load/.test(v2.fail) && /Try again/.test(v2.btn) && h3.some(t => /Couldn’t load/.test(t)), at('a second failure says so and can be tried again (' + JSON.stringify({ v2, h3 }) + ')'));
       block.delete(os2.id); await P.click('#viewer .frame button'); await P.waitForTimeout(900);
       const v3 = await vs();
       expect(v3.loaded && !v3.fail && !v3.btn, at('Try again full screen shows the still once it loads (' + JSON.stringify(v3) + ')'));
+      const p3 = await pan();
+      expect(p3.moved, at('tried again full screen, a still pans when zoomed in, as one that loaded first time does (' + JSON.stringify({ p3, p0 }) + ')'));
     });
     else if (runFlow('v-retry')) skipped.add('a card with two stills and a film, for Try again');
+  }
+  // In Work too: a before picture that can't load says so once out loud (though a card already said its file couldn't
+  // load), and not again when its row is drawn again
+  // (it still says so in its place); its Try again loads it in place, keeps focus there, and then it opens full screen.
+  {
+    const ss = cards.flatMap(c => c.options.filter(o => o.type === 'image'));
+    const wk = title => ({ id: 'tried', title, status: 'review', updated: new Date().toISOString(), show: { before: ss[0], after: ss[1] } });
+    if (ss.length >= 2) await dbFlow('v-workretry', FRESH_SEED, async ({ open, put, at }) => {
+      const P = await open(); let block = true;
+      await P.route(fileOf(ss[0]), r => block ? r.abort() : r.continue());
+      await heardSay(P); await P.reload(); await P.waitForTimeout(1100);
+      await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(600);
+      const row = '#view-work .w[data-id="tried"]', btn = row + ' [data-act="open-work"][data-opt="before"]';
+      const look = async () => { await P.locator(btn).scrollIntoViewIfNeeded(); await P.waitForTimeout(900); return tileState(P, btn); };
+      // Its file is also a still on a card, which can't load there either: each place says so once, by name.
+      const said = () => P.evaluate(() => (window.__heard || []).filter(t => /Couldn’t load .*: Before\./.test(t)));
+      const w1 = await look(), n1 = await said();
+      expect(w1 && w1.failed && /^Couldn’t load/.test(w1.name) && /Try again/.test(w1.fail) && n1.length === 1, at('a Work picture that can’t load says so in its place and once out loud (' + JSON.stringify({ w1, n1 }) + ')'));
+      put('progress', 'now', { ...PROGRESS, updated: new Date(Date.now() + 5000).toISOString(), seq: (PROGRESS.seq || 0) + 5000, work: [wk('Piece tried, drawn again')], rounds: [] });
+      await P.waitForTimeout(1500);
+      const drawn = await P.evaluate(s => (document.querySelector(s + ' .w-title') || {}).textContent || '', row), w2 = await look(), n2 = await said();
+      expect(/drawn again/.test(drawn) && w2 && w2.failed && /^Couldn’t load/.test(w2.name) && n2.length === 1, at('a Work row drawn again still says Couldn’t load in its place, but not out loud again (' + JSON.stringify({ drawn, w2, n2 }) + ')'));
+      block = false; await P.evaluate(() => { window.__heard = []; });
+      await P.locator(btn).focus(); await P.keyboard.press('Enter'); await P.waitForTimeout(1200);
+      const w3 = await tileState(P, btn), opened = await P.evaluate(() => !document.querySelector('#viewer').hidden), h3 = await P.evaluate(() => window.__heard || []);
+      expect(w3 && w3.loaded && !w3.failed && !w3.fail && /^Open before full screen/.test(w3.name) && w3.focused && !opened && h3.some(t => /loaded/i.test(t)), at('Try again in Work loads the picture in place, keeps focus there and says so (' + JSON.stringify({ w3, opened, h3 }) + ')'));
+      await P.keyboard.press('Enter'); await P.waitForTimeout(600);
+      const v = await P.evaluate(() => ({ open: !document.querySelector('#viewer').hidden, title: (document.querySelector('#viewer .lb-title b') || {}).textContent || '' }));
+      expect(v.open && v.title === 'Before', at('loaded again, the Work picture opens full screen (' + JSON.stringify(v) + ')'));
+    }, { ...DATA, progress: { ...PROGRESS, work: [wk('Piece tried')], rounds: [] } });
+    else if (runFlow('v-workretry')) skipped.add('two stills, for Try again in Work');
   }
   // The microphone's name says what a press does: start, then stop.
   await dbFlow('r4-mic', FRESH_SEED, async ({ open, at }) => {
