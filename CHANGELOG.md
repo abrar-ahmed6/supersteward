@@ -2,6 +2,7 @@
 
 ## 0.7.0 (unreleased)
 
+- **Copy hand-off.** Review offers **Copy hand-off** under the decisions. It copies the whole round as text to paste into any chat: each decision with where its answer stands, the answer and notes, its options and Claude's suggestion, evidence and code links, then the work they belong to with branch, pull request and checks. It says it isn't sent, copying sends nothing, and where the clipboard is refused the text shows selected.
 - **The viewer is a named dialog.** The full-screen viewer is named by the picture or film it shows and described by its place ("How a new card arrives in the list · 2 of 3"), and each step says the new place from inside it. While it is open, the page's status line and toasts move inside it, just above its controls, so Undo is seen, heard and reached with Tab; focus never goes behind it. Its buttons are 44 px on a touch screen and tell screen readers their keys, and every picture and film says it opens a dialog.
 - **The film viewer's touch areas.** On a touch screen the viewer's arrows are 48 px and the scrubber is a 44 px band on a row of its own, above play and the frame steps (at 320 px it was 26 px wide). The picture shrinks to fit the room the controls leave and is never cut off. With a mouse nothing changes.
 - **The viewer's speeds in words.** ¼×, ½× and 1× are named Quarter, Half and Full speed for screen readers and on hover, in a group named Speed.
