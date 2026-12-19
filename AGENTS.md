@@ -22,6 +22,7 @@ PLAYWRIGHT_PATH=<playwright/index.mjs> node skills/supersteward/scripts/check_pa
 
 - For a bug or a new behaviour, write the check first and see it fail for the right reason.
 - The whole page suite takes over a quarter of an hour and is sensitive to timing. Run the flows you touched with `--only`, then the whole suite once at the end, on a machine that isn't busy. Run a timing failure again when the load is low before you call it real.
+- After changing a transition or what a tap moves, run `--only x-faults`. It is opt-in, so the whole suite neither runs it nor waits for it. It films the page frame by frame and fails on a stutter, a hop after things settle, a flicker or a blank moment. It also fails, rather than passes, when too few frames could be judged. Run it on a quiet machine.
 - Say what ran, with counts, and what didn't.
 
 ## Done
