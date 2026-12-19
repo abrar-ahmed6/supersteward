@@ -3376,6 +3376,29 @@ async function check() {
     await P.keyboard.press('Escape');
     expect(!!lines && lines.includes('Note: “Only the new note”') && !lines.some(l => /^Picked/.test(l)), at('C6: a card that became note-only goes as its note, never its old pick (' + JSON.stringify(lines) + ')'));
   });
+  // The viewer's scrubber says where the film is in words ("1.25 seconds of 4.20 seconds"), is named as the film's,
+  // and the visible time beside it isn't read twice; a pause and a frame step say the time once.
+  await dbFlow('x-scrub', FRESH_SEED, async ({ open, at }) => {
+    if (!vidCard) return skipped.add('film card for the scrubber');
+    const vo = vidCard.options.find(o => o.type === 'video'), P = await open();
+    await openCard(P, vidCard); await P.click(`${tileSel(vidCard, vo)} [data-act="open"]`);
+    await P.locator('#viewer video').waitFor({ timeout: 2000 }).catch(() => {});
+    await P.evaluate(() => {   // the film's clock set by hand (this Chromium may lack H.264): this checks the page, not the codec
+      const v = document.querySelector('#viewer video'); v.pause(); let t = 1.25;
+      Object.defineProperty(v, 'duration', { configurable: true, get: () => 4.2 });
+      Object.defineProperty(v, 'currentTime', { configurable: true, get: () => t, set: x => { t = x; } });
+      v.dispatchEvent(new Event('pause'));
+    });
+    await P.waitForTimeout(150);
+    const read = () => P.evaluate(() => { const s = document.querySelector('#lb-scrub'), t = document.querySelector('.lb-vid .t'), v = document.querySelector('#viewer video');
+      return { label: s.getAttribute('aria-label'), text: s.getAttribute('aria-valuetext'), hidden: t.getAttribute('aria-hidden'), said: document.getElementById('say')?.textContent || '', now: v.currentTime }; });
+    const a = await read();
+    expect(a.label === 'Scrub film' && a.hidden === 'true', at('the scrubber is named Scrub film and the visible time beside it is hidden from screen readers (' + JSON.stringify(a) + ')'));
+    expect(a.text === '1.25 seconds of 4.20 seconds' && a.said === 'Paused at 1.25 seconds of 4.20 seconds', at('paused, the scrubber says where the film is in words, and says it once (' + JSON.stringify(a) + ')'));
+    await P.click('#viewer [data-step="1"]'); await P.waitForTimeout(150);
+    const b = await read(), want = b.now.toFixed(2) + ' seconds of 4.20 seconds';
+    expect(b.now > 1.25 && b.text === want && b.said === want, at('a frame step moves the film and says the new time (' + JSON.stringify(b) + ')'));
+  });
   // A verdict card (mode "verdict"): finished work, Approve or Needs changes, one tap each. Nothing is picked or
   // suggested for the reviewer; None of these and Use my note as the answer aren't offered (the two answers cover it),
   // Decide later is; Needs changes takes the reviewer to the note, which asks what needs to change; the note goes with it.
