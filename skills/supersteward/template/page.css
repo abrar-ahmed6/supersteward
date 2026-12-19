@@ -390,6 +390,8 @@ details.more{margin:8px 0 0}
 /* ---------- a note: a small composer ---------- */
 .note{margin-top:16px}
 .tile .note{margin-top:0}
+/* Its label, above it and kept while typing (the placeholder only asks): quiet, on the field's edge. */
+.note-l{display:block;margin:0 0 4px;color:var(--ink-2);font-size:13px;line-height:18px}
 /* Its ends are round (24, the scale's note box). The microphone, a circle, sits centred in the last one: as far from
    the bottom and the end as (48 - 40) / 2 = 4, so its corner is the box's less that gap (24 - 4 = 20); 44 on touch,
    2 from the edge. Improve, a pill, sits beside it. Focus: a 2 px ring 2 px out, fading in over 100 ms. */
@@ -415,7 +417,21 @@ details.more{margin:8px 0 0}
 .note-foot [data-act=tidy-undo]{flex:none;margin:0 -4px 0 0}
 .note-foot .why{flex:1 1 12em;min-width:0;color:var(--ink-2)}
 .note-foot .state{flex:0 1 auto;min-width:0;margin-left:auto;text-align:right}
-.note-foot:has(.state:empty):has(.why:empty){min-height:0;margin:0}
+.note-foot .dict{flex:1 1 12em;min-width:0;color:var(--ink-2)}
+.note-foot .dict:empty{display:none}
+/* An empty reason takes no room (it stays drawn, so what it says next is still heard). */
+.note-foot .why:empty{flex:0 0 0}
+.note-foot:has(.state:empty):has(.why:empty):has(.dict:empty){min-height:0;margin:0}
+/* Not saved: the bar's glyph for it and its words in the warning colour; the note whose words didn't save takes an edge
+   in it too, kept while it has focus (the focus ring stays outside). */
+.note-foot .state[data-tone]{display:inline-flex;align-items:flex-start;gap:4px;color:var(--tone);text-align:left}
+.note-foot .state > .g{flex:none;margin-top:1px}
+.note[data-unsaved] .field{border-color:var(--warn-mark)}
+/* Not saved for the card as a whole (a pick or a verdict, no note's words): a line of its own under its notes, worded,
+   glyphed and coloured as a note's is. */
+.card-st{display:flex;align-items:flex-start;gap:4px;margin:8px 0 0;color:var(--tone);font-size:13px;line-height:18px}
+.card-st:empty{display:none}
+.card-st > .g{flex:none;margin-top:1px}
 .tools .is-off{opacity:.45}
 .tools .is-off:hover{background:transparent;color:var(--ink-2)}
 .tidy{margin-top:8px;padding:12px 16px;border-radius:var(--r-field);background:var(--fill)}
@@ -423,6 +439,11 @@ details.more{margin:8px 0 0}
 .tidy-text.is-wait{color:var(--ink-3);font-size:13px;line-height:18px}
 .tidy .row{display:flex;flex-wrap:wrap;gap:8px}
 .tidy-msg{margin:0;color:var(--ink-2);font-size:13px;line-height:18px}
+/* Improve's changes: removed words struck through in the danger colour, added words underlined in ink, so colour is
+   never alone; above them, how many changes and a key drawn the same way. */
+.tidy-sum{display:flex;flex-wrap:wrap;gap:4px 12px;margin:0 0 8px;color:var(--ink-2);font-size:13px;line-height:18px}
+.tidy-text del,.tidy-sum .k-del{color:var(--bad);text-decoration:line-through;text-decoration-thickness:1px}
+.tidy-text ins,.tidy-sum .k-ins{color:var(--ink);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
 
 /* ---------- send: never over a decision (the page pads by its height, --bar-h) ---------- */
 .sendbar{position:fixed;left:0;right:0;bottom:0;z-index:20;padding:8px max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));pointer-events:none}

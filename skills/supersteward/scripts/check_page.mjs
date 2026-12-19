@@ -235,7 +235,8 @@ function runtime(seed, which, serve, opts) {
     log.samples.push(input);
     if (window.__denySample) throw { code: 'not_granted', message: 'the viewer said no' };
     if (window.__slowSample) await wait(500);
-    const note = (String(input).split('<<<\n')[1] || '').split('\n>>>')[0].trim(), text = 'Tidied: ' + note;
+    // __rewrite: the words Claude sends back, in place of the note with "Tidied: " before it.
+    const note = (String(input).split('<<<\n')[1] || '').split('\n>>>')[0].trim(), text = typeof window.__rewrite === 'string' ? window.__rewrite : 'Tidied: ' + note;
     for (const part of [text.slice(0, 9), text]) {
       await wait(40);
       if (opts.signal?.aborted) throw { code: 'cancelled', message: 'stopped' };
@@ -273,15 +274,30 @@ function runtime(seed, which, serve, opts) {
       return out;
     },
   });
-  // Dictation: start() listens until stop(); window.__say(text) speaks a settled phrase into it.
-  const cbs = { state: [], partial: [], final: [] }; let on = false;
+  // Dictation: start() listens until stop(); window.__say(text) speaks a settled phrase into it. As the runtime's, it goes
+  // starting, listening, then (stopped) finishing while the last words arrive, then idle with a reason: __slowStart and
+  // __slowStop hold starting and finishing that many ms; __endWith(reason) ends it as the runtime would (a time limit,
+  // the service failing).
+  const cbs = { state: [], partial: [], final: [] }; let on = false, going = false, gen = 0;
   const emit = (k, v) => cbs[k].forEach(f => f(v));
   const dictation = Object.freeze({
-    start: async () => { if (window.__denyVoice) throw { code: 'not_granted', message: 'the viewer said no' }; on = true; setTimeout(() => emit('state', { state: 'listening' }), 5); },
-    stop: async () => { on = false; setTimeout(() => emit('state', { state: 'idle', reason: 'stopped' }), 5); },
+    start: async () => {
+      if (window.__denyVoice) throw { code: 'not_granted', message: 'the viewer said no' };
+      const t = ++gen; going = true; emit('state', { state: 'starting' });
+      await wait(window.__slowStart || 5);
+      if (t !== gen) throw { code: 'stopped', message: 'stopped before it was listening' };
+      going = false; on = true; emit('state', { state: 'listening' });
+    },
+    stop: async () => {
+      if (!on && !going) return;
+      const was = on; on = false; going = false; gen++;
+      if (was) { emit('state', { state: 'finishing' }); await wait(window.__slowStop || 5); }
+      emit('state', { state: 'idle', reason: 'stopped' });
+    },
     onState: f => { cbs.state.push(f); return () => {}; }, onPartial: f => { cbs.partial.push(f); return () => {}; }, onFinal: f => { cbs.final.push(f); return () => {}; },
   });
   window.__say = text => { if (!on) return false; emit('partial', { text: text.slice(0, 8) }); emit('final', { text }); return true; };
+  window.__endWith = reason => { on = false; going = false; gen++; emit('state', { state: 'idle', reason }); };
   window.__write = (c, id, data) => { coll(c).set(id, clone(data)); notify(c); };     // another tab or device writing to the db
   window.__wipe = (c, id) => { coll(c).delete(id); notify(c); };                         // a doc gone from the db
   // The live progress record's connection drops: every listener on it hears an error, once.
@@ -467,7 +483,7 @@ function measure({ tab, scale, radii, phone }) {
   const EDGES = {
     review: { 'a decision': ['#view-review > .dec', [[':scope > .dec-body > h2.title .tt', 't'], [':scope > .dec-body > .from', 'i'], [':scope > .dec-body > .line', 'b'], [':scope > .dec-body > .live-note', 't'],
       [':scope > .dec-body > .claude-meta', 'i'], [':scope > .dec-body > .opts', 'b'], [':scope > .dec-body > .choices', 'b'], [':scope > .dec-body > .claude', 'b'], [':scope > .dec-body > :is(.changed, .elsewhere, .conflict)', 'b'],
-      [':scope > .dec-body > .verdicts > .opt', 'b'], [':scope > .dec-body > .verdicts > .later > .btn', 'b'], [':scope > .dec-body > .verdicts > .v-note', 't'], [':scope > .dec-body > .note > .field', 'b'],
+      [':scope > .dec-body > .verdicts > .opt', 'b'], [':scope > .dec-body > .verdicts > .later > .btn', 'b'], [':scope > .dec-body > .verdicts > .v-note', 't'], [':scope > .dec-body > .note > .note-l', 't'], [':scope > .dec-body > .note > .field', 'b'],
       [':scope > .dec-body > details.more > summary', 'i'], [':scope > .fold .fold-t', 't']]] },
     work: { 'a piece of work': ['#view-work .group', [[':scope > h2', 'ti'], [':scope > .rows > .w > .w-top > .w-title', 't'], [':scope > .rows > .w > .w-meta', 'i'], [':scope > .rows > .w > .w-chips', 'b'],
       [':scope > .rows > .w > .w-body > .w-sum', 'b'], [':scope > .rows > .w > .w-body > .w-note', 'b'], [':scope > .rows > .w > .w-body > .w-next', 'i'], [':scope > .rows > .w > details.more > summary', 'i'],
@@ -1262,7 +1278,9 @@ async function check() {
         await tidyBtn.click();
         const useBtn = p.locator(`${noteBox(tidyCard)} [data-act="tidy-use"]:not([disabled])`);
         await useBtn.waitFor({ timeout: 4000 }).catch(() => {});
-        expect((await p.locator(`${noteBox(tidyCard)} .tidy-text`).textContent()) === 'Tidied: ' + raw, at('the rewrite shows under the field'));
+        // The rewrite as it reads: its words, leaving out any it removes and what only a screen reader hears.
+        const reads = await p.locator(`${noteBox(tidyCard)} .tidy-text`).evaluate(t => { let s = ''; const w = document.createTreeWalker(t, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) if (!n.parentElement.closest('.vh, del')) s += n.textContent; return s.replace(/\s+/g, ' ').trim(); });
+        expect(reads === 'Tidied: ' + raw, at('the rewrite shows under the field (' + JSON.stringify(reads) + ')'));
         await useBtn.click();
         expect(await p.inputValue(noteTa(tidyCard)) === 'Tidied: ' + raw, at('Use this puts the rewrite in the field'));
         await p.waitForTimeout(1100);
@@ -4307,6 +4325,123 @@ async function check() {
     const f = await A.evaluate(() => { const a = document.activeElement; return a && (a.id || a.dataset.act || a.tagName); });
     expect(f === 'send', at('E2: Retry that works leaves focus on Send, not lost with its button (' + JSON.stringify(f) + ')'));
   });
+  // What a screen reader is given for an element, from Chromium's own accessibility tree: its name, its description and
+  // whether it is marked invalid.
+  const axOf = async (p, selector) => {
+    const s = await p.context().newCDPSession(p);
+    try {
+      await s.send('Accessibility.enable');
+      const { root } = await s.send('DOM.getDocument', { depth: 0 }), { nodeId } = await s.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+      if (!nodeId) return null;
+      const { nodes } = await s.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false }), n = nodes.find(x => !x.ignored) || nodes[0] || {};
+      const prop = k => ((n.properties || []).find(x => x.name === k) || {}).value;
+      return { name: (n.name && n.name.value) || '', description: (n.description && n.description.value) || '', invalid: String((prop('invalid') || {}).value ?? 'false') };
+    } finally { await s.detach().catch(() => {}); }
+  };
+  // Every note field has a label you can see above it, which stays while you type, and a screen reader hears which
+  // decision (and which option) it is for. A save that fails shows on the note whose words didn't save: its words kept,
+  // Not saved beside a glyph, an edge of its own, marked invalid and described by why; the card's other notes, whose
+  // words did save, aren't marked. Show takes the reviewer to that note; once it saves, all of that goes.
+  await dbFlow('x-notes', FRESH_SEED, async ({ open, at }) => {
+    const oc = cards.find(c => c.options.length && c.mode !== 'none' && c.options.length > 1) || null;      // a card with notes on its options
+    const P = await open();
+    for (const c of cards) await openCard(P, c);
+    if (oc) { await P.click(`${tileSel(oc, oc.options[0])} [data-act="note-toggle"]`); await P.waitForTimeout(150); }
+    const fields = await P.evaluate(() => [...document.querySelectorAll('#view-review .note textarea')].filter(t => t.getClientRects().length).map((t, i) => {
+      t.dataset.xn = i;
+      const title = t.closest('.dec')?.querySelector('h2.title [id^="t-"]')?.textContent.trim() || '', tile = t.closest('.tile'), opt = tile ? (tile.querySelector('.cap .label')?.textContent.trim() || '') : '';
+      const ls = [...(t.labels || [])], l = ls[0], lr = l && l.getBoundingClientRect(), fr = t.closest('.field').getBoundingClientRect();
+      const shown = l ? [...l.childNodes].filter(n => n.nodeType === 3 || !(n.matches && n.matches('.vh'))).map(n => n.textContent).join('').trim() : '';
+      return { i, title, opt, labels: ls.length, shown, above: !!lr && lr.height > 0 && lr.bottom <= fr.top + 1 && getComputedStyle(l).visibility !== 'hidden' && !l.closest('.vh') };
+    }));
+    const bare = [];
+    for (const f of fields) {
+      const ax = await axOf(P, `[data-xn="${f.i}"]`);
+      if (!(f.labels === 1 && f.shown && f.above && ax && ax.name.includes(f.title) && (!f.opt || ax.name.includes(f.opt)))) bare.push({ ...f, name: ax && ax.name });
+    }
+    expect(fields.length >= cards.length && !bare.length, at('every note field has a label you can see above it, and its name says which decision (and option) it is for (' + fields.length + ' fields' + (bare.length ? ': ' + JSON.stringify(bare.slice(0, 3)) : '') + ')'));
+    if (oc) await P.locator(tileSel(oc, oc.options[0])).screenshot({ path: join(out, 'x-notes-label.png') }).catch(() => {});
+    // A save that fails: on an option's note when there is one, so the card's own note (its words saved) is there to compare.
+    const c1 = oc || noneCard || cards[0], c2 = cards.find(c => c !== c1) || null;
+    const t1 = oc ? `${tileSel(oc, oc.options[0])} .note textarea` : noteTa(c1);
+    const look = sel => P.evaluate(s => {
+      const t = document.querySelector(s), box = t.closest('.note'), st = box.querySelector('.state');
+      const g = [...box.querySelectorAll('.note-foot svg')].find(x => x.getClientRects().length && !x.closest('button'));
+      return { value: t.value, state: (st ? st.textContent : '').trim(), glyph: !!g, edge: getComputedStyle(t.closest('.field')).borderTopColor, focused: document.activeElement === t };
+    }, sel);
+    await P.evaluate(() => { window.__failWrites = true; });
+    await P.fill(t1, 'Words the db never took'); await P.waitForTimeout(2600);
+    await P.evaluate(() => document.activeElement && document.activeElement.blur()); await P.waitForTimeout(150);
+    const bad = await look(t1), badAx = await axOf(P, t1), ok = c2 ? await look(noteTa(c2)) : null, okAx = c2 ? await axOf(P, noteTa(c2)) : null, ownAx = oc ? await axOf(P, noteTa(oc)) : null;
+    for (const scheme of ['light', 'dark']) { await P.emulateMedia({ colorScheme: scheme }); await P.locator(oc ? `${tileSel(oc, oc.options[0])} .note` : noteBox(c1)).screenshot({ path: join(out, 'x-notes-unsaved-' + scheme + '.png') }).catch(() => {}); }
+    await P.emulateMedia({ colorScheme: null });
+    expect(bad.value === 'Words the db never took' && /^Not saved/.test(bad.state) && bad.glyph, at('a note that didn’t save keeps its words and says Not saved beside a glyph (' + JSON.stringify(bad) + ')'));
+    expect(!!badAx && badAx.invalid === 'true' && /Not saved/.test(badAx.description), at('a screen reader hears that note as invalid, described by why (' + JSON.stringify(badAx) + ')'));
+    expect(!!ok && bad.edge !== ok.edge, at('the note that didn’t save has an edge apart from a saved note’s (' + JSON.stringify([bad.edge, ok && ok.edge]) + ')'));
+    expect(!okAx || okAx.invalid !== 'true', at('a note on another card isn’t marked invalid (' + JSON.stringify(okAx) + ')'));
+    if (ownAx) expect(ownAx.invalid !== 'true' && !/Not saved/.test(ownAx.description), at('the card’s own note, whose words did save, isn’t marked invalid or described as not saved: only the note that didn’t is (' + JSON.stringify(ownAx) + ')'));
+    // Only the note that didn't save says so: no other note on the page, its own card's included, shows Not saved, the
+    // warning glyph or the warning tone, so the reviewer never has to tell them apart by the edge's colour alone.
+    const others = await P.evaluate(s => [...document.querySelectorAll('#view-review .note')].filter(b => b.getClientRects().length && !b.contains(document.querySelector(s))).map(b => {
+      const st = b.querySelector('.state'), g = st && [...st.querySelectorAll('svg')].some(x => x.getClientRects().length);
+      return { item: b.dataset.item, opt: b.dataset.opt || '', state: (st ? st.textContent : '').trim(), glyph: !!g, tone: !!(st && st.dataset.tone) };
+    }).filter(x => /Not saved/.test(x.state) || x.glyph || x.tone), t1);
+    expect(!others.length, at('only the note that didn’t save says Not saved with the glyph; every other note, the same card’s included, says neither (' + JSON.stringify(others.slice(0, 3)) + ')'));
+    await P.click('#baracts [data-act="bar-show"]'); await P.waitForTimeout(800);
+    const went = await look(t1);
+    expect(went.focused, at('Show takes the reviewer to the note that didn’t save, not only to its card (' + await P.evaluate(() => { const a = document.activeElement; return a ? a.tagName + '.' + a.className + (a.dataset.act ? '[' + a.dataset.act + ']' : '') : ''; }) + ')'));
+    await P.evaluate(() => { window.__failWrites = false; });
+    await P.click('#baracts [data-act="bar-retry"]'); await P.waitForTimeout(1600);
+    await P.evaluate(() => document.activeElement && document.activeElement.blur()); await P.waitForTimeout(150);
+    const after = await look(t1), afterAx = await axOf(P, t1);
+    expect(after.state === 'Saved' && !after.glyph && !!afterAx && afterAx.invalid !== 'true' && !/Not saved/.test(afterAx.description) && !!ok && after.edge === ok.edge,
+      at('once it saves, the note says Saved, and the glyph, the mark and the edge go (' + JSON.stringify([after, afterAx]) + ')'));
+    // A save that fails while no note's words differ (only a pick, a verdict or Use my note didn't save): the open card
+    // says Not saved yet beside the glyph, in the warning tone, on a line of the card's own, so Show never lands on a card
+    // that looks saved; no note is marked or described as not saved, its words having saved. Once it saves, the line goes.
+    const pc = cards.find(c => c !== c1 && pickable(c) && c.mode !== 'none') || null;
+    const cardLine = c => P.evaluate(s => {
+      const body = document.querySelector(s + ' > .dec-body');
+      const all = [...body.querySelectorAll('*')].filter(e => !e.closest('.note, .vh, h2') && e.getClientRects().length && /^Not saved/.test(e.textContent.trim()) && !e.querySelector('*:not(svg):not(svg *):not(span)'));
+      const ls = all.filter(e => !all.some(a => a !== e && a.contains(e)));      // each line once, by its outermost element
+      const l = ls[0], g = l && [...l.querySelectorAll('svg')].some(x => x.getClientRects().length);
+      const notes = [...body.querySelectorAll('.note')].map(b => ({ opt: b.dataset.opt || '', state: (b.querySelector('.state')?.textContent || '').trim(), invalid: b.querySelector('textarea')?.getAttribute('aria-invalid') || '' }));
+      return { text: l ? l.textContent.trim() : '', glyph: !!g, warn: !!(l && l.closest('[data-tone=warn]')), lines: ls.length, notes, said: [...body.querySelectorAll('*')].filter(e => e.getClientRects().length && !e.children.length && /Trying again/.test(e.textContent)).length };
+    }, sel(c));
+    if (!pc) skipped.add('a pickable card for a pick that didn’t save');
+    else {
+      await openCard(P, pc);
+      await P.evaluate(() => { window.__failWrites = true; });
+      await pickIn(P, pc, firstOf(pc)); await P.waitForTimeout(2600);
+      const pf = await cardLine(pc);
+      await P.locator(sel(pc)).screenshot({ path: join(out, 'x-notes-pick-unsaved.png') }).catch(() => {});
+      expect(pf.lines === 1 && /^Not saved yet/.test(pf.text) && pf.glyph && pf.warn, at('a pick that didn’t save: the open card says Not saved yet beside the glyph, in the warning tone, once (' + JSON.stringify(pf) + ')'));
+      expect(pf.notes.every(n => !/Not saved/.test(n.state) && n.invalid !== 'true'), at('a pick that didn’t save marks no note as not saved: their words saved (' + JSON.stringify(pf.notes) + ')'));
+      // The db then refuses for good: nothing on the card goes on saying it is trying again; it says Not saved.
+      await P.evaluate(() => { window.__failWrites = false; window.__denyWrites = true; });
+      await P.click('#baracts [data-act="bar-retry"]'); await P.waitForTimeout(1600);
+      const pd = await cardLine(pc);
+      expect(pd.lines === 1 && /^Not saved/.test(pd.text) && !pd.said, at('refused for good after that, the card says Not saved and no longer Trying again (' + JSON.stringify(pd) + ')'));
+    }
+  });
+  // A save that fails on a note that isn't the card's first (its own note, under the options' notes), while another
+  // card's save is refused for good: the note that didn't save says Not saved, and nothing on the page goes on saying it
+  // is trying again (the page tries no more).
+  await dbFlow('x-notes-refused', FRESH_SEED, async ({ open, at }) => {
+    const oc = cards.find(c => c.options.length && c.mode !== 'none' && c.options.length > 1) || null;
+    if (!oc) return skipped.add('a card with notes on its options, refused after a failed save');
+    const P = await open(); await openCard(P, oc);
+    const t1 = noteTa(oc);
+    await P.evaluate(() => { window.__failWrites = true; });
+    await P.fill(t1, 'Words the db never took'); await P.waitForTimeout(5000);       // failed twice: the next try is 6 s away
+    const other = cards.find(c => c !== oc && pickable(c));
+    if (!other) return skipped.add('a second pickable card, refused while the first waits to try again');
+    await P.evaluate(() => { window.__failWrites = false; window.__denyWrites = true; });
+    await openCard(P, other); await pickIn(P, other, firstOf(other)); await P.waitForTimeout(1500);
+    const r = await P.evaluate(s => ({ state: (document.querySelector(s).closest('.note').querySelector('.state')?.textContent || '').trim(), readonly: !!document.querySelector('.readonly'),
+      trying: [...document.querySelectorAll('#view-review *')].filter(e => e.getClientRects().length && !e.children.length && /Trying again/.test(e.textContent)).map(e => e.className) }), t1);
+    expect(r.readonly && /^Not saved/.test(r.state) && !/Trying again/.test(r.state) && !r.trying.length, at('refused for good after a failed save, the note says Not saved and nothing still says Trying again (' + JSON.stringify(r) + ')'));
+  });
   // E2: Improve's Try again keeps focus in its panel.
   await dbFlow('r3-focus-tidy', FRESH_SEED, async ({ open, at }) => {
     const c = noneCard || cards[0], box = noteBox(c), A = await open();
@@ -4315,6 +4450,46 @@ async function check() {
     await A.focus(`${box} [data-act="tidy-retry"]`); await A.keyboard.press('Enter'); await A.waitForTimeout(300);
     const f = await A.evaluate(b => { const a = document.activeElement; return a && a.closest(b + ' .tidy') ? a.dataset.act : a && (a.id || a.tagName); }, box);
     expect(f === 'tidy-keep' || f === 'tidy-retry', at('E2: Improve’s Try again keeps focus in its panel (' + JSON.stringify(f) + ')'));
+  });
+  // Improve shows which words it changed before the reviewer takes it: each change once, the words it removes struck
+  // through and before the words it adds, underlined; each named to a screen reader; how many changes, with a key in
+  // words, shown and said once. Use this puts the rewrite's plain words in the note, and only those are saved.
+  await dbFlow('x-improve', FRESH_SEED, async ({ open, doc, at }) => {
+    const c = noneCard || cards[0], box = noteBox(c), P = await open();
+    const mine = 'please make the dark one less grey and the light one warmer', theirs = 'Please make the dark one lighter and the light one warmer';
+    await P.evaluate(() => { window.__heard = []; for (const id of ['say', 'toast']) { const s = document.getElementById(id); new MutationObserver(() => { const t = s.textContent.trim(); if (t) window.__heard.push(t); }).observe(s, { childList: true, characterData: true, subtree: true }); } });
+    await P.evaluate(t => { window.__rewrite = t; }, theirs);
+    await fillNote(P, c, mine); await P.waitForTimeout(200);
+    const improve = async () => {
+      await P.click(`${box} [data-act="tidy"]`); await P.locator(`${box} [data-act="tidy-use"]:not([disabled])`).waitFor({ timeout: 4000 }); await P.waitForTimeout(150);
+      return P.evaluate(b => {
+        const panel = document.querySelector(b + ' .tidy'), t = panel.querySelector('.tidy-text');
+        const text = (el, skip) => { let s = ''; const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) if (!n.parentElement.closest(skip)) s += n.textContent; return s; };
+        const probe = v => { const i = document.createElement('i'); i.style.color = v; document.body.appendChild(i); const c = getComputedStyle(i).color; i.remove(); return c; };
+        const dels = [...t.querySelectorAll('del')], ins = [...t.querySelectorAll('ins')], cs = e => getComputedStyle(e);
+        const seen = [...panel.querySelectorAll('*')].filter(e => e.getClientRects().length && !e.closest('.vh, .tidy-text, .row')).map(e => [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('')).join(' ').replace(/\s+/g, ' ').trim();
+        return { now: text(t, '.vh, del').replace(/\s+/g, ' ').trim(), del: dels.map(d => text(d, '.vh').trim()), ins: ins.map(d => text(d, '.vh').trim()),
+          named: dels.every(d => /^removed\b/i.test(d.textContent.trim())) && ins.every(d => /^added\b/i.test(d.textContent.trim())),
+          struck: dels.every(d => cs(d).textDecorationLine.includes('line-through') && cs(d).color === probe('var(--bad)')), under: ins.every(d => cs(d).textDecorationLine.includes('underline')),
+          order: [...t.querySelectorAll('del, ins')].map(e => e.tagName[0]).join(''), seen };
+      }, box);
+    };
+    const d = await improve();
+    for (const scheme of ['light', 'dark']) { await P.emulateMedia({ colorScheme: scheme }); await P.locator(`${box} .tidy`).screenshot({ path: join(out, 'x-improve-' + scheme + '.png') }).catch(() => {}); }
+    await P.emulateMedia({ colorScheme: null });
+    expect(d.now === theirs, at('the rewrite reads as Claude wrote it, once the removed words are left out (' + JSON.stringify(d.now) + ')'));
+    expect(JSON.stringify(d.del) === '["please","less grey"]' && JSON.stringify(d.ins) === '["Please","lighter"]' && d.order === 'DIDI', at('each change shows once, the words it removes before the words it adds (' + JSON.stringify(d) + ')'));
+    expect(d.struck && d.under, at('removed words are struck through in the danger colour and added words underlined, so colour isn’t alone (' + JSON.stringify(d) + ')'));
+    expect(d.named, at('a screen reader hears which words are removed and which are added'));
+    expect(/\b2 changes\b/.test(d.seen) && /Removed/.test(d.seen) && /Added/.test(d.seen), at('the panel says how many changes, with a key in words (' + JSON.stringify(d.seen) + ')'));
+    const heard = await P.evaluate(() => window.__heard);
+    expect(heard.filter(t => /\b2 changes\b/.test(t)).length === 1, at('a screen reader hears how many changes, once, in one sentence (' + JSON.stringify(heard) + ')'));
+    await P.click(`${box} [data-act="tidy-use"]`); await P.waitForTimeout(1300);
+    const v = await P.inputValue(noteTa(c)), saved = doc('answers', c.key);
+    expect(v === theirs && !!saved && saved.note === theirs, at('Use this puts the rewrite’s plain words in the note, and saves them unmarked (' + JSON.stringify([v, saved && saved.note]) + ')'));
+    // The same words back: nothing to mark, and it says so.
+    const same = await improve();
+    expect(!same.del.length && !same.ins.length && /No changes/.test(same.seen) && same.now === theirs, at('a rewrite that changes nothing says so (' + JSON.stringify(same) + ')'));
   });
   // E2: losing live updates is said at once; on Reconnect, focus goes to the line that shows (at 1024 px, beside the tabs).
   await dbFlow('r3-reconnect', FRESH_SEED, async ({ open, at }) => {
@@ -5018,6 +5193,56 @@ async function check() {
     const m = P.locator(`${sel(c)} .note [data-act="mic"]`).last(), name = () => m.getAttribute('aria-label');
     const a = await name(); await m.click(); await P.waitForTimeout(150); const b = await name(); await m.click(); await P.waitForTimeout(150); const z = await name();
     expect(/stop/i.test(b) && !/stop/i.test(a) && z === a, at('the microphone’s name says Stop while it listens, and goes back after (' + JSON.stringify([a, b, z]) + ')'));
+  });
+  // Dictation says where it is in words, not by the microphone's red alone: Starting, Listening (and how to stop),
+  // Finishing while the last words arrive, then Finished, shown by the note; Starting, Listening and Finished said to a
+  // screen reader. While the button is named Stop it shows a stop mark. Voice that stops by itself says it stopped,
+  // never Finished, and is heard to.
+  await dbFlow('x-dictation', FRESH_SEED, async ({ open, at }) => {
+    const c = noneCard || cards[0], box = noteBox(c), P = await open(); await openCard(P, c);
+    await P.evaluate(() => { window.__heard = []; for (const id of ['say', 'toast']) { const s = document.getElementById(id); new MutationObserver(() => { const t = s.textContent.trim(); if (t) window.__heard.push(t); }).observe(s, { childList: true, characterData: true, subtree: true }); } });
+    const look = () => P.evaluate(b => {
+      const el = document.querySelector(b), m = el.querySelector('[data-act="mic"]'), words = [], w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n;
+      while ((n = w.nextNode())) { const p = n.parentElement; if (!n.textContent.trim() || p.closest('.vh, textarea, [hidden], .tidy, button') || !p.getClientRects().length) continue; words.push(n.textContent.trim()); }
+      return { shown: words.join(' '), icon: (m.querySelector('svg use') || { getAttribute: () => '' }).getAttribute('href'), name: m.getAttribute('aria-label') || '' };
+    }, box);
+    const heard = () => P.evaluate(() => window.__heard);
+    const idle = await look();
+    await P.evaluate(() => { window.__slowStart = 700; window.__slowStop = 700; });
+    await P.click(`${box} [data-act="mic"]`); await P.waitForTimeout(250);
+    const starting = await look();
+    await P.waitForTimeout(800);
+    const listening = await look();
+    await P.locator(box).screenshot({ path: join(out, 'x-dictation-listening.png') }).catch(() => {});
+    await P.evaluate(() => window.__say('a few words'));
+    await P.click(`${box} [data-act="mic"]`); await P.waitForTimeout(250);
+    const finishing = await look();
+    await P.waitForTimeout(800);
+    const finished = await look(), h1 = await heard();
+    expect(/Starting/.test(starting.shown), at('while the microphone starts, the note says Starting (' + JSON.stringify(starting) + ')'));
+    expect(/Listening/.test(listening.shown) && /stop/i.test(listening.shown), at('while it listens, the note says Listening and how to stop (' + JSON.stringify(listening) + ')'));
+    expect(listening.icon !== idle.icon && /stop/i.test(listening.name), at('while it listens, the button shows a stop mark, not only red (' + JSON.stringify([idle, listening]) + ')'));
+    expect([starting, finishing].every(x => x.icon === listening.icon && x.name === listening.name), at('while the button is named Stop (starting and finishing too), it shows the stop mark: its icon and name agree (' + JSON.stringify([starting, listening, finishing]) + ')'));
+    expect(/Finishing/.test(finishing.shown), at('while the last words arrive, the note says Finishing (' + JSON.stringify(finishing) + ')'));
+    expect(/Finished/.test(finished.shown) && !/Starting|Listening|Finishing/.test(finished.shown) && finished.icon === idle.icon, at('once done, the note says Finished and the microphone is back (' + JSON.stringify(finished) + ')'));
+    expect(['Starting', 'Listening', 'Finished'].every(w => h1.some(t => t.includes(w))), at('a screen reader hears Starting, Listening and Finished (' + JSON.stringify(h1) + ')'));
+    await P.evaluate(() => { window.__slowStart = 0; window.__slowStop = 0; window.__heard = []; });
+    await P.click(`${box} [data-act="mic"]`); await P.waitForTimeout(200);
+    await P.evaluate(() => window.__endWith('upstream_error')); await P.waitForTimeout(300);
+    const cut = await look(), h2 = await heard();
+    expect(/stopped/i.test(cut.shown) && !/Finished|Listening/.test(cut.shown) && h2.some(t => /stopped/i.test(t)) && !h2.some(t => /Finished/.test(t)), at('voice that stops by itself says it stopped, never Finished (' + JSON.stringify([cut, h2]) + ')'));
+    // Every end the reviewer didn't ask for is heard as well as shown, whatever its reason: one the runtime explains with
+    // a toast, the page hidden, or voice turned off for the page while it listened.
+    const unheard = [];
+    for (const reason of ['time_limit', 'hidden', 'not_granted']) {
+      // The last round's toast is put away first, so this round's isn't left waiting its turn behind it.
+      await P.evaluate(() => { window.__heard = []; document.getElementById('toast').classList.remove('on'); });
+      await P.click(`${box} [data-act="mic"]`); await P.waitForTimeout(200);
+      await P.evaluate(r => window.__endWith(r), reason); await P.waitForTimeout(300);
+      const end = await look(), h = await heard();
+      if (!(/stopped/i.test(end.shown) && h.some(t => /stopped/i.test(t)) && !h.some(t => /Finished/.test(t)))) unheard.push({ reason, shown: end.shown, heard: h });
+    }
+    expect(!unheard.length, at('voice that stops by itself is heard as stopped, whatever the reason (' + JSON.stringify(unheard) + ')'));
   });
   // Work drawn again (Claude's record, or the minute passing) keeps the keyboard's place.
   await dbFlow('r4-workfocus', FRESH_SEED, async ({ open, put, at }) => {

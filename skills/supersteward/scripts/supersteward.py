@@ -136,6 +136,8 @@ ICONS = {
     'next': '<path d="m15 10 5 5-5 5"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/>',
     'play': '<path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/>',
     'pause': '<path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="currentColor" stroke="none"/>',
+    # Stop, on the microphone while it listens: a filled square, as play and pause are filled.
+    'stop': '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>',
     # A level mark beside a figure: a small solid triangle, pointing up (more) or turned down (less).
     'up': '<path d="M12 4.5 20.5 19h-17z" fill="currentColor" stroke="none"/>',
 }
