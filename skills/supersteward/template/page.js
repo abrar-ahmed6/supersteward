@@ -485,13 +485,16 @@
   // aria-checked says whether it's picked. A radio group is one stop in the Tab order (the chosen one, else the first),
   // and the arrow keys move between its radios without picking. Claude's pick is never chosen for the reviewer.
   const pickRole = c => (c.mode === 'many' ? 'checkbox' : 'radio');
-  const groupAttrs = c => ' role="' + (c.mode === 'many' ? 'group' : 'radiogroup') + '" aria-labelledby="t-' + esc(c.key) + '"';
+  // A group says how many to pick (heard, first in it), and each option where it sits: Option 2 of 4.
+  const groupAttrs = c => ' role="' + (c.mode === 'many' ? 'group' : 'radiogroup') + '" aria-labelledby="t-' + esc(c.key) + '" aria-describedby="how-' + esc(c.key) + '"';
+  const howMany = c => '<span class="vh" id="how-' + esc(c.key) + '">' + (c.mode === 'many' ? 'Pick any' : 'Pick one') + '</span>';
+  const sits = (i, n) => ' aria-posinset="' + (i + 1) + '" aria-setsize="' + n + '"';
   const optName = (c, o) => o.label || 'option ' + (c.options.indexOf(o) + 1);
   const stop = (c, id) => { if (c.mode !== 'one') return ''; const ids = c.choices.length ? c.choices.map(x => x.id) : c.options.map(x => x.id), s = get(c.key); return ' tabindex="' + (id === (ids.find(x => s.picks.includes(x)) || ids[0]) ? 0 : -1) + '"'; };
   // A radio ring on a one-answer card, a box on a many-answer card; picked, it fills with the accent and a check.
   const pickMark = (c, on) => (c.mode === 'many' ? (on ? 'box-on' : 'box') : (on ? 'picked' : 'pick'));
   const pickInner = (c, on) => gl(pickMark(c, on)) + '<span>' + (on ? 'Picked' : 'Pick') + '</span>';
-  const pickBtn = (c, o, on) => '<button type="button" class="btn small" data-act="pick" role="' + pickRole(c) + '" aria-checked="' + on + '" aria-label="' + esc('Pick ' + optName(c, o)) + '"' + stop(c, o.id)
+  const pickBtn = (c, o, on) => '<button type="button" class="btn small" data-act="pick" role="' + pickRole(c) + '" aria-checked="' + on + '" aria-label="' + esc('Pick ' + optName(c, o)) + '"' + sits(c.options.indexOf(o), c.options.length) + stop(c, o.id)
     + (canEdit(c.key) ? '' : ' disabled') + '>' + pickInner(c, on) + '</button>';
   // The Tab stop moves to the radio given (the arrow keys), else to the chosen one, else stays where it was.
   const rove = (group, to) => {
@@ -638,8 +641,10 @@
     return '<span class="meta-i" data-ev="' + e.state + '" data-tone="' + v[2] + '">' + ic(v[0]) + '<span><b>' + esc(v[1]) + '</b>' + (e.how ? ': ' + mdLine(e.how) : '') + '</span></span>';
   };
   const REVERSIBLE = { easy: 'Easy to change later', hard: 'Hard to undo' };
-  const choiceBtn = (c, x, on, i) => '<button type="button" class="btn opt" data-act="choose" data-choice="' + esc(x.id) + '"' + (c.mode === 'none' ? '' : ' role="' + pickRole(c) + '" aria-checked="' + on + '"' + stop(c, x.id))
-    + (c.mode === 'none' || !canEdit(c.key) ? ' disabled' : '') + '>' + kbd(i) + '<span class="l">' + esc(x.label) + '</span></button>';
+  const choiceBtn = (c, x, on, i) => '<button type="button" class="btn opt" data-act="choose" data-choice="' + esc(x.id) + '"' + (c.mode === 'none' ? '' : ' role="' + pickRole(c) + '" aria-checked="' + on + '"' + sits(i, c.choices.length) + stop(c, x.id))
+    + (c.mode === 'none' || !canEdit(c.key) ? ' disabled' : '') + '>' + kbd(i) + '<span class="l">' + esc(x.label) + '</span>'
+    // Chosen, the row says so in a tick and a word, not by its fill alone (heard through aria-checked, so hidden here).
+    + (c.mode === 'none' ? '' : '<span class="sel-w" aria-hidden="true">' + ICON.tick + '<span>Selected</span></span>') + '</button>';
   // The control that folds an open card (or an opened finished task) again: named Fold, described by the title.
   const foldUp = (act, ctl, by, shown) => '<button type="button" class="fold-up" data-act="' + act + '" aria-expanded="true" aria-controls="' + ctl + '" aria-label="Fold" aria-describedby="' + by + '" title="Fold"' + (shown ? '' : ' hidden') + '>' + ICON.chev + '</button>';
   // Where a card stands, as its glyph shows it: open, a draft, sent, settled, left for later, or changed since answered.
@@ -673,8 +678,8 @@
       + '<div class="changed" role="note" hidden></div><div class="elsewhere" role="note" hidden></div><div class="conflict" role="note" hidden></div>'
       // How easy it is to undo and what the pick rests on come before the options, so they inform the choice (T6).
       + metaHtml
-      + (c.options.length ? '<div class="opts' + (c.options.every(o => o.type === 'text') ? ' text' : '') + '"' + (tilesPick ? groupAttrs(c) : '') + '>' + c.options.map(o => tile(c, o)).join('') + '</div>' : '')
-      + (c.choices.length ? '<div class="choices"' + (c.mode === 'none' ? '' : groupAttrs(c)) + '>' + c.choices.map((x, i) => choiceBtn(c, x, s.picks.includes(x.id), i)).join('') + '</div>' : '')
+      + (c.options.length ? '<div class="opts' + (c.options.every(o => o.type === 'text') ? ' text' : '') + '"' + (tilesPick ? groupAttrs(c) : '') + '>' + (tilesPick ? howMany(c) : '') + c.options.map(o => tile(c, o)).join('') + '</div>' : '')
+      + (c.choices.length ? '<div class="choices"' + (c.mode === 'none' ? '' : groupAttrs(c)) + '>' + (c.mode === 'none' ? '' : howMany(c)) + c.choices.map((x, i) => choiceBtn(c, x, s.picks.includes(x.id), i)).join('') + '</div>' : '')
       // Claude's suggestion: its own quiet box (never picked for the reviewer): the pick, and why in Claude's message type.
       + (c.pick && c.why ? '<div class="claude"><p class="suggest">' + ICON.sparkle + '<span>Claude suggests <b>' + esc(pickLabel || c.pick) + '</b></span></p><div class="why md">' + md(sentence(c.why)) + '</div></div>' : '')
       // None of these and Decide later, and under them what was chosen, when it goes, and Undo while the card is open.

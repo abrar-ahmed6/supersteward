@@ -214,6 +214,10 @@ svg.i.out{width:12px;height:12px;stroke-width:3;opacity:.7}
 .opt > .l{padding-top:1px}
 .opt .d{display:block;color:var(--ink-2);font-size:13px;line-height:18px;font-weight:400}
 @media (pointer:coarse){.btn.opt{padding:10px 12px 10px 10px;border-radius:var(--r-field)}}
+/* Chosen: a tick and the word Selected at the row's end (0.7), so the fill is never the only sign. */
+.btn.opt .sel-w{display:none;align-items:center;gap:4px;margin-left:auto;padding-left:8px;font-size:13px;line-height:22px;font-weight:500;white-space:nowrap}
+.btn.opt .sel-w > svg{width:16px;height:16px}
+.btn.opt[aria-checked=true] .sel-w{display:inline-flex}
 
 /* ---------- a decision: its glyph hangs in a column of its own; everything else starts on the title's words ---------- */
 .dec{padding:32px 0;border-top:1px solid var(--line-soft)}

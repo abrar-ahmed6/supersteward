@@ -3466,6 +3466,7 @@ async function check() {
     const P = await open(); await openCard(P, choiceCard);
     const ch = choiceCard.choices[choiceCard.choices.length - 1];
     await P.click(`${sel(choiceCard)} [data-act="choose"][data-choice="${ch.id}"]`); await P.waitForTimeout(300);
+    await P.locator(`${sel(choiceCard)} .choices`).screenshot({ path: join(out, 'x-selected.png') });
     const rows = await P.evaluate(s => [...document.querySelectorAll(s + ' [data-act="choose"]')].map(b => {
       const w = b.querySelector('.sel-w'), r = w && w.getBoundingClientRect();
       return { on: b.getAttribute('aria-checked'), shown: !!r && r.width > 0 && getComputedStyle(w).visibility !== 'hidden' && +getComputedStyle(w).opacity > 0, word: w ? w.textContent.trim() : '', tick: !!(w && w.querySelector('svg')), name: b.textContent.includes('Selected') && w && w.getAttribute('aria-hidden') !== 'true' };
