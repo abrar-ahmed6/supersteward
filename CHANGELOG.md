@@ -35,6 +35,7 @@
 - **What an answer sets going, and whether it ran.** A card can say what Claude does once it is answered (`action`, shown as “Once approved: …”). After the answer goes, its row says **Recorded, not run** until Claude records the run with `supersteward.py ran`: then **Ran 09:12**, or **Didn’t run** with the reason. An approval reads as a decision, apart from whether its action ran.
 - **Try again on a still or film.** A still or film that couldn't load says so in its place with Try again: tap it and it loads afresh where it is, on its card, in Work and full screen, as often as needed.
 - **Loading and Couldn't load, heard.** Film and still tiles say Loading and Couldn't load to screen readers: busy with Loading picture or Loading film until loaded, then named for what they open; a failure is in the tile's name and said once.
+- **A motion-fault film, on request.** `check_page.mjs --only x-faults` (opt-in) films the page's own transitions frame by frame at phone and desktop width and fails on a stutter, a hop after settling, a flicker or a blank moment; four planted faults prove each is caught; too few judged frames fails rather than passes; default runs are unchanged.
 
 ## 0.6.0, learnings from OpenAI Developers (18 Dec 2026)
 
