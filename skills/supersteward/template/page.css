@@ -237,7 +237,7 @@ svg.i.out{width:12px;height:12px;stroke-width:3;opacity:.7}
 @media (pointer:coarse){.fold-up{top:-9px;right:-16px;width:44px;height:44px}:has(> .fold-up:not([hidden])) > :is(h2.title,.w-top){padding-right:32px}}
 .from{display:flex;align-items:flex-start;gap:6px;max-width:68ch;margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
 .from > .i{width:14px;height:18px;stroke-width:2.57;color:var(--ink-3)}
-.earlier{margin:4px 0 0;padding:0;list-style:none}
+.earlier{margin:4px 0 0;padding:0;list-style:none;overflow-wrap:anywhere}
 .earlier > .from{margin-top:4px}
 .earlier b{font-weight:500;color:var(--ink-2)}
 .earlier .said{white-space:pre-line}
@@ -286,7 +286,7 @@ svg.i.out{width:12px;height:12px;stroke-width:3;opacity:.7}
 .round[data-state=sent] .fold-s{color:var(--merged)}
 .round[data-state=settled] .fold-s{color:var(--good)}
 .r-cards{margin:0;padding:0 0 8px calc(var(--col) + var(--gap));list-style:none}
-.r-cards li{display:flex;flex-wrap:wrap;column-gap:8px;padding:4px 0;font-size:13px;line-height:18px}
+.r-cards li{display:flex;flex-wrap:wrap;column-gap:8px;padding:4px 0;font-size:13px;line-height:18px;overflow-wrap:anywhere}
 .r-t{color:var(--ink)}
 .r-a{color:var(--ink-2)}
 /* New since you looked: a small accent badge after a title. */
@@ -452,7 +452,7 @@ details.more{margin:8px 0 0}
 .whatgoes{position:absolute;left:0;right:0;bottom:calc(100% + 8px);max-height:min(50vh,360px);overflow:auto;padding:12px 16px;background:var(--pop);border-radius:var(--r-field);box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft)}
 .whatgoes ul{display:flex;flex-direction:column;gap:12px;margin:0;padding:0;list-style:none}
 .whatgoes li{display:flex;flex-direction:column}
-.whatgoes a{align-self:start;color:var(--ink);font-size:15px;line-height:22px;font-weight:500}
+.whatgoes a{align-self:start;color:var(--ink);font-size:15px;line-height:22px;font-weight:500;overflow-wrap:anywhere}
 .whatgoes li > span{color:var(--ink-2);font-size:13px;line-height:18px;overflow-wrap:anywhere;white-space:pre-line}
 .whatgoes li > .now{color:var(--ink)}
 .whatgoes > p{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
@@ -622,7 +622,7 @@ details.more{margin:8px 0 0}
 .lb-top,.lb-bottom{display:flex;flex-direction:column;gap:8px;padding:max(12px,env(safe-area-inset-top)) 16px 12px}
 .lb-top{flex-direction:row;align-items:center;justify-content:space-between}
 .lb-bottom{padding:12px 16px max(16px,env(safe-area-inset-bottom))}
-.lb-title{display:flex;flex-direction:column;color:rgba(255,255,255,.6);font-size:13px;line-height:18px}
+.lb-title{display:flex;flex-direction:column;min-width:0;color:rgba(255,255,255,.6);font-size:13px;line-height:18px;overflow-wrap:anywhere}
 .lb-title b{color:#fff;font-size:15px;line-height:22px;font-weight:500}
 .lb-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-width:40px;height:40px;padding:0 12px;border:0;border-radius:var(--r);background:rgba(255,255,255,.1);color:#fff;font-size:14px;line-height:20px;font-weight:500;transition:background-color .1s var(--ease)}
 .lb-btn .i,.lb-btn .g{width:16px;height:16px}
