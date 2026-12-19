@@ -2288,7 +2288,9 @@ async function check() {
     const read = id => p.evaluate(id => {
       const d = document.querySelector(`#view-work details.files[data-id="${id}"]`), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
       const ch = [...document.querySelectorAll(`#view-work .w[data-id="${id}"] > details.more .facts > li`)].find(li => /Changes/.test(li.querySelector('.k').textContent));
-      return { sum: txt(d && d.querySelector('summary')), kinds: txt(ch && ch.querySelector('.kinds')), rows: [...(d ? d.querySelectorAll(':scope > ul > li:not(.more)') : [])].map(li => {
+      // The visible label only: the hidden "in <title>" a screen reader hears is x-details' to check.
+      const shown = el => { if (!el) return ''; const c = el.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return txt(c); };
+      return { sum: shown(d && d.querySelector('summary')), kinds: txt(ch && ch.querySelector('.kinds')), rows: [...(d ? d.querySelectorAll(':scope > ul > li:not(.more)') : [])].map(li => {
         const st = li.querySelector('.st'), shown = st && st.querySelector('[aria-hidden="true"]'), heard = st && st.querySelector('.vh'), r = st && st.getBoundingClientRect();
         return { letter: txt(shown), word: txt(heard), title: st ? st.title : '', tone: st ? st.dataset.st || '' : '', colour: st ? getComputedStyle(st).color : '', x: r ? Math.round(r.left) : null, w: r ? Math.round(r.width) : 0 };
       }) };
