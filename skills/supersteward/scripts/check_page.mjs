@@ -3875,6 +3875,51 @@ async function check() {
     const after = await look(t1), afterAx = await axOf(P, t1);
     expect(after.state === 'Saved' && !after.glyph && !!afterAx && afterAx.invalid !== 'true' && !/Not saved/.test(afterAx.description) && !!ok && after.edge === ok.edge,
       at('once it saves, the note says Saved, and the glyph, the mark and the edge go (' + JSON.stringify([after, afterAx]) + ')'));
+    // A save that fails while no note's words differ (only a pick, a verdict or Use my note didn't save): the open card
+    // says Not saved yet beside the glyph, in the warning tone, on a line of the card's own, so Show never lands on a card
+    // that looks saved; no note is marked or described as not saved, its words having saved. Once it saves, the line goes.
+    const pc = cards.find(c => c !== c1 && pickable(c) && c.mode !== 'none') || null;
+    const cardLine = c => P.evaluate(s => {
+      const body = document.querySelector(s + ' > .dec-body');
+      const all = [...body.querySelectorAll('*')].filter(e => !e.closest('.note, .vh, h2') && e.getClientRects().length && /^Not saved/.test(e.textContent.trim()) && !e.querySelector('*:not(svg):not(svg *):not(span)'));
+      const ls = all.filter(e => !all.some(a => a !== e && a.contains(e)));      // each line once, by its outermost element
+      const l = ls[0], g = l && [...l.querySelectorAll('svg')].some(x => x.getClientRects().length);
+      const notes = [...body.querySelectorAll('.note')].map(b => ({ opt: b.dataset.opt || '', state: (b.querySelector('.state')?.textContent || '').trim(), invalid: b.querySelector('textarea')?.getAttribute('aria-invalid') || '' }));
+      return { text: l ? l.textContent.trim() : '', glyph: !!g, warn: !!(l && l.closest('[data-tone=warn]')), lines: ls.length, notes, said: [...body.querySelectorAll('*')].filter(e => e.getClientRects().length && !e.children.length && /Trying again/.test(e.textContent)).length };
+    }, sel(c));
+    if (!pc) skipped.add('a pickable card for a pick that didn’t save');
+    else {
+      await openCard(P, pc);
+      await P.evaluate(() => { window.__failWrites = true; });
+      await pickIn(P, pc, firstOf(pc)); await P.waitForTimeout(2600);
+      const pf = await cardLine(pc);
+      await P.locator(sel(pc)).screenshot({ path: join(out, 'x-notes-pick-unsaved.png') }).catch(() => {});
+      expect(pf.lines === 1 && /^Not saved yet/.test(pf.text) && pf.glyph && pf.warn, at('a pick that didn’t save: the open card says Not saved yet beside the glyph, in the warning tone, once (' + JSON.stringify(pf) + ')'));
+      expect(pf.notes.every(n => !/Not saved/.test(n.state) && n.invalid !== 'true'), at('a pick that didn’t save marks no note as not saved: their words saved (' + JSON.stringify(pf.notes) + ')'));
+      // The db then refuses for good: nothing on the card goes on saying it is trying again; it says Not saved.
+      await P.evaluate(() => { window.__failWrites = false; window.__denyWrites = true; });
+      await P.click('#baracts [data-act="bar-retry"]'); await P.waitForTimeout(1600);
+      const pd = await cardLine(pc);
+      expect(pd.lines === 1 && /^Not saved/.test(pd.text) && !pd.said, at('refused for good after that, the card says Not saved and no longer Trying again (' + JSON.stringify(pd) + ')'));
+    }
+  });
+  // A save that fails on a note that isn't the card's first (its own note, under the options' notes), while another
+  // card's save is refused for good: the note that didn't save says Not saved, and nothing on the page goes on saying it
+  // is trying again (the page tries no more).
+  await dbFlow('x-notes-refused', FRESH_SEED, async ({ open, at }) => {
+    const oc = cards.find(c => c.options.length && c.mode !== 'none' && c.options.length > 1) || null;
+    if (!oc) return skipped.add('a card with notes on its options, refused after a failed save');
+    const P = await open(); await openCard(P, oc);
+    const t1 = noteTa(oc);
+    await P.evaluate(() => { window.__failWrites = true; });
+    await P.fill(t1, 'Words the db never took'); await P.waitForTimeout(5000);       // failed twice: the next try is 6 s away
+    const other = cards.find(c => c !== oc && pickable(c));
+    if (!other) return skipped.add('a second pickable card, refused while the first waits to try again');
+    await P.evaluate(() => { window.__failWrites = false; window.__denyWrites = true; });
+    await openCard(P, other); await pickIn(P, other, firstOf(other)); await P.waitForTimeout(1500);
+    const r = await P.evaluate(s => ({ state: (document.querySelector(s).closest('.note').querySelector('.state')?.textContent || '').trim(), readonly: !!document.querySelector('.readonly'),
+      trying: [...document.querySelectorAll('#view-review *')].filter(e => e.getClientRects().length && !e.children.length && /Trying again/.test(e.textContent)).map(e => e.className) }), t1);
+    expect(r.readonly && /^Not saved/.test(r.state) && !/Trying again/.test(r.state) && !r.trying.length, at('refused for good after a failed save, the note says Not saved and nothing still says Trying again (' + JSON.stringify(r) + ')'));
   });
   // E2: Improve's Try again keeps focus in its panel.
   await dbFlow('r3-focus-tidy', FRESH_SEED, async ({ open, at }) => {
