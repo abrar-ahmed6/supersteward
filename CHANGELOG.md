@@ -27,6 +27,7 @@
 - **The film scrubber speaks.** In the full-screen viewer the scrubber is named Scrub film and gives its place in words ("1.25 seconds of 4.20 seconds"; "Playing, 4.20 seconds long" while it plays); a pause or a frame step says the time once, and the visible time isn't read a second time.
 - **A verdict card.** `mode: "verdict"` asks for finished work to be approved or sent back: **Approve** or **Needs changes**, one tap each, and Decide later; no None of these, no note as the answer and no suggestion of Claude's (the build refuses choices and a pick on it). Needs changes takes the reviewer to the note, which asks what needs to change. It is built as a one-pick card with two fixed choices, so sends, fingerprints and `answered` read it unchanged (`references/cards.md`, `references/answers.md`).
 - **Toasts wait until they can be read.** Toasts wait while the page is hidden or while your pointer or focus is on them, then have the rest of their time; one that comes while the page is hidden starts its time when the page shows.
+- **Times in your own clock.** Times are in the reviewer's own clock (12- or 24-hour) and time zone everywhere, Sent times included; each carries its exact date, time and zone on hover, and one that stands alone shows it on a tap. Relative times update as soon as the page is looked at again, and the header says "Not updated since Dec 4", with the clock in amber, once the figures are over a day old.
 
 ## 0.6.0, learnings from OpenAI Developers (18 Dec 2026)
 
