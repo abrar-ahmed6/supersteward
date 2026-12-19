@@ -72,9 +72,9 @@ A send in several parts says `, part 1 of 3` after its id. The first part ends `
 
 - Words in quotes are the reviewer's, as they could see them when they sent: maybe a rewrite they took from **Improve**. The page never sends words that a rewrite replaced or that dictation heard first. The later lines of a note are indented four spaces, so none of their words can pass for a card or a heading.
 - `Picked: “A”, “B”`: the options they chose, by the labels they saw. That's the answer.
-- `Picked: “Approve”` on a verdict card (choices `approve` and `changes`): the work is approved. `Picked: “Needs changes”`: it isn't; the note says what to change. With no note, ask what.
+- `Picked: “Approve”` on a verdict card (choices `approve` and `changes`): the work is approved. `Picked: “Needs changes”`: it isn't; the note says what to change. With no note, ask what. Once changed, bring the card back under the same id for a new verdict.
 - `None of these`: no option fits, your pick included. Read the note for what would; if there's none, ask in your reply.
-- `Decide later`: not decided. Don't act on it, don't wait on it, and bring it back in a later round only if it still matters: `cost … start` lists every one not decided since, with its note. A card brought back keeps its id, asks afresh with nothing picked, and may say in its line what they wrote then.
+- `Decide later`: not decided. Don't act on it, don't wait on it, and bring it back in a later round only if it still matters: `cost … start` lists every one not decided since, with its note, and every verdict card answered Needs changes. A card brought back keeps its id and asks afresh with nothing picked; the page shows under its title what they said each time it was asked (`card_history`: the round, the outcome and their note, as typed), so its line needn't repeat it.
 - `Answered in a note: “…”`: the reviewer chose their note as the answer to a card with something to pick. Act on the note.
 - `Note: “…”`: the answer to a card with nothing to pick.
 - `Note (no pick yet): “…”`: a note on a card they haven't answered. Read it; it isn't a decision.

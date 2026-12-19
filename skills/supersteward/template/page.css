@@ -233,6 +233,10 @@ svg.i.out{width:12px;height:12px;stroke-width:3;opacity:.7}
 @media (pointer:coarse){.fold-up{top:-9px;right:-16px;width:44px;height:44px}:has(> .fold-up:not([hidden])) > :is(h2.title,.w-top){padding-right:32px}}
 .from{display:flex;align-items:flex-start;gap:6px;max-width:68ch;margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
 .from > .i{width:14px;height:18px;stroke-width:2.57;color:var(--ink-3)}
+.earlier{margin:4px 0 0;padding:0;list-style:none}
+.earlier > .from{margin-top:4px}
+.earlier b{font-weight:500;color:var(--ink-2)}
+.earlier .said{white-space:pre-line}
 .dec .line{margin:8px 0 0;color:var(--ink);font-size:15px}
 .dec .live-note{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
 /* Something changed under an answer (Claude changed the card, another device changed the answer, or two answers met):

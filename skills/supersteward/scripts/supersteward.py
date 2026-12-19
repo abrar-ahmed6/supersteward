@@ -1140,18 +1140,46 @@ def archived_rounds(d, costs=None):
 
 
 def left_for_later(d, costs, here=()):
-    """Cards whose last answer, in any round, is Decide later, and that aren't in this round (here): what to bring back
-    if it still matters. Nothing is carried into the new card: the reviewer answers it afresh."""
+    """Cards whose last answer, in any round, is Decide later or, on a verdict card, Needs changes, and that aren't in
+    this round (here): what to bring back if it still matters. Nothing is carried into the new card's answer: the
+    reviewer answers it afresh (the page shows what they said before: card_history)."""
     last = {}
     for rid, data in archived_rounds(d, costs):
         cards = {c['id']: c for c in data.get('cards') or [] if isinstance(c, dict) and isinstance(c.get('id'), str)}
         answers = data.get('answers') if isinstance(data.get('answers'), dict) else {}
+        changes = {r['id'] for r in round_summary(data)['rows'] if r['verdict'] == 'changes'}
         for cid, a in answers.items():
             if isinstance(a, dict):
-                kind = a.get('kind') or ('later' if a.get('verdict') == 'later' else 'answer')
+                kind = 'changes' if cid in changes else a.get('kind') or ('later' if a.get('verdict') == 'later' else 'answer')
                 note = a.get('note') if isinstance(a.get('note'), str) else ''
                 last[cid] = {'id': cid, 'round': rid, 'kind': kind, 'title': str(cards.get(cid, {}).get('title') or cid), 'note': note}
-    return [x for x in last.values() if x['kind'] == 'later' and x['id'] not in here]
+    return [x for x in last.values() if x['kind'] in ('later', 'changes') and x['id'] not in here]
+
+
+def card_history(d, current=None, costs=None):
+    """What the reviewer said each time a card was asked before this round, by card id, oldest first: the round's
+    title, the outcome and their note (keys and home folders removed). The page shows it on a card asked again under
+    the same id; nothing in it is picked or sent for them."""
+    if costs is None:
+        try:
+            with open(os.path.join(d, 'costs.json'), encoding='utf-8') as f:
+                costs = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            costs = {}
+    out = {}
+    for rid, data in archived_rounds(d, costs if isinstance(costs, dict) else {}):
+        if rid == current:
+            continue
+        sm = round_summary(data)
+        answers = data.get('answers') if isinstance(data.get('answers'), dict) else {}
+        for r in sm['rows']:
+            a = answers.get(r['id']) if isinstance(answers.get(r['id']), dict) else {}
+            if not a:
+                continue
+            note = a.get('note') if isinstance(a.get('note'), str) else ''
+            out.setdefault(r['id'], []).append({'round': index_safe(sm['title'] or rid), 'outcome': index_safe(r['outcome']),
+                                                'note': index_safe(note.strip())})
+    return out
 
 
 def work_media(d, x, cfg, p):
@@ -1398,13 +1426,13 @@ def build(d, quiet=False, secrets=None):
     root = git(['rev-parse', '--show-toplevel'], d)
     repo = repo_web(root, cfg)
     base_ref = (repo or {}).get('branch') or (default_base(root) if root else 'main')
-    cards, link_cache = [], {}
+    cards, link_cache, said = [], {}, card_history(d, rnd['id'], costs)
     for c in rnd['cards']:
         wg = (known.get(c.get('work')) or {}).get('git') or {}
         merged = bool(wg.get('merged')) or ((wg.get('pr') or {}).get('state') == 'MERGED')
         ref = c.get('ref') or ((wg.get('base') or base_ref) if merged else wg.get('branch')) or base_ref
         pushed = (True if merged else bool(wg.get('pushed'))) if wg.get('branch') and not c.get('ref') else None
-        cards.append({**{k: v for k, v in c.items() if k != 'ref'},
+        cards.append({**{k: v for k, v in c.items() if k != 'ref'}, **({'earlier': said[c['id']]} if said.get(c['id']) else {}),
                       'code': [resolve_code(e, root, repo, e.get('ref') or ref, None if e.get('ref') else pushed, link_cache) for e in c.get('code') or []]})
     data = {'round': {'id': rnd['id'], 'title': rnd['title']}, 'cards': cards, 'progress': progress,
             'history': round_history(d, rnd['id'], costs)}
@@ -3564,10 +3592,11 @@ def say_left_for_later(d, costs):
     cards = raw if isinstance(raw, list) else raw.get('cards', raw.get('items')) if isinstance(raw, dict) else []
     later = left_for_later(d, costs, {c.get('id') for c in cards or [] if isinstance(c, dict)})
     if later:
-        print('Left for later, and not decided since. Bring one back only if it still matters, as a fresh card under the same id, '
-              'with nothing picked:')
+        print('Left for later or sent back with Needs changes, and not decided since. Bring one back only if it still matters, '
+              'as a fresh card under the same id, with nothing picked (the page shows what they said before):')
         for x in later:
-            print(f'  • {one_line(x["title"])} [{one_line(x["id"])}], left in {one_line(x["round"])}'
+            where = f'needs changes since {one_line(x["round"])}' if x['kind'] == 'changes' else f'left in {one_line(x["round"])}'
+            print(f'  • {one_line(x["title"])} [{one_line(x["id"])}], {where}'
                   + (f'. Their note: “{one_line(x["note"])}”' if x['note'].strip() else ''))
 
 
