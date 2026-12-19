@@ -36,6 +36,7 @@
 - **Try again on a still or film.** A still or film that couldn't load says so in its place with Try again: tap it and it loads afresh where it is, on its card, in Work and full screen, as often as needed.
 - **Loading and Couldn't load, heard.** Film and still tiles say Loading and Couldn't load to screen readers: busy with Loading picture or Loading film until loaded, then named for what they open; a failure is in the tile's name and said once.
 - **A motion-fault film, on request.** `check_page.mjs --only x-faults` (opt-in) films the page's own transitions frame by frame at phone and desktop width and fails on a stutter, a hop after settling, a flicker or a blank moment; four planted faults prove each is caught; too few judged frames fails rather than passes; default runs are unchanged.
+- **Decision text is never cut off.** A folded card's title and answer, an earlier round's row, option captions, the side column's titles, code paths, card titles and Claude's pick wrap in full at any width (a long name breaks to fit), and Selected stays on a long choice row.
 
 ## 0.6.0, learnings from OpenAI Developers (18 Dec 2026)
 
