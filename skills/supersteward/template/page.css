@@ -715,7 +715,7 @@ details.more{margin:8px 0 0}
    and a file list slide in from 4 px above. */
 @media (prefers-reduced-motion:no-preference){
   .btn,.send,.sendbar .act,.lb-btn{transition-property:background-color,box-shadow,color,opacity,transform}
-  :is(.btn:not(.opt),.lb-btn,.sendbar .act):active:not(:disabled),.send:active:not([aria-disabled=true]){transform:scale(.97)}
+  :is(.btn:not(.opt),.lb-btn,.sendbar .act):active:not(:disabled):not([aria-disabled=true]),.send:active:not([aria-disabled=true]){transform:scale(.97)}
   .media{transition:box-shadow .15s var(--ease),border-color .15s var(--ease),transform .15s var(--ease)}
   @media (hover:hover){
     .media:hover{transform:translateY(-1px);box-shadow:0 6px 16px -8px rgba(0,0,0,.25)}

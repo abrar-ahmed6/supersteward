@@ -1483,15 +1483,18 @@
       && (s.picks.length > 0 || !!s.verdict || hasWords(s.note) || Object.values(s.notes).some(hasWords)); }).map(c => c.key);
   };
   const clearQ = n => 'Clear your answers on ' + plural(n, 'card') + '? Answers you’ve sent stay as they are.';
+  // The cards the confirm named: Clear them clears those and no others, whatever arrives while it is open.
+  let clearNamed = [], clearing = false;
   const syncClear = () => {
     const box = $('.clear-all', views.review); if (!box) return;
     const keys = clearKeys(), b = $('[data-act="clear-all"]', box), cf = $('.clear-confirm', box);
     box.hidden = viewOnly || !canWrite || !ready;
-    b.setAttribute('aria-disabled', String(!keys.length || !!sending));
-    if (!cf.hidden) { if (!keys.length || sending) closeClear(cf.contains(document.activeElement)); else $('#clear-q').textContent = clearQ(keys.length); }
+    b.setAttribute('aria-disabled', String(!keys.length || !!sending || clearing));
+    if (!cf.hidden && (sending || !clearNamed.some(k => keys.includes(k)))) closeClear(cf.contains(document.activeElement));
   };
   const openClear = () => {
-    const box = $('.clear-all', views.review), keys = clearKeys(); if (!box || !keys.length) return;
+    const box = $('.clear-all', views.review), keys = clearKeys(); if (!box || !keys.length || clearing) return;
+    clearNamed = keys;
     $('#clear-q').textContent = clearQ(keys.length); $('.clear-confirm', box).hidden = false;
     $('[data-act="clear-all"]', box).setAttribute('aria-expanded', 'true'); $('[data-act="clear-no"]', box).focus();     // the safe choice first
   };
@@ -1500,22 +1503,33 @@
     $('.clear-confirm', box).hidden = true; const b = $('[data-act="clear-all"]', box); b.setAttribute('aria-expanded', 'false'); if (back) b.focus();
   };
   document.addEventListener('keydown', ev => { const cf = $('.clear-confirm'); if (ev.key === 'Escape' && cf && !cf.hidden && cf.contains(document.activeElement)) closeClear(true); });
-  const clearAll = () => {
-    const keys = clearKeys(); closeClear(true); if (!keys.length) return;
-    const was = new Map(keys.map(k => { const s = get(k); return [k, JSON.parse(JSON.stringify({ picks: s.picks, verdict: s.verdict || '', note: s.note || '', notes: s.notes, useNote: !!s.useNote, useNoteFor: s.useNoteFor || null, cleared: s.cleared || null }))]; }));
+  // Clear them reads the answers fresh first (as Send does), so a send another device made meanwhile is never cleared;
+  // a read that fails clears nothing and says so.
+  const clearAll = async () => {
+    const named = clearNamed; closeClear(true); if (!named.length || clearing) return;
+    clearing = true; syncClear();
+    let read = true;
+    try { const tick = ++clock, docs = await within(store.roundAnswers(ROUND.id, true), 8000); afterLoad(joinDocs(docs, tick), false); } catch (e) { read = false; }
+    clearing = false;
+    if (!read) { syncClear(); return toast('Couldn’t check for answers sent from another device, so nothing was cleared. Try again.'); }
+    const now = new Set(clearKeys()), keys = named.filter(k => now.has(k));
+    if (!keys.length) { syncClear(); return toast('Nothing was cleared: those answers were sent or changed meanwhile.'); }
+    // Undo gives each answer back as it was, with the card it was given against (seen) and whether it was kept: an
+    // answer held because Claude changed its card stays held, never a fresh answer to today's card.
+    const was = new Map(keys.map(k => { const s = get(k); return [k, JSON.parse(JSON.stringify({ picks: s.picks, verdict: s.verdict || '', note: s.note || '', notes: s.notes, useNote: !!s.useNote, useNoteFor: s.useNoteFor || null, cleared: s.cleared || null, seen: s.seen || null, kept: !!s.kept }))]; }));
     for (const k of keys) {
       const s = get(k); s.picks = []; s.verdict = ''; s.note = ''; s.notes = dict(); s.useNote = false; s.useNoteFor = null; s.cleared = null;
       touch(k); showCard(k); save(k);
     }
-    toast('Cleared ' + plural(keys.length, 'answer') + '.', () => undoClear(was));
+    toast('Cleared ' + plural(keys.length, 'answer') + '.' + (keys.length < named.length ? ' ' + (named.length - keys.length === 1 ? 'One was' : named.length - keys.length + ' were') + ' sent or changed meanwhile and stays as it is.' : ''), () => undoClear(was));
   };
   const undoClear = was => {
     let n = 0;
     for (const [k, v] of was) {
       const s = get(k);
       if (!canEdit(k) || s.picks.length || s.verdict || hasWords(s.note) || Object.values(s.notes).some(hasWords)) continue;     // answered again since: that newer answer stays
-      s.picks = [...v.picks]; s.verdict = v.verdict; s.note = v.note; s.notes = toDict(v.notes); s.useNote = v.useNote; s.useNoteFor = v.useNoteFor; s.cleared = v.cleared;
-      touch(k); showCard(k); save(k); n++;
+      s.picks = [...v.picks]; s.verdict = v.verdict; s.note = v.note; s.notes = toDict(v.notes); s.useNote = v.useNote; s.useNoteFor = v.useNoteFor; s.cleared = v.cleared; s.seen = v.seen; s.kept = v.kept;
+      touch(k, false); showCard(k); save(k); n++;
     }
     say(n ? (n === 1 ? 'One answer is back.' : n + ' answers are back.') : 'Nothing to give back: you answered those cards again.');
   };
@@ -1660,17 +1674,19 @@
   // A one-pick card folds to its row a moment after the pick (the owner, round 8: it shouldn't wait for them to move on):
   // long enough to see the tick, at once with Reduce Motion. Only while that pick still stands and the card can fold,
   // and never while something is being written in it (a note typed, dictated or improved) or it is open in the viewer.
-  // Focus that was on the card goes to its folded row, never to nothing; focus the reviewer moved elsewhere stays.
+  // Focus on the option picked goes to its folded row, never to nothing; focus the reviewer moved elsewhere stays.
   const foldAfterPick = (key, opt) => {
     clearTimeout(foldSoon[key]);
     foldSoon[key] = setTimeout(() => {
       delete foldSoon[key];
       const c = itemsById.get(key), el = document.getElementById('item-' + key), s = get(key), a = document.activeElement;
       if (!c || !el || el.hasAttribute('data-folded') || !foldable(c) || cur || s.picks.length !== 1 || s.picks[0] !== opt) return;
-      if ((a && el.contains(a) && a.matches('textarea, input')) || (busy && !!micTa && el.contains(micTa)) || [...runs.keys()].some(b => el.contains(b)) || $$('.tidy', el).some(p => !p.hidden)) return;
-      const had = !a || a === document.body || el.contains(a);
+      // Focus still on the option picked (or on nothing) goes to the row; focus the reviewer moved to another control in
+      // the card (None of these, the note, the microphone, Improve) keeps the card open under it.
+      const pk = a && a.closest ? a.closest('[data-act="pick"], [data-act="choose"]') : null, onPick = !!pk && el.contains(pk) && (pk.dataset.choice || (pk.closest('.tile') || { dataset: {} }).dataset.opt) === opt;
+      if ((a && a !== document.body && el.contains(a) && !onPick) || (busy && !!micTa && el.contains(micTa)) || [...runs.keys()].some(b => el.contains(b)) || $$('.tidy', el).some(p => !p.hidden)) return;
       keepPlace(() => setFold(el, true));
-      if (had) $('.fold button', el).focus({ preventScroll: true });
+      if (onPick || !a || a === document.body) $('.fold button', el).focus({ preventScroll: true });
     }, reduce.matches ? 0 : 600);
   };
   // The card the reviewer works in: where they click, or where keyboard focus goes. Moving to another card folds the
@@ -2309,6 +2325,8 @@
       } else if (rec.stale) { msg = head + (moved || (rec.moved ? ' Claude changed a card in it since.' : ' An answer in it isn’t the one it holds any more.')); label = leftNow(rec).length ? 'Send as it is now' : 'Send to Claude'; if (label !== 'Send as it is now' && why) msg = [head, why].filter(Boolean).join(' '); }
       else { msg = head + ' ' + (sendErrorFor === rec.sub && sendError ? sendError : 'The rest hasn’t gone yet.'); label = 'Send the rest'; }
       can = label === 'It’s there' ? leases : avail && label !== 'Send to Claude';
+      // Where the bar can't send what's left as it is, it says where not sending it is, in the same sentence (D2).
+      if (leases && (label === 'It’s there' || label === 'Send to Claude')) msg = msg.replace(/\.$/, ', or, under What’s left, don’t send ' + (rec.done ? 'the rest' : 'it') + '.');
       if (!leases) { acts = []; msg = head ? head + ' This page can’t finish it safely: ask Claude in chat to use your saved answers.' : WHY_OFF.no_lease; }
     }
     else if (sendError) { g = 'waiting'; msg = sendError; can = avail && n > 0; what = n ? 'What goes' : ''; }
@@ -2397,9 +2415,10 @@
     }
     if (html === whatHtml) return;
     // Drawn again in place: a link in it that had focus keeps it (E2).
-    const fa = document.activeElement && whatBox.contains(document.activeElement) ? document.activeElement.getAttribute('href') : null;
+    const ae = document.activeElement && whatBox.contains(document.activeElement) ? document.activeElement : null, fa = ae && ae.getAttribute('href'), fd = !!ae && ae.dataset.act === 'drop-rest';
     whatHtml = html; whatBox.innerHTML = html;
-    if (fa) ($('a[href="' + CSS.escape(fa) + '"]', whatBox) || whatBtn).focus({ preventScroll: true });      // its card left the list: back to the button
+    if (fa) ($('a[href="' + CSS.escape(fa) + '"]', whatBox) || whatBtn).focus({ preventScroll: true });
+    else if (fd) ($('[data-act="drop-rest"]', whatBox) || whatBtn).focus({ preventScroll: true });      // its card left the list: back to the button
   };
   const openWhat = () => { whatBox.hidden = false; whatBtn.setAttribute('aria-expanded', 'true'); whatHtml = ''; renderWhat(); whatHeight(); };
   const closeWhat = () => { const had = whatBox.contains(document.activeElement); whatBox.hidden = true; whatBtn.setAttribute('aria-expanded', 'false'); whatHeight(); if (had) (whatBtn.hidden ? sendBtn : whatBtn).focus({ preventScroll: true }); };

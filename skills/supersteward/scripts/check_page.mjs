@@ -4494,7 +4494,7 @@ async function check() {
     await P.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await P.waitForTimeout(1200);
     await P.click('#toast .toast-act').catch(() => {}); await P.waitForTimeout(1800);
     const dc = doc('answers', c.key) || {}, dd = doc('answers', d.key) || {}, held1 = await P.locator(`${sel(c)} [data-act="keep"]`).isVisible().catch(() => false), bar1 = await barText(P), w1 = await foldWord(P, c);
-    expect(held0 && cleared && (dc.picks || [])[0] === x.id && JSON.stringify(dc.seen) === JSON.stringify(seen0) && !dc.kept && held1 && !/answer ready/.test(bar1) && (dd.picks || [])[0] === y.id,
+    expect(held0 && cleared && (dc.picks || [])[0] === x.id && !!(seen0 || {}).sig && (dc.seen || {}).sig === seen0.sig && !dc.kept && held1 && /^1 answer ready\. One card changed since you answered/.test(bar1) && (dd.picks || [])[0] === y.id,
       at('Undo gives back an answer held for a changed card still held (Keep my answer), and leaves a card another device answered since with that answer (' + JSON.stringify({ held0, cleared, picks: dc.picks, seen: (dc.seen || {}).sig === (seen0 || {}).sig, kept: dc.kept, held1, bar0, bar1, w1, d: dd.picks }) + ')'));
   });
   // The owner, round 8: a send cut short offers only the way forward among the bar's buttons. Not sending the rest is a
