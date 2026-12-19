@@ -5088,6 +5088,142 @@ async function check() {
       await ctx.close().catch(() => {});
     }
   }
+  // ---------- round 9 (the owner's round 8 answers): one type scale in Work, one corner scale, concentric, more motion ----------
+  // (a) Work's words come in three sizes by role: 15 the task titles, 14 Claude's words a reader reads (Summary, Where it
+  // stands, Next; code in them 13), 13 everything scanned; nothing else, at 1280 and 390, Light. (b) Every corner on the
+  // page is a token (0, 6 chips, 8 controls, 12 cards, 16 floating surfaces, 24 the note box) or a capsule or circle; in
+  // the views nothing is rounder than a card except the note box and a touch option row (concentric with its key); the
+  // floating surfaces (the bar, What goes, a message) share one radius. (c) Every nested rounded pair whose gap is less
+  // than the outer corner is concentric, outer = inner + the gap, within 0.5 px, and the named pairs are there. (d) A
+  // pressed button sinks to .97, a picture lifts 1 px under the pointer (keeping a pick's ring), Details slide in; with
+  // Reduce Motion none of them moves.
+  if (runFlow('r9-scale')) {
+    flowsRun.push('r9-scale');
+    const at = what => 'r9-scale: ' + what;
+    const shut = (ctx, p) => ctx.close().catch(() => {});
+    for (const [width, height] of [[1280, 900], [390, 844]]) {
+      const phone = width < 700, tag = width + ' px';
+      page = html.replace('<head>', '<head>' + stub('all', false, SEED));
+      const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: 'light', deviceScaleFactor: 2, hasTouch: phone, isMobile: phone });
+      const p = await ctx.newPage(); p.setDefaultTimeout(8000);
+      p.on('pageerror', e => problems.push(at(tag + ': page error: ' + e.message)));
+      try {
+        await p.goto(base + '/#work'); await p.waitForTimeout(1200);
+        await p.evaluate(() => document.querySelectorAll('#view-work details').forEach(d => { d.open = true; })); await p.waitForTimeout(300);
+        const ty = await p.evaluate(() => {
+          const vis = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+          const name = el => el.tagName.toLowerCase() + (typeof el.className === 'string' && el.className ? '.' + el.className.trim().split(/\s+/)[0] : '') + ' in ' + (el.parentElement.className || el.parentElement.tagName.toLowerCase()).toString().split(' ')[0];
+          const out = { n: 0, bad: {} };
+          for (const el of document.querySelectorAll('#view-work *')) {
+            if (el.closest('svg, .vh') || !vis(el) || ![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
+            out.n++;
+            const fs = getComputedStyle(el).fontSize;
+            const want = el.closest('.w-title') ? '15px' : el.closest('.w-c > .md, .w-note > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
+            if (fs !== want) out.bad[name(el)] = fs + ' (want ' + want + ')';
+          }
+          return out;
+        });
+        expect(ty.n > 20 && !Object.keys(ty.bad).length, at(`${tag}: Work's words are 15 (task titles), 14 (Summary, Where it stands, Next) or 13 (the rest), nothing else (${ty.n} measured)` + (Object.keys(ty.bad).length ? ': ' + Object.entries(ty.bad).slice(0, 10).map(([k, v]) => k + ' ' + v).join(', ') : '')));
+        for (const tab of ['review', 'work']) {
+          await p.evaluate(h => { location.hash = h; }, '#' + tab); await p.waitForTimeout(500);
+          if (tab === 'review') await p.evaluate(() => { const t = document.getElementById('toast'); const b = document.createElement('button'); b.className = 'toast-act'; b.textContent = 'Undo'; t.textContent = 'Saved'; t.append(b); t.classList.add('on', 'act'); });
+          await p.waitForTimeout(400);
+          const rc = await p.evaluate(phone => {
+            const vis = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+            const name = el => el.tagName.toLowerCase() + (typeof el.className === 'string' && el.className ? '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.') : el.id ? '#' + el.id : '');
+            const K = ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'];
+            const rad = (el, k, ps) => { const c = getComputedStyle(el, ps), r = el.getBoundingClientRect(), v = c['border' + k + 'Radius'].split(' ')[0]; const px = v.endsWith('%') ? parseFloat(v) / 100 * Math.min(r.width, r.height) : parseFloat(v) || 0; return Math.min(px, Math.min(r.width, r.height) / 2); };
+            const cap = (el, k, ps) => { const r = el.getBoundingClientRect(); return rad(el, k, ps) >= Math.min(r.width, r.height) / 2 - 0.5; };
+            const SCALE = [0, 6, 8, 12, 16, 24];
+            const out = { n: 0, off: {}, round: {}, float: {}, pairs: new Set(), bad: [] };
+            for (const el of document.querySelectorAll('body *')) {
+              if (el.closest('svg, .lb, .sprite') || !vis(el)) continue;
+              const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) continue;
+              for (const ps of [undefined, '::before', '::after']) {
+                if (ps) { const c = getComputedStyle(el, ps); if (!c.content || c.content === 'none' || c.content === 'normal') continue; }
+                for (const k of K) {
+                  const v = rad(el, k, ps); out.n++;
+                  if (!SCALE.includes(Math.round(v * 100) / 100) && !(ps ? v > 0 : cap(el, k, ps))) out.off[name(el) + (ps || '')] = v;
+                }
+              }
+              if (el.closest('#view-review, #view-work')) {
+                const v = Math.max(...K.map(k => rad(el, k)));
+                const fine = v <= 12 || cap(el, 'TopLeft') || el.matches('.field') || (phone && el.matches('.btn.opt') && v === 16);
+                if (!fine) out.round[name(el)] = v;
+              }
+            }
+            // The floating surfaces, read whether shown or not: one radius.
+            const fl = [['the bar', document.querySelector('.sendbar .inner')], ['What goes', document.querySelector('.whatgoes')], ['a message', document.getElementById('toast')]];
+            for (const [w, el] of fl) if (el) { const v = parseFloat(getComputedStyle(el).borderTopLeftRadius); if (!(phone && w === 'the bar' && v === 0)) out.float[w] = v; }
+            // Nested pairs: an element and its nearest painted, rounded ancestor; a corner whose gap is less than the
+            // outer radius (where the two curves meet the eye) is concentric.
+            const painted = c => { const m = c.backgroundColor.match(/rgba?\(([^)]+)\)/), a = m ? (m[1].split(',')[3] === undefined ? 1 : parseFloat(m[1].split(',')[3])) : 0; return a > 0.01 || parseFloat(c.borderTopWidth) > 0 || /inset/.test(c.boxShadow); };
+            for (const el of document.querySelectorAll('.head *, .nav *, #view-review *, #view-work *, #sendbar *, #toast, #toast *')) {
+              if (!vis(el) || el.closest('svg, .lb')) continue;
+              const cs = getComputedStyle(el), r = el.getBoundingClientRect(); if (r.width < 4 || !(painted(cs) || el.matches('.mic, .fold-up, .pill'))) continue;
+              let a = el.parentElement; while (a && a !== document.body && !(vis(a) && painted(getComputedStyle(a)) && rad(a, 'TopLeft') + rad(a, 'BottomRight') > 0)) a = a.parentElement;
+              if (!a || a === document.body) continue;
+              const ar = a.getBoundingClientRect();
+              for (const [k, dx, dy] of [['TopLeft', r.left - ar.left, r.top - ar.top], ['TopRight', ar.right - r.right, r.top - ar.top], ['BottomLeft', r.left - ar.left, ar.bottom - r.bottom], ['BottomRight', ar.right - r.right, ar.bottom - r.bottom]]) {
+                const ri = rad(el, k), ro = rad(a, k), gap = (dx + dy) / 2;
+                if (ri <= 0 || ro <= 0 || dx < -0.5 || dy < -0.5 || Math.abs(dx - dy) > 1 || gap >= ro) continue;
+                out.pairs.add(name(el).split('.').slice(0, 2).join('.') + ' in ' + name(a).split('.').slice(0, 2).join('.'));
+                if (Math.abs(ro - (ri + gap)) > 0.5) out.bad.push(name(el) + ' ' + ri + ' + ' + Math.round(gap * 10) / 10 + ' in ' + name(a) + ' ' + ro);
+              }
+            }
+            return { n: out.n, off: out.off, round: out.round, float: out.float, pairs: [...out.pairs], bad: [...new Set(out.bad)] };
+          }, phone);
+          const t2 = `${tag}, ${tab}: `, few = o => Object.entries(o).slice(0, 8).map(([k, v]) => k + ' ' + v).join(', ');
+          expect(rc.n > 50 && !Object.keys(rc.off).length, at(t2 + `every corner is on the scale (0, 6, 8, 12, 16, 24) or a capsule or circle (${rc.n} corners)` + (Object.keys(rc.off).length ? ': ' + few(rc.off) : '')));
+          expect(!Object.keys(rc.round).length, at(t2 + 'nothing in the view is rounder than a card (12), but the note box and a touch option row' + (Object.keys(rc.round).length ? ': ' + few(rc.round) : '')));
+          const fv = Object.values(rc.float);
+          if (tab === 'review') expect(fv.length >= 2 && fv.every(v => v === 16), at(t2 + 'the floating surfaces share one radius, 16 (' + few(rc.float) + ')'));
+          const need = tab === 'review' ? ['span.pill in nav.tabs', 'span.key in', 'button.toast-act in'] : ['span.pill in nav.tabs'];
+          const missing = need.filter(n => !rc.pairs.some(x => x.includes(n)));
+          expect(!rc.bad.length && !missing.length, at(t2 + `every nested rounded pair is concentric, outer = inner + the gap, within 0.5 px (${rc.pairs.join(', ')})` + (rc.bad.length ? ': ' + rc.bad.slice(0, 6).join('; ') : '') + (missing.length ? '; not found: ' + missing.join(', ') : '')));
+          await p.screenshot({ path: join(out, `r9-scale-${tab}-${width}.png`) });
+        }
+      } catch (e) { problems.push(at(tag + ': stopped part-way: ' + String(e && e.message || e).split('\n')[0])); }
+      await shut(ctx, p);
+    }
+    // (d) Motion, on a desktop with a pointer, then with Reduce Motion.
+    for (const reducedMotion of ['no-preference', 'reduce']) {
+      const still = reducedMotion === 'reduce', tag = still ? 'with Reduce Motion' : 'with motion';
+      page = html.replace('<head>', '<head>' + stub('all', false, SEED));
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'light', reducedMotion });
+      const p = await ctx.newPage(); p.setDefaultTimeout(8000);
+      try {
+        await p.goto(base + '/#review'); await p.waitForTimeout(1200);
+        const scaleOf = sel => p.evaluate(s => { const el = document.querySelector(s); const t = getComputedStyle(el).transform; return t === 'none' ? 1 : Math.round(new DOMMatrixReadOnly(t).a * 1000) / 1000; }, sel);
+        const liftOf = sel => p.evaluate(s => { const el = document.querySelector(s); const t = getComputedStyle(el).transform; return t === 'none' ? 0 : Math.round(new DOMMatrixReadOnly(t).m42 * 10) / 10; }, sel);
+        const btn = '#view-review .tile .row [data-act="pick"]:not([disabled])';
+        await p.locator(btn).first().scrollIntoViewIfNeeded(); const bb = await p.locator(btn).first().boundingBox();
+        await p.evaluate(s => document.querySelector(s).setAttribute('data-r9', 'press'), btn);
+        await p.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2); await p.mouse.down(); await p.waitForTimeout(250);
+        const pressed = await scaleOf('[data-r9=press]');
+        await p.mouse.move(5, 5); await p.mouse.up(); await p.waitForTimeout(250);
+        const media = '#view-review .tile .media';
+        const mb = await p.locator(media).first().boundingBox();
+        await p.mouse.move(mb.x + mb.width / 2, mb.y + mb.height / 2); await p.waitForTimeout(300);
+        const lift = await liftOf(media + ':hover');
+        await p.mouse.move(5, 5);
+        // A picked picture keeps its ring under the pointer.
+        const pk = '#view-review .tile[data-picked] .media';
+        if (!still && await p.locator(pk).count()) {
+          await p.locator(pk).first().scrollIntoViewIfNeeded(); const pb = await p.locator(pk).first().boundingBox();
+          await p.mouse.move(pb.x + pb.width / 2, pb.y + pb.height / 2); await p.waitForTimeout(300);
+          const sh = await p.evaluate(s => getComputedStyle(document.querySelector(s)).boxShadow, pk + ':hover');
+          expect(/0px 0px 0px 4px/.test(sh), at(`${tag}: a picked picture keeps its ring while it lifts (${sh})`));
+          await p.mouse.move(5, 5);
+        } else if (!still) skipped.add('picked picture for the lift');
+        await p.evaluate(() => { location.hash = '#work'; }); await p.waitForTimeout(500);
+        const det = await p.evaluate(async () => { const d = [...document.querySelectorAll('#view-work details.more')].find(x => !x.open && x.getClientRects().length); if (!d) return -1; d.querySelector('summary').click(); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return d.querySelector('.more-body').getAnimations().length; });
+        if (still) expect(pressed === 1 && lift === 0 && det === 0, at(`${tag}: nothing moves: a pressed button stays its size (${pressed}), a picture stays put under the pointer (${lift} px), Details open at once (${det} animations)`));
+        else expect(pressed >= 0.96 && pressed <= 0.98 && lift === -1 && det > 0, at(`${tag}: a pressed button sinks to .97 (${pressed}), a picture lifts 1 px under the pointer (${lift} px), Details slide in (${det} animations)`));
+      } catch (e) { problems.push(at(tag + ': stopped part-way: ' + String(e && e.message || e).split('\n')[0])); }
+      await shut(ctx, p);
+    }
+  }
   await browser.close(); server.close();
   if (process.env.VERBOSE) console.log('Passed:\n' + passed.map(x => '  + ' + x).join('\n'));
   if (skipped.size) console.log('Not checked (this round has no ' + [...skipped].join(', no ') + ')');
