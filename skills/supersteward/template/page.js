@@ -688,9 +688,11 @@
   const views = { review: $('#view-review'), work: $('#view-work'), insights: $('#view-insights') };
   const rail = $('#rail');
   let railKey = '', spyAt = 0;
+  // Each card's state in words beside its glyph (heard, not shown: the glyph's shape shows it), so colour is never alone.
+  const railWord = c => { const w = statusOf(c, get(c.key)); return '<span class="vh rw">' + (w ? ', ' + esc(w) : ', Open') + '</span>'; };
   const renderRail = () => {
     rail.hidden = DATA.cards.length < 2;
-    rail.innerHTML = '<ol>' + DATA.cards.map(c => '<li><a href="#item-' + esc(c.key) + '" data-act="goto" data-key="' + esc(c.key) + '">' + gl(cardState(c)) + '<span>' + esc(c.title) + '</span></a></li>').join('') + '</ol>';
+    rail.innerHTML = '<ol>' + DATA.cards.map(c => '<li><a href="#item-' + esc(c.key) + '" data-act="goto" data-key="' + esc(c.key) + '">' + gl(cardState(c)) + '<span>' + esc(c.title) + '</span>' + railWord(c) + '</a></li>').join('') + '</ol>';
     spy();
   };
   // The decision in view: the last whose top has passed a line 30% down the window; at the page's end, the one the
@@ -1547,6 +1549,7 @@
     el.toggleAttribute('data-alert', st === 'changed' || unsaved.has(key));
     const fu = $('.fold-up', el); if (fu) fu.hidden = !foldable(c);
     if (el.dataset.state !== st) { el.dataset.state = st; [...$$('.fold button > .g, .dec-body > h2.title > .g', el), $('#rail [data-key="' + CSS.escape(key) + '"] > .g')].forEach(g => setGlyph(g, st)); }
+    const rw = $('#rail [data-key="' + CSS.escape(key) + '"] > .rw'); if (rw) rw.outerHTML = railWord(c);
   };
   // What was sent can change while the page is open: a second answer that arrives brings its chooser at once (R16).
   const syncFolds = () => DATA.cards.forEach(c => { syncFold(c.key); if (headsSplit(c.key) || choosers.has($('#item-' + CSS.escape(c.key) + ' .conflict'))) safely(() => syncChanged(c.key)); });
@@ -3002,7 +3005,8 @@
     const y = v => +(hi === lo ? H / 2 : P + (H - 2 * P) * (1 - (v - lo) / (hi - lo))).toFixed(1);
     const xy = pts.map(([i, v]) => [+(P + (W - 2 * P) * i / n).toFixed(1), y(v)]);
     const line = xy.map(q => q.join(',')).join(' '), last = xy[xy.length - 1], id = 'sp' + (++sparks);
-    return '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" aria-hidden="true"><defs><pattern id="' + id + '" width="4" height="4" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".8" fill="currentColor" stroke="none"/></pattern></defs>'
+    const said = 'The last ' + vals.length + ' rounds' + (usual ? ', with a line at the usual' : '');
+    return '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + said + '"><defs><pattern id="' + id + '" width="4" height="4" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".8" fill="currentColor" stroke="none"/></pattern></defs>'
       + '<polygon class="area" fill="url(#' + id + ')" points="' + xy[0][0] + ',' + H + ' ' + line + ' ' + last[0] + ',' + H + '"/>'
       + (usual ? '<line class="usual" x1="0" x2="' + W + '" y1="' + y(usual) + '" y2="' + y(usual) + '"/>' : '')
       + '<polyline points="' + line + '"/><circle class="end" cx="' + last[0] + '" cy="' + last[1] + '" r="2.5"/></svg>';

@@ -653,6 +653,25 @@ details.more{margin:8px 0 0}
 .rail a > span{display:-webkit-box;overflow:hidden;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+/* High contrast (0.7). Forced colours (Windows) drop fills, tints and shadows, so what they drew gets a system-colour
+   edge: buttons, Send, the current tab, floating surfaces. A pick is filled with Highlight and keeps its words in
+   HighlightText, a picked picture keeps a Highlight ring, and focus stays an outline in CanvasText, so focus and
+   selection never look alike. Increase contrast (Mac and others) strengthens the quieter inks to 7:1 and the hairlines. */
+@media (forced-colors:active){
+  .btn,.send,.tabs .pill{border:1px solid ButtonText}
+  .sendbar .inner,.whatgoes,.toast{border:1px solid CanvasText}
+  .btn[aria-checked=true],.btn.opt[aria-checked=true],.btn.opt[aria-pressed=true]{forced-color-adjust:none;background:Highlight;color:HighlightText;border-color:Highlight;box-shadow:none}
+  .btn[aria-checked=true] *,.btn.opt[aria-pressed=true] *{forced-color-adjust:none;color:HighlightText}
+  .opt[aria-checked=true] > .key,.tile[data-picked] .cap .key{forced-color-adjust:none;background:HighlightText;color:Highlight}
+  .tabs .pill{border:2px solid Highlight}
+  .tile[data-picked] .media,.tile[data-picked] .txt{outline:3px solid Highlight;outline-offset:2px}
+  :focus-visible,.dec h2.title:focus-visible{outline-color:CanvasText}
+  .btn:disabled,.send[aria-disabled=true]{color:GrayText;border-color:GrayText}
+}
+@media (prefers-contrast:more){
+  :root{--ink-2:light-dark(rgba(0,0,0,.78),rgba(255,255,255,.82));--ink-3:light-dark(rgba(0,0,0,.74),rgba(255,255,255,.78));
+    --line:light-dark(rgba(0,0,0,.3),rgba(255,255,255,.32));--line-soft:light-dark(rgba(0,0,0,.22),rgba(255,255,255,.24));--line-strong:light-dark(rgba(0,0,0,.5),rgba(255,255,255,.5))}
+}
 
 /* ---------- phones: the same gutter and hanging icons; a tighter frame; Send a footer of its own ---------- */
 @media (max-width:560px){

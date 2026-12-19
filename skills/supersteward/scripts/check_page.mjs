@@ -3482,6 +3482,8 @@ async function check() {
     f.focusStyle = await P.evaluate(() => { const a = document.activeElement; return a && a.getAttribute('aria-checked') === 'true' ? getComputedStyle(a).outlineStyle : 'not on the pick: ' + (a && a.outerHTML.slice(0, 60)); });
     expect(f.onBg === f.hi && f.onInk === f.hiText, at('forced colours: a picked choice is filled with Highlight, its words in HighlightText (' + JSON.stringify(f) + ')'));
     expect(f.offEdge && f.sendEdge, at('forced colours: buttons and Send keep an edge where their fill is gone'));
+    await P.evaluate(s => document.querySelector(s + ' [data-act="choose"]').scrollIntoView({ block: 'center' }), sel(choiceCard));
+    await P.screenshot({ path: join(out, 'x-contrast-forced.png') });
     expect(f.focusStyle && f.focusStyle !== 'none' && !/^not on/.test(f.focusStyle), at('forced colours: focus on a picked choice is an outline, apart from its fill (' + f.focusStyle + ')'));
     const tc = cards.find(c => c.mode !== 'none' && c.options.length >= 2 && !c.choices.length);
     if (tc) {
