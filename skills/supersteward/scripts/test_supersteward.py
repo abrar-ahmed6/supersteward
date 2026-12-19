@@ -1132,7 +1132,7 @@ class Aligned(Folder):
             self.assertEqual(code, 0, out)
             self.assertEqual(self.progress()['settled']['a']['sub'], sid, out)
 
-    def test_r13_insights_count_what_was_asked_then(self):
+    def test_r13_the_record_counts_what_was_asked_then(self):
         self.answered(answer_doc('b', ['p'], sent=2000), posted3('s1', {'a': self.e3('a', 'answer', ['x'])}))
         was = self.progress()['decisions']
         self.assertEqual((was['answered'], was['withPick'], was['matched']), (2, 1, 1))
@@ -1565,9 +1565,9 @@ class Digest(Folder):
         self.assertIn('Note (no pick yet): “Can you explain the risk?”', out)
         self.assertIn('0 of 3 cards answered', out)
         dec = self.progress()['decisions']
-        self.assertEqual((dec['asked'], dec['answered'], dec['noteOnly']), (2, 0, 0), 'Insights agrees with the digest')
+        self.assertEqual((dec['asked'], dec['answered'], dec['noteOnly']), (2, 0, 0), 'the record agrees with the digest')
 
-    def test_r1_insights_never_count_a_note_alone_from_older_files(self):
+    def test_r1_the_record_never_counts_a_note_alone_from_older_files(self):
         os.makedirs(os.path.join(self.dir, 'rounds'))
         with open(os.path.join(self.dir, 'rounds', 'r0-answered.json'), 'w', encoding='utf-8') as f:
             json.dump({'id': 'r0', 'cards': [{'id': 'b', 'mode': 'one', 'title': 'B', 'pick': 'p'}, {'id': 'd', 'mode': 'one', 'title': 'D'},
@@ -1577,7 +1577,7 @@ class Digest(Folder):
         st = H.decision_stats(self.dir)
         self.assertEqual((st['asked'], st['answered'], st['noteOnly']), (3, 1, 1), st)
 
-    def test_c10_insights_keep_the_pick_claude_suggested_then(self):
+    def test_c10_the_record_keeps_the_pick_claude_suggested_then(self):
         e = entry2('a', 'answer', ['x'])                 # Claude suggested x when they answered
         self.answered(send2('s1', {'a': e}, thread='t1'))
         self.assertEqual(H.decision_stats(self.dir)['matched'], 1)
@@ -2187,6 +2187,37 @@ class Work(Folder):
         self.assertEqual(code, 0, out)
         self.assertEqual((self.item()['checks']['url'], self.item()['checks']['run']), ('https://example.com/run/2', 7))
 
+    def test_r5_finished_is_when_it_finished_not_the_last_edit(self):
+        # The page says "Finished <date>" and folds done work a week after it: that time is when the work became done
+        # (or dropped), kept through later edits, and gone once it is reopened.
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'A fix')[0], 0)
+        self.assertNotIn('ended', self.item())
+        self.assertEqual(self.work('update', '--id', 'w1', '--status', 'done')[0], 0)
+        ended = self.item().get('ended')
+        self.assertTrue(ended, 'done work records when it finished')
+        x = self.item(); x['ended'] = x['updated'] = '2026-11-28T21:00:00+00:00'
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [x]}, f)
+        self.assertEqual(self.work('update', '--id', 'w1', '--note', 'Merged')[0], 0)
+        self.assertEqual(self.item()['ended'], '2026-11-28T21:00:00+00:00', 'a later edit keeps when it finished')
+        self.assertNotEqual(self.item()['updated'], '2026-11-28T21:00:00+00:00')
+        self.assertEqual(self.work('update', '--id', 'w1', '--status', 'working')[0], 0)
+        self.assertNotIn('ended', self.item(), 'reopened work is not finished')
+        self.assertEqual(self.work('update', '--id', 'w1', '--status', 'dropped', '--reason', 'Too slow')[0], 0)
+        self.assertTrue(self.item().get('ended'), 'dropped work records when it was dropped')
+        self.assertIn('ended', H.WORK_FIELDS, 'the time goes into the live record')
+        # A record finished before `ended` existed stays without it when edited: an edit is never its finish.
+        x = self.item(); x.pop('ended'); x['status'] = 'done'; x['updated'] = '2026-11-28T21:00:00+00:00'
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [x]}, f)
+        self.assertEqual(self.work('update', '--id', 'w1', '--note', 'Typo fixed')[0], 0)
+        self.assertNotIn('ended', self.item(), 'editing older finished work does not invent a finish time')
+        self.assertEqual(self.work('update', '--id', 'w1', '--status', 'done')[0], 0)
+        self.assertNotIn('ended', self.item(), 'nor does saying again that it is done')
+        self.assertEqual(self.work('add', '--id', 'w2', '--title', 'Done at once', '--status', 'done')[0], 0)
+        with open(os.path.join(self.dir, 'work.json'), encoding='utf-8') as f:
+            self.assertTrue([y for y in json.load(f)['items'] if y['id'] == 'w2'][0].get('ended'), 'added as done: finished now')
+
     def test_p2_a_new_run_says_again_what_the_work_rests_on(self):
         code, out = self.work('add', '--id', 'w1', '--title', 'A fix', '--checks-run', '3', '--checks-passed', '3',
                               '--checks-what', 'Unit tests', '--checks-where', 'Node 22',
@@ -2711,6 +2742,42 @@ class SentenceCase(Folder):
                           cfg={'title': 'my app', 'links': [{'label': 'the repo', 'url': 'https://example.com'}]})
         for text in ('easing', 'round 4', 'my app', 'the repo'):
             self.assertEqual(len(self.case_errors(p, text)), 1, (text, p.errors))
+
+    def test_u2_a_line_whose_list_items_or_paragraphs_start_lowercase_fails(self):
+        # The owner, round 5: "who starts with lowercase in the beginning of each sentence". A card's line is read
+        # like the rest: each list item and each paragraph starts with a capital, past any bold or italics.
+        p = self.problems([self.card(line='From your notes:\n- keep the list calm\n- **the rail** wider\n- Dark gets its own colours\n\ntell me if any of it is wrong.')])
+        for text in ('keep the list calm', '**the rail** wider', 'tell me if any of it is wrong.'):
+            self.assertEqual(len(self.case_errors(p, text)), 1, (text, p.errors))
+        self.assertEqual(len([e for e in p.errors if 'sentence case' in e]), 3, p.errors)
+        p = self.problems([self.card(line='- `src/list.js` keeps its easing\n- iPhone first\n- 3 cards left')])
+        self.assertEqual([e for e in p.errors if 'sentence case' in e], [], p.errors)
+
+    def test_u2_a_line_may_quote_the_reviewer_or_start_with_a_version_a_link_or_an_abbreviation(self):
+        # Their words are kept as written, and a start that isn't a sentence's first word is left alone (review, round 6).
+        p = self.problems([self.card(line='You wrote:\n\n> make it darker\n\nv0.6 ships this.\n\nhttps://example.com has it.\n\ne.g. the rail.\n\n- v2 of the list\n- i.e. the header')])
+        self.assertEqual([e for e in p.errors if 'sentence case' in e], [], p.errors)
+
+    def test_u2_a_status_list_is_bulleted_and_each_item_starts_with_its_topic_in_bold(self):
+        p = self.problems([self.card(mode='none', choices=[], line='1. [done] **The rail.** Back.\n2. [kept] **Dark.** As it was.')])
+        self.assertTrue(any('numbered' in e for e in p.errors), p.errors)
+        p = self.problems([self.card(mode='none', choices=[], line='- [done] Back to the plain list.\n- [kept] **Dark.** As it was.')])
+        self.assertTrue(any('topic in bold' in e and 'Back to the plain list.' in e for e in p.errors), p.errors)
+
+    def test_u2_a_status_list_takes_known_tags_on_every_item(self):
+        # "What I heard from you": each item says what became of a note: [done], [kept], [later], [answer] or [ask].
+        ok = '- [done] **The rail.** Back to the plain list.\n- [kept] **Dark.** As it was.\n- [later] **Search.** On the 0.7 list.\n- [answer] **Details.** The fold under each task.\n- [ask] **Build buttons.** Which did you mean?'
+        p = self.problems([self.card(mode='none', choices=[], line=ok)])
+        self.assertEqual(p.errors, [])
+        # A topic one letter long (an option's key) is a topic, with or without its full stop, and words in bold may follow.
+        p = self.problems([self.card(mode='none', choices=[], line='- [answer] **B** Fades and rises.\n- [done] **C.** Its own colours, **not** inverted.')])
+        self.assertEqual(p.errors, [])
+        p = self.problems([self.card(mode='none', choices=[], line='- [dun] **The rail.** Back.\n- [done] **Dark.** As it was.')])
+        self.assertTrue(any('[dun]' in e and 'done, kept, later, answer or ask' in e for e in p.errors), p.errors)
+        p = self.problems([self.card(mode='none', choices=[], line='- [done] **The rail.** Back.\n- Dark as it was.')])
+        self.assertTrue(any('every item' in e and 'Dark as it was.' in e for e in p.errors), p.errors)
+        p = self.problems([self.card(mode='none', choices=[], line='- [done] **the rail.** back.')])
+        self.assertEqual(len(self.case_errors(p, '**the rail.** back.')), 1, p.errors)
 
     def test_u2_names_digits_symbols_and_caseless_letters_may_start_as_they_are(self):
         fine = ['iPhone 17 layout', 'iOS first', "iPhone's notch", 'eSIM setup', 'gRPC or REST', 'npm scripts', '3 columns',
@@ -3556,6 +3623,19 @@ class ExitCodes(Folder):
             f.write('{"rounds": 5}')
         r = subprocess.run([sys.executable, '-I', PATH, 'cost', self.dir, 'show'], capture_output=True, text=True)
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+
+
+class RoundTitle(unittest.TestCase):
+    """The header's round in words: a number that ends the title, after a space, is bold and never wraps away from the
+    word before it; nothing else is bold."""
+
+    def test_a_round_title_is_one_weight_and_its_number_stays_with_the_word_before_it(self):
+        # The owner, round 7: a number set apart in bold read as another font. One weight; the number held by a no-break space.
+        self.assertEqual(H.round_title_html('Round 6'), 'Round\u00a06')
+        self.assertEqual(H.round_title_html('A & B 3'), 'A &amp; B\u00a03')
+        for t in ('2026-12-18', 'v0.6', 'Round 3 (fixes)', 'r12', '42'):
+            self.assertNotIn('<b>', H.round_title_html(t), t)
+            self.assertNotIn('\u00a0', H.round_title_html(t), t)
 
 
 class CheckPageOnly(unittest.TestCase):

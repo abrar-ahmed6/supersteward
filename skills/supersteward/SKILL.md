@@ -7,11 +7,10 @@ description: Keep a person in the loop with their agents through one claude.ai p
 
 Supersteward is one page where a person, the **reviewer**, keeps track of the work you and other agents do for them. Many reviewers aren't technical: product people, founders, people building their first app. They never run a command. You run everything below, explain it in plain words, and show rather than tell.
 
-The page has three tabs:
+The page has two tabs:
 
 - **Review**: this **round**'s decisions, one per card, with films, stills or wordings, your pick as a quiet suggestion, and what it rests on. They pick, say **None of these**, or **Decide later**; type or speak notes; and **Send to Claude** posts the answers as comments. What each state means (Draft, Sent, Settled, Accepted in chat, withdrawn): `references/answers.md`.
 - **Work**: each piece of work, who is on it, where it stands in git, its files, checks and findings: `references/progress.md`.
-- **Insights**: what moved in the newest round against the usual, then time, tokens, the weekly limit and quality: `references/costs.md`.
 
 It's a claude.ai artifact using four runtime capabilities: `db` (answers, live progress), `comments` (Send to Claude), `dictation` (voice notes) and `sample` (Improve). What the real runtime does, consent prompts and public pages included, is in `references/runtime.md`; another host (Codex, ChatGPT, a page you serve) gives the page one adapter with the same few calls, and the page then names that host's agent on Send and on every receipt: `references/hosts.md`.
 
@@ -49,7 +48,7 @@ The scripts sit next to this file. Below, `supersteward.py` means `python3 <this
 
 **5. Publish** with `publish_files`, call by call from `out/publish.json`; on a new artifact declare the capabilities next; then `supersteward.py published supersteward --slug <slug> --url <url>` (`references/publish.md`). Tell the reviewer in one line what's waiting and give the link.
 
-**6. Keep the page live between publishes.** After any change to work or costs: `supersteward.py sync supersteward`, then write `out/progress.json` to the db as `progress/now` (`references/progress.md`). Work and Insights show it at once, without a republish.
+**6. Keep the page live between publishes.** After any change to work or costs: `supersteward.py sync supersteward`, then write `out/progress.json` to the db as `progress/now` (`references/progress.md`). Work shows it at once, without a republish.
 
 **7. Read the sends, reply, act, save.** When a comment from the page arrives, or the reviewer says they've sent, follow "What to do, in order" in `references/answers.md`. In short: log the weekly limit (`cost supersteward answered --usage <weekly %>`), read the whole thread, run `answered` on the db's records to see what was sent and what not to act on yet, reply in the thread, then mark that send `replied` and sync, so its answers say Settled. `answered` and `sync` keep the compact round index, `rounds/index.md`, up to date from saved rounds only. Do the work and update Work. Where an answer set a card's `action` going, record whether it ran (`supersteward.py ran supersteward --card <id>`, or `--failed "<why>"`) and sync: until then the page says Recorded, not run. Once you've acted, you may record a few lessons (`supersteward.py lessons supersteward --why … --dead-end … --next …`), kept apart from the reviewer's words (`references/answers.md`). Leave the thread open until they have seen your reply: claude.ai hides resolved threads.
 

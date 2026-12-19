@@ -171,7 +171,7 @@
    "kind": "look",
    "mode": "none",
    "title": "What I heard from you",
-   "line": "From your last notes:\n- keep the list calm, with **no bounce**\n- Dark gets its own colours, not inverted ones\n- the empty list needs a picture\n\nTell me if I got any of it wrong.",
+   "line": "From your last notes:\n- [done] **A calm list.** It settles with no bounce.\n- [done] **Dark.** Its own colours now, **not** inverted ones.\n- [kept] **The fonts.** As they were, as you asked.\n- [later] **The empty list.** It needs a picture; one is drawn for the next round.\n- [answer] **B** Fades and rises is my pick for how a card arrives: it’s the calmest.\n- [answer] **Search.** It stays in the toolbar: under the title there’s no room for it.\n- [ask] **The header.** Did you mean the title bar or the line under it?\n\nGot something wrong? Say so in the note below.",
    "textOnly": "A summary of your notes, for you to correct."
   }
  ]

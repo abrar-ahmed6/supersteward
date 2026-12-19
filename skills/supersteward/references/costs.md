@@ -1,6 +1,6 @@
-# Time and cost per round, and Insights
+# Time and cost per round
 
-The reviewer sees, on the page's Insights tab, what moved in the newest round (each measure as a large figure, its change against the usual in words with ▲ or ▼, red when it cost more and green when less, and a small line of the recent rounds) and, behind Details, what each round took, measure by measure, as bars that turn amber and red when a figure runs high, each with the words and a plain sentence naming the round and why (`references/progress.md`, Levels). You log the figures as the round goes; the page shows `costs.json` as built, and the newer record once you sync.
+No tab shows these figures any more: the reviewer had Insights removed (round 4 of the UX work). The record is still kept, because the header's weekly-limit chip reads `costs.json`, each piece of work's own tokens and time show on Work (`references/progress.md`), and the figures are there if a later page shows rounds again. You log the figures as the round goes; `sync` puts them in the live record.
 
 ## What is counted
 
@@ -12,16 +12,10 @@ The reviewer sees, on the page's Insights tab, what moved in the newest round (e
 | Agents | Best: each agent's transcript (`cost … transcript`, below), which holds every call. Otherwise its `total_tokens` and duration from its task notification. **That figure is the agent's last request, not its whole run** (below). |
 | Main session | Its own transcript, for the time between this round's start and the next one's. |
 | List price | What the calls read from transcripts would cost on the API, from `scripts/prices.json`. Never money spent: on a plan, nobody paid it. |
-| Weekly limit | The plan's weekly usage in percent at the start and when the answers arrive: `get_usage` in the Claude desktop app (the "Weekly · all models" window), or `/usage` in a terminal. `cost … usage` also records this week's percent and when it resets, for This week on Insights and the line at the top. |
+| Weekly limit | The plan's weekly usage in percent at the start and when the answers arrive: `get_usage` in the Claude desktop app (the "Weekly · all models" window), or `/usage` in a terminal. `cost … usage` also records this week's percent and when it resets, for the chip at the top. |
 | Money | Optional `--usd`, where you can read it (an API key's billing, say). Exact decimal arithmetic (no float drift), stored as a JSON number. |
 
-Insights leads with **What moved**: one plain sentence about the newest round ("Round 4 used more agent tokens and was quicker to prepare than usual."), then at most the three measures that moved most against the usual (the median of three or more rounds), each a tile with its real figure (2h 15m, 182k), its recent rounds as a sparkline with the usual dashed across it, and one line under it: the change ("▲ 62%") and the usual ("usual 2h 55m"). More time to prepare, tokens, weekly limit or money is worse: red with an up mark, and less is green with a down mark; a screen reader hears the words ("62% more than usual", "3.2 times the usual"). Time waiting on the reviewer is never one of them, in the sentence or as a row: it's theirs to spend. Within 15% of usual hasn't moved. A figure still running (a round still being prepared) counts only once it's already above usual, since it can only grow. With fewer than three rounds logged, it says it's too early instead of guessing.
-
-Behind its **Details**, closed, the last six rounds measure by measure: time to prepare (started → published), time waiting on the reviewer (published → answered; its bars are never marked or coloured), agent tokens, the weekly limit's change, and money when logged. Then this week: the share used, where today falls in the week, and the pace ("At this pace you'll use about 93% by the reset") while the reading is from this week.
-
-**A figure nobody recorded is never 0.** A round with no token figure shows none, and the page names it ("Not recorded for Round 3."); a sum with an agent missing says "at least: 1 agent not recorded"; a real 0 shows as 0 and counts towards the usual. **A big round says so**: each round carries how many decisions it asked, and What moved adds "It asked 12 decisions; usual is 4." when that is half as much again as usual, or more. **A series break** (`cost … break`) starts the usual again at a round, because the rounds before it no longer compare: you changed the model most of the work runs on, or began reading tokens from transcripts after logging them from notifications. Older rounds still show, without marks.
-
-Below them, from `work.json`: quality (checks passed of those run, pieces with no checks recorded, review findings found and fixed, work reopened after approval) and the work's counts. And from the answered rounds in `rounds/`: decisions answered, how often the reviewer went with Claude's pick (a count, never a score), answers that were a note instead of a pick, and decisions asked again in a later round (the same card id).
+**A figure nobody recorded is never 0.** Leave a figure out rather than write 0; a sum with an agent missing is recorded as at least that much, with how many are missing; a real 0 is a figure like any other. Each round carries how many decisions it asked. **A series break** (`cost … break`) starts the usual again at a round, because the rounds before it no longer compare: you changed the model most of the work runs on, or began reading tokens from transcripts after logging them from notifications.
 
 ## Which tokens a figure counts
 

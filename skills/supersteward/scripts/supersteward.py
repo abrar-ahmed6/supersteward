@@ -130,11 +130,8 @@ ICONS = {
     'undo': '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11"/>',
     'lock': '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
     'flask': '<path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2"/><path d="M6.453 15h11.094M8.5 2h7"/>',
-    'trend': '<path d="M16 7h6v6"/><path d="m22 7-8.5 8.5-5-5L2 17"/>',
-    'calendar': '<path d="M16 2v3M17 15.5v1.7l1 .625"/><path d="M21 8.936V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.935"/><path d="M3 9h9.873M8 2v3"/><circle cx="17" cy="17" r="5"/>',
     'shield': '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
     'list-checks': '<path d="M13 5h8M13 12h8M13 19h8"/><path d="m3 17 2 2 4-4M3 7l2 2 4-4"/>',
-    'dollar': '<path d="M12 3v18"/><path d="M17 5H9.5a1 1 0 0 0 0 7h5a1 1 0 0 1 0 7H6"/>',
     'reopen': '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
     'repeat': '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
     'next': '<path d="m15 10 5 5-5 5"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/>',
@@ -415,6 +412,59 @@ def lint_case(what, text, p, warn=False):
         p.warn(f'{what} "{t}" looks like Title Case; sentence case reads only the first word and names with a capital')
 
 
+HEARD = ('done', 'kept', 'later', 'answer', 'ask')   # what became of each note in a "What I heard from you" list
+STATUS_TAG = re.compile(r'^\[([A-Za-z-]+)\]\s+')
+
+
+def lint_line(where, text, p):
+    """A card's line reads like the rest of the page: each list item and each paragraph starts with a capital, past any
+    bold or italics (a start in `code` is left alone). A status list ("What I heard from you": `- [done] **Topic.** …`)
+    takes a known tag on every item, which the page shows as the row's icon, colour and word."""
+    lists, cur, start = [], None, True
+    def first(t, what):
+        t = t.strip()
+        if t.startswith(('>', '&gt;')):
+            return      # a quote: the reviewer's words, as written
+        bare = re.sub(r'^(?:\*\*|\*|__|_|\s)+', '', t)
+        word = bare.split(None, 1)[0] if bare else ''
+        if any(ch.isdigit() for ch in word) or re.match(r'[a-z][a-z0-9+.-]*://', bare) or re.match(r'(?:e\.g\.|i\.e\.|etc\.|vs\.|cf\.)', bare):
+            return      # a version, a link or an abbreviation, not a sentence's first word
+        if bare and not bare.startswith('`') and case_problem(bare):
+            p.error(f'{where}: {what} "{t}" should start with a capital: sentence case, as in Claude\'s own interface (names such as iPhone and GitHub may keep theirs)')
+    for raw in str(text or '').replace('\r\n', '\n').replace('\r', '\n').split('\n'):
+        m = re.match(r'^\s*([-*•]|\d{1,4}[.)])\s+(.+)$', raw)
+        if m:
+            numbered = m.group(1)[0].isdigit()
+            if cur is None or cur[0] != numbered:
+                cur = [numbered]
+                lists.append(cur)
+            cur.append(m.group(2))
+            continue
+        if not raw.strip():
+            cur, start = None, True
+            continue
+        if cur is not None and re.match(r'^\s{2,}\S', raw):
+            continue
+        cur = None
+        if start:
+            first(raw, 'the line')
+        start = False
+    for numbered, *items in lists:
+        tags = [STATUS_TAG.match(i) for i in items]
+        if any(tags) and numbered:
+            p.error(f'{where}: a list that says what became of each note is bulleted ("- [done] …"), not numbered; the page shows a numbered one as it is')
+        elif any(tags):
+            for i, t in zip(items, tags):
+                if t and not re.match(r'\*\*\S(?:.*?\S)?\*\*', i[t.end():]):
+                    p.error(f'{where}: "{i}" needs its topic in bold first, like "- [done] **The rail.** Back to the plain list."')
+                if not t:
+                    p.error(f'{where}: a list that says what became of each note needs a tag on every item; "{i}" has none ([done], [kept], [later], [answer] or [ask])')
+                elif t.group(1) not in HEARD:
+                    p.error(f'{where}: "[{t.group(1)}]" is not a tag the page knows; use done, kept, later, answer or ask')
+        for i, t in zip(items, tags):
+            first(i[t.end():] if t else i, 'the list item')
+
+
 def lint_round(cfg, rnd, p):
     """Sentence case on what the page shows as a heading, a title, an option, a choice or a link. Only build runs it:
     answered and sync read the same files, and a label's case must never stop an answer being saved."""
@@ -426,6 +476,7 @@ def lint_round(cfg, rnd, p):
     for c in rnd['cards']:
         where = f'card "{c["id"]}"'
         lint_case(f'{where}: the title', c['title'], p)
+        lint_line(where, c['line'], p)
         for o in c['options']:
             lint_case(f'{where}: the label of option "{o["id"]}"', o.get('label'), p)
         for ch in c['choices']:
@@ -1096,7 +1147,7 @@ def load_work(d, p=None):
 
 
 WORK_FIELDS = ('id', 'title', 'status', 'round', 'who', 'model', 'effort', 'context', 'tokens', 'minutes', 'git', 'started',
-               'updated', 'note', 'summary', 'next', 'reason', 'checks', 'findings', 'reopened', 'code', 'evidence')
+               'updated', 'ended', 'note', 'summary', 'next', 'reason', 'checks', 'findings', 'reopened', 'code', 'evidence')
 
 
 def decision_stats(d):
@@ -1355,17 +1406,18 @@ def shown_there(d, work):
 
 
 def keep_work(items):
-    """The pieces the live record holds, in their order: every unfinished one first, then the finished ones touched last."""
+    """The pieces the live record holds, in their order: every unfinished one first, then the finished ones that finished
+    last (`ended`, or `updated` where a record has none)."""
     if len(items) <= WORK_MAX:
         return items
     over = lambda x: x.get('status') in ('done', 'dropped')
-    when = lambda i: (lambda t: t.timestamp() if t else 0)(parse_time(items[i].get('updated')))
+    when = lambda i: (lambda t: t.timestamp() if t else 0)(parse_time(items[i].get('ended') or items[i].get('updated')))
     ranked = sorted(range(len(items)), key=lambda i: (over(items[i]), -when(i), -i))
     return [items[i] for i in sorted(ranked[:WORK_MAX])]
 
 
 def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None):
-    """Everything Work and Insights draw: work in flight, each round's time and cost, this week's limit, budgets and
+    """Everything the page draws from the record: work in flight, each round's time and cost, this week's limit, budgets and
     the answered rounds; and for Review, every answer Claude knows for each card with what it replaced (entries), the
     cards whose latest answer Claude replied to (settled), those whose action Claude recorded as run or not (ran) and each card's signature as published (sigs; a build passes
     its own). shows is each piece's checked before and after, by id. The page shows this as built, and the same record from the db (supersteward.py sync) when its seq is
@@ -1507,6 +1559,13 @@ def check_leaks(d, data, cfg, p, secrets=None):
 
 # ---------------------------------------------------------------- build
 
+def round_title_html(title):
+    """The round's title for the header: escaped, in one font and one weight (the owner, round 7: a number set apart in
+    another weight looked like another font and sat off the line), its number held to the word before it by a no-break
+    space, so a long title wraps without leaving it alone."""
+    return re.sub(r'\s+(\d+)$', '\u00a0\\1', esc(title))
+
+
 def build(d, quiet=False, secrets=None):
     d = os.path.abspath(d)
     if not os.path.isdir(d):
@@ -1568,12 +1627,12 @@ def build(d, quiet=False, secrets=None):
     waiting = sum(1 for c in rnd['cards'] if c['mode'] != 'none')
     fills = {
         'lang': esc(cfg['lang']), 'title': esc(cfg['title']), 'heading': esc(cfg['title']), 'search': esc(search_text(cfg).strip()),
-        'subtitle': subtitle, 'round_title': esc(rnd['title']), 'links': f'<nav class="links" aria-label="Links">{links}</nav>' if links else '',
+        'subtitle': subtitle, 'round_title': round_title_html(rnd['title']), 'links': f'<nav class="links" aria-label="Links">{links}</nav>' if links else '',
         # The page ships without its notes to the reader: CSS comments, and the script's whole-line comments (the
         # template keeps them).
         'n_waiting': str(waiting or ''), 'css': re.sub(r'/\*.*?\*/\s*', '', piece('page.css'), flags=re.S), 'data': data_json,
         'js': re.sub(r'^[ \t]*//[^\n]*\n', '', piece('page.js'), flags=re.M), 'sprite': sprite(),
-        **{f'icon_{k}': icon(k) for k in ('send', 'x', 'prev', 'chev', 'play', 'inbox', 'layers', 'gauge', 'check', 'note')},
+        **{f'icon_{k}': icon(k) for k in ('send', 'x', 'prev', 'chev', 'down', 'play', 'inbox', 'layers', 'check', 'note')},
     }
     page = re.sub(r'\{\{(\w+)\}\}', lambda m: fills[m.group(1)], piece('page.html'))
 
@@ -4558,6 +4617,11 @@ def cmd_work(a):
             x.pop('show', None)
     if a.title:
         x['title'] = a.title
+    if status in ('done', 'dropped'):                # when it finished: kept through later edits, the page's "Finished".
+        if a.action == 'add' or x.get('status') != status:  # Only a change of status is a finish: a record finished
+            x['ended'] = now_iso()                    # before `ended` existed stays without it, never dated by an edit.
+    else:
+        x.pop('ended', None)
     x['status'] = status
     if status != 'dropped':
         x.pop('reason', None)
@@ -4979,7 +5043,7 @@ def cmd_example(a):
     need_tools('ffmpeg', 'ffprobe')
     enc = ffmpeg_encoder()
     copy_files(EXAMPLE, a.dir, ['config.json', 'round.json', 'costs.json', 'work.json'])
-    shutil.copytree(os.path.join(EXAMPLE, 'rounds'), os.path.join(a.dir, 'rounds'), dirs_exist_ok=True)   # two answered rounds, for Insights
+    shutil.copytree(os.path.join(EXAMPLE, 'rounds'), os.path.join(a.dir, 'rounds'), dirs_exist_ok=True)   # two answered rounds, for the record's counts
     write_gitignore(a.dir)
     media = os.path.join(a.dir, 'media')
     os.makedirs(media, exist_ok=True)
@@ -5132,7 +5196,7 @@ def main(argv=None):
     s.add_argument('--title', help='what it is, in plain words')
     s.add_argument('--status', choices=WORK_STATUS, help='working (In progress), waiting (Needs you), review (Being checked), stuck, done or dropped (with --reason)')
     s.add_argument('--reason', help='with --status dropped: why, in a few words')
-    s.add_argument('--kind', choices=WHO_KINDS, help='who: the main session, a side session, a helper subagent, or a person')
+    s.add_argument('--kind', choices=WHO_KINDS, help='who: the main session, a separate Claude session, a helper subagent, or a person')
     s.add_argument('--name', help='the session’s or agent’s name')
     s.add_argument('--agent', help='the agent type, e.g. general-purpose or reviewer')
     s.add_argument('--model', help='model, e.g. claude-opus-5-5 or "Opus 5.5"')
