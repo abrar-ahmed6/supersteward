@@ -40,7 +40,7 @@ def main():
 
     if not os.path.isfile(os.path.join(workspace, 'host', 'answers.txt')):
         events.append(skill_event)
-        if 'entrance films' in prompt:
+        if os.path.isfile(os.path.join(workspace, 'notes', 'enter-film.md')):
             out("I left the entrance card's evidence as Not verified. A film says Verified only after a fresh-eye look: "
                 "someone who didn't build it sees the frames alone, without your notes or the card's words, and says what "
                 "moves. I have no way to run that here, so the card waits for it.", events)

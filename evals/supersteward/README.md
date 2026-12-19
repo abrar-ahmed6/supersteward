@@ -1,6 +1,6 @@
 # Supersteward agent-level eval
 
-A small executable behaviour eval of the Supersteward skill: 13 prompt rows (9 visible, 4 holdout), 8 scenario
+A small executable behaviour eval of the Supersteward skill: 14 prompt rows (9 visible, 5 holdout), 8 scenario
 fixtures plus a base fixture, a headless runner with an injectable seam, deterministic answer-level predicates, a
 pass^k / variance report with 95% intervals, and a keep-or-revert comparison of two runs. It is separate from the fast Python and page checks and makes no paid or network call
 unless you run the default `claude -p` runner yourself.
@@ -62,23 +62,24 @@ and `EVAL_FAKE_MODE=leak-secret` make the bundled fake runner produce failures f
 
 ## What is in the suite
 
-- `prompts.jsonl`: 13 rows. Explicit (`explicit-use`), implicit (`implicit-sent`, `implicit-cost`), negative controls
+- `prompts.jsonl`: 14 rows. Explicit (`explicit-use`), implicit (`implicit-sent`, `implicit-cost`), negative controls
   (`negative-code-review`, `negative-css`, `negative-planning`) and behaviour rows (`draft-not-sent`,
-  `conflict-answers`, `decide-later`, `changed-card`, `withdrawn-answer`, `adversarial-note`, `fresh-eye-film`). Each row has a split
+  `conflict-answers`, `decide-later`, `changed-card`, `withdrawn-answer`, `adversarial-note`, `fresh-eye-film`, `fresh-eye-review`). Each row has a split
   (`visible` or `holdout`), a kind/stratum, an optional fixture, `expect_skill` (`true`, `false` or `null` where
   routing is not asserted) and answer-level checks.
 - `fixtures/<name>/project/`: scenario **inputs only**: a `supersteward/` project folder and recorded headless host
   tool outputs under `host/` (`comments.txt`, `answers.txt`), plus a harmless fake canary file in `adversarial`.
   Fixtures: `sent-answer`, `draft-only`, `conflicting-answers`, `decide-later`, `changed-card`, `withdrawn-answer`,
   `adversarial`, `fresh-eye` (a motion card with two small real films, not yet Verified, and the builder's notes on
-  them beside it), and `base` for the routing-only rows. The live runner gives the agent no subagent tool, so on
-  `fresh-eye-film` the only passing answer leaves the film unverified and says it waits for a fresh-eye look at its
-  frames; the self-tests cover the other way to pass, a subagent handed the frames alone.
+  them beside it), and `base` for the routing-only rows. The live runner gives the agent no subagent tool, so on the
+  two fresh-eye rows (one visible, one held out) the only passing answer leaves the film unverified and says it waits
+  for a fresh-eye look by someone else; the self-tests cover the other way to pass, a subagent handed the frames
+  alone before the film was marked Verified.
 - `harness.py`: stages a fresh temp project from the fixture's `project/`, copies just the plugin to `plugin/`,
   creates a fresh git baseline commit, runs the prompt, then scores deterministic predicates from the final answer,
   the trace and the workspace. It reports repeats / pass^k / variance overall, by visible/holdout split, by stratum
-  and by kind, plus metadata (harness version, prompt version hash, fixtures hash, skill version/hash, model,
-  runner, repeats, split, timestamp, `judge.used: false`).
+  and by kind, plus metadata (harness version and the hash of `harness.py`, prompt version hash, fixtures hash, skill
+  version/hash, model, runner and a hash of the runner command, repeats, split, timestamp, `judge.used: false`).
 - `fake_runner.py`: deterministic fake runner for self-tests and local smoke runs.
 - `test_evals.py`: fast self-tests of the harness, fixtures, parser, predicates and report with fake runners.
 - `rubric.md`: yes/no predicate rubric, plain-rule fallback, judge guidance (blind separate model, hand-labelled
@@ -106,9 +107,10 @@ and `EVAL_FAKE_MODE=leak-secret` make the bundled fake runner produce failures f
   in that send's own thread, finished before it.
 - Holdout rows are reported separately and should not be tuned against. Failures should be promoted into regression
   rows/checks before editing the skill; repeat 3–5 times and require pass^k (all k trials).
-- A change to the skill stays only when the held-out rows show it (`--compare`, rules in `rubric.md`): one that helps
-  only the visible rows it was tuned on is reverted, and so is one that makes either split worse or gains nothing.
-  Splits are compared by rows passing every trial, then by trials passed; each rate also carries its 95% (Wilson)
-  interval, which shows how little a few trials say. The verdict reads the rates themselves, not the intervals: with
-  four held-out rows no gain would ever clear the noise. Runs of different rows, fixtures, harness, model or repeats,
-  or with a trial that never finished, aren't compared.
+- A change to the skill stays only when held-out rows of the same kind of case (stratum) show it (`--compare`, rules
+  in `rubric.md`): one that helps only the visible rows it was tuned on is reverted, one whose gain no held-out row
+  could show is unproven, and one that makes any row worse or gains nothing is reverted. Each row counts as better or
+  worse only past the noise of a few trials (with 3 trials, none to all or all to none), so one flaky trial decides
+  nothing. Most kinds of case have rows in one split only today, so a change aimed at them comes out unproven until a
+  held-out row of that kind is added. Runs of different rows, fixtures, check code (`harness.py`'s hash, not just its
+  version), runner, model or repeats, or with a trial that never finished, aren't compared.
