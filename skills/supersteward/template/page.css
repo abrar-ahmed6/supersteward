@@ -638,6 +638,9 @@ details.more{margin:8px 0 0}
 .lb-vid{display:flex;align-items:center;gap:12px}
 .lb-vid input{flex:1;accent-color:#fff}
 .lb-vid .t{color:rgba(255,255,255,.7);font-size:13px;line-height:18px;white-space:nowrap;font-variant-numeric:tabular-nums}
+/* On a touch screen the arrows are 48 px, and the scrubber is a 44 px band on a row of its own, the screen's width, over
+   play and the frame steps, with the time at the row's end. */
+@media (pointer:coarse){.lb-nav{width:48px;height:48px}.lb-vid{flex-wrap:wrap;row-gap:0}.lb-vid input{flex:1 0 100%;order:-1;height:44px;margin:0}.lb-vid .t{margin-left:auto}}
 .lb-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .lb-hint{color:rgba(255,255,255,.5);font-size:13px;line-height:18px}
 @media (pointer:coarse){.lb-hint .keys{display:none}}
