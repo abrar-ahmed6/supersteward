@@ -242,10 +242,10 @@
   const canEdit = key => ready && !viewOnly && canWrite && !behind.has(key);
 
   // ---------- small things ----------
-  const toastEl = $('#toast'); let toastTimer = 0, toastUndo = null, toastAt = 0, toastMin = 0, toastHeld = false;
+  const toastEl = $('#toast'); let toastTimer = 0, toastUndo = null, toastAt = 0, toastMin = 0, toastHeld = false, ringAt = 0;
   const toastQueue = []; let toastGap = false;     // the pause between one toast and the next: a toast then waits too (P3)
   const holdToast = () => { toastHeld = true; clearTimeout(toastTimer); };
-  const letToastGo = () => { toastHeld = false; if (toastEl.classList.contains('on')) { clearTimeout(toastTimer); const ms = Math.max(1500, toastMin - (Date.now() - toastAt)); toastEl.style.setProperty('--t', ms + 'ms'); toastTimer = setTimeout(hideToast, ms); } };
+  const letToastGo = () => { toastHeld = false; if (toastEl.classList.contains('on')) { clearTimeout(toastTimer); const ms = Math.max(1500, toastMin - (Date.now() - toastAt)); ringAt = Date.now(); toastEl.style.setProperty('--t', ms + 'ms'); toastEl.style.setProperty('--d', '0ms'); toastTimer = setTimeout(hideToast, ms); } };
   // A toast stays at least 5 seconds, or 50 ms for each character, whichever is longer; with Undo, at least 8 seconds.
   const toastFor = (msg, undo) => Math.max(undo ? 8000 : 5000, 50 * String(msg).length);
   toastEl.addEventListener('pointerenter', holdToast); toastEl.addEventListener('focusin', holdToast);
@@ -263,7 +263,7 @@
     showToast(msg, undo);
   };
   const showToast = (msg, undo) => {
-    toastUndo = undo || null; toastAt = Date.now(); toastMin = toastFor(msg, !!undo); toastEl.style.setProperty('--t', toastMin + 'ms');
+    toastUndo = undo || null; toastAt = ringAt = Date.now(); toastMin = toastFor(msg, !!undo); toastEl.style.setProperty('--t', toastMin + 'ms'); toastEl.style.setProperty('--d', '0ms');
     toastEl.replaceChildren(document.createTextNode(msg));
     if (undo) {
       const b = document.createElement('button'); b.type = 'button'; b.className = 'toast-act'; b.textContent = 'Undo';
@@ -540,7 +540,7 @@
     const wide = o.type === 'text' ? '' : c.options.length === 1 ? ' solo' : o.w / o.h > 1.25 ? ' wide' : '';
     const body = o.type === 'text'
       ? '<div class="txt">' + esc(o.text) + '<span class="tick">' + ICON.tick + '</span></div>'
-      : '<button type="button" class="media" data-act="open" style="--ar:' + o.w + '/' + o.h + '" aria-label="Open ' + esc(o.label || 'this') + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(o.dur) + ')' : '') + '">'
+      : '<button type="button" class="media" data-act="open" aria-haspopup="dialog" style="--ar:' + o.w + '/' + o.h + '" aria-label="Open ' + esc(o.label || 'this') + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(o.dur) + ')' : '') + '">'
         + (o.type === 'video'
           ? '<video muted loop playsinline preload="metadata" poster="' + esc(o.poster) + '" src="' + esc(o.src) + '"></video><span class="dur">' + ICON.play + fmtDur(o.dur) + '</span>'
           : '<span class="wait">Loading picture…</span><img loading="lazy" decoding="async" src="' + esc(o.src) + '" alt="' + esc(o.label) + '">')
@@ -2696,13 +2696,27 @@
     if (reduce.matches) { if (!mediaEl.paused) { held = mediaEl; mediaEl.pause(); } }
     else if (held === mediaEl) { held = null; mediaEl.play().catch(() => {}); }
   });
-  const step = d => { const list = media(cur.c), n = list.length; if (n < 2) return; const i = list.findIndex(o => o.id === cur.opt); cur.opt = list[(i + d + n) % n].id; show(); };
+  // A step says where it landed: what shows now and its place ("Fades and rises, 2 of 3"), from inside the dialog.
+  const step = d => {
+    const list = media(cur.c), n = list.length; if (n < 2) return;
+    const j = (list.findIndex(o => o.id === cur.opt) + d + n) % n; cur.opt = list[j].id; show();
+    say((list[j].label || cur.c.title) + ', ' + (j + 1) + ' of ' + n);
+  };
+  // While the viewer is open it is the page (a modal dialog), so what the page says goes inside it: both status lines
+  // (the page's and the send bar's), and the toast with its Undo, just above the viewer's controls, where it is seen,
+  // heard and reached with Tab. All go back when it closes: one toast and one queue either way. Moving a node starts
+  // its animations again, so Undo's ring is set back to where it had drained.
+  const lbBottom = $('.lb-bottom', lb), barSayEl = $('#barsay');
+  const outlets = into => {
+    if (into) { lb.append(barSayEl, sayEl); lbBottom.prepend(toastEl); } else lb.before(barSayEl, sayEl, toastEl);
+    toastEl.style.setProperty('--d', (ringAt - Date.now()) + 'ms');
+  };
   // It opens a card's media by the card's key, or what a piece of work shows (c, from showOf), held as it was when opened.
   const openViewer = (id, opt, from, c = itemsById.get(id)) => {
     if (!c) return;
     cur = { id, opt, c }; opener = from;
     $$('.view video').forEach(v => v.pause());
-    lb.hidden = false; requestAnimationFrame(() => lb.classList.add('on'));
+    outlets(true); lb.hidden = false; requestAnimationFrame(() => lb.classList.add('on'));
     document.documentElement.style.overflow = 'hidden';
     show(); $('#lb-close').focus();
   };
@@ -2710,11 +2724,20 @@
     if (!cur) return;
     // A Work row may have been drawn again meanwhile: focus goes to the picture last shown, found afresh.
     if (cur.c.showWork) opener = $('#view-work .w[data-id="' + CSS.escape(cur.c.showWork) + '"] [data-act="open-work"][data-opt="' + cur.opt + '"]') || opener;
-    cancelAnimationFrame(raf); lb.classList.remove('on'); lb.hidden = true; frame.innerHTML = ''; mediaEl = null; cur = null;
+    cancelAnimationFrame(raf); lb.classList.remove('on'); lb.hidden = true; frame.innerHTML = ''; mediaEl = null; cur = null; outlets(false);
     document.documentElement.style.overflow = '';
     opener?.focus(); playOne();
   };
   $('#lb-close').addEventListener('click', closeViewer);
+  // Focus never goes behind the open viewer, whatever moves it there (Undo's return to its card, a card drawn again):
+  // it goes back to where it was in the viewer, or to Close when that was the toast, which is going, or is gone.
+  let lbFocus = null;
+  document.addEventListener('focusin', ev => {
+    if (!cur) return;
+    if (lb.contains(ev.target)) { lbFocus = ev.target; return; }
+    if (lbFocus && lb.contains(lbFocus) && !toastEl.contains(lbFocus)) lbFocus.focus();
+    if (!lb.contains(document.activeElement)) $('#lb-close').focus();
+  });
   $('.lb-nav.prev', lb).addEventListener('click', () => step(-1));
   $('.lb-nav.next', lb).addEventListener('click', () => step(1));
   lbPick.addEventListener('click', () => cur && pick(cur.id, cur.opt));
@@ -2762,7 +2785,7 @@
     else if (k === '-') { const r = stage.getBoundingClientRect(); zoomAt(z.s / 1.5, r.left + r.width / 2, r.top + r.height / 2); }
     else if (k === '0') zoomAt(1, 0, 0);
     else if (k === 'Tab') {
-      const f = [...lb.querySelectorAll('button:not([hidden]):not([disabled]),input:not([hidden])')].filter(el => el.offsetParent !== null);
+      const f = [...lb.querySelectorAll('button:not([hidden]):not([disabled]),input:not([hidden])')].filter(el => el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden');
       if (!f.length) return; const i = f.indexOf(document.activeElement);
       if (ev.shiftKey && i <= 0) { ev.preventDefault(); f[f.length - 1].focus(); } else if (!ev.shiftKey && i === f.length - 1) { ev.preventDefault(); f[0].focus(); }
     }
@@ -2770,18 +2793,26 @@
   stage.addEventListener('wheel', ev => { if (!cur) return; ev.preventDefault(); zoomAt(z.s * Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.012 : 0.004)), ev.clientX, ev.clientY); }, { passive: false });
   let lastType = 'mouse';
   stage.addEventListener('dblclick', ev => { if (lastType !== 'touch') zoomAt(z.s > 1.01 ? 1 : 2.5, ev.clientX, ev.clientY); });
+  // Two fingers zoom about the point between them and carry the picture as they move: the spot under the fingers at
+  // the start stays under them (worked out from where the pinch began, so nothing drifts). Lifting one finger, the
+  // other carries on moving the zoomed picture.
   const ptrs = new Map(); let pinch = null, drag = null, swipe = null, lastTap = null;
+  const mid = (a, b) => { const r = stage.getBoundingClientRect(); return { x: (a.x + b.x) / 2 - (r.left + r.width / 2), y: (a.y + b.y) / 2 - (r.top + r.height / 2) }; };
   stage.addEventListener('pointerdown', ev => {
     lastType = ev.pointerType;
     if (ev.target.closest('.lb-nav')) return;
     stage.setPointerCapture(ev.pointerId); ptrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-    if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: z.s }; drag = swipe = null; }
+    if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: z.s, x: z.x, y: z.y, m: mid(a, b) }; drag = swipe = null; }
     else if (z.s > 1.01) { drag = { x: ev.clientX - z.x, y: ev.clientY - z.y }; stage.classList.add('dragging'); }
     else swipe = { x: ev.clientX, y: ev.clientY, t: performance.now() };
   });
   stage.addEventListener('pointermove', ev => {
     if (!ptrs.has(ev.pointerId)) return; ptrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-    if (pinch && ptrs.size === 2) { const [a, b] = [...ptrs.values()]; zoomAt(pinch.s * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d, (a.x + b.x) / 2, (a.y + b.y) / 2); }
+    if (pinch && ptrs.size === 2) {
+      const [a, b] = [...ptrs.values()], m = mid(a, b), s = Math.min(5, Math.max(1, pinch.s * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d));
+      z = s === 1 ? { s, x: 0, y: 0 } : { s, x: m.x - s * (pinch.m.x - pinch.x) / pinch.s, y: m.y - s * (pinch.m.y - pinch.y) / pinch.s };
+      clampPan(); apply();
+    }
     else if (drag) { z.x = ev.clientX - drag.x; z.y = ev.clientY - drag.y; clampPan(); apply(); }
   });
   const up = ev => {
@@ -2795,6 +2826,7 @@
         else lastTap = { t: now, x: ev.clientX, y: ev.clientY };
       }
     }
+    if (pinch && ptrs.size === 1 && z.s > 1.01) { const [p] = [...ptrs.values()]; drag = { x: p.x - z.x, y: p.y - z.y }; stage.classList.add('dragging'); }
     if (ptrs.size < 2) pinch = null; if (!ptrs.size) { drag = null; swipe = null; stage.classList.remove('dragging'); }
   };
   stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
@@ -2954,7 +2986,7 @@
     // Before and after stand side by side at one size; a film shows its poster and loads only when opened.
     const sw = showOf(x), last = sw && sw.options[sw.options.length - 1];
     const shown = sw ? '<div class="w-show" role="group" aria-label="' + esc(sw.options.map(o => o.label).join(' and ')) + '" style="--ar:' + last.w + '/' + last.h + ';--arn:' + (last.w / last.h).toFixed(3) + '">'
-      + sw.options.map(o => '<figure><button type="button" class="media" data-act="open-work" data-opt="' + o.id + '" aria-label="Open ' + o.id + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(num(o.dur) || 0) + ')' : '') + '">'
+      + sw.options.map(o => '<figure><button type="button" class="media" data-act="open-work" aria-haspopup="dialog" data-opt="' + o.id + '" aria-label="Open ' + o.id + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(num(o.dur) || 0) + ')' : '') + '">'
         + '<span class="wait">Loading picture…</span><img loading="lazy" decoding="async" src="' + esc(o.type === 'video' ? o.poster : o.src) + '" alt="">'
         + (o.type === 'video' ? '<span class="dur">' + ICON.play + fmtDur(num(o.dur) || 0) + '</span>' : '') + '</button><figcaption class="cap">' + o.label + '</figcaption></figure>').join('') + '</div>' : '';
     const worked = min ? esc('Worked ' + fmtMin(min)) : '', h = hash(x.id), reopen = over && upd && Date.now() - upd > DAY;

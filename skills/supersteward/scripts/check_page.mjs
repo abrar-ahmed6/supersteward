@@ -3416,6 +3416,177 @@ async function check() {
     const b = await read(), want = b.now.toFixed(2) + ' seconds of 4.20 seconds';
     expect(b.now > 1.25 && b.text === want && b.said === want, at('a frame step moves the film and says the new time (' + JSON.stringify(b) + ')'));
   });
+  // The viewer is a dialog named by what it shows and described by where it is ("Header colour · 2 of 3"), and a step
+  // says the new place from inside it. What the page says while it is open (its status line, a toast and its Undo) is
+  // inside it too: drawn above it, clear of its controls, heard and reached with Tab. On a phone its buttons are 44 px.
+  await dbFlow('x-viewer', FRESH_SEED, async ({ open, at }) => {
+    const shown = c => c.options.filter(o => o.type !== 'text');
+    const mc = cards.find(c => pickable(c) && c.options.filter(o => o.type === 'image').length >= 2) || cards.find(c => pickable(c) && shown(c).length >= 2);
+    if (!mc) return skipped.add('a card with two pictures or films for the viewer');
+    const list = shown(mc), P = await open(), nameOf = o => o.label || mc.title;
+    await openCard(P, mc);
+    const how = await P.evaluate(() => [...document.querySelectorAll('[data-act="open"], [data-act="open-work"]')].filter(b => b.getAttribute('aria-haspopup') !== 'dialog').length);
+    expect(how === 0, at('every picture and film says it opens a dialog (' + how + ' don’t)'));
+    // An Undo first, then the viewer opened over it. Every status line the page has (each live region of its own at the
+    // page's top level) is inside the viewer while it is open, so a modal dialog hides none of them.
+    const outletIds = await P.evaluate(() => [...document.querySelectorAll('body > [role="status"], body > [aria-live], body > [role="alert"]')].map(x => x.id));
+    await P.click(`${sel(mc)} [data-act="verdict"][data-v="none"]`); await P.waitForTimeout(300);
+    await P.click(`${tileSel(mc, list[0])} [data-act="open"]`); await P.waitForTimeout(400);
+    const left = await P.evaluate(ids => { const d = document.querySelector('#viewer'); return ids.filter(id => { const x = id && document.getElementById(id); return !x || !d.contains(x); }); }, outletIds);
+    expect(outletIds.length >= 3 && !left.length, at('open, the viewer holds every status line the page has (' + JSON.stringify({ outletIds, left }) + ')'));
+    const named = () => P.evaluate(() => {
+      const d = document.querySelector('#viewer'), text = a => (d.getAttribute(a) || '').split(/\s+/).filter(Boolean).map(id => document.getElementById(id)?.textContent.trim() || '').join(' ').trim();
+      return { role: d.getAttribute('role'), modal: d.getAttribute('aria-modal'), label: d.getAttribute('aria-label'), name: text('aria-labelledby'), desc: text('aria-describedby'),
+        live: [...d.querySelectorAll('[role="status"], [aria-live]')].map(x => x.textContent.trim()).filter(Boolean) };
+    });
+    const n1 = await named();
+    expect(n1.role === 'dialog' && n1.modal === 'true' && !n1.label && n1.name === nameOf(list[0]) && n1.desc.includes('1 of ' + list.length), at('the viewer is a dialog named by what it shows and described by where it is (' + JSON.stringify(n1) + ')'));
+    await P.keyboard.press('ArrowRight'); await P.waitForTimeout(300);
+    const n2 = await named(), want = nameOf(list[1]) + ', 2 of ' + list.length;
+    expect(n2.name === nameOf(list[1]) && n2.desc.includes('2 of ' + list.length) && n2.live.includes(want), at('a step says the new place from inside the dialog (' + JSON.stringify({ want, ...n2 }) + ')'));
+    const keys = await P.evaluate(() => ['#lb-close', '.lb-nav.prev', '.lb-nav.next', '[data-step="-1"]', '[data-step="1"]'].map(s => document.querySelector('#viewer ' + s)?.getAttribute('aria-keyshortcuts') || ''));
+    expect(keys.join(' ') === 'Escape ArrowLeft ArrowRight , .', at('its buttons tell a screen reader their keys (' + JSON.stringify(keys) + ')'));
+    const t = await P.evaluate(() => {
+      const d = document.querySelector('#viewer'), t = document.querySelector('#toast'), u = t && t.querySelector('.toast-act');
+      if (!u || !t.classList.contains('on')) return { shown: false };
+      const r = u.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2), tr = t.getBoundingClientRect();
+      const covers = [...d.querySelectorAll('button, input')].filter(b => !t.contains(b) && b.checkVisibility({ visibilityProperty: true })).filter(b => { const q = b.getBoundingClientRect(); return q.left < tr.right && q.right > tr.left && q.top < tr.bottom && q.bottom > tr.top; }).map(b => b.getAttribute('aria-label') || b.textContent.trim());
+      return { shown: true, inside: d.contains(t) && d.contains(document.getElementById('say')), onTop: !!top && (top === u || u.contains(top)), covers };
+    });
+    expect(t.shown && t.inside && t.onTop && !t.covers.length, at('a toast and its Undo show above the viewer, inside it so they are heard, clear of its controls (' + JSON.stringify(t) + ')'));
+    await P.screenshot({ path: join(out, 'x-viewer-toast.png') });
+    let reached = false;
+    for (let i = 0; i < 14 && !reached; i++) { await P.keyboard.press('Tab'); reached = await P.evaluate(() => !!document.activeElement?.classList.contains('toast-act') && !!document.activeElement.closest('#viewer')); }
+    expect(reached, at('Tab inside the viewer reaches the toast’s Undo'));
+    // Undo pressed there takes None of these back, says so, and leaves focus in the viewer (never on a button behind it).
+    const noneBtn = P.locator(`${sel(mc)} [data-act="verdict"][data-v="none"]`);
+    if (reached) {
+      await P.keyboard.press('Enter'); await P.waitForTimeout(400);
+      const u = await P.evaluate(() => ({ inside: !!document.activeElement?.closest('#viewer'), said: [...document.querySelectorAll('#viewer [role="status"]')].map(x => x.textContent.trim()).filter(Boolean) }));
+      expect(await noneBtn.getAttribute('aria-pressed') === 'false' && u.inside && u.said.includes('None of these taken back.'), at('Undo in the viewer takes None of these back, says so there, and keeps focus in the viewer (' + JSON.stringify(u) + ')'));
+    }
+    await P.click('#lb-close'); await P.waitForTimeout(300);
+    const outside = () => P.evaluate(ids => { const d = document.querySelector('#viewer'); return ids.every(id => { const x = id && document.getElementById(id); return !!x && !!x.parentElement && !d.contains(x); }); }, outletIds);
+    expect(await outside(), at('closed, the page’s status line and toast are back on the page'));
+    // An Undo still running when the viewer closes is still there, and still works. Its ring keeps draining through
+    // the viewer opening and closing: it never starts again from full while Undo's time runs on.
+    const ring = () => P.evaluate(() => { const a = document.getAnimations().find(x => x.animationName === 'drain' && x.playState === 'running'); return a ? +a.effect.getComputedTiming().progress.toFixed(3) : null; });
+    await P.click(`${sel(mc)} [data-act="verdict"][data-v="none"]`); await P.waitForTimeout(1500);
+    const g0 = await ring();
+    await P.click(`${tileSel(mc, list[0])} [data-act="open"]`); await P.waitForTimeout(300);
+    const g1 = await ring();
+    await P.click('#lb-close'); await P.waitForTimeout(300);
+    const g2 = await ring();
+    expect(g0 > 0.1 && g1 >= g0 && g2 >= g1, at('Undo’s ring keeps draining as the viewer opens and closes over it (progress ' + JSON.stringify([g0, g1, g2]) + ')'));
+    const on = await P.evaluate(() => document.querySelector('#toast').classList.contains('on'));
+    expect(await outside() && on, at('closed, a toast still running is back on the page with its Undo'));
+    await P.click('#toast .toast-act', { timeout: 3000 }).catch(() => {}); await P.waitForTimeout(400);
+    expect(await noneBtn.getAttribute('aria-pressed') === 'false', at('Undo still takes None of these back'));
+    // A film shows every button the viewer has.
+    const fc = vidCard || mc, fo = fc.options.find(o => o.type === 'video') || list[0];
+    await openCard(P, fc); await P.click(`${tileSel(fc, fo)} [data-act="open"]`); await P.waitForTimeout(400);
+    const small = await P.evaluate(() => [...document.querySelectorAll('#viewer button')].filter(b => b.checkVisibility({ visibilityProperty: true }))
+      .map(b => { const r = b.getBoundingClientRect(); return { n: b.getAttribute('aria-label') || b.textContent.trim(), w: Math.round(r.width), h: Math.round(r.height) }; }).filter(x => x.w < 44 || x.h < 44));
+    expect(!small.length, at('on a phone every button in the viewer is at least 44 px each way (' + JSON.stringify(small) + ')'));
+  });
+  // The film viewer on a phone: every control has a 44 px touch area, the arrows 48; the scrubber is a 44 px band
+  // wide enough to seek with, even at 320 px, where nothing runs off the screen or over another control. With a mouse
+  // the viewer keeps its compact buttons.
+  await dbFlow('x-lb-touch', FRESH_SEED, async ({ open, at }) => {
+    if (!vidCard) return skipped.add('a film card for the viewer’s touch areas');
+    const vo = vidCard.options.find(o => o.type === 'video');
+    const look = P => P.evaluate(() => {
+      const box = el => { const r = el.getBoundingClientRect(); return { n: el.getAttribute('aria-label') || el.textContent.trim(), l: r.left, r: r.right, t: r.top, b: r.bottom, w: Math.round(r.width), h: Math.round(r.height) }; };
+      const ctl = [...document.querySelectorAll('#viewer button, #viewer input')].filter(b => b.checkVisibility({ visibilityProperty: true }) && !b.closest('.toast')).map(box);
+      const over = [];
+      ctl.forEach((a, i) => ctl.slice(i + 1).forEach(b => { if (a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5) over.push(a.n + ' / ' + b.n); }));
+      return { ctl, over, nav: [...document.querySelectorAll('#viewer .lb-nav')].map(box), btn: [...document.querySelectorAll('#viewer .lb-btn')].filter(b => b.checkVisibility()).map(box), scrub: box(document.querySelector('#lb-scrub')), vw: innerWidth };
+    });
+    const showFilm = async P => { await openCard(P, vidCard); await P.click(`${tileSel(vidCard, vo)} [data-act="open"]`); await P.waitForTimeout(400); };
+    // The bigger controls leave the picture less room: it shrinks to fit, never cut off.
+    const fit = Q => Q.evaluate(() => { const s = document.querySelector('#viewer .lb-stage').getBoundingClientRect(), m = document.querySelector('#viewer .frame > *').getBoundingClientRect();
+      return { cut: Math.round(Math.max(0, s.top - m.top, m.bottom - s.bottom, s.left - m.left, m.right - s.right)), h: Math.round(m.height) }; });
+    const P = await open(); await showFilm(P);
+    const a = await look(P), f1 = await fit(P);
+    expect(f1.cut <= 1 && f1.h > 200, at('on a phone the film fits the room the controls leave, nothing of it cut off (' + JSON.stringify(f1) + ')'));
+    expect(a.nav.length === 2 && a.nav.every(x => x.w >= 48 && x.h >= 48), at('on a phone the viewer’s arrows are 48 px (' + JSON.stringify(a.nav.map(x => [x.w, x.h])) + ')'));
+    expect(a.scrub.h >= 44, at('on a phone the scrubber is a 44 px band (' + a.scrub.h + ' px)'));
+    await P.setViewportSize({ width: 320, height: 640 }); await P.waitForTimeout(300);
+    const b = await look(P);
+    await P.screenshot({ path: join(out, 'x-lb-touch-320.png') });
+    const off = b.ctl.filter(x => x.l < -0.5 || x.r > b.vw + 0.5).map(x => x.n), small = b.ctl.filter(x => x.h < 44 || x.w < 44).map(x => x.n + ' ' + x.w + 'x' + x.h);
+    expect(!off.length && !b.over.length && !small.length, at('at 320 px every control in the film viewer is 44 px or more, on the screen and clear of the others (' + JSON.stringify({ off, over: b.over, small }) + ')'));
+    expect(b.scrub.w >= 200, at('at 320 px the scrubber is wide enough to seek with (' + b.scrub.w + ' px)'));
+    const f2 = await fit(P);
+    expect(f2.cut <= 1 && f2.h > 120, at('at 320 px the film still fits, nothing of it cut off (' + JSON.stringify(f2) + ')'));
+    // A phone turned on its side is wide enough for the scrubber beside play: it keeps its row, so the film, which the
+    // reviewer turned the phone to see bigger, keeps the height (at least 35% of the screen's), whole and clear.
+    for (const [w, h] of [[844, 390], [667, 375]]) {
+      await P.setViewportSize({ width: w, height: h }); await P.waitForTimeout(300);
+      const c = await look(P), f = await fit(P), play = c.ctl.find(x => x.n === 'Play' || x.n === 'Pause');
+      if (w === 844) await P.screenshot({ path: join(out, 'x-lb-touch-landscape.png') });
+      const row = !!play && c.scrub.t < play.b && c.scrub.b > play.t;
+      const bad = c.ctl.filter(x => x.l < -0.5 || x.r > c.vw + 0.5 || x.h < 44 || x.w < 44).map(x => x.n + ' ' + x.w + 'x' + x.h);
+      expect(row && f.cut <= 1 && f.h >= 0.35 * h && !bad.length && !c.over.length, at('at ' + w + 'x' + h + ' the scrubber shares play’s row and the film keeps its height, whole, every control 44 px, on the screen and clear (' + JSON.stringify({ row, film: f, bad, over: c.over }) + ')'));
+    }
+    const D = await open('', { width: 1280, height: 900 }); await showFilm(D);
+    const d = await look(D);
+    expect(d.btn.length > 5 && d.btn.every(x => x.h === 40) && d.nav.every(x => x.w === 44 && x.h === 44), at('with a mouse the viewer keeps its compact buttons (' + JSON.stringify({ h: [...new Set(d.btn.map(x => x.h))], nav: d.nav.map(x => x.w) }) + ')'));
+  });
+  // The viewer's speeds keep their short marks (¼× ½× 1×) and are named in words, as a group: Quarter, Half and Full
+  // speed, the one playing pressed.
+  await dbFlow('x-speeds', FRESH_SEED, async ({ open, at }) => {
+    if (!vidCard) return skipped.add('a film card for the viewer’s speeds');
+    const vo = vidCard.options.find(o => o.type === 'video'), P = await open();
+    await openCard(P, vidCard); await P.click(`${tileSel(vidCard, vo)} [data-act="open"]`); await P.waitForTimeout(400);
+    const read = () => P.evaluate(() => { const g = document.querySelector('#viewer .lb-rates');
+      return { group: g && g.getAttribute('role') + ':' + g.getAttribute('aria-label'), rates: [...document.querySelectorAll('#viewer [data-rate]')].map(b => [b.textContent.trim(), b.getAttribute('aria-label'), b.getAttribute('title'), b.getAttribute('aria-pressed')].join('|')), rate: document.querySelector('#viewer video')?.playbackRate }; });
+    const a = await read();
+    expect(a.group === 'group:Speed' && a.rates.join() === '¼×|Quarter speed|Quarter speed|false,½×|Half speed|Half speed|false,1×|Full speed|Full speed|true',
+      at('the speeds are named in words, as a group, with Full speed pressed (' + JSON.stringify(a) + ')'));
+    await P.click('#viewer [data-rate="0.5"]'); await P.waitForTimeout(150);
+    const b = await read();
+    expect(b.rate === 0.5 && b.rates.map(r => r.split('|')[3]).join() === 'false,true,false', at('Half speed plays at half speed and is the one pressed (' + JSON.stringify(b) + ')'));
+  });
+  // Two fingers zoom about the point between them and carry the picture as they move: the spot under the fingers stays
+  // under them. Lifting one, the other carries on moving the zoomed picture. Zoom stays within five times.
+  await dbFlow('x-pinch', FRESH_SEED, async ({ open, at }) => {
+    if (!imgPair) return skipped.add('a picture to pinch');
+    const [ic, io] = imgPair, P = await open();
+    await openCard(P, ic); await P.click(`${tileSel(ic, io)} [data-act="open"]`);
+    await P.waitForFunction(() => { const i = document.querySelector('#viewer .frame img'); return !!i && i.complete && i.naturalWidth > 0; }, null, { timeout: 4000 }).catch(() => {});
+    await P.waitForTimeout(300);
+    const cdp = await P.context().newCDPSession(P);
+    const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y, id]) => ({ x, y, id })) });
+    const img = () => P.evaluate(() => { const r = document.querySelector('#viewer .frame img').getBoundingClientRect(); return { l: r.left, t: r.top, w: r.width, h: r.height }; });
+    const c = await P.evaluate(() => { const r = document.querySelector('#viewer .lb-stage').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; });
+    const r0 = await img();
+    if (!(r0.w > 50)) { expect(false, at('the picture shows in the viewer (' + JSON.stringify(r0) + ')')); return; }
+    // The spot under a point, as a share of the picture; where that spot is now.
+    const share = (r, x, y) => ({ fx: (x - r.l) / r.w, fy: (y - r.t) / r.h }), spot = (r, s) => ({ x: r.l + s.fx * r.w, y: r.t + s.fy * r.h });
+    const s0 = share(r0, c.x, c.y);
+    await P.evaluate(() => { window.__downs = []; document.querySelector('#viewer .lb-stage').addEventListener('pointerdown', e => window.__downs.push(e.pointerId), true); });
+    await touch('touchStart', [[c.x - 50, c.y, 0], [c.x + 50, c.y, 1]]);
+    let A, B;
+    for (let k = 1; k <= 8; k++) { A = [c.x - 50 - 7 * k + 6 * k, c.y + 4 * k, 0]; B = [c.x + 50 + 7 * k + 6 * k, c.y + 4 * k, 1]; await touch('touchMove', [A, B]); await P.waitForTimeout(16); }
+    const r1 = await img(), m1 = { x: (A[0] + B[0]) / 2, y: (A[1] + B[1]) / 2 }, p1 = spot(r1, s0);
+    expect(r1.w > r0.w * 2 && Math.hypot(p1.x - m1.x, p1.y - m1.y) < 3, at('pinching zooms in and the spot between the fingers moves with them (' + JSON.stringify({ zoom: +(r1.w / r0.w).toFixed(2), off: [Math.round(p1.x - m1.x), Math.round(p1.y - m1.y)] }) + ')'));
+    // One finger lifts; the other carries on moving the picture. The browser's touch stand-in can lift only every
+    // finger at once, so the first finger's pointerup goes to the page as the browser sends it, then the other moves.
+    const s1 = share(r1, B[0], B[1]), ids = await P.evaluate(() => window.__downs);
+    await P.evaluate(([id, x, y]) => document.querySelector('#viewer .lb-stage').dispatchEvent(new PointerEvent('pointerup', { pointerId: id, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y, bubbles: true })), [ids[0], A[0], A[1]]);
+    for (let k = 1; k <= 5; k++) { await touch('touchMove', [A, [B[0] - 6 * k, B[1] - 4 * k, 1]]); await P.waitForTimeout(16); }
+    await P.waitForTimeout(100);
+    const B2 = [B[0] - 30, B[1] - 20], r2 = await img(), p2 = spot(r2, s1);
+    expect(Math.hypot(p2.x - B2[0], p2.y - B2[1]) < 3, at('lifting one finger, the other carries on moving the picture (' + JSON.stringify({ off: [Math.round(p2.x - B2[0]), Math.round(p2.y - B2[1])] }) + ')'));
+    await touch('touchEnd', []); await P.waitForTimeout(100);
+    // However far the fingers spread, zoom stops at five times.
+    await touch('touchStart', [[c.x - 20, c.y, 0], [c.x + 20, c.y, 1]]);
+    for (let k = 1; k <= 6; k++) { await touch('touchMove', [[c.x - 20 - 25 * k, c.y, 0], [c.x + 20 + 25 * k, c.y, 1]]); await P.waitForTimeout(16); }
+    await touch('touchEnd', []); await P.waitForTimeout(100);
+    const r3 = await img();
+    expect(r3.w <= r0.w * 5 + 1, at('zoom stops at five times (' + (r3.w / r0.w).toFixed(2) + ')'));
+  });
   // Earlier rounds, under the decisions: one line per round the reviewer answered (its name, when, whether Claude
   // replied, what was decided), newest first, closed; opened, each card of that round with its outcome. Read-only.
   await dbFlow('v-rounds', FRESH_SEED, async ({ open, at }) => {
