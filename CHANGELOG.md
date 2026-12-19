@@ -2,6 +2,7 @@
 
 ## 0.7.0 (unreleased)
 
+- **One host adapter.** The page runs on any host that gives it `window.superstewardHost` (contract version 1; `references/hosts.md`), and claude.ai's runtime makes its own; an adapter that breaks the contract is refused by name and saves nothing. Send and every receipt name where the answers go (**Sent to Claude 08:14**), each send records it (`to`), and `answered` and `sync` keep it; `config.json` may name the agent (`"agent"`) for a page with no host.
 - **Labelled notes, and the note that didn't save.** Every note has a label above it, and a note that didn't save is marked and named; Show takes you to it.
 - **Dictation in words.** Dictation shows and announces Starting, Listening and Finished, with a stop mark while it listens.
 - **Improve shows its changes.** Improve shows which words it changed before you take it.
