@@ -4123,8 +4123,27 @@ def name_status(out):
     return kinds
 
 
-def git_state(root, g, use_github=True):
-    """What git says about a piece of work's branch and folder, in plain fields the page turns into words."""
+def uncommitted(folder, own=None):
+    """How many uncommitted changes git sees in a work's folder, or None when git can't tell. The Supersteward folder
+    (its records change with every work command) and other worktrees nested in the checkout are left out: neither is
+    the work's own change. A Supersteward folder that is the checkout itself can't be told apart, so it still counts."""
+    top = git(['rev-parse', '--show-toplevel'], folder)
+    if not top:
+        return None
+    real = os.path.realpath(top)
+    listed = git(['worktree', 'list', '--porcelain'], top) or ''
+    skip = []
+    for path in [own] + [ln[len('worktree '):] for ln in listed.splitlines() if ln.startswith('worktree ')]:
+        rp = os.path.realpath(path) if path else None
+        if rp and rp.startswith(real + os.sep):
+            skip.append(':(exclude,literal)' + os.path.relpath(rp, real).replace(os.sep, '/'))
+    status = git(['status', '--porcelain', '--', '.', *skip], top)
+    return len([ln for ln in status.splitlines() if ln.strip()]) if status is not None else None
+
+
+def git_state(root, g, use_github=True, own=None):
+    """What git says about a piece of work's branch and folder, in plain fields the page turns into words.
+    own: the Supersteward folder, left out of the folder's uncommitted changes."""
     g = {k: v for k, v in (g or {}).items() if k in ('branch', 'worktree', 'base', 'pr', 'hadCommits', 'changes')}
     g['repo'], g['host'] = repo_name(root)
     base = g.get('base') or default_base(root)
@@ -4139,8 +4158,7 @@ def git_state(root, g, use_github=True):
             b = git(['rev-parse', '--abbrev-ref', 'HEAD'], full)
             if b and b != 'HEAD':
                 branch = b
-            status = git(['status', '--porcelain'], full)
-            g['dirty'] = len([ln for ln in (status or '').splitlines() if ln.strip()]) if status is not None else None
+            g['dirty'] = uncommitted(full, own)
         else:
             g['folder'] = 'gone'
     if not branch:
@@ -4247,7 +4265,7 @@ def cmd_work(a):
         done = 0
         for x in items:
             if (not a.id or x.get('id') == a.id) and ((x.get('git') or {}).get('branch') or (x.get('git') or {}).get('worktree')):
-                x['git'] = git_state(root, x.get('git'), not a.no_github)
+                x['git'] = git_state(root, x.get('git'), not a.no_github, d)
                 done += 1
         if a.id and not done:
             die(f'no work called {a.id} with a branch or folder to read')
@@ -4416,7 +4434,7 @@ def cmd_work(a):
     if g:
         if not root and g.get('worktree') and os.path.isabs(g['worktree']):
             g['worktree'] = os.path.basename(os.path.normpath(g['worktree']))    # no repository to be relative to
-        x['git'] = git_state(root, g, not a.no_github) if root and (g.get('branch') or g.get('worktree')) else g
+        x['git'] = git_state(root, g, not a.no_github, d) if root and (g.get('branch') or g.get('worktree')) else g
     if ck is not None and str(ck.get('rev', '')).upper() == 'HEAD':
         # The run is tied to the commit checked out in the work's folder, read in this same command, and only when that is
         # the branch's latest commit. With no commit, no folder to read, a folder at another commit, or uncommitted edits
