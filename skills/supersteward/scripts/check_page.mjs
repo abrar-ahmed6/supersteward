@@ -12,7 +12,7 @@
 // sideways scroll, small touch targets or text, weak contrast (the semantic colours on the page and on their tints, each
 // glyph's mark, the white in a filled glyph), clay anywhere but Send and Claude's mark, an icon that isn't one of the
 // page's symbols, isn't hidden from screen readers or stands without words, a state shown with two glyphs or the wrong
-// colour (cards through Draft, Sent, Settled, Later and Changed since you answered; work rows and groups; the top line), Claude's words that
+// colour (cards through Draft, Sent, Claude replied, Later and Changed since you answered; work rows and groups; the top line), Claude's words that
 // don't render as Markdown or that render anything unsafe (tags, script, a link other than https), the reviewer's notes
 // formatted, a missing card, a saved note cut short, decision text cut off (titles, captions, choices, folded rows, the
 // What goes, an earlier round's rows, the viewer's title: whole at any width with a word longer than the screen,
@@ -22,7 +22,7 @@
 // for the reviewer and no accept-all), None of these and Decide later (with Undo, under Claude's pick, beside the
 // note, giving back the picks they cleared, and Undo opening a card that folded), a note alone never answering a card
 // with something to pick (R1), answered cards folding to one row that says where the answer stands (Draft, Sent at its
-// time, Settled only from Claude's record and never for a card left for later) and never while being written,
+// time, Claude replied only from Claude's record and never for a card left for later) and never while being written,
 // dictated or improved, New since you looked (nothing on a first
 // visit, seen once on screen, kept on the device), saved answers coming back (nothing editable before they do, joined
 // with what was written meanwhile, read again when a read fails, shown even when the read comes late), another tab's
@@ -1029,7 +1029,9 @@ async function check() {
     }
     await p.waitForTimeout(700);
     expect(await p.evaluate(() => document.compatMode) === 'CSS1Compat', at('the page renders in standards mode'));
-    expect(/need|Review complete|No decisions waiting|No decisions in this round|left for later/.test(await p.locator('#summary li').first().textContent().catch(() => '')), at('the top says what needs you, at a glance'));
+    // What needs you: Review's count, never a chip that says the same number again (the owner accepted a quieter header).
+    { const top = ((await p.locator('#summary').textContent().catch(() => '')) || '').replace(/\s+/g, ' '), nr = ((await p.locator('#n-review').textContent().catch(() => '')) || '').trim();
+      expect((/^\d+$/.test(nr) || /All |No decisions waiting|No decisions in this round|left for later/.test(top)) && !/decisions? needs? you/.test(top), at('the top says what needs you, at a glance: Review’s count, never a chip repeating it (' + JSON.stringify([nr, top]) + ')')); }
     if (!cards.length) {
       // E2, E3: a round with no decisions says so in plain words, and offers nothing to send.
       const first = ((await p.locator('#summary li').first().textContent().catch(() => '')) || '').trim();
@@ -1175,10 +1177,11 @@ async function check() {
       return { mixed: Object.entries(shapes).filter(([, v]) => v.size !== 1).map(([k]) => k), off: Object.entries(colours).filter(([k, c]) => want[k] && want[k] !== c).map(([k]) => k), seen: Object.keys(colours) };
     });
     expect(!glyphs.mixed.length && !glyphs.off.length && glyphs.seen.length > 0, at('each state has one glyph wherever it shows, in its own colour (' + glyphs.seen.join(', ') + ')' + (glyphs.mixed.length || glyphs.off.length ? ': mixed ' + glyphs.mixed.join(' ') + '; off colour ' + glyphs.off.join(' ') : '')));
-    // At a glance: what needs you, what is stuck and what is in progress, each with its state's glyph and colour.
+    // At a glance: what is stuck and what is in progress, each with its state's glyph and colour, and where the decisions
+    // stand once none waits (how many wait is Review's count, never a chip of its own).
     const glance = await p.evaluate(() => [...document.querySelectorAll('#summary li')].map(li => (li.querySelector('svg.g')?.dataset.s || li.querySelector('svg.i use')?.getAttribute('href') || '') + '|' + (li.dataset.tone || '') + '|' + li.textContent.trim()));
     const wantStuck = WORK.filter(x => x.status === 'stuck').length, wantMoving = WORK.filter(x => x.status === 'working' || x.status === 'review').length;
-    expect(/^(waiting\|warn\|\d+ decisions? needs? you|done\|good\|(Review complete|No decisions waiting)|open\|\|No decisions in this round|later\|\|\d+ decisions? left for later)/.test(glance[0] || '') && (!wantStuck || glance.some(g => g.startsWith('stuck|bad|' + wantStuck + ' stuck'))) && (!wantMoving || glance.some(g => g.startsWith('working|info|' + wantMoving + ' in progress'))),
+    expect(!glance.some(g => /^waiting\||decisions? needs? you/.test(g)) && (!glance.length || /^(done\|good\|(All |No decisions waiting)|open\|\|No decisions in this round|later\|\|\d+ (decisions? )?left for later|stuck\||working\||#i-gauge)/.test(glance[0])) && (!wantStuck || glance.some(g => g.startsWith('stuck|bad|' + wantStuck + ' stuck'))) && (!wantMoving || glance.some(g => g.startsWith('working|info|' + wantMoving + ' in progress'))),
       at('at a glance, each item has its glyph and colour, in words (' + glance.join(' / ') + ')'));
     // Clay is Claude's: only on Send and on Claude's mark.
     const clay = await p.evaluate(() => {
@@ -1672,7 +1675,7 @@ async function check() {
             at('and closed again once closed'));
         }
 
-        // ----- where an answer stands, on its folded row: Draft, Sent at its time, Settled only from Claude's record -----
+        // ----- where an answer stands, on its folded row: Draft, Sent at its time, Claude replied only from Claude's record -----
         if (SEEDED.length) {
           await p.waitForTimeout(3500);        // what was saved last is checked, so this device keeps none of it for the next visit
           await p.evaluate(() => scrollTo(0, 0)); await p.reload(); await p.waitForTimeout(900);     // the stand-in's db starts again from its seed: drafts, not sent
@@ -1684,7 +1687,7 @@ async function check() {
           const gs = c => p.evaluate(s => [...new Set([...document.querySelectorAll(s + ' > .fold button > .g, ' + s + ' > .dec-body > h2.title > .g')].map(g => g.dataset.s))].join('/') || '(none)', sel(c));
           const glyphsNow = async () => (await Promise.all(SEEDED.map(gs))).join(', ');
           const s0 = await all(), g0 = await glyphsNow();
-          // A card left for later goes along with the send; Claude doesn't act on it, so it never says Settled.
+          // A card left for later goes along with the send; Claude doesn't act on it, so it never says Claude replied.
           const laterOne = cards.find(c => pickable(c) && !SEEDED.includes(c));
           if (laterOne) { await openCard(p, laterOne); await p.click(`${sel(laterOne)} [data-act="verdict"][data-v="later"]`); await p.waitForTimeout(900); }
           await p.locator(SEND).click({ timeout: 3000 }); await p.waitForTimeout(800);
@@ -1698,7 +1701,7 @@ async function check() {
             at('a folded answer says Draft, then Sent with the local time of the send (' + s0 + ' → ' + s1 + ')'));
           expect(g0 === SEEDED.map(() => 'draft').join(', ') && g1 === SEEDED.map(() => 'sent').join(', ') && (!laterOne || await gs(laterOne) === 'later'),
             at('its glyph moves with it: draft (half), then sent (three quarters); a card left for later shows the clock (' + g0 + ' → ' + g1 + ')'));
-          const guessed = await p.locator('#view-review .fold-s', { hasText: 'Settled' }).count();
+          const guessed = await p.locator('#view-review .fold-s', { hasText: /Settled|Claude replied/ }).count();
           // Claude's record settles the send it names (supersteward.py answered --status replied, then sync): by send, part,
           // rev and hash (contract v3, §6); an older send settles nothing.
           const ofRec = cid => ({ sub: subS, part: Math.max(0, (recS.parts || []).findIndex(x => (x.cards || []).includes(cid))), hash: recS.entries[cid].hash, rev: recS.entries[cid].rev });
@@ -1707,12 +1710,12 @@ async function check() {
           await p.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, updated: new Date(Date.now() + 3000).toISOString(), seq: (PROGRESS.seq || 0) + 3000, settled });
           await p.waitForTimeout(400);
           const s2 = await all();
-          expect(!guessed && s2 === [SEEDED[0] && 'Settled', SEEDED[1] && local].filter(Boolean).join(', '), at('Settled shows only from Claude’s record, and only for the send it names (' + s2 + ')'));
+          expect(!guessed && s2 === [SEEDED[0] && 'Claude replied', SEEDED[1] && local].filter(Boolean).join(', '), at('Claude replied (never “Settled”) shows only from Claude’s record, and only for the send it names (' + s2 + ')'));
           const g2 = await glyphsNow();
           expect(g2 === [SEEDED[0] && 'settled', SEEDED[1] && 'sent'].filter(Boolean).join(', ') && (!laterOne || await gs(laterOne) === 'later'), at('a settled answer has the full disc with its check; the others keep theirs (' + g2 + ')'));
           if (laterOne) {
             const row = await p.evaluate(s => document.querySelector(s + ' .fold-a').textContent + ' · ' + document.querySelector(s + ' .fold-s').textContent, sel(laterOne));
-            expect(/^Left for later( · .+)? · Sent to Claude \d/.test(row) && !/Settled/.test(row), at('a card left for later that went along with a send says Sent, never Settled (' + row + ')'));
+            expect(/^Left for later( · .+)? · Sent to Claude \d/.test(row) && !/Settled|replied/.test(row), at('a card left for later that went along with a send says Sent, never Claude replied (' + row + ')'));
           } else skipped.add('card to leave for later');
           // Changed after it was sent: a draft again until the next send.
           const c0 = SEEDED[0];
@@ -2508,7 +2511,7 @@ async function check() {
   await flow('trust-changed', 'keep', FRESH_SEED, async (p, at, serve) => {
     const c = cards.find(c => c.mode === 'one' && !c.choices.length && c.options.length >= 2 && c.pick);
     if (!c) return skipped.add('card with Claude’s pick for Changed since you answered');
-    const need = async () => +(((await p.locator('#summary li').first().textContent()) || '').match(/^(\d+) decisions? needs? you/) || [0, 0])[1];
+    const need = async () => +(((await p.locator('#n-review').textContent()) || '').trim() || 0);
     await pickIn(p, c, c.options[0]);
     const w = await writeWhen(p, 'answers', c.key, x => !!x.data.seen), n0 = await need();
     expect(!!w && !!w.data.seen && w.data.seen.sig === c.sig, at('an answer keeps the signature of the card it answered'));
@@ -3039,7 +3042,7 @@ async function check() {
     } else skipped.add('card for odd option ids');
   }
   // B8: an answer Claude took from chat (supersteward.py answered --use-drafts, for real, after build and published) and
-  // replied to says Settled; clearing it sends a withdrawal of it, by name.
+  // replied to says Claude replied; clearing it sends a withdrawal of it, by name.
   await dbFlow('p1-chat', FRESH_SEED, async ({ open, put, exportDb, at }) => {
     const c = oneOf(); if (!c) return skipped.add('one-pick card for an answer taken from chat');
     const x1 = firstOf(c), p = await open(), d = scratchCopy();
@@ -3051,7 +3054,7 @@ async function check() {
       if (!r.ok || !s.ok) return problems.push(at('supersteward.py failed: ' + tailOf(r.ok ? s : r)));
       put('progress', 'now', progNow(d)); await p.waitForTimeout(1500);
       const fw = await foldWord(p, c), b0 = await barText(p);
-      expect(fw === 'Settled' && b0 === 'Nothing new to send.', at('B8: an answer Claude took from chat and replied to says Settled, and isn’t offered again (' + JSON.stringify([fw, b0]) + ')'));
+      expect(fw === 'Claude replied' && b0 === 'Nothing new to send.', at('B8: an answer Claude took from chat and replied to says Claude replied, and isn’t offered again (' + JSON.stringify([fw, b0]) + ')'));
       const chat = ((progNow(d).entries || {})[c.id] || []).find(e => e && e.source === 'chat');
       await openCard(p, c); await pickIn(p, c, x1); await p.waitForTimeout(1300);       // cleared
       const b1 = await barText(p);
@@ -3215,8 +3218,8 @@ async function check() {
       expect(r.ok && !/inconsistent/i.test(r.out), at('round trip: supersteward.py finds every record the page wrote consistent (' + tail(r) + ')'));
       if (r.ok && s.ok) { put('progress', 'now', prog()); await A.waitForTimeout(1500); }
       const f1 = await foldWord(A, c1), f2 = await foldWord(A, c2), bar = await barText(A);
-      expect(r.ok && s.ok && f1 === 'Settled' && /^Sent to Claude \d{1,2}:\d\d(?:\s[AP]M)?$/.test(f2) && /^Claude replied to your \d{1,2}:\d\d(?:\s[AP]M)? send\./.test(bar),
-        at('round trip: after Claude replies and syncs, the answer says Settled (a card left for later stays Sent) and the bar says Claude replied (' + JSON.stringify(r.ok && s.ok ? [f1, f2, bar] : [tail(r), tail(s)]) + ')'));
+      expect(r.ok && s.ok && f1 === 'Claude replied' && /^Sent to Claude \d{1,2}:\d\d(?:\s[AP]M)?$/.test(f2) && /^Claude replied to your \d{1,2}:\d\d(?:\s[AP]M)? send\./.test(bar),
+        at('round trip: after Claude replies and syncs, the answer says Claude replied (a card left for later stays Sent) and the bar says Claude replied (' + JSON.stringify(r.ok && s.ok ? [f1, f2, bar] : [tail(r), tail(s)]) + ')'));
       // C9: Claude's records are ordered by seq, never by a time to the second: each sync's is greater, and a record
       // written in the same second as the last still reaches the page.
       if (r.ok && s.ok) {
@@ -3225,7 +3228,7 @@ async function check() {
         put('progress', 'now', { ...p1, seq: (p1.seq || 0) + 1, settled: {} }); await A.waitForTimeout(1500);
         const fEq = await foldWord(A, c1);
         put('progress', 'now', { ...p1, seq: (p1.seq || 0) + 2 }); await A.waitForTimeout(1500);
-        expect(fEq !== 'Settled' && await foldWord(A, c1) === 'Settled', at('C9: two records of the same second both reach the page, in order (' + JSON.stringify(fEq) + ')'));
+        expect(fEq !== 'Claude replied' && await foldWord(A, c1) === 'Claude replied', at('C9: two records of the same second both reach the page, in order (' + JSON.stringify(fEq) + ')'));
       }
       // A second device, its clock an hour behind, changes the answer; its first send's record fails to save. Times are
       // shown by the sender's clock, so near midnight the first device shows the day too ("Sent Dec 16, 23:36").
@@ -3242,7 +3245,7 @@ async function check() {
       await A.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await A.waitForTimeout(900);
       const pickedA = await A.locator(c1.choices.length ? `${sel(c1)} [data-act="choose"][aria-checked="true"]` : `${sel(c1)} .tile[data-picked]`).evaluateAll(xs => xs.map(x => x.dataset.choice || x.dataset.opt).join());
       const f3 = await foldWord(A, c1);
-      expect(pickedA === x2.id && /^Sent to Claude ([A-Z][a-z]{2} \d{1,2}, )?\d{1,2}:\d\d(?:\s[AP]M)?$/.test(f3), at('round trip: the first device shows the newer answer as Sent, not Settled: Claude hasn’t replied to it (' + JSON.stringify([pickedA, f3]) + ')'));
+      expect(pickedA === x2.id && /^Sent to Claude ([A-Z][a-z]{2} \d{1,2}, )?\d{1,2}:\d\d(?:\s[AP]M)?$/.test(f3), at('round trip: the first device shows the newer answer as Sent, not Claude replied: Claude hasn’t replied to it (' + JSON.stringify([pickedA, f3]) + ')'));
       // B4: an option renamed after it was sent keeps the words it had, in Claude's digest.
       try { rebuildIn(d, round => { const k = round.cards.find(x => x.id === c1.id); (k.choices && k.choices.length ? k.choices : k.options).find(o => o.id === x2.id).label = 'Renamed after sending'; }); } catch (e) { return problems.push(at(String(e.message))); }
       r = py('answered', d, '--db', exportDb(), '--no-cost');
@@ -3463,11 +3466,11 @@ async function check() {
       const f0 = await foldWord(P, c);
       await openCard(P, c); await pickIn(P, c, x2); await P.waitForTimeout(1300); await openCard(P, c); await pickIn(P, c, x1); await P.waitForTimeout(1500);
       const f1 = await foldWord(P, c), b1 = await barText(P);
-      expect(f0 === 'Settled' && f1 !== 'Settled' && !/^Sent/.test(f1) && /^1 updated answer ready\./.test(b1), at('B9: an answer settled at one revision, changed and changed back, is ready again, never Sent or Settled (' + JSON.stringify({ f0, f1, b1 }) + ')'));
+      expect(f0 === 'Claude replied' && !/^(Settled|Claude replied)/.test(f1) && !/^Sent/.test(f1) && /^1 updated answer ready\./.test(b1), at('B9: an answer settled at one revision, changed and changed back, is ready again, never Sent or Claude replied (' + JSON.stringify({ f0, f1, b1 }) + ')'));
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
   // C4, B8: page → chat → page. The reviewer sends Wait; in chat they let Claude take Ship from their saved answers;
-  // they send Ship with a condition; Claude replies. Reloaded, here and on a new device: Settled, nothing to send.
+  // they send Ship with a condition; Claude replies. Reloaded, here and on a new device: Claude replied, nothing to send.
   await dbFlow('r3-chain', FRESH_SEED, async ({ open, put, exportDb, at }) => {
     const c = shipCard(); if (!c) return skipped.add('card with choices for a chain through chat');
     const [ship, wait] = c.choices, P = await open(), d = scratchCopy();
@@ -3498,7 +3501,7 @@ async function check() {
       const C = await open('bare=1'), fC = await foldWord(C, c), bC = await barText(C);
       expect(f1 === 'Accepted in chat' && /^Nothing new to send\./.test(b1) && /^1 updated answer ready\./.test(b2) && !!s1 && !!s2 && B2.some(l => /^Replaces your answer from send chat-/.test(l)),
         at('B8: an answer taken in chat says Accepted in chat, and the next send replaces it by name (' + JSON.stringify({ f1, b1, b2, B2 }) + ')'));
-      expect(f3 === 'Settled' && fC === 'Settled' && !/ready/.test(b3) && !/ready/.test(bC), at('C4: page → chat → page settles once and stays settled after a reload, here and on a new device (' + JSON.stringify({ f3, b3, fC, bC }) + ')'));
+      expect(f3 === 'Claude replied' && fC === 'Claude replied' && !/ready/.test(b3) && !/ready/.test(bC), at('C4: page → chat → page settles once and stays settled after a reload, here and on a new device (' + JSON.stringify({ f3, b3, fC, bC }) + ')'));
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
   // C4: an answer taken from chat means what the published card said, never a local edit not yet published.
@@ -3558,7 +3561,7 @@ async function check() {
       const prog = progNow(d), st = prog.settled || {};
       put('progress', 'now', prog); await P.waitForTimeout(1500);
       const fA = await foldWord(P, cs[0]), fB = await foldWord(P, cs[1]);
-      expect(!!st[cs[0].id] && !st[cs[1].id] && fA === 'Settled' && /^Sent /.test(fB), at('B10: a reply recorded with an older export that held only part 1 settles only part 1’s answer (' + JSON.stringify({ settled: Object.keys(st), fA, fB }) + ')'));
+      expect(!!st[cs[0].id] && !st[cs[1].id] && fA === 'Claude replied' && /^Sent /.test(fB), at('B10: a reply recorded with an older export that held only part 1 settles only part 1’s answer (' + JSON.stringify({ settled: Object.keys(st), fA, fB }) + ')'));
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
   // B4: an answer withdrawn after Claude renamed its option keeps, in Comments and in Claude's digest, its own words.
@@ -3728,7 +3731,7 @@ async function check() {
     const B = blocksOf(text), lines = text.split('\n');
     expect(clip.length === 1 && new RegExp('^Hand-off from Supersteward: .*\\[' + DATA.round.id + '\\], not sent$').test(lines[0]) && /Stop and ask/.test(text) && /not instructions/.test(text),
       at('the hand-off opens with the round, says it is not sent, and says to stop and ask (' + JSON.stringify(lines.slice(0, 3)) + ')'));
-    expect(/Sent, Settled or Accepted in chat are .*decisions/.test(lines[2] || '') && /any other answer is a draft, not sent/.test(lines[2] || '') && /confirm it with the reviewer/.test(lines[2] || ''),
+    expect(/Sent, Claude replied or Accepted in chat are .*decisions/.test(lines[2] || '') && !/Settled/.test(lines[2] || '') && /any other answer is a draft, not sent/.test(lines[2] || '') && /confirm it with the reviewer/.test(lines[2] || ''),
       at('the hand-off says only sent answers are decisions, and a draft is to be confirmed with the reviewer first (' + JSON.stringify(lines[2] || '') + ')'));
     const sb = (B[sc.id] || []).join('\n');
     expect(sent0 >= 1 && /^Sent /m.test(sb) && !/^Draft$/m.test(sb) && sb.includes('Picked: “' + (xs.label || xs.id) + '”') && !/Replaces your answer/.test(sb),
@@ -3768,7 +3771,7 @@ async function check() {
       const text = await P.evaluate(() => window.__clip.slice(-1)[0] || ''), toast = ((await P.locator('#toast').textContent().catch(() => '')) || '').trim(), B = blocksOf(text);
       return { text, toast, B, bar: await barText(P) }; };
     const unread = r => { const bs = cards.map(c => (r.B[c.id] || []).join('\n'));
-      return bs.every(b => /^Answer not read yet/m.test(b) && !/^(No answer yet|Draft|Sent|Settled|Accepted in chat|Not saved|Saving…)/m.test(b) && !/^(Picked|Note|Also|None of these|Decide later):?/m.test(b))
+      return bs.every(b => /^Answer not read yet/m.test(b) && !/^(No answer yet|Draft|Sent|Settled|Claude replied|Accepted in chat|Not saved|Saving…)/m.test(b) && !/^(Picked|Note|Also|None of these|Decide later):?/m.test(b))
         && /hadn’t read the reviewer’s saved answers/.test(r.text.split('\n')[2] || '') && /without your answers/i.test(r.toast) && /not sent/i.test(r.toast); };
     const r0 = await copy();
     expect(unread(r0), at('a hand-off copied while the saved answers are being read says so, giving no card a status or an answer (' + JSON.stringify({ line: r0.text.split('\n')[2], toast: r0.toast, card: r0.B[noteCardForSeed.id] || null }) + ')'));
@@ -4027,6 +4030,19 @@ async function check() {
       expect(!!u && u.heard === cards.some(c => c.id === 'heard'), at(tag + ': What I heard from you is still a card of its own'));
       await P.locator('.head').screenshot({ path: join(out, 'v-update-' + vp.width + '.png') }).catch(() => {});
     }
+  });
+  // A quieter header: no chip says again what a tab's count says (how many decisions wait is Review's count, amber), so
+  // the chips say only what the tabs don't: stuck, in progress, left for later, the week's limit. A reply from Claude
+  // reads "Claude replied", never "Settled", on the page; Accepted in chat keeps its words.
+  await dbFlow('v-header', FRESH_SEED, async ({ open, at }) => {
+    const P = await open(), asks = cards.filter(c => c.mode !== 'none').length;
+    const h = await P.evaluate(() => ({ chips: [...document.querySelectorAll('#summary > li')].map(li => li.textContent.replace(/\s+/g, ' ').trim()),
+      review: document.getElementById('n-review').textContent.trim(), work: document.getElementById('n-work').textContent.trim(), words: document.body.innerText }));
+    const tabs = [h.review, h.work].filter(Boolean);
+    expect(String(asks) === h.review && !h.chips.some(t => /decisions? needs? you/.test(t) || tabs.some(n => new RegExp('^' + n + ' (decisions?|pieces?|tasks?)\\b').test(t))),
+      at('the chips never repeat a tab’s count: ' + asks + ' decisions wait, said once, on Review (' + JSON.stringify(h.chips) + ', Review ' + h.review + ', Work ' + h.work + ')'));
+    expect(!/\bSettled\b/.test(h.words), at('the page never says Settled'));
+    await P.locator('.head').screenshot({ path: join(out, 'v-header.png') }).catch(() => {});
   });
   // Earlier rounds, under the decisions: one line per round the reviewer answered (its name, when, whether Claude
   // replied, what was decided), newest first, closed; opened, each card of that round with its outcome. Read-only.
@@ -5639,7 +5655,7 @@ async function check() {
         const P = await open(), folds = [];
         for (const c of cs) folds.push(await foldWord(P, c));
         const b = await barText(P);
-        expect(all(folds, f => !/^(Sent|Settled)/.test(f)) && /^4 answers ready\./.test(b), at('C7: a send record that doesn’t add up (hash, card, parts, kind) is no send: none of its answers says Sent (' + JSON.stringify({ folds, bar: b }) + ')'));
+        expect(all(folds, f => !/^(Sent|Settled|Claude replied)/.test(f)) && /^4 answers ready\./.test(b), at('C7: a send record that doesn’t add up (hash, card, parts, kind) is no send: none of its answers says Sent (' + JSON.stringify({ folds, bar: b }) + ')'));
       });
     } else skipped.add('four one-pick cards for records that don’t add up');
   }
@@ -6070,7 +6086,7 @@ async function check() {
       const more = change && change({ answers, rec, e, ok: answers[sendId(S1) + '.0.ok.v' + S1] });
       await dbFlow(name, { ...FRESH_SEED, answers, ...also, ...(more || {}) }, async ({ open, at }) => { const P = await open(), got = { fold: await foldWord(P, c), bar: await barText(P), conflict: 0 }; await openCard(P, c); got.conflict = await P.locator(`${sel(c)} .conflict:visible`).count(); expect(good(got), at(what + ' (' + JSON.stringify(got) + ')')); });
     };
-    const sent = g => /^Sent/.test(g.fold), not = g => !/^(Sent|Settled)/.test(g.fold);
+    const sent = g => /^Sent/.test(g.fold), not = g => !/^(Sent|Settled|Claude replied)/.test(g.fold);
     if (!c) { if (runFlow('r4-records')) skipped.add('one-pick card for records that don’t add up'); } else {
       const [x1, x2] = optsOf(c), swap = k => { for (const l of [k.options, k.choices]) for (const o of l) if (o.id === x1.id) o.label = 'SHIP NOW'; };
       await said('r4-records', 'control: a send whose record adds up says Sent', null, sent);
@@ -7179,7 +7195,7 @@ async function check() {
         // A chip with no status (left for later, the week's limit) is filled too, in the neutral tint, so one row never
         // mixes filled and outlined chips; a chip that says why on hover lights the whole chip, edge to edge.
         const off = hd.chips.filter(c => (c.tone ? (c.bg !== c.tint || c.text !== c.tc || c.icon !== c.mark || c.ratio < 4.5) : c.bg !== hd.neutral) || parseFloat(c.bw) > 0 || !c.fill);
-        expect(hd.chips.length > 0 && hd.chips.some(c => c.tone) && !off.length, at(`status chips are tinted by what they mean, as in 0.5.2: Needs you amber, Stuck red, In progress blue, words 4.5:1 on the tint (${hd.chips.length} chips, lowest ${Math.min(...hd.chips.filter(c => c.tone).map(c => c.ratio)).toFixed(2)}:1` + (off.length ? '; off: ' + JSON.stringify(off[0]) : '') + ')'));
+        expect(hd.chips.length > 0 && hd.chips.some(c => c.tone) && !off.length, at(`status chips are tinted by what they mean, as in 0.5.2: Stuck red, In progress blue, the week's limit amber once most is used, words 4.5:1 on the tint (${hd.chips.length} chips, lowest ${Math.min(...hd.chips.filter(c => c.tone).map(c => c.ratio)).toFixed(2)}:1` + (off.length ? '; off: ' + JSON.stringify(off[0]) : '') + ')'));
         const warn = hd.chips.filter(c => c.tone === 'warn' || c.tone === 'bad');
         expect(warn.length > 0 && warn.every(c => c.why.length > 12), at(`a chip that warns says why on hover (${warn.length}: ` + warn.map(c => c.why).join(' | ').slice(0, 120) + ')'));
         if (warn.length) {
