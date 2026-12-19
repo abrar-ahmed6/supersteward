@@ -2529,7 +2529,10 @@ class Costs(Folder):
                      ('cost', 'usage', '--usage', 'nan'), ('cost', 'agent', '--name', 'a', '--tokens', '-5'),
                      ('cost', 'agent', '--name', 'a', '--minutes', 'nan'), ('cost', 'agent', '--name', 'a', '--minutes', '-1'),
                      ('work', 'update', '--id', 'w1', '--tokens', '-1'), ('work', 'update', '--id', 'w1', '--minutes', 'inf'),
-                     ('work', 'update', '--id', 'w1', '--context', 'nan'), ('work', 'update', '--id', 'w1', '--context', '-3')):
+                     ('work', 'update', '--id', 'w1', '--context', 'nan'), ('work', 'update', '--id', 'w1', '--context', '-3'),
+                     # A share above 100% can't be true either: memory can't be more than full, nor the week more than used up.
+                     ('work', 'update', '--id', 'w1', '--context', '250'), ('cost', 'start', '--usage', '100.5'),
+                     ('cost', 'answered', '--usage', '101'), ('cost', 'usage', '--usage', '150')):
             with self.subTest(argv=argv):
                 code, out = run(argv[0], self.dir, *argv[1:])
                 self.assertEqual(code, 2, out)
@@ -2537,6 +2540,8 @@ class Costs(Folder):
         # 0 is a reading, and stays one.
         self.ok('cost', self.dir, 'agent', '--name', 'cached', '--tokens', '0', '--minutes', '0')
         self.ok('work', self.dir, 'update', '--id', 'w1', '--tokens', '0', '--minutes', '0', '--context', '0')
+        self.ok('work', self.dir, 'update', '--id', 'w1', '--context', '100')
+        self.ok('cost', self.dir, 'usage', '--usage', '100')
 
     def test_k4_a_file_holding_figures_that_cant_be_true_shows_them_as_not_recorded(self):
         """A costs.json or work.json edited by hand, or written before figures were checked, can hold NaN, Infinity or a
@@ -2547,9 +2552,11 @@ class Costs(Folder):
             json.dump({'weekly': {'percent': nan, 'at': '2026-12-18T09:30Z'},
                        'rounds': [{'round': 'r1', 'title': 'Round 1', 'started': '2026-12-18T09:00Z', 'weeklyUsage': {'atStart': 10, 'atAnswer': inf},
                                    'agents': [{'name': 'a', 'tokens': nan, 'minutes': inf}, {'name': 'b', 'tokens': -500, 'minutes': -3},
-                                              {'name': 'c', 'tokens': 500, 'minutes': 4}]}]}, f)
+                                              {'name': 'c', 'tokens': 500, 'minutes': 4}]},
+                                  {'round': 'r2', 'title': 'Round 2', 'started': '2026-12-18T12:00Z', 'weeklyUsage': {'atStart': 130, 'atAnswer': 140}}]}, f)
         with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
-            json.dump({'items': [{'id': 'w1', 'title': 'A fix', 'status': 'working', 'tokens': nan, 'minutes': -5, 'context': inf}]}, f)
+            json.dump({'items': [{'id': 'w1', 'title': 'A fix', 'status': 'working', 'tokens': nan, 'minutes': -5, 'context': inf},
+                                 {'id': 'w2', 'title': 'A test', 'status': 'working', 'context': 250}]}, f)
 
         def strict(text):
             return json.loads(text, parse_constant=lambda c: self.fail(f'{c} reached the page'))
@@ -2562,7 +2569,9 @@ class Costs(Folder):
         self.assertEqual([sorted(set(a) & {'tokens', 'minutes'}) for a in r['agents']], [[], [], ['minutes', 'tokens']])
         self.assertIsNone(rec['weekly'].get('percent'))
         self.assertFalse({'tokens', 'minutes', 'context'} & set(w), w)
-        for said in ('costs.json', 'work.json', '"a"', '"b"', '"w1"', 'atAnswer', 'percent', 'not recorded'):
+        self.assertNotIn('context', rec['work'][1])
+        self.assertEqual((rec['rounds'][1]['usageStart'], rec['rounds'][1]['usageEnd']), (None, None))
+        for said in ('costs.json', 'work.json', '"a"', '"b"', '"w1"', '"w2"', 'Round 2', 'atAnswer', 'percent', 'not recorded'):
             self.assertIn(said, out)
         self.assertIn('Round 1 · 3 agents, 500 tokens (2 without a figure)', self.ok('cost', self.dir, 'show'))
         if shutil.which('ffmpeg') and shutil.which('ffprobe'):
@@ -2907,6 +2916,22 @@ class Costs(Folder):
         self.assertIn('warning: Work "A fix" is near budget on minutes (1h 30m of 1h 40m).', out)
         self.assertIn('warning: Work "A fix" is over budget on tokens (3k of 1k).', out)
         self.assertIn('cannot stop', out)
+
+    def test_k15_start_says_a_round_figure_that_cant_be_true_is_unknown(self):
+        """A weekly reading that went down within a round (the limit reset during it) or a round published before it
+        started has no figure for that span: never a made-up 0 that hides a possible overrun."""
+        self.set_budgets(roundHours=1, roundPoints=5)
+        with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+            json.dump({'rounds': [{'round': 'r4', 'title': 'Round 4', 'started': '2026-12-18T11:30+00:00',
+                                   'published': '2026-12-18T09:00+00:00', 'weeklyUsage': {'atStart': 80, 'atAnswer': 10}}]}, f)
+        code, out = run('cost', self.dir, 'start', '--round', 'r5', '--at', '2026-12-19T09:00Z')
+        self.assertEqual(code, 0, out)
+        self.assertIn('Round 4 has no weekly usage figure: the weekly limit reset during it, so its budget can\'t be checked.', out)
+        self.assertIn('Round 4 has no time to prepare: it shows as published before it started, so its budget can\'t be checked.', out)
+        self.assertNotIn('0%', out)
+        shown = self.ok('cost', self.dir, 'show')
+        self.assertNotIn('prepared', shown)
+        self.assertIn('weekly 80% → 10% (the limit reset during it)', shown)
 
     def test_k15_list_price_adds_up_exactly(self):
         r = {'round': 'r1', 'agents': [{'name': 'a', 'price': {'usd': 0.1}}, {'name': 'b', 'price': {'usd': 0.2}}]}

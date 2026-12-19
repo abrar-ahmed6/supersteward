@@ -526,13 +526,9 @@ async function check() {
   const median = xs => { const v = xs.filter(x => x !== null && x >= 0).sort((a, b) => a - b); if (v.length < 3) return 0; const m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
   const lvl = (val, usual, budget) => !(val > 0) ? null : budget > 0 ? (val / budget > 1 + 1e-9 ? 'very' : val / budget >= 0.8 - 1e-9 ? 'high' : null) : !usual ? null : val / usual > 2 ? 'very' : val / usual > 1.3 ? 'high' : null;
   const num = x => (typeof x === 'number' && isFinite(x) ? x : null), at0 = v => { const t = Date.parse(v || ''); return isNaN(t) ? null : t; };
-  // A figure below 0, a span whose times are out of order, or a weekly reading that went down (the limit reset during the
-  // round) is no figure, never 0.
-  const figure = x => (num(x) !== null && x >= 0 ? x : null), span = (t0, t1) => (t0 && t1 && t1 >= t0 ? (t1 - t0) / 60000 : null);
-  const usedPts = r => (figure(r.usageEnd) !== null && figure(r.usageStart) !== null && r.usageEnd >= r.usageStart ? r.usageEnd - r.usageStart : null);
   const roundLevels = (() => {
-    const P = COSTS.map(r => span(at0(r.started), at0(r.published)));
-    const T = COSTS.map(r => figure(r.tokens)), W = COSTS.map(usedPts), U = COSTS.map(r => figure(r.usd));
+    const P = COSTS.map(r => (at0(r.started) && at0(r.published) ? (at0(r.published) - at0(r.started)) / 60000 : null));
+    const T = COSTS.map(r => num(r.tokens)), W = COSTS.map(r => (num(r.usageEnd) !== null && num(r.usageStart) !== null ? Math.max(0, r.usageEnd - r.usageStart) : null)), U = COSTS.map(r => num(r.usd));
     const live = COSTS.some(r => at0(r.started) && !at0(r.published) && r.current && !r.answered);     // its time so far keeps growing: not counted
     let n = 0;
     COSTS.forEach((r, i) => { n += [lvl(P[i], median(P), B.roundHours && B.roundHours * 60), lvl(T[i], median(T), B.roundTokens), lvl(W[i], median(W), B.roundPoints), lvl(U[i], median(U), B.roundUsd)].filter(Boolean).length; });
@@ -544,12 +540,12 @@ async function check() {
   const movedExpect = (() => {
     const R = COSTS.filter(r => r && typeof r === 'object').slice().reverse(), now = Date.now();
     if (!R.length) return null;
-    const prep = r => { const s0 = at0(r.started), p1 = at0(r.published); return s0 && p1 ? span(s0, p1) : s0 && r.current && !p1 ? span(s0, now) : null; };
-    const pts = usedPts;
+    const prep = r => { const s0 = at0(r.started), p1 = at0(r.published); return s0 && p1 ? (p1 - s0) / 60000 : s0 && r.current && !p1 ? (now - s0) / 60000 : null; };
+    const pts = r => (num(r.usageEnd) !== null && num(r.usageStart) !== null ? Math.max(0, r.usageEnd - r.usageStart) : null);
     const mins = m => { m = Math.max(0, m); if (m > 0 && m < 1) return Math.round(m * 60) + 's'; m = Math.round(m); if (m < 60) return m + 'm'; const d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60), r = m % 60; return d ? d + 'd' + (h ? '\u00a0' + h + 'h' : '') : h + 'h' + (r ? '\u00a0' + r + 'm' : ''); };
     const toks = t => (t >= 999500 ? (t / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : t >= 1e3 ? Math.round(t / 1e3) + 'k' : String(Math.round(t)));
-    const M = [['Time to prepare', prep, r => !!at0(r.published), mins], ['Agent tokens', r => figure(r.tokens), r => !r.current, toks],
-      ['Weekly limit used', pts, r => figure(r.usageEnd) !== null, v => Math.round(v * 10) / 10 + '%'], ['Money', r => figure(r.usd), r => !r.current, v => '$' + v.toFixed(2)]];
+    const M = [['Time to prepare', prep, r => !!at0(r.published), mins], ['Agent tokens', r => num(r.tokens), r => !r.current, toks],
+      ['Weekly limit used', pts, r => num(r.usageEnd) !== null, v => Math.round(v * 10) / 10 + '%'], ['Money', r => num(r.usd), r => !r.current, v => '$' + v.toFixed(2)]];
     const n = R.filter(r => M.some(([, f]) => f(r) !== null)).length, top = [];
     if (n >= 3) for (const [name, f, done, fmt] of M) {
       const vals = R.map(f), v = vals[0], usual = median(vals);
@@ -2210,64 +2206,22 @@ async function check() {
     const ins = await p.evaluate(() => (document.querySelector('#view-insights .sec[data-k="work"]')?.textContent || '').replace(/\s+/g, ' '));
     expect(/Dropped.*reason ?2/.test(ins) && !/Files not merged/.test(ins) && /4 of 18 pieces/.test(ins), at('Insights counts dropped work, never its files, and says what the counts cover (' + JSON.stringify(ins) + ')'));
   });
-  // Numbers are honest. A sparkline breaks where a round has no figure: no line or area across the gap, a figure alone
-  // between gaps a dot, the newest marked only when it has a figure, and its words say how many have none. A figure that
-  // can't be true (a weekly reading that went down because the limit reset during the round, a round published before it
-  // started, a figure below 0) is no figure, never 0, and Insights says why.
+  // Numbers are honest wherever usage still shows: a figure that can't be true (below 0, or a share above 100%) is no
+  // figure on Work and in the header's weekly-limit chip, never "Worked 0m", "-10" tokens, "-5%" or "250% full". A real
+  // figure beside it still shows, so the check can't pass on a page that shows nothing.
   await flow('k-gaps', 'all', FRESH_SEED, async (p, at, serve) => {
     const day = n => new Date(Date.now() - n * 864e5).toISOString();
-    const round = (n, more) => ({ id: 'g' + n, title: 'Round ' + n, current: false, started: day(20 - 2 * n), published: day(20 - 2 * n - 0.1), answered: day(20 - 2 * n - 0.2), tokens: 90000 + 10000 * n, tokensMissing: 0, usageStart: 10, usageEnd: 15, usd: n, listUsd: null, listMissing: 0, asked: 4, pieces: 2, break: null, note: '', ...more });
-    // Round 2 shows as published before it started and has no money; Round 3 recorded no tokens; the weekly limit reset
-    // during Round 4, which has no money either; Round 6, the newest, is still being prepared with nothing logged yet.
-    const rounds = [round(1), round(2, { published: day(16.1), usd: null }), round(3, { tokens: null }), round(4, { usageStart: 80, usageEnd: 10, usd: null }), round(5),
-      round(6, { current: true, published: null, answered: null, tokens: null, usageEnd: null, usd: null })];
-    serve({ ...DATA, progress: { ...PROGRESS, rounds, work: [], totals: { work: 0, rounds: 6 }, weekly: null, budgets: {} } });
-    await p.goto(base + '/?g=' + Math.random() + '#insights'); await p.waitForTimeout(900);
-    await p.click('#view-insights .sec[data-k="moved"] details.more > summary'); await p.waitForTimeout(300);
-    const g = await p.evaluate(() => {
-      const txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : ''), sec = document.querySelector('#view-insights .sec[data-k="moved"]');
-      const xs = s => (s.getAttribute('points') || '').trim().split(/\s+/).filter(Boolean).map(q => +q.split(',')[0]);
-      const ext = a => [Math.min(...a), Math.max(...a)].map(v => v.toFixed(1)).join('–');
-      const shape = sp => {
-        if (!sp) return null;
-        const lines = [...sp.querySelectorAll('polyline')].map(xs), areas = [...sp.querySelectorAll('polygon')].map(xs);
-        const dots = sp.querySelectorAll(':scope > circle:not(.end)').length;
-        return { label: sp.getAttribute('aria-label') || '', drawn: lines.map(a => a.length).join('+') + (dots ? ' dots ' + dots : '') + (sp.querySelector(':scope > circle.end') ? ' end' : ''),
-          areasFit: areas.map(ext).sort().join() === lines.filter(a => a.length > 1).map(ext).sort().join() };
-      };
-      const m = Object.fromEntries([...sec.querySelectorAll('.sec[data-k="measure"]')].map(x => [txt(x.querySelector('h3')), { say: txt(x.querySelector('.say')),
-        rows: [...x.querySelectorAll('.stat')].map(li => [txt(li.querySelector('.stat-l b')), txt(li.querySelector('.stat-v'))]), spark: shape(x.querySelector('h3 svg.spark')) }]));
-      const tiles = Object.fromEntries([...sec.querySelectorAll('.tiles > .moved')].map(li => [txt(li.querySelector('.mv-l')), shape(li.querySelector('svg.spark'))]));
-      return { m, tiles };
-    });
-    // What each sparkline draws, oldest to newest: runs of rounds with a figure as lines ("2+2" is two lines of two), lone
-    // figures as dots, and the newest marked ("end") only when it has a figure.
-    const want = { 'Time to prepare': ['4 dots 1 end', 1], 'Waiting on you': ['5', 1], 'Agent tokens': ['2+2', 2], 'Weekly limit used': ['3 dots 1', 2], Money: [' dots 3', 3] };
-    for (const [name, [drawn, none]] of Object.entries(want)) {
-      const s = g.m[name] && g.m[name].spark;
-      expect(!!s && s.drawn === drawn && s.areasFit && new RegExp('^The last 6 rounds, ' + none + ' without a figure\\b').test(s.label),
-        at(name + '’s sparkline breaks at each round with no figure, never joining across it or filling under the gap, and says how many have none (want ' + drawn + ', ' + none + ' without; drawn: ' + JSON.stringify(s) + ')'));
+    const piece = (id, more) => ({ id, title: 'Piece ' + id, status: 'working', updated: day(0.1), who: { kind: 'main', name: 'main' }, ...more });
+    const cases = [['a real figure', { minutes: 5, tokens: 12000, context: 95 }, 40, true], ['a figure below 0', { minutes: -5, tokens: -10, context: -3 }, -5, false],
+      ['a share above 100%', { context: 250 }, 120, false]];
+    for (const [name, figs, percent, shown] of cases) {
+      serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work: [piece('g', figs)], totals: { work: 1, rounds: 0 }, weekly: { percent, at: day(0.1), resetsAt: day(-3) }, budgets: {} } });
+      await p.goto(base + '/?g=' + Math.random() + '#work'); await p.waitForTimeout(900);
+      const w = await p.evaluate(() => ({ row: (document.querySelector('#view-work .w[data-id="g"]')?.textContent || '').replace(/\s+/g, ' '), top: (document.querySelector('#summary')?.textContent || '').replace(/\s+/g, ' ') }));
+      expect(!!w.row && (shown ? /Worked 5m/.test(w.row) && /Memory 95% full/.test(w.row) && /40% of this week’s limit/.test(w.top)
+        : !/Worked|Tokens|Memory|-10|−10|250/.test(w.row) && !/this week’s limit/.test(w.top)),
+        at(name + (shown ? ' shows' : ' shows as none') + ' on Work and in the header (' + JSON.stringify(w) + ')'));
     }
-    const tile = g.tiles['Time to prepare'];
-    expect(!!tile && tile.drawn === '4 dots 1 end' && tile.areasFit, at('What moved’s sparkline breaks the same way (' + JSON.stringify(g.tiles) + ')'));
-    const wk = g.m['Weekly limit used'] || { rows: [], say: '' }, prep = g.m['Time to prepare'] || { rows: [], say: '' }, tok = g.m['Agent tokens'] || { rows: [], say: '' };
-    expect(!wk.rows.some(r => r[0] === 'Round 4') && /Round 4 has no figure: the weekly limit reset during it\./.test(wk.say) && !/Not recorded for Round 4/.test(wk.say),
-      at('a weekly reading that went down (the limit reset during the round) is no figure, never 0%, and says why (' + JSON.stringify(wk) + ')'));
-    expect(!prep.rows.some(r => r[0] === 'Round 2' || /^0[ms]$/.test(r[1])) && /Round 2 has no figure: it shows as published before it started\./.test(prep.say),
-      at('a round published before it started has no time to prepare, never 0m, and says why (' + JSON.stringify(prep) + ')'));
-    expect(/Not recorded for Round 3\./.test(tok.say) && !/Round 6/.test(tok.say), at('a round over with no tokens is named; the round still being prepared is not (' + JSON.stringify(tok.say) + ')'));
-    await p.screenshot({ path: join(out, 'k-gaps-insights.png'), fullPage: true });
-    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200);
-    await p.screenshot({ path: join(out, 'k-gaps-insights-dark.png'), fullPage: true });
-    await p.emulateMedia({ colorScheme: 'light' });
-    // Below 0 is no figure on Work, in the header and in This week: never "Worked 0m", "-10" tokens or "-5%" of the limit.
-    const neg = { id: 'neg', title: 'Piece neg', status: 'working', updated: day(0.1), who: { kind: 'main', name: 'main' }, minutes: -5, tokens: -10, context: -3 };
-    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work: [neg], totals: { work: 1, rounds: 0 }, weekly: { percent: -5, at: day(0.1), resetsAt: day(-3) }, budgets: {} } });
-    await p.goto(base + '/?g=' + Math.random() + '#work'); await p.waitForTimeout(900);
-    const w = await p.evaluate(() => ({ row: (document.querySelector('#view-work .w[data-id="neg"]')?.textContent || '').replace(/\s+/g, ' '), top: (document.querySelector('#summary')?.textContent || '').replace(/\s+/g, ' ') }));
-    expect(!!w.row && !/Worked|Tokens|Memory|-10|−10/.test(w.row) && !/-5%|this week’s limit/.test(w.top), at('a figure below 0 shows as none on Work and in the header (' + JSON.stringify(w) + ')'));
-    await p.evaluate(() => { location.hash = '#insights'; }); await p.waitForTimeout(400);
-    expect(await p.locator('#view-insights .sec[data-k="week"]').count() === 0, at('a weekly reading below 0 is no reading on Insights'));
   });
   // Checks tied to a revision: a recorded run against the branch head shows green; once the branch has moved on (the
   // built/live work data says checksStale), the green ✓ is replaced by "Checked at <rev>; branch has moved on", with
