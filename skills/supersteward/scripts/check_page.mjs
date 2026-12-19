@@ -4846,6 +4846,8 @@ async function check() {
         expect(ix('claude') >= 0 && ix('claude') < ix('choices') && ix('choices') < ix('verdicts') && ix('verdicts') < ix('note'), at('the card reads Claude suggests, then the options, None of these and Decide later, then the note (' + v.order.join(' > ') + ')'));
         const none = p.locator(`${sel(ck)} [data-act="verdict"][data-v="none"]`);
         await p.waitForFunction(() => !document.querySelector('#toast.on'), null, { timeout: 12000 }).catch(() => {});   // an earlier toast holds the next back
+        // The pick folds this one-pick card 600 ms later (round 9), so after the wait for the toast it may be folded: open it.
+        if (await folded(p, ck)) { await p.locator(`${sel(ck)} > .fold button`).click(); await p.waitForTimeout(350); }
         await none.click(); await p.waitForTimeout(450);
         const lit = await none.evaluate((b, pk) => { const c = getComputedStyle(b), g = b.querySelector('svg.g'), k = b.querySelector(':scope > .key');
           return { on: b.getAttribute('aria-pressed'), look: c.backgroundColor + ' | ' + c.boxShadow, glyph: g.dataset.s, key: getComputedStyle(k).backgroundColor === pk.bg, gc: getComputedStyle(g).color === pk.fg }; }, pickedKey);
@@ -4868,6 +4870,8 @@ async function check() {
       await part('fold control', async () => {
         const fc = ck || vk; if (!fc) throw new Error('no card to answer');
         const fb = p.locator(`${sel(fc)} > .dec-body > .fold-up`);
+        await p.waitForTimeout(700);   // a fold after a pick (Undo can restore one) lands first, so the card is read settled
+        if (await folded(p, fc)) { await p.locator(`${sel(fc)} > .fold button`).click(); await p.waitForTimeout(350); }
         await fb.scrollIntoViewIfNeeded();
         const a = await ev(key => { const dec = document.getElementById('item-' + key), b = dec.querySelector('.dec-body > .fold-up'), t = dec.querySelector('h2.title'), lh = parseFloat(getComputedStyle(t).lineHeight), tr = t.getBoundingClientRect(), cr = b && b.querySelector('svg').getBoundingClientRect(), br = b && b.getBoundingClientRect();
           return { vis: vis(b), exp: b && b.getAttribute('aria-expanded'), ctl: b && b.getAttribute('aria-controls'), body: dec.querySelector('.dec-body').id, name: b && b.getAttribute('aria-label'), tip: b && b.title, cx: cr ? (cr.left + cr.right) / 2 : 0, dy: cr ? (cr.top + cr.bottom) / 2 - (tr.top + lh / 2) : 99, h: br ? br.height : 0,
