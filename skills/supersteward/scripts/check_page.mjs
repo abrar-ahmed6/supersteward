@@ -562,6 +562,10 @@ async function check() {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const problems = [], passed = [], skipped = new Set();
+  // What only Chromium's DevTools protocol can drive or read (two-finger touch, the accessibility tree): named, not run,
+  // in Safari's engine.
+  const AX = ENGINE === 'chromium', chromiumOnly = new Set();
+  // A page's colour scheme is put back by naming the contexts' own, light: Safari's engine keeps dark when given none.
   const expect = (ok, what) => { (ok ? passed : problems).push(what); return ok; };
   // A check whose failure is known and owned by later work (named): never a pass; listed as open. Once it holds, it is
   // a problem until it becomes an ordinary check, so a fix can't go unnoticed.
@@ -570,6 +574,14 @@ async function check() {
   let browser;
   try { browser = await chromium.launch(); }
   catch (e) { console.log(ENGINE + ' did not start: ' + e.message.split('\n')[0] + '\nTry: npx playwright install ' + ENGINE); process.exit(2); }
+  if (ENGINE === 'webkit') {
+    // Safari's Tab moves only between form fields and buttons until its "Press Tab to highlight each item" setting is on;
+    // Option-Tab reaches every item, links included, as Tab does in other browsers. A keyboard user in Safari moves that
+    // way, so here every Tab the checks press is Option-Tab.
+    const c = await browser.newContext(), K = Object.getPrototypeOf((await c.newPage()).keyboard), press = K.press;
+    K.press = function (key, o) { return press.call(this, /^(Shift\+)?Tab$/.test(key) ? key.replace('Tab', 'Alt+Tab') : key, o); };
+    await c.close();
+  }
 
   const cards = DATA.cards;
   const oneCard = cards.find(c => c.mode === 'one' && !c.choices.length && c.options.length >= 2 && c.options.every(o => o.type !== 'text'));
@@ -3955,6 +3967,7 @@ async function check() {
   // under them. Lifting one, the other carries on moving the zoomed picture. Zoom stays within five times.
   await dbFlow('x-pinch', FRESH_SEED, async ({ open, at }) => {
     if (!imgPair) return skipped.add('a picture to pinch');
+    if (!AX) return chromiumOnly.add('x-pinch (two-finger touch)');
     const [ic, io] = imgPair, P = await open();
     await openCard(P, ic); await P.click(`${tileSel(ic, io)} [data-act="open"]`);
     await P.waitForFunction(() => { const i = document.querySelector('#viewer .frame img'); return !!i && i.complete && i.naturalWidth > 0; }, null, { timeout: 4000 }).catch(() => {});
@@ -4507,7 +4520,7 @@ async function check() {
       expect(!unnamed.length, at(scheme + ': every control has a name (' + [...new Set(unnamed)].join(', ') + ')'));
       expect(!tipless.length, at(scheme + ': an icon-only control shows its name on hover too (' + [...new Set(tipless)].join(', ') + ')'));
     }
-    await P.emulateMedia({ colorScheme: null });
+    await P.emulateMedia({ colorScheme: 'light' });
     // The viewer's icon-only buttons (close, previous, next, play, frame steps) name themselves on hover as well.
     const mc = cards.find(c => c.options.some(o => o.type !== 'text'));
     if (mc) {
@@ -4548,6 +4561,7 @@ async function check() {
     progress: { ...PROGRESS, work: [...(PROGRESS.work || []), ...(twinWork ? [{ ...twinWork, id: twinWork.id + '-twin' }] : [])] } };
   await dbFlow('x-details', FRESH_SEED, async ({ open, at }) => {
     if (!twinCard || !twinWork) skipped.add('a card with code links and a piece of work with time and files, to repeat their titles');
+    if (!AX) return chromiumOnly.add('x-details (names from the accessibility tree)');
     const P = await open('', { width: 1280, height: 900 }), cdp = await P.context().newCDPSession(P);
     let total = 0;
     for (const t of ['review', 'work']) {
@@ -4678,7 +4692,7 @@ async function check() {
       return { ink2: r('var(--ink-2)'), ink3: r('var(--ink-3)'), line: r('var(--line)') };
     });
     expect(ratio.ink2 >= 7 && ratio.ink3 >= 7 && ratio.line >= 1.9, at('increase contrast: quieter inks reach 7:1 and hairlines are stronger (' + JSON.stringify(ratio) + ')'));
-    await P.emulateMedia({ contrast: null, colorScheme: null });
+    await P.emulateMedia({ contrast: null, colorScheme: 'light' });
     const said = await P.evaluate(s => { const t = document.querySelector(s + ' .dec-body h2.title'); return { glyph: !!t?.querySelector('svg.g'), words: t?.querySelector('.st-word')?.textContent || '' }; }, sel(choiceCard));
     expect(said.glyph && /Draft|Saving|Saved|Not saved/.test(said.words), at('the card just picked says its state in words beside its glyph, not by the glyph alone (' + JSON.stringify(said) + ')'));
   });
@@ -5067,7 +5081,7 @@ async function check() {
           expect(x.drawn && x.inside && !x.wide && x.ratio >= 4.5, at(`${width} px, ${scheme}: ${what} fits the card and reads at 4.5:1 (` + JSON.stringify(x) + ')'));
         if (width === 320) await P.locator(sel(c)).screenshot({ path: join(out, `v-ran-320-${scheme}.png`) }).catch(() => {});
       }
-      await P.emulateMedia({ colorScheme: null, forcedColors: 'active' }); await P.waitForTimeout(200);
+      await P.emulateMedia({ colorScheme: 'light', forcedColors: 'active' }); await P.waitForTimeout(200);
       const fc = await fit('fold'); await openCard(P, c); const oc = await fit('open');
       expect(fc.drawn && oc.drawn && fc.ratio >= 4.5 && oc.ratio >= 4.5, at('forced colours: the run word and line are still drawn and read (' + JSON.stringify([fc, oc]) + ')'));
       await P.emulateMedia({ forcedColors: 'none' }); await P.setViewportSize({ width: 390, height: 844 }); await P.waitForTimeout(200);
@@ -5329,11 +5343,12 @@ async function check() {
       return { i, title, opt, labels: ls.length, shown, above: !!lr && lr.height > 0 && lr.bottom <= fr.top + 1 && getComputedStyle(l).visibility !== 'hidden' && !l.closest('.vh') };
     }));
     const bare = [];
+    if (!AX) chromiumOnly.add('x-notes: what a screen reader hears of a note (the accessibility tree)');
     for (const f of fields) {
-      const ax = await axOf(P, `[data-xn="${f.i}"]`);
-      if (!(f.labels === 1 && f.shown && f.above && ax && ax.name.includes(f.title) && (!f.opt || ax.name.includes(f.opt)))) bare.push({ ...f, name: ax && ax.name });
+      const ax = AX ? await axOf(P, `[data-xn="${f.i}"]`) : null;
+      if (!(f.labels === 1 && f.shown && f.above && (!AX || (ax && ax.name.includes(f.title) && (!f.opt || ax.name.includes(f.opt)))))) bare.push({ ...f, name: ax && ax.name });
     }
-    expect(fields.length >= cards.length && !bare.length, at('every note field has a label you can see above it, and its name says which decision (and option) it is for (' + fields.length + ' fields' + (bare.length ? ': ' + JSON.stringify(bare.slice(0, 3)) : '') + ')'));
+    expect(fields.length >= cards.length && !bare.length, at('every note field has a label you can see above it' + (AX ? ', and its name says which decision (and option) it is for' : '') + ' (' + fields.length + ' fields' + (bare.length ? ': ' + JSON.stringify(bare.slice(0, 3)) : '') + ')'));
     if (oc) await P.locator(tileSel(oc, oc.options[0])).screenshot({ path: join(out, 'x-notes-label.png') }).catch(() => {});
     // A save that fails: on an option's note when there is one, so the card's own note (its words saved) is there to compare.
     const c1 = oc || noneCard || cards[0], c2 = cards.find(c => c !== c1) || null;
@@ -5346,13 +5361,13 @@ async function check() {
     await P.evaluate(() => { window.__failWrites = true; });
     await P.fill(t1, 'Words the db never took'); await P.waitForTimeout(2600);
     await P.evaluate(() => document.activeElement && document.activeElement.blur()); await P.waitForTimeout(150);
-    const bad = await look(t1), badAx = await axOf(P, t1), ok = c2 ? await look(noteTa(c2)) : null, okAx = c2 ? await axOf(P, noteTa(c2)) : null, ownAx = oc ? await axOf(P, noteTa(oc)) : null;
+    const bad = await look(t1), badAx = AX ? await axOf(P, t1) : null, ok = c2 ? await look(noteTa(c2)) : null, okAx = c2 && AX ? await axOf(P, noteTa(c2)) : null, ownAx = oc && AX ? await axOf(P, noteTa(oc)) : null;
     for (const scheme of ['light', 'dark']) { await P.emulateMedia({ colorScheme: scheme }); await P.locator(oc ? `${tileSel(oc, oc.options[0])} .note` : noteBox(c1)).screenshot({ path: join(out, 'x-notes-unsaved-' + scheme + '.png') }).catch(() => {}); }
-    await P.emulateMedia({ colorScheme: null });
+    await P.emulateMedia({ colorScheme: 'light' });
     expect(bad.value === 'Words the db never took' && /^Not saved/.test(bad.state) && bad.glyph, at('a note that didn’t save keeps its words and says Not saved beside a glyph (' + JSON.stringify(bad) + ')'));
-    expect(!!badAx && badAx.invalid === 'true' && /Not saved/.test(badAx.description), at('a screen reader hears that note as invalid, described by why (' + JSON.stringify(badAx) + ')'));
+    if (AX) expect(!!badAx && badAx.invalid === 'true' && /Not saved/.test(badAx.description), at('a screen reader hears that note as invalid, described by why (' + JSON.stringify(badAx) + ')'));
     expect(!!ok && bad.edge !== ok.edge, at('the note that didn’t save has an edge apart from a saved note’s (' + JSON.stringify([bad.edge, ok && ok.edge]) + ')'));
-    expect(!okAx || okAx.invalid !== 'true', at('a note on another card isn’t marked invalid (' + JSON.stringify(okAx) + ')'));
+    if (AX) expect(!okAx || okAx.invalid !== 'true', at('a note on another card isn’t marked invalid (' + JSON.stringify(okAx) + ')'));
     if (ownAx) expect(ownAx.invalid !== 'true' && !/Not saved/.test(ownAx.description), at('the card’s own note, whose words did save, isn’t marked invalid or described as not saved: only the note that didn’t is (' + JSON.stringify(ownAx) + ')'));
     // Only the note that didn't save says so: no other note on the page, its own card's included, shows Not saved, the
     // warning glyph or the warning tone, so the reviewer never has to tell them apart by the edge's colour alone.
@@ -5367,8 +5382,8 @@ async function check() {
     await P.evaluate(() => { window.__failWrites = false; });
     await P.click('#baracts [data-act="bar-retry"]'); await P.waitForTimeout(1600);
     await P.evaluate(() => document.activeElement && document.activeElement.blur()); await P.waitForTimeout(150);
-    const after = await look(t1), afterAx = await axOf(P, t1);
-    expect(after.state === 'Saved' && !after.glyph && !!afterAx && afterAx.invalid !== 'true' && !/Not saved/.test(afterAx.description) && !!ok && after.edge === ok.edge,
+    const after = await look(t1), afterAx = AX ? await axOf(P, t1) : null;
+    expect(after.state === 'Saved' && !after.glyph && (!AX || (!!afterAx && afterAx.invalid !== 'true' && !/Not saved/.test(afterAx.description))) && !!ok && after.edge === ok.edge,
       at('once it saves, the note says Saved, and the glyph, the mark and the edge go (' + JSON.stringify([after, afterAx]) + ')'));
     // A save that fails while no note's words differ (only a pick, a verdict or Use my note didn't save): the open card
     // says Not saved yet beside the glyph, in the warning tone, on a line of the card's own, so Show never lands on a card
@@ -5450,7 +5465,7 @@ async function check() {
     };
     const d = await improve();
     for (const scheme of ['light', 'dark']) { await P.emulateMedia({ colorScheme: scheme }); await P.locator(`${box} .tidy`).screenshot({ path: join(out, 'x-improve-' + scheme + '.png') }).catch(() => {}); }
-    await P.emulateMedia({ colorScheme: null });
+    await P.emulateMedia({ colorScheme: 'light' });
     expect(d.now === theirs, at('the rewrite reads as Claude wrote it, once the removed words are left out (' + JSON.stringify(d.now) + ')'));
     expect(JSON.stringify(d.del) === '["please","less grey"]' && JSON.stringify(d.ins) === '["Please","lighter"]' && d.order === 'DIDI', at('each change shows once, the words it removes before the words it adds (' + JSON.stringify(d) + ')'));
     expect(d.struck && d.under, at('removed words are struck through in the danger colour and added words underlined, so colour isn’t alone (' + JSON.stringify(d) + ')'));
@@ -6185,7 +6200,8 @@ async function check() {
       let hold = true;
       for (const o of [os, of]) await P.route(fileOf(o), r => hold ? held.push(r) : r.continue());
       await P.route(fileOf(ol), r => r.abort());
-      await heardSay(P); await P.reload(); await P.waitForTimeout(1100);
+      // Not waiting for the page's load: the held files hold it back in Safari's engine (Chromium doesn't wait for them).
+      await heardSay(P); await P.reload({ waitUntil: 'domcontentloaded' }); await P.waitForTimeout(1100);
       const look = async (c, o) => { await openCard(P, c); await P.locator(tileSel(c, o)).scrollIntoViewIfNeeded(); await P.waitForTimeout(700); return tileState(P, tileSel(c, o) + ' .media'); };
       const s1 = await look(cs, os), f1 = await look(cf, of);
       expect(s1 && s1.busy === 'true' && /Loading picture/.test(s1.desc) && /full screen/.test(s1.name), at('a still that is loading is busy and says Loading picture (' + JSON.stringify(s1) + ')'));
@@ -7861,12 +7877,13 @@ async function check() {
   await browser.close(); server.close();
   if (process.env.VERBOSE) console.log('Passed:\n' + passed.map(x => '  + ' + x).join('\n'));
   if (skipped.size) console.log('Not checked (this round has no ' + [...skipped].map(x => x.replace(/^an? /, '')).join(', no ') + ')');
+  if (chromiumOnly.size) console.log('Chromium only, not checked in Safari’s engine: ' + [...chromiumOnly].join(', '));
   if (heldBack.size) console.log('Opt-in, not run: ' + [...heldBack].join(', ') + ' (slow; name it in --only to run it)');
   // Each name in --only checked something: its own checks say its name first (a pass or flow "<name>: …", the UX
   // round "ux-<width>-…"). One that checked nothing is no pass.
   for (const n of ONLY) {
     const mine = x => (n === 'ux' ? x.startsWith('ux-') : x.startsWith(n + ': '));
-    if (!passed.some(mine) && !problems.some(mine)) problems.push(`--only ${n} checked nothing (see Not checked)`);
+    if (!passed.some(mine) && !problems.some(mine) && ![...chromiumOnly].some(x => x.startsWith(n + ' '))) problems.push(`--only ${n} checked nothing (see Not checked)`);
   }
   if (stillOpen.length) console.log('Known open, not passed (' + stillOpen.length + '):\n' + stillOpen.map(x => '  ~ ' + x).join('\n'));
   console.log(problems.length ? 'PROBLEMS:\n' + problems.map(x => '  - ' + x).join('\n') + `\n(${passed.length} checks passed)`
