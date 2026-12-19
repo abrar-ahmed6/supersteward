@@ -3459,6 +3459,53 @@ async function check() {
     const onC = await C.evaluate(() => [...document.querySelectorAll('#view-review > .dec h2.title .new')].filter(m => !m.hidden).length);
     expect(onC === 0, at('a device that keeps nothing of its own shows nothing as New that another device has seen (' + onC + ')'));
   });
+  // High contrast. Forced colours (Windows): what was drawn with tints and shadows (a pick, a button's edge, Send, a
+  // toast) keeps a system-colour edge or fill, and a pick (Highlight fill) stays apart from focus (an outline).
+  // Increase contrast (Mac): the quieter inks and hairlines get stronger. Status never rests on colour alone: the
+  // rail says each card's state in words, and a sparkline says what it shows.
+  await dbFlow('x-contrast', FRESH_SEED, async ({ open, at }) => {
+    if (!choiceCard) return skipped.add('a card with choices for the contrast checks');
+    const P = await open('', { width: 1280, height: 900 });
+    await P.emulateMedia({ forcedColors: 'active' });
+    await openCard(P, choiceCard);
+    const ch = choiceCard.choices[0];
+    await P.click(`${sel(choiceCard)} [data-act="choose"][data-choice="${ch.id}"]`); await P.waitForTimeout(300);
+    const f = await P.evaluate(s => {
+      const sys = v => { const i = document.createElement('i'); i.style.cssText = 'forced-color-adjust:none;color:' + v; document.body.appendChild(i); const c = getComputedStyle(i).color; i.remove(); return c; };
+      const cs = el => el && getComputedStyle(el), on = document.querySelector(s + ' [data-act="choose"][aria-checked="true"]');
+      const off = document.querySelector(s + ' [data-act="choose"][aria-checked="false"]'), send = document.querySelector('.send');
+      const edge = el => !!el && (parseFloat(cs(el).borderTopWidth) >= 1 && cs(el).borderTopStyle !== 'none' || parseFloat(cs(el).outlineWidth) >= 1 && cs(el).outlineStyle !== 'none');
+      return { hi: sys('Highlight'), onBg: on && cs(on).backgroundColor, onInk: on && cs(on).color, hiText: sys('HighlightText'),
+        offEdge: edge(off), sendEdge: edge(send) };
+    }, sel(choiceCard));
+    await P.keyboard.press('Shift+Tab'); await P.keyboard.press('Tab');
+    f.focusStyle = await P.evaluate(() => { const a = document.activeElement; return a && a.getAttribute('aria-checked') === 'true' ? getComputedStyle(a).outlineStyle : 'not on the pick: ' + (a && a.outerHTML.slice(0, 60)); });
+    expect(f.onBg === f.hi && f.onInk === f.hiText, at('forced colours: a picked choice is filled with Highlight, its words in HighlightText (' + JSON.stringify(f) + ')'));
+    expect(f.offEdge && f.sendEdge, at('forced colours: buttons and Send keep an edge where their fill is gone'));
+    expect(f.focusStyle && f.focusStyle !== 'none' && !/^not on/.test(f.focusStyle), at('forced colours: focus on a picked choice is an outline, apart from its fill (' + f.focusStyle + ')'));
+    const tc = cards.find(c => c.mode !== 'none' && c.options.length >= 2 && !c.choices.length);
+    if (tc) {
+      await openCard(P, tc); await P.click(`${tileSel(tc, tc.options[0])} [data-act="pick"]`).catch(() => {}); await P.waitForTimeout(300);
+      const t = await P.evaluate(s => { const m = document.querySelector(s + ' :is(.media,.txt)'); const c = m && getComputedStyle(m); return c ? { w: parseFloat(c.outlineWidth), st: c.outlineStyle } : null; }, `${tileSel(tc, tc.options[0])}[data-picked]`);
+      expect(t && t.w >= 2 && t.st !== 'none', at('forced colours: a picked picture or text option keeps a ring (' + JSON.stringify(t) + ')'));
+    } else skipped.add('an option card for the forced-colours ring');
+    await P.emulateMedia({ forcedColors: 'none', contrast: 'more', colorScheme: 'light' }); await P.waitForTimeout(100);
+    const ratio = await P.evaluate(() => {
+      const rgb = v => { const i = document.createElement('i'); i.style.color = v; document.body.appendChild(i); const c = getComputedStyle(i).color; i.remove(); return c.match(/[\d.]+/g).map(Number); };
+      const lum = ([r, g, b]) => [r, g, b].map(x => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }).reduce((s, x, i) => s + x * [0.2126, 0.7152, 0.0722][i], 0);
+      const mix = (fg, bg) => { const a = fg[3] ?? 1; return [0, 1, 2].map(i => fg[i] * a + bg[i] * (1 - a)); };
+      const bg = rgb('var(--page)'), r = v => { const L = [lum(mix(rgb(v), bg)), lum(bg)].sort((a, b) => b - a); return +((L[0] + 0.05) / (L[1] + 0.05)).toFixed(2); };
+      return { ink2: r('var(--ink-2)'), ink3: r('var(--ink-3)'), line: r('var(--line)') };
+    });
+    expect(ratio.ink2 >= 7 && ratio.ink3 >= 7 && ratio.line >= 1.9, at('increase contrast: quieter inks reach 7:1 and hairlines are stronger (' + JSON.stringify(ratio) + ')'));
+    await P.emulateMedia({ contrast: null, colorScheme: null });
+    const rail = await P.evaluate(() => [...document.querySelectorAll('#rail a')].map(a => a.textContent.trim()));
+    expect(rail.length && rail.some(t => /Draft|Saving|Saved|Not saved/.test(t)), at('the rail says each card’s state in words, not by its glyph alone (' + JSON.stringify(rail) + ')'));
+    await P.goto(P.url().replace(/#.*$/, '') + '#insights'); await P.waitForTimeout(800);
+    const sp = await P.evaluate(() => [...document.querySelectorAll('svg.spark')].map(s => [s.getAttribute('role'), s.getAttribute('aria-label') || '']));
+    if (!sp.length) skipped.add('a sparkline on Insights');
+    else expect(sp.every(([r, l]) => r === 'img' && /rounds/.test(l)), at('a sparkline is a picture with words: what window it shows (' + JSON.stringify(sp.slice(0, 2)) + ')'));
+  });
   // A verdict card (mode "verdict"): finished work, Approve or Needs changes, one tap each. Nothing is picked or
   // suggested for the reviewer; None of these and Use my note as the answer aren't offered (the two answers cover it),
   // Decide later is; Needs changes takes the reviewer to the note, which asks what needs to change; the note goes with it.
