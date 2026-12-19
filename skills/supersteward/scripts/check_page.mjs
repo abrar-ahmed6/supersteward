@@ -3565,12 +3565,12 @@ async function check() {
     for (const [dev, vp] of [['phone', null], ['desktop', { width: 1280, height: 900 }]]) {
       const P = await open('', vp), say = w => at(dev + ': ' + w);
       const look = () => P.evaluate(() => { const a = document.activeElement, r = a.getBoundingClientRect(), h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-        return { tag: a.tagName, id: a.id, text: (a.textContent || '').trim(), w: Math.round(r.width), on: r.top >= 0 && r.bottom <= innerHeight && r.width > 20 && +getComputedStyle(a).opacity === 1 && !!h && a.contains(h), hash: location.hash }; });
+        return { tag: a.tagName, id: a.id, text: (a.textContent || '').trim(), w: Math.round(r.width), on: r.top >= 0 && r.bottom <= innerHeight && r.width > 20 && !!h && a.contains(h), solid: +getComputedStyle(a).opacity === 1, hash: location.hash }; });
       const skip = await P.evaluate(() => { const a = [...document.querySelectorAll('a')].find(x => /^Skip to Send$/.test(x.textContent.trim())); if (!a) return null; const r = a.getBoundingClientRect(); return { w: r.width, h: r.height }; });
       expect(!!skip && skip.w <= 1 && skip.h <= 1, say('a Skip to Send link is there and out of sight until it has focus (' + JSON.stringify(skip) + ')'));
       await P.evaluate(() => { document.activeElement?.blur(); scrollTo(0, 0); }); await P.keyboard.press('Tab'); await P.waitForTimeout(150);
       const a = await look();
-      expect(a.tag === 'A' && a.text === 'Skip to Send' && a.on, say('the first Tab on Review reaches Skip to Send, shown on top of the page (' + JSON.stringify(a) + ')'));
+      expect(a.tag === 'A' && a.text === 'Skip to Send' && a.on && a.solid, say('the first Tab on Review reaches Skip to Send, shown on top of the page (' + JSON.stringify(a) + ')'));
       await P.keyboard.press('Enter'); await P.waitForTimeout(300);
       const b = await look();
       expect(b.id === 'send' && b.on && b.hash === '#review', say('Skip to Send puts focus on Send, in view, and leaves the address alone (' + JSON.stringify(b) + ')'));

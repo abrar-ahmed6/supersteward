@@ -2299,6 +2299,8 @@
   let barH = -1;
   const barWatch = typeof ResizeObserver === 'function' ? new ResizeObserver(barHeight) : null;
   if (barWatch) barWatch.observe(bar);
+  // Skip to Send puts focus on Send; the address stays the page's own.
+  $('.skip')?.addEventListener('click', ev => { ev.preventDefault(); if (!bar.hidden && !sendBtn.hidden) sendBtn.focus(); });
   // A message shown while What goes is open sits above its list (--what-h), never over it.
   const whatHeight = () => { const h = whatBox.hidden || bar.hidden ? 0 : Math.ceil(whatBox.getBoundingClientRect().height) + 8; toastEl.style.setProperty('--what-h', h + 'px'); };
   const whatWatch = typeof ResizeObserver === 'function' ? new ResizeObserver(whatHeight) : null;
