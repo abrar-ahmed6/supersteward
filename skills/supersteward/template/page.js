@@ -618,7 +618,7 @@
   const choiceBtn = (c, x, on, i) => '<button type="button" class="btn opt" data-act="choose" data-choice="' + esc(x.id) + '"' + (c.mode === 'none' ? '' : ' role="' + pickRole(c) + '" aria-checked="' + on + '"' + stop(c, x.id))
     + (c.mode === 'none' || !canEdit(c.key) ? ' disabled' : '') + '>' + kbd(i) + '<span class="l">' + esc(x.label) + '</span></button>';
   // Where a card stands, under its title: its place among the cards with something to pick ("2 of 5", "Decision 2 of 5"
-  // to a screen reader; on a wide window the rail says it instead), and on a many-pick card how many are picked, kept
+  // to a screen reader), and on a many-pick card how many are picked, kept
   // up by showAnswer. Nothing on a card with nothing to pick, and no place when there is only one.
   const picksWord = (c, s) => validPicks(c, s).length + ' of ' + optsOf(c).length + ' picked';
   const posLine = (c, s) => {
@@ -675,40 +675,10 @@
       + '</div></article>';
   };
   const views = { review: $('#view-review'), work: $('#view-work') };
-  const rail = $('#rail');
-  let railKey = '', spyAt = 0;
-  // The rail: every decision with its state's glyph, its whole title and its state in words for a screen reader; the
-  // one in view on a soft block (round 3's plain list, which the owner preferred, wider so titles show whole).
-  const RAIL_WORD = { open: 'Not answered', draft: 'Answered, not sent', sent: 'Sent', settled: 'Settled', later: 'Left for later', changed: 'Needs a look' };
-  const railWord = (c, st) => st === 'sent' && statusOf(c, get(c.key)) === 'Accepted in chat' ? 'Accepted in chat' : RAIL_WORD[st];
-  const renderRail = () => {
-    rail.hidden = DATA.cards.length < 2;
-    rail.innerHTML = '<ol>' + DATA.cards.map(c => {
-      const st = cardState(c);
-      return '<li><a href="#item-' + esc(c.key) + '" data-act="goto" data-key="' + esc(c.key) + '">' + gl(st) + '<span class="rt">' + esc(c.title) + '</span><span class="vh">, ' + railWord(c, st) + '</span></a></li>';
-    }).join('') + '</ol>';
-    spy();
-  };
-  const railState = (key, st) => {
-    const a = $('#rail [data-key="' + CSS.escape(key) + '"]'), c = DATA.cards.find(x => x.key === key); if (!a || !c) return;
-    const w = $('.vh', a); if (w) w.textContent = ', ' + railWord(c, st);
-  };
-  // The decision in view: the last whose top has passed a line 30% down the window; at the page's end, the one the
-  // reviewer went to from the rail, when it is on screen.
-  const spy = () => {
-    spyAt = 0; if (!rail.getClientRects().length) return;
-    const line = innerHeight * 0.3, end = innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
-    let k = '';
-    for (const el of $$('#view-review > .dec')) if (!k || el.getBoundingClientRect().top <= line) k = el.dataset.item;
-    const r = end && railKey && document.getElementById('item-' + railKey); if (r && r.getBoundingClientRect().top < innerHeight) k = railKey;
-    $$('a', rail).forEach(a => { if (a.dataset.key === k) a.setAttribute('aria-current', 'location'); else a.removeAttribute('aria-current'); });
-  };
-  const spySoon = () => { if (!spyAt) spyAt = requestAnimationFrame(spy); };
-  addEventListener('scroll', spySoon, { passive: true }); addEventListener('resize', spySoon, { passive: true });
   // Clear all my answers, at the end of Review: a quiet control, its confirm drawn by the page (see clearAll).
-  const CLEAR_HTML = '<div class="clear-all" hidden><p class="clear-row"><button type="button" class="btn ghost small quiet" data-act="clear-all" aria-expanded="false" aria-controls="clear-confirm" aria-describedby="clear-why">' + ic('x') + '<span>Clear all my answers</span></button>'
-    + '<span id="clear-why" class="clear-why">Answers you’ve sent, or started to send, stay as they are.</span></p>'
-    + '<div id="clear-confirm" class="clear-confirm" role="group" aria-labelledby="clear-q" hidden><p id="clear-q"></p><div class="row"><button type="button" class="btn small" data-act="clear-yes">Clear them</button><button type="button" class="btn ghost small" data-act="clear-no">Keep them</button></div></div></div>';
+  const CLEAR_HTML = '<div class="clear-all" hidden><button type="button" class="btn" data-act="clear-all" aria-expanded="false" aria-controls="clear-confirm" aria-describedby="clear-why">' + ic('x') + '<span>Clear all my answers</span></button>'
+    + '<p id="clear-why" class="clear-why">Answers you’ve sent, or started to send, stay as they are.</p>'
+    + '<div id="clear-confirm" class="clear-confirm" role="group" aria-labelledby="clear-q" hidden><p id="clear-q"></p><div class="row"><button type="button" class="btn danger" data-act="clear-yes">Clear them</button><button type="button" class="btn ghost" data-act="clear-no">Keep them</button></div></div></div>';
   const renderItems = () => {
     unwatchSeen(views.review);
     // Who can read the answers is said before anything is written (T8).
@@ -718,7 +688,7 @@
     watchSeen(views.review);
     growAll($$('#view-review .note textarea'));
     syncAllTools();
-    watchVideos(); renderBar(); renderSummary(); renderRail();
+    watchVideos(); renderBar(); renderSummary();
   };
   // A note's height follows its words and its width: measured when it's drawn or typed in, and again whenever its
   // width changes. A field drawn inside a hidden tab or a folded card has no width yet, so it's measured once it
@@ -772,7 +742,6 @@
     for (const [k, el] of Object.entries(views)) el.hidden = k !== view;
     $$('.tabs a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + view ? 'page' : 'false'));
     document.body.dataset.view = view;
-    if (view === 'review') spySoon();
     if (view === 'work') renderWork();
     bar.dataset.away = view === 'review' ? '' : '1'; renderBar();
     placePill(!!was && was !== view);
@@ -1276,7 +1245,7 @@
     if (act === 'bar-show') { const k = [...unsaved][0]; return k && goTo(k); }
     if (act === 'copy-answers') return copyAnswers(b);
     if (act === 'relive') return liveTrying ? undefined : startProgressLive();
-    if (act === 'goto') { ev.preventDefault(); if (b.closest('#rail')) railKey = b.dataset.key; return goTo(b.dataset.key); }
+    if (act === 'goto') { ev.preventDefault(); return goTo(b.dataset.key); }
     if (act === 'done-toggle') { doneOpen = !doneOpen; return renderWork(); }
     if (act === 'work-open' || act === 'work-close') {
       const id = b.closest('.w').dataset.id; if (act === 'work-open') openWork.add(id); else openWork.delete(id); renderWork();
@@ -1507,11 +1476,13 @@
   // a read that fails clears nothing and says so.
   const clearAll = async () => {
     const named = clearNamed; closeClear(true); if (!named.length || clearing) return;
-    clearing = true; syncClear();
+    // Send waits while the answers are read (the review of round 9): a send begun meanwhile would stop on the clear.
+    clearing = true; syncClear(); renderBar();
     let read = true;
     try { const tick = ++clock, docs = await within(store.roundAnswers(ROUND.id, true), 8000); afterLoad(joinDocs(docs, tick), false); } catch (e) { read = false; }
-    clearing = false;
+    clearing = false; renderBar();
     if (!read) { syncClear(); return toast('Couldn’t check for answers sent from another device, so nothing was cleared. Try again.'); }
+    if (sending) { syncClear(); return toast('Nothing was cleared: a send began meanwhile.'); }
     const now = new Set(clearKeys()), keys = named.filter(k => now.has(k));
     if (!keys.length) { syncClear(); return toast('Nothing was cleared: those answers were sent or changed meanwhile.'); }
     // Undo gives each answer back as it was, with the card it was given against (seen) and whether it was kept: an
@@ -1521,7 +1492,7 @@
       const s = get(k); s.picks = []; s.verdict = ''; s.note = ''; s.notes = dict(); s.useNote = false; s.useNoteFor = null; s.cleared = null;
       touch(k); showCard(k); save(k);
     }
-    toast('Cleared ' + plural(keys.length, 'answer') + '.' + (keys.length < named.length ? ' ' + (named.length - keys.length === 1 ? 'One was' : named.length - keys.length + ' were') + ' sent or changed meanwhile and stays as it is.' : ''), () => undoClear(was));
+    toast('Cleared ' + plural(keys.length, 'answer') + '.' + (keys.length < named.length ? ' ' + (named.length - keys.length === 1 ? 'One was sent or changed meanwhile and stays as it is.' : named.length - keys.length + ' were sent or changed meanwhile and stay as they are.') : ''), () => undoClear(was));
   };
   const undoClear = was => {
     let n = 0;
@@ -1597,7 +1568,7 @@
     if (sw) sw.textContent = word ? ', ' + word : '';
     el.toggleAttribute('data-alert', st === 'changed' || unsaved.has(key));
     const fu = $('.fold-up', el); if (fu) fu.hidden = !foldable(c);
-    if (el.dataset.state !== st) { el.dataset.state = st; [...$$('.fold button > .g, .dec-body > h2.title > .g', el), $('#rail [data-key="' + CSS.escape(key) + '"] > .g')].forEach(g => setGlyph(g, st)); railState(key, st); }
+    if (el.dataset.state !== st) { el.dataset.state = st; $$('.fold button > .g, .dec-body > h2.title > .g', el).forEach(g => setGlyph(g, st)); }
   };
   // What was sent can change while the page is open: a second answer that arrives brings its chooser at once (R16).
   const syncFolds = () => DATA.cards.forEach(c => { syncFold(c.key); if (headsSplit(c.key) || choosers.has($('#item-' + CSS.escape(c.key) + ' .conflict'))) safely(() => syncChanged(c.key)); });
@@ -2320,13 +2291,16 @@
       const head = rec.done ? rec.done + ' of ' + rec.total + ' parts sent.' : '', moved = rec.changed ? ' ' + (rec.changed === 1 ? 'One answer has' : rec.changed + ' answers have') + ' changed since.' : '';
       g = rec.done ? 'sent' : 'waiting'; what = 'What’s left';
       if (rec.unsure) {
-        msg = (rec.done ? head + ' Couldn’t confirm part ' + (rec.k + 1) + ': check' : 'Couldn’t confirm delivery. Check') + ' Comments before trying again.';
+        msg = (rec.done ? head + ' Couldn’t confirm part ' + (rec.k + 1) + ': check' : 'Couldn’t confirm delivery. Check') + ' Comments' + (rec.stale && leases ? '.' : ' before trying again.');
         if (rec.stale) label = 'It’s there'; else { label = 'Post it'; acts.push(['bar-there', 'It’s there']); }
       } else if (rec.stale) { msg = head + (moved || (rec.moved ? ' Claude changed a card in it since.' : ' An answer in it isn’t the one it holds any more.')); label = leftNow(rec).length ? 'Send as it is now' : 'Send to Claude'; if (label !== 'Send as it is now' && why) msg = [head, why].filter(Boolean).join(' '); }
       else { msg = head + ' ' + (sendErrorFor === rec.sub && sendError ? sendError : 'The rest hasn’t gone yet.'); label = 'Send the rest'; }
       can = label === 'It’s there' ? leases : avail && label !== 'Send to Claude';
-      // Where the bar can't send what's left as it is, it says where not sending it is, in the same sentence (D2).
-      if (leases && (label === 'It’s there' || label === 'Send to Claude')) msg = msg.replace(/\.$/, ', or, under What’s left, don’t send ' + (rec.done ? 'the rest' : 'it') + '.');
+      // Where the bar can't send what's left as it is, it says where not sending it is (D2), in words that follow on and
+      // stay short (the review of round 9): after something to do (check, choose), in the same sentence; after a
+      // statement (it changed since), as a short sentence of its own.
+      const rest = 'don’t send ' + (rec.done ? 'the rest' : 'it') + ' (under What’s left).';
+      if (leases && (label === 'It’s there' || label === 'Send to Claude')) msg = rec.unsure || (why && label === 'Send to Claude') ? msg.replace(/\.$/, ', or ' + rest) : msg + ' To stop here, ' + rest;
       if (!leases) { acts = []; msg = head ? head + ' This page can’t finish it safely: ask Claude in chat to use your saved answers.' : WHY_OFF.no_lease; }
     }
     else if (sendError) { g = 'waiting'; msg = sendError; can = avail && n > 0; what = n ? 'What goes' : ''; }
@@ -2353,9 +2327,11 @@
     // message is the page's own words, with no full stop inside a sentence, except one holding a date (one); where a
     // line is added to one, the page knows where it starts (cut).
     if (barMsg.textContent !== msg) { const m = cut ? [msg, msg.slice(0, cut), ' ', msg.slice(cut + 1)] : one ? null : /^(.*?[.!?…])(\s+)(\S[\s\S]*)$/.exec(msg); barMsg.innerHTML = '<span class="m1">' + esc(m ? m[1] : msg) + '</span>' + (m ? '<span class="m2">' + esc(m[2] + m[3]) + '</span>' : ''); }
+    // Long words take the bar's whole width on a narrow phone, Send under them (see .sendbar[data-long]).
+    if (bar.hasAttribute('data-long') !== msg.length > 60) bar.toggleAttribute('data-long', msg.length > 60);
     if (sendWhy.textContent !== off) sendWhy.textContent = off;      // why Send can't send, read with Send (E16)
     sendBtn.hidden = !show; sendBtn.removeAttribute('disabled');
-    sendBtn.setAttribute('aria-disabled', String(!can || !!sending));
+    sendBtn.setAttribute('aria-disabled', String(!can || !!sending || clearing));
     if (sendLabel.textContent !== label) sendLabel.textContent = label;
     barPrimary = label === 'It’s there' ? 'there' : label === 'Send as it is now' ? 'redo' : label === 'Post it' ? 'post' : 'send';
     whatBtn.hidden = !(what && show);
@@ -2740,7 +2716,7 @@
     return did;
   };
   sendBtn.addEventListener('click', () => {
-    if (sending || sendBtn.getAttribute('aria-disabled') === 'true') return;
+    if (sending || clearing || sendBtn.getAttribute('aria-disabled') === 'true') return;
     const rec = recovering();
     if (rec && barPrimary === 'there') return settleSend('there');
     if (!toClaude.on()) return;
@@ -2978,6 +2954,32 @@
   };
   // The words of a part the page drew, without its icons or what only a screen reader hears (read, never run: DOMParser).
   const plainOf = h => { if (!h) return ''; const d = new DOMParser().parseFromString(h, 'text/html').body; d.querySelectorAll('svg, .vh').forEach(e => e.remove()); return d.textContent.replace(/\s+/g, ' ').trim(); };
+  // Sentence case for what the page shows as a value (the owner, round 9: a Where row read "this Mac"): a first word
+  // written all in small letters gets its capital. A name with a capital further in (iPhone), a path, a file, a version,
+  // a command or a unit stays as written.
+  const KEEP_LOWER = new Set(['px', 'npm', 'pnpm', 'npx', 'git', 'yarn', 'pip']);
+  const capital = t => { const s = String(t ?? ''), w = (/^[^\s,:;.!?()]+/.exec(s) || [''])[0]; return /^\p{Ll}+$/u.test(w) && !KEEP_LOWER.has(w) ? s.charAt(0).toUpperCase() + s.slice(1) : s; };
+  // Claude's words in Work, easy to scan (the owner, round 9: "big blocks of mashed up text"). Words written as lines or a
+  // list keep them. A run-on paragraph (three sentences or more, or two past 160 characters), or one sentence of three or
+  // more clauses joined by semicolons, shows its first sentence as a lead and each one after it as a row of its own.
+  // The words are Claude's, unchanged but for a capital where a clause now starts a row. Code, links and abbreviations
+  // (e.g., i.e., etc.) are never split.
+  const SPLIT_KEEP = /`[^`]*`|\[[^\]]*\]\([^)]*\)|https?:\/\/\S+/g, ABBR = /\b(?:e\.g|i\.e|etc|vs|cf|approx|incl)\.$/i;
+  const sentencesOf = t => {
+    const keep = [], s = t.replace(SPLIT_KEEP, m => '\u0001' + (keep.push(m) - 1) + '\u0002'), out = [];
+    const re = /[.!?…]["”’)*_]*\s+(?=["“‘(*_\u0001]*[\p{Lu}\d\u0001])/gu; let from = 0, m;
+    while ((m = re.exec(s))) { const end = m.index + m[0].trimEnd().length; if (ABBR.test(s.slice(from, end))) continue; out.push(s.slice(from, end)); from = m.index + m[0].length; }
+    out.push(s.slice(from));
+    return out.map(x => x.replace(/\u0001(\d+)\u0002/g, (_, i) => keep[+i]).trim()).filter(Boolean);
+  };
+  const points = t => {
+    const s = capital(String(t ?? '').trim());
+    if (!s || /\n/.test(s)) return md(s);
+    let parts = sentencesOf(s);
+    if (parts.length === 1) { const keep = [], k = s.replace(SPLIT_KEEP, m => '\u0001' + (keep.push(m) - 1) + '\u0002'), cl = k.split(/;\s+/); if (cl.length >= 3) parts = cl.map((c, i) => { c = c.replace(/\u0001(\d+)\u0002/g, (_, j) => keep[+j]); return i ? capital(c) : c; }); }
+    if (parts.length < 2 || (parts.length === 2 && s.length <= 160)) return md(s);
+    return '<p class="w-lead">' + mdLine(parts[0]) + '</p><ul class="w-pts">' + parts.slice(1).map(x => '<li>' + mdLine(x) + '</li>').join('') + '</ul>';
+  };
   // A task's own words as rows (the owner, round 4): an icon on the gutter, a small label, then Claude's words.
   // Where it stands is a band (the owner's idea, picked in round 7): its icon and label on one solid strip in its status's
   // colour, its words under it from the same edge.
@@ -3038,7 +3040,7 @@
     // Details: Linear's property rows, a label with its icon, then the value.
     const props = [];
     if (who.name) props.push([KIND_ICON[who.kind] || 'user', 'Agent', '<code>' + esc(who.name) + '</code>']);
-    if (x.model || x.effort) props.push(['cpu', 'Model', esc([prettyModel(x.model), x.effort ? x.effort + ' effort' : ''].filter(Boolean).join(', '))]);
+    if (x.model || x.effort) props.push(['cpu', 'Model', esc(capital([prettyModel(x.model), x.effort ? x.effort + ' effort' : ''].filter(Boolean).join(', ')))]);
     if (g.branch) props.push(['branch', 'Branch', '<code>' + esc(g.branch) + '</code>']);
     const facts = gitFacts(g);
     // Each fact on a line in the ink; the row's icon takes the worst of their colours (the design review, round 7).
@@ -3051,7 +3053,7 @@
     if (ck && num(ck.run)) {
       // The result, then one row for each fact about the run, each with its icon (the owner, round 4: never one block). A run
       // at an older commit than the branch head says so on its Revision row, and its result is amber, never green.
-      const passed = num(ck.passed) || 0, ok = passed >= ck.run, ran = when(ck.at), str = v => (typeof v === 'string' && v.trim() ? esc(v) : '');
+      const passed = num(ck.passed) || 0, ok = passed >= ck.run, ran = when(ck.at), str = v => (typeof v === 'string' && v.trim() ? esc(capital(v.trim())) : '');
       const rows = [['flask', 'Suite', str(ck.what)], ['laptop', 'Where', str(ck.where)], stale ? ['clock', 'Revision', 'Checked at <code>' + esc(String(ck.rev || 'an earlier revision')) + '</code>; branch has moved on'] : ['commit', 'Revision', str(ck.rev) && '<code>' + esc(ck.rev) + '</code>'], ['clock', 'Ran', ran ? esc(whenLong(ran)) : ''],
         ['dashed', 'Not covered', str(ck.skipped)], ['out', 'Evidence', https(ck.url) ? '<a href="' + esc(ck.url) + '" target="_blank" rel="noopener">Open' + ICON.out + '</a>' : '']].filter(r => r[2]);
       props.push([ok ? 'check' : 'x', 'Checks', '<p class="ck-head" data-tone="' + (ok && !stale ? 'good' : ok ? 'warn' : 'bad') + '">' + esc(ok ? 'All ' + ck.run + ' checks passed' : passed + ' of ' + ck.run + ' checks passed') + (ok ? '' : '<span class="ck-fail"> · ' + (ck.run - passed) + ' failed</span>') + '</p>'
@@ -3072,8 +3074,8 @@
           + '<span class="n">' + addDel(num(f.added), num(f.removed)) + '</span></li>').join('')
         + ((num(ch.files) || 0) > files.length ? '<li class="more">' + plural(ch.files - files.length, 'more file') + '</li>' : '') + '</ul></details>' : '');
     const chipRow = chips.filter(Boolean);
-    const body = (x.summary ? wRow('w-sum', 'file', 'Summary', md(x.summary)) : '') + (x.status === 'dropped' && x.reason ? wRow('w-note', 'x', 'Why it stopped', md(x.reason), 'neutral') : '')
-      + (x.note ? wRow('w-note', 'note', 'Where it stands', md(x.note), GROUP_TONE[x.status] || 'neutral') : '') + (x.next ? wRow('w-next', 'next', 'Next', md(x.next)) : '');
+    const body = (x.summary ? wRow('w-sum', 'file', 'Summary', points(x.summary)) : '') + (x.status === 'dropped' && x.reason ? wRow('w-note', 'x', 'Why it stopped', points(x.reason), 'neutral') : '')
+      + (x.note ? wRow('w-note', 'note', 'Where it stands', points(x.note), GROUP_TONE[x.status] || 'neutral') : '') + (x.next ? wRow('w-next', 'next', 'Next', md(capital(x.next))) : '');
     // Before and after stand side by side at one size; a film shows its poster and loads only when opened.
     const sw = showOf(x), last = sw && sw.options[sw.options.length - 1];
     const shown = sw ? '<div class="w-show" role="group" aria-label="' + esc(sw.options.map(o => o.label).join(' and ')) + '" style="--ar:' + last.w + '/' + last.h + ';--arn:' + (last.w / last.h).toFixed(3) + '">'
@@ -3132,7 +3134,7 @@
   // Answered: a pick, None of these, or the note chosen as the answer (a card with nothing to pick: its note). Decide
   // later is apart: neither answered nor waiting on the reviewer now, and counted where it can be found. A card Claude
   // changed after it was answered needs the reviewer again.
-  // One account of state (C9): the header, the rail and the bar count the same way. A card holding two answers is
+  // One account of state (C9): the header and the bar count the same way. A card holding two answers is
   // neither answered nor left for later: it needs the reviewer.
   const deferred = c => kindOf(c, get(c.key)) === 'later' && !heldOf(c.key);
   const answered = c => kindOf(c, get(c.key)) === 'answer' && !heldOf(c.key);

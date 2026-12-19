@@ -6,11 +6,12 @@
    18 a decision, 28 a figure, 30 the title (28 on phones); nothing else, no half sizes. Work (round 9) uses three:
    15 the task titles, 14 Claude's words a reader reads (Summary, Where it stands, Next), 13 everything scanned, its
    group headings and code included. Space: 4, 8, 12, 16, 24, 32.
-   Radius (round 9): 6 chips, code and letter keys; 8 controls; 12 tiles, options, cards and panels in the page; 16 what
-   floats (the bar, What goes, a message); 24 the note box (a capsule on one line); full for pills and dots. Nothing in
-   a view is rounder than a card but the note box and a touch option row. Nested corners are concentric: the outer
-   radius is the inner one plus the gap between them (a 16 px tick 4 px inside a 12 px picture, a key 6 px inside a
-   12 px option row, 10 px inside a 16 px one on touch). Drawn as continuous (squircle) corners where the browser can.
+   Radius (round 10, one system): 6 chips, code and letter keys; 8 controls; 12 tiles, options, cards, panels and the
+   note box; 16 what floats (the bar, What goes, a message); full for pills and dots. Each step is the one inside it plus
+   the inset between them, so nested corners are concentric, as Apple recommends: a key 6 px inside a 12 px option row
+   (10 px inside a 16 px one on touch, the only thing in a view rounder than a card), a control 4 px inside the note
+   box (8 + 4 = 12), Send 8 px inside the bar (8 + 8 = 16), the tab pill 4 px inside the tabs, a 16 px tick 4 px inside
+   a 12 px picture. Drawn as continuous (squircle) corners where the browser can; only circles stay round.
    One left edge (0.7): a card's or a row's status glyph hangs in its own 16 px column with an 8 px gap; everything else
    in it, icons included, starts on the title's words, 24 px in, phones too. An icon is centred in a box as tall as the
    line it leads. Inside a card, spacing separates things, never a divider. */
@@ -50,7 +51,7 @@
   --shadow-1:0 1px 2px rgba(0,0,0,.06),0 0 0 1px var(--line-soft),inset 0 1px 0 rgba(255,255,255,.7);
   --next-bg:linear-gradient(rgba(255,255,255,.4),rgba(255,255,255,0) 45%) #eef2f7;
   --shadow-next:0 0 0 1px rgba(23,43,77,.09),0 1px 1px rgba(23,43,77,.08),0 6px 16px -6px rgba(23,43,77,.16),inset 0 1px 0 #fff;
-  --r-chip:6px;--r:8px;--r-tile:12px;--r-float:16px;--r-note:24px;--r-full:999px;
+  --r-chip:6px;--r:8px;--r-tile:12px;--r-float:16px;--r-full:999px;
   --col:16px;--gap:8px;--gut:24px;
   --out:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 7h10v10M7 17 17 7'/%3E%3C/svg%3E");
   --sans:ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
@@ -63,7 +64,7 @@
    concentric; a capsule or a circle stays round. */
 @supports (corner-shape:squircle){
   *,::before,::after{corner-shape:squircle}
-  .field,.field .tools .ghost,.field .tools .icon,.tick,.tabs .n,.lb-nav,.toast-act::before{corner-shape:round}
+  .tick,.tabs .n,.lb-nav,.toast-act::before{corner-shape:round}
 }
 :root[data-theme=light]{color-scheme:light}
 :root[data-theme=dark]{color-scheme:dark}
@@ -290,8 +291,8 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 :has(> .fold-up:not([hidden])) > :is(h2.title,.w-top){padding-right:24px}
 @media (pointer:coarse){.fold-up{top:-9px;right:-16px;width:44px;height:44px}:has(> .fold-up:not([hidden])) > :is(h2.title,.w-top){padding-right:32px}}
 .from{display:flex;align-items:flex-start;gap:6px;max-width:68ch;margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
-/* Where a card stands, quiet under its title: "2 of 5" among the cards with something to pick (the rail says it on a
-   wide window), and on a many-pick card how many are picked. */
+/* Where a card stands, quiet under its title: "2 of 5" among the cards with something to pick, and on a many-pick card
+   how many are picked. */
 .dec-pos{margin:4px 0 0;color:var(--ink-3);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
 .from > .i{width:14px;height:18px;stroke-width:2.57;color:var(--ink-3)}
 .dec .line{margin:8px 0 0;color:var(--ink);font-size:14px;line-height:21px}
@@ -308,8 +309,8 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 .conflict .row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}
 .changed > ul{margin:4px 0 0 var(--gut);padding:0 0 0 18px;color:var(--ink);font-size:15px;line-height:22px}
 .conflict .row .btn{max-width:100%;white-space:normal;text-align:left;height:auto;min-height:32px}
-:is(.changed,.conflict) .btn:not(.ghost){background:var(--raised);box-shadow:inset 0 0 0 1px var(--line)}
-:is(.changed,.conflict) .btn:not(.ghost):hover{background:var(--fill-2)}
+:is(.changed,.conflict,.clear-confirm) .btn:not(.ghost){background:var(--raised);box-shadow:inset 0 0 0 1px var(--line)}
+:is(.changed,.conflict,.clear-confirm) .btn:not(.ghost):hover{background:var(--fill-2)}
 /* Folded once answered: the glyph, the decision (two lines at most) and the answer, where it stands, a chevron. */
 .dec[data-folded]{padding:4px 0}
 .dec[data-folded]:first-child{padding-top:0}
@@ -429,21 +430,21 @@ details.more{margin:8px 0 0}
 /* ---------- a note: a small composer ---------- */
 .note{margin-top:16px}
 .tile .note{margin-top:0}
-/* Its ends are round (24, the scale's note box). The microphone, a circle, sits centred in the last one: as far from
-   the bottom and the end as (48 - 40) / 2 = 4, so its corner is the box's less that gap (24 - 4 = 20); 44 on touch,
-   2 from the edge. Improve, a pill, sits beside it. Focus: a 2 px ring 2 px out, fading in over 100 ms. */
-.field{display:flex;align-items:flex-end;gap:4px;padding:3px 3px 3px 15px;background:var(--raised);border:1px solid var(--line);border-radius:var(--r-note);transition:border-color .1s var(--ease),box-shadow .1s var(--ease)}
+/* A card's corner (12), never a capsule (the owner, round 9: concentric, as Apple recommends). Its controls, the
+   microphone and Improve, are controls (8), sitting 4 px in from the box's edge (3 px of padding and its 1 px border),
+   so at the corner they share, the two curves are concentric: 8 + 4 = 12; 44 px tall on touch, the same 4 px in.
+   Focus: a 2 px ring 2 px out, fading in over 100 ms. */
+.field{display:flex;align-items:flex-end;gap:4px;padding:3px 3px 3px 15px;background:var(--raised);border:1px solid var(--line);border-radius:var(--r-tile);transition:border-color .1s var(--ease),box-shadow .1s var(--ease)}
 .field:has(> textarea:focus){border-color:var(--line-strong);box-shadow:0 0 0 2px var(--page),0 0 0 4px var(--accent)}
 .field textarea{flex:1;display:block;height:40px;min-height:40px;max-height:240px;margin:0;padding:8px 0;border:0;outline:0;background:transparent;resize:none;overflow:hidden;font:16px/24px var(--sans);color:var(--ink)}
 .field textarea::placeholder{color:var(--ink-3)}
 .field .tools{display:flex;align-items:center;gap:4px}
-.field .tools .ghost{height:40px;border-radius:var(--r-full)}
-.field .tools .icon{width:40px;border-radius:50%}
-@media (pointer:coarse){.field{padding:1px 1px 1px 15px}.field textarea{height:44px;min-height:44px;padding:10px 0}.field .tools .ghost{height:44px}.field .tools .icon{width:44px}}
+.field .tools .ghost{height:40px;border-radius:var(--r)}
+.field .tools .icon{width:40px}
+@media (pointer:coarse){.field textarea{height:44px;min-height:44px;padding:10px 0}.field .tools .ghost{height:44px}.field .tools .icon{width:44px}}
 .tile .field{flex-wrap:wrap}
 .tile .field textarea{flex:1 1 100%}
 .tile .field .tools{margin:-4px 0 0 auto}
-@media (pointer:coarse){.tile .field .tools{margin-top:-2px}}
 .tile .field .tools:not(:has(button:not([hidden]))){display:none}
 .tools [data-act=tidy]{gap:6px;padding:0 14px 0 12px}
 .mic[data-state=listening],.mic[data-state=starting]{background:var(--bad-mark);color:#fff}
@@ -474,6 +475,8 @@ details.more{margin:8px 0 0}
 #barmsg > .m2{display:block;margin-top:2px}
 .send{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 16px 0 12px;border:0;border-radius:var(--r);background:var(--brand);color:#fff;font-size:14px;line-height:20px;font-weight:500;white-space:nowrap;transition:background-color .1s var(--ease)}
 .send .i{stroke-width:2.6}
+/* Send sits 8 px in from the bar's bottom and end, so its corner and the bar's are concentric (8 + 8 = 16). */
+@media (min-width:561px){.sendbar .inner > .send{align-self:flex-end}}
 .send:hover,.send:active{background:var(--brand-hover)}
 .send[aria-disabled=true]{opacity:.4;cursor:default;background:var(--brand)}
 /* What goes and the bar's other actions (Show, Retry, It's there): text buttons under the bar's words. What goes
@@ -514,18 +517,18 @@ details.more{margin:8px 0 0}
 /* Not sending the rest of a send cut short: a quiet link at the end of What's left, out of the bar's way (the owner,
    round 8): words in the second ink, underlined, no fill, 44 px to tap on a touch screen, kept at the panel's foot. */
 .whatgoes > p.drop-rest{position:sticky;bottom:-12px;margin:4px -16px -12px;padding:0 16px 4px;background:var(--pop)}     /* in view however long the list: no scrolling to find it */
-/* Clear all my answers, at the end of Review: a quiet ghost button (it isn't a step anyone has to take), what it never
-   touches said beside it, and the page's own confirm under it, the safe choice focused (the owner, round 8). */
-.clear-all{margin:0;padding:24px 0 8px var(--gut);border-top:1px solid var(--line-soft)}
-.clear-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:0}
-.clear-row > .btn{margin-left:-8px}
-.clear-why{color:var(--ink-3);font-size:13px;line-height:18px}
+/* Clear all my answers, at the end of Review (round 10, the owner: aligned with what's above it): after the same rule
+   and 32 px as a card, on the cards' words; the page's own button, what it never touches said under it in the scan size,
+   and its confirm a quiet panel as wide as a card's note box, the safe choice focused (the owner, round 8). Clear them
+   says what it does in the danger colour. */
+.clear-all{margin:0;padding:32px 0 0 var(--gut);border-top:1px solid var(--line-soft);font-size:15px;line-height:22px}
+.clear-why{max-width:68ch;margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
 .clear-all .btn[aria-disabled=true]{opacity:.45;cursor:default}
-.clear-all .btn[aria-disabled=true]:hover{background:transparent;color:var(--ink-2)}
-.clear-confirm{max-width:560px;margin:12px 0 0;padding:16px;border-radius:var(--r-tile);background:var(--raised);box-shadow:inset 0 0 0 1px var(--line)}
-.clear-confirm > p{margin:0;color:var(--ink);font-size:14px;line-height:20px}
+.clear-all .btn[aria-disabled=true]:hover{background:var(--fill-2)}
+.clear-confirm{max-width:68ch;margin:16px 0 0;padding:16px;border-radius:var(--r-tile);background:var(--fill)}
+.clear-confirm > p{margin:0;color:var(--ink);font-size:15px;line-height:22px}
 .clear-confirm .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
-@media (pointer:coarse){.clear-all .btn{height:44px}}
+.clear-confirm .btn.danger{color:var(--bad)}
 .whatgoes .drop-rest > button{display:inline-flex;align-items:center;min-height:32px;white-space:nowrap;margin:0;padding:0;border:0;background:none;color:var(--ink-2);font-size:13px;line-height:18px;font-weight:500;text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:3px}
 @media (hover:hover){.whatgoes .drop-rest > button:hover{color:var(--ink)}}
 @media (pointer:coarse){.whatgoes .drop-rest > button{min-height:44px}}
@@ -576,6 +579,16 @@ details.more{margin:8px 0 0}
 .w-note > .band{display:inline-flex;align-items:center;gap:6px;height:24px;margin:0;padding:0 8px 0 6px;border-radius:var(--r-chip);background:var(--tone);color:var(--page);font-size:13px;line-height:18px;font-weight:600}
 .w-note > .band > .i{width:14px;height:14px;stroke-width:2.4}
 .w-note > .md{margin-top:8px;font-weight:500}
+/* A run-on Summary or Where it stands, made easy to scan (the owner, round 9: "big blocks of mashed up text"): its first
+   sentence leads, in the ink; each sentence after it is a row of its own under a small dot, in the second ink at 400,
+   4 px apart, on the same 62ch measure. */
+.md > .w-lead{color:var(--ink)}
+.md > .w-lead + .w-pts{margin-top:6px}
+.md > .w-pts{padding:0;list-style:none;color:var(--ink-2);font-weight:400}
+.md > .w-pts > li{position:relative;padding-inline-start:16px}
+.md > .w-pts > li::before{content:"";position:absolute;left:3px;top:9px;width:4px;height:4px;border-radius:50%;background:var(--ink-3)}
+.md > .w-pts > li + li{margin-top:4px}
+.w-note > .md > .w-pts > li::before{background:var(--tone-mark)}
 /* Next (the owner, round 7: lifted, polished, not as white as the card): a tile on a faint cool tint, lit along its top,
    with a shadow all round its edge from the research's raised token (a 1 px perimeter and a 1 px contact shadow) and a
    soft one under it. */
@@ -690,26 +703,6 @@ details.more{margin:8px 0 0}
 .lb-hint{color:rgba(255,255,255,.5);font-size:13px;line-height:18px}
 @media (pointer:coarse){.lb-hint .keys{display:none}}
 
-/* ---------- the rail: on a wide window, every decision in a column of its own, its glyph and its whole title; the one
-   in view on a soft block (round 3's plain list, which the owner preferred, made wider so titles show whole). It stays
-   in view as the page scrolls; Send and messages centre on the decisions beside it. ---------- */
-.rail{display:none}
-@media (min-width:1100px){
-  body[data-view=review]:has(.rail:not([hidden])){--rail:clamp(300px,28vw,380px)}
-  body[data-view=review] .wrap:has(> .rail:not([hidden])){display:grid;grid-template-columns:var(--rail) minmax(0,1fr);column-gap:40px;max-width:calc(var(--rail) + 856px)}
-  body[data-view=review] .wrap:has(> .rail:not([hidden])) > :not(.rail){grid-column:2}
-  body[data-view=review] .rail:not([hidden]){display:block;grid-column:1;grid-row:3;position:sticky;top:24px;align-self:start;max-height:calc(100vh - 136px);overflow:auto;margin:0 -8px;padding:0 8px}
-  body[data-view=review] .wrap:has(> .rail:not([hidden])) ~ .sendbar{padding-left:calc(var(--rail) + 56px)}
-  body[data-view=review] .wrap:has(> .rail:not([hidden])) ~ .toast{left:calc(50% + var(--rail) / 2 + 20px)}
-  body[data-view=review] .wrap:has(> .rail:not([hidden])) .dec-pos > :not(.picked),
-  body[data-view=review] .wrap:has(> .rail:not([hidden])) .dec-pos:not(:has(> .picked)){display:none}
-}
-.rail ol{margin:0;padding:0;list-style:none}
-.rail a{display:flex;align-items:flex-start;gap:8px;margin:0 -8px;padding:6px 8px;border-radius:var(--r);color:var(--ink-2);font-size:13px;line-height:18px;text-decoration:none;text-wrap:pretty;transition:background-color .1s var(--ease)}
-@media (hover:hover){.rail a:hover{background:var(--fill);color:var(--ink)}}
-.rail a[aria-current]{background:var(--fill-2);color:var(--ink);font-weight:500}
-.rail a > .g{flex:none;height:18px}
-
 /* A little more motion (the owner, round 8), none of it with Reduce Motion: a button sinks to .97 while pressed (an
    option row, as wide as the card, only darkens); a picture lifts 1 px under the pointer, a pick's ring kept; Details
    and a file list slide in from 4 px above. */
@@ -749,3 +742,9 @@ details.more{margin:8px 0 0}
   .sendbar .inner:has(#baracts > *) #send{grid-area:1/3;margin-left:4px}
 }
 @media (max-width:560px) and (pointer:coarse){.sendbar .inner{--lead:13px}}
+/* A narrow phone (the review of round 9: five or six lines beside Send at 320 px): long words take the bar's whole
+   width and Send goes under them, at its end; with actions, the bar's grid keeps its own rows. */
+@media (max-width:360px){
+  .sendbar[data-long] .inner:not(:has(#baracts > *)) > p{flex-basis:100%}
+  .sendbar[data-long] .inner:not(:has(#baracts > *)) > .send{margin-left:auto}
+}
