@@ -3529,6 +3529,32 @@ async function check() {
     expect(sets.length && sets.every(g => g.pos === g.want), at('each option says where it sits: Option 2 of 4 (' + JSON.stringify(sets.map(g => g.pos)) + ')'));
     expect(sets.length && sets.every(g => g.how === (g.kind === 'radiogroup' ? 'Pick one' : 'Pick any')), at('each group says how many to pick (' + JSON.stringify(sets.map(g => g.kind + ':' + g.how)) + ')'));
   });
+  // A disclosure that repeats (a card's Details, a piece of work's Worked 41m and its files changed) says whose it is:
+  // a screen reader's list of controls reads "Details for <title>", never ten "Details" in a row. On every tab, each
+  // summary's name is its own, and a card's or a piece of work's names the card or the work.
+  await dbFlow('x-details', FRESH_SEED, async ({ open, at }) => {
+    const P = await open('', { width: 1280, height: 900 });
+    let total = 0;
+    for (const t of ['review', 'work', 'insights']) {
+      await P.evaluate(h => { location.hash = h; }, '#' + t); await P.waitForTimeout(400);
+      const got = await P.evaluate(t => {
+        // The name a screen reader gives a summary: its text, less what is hidden from it.
+        const said = el => [...el.childNodes].map(n => n.nodeType === 3 ? n.textContent : n.nodeType === 1 && n.getAttribute('aria-hidden') !== 'true' ? said(n) : '').join('');
+        const plain = el => el ? [...el.childNodes].map(n => n.nodeType === 3 ? n.textContent : n.nodeType === 1 && !n.matches('.new, .vh, svg') ? plain(n) : '').join('').replace(/\s+/g, ' ').trim() : '';
+        return [...document.querySelectorAll('#view-' + t + ' details > summary')].map(s => {
+          const owner = s.closest('li.w')?.querySelector('.w-title') || s.closest('article')?.querySelector('h2.title [id^="t-"]');
+          return { kind: s.parentElement.className.split(' ')[0], name: said(s).replace(/\s+/g, ' ').trim(), title: plain(owner) };
+        });
+      }, t);
+      total += got.length;
+      const seen = new Map(); got.forEach(g => seen.set(g.name, (seen.get(g.name) || 0) + 1));
+      const twice = [...seen].filter(([, n]) => n > 1).map(([k, n]) => k + ' ×' + n);
+      expect(!twice.length, at(t + ': every disclosure has a name of its own (' + twice.join('; ') + ')'));
+      const nameless = got.filter(g => g.title && !g.name.includes(g.title)).map(g => g.kind + ': ' + g.name);
+      expect(!nameless.length, at(t + ': a card’s or a piece of work’s disclosure names its title (' + nameless.slice(0, 6).join('; ') + (nameless.length > 6 ? '; …' : '') + ')'));
+    }
+    expect(total > 3, at('the example has disclosures to name (' + total + ')'));
+  });
   // High contrast. Forced colours (Windows): what was drawn with tints and shadows (a pick, a button's edge, Send, a
   // toast) keeps a system-colour edge or fill, and a pick (Highlight fill) stays apart from focus (an outline).
   // Increase contrast (Mac): the quieter inks and hairlines get stronger. Status never rests on colour alone: the
