@@ -2103,6 +2103,88 @@ class Work(Folder):
         with open(os.path.join(self.dir, 'out', 'progress.json'), encoding='utf-8') as f:
             self.assertFalse(json.load(f)['work'][0].get('checksStale'))
 
+    def repo(self):
+        """A repository whose main has a.txt, b.txt and c.txt, and a branch feat off it."""
+        self.git('init', '-q', '-b', 'main')
+        self.git('config', 'user.email', 'test@example.com')
+        self.git('config', 'user.name', 'Test')
+        for name in ('a.txt', 'b.txt', 'c.txt'):
+            with open(os.path.join(self.dir, name), 'w', encoding='utf-8') as f:
+                f.write(name * 20 + '\n')
+        self.git('add', 'a.txt', 'b.txt', 'c.txt')
+        self.git('commit', '-q', '-m', 'first')
+        self.git('checkout', '-q', '-b', 'feat')
+
+    def test_g1_changed_files_say_added_modified_deleted_or_renamed_with_counts(self):
+        self.repo()
+        with open(os.path.join(self.dir, 'a.txt'), 'a', encoding='utf-8') as f:
+            f.write('more\n')
+        self.git('rm', '-q', 'b.txt')
+        self.git('mv', 'c.txt', 'd.txt')
+        with open(os.path.join(self.dir, 'e.txt'), 'w', encoding='utf-8') as f:
+            f.write('new\n')
+        self.git('add', 'a.txt', 'e.txt')
+        self.git('commit', '-q', '-m', 'second')
+        code, out = self.work('add', '--id', 'w1', '--title', 'A fix', '--branch', 'feat', '--base', 'main', '--no-github')
+        self.assertEqual(code, 0, out)
+        ch = self.item()['git']['changes']
+        got = {f['path']: (f.get('status'), f.get('from')) for f in ch['list']}
+        self.assertEqual(got, {'a.txt': ('modified', None), 'b.txt': ('deleted', None), 'd.txt': ('renamed', 'c.txt'),
+                               'e.txt': ('added', None)}, ch)
+        self.assertEqual(ch.get('statuses'), {'added': 1, 'modified': 1, 'deleted': 1, 'renamed': 1}, 'counts of each, over every file')
+        self.assertTrue(next(f for f in ch['list'] if f['path'] == 'b.txt').get('gone'), 'a deleted file still has no link')
+
+    def test_g1_the_counts_cover_files_past_the_first_forty(self):
+        self.repo()
+        for i in range(45):
+            with open(os.path.join(self.dir, f'n{i:02}.txt'), 'w', encoding='utf-8') as f:
+                f.write(str(i) + '\n')
+        self.git('add', *(f'n{i:02}.txt' for i in range(45)))
+        self.git('commit', '-q', '-m', 'many')
+        code, out = self.work('add', '--id', 'w1', '--title', 'Many', '--branch', 'feat', '--base', 'main', '--no-github')
+        self.assertEqual(code, 0, out)
+        ch = self.item()['git']['changes']
+        self.assertEqual((ch['files'], len(ch['list']), ch.get('statuses')), (45, 40, {'added': 45, 'modified': 0, 'deleted': 0, 'renamed': 0}))
+
+    def test_g2_checks_are_tied_to_the_commit_they_ran_at(self):
+        head = '4c1e9b2' + 'a' * 33
+        self.assertEqual(H.checks_commit({'rev': '4c1e9b2'}, {'head': head}), 'head')
+        self.assertEqual(H.checks_commit({'rev': '9f3e2a1'}, {'head': head}), 'older')
+        for rev in ('main', '4c1e9b2-dirty', None):
+            self.assertIsNone(H.checks_commit({'rev': rev}, {'head': head}), f'not comparable: {rev!r}')
+        self.assertIsNone(H.checks_commit({'rev': '4c1e9b2'}, {}), 'no head known')
+        at = H.work_links({'id': 'w', 'title': 'W', 'status': 'review', 'checks': {'run': 1, 'passed': 1, 'rev': '4c1e9b2'},
+                           'git': {'branch': 'feat', 'head': head}}, None, None)
+        self.assertEqual((at.get('checksAt'), at.get('checksStale')), ('head', None), 'the page is told the run is at the latest commit')
+        old = H.work_links({'id': 'w', 'title': 'W', 'status': 'review', 'checks': {'run': 1, 'passed': 1, 'rev': '9f3e2a1'},
+                            'git': {'branch': 'feat', 'head': head}}, None, None)
+        self.assertEqual((old.get('checksAt'), old.get('checksStale')), (None, True))
+
+    def test_g2_checks_rev_head_records_the_branch_head_and_never_guesses(self):
+        self.repo()
+        with open(os.path.join(self.dir, 'a.txt'), 'a', encoding='utf-8') as f:
+            f.write('more\n')
+        self.git('commit', '-q', '-am', 'second')
+        head = self.git('rev-parse', 'HEAD').strip()
+        run_at = ('--checks-run', '2', '--checks-passed', '2', '--checks-what', 'Unit tests', '--checks-where', 'Node 22', '--checks-rev', 'HEAD')
+        code, out = self.work('add', '--id', 'w1', '--title', 'A fix', '--branch', 'feat', '--base', 'main', '--no-github', *run_at)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.item()['checks']['rev'], head, '--checks-rev HEAD is the branch head read in the same command')
+        # Work with no branch has no commit to tie a run to: refused, nothing changed.
+        code, out = self.work('add', '--id', 'w2', '--title', 'No branch', '--no-github', *run_at)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('commit', out)
+        # Uncommitted edits in its folder: the run covered more than the commit, so HEAD would be a guess. Refused.
+        self.git('checkout', '-q', 'main')
+        self.git('worktree', 'add', '-q', os.path.join(self.dir, 'wt'), 'feat')
+        with open(os.path.join(self.dir, 'wt', 'a.txt'), 'a', encoding='utf-8') as f:
+            f.write('dirty\n')
+        before = self.item()['checks']
+        code, out = self.work('update', '--id', 'w1', '--worktree', 'wt', '--no-github', *run_at)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('uncommitted', out)
+        self.assertEqual(self.item()['checks'], before, 'nothing was changed')
+
 
 class RoundIndex(Folder):
     """The compact index of saved rounds, and lessons kept apart from the reviewer's words."""

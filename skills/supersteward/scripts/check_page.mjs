@@ -2253,6 +2253,85 @@ async function check() {
     expect(liveRow.chip === 'Checked at 1111111; branch has moved on' && liveRow.tone === 'warn' && !liveRow.green, at('a live record with checksStale shows the stale state too (' + JSON.stringify(liveRow) + ')'));
     await p.screenshot({ path: join(out, 'k-checks-stale.png'), fullPage: true });
   });
+  // Changed files say how each changed: a letter in its own column (A, M, D, R), its word heard and on hover, a renamed
+  // file naming where it came from; the list's summary counts each kind in words. Data from before statuses were read
+  // shows no letter and no counts (unknown is never guessed), except a file git called gone, which is deleted.
+  await flow('k-file-status', 'all', FRESH_SEED, async (p, at, serve) => {
+    const day = n => new Date(Date.now() - n * 864e5).toISOString();
+    const f = (path, status, more) => ({ path, added: 3, removed: 1, ...(status ? { status } : {}), ...more });
+    const piece = (id, changes) => ({ id, title: 'Piece ' + id, status: 'working', updated: day(0.1), git: { branch: 'feat/' + id, exists: true, changes } });
+    const work = [piece('st', { files: 5, added: 15, removed: 5, statuses: { added: 1, modified: 2, deleted: 1, renamed: 1 },
+        list: [f('src/list/CardList.tsx', 'modified'), f('src/list/motion.ts', 'added'), f('src/list/old/Legacy.ts', 'deleted', { gone: true }),
+          f('src/list/Row.tsx', 'renamed', { from: 'src/list/old/Row.tsx' }), f('README.md', 'modified')] }),
+      piece('old', { files: 3, added: 9, removed: 3, list: [f('a.ts'), f('b.ts', null, { gone: true }), f('c.ts')] })];
+    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: 2, rounds: 0 }, weekly: null, budgets: {} } });
+    await p.goto(base + '/?fs=1#work'); await p.waitForTimeout(900);
+    await p.evaluate(() => document.querySelectorAll('#view-work .w > details.more, #view-work details.files').forEach(d => { d.open = true; }));
+    await p.waitForTimeout(200);
+    const read = id => p.evaluate(id => {
+      const d = document.querySelector(`#view-work details.files[data-id="${id}"]`), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+      return { sum: txt(d && d.querySelector('summary')), rows: [...(d ? d.querySelectorAll(':scope > ul > li:not(.more)') : [])].map(li => {
+        const st = li.querySelector('.st'), shown = st && st.querySelector('[aria-hidden="true"]'), heard = st && st.querySelector('.vh'), r = st && st.getBoundingClientRect();
+        return { letter: txt(shown), word: txt(heard), title: st ? st.title : '', tone: st ? st.dataset.st || '' : '', x: r ? Math.round(r.left) : null, w: r ? Math.round(r.width) : 0 };
+      }) };
+    }, id);
+    const st = await read('st'), old = await read('old');
+    expect(st.sum === '5 files changed: 1 added, 2 modified, 1 deleted, 1 renamed', at('the summary counts each kind in words (' + JSON.stringify(st.sum) + ')'));
+    expect(JSON.stringify(st.rows.map(r => r.letter)) === '["M","A","D","R","M"]', at('each file shows its letter (' + JSON.stringify(st.rows.map(r => r.letter)) + ')'));
+    expect(JSON.stringify(st.rows.map(r => r.word)) === '["Modified","Added","Deleted","Renamed from src/list/old/Row.tsx","Modified"]' && st.rows.every(r => r.title === r.word),
+      at('each letter is heard and shown on hover as its word; a renamed file says where it came from (' + JSON.stringify(st.rows.map(r => [r.word, r.title])) + ')'));
+    expect(JSON.stringify(st.rows.map(r => r.tone)) === '["modified","added","deleted","renamed","modified"]', at('each kind has its own tone (' + JSON.stringify(st.rows.map(r => r.tone)) + ')'));
+    expect(st.rows.every(r => r.x !== null && r.x === st.rows[0].x && r.w >= 12), at('the letters stand in one column (' + JSON.stringify(st.rows.map(r => [r.x, r.w])) + ')'));
+    expect(old.sum === '3 files changed', at('without statuses the summary gives no counts, never guessed (' + JSON.stringify(old.sum) + ')'));
+    expect(JSON.stringify(old.rows.map(r => r.letter)) === '["","D",""]', at('without statuses only a file git called gone says Deleted (' + JSON.stringify(old.rows.map(r => r.letter)) + ')'));
+    expect(!(await sideways(p)), at('the letters fit at phone width'));
+    await p.screenshot({ path: join(out, 'k-file-status.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200);
+    await p.screenshot({ path: join(out, 'k-file-status-dark.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'light' });
+  });
+  // The exact commit: Details names the branch's latest commit by its short id, with Copy (the whole id) and how old it
+  // is; checks recorded at that commit say so, and a run's long id reads short. Nothing shows where no head is known.
+  await flow('k-commit', 'all', FRESH_SEED, async (p, at, serve) => {
+    const day = n => new Date(Date.now() - n * 864e5).toISOString();
+    const head = '4c1e9b2' + 'd'.repeat(33), older = '9f3e2a1' + 'e'.repeat(33);
+    const checks = (rev, more) => ({ run: 3, passed: 3, what: 'Unit tests', where: 'Node 22', rev, at: day(0.05), ...more });
+    const piece = (id, git, more) => ({ id, title: 'Piece ' + id, status: 'review', updated: day(0.01), git: { branch: 'feat/' + id, exists: true, ...git }, ...more });
+    const work = [piece('c', { head, lastCommit: new Date(Date.now() - 2 * 3600e3).toISOString() }, { checks: checks('4c1e9b2'), checksAt: 'head' }),
+      piece('s', { head, lastCommit: day(0.2) }, { checks: checks(older), checksStale: true }),
+      piece('n', {}, { checks: checks('release build') })];
+    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: 3, rounds: 0 }, weekly: null, budgets: {} } });
+    await p.goto(base + '/?commit=1#work'); await p.waitForTimeout(900);
+    await p.evaluate(() => document.querySelectorAll('#view-work .w > details.more').forEach(d => { d.open = true; }));
+    await p.waitForTimeout(200);
+    const facts = id => p.evaluate(id => Object.fromEntries([...document.querySelectorAll(`#view-work .w[data-id="${id}"] > details.more .facts > li`)].map(li => {
+      const b = li.querySelector('button'), r = b && b.getBoundingClientRect();
+      return [li.querySelector('.k').textContent.trim(), { v: li.querySelector('.v').textContent.replace(/\s+/g, ' ').trim(), code: li.querySelector('.v code')?.textContent || '',
+        btn: b ? { act: b.dataset.act || '', name: b.getAttribute('aria-label') || b.textContent.trim(), h: Math.round(r.height) } : null }];
+    })), id);
+    const c = await facts('c'), s = await facts('s'), n = await facts('n');
+    const cm = c.Commit || {};
+    expect(cm.code === '4c1e9b2' && /Committed 2h ago/.test(cm.v), at('Details names the latest commit by its short id and its age (' + JSON.stringify(cm) + ')'));
+    expect(cm.btn && cm.btn.act === 'copy-commit' && /^Copy/.test(cm.btn.name) && cm.btn.h >= 44, at('a Copy button, 44 px tall on a phone (' + JSON.stringify(cm.btn) + ')'));
+    expect(!n.Commit, at('no head known, no commit row (' + JSON.stringify(Object.keys(n)) + ')'));
+    expect(/At the latest commit 4c1e9b2/.test((c.Checks || {}).v || '') && !/Revision/.test((c.Checks || {}).v || ''), at('checks at the latest commit say so (' + JSON.stringify(c.Checks) + ')'));
+    expect(/Checked at 9f3e2a1; branch has moved on/.test((s.Checks || {}).v || '') && !(s.Checks || {}).v.includes(older), at('a long run id reads short in Details (' + JSON.stringify(s.Checks) + ')'));
+    expect(/Revision release build/.test((n.Checks || {}).v || ''), at('a run named in words stays in words (' + JSON.stringify(n.Checks) + ')'));
+    const chip = await p.evaluate(() => (document.querySelector('#view-work .w[data-id="s"] > .w-chips .chip.checks')?.textContent || '').replace(/\s+/g, ' ').trim());
+    expect(chip === 'Checked at 9f3e2a1; branch has moved on', at('a long run id reads short on the chip (' + JSON.stringify(chip) + ')'));
+    // Copy puts the whole id on the clipboard and says so.
+    await p.evaluate(() => { window.__copied = null; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__copied = t; } } }); });
+    await p.click('#view-work .w[data-id="c"] [data-act="copy-commit"]'); await p.waitForTimeout(300);
+    const got = await p.evaluate(() => ({ copied: window.__copied, toast: (document.querySelector('#toast')?.textContent || '').trim() }));
+    expect(got.copied === head && /Copied/.test(got.toast), at('Copy puts the whole commit id on the clipboard and says so (' + JSON.stringify(got) + ')'));
+    // Where the clipboard is refused, the whole id is shown selected, to copy by hand: never a false "Copied".
+    await p.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('no clipboard here'); } } }));
+    await p.click('#view-work .w[data-id="c"] [data-act="copy-commit"]'); await p.waitForTimeout(300);
+    const hand = await p.evaluate(() => ({ sel: String(getSelection()), toast: (document.querySelector('#toast')?.textContent || '').trim() }));
+    expect(hand.sel === head && !/^Copied/.test(hand.toast) && /select/i.test(hand.toast), at('a refused clipboard selects the whole id instead (' + JSON.stringify(hand) + ')'));
+    expect(!(await sideways(p)), at('the commit row fits at phone width'));
+    await p.screenshot({ path: join(out, 'k-commit.png'), fullPage: true });
+  });
   // Before and after on a piece of work: two pictures of one size, named in words, that open full screen with nothing to
   // pick or note there, and give focus back to the row even when it was drawn again meanwhile.
   await flow('k-show', 'all', FRESH_SEED, async (p, at, serve) => {
