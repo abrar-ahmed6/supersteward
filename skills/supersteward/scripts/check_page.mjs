@@ -3578,6 +3578,94 @@ async function check() {
     if (!sp.length) skipped.add('a sparkline on Insights');
     else expect(sp.every(([r, l]) => r === 'img' && /rounds/.test(l)), at('a sparkline is a picture with words: what window it shows (' + JSON.stringify(sp.slice(0, 2)) + ')'));
   });
+  // Reduce Motion is followed the moment it changes, without a reload. Turned on, a film playing in the grid or the
+  // viewer stops, and none starts by itself: not by pointing at one, not on closing the viewer; Play still plays one by
+  // hand. Turned off, the film in view plays again, and so does a viewer film the setting held. While it is on nothing
+  // on the page moves or fades, colour and edges included; with it off the same steps do, so the reading can see them.
+  await dbFlow('x-motion', FRESH_SEED, async ({ open, at }) => {
+    if (!vidCard) return skipped.add('a film card for Reduce Motion');
+    const vos = vidCard.options.filter(o => o.type === 'video'), P = await open('', { width: 1280, height: 900 });
+    await P.addInitScript(() => {
+      // Films keep a clock of their own here (play and pause recorded; one that autoplays counts as playing), so this
+      // checks what the page asks of them, whatever codecs this Chromium has.
+      const on = new WeakMap(), M = HTMLMediaElement.prototype;
+      Object.defineProperty(M, 'paused', { configurable: true, get() { return on.has(this) ? !on.get(this) : !this.autoplay; } });
+      M.play = function () { const was = this.paused; on.set(this, true); if (was) this.dispatchEvent(new Event('play')); return Promise.resolve(); };
+      M.pause = function () { const was = this.paused; on.set(this, false); if (!was) this.dispatchEvent(new Event('pause')); };
+      // Every transition and CSS animation that starts is noted as it starts, however short, and anything still
+      // running when read: what moved or faded since the last reading.
+      const seen = window.__moved = [], name = (t, p) => (t.classList?.[0] || t.tagName?.toLowerCase() || '?') + (p || '');
+      for (const ev of ['transitionrun', 'animationstart']) document.addEventListener(ev, e => seen.push((e.propertyName || e.animationName) + ' on ' + name(e.target, e.pseudoElement)), true);
+      window.__readMoved = () => { const m = [...seen, ...document.getAnimations().filter(a => a.playState === 'running').map(a => (a.transitionProperty || a.animationName) + ' on ' + name(a.effect?.target || {}, a.effect?.pseudoElement))]; seen.length = 0; return [...new Set(m)]; };
+    });
+    const playing = () => P.evaluate(() => [...document.querySelectorAll('video')].filter(v => !v.paused).map(v => (v.closest('#viewer') ? 'viewer' : 'grid')));
+    const settle = async want => { const end = Date.now() + 1500; let got; do { got = await playing(); if (JSON.stringify(got) === JSON.stringify(want)) break; await P.waitForTimeout(60); } while (Date.now() < end); return got; };
+    const motion = m => P.emulateMedia({ reducedMotion: m });
+    const load = async m => { await motion(m); await P.reload(); await P.waitForTimeout(1100); await openCard(P, vidCard); await P.evaluate(s => document.querySelector(s).scrollIntoView({ block: 'center' }), tileSel(vidCard, vos[0])); await P.waitForTimeout(300); };
+    const J = JSON.stringify, moved = [];
+    const step = async (what, act) => { await P.evaluate(() => window.__readMoved()); if ((await act()) === false) return skipped.add('a control for “' + what + '” under Reduce Motion'); await P.waitForTimeout(300); const m = await P.evaluate(() => window.__readMoved()); if (m.length) moved.push(what + ': ' + m.join(', ')); };
+    const shown = async s => { const l = P.locator(s + ':visible').first(); if (!(await l.count())) return null; await l.scrollIntoViewIfNeeded(); await P.waitForTimeout(150); return l; };
+    const click = s => async () => { const l = await shown(s); if (!l) return false; await l.click(); };
+    // On from the start, then turned off: the film in view plays, without a reload.
+    await load('reduce');
+    const a0 = await playing();
+    expect(!a0.length, at('with Reduce Motion on from the start, no film plays (' + J(a0) + ')'));
+    await motion('no-preference');
+    const a1 = await settle(['grid']);
+    expect(J(a1) === '["grid"]', at('Reduce Motion turned off while the page is open: the film in view plays at once, without a reload (' + J(a1) + ')'));
+    // Off from the start, then turned on: the film stops at once, and pointing at another starts nothing.
+    await load('no-preference');
+    const b0 = await settle(['grid']);
+    expect(J(b0) === '["grid"]', at('with motion allowed, the film in view plays, one at a time (' + J(b0) + ')'));
+    await motion('reduce');
+    const b1 = await settle([]);
+    expect(!b1.length, at('Reduce Motion turned on while a film plays: it stops at once (' + J(b1) + ')'));
+    await P.hover(`${tileSel(vidCard, vos[vos.length - 1])} .media`); await P.waitForTimeout(400);
+    const b2 = await playing();
+    expect(!b2.length, at('with Reduce Motion turned on, pointing at a film starts nothing (' + J(b2) + ')'));
+    // The viewer: opened with Reduce Motion on its film waits; turned off, the film the setting held plays; turned on
+    // again, it stops; Play still plays it by hand; closing the viewer starts nothing in the grid.
+    await step('opening the viewer', click(`${tileSel(vidCard, vos[0])} [data-act="open"]`));
+    const c0 = await playing();
+    expect(!c0.length, at('opened with Reduce Motion on, the viewer’s film waits for Play (' + J(c0) + ')'));
+    await motion('no-preference');
+    const c1 = await settle(['viewer']);
+    expect(J(c1) === '["viewer"]', at('Reduce Motion turned off with the viewer open: the film the setting held plays (' + J(c1) + ')'));
+    if (!c1.length) await P.click('#lb-play');      // playing, whatever came before, so the next step can stop it
+    await P.waitForTimeout(150); await motion('reduce');
+    const c2 = await settle([]);
+    expect(!c2.length, at('Reduce Motion turned on with the viewer open: its film stops at once (' + J(c2) + ')'));
+    if (c2.length) await P.evaluate(() => document.querySelector('#viewer video').pause());
+    await P.click('#lb-play');
+    const c3 = await settle(['viewer']);
+    expect(J(c3) === '["viewer"]', at('with Reduce Motion on, Play still plays the film by hand (' + J(c3) + ')'));
+    await step('closing the viewer', async () => { await P.keyboard.press('Escape'); });
+    const c4 = await playing();
+    expect(!c4.length, at('closing the viewer with Reduce Motion on starts no film in the grid (' + J(c4) + ')'));
+    // Nothing moves or fades while it is on: pointing at and choosing an answer, None of these and its message with
+    // Undo, picking a picture, a note taking focus, opening Details, switching tabs and back.
+    const tc = cards.find(c => c !== vidCard && c.mode !== 'none' && c.options.length >= 2 && !c.choices.length);
+    const steps = async () => {
+      if (choiceCard) {
+        const chSel = x => `${sel(choiceCard)} [data-act="choose"][data-choice="${x.id}"]`, ch = choiceCard.choices;
+        await openCard(P, choiceCard);
+        await step('pointing at a choice', async () => { const l = await shown(chSel(ch[1])); if (!l) return false; await l.hover(); });
+        await step('choosing an answer', click(chSel(ch[0])));
+        await openCard(P, choiceCard); await step('None of these, and its message with Undo', click(`${sel(choiceCard)} [data-act="verdict"][data-v="none"]`));
+        await openCard(P, choiceCard); await step('a note taking focus', async () => { const l = await shown(noteTa(choiceCard)); if (!l) return false; await l.focus(); });
+      } else skipped.add('a card with choices for Reduce Motion');
+      if (tc) { await openCard(P, tc); await step('picking a picture', click(`${tileSel(tc, tc.options[0])} [data-act="pick"]`)); }
+      await step('opening Details', click('#view-review details.more:not([open]) > summary'));
+      await step('switching tabs', click('.tabs a[href="#work"]'));
+      await step('switching tabs back', click('.tabs a[href="#review"]'));
+    };
+    await steps();
+    expect(!moved.length, at('with Reduce Motion turned on, nothing moves or fades, colour and edges included (' + moved.join('; ') + ')'));
+    // The same steps with motion allowed do fade: the reading above can see them.
+    await motion('no-preference'); moved.length = 0; await steps();
+    expect(moved.length >= 4, at('with motion allowed, the same steps fade, so the reading above sees fades where there are any (' + moved.length + ' steps: ' + moved.join('; ').slice(0, 300) + ')'));
+    await motion(null);
+  });
   // A verdict card (mode "verdict"): finished work, Approve or Needs changes, one tap each. Nothing is picked or
   // suggested for the reviewer; None of these and Use my note as the answer aren't offered (the two answers cover it),
   // Decide later is; Needs changes takes the reviewer to the note, which asks what needs to change; the note goes with it.
