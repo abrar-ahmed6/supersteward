@@ -3102,11 +3102,13 @@ class RoundTitle(unittest.TestCase):
     """The header's round in words: a number that ends the title, after a space, is bold and never wraps away from the
     word before it; nothing else is bold."""
 
-    def test_only_a_round_number_after_a_space_is_bold(self):
-        self.assertEqual(H.round_title_html('Round 6'), 'Round\u00a0<b>6</b>')
-        self.assertEqual(H.round_title_html('A & B 3'), 'A &amp; B\u00a0<b>3</b>')
+    def test_a_round_title_is_one_weight_and_its_number_stays_with_the_word_before_it(self):
+        # The owner, round 7: a number set apart in bold read as another font. One weight; the number held by a no-break space.
+        self.assertEqual(H.round_title_html('Round 6'), 'Round\u00a06')
+        self.assertEqual(H.round_title_html('A & B 3'), 'A &amp; B\u00a03')
         for t in ('2026-12-18', 'v0.6', 'Round 3 (fixes)', 'r12', '42'):
             self.assertNotIn('<b>', H.round_title_html(t), t)
+            self.assertNotIn('\u00a0', H.round_title_html(t), t)
 
 
 class CheckPageOnly(unittest.TestCase):

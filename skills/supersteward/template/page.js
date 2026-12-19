@@ -59,6 +59,8 @@
     const long = s.length > MD_LONG;
     if (!long) s = s.replace(/\[([^\]\n\u0000]{1,300})\]\((https:\/\/(?:[^\s&<>()\u0000]|&amp;|\([^\s&<>()\u0000]{0,200}\))+)\)/g, (m, t, u) => hold(mdLink(u, t)));
     s = s.replace(MD_URL, m => { const [u, tail] = trimUrl(m); return (u.length > 8 ? hold(mdLink(u, u)) : u) + tail; });
+    // A negative figure takes a true minus (−3, not -3), outside code and links; ranges and dates (3-4, 2026-12-19) are left.
+    s = s.replace(/(^|[\s(\[])-(?=\d)/g, '$1\u2212');
     if (!long) {
       s = s.replace(/\*\*(?=[^\s*])((?:[^*\n]|\*(?!\*)){0,300}?\S)\*\*/g, '<strong>$1</strong>');
       s = s.replace(EM_STAR, '$1<em>$2</em>').replace(EM_LINE, '$1<em>$2</em>');
@@ -1790,7 +1792,7 @@
   // went only ever grows. What the page knows is kept apart (E20): changed here (Saving…), saved to the db (Draft),
   // posted to Comments (Sent, from the records), and Claude replied (Settled, from Claude's record). Nothing kept on the
   // device is taken as proof that something was saved; a part this device saw Comments take is written from it.
-  const bar = $('#sendbar'), barText = $('#sendbar p'), barMsg = $('#barmsg'), barSay = $('#barsay'), barActs = $('#baracts'), sendBtn = $('#send'), sendLabel = $('#send span'), sendWhy = $('#sendwhy'), whatBtn = $('#what'), whatBox = $('#whatgoes');
+  const bar = $('#sendbar'), barText = $('#sendbar p'), barMsg = $('#barmsg'), barSay = $('#barsay'), barActs = $('#baracts'), sendBtn = $('#send'), sendLabel = $('#send span'), sendWhy = $('#sendwhy'), whatBtn = $('#what'), whatLabel = $('#what > span'), whatBox = $('#whatgoes');
   let sending = '', sendPart = 0, sendTotal = 0;   // '' | 'checking' | 'waiting' | 'posting' | 'confirming' | 'dropping': one at a time
   let sendError = '', sendErrorFor = '';   // why the last send didn't go, and the send it was about: in the bar until the next one
   let stopped = null;                // S3: { keys, why }: cards another device changed or sent after Send was pressed
@@ -2194,6 +2196,7 @@
   const WHY_OFF = { no_session: 'Claude isn’t connected. Ask Claude in chat to use your saved answers.', writers_only: 'Only editors of this page can send answers to Claude.', off: 'Comments aren’t available here.',
     no_lease: 'This page can’t make sure answers are sent only once here, so it doesn’t send. Ask Claude in chat to use your saved answers.' };
   let sayTimer = 0, actsHtml = '', barPrimary = 'send';
+  const ACT_LOOK = { 'bar-there': [2, 'check'], 'bar-retry': [2, 'repeat'], 'bar-drop': [3, 'x'], 'bar-show': [3, 'scan'] };
   const announce = msg => { barSay.textContent = msg; clearTimeout(sayTimer); sayTimer = setTimeout(() => { barSay.textContent = ''; }, 10000); };
   // The bar says only what it knows (C5, S2, S7). Send stays in the Tab order when it can't send, with its reason beside
   // it (E16, E17). What Send did, and a change that didn't save, is also said to screen readers from a status outside
@@ -2261,10 +2264,13 @@
     if (sendLabel.textContent !== label) sendLabel.textContent = label;
     barPrimary = label === 'It’s there' ? 'there' : label === 'Send as it is now' ? 'redo' : label === 'Post it' ? 'post' : 'send';
     whatBtn.hidden = !(what && show);
-    if (what && whatBtn.textContent !== what) whatBtn.textContent = what;
+    if (what && whatLabel.textContent !== what) whatLabel.textContent = what;
     if (whatBtn.hidden) { if (!whatBox.hidden) closeWhat(); } else renderWhat();
-    const ah = show ? acts.map(([a, t]) => '<button type="button" class="what" data-act="' + a + '">' + esc(t) + '</button>').join('') : '';
-    barActs.parentElement.dataset.n = show ? (what ? 1 : 0) + acts.length : 0;     // how many actions, for their layout on a phone
+    // Each action looks like what it does (the owner, round 7): one that settles the send (It's there, Retry) is outlined,
+    // with its icon; one that gives up or only looks (Drop the rest, Show) is quiet, words and an icon on no fill. Send is
+    // the only filled button. The outlined ones come first.
+    const ah = show ? acts.slice().sort((x, y) => ACT_LOOK[x[0]][0] - ACT_LOOK[y[0]][0]).map(([a, t]) => '<button type="button" class="act" data-tier="' + ACT_LOOK[a][0] + '" data-act="' + a + '">' + ic(ACT_LOOK[a][1]) + '<span>' + esc(t) + '</span></button>').join('') : '';
+    barActs.parentElement.dataset.n = show ? acts.length : 0;     // how many actions, for their layout on a phone
     if (ah !== actsHtml) {
       // An action that goes (Retry that worked, a Drop done) leaves focus on Send, never on nothing (E2).
       const f = document.activeElement && barActs.contains(document.activeElement) ? document.activeElement.dataset.act : '';
@@ -2871,7 +2877,10 @@
   // The words of a part the page drew, without its icons or what only a screen reader hears (read, never run: DOMParser).
   const plainOf = h => { if (!h) return ''; const d = new DOMParser().parseFromString(h, 'text/html').body; d.querySelectorAll('svg, .vh').forEach(e => e.remove()); return d.textContent.replace(/\s+/g, ' ').trim(); };
   // A task's own words as rows (the owner, round 4): an icon on the gutter, a small label, then Claude's words.
-  const wRow = (cls, icon, label, html, tone) => '<div class="w-row ' + cls + '"' + (tone ? ' data-tone="' + tone + '"' : '') + '>' + (cls === 'w-note' ? '<span class="seal">' + ic(icon) + '</span>' : ic(icon)) + '<div class="w-c"><p class="w-lbl">' + label + '</p><div class="md">' + html + '</div></div></div>';
+  // Where it stands is a band (the owner's idea, picked in round 7): its icon and label on one solid strip in its status's
+  // colour, its words under it from the same edge.
+  const wRow = (cls, icon, label, html, tone) => '<div class="w-row ' + cls + '"' + (tone ? ' data-tone="' + tone + '"' : '') + '>' + (cls === 'w-note' ? '<p class="w-lbl band">' + ic(icon) + '<span>' + label + '</span></p><div class="md">' + html + '</div>'
+    : ic(icon) + '<div class="w-c"><p class="w-lbl">' + label + '</p><div class="md">' + html + '</div></div>') + '</div>';
   // Lines added and removed: two columns of tabular figures, each right-aligned; a zero is grey.
   const addDel = (a, d) => '<span class="add' + (a ? '' : ' z') + '">+' + (a ?? '·') + '</span><span class="del' + (d ? '' : ' z') + '">−' + (d ?? '·') + '</span>';
   // A path cut in its middle when it must be: the folders give way first, the file's own name stays whole.

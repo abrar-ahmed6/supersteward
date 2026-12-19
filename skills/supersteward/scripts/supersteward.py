@@ -1397,9 +1397,10 @@ def check_leaks(d, data, cfg, p, secrets=None):
 # ---------------------------------------------------------------- build
 
 def round_title_html(title):
-    """The round's title for the header: escaped, a number that ends it after a space in bold (the owner, round 5: the round
-    in words, not a badge), held to the word before it by a no-break space, so a long title wraps without leaving it alone."""
-    return re.sub(r'\s+(\d+)$', '\u00a0<b>\\1</b>', esc(title))
+    """The round's title for the header: escaped, in one font and one weight (the owner, round 7: a number set apart in
+    another weight looked like another font and sat off the line), its number held to the word before it by a no-break
+    space, so a long title wraps without leaving it alone."""
+    return re.sub(r'\s+(\d+)$', '\u00a0\\1', esc(title))
 
 
 def build(d, quiet=False, secrets=None):
@@ -1466,7 +1467,7 @@ def build(d, quiet=False, secrets=None):
         # template keeps them).
         'n_waiting': str(waiting or ''), 'css': re.sub(r'/\*.*?\*/\s*', '', piece('page.css'), flags=re.S), 'data': data_json,
         'js': re.sub(r'^[ \t]*//[^\n]*\n', '', piece('page.js'), flags=re.M), 'sprite': sprite(),
-        **{f'icon_{k}': icon(k) for k in ('send', 'x', 'prev', 'chev', 'play', 'inbox', 'layers', 'check', 'note')},
+        **{f'icon_{k}': icon(k) for k in ('send', 'x', 'prev', 'chev', 'down', 'play', 'inbox', 'layers', 'check', 'note')},
     }
     page = re.sub(r'\{\{(\w+)\}\}', lambda m: fills[m.group(1)], piece('page.html'))
 
