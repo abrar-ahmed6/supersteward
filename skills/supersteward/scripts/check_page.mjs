@@ -2600,7 +2600,7 @@ async function check() {
     await p.click('#what'); await p.waitForTimeout(150);
     const nowLines = await p.locator('#whatgoes .now').allTextContents().catch(() => []), drop = ((await p.locator('#whatgoes [data-act="drop-rest"]:visible').textContent().catch(() => '')) || '').trim();
     await p.keyboard.press('Escape');
-    expect(/check Comments/.test(b2) && l2 === 'It’s there' && drop === 'Don’t send the rest' && nowLines.some(x => x.includes('Do not ship')),
+    expect(/check Comments/.test(b2) && /under What’s left, don’t send the rest/.test(b2) && l2 === 'It’s there' && drop === 'Don’t send the rest' && nowLines.some(x => x.includes('Do not ship')),
       at('B6: an answer still to go that changed since never lets the old part post again: It’s there (the reviewer found it in Comments), and What’s left shows the answer as it is now, with Don’t send the rest under it (' + JSON.stringify([b2, l2, drop]) + ')'));
     // A change that doesn't save while the send waits on It's there (the design review, round 8): Retry and Show save a
     // change, not the send, so they keep together on a row of their own, Retry (outlined) first; the row starts at the
@@ -4234,7 +4234,7 @@ async function check() {
     const d = doc('answers', cs[1].key); put('answers', cs[1].key, { ...d, conflict: { note: 'Another note' }, rev: d.rev + 1, by: 'elsewhere', writes: { ...d.writes, elsewhere: 1 } });
     await P.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await P.waitForTimeout(1200);
     const b1 = await barText(P);
-    expect(/choose|check/i.test(b1) && short(b1), at('D2: what’s left of a send that now has two answers is said in two sentences at most, and says to choose (' + JSON.stringify(b1) + ')'));
+    expect(/choose|check/i.test(b1) && /under What’s left, don’t send the rest/.test(b1) && short(b1), at('D2: what’s left of a send that now has two answers is said in two sentences at most, and says to choose (' + JSON.stringify(b1) + ')'));
     if (!(await dropRest(P))) problems.push(at('What’s left offers no Don’t send the rest'));
     await P.waitForTimeout(1500);
     const toast = ((await P.locator('#toast, .toast').first().textContent()) || '').trim(), b2 = await barText(P);
@@ -4353,6 +4353,25 @@ async function check() {
     await pickIn(P, c2, firstOf(c2)); await P.fill(noteTa(c2), 'Typing a note right after the pick'); await P.waitForTimeout(1200);
     const typing = { folded: await folded(P, c2), inNote: await P.evaluate(s => document.activeElement === document.querySelector(s), noteTa(c2)) };
     expect(!typing.folded && typing.inNote, at('a card whose note is being typed doesn’t fold by itself (' + JSON.stringify(typing) + ')'));
+    // A keyboard user who picks with Space and moves on within the moment keeps their place: the card doesn't fold
+    // under them, and focus stays where they put it.
+    await openCard(P, c3); await P.focus(pickCtl(c3, optsOf(c3)[1])); await P.keyboard.press('Space'); await P.focus(`${sel(c3)} [data-act="verdict"][data-v="none"]`); await P.waitForTimeout(1000);
+    const kb = { folded: await folded(P, c3), on: await P.evaluate(() => (document.activeElement || {}).dataset?.v || '') };
+    expect(!kb.folded && kb.on === 'none', at('a pick by keyboard, then focus moved on in the card within the moment: no fold, focus stays (' + JSON.stringify(kb) + ')'));
+    // Focus in the note, dictation, or Improve right after a pick keep the card open, though nothing was typed.
+    const c4 = ones[3];
+    if (c4) {
+      const [o1, o2] = optsOf(c4), box = noteBox(c4);
+      await openCard(P, c4); await pickIn(P, c4, o1); await P.focus(noteTa(c4)); await P.waitForTimeout(1000);
+      const inNote = await folded(P, c4);
+      await openCard(P, c4); await pickIn(P, c4, o2); const micOn = await P.locator(`${box} [data-act="mic"]`).isVisible().catch(() => false);
+      if (micOn) await P.click(`${box} [data-act="mic"]`); await P.waitForTimeout(1000);
+      const dict = micOn ? await folded(P, c4) : null; if (micOn) { await openCard(P, c4); await P.click(`${box} [data-act="mic"]`).catch(() => {}); await P.waitForTimeout(200); } else skipped.add('dictation right after a pick');
+      await openCard(P, c4); await P.fill(noteTa(c4), 'please make the second one calmer and a little slower'); await P.waitForTimeout(900);
+      await pickIn(P, c4, o1); await P.click(`${box} [data-act="tidy"]`).catch(() => {}); await P.waitForTimeout(1000);
+      const imp = await folded(P, c4); await P.click(`${box} [data-act="tidy-keep"]`).catch(() => {});
+      expect(!inNote && dict !== true && !imp, at('focus in the note, dictation or Improve right after a pick keep the card open (' + JSON.stringify({ inNote, dict, imp }) + ')'));
+    } else skipped.add('a fourth one-pick card for the note, dictation and Improve after a pick');
     const R = await open('', null, { reducedMotion: 'reduce' });
     await openCard(R, c3); await pickIn(R, c3, firstOf(c3)); await R.waitForTimeout(120);
     const still = await R.evaluate(s => { const el = document.querySelector(s), a = document.activeElement; return { folded: el.hasAttribute('data-folded'), onRow: !!a && !!a.closest(s + ' > .fold'), glide: el.getAnimations().length }; }, sel(c3));
@@ -4397,6 +4416,11 @@ async function check() {
     const t = ((await P.locator('#toast').textContent().catch(() => '')) || '').trim(), undo = await P.locator('#toast .toast-act').isVisible().catch(() => false);
     expect(docs.every(([, d]) => blank(d)) && !!sent1 && JSON.stringify([sent1.picks, sent1.rev, sent1.hash]) === JSON.stringify([sent0.picks, sent0.rev, sent0.hash]) && /^Sent /.test(word0) && word1 === word0 && undo && new RegExp('^Cleared ' + cleared.length + ' answers\\.').test(t),
       at('Clear them saves every answer not yet sent as cleared, leaves the sent answer as it was, and offers Undo (' + JSON.stringify({ docs: docs.map(([id, d]) => [id, d && [d.picks, d.verdict || '', d.note, d.rev]]), sent: [word0, word1], toast: t }) + ')'));
+    await P.locator('#view-review [data-act="clear-all"]').scrollIntoViewIfNeeded(); const cb = await P.locator('#view-review [data-act="clear-all"]').boundingBox();
+    await P.mouse.move(cb.x + cb.width / 2, cb.y + cb.height / 2); await P.mouse.down(); await P.waitForTimeout(250);
+    const sink = await P.evaluate(() => { const b = document.querySelector('#view-review [data-act="clear-all"]'); return { off: b.getAttribute('aria-disabled'), t: getComputedStyle(b).transform }; });
+    await P.mouse.up(); await P.mouse.move(2, 2);
+    expect(sink.off === 'true' && sink.t === 'none', at('Clear all with nothing to clear doesn’t sink when pressed (' + JSON.stringify(sink) + ')'));
     const Q = await open();
     const seen = await Q.evaluate(([ks, nk]) => ({ checked: ks.flatMap(k => [...document.querySelectorAll('#item-' + k + ' [aria-checked="true"], #item-' + k + ' [data-act="verdict"][aria-pressed="true"]')]).length, note: nk ? (document.querySelector('#item-' + nk + ' > .dec-body > .note textarea') || {}).value : '' }), [cleared.map(c => c.key), none ? none.key : '']);
     expect(seen.checked === 0 && !seen.note, at('another device opened after it sees the answers cleared (' + JSON.stringify(seen) + ')'));
@@ -4405,9 +4429,77 @@ async function check() {
     expect(blank(doc('answers', pickC.key)) === false && (doc('answers', pickC.key).picks || [])[0] === optsOf(pickC)[1].id && doc('answers', laterC.key).verdict === 'later' && (!none || doc('answers', none.key).note === 'Mostly right') && (!many || doc('answers', many.key).note === 'Both blues'),
       at('Undo gives every cleared answer back, saved (' + JSON.stringify(back.map(([c, d]) => [c.id, d && [d.picks, d.verdict || '', d.note]])) + ')'));
   });
+  // Clear all leaves alone what it must (the review of round 9): a card in a send cut short (its part may be in
+  // Comments), a card with two answers saved, and it clears exactly the cards its confirm named, not one that another
+  // device answered while the confirm was open.
+  await dbFlow('r9-clear-skips', FRESH_SEED, async ({ open, doc, put, recs, at }) => {
+    const ones = cards.filter(c => c.mode === 'one' && pickable(c) && optsOf(c).length >= 2), many = cards.find(c => c.mode === 'many' && pickable(c));
+    if (ones.length < 4 || !many) return skipped.add('four one-pick cards and a many-pick card for what Clear all leaves');
+    const [sentC, goingC, twoC, lateC] = ones, P = await open();
+    await fillLong(P, [sentC, goingC]);
+    await P.evaluate(() => { window.__failReply = 'rate_limited'; });
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2500); await idle(P);
+    await P.evaluate(() => { window.__failReply = false; });
+    const sub = subOf((await log(P)).sent[0] || ''), r0 = recs().find(r => r.id === sub);
+    if (!r0 || r0.done !== 1 || wentIn(r0, goingC.id)) return problems.push(at('two long answers made no send cut with the second card still to go'));
+    await openCard(P, twoC); await pickIn(P, twoC, firstOf(twoC)); await P.waitForTimeout(1500);
+    const d2 = doc('answers', twoC.key); put('answers', twoC.key, { ...d2, conflict: { note: 'Another note' }, rev: d2.rev + 1, by: 'elsewhere', writes: { ...d2.writes, elsewhere: 1 } });
+    await openCard(P, many); await pickIn(P, many, firstOf(many)); await P.waitForTimeout(1500);
+    await P.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await P.waitForTimeout(1200);
+    const before = Object.fromEntries([goingC, twoC].map(c => [c.id, JSON.stringify(doc('answers', c.key))]));
+    await P.waitForFunction(() => !document.querySelector('#toast.on'), null, { timeout: 15000 }).catch(() => {});
+    await P.click('#view-review [data-act="clear-all"]'); await P.waitForTimeout(250);
+    const q = ((await P.locator('#clear-q').textContent().catch(() => '')) || '').trim();
+    // While the confirm is open, another device answers a card it didn't name.
+    const d3 = doc('answers', lateC.key) || { round: DATA.round.id, card: lateC.id, picks: [], note: '', notes: {}, rev: 0, writes: {} };
+    put('answers', lateC.key, { ...d3, round: DATA.round.id, card: lateC.id, picks: [firstOf(lateC).id], note: '', notes: {}, rev: (d3.rev || 0) + 1, by: 'elsewhere', writes: { ...(d3.writes || {}), elsewhere: 9 }, updatedAt: Date.now() });
+    await P.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await P.waitForTimeout(1200);
+    const q2 = ((await P.locator('#clear-q').textContent().catch(() => '')) || '').trim();
+    await P.waitForFunction(() => !document.querySelector('#toast.on'), null, { timeout: 15000 }).catch(() => {});     // the other device's edit has been said
+    await P.click('#view-review [data-act="clear-yes"]'); await P.waitForTimeout(2200);
+    const after = Object.fromEntries([goingC, twoC].map(c => [c.id, JSON.stringify(doc('answers', c.key))]));
+    const t = ((await P.locator('#toast').textContent().catch(() => '')) || '').trim(), dl = doc('answers', lateC.key), dm = doc('answers', many.key);
+    expect(/\b1 card\b/.test(q) && q2 === q && after[goingC.id] === before[goingC.id] && after[twoC.id] === before[twoC.id] && !!dm && !(dm.picks || []).length && !!dl && (dl.picks || [])[0] === firstOf(lateC).id && /^Cleared 1 answer\./.test(t),
+      at('Clear all leaves a card in a send still going and a card with two answers saved as they are, and clears exactly the card its confirm named (' + JSON.stringify({ q, q2, going: after[goingC.id] === before[goingC.id], two: after[twoC.id] === before[twoC.id], many: dm && dm.picks, late: dl && dl.picks, t }) + ')'));
+  });
+  // Clear them reads the answers fresh first: a send another device made while this tab's view was old is never cleared.
+  await dbFlow('r9-clear-fresh', FRESH_SEED, async ({ open, doc, at }) => {
+    const ones = cards.filter(c => c.mode === 'one' && pickable(c) && optsOf(c).length >= 2); if (ones.length < 2) return skipped.add('two one-pick cards for a fresh read before Clear all');
+    const [a, b] = ones, P = await open();
+    for (const c of [a, b]) { await openCard(P, c); await pickIn(P, c, firstOf(c)); await P.waitForTimeout(200); }
+    await P.waitForTimeout(1500);
+    await P.waitForFunction(() => !document.querySelector('#toast.on'), null, { timeout: 15000 }).catch(() => {});
+    await P.click('#view-review [data-act="clear-all"]'); await P.waitForTimeout(250);
+    await P.evaluate(() => { window.__muteAnswers = true; });
+    const Q = await open(); await Q.locator(SEND).click({ timeout: 3000 }); await Q.waitForTimeout(1800); await idle(Q);
+    const sent = ((await log(Q)).sent || []).length;
+    await P.click('#view-review [data-act="clear-yes"]'); await P.waitForTimeout(2500);
+    const da = doc('answers', a.key), db_ = doc('answers', b.key), wa = await foldWord(P, a);
+    expect(sent === 1 && !!da && (da.picks || []).length === 1 && !!db_ && (db_.picks || []).length === 1,
+      at('Clear them reads the answers fresh first: answers another device sent meanwhile are never cleared (' + JSON.stringify({ sent, a: da && da.picks, b: db_ && db_.picks, wa }) + ')'));
+  });
+  // Undo of Clear all gives an answer back as it was: one held because Claude changed its card stays held (Keep my
+  // answer, never a fresh answer), and a card another device answered again since keeps that newer answer.
+  await dbFlow('r9-clear-undo', FRESH_SEED, async ({ open, doc, serve, at }) => {
+    const c = shipCard() || oneOf(), d = cards.find(k => k !== c && k.mode === 'one' && pickable(k) && optsOf(k).length >= 2);
+    if (!c || !d) return skipped.add('two one-pick cards for Undo of Clear all');
+    const x = optsOf(c)[0], P = await open();
+    await openCard(P, c); await pickIn(P, c, x); await openCard(P, d); await pickIn(P, d, firstOf(d)); await P.waitForTimeout(1500);
+    let data; try { data = rebuild(r => { const k = r.cards.find(k => k.id === c.id); ((k.choices && k.choices.length) ? k.choices : k.options).find(o => o.id === x.id).label = 'Ship it now'; }); } catch (e) { return problems.push(at(String(e.message))); }
+    serve(data); await P.reload(); await P.waitForTimeout(1500);
+    const seen0 = (doc('answers', c.key) || {}).seen, held0 = await P.locator(`${sel(c)} [data-act="keep"]`).isVisible().catch(() => false), bar0 = await barText(P);
+    await P.click('#view-review [data-act="clear-all"]'); await P.waitForTimeout(250); await P.click('#view-review [data-act="clear-yes"]'); await P.waitForTimeout(1800);
+    const cleared = !((doc('answers', c.key) || {}).picks || []).length && !((doc('answers', d.key) || {}).picks || []).length;
+    const Q = await open('', null, {}); await openCard(Q, d); const y = optsOf(d)[1]; await pickIn(Q, d, y); await Q.waitForTimeout(1500);
+    await P.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await P.waitForTimeout(1200);
+    await P.click('#toast .toast-act').catch(() => {}); await P.waitForTimeout(1800);
+    const dc = doc('answers', c.key) || {}, dd = doc('answers', d.key) || {}, held1 = await P.locator(`${sel(c)} [data-act="keep"]`).isVisible().catch(() => false), bar1 = await barText(P), w1 = await foldWord(P, c);
+    expect(held0 && cleared && (dc.picks || [])[0] === x.id && JSON.stringify(dc.seen) === JSON.stringify(seen0) && !dc.kept && held1 && !/answer ready/.test(bar1) && (dd.picks || [])[0] === y.id,
+      at('Undo gives back an answer held for a changed card still held (Keep my answer), and leaves a card another device answered since with that answer (' + JSON.stringify({ held0, cleared, picks: dc.picks, seen: (dc.seen || {}).sig === (seen0 || {}).sig, kept: dc.kept, held1, bar0, bar1, w1, d: dd.picks }) + ')'));
+  });
   // The owner, round 8: a send cut short offers only the way forward among the bar's buttons. Not sending the rest is a
   // quiet link inside What's left; it still writes a drop that covers only what has no confirmation, and posts nothing.
-  await dbFlow('r9-drop-link', FRESH_SEED, async ({ open, recs, at }) => {
+  await dbFlow('r9-drop-link', FRESH_SEED, async ({ open, recs, doc, put, at }) => {
     const cs = cards.filter(pickable).slice(0, 2); if (cs.length < 2) return skipped.add('two pickable cards for Don’t send the rest');
     const P = await open();
     await fillLong(P, cs);
@@ -4421,15 +4513,24 @@ async function check() {
     expect(l0 === 'Send the rest' && !acts.some(t => /drop|don.t send/i.test(t)), at('a send cut short: the bar offers only Send the rest, no way to drop it among its buttons (' + JSON.stringify({ l0, acts }) + ')'));
     await looks(P, 'r9-cut-bar', '#sendbar');
     await P.click('#what'); await P.waitForTimeout(200);
-    const lk = await P.evaluate(() => { const b = document.querySelector('#whatgoes [data-act="drop-rest"]'); if (!b || !b.getClientRects().length) return null;
+    const measure = () => P.evaluate(() => { const b = document.querySelector('#whatgoes [data-act="drop-rest"]'); if (!b || !b.getClientRects().length) return null;
       const col = v => { const i = document.createElement('i'); i.style.color = v; document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; }, c = getComputedStyle(b), r = b.getBoundingClientRect(), list = document.querySelector('#whatgoes ul');
       const box = document.querySelector('#whatgoes').getBoundingClientRect();
-      return { t: b.textContent.trim(), tag: b.tagName, inView: r.top >= box.top - 1 && r.bottom <= box.bottom + 1, bg: c.backgroundColor, quiet: [col('var(--ink-2)'), col('var(--ink-3)')].includes(c.color), h: Math.round(r.height), afterList: !!list && !!(list.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) }; });
+      return { t: b.textContent.trim(), tag: b.tagName, inView: r.top >= box.top - 1 && r.bottom <= box.bottom + 1 && r.left >= 0 && r.right <= document.documentElement.clientWidth, bg: c.backgroundColor, quiet: [col('var(--ink-2)'), col('var(--ink-3)')].includes(c.color), h: Math.round(r.height), afterList: !!list && !!(list.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) }; });
+    const lk = await measure(); await P.setViewportSize({ width: 320, height: 700 }); await P.waitForTimeout(250); const lk320 = await measure(); await P.setViewportSize({ width: 390, height: 844 }); await P.waitForTimeout(250);
+    expect(!!lk320 && lk320.inView && lk320.h <= 48, at('at 320 px Don’t send the rest is on one line, inside the screen and What’s left (' + JSON.stringify(lk320) + ')'));
     expect(!!lk && lk.t === 'Don’t send the rest' && lk.tag === 'BUTTON' && lk.inView && (lk.bg === 'rgba(0, 0, 0, 0)' || lk.bg === 'transparent') && lk.quiet && lk.h >= 44 && lk.h <= 48 && lk.afterList,
       at('What’s left ends with a quiet Don’t send the rest, in view however long the list: on one line, no fill, the second or third ink, 44 px to tap, after the list (' + JSON.stringify(lk) + ')'));
     await looks(P, 'r9-cut-left', () => P);
     await P.click('#what').catch(() => {}); await P.waitForTimeout(150);
     if (!(await P.locator('#whatgoes').isVisible())) { await P.click('#what'); await P.waitForTimeout(150); }
+    // What's left drawn again (an answer still to go changed on another device) keeps focus on Don't send the rest.
+    await P.focus('#whatgoes [data-act="drop-rest"]');
+    const dl = doc('answers', cs[1].key); put('answers', cs[1].key, { ...dl, note: 'Changed elsewhere', rev: dl.rev + 1, by: 'elsewhere', writes: { ...dl.writes, elsewhere: 1 }, updatedAt: Date.now() });
+    await P.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await P.waitForTimeout(1200);
+    const kept = await P.evaluate(() => ({ act: (document.activeElement || {}).dataset?.act || '', now: (document.querySelector('#whatgoes') || {}).textContent?.includes('Changed elsewhere') }));
+    expect(kept.act === 'drop-rest' && kept.now, at('What’s left drawn again keeps focus on Don’t send the rest (' + JSON.stringify(kept) + ')'));
+    await P.waitForFunction(() => !document.querySelector('#toast.on'), null, { timeout: 15000 }).catch(() => {});     // the other device's edit has been said
     const L0 = await log(P), n0 = L0.sent.length + L0.replies.length;
     await P.click('#whatgoes [data-act="drop-rest"]', { timeout: 3000 }); await P.waitForTimeout(1800); await idle(P);
     const r1 = recs().find(r => r.id === sub), L1 = await log(P), l1 = await sendLabel(P), b1 = await barText(P), f = await P.evaluate(() => { const a = document.activeElement; return a && (a.id || a.dataset.act || a.tagName); });
