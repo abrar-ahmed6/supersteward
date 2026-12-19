@@ -3443,7 +3443,11 @@ async function check() {
     });
     const judge = async tab => {
       if (tab !== 'review') { await P.evaluate(h => { location.hash = '#' + h; }, tab); await P.waitForTimeout(500); }
-      await P.evaluate(() => document.querySelectorAll('#view-work details, #view-review details').forEach(d => { d.open = true; })); await P.waitForTimeout(150);
+      await P.evaluate(() => document.querySelectorAll('#view-work details, #view-review details, #view-insights details').forEach(d => { d.open = true; })); await P.waitForTimeout(150);
+      // Each time you can tap has its own place on the whole page, even where two show the same instant: that is how
+      // only the one tapped turns, and how a redraw finds the very one that had the keyboard's focus.
+      const twins = await P.evaluate(() => { const n = {}; document.querySelectorAll('.tm').forEach(b => { n[b.dataset.tm] = (n[b.dataset.tm] || 0) + 1; }); return Object.entries(n).filter(([, k]) => k > 1); });
+      expect(!twins.length, at(tab + ': each time you can tap has a place of its own (' + JSON.stringify(twins.slice(0, 8)) + ')'));
       const got = await scan(), bare = got.filter(x => !x.dt), wrong = got.filter(x => x.dt && !(/GMT\+5:30/.test(x.title) && /\b20\d\d\b/.test(x.title) && x.title.replace(/\s/g, ' ').includes(hm(x.dt))));
       expect(got.length > 0, at(tab + ': the page shows times (' + got.length + ')'));
       expect(!bare.length, at(tab + ': every time the page shows carries its exact moment (' + JSON.stringify(bare.slice(0, 20)) + ')'));
@@ -3456,7 +3460,7 @@ async function check() {
       expect(!mute.length, at(tab + ': each time you can tap names what it is the time of (' + JSON.stringify(mute.slice(0, 8)) + ' of ' + names.length + ')'));
       // Keyboard focus on a time stays on it through the page's redraws: the minute's, coming back to the page, a new
       // live record (all one redraw). Each step moves the clock on, so every redraw says something new.
-      const kept = await P.evaluate(`(async () => { const vis = ${shown}, real = Date.now, lost = [], n = Math.min(vis().length, 12);
+      const kept = await P.evaluate(`(async () => { const vis = ${shown}, real = Date.now, lost = [], n = vis().length;
         for (let i = 0; i < n; i++) {
           const b = vis()[i], name = b.textContent.trim(); b.focus();
           Date.now = () => real() + (i + 1) * 7 * 60000; document.dispatchEvent(new Event('visibilitychange')); await new Promise(r => setTimeout(r, 150));
