@@ -2773,18 +2773,26 @@
   stage.addEventListener('wheel', ev => { if (!cur) return; ev.preventDefault(); zoomAt(z.s * Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.012 : 0.004)), ev.clientX, ev.clientY); }, { passive: false });
   let lastType = 'mouse';
   stage.addEventListener('dblclick', ev => { if (lastType !== 'touch') zoomAt(z.s > 1.01 ? 1 : 2.5, ev.clientX, ev.clientY); });
+  // Two fingers zoom about the point between them and carry the picture as they move: the spot under the fingers at
+  // the start stays under them (worked out from where the pinch began, so nothing drifts). Lifting one finger, the
+  // other carries on moving the zoomed picture.
   const ptrs = new Map(); let pinch = null, drag = null, swipe = null, lastTap = null;
+  const mid = (a, b) => { const r = stage.getBoundingClientRect(); return { x: (a.x + b.x) / 2 - (r.left + r.width / 2), y: (a.y + b.y) / 2 - (r.top + r.height / 2) }; };
   stage.addEventListener('pointerdown', ev => {
     lastType = ev.pointerType;
     if (ev.target.closest('.lb-nav')) return;
     stage.setPointerCapture(ev.pointerId); ptrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-    if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: z.s }; drag = swipe = null; }
+    if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: z.s, x: z.x, y: z.y, m: mid(a, b) }; drag = swipe = null; }
     else if (z.s > 1.01) { drag = { x: ev.clientX - z.x, y: ev.clientY - z.y }; stage.classList.add('dragging'); }
     else swipe = { x: ev.clientX, y: ev.clientY, t: performance.now() };
   });
   stage.addEventListener('pointermove', ev => {
     if (!ptrs.has(ev.pointerId)) return; ptrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-    if (pinch && ptrs.size === 2) { const [a, b] = [...ptrs.values()]; zoomAt(pinch.s * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d, (a.x + b.x) / 2, (a.y + b.y) / 2); }
+    if (pinch && ptrs.size === 2) {
+      const [a, b] = [...ptrs.values()], m = mid(a, b), s = Math.min(5, Math.max(1, pinch.s * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d));
+      z = s === 1 ? { s, x: 0, y: 0 } : { s, x: m.x - s * (pinch.m.x - pinch.x) / pinch.s, y: m.y - s * (pinch.m.y - pinch.y) / pinch.s };
+      clampPan(); apply();
+    }
     else if (drag) { z.x = ev.clientX - drag.x; z.y = ev.clientY - drag.y; clampPan(); apply(); }
   });
   const up = ev => {
@@ -2798,6 +2806,7 @@
         else lastTap = { t: now, x: ev.clientX, y: ev.clientY };
       }
     }
+    if (pinch && ptrs.size === 1 && z.s > 1.01) { const [p] = [...ptrs.values()]; drag = { x: p.x - z.x, y: p.y - z.y }; stage.classList.add('dragging'); }
     if (ptrs.size < 2) pinch = null; if (!ptrs.size) { drag = null; swipe = null; stage.classList.remove('dragging'); }
   };
   stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
