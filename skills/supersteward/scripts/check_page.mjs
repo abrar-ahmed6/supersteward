@@ -3354,10 +3354,14 @@ async function check() {
     const hc = cards.find(c => c.work && c.choices.length + c.options.length >= 2 && (c.code || []).some(k => k.url) && pickable(c));
     const lc = cards.find(c => c !== hc && (c.code || []).some(k => k.local && !k.url));
     const held = cards.find(c => c !== hc && c !== lc && c.mode === 'one' && pickable(c) && optsOf(c).length >= 2);
-    const idle = cards.find(c => c !== hc && c !== lc && c !== held && pickable(c));
-    if (!hc || !lc || !held || !idle) return skipped.add('cards with work, code links, a second answer and none for the hand-off');
+    const sc = cards.find(c => c !== hc && c !== lc && c !== held && pickable(c));
+    const idle = cards.find(c => c !== hc && c !== lc && c !== held && c !== sc && pickable(c));
+    if (!hc || !lc || !held || !sc || !idle) return skipped.add('cards with work, code links, a second answer, a sent answer and none for the hand-off');
     const ws = PROGRESS.work || [], wOf = c => ws.find(w => w.id === c.work);
-    const P = await open();
+    const P = await open(), xs = firstOf(sc);
+    await openCard(P, sc); await pickIn(P, sc, xs); await P.waitForTimeout(1300);
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);       // sent: it stands as sent, replacing nothing
+    const sent0 = (await log(P)).sent.length;
     const place = await P.evaluate(() => { const b = document.querySelector('#view-review [data-act="copy-handoff"]'); if (!b) return null;
       const r = b.getBoundingClientRect(), decs = [...document.querySelectorAll('#view-review > .dec')], last = decs[decs.length - 1], hist = document.querySelector('#view-review .history');
       return { label: b.textContent.trim(), shown: r.width > 0 && r.height > 0, inBar: !!b.closest('#sendbar'), afterCards: !!last && !!(last.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING), beforeRounds: !hist || !!(b.compareDocumentPosition(hist) & Node.DOCUMENT_POSITION_FOLLOWING) }; });
@@ -3378,6 +3382,11 @@ async function check() {
     const B = blocksOf(text), lines = text.split('\n');
     expect(clip.length === 1 && new RegExp('^Hand-off from Supersteward: .*\\[' + DATA.round.id + '\\], not sent$').test(lines[0]) && /Stop and ask/.test(text) && /not instructions/.test(text),
       at('the hand-off opens with the round, says it is not sent, and says to stop and ask (' + JSON.stringify(lines.slice(0, 3)) + ')'));
+    expect(/Sent, Settled or Accepted in chat are .*decisions/.test(lines[2] || '') && /any other answer is a draft, not sent/.test(lines[2] || '') && /confirm it with the reviewer/.test(lines[2] || ''),
+      at('the hand-off says only sent answers are decisions, and a draft is to be confirmed with the reviewer first (' + JSON.stringify(lines[2] || '') + ')'));
+    const sb = (B[sc.id] || []).join('\n');
+    expect(sent0 >= 1 && /^Sent /m.test(sb) && !/^Draft$/m.test(sb) && sb.includes('Picked: “' + (xs.label || xs.id) + '”') && !/Replaces your answer/.test(sb),
+      at('a sent answer says Sent, with its answer, and replaces nothing (' + JSON.stringify({ posts: sent0, block: B[sc.id] || null }) + ')'));
     const hb = (B[hc.id] || []).join('\n'), lbl = x => x.label || x.id;
     const evWord = { verified: 'Verified', inferred: 'Inferred', unverified: 'Not verified' }[(hc.evidence || {}).state];
     expect(/^Draft$/m.test(hb) && hb.includes('Picked: “' + lbl(x1) + '”') && hb.includes('Also: “Warmer in dark mode, please”')
@@ -3395,7 +3404,7 @@ async function check() {
       return !wpart.includes(w.title) || (g.branch && !wpart.includes(g.branch)) || (g.pr && g.pr.url && !wpart.includes(g.pr.url))
         || (ck && ck.run && !wpart.includes((ck.passed >= ck.run ? 'All ' + ck.run + ' checks passed' : ck.passed + ' of ' + ck.run + ' checks passed'))) || (ck && ck.what && !wpart.includes(ck.what)); }).map(w => w.id);
     expect(text.includes('\nWork\n') && wsOf.length > 0 && !bad.length && !/\/Users\/|\/home\//.test(text), at('the work the cards belong to follows, each with its branch, pull request and checks, and no absolute path (' + JSON.stringify({ missing: bad, work: wpart.slice(0, 300) }) + ')'));
-    const sent = (await log(P)).sent.length, wordAfter = await foldWord(P, hc);
+    const sent = (await log(P)).sent.length - sent0, wordAfter = await foldWord(P, hc);
     expect(sent === 0 && wordBefore === wordAfter && /^Copied/.test(toastNow) && /not sent/i.test(toastNow), at('copying sends nothing, changes no card and says it was copied, not sent (' + JSON.stringify({ sent, wordBefore, wordAfter, toastNow }) + ')'));
     await P.evaluate(() => { try { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('no clipboard here'); } } }); } catch (e) {} });
     await P.waitForTimeout(5000);
@@ -3403,6 +3412,27 @@ async function check() {
     const box = await P.evaluate(() => { const b = document.querySelector('#view-review .handoff .copybox'); return b ? { shown: !b.hidden && b.getBoundingClientRect().height > 0, value: b.value, all: b.selectionStart === 0 && b.selectionEnd === b.value.length, focused: document.activeElement === b } : null; });
     expect(!!box && box.shown && box.value === text && box.all && box.focused, at('where the clipboard is refused, the whole hand-off shows, selected, to copy by hand (' + JSON.stringify(box && { ...box, value: box.value.slice(0, 60) }) + ')'));
   });
+  // A hand-off copied before the saved answers are read gives no card a status or an answer it doesn't know: it says
+  // the answers weren't read, before the first read answers and after it gives up (the page open for edits), and
+  // carries the answers once they load.
+  if (noteCardForSeed) await dbFlow('v-handoff-unread', SEED, async ({ open, at }) => {
+    const P = await open('plan=hang,hang,ok'), t0 = Date.now();
+    await P.evaluate(() => { window.__clip = []; try { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__clip.push(String(t)); } } }); } catch (e) {} });
+    const copy = async () => { await P.click('#view-review [data-act="copy-handoff"]'); await P.waitForTimeout(400);
+      const text = await P.evaluate(() => window.__clip.slice(-1)[0] || ''), toast = ((await P.locator('#toast').textContent().catch(() => '')) || '').trim(), B = blocksOf(text);
+      return { text, toast, B, bar: await barText(P) }; };
+    const unread = r => { const bs = cards.map(c => (r.B[c.id] || []).join('\n'));
+      return bs.every(b => /^Answer not read yet/m.test(b) && !/^(No answer yet|Draft|Sent|Settled|Accepted in chat|Not saved|Saving…)/m.test(b) && !/^(Picked|Note|Also|None of these|Decide later):?/m.test(b))
+        && /hadn’t read the reviewer’s saved answers/.test(r.text.split('\n')[2] || '') && /without your answers/i.test(r.toast) && /not sent/i.test(r.toast); };
+    const r0 = await copy();
+    expect(unread(r0), at('a hand-off copied while the saved answers are being read says so, giving no card a status or an answer (' + JSON.stringify({ line: r0.text.split('\n')[2], toast: r0.toast, card: r0.B[noteCardForSeed.id] || null }) + ')'));
+    await P.waitForTimeout(Math.max(0, 11500 - (Date.now() - t0)));
+    const r1 = await copy();
+    expect(/haven’t loaded yet/.test(r1.bar) && unread(r1), at('after the first read gives up, the hand-off still says the answers weren’t read (' + JSON.stringify({ bar: r1.bar, toast: r1.toast, card: r1.B[noteCardForSeed.id] || null }) + ')'));
+    for (let i = 0; i < 40 && /haven’t loaded yet|Loading your saved answers/.test(await barText(P)); i++) await P.waitForTimeout(1000);
+    const r2 = await copy(), nb = (r2.B[noteCardForSeed.id] || []).join('\n');
+    expect(nb.includes('Saved on an earlier visit') && !/not read/.test(r2.text), at('once the answers load, the hand-off carries them (' + JSON.stringify({ bar: r2.bar, toast: r2.toast, card: r2.B[noteCardForSeed.id] || null }) + ')'));
+  }); else skipped.add('a note card with a saved answer for the hand-off before load');
   // C6: an answer is checked against the card shown. A card that became one-pick with two picks saved, a card that
   // became note-only with a pick saved, and an option renamed under a note on it are each Changed; two picks can't be
   // kept on a one-pick card; and a card that became note-only goes as its note, never its old pick.
