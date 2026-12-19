@@ -3167,11 +3167,11 @@
   // A commit's id as people say it: seven characters. A run named in words stays in words.
   const shortRev = r => { const t = String(r ?? '').trim(); return /^[0-9a-f]{8,40}$/i.test(t) ? t.slice(0, 7) : t; };
   // The branch's latest commit, for Details: its short id, Copy (the whole id), and how long ago it was made.
-  const commitRow = g => {
+  const commitRow = (g, id) => {
     const sha = typeof g.head === 'string' && /^[0-9a-f]{7,40}$/i.test(g.head.trim()) ? g.head.trim() : '', t = when(g.lastCommit);
     if (!sha) return '';
     return '<span class="ln sha"><code>' + esc(sha.slice(0, 7)) + '</code><button type="button" class="btn ghost small" data-act="copy-commit" data-sha="' + esc(sha) + '" aria-label="Copy the commit id">Copy</button></span>'
-      + (t ? '<span class="ln">' + esc('Committed ' + ago(t)) + '</span>' : '');
+      + (t ? '<span class="ln">' + stamp(t, 'Committed ', ago(t), 'cm:' + id) + '</span>' : '');
   };
   // Copy puts the whole id on the clipboard; where the clipboard is refused, the whole id is shown selected instead.
   const copyCommit = async b => {
@@ -3232,7 +3232,7 @@
     if (who.name) props.push([KIND_ICON[who.kind] || 'user', 'Agent', '<code>' + esc(who.name) + '</code>']);
     if (x.model || x.effort) props.push(['cpu', 'Model', esc([prettyModel(x.model), x.effort ? x.effort + ' effort' : ''].filter(Boolean).join(', '))]);
     if (g.branch) props.push(['branch', 'Branch', '<code>' + esc(g.branch) + '</code>']);
-    const cm = g.branch ? commitRow(g) : '';
+    const cm = g.branch ? commitRow(g, x.id) : '';
     if (cm) props.push(['commit', 'Commit', cm]);
     const facts = gitFacts(g);
     if (facts.length) props.push(['merge', 'Git', facts.map(([t, h]) => '<span class="ln"' + (t ? ' data-tone="' + t + '"' : '') + '>' + h + '</span>').join('')]);

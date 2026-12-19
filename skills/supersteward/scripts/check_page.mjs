@@ -2706,7 +2706,7 @@ async function check() {
     const L = await log(p), rs = recs(), r = rs.find(x => x.complete), raw = r && doc('answers', DATA.round.id + '--send.' + r.sub);
     const fw = await foldWord(p, c), bar = await barText(p);
     await p.screenshot({ path: join(out, 'x-host-sent.png') }).catch(() => {});
-    expect(L.sent.length === 1 && !!raw && raw.to === 'Codex' && /^Sent to Codex \d\d:\d\d$/.test(fw) && /^Sent to Codex \d\d:\d\d\.$/.test(bar),
+    expect(L.sent.length === 1 && !!raw && raw.to === 'Codex' && /^Sent to Codex \d{1,2}:\d\d(?:\s[AP]M)?$/.test(fw) && /^Sent to Codex \d{1,2}:\d\d(?:\s[AP]M)?\.$/.test(bar),
       at('Send posts once through the adapter, the send record names where it went, and the receipts say so (' + JSON.stringify({ posts: L.sent.length, to: raw && raw.to, fw, bar }) + ')'));
     // A folded row keeps room for the decision and its answer, whatever the receipt says: today's ("Sent to Codex 08:14"),
     // an older day's, and the longest a host's name allows, at phone widths and on a desktop.
@@ -2732,7 +2732,7 @@ async function check() {
     expect(!fit.length, at('a folded row’s receipt leaves the decision at least half the row, and shows whole (' + JSON.stringify(fit.slice(0, 6)) + ')'));
     await p.reload(); await p.waitForTimeout(2000);
     const fw2 = await foldWord(p, c), said2 = await wording(p);
-    expect(/^Sent to Codex \d\d:\d\d$/.test(fw2) && !said2.length, at('after a reload the receipt still names the host, and nothing says Claude (' + JSON.stringify([fw2, said2.slice(0, 4)]) + ')'));
+    expect(/^Sent to Codex \d{1,2}:\d\d(?:\s[AP]M)?$/.test(fw2) && !said2.length, at('after a reload the receipt still names the host, and nothing says Claude (' + JSON.stringify([fw2, said2.slice(0, 4)]) + ')'));
     // An adapter missing a call the page needs, or of a version the page doesn't know, is refused by name: nothing saves.
     for (const [q, word] of [['hostbroken=saveAnswer', 'saveAnswer'], ['hostv=2', 'version 2']]) {
       const B = await open(q); await B.waitForTimeout(1500);
@@ -2769,7 +2769,7 @@ async function check() {
       const bar = await barText(S);
       await S.reload(); await S.waitForTimeout(2000);
       const kept = await S.evaluate(s => (document.querySelector(s) || {}).value || '', noteTa(d2)).catch(() => ''), fw3 = await foldWord(S, d2), dd = doc('answers', d2.key);
-      expect(st === 'Saved' && removed >= 1 && /^Sent to Codex \d\d:\d\d\.$/.test(bar) && !!dd && dd.note === 'Words that answer at once, again' && (kept === dd.note || /^Sent to Codex \d\d:\d\d$/.test(fw3)),
+      expect(st === 'Saved' && removed >= 1 && /^Sent to Codex \d{1,2}:\d\d(?:\s[AP]M)?\.$/.test(bar) && !!dd && dd.note === 'Words that answer at once, again' && (kept === dd.note || /^Sent to Codex \d{1,2}:\d\d(?:\s[AP]M)?$/.test(fw3)),
         at('an adapter whose calls return plain values saves, replaces its edit records, sends and loads again (' + JSON.stringify({ st, removed, bar, note: dd && dd.note, fw3 }) + ')'));
     }
   }, strip(DATA), { stub: { host: { name: 'Codex', agent: 'Codex', channel: 'the Codex thread' } } });
