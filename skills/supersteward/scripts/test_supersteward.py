@@ -3172,7 +3172,16 @@ class CheckPageOnly(unittest.TestCase):
         m = re.search(r"const OPT_IN = new Set\(\[([^\]]*)\]\);", src)
         self.assertTrue(m, 'no OPT_IN set in check_page.mjs')
         self.assertIn("'x-faults'", m.group(1))
-        self.assertIn("const runFlow = name => ONLY.length ? ONLY.includes(name) : !OPT_IN.has(name);", src)
+        # runFlow decides, and it alone notes each opt-in flow it held back; the closing line names those, never a
+        # list of its own (one that drifted from OPT_IN, or kept naming a flow nothing held back, would mislead).
+        m = re.search(r"const runFlow = name => \{(.*?)\};\n", src, re.S)
+        self.assertTrue(m, 'runFlow is not the one place opt-in flows are held back')
+        self.assertIn("if (ONLY.length) return ONLY.includes(name);", m.group(1))
+        self.assertIn("if (OPT_IN.has(name)) { heldBack.add(name); return false; }", m.group(1))
+        self.assertIn("if (heldBack.size) console.log('Opt-in, not run: ' + [...heldBack].join(', ')", src)
+        self.assertNotRegex(src, r"console\.log\('Opt-in, not run: [a-z]", 'the closing line names a flow by hand')
+        dbf = re.search(r"const dbFlow = async \(name[^\n]*\n\s*(.*)\n", src)
+        self.assertTrue(dbf and dbf.group(1).strip() == 'if (!runFlow(name)) return;', 'dbFlow asks runFlow first')
         self.assertRegex(src, r"await dbFlow\('x-faults',")
         code, out = self.run_only('x-faults,doesnt-exist')
         self.assertEqual(code, 2, out)

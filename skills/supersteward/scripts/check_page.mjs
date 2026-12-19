@@ -3795,26 +3795,37 @@ async function check() {
         const r = motionFaults(await P.evaluate(() => window.__mf.stop()));
         return ok ? r : null;
       };
-      // The four faults, planted on probes fixed to the page (scrolling can't move them), must each be caught.
+      // The four faults, planted on probes fixed to the page (scrolling can't move them), must each be caught, each by
+      // its own rule: a flicker both ways (leaving its place, and vanishing, alone and under an unrelated running
+      // animation), each apart from the hole so the hole can't stand in for it. A box that pops back in with its own
+      // entrance (as a glyph changing state does) is no flicker.
       const planted = await film(() => P.evaluate(() => new Promise(done => {
-        const mk = (id, top) => { const d = document.createElement('div'); d.id = id; d.style.cssText = `position:fixed;left:20px;top:${top}px;width:40px;height:20px;background:#c33;z-index:99`; document.body.appendChild(d); return d; };
+        const mk = (id, top, into = document.body) => { const d = document.createElement('div'); d.id = id; d.style.cssText = `position:fixed;left:20px;top:${top}px;width:40px;height:20px;background:#c33;z-index:99`; into.appendChild(d); return d; };
         const go = mk('mf-stutter', 60), settle = mk('mf-settle', 100), still = mk('mf-flicker', 140), raf = () => new Promise(r => requestAnimationFrame(() => r()));
+        const blink = mk('mf-blink', 180), calm = mk('mf-calm', 220), under = mk('mf-blink-under', 222, calm), pop = mk('mf-pop', 260), wait = ms => new Promise(r => setTimeout(r, ms));
+        calm.style.width = '60px'; calm.style.height = '30px'; calm.style.background = '#3c3';
+        calm.animate([{ backgroundColor: '#3c3' }, { backgroundColor: '#3c4' }], { duration: 5000 });             // runs, moving and fading nothing
         go.style.transition = 'transform .5s linear'; settle.style.transition = 'transform .15s linear';
         (async () => {
           await raf(); await raf();
           go.getBoundingClientRect(); go.style.transform = 'translateX(200px)';
           settle.getBoundingClientRect(); settle.style.transform = 'translateX(40px)';
-          await new Promise(r => setTimeout(r, 200)); go.style.left = '60px';                              // a leap mid-move
-          await new Promise(r => setTimeout(r, 150)); settle.style.transition = 'none'; settle.style.transform = 'translateX(41px)';   // a hop after rest
-          await new Promise(r => setTimeout(r, 150)); still.style.top = '160px'; await raf(); still.style.top = '140px';             // a flicker
-          await new Promise(r => setTimeout(r, 150)); document.documentElement.style.visibility = 'hidden'; await raf(); await raf(); await raf();
+          await wait(200); go.style.left = '60px';                                                           // a leap mid-move
+          await wait(150); settle.style.transition = 'none'; settle.style.transform = 'translateX(41px)';      // a hop after rest
+          await wait(150); still.style.top = '160px'; await raf(); still.style.top = '140px';                 // a flicker: leaves its place
+          await wait(150); blink.style.visibility = 'hidden'; await raf(); blink.style.visibility = '';         // a flicker: vanishes
+          await wait(150); under.style.visibility = 'hidden'; await raf(); under.style.visibility = '';        // the same, under a running animation
+          await wait(150); pop.style.visibility = 'hidden'; await raf(); pop.style.visibility = '';            // an entrance, not a flicker
+          pop.animate([{ opacity: 0, transform: 'scale(.55)' }, { opacity: 1, transform: 'none' }], { duration: 160 });
+          await wait(300); blink.remove(); calm.remove(); pop.remove();
+          await wait(150); document.documentElement.style.visibility = 'hidden'; await raf(); await raf(); await raf();
           document.documentElement.style.visibility = '';                                                    // a hole
-          await new Promise(r => setTimeout(r, 300)); go.remove(); settle.remove(); still.remove(); done();
+          await wait(300); go.remove(); settle.remove(); still.remove(); done();
         })();
       })));
-      const kinds = ['stutter: #mf-stutter', 'settle hop: #mf-settle', 'flicker: #mf-flicker', 'hole: '];
-      const missed = kinds.filter(k => !planted.faults.some(l => l.startsWith(k)));
-      expect(!planted.why.length && !missed.length, at(w + ': each planted fault is caught (' + (planted.why.length ? 'could not judge: ' + planted.why.join(', ') : 'missed: ' + J(missed) + ', found: ' + J(planted.faults)) + ')'));
+      const kinds = ['stutter: #mf-stutter', 'settle hop: #mf-settle', 'flicker: #mf-flicker left its place', 'flicker: #mf-blink vanished', 'flicker: #mf-blink-under vanished', 'hole: '];
+      const missed = kinds.filter(k => !planted.faults.some(l => l.startsWith(k))), wrong = planted.faults.filter(l => /#mf-(pop|calm)\b/.test(l));
+      expect(!planted.why.length && !missed.length && !wrong.length, at(w + ': each planted fault is caught, and the planted entrance is not (' + (planted.why.length ? 'could not judge: ' + planted.why.join(', ') : 'missed: ' + J(missed) + ', wrongly caught: ' + J(wrong) + ', found: ' + J(planted.faults).slice(0, 1500)) + ')'));
       // The page's own transitions, one step at a time, each target in view first so nothing scrolls while filmed.
       const steps = [], show = async s => { const l = P.locator(s + ':visible').first(); if (!(await l.count())) return null; await l.scrollIntoViewIfNeeded(); return l; };
       const step = async (what, act) => { const r = await film(act); if (!r) skipped.add('a control for “' + what + '” to film'); else steps.push([what, r]); };
