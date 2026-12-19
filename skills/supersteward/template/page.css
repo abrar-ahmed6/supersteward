@@ -235,11 +235,11 @@ svg.i.out{width:12px;height:12px;stroke-width:3;opacity:.7}
 .btn.opt[aria-checked=true],.btn.opt[aria-pressed=true]{background:var(--sel-tint);color:var(--accent-ink);box-shadow:inset 0 0 0 2px var(--sel)}
 .opt > .key{min-width:24px;height:24px}
 .opt > .key.gk{background:none}
-.opt > .l{padding-top:1px}
+.opt > .l{min-width:0;padding-top:1px;overflow-wrap:anywhere}
 .opt .d{display:block;color:var(--ink-2);font-size:13px;line-height:18px;font-weight:400}
 @media (pointer:coarse){.btn.opt{padding:10px 12px 10px 10px;border-radius:var(--r-field)}}
 /* Chosen: a tick and the word Selected at the row's end (0.7), so the fill is never the only sign. */
-.btn.opt .sel-w{display:none;align-items:center;gap:4px;margin-left:auto;padding-left:8px;font-size:13px;line-height:22px;font-weight:500;white-space:nowrap}
+.btn.opt .sel-w{flex:none;display:none;align-items:center;gap:4px;margin-left:auto;padding-left:8px;font-size:13px;line-height:22px;font-weight:500;white-space:nowrap}
 .btn.opt .sel-w > svg{width:16px;height:16px}
 .btn.opt[aria-checked=true] .sel-w{display:inline-flex}
 
@@ -250,7 +250,7 @@ svg.i.out{width:12px;height:12px;stroke-width:3;opacity:.7}
 .dec-body{position:relative;padding-left:var(--gut)}
 .dec h2.title{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);align-items:start;margin-left:calc(-1 * var(--gut));font-size:18px;line-height:26px;font-weight:600;letter-spacing:-.005em}
 .dec h2.title > .g{justify-self:center;width:20px;height:26px;stroke-width:1.2}
-.dec h2.title .tt{max-width:68ch;text-wrap:balance}
+.dec h2.title .tt{max-width:68ch;text-wrap:balance;overflow-wrap:anywhere}
 .dec h2.title:focus{outline:0}
 .dec h2.title:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
 /* Fold: on an open card that has its answer, where its folded row's chevron sits, turned up. */
@@ -261,7 +261,7 @@ svg.i.out{width:12px;height:12px;stroke-width:3;opacity:.7}
 @media (pointer:coarse){.fold-up{top:-9px;right:-16px;width:44px;height:44px}:has(> .fold-up:not([hidden])) > :is(h2.title,.w-top){padding-right:32px}}
 .from{display:flex;align-items:flex-start;gap:6px;max-width:68ch;margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
 .from > .i{width:14px;height:18px;stroke-width:2.57;color:var(--ink-3)}
-.earlier{margin:4px 0 0;padding:0;list-style:none}
+.earlier{margin:4px 0 0;padding:0;list-style:none;overflow-wrap:anywhere}
 .earlier > .from{margin-top:4px}
 .earlier b{font-weight:500;color:var(--ink-2)}
 .earlier .said{white-space:pre-line}
@@ -281,15 +281,16 @@ svg.i.out{width:12px;height:12px;stroke-width:3;opacity:.7}
 .conflict .row .btn{max-width:100%;white-space:normal;text-align:left;height:auto;min-height:32px}
 :is(.changed,.conflict) .btn:not(.ghost){background:var(--raised);box-shadow:inset 0 0 0 1px var(--line)}
 :is(.changed,.conflict) .btn:not(.ghost):hover{background:var(--fill-2)}
-/* Folded once answered: the glyph, the decision (two lines at most) and the answer, where it stands, a chevron. */
+/* Folded once answered: the glyph, the decision and the answer, each whole (they wrap, never cut short), where it
+   stands, a chevron. */
 .dec[data-folded]{padding:4px 0}
 .dec[data-folded]:first-child{padding-top:0}
 .fold button{display:grid;grid-template-columns:var(--col) minmax(0,1fr) fit-content(40%) 12px;column-gap:var(--gap);align-items:start;width:calc(100% + 16px);min-height:48px;margin:0 -8px;padding:8px;border:0;border-radius:var(--r);background:transparent;color:var(--ink);font-size:15px;line-height:22px;font-weight:400;text-align:left;transition:background-color .1s var(--ease)}
 .fold button:hover{background:var(--fill)}
 .fold button > .g{height:22px}
 .fold-l{display:flex;flex-direction:column;min-width:0}
-.fold-t{display:-webkit-box;overflow:hidden;font-weight:500;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-.fold-a{display:block;overflow:hidden;color:var(--ink-2);font-size:13px;line-height:18px;text-overflow:ellipsis;white-space:nowrap}
+.fold-t{font-weight:500;overflow-wrap:anywhere}
+.fold-a{display:block;color:var(--ink-2);font-size:13px;line-height:18px;overflow-wrap:anywhere}
 .fold-a:empty{display:none}
 /* Whether what the answer set going ran: Claude's record, under the answer, in words; a tone only beside them. */
 .fold-n{display:block;color:var(--ink-3);font-size:13px;line-height:18px}
@@ -323,7 +324,7 @@ svg.i.out{width:12px;height:12px;stroke-width:3;opacity:.7}
   :is(.fold button,.round > summary) > .chev{grid-column:3;grid-row:1}
 }
 .r-cards{margin:0;padding:0 0 8px calc(var(--col) + var(--gap));list-style:none}
-.r-cards li{display:flex;flex-wrap:wrap;column-gap:8px;padding:4px 0;font-size:13px;line-height:18px}
+.r-cards li{display:flex;flex-wrap:wrap;column-gap:8px;padding:4px 0;font-size:13px;line-height:18px;overflow-wrap:anywhere}
 .r-t{color:var(--ink)}
 .r-a{color:var(--ink-2)}
 /* New since you looked: a small accent badge after a title. */
@@ -368,9 +369,11 @@ svg.i.out{width:12px;height:12px;stroke-width:3;opacity:.7}
 .tick{position:absolute;right:3px;top:3px;display:grid;place-items:center;width:16px;height:16px;border-radius:50%;background:var(--sel);color:#fff;box-shadow:0 0 0 2px var(--page);opacity:0;transform:scale(.85);transition:opacity .15s var(--ease),transform .15s var(--ease)}
 .tick svg{width:10px;height:10px;stroke-width:3.5}
 .tile[data-picked] .tick{opacity:1;transform:none}
-/* A caption: the option's letter, then its label. Claude's mark stays in Claude's box, so the options look alike (T7). */
+/* A caption: the option's letter, then its whole label, wrapping beside the letter (its first line level with it).
+   Claude's mark stays in Claude's box, so the options look alike (T7). */
 .cap{display:flex;align-items:center;gap:8px;min-width:0;min-height:20px;font-size:13px;line-height:18px;font-weight:500}
-.cap .label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cap > .key{align-self:flex-start}
+.cap .label{min-width:0;padding:1px 0;overflow-wrap:anywhere}
 .tile-foot{display:flex;flex-direction:column;gap:8px;min-width:0}
 .tile .row{display:flex;gap:8px}
 .tile .row [data-act=pick]{flex:1}
@@ -378,7 +381,7 @@ svg.i.out{width:12px;height:12px;stroke-width:3;opacity:.7}
 /* Claude's suggestion: its own quiet box, never picked for the reviewer: the pick, why in Claude's message type, and
    what it rests on. */
 .claude{margin:16px 0 0;padding:12px 16px;border-radius:var(--r-tile);background:var(--fill)}
-.suggest{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);margin:0;color:var(--ink-2);font-size:15px;line-height:22px}
+.suggest{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);margin:0;color:var(--ink-2);font-size:15px;line-height:22px;overflow-wrap:anywhere}
 .suggest > .i{height:22px;color:var(--clay)}
 .suggest b{color:var(--ink);font-weight:600}
 .claude .why{margin:4px 0 0 var(--gut);color:var(--ink);font-size:15px}
@@ -421,14 +424,15 @@ details.more{margin:8px 0 0}
 @media (pointer:coarse){.files summary,.more summary{min-height:44px}}
 .more-body{padding:4px 0 0}
 .code{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0;padding:0;list-style:none}
-.code a,.code span.local{display:inline-flex;align-items:center;gap:6px;max-width:100%;height:32px;padding:0 12px 0 8px;border-radius:var(--r);background:var(--fill-2);color:var(--ink-2);font:13px/18px var(--mono);text-decoration:none}
+.code a,.code span.local{display:inline-flex;align-items:flex-start;gap:6px;max-width:100%;min-height:32px;padding:7px 12px 7px 8px;border-radius:var(--r);background:var(--fill-2);color:var(--ink-2);font:13px/18px var(--mono);text-decoration:none}
 .code a:hover{background:var(--fill-3);color:var(--ink);text-decoration:none}
-.code .p{flex:1 0 12ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.code .p{flex:0 1 auto;min-width:0;overflow-wrap:anywhere}
 .code .l{color:var(--ink-3)}
 .code .i{width:14px;height:14px;stroke-width:2.57}
+.code :is(a,span.local) > svg.i{flex:none;height:18px}
 .code span.local{background:transparent;box-shadow:inset 0 0 0 1px var(--line-soft)}
-.code em{flex:0 1 auto;min-width:0;overflow:hidden;font:13px/18px var(--sans);font-style:normal;color:var(--ink-3);text-overflow:ellipsis;white-space:nowrap}
-@media (pointer:coarse){.code a,.code span.local{height:44px}}
+.code em{flex:0 1 auto;min-width:0;font:13px/18px var(--sans);font-style:normal;color:var(--ink-3);overflow-wrap:anywhere}
+@media (pointer:coarse){.code a,.code span.local{min-height:44px;padding-top:13px;padding-bottom:13px}}
 
 /* ---------- a note: a small composer ---------- */
 .note{margin-top:16px}
@@ -521,7 +525,7 @@ body:has(#sendbar[hidden]) .skip,body:has(#send[hidden]) .skip{display:none}
 .whatgoes{position:absolute;left:0;right:0;bottom:calc(100% + 8px);max-height:min(50vh,360px);overflow:auto;padding:12px 16px;background:var(--pop);border-radius:var(--r-field);box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft)}
 .whatgoes ul{display:flex;flex-direction:column;gap:12px;margin:0;padding:0;list-style:none}
 .whatgoes li{display:flex;flex-direction:column}
-.whatgoes a{align-self:start;color:var(--ink);font-size:15px;line-height:22px;font-weight:500}
+.whatgoes a{align-self:start;color:var(--ink);font-size:15px;line-height:22px;font-weight:500;overflow-wrap:anywhere}
 .whatgoes li > span{color:var(--ink-2);font-size:13px;line-height:18px;overflow-wrap:anywhere;white-space:pre-line}
 .whatgoes li > .now{color:var(--ink)}
 .whatgoes > p{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
@@ -701,7 +705,7 @@ body:has(#sendbar[hidden]) .skip,body:has(#send[hidden]) .skip{display:none}
 .lb-bottom{position:relative;padding:12px 16px max(16px,env(safe-area-inset-bottom))}
 /* While the viewer is open, the toast sits just above its controls, over the picture's foot, never over a control. */
 .lb .toast{position:absolute;bottom:calc(100% + 8px)}
-.lb-title{display:flex;flex-direction:column;color:rgba(255,255,255,.6);font-size:13px;line-height:18px}
+.lb-title{display:flex;flex-direction:column;min-width:0;color:rgba(255,255,255,.6);font-size:13px;line-height:18px;overflow-wrap:anywhere}
 .lb-title b{color:#fff;font-size:15px;line-height:22px;font-weight:500}
 .lb-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-width:40px;height:40px;padding:0 12px;border:0;border-radius:var(--r);background:rgba(255,255,255,.1);color:#fff;font-size:14px;line-height:20px;font-weight:500;transition:background-color .1s var(--ease)}
 .lb-btn .i,.lb-btn .g{width:16px;height:16px}
@@ -732,8 +736,8 @@ body:has(#sendbar[hidden]) .skip,body:has(#send[hidden]) .skip{display:none}
 .lb-hint{color:rgba(255,255,255,.5);font-size:13px;line-height:18px}
 @media (pointer:coarse){.lb-hint .keys{display:none}}
 
-/* ---------- the rail: on a wide window, every decision in a column of its own, its glyph and title; the one in view
-   marked. It stays in view as the page scrolls; Send and messages centre on the decisions beside it. ---------- */
+/* ---------- the rail: on a wide window, every decision in a column of its own, its glyph and its whole title; the one
+   in view marked. It stays in view as the page scrolls; Send and messages centre on the decisions beside it. ---------- */
 .rail{display:none}
 @media (min-width:1100px){
   body[data-view=review] .wrap:has(> .rail:not([hidden])){display:grid;grid-template-columns:200px minmax(0,1fr);column-gap:48px;max-width:1064px}
@@ -747,7 +751,7 @@ body:has(#sendbar[hidden]) .skip,body:has(#send[hidden]) .skip{display:none}
 .rail a:hover{background:var(--fill);color:var(--ink)}
 .rail a[aria-current]{background:var(--fill-2);color:var(--ink);font-weight:500}
 .rail a > .g{height:18px}
-.rail a > span{display:-webkit-box;overflow:hidden;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.rail a > span{min-width:0;overflow-wrap:anywhere}
 
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 /* High contrast (0.7). Forced colours (Windows) drop fills, tints and shadows, so what they drew gets a system-colour
