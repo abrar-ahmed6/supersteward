@@ -533,6 +533,10 @@ async function check() {
   const brokenImages = p => p.evaluate(async () => { const imgs = [...document.images]; imgs.forEach(i => { i.loading = 'eager'; }); await new Promise(r => setTimeout(r, 1200)); return imgs.filter(i => i.complete && i.naturalWidth === 0).map(i => i.getAttribute('src')); });
   const log = p => p.evaluate(() => window.__log);
   const lastWrite = async (p, c, id) => (await log(p)).writes.filter(x => x.c === c && x.id === id).pop();
+  // The latest write of a document once it holds what `ok` looks for, or the latest at all after `ms`: a save waits out its
+  // pause and then the db, which takes longer than a fixed wait when the machine is busy. What the test then asserts of
+  // the write is unchanged.
+  const writeWhen = async (p, c, id, ok, ms = 6000) => { const end = Date.now() + ms; let w; for (;;) { w = await lastWrite(p, c, id); if ((w && ok(w)) || Date.now() > end) return w; await p.waitForTimeout(100); } };
   const sel = c => `#item-${c.key}`;
   const noteBox = c => `${sel(c)} > .dec-body > .note`, noteTa = c => `${noteBox(c)} textarea`;
   const tileSel = (c, o) => `.tile[data-item="${c.key}"][data-opt="${o.id}"]`;
@@ -1150,11 +1154,10 @@ async function check() {
       const vg = async () => (await p.locator(`${sel(oneCard)} [data-act="verdict"] svg.g`).evaluateAll(gs => gs.map(g => g.dataset.s + ':' + g.querySelector('use').getAttribute('href')))).join(' ');
       expect(await vg() === 'none-on:#g-none-on later:#g-later', at('a pressed None of these fills its glyph; Decide later keeps its own (' + await vg() + ')'));
       if (signedIn) {
-        await p.waitForTimeout(1100);
-        const wn = await lastWrite(p, 'answers', oneCard.key);
+        const wn = await writeWhen(p, 'answers', oneCard.key, x => x.data.verdict === 'none');
         expect(wn && wn.data.verdict === 'none' && !wn.data.picks.length, at('None of these saves in the answer record'));
-        await p.click('#toast .toast-act'); await p.waitForTimeout(1100);
-        const wu = await lastWrite(p, 'answers', oneCard.key);
+        await p.click('#toast .toast-act');
+        const wu = await writeWhen(p, 'answers', oneCard.key, x => !x.data.verdict && x.data.picks.join() === o2.id);
         expect(wu && !wu.data.verdict && wu.data.picks.join() === o2.id && await p.locator(`${sel(oneCard)} .tile[data-picked]`).count() === 1 && await vg() === 'none:#g-none later:#g-later', at('Undo brings the pick back, empties the glyph again, and saves it'));
         // Turned off again (pressed a second time), None of these or Decide later gives back the pick it cleared, also
         // after switching from one to the other.
@@ -1162,8 +1165,7 @@ async function check() {
         const picked = () => p.locator(`${sel(oneCard)} .tile[data-picked]`).evaluateAll(ts => ts.map(t => t.dataset.opt).join());
         await none.click(); await none.click(); const back1 = await picked();
         await later.click(); await none.click(); const mid = await picked(); await none.click(); const back2 = await picked();
-        await p.waitForTimeout(1100);
-        const wb = await lastWrite(p, 'answers', oneCard.key);
+        const wb = await writeWhen(p, 'answers', oneCard.key, x => !x.data.verdict && x.data.picks.join() === o2.id && x.data.rev > (wu ? wu.data.rev : 0));
         expect(back1 === o2.id && mid === '' && back2 === o2.id && wb && !wb.data.verdict && wb.data.picks.join() === o2.id,
           at('pressing None of these or Decide later again gives back the pick it cleared, and saves it (' + [back1, mid, back2].join(' / ') + ')'));
       }
@@ -1240,15 +1242,14 @@ async function check() {
         expect((await p.locator(`${noteBox(tidyCard)} .tidy-text`).textContent()) === 'Tidied: ' + raw, at('the rewrite shows under the field'));
         await useBtn.click();
         expect(await p.inputValue(noteTa(tidyCard)) === 'Tidied: ' + raw, at('Use this puts the rewrite in the field'));
-        await p.waitForTimeout(1100);
-        const w = await lastWrite(p, 'answers', tidyCard.key);
+        const w = await writeWhen(p, 'answers', tidyCard.key, x => x.data.note === 'Tidied: ' + raw);
         // N1: the words on screen are the answer. The words a rewrite replaced stay on this device for Undo, never saved.
         expect(w && w.data.note === 'Tidied: ' + raw && !JSON.stringify(w.data).includes('"' + raw), at('N1: the improved note saves alone; the words it replaced are not saved'));
         expect(((await log(p)).samples[0] || '').includes('Invent nothing'), at('Improve sends the fixed instruction with the note'));
         const undo = p.locator(`${noteBox(tidyCard)} [data-act="tidy-undo"]`);
         if (expect(await undo.isVisible().catch(() => false), at('after Use this, “Undo rewrite” shows by the note'))) {
-          await undo.click(); await p.waitForTimeout(1100);
-          const wu = await lastWrite(p, 'answers', tidyCard.key);
+          await undo.click();
+          const wu = await writeWhen(p, 'answers', tidyCard.key, x => x.data.note === raw);
           expect(await p.inputValue(noteTa(tidyCard)) === raw && wu && wu.data.note === raw, at('Undo rewrite puts the reviewer’s words back, and saves them'));
           await p.fill(noteTa(tidyCard), 'Tidied: ' + raw); await p.waitForTimeout(900);
         }
@@ -1277,8 +1278,7 @@ async function check() {
         expect(await p.inputValue(`${dictBox} textarea`) === said, at('a dictated phrase lands in the note'));
         await p.click(`${dictBox} [data-act="tidy"]`);
         await p.locator(`${dictBox} [data-act="tidy-use"]:not([disabled])`).click({ timeout: 4000 });
-        await p.waitForTimeout(1100);
-        const wd = await lastWrite(p, 'answers', dictCard.key);
+        const wd = await writeWhen(p, 'answers', dictCard.key, x => x.data.note === 'Tidied: ' + said);
         expect(wd && wd.data.note === 'Tidied: ' + said && !('spokenNote' in wd.data) && !('rawNote' in wd.data), at('N1: a dictated, improved note saves only its final words'));
         // Dictation into an option's note, corrected by typing: only the correction is kept.
         if (optCard) {
@@ -1288,8 +1288,8 @@ async function check() {
           await p.click(`${ts} .note [data-act="mic"]`); await p.waitForTimeout(80);
           await p.evaluate(t => window.__say(t), misheard); await p.waitForTimeout(80);
           await p.click(`${ts} .note [data-act="mic"]`); await p.waitForTimeout(80);
-          await p.fill(`${ts} .note textarea`, fixed); await p.waitForTimeout(1100);
-          const wo = await lastWrite(p, 'answers', optCard.key);
+          await p.fill(`${ts} .note textarea`, fixed);
+          const wo = await writeWhen(p, 'answers', optCard.key, x => x.data.notes?.[o.id] === fixed);
           expect(wo && wo.data.notes?.[o.id] === fixed && !JSON.stringify(wo.data).includes(misheard), at('N1: an option note corrected by typing saves only the correction'));
         } else skipped.add('option note dictation');
       }
@@ -1305,8 +1305,8 @@ async function check() {
         await p.evaluate(() => { window.__slowSample = false; });
         expect(await p.locator(`${box} .tidy`).isHidden() && (await p.inputValue(`${box} textarea`)).endsWith('and keep the colours'), at('typing while Improve works drops the stale rewrite and keeps the new words'));
         if (pickable(spare)) {
-          await p.click(`${sel(spare)} [data-act="verdict"][data-v="none"]`); await p.waitForTimeout(1100);
-          const ws = await lastWrite(p, 'answers', spare.key);
+          await p.click(`${sel(spare)} [data-act="verdict"][data-v="none"]`);
+          const ws = await writeWhen(p, 'answers', spare.key, x => x.data.verdict === 'none');
           expect(ws && ws.data.verdict === 'none', at('None of these on a card with choices saves'));
         }
       } else skipped.add('spare card for a stale rewrite');
@@ -1316,8 +1316,8 @@ async function check() {
         laterCard = textCard;
         const before = await sendCount(p);
         await openCard(p, textCard);
-        await p.click(`${sel(textCard)} [data-act="verdict"][data-v="later"]`); await p.waitForTimeout(1100);
-        const wl = await lastWrite(p, 'answers', textCard.key);
+        await p.click(`${sel(textCard)} [data-act="verdict"][data-v="later"]`);
+        const wl = await writeWhen(p, 'answers', textCard.key, x => x.data.verdict === 'later');
         expect(wl && wl.data.verdict === 'later' && await sendCount(p) === before, at('Decide later saves, and isn’t counted as an answer to send (' + before + ' before and after)'));
       }
       // S10: “What goes”, a quiet list by the bar, names each card that will go and its answer, before Send.
@@ -1493,8 +1493,8 @@ async function check() {
           if (m3) {
             const d0 = await p.evaluate(k => window.__doc('answers', k), key);
             await p.evaluate(([k, d, add]) => window.__write('answers', k, { ...d, picks: [...d.picks, add], updatedAt: Date.now() }), [key, d0, m3.id]);
-            await p.click(`${tileSel(manyCard, m2)} [data-act="pick"]`); await p.waitForTimeout(1100);
-            const w = await lastWrite(p, 'answers', key);
+            await p.click(`${tileSel(manyCard, m2)} [data-act="pick"]`);
+            const w = await writeWhen(p, 'answers', key, x => x.data.picks.includes(m3.id) && !x.data.picks.includes(m2.id));
             expect(w && w.data.picks.includes(m1.id) && w.data.picks.includes(m3.id) && !w.data.picks.includes(m2.id), at('on a "many" card, a pick another tab added and one taken back here both hold (' + JSON.stringify(w && w.data.picks) + ')'));
           }
         }
@@ -2278,8 +2278,8 @@ async function check() {
     const c = cards.find(c => c.mode === 'one' && !c.choices.length && c.options.length >= 2 && c.pick);
     if (!c) return skipped.add('card with Claude’s pick for Changed since you answered');
     const need = async () => +(((await p.locator('#summary li').first().textContent()) || '').match(/^(\d+) decisions? needs? you/) || [0, 0])[1];
-    await pickIn(p, c, c.options[0]); await p.waitForTimeout(1100);
-    const n0 = await need(), w = await lastWrite(p, 'answers', c.key);
+    await pickIn(p, c, c.options[0]);
+    const w = await writeWhen(p, 'answers', c.key, x => !!x.data.seen), n0 = await need();
     expect(!!w && !!w.data.seen && w.data.seen.sig === c.sig, at('an answer keeps the signature of the card it answered'));
     const data = JSON.parse(JSON.stringify(DATA)), d = data.cards.find(x => x.key === c.key);
     d.options.push({ ...d.options[0], id: 'added', label: 'Added option' });
@@ -2289,8 +2289,8 @@ async function check() {
     const fs = await p.locator(`${sel(c)} .fold-s`).textContent().catch(() => ''), notice = await p.locator(`${sel(c)} .changed`).textContent().catch(() => '');
     expect(!(await folded(p, c)) && fs === 'Changed since you answered' && notice.includes('Option “Added option” added') && notice.includes('Claude’s pick changed from “' + (was.label || was.id) + '” to “' + (now.label || now.id) + '”') && await need() === n0 + 1,
       at('Changed since you answered: the card opens, says what changed, and counts as needing you (' + JSON.stringify([fs, notice]) + ')'));
-    await p.click(`${sel(c)} [data-act="keep"]`).catch(() => {}); await p.waitForTimeout(1100);
-    const w2 = await lastWrite(p, 'answers', c.key);
+    await p.click(`${sel(c)} [data-act="keep"]`).catch(() => {});
+    const w2 = await writeWhen(p, 'answers', c.key, x => x.data.kept === true);
     expect(!!w2 && w2.data.kept === true && w2.data.seen && w2.data.seen.sig === 'changed-sig' && !(await p.locator(`${sel(c)} .changed`).isVisible().catch(() => false)) && await need() === n0, at('Keep my answer clears the mark and saves the answer against the card as it is now'));
   });
   // ----- 0.6 round 2: flows on the db and comments this check's server holds -----
