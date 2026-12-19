@@ -29,6 +29,9 @@
 - **Toasts wait until they can be read.** Toasts wait while the page is hidden or while your pointer or focus is on them, then have the rest of their time; one that comes while the page is hidden starts its time when the page shows.
 - **Times in your own clock.** Times are in the reviewer's own clock (12- or 24-hour) and time zone everywhere, Sent times included; each carries its exact date, time and zone on hover, and one that stands alone shows it on a tap. Relative times update as soon as the page is looked at again, and the header says "Not updated since Dec 4", with the clock in amber, once the figures are over a day old.
 - **Live Work changes are said once.** Live Work changes are said once to screen readers: one line naming what is new, done and updated, never tokens or minutes alone or the record the page opens with.
+- **The tabs stay in reach.** Review, Work and Insights stay at the top as the page scrolls, over a band of the page's colour that fades in with a hairline and soft shadow once they stick (no fade under Reduce Motion). Whatever the page or the keyboard scrolls to stops below them, and the wide rail starts below them. The part of a card or piece of work under the stuck tabs doesn't count towards it being seen, as with Send's bar.
+- **Tabs on narrow phones.** Each tab keeps its whole label: at 380 px and less the tabs draw closer, at 340 px and less their icons go, and where they still can't fit the row slides sideways (no scrollbar) and keeps the tab you're on in view.
+- **Skip to Send.** With a keyboard, the first Tab on Review shows Skip to Send, which puts focus on Send (and its reason, if it can't send yet) without changing the address. It isn't there where Send isn't showing.
 
 ## 0.6.0, learnings from OpenAI Developers (18 Dec 2026)
 
