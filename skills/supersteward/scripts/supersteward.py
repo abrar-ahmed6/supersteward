@@ -4418,12 +4418,20 @@ def cmd_work(a):
             g['worktree'] = os.path.basename(os.path.normpath(g['worktree']))    # no repository to be relative to
         x['git'] = git_state(root, g, not a.no_github) if root and (g.get('branch') or g.get('worktree')) else g
     if ck is not None and str(ck.get('rev', '')).upper() == 'HEAD':
-        # The run is tied to the branch's latest commit, read in this same command; with no commit, or uncommitted edits
-        # in its folder (the run covered more than the commit), HEAD would be a guess: refused.
+        # The run is tied to the commit checked out in the work's folder, read in this same command, and only when that is
+        # the branch's latest commit. With no commit, no folder to read, a folder at another commit, or uncommitted edits
+        # in it (the run covered more than the commit), HEAD would be a guess: refused.
         gg = x.get('git') or {}
         if not gg.get('head'):
             die('--checks-rev HEAD needs a branch with a commit to tie the run to (--branch or --worktree, in a git '
                 'repository); otherwise name the revision in words. Nothing was changed.')
+        if gg.get('folder') != 'here':
+            die('--checks-rev HEAD needs the folder the run happened in (--worktree, "." for the main checkout), to read the '
+                'commit it was at; otherwise name the revision. Nothing was changed.')
+        at = git(['rev-parse', '--verify', '--quiet', 'HEAD'], os.path.join(root, gg['worktree']))
+        if at != gg['head']:
+            die(f'--checks-rev HEAD: the folder is at {(at or "no commit")[:7]}, not the branch {gg.get("branch")}\'s latest commit '
+                f'{gg["head"][:7]}. Name the commit the run was at instead. Nothing was changed.')
         if gg.get('dirty'):
             die(f'--checks-rev HEAD: the folder has {gg["dirty"]} uncommitted change{"s" if gg["dirty"] != 1 else ""}, so the run covered more than '
                 'its latest commit. Commit first, or name the revision in words. Nothing was changed.')
@@ -4881,7 +4889,7 @@ def main(argv=None):
     s.add_argument('--checks-passed', type=int, help='of those, how many passed')
     s.add_argument('--checks-what', help='what ran, in plain words (e.g. "Unit tests for the merge")')
     s.add_argument('--checks-where', help='where it ran (e.g. "iPhone 17 Simulator", "Chromium at phone width")')
-    s.add_argument('--checks-rev', help='the revision the run covered: a commit, or HEAD for the branch'"'"'s latest commit')
+    s.add_argument('--checks-rev', help='the revision the run covered: a commit, or HEAD for the commit in the work'"'"'s folder (--worktree), refused unless it is the branch'"'"'s latest and the folder is clean')
     s.add_argument('--checks-at', help='when it ran, as an ISO time (default: now, with a new --checks-run)')
     s.add_argument('--checks-skipped', help='what the run didn’t cover (e.g. "a real phone", "Dark mode")')
     s.add_argument('--checks-url', help='an https:// link to the run’s evidence')
