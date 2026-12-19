@@ -3580,8 +3580,9 @@ async function check() {
   });
   // Reduce Motion is followed the moment it changes, without a reload. Turned on, a film playing in the grid or the
   // viewer stops, and none starts by itself: not by pointing at one, not on closing the viewer; Play still plays one by
-  // hand. Turned off, the film in view plays again, and so does a viewer film the setting held. While it is on nothing
-  // on the page moves or fades, colour and edges included; with it off the same steps do, so the reading can see them.
+  // hand. Turned off, the film in view plays again, and so does a viewer film the setting held, never one the reviewer
+  // paused by hand. While it is on nothing on the page moves or fades, colour and edges included; with it off the same
+  // steps do, so the reading can see them.
   await dbFlow('x-motion', FRESH_SEED, async ({ open, at }) => {
     if (!vidCard) return skipped.add('a film card for Reduce Motion');
     const vos = vidCard.options.filter(o => o.type === 'video'), P = await open('', { width: 1280, height: 900 });
@@ -3639,6 +3640,13 @@ async function check() {
     await P.click('#lb-play');
     const c3 = await settle(['viewer']);
     expect(J(c3) === '["viewer"]', at('with Reduce Motion on, Play still plays the film by hand (' + J(c3) + ')'));
+    // A film the reviewer played and paused by hand stays paused when the setting is turned off: their pause stands.
+    if (c3.length) await P.click('#lb-play');
+    const c5 = await settle([]);
+    await motion('no-preference');
+    const c6 = await settle(['viewer']);
+    expect(!c5.length && !c6.length, at('a film paused by hand stays paused when Reduce Motion is turned off (' + J(c5) + ' then ' + J(c6) + ')'));
+    await motion('reduce'); await P.waitForTimeout(150);
     await step('closing the viewer', async () => { await P.keyboard.press('Escape'); });
     const c4 = await playing();
     expect(!c4.length, at('closing the viewer with Reduce Motion on starts no film in the grid (' + J(c4) + ')'));
