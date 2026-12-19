@@ -3433,6 +3433,28 @@ async function check() {
     const none = await P.evaluate(ss => ss.filter(s => document.querySelector(s + ' .earlier')).length, fresh.map(sel));
     expect(none === 0, at('a card asked for the first time shows no history'));
   });
+  // New follows the reviewer across devices: what has been on screen is kept on the page (the db), not only on the
+  // device. A first device's look counts on a second; a card Claude adds is New on both until it's on screen on one.
+  await dbFlow('v-new', FRESH_SEED, async ({ open, serve, doc, at }) => {
+    if (cards.length < 2) return skipped.add('two cards for New across devices');
+    const marksNow = () => (doc('seen', 'marks') || {}).c || {};
+    const A = await open(); await A.waitForTimeout(2500);
+    const keptA = marksNow();
+    expect(cards.every(c => c.key in keptA), at('a first visit keeps what it saw on the page, not only on the device (' + JSON.stringify(Object.keys(keptA)) + ')'));
+    let data, id = 'later-added';
+    while (cards.some(k => k.id === id)) id += '-x';
+    try { data = rebuild(r => { r.cards.push({ id, kind: 'look', mode: 'none', title: 'A card added later', textOnly: 'Only a note' }); }); }
+    catch (e) { return problems.push(at(String(e.message))); }
+    serve(data);
+    const added = data.cards.find(k => k.id === id), isNew = (p, c) => p.evaluate(s => { const m = document.querySelector(s + ' h2.title .new'); return !!m && !m.hidden; }, sel(c));
+    const B = await open(); await B.waitForTimeout(2500);
+    const oldNewOnB = await B.evaluate(s => [...document.querySelectorAll('#view-review > .dec h2.title .new')].filter(m => !m.hidden && !m.closest(s)).length, sel(added));
+    expect(oldNewOnB === 0 && await isNew(B, added), at('on a second device the cards seen on the first aren’t New, and the card added since is (' + JSON.stringify({ oldNewOnB, added: await isNew(B, added) }) + ')'));
+    await B.evaluate(s => document.querySelector(s).scrollIntoView({ block: 'start' }), sel(added)); await B.waitForTimeout(2500);
+    expect(added.key in marksNow(), at('the added card, once on screen on the second device, is kept as seen on the page'));
+    await A.reload(); await A.waitForTimeout(2500);
+    expect(!(await isNew(A, added)), at('back on the first device, the card seen on the second isn’t New'));
+  });
   // A verdict card (mode "verdict"): finished work, Approve or Needs changes, one tap each. Nothing is picked or
   // suggested for the reviewer; None of these and Use my note as the answer aren't offered (the two answers cover it),
   // Decide later is; Needs changes takes the reviewer to the note, which asks what needs to change; the note goes with it.
