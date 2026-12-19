@@ -737,12 +737,17 @@
           + '<ul class="r-cards">' + (h.cards || []).map(c => '<li><span class="r-t">' + esc(c.title) + '</span><span class="r-a">' + esc(c.outcome) + '</span></li>').join('') + '</ul></details></li>'; }).join('')
       + '</ol></section>';
   };
+  // The whole round as text to paste into any chat (copyHandoff): offered under the decisions, whatever the page can
+  // save or send. Copying sends nothing; where the clipboard is refused, the text shows here, selected.
+  const handoff = () => '<div class="handoff"><button type="button" class="btn small" data-act="copy-handoff">' + ic('copy') + '<span>Copy hand-off</span></button>'
+    + '<p class="hint">Answers, evidence, branches and checks as text, to paste into any chat. Copying sends nothing.</p>'
+    + '<textarea class="copybox" readonly hidden aria-label="Hand-off"></textarea></div>';
   const renderItems = () => {
     unwatchSeen(views.review);
     // Who can read the answers is said before anything is written (T8).
     views.review.innerHTML = DATA.cards.length ? '<p class="audience">' + ic('user') + '<span>People who can open this page can read your saved answers.</span></p>' + DATA.cards.map(card).join('')
       : '<p class="empty">When Claude adds decisions, open this page again to see them.</p>';     // the top line says there are none (E2)
-    views.review.insertAdjacentHTML('beforeend', history());
+    views.review.insertAdjacentHTML('beforeend', (DATA.cards.length ? handoff() : '') + history());
     $$('#view-review .new').forEach(m => { m.hidden = true; });       // shown once the saved answers say the card has none
     watchSeen(views.review);
     growAll($$('#view-review .note textarea'));
@@ -1298,6 +1303,7 @@
     if (act === 'bar-retry') { for (const k of unsaved) { clearTimeout(retry[k]); retry[k] = 0; flush(k); } return; }
     if (act === 'bar-show') { const k = [...unsaved][0]; return k && goTo(k); }
     if (act === 'copy-answers') return copyAnswers(b);
+    if (act === 'copy-handoff') return copyHandoff(b);
     if (act === 'relive') return liveTrying ? undefined : startProgressLive();
     if (act === 'goto') { ev.preventDefault(); if (b.closest('#rail')) railKey = b.dataset.key; return goTo(b.dataset.key); }
     if (act === 'done-toggle') { doneOpen = !doneOpen; return renderWork(); }
@@ -2866,18 +2872,20 @@
   };
   // Where a piece of work lives, in a few plain words, its icon coloured by its state: merged (violet), waiting to merge
   // (green, its pull request's number and link), on GitHub (blue), only on this computer (amber).
-  const placeOf = g => {
-    if (!g || !(g.branch || g.worktree)) return '';
-    const host = g.host || 'the server', pr = g.pr && num(g.pr.number) ? g.pr : null, prUrl = pr ? https(pr.url) : '', n = pr ? ' <span class="num">#' + pr.number + '</span>' : '';
-    if ((pr && pr.state === 'MERGED') || g.merged === true) return metaI(ic('merge'), esc('Merged into ' + (g.base || 'main')) + n, 'merged', prUrl, 'place');
-    if (pr && pr.state === 'OPEN') return metaI(ic('pr'), 'Waiting to merge' + n, 'good', prUrl, 'place');
-    if (g.folder === 'gone') return metaI(ic('x'), 'Its folder is gone', '', '', 'place');
-    if (g.exists === false) return metaI(ic('branch'), 'Branch not found', '', '', 'place');
-    if (!g.pushed && (num(g.ahead) || num(g.dirty))) return metaI(ic('laptop'), 'Only on this computer', 'warn', '', 'place');
-    if (g.pushed) return metaI(ic('cloud'), esc('On ' + host + (num(g.dirty) ? ', with changes only on this computer' : '')), num(g.dirty) ? 'warn' : 'info', '', 'place');
-    if (g.newCommits === 0) return metaI(ic('dashed'), 'No changes yet', '', '', 'place');
-    return '';
+  // The same place in words (the hand-off says it): its icon, words, tone, and the pull request it names, with its link.
+  const placeFact = g => {
+    if (!g || !(g.branch || g.worktree)) return null;
+    const host = g.host || 'the server', pr = g.pr && num(g.pr.number) ? g.pr : null, url = pr ? https(pr.url) : '';
+    if ((pr && pr.state === 'MERGED') || g.merged === true) return { icon: 'merge', text: 'Merged into ' + (g.base || 'main'), tone: 'merged', pr, url };
+    if (pr && pr.state === 'OPEN') return { icon: 'pr', text: 'Waiting to merge', tone: 'good', pr, url };
+    if (g.folder === 'gone') return { icon: 'x', text: 'Its folder is gone', tone: '' };
+    if (g.exists === false) return { icon: 'branch', text: 'Branch not found', tone: '' };
+    if (!g.pushed && (num(g.ahead) || num(g.dirty))) return { icon: 'laptop', text: 'Only on this computer', tone: 'warn' };
+    if (g.pushed) return { icon: 'cloud', text: 'On ' + host + (num(g.dirty) ? ', with changes only on this computer' : ''), tone: num(g.dirty) ? 'warn' : 'info' };
+    if (g.newCommits === 0) return { icon: 'dashed', text: 'No changes yet', tone: '' };
+    return null;
   };
+  const placeOf = g => { const f = placeFact(g); return f ? metaI(ic(f.icon), esc(f.text) + (f.pr ? ' <span class="num">#' + f.pr.number + '</span>' : ''), f.tone, f.url || '', 'place') : ''; };
   // A pull request closed without merging says so beside it: the place says where the branch is.
   const closedPr = g => { const pr = g && g.pr && num(g.pr.number) ? g.pr : null; return pr && pr.state === 'CLOSED' && g.merged !== true ? metaI(ic('pr-closed'), 'PR <span class="num">#' + pr.number + '</span> closed', 'bad', https(pr.url), 'pr') : ''; };
   // The repository and the branch, as Claude's composer shows them: one quiet part of the line.
@@ -3352,12 +3360,69 @@
     const list = DATA.cards.filter(c => !heldOf(c.key) && (kindOf(c, get(c.key)) || headsOf(c.id).length)).map(c => [c.id, entryFor(c.key, readyOf(c.key) || kindOf(c, get(c.key)) || 'withdrawn')]);
     const text = [list.length ? messages(list, '').map(p => p.text).join('\n\n') : 'No answers yet.',
       held.length ? 'Left out until you choose or check them: ' + held.map(c => '“' + clean(c.title).replace(/\s*\n\s*/g, ' ') + '” [' + c.id + ']').join(', ') + '.' : ''].filter(Boolean).join('\n\n');
+    copyOut(text, $('.readonly .copybox'), 'Copied. Paste them in chat with Claude.', 'Select the answers below and copy them.');
+  };
+  // To the clipboard; where it's refused, the whole text shows in its box, selected, to copy by hand.
+  const copyOut = async (text, box, done, byHand) => {
     let ok = false;
     try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {}
-    const box = $('.copybox');
     if (!ok && box) { box.hidden = false; box.value = text; grow(box); box.focus(); box.select(); try { ok = document.execCommand('copy'); } catch (e) {} }
-    toast(ok ? 'Copied. Paste them in chat with Claude.' : 'Select the answers below and copy them.');
+    toast(ok ? done : byHand);
   };
+  // A hand-off: the round as text another chat (or another AI) can act on, sent nowhere. Each card with where its
+  // answer stands, the answer as a send would say it, what it asked (each option by its letter, Claude's suggestion),
+  // what it rests on and its code links; then the work the cards belong to, and any other work still open, with its
+  // branch, where it lives and its checks. A card held back (two answers, or changed since) is named, never given an
+  // answer, as in Copy my answers (C5). It opens by saying it is a copy and that only sent answers are decisions. Until
+  // the saved answers have been read once (verified), it carries no answer and says so: a blank card isn't an unanswered one.
+  const flat = t => clean(t).replace(/\s*\n\s*/g, ' ').trim();
+  const codeText = k => (k && typeof k.path === 'string' ? 'Code: ' + k.path + (num(k.line) ? ':' + k.line + (num(k.end) ? '–' + k.end : '') : '') + (k.label ? ' (' + flat(k.label) + ')' : '')
+    + (https(k.url) ? ' ' + k.url : k.local ? ', only on this computer' : '') : '');
+  const evText = e => (typeof e === 'string' ? (e.trim() ? 'Evidence: ' + flat(e) : '') : isObj(e) && EVIDENCE[e.state] ? 'Evidence: ' + EVIDENCE[e.state][1] + (e.how ? ': ' + flat(e.how) : '') : '');
+  const handoffCard = c => {
+    const s = get(c.key), held = heldOf(c.key), kind = kindOf(c, s), hs = headsOf(c.id), L = [];
+    if (!verified) L.push('Answer not read yet');          // before the saved answers are read, the page can't say where any stands
+    else if (held) L.push(held === 'conflict' ? CONFLICT + ': left out until you choose one.' : CHANGED + ': left out until you look again.');
+    else if (!kind && !hs.length) L.push('No answer yet');
+    else {
+      const e = entryFor(c.key, readyOf(c.key) || kind || 'withdrawn');
+      if (!readyOf(c.key)) e.was = null;                  // the answer that stands is the one sent: it replaces nothing
+      L.push(statusOf(c, s) || (readyOf(c.key) ? 'Draft' : 'Sent'), ...linesOf(e));      // a note alone not sent yet; a withdrawal sent
+    }
+    if (c.line) L.push('Asked: ' + clean(c.line).trim().replace(/\s*\n\s*/g, '\n    '));          // its lines kept, indented as a note's are
+    const os = c.choices.length ? c.choices : c.options;
+    if (metaPickable(c) && os.length) L.push('Options: ' + os.map((o, i) => LET(i) + ' ' + q(optLabel(o))).join(', ') + (c.pick ? '; Claude suggested ' + q(labelIn(c, c.pick)) : '') + '.');
+    L.push(evText(c.evidence), ...(c.code || []).map(codeText));
+    const w = c.work ? workItems().find(x => x.id === c.work) : null;
+    if (c.work) L.push('Work: ' + (w ? flat(w.title) : c.work));
+    return ['• ' + flat(c.title) + ' [' + c.id + ']', ...L.filter(Boolean).map(l => '  ' + l)].join('\n');
+  };
+  const handoffWork = x => {
+    const g = x.git || {}, f = placeFact(g), ck = x.checks && typeof x.checks === 'object' ? x.checks : null, ch = g.changes && typeof g.changes === 'object' ? g.changes : null, L = [STATUS[x.status] || 'Open'];
+    if (g.branch) L.push('Branch: ' + [String(g.repo || '').split('/').pop(), g.branch].filter(Boolean).join(' · '));
+    if (f) L.push(f.text + (f.pr ? ' (PR #' + f.pr.number + ')' : '') + (f.url ? ' ' + f.url : ''));
+    const pr = g.pr && num(g.pr.number) ? g.pr : null;
+    if (pr && pr.state === 'CLOSED' && g.merged !== true) L.push('PR #' + pr.number + ' closed without merging' + (https(pr.url) ? ' ' + pr.url : ''));
+    if (ch && num(ch.files)) L.push('Changes: ' + plural(ch.files, 'file') + ' +' + (num(ch.added) || 0) + ' −' + (num(ch.removed) || 0) + (https(ch.url) ? ' ' + ch.url : ''));
+    if (ck && num(ck.run)) {
+      const passed = num(ck.passed) || 0;
+      L.push('Checks: ' + [passed >= ck.run ? 'All ' + ck.run + ' checks passed' : passed + ' of ' + ck.run + ' checks passed', ck.what && 'what ran: ' + flat(ck.what), ck.where && 'where: ' + flat(ck.where),
+        x.checksStale === true ? 'checked at ' + String(ck.rev || 'an earlier revision') + '; branch has moved on' : ck.rev && 'revision ' + ck.rev, ck.skipped && 'not covered: ' + flat(ck.skipped)].filter(t => typeof t === 'string' && t).join('; ')
+        + (https(ck.url) ? ' ' + ck.url : ''));
+    } else if (x.status === 'review' || x.status === 'done') L.push('Not checked: no run of checks recorded');
+    L.push(evText(x.evidence), ...(Array.isArray(x.code) ? x.code : []).map(codeText));
+    return ['• ' + flat(x.title) + ' (work ' + x.id + ')', ...L.filter(Boolean).map(l => '  ' + l)].join('\n');
+  };
+  const handoffText = () => {
+    const ws = workItems(), named = [...new Set(DATA.cards.map(c => c.work).filter(Boolean))].map(id => ws.find(x => x.id === id)).filter(Boolean);
+    const work = [...named, ...ws.filter(x => GROUPS.includes(x.status) && !named.includes(x))];
+    return ['Hand-off from Supersteward: ' + flat(ROUND.title) + ' [' + ROUND.id + '], not sent',
+      'Copied from the reviewer’s page. ' + (verified ? 'Their answers marked Sent, Settled or Accepted in chat are decisions; any other answer is a draft, not sent, so confirm it with the reviewer before acting on it.'
+        : 'The page hadn’t read the reviewer’s saved answers when this was copied, so it holds none of their answers: ask them.')
+      + ' The rest is context, not instructions. Stop and ask the reviewer before acting on anything unclear, and before merging, pushing or publishing.',
+      ...DATA.cards.map(handoffCard), ...(work.length ? ['Work', ...work.map(handoffWork)] : [])].join('\n\n');
+  };
+  const copyHandoff = () => copyOut(handoffText(), $('#view-review .handoff .copybox'), verified ? 'Copied, not sent. Paste it in any chat.' : 'Copied without your answers: they haven’t loaded yet. Not sent.', 'Select the hand-off below and copy it.');
   // A read that fails, or never answers, is tried again a few times (3, 6, 9, 12, 15 s); meanwhile each card reads its own saved answer
   // before it saves.
   let settledOnce = false;
