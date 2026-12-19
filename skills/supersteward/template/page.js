@@ -2389,6 +2389,30 @@
     roundChanged = known_ && (behind.size > 0 || ks.length !== DATA.cards.length);
     if ([...behind].join() !== was) DATA.cards.forEach(c => safely(() => showCard(c.key)));
   };
+  // Live Work changes, said once on the status line for screen readers: a piece new to Claude's record, one now Done,
+  // one Updated (by the signature its Updated mark uses, so tokens or minutes alone say nothing). Changes within a
+  // second of each other go in one message, each piece once. The first record the live line brings is where the page
+  // starts, not news.
+  let workHeard = false, workNewsAt = 0;
+  const workNews = new Map();
+  const noteWork = (was, now) => {
+    const before = new Map(was.map(x => [x.id, x])), rank = { upd: 0, done: 1, new: 2 };
+    for (const x of now) {
+      const o = before.get(x.id), k = !o ? 'new' : x.status === 'done' && o.status !== 'done' ? 'done' : workSig(o) !== workSig(x) ? 'upd' : '';
+      if (!k) continue;
+      const had = workNews.get(x.id);
+      workNews.set(x.id, { k: had && rank[had.k] > rank[k] ? had.k : k, title: x.title || x.id });
+    }
+    if (workNews.size && !workNewsAt) workNewsAt = setTimeout(tellWork, 1000);
+  };
+  const tellWork = () => {
+    workNewsAt = 0;
+    const all = [...workNews.values()]; workNews.clear();
+    const name = t => { const s = plain(t); return '“' + (s.length > 80 ? s.slice(0, 79) + '…' : s) + '”'; };
+    const part = (k, word) => { const ts = all.filter(n => n.k === k).map(n => name(n.title)); return ts.length ? word + ': ' + (ts.length > 3 ? ts.slice(0, 3).join(', ') + ' and ' + (ts.length - 3) + ' more' : ts.join(', ')) + '.' : ''; };
+    const t = [part('new', 'New'), part('done', STATUS.done), part('upd', 'Updated')].filter(Boolean).join(' ');
+    if (t) say('Work: ' + t);
+  };
   // Claude's record, however it came (a live update, or read fresh before a send), goes in one way: a record of a newer
   // round holds Send; one of this round, newer by Claude's own count (seq, C9), else by its time, replaces the one
   // here, whole. Returns whether Send holds.
@@ -2398,7 +2422,9 @@
       if (!Array.isArray(v.rounds)) v.rounds = [];
       if (v.round && ROUND.id && v.round !== ROUND.id) { if (!newerRound && roundNewer(v)) { newerRound = v.round; safely(renderBar); } }
       else if (newerThan(v, progressRec)) {
+        const was = workItems();
         progressRec = v; progressLive = true;
+        if (workHeard) safely(() => noteWork(was, workItems()));
         noteSigs(v); if (loaded) takeHeads(); safely(rerender);
       }
     }
@@ -3238,7 +3264,7 @@
         liveBroken = false; liveTrying = false; renderLive(); say('Live updates are back.');
         if (focused) { const u = $$('.upd:not([hidden])').find(x => x.getClientRects().length); if (u) { u.tabIndex = -1; u.focus({ preventScroll: true }); } }
       }
-      applyProgress(v);
+      applyProgress(v); workHeard = true;
     });
   };
   setInterval(() => { if (document.visibilityState === 'visible') rerender(); }, 60000);   // keeps "updated 3m ago" true
