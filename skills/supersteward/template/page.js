@@ -3138,7 +3138,7 @@
         // A round that is over with no figure is named: it wasn't free, nobody wrote it down.
         const gone = m.unmarked ? [] : rounds.filter((r, i) => vals[i] === null && !r.current).map(r => r.title || r.id).reverse();
         if (gone.length) say += (say ? ' ' : '') + 'Not recorded for ' + andList(gone) + '.';
-        parts.push(section('measure', m.name, say, rounds.map((r, i) => (vals[i] !== null ? statBar(r.title || r.id, [when(r.started) ? stamp(when(r.started), '', day(when(r.started)), 'rs:' + r.id, 'Started ') : '', m.sized && num(r.asked) ? esc(plural(r.asked, 'decision')) : '', esc(m.note(r))].filter(Boolean).join(', '), vals[i], max, m.fmt(vals[i]), lvs[i], null) : '')).filter(Boolean), '', 'h3', m.icon, spark(vals.slice().reverse())));
+        parts.push(section('measure', m.name, say, rounds.map((r, i) => (vals[i] !== null ? statBar(r.title || r.id, [when(r.started) ? stamp(when(r.started), '', day(when(r.started)), 'rs:' + m.name + ':' + r.id, 'Started ') : '', m.sized && num(r.asked) ? esc(plural(r.asked, 'decision')) : '', esc(m.note(r))].filter(Boolean).join(', '), vals[i], max, m.fmt(vals[i]), lvs[i], null) : '')).filter(Boolean), '', 'h3', m.icon, spark(vals.slice().reverse())));
       }
       html += '<section class="sec" data-k="moved"><h2>' + ic('trend') + '<span>What moved</span></h2>' + whatMoved(rounds, M)
         + details('i:rounds', parts.join(''), { icon: 'calendar', hint: (allRounds > rounds.length ? rounds.length + ' of ' : '') + plural(allRounds, 'round') + ', measure by measure' }) + '</section>';
