@@ -551,14 +551,16 @@
     return markHtml(k, words.get(k));
   };
   // On screen: 60% of the card or row in sight (of the screen, for one taller than it) while the page is in front, the
-  // part under Send's bar not counted (E1). One partly in sight is looked at again as the page scrolls.
+  // part under Send's bar (E1) or under the tabs stuck at the top not counted. One partly in sight is looked at again as
+  // the page scrolls.
   const seenRow = el => el.closest('#view-review > .dec, #view-work .w') || el;
   const nearly = new Set();
+  const navEl = $('.nav');
   const enough = el => {
     let under = 0; try { under = el.closest('#view-review') && !bar.hidden ? Math.max(0, barH) : 0; } catch (e) {}
-    const r = el.getBoundingClientRect(), low = innerHeight - under;
-    if (!r.height || low <= 0) return false;
-    return Math.max(0, Math.min(r.bottom, low) - Math.max(r.top, 0)) / Math.min(r.height, low) >= 0.6;
+    const r = el.getBoundingClientRect(), low = innerHeight - under, high = navEl ? Math.max(0, navEl.getBoundingClientRect().bottom) : 0;
+    if (!r.height || low - high <= 0) return false;
+    return Math.max(0, Math.min(r.bottom, low) - Math.max(r.top, high)) / Math.min(r.height, low - high) >= 0.6;
   };
   const markSeen = el => {
     const id = el.dataset.seenRow; if (!id) return;
@@ -938,18 +940,28 @@
     if (view === 'work') renderWork();
     if (view === 'insights') safely(renderInsights);
     bar.dataset.away = view === 'review' ? '' : '1'; renderBar();
-    placePill(!!was && was !== view);
+    placePill(!!was && was !== view); bandEdges();
     // The new tab's content fades in (120 ms, opacity only); the tab left goes at once.
     if (was && was !== view && !reduce.matches) { const el = views[view]; el.classList.remove('fade'); el.getBoundingClientRect(); el.classList.add('fade'); }
   };
   addEventListener('hashchange', route);
   views.review.parentElement.addEventListener('animationend', ev => { if (ev.target.classList.contains('view')) ev.target.classList.remove('fade'); });
   // The tabs' pill sits under the tab shown and slides to the next (transform only: it moves, and scales from the old
-  // tab's width to the new one's). Placed again when the tabs change size (fonts loading, a count appearing).
+  // tab's width to the new one's). Placed again when the row or any tab changes size (fonts loading, a count changing:
+  // in a row at its widest, a tab can grow or shrink while the row keeps its size).
   const tabsEl = $('.tabs'), pill = $('.tabs .pill');
   let pillAt = null;
+  // A row too narrow for every tab scrolls sideways; the tab shown is brought into it (the page itself never moves).
+  // Measured to the pixel's fraction (offsetLeft and offsetWidth round), so a ring 4 px wide is never cut by one.
+  const showTab = a => {
+    const q = a.getBoundingClientRect(), x = tabsEl.getBoundingClientRect().left + tabsEl.clientLeft, at = tabsEl.scrollLeft, w = tabsEl.clientWidth;
+    const L = Math.floor(q.left - x + at - 4), R = Math.ceil(q.right - x + at + 4);
+    const to = L < at ? L : R > at + w ? R - w : at;
+    if (to !== at) tabsEl.scrollTo({ left: Math.max(0, to), behavior: reduce.matches ? 'auto' : 'smooth' });
+  };
   const placePill = slide => {
     const a = $('.tabs a[aria-current="page"]'); if (!a || !pill) return;
+    if (tabsEl.scrollWidth > tabsEl.clientWidth) showTab(a);
     const x = a.offsetLeft, w = a.offsetWidth, from = pillAt;
     if (from && from.x === x && from.w === w) return;
     pillAt = { x, w }; pill.style.width = w + 'px';
@@ -959,7 +971,22 @@
     pill.getBoundingClientRect();
     pill.style.transition = ''; pill.style.transform = 'translateX(' + x + 'px)';
   };
-  if (typeof ResizeObserver === 'function' && tabsEl) new ResizeObserver(() => placePill(false)).observe(tabsEl);
+  if (typeof ResizeObserver === 'function' && tabsEl) { const ro = new ResizeObserver(() => placePill(false)); ro.observe(tabsEl); $$('a', tabsEl).forEach(a => ro.observe(a)); }
+  // A tab the keyboard reaches is brought into the row whole, its focus ring too (4 px each side, as showTab leaves).
+  tabsEl?.addEventListener('focusin', ev => { const a = ev.target.closest('a'); if (a && tabsEl.scrollWidth > tabsEl.clientWidth) showTab(a); });
+  // The tabs stick to the top as the page scrolls (CSS, not on a short screen); once they have, the band under them shows
+  // (data-stuck). The band reaches the screen's edges: the gaps beside the tabs' row are measured when its place or the
+  // window changes.
+  let stuckAt = 0, stickTop = null;
+  const stick = () => { stuckAt = 0; if (!navEl) return;
+    if (stickTop === null) { const cs = getComputedStyle(navEl); stickTop = cs.position === 'sticky' ? parseFloat(cs.top) || 0 : NaN; }
+    navEl.toggleAttribute('data-stuck', scrollY > 0 && navEl.getBoundingClientRect().top <= stickTop + 0.5); };
+  const bandEdges = () => { if (!navEl) return; const r = navEl.getBoundingClientRect(), w = document.documentElement.clientWidth;
+    navEl.style.setProperty('--nav-l', Math.max(0, r.left) + 'px'); navEl.style.setProperty('--nav-r', Math.max(0, w - r.right) + 'px'); };
+  addEventListener('scroll', () => { if (!stuckAt) stuckAt = requestAnimationFrame(stick); }, { passive: true });
+  addEventListener('resize', () => { stickTop = null; bandEdges(); stick(); }, { passive: true });
+  if (typeof ResizeObserver === 'function' && navEl) new ResizeObserver(bandEdges).observe(navEl);
+  bandEdges(); stuckAt = requestAnimationFrame(stick);
   // A redraw that meets data it can't draw leaves what's shown, never the step that called it (a save, a send).
   const safely = fn => { try { fn(); } catch (e) { if (window.console) console.warn('Supersteward: could not draw', e); } };
 
@@ -2528,6 +2555,8 @@
   let barH = -1;
   const barWatch = typeof ResizeObserver === 'function' ? new ResizeObserver(barHeight) : null;
   if (barWatch) barWatch.observe(bar);
+  // Skip to Send puts focus on Send; the address stays the page's own.
+  $('.skip')?.addEventListener('click', ev => { ev.preventDefault(); if (!bar.hidden && !sendBtn.hidden) sendBtn.focus(); });
   // A message shown while What goes is open sits above its list (--what-h), never over it.
   const whatHeight = () => { const h = whatBox.hidden || bar.hidden ? 0 : Math.ceil(whatBox.getBoundingClientRect().height) + 8; toastEl.style.setProperty('--what-h', h + 'px'); };
   const whatWatch = typeof ResizeObserver === 'function' ? new ResizeObserver(whatHeight) : null;

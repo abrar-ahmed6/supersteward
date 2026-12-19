@@ -1724,16 +1724,18 @@ async function check() {
           const topNew = await mark(top).isVisible() && (await mark(top).textContent()).includes('New'), farMarked = await mark(far).count() === 1 && !(await mark(far).evaluate(m => m.hidden));
           // A note alone on a card that asks for a pick is no answer: never seen here, it says New (P3).
           const answeredNew = (await Promise.all(SEEDED.filter(c => !pickable(c)).map(c => mark(c).evaluate(m => !m.hidden).catch(() => false)))).some(Boolean);
-          const r1 = await record(), topShown = await p.locator(sel(top)).evaluate(el => { const b = document.getElementById('sendbar'), bt = b && !b.hidden && b.getClientRects().length ? Math.min(innerHeight, b.getBoundingClientRect().top) : innerHeight, r = el.getBoundingClientRect(), d = Math.min(r.height, bt); return Math.round((Math.min(r.bottom, bt) - Math.max(r.top, 0)) / d * 100); });
+          const r1 = await record(), topShown = await p.locator(sel(top)).evaluate(el => { const b = document.getElementById('sendbar'), bt = b && !b.hidden && b.getClientRects().length ? Math.min(innerHeight, b.getBoundingClientRect().top) : innerHeight, r = el.getBoundingClientRect(), nb = Math.max(0, document.querySelector('.nav').getBoundingClientRect().bottom), d = Math.min(r.height, bt - nb); return Math.round((Math.min(r.bottom, bt) - Math.max(r.top, nb)) / d * 100); });
           expect(topNew && farMarked && !answeredNew && (topShown < 60 || (top.key in r1.c)) && !(far.key in r1.c),
             at('a card not seen on this device says New, counts as seen once on screen (not before), and an answered card is never New (' + JSON.stringify({ topNew, farMarked, answeredNew, topShown, topSeen: top.key in r1.c, farSeen: far.key in r1.c }) + ')'));
-          // The card is what counts, not its mark, and only the part not under Send's bar: with the New word in full view
-          // but only 30% of the card (or of the screen above the bar, for a card taller than that) in sight, the card isn't
-          // seen; mostly on screen but under 60% of it above the bar, it isn't either (E1); at 70% above the bar, it is.
+          // The card is what counts, not its mark, and only the part not under Send's bar or the tabs stuck at the top: with
+          // the New word in full view but only 30% of the card (or of the screen between them, for a card taller than that)
+          // in sight, the card isn't seen; mostly on screen but under 60% of it above the bar, it isn't either (E1); at 70% in
+          // sight, it is.
           const showCard = (f, under) => p.locator(sel(far)).evaluate((el, [f, under]) => {
             const b = document.getElementById('sendbar'), bt = b && !b.hidden && b.getClientRects().length ? Math.min(innerHeight, b.getBoundingClientRect().top) : innerHeight;
-            const r = el.getBoundingClientRect(), d = Math.min(r.height, bt);
-            scrollTo(0, scrollY + r.top - (under ? innerHeight : bt) + d * f);
+            const nb = () => Math.max(0, document.querySelector('.nav').getBoundingClientRect().bottom);
+            const place = () => { const r = el.getBoundingClientRect(), d = Math.min(r.height, bt - nb()); scrollTo(0, scrollY + r.top - (under ? innerHeight : bt) + d * f); return d; };
+            place(); const d = place();      // again: the tabs stick (and cover the top) only once the page has scrolled
             const q = el.getBoundingClientRect(), m = el.querySelector('h2.title .new').getBoundingClientRect();
             return { shown: Math.round((innerHeight - q.top) / d * 100), above: Math.round((bt - q.top) / d * 100), bar: Math.round(innerHeight - bt), mark: m.top >= 0 && m.bottom <= innerHeight };
           }, [f, under]);
@@ -1745,17 +1747,18 @@ async function check() {
           if (!(u.key in (await record()).c)) {
             const under = await p.locator(sel(u)).evaluate(el => {
               const b = document.getElementById('sendbar'), bt = b && !b.hidden && b.getClientRects().length ? Math.min(innerHeight, b.getBoundingClientRect().top) : innerHeight;
-              const r = el.getBoundingClientRect(), h = r.height, d = Math.min(h, bt);
-              scrollTo(0, scrollY + r.top - (bt - 0.56 * d));
+              const nb = () => Math.max(0, document.querySelector('.nav').getBoundingClientRect().bottom);
+              const h = el.getBoundingClientRect().height, place = () => { const r = el.getBoundingClientRect(), d = Math.min(h, bt - nb()); scrollTo(0, scrollY + r.top - (bt - 0.56 * d)); return d; };
+              place(); const d = place();
               const q = el.getBoundingClientRect();
-              return { shown: Math.round((Math.min(q.bottom, innerHeight) - Math.max(q.top, 0)) / Math.min(h, innerHeight) * 100), above: Math.round((Math.min(q.bottom, bt) - Math.max(q.top, 0)) / d * 100), bar: Math.round(innerHeight - bt) };
+              return { shown: Math.round((Math.min(q.bottom, innerHeight) - Math.max(q.top, 0)) / Math.min(h, innerHeight) * 100), above: Math.round((Math.min(q.bottom, bt) - Math.max(q.top, nb())) / d * 100), bar: Math.round(innerHeight - bt) };
             });
             await p.waitForTimeout(900);
             if (under.shown >= 61 && under.above < 59) expect(!(u.key in (await record()).c), at('E1: a card ' + under.shown + '% on screen but only ' + under.above + '% of it above Send’s bar (' + under.bar + ' px) isn’t seen yet'));
             else skipped.add('a card mostly under Send’s bar (' + JSON.stringify(under) + ')');
           } else skipped.add('a card mostly under Send’s bar (each was on screen at the top)');
           const at30 = await showCard(0.3, false); await p.waitForTimeout(900);
-          expect(at30.mark && at30.above <= 35 && !(far.key in (await record()).c), at('a card whose New word shows in full but only ' + at30.above + '% of it is in sight isn’t seen yet'));
+          expect(at30.mark && at30.above <= 35 && !(far.key in (await record()).c), at('a card whose New word shows in full but only ' + at30.above + '% of it is in sight isn’t seen yet (' + JSON.stringify({ ...at30, seen: far.key in (await record()).c }) + ')'));
           const at70 = await showCard(0.7, false); await p.waitForTimeout(900);
           const r2 = await record();
           expect(at70.above >= 65 && (far.key in r2.c), at('at ' + at70.above + '% of the card in sight above Send’s bar, it is seen'));
@@ -4157,6 +4160,179 @@ async function check() {
     const C = await open('bare=1'); await C.waitForTimeout(2500);
     const onC = await C.evaluate(() => [...document.querySelectorAll('#view-review > .dec h2.title .new')].filter(m => !m.hidden).length);
     expect(onC === 0, at('a device that keeps nothing of its own shows nothing as New that another device has seen (' + onC + ')'));
+  });
+  // The section tabs stay in reach: scrolled down a long page, on a phone and on a desktop, they stay at the top over a
+  // band of the page's own colour (a hairline and soft shadow fading in once they stick, none under Reduce Motion), each
+  // tab is there to tap, and anything the page or the keyboard scrolls to stops below them, the wide rail too.
+  await dbFlow('x-sticky', FRESH_SEED, async ({ open, serve, doc, at }) => {
+    for (const [dev, vp] of [['phone', null], ['desktop', { width: 1280, height: 900 }]]) {
+      const P = await open('', vp), say = w => at(dev + ': ' + w);
+      const band = () => P.evaluate(() => {
+        const n = document.querySelector('.nav'), r = n.getBoundingClientRect(), b = getComputedStyle(n, '::before'), y = r.top + r.height / 2;
+        const tabs = [...document.querySelectorAll('.tabs a')].map(a => { const q = a.getBoundingClientRect(), h = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2); return !!h && a.contains(h); });
+        const edge = document.elementFromPoint(innerWidth - 4, y), rail = document.querySelector('#rail');
+        return { top: +r.top.toFixed(1), bottom: r.bottom, tabs, edge: !!edge && !!edge.closest('.nav'), shade: +b.opacity, fade: b.transitionDuration, railTop: rail && rail.getClientRects().length ? rail.getBoundingClientRect().top : null };
+      });
+      await P.evaluate(() => scrollTo(0, 0)); await P.waitForTimeout(400);
+      const top = await band();
+      const room = await P.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+      if (room < 600) { skipped.add('a page long enough to scroll past the tabs (' + dev + ')'); continue; }
+      await P.evaluate(() => scrollTo(0, (document.documentElement.scrollHeight - innerHeight) * 0.6)); await P.waitForTimeout(500);
+      const mid = await band();
+      expect(mid.top >= 0 && mid.top <= 1 && mid.tabs.length === 3 && mid.tabs.every(Boolean), say('scrolled down, the tabs stay at the top and each one is there to tap (' + JSON.stringify(mid) + ')'));
+      expect(mid.edge && mid.shade === 1 && top.shade === 0, say('once they stick, the tabs sit on a band of the page across the screen with its shadow, and not before (' + JSON.stringify({ top: top.shade, mid: mid.shade, edge: mid.edge }) + ')'));
+      if (vp) expect(mid.railTop !== null && mid.railTop >= mid.bottom - 1, say('the rail stays below the tabs (' + JSON.stringify(mid) + ')'));
+      // A tab tapped while scrolled down opens its section.
+      const wk = await P.evaluate(() => { const r = document.querySelector('.tabs a[href="#work"]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+      await P.mouse.click(wk[0], wk[1]); await P.waitForTimeout(300);
+      expect(await P.evaluate(() => document.body.dataset.view) === 'work', say('a tab tapped from far down the page opens its section'));
+      await P.locator('.tabs a[href="#review"]').click().catch(() => {}); await P.waitForTimeout(400);
+      // What the page or the keyboard scrolls to stops below the tabs, not under them.
+      await P.evaluate(() => scrollTo(0, document.documentElement.scrollHeight)); await P.waitForTimeout(300);
+      const first = cards[0];
+      await P.evaluate(s => document.querySelector(s + ' .dec-body h2.title').focus(), sel(first)); await P.waitForTimeout(600);
+      const f = await P.evaluate(s => ({ h: document.querySelector(s + ' .dec-body h2.title').getBoundingClientRect().top, nav: document.querySelector('.nav').getBoundingClientRect().bottom }), sel(first));
+      expect(f.h >= f.nav - 1, say('a heading the keyboard goes to stops below the tabs (' + JSON.stringify(f) + ')'));
+      if (vp) {
+        await P.evaluate(() => scrollTo(0, document.documentElement.scrollHeight)); await P.waitForTimeout(300);
+        await P.click(`#rail a[data-key="${first.key}"]`).catch(() => {});
+        for (let i = 0, y = -1; i < 25; i++) { await P.waitForTimeout(150); const now = await P.evaluate(() => scrollY); if (now === y) break; y = now; }      // a smooth scroll ends
+        const g = await P.evaluate(s => ({ card: document.querySelector(s).getBoundingClientRect().top, nav: document.querySelector('.nav').getBoundingClientRect().bottom }), sel(first));
+        expect(g.card >= g.nav - 1, say('a card the rail goes to starts below the tabs (' + JSON.stringify(g) + ')'));
+      }
+      await P.emulateMedia({ reducedMotion: 'reduce' }); await P.waitForTimeout(100);
+      const still = await band();
+      expect(/^0s(, 0s)*$/.test(still.fade), say('with Reduce Motion the band shows at once, no fade (' + still.fade + ')'));
+      // Forced colours drop the band's shadow and hairline (box-shadow): the stuck band keeps a line of its own.
+      await P.emulateMedia({ reducedMotion: 'reduce', forcedColors: 'active' });
+      await P.evaluate(() => scrollTo(0, (document.documentElement.scrollHeight - innerHeight) * 0.6)); await P.waitForTimeout(400);
+      const fc = await P.evaluate(() => { const n = document.querySelector('.nav'), b = getComputedStyle(n, '::before'); return { stuck: n.hasAttribute('data-stuck'), width: b.borderBottomWidth, style: b.borderBottomStyle, shadow: b.boxShadow }; });
+      expect(fc.stuck && parseFloat(fc.width) >= 1 && fc.style !== 'none', say('in forced colours the stuck tabs keep a line between them and the page (' + JSON.stringify(fc) + ')'));
+      await P.emulateMedia({ forcedColors: 'none' });
+    }
+    // On a short screen (a phone on its side, a window zoomed to 400%) the tabs and Send's bar together would cover much
+    // of it: scrolled down on Review with Send showing, what stays over the page covers at most a third of the screen,
+    // and a card the page goes to isn't pushed down by room kept for tabs that have scrolled away.
+    for (const [w, h, touch] of [[320, 225, false], [568, 320, true], [844, 390, true], [932, 430, true]]) {
+      const S = touch ? await open() : await open('', { width: w, height: h }), what = w + '×' + h + (touch ? ' touch' : '');
+      if (touch) { await S.setViewportSize({ width: w, height: h }); await S.waitForTimeout(400); }
+      await S.evaluate(() => scrollTo(0, (document.documentElement.scrollHeight - innerHeight) * 0.6)); await S.waitForTimeout(500);
+      const c = await S.evaluate(() => {
+        const n = document.querySelector('.nav').getBoundingClientRect(), b = document.getElementById('sendbar'), shown = !b.hidden && b.getClientRects().length > 0;
+        const top = n.top <= 1 && n.bottom > 0 ? n.bottom : 0, bottom = shown ? innerHeight - b.querySelector('.inner').getBoundingClientRect().top : 0;
+        return { tabs: Math.round(top), send: Math.round(bottom), shown, covered: Math.round((top + bottom) / innerHeight * 100) };
+      });
+      expect(c.shown && c.covered <= 33, at(what + ': scrolled down on Review with Send showing, the tabs and Send’s bar cover at most a third of the screen (' + JSON.stringify(c) + ')'));
+      await S.evaluate(() => scrollTo(0, document.documentElement.scrollHeight)); await S.waitForTimeout(300);
+      const f = await S.evaluate(s => { const el = document.querySelector(s); el.scrollIntoView({ block: 'start' }); const n = document.querySelector('.nav').getBoundingClientRect(); return { card: Math.round(el.getBoundingClientRect().top), tabs: n.top <= 1 && n.bottom > 0 ? Math.round(n.bottom) : 0 }; }, sel(cards[0]));
+      expect(f.card >= f.tabs - 1 && f.card <= f.tabs + 24, at(what + ': a card the page goes to stops just below what covers the top (' + JSON.stringify(f) + ')'));
+    }
+    // Like the part under Send's bar, the part under the tabs isn't in sight: a card added since this device looked, with
+    // 45% of what can be in sight under the tabs, isn't seen yet; clear of them, it is.
+    if (cards.length < 3) return skipped.add('three cards for a card under the tabs');
+    const A = await open(); await A.waitForTimeout(2500);
+    let data, id = 'under-tabs';
+    while (cards.some(k => k.id === id)) id += '-x';
+    try { data = rebuild(r => { r.cards.splice(2, 0, { id, kind: 'look', mode: 'none', title: 'A card added later', textOnly: 'Only a note' }); }); }
+    catch (e) { return problems.push(at(String(e.message))); }
+    serve(data);
+    const added = data.cards.find(k => k.id === id);
+    await A.evaluate(() => scrollTo(0, 0)); await A.reload(); await A.waitForTimeout(2500);
+    const seenNow = () => A.evaluate(k => { const key = Object.keys(localStorage).find(x => x.startsWith('supersteward.seen.')), r = key && JSON.parse(localStorage.getItem(key)); return !!r && !!r.c && k in r.c; }, added.key);
+    if (await seenNow()) return skipped.add('a card added below the first screen, for a card under the tabs');
+    const hid = await A.locator(sel(added)).evaluate(el => {
+      const b = document.getElementById('sendbar'), bt = b && !b.hidden && b.getClientRects().length ? Math.min(innerHeight, b.getBoundingClientRect().top) : innerHeight;
+      const nb = () => Math.max(0, document.querySelector('.nav').getBoundingClientRect().bottom);
+      const place = () => { const r = el.getBoundingClientRect(), d = Math.min(r.height, bt - nb()); scrollTo(0, scrollY + r.top - (nb() - 0.45 * d)); return d; };
+      place(); const d = place(), q = el.getBoundingClientRect(), n = nb();
+      return { shown: Math.round((Math.min(q.bottom, innerHeight) - Math.max(q.top, 0)) / Math.min(q.height, innerHeight) * 100), clear: Math.round((Math.min(q.bottom, bt) - Math.max(q.top, n)) / d * 100), tabs: Math.round(n) };
+    });
+    await A.waitForTimeout(1500);
+    expect(hid.tabs > 0 && hid.shown >= 61 && hid.clear < 59, at('a card can be placed ' + hid.shown + '% on screen with ' + hid.clear + '% of it clear of the tabs (' + hid.tabs + ' px)'));
+    expect(!(await seenNow()) && !(added.key in ((doc('seen', 'marks') || {}).c || {})), at('a card ' + hid.shown + '% on screen but only ' + hid.clear + '% of it clear of the tabs at the top isn’t seen yet'));
+    await A.evaluate(s => { const el = document.querySelector(s); scrollTo(0, scrollY + el.getBoundingClientRect().top - document.querySelector('.nav').getBoundingClientRect().bottom - 8); }, sel(added)); await A.waitForTimeout(1500);
+    expect(await seenNow(), at('clear of the tabs, the card is seen'));
+  });
+  // The tabs stay whole and reachable on narrow phones: on one line, nothing cut off, overlapping or off the screen;
+  // where they can't all fit, the row scrolls sideways (no scrollbar) and the tab shown is scrolled into view.
+  await dbFlow('x-tabs-narrow', FRESH_SEED, async ({ open, at }) => {
+    const P = await open();
+    for (const w of [390, 375, 360, 340, 320, 300]) {
+      for (const big of [false, true]) {
+        await P.setViewportSize({ width: w, height: 760 }); await P.goto(P.url().replace(/#.*$/, '') + '#review'); await P.waitForTimeout(300);
+        if (big) await P.evaluate(() => { document.getElementById('n-review').textContent = '128'; document.getElementById('n-work').textContent = '24'; });
+        for (const view of ['insights', 'review']) {
+          if (big) await P.evaluate(v => { location.hash = v; document.getElementById('n-review').textContent = '128'; document.getElementById('n-work').textContent = '24'; }, view);
+          else await P.evaluate(v => { location.hash = v; }, view);
+          await P.waitForTimeout(450);
+          const t = await P.evaluate(() => {
+            const row = document.querySelector('.tabs'), R = row.getBoundingClientRect(), cs = getComputedStyle(row), as = [...row.querySelectorAll('a')];
+            const rs = as.map(a => a.getBoundingClientRect()), cur = row.querySelector('a[aria-current="page"]').getBoundingClientRect();
+            return { side: document.documentElement.scrollWidth > innerWidth + 1, oneLine: rs.every(r => Math.abs(r.top - rs[0].top) < 1),
+              overlap: rs.some((r, i) => i && r.left < rs[i - 1].right - 0.5), cut: as.filter(a => a.scrollWidth > a.clientWidth + 1).map(a => a.textContent.trim()),
+              inScreen: R.left >= -0.5 && R.right <= innerWidth + 0.5, scroller: /auto|scroll/.test(cs.overflowX) && row.scrollWidth > row.clientWidth + 1,
+              allIn: rs.every(r => r.left >= R.left - 0.5 && r.right <= R.right + 0.5), curIn: cur.left >= R.left - 0.5 && cur.right <= R.right + 0.5,
+              bar: cs.scrollbarWidth, extra: row.offsetHeight - row.clientHeight, cur: document.body.dataset.view };
+          });
+          const what = w + ' px' + (big ? ', large counts' : '') + ', on ' + view;
+          expect(!t.side && t.oneLine && !t.overlap && !t.cut.length && t.inScreen, at(what + ': the tabs are on one line, whole, apart and on the screen (' + JSON.stringify(t) + ')'));
+          expect(t.allIn || (t.scroller && t.curIn && t.extra <= 0), at(what + ': every tab is in view, or the row scrolls sideways without a scrollbar and the tab shown is in view (' + JSON.stringify(t) + ')'));
+        }
+      }
+    }
+    // A count that changes while a tab is shown (an answer, a refresh) moves the tabs inside a row that keeps its size:
+    // the pill stays on the tab shown, and that tab stays in view.
+    const counts = (r, k) => P.evaluate(([r, k]) => { document.getElementById('n-review').textContent = r; document.getElementById('n-work').textContent = k; }, [r, k]);
+    for (const [w, view, from, to] of [[390, 'review', ['10', '24'], ['9', '24']], [390, 'insights', ['9', '24'], ['10', '24']], [390, 'insights', ['9', '24'], ['10', '124']],
+      [360, 'work', ['9', '24'], ['128', '24']], [360, 'insights', ['128', '124'], ['9', '2']]]) {
+      await P.setViewportSize({ width: w, height: 760 }); await P.goto(P.url().replace(/#.*$/, '') + '#' + view); await P.waitForTimeout(300);
+      await counts(...from); await P.waitForTimeout(450);
+      await counts(...to); await P.waitForTimeout(450);
+      const t = await P.evaluate(() => {
+        const row = document.querySelector('.tabs'), R = row.getBoundingClientRect(), L = R.left + row.clientLeft, E = L + row.clientWidth;
+        const cur = row.querySelector('a[aria-current="page"]').getBoundingClientRect(), pl = row.querySelector('.pill').getBoundingClientRect();
+        return { pill: [Math.round(pl.left), Math.round(pl.right)], tab: [Math.round(cur.left), Math.round(cur.right)], row: [Math.round(L), Math.round(E)],
+          on: Math.abs(pl.left - cur.left) <= 1 && Math.abs(pl.right - cur.right) <= 1, curIn: cur.left >= L - 0.5 && cur.right <= E + 0.5 };
+      });
+      expect(t.on && t.curIn, at(w + ' px, on ' + view + ', counts ' + from.join('/') + ' to ' + to.join('/') + ': the pill stays on the tab shown and that tab stays in view (' + JSON.stringify(t) + ')'));
+    }
+    // Keyboard focus on a tab partly out of the row brings it into view, its focus ring whole.
+    for (const [w, r, k] of [[390, '12', '24'], [360, '12', '24'], [300, '128', '24']]) {
+      await P.setViewportSize({ width: w, height: 760 }); await P.goto(P.url().replace(/#.*$/, '') + '#review'); await P.waitForTimeout(300);
+      await counts(r, k); await P.waitForTimeout(450);
+      await P.evaluate(() => { const row = document.querySelector('.tabs'); row.scrollLeft = 0; row.querySelector('a').focus(); }); await P.waitForTimeout(200);
+      for (const key of ['Tab', 'Tab', 'Shift+Tab', 'Shift+Tab']) {
+        await P.keyboard.press(key); await P.waitForTimeout(450);
+        const f = await P.evaluate(() => {
+          const a = document.activeElement, row = document.querySelector('.tabs'); if (!row.contains(a)) return { away: a.tagName + '.' + a.className };
+          const cs = getComputedStyle(a), e = cs.outlineStyle === 'none' ? 0 : parseFloat(cs.outlineWidth) + parseFloat(cs.outlineOffset);
+          const q = a.getBoundingClientRect(), R = row.getBoundingClientRect(), L = R.left + row.clientLeft, E = L + row.clientWidth;
+          return { tab: a.textContent.trim(), ring: e, left: Math.round(q.left - e - L), right: Math.round(E - q.right - e), inside: q.left - e >= L - 0.5 && q.right + e <= E + 0.5 };
+        });
+        expect(f.ring >= 4 && f.inside, at(w + ' px, counts ' + r + '/' + k + ', ' + key + ': the tab with keyboard focus is in the row with its whole focus ring (' + JSON.stringify(f) + ')'));
+      }
+    }
+  });
+  // Skip to Send: the first stop for the keyboard on Review, shown when it has focus; it takes focus to Send without
+  // changing the address. Where Send isn't showing (Work), it isn't a stop.
+  await dbFlow('x-skip', FRESH_SEED, async ({ open, at }) => {
+    for (const [dev, vp] of [['phone', null], ['desktop', { width: 1280, height: 900 }]]) {
+      const P = await open('', vp), say = w => at(dev + ': ' + w);
+      const look = () => P.evaluate(() => { const a = document.activeElement, r = a.getBoundingClientRect(), h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return { tag: a.tagName, id: a.id, text: (a.textContent || '').trim(), w: Math.round(r.width), on: r.top >= 0 && r.bottom <= innerHeight && r.width > 20 && !!h && a.contains(h), solid: +getComputedStyle(a).opacity === 1, hash: location.hash }; });
+      const skip = await P.evaluate(() => { const a = [...document.querySelectorAll('a')].find(x => /^Skip to Send$/.test(x.textContent.trim())); if (!a) return null; const r = a.getBoundingClientRect(); return { w: r.width, h: r.height }; });
+      expect(!!skip && skip.w <= 1 && skip.h <= 1, say('a Skip to Send link is there and out of sight until it has focus (' + JSON.stringify(skip) + ')'));
+      await P.evaluate(() => { document.activeElement?.blur(); scrollTo(0, 0); }); await P.keyboard.press('Tab'); await P.waitForTimeout(150);
+      const a = await look();
+      expect(a.tag === 'A' && a.text === 'Skip to Send' && a.on && a.solid, say('the first Tab on Review reaches Skip to Send, shown on top of the page (' + JSON.stringify(a) + ')'));
+      await P.keyboard.press('Enter'); await P.waitForTimeout(300);
+      const b = await look();
+      expect(b.id === 'send' && b.on && b.hash === '#review', say('Skip to Send puts focus on Send, in view, and leaves the address alone (' + JSON.stringify(b) + ')'));
+      await P.evaluate(() => { location.hash = 'work'; }); await P.waitForTimeout(300);
+      await P.evaluate(() => { document.activeElement?.blur(); scrollTo(0, 0); }); await P.keyboard.press('Tab'); await P.waitForTimeout(150);
+      const c = await look();
+      expect(c.text !== 'Skip to Send', say('on Work, where Send isn’t showing, Skip to Send isn’t a stop (' + JSON.stringify(c) + ')'));
+    }
   });
   // Every control has a name, an icon-only one a tooltip too, and keyboard focus draws a ring at least 2 px wide that
   // stands 3:1 against the page, in Light and in Dark, on every stop from the top of Review to its end.
