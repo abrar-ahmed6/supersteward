@@ -87,7 +87,7 @@ A send in several parts says `, part 1 of 3` after its id. The first part ends `
 
 ## Where each answer stands, on the page
 
-An answered card folds to one row that says where its answer stands, the first of these that applies: **Not saved**, **Two answers saved**, **Changed since you answered**, **Settled**, **Accepted in chat**, **Sent to Claude 08:14**, **Saving…**, **Draft**. An answer changed after it was sent is a Draft again until the next send.
+An answered card folds to one row that says where its answer stands, the first of these that applies: **Not saved**, **Two answers saved**, **Changed since you answered**, **Settled**, **Accepted in chat**, **Sent to Claude 08:14**, **Saving…**, **Draft**. An answer changed after it was sent is a Draft again until the next send. Where it stands takes at most 40% of the row and wraps beyond that; on a phone it sits under the decision, so the decision and its answer keep the row's width.
 
 **Changed since you answered** comes from a fingerprint. `supersteward.py build` gives every card a `sig` (`references/cards.md`, Changing a card after it was answered), and each answer keeps the `sig` it was given against. When you change the decision a card asks after the reviewer answered it, the card opens again and shows what changed ("Option C added", "Claude's pick changed from B to C", "The question changed") until they keep or change their answer. Answers saved before 0.6 carry no `sig`, so they never say it.
 

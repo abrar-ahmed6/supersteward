@@ -138,8 +138,9 @@
   const HOST_NEEDS = { store: ['connect', 'roundAnswers', 'answer', 'saveAnswer', 'put', 'holds', 'progressNow', 'watchProgress'], line: ['connect', 'can', 'anchor', 'start', 'reply'] };
   const HOST_MAY = ['remove', 'leases', 'lease', 'seenMarks', 'keepMarks'];
   // A name the page shows (a host, an agent, where a send lands, and a send record's `to`): 1 to 40 characters, no
-  // control characters or < > & ", no spaces at either end. supersteward.py holds a send's `to` to the same rule.
-  const shortName = x => typeof x === 'string' && x.length >= 1 && x.length <= 40 && !/[\u0000-\u001f\u007f-\u009f<>&"]/.test(x) && x.trim() === x;
+  // control characters, byte order marks or < > & ", no spaces at either end, counted in characters (code points, as
+  // Python counts them). supersteward.py holds a send's `to` to the same rule.
+  const shortName = x => typeof x === 'string' && [...x].length >= 1 && [...x].length <= 40 && !/[\u0000-\u001f\u007f-\u009f\ufeff<>&"]/.test(x) && x.trim() === x;
   const isFn = f => typeof f === 'function';
   const hostFaults = h => {
     if (!h || typeof h !== 'object') return ['its adapter isn’t one'];
@@ -154,6 +155,8 @@
       else { const gone = HOST_NEEDS.line.filter(k => !isFn(h.line[k])); if (gone.length) out.push('its adapter has no ' + gone.map(k => 'line.' + k).join(', ')); if (!shortName(h.channel)) out.push('its adapter doesn’t say where a send lands (channel)'); }
     }
     for (const k of ['dictation', 'sample']) if (h[k] !== undefined && h[k] !== null && !isFn(h[k])) out.push('its adapter’s ' + k + ' isn’t a call');
+    const vw = h.voiceWhere;
+    if (vw !== undefined && !(typeof vw === 'string' && vw.length >= 1 && vw.length <= 200 && vw.trim() === vw && !/[\u0000-\u001f\u007f-\u009f\ufeff<>&"]/.test(vw))) out.push('its adapter’s voiceWhere isn’t a sentence');
     return out;
   };
   // claude.ai: the artifact runtime's window.claude.use, whose db, comments, dictation and sample the adapter wraps.
@@ -242,12 +245,15 @@
   // The rest of the page asks for what it needs (this round's answers, one card's answer, saving one, the live progress
   // record) and never meets the host's own shapes. A call the host's adapter may leave out means what hosts.md says:
   // no lease (nothing is sent), no shared seen marks (they stay on the device), nothing to remove.
+  // A host's call may answer with a value or a promise, and may throw: the page always gets a promise (`later`). Only
+  // leases (whether a lease works here) and watchProgress (a way to stop) answer at once.
+  const later = f => (...a) => new Promise(r => r(f(...a)));
   const store = (() => {
-    const s = HOST ? HOST.store : null, fn = (k, d) => (s && isFn(s[k]) ? s[k].bind(s) : d);
+    const s = HOST ? HOST.store : null, fn = (k, d) => (s && isFn(s[k]) ? later(s[k].bind(s)) : d);
     return {
       connect: fn('connect', async () => false), roundAnswers: fn('roundAnswers', null), answer: fn('answer', null), saveAnswer: fn('saveAnswer', null), put: fn('put', null),
-      holds: fn('holds', null), progressNow: fn('progressNow', null), watchProgress: fn('watchProgress', null),
-      remove: fn('remove', () => Promise.resolve()), leases: fn('leases', () => false), lease: fn('lease', async () => null),
+      holds: fn('holds', null), progressNow: fn('progressNow', null), watchProgress: s && isFn(s.watchProgress) ? s.watchProgress.bind(s) : null,
+      remove: fn('remove', () => Promise.resolve()), leases: r => { try { return !!(s && isFn(s.leases) && s.leases(r) === true); } catch (e) { return false; } }, lease: fn('lease', async () => null),
       marks: !!s && isFn(s.seenMarks) && isFn(s.keepMarks), seenMarks: fn('seenMarks', async () => null), keepMarks: fn('keepMarks', () => Promise.resolve()),
     };
   })();
@@ -259,9 +265,9 @@
       on: () => on,
       // 'available', or why not: 'no_session' (no session of the agent watching), 'writers_only', 'off'.
       can: async () => { if (!on) return 'off'; try { return await l.can(); } catch (e) { return 'off'; } },
-      anchor: () => l.anchor(),
-      start: (anchor, text) => l.start(anchor, text),
-      reply: (thread, text) => l.reply(thread, text),
+      anchor: later(() => l.anchor()),
+      start: later((anchor, text) => l.start(anchor, text)),
+      reply: later((thread, text) => l.reply(thread, text)),
     };
   })();
   // ---------- this device's memory ----------
@@ -1970,7 +1976,7 @@
     }
     if (r.v === 2) {
       const parts = Array.isArray(r.parts) ? r.parts : null, cards = isObj(r.cards) ? r.cards : null;
-      if (r.id !== sub || !parts || !cards || r.total !== parts.length || !(r.total >= 1) || !Number.isInteger(r.postedParts) || r.postedParts < 0 || r.postedParts > r.total) return null;
+      if (r.id !== sub || !parts || !cards || r.total !== parts.length || !(r.total >= 1) || !Number.isInteger(r.postedParts) || r.postedParts < 0 || r.postedParts > r.total || (r.to !== undefined && !shortName(r.to))) return null;
       if (!['pending', 'posted', 'dropped'].includes(r.status) || (r.status === 'posted') !== (r.postedParts === r.total)) return null;
       const where = dict(), entries = dict();
       for (const [i, p] of parts.entries()) {

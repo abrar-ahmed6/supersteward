@@ -20,16 +20,17 @@ window.superstewardHost = {
   line: { … },                // optional: no line, no Send (answers stay drafts, and the bar says why)
   dictation: () => …,         // optional: resolves to the voice capability (claude.ai's shape), or null
   sample: () => …,            // optional: resolves to the Improve capability (claude.ai's shape), or null
+  voiceWhere: 'Voice works in Chrome.', // optional, up to 200 characters: where voice works, when dictation gives none here
 }
 ```
 
-Every name is 1 to 40 characters with no control characters, no `< > & "` and no spaces at either end. An adapter of another version, without a name or an agent, or missing a call the page needs, is refused by name: the page says, on the host's name, what is missing ("This page can't save answers on Codex: its adapter has no store.saveAnswer."), saves nothing and can't send. It is never half used. `check_page.mjs` flow `x-host` runs the page on a stand-in adapter written over plain records (none of claude.ai's shapes) and checks this.
+Every name is 1 to 40 characters (code points) with no control characters, byte order marks or `< > & "`, and no spaces at either end. An adapter of another version, without a name or an agent, or missing a call the page needs, is refused by name: the page says, on the host's name, what is missing ("This page can't save answers on Codex: its adapter has no store.saveAnswer."), saves nothing and can't send. It is never half used. `check_page.mjs` flow `x-host` runs the page on a stand-in adapter written over plain records (none of claude.ai's shapes) and checks this.
 
 The wording follows the adapter: Send, the receipts and every line the page writes name `agent`, `name` and `channel`; nothing the page writes says Claude on another host. A page with no host names the agent given at build (`config.json` `"agent"`, `Claude` when not set).
 
 ## The page's side
 
-The adapter's `store` and `line`; a call marked optional may be left out, and then the page does what the last column says.
+The adapter's `store` and `line`; a call marked optional may be left out, and then the page does what the last column says. A call may answer with a value or a promise, and may throw; the page treats a throw as a failure. Only `store.leases` and `store.watchProgress` must answer at once.
 
 | The page calls | It must | If the host can't |
 | --- | --- | --- |
@@ -47,7 +48,7 @@ The adapter's `store` and `line`; a call marked optional may be left out, and th
 | `line.connect()` | Say whether this viewer has a line to the agent | `false`: Send is off |
 | `line.can()` | `available`, or why not: `no_session`, `writers_only`, `off` | Answers stay drafts; the bar says why |
 | `line.anchor()`, then `line.start(anchor, text)` → `{threadId, commentId}`, `line.reply(threadId, text)` → `{commentId}` | Deliver the words as the reviewer's, and return an id only when they were taken. An error means not taken; no answer means unknown | Unknown delivery is never posted again by itself |
-| `dictation()`, `sample()` (optional) | Voice, and Improve | Hidden; on claude.ai the microphone is dimmed with where voice works |
+| `dictation()`, `sample()` (optional) | Voice, and Improve | Hidden; where the adapter gives `voiceWhere` (claude.ai's does), the microphone is dimmed with it |
 
 ## The agent's side
 

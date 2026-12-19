@@ -2576,6 +2576,7 @@ async function check() {
         }
         st.textContent = was; return out;
       }, [sel(c), width]));
+      if (width === 320 || width === 1280) await p.locator(sel(c)).screenshot({ path: join(out, 'x-host-fold-' + width + '.png') }).catch(() => {});
     }
     await p.setViewportSize({ width: 390, height: 844 });
     expect(!fit.length, at('a folded row’s receipt leaves the decision at least half the row, and shows whole (' + JSON.stringify(fit.slice(0, 6)) + ')'));

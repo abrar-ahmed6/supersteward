@@ -2395,8 +2395,9 @@ def visible(t):
 
 def short_name(x):
     """A name the page shows and a send record may carry (`to`, where the send went): 1 to 40 characters, no control
-    characters or < > & ", no spaces at either end; page.js's shortName holds it to the same rule."""
-    return isinstance(x, str) and 1 <= len(x) <= 40 and x.strip() == x and not re.search('[\x00-\x1f\x7f-\x9f<>&"]', x)
+    characters, byte order marks or < > & ", no spaces at either end, counted in characters (code points); page.js's
+    shortName holds it to the same rule."""
+    return isinstance(x, str) and 1 <= len(x) <= 40 and x.strip() == x and not re.search('[\x00-\x1f\x7f-\x9f\ufeff<>&"]', x)
 
 
 def one_line(t):
