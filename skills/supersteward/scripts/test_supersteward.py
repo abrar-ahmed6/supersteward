@@ -1625,6 +1625,54 @@ class Rejects(Folder):
         self.assertIn('a', self.saved()['answers'], 'the same record, unchanged, is used: ' + out)
 
 
+class Hosts(Folder):
+    """A send names where it went (`to`, the agent the host said): kept in the saved round, in the live record's entries,
+    and refused when it isn't a short name, as the page refuses it (references/hosts.md)."""
+    def test_a_send_keeps_where_it_went(self):
+        docs = posted3('s1', {'a': self.e3('a', 'answer', ['x'])})
+        docs[0]['data']['to'] = 'Codex'
+        code, out = self.answered(docs)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.sub('s1').get('to'), 'Codex')
+        self.assertEqual(self.saved()['answers']['a'].get('to'), 'Codex')
+        self.assertEqual(self.progress()['entries']['a'][0].get('to'), 'Codex')
+        self.assertIn('to Codex', out, 'the digest names where the send went')
+
+    def test_a_send_from_before_hosts_were_named_names_none(self):
+        self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['x'])}))
+        self.assertNotIn('to', self.sub('s1'))
+        self.assertNotIn('to', self.progress()['entries']['a'][0])
+
+    def test_config_names_the_agent_for_a_page_with_no_host(self):
+        cfg_path = os.path.join(self.dir, 'config.json')
+        with open(cfg_path, encoding='utf-8') as f:
+            cfg = json.load(f)
+        for agent, ok in (('Codex', True), ('', False), ('x' * 41, False), (7, False)):
+            with self.subTest(agent=agent):
+                with open(cfg_path, 'w', encoding='utf-8') as f:
+                    json.dump({**cfg, 'agent': agent}, f)
+                code, out = run('build', self.dir)
+                if ok:
+                    self.assertEqual(code, 0, out)
+                    with open(os.path.join(self.dir, 'out', 'index.html'), encoding='utf-8') as f:
+                        page = f.read()
+                    data = json.loads(re.search(r'<script type="application/json" id="rv-data">(.*?)</script>', page, re.S).group(1))
+                    self.assertEqual(data['agent'], 'Codex')
+                else:
+                    self.assertNotEqual(code, 0, out)
+                    self.assertIn('"agent"', out)
+
+    def test_a_to_that_is_not_a_short_name_is_inconsistent(self):
+        for bad in ('', 5, 'x' * 41, 'Co\ndex', ['Codex']):
+            with self.subTest(bad=bad):
+                self.forget()
+                docs = posted3('s1', {'a': self.e3('a', 'answer', ['x'])})
+                docs[0]['data']['to'] = bad
+                code, out = self.answered(docs)
+                self.assertIn('r1--send.s1 is inconsistent', out)
+                self.assertNotIn('a', self.saved()['answers'] if os.path.exists(self.saved_path) else {})
+
+
 class Progress(Folder):
     def test_sync_writes_entries_settled_sigs_and_every_round_in_order(self):
         with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
