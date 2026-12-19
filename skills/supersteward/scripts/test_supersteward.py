@@ -2203,7 +2203,8 @@ class Work(Folder):
         self.assertNotEqual(code, 0, out)
         self.assertIn('--worktree', out)
         self.assertEqual(self.item()['checks'], before, 'nothing was changed')
-        self.assertEqual([x['id'] for x in json.load(open(os.path.join(self.dir, 'work.json'), encoding='utf-8'))['items']], ['w1'])
+        with open(os.path.join(self.dir, 'work.json'), encoding='utf-8') as f:
+            self.assertEqual([x['id'] for x in json.load(f)['items']], ['w1'], 'no refused work was added')
 
 
 class RoundIndex(Folder):
