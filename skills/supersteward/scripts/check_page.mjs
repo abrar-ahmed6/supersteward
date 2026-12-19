@@ -3399,6 +3399,24 @@ async function check() {
     const b = await read(), want = b.now.toFixed(2) + ' seconds of 4.20 seconds';
     expect(b.now > 1.25 && b.text === want && b.said === want, at('a frame step moves the film and says the new time (' + JSON.stringify(b) + ')'));
   });
+  // Earlier rounds, under the decisions: one line per round the reviewer answered (its name, when, whether Claude
+  // replied, what was decided), newest first, closed; opened, each card of that round with its outcome. Read-only.
+  await dbFlow('v-rounds', FRESH_SEED, async ({ open, at }) => {
+    const want = (DATA.history || []).length;
+    if (!want) { expect(false, at('the example has earlier rounds, and the page carries them (DATA.history: ' + JSON.stringify(DATA.history ?? null) + ')')); return; }
+    const P = await open();
+    const got = await P.evaluate(() => { const h = document.querySelector('#view-review .history'); if (!h) return null;
+      return { head: h.querySelector('h2')?.textContent.trim(), rows: [...h.querySelectorAll('details.round')].map(d => ({ open: d.open, sum: d.querySelector('summary').textContent.replace(/\s+/g, ' ').trim(), cards: d.querySelectorAll('.r-cards li').length })),
+        after: !!document.querySelector('#view-review > .dec:last-of-type ~ .history'), edits: h.querySelectorAll('button, textarea, input').length }; });
+    expect(!!got && /^Earlier rounds/.test(got.head) && got.rows.length === want && got.after && got.edits === 0, at('Review ends with Earlier rounds, one closed row per answered round and nothing to edit (' + JSON.stringify(got) + ')'));
+    if (!got) return;
+    const first = DATA.history[0];
+    expect(got.rows.every(r => !r.open) && got.rows[0].sum.startsWith(first.title) && (first.status === 'replied' ? /Claude replied/.test(got.rows[0].sum) : /Answered/.test(got.rows[0].sum)) && /\d/.test(got.rows[0].sum),
+      at('the newest round comes first, its line saying when and whether Claude replied (' + JSON.stringify(got.rows.map(r => r.sum)) + ')'));
+    await P.click('#view-review .history details.round:first-of-type summary'); await P.waitForTimeout(200);
+    const opened = await P.evaluate(() => [...document.querySelectorAll('#view-review .history details.round')][0].querySelectorAll('.r-cards li').length ? [...[...document.querySelectorAll('#view-review .history details.round')][0].querySelectorAll('.r-cards li')].map(li => li.textContent.replace(/\s+/g, ' ').trim()) : []);
+    expect(opened.length === first.cards.length && first.cards.every((c, i) => opened[i].includes(c.title) && opened[i].includes(c.outcome)), at('opened, a round lists each of its cards with what was decided (' + JSON.stringify(opened) + ')'));
+  });
   // A verdict card (mode "verdict"): finished work, Approve or Needs changes, one tap each. Nothing is picked or
   // suggested for the reviewer; None of these and Use my note as the answer aren't offered (the two answers cover it),
   // Decide later is; Needs changes takes the reviewer to the note, which asks what needs to change; the note goes with it.

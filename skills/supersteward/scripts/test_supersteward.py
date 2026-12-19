@@ -1927,6 +1927,36 @@ class Verdict(Folder):
         self.assertEqual(self.saved()['answers']['list']['picked'], [{'id': 'changes', 'label': 'Needs changes'}])
 
 
+class History(Folder):
+    """Earlier rounds on the page: one line per answered round, opening on its answers (references/answers.md)."""
+
+    def test_h1_each_earlier_round_is_one_line_with_its_answers_newest_first(self):
+        self.publish()
+        note = 'Use the blue one; my key is sk-ant-abc123def456ghi789jkl'
+        s1 = posted3('s1', {'a': self.e3('a', 'answer', ['x'], note=note), 'b': self.e3('b', 'later', verdict='later')})
+        code, out = self.answered(s1, args=('--send', 's1', '--status', 'replied'))
+        self.assertEqual(code, 0, out)
+        verdict = {'id': 'ok', 'kind': 'look', 'mode': 'verdict', 'title': 'The list is ready', 'textOnly': 'In the preview'}
+        self.write_round([verdict, *ROUND['cards'][1:]], rid='r2')
+        self.publish(rid='r2')
+        s2 = posted3('s2', {'ok': self.e3('ok', 'answer', ['changes'], note='Too loud')}, thread='t2', at=5000)
+        code, out = run('answered', self.dir, '--db', self.db(*[{**d, 'id': d['id'].replace('r1--', 'r2--', 1), 'data': {**d['data'], 'round': 'r2'}} for d in s2]), '--no-cost')
+        self.assertEqual(code, 0, out)
+        hist = H.round_history(self.dir, current='r3')
+        self.assertEqual([h['id'] for h in hist], ['r2', 'r1'], 'newest first')
+        r2, r1 = hist
+        self.assertEqual((r1['title'], r1['status'], r1['answered'], r1['later'], r1['unanswered']), ('Round 1', 'replied', 1, 1, 0))
+        self.assertEqual([(c['title'], c['outcome']) for c in r1['cards']],
+                         [('Card A', 'Picked: X'), ('Card B', 'Decide later'), ('Card C', 'Nothing to decide')])
+        self.assertTrue(r1['at'].startswith('20'), r1['at'])
+        self.assertEqual((r2['status'], r2['approved'], r2['changes'], r2['answered']), ('answered', 0, 1, 0),
+                         'a verdict card counts as approved or needs changes, not as answered')
+        text = json.dumps(hist)
+        self.assertNotIn('blue one', text, 'the reviewer\'s notes stay off the list, as in rounds/index.md')
+        self.assertNotIn('sk-ant', text)
+        self.assertEqual([h['id'] for h in H.round_history(self.dir, current='r2')], ['r1'], 'the round on the page is not an earlier one')
+
+
 class Work(Folder):
     def work(self, *args):
         return run('work', self.dir, *args)
