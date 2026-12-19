@@ -2774,6 +2774,29 @@ async function check() {
       }, data);
     } else skipped.add('one-pick card for toasts');
   }
+  // A toast's time runs only while it can be read: while the page is hidden, or the toast is held under the pointer, its
+  // clock stops; afterwards it has the rest of its time, not a last moment. One that comes while the page is hidden waits
+  // for the page to show before its time starts.
+  await dbFlow('x-toast', FRESH_SEED, async ({ open, at }) => {
+    const ks = cards.filter(pickable).slice(0, 3); if (ks.length < 3) return skipped.add('three pickable cards for toast pauses');
+    const P = await open('', { width: 1280, height: 800 }), later = k => `${sel(k)} [data-act="verdict"][data-v="later"]`;
+    const shown = v => P.evaluate(h => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (h ? 'hidden' : 'visible') }); Object.defineProperty(document, 'hidden', { configurable: true, get: () => h }); document.dispatchEvent(new Event('visibilitychange')); }, !v);
+    const on = () => P.evaluate(() => { const t = document.getElementById('toast'); return t.classList.contains('on') ? (t.firstChild ? t.firstChild.textContent : '') : ''; });
+    const lasts = async () => { const t0 = Date.now(); while (await on() && Date.now() - t0 < 12000) await P.waitForTimeout(100); return Date.now() - t0; };
+    const tap = async k => { await openCard(P, k); await P.click(later(k)); await P.mouse.move(2, 2); };
+    // Hidden a second after it shows: still there when the page comes back, with about 7 of its 8 seconds left.
+    await tap(ks[0]); await P.waitForTimeout(1000); await shown(false); await P.waitForTimeout(9000);
+    const m1 = await on(); await shown(true); const r1 = await lasts();
+    expect(/^Left for later\./.test(m1) && r1 >= 6000, at('a toast waits while the page is hidden and then has the rest of its time (' + JSON.stringify([m1, r1]) + ')'));
+    // Shown while the page is hidden: its time starts when the page shows.
+    await shown(false); await tap(ks[1]); await P.waitForTimeout(9000);
+    const m2 = await on(); await shown(true); const r2 = await lasts();
+    expect(/^Left for later\./.test(m2) && r2 >= 7000, at('a toast that comes while the page is hidden starts its time when the page shows (' + JSON.stringify([m2, r2]) + ')'));
+    // Held under the pointer for longer than its time: let go, it has the rest of its time, not a moment and a half.
+    await tap(ks[2]); await P.waitForTimeout(1000); await P.hover('#toast'); await P.waitForTimeout(9000);
+    const m3 = await on(); await P.mouse.move(2, 2); const r3 = await lasts();
+    expect(/^Left for later\./.test(m3) && r3 >= 6000, at('a toast held under the pointer then has the rest of its time (' + JSON.stringify([m3, r3]) + ')'));
+  });
   // What goes, left open, follows the answers; Tab reaches it before Send; the top says answered, then sent.
   await dbFlow('p3-what', FRESH_SEED, async ({ open, at }) => {
     const c = oneOf(); if (!c) return skipped.add('one-pick card for What goes');
