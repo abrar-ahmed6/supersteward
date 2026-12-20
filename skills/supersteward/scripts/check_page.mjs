@@ -2177,6 +2177,42 @@ async function check() {
     await p.screenshot({ path: join(out, 'k-work-dark.png'), fullPage: true });
     await p.emulateMedia({ colorScheme: 'light' });
   });
+  // Relative times move on in place: the header's time and Work's rows say the new "1m ago" as each crosses its next
+  // step (a minute; past the hour a row's time becomes its date), without the lists being drawn again: the same rows,
+  // Details left open, focus kept, a time turned to its exact form staying so and turning back to the new words. A
+  // finished piece still folds the moment its week is up.
+  await flow('x-retime', 'all', FRESH_SEED, async (p, at, serve) => {
+    const now = Date.now(), iso = ms => new Date(now - ms).toISOString(), WEEK = 7 * 864e5;
+    const piece = (id, status, ago, more) => ({ id, title: 'Piece ' + id, status, updated: iso(ago), who: { kind: 'main', name: 'main' }, minutes: 5, ...more });
+    const work = [piece('a', 'working', 10e3), piece('b', 'review', 58 * 60e3 + 30e3), piece('c', 'done', WEEK - 90e3, { ended: iso(WEEK - 90e3), checks: { run: 1, passed: 1 } })];
+    serve({ ...DATA, progress: { ...PROGRESS, updated: iso(10e3), rounds: [], work, totals: { work: 3, rounds: 0 }, weekly: null, budgets: {} } });
+    await p.clock.install({ time: now });
+    await p.goto(base + '/?retime=1#work'); await p.waitForTimeout(1200);
+    const mark = () => p.evaluate(() => { document.querySelectorAll('#view-work .w, #view-work .w-age time, .upd time').forEach(el => { el.__kept = 1; }); });
+    await mark();
+    await p.evaluate(() => { const d = document.querySelector('#view-work .w[data-id="a"] > details.more'); if (d) d.open = true; });
+    await p.click('#view-work .w[data-id="b"] .w-age [data-act="exact"]'); await p.waitForTimeout(200);
+    const read = () => p.evaluate(() => { const t = id => document.querySelector('#view-work .w[data-id="' + id + '"] .w-age .tm'), up = [...document.querySelectorAll('.upd')].find(e => e.getClientRects().length);
+      return { a: (t('a')?.querySelector('time')?.textContent || '').trim(), b: (t('b')?.querySelector('time')?.textContent || '').trim(), bOn: !!t('b')?.hasAttribute('data-on'), bRel: t('b')?.dataset.rel || '', head: (up?.textContent || '').replace(/\s+/g, ' ').trim(),
+        kept: [...document.querySelectorAll('#view-work .w, #view-work .w-age time, .upd time')].every(el => el.__kept), open: !!document.querySelector('#view-work .w[data-id="a"] > details.more')?.open,
+        focus: document.activeElement?.dataset.tm || '', cFolded: !!document.querySelector('#view-work .w[data-id="c"][data-folded]') }; });
+    const r0 = await read();
+    expect(r0.a === 'just now' && /just now/.test(r0.head) && r0.bOn && r0.bRel === '58m ago' && !r0.cFolded, at('it starts at just now, b turned to its exact time (' + JSON.stringify(r0) + ')'));
+    await p.clock.fastForward(61e3); await p.waitForTimeout(300);
+    const r1 = await read();
+    expect(r1.a === '1m ago' && /1m ago/.test(r1.head) && r1.bRel === '59m ago', at('a minute on, Work’s rows and the header say so (' + JSON.stringify(r1) + ')'));
+    expect(r1.kept && r1.open && r1.bOn && /^w:b@/.test(r1.focus), at('and in place: the same rows and times, Details still open, b still exact and still focused (' + JSON.stringify(r1) + ')'));
+    await p.clock.fastForward(60e3); await p.waitForTimeout(300);
+    const r2 = await read();
+    expect(r2.cFolded, at('a finished piece folds the moment its week is up (' + JSON.stringify(r2) + ')'));
+    expect(!/ago/.test(r2.bRel) && /\d/.test(r2.bRel) && r2.bOn, at('past the hour, a row’s time becomes its date, its exact form kept (' + JSON.stringify(r2) + ')'));
+    await p.click('#view-work .w[data-id="b"] .w-age [data-act="exact"]'); await p.waitForTimeout(200);
+    const r3 = await read();
+    expect(!r3.bOn && r3.b === r2.bRel, at('tapped again, it turns back to the new words (' + JSON.stringify(r3) + ')'));
+    await mark(); await p.clock.fastForward(10 * 60e3); await p.waitForTimeout(300);
+    const r4 = await read();
+    expect(r4.a === '12m ago' && r4.kept, at('ten minutes more, drawn in place again (' + JSON.stringify(r4) + ')'));
+  });
   // Numbers are honest wherever usage still shows: a figure that can't be true (below 0, or a share above 100%) is no
   // figure on Work and in the header's weekly-limit chip, never "Worked 0m", "-10" tokens, "-5%" or "250% full". A real
   // figure beside it still shows, so the check can't pass on a page that shows nothing.
@@ -2380,6 +2416,86 @@ async function check() {
     const first = cards.find(c => c.options.some(o => o.type !== 'text'));
     await openCard(p, first); await p.click(`${sel(first)} [data-act="open"] >> nth=0`); await p.waitForTimeout(300);
     expect(await p.evaluate(() => !document.querySelector('#viewer').hidden && !document.querySelector('#lb-note').hidden), at('a card’s film still opens with its note'));
+  });
+  // Before and after on a narrow screen: each keeps a size that can be seen, the two side by side at one size; when
+  // they are wider than the row they scroll sideways inside it (no scrollbar shown, the page itself never moves
+  // sideways, a swipe never carries on to the page), the second peeking in, and the keyboard brings each whole into view.
+  await flow('x-show-narrow', 'all', FRESH_SEED, async (p, at, serve) => {
+    const film = cards.flatMap(c => c.options).find(o => o.type === 'video'), still = cards.flatMap(c => c.options).find(o => o.type === 'image');
+    if (!film || !still) { skipped.add('film and still for before and after'); return; }
+    const wide = { ...still, w: 1600, h: 900 };
+    const w = (id, show) => ({ id, title: 'Piece ' + id, status: 'review', updated: new Date().toISOString(), summary: 'What it delivered', show });
+    serve({ ...DATA, progress: { ...PROGRESS, work: [w('tall', { before: film, after: film }), w('wide', { before: wide, after: wide })], rounds: [] } });
+    for (const width of [320, 390, 1280]) {
+      await p.setViewportSize({ width, height: 800 }); await p.goto(base + '/?narrow=' + width + '#work'); await p.waitForTimeout(900);
+      const m = await p.evaluate(() => Object.fromEntries(['tall', 'wide'].map(id => {
+        const s = document.querySelector('#view-work .w[data-id="' + id + '"] .w-show'); if (!s) return [id, null];
+        const cs = getComputedStyle(s), sr = s.getBoundingClientRect(), fs = [...s.querySelectorAll('figure')].map(f => f.getBoundingClientRect()), gap = parseFloat(cs.columnGap) || 0;
+        return [id, { w: fs.map(f => Math.round(f.width)), top: fs.map(f => Math.round(f.top)), natural: Math.round(240 * parseFloat(cs.getPropertyValue('--arn'))), box: Math.round(s.clientWidth),
+          over: fs.reduce((a, f) => a + f.width, 0) + gap > s.clientWidth + 1, scrolls: s.scrollWidth > s.clientWidth + 1, ox: cs.overflowX, osb: cs.overscrollBehaviorX, bar: cs.scrollbarWidth,
+          peek: fs[1] ? Math.round(sr.right - fs[1].left) : 0, inRow: sr.right <= s.closest('.w').getBoundingClientRect().right + 0.5 && sr.left >= s.closest('.w').getBoundingClientRect().left - 0.5 }];
+      })));
+      for (const id of ['tall', 'wide']) {
+        const x = m[id]; if (!expect(!!x, at(width + ' px: ' + id + ' shows before and after'))) continue;
+        const floor = Math.min(x.natural, 160);
+        expect(x.w.length === 2 && x.w[0] === x.w[1] && x.top[0] === x.top[1] && x.w[0] >= floor, at(width + ' px: ' + id + '’s before and after stand side by side at one size, each at least ' + floor + ' px wide (' + JSON.stringify(x) + ')'));
+        if (x.over) expect(x.scrolls && /auto|scroll/.test(x.ox) && x.osb === 'contain' && x.bar === 'none' && x.peek >= 40 && x.inRow,
+          at(width + ' px: wider than the row, ' + id + ' scrolls sideways inside it, no scrollbar shown, the swipe kept from the page, the second peeking in by 40 px or more (' + JSON.stringify(x) + ')'));
+        else expect(!x.scrolls && x.inRow, at(width + ' px: ' + id + ' fits its row and doesn’t scroll (' + JSON.stringify(x) + ')'));
+      }
+      expect(!(await sideways(p)), at(width + ' px: the page doesn’t move sideways'));
+      if (width === 320) {
+        await p.screenshot({ path: join(out, 'x-show-narrow.png'), fullPage: true });
+        await p.locator('#view-work .w[data-id="wide"] .w-show button >> nth=1').focus(); await p.waitForTimeout(500);
+        const k = await p.evaluate(() => { const s = document.querySelector('#view-work .w[data-id="wide"] .w-show'), sr = s.getBoundingClientRect(), b = document.activeElement.closest('figure').getBoundingClientRect();
+          return { left: Math.round(b.left - sr.left), right: Math.round(sr.right - b.right), at: Math.round(s.scrollLeft) }; });
+        expect(k.left >= -0.5 && k.right >= -0.5 && k.at > 0, at('320 px: the keyboard brings after whole into view (' + JSON.stringify(k) + ')'));
+      }
+    }
+  });
+  // Cards and Work link to each other: a card names the piece of work it unblocks, with where it stands, and takes the
+  // reviewer to its row; the row names each decision it waits on, with where it stands, and takes them to the card. Both
+  // follow answers and live records; a card whose work isn't on Work names none.
+  await flow('v-links', 'all', FRESH_SEED, async (p, at, serve) => {
+    const a = cards.find(c => pickable(c) && !c.approval && c.choices.length) || cards.find(c => pickable(c) && !c.approval), b = cards.find(c => c !== a && pickable(c));
+    if (!a || !b) { skipped.add('two cards to link to work'); return; }
+    const day = n => new Date(Date.now() - n * 864e5).toISOString();
+    const piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: day(0.1), who: { kind: 'main', name: 'main' }, ...more });
+    const rec = (work, n) => ({ ...PROGRESS, round: DATA.round.id, updated: new Date(Date.now() + n).toISOString(), seq: (PROGRESS.seq || 0) + n, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} });
+    serve({ ...DATA, cards: DATA.cards.map(c => ({ ...c, work: c.key === a.key ? 'lw' : c.key === b.key ? 'gone' : '' })), progress: rec([piece('lw', 'waiting', { note: 'Waits on your pick' }), piece('lz', 'working')], 0) });
+    await p.goto(base + '/?links=1#review'); await p.waitForTimeout(1200);
+    const toWork = () => p.evaluate(([ka, kb]) => { const l = document.querySelector('#item-' + CSS.escape(ka) + ' [data-act="to-work"]'), m = document.querySelector('#item-' + CSS.escape(kb) + ' [data-act="to-work"]');
+      return { text: l && l.checkVisibility() ? l.textContent.replace(/\s+/g, ' ').trim() : '', href: l ? l.getAttribute('href') : '', glyph: l ? l.querySelector('svg.g')?.dataset.s || '' : '', other: !!m && m.checkVisibility() }; }, [a.key, b.key]);
+    const t1 = await toWork();
+    expect(/^Unblocks Piece lw\b/.test(t1.text) && /Needs you/.test(t1.text) && t1.glyph === 'waiting' && t1.href === '#work' && !t1.other,
+      at('a card names the work it unblocks, with where it stands; a card whose work isn’t on Work names none (' + JSON.stringify(t1) + ')'));
+    await p.click(`${sel(a)} [data-act="to-work"]`); await p.waitForTimeout(800);
+    const w1 = await p.evaluate(() => { const r = document.querySelector('#view-work .w[data-id="lw"]'), q = r && r.getBoundingClientRect(); return { hash: location.hash, shown: !document.querySelector('#view-work').hidden, focus: document.activeElement?.closest('.w')?.dataset.id || '', inView: !!q && q.top >= 0 && q.top < innerHeight / 2 }; });
+    expect(w1.hash === '#work' && w1.shown && w1.focus === 'lw' && w1.inView, at('it takes the reviewer to that row on Work, its title focused (' + JSON.stringify(w1) + ')'));
+    const toCard = () => p.evaluate(() => Object.fromEntries(['lw', 'lz'].map(id => [id, [...document.querySelectorAll('#view-work .w[data-id="' + id + '"] [data-act="to-card"]')].filter(l => l.checkVisibility())
+      .map(l => ({ key: l.dataset.key, text: l.textContent.replace(/\s+/g, ' ').trim(), href: l.getAttribute('href'), glyph: l.querySelector('svg.g')?.dataset.s || '' }))])));
+    const r1 = await toCard();
+    expect(r1.lw.length === 1 && r1.lw[0].key === a.key && r1.lw[0].text.includes(a.title) && /^Needs your pick/.test(r1.lw[0].text) && r1.lw[0].glyph === 'open' && r1.lw[0].href === '#item-' + a.key && !r1.lz.length,
+      at('the row names the decision it waits on, with where it stands; work no card names has none (' + JSON.stringify(r1) + ')'));
+    expect(!(await sideways(p)), at('the links fit at phone width'));
+    await p.screenshot({ path: join(out, 'v-links-work.png'), fullPage: true });
+    await p.click('#view-work .w[data-id="lw"] [data-act="to-card"]'); await p.waitForTimeout(900);
+    const c1 = await p.evaluate(k => { const el = document.getElementById('item-' + k), q = el && el.getBoundingClientRect(); return { hash: location.hash, shown: !document.querySelector('#view-review').hidden, focus: document.activeElement?.closest('.dec')?.dataset.item || '', inView: !!q && q.top >= -1 && q.top < innerHeight / 2 }; }, a.key);
+    expect(c1.hash === '#review' && c1.shown && c1.focus === a.key && c1.inView, at('it takes the reviewer to the card on Review, its title focused (' + JSON.stringify(c1) + ')'));
+    await pickIn(p, a, firstOf(a)); await p.waitForTimeout(1200);
+    await p.evaluate(() => { location.hash = '#work'; }); await p.waitForTimeout(500);
+    const r2 = await toCard();
+    expect(r2.lw.length === 1 && /^Answered/.test(r2.lw[0].text) && r2.lw[0].glyph !== 'open', at('once answered, the row says so (' + JSON.stringify(r2.lw) + ')'));
+    await p.click('#view-work .w[data-id="lw"] [data-act="to-card"]'); await p.waitForTimeout(900);
+    const c2 = await p.evaluate(k => ({ folded: document.getElementById('item-' + k)?.hasAttribute('data-folded'), focus: document.activeElement?.closest('.dec')?.dataset.item || '' }), a.key);
+    expect(!c2.folded && c2.focus === a.key, at('a folded card opens when the reviewer comes to it from Work (' + JSON.stringify(c2) + ')'));
+    await p.evaluate(r => window.__write('progress', 'now', r), rec([piece('lw', 'working'), piece('lz', 'working')], 1000)); await p.waitForTimeout(700);
+    const t2 = await toWork();
+    expect(/^Part of Piece lw\b/.test(t2.text) && /In progress/.test(t2.text) && t2.glyph === 'working', at('a live record moves the card’s link on, without a reload (' + JSON.stringify(t2) + ')'));
+    await p.evaluate(r => window.__write('progress', 'now', r), rec([piece('lz', 'working')], 2000)); await p.waitForTimeout(700);
+    expect(!(await toWork()).text, at('work gone from the record takes the card’s link with it'));
+    await p.setViewportSize({ width: 320, height: 800 }); await p.waitForTimeout(300);
+    expect(!(await sideways(p)), at('the links fit at 320 px'));
   });
   // A fresh round: the bar's words from nothing to send to sent (C5, S2, S7), Decide later (V1 to V3), a withdrawal
   // (S9), and what the page says when it can't save or stops hearing about changes (A3, A7).
