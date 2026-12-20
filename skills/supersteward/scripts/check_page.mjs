@@ -1701,7 +1701,7 @@ async function check() {
             at('a folded answer says Draft, then Sent with the local time of the send (' + s0 + ' → ' + s1 + ')'));
           expect(g0 === SEEDED.map(() => 'draft').join(', ') && g1 === SEEDED.map(() => 'sent').join(', ') && (!laterOne || await gs(laterOne) === 'later'),
             at('its glyph moves with it: draft (half), then sent (three quarters); a card left for later shows the clock (' + g0 + ' → ' + g1 + ')'));
-          const guessed = await p.locator('#view-review .fold-s', { hasText: /Settled|Claude replied/ }).count();
+          const guessed = await p.locator('#view-review .dec .fold-s', { hasText: /Settled|Claude replied/ }).count();      // a card's row, not Earlier rounds'
           // Claude's record settles the send it names (supersteward.py answered --status replied, then sync): by send, part,
           // rev and hash (contract v3, §6); an older send settles nothing.
           const ofRec = cid => ({ sub: subS, part: Math.max(0, (recS.parts || []).findIndex(x => (x.cards || []).includes(cid))), hash: recS.entries[cid].hash, rev: recS.entries[cid].rev });
@@ -4015,19 +4015,19 @@ async function check() {
     for (const vp of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
       const P = await open('', vp.width < 700 ? null : vp), tag = vp.width + ' px';
       const u = await P.evaluate(() => {
-        const ul = document.querySelector('.head > ul.update'); if (!ul) return null;
+        const ul = document.querySelector('.head > ul.update'), heard = !!document.querySelector('#view-review .dec[data-item$="--heard"]'); if (!ul) return { heard };
         const probe = c => { const i = document.createElement('i'); i.style.color = 'var(' + c + ')'; document.body.append(i); const r = getComputedStyle(i).color; i.remove(); return r; };
         const ch = (() => { const pr = document.createElement('span'); pr.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;font:' + getComputedStyle(ul).font; pr.textContent = '0'.repeat(100); document.body.append(pr); const w = pr.getBoundingClientRect().width / 100; pr.remove(); return w; })();
         const sum = document.getElementById('summary');
         return { name: ul.getAttribute('aria-label') || '', rows: [...ul.children].map(li => { const b = li.querySelector(':scope > b'), cs = getComputedStyle(li), bs = b && getComputedStyle(b);
             return { word: b ? b.textContent.trim() : '', said: li.textContent.replace(b ? b.textContent : '', '').trim(), fs: cs.fontSize, ink2: cs.color === probe('--ink-2'), bold: !!bs && bs.fontWeight === '600' && bs.color === probe('--ink') }; }),
           measure: Math.round(ul.getBoundingClientRect().width / ch * 10) / 10, before: !!sum && !!(ul.compareDocumentPosition(sum) & Node.DOCUMENT_POSITION_FOLLOWING),
-          sub: !!document.querySelector('.head .sub'), heard: !!document.querySelector('#view-review .dec[data-item$="--heard"]') };
+          sub: !!document.querySelector('.head .sub'), heard };
       });
-      expect(!!u && u.rows.map(r => r.word).join('|') === 'Done|Needs you|Next' && u.rows.every(r => r.said.length > 2 && r.fs === '15px' && r.ink2 && r.bold) && !!u.name && u.before && !u.sub,
+      expect(!!u.rows && u.rows.map(r => r.word).join('|') === 'Done|Needs you|Next' && u.rows.every(r => r.said.length > 2 && r.fs === '15px' && r.ink2 && r.bold) && !!u.name && u.before && !u.sub,
         at(tag + ': the header says the round’s update in three sentences, Done, Needs you and Next, in the subtitle’s place and before the chips (' + JSON.stringify(u) + ')'));
-      if (u && vp.width >= 700) expect(u.measure <= 64, at(tag + ': the update runs on a measure of about 62 characters (' + u.measure + ')'));
-      expect(!!u && u.heard === cards.some(c => c.id === 'heard'), at(tag + ': What I heard from you is still a card of its own'));
+      if (u.rows && vp.width >= 700) expect(u.measure <= 64, at(tag + ': the update runs on a measure of about 62 characters (' + u.measure + ')'));
+      expect(u.heard === cards.some(c => c.id === 'heard'), at(tag + ': What I heard from you is still a card of its own'));
       await P.locator('.head').screenshot({ path: join(out, 'v-update-' + vp.width + '.png') }).catch(() => {});
     }
   });
