@@ -2276,6 +2276,41 @@ class Work(Folder):
             H.load_work(self.dir, p)
             self.assertTrue(p.errors, f'{bad} is refused at build')
 
+    def test_helpers_sit_under_the_piece_that_started_them(self):
+        # A helper names the piece that started it (--parent): one that is logged, not itself, one level deep. Anything
+        # else is refused and changes nothing; removing a parent leaves its helpers standing on their own, and says so.
+        self.assertEqual(self.work('add', '--id', 'lead', '--title', 'Films')[0], 0)
+        code, out = self.work('add', '--id', 'h1', '--title', 'Film one', '--kind', 'subagent', '--parent', 'lead')
+        self.assertEqual(code, 0, out)
+        items = lambda: {x['id']: x for x in json.load(open(os.path.join(self.dir, 'work.json'), encoding='utf-8'))['items']}
+        self.assertEqual(items()['h1']['parent'], 'lead')
+        before = items()
+        for args, why in ((('update', '--id', 'h1', '--parent', 'nobody'), 'a parent that isn’t logged'),
+                          (('update', '--id', 'h1', '--parent', 'h1'), 'itself'),
+                          (('add', '--id', 'h2', '--title', 'Deeper', '--parent', 'h1'), 'a helper of a helper'),
+                          (('update', '--id', 'lead', '--parent', 'h1'), 'a piece with helpers made a helper')):
+            code, out = self.work(*args)
+            self.assertNotEqual(code, 0, why + ': ' + out)
+            self.assertEqual(items(), before, why + ' changed nothing')
+        self.assertEqual(self.work('add', '--id', 'h2', '--title', 'Film two', '--parent', 'lead')[0], 0)
+        self.assertEqual(self.work('update', '--id', 'h2', '--parent', '')[0], 0)
+        self.assertNotIn('parent', items()['h2'], 'an empty parent takes it off')
+        code, out = self.work('remove', '--id', 'lead')
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('parent', items()['h1'], 'its helpers stand on their own')
+        self.assertIn('h1', out)
+        self.assertIn('parent', H.WORK_FIELDS, 'the parent goes into the live record')
+        # A record written by hand is checked at build.
+        for bad in ([{'id': 'a', 'title': 'A', 'status': 'working', 'parent': 'zz'}],
+                    [{'id': 'a', 'title': 'A', 'status': 'working', 'parent': 'a'}],
+                    [{'id': 'a', 'title': 'A', 'status': 'working'}, {'id': 'b', 'title': 'B', 'status': 'working', 'parent': 'a'},
+                     {'id': 'c', 'title': 'C', 'status': 'working', 'parent': 'b'}]):
+            with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+                json.dump({'items': bad}, f)
+            p = H.Problems()
+            H.load_work(self.dir, p)
+            self.assertTrue(p.errors, f'{bad} is refused at build')
+
     def test_p2_a_new_run_says_again_what_the_work_rests_on(self):
         code, out = self.work('add', '--id', 'w1', '--title', 'A fix', '--checks-run', '3', '--checks-passed', '3',
                               '--checks-what', 'Unit tests', '--checks-where', 'Node 22',

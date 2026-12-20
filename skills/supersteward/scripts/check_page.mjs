@@ -534,7 +534,7 @@ function measure({ tab, scale, radii, phone }) {
       [':scope > .dec-body > .claude-meta', 'i'], [':scope > .dec-body > .opts', 'b'], [':scope > .dec-body > .choices', 'b'], [':scope > .dec-body > .claude', 'b'], [':scope > .dec-body > :is(.changed, .elsewhere, .conflict)', 'b'],
       [':scope > .dec-body > .verdicts > .opt[data-v="none"]', 'b'], [':scope > .dec-body > .verdicts > .opt[data-v="later"]', 'b'], [':scope > .dec-body > .verdicts > .v-note', 't'], [':scope > .dec-body > .note > .note-l', 't'], [':scope > .dec-body > .note > .field', 'b'],
       [':scope > .dec-body > details.more > summary', 'i'], [':scope > .fold .fold-t', 't']]] },
-    work: { 'a piece of work': ['#view-work .group', [[':scope > h2 > .st-lbl', 'b'], [':scope > .rows > .w > .w-top > .w-title', 't'], [':scope > .rows > .w > .w-meta', 'i'], [':scope > .rows > .w > .w-now', 'i'], [':scope > .rows > .w > .w-prog', 'b'], [':scope > .rows > .w > .w-chips', 'b'],
+    work: { 'a piece of work': ['#view-work .group', [[':scope > h2 > .st-lbl', 'b'], [':scope > .rows > .w > .w-top > .w-title', 't'], [':scope > .rows > .w > .w-meta', 'i'], [':scope > .rows > .w > .w-now', 'i'], [':scope > .rows > .w > .w-prog', 'b'], [':scope > .rows > .w > .w-chips', 'b'], [':scope > .rows > .w > .w-roll', 'i'],
       [':scope > .rows > .w > .w-body > .w-row:not(.w-next)', 'i'], [':scope > .rows > .w > .w-body > .w-next', 'b'], [':scope > .rows > .w > details.more > summary', 'i'],
       [':scope > .rows > .w > .w-time', 'i'], [':scope > .rows > .w > .w-fold .w-title', 't']]] },
   };
@@ -2439,6 +2439,55 @@ async function check() {
     g = await look(); parsed = null; try { parsed = JSON.parse(g.text); } catch (e) {}
     expect(g.open && parsed && parsed.note === 'Moved on', at('a redraw keeps the raw record open, with what the live record says (' + JSON.stringify({ open: g.open, note: parsed && parsed.note }) + ')'));
     await p.screenshot({ path: join(out, 'k-raw.png'), fullPage: true });
+  });
+  // Helpers sit under the piece that started them (`parent`), the ones that need a look first, with one rolled-up line on
+  // the parent: how many, where each stands, their checks together, coloured by the worst; and in Details the time and
+  // tokens of the piece with its helpers, only when every one has its figure. A helper still at work under finished
+  // work, or whose parent isn't in the record, stands on its own in its group.
+  await flow('k-helpers', 'all', FRESH_SEED, async (p, at, serve) => {
+    const ago = m => new Date(Date.now() - m * 60e3).toISOString();
+    const piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(3), who: { kind: 'subagent', name: id }, ...more });
+    const ck = (run, passed) => ({ run, passed, what: 'Unit tests', where: 'Node 22' });
+    const work = [piece('lead', 'working', { who: { kind: 'main', name: 'main' }, minutes: 30, tokens: 100000, summary: 'Three films' }),
+      piece('h1', 'done', { parent: 'lead', ended: ago(10), minutes: 20, tokens: 100000, checks: ck(64, 64) }),
+      piece('h2', 'working', { parent: 'lead', minutes: 10, tokens: 50000, checks: ck(4, 3) }),
+      piece('h3', 'stuck', { parent: 'lead', minutes: 5, tokens: 12000, note: 'No simulator' }),
+      piece('fin', 'done', { ended: ago(60), checks: ck(1, 1), minutes: 5 }),
+      piece('late', 'working', { parent: 'fin' }),
+      piece('orph', 'review', { parent: 'gone' }),
+      piece('old', 'done', { ended: ago(9 * 1440), checks: ck(2, 2) }),
+      piece('h9', 'done', { parent: 'old', ended: ago(9 * 1440), checks: ck(1, 1) })];
+    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
+    await p.goto(base + '/?helpers=1#work'); await p.waitForTimeout(900);
+    const g = await p.evaluate(() => {
+      const txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : ''), shown = el => { if (!el) return ''; const c = el.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return txt(c); };
+      const top = Object.fromEntries([...document.querySelectorAll('#view-work .group')].map(s => [s.dataset.group, [...s.querySelectorAll(':scope > .rows > .w')].map(w => w.dataset.id)]));
+      const lead = document.querySelector('#view-work .w[data-id="lead"]'), kids = lead && lead.querySelector(':scope > ol.w-kids'), roll = lead && lead.querySelector(':scope > .w-roll');
+      const fin = document.querySelector('#view-work .w[data-id="fin"]'), old = document.querySelector('#view-work .w[data-id="old"]');
+      return { top, kids: kids ? [...kids.querySelectorAll(':scope > .w')].map(w => w.dataset.id) : null, kidsName: kids ? kids.getAttribute('aria-label') : '',
+        roll: shown(roll), tone: roll ? roll.dataset.tone || '' : '', finKids: fin ? fin.querySelectorAll('.w').length : -1,
+        oldFold: txt(old && old.querySelector('.w-fold-m')), oldKids: old ? old.querySelectorAll('.w').length : -1 };
+    });
+    expect(JSON.stringify(g.kids) === '["h3","h2","h1"]' && g.kidsName === 'Helpers of Piece lead', at('helpers sit under their parent, the ones that need a look first (' + JSON.stringify(g) + ')'));
+    expect(!Object.values(g.top).flat().some(id => ['h1', 'h2', 'h3', 'h9'].includes(id)), at('a helper under its parent isn’t listed again in a group (' + JSON.stringify(g.top) + ')'));
+    expect((g.top.working || []).includes('late') && (g.top.review || []).includes('orph') && g.finKids === 0, at('a helper at work under finished work, or with no parent in the record, stands on its own (' + JSON.stringify(g.top) + ')'));
+    expect(g.roll === '3 helpers: 1 stuck, 1 in progress, 1 done · 67 of 68 checks passed in 2 of them' && g.tone === 'bad', at('the parent rolls its helpers up in one line, coloured by the worst (' + JSON.stringify([g.roll, g.tone]) + ')'));
+    expect(/1 helper\b/.test(g.oldFold) && g.oldKids === 0, at('folded finished work names its helpers and keeps them folded with it (' + JSON.stringify([g.oldFold, g.oldKids]) + ')'));
+    await p.evaluate(() => { document.querySelector('#view-work .w[data-id="lead"] > details.more').open = true; }); await p.waitForTimeout(150);
+    const facts = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id="lead"] > details.more .facts > li')].map(li => { const v = li.querySelector('.v').cloneNode(true); v.querySelectorAll('.vh').forEach(x => x.remove()); return [li.querySelector('.k').textContent.trim(), v.textContent.replace(/\s+/g, ' ').trim()]; })));
+    expect(/^1h 5m · 262k tokens/.test(facts['With helpers'] || ''), at('Details adds up the piece and its helpers, time and tokens (' + JSON.stringify(facts) + ')'));
+    // One helper without its figure: no sum, never a part passed off as the whole.
+    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work: work.map(x => x.id === 'h3' ? { ...x, tokens: undefined, minutes: undefined } : x), totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
+    await p.goto(base + '/?helpers=2#work'); await p.waitForTimeout(900);
+    await p.evaluate(() => { document.querySelector('#view-work .w[data-id="lead"] > details.more').open = true; }); await p.waitForTimeout(150);
+    const part = await p.evaluate(() => [...document.querySelectorAll('#view-work .w[data-id="lead"] > details.more .facts > li .k')].map(k => k.textContent.trim()));
+    expect(!part.includes('With helpers'), at('a helper with no figure means no sum (' + JSON.stringify(part) + ')'));
+    await layout(p, at, 'work', true);
+    expect(!(await sideways(p)), at('helpers under their parent fit at phone width'));
+    await p.screenshot({ path: join(out, 'k-helpers.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200);
+    await p.screenshot({ path: join(out, 'k-helpers-dark.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'light' });
   });
   // Before and after on a piece of work: two pictures of one size, named in words, that open full screen with nothing to
   // pick or note there, and give focus back to the row even when it was drawn again meanwhile.
