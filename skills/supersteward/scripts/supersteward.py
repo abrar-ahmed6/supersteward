@@ -4201,7 +4201,7 @@ def budget_warnings(d, cfg, costs, usage_now=None, now=None):
 
         def add_reading(val, when, prio):
             nonlocal order
-            if not (isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)):
+            if share(val) is None:     # not a share of the week (below 0, above 100, not a number): not recorded
                 return
             if week_start is None or when is None or not (week_start < when <= now):
                 return
@@ -5183,6 +5183,9 @@ def cmd_work(a):
         if at != gg['head']:
             die(f'--checks-rev HEAD: the folder is at {(at or "no commit")[:7]}, not the branch {gg.get("branch")}\'s latest commit '
                 f'{gg["head"][:7]}. Name the commit the run was at instead. Nothing was changed.')
+        if gg.get('dirty') is None:
+            die('--checks-rev HEAD: git can\'t tell whether the folder has uncommitted changes (git status failed there), '
+                'so the run may have covered more than its latest commit. Name the revision in words. Nothing was changed.')
         if gg.get('dirty'):
             die(f'--checks-rev HEAD: the folder has {gg["dirty"]} uncommitted change{"s" if gg["dirty"] != 1 else ""}, so the run covered more than '
                 'its latest commit. Commit first, or name the revision in words. Nothing was changed.')
