@@ -51,6 +51,13 @@
 - **Every Work row says its status to a screen reader**, before its title, whether open, folded or nested.
 - **Short figures heard in full words.** *Worked 2h 15m* is heard as 2 hours 15 minutes, 182k tokens as 182 thousand, and +148 −22 as 148 lines added, 22 removed.
 - **What was checked, apart from the summary.** Work being checked or done shows the record's checks and evidence in a row of their own under the summary, or says that nothing was checked or verified.
+- **Send never fades.** When it can't send it is grey with its words in full, and the bar says why beside it (also while it says a change hasn't saved); while it sends it keeps its colour and width and is busy to a screen reader.
+- **Try again for saved answers.** If your saved answers haven't loaded, the bar offers Try again, which reads them at once.
+- **Reload for a newer round.** When Claude starts a newer round or changes this one, the bar offers Reload, and says so once.
+- **Send from the keyboard.** Ctrl+Enter (Cmd+Enter on a Mac) presses Send from anywhere in Review, and Send shows the shortcut where there is a keyboard.
+- **Don't send the rest asks first.** It says how many parts won't go, with Keep as the safe choice.
+- **Send above a phone's keyboard.** On a phone, Send and its messages stay above the keyboard while you type.
+- **Taps on a phone.** On a phone every control takes a tap 44 px across without reaching its neighbour's, Work's Details included.
 
 ## Unreleased: the UX round (the owner's notes on rounds 3 and 4)
 
