@@ -41,6 +41,9 @@
 - **Work's times say what they are, once.** In Work's Details, Ran, Finished, Dropped and Updated are tappable times that name themselves to a screen reader ("Ran Dec 4, 8:10 PM"), and the row's own word beside them is not read a second time.
 - **A changing bar restyles only itself.** Skip to Send now hides by its own attribute wherever Send isn't shown, instead of a page-wide `:has()` rule that made every change to the bar's words restyle the whole page in Chromium (123 elements, now 7).
 - **The page checks run in Safari's engine.** `check_page.mjs --browser webkit` passes the whole suite. Tab is pressed as Option-Tab there (Safari's plain Tab skips links) and the run says so; the stand-in db fails its call while the page goes away, as Safari's engine reports the refused request as a page error (`x-leaving`); Send's cover check measures each control after the scroll settles; the colour scheme is put back by name; what needs Chromium's DevTools protocol (two-finger touch, the accessibility tree, restyle tracing) is listed as "Chromium only" rather than skipped silently.
+- **Time and cost on Work.** Work shows every round's time and cost at its end: what moved against the usual, each measure with its recent rounds as a sparkline that breaks at a missing figure, and one line per round; `build` and `sync` start a round nobody started, from when the last answers came in.
+- **The prompt cache.** Work's Time and cost shows the prompt cache from the transcripts the costs read: the share of input read from it, the misses, the likely cause of the last, and whether the main session's cache is still warm.
+- **The auto mode server.** Work's Time and cost shows the auto mode server's reading from /status (new: `supersteward.py cost … auto-mode --server enabled|disabled|off`): Disabled says classifier requests are billed as token usage.
 
 ## Unreleased: the UX round (the owner's notes on rounds 3 and 4)
 
