@@ -1539,8 +1539,12 @@
     if (act === 'clear-all') return off ? undefined : openClear();
     if (act === 'clear-no') return closeClear(true);
     if (act === 'clear-yes') return clearAll();
-    if (act === 'drop-rest') return settleSend('drop');
+    if (act === 'drop-rest') return askDrop(true);
+    if (act === 'drop-no') return askDrop(false);
+    if (act === 'drop-yes') return settleSend('drop');
     if (act === 'bar-there') return settleSend('there');
+    if (act === 'bar-load') return loadAgain();
+    if (act === 'bar-reload') return location.reload();
     if (act === 'bar-retry') { for (const k of unsaved) { clearTimeout(retry[k]); retry[k] = 0; flush(k); } return; }
     // Show: every card whose change didn't save opens, and the reviewer goes to the first, in page order: to the note
     // that didn't save, when one didn't, else to the card's title.
@@ -2278,7 +2282,7 @@
   // went only ever grows. What the page knows is kept apart (E20): changed here (Saving…), saved to the db (Draft),
   // posted to Comments (Sent, from the records), and Claude replied (Settled, from Claude's record). Nothing kept on the
   // device is taken as proof that something was saved; a part this device saw Comments take is written from it.
-  const bar = $('#sendbar'), barText = $('#sendbar p'), barMsg = $('#barmsg'), barSay = $('#barsay'), barActs = $('#baracts'), sendBtn = $('#send'), sendLabel = $('#send span'), sendWhy = $('#sendwhy'), whatBtn = $('#what'), whatLabel = $('#what > span'), whatBox = $('#whatgoes');
+  const bar = $('#sendbar'), barText = $('#sendbar p'), barMsg = $('#barmsg'), barSay = $('#barsay'), barActs = $('#baracts'), sendBtn = $('#send'), sendKeys = $('#send kbd'), sendLabel = $('#send span'), sendWhy = $('#sendwhy'), whatBtn = $('#what'), whatLabel = $('#what > span'), whatBox = $('#whatgoes');
   let sending = '', sendPart = 0, sendTotal = 0;   // '' | 'checking' | 'waiting' | 'posting' | 'confirming' | 'dropping': one at a time
   let sendError = '', sendErrorFor = '';   // why the last send didn't go, and the send it was about: in the bar until the next one
   let stopped = null;                // S3: { keys, why }: cards another device changed or sent after Send was pressed
@@ -2724,8 +2728,13 @@
   // ---------- the bar ----------
   const WHY_OFF = { no_session: AGENT + ' isn’t connected. Ask ' + AGENT + ' in chat to use your saved answers.', writers_only: 'Only editors of this page can send answers to ' + AGENT + '.', off: HOST && HOST.id === 'claude' ? 'Comments aren’t available here.' : 'Sending isn’t available here.',
     no_lease: 'This page can’t make sure answers are sent only once here, so it doesn’t send. Ask ' + AGENT + ' in chat to use your saved answers.' };
-  let sayTimer = 0, actsHtml = '', barPrimary = 'send';
-  const ACT_LOOK = { 'bar-there': [2, 'check'], 'bar-retry': [2, 'repeat'], 'bar-show': [3, 'scan'] };
+  let sayTimer = 0, actsHtml = '', barPrimary = 'send', barShown = '';
+  const ACT_LOOK = { 'bar-there': [2, 'check'], 'bar-retry': [2, 'repeat'], 'bar-load': [2, 'repeat'], 'bar-reload': [2, 'repeat'], 'bar-show': [3, 'scan'] };
+  // A Send blocked because this page can't send here says so in the bar's own words, beside it, before any tap,
+  // also while the bar says something else first: that headline, then the reason's (two sentences at most, D2;
+  // the whole reason is read with Send).
+  const firstSentence = t => (t.match(/^.*?[.!?…](?=\s|$)/) || [t])[0];
+  const alsoOff = (msg, off) => (off ? firstSentence(msg) + ' ' + firstSentence(off) : msg);
   const announce = msg => { barSay.textContent = msg; clearTimeout(sayTimer); sayTimer = setTimeout(() => { barSay.textContent = ''; }, 10000); };
   // The bar says only what it knows (C5, S2, S7). Send stays in the Tab order when it can't send, with its reason beside
   // it (E16, E17). What Send did, and a change that didn't save, is also said to screen readers from a status outside
@@ -2740,8 +2749,9 @@
     const off = avail ? '' : canSend === 'available' ? WHY_OFF.no_lease : WHY_OFF[canSend] || WHY_OFF.off;
     let g = 'open', msg = '', can = false, show = true, acts = [], what = '', loud = true, label = SEND_TO, one = false, cut = 0;
     if (viewOnly || !canWrite) show = false;           // the notice at the top says why; no second line here
-    else if (newerRound) { g = 'waiting'; msg = AGENT + ' has started a newer round. Reload the page to see it.'; }
-    else if (roundChanged) { g = 'waiting'; msg = AGENT + ' changed this round since you opened it. Reload the page to see it.'; }
+    // Reload, beside the words, does what they say.
+    else if (newerRound) { g = 'waiting'; msg = AGENT + ' has started a newer round. Reload the page to see it.'; acts.push(['bar-reload', 'Reload']); }
+    else if (roundChanged) { g = 'waiting'; msg = AGENT + ' changed this round since you opened it. Reload the page to see it.'; acts.push(['bar-reload', 'Reload']); }
     else if (sending) {
       g = 'draft'; label = 'Sending…';
       msg = sending === 'checking' ? 'Checking for changes from other devices…' : sending === 'waiting' ? 'Waiting for another tab to finish sending…'
@@ -2749,7 +2759,7 @@
         : sendTotal > 1 ? 'Sending part ' + Math.min(sendPart + 1, sendTotal) + ' of ' + sendTotal + '…' : 'Sending…';
     }
     else if (clearing) { g = 'draft'; msg = 'Checking your answers before clearing…'; }       // why Send waits (the review of round 10)
-    else if (!verified) { msg = slowLoad ? 'Your saved answers haven’t loaded yet. Send waits for them.' : 'Loading your saved answers…'; loud = false; }
+    else if (!verified) { msg = slowLoad ? 'Your saved answers haven’t loaded yet. Send waits for them.' : 'Loading your saved answers…'; loud = false; if (slowLoad && linked) acts.push(['bar-load', 'Try again']); }
     else if (rec) {
       // A send that started and isn't finished comes first. A part that may have posted is never posted again on its
       // own: the reviewer checks Comments, then says it's there or posts it. The bar offers only the way forward (the
@@ -2761,7 +2771,9 @@
         msg = (rec.done ? head + ' Couldn’t confirm part ' + (rec.k + 1) + ': check' : 'Couldn’t confirm delivery. Check') + ' ' + CHANNEL + (rec.stale && leases ? '.' : ' before trying again.');
         if (rec.stale) label = 'It’s there'; else { label = 'Post it'; acts.push(['bar-there', 'It’s there']); }
       } else if (rec.stale) { msg = head + (moved || (rec.moved ? ' ' + AGENT + ' changed a card in it since.' : ' An answer in it isn’t the one it holds any more.')); label = leftNow(rec).length ? 'Send as it is now' : SEND_TO; if (label !== 'Send as it is now' && why) msg = [head, why].filter(Boolean).join(' '); }
-      else { msg = head + ' ' + (sendErrorFor === rec.sub && sendError ? sendError : 'The rest hasn’t gone yet.'); label = 'Send the rest'; }
+      // Blocked because this page can't send here, the reason takes the place of what else it would say (E16, D2):
+      // advice to send again can't be followed meanwhile.
+      else { msg = head + ' ' + (!avail && leases ? firstSentence(off) : sendErrorFor === rec.sub && sendError ? sendError : 'The rest hasn’t gone yet.'); label = 'Send the rest'; }
       can = label === 'It’s there' ? leases : avail && label !== SEND_TO;
       // Where the bar can't send what's left as it is, it says where not sending it is (D2), in words that follow on and
       // stay short (the review of round 9): after something to do (check, choose), in the same sentence; after a
@@ -2771,9 +2783,9 @@
       if (leases && (label === 'It’s there' || label === SEND_TO)) msg = rec.unsure || (why && label === SEND_TO) ? msg.replace(/\.$/, ', or ' + rest) : msg + ' You can ' + rest;
       if (!leases) { acts = []; msg = head ? head + ' This page can’t finish it safely: ask ' + AGENT + ' in chat to use your saved answers.' : WHY_OFF.no_lease; }
     }
-    else if (sendError) { g = 'waiting'; msg = sendError; can = avail && n > 0; what = n ? 'What goes' : ''; }
-    else if (stopped) { g = 'waiting'; msg = stopped.why; can = avail && n > 0; what = n ? 'What goes' : ''; }
-    else if (unsaved.size) { g = 'waiting'; msg = unsaved.size === 1 ? 'One change hasn’t saved.' : unsaved.size + ' changes haven’t saved.'; can = avail && n > 0; what = n ? 'What goes' : ''; }
+    else if (sendError) { g = 'waiting'; msg = alsoOff(sendError, n && off); can = avail && n > 0; what = n ? 'What goes' : ''; }
+    else if (stopped) { g = 'waiting'; msg = alsoOff(stopped.why, n && off); can = avail && n > 0; what = n ? 'What goes' : ''; }
+    else if (unsaved.size) { g = 'waiting'; msg = alsoOff(unsaved.size === 1 ? 'One change hasn’t saved.' : unsaved.size + ' changes haven’t saved.', n && off); can = avail && n > 0; what = n ? 'What goes' : ''; }
     else if (n) { g = 'draft'; msg = avail ? [ready_, why].filter(Boolean).join(' ') : off; can = avail; what = 'What goes'; loud = false; }
     else if (why) { g = 'waiting'; msg = why; loud = false; }
     else {
@@ -2786,7 +2798,9 @@
     if (lagging && show) { const first = one ? msg : (msg.match(rec && rec.unsure ? /[^.!?…]+[.!?…]$/ : /^.*?[.!?…](?=\s|$)/) || [msg])[0].trim(); msg = first + ' This page couldn’t record the send yet: keep it open.'; cut = first.length; }      // one thing more, never a pile (D2)
     // Show and Retry stay whatever else the bar says, while a change hasn't saved (P2).
     if (unsaved.size && show && !sending) acts.push(['bar-show', 'Show'], ['bar-retry', 'Retry']);
-    if (loud && msg && barSay.textContent !== msg) announce(msg);
+    // Said once each time the words change, never again because the page drew the bar again (a live record arriving).
+    if (loud && msg && msg !== barShown) announce(msg);
+    barShown = msg;
     const old = $(':scope > svg.g', barText);
     if (!old) barText.insertAdjacentHTML('afterbegin', gl(g));
     else if (old.dataset.s !== g) { old.dataset.s = g; old.firstElementChild.setAttribute('href', '#g-' + (SHAPE[g] || 'ring')); }
@@ -2801,8 +2815,15 @@
     if (sendWhy.textContent !== offWhy) sendWhy.textContent = offWhy;      // why Send can't send, read with Send (E16)
     sendBtn.hidden = !show; sendBtn.removeAttribute('disabled');
     sendBtn.setAttribute('aria-disabled', String(!can || !!sending || clearing));
+    // Sending, Send says busy and keeps the width it had when it was pressed, so the bar doesn’t jump.
+    if (sending && show && !sendBtn.style.minWidth) sendBtn.style.minWidth = Math.ceil(sendBtn.getBoundingClientRect().width) + 'px';
+    else if (!sending && sendBtn.style.minWidth) sendBtn.style.minWidth = '';
+    if (sending) sendBtn.setAttribute('aria-busy', 'true'); else sendBtn.removeAttribute('aria-busy');
     if (sendLabel.textContent !== label) sendLabel.textContent = label;
     barPrimary = label === 'It’s there' ? 'there' : label === 'Send as it is now' ? 'redo' : label === 'Post it' ? 'post' : 'send';
+    // The shortcut is only for a new send: while one is unfinished, Send acts on it, and only a deliberate press does.
+    const kOn = barPrimary === 'send' && !rec;
+    if (sendKeys && sendKeys.hidden === kOn) { sendKeys.hidden = !kOn; if (kOn) sendBtn.setAttribute('aria-keyshortcuts', 'Control+Enter Meta+Enter'); else sendBtn.removeAttribute('aria-keyshortcuts'); }
     whatBtn.hidden = !(what && show);
     if (what && whatLabel.textContent !== what) whatLabel.textContent = what;
     if (whatBtn.hidden) { if (!whatBox.hidden) closeWhat(); } else renderWhat();
@@ -2834,6 +2855,18 @@
     barH = h; for (const el of [document.documentElement, $('.wrap'), toastEl]) if (el) el.style.setProperty('--bar-h', h + 'px');
   };
   let barH = -1;
+  // A phone's keyboard covers the screen's foot without moving what is fixed there: the visual viewport shrinks (and may
+  // scroll) instead. What it covers (--kb) lifts Send, a message and the scroll padding above it, and goes back to 0 as
+  // it closes. Not while zoomed in: a pinch shrinks the viewport too, and the bar stays put then, as before.
+  const vv = window.visualViewport;
+  if (vv) {
+    let kbH = 0;
+    const kb = () => {
+      const h = Math.abs((vv.scale || 1) - 1) > 0.01 ? 0 : Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop)); if (h === kbH) return;
+      kbH = h; for (const el of [document.documentElement, bar, toastEl]) if (el) el.style.setProperty('--kb', h + 'px');
+    };
+    vv.addEventListener('resize', kb, { passive: true }); vv.addEventListener('scroll', kb, { passive: true }); kb();
+  }
   const barWatch = typeof ResizeObserver === 'function' ? new ResizeObserver(barHeight) : null;
   if (barWatch) barWatch.observe(bar);
   // Skip to Send puts focus on Send; the address stays the page's own.
@@ -2844,7 +2877,7 @@
   if (whatWatch) whatWatch.observe(whatBox);
   // What goes (S10), and What's left of a send cut short: each card and exactly the lines the message carries for it,
   // from the same builder as the comment, with the real number of parts. Redrawn while open, as answers change.
-  let whatHtml = '';
+  let whatHtml = '', dropAsk = false;
   const whatItems = list => '<ul>' + list.map(([cid, e, now]) => { const c = byId.get(cid); return '<li><a href="#item-' + esc(c ? c.key : cid) + '" data-act="goto" data-key="' + esc(c ? c.key : '') + '">' + esc(e.card.title) + '</a>'
     + linesOf(e).map(l => '<span>' + esc(l) + '</span>').join('') + (now ? '<span class="now">' + esc(now) + '</span>' : '') + '</li>'; }).join('') + '</ul>';
   // What becomes of a card that is left: how it reads now, or why it waits.
@@ -2853,9 +2886,15 @@
     if (whatBox.hidden) return;
     const rec = recovering();
     let html = '';
-    // Under what's left, not sending it: a quiet link, out of the bar's way (the owner, round 8). It posts nothing.
-    if (rec) html = whatItems(rec.left.map(([cid, e]) => [cid, e, nowOf(cid, e)])) + '<p>' + (rec.total - rec.done) + ' of ' + plural(rec.total, 'part') + ' still to go.</p>'
-      + (leases && !sending ? '<p class="drop-rest"><button type="button" data-act="drop-rest">' + (rec.done ? 'Don’t send the rest' : 'Don’t send it') + '</button></p>' : '');
+    // Under what's left, not sending it: a quiet link, out of the bar's way (the owner, round 8). It posts nothing. It
+    // asks first, in place, saying how many parts won't go, the safe choice focused (as Clear all does); only Don't
+    // send writes the drop.
+    if (!rec || !leases || sending) dropAsk = false;
+    const left = rec ? rec.total - rec.done : 0, it = left === 1 ? 'it' : 'them';
+    if (rec) html = whatItems(rec.left.map(([cid, e]) => [cid, e, nowOf(cid, e)])) + '<p>' + left + ' of ' + plural(rec.total, 'part') + ' still to go.</p>'
+      + (!leases || sending ? '' : dropAsk ? '<div class="drop-ask" role="group" aria-labelledby="drop-q"><p id="drop-q">' + (rec.done ? 'Don’t send the rest?' : 'Don’t send it?') + ' ' + plural(left, 'part') + ' won’t go to ' + esc(AGENT) + '.</p>'
+          + '<div class="row"><button type="button" class="btn danger" data-act="drop-yes">Don’t send ' + it + '</button><button type="button" class="btn ghost" data-act="drop-no">Keep ' + it + '</button></div></div>'
+        : '<p class="drop-rest"><button type="button" data-act="drop-rest">' + (rec.done ? 'Don’t send the rest' : 'Don’t send it') + '</button></p>');
     else {
       const list = outgoing().map(k => [itemsById.get(k).id, entryFor(k, '', true)]); if (!list.length) return closeWhat();
       const parts = messages(list, nextSub).length;
@@ -2863,15 +2902,17 @@
     }
     if (html === whatHtml) return;
     // Drawn again in place: a link in it that had focus keeps it (E2).
-    const ae = document.activeElement && whatBox.contains(document.activeElement) ? document.activeElement : null, fa = ae && ae.getAttribute('href'), fd = !!ae && ae.dataset.act === 'drop-rest';
+    const ae = document.activeElement && whatBox.contains(document.activeElement) ? document.activeElement : null, fa = ae && ae.getAttribute('href'), fd = !!ae && /^drop-/.test(ae.dataset.act || '') ? ae.dataset.act : '';
     whatHtml = html; whatBox.innerHTML = html;
     if (fa) ($('a[href="' + CSS.escape(fa) + '"]', whatBox) || whatBtn).focus({ preventScroll: true });
-    else if (fd) ($('[data-act="drop-rest"]', whatBox) || whatBtn).focus({ preventScroll: true });      // its card left the list: back to the button
+    else if (fd) ($('[data-act="' + fd + '"]', whatBox) || $('[data-act="drop-rest"]', whatBox) || whatBtn).focus({ preventScroll: true });      // its card left the list: back to the button
   };
+  // Don't send the rest asks first; Keep (or Escape) puts the link back, focused.
+  const askDrop = on => { dropAsk = on; whatHtml = ''; renderWhat(); $('[data-act="' + (on ? 'drop-no' : 'drop-rest') + '"]', whatBox)?.focus({ preventScroll: true }); };
   const openWhat = () => { whatBox.hidden = false; whatBtn.setAttribute('aria-expanded', 'true'); whatHtml = ''; renderWhat(); whatHeight(); };
-  const closeWhat = () => { const had = whatBox.contains(document.activeElement); whatBox.hidden = true; whatBtn.setAttribute('aria-expanded', 'false'); whatHeight(); if (had) (whatBtn.hidden ? sendBtn : whatBtn).focus({ preventScroll: true }); };
+  const closeWhat = () => { dropAsk = false; const had = whatBox.contains(document.activeElement); whatBox.hidden = true; whatBtn.setAttribute('aria-expanded', 'false'); whatHeight(); if (had) (whatBtn.hidden ? sendBtn : whatBtn).focus({ preventScroll: true }); };
   whatBtn.addEventListener('click', () => (whatBox.hidden ? openWhat() : closeWhat()));
-  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !whatBox.hidden) { closeWhat(); whatBtn.focus(); } });
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !whatBox.hidden) { if (dropAsk && whatBox.contains(document.activeElement)) return askDrop(false); closeWhat(); whatBtn.focus(); } });
   // With What goes open, Tab goes from it into its list, then to the bar's actions, then Send, and back the same way
   // (E2), whatever order they sit in.
   document.addEventListener('keydown', ev => {
@@ -3223,6 +3264,17 @@
       return settleSend('drop').then(done => { if (done && !recovering()) return sendNew(only); });
     }
     return rec ? resumeSend(rec, barPrimary === 'post') : sendNew();
+  });
+  // Ctrl or Cmd+Enter, anywhere in Review (a note included, where a plain Enter stays a new line), is a press of Send
+  // itself, for a new send only: it goes only when Send can, the same way. While a send is unfinished (Post it, It's
+  // there, Send the rest, Send as it is now) it does nothing: uncertain delivery never posts again without a deliberate
+  // press (answers.md). Send shows the keys where there is a keyboard (page.css), and names them to screen readers
+  // (aria-keyshortcuts), only while they work (renderBar).
+  if (sendKeys) sendKeys.dataset.k = /Mac|iPhone|iPad/.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '') ? '⌘↩' : 'Ctrl ↩';      // drawn by page.css, so Send's own text stays its words
+  document.addEventListener('keydown', ev => {
+    if (ev.key !== 'Enter' || !(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey || ev.isComposing || ev.defaultPrevented) return;
+    if (bar.hidden || sendBtn.hidden || !$('#viewer').hidden || barPrimary !== 'send' || recovering()) return;
+    ev.preventDefault(); sendBtn.click();
   });
 
   // ---------- viewer ----------
@@ -4287,8 +4339,17 @@
   const copyHandoff = () => copyOut(handoffText(), $('#view-review .handoff .copybox'), verified ? 'Copied, not sent. Paste it in any chat.' : 'Copied without your answers: they haven’t loaded yet. Not sent.', 'Select the hand-off below and copy it.');
   // A read that fails, or never answers, is tried again a few times (3, 6, 9, 12, 15 s); meanwhile each card reads its own saved answer
   // before it saves.
-  let settledOnce = false;
-  const retryLoad = n => setTimeout(() => within(loadAnswers(), 8000).then(r => { afterLoad(r, !settledOnce); settledOnce = true; }, () => { if (n < 5) retryLoad(n + 1); }), 3000 * n);
+  // Try again, in the bar once it says Send waits for them, reads them at once: the timed retry waiting is put off, the
+  // bar says Loading meanwhile, and a read that fails again says so again and starts the timed retries afresh.
+  let settledOnce = false, loadRetry = 0, loadNow = false;
+  const loadOnce = (n, ms) => within(loadAnswers(), ms).then(r => { afterLoad(r, !settledOnce); settledOnce = true; }, () => { if (n < 5) retryLoad(n + 1); });
+  const retryLoad = n => { clearTimeout(loadRetry); loadRetry = setTimeout(() => loadOnce(n, 8000), 3000 * n); };
+  const loadAgain = () => {
+    if (verified || loadNow) return;
+    clearTimeout(loadRetry); loadNow = true; slowLoad = false; renderBar();
+    within(loadAnswers(), 8000).then(r => { afterLoad(r, !settledOnce); settledOnce = true; }, () => { if (!verified) { slowLoad = true; retryLoad(1); } })
+      .finally(() => { loadNow = false; safely(renderBar); });
+  };
   store.connect().then(async ok => {
     // Signed out: read-only, also when that is learned after the fields opened for writing (A1).
     if (!ok) { loaded = true; viewOnly = true; clearTimeout(loadTimer); showViewOnly(); if (ready) redraw(); else openEditing(); renderBar(); syncAllTools(); baseline(); return; }

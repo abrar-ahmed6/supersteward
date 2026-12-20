@@ -72,8 +72,11 @@
 :root[data-theme=dark]{--shadow:0 8px 24px rgba(0,0,0,.32),0 2px 6px rgba(0,0,0,.2);--shadow-1:0 1px 2px rgba(0,0,0,.4),0 0 0 1px var(--line-soft),inset 0 1px 0 rgba(255,255,255,.06);--next-bg:linear-gradient(rgba(255,255,255,.05),rgba(255,255,255,0) 70%) #2c2f34;--shadow-next:0 0 0 1px rgba(255,255,255,.09),0 1px 2px rgba(0,0,0,.5),0 8px 20px -8px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.07)}
 /* Send's height (set by the page on the three things that use it). Not inherited, so a change restyles only them. */
 @property --bar-h{syntax:"<length>";inherits:false;initial-value:0px}
+/* How much of the screen's foot a phone's keyboard covers (page.js, from the visual viewport): Send, a message and
+   anything scrolled to stay above it. Set only where it is used. */
+@property --kb{syntax:"<length>";inherits:false;initial-value:0px}
 *{box-sizing:border-box;min-width:0}
-html{-webkit-text-size-adjust:100%;scroll-padding-top:calc(env(safe-area-inset-top,0px) + var(--nav-h) + 16px);scroll-padding-bottom:calc(var(--bar-h,0px) + 16px)}
+html{-webkit-text-size-adjust:100%;scroll-padding-top:calc(env(safe-area-inset-top,0px) + var(--nav-h) + 16px);scroll-padding-bottom:calc(var(--bar-h,0px) + var(--kb,0px) + 16px)}
 body{margin:0;background:var(--page);color:var(--ink);font:15px/22px var(--sans);-webkit-font-smoothing:antialiased;overflow-x:clip}
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;-webkit-tap-highlight-color:transparent}
@@ -165,7 +168,9 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 .summary .why{display:inline-flex;align-items:center;gap:4px;height:24px;margin:0 -8px;padding:0 8px;border:0;border-radius:var(--r-chip);background:none;color:inherit;font:inherit;cursor:help}
 .summary .why::after{content:"";position:absolute;inset:-4px 0}
 .summary .why:hover{background:var(--fill)}
-@media (pointer:coarse){.summary .why::after{inset:-11px -2px}}
+/* On a touch screen a reason's tap area is 44 px tall; rows of chips that wrap stand 20 px apart, so no chip's area
+   reaches the row below (the page's touch targets, 0.7). */
+@media (pointer:coarse){.summary{row-gap:20px}.summary .why::after{inset:-10px -2px}}
 .links{display:flex;flex-wrap:wrap;gap:4px 16px;margin:12px 0 0;font-size:15px;line-height:22px}
 .links a{display:inline-flex;align-items:center;gap:4px}
 /* The tabs stay in reach: stuck to the top as the page scrolls, over a band of the page's colour that fades in, with a
@@ -565,7 +570,7 @@ details.more{margin:8px 0 0}
 /* Not there while Send isn't: the page sets hidden (renderBar). A body:has() here, beside the bar's own :has() rules,
    made every change to the bar's words restyle the whole page's glyphs and paragraphs. */
 .skip[hidden]{display:none}
-.sendbar{position:fixed;left:0;right:0;bottom:0;z-index:20;padding:8px max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));pointer-events:none}
+.sendbar{position:fixed;left:0;right:0;bottom:var(--kb,0px);z-index:20;padding:8px max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));pointer-events:none}
 .sendbar .inner{pointer-events:auto;display:flex;flex-wrap:wrap;align-items:center;gap:12px;max-width:720px;margin:0 auto;padding:8px 8px 8px 16px;background:var(--raised);border-radius:var(--r-float);box-shadow:var(--shadow),inset 0 0 0 1px var(--line)}
 .sendbar p{flex:1;display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);align-items:start;margin:0;color:var(--ink-2);font-size:13px;line-height:18px}
 .sendbar p > .g{height:18px}
@@ -573,12 +578,21 @@ details.more{margin:8px 0 0}
 /* The message's first sentence is its headline, in the ink; the rest is on a line of its own under it (the owner, round 6). */
 #barmsg > .m1{color:var(--ink);font-weight:600}
 #barmsg > .m2{display:block;margin-top:2px}
-.send{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 16px 0 12px;border:0;border-radius:var(--r);background:var(--brand);color:#fff;font-size:14px;line-height:20px;font-weight:500;white-space:nowrap;transition:background-color .1s var(--ease)}
+.send{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:0 16px 0 12px;border:0;border-radius:var(--r);background:var(--brand);color:#fff;font-size:14px;line-height:20px;font-weight:500;white-space:nowrap;transition:background-color .1s var(--ease)}
 .send .i{stroke-width:2.6}
+/* Its shortcut, where there is a keyboard (none on a touch screen): in its words' colour, at the regular weight and
+   the scan size. Screen readers hear it from aria-keyshortcuts. */
+.send kbd{margin-left:2px;font:400 13px/18px var(--sans);color:inherit}
+.send kbd::before{content:attr(data-k)}
+@media (hover:none),(pointer:coarse){.send kbd{display:none}}
 /* Send sits 8 px in from the bar's bottom and end, so its corner and the bar's are concentric (8 + 8 = 16). */
 @media (min-width:561px){.sendbar .inner > .send{align-self:flex-end}}
 .send:hover,.send:active{background:var(--brand-hover)}
-.send[aria-disabled=true]{opacity:.4;cursor:default;background:var(--brand)}
+/* Send says what it is doing by its words and its fill, never by fading: blocked, it is drawn whole on a neutral
+   fill, its words in the ink; sending, it keeps the clay and its width (page.js holds it, its words centred), and says
+   busy. */
+.send[aria-disabled=true]{cursor:default;background:var(--fill-3);color:var(--ink)}
+.send[aria-busy=true]{cursor:progress;background:var(--brand);color:#fff}
 /* What goes and the bar's other actions (Show, Retry, It's there): text buttons under the bar's words. What goes
    opens a panel of its own above the bar (after its button in the page's order, so Tab reaches it next): each card that
    goes, with exactly the lines the message carries for it. */
@@ -607,6 +621,8 @@ details.more{margin:8px 0 0}
 @media (hover:hover){#what:hover{color:var(--ink)}}
 /* The last row keeps its reach above the screen's edge and clear of Send below it; What goes keeps a 44 px reach. */
 @media (pointer:coarse){.sendbar p > .acts{margin:8px 0 4px}.sendbar .act{height:44px}#what{height:44px;margin:-8px 0 -12px}}
+/* On a touch screen each card in What goes takes a tap 44 px tall on its title, over its own lines, never another's. */
+@media (pointer:coarse){.whatgoes a{position:relative}.whatgoes a::after{content:"";position:absolute;inset:-11px -8px;z-index:1}}
 .whatgoes{position:absolute;left:0;right:0;bottom:calc(100% + 8px);max-height:min(50vh,360px);overflow:auto;padding:12px 16px;background:var(--pop);border-radius:var(--r-float);box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft)}
 .whatgoes ul{display:flex;flex-direction:column;gap:12px;margin:0;padding:0;list-style:none}
 .whatgoes li{display:flex;flex-direction:column}
@@ -632,6 +648,12 @@ details.more{margin:8px 0 0}
 .whatgoes .drop-rest > button{display:inline-flex;align-items:center;min-height:32px;white-space:nowrap;margin:0;padding:0;border:0;background:none;color:var(--ink-2);font-size:13px;line-height:18px;font-weight:500;text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:3px}
 @media (hover:hover){.whatgoes .drop-rest > button:hover{color:var(--ink)}}
 @media (pointer:coarse){.whatgoes .drop-rest > button{min-height:44px}}
+/* Asked first, in its place at the panel's foot: how many parts won't go, then Don't send in the danger colour and
+   Keep, the safe choice, focused; the page's own buttons, as Clear all's confirm has them. */
+.whatgoes > .drop-ask{position:sticky;bottom:-12px;margin:8px -16px -12px;padding:4px 16px 12px;background:var(--pop)}
+.drop-ask > p{margin:0;color:var(--ink);font-size:13px;line-height:18px;font-weight:600}
+.drop-ask .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.drop-ask .btn.danger{color:var(--bad)}
 @media (pointer:coarse){.send{height:44px}}
 
 /* ---------- work: a row as Claude lists its tasks: the glyph in its column; the title, how fresh, and everything else
@@ -661,6 +683,7 @@ details.more{margin:8px 0 0}
 .w-meta [data-tone] > .i:first-child{color:var(--tone-mark)}
 .w-meta [data-tone]{color:var(--ink-2)}
 .w-meta a{color:var(--ink-2)}
+@media (pointer:coarse){.w-meta a{position:relative}.w-meta a::after{content:"";position:absolute;inset:-13px -4px;z-index:1}}     /* 44 px to the touch, over words, never another control */
 .w-meta a:hover{color:var(--ink)}
 .w-chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}
 /* What it is doing now: one line under who, in the quiet line's type, its icon in the info colour. How far it has got: a
@@ -766,6 +789,16 @@ details.more{margin:8px 0 0}
 .facts .v > .ln.sha{display:flex;align-items:center;gap:4px}
 .ln.sha .btn{flex:none;height:28px;margin:-4px 0;padding:0 8px}
 .ln.sha code{min-width:0;overflow-wrap:anywhere}
+/* On a touch screen a line of Details that holds something to tap (Copy, a link, a time) is 44 px tall, the control
+   centred and its tap area the whole line, so two such lines, one under the other, never share a tap (0.7); beside
+   its label (wider than a phone), the label keeps level with it. */
+@media (pointer:coarse){
+  .facts .v > :is(.ln:has(> :is(a,button)),a,.tm),.ck > li:has(.tm) > .ck-v{display:flex;align-items:center;min-height:44px}
+  .ln.sha .btn{margin:0}
+  .facts .tm::after{inset:-12px -4px}
+  .facts a{position:relative}.facts a::after{content:"";position:absolute;inset:-12px -4px}
+}
+@media (pointer:coarse) and (min-width:561px){.facts > li:has(> .v > :first-child:is(.ln:has(> :is(a,button)),a,.tm)) > .k,.ck > li:has(.tm) > .ck-k{height:44px}}
 .facts a{display:inline-flex;align-items:center;gap:4px;color:inherit}
 .facts a:hover{color:var(--ink)}
 /* Lines added and removed: two right-aligned columns of tabular figures; nothing in either is grey. */
@@ -794,6 +827,8 @@ details.more{margin:8px 0 0}
 .files li .d{flex:0 1 auto;min-width:0;overflow:hidden;color:var(--ink-3);text-overflow:ellipsis;white-space:nowrap}
 .files li .b{flex:0 0 auto;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .files li .n{flex:none;display:flex;gap:4px}
+/* On a touch screen each file is a row 44 px tall, its whole height a tap on its link; the L still meets its middle. */
+@media (pointer:coarse){.files .kids > li{min-height:44px}.files .kids > li::after{height:22px}.files li .p > a{position:relative}.files li .p > a::after{content:"";position:absolute;inset:-12px 0}}
 /* How each file changed: one letter in its own column, toned by kind (its word is heard and shown on hover). */
 .files li .st{flex:none;width:16px;margin-right:-4px;text-align:center;font-weight:600;color:var(--ink-3)}
 .files li .st[data-st=added]{color:var(--good)}.files li .st[data-st=deleted]{color:var(--bad)}.files li .st[data-st=renamed]{color:var(--info)}.files li .st[data-st=modified]{color:var(--ink-2)}
@@ -840,7 +875,7 @@ details.more{margin:8px 0 0}
    while the toast is held: under the pointer, focused, or with the page hidden; still with Reduce Motion). ---------- */
 @property --p{syntax:"<percentage>";inherits:false;initial-value:100%}
 @keyframes drain{to{--p:0%}}
-.toast{position:fixed;left:50%;bottom:max(calc(var(--bar-h,0px) + var(--what-h,0px) + 16px),calc(env(safe-area-inset-bottom) + 16px));z-index:40;display:flex;align-items:center;gap:12px;width:max-content;max-width:min(92vw,460px);min-height:36px;padding:8px 16px;border-radius:var(--r-float);background:var(--pop);color:var(--ink);font-size:15px;line-height:20px;box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft);opacity:0;visibility:hidden;transform:translate(-50%,8px);transition:opacity .14s var(--ease),transform .14s var(--ease),visibility 0s linear .14s;pointer-events:none}
+.toast{position:fixed;left:50%;bottom:calc(var(--kb,0px) + max(calc(var(--bar-h,0px) + var(--what-h,0px) + 16px),calc(env(safe-area-inset-bottom) + 16px)));z-index:40;display:flex;align-items:center;gap:12px;width:max-content;max-width:min(92vw,460px);min-height:36px;padding:8px 16px;border-radius:var(--r-float);background:var(--pop);color:var(--ink);font-size:15px;line-height:20px;box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft);opacity:0;visibility:hidden;transform:translate(-50%,8px);transition:opacity .14s var(--ease),transform .14s var(--ease),visibility 0s linear .14s;pointer-events:none}
 /* A message arrives over 0.32 s and leaves faster, over 0.14 s. */
 .toast.on{opacity:1;visibility:visible;transform:translate(-50%,0);transition:opacity .32s var(--ease),transform .32s var(--ease),visibility 0s}
 .toast.act{padding-right:0;pointer-events:auto}
@@ -925,7 +960,7 @@ details.more{margin:8px 0 0}
   .tabs .pill{border:2px solid Highlight}
   .tile[data-picked] .media,.tile[data-picked] .txt{outline:3px solid Highlight;outline-offset:2px}
   :focus-visible,.dec h2.title:focus-visible{outline-color:CanvasText}
-  .btn:disabled,.send[aria-disabled=true]{color:GrayText;border-color:GrayText}
+  .btn:disabled,.send[aria-disabled=true]:not([aria-busy=true]){color:GrayText;border-color:GrayText}
 }
 @media (prefers-contrast:more){
   :root{--ink-2:light-dark(rgba(0,0,0,.78),rgba(255,255,255,.82));--ink-3:light-dark(rgba(0,0,0,.74),rgba(255,255,255,.78));
@@ -955,6 +990,9 @@ details.more{margin:8px 0 0}
   .sendbar .inner:has(#baracts > *) #send{grid-area:1/3;margin-left:4px}
 }
 @media (max-width:560px) and (pointer:coarse){.sendbar .inner{--lead:13px}}
+/* What goes, the bar's last row on a phone, keeps its 44 px inside the screen: the bar's foot is 12 px there, not 8
+   (a phone with a home indicator already has more). */
+@media (max-width:560px) and (pointer:coarse){.sendbar .inner:has(> p > #what:not([hidden])){padding-bottom:max(12px,env(safe-area-inset-bottom))}}
 /* A phone up to 440 px wide (the review of round 9: five or six lines beside Send at 320 px; 375 and 390 too): long words take the bar's whole
    width and Send goes under them, at its end; with actions, the bar's grid keeps its own rows. */
 @media (max-width:440px){
