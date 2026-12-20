@@ -648,7 +648,7 @@ details.more{margin:8px 0 0}
 .rows > .w:first-child{border-top:0}
 .w-top{display:grid;grid-template-columns:var(--col) minmax(0,1fr) auto;column-gap:var(--gap);align-items:start;margin-left:calc(-1 * var(--gut))}
 .w-top > .g{height:22px}
-.w-title{margin:0;font-size:15px;line-height:22px;font-weight:600}
+.w-title{margin:0;font-size:15px;line-height:22px;font-weight:600;overflow-wrap:anywhere}
 .w-age{color:var(--ink-3);font-size:13px;line-height:22px;white-space:nowrap;font-variant-numeric:tabular-nums}
 /* Its exact time, tapped open on a phone, takes the line under the title rather than squeezing the title beside it. */
 @media (max-width:560px){.w-age:has(> .tm[data-on]){grid-column:2/-1;white-space:normal}}
@@ -666,6 +666,7 @@ details.more{margin:8px 0 0}
 /* Cards and Work link to each other: a soft button that wraps its words, its status glyph on their first line. */
 .btn.to{justify-content:flex-start;align-items:flex-start;height:auto;min-height:32px;max-width:100%;padding:7px 12px 7px 8px;white-space:normal;text-align:left}
 .btn.to > .g{flex:none;height:18px}
+.btn.to > span{min-width:0;overflow-wrap:anywhere}
 .btn.to b{font-weight:600}
 @media (pointer:coarse){.btn.to{min-height:44px;padding-block:13px}}
 .w-asks{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}

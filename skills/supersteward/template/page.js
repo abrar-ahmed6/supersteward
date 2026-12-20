@@ -3672,12 +3672,14 @@
   };
   const syncLinks = () => DATA.cards.forEach(c => { const el = c.work ? $('#item-' + CSS.escape(c.key) + ' .to-work') : null; if (!el) return; const h = workLink(c); paint(el, h); el.hidden = !h; });
   // From a card to its row on Work, or from a row to a card on Review: the tab changes as its own tab would (a step Back
-  // undoes), then the row or card comes into view with its title focused; a folded row or card opens first.
-  const toTab = v => { if (location.hash !== '#' + v) { try { history.pushState(null, '', '#' + v); } catch (e) { location.hash = v; } } route(); };
+  // undoes), then the row or card comes into view with its title focused; a folded row or card opens first, and so does
+  // a finished one Work leaves out while older work is folded away. (`history` here is Earlier rounds' list: the
+  // browser's is window.history.)
+  const toTab = v => { if (location.hash !== '#' + v) { try { window.history.pushState(null, '', '#' + v); } catch (e) { location.hash = v; } } route(); };
   const toWork = id => {
     toTab('work');
     const at = () => $('#view-work .w[data-id="' + CSS.escape(id) + '"]');
-    if (at() && at().hasAttribute('data-folded')) { openWork.add(id); renderWork(); }
+    if (!at() || at().hasAttribute('data-folded')) { openWork.add(id); renderWork(); }
     const row = at(), t = row && $('.w-title', row); if (!t) return;
     t.tabIndex = -1; row.scrollIntoView({ block: 'start', behavior: reduce.matches ? 'auto' : 'smooth' }); t.focus({ preventScroll: true });
   };
