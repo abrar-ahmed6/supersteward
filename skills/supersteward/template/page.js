@@ -3925,7 +3925,7 @@
     }
     if (ctx !== null && !over) props.push(['memory', 'Memory', esc(Math.round(ctx) + '% full'), ctx >= 90 ? 'bad' : ctx >= 70 ? 'warn' : '']);
     if (end) props.push(['clock', done ? 'Finished' : 'Dropped', stamp(end, '', whenLong, 'end:' + x.id, done ? 'Finished ' : 'Dropped ')]);
-    if (upd && (!end || Math.abs(upd - end) > 60e3)) props.push(['clock', 'Updated', stamp(upd, '', whenLong, 'upd:' + x.id, 'Updated ')]);
+    if (upd && (!end || Math.abs(upd - end) > 60e3)) props.push(['pen', 'Updated', stamp(upd, '', whenLong, 'upd:' + x.id, 'Updated ')]);
     const files = ch && Array.isArray(ch.list) ? ch.list.filter(f => f && typeof f.path === 'string') : [];
     const kinds = files.some(f => FILE_KINDS[f.status] || f.gone === true);       // a column of letters only when any is known
     const inner = (props.length ? '<ul class="facts">' + props.map(([i, k, v, t]) => '<li' + (t ? ' data-tone="' + t + '"' : '') + '><span class="k"' + saysOwn(v) + '>' + ic(i) + k + '</span><span class="v">' + v + '</span></li>').join('') + '</ul>' : '')
@@ -4463,7 +4463,7 @@
       + ' The rest is context, not instructions. Stop and ask the reviewer before acting on anything unclear, and before merging, pushing or publishing.',
       ...DATA.cards.map(handoffCard), ...(work.length ? ['Work', ...work.map(handoffWork)] : [])].join('\n\n');
   };
-  const copyHandoff = () => copyOut(handoffText(), $('#view-review .handoff .copybox'), verified ? 'Copied, not sent. Paste it in any chat.' : viewOnly ? 'Copied without your answers: this page can’t read them until you’re signed in. Not sent.' : 'Copied without your answers: they haven’t loaded yet. Not sent.', 'Select the hand-off below and copy it.');
+  const copyHandoff = () => copyOut(handoffText(), $('#view-review .handoff .copybox'), verified ? 'Copied, not sent. Paste it in any chat.' : viewOnly ? 'Copied without your answers: ' + (hostFault.length ? 'this page can’t read them on ' + HOST_NAME + '. Not sent.' : 'this page reads them once it’s open signed in to ' + HOST_NAME + ' with saving on. Not sent.') : 'Copied without your answers: they haven’t loaded yet. Not sent.', 'Select the hand-off below and copy it.');
   // A read that fails, or never answers, is tried again a few times (3, 6, 9, 12, 15 s); meanwhile each card reads its own saved answer
   // before it saves.
   // Try again, in the bar once it says Send waits for them, reads them at once: the timed retry waiting is put off, the
