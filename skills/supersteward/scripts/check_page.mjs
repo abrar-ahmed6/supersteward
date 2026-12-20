@@ -4432,14 +4432,17 @@ async function check() {
     expect(await outside(), at('closed, the page’s status line and toast are back on the page'));
     // An Undo still running when the viewer closes is still there, and still works. Its ring keeps draining through
     // the viewer opening and closing: it never starts again from full while Undo's time runs on.
-    const ring = () => P.evaluate(() => { const a = document.getAnimations().find(x => x.animationName === 'drain' && x.playState === 'running'); return a ? +a.effect.getComputedTiming().progress.toFixed(3) : null; });
+    // Each reading with when it was taken: the ring may drain no faster than Undo's 8 seconds (and a little slack), so a
+    // ring that jumps ahead fails as well as one that starts again.
+    const ring = () => P.evaluate(() => { const a = document.getAnimations().find(x => x.animationName === 'drain' && x.playState === 'running'); return [a ? +a.effect.getComputedTiming().progress.toFixed(3) : null, performance.now()]; });
     await P.click(`${sel(mc)} [data-act="verdict"][data-v="none"]`); await P.waitForTimeout(1500);
-    const g0 = await ring();
+    const [g0, t0] = await ring();
     await P.click(`${tileSel(mc, list[0])} [data-act="open"]`); await P.waitForTimeout(300);
-    const g1 = await ring();
+    const [g1, t1] = await ring();
     await P.click('#lb-close'); await P.waitForTimeout(300);
-    const g2 = await ring();
-    expect(g0 > 0.1 && g1 >= g0 && g2 >= g1, at('Undo’s ring keeps draining as the viewer opens and closes over it (progress ' + JSON.stringify([g0, g1, g2]) + ')'));
+    const [g2, t2] = await ring();
+    const pace = (a, b, ta, tb) => b <= a + (tb - ta) / 8000 + 0.05;
+    expect(g0 > 0.1 && g1 >= g0 && g2 >= g1 && pace(g0, g1, t0, t1) && pace(g1, g2, t1, t2), at('Undo’s ring keeps draining at its own pace as the viewer opens and closes over it (progress ' + JSON.stringify([g0, g1, g2]) + ' over ' + Math.round(t2 - t0) + ' ms)'));
     const on = await P.evaluate(() => document.querySelector('#toast').classList.contains('on'));
     expect(await outside() && on, at('closed, a toast still running is back on the page with its Undo'));
     await P.click('#toast .toast-act', { timeout: 3000 }).catch(() => {}); await P.waitForTimeout(400);
@@ -5782,8 +5785,9 @@ async function check() {
       const gone = [];
       for (const [id, b] of at[f - 1]) {
         if (at[f].has(id) || f < 2 || !near(at[f - 2].get(id), b, 0.01) || b[5]) continue;
-        const back = [1, 2, 3].find(k => f + k < F && calmAll(f, f + k) && near(at[f + k].get(id), b, 0.5) && !at[f + k].get(id)[6]);
-        if (back) gone.push([id, back]);
+        // The frame it is first back in its place decides: back with an entrance of its own there is no blink.
+        const back = [1, 2, 3].find(k => f + k < F && calmAll(f, f + k) && near(at[f + k].get(id), b, 0.5));
+        if (back && !at[f + back].get(id)[6]) gone.push([id, back]);
       }
       if (gone.length && !(thin(f) && (thin(f - 1) || thin(f + 1)))) {
         const fr = k => k + ' frame' + (k > 1 ? 's' : '');
