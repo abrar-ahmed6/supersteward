@@ -5212,6 +5212,46 @@ async function check() {
     const onC = await C.evaluate(() => [...document.querySelectorAll('#view-review > .dec h2.title .new')].filter(m => !m.hidden).length);
     expect(onC === 0, at('a device that keeps nothing of its own shows nothing as New that another device has seen (' + onC + ')'));
   });
+  // What the page kept is checked before it is used: on this device (how Details were left, what was seen, changes not
+  // saved yet, notes of parts that went) and on the page (the seen marks). One that doesn't have the shape the page
+  // writes is set aside, its text kept as it was, and said; it is never used and never stops the page. A good one
+  // beside it is still used, so no answer is lost.
+  await dbFlow('kept-shape', FRESH_SEED, async ({ open, db, put, doc, at }) => {
+    const [c, c2] = cards.filter(k => k.mode !== 'verdict' && pickable(k)); if (!c2) return skipped.add('two cards with notes for what the page kept');
+    const A = await open(); await A.waitForTimeout(2500);
+    const body = (k, note) => ({ v: 3, round: DATA.round.id, card: k.id, picks: [], notes: {}, note, rev: 1, hash: 'h', updatedAt: 0 });
+    const stashed = { [c.key + '|old1']: { key: c.key, by: 'old1', state: { ...body(c, 'BAD WORDS'), card: 'not-' + c.id }, base: null, after: {} },
+      [c2.key + '|old2']: { key: c2.key, by: 'old2', state: body(c2, 'GOOD WORDS'), base: null, after: {} } };
+    await A.evaluate(([round, st]) => {
+      let h = 5381; for (const ch of document.title) h = (Math.imul(h, 33) + ch.codePointAt(0)) >>> 0; h = h.toString(36);
+      localStorage.setItem('supersteward.seen.' + h, JSON.stringify({ c: ['x'], w: { zz: 5 } }));
+      localStorage.setItem('supersteward.pending.' + h + '.' + round, JSON.stringify(st));
+      localStorage.setItem('supersteward.sent.' + h + '.' + round, '{"broken');
+      localStorage.setItem('supersteward.details.review', 'sideways');
+    }, [DATA.round.id, stashed]);
+    const toastSaid = P => P.waitForFunction(() => /set aside/i.test(document.getElementById('toast').textContent), null, { timeout: 15000 }).then(() => P.evaluate(() => document.getElementById('toast').textContent), () => '');
+    await A.reload(); await A.waitForTimeout(1100);
+    const saidA = await toastSaid(A); await A.waitForTimeout(2500);
+    const got = await A.evaluate(([s1, s2]) => {
+      const all = Object.keys(localStorage).map(k => [k, localStorage.getItem(k)]);
+      return { n1: document.querySelector(s1)?.value ?? null, n2: document.querySelector(s2)?.value ?? null,
+        aside: all.filter(([k]) => k.startsWith('supersteward.aside.')).map(([, v]) => v).join('\n'), rest: all.filter(([k]) => !k.startsWith('supersteward.aside.')).map(([, v]) => v).join('\n') };
+    }, [noteTa(c), noteTa(c2)]);
+    const saved = JSON.stringify([...(db().colls.get('answers') || new Map()).values()]);
+    expect(got.n1 !== 'BAD WORDS' && !/BAD WORDS/.test(saved) && !/BAD WORDS/.test(got.rest), at('a change kept on this device for another card is never used: not on the card, not saved, not kept beside the rest (' + JSON.stringify({ n1: got.n1 }) + ')'));
+    expect(got.n2 === 'GOOD WORDS' && /GOOD WORDS/.test(saved), at('a good change kept beside it is still joined in and saved (' + JSON.stringify(got.n2) + ')'));
+    expect(['BAD WORDS', '{"broken', '["x"]', 'sideways'].every(x => got.aside.includes(x)), at('each bad thing kept is set aside as it was, not lost (' + JSON.stringify(got.aside.slice(0, 300)) + ')'));
+    expect(/set aside/i.test(saidA), at('the page says it set something aside (' + JSON.stringify(saidA) + ')'));
+    // The page's marks: a record of the wrong shape isn't taken for what another device saw.
+    await A.close();
+    await put('seen', 'marks', { c: cards.map(k => k.key), w: [] });
+    const B = await open(); await B.waitForTimeout(1100);
+    const saidB = await toastSaid(B); await B.waitForTimeout(1500);
+    const onB = await B.evaluate(() => ({ n: [...document.querySelectorAll('#view-review > .dec h2.title .new')].filter(m => !m.hidden).length, aside: Object.keys(localStorage).filter(k => k.startsWith('supersteward.aside.')).map(k => localStorage.getItem(k)).join('\n') }));
+    const marks = doc('seen', 'marks');
+    expect(onB.n === 0 && /set aside/i.test(saidB) && onB.aside.includes(JSON.stringify(cards[0].key)), at('the page’s seen marks of the wrong shape are set aside on the device and said, never read as seen elsewhere (' + JSON.stringify({ n: onB.n, said: saidB, aside: onB.aside.slice(0, 120) }) + ')'));
+    expect(!!marks && !Array.isArray(marks.c) && cards.every(k => marks.c && k.key in marks.c), at('the page’s marks are written again in their own shape (' + JSON.stringify(marks).slice(0, 160) + ')'));
+  });
   // The section tabs stay in reach: scrolled down a long page, on a phone and on a desktop, they stay at the top over a
   // band of the page's own colour (a hairline and soft shadow fading in once they stick, none under Reduce Motion), each
   // tab is there to tap, and anything the page or the keyboard scrolls to stops below them (a link in What goes too, since
