@@ -2591,6 +2591,16 @@ class Work(Folder):
         code, out = self.work('update', '--id', 'w1', '--no-github', *run_at)
         self.assertNotEqual(code, 0, out)
         self.assertIn('uncommitted', out)
+        # git can't say whether the folder has edits (its index is broken): that is not clean, so HEAD is refused too.
+        self.git('-C', os.path.join(self.dir, 'wt'), 'checkout', '-q', '--', 'a.txt')
+        index = self.git('-C', os.path.join(self.dir, 'wt'), 'rev-parse', '--git-path', 'index').strip()
+        index = index if os.path.isabs(index) else os.path.join(self.dir, 'wt', index)
+        with open(index, 'wb') as f:
+            f.write(b'not an index')
+        code, out = self.work('update', '--id', 'w1', '--no-github', *run_at)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("can't tell", out)
+        self.assertEqual(self.item()['checks'], before, 'nothing was changed')
         # The folder is gone: nothing to read the commit from.
         self.git('worktree', 'remove', '--force', os.path.join(self.dir, 'wt'))
         code, out = self.work('update', '--id', 'w1', '--no-github', *run_at)
@@ -3686,6 +3696,16 @@ class Costs(Folder):
         # This week's reading still warns.
         out = start({'percent': 95, 'at': '2026-12-18T08:00Z', 'resetsAt': '2026-12-23T09:00Z'}, 'r5', '2026-12-18T09:00Z')
         self.assertIn("This week's limit is nearly used up (95%)", out)
+        # A share above 100% can't be true: left out as not recorded, as build does, never counted as used up.
+        out = start({'percent': 250, 'at': '2026-12-18T08:00Z', 'resetsAt': '2026-12-23T09:00Z'}, 'r6', '2026-12-18T09:00Z')
+        self.assertNotIn("This week's limit", out)
+        self.assertNotIn('250', out)
+        with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+            json.dump({'weekly': {'percent': 50, 'at': '2026-12-18T07:00Z', 'resetsAt': '2026-12-23T09:00Z'},
+                       'rounds': [{'round': 'r6', 'started': '2026-12-18T08:00Z', 'weeklyUsage': {'atStart': 180}}]}, f)
+        code, out = run('cost', self.dir, 'start', '--round', 'r7', '--at', '2026-12-18T09:00Z')
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('180', out, 'an impossible round reading is never the newest one')
 
     def test_k15_start_weekly_warning_knows_the_week_after_a_reset(self):
         """A recorded reset that has passed starts the week now running (resets come every seven days); with no
