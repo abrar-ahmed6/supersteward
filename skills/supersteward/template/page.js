@@ -2787,6 +2787,18 @@
     barH = h; for (const el of [document.documentElement, $('.wrap'), toastEl]) if (el) el.style.setProperty('--bar-h', h + 'px');
   };
   let barH = -1;
+  // A phone's keyboard covers the screen's foot without moving what is fixed there: the visual viewport shrinks (and may
+  // scroll) instead. What it covers (--kb) lifts Send, a message and the scroll padding above it, and goes back to 0 as
+  // it closes. Not while zoomed in: a pinch shrinks the viewport too, and the bar stays put then, as before.
+  const vv = window.visualViewport;
+  if (vv) {
+    let kbH = 0;
+    const kb = () => {
+      const h = Math.abs((vv.scale || 1) - 1) > 0.01 ? 0 : Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop)); if (h === kbH) return;
+      kbH = h; for (const el of [document.documentElement, bar, toastEl]) if (el) el.style.setProperty('--kb', h + 'px');
+    };
+    vv.addEventListener('resize', kb, { passive: true }); vv.addEventListener('scroll', kb, { passive: true }); kb();
+  }
   const barWatch = typeof ResizeObserver === 'function' ? new ResizeObserver(barHeight) : null;
   if (barWatch) barWatch.observe(bar);
   // Skip to Send puts focus on Send; the address stays the page's own.
