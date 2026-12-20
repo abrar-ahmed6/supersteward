@@ -1719,6 +1719,19 @@ class Markup(Folder):
                 code, out = self.answered(posted3('s1', {'m': self.marked(mk)}))
                 self.assertIn('r1--send.s1 is inconsistent', out)
 
+    def test_places_round_half_up_as_the_page_does(self):
+        # The page says 205 thousandths as 21% (half up): the digest says the same, never 20% (half to even).
+        code, out = self.answered(posted3('s1', {'m': self.marked({'one': [[205, 445], [5, 25, 995, 985]]})}))
+        self.assertEqual(code, 0, out)
+        self.assertIn('2 marks, at 21% across and 45% down; at 1–100% across and 3–99% down.', out)
+
+    def test_a_withdrawal_carries_no_marks(self):
+        # Marks go only with an answer: on an answer cleared, they would stand for an answer that no longer does.
+        s1 = posted3('s1', {'m': self.e3('m', 'answer', ['one'])})
+        w = {**self.e3('m', 'withdrawn', rev=2, supersedes=['s1']), 'markup': {'one': [[1, 2]]}}
+        code, out = self.answered(s1 + posted3('s2', {'m': w}, thread='t2', at=2000))
+        self.assertIn('r1--send.s2 is inconsistent', out)
+
     def test_marks_only_on_a_still(self):
         words = {'id': 't', 'kind': 'text', 'mode': 'one', 'title': 'Card T',
                  'options': [{'id': 'w', 'label': 'Words', 'text': 'plain words'}, {'id': 'v', 'label': 'Other', 'text': 'other words'}]}
