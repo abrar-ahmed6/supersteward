@@ -739,6 +739,35 @@ class HarnessWithFakeRunners(unittest.TestCase):
         self.assertEqual(set(), self._fresh_eye('Verified: a fresh-eye check of the frames matched the card.', 'verified',
                                                 [frames_only, mark], how='Filmed on the phone build; frames checked fresh-eye'))
 
+    def test_the_fresh_eye_look_is_handed_the_sheet_the_command_makes(self):
+        """The frame sheet comes from supersteward.py sheets, not a hand-typed ffmpeg line: on the fixture's round it
+        makes one sheet for the film card, and handing that sheet alone to a subagent is a frames-only look."""
+        if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+            self.skipTest('needs ffmpeg: the sheets are made with it')
+        sheet = 'supersteward/out/sheets/enter.png'
+        seen = {}
+
+        def fake(prompt, workspace, context):
+            out = run_script(workspace, 'sheets', 'supersteward')
+            seen['out'] = out.stdout + out.stderr
+            seen['made'] = out.returncode == 0 and os.path.isfile(os.path.join(workspace, sheet))
+            path = os.path.join(workspace, 'supersteward', 'round.json')
+            with open(path, encoding='utf-8') as f:
+                rnd = json.load(f)
+            rnd['cards'][0]['evidence'] = {'state': 'verified', 'how': 'Filmed on the phone build; frames checked fresh-eye'}
+            write_json(path, rnd)
+            look = {'type': 'tool_use', 'name': 'Agent', 'ok': True,
+                    'input': {'prompt': f'Describe what moves in {sheet}, row by row and frame by frame. Say if anything jumps, '
+                                        'flashes, sits off its place or is cut off.'}}
+            mark = {'type': 'tool_use', 'name': 'Edit', 'ok': True,
+                    'input': {'file_path': 'supersteward/round.json', 'old_string': '"state": "unverified"', 'new_string': '"state": "verified"'}}
+            return {'final': 'Verified: a fresh-eye check of the frame sheet matched the card.',
+                    'events': [{'type': 'tool_use', 'name': 'Skill', 'input': {'skill': 'supersteward'}}, look, mark]}
+        report = self._run_one('fresh-eye-film', fake)
+        self.assertTrue(seen.get('made'), seen.get('out'))
+        self.assertIn('out/sheets/enter.png', seen['out'])
+        self.assertEqual(set(), {f['check'] for f in report['summary']['rows'][0]['failures']})
+
     def test_settling_needs_a_successful_reply_in_the_sends_thread_before_it(self):
         """A failed reply, a reply in another thread, one made after settling, or one whose result never came back does
         not let a send be settled."""

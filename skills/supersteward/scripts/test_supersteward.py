@@ -17,6 +17,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -4432,6 +4433,121 @@ class Shown(Folder):
             code, out = self.show(before, after)
             self.assertEqual(code, 2, out)
             self.assertNotIn('show', self.read('work.json')['items'][0])
+
+
+def pixel(path, x, y):
+    """The colour of one pixel of a picture, as (r, g, b), read through ffmpeg."""
+    out = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-vf', f'crop=1:1:{x}:{y}', '-frames:v', '1', '-f', 'rawvideo',
+                          '-pix_fmt', 'rgb24', '-'], capture_output=True, check=True).stdout
+    return tuple(out[:3])
+
+
+class Sheets(Folder):
+    """A contact sheet for each card's films, made by a command: frames from the whole film, every film of the card, and
+    nothing of the card's words, so a fresh look sees what the film shows (references/media.md, references/cards.md)."""
+    def setUp(self):
+        super().setUp()
+        if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+            self.skipTest('needs ffmpeg: the sheets are made with it')
+        media = os.path.join(self.dir, 'media')
+        os.makedirs(media, exist_ok=True)
+        # Four seconds: red for three, then blue. A sheet of the film's first two seconds would be all red.
+        H.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i',
+               'color=red:s=120x200:d=3:r=30[a];color=blue:s=120x200:d=1:r=30[b];[a][b]concat=n=2',
+               '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', os.path.join(media, 'long.mp4')])
+        # Six tenths of a second, green: a sheet at four frames a second would have two frames and empty tiles.
+        H.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=green:s=120x200:d=0.6:r=30',
+               '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', os.path.join(media, 'short.mp4')])
+        H.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=gray:s=120x200', '-frames:v', '1', os.path.join(media, 'still.png')])
+        self.cards = [
+            {'id': 'enter', 'kind': 'motion', 'mode': 'one', 'title': 'How a card arrives', 'line': 'It fades and rises.',
+             'options': [{'id': 'a', 'label': 'Fades', 'media': 'media/long.mp4'}, {'id': 'b', 'label': 'Slides', 'media': 'media/short.mp4'}]},
+            {'id': 'done', 'kind': 'motion', 'mode': 'verdict', 'title': 'The new tabs', 'line': 'Built.',
+             'options': [{'id': 'f', 'label': 'Tabs', 'media': 'media/short.mp4'}]},
+            {'id': 'look', 'kind': 'look', 'mode': 'one', 'title': 'Which grey', 'options': [{'id': 's', 'label': 'Grey', 'media': 'media/still.png'}]},
+            {'id': 'words', 'kind': 'text', 'mode': 'one', 'title': 'Which wording', 'options': [{'id': 't', 'label': 'One', 'text': 'Hello'}]},
+        ]
+        with open(os.path.join(self.dir, 'round.json'), 'w', encoding='utf-8') as f:
+            json.dump({**ROUND, 'cards': self.cards}, f)
+
+    def sheet(self, card):
+        return os.path.join(self.dir, 'out', 'sheets', card + '.png')
+
+    def test_every_film_card_gets_a_sheet_of_its_films_and_nothing_else_does(self):
+        code, out = run('sheets', self.dir, '--frames', '6', '--width', '100')
+        self.assertEqual(code, 0, out)
+        self.assertTrue(os.path.isfile(self.sheet('enter')), out)
+        self.assertTrue(os.path.isfile(self.sheet('done')), out)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.dir, 'out', 'sheets'))), ['done.png', 'enter.png'], 'no sheet for stills or words')
+        two, one = H.probe(self.sheet('enter')), H.probe(self.sheet('done'))
+        frame_h = 166                                           # 120 x 200 at 100 wide, to an even height
+        self.assertGreaterEqual(two['w'], 6 * 100, 'six frames a row')
+        self.assertLess(two['w'], 7 * 100)
+        self.assertGreaterEqual(two['h'], 2 * frame_h, 'a row for each of the card\'s two films')
+        self.assertLess(two['h'], 3 * frame_h)
+        self.assertGreaterEqual(one['h'], frame_h)
+        self.assertLess(one['h'], 2 * frame_h, 'one film, one row')
+        for said in ('out/sheets/enter.png', 'out/sheets/done.png', 'media/long.mp4', 'media/short.mp4'):
+            self.assertIn(said, out)
+        # What Claude meant the film to show stays out of what the sheet's maker says, as it does out of the sheet.
+        for meant in ('It fades and rises', 'Fades', 'Slides', 'How a card arrives'):
+            self.assertNotIn(meant, out)
+
+    def test_the_frames_span_the_whole_film_and_fill_every_tile(self):
+        code, out = run('sheets', self.dir, '--frames', '6', '--width', '100')
+        self.assertEqual(code, 0, out)
+        info = H.probe(self.sheet('enter'))
+        tile = [i * (info['w'] // 6) + info['w'] // 12 for i in range(6)]
+        # The first row is the long film: its first frame red, its last blue (the film's last second).
+        first, last = pixel(self.sheet('enter'), tile[0], 60), pixel(self.sheet('enter'), tile[5], 60)
+        self.assertTrue(first[0] > 150 and first[2] < 90, f'first frame {first}')
+        self.assertTrue(last[2] > 150 and last[0] < 90, f'last frame {last}: the sheet missed the end of the film')
+        # The second row is the short film: every one of its six tiles is a frame of it, green.
+        y = info['h'] - 60
+        for i in range(6):
+            r, g, b = pixel(self.sheet('enter'), tile[i], y)
+            self.assertTrue(g > 90 and r < 60 and b < 60, f'tile {i + 1} of the short film is not a frame of it: {(r, g, b)}')
+        self.assertIn('6 frames', out)
+
+    def test_one_card_and_what_cant_be_made_is_said(self):
+        code, out = run('sheets', self.dir, '--card', 'done')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(os.listdir(os.path.join(self.dir, 'out', 'sheets')), ['done.png'])
+        for card, says in (('look', 'no film'), ('nope', 'no card')):
+            code, out = run('sheets', self.dir, '--card', card)
+            self.assertEqual(code, 2, out)
+            self.assertIn(says, out)
+        os.remove(os.path.join(self.dir, 'media', 'short.mp4'))
+        code, out = run('sheets', self.dir)
+        self.assertEqual(code, 2, out)
+        self.assertIn('media/short.mp4', out)
+
+    def test_a_sheet_made_again_drops_cards_no_longer_in_the_round(self):
+        self.assertEqual(run('sheets', self.dir)[0], 0)
+        with open(os.path.join(self.dir, 'round.json'), 'w', encoding='utf-8') as f:
+            json.dump({**ROUND, 'cards': self.cards[1:]}, f)
+        code, out = run('sheets', self.dir)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(os.listdir(os.path.join(self.dir, 'out', 'sheets')), ['done.png'], 'an old card\'s sheet would be handed over as current')
+
+
+class SheetsWithoutFfmpeg(Folder):
+    def test_a_missing_ffmpeg_stops_and_says_how_to_install_it(self):
+        real = shutil.which
+        with mock.patch.object(H.shutil, 'which', lambda t, *a, **k: None if t in ('ffmpeg', 'ffprobe') else real(t, *a, **k)):
+            code, out = run('sheets', self.dir)
+        self.assertEqual(code, 2, out)
+        self.assertIn('ffmpeg', out)
+        self.assertRegex(out, r'brew install ffmpeg|apt install ffmpeg|winget install ffmpeg')
+
+    def test_the_frame_sheet_is_made_by_the_command_not_typed_by_hand(self):
+        with open(os.path.join(SKILL, 'references', 'media.md'), encoding='utf-8') as f:
+            media = f.read()
+        with open(os.path.join(SKILL, 'references', 'cards.md'), encoding='utf-8') as f:
+            cards = f.read()
+        self.assertIn('supersteward.py sheets', media)
+        self.assertIn('supersteward.py sheets', cards, 'the fresh-eye rule names the command that makes the sheet')
+        self.assertNotIn('tile=', media, 'no hand-typed ffmpeg frame sheet')
 
 
 class FirstPublish(Folder):
