@@ -2664,7 +2664,7 @@
   const WHY_OFF = { no_session: AGENT + ' isn’t connected. Ask ' + AGENT + ' in chat to use your saved answers.', writers_only: 'Only editors of this page can send answers to ' + AGENT + '.', off: HOST && HOST.id === 'claude' ? 'Comments aren’t available here.' : 'Sending isn’t available here.',
     no_lease: 'This page can’t make sure answers are sent only once here, so it doesn’t send. Ask ' + AGENT + ' in chat to use your saved answers.' };
   let sayTimer = 0, actsHtml = '', barPrimary = 'send';
-  const ACT_LOOK = { 'bar-there': [2, 'check'], 'bar-retry': [2, 'repeat'], 'bar-show': [3, 'scan'] };
+  const ACT_LOOK = { 'bar-there': [2, 'check'], 'bar-retry': [2, 'repeat'], 'bar-load': [2, 'repeat'], 'bar-show': [3, 'scan'] };
   // A Send blocked because this page can't send here says so in the bar's own words, beside it, before any tap,
   // also while the bar says something else first: that headline, then the reason's (two sentences at most, D2;
   // the whole reason is read with Send).
@@ -2692,7 +2692,7 @@
         : sendTotal > 1 ? 'Sending part ' + Math.min(sendPart + 1, sendTotal) + ' of ' + sendTotal + '…' : 'Sending…';
     }
     else if (clearing) { g = 'draft'; msg = 'Checking your answers before clearing…'; }       // why Send waits (the review of round 10)
-    else if (!verified) { msg = slowLoad ? 'Your saved answers haven’t loaded yet. Send waits for them.' : 'Loading your saved answers…'; loud = false; }
+    else if (!verified) { msg = slowLoad ? 'Your saved answers haven’t loaded yet. Send waits for them.' : 'Loading your saved answers…'; loud = false; if (slowLoad && linked) acts.push(['bar-load', 'Try again']); }
     else if (rec) {
       // A send that started and isn't finished comes first. A part that may have posted is never posted again on its
       // own: the reviewer checks Comments, then says it's there or posts it. The bar offers only the way forward (the
@@ -3934,8 +3934,17 @@
   const copyHandoff = () => copyOut(handoffText(), $('#view-review .handoff .copybox'), verified ? 'Copied, not sent. Paste it in any chat.' : 'Copied without your answers: they haven’t loaded yet. Not sent.', 'Select the hand-off below and copy it.');
   // A read that fails, or never answers, is tried again a few times (3, 6, 9, 12, 15 s); meanwhile each card reads its own saved answer
   // before it saves.
-  let settledOnce = false;
-  const retryLoad = n => setTimeout(() => within(loadAnswers(), 8000).then(r => { afterLoad(r, !settledOnce); settledOnce = true; }, () => { if (n < 5) retryLoad(n + 1); }), 3000 * n);
+  // Try again, in the bar once it says Send waits for them, reads them at once: the timed retry waiting is put off, the
+  // bar says Loading meanwhile, and a read that fails again says so again and starts the timed retries afresh.
+  let settledOnce = false, loadRetry = 0, loadNow = false;
+  const loadOnce = (n, ms) => within(loadAnswers(), ms).then(r => { afterLoad(r, !settledOnce); settledOnce = true; }, () => { if (n < 5) retryLoad(n + 1); });
+  const retryLoad = n => { clearTimeout(loadRetry); loadRetry = setTimeout(() => loadOnce(n, 8000), 3000 * n); };
+  const loadAgain = () => {
+    if (verified || loadNow) return;
+    clearTimeout(loadRetry); loadNow = true; slowLoad = false; renderBar();
+    within(loadAnswers(), 8000).then(r => { afterLoad(r, !settledOnce); settledOnce = true; }, () => { if (!verified) { slowLoad = true; retryLoad(1); } })
+      .finally(() => { loadNow = false; safely(renderBar); });
+  };
   store.connect().then(async ok => {
     // Signed out: read-only, also when that is learned after the fields opened for writing (A1).
     if (!ok) { loaded = true; viewOnly = true; clearTimeout(loadTimer); showViewOnly(); if (ready) redraw(); else openEditing(); renderBar(); syncAllTools(); baseline(); return; }

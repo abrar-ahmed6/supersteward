@@ -6721,7 +6721,7 @@ async function check() {
     const q0 = (await log(P)).queries.filter(x => x.c === 'answers').length;
     await P.click('#baracts [data-act="bar-load"]'); await P.waitForTimeout(300);
     const q1 = (await log(P)).queries.filter(x => x.c === 'answers').length, b2 = await barText(P), a2 = await barActs(P);
-    await P.waitForTimeout(2000);
+    await P.waitForFunction(() => /haven’t loaded yet/.test(document.querySelector('#barmsg').textContent), null, { timeout: 9000 }).catch(() => {});
     const b3 = await barText(P), a3 = await barActs(P), kept = await P.inputValue(noteTa(c));
     expect(q1 > q0 && /Loading your saved answers/.test(b2) && !a2.some(x => x.startsWith('bar-load')) && /haven’t loaded yet/.test(b3) && a3.includes('bar-load:Try again') && kept === 'Typed while the answers were away',
       at('Try again reads the answers at once and says Loading; when that read fails too, the bar says so again and offers Try again, the typed words kept (' + JSON.stringify({ reads: q1 - q0, b2, a2, b3, a3, kept }) + ')'));
