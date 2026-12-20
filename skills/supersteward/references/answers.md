@@ -5,6 +5,7 @@
 One word for each state, on the page, in your replies and here:
 
 - **answer**: what decides a card: a pick, **None of these**, or a note the reviewer marked **Use my note as the answer**. On a card with nothing to pick (mode `none`), its note is the answer.
+- **marks**: lines the reviewer drew on a card's still in the viewer (**Mark up**). Never saved: they stay on the page until the reviewer sends, and go only with that card's answer, in its send. Like a note, they show where the reviewer means; they never answer a card.
 - **note**: words the reviewer typed or spoke. On a card with something to pick, a note alone is a note, never an answer, and a note on one option never answers the card. Read it; don't act on it as a decision.
 - **Decide later**: not decided. The card reads *Left for later* and *Included in your next send.* It goes with the next send so you know, but it isn't an answer: don't act on it, don't wait on it, and it never settles.
 - **Draft**: saved in the db, not sent. Not an answer for you to act on: the reviewer may still be deciding.
@@ -47,6 +48,7 @@ Answers from Supersteward, Round 2 [r2], send s5k2x9ab01:
 • Header colour: which could work? [header]
   Picked: “Blue”, “Green”
   On “Green”: “the dark one looks too grey”
+  Marked on “Green” (media/header-green.png): 2 marks, at 20–60% across and 25–50% down; at 10% across and 70% down.
   Replaces your answer from send s1q8m2zc07.
 
 • List spacing [spacing]
@@ -80,6 +82,7 @@ A send in several parts says `, part 1 of 3` after its id. The first part ends `
 - `Note: “…”`: the answer to a card with nothing to pick.
 - `Note (no pick yet): “…”`: a note on a card they haven't answered. Read it; it isn't a decision.
 - `On “Green”: “…”`: a note on one option. It never answers the card.
+- `Marked on “Green” (media/header-green.png): 2 marks, at 20–60% across and 25–50% down; …`: the reviewer drew on that still. Each mark is where it lies on the picture, from its left edge across and from its top down (one place: a dot). Open the still and look there; read the marks with the note, as where they mean, never as an answer. The send record holds their points (`markup`, below), and `answered` keeps them with the answer.
 - `Also: “…”`: the note beside an answer.
 - `At 1.25 s of 4.20 s:` at the start of a note: they paused that film there. Step to that frame before judging. A note that holds only that moment is no note.
 - `Withdrawn: you cleared the answer from send s1q8m2zc07 (it was: …).`: they took that answer back. Stop acting on it. A note under it is still a note.
@@ -127,10 +130,12 @@ Every record is in the collection `answers`. Records of this version carry `"v":
                               "supersedes": ["<id of a send it replaces>", …], "resolves": [ … ],
                               "state": { "picks": [], "verdict": "", "note": "", "notes": {}, "useNote": false, "kept": false },
                               "card": { "sig", "title", "line", "mode", "pick", "work", "options", "choices", "evidence", "reversible", "action" },
+                              "markup": { "<still's option id>": [[x, y, x, y, …], …] },
                               "was": { "sub", "kind", "state", "card" } } } }
 ```
 
 - `to` is the agent the page's host named, where the send went (1 to 40 characters; absent on records from before 0.7, which all went to Claude on claude.ai).
+- `markup`, only when the reviewer drew on the card's stills: for each still (an option of type image in `card`), 1 to 24 marks, each 1 to 64 points, x then y, in whole thousandths of the picture's width and height (0 to 1000, from its top left). The page keeps marks nowhere else: not in a draft, an edit or the device, and not in Copy hand-off; once the send is recorded, they are gone from the picture. They are not part of the answer's fingerprint.
 - `card` is the card as the reviewer saw it: its question, Claude's pick, the `work` id it belongs to (empty when none; not part of the signature or fingerprint), its `action` when it has one, and every option, a wording with its full text. `answered`, the digest and the round index read the answer against it, never against today's `round.json`, so an answer keeps its meaning after you relabel or remove an option. `was` is the answer it replaces, with the card as it was then, for the "it was" wording.
 
 **An attempt** (`<round>--send.<id>.<part>.try.<tab>`): `send`, `part` (from 0), `by`, `at`, `state`: `out` (the part may have gone out) or `failed` (Comments refused it: nothing posted).
@@ -143,7 +148,7 @@ Each part of a send is, in this order: **confirmed** (a confirmation exists), **
 
 An answer's fingerprint (`hash`) is worked out the same way on the page and in `supersteward.py`: a short hash of one canonical JSON text of the picks (sorted), the verdict, the note's words, the option notes, whether the note is the answer, and the card `sig` it was given against. The same fingerprint means the same answer. `kept`, `resolves`, `rev`, `cleared` and `conflict` are not part of it.
 
-`answered` doesn't use a record that doesn't add up, and lists each under **Not used** as `<record id> is inconsistent: <why>`. For a send: `total` and the parts disagree, a card in no part or in two, a part naming a card it doesn't hold, a fingerprint that isn't its answer, a `card` whose `sig` isn't the entry's, picks the card doesn't have, two picks on a one-pick card, a kind its answer doesn't match, a revision under 1, an answer that replaces itself, a `card` whose words don't give its `sig`, parts whose text doesn't say the answers (each card's id, what was picked, the reviewer's words), an id that isn't the record's own, or a `to` that isn't a name of 1 to 40 characters. A confirmation has to say when, and its thread unless the reviewer gave it. A send id whose record differs from the one you already saved isn't used either. For an attempt, confirmation or drop: a send, part or tab that isn't the one its id names, a part the send doesn't have, or no send record at all. Nothing in a record it doesn't use counts. People who can open the page can read these records. The page says so under the answers.
+`answered` doesn't use a record that doesn't add up, and lists each under **Not used** as `<record id> is inconsistent: <why>`. For a send: `total` and the parts disagree, a card in no part or in two, a part naming a card it doesn't hold, a fingerprint that isn't its answer, a `card` whose `sig` isn't the entry's, picks the card doesn't have, two picks on a one-pick card, a kind its answer doesn't match, a revision under 1, an answer that replaces itself, a `card` whose words don't give its `sig`, parts whose text doesn't say the answers (each card's id, what was picked, the reviewer's words), an id that isn't the record's own, a `to` that isn't a name of 1 to 40 characters, or `markup` that isn't marks of that size on the card's own stills. A confirmation has to say when, and its thread unless the reviewer gave it. A send id whose record differs from the one you already saved isn't used either. For an attempt, confirmation or drop: a send, part or tab that isn't the one its id names, a part the send doesn't have, or no send record at all. Nothing in a record it doesn't use counts. People who can open the page can read these records. The page says so under the answers.
 
 ## Which answer stands
 
@@ -195,7 +200,7 @@ Then run `supersteward.py answered supersteward --db <file> --use-drafts`. It re
 
 - `answered`: `v` (3), `at` (when answers first arrived), `updatedAt`, `status` and `statusFor` (the send last marked), `note`.
 - `submissions`: every send as read, and every record from the chat: `id`, `source` (`page`, `chat` or `legacy`), `to` (where a page's send went, when its record says), `at`, `time`, `thread`, `status` (`posted`, `cut`, `uncertain`, `dropped`; `accepted` for a record from the chat), and for a page send `threads`, `total` and `parts` (the cards that end in each, and its state); for an older page's, `waiting`. Then `cards`: each answer as in the send, with the part it ends in and your `reply` (`{status, part, rev, hash}`).
-- `answers`: each card's latest answer, with the labels of the card the reviewer saw: `kind`, `send`, `source`, `to`, `thread`, `sentAt` (`acceptedAt` for an answer from the chat), `part`, `rev`, `hash`, `picked` (`[{id, label}]`, and a wording's full `text`), `verdict`, `note`, `useNote`, `optionNotes`, `kept`, `withdrawn`, `replaces`, `resolves`, `alsoIn` (other sends with the same answer), `was`, `card`, and your `summary`, kept only while the answer it was written for stands (`summaryFor`). A card with two different answers standing has `kind: "conflict"` and both in `conflict`.
+- `answers`: each card's latest answer, with the labels of the card the reviewer saw: `kind`, `send`, `source`, `to`, `thread`, `sentAt` (`acceptedAt` for an answer from the chat), `part`, `rev`, `hash`, `picked` (`[{id, label}]`, and a wording's full `text`), `verdict`, `note`, `useNote`, `optionNotes`, `markup` (each still's `label`, `src` and the marks' points, as `strokes`), `kept`, `withdrawn`, `replaces`, `resolves`, `alsoIn` (other sends with the same answer), `was`, `card`, and your `summary`, kept only while the answer it was written for stands (`summaryFor`). A card with two different answers standing has `kind: "conflict"` and both in `conflict`.
 
 It only grows: a part's state only moves forward and a send only gains cards, so an older copy of the db never takes back what was read before. A file from an earlier version is converted once. From an earlier 0.6 build every send stays, with your replies, and the fingerprints are worked out again. From older versions the answers given in chat, the sends a page posted (as an older page's) with your replies, and your summaries that still sum up their answer stay; answers it had copied from drafts, and their words, go.
 
