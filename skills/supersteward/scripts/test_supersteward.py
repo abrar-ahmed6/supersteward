@@ -1631,6 +1631,241 @@ class Rejects(Folder):
         self.assertIn('a', self.saved()['answers'], 'the same record, unchanged, is used: ' + out)
 
 
+class Pairs(list):
+    """An object written with these (key, value) pairs, in order: two with one key are a field written twice."""
+
+
+class Raw(str):
+    """Text written into the JSON as it is: a number JSON doesn't allow, or one no page could have written."""
+
+
+def jtext(v):
+    """JSON text for a record, written as a damaged copy of the db could hold it (Pairs, Raw)."""
+    if isinstance(v, Raw):
+        return str(v)
+    if isinstance(v, (Pairs, dict)):
+        return '{' + ', '.join(json.dumps(k) + ': ' + jtext(x) for k, x in (v if isinstance(v, Pairs) else v.items())) + '}'
+    if isinstance(v, list):
+        return '[' + ', '.join(jtext(x) for x in v) + ']'
+    return json.dumps(v)
+
+
+class Strict(Folder):
+    """A damaged record is refused and named, never quietly read for one of its values: a field written twice, a number
+    JSON doesn't allow or no page could write, a field the record's kind doesn't have. The saved round is refused the
+    same way, and is created only where none is, and replaced only when it is still what was read
+    (references/answers.md)."""
+
+    def db_raw(self, *docs):
+        path = os.path.join(self.dir, 'db.txt')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(jtext(d) for d in docs))
+        return path
+
+    def answered_raw(self, *docs, args=()):
+        flat = [x for d in docs for x in (d if isinstance(d, list) else [d])]
+        return run('answered', self.dir, '--db', self.db_raw(*flat), '--no-cost', *args)
+
+    def case(self, change=None, change_ok=None):
+        e = self.e3('a', 'answer', ['x'])
+        s = send3('s9', {'a': e})
+        if change:
+            change(s, s['data'], s['data']['entries']['a'])
+        ok = ok3('s9', 0, 'v1', 't9')
+        if change_ok:
+            change_ok(ok, ok['data'])
+        return [s, try3('s9', 0), ok]
+
+    def good(self):
+        return posted3('sc', {'c': self.e3('c', 'answer', note='Looks right')}, thread='tc')
+
+    def assert_refused(self, docs, name, why):
+        self.forget()
+        code, out = self.answered_raw(docs, self.good())
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('Traceback', out)
+        self.assertIn('Not used', out)
+        self.assertIn(f'{name} is inconsistent: {why}', out)
+        answers = self.saved()['answers']
+        self.assertIn('c', answers, 'a valid confirmed answer beside it is never dropped')
+        self.assertNotIn('a', answers, 'nothing in a damaged record counts')
+
+    def test_a_field_written_twice_is_refused_wherever_it_is(self):
+        def twice(where, key, value):
+            def change(doc, d, e):
+                holder = {'record': d, 'entry': e, 'state': e['state'], 'card': e['card'], 'part': d['parts'][0]}[where]
+                parent = {'record': doc, 'entry': d['entries'], 'state': e, 'card': e, 'part': d['parts']}[where]
+                slot = {'record': 'data', 'entry': 'a', 'state': 'state', 'card': 'card', 'part': 0}[where]
+                parent[slot] = Pairs(list(holder.items()) + [(key, value)])
+            return change
+        cases = {
+            'record': ('at', 999), 'entry': ('rev', 2), 'state': ('picks', ['y']), 'card': ('title', 'Card Z'), 'part': ('cards', []),
+        }
+        for where, (key, value) in cases.items():
+            with self.subTest(where):
+                self.assert_refused(self.case(twice(where, key, value)), 'r1--send.s9', f'its field "{key}" is written twice')
+        with self.subTest('the envelope'):
+            docs = self.case()
+            docs[0] = Pairs(list(docs[0].items()) + [('id', 'r1--send.s9')])
+            self.assert_refused(docs, 'r1--send.s9', 'its field "id" is written twice')
+        with self.subTest('a confirmation'):
+            docs = self.case(change_ok=lambda o, d: o.update(data=Pairs(list(d.items()) + [('thread', 't8')])))
+            self.assert_refused(docs, 'r1--send.s9.0.ok.v1', 'its field "thread" is written twice')
+
+    def test_a_number_json_doesnt_allow_is_refused(self):
+        for text in ('NaN', 'Infinity', '-Infinity', '1e999', '-1e999', '9' * 5000):
+            with self.subTest(text[:12]):
+                self.assert_refused(self.case(lambda doc, d, e: d.update(at=Raw(text))), 'r1--send.s9',
+                                    'it holds a number that no page could have written')
+        with self.subTest('in a confirmation'):
+            docs = self.case(change_ok=lambda o, d: d.update(at=Raw('NaN')))
+            self.assert_refused(docs, 'r1--send.s9.0.ok.v1', 'it holds a number that no page could have written')
+        with self.subTest('past the whole numbers a page keeps exactly'):
+            self.assert_refused(self.case(lambda doc, d, e: d.update(n=2 ** 53 + 1)), 'r1--send.s9',
+                                'it holds a number that no page could have written')
+
+    def test_an_impossible_number_is_refused(self):
+        cases = {
+            'a send time before 1970': (lambda doc, d, e: d.update(at=-5), 'its time (at) is not a whole number of milliseconds'),
+            'a send time in parts of a millisecond': (lambda doc, d, e: d.update(at=1000.5), 'its time (at) is not a whole number of milliseconds'),
+            'a send time past the year 9999': (lambda doc, d, e: d.update(at=10 ** 15), 'its time (at) is not a whole number of milliseconds'),
+            'a place among the sends of 0': (lambda doc, d, e: d.update(n=0), 'its place among the sends (n) is not a whole number from 1'),
+            'a place among the sends in parts': (lambda doc, d, e: d.update(n=1.5), 'its place among the sends (n) is not a whole number from 1'),
+        }
+        for name, (change, why) in cases.items():
+            with self.subTest(name):
+                self.assert_refused(self.case(change), 'r1--send.s9', why)
+        with self.subTest('a confirmation from past the year 9999'):
+            docs = self.case(change_ok=lambda o, d: d.update(at=10 ** 15))
+            self.assert_refused(docs, 'r1--send.s9.0.ok.v1', 'its time (at) is not a whole number of milliseconds')
+
+    def test_a_field_the_record_doesnt_have_is_refused(self):
+        cases = {
+            'record': lambda doc, d, e: d.update(extra=1),
+            'part': lambda doc, d, e: d['parts'][0].update(extra=1),
+            'entry': lambda doc, d, e: e.update(extra=1),
+            'state': lambda doc, d, e: rehash(e) if e['state'].update(extra=1) else None,
+            'card': lambda doc, d, e: e['card'].update(extra=1),
+            'option': lambda doc, d, e: e['card']['choices'][0].update(extra=1),
+            'was': lambda doc, d, e: e.update(was={'sub': 's0', 'kind': 'answer', 'state': dict(e['state']), 'extra': 1}),
+        }
+        for where, change in cases.items():
+            with self.subTest(where):
+                self.assert_refused(self.case(change), 'r1--send.s9', 'it holds a field this version does not know (extra)')
+        for kind, i in (('ok', 2), ('try', 1)):
+            with self.subTest(kind):
+                docs = self.case()
+                docs[i]['data']['extra'] = 1
+                self.forget()
+                code, out = self.answered_raw(docs, self.good())
+                self.assertIn(f'{docs[i]["id"]} is inconsistent: it holds a field this version does not know (extra)', out)
+                if kind == 'ok':
+                    self.assertNotIn('a', self.saved()['answers'], 'a confirmation that is refused confirms nothing')
+        with self.subTest('drop'):
+            d = drop3('s9')
+            d['data']['extra'] = 1
+            self.forget()
+            code, out = self.answered_raw(self.case(), d, self.good())
+            self.assertIn('r1--send.s9.drop is inconsistent: it holds a field this version does not know (extra)', out)
+        with self.subTest('every field the page writes is known'):
+            docs = self.case(lambda doc, d, e: d.update(to='Claude', n=1))
+            docs[2]['data']['reviewer'] = False
+            self.forget()
+            code, out = self.answered_raw(docs, self.good())
+            self.assertNotIn('inconsistent', out)
+            self.assertIn('a', self.saved()['answers'])
+
+    def test_one_record_id_twice_with_two_bodies_is_refused(self):
+        docs = self.case()
+        other = copy.deepcopy(docs[0])
+        other['data']['at'] = 2000
+        self.assert_refused(docs + [other], 'r1--send.s9', 'the copy holds two different records under this id')
+        self.forget()
+        code, out = self.answered_raw(docs + [copy.deepcopy(docs[0])], self.good())
+        self.assertNotIn('inconsistent', out, 'the same record twice is one record')
+        self.assertIn('a', self.saved()['answers'])
+
+    def test_a_damaged_draft_is_never_taken_from_the_chat(self):
+        self.publish()
+        d = self.draft3('b', ['q'])
+        d['data'] = Pairs(list(d['data'].items()) + [('picks', ['p'])])
+        code, out = self.answered_raw(self.good(), d, args=('--use-drafts',))
+        self.assertEqual(code, 0, out)
+        self.assertIn('r1--b is inconsistent: its field "picks" is written twice', out)
+        self.assertNotIn('b', self.saved()['answers'])
+
+    def test_a_damaged_saved_round_is_refused_and_left_as_it_is(self):
+        code, out = self.answered_raw(self.good())
+        self.assertEqual(code, 0, out)
+        with open(self.saved_path, encoding='utf-8') as f:
+            text = f.read()
+        for name, bad in (('a field written twice', text.replace('"answers": {', '"answers": {}, "answers": {', 1)),
+                          ('a number JSON does not allow', text.replace('"rev": 1', '"rev": NaN', 1)),
+                          ('not JSON', text[:-20])):
+            with open(self.saved_path, 'w', encoding='utf-8') as f:
+                f.write(bad)
+            for cmd in (('answered', self.dir, '--db', self.db_raw(self.good()), '--no-cost'), ('sync', self.dir)):
+                with self.subTest(name, cmd=cmd[0]):
+                    code, out = run(*cmd)
+                    self.assertNotEqual(code, 0, out)
+                    self.assertNotIn('Traceback', out)
+                    self.assertIn('r1-answered.json', out)
+                    self.assertIn('Nothing was changed', out)
+                    with open(self.saved_path, encoding='utf-8') as f:
+                        self.assertEqual(f.read(), bad, 'the damaged file is left for the owner to look at')
+                    self.assertFalse(os.path.exists(os.path.join(self.dir, 'out', 'progress.json')),
+                                     'no record for the page that would show the sent answers gone')
+
+    def test_the_saved_round_is_created_only_where_none_is(self):
+        real = H.load_archive
+
+        def another_run_saved_first(path):
+            got = real(path)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('{"theirs": true}\n')
+            return got
+        with mock.patch.object(H, 'load_archive', another_run_saved_first):
+            code, out = self.answered_raw(self.good())
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('Nothing was changed', out)
+        with open(self.saved_path, encoding='utf-8') as f:
+            self.assertEqual(f.read(), '{"theirs": true}\n', 'what another run saved is never replaced')
+        self.assertEqual([n for n in os.listdir(os.path.dirname(self.saved_path)) if n.endswith('.tmp')], [], 'no half-written file is left')
+
+    def test_the_saved_round_is_created_only_where_none_is_without_hard_links(self):
+        with mock.patch.object(H.os, 'link', side_effect=PermissionError(1, 'Operation not permitted')):
+            code, out = self.answered_raw(self.good())
+        self.assertEqual(code, 0, out)
+        self.assertIn('c', self.saved()['answers'])
+
+    def test_the_saved_round_is_replaced_only_while_it_is_what_was_read(self):
+        code, out = self.answered_raw(self.good())
+        self.assertEqual(code, 0, out)
+        real = H.load_archive
+
+        def changed_meanwhile(path):
+            got = real(path)
+            with open(path, 'a', encoding='utf-8') as f:
+                f.write(' ')
+            return got
+        with open(self.saved_path, encoding='utf-8') as f:
+            before = f.read()
+        for args in ((self.case(),), ()):
+            with self.subTest(args=bool(args)), mock.patch.object(H, 'load_archive', changed_meanwhile):
+                code, out = self.answered_raw(self.good(), *args, args=('--send', 'sc', '--status', 'replied'))
+                self.assertNotEqual(code, 0, out)
+                self.assertIn('changed while this ran', out)
+                self.assertIn('Nothing was changed', out)
+            with open(self.saved_path, encoding='utf-8') as f:
+                self.assertTrue(f.read().startswith(before), 'the other run\'s save stands')
+            with open(self.saved_path, 'w', encoding='utf-8') as f:
+                f.write(before)
+        code, out = self.answered_raw(self.good(), self.case(), args=('--send', 'sc', '--status', 'replied'))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(set(self.saved()['answers']), {'a', 'c'}, 'the update path stays: a send only gains cards')
+
+
 class Hosts(Folder):
     """A send names where it went (`to`, the agent the host said): kept in the saved round, in the live record's entries,
     and refused when it isn't a short name, as the page refuses it (references/hosts.md)."""
@@ -2160,6 +2395,24 @@ class Ran(Folder):
                 code, out = self.ran('--failed', why)
                 self.assertNotEqual(code, 0, out)
                 self.assertEqual(self.saved_text(), before, 'nothing changed')
+
+    def test_ran_never_replaces_a_save_made_while_it_ran(self):
+        self.answered(self.approve())
+        real = H.load_archive
+
+        def changed_meanwhile(path):
+            got = real(path)
+            with open(path, 'a', encoding='utf-8') as f:
+                f.write(' ')
+            return got
+        with mock.patch.object(H, 'load_archive', changed_meanwhile):
+            code, out = self.ran()
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('changed while this ran', out)
+        self.assertNotIn('"ran"', self.saved_text(), 'the other save stands, and nothing was marked')
+        code, out = self.ran()
+        self.assertEqual(code, 0, out)
+        self.assertIn('"ran"', self.saved_text(), 'the update path stays')
 
     def test_n5_only_a_decision_that_sets_the_action_going_can_run(self):
         code, out = self.ran()
