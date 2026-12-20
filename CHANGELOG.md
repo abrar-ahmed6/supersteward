@@ -58,6 +58,9 @@
 - **Don't send the rest asks first.** It says how many parts won't go, with Keep as the safe choice.
 - **Send above a phone's keyboard.** On a phone, Send and its messages stay above the keyboard while you type.
 - **Taps on a phone.** On a phone every control takes a tap 44 px across without reaching its neighbour's, Work's Details included.
+- **The round's update at the top.** round.json's `update` gives three sentences (Done, Needs you, Next) in the subtitle's place, so where the round stands reads before any card; What I heard from you stays a card.
+- **A quieter header.** No chip says again how many decisions wait (Review's count does), and an answer Claude replied to reads "Claude replied" instead of Settled; Accepted in chat is unchanged.
+- **The round comes along on scroll.** Scrolled past the header, the round and its counts come along in a slim strip beside the tabs, as many as fit whole.
 
 ## Unreleased: the UX round (the owner's notes on rounds 3 and 4)
 
