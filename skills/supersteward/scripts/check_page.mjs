@@ -2464,10 +2464,13 @@ async function check() {
     const day = n => new Date(Date.now() - n * 864e5).toISOString();
     const piece = (id, status, more) => ({ id, title: 'Piece ' + id + ' FilmTheNewListAnimationOnAPhoneWithEveryOptionAtRealSpeed', status, updated: day(0.1), who: { kind: 'main', name: 'main' }, ...more });
     const aTitle = a.title + ' CardListArrivalAnimationControllerTimingCurveSpringDamping';
-    // Every link on the view shows its words whole: nothing past its own box or the screen's edge.
-    const whole = view => p.evaluate(v => [...document.querySelectorAll('#view-' + v + ' .btn.to')].filter(l => l.checkVisibility()).map(l => {
-      const s = l.querySelector(':scope > span'), q = l.getBoundingClientRect(), b = l.querySelector('b')?.getBoundingClientRect();
-      return { text: l.textContent.trim().slice(0, 40), clip: s.scrollWidth - s.clientWidth, right: Math.round(Math.max(q.right, b ? b.right : 0)), w: innerWidth };
+    // Every link on the view, and every open row's or card's title, shows its words whole: nothing past its own box or
+    // the screen's edge (the layout's width: a phone's innerWidth grows with a page that runs over). A folded row keeps
+    // its title to one line by design.
+    const whole = view => p.evaluate(v => [...document.querySelectorAll('#view-' + v + ' .btn.to, #view-' + v + ' .w:not([data-folded]) .w-title, #view-' + v + ' .dec h2.title .tt')].filter(l => l.checkVisibility()).map(l => {
+      const s = l.querySelector(':scope > span') || l, r = document.createRange(); r.selectNodeContents(l);
+      const right = Math.max(l.getBoundingClientRect().right, ...[...r.getClientRects()].map(q => q.right));
+      return { text: l.textContent.trim().slice(0, 40), clip: s.scrollWidth - s.clientWidth, right: Math.round(right), w: document.documentElement.clientWidth };
     }).filter(x => x.clip > 1 || x.right > x.w), view);
     const rec = (work, n) => ({ ...PROGRESS, round: DATA.round.id, updated: new Date(Date.now() + n).toISOString(), seq: (PROGRESS.seq || 0) + n, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} });
     serve({ ...DATA, cards: DATA.cards.map(c => ({ ...c, title: c.key === a.key ? aTitle : c.title, work: c.key === a.key ? 'lw' : c.key === b.key ? 'gone' : '' })), progress: rec([piece('lw', 'waiting', { note: 'Waits on your pick' }), piece('lz', 'working')], 0) });
