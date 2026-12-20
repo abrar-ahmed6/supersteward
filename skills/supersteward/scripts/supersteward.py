@@ -3232,8 +3232,9 @@ def converted_subs(data):
 
 def read_saved(path):
     """rounds/<round>-answered.json as it is on disk: (what it holds, its bytes), or (None, None) when there is none. One
-    that isn't JSON, or is damaged (a field written twice, a number no page could write), stops the command: it holds
-    Claude's replies and the answers accepted in chat, which no db holds, so it is never read in part nor written over."""
+    that isn't JSON, or whose answers are damaged (a field written twice, a number no page could write), stops the
+    command: it holds Claude's replies and the answers accepted in chat, which no db holds, so it is never read in part
+    nor written over."""
     try:
         with open(path, 'rb') as f:
             raw = f.read()
@@ -3243,7 +3244,9 @@ def read_saved(path):
         die(f'could not read {show(path)}: {e.strerror}. Nothing was changed.')
     try:
         data = strict_decoder().decode(raw.decode('utf-8'))
-        why = damage(data)
+        # Its answers are held to damage(); the round's own fields beside them are copied from round.json as they were.
+        why = (f'its field "{one_line(data.twice)}" is written twice' if getattr(data, 'twice', None) is not None
+               else damage([data.get(k) for k in ('answered', 'submissions', 'answers')]) if isinstance(data, dict) else '')
     except UnicodeDecodeError:
         why = 'it is not UTF-8 text'
     except json.JSONDecodeError as e:
@@ -3252,7 +3255,7 @@ def read_saved(path):
         die(f'{show(path)} is damaged: {why}. It holds your replies and the answers accepted in chat, which the db does not, so '
             'nothing in it was read and it is left as it is: look at it (or ask the owner) before reading this round again. '
             'Nothing was changed.')
-    return data, raw
+    return json.loads(raw), raw          # read again as plain JSON: the round's own fields go back out as they came
 
 
 def save_round_file(path, data, was):

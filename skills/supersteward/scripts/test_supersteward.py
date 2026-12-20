@@ -1826,6 +1826,15 @@ class Strict(Folder):
                                      'no record for the page that would show the sent answers gone')
                     self.assertEqual(costs(), costs_before, 'nothing else was written either')
 
+    def test_the_rounds_own_fields_copied_into_the_saved_round_never_make_it_damaged(self):
+        with open(os.path.join(self.dir, 'round.json'), 'w', encoding='utf-8') as f:
+            f.write(json.dumps({**ROUND, 'budget': 2 ** 60})[:-1] + ', "spare": NaN}')
+        for i in range(2):
+            with self.subTest(read=i + 1):
+                code, out = self.answered_raw(self.good())
+                self.assertEqual(code, 0, out)
+                self.assertIn('c', self.saved()['answers'])
+
     def test_the_saved_round_is_created_only_where_none_is(self):
         real = H.load_archive
 
