@@ -1822,6 +1822,131 @@ class Progress(Folder):
         self.assertRegex(out, r'warning: .*w1.*what ran and where')
 
 
+REPO = os.path.dirname(os.path.dirname(SKILL))
+PANE = os.path.join(REPO, 'plugins', 'supersteward-pane')
+
+
+class Pane(Folder):
+    """out/pane.json: the small record the optional read-only pane draws (decisions sent and settled, the work, the cost,
+    the page's link). Written beside out/progress.json by build and sync; never a note's words."""
+
+    def pane(self):
+        code, out = run('sync', self.dir)
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.dir, 'out', 'pane.json'), encoding='utf-8') as f:
+            return json.load(f)
+
+    def test_before_any_answers_every_card_with_something_to_decide_is_not_sent(self):
+        rec = self.pane()
+        self.assertEqual((rec['v'], rec['round'], rec['url']), (1, {'id': 'r1', 'title': 'Round 1'}, None))
+        self.assertEqual(rec['decisions'], [{'id': 'a', 'title': 'Card A', 'state': 'open', 'outcome': ''},
+                                            {'id': 'b', 'title': 'Card B', 'state': 'open', 'outcome': ''}],
+                         'card c has nothing to decide and no note: it is not listed')
+        self.assertIsInstance(rec['updated'], str)
+
+    def test_sent_settled_later_and_chat_are_told_apart_and_no_note_is_copied(self):
+        self.publish()
+        e = self.e3('a', 'answer', ['x'], note='Private words of the reviewer')
+        self.answered(posted3('s1', {'a': e, 'b': self.e3('b', 'later', verdict='later')}), args=('--send', 's1', '--status', 'replied'))
+        rec = self.pane()
+        self.assertEqual([(x['id'], x['state'], x['outcome']) for x in rec['decisions']],
+                         [('a', 'settled', 'Picked: X'), ('b', 'later', 'Decide later')])
+        self.assertNotIn('Private words', json.dumps(rec), 'a note is the reviewer\'s; the pane shows what was decided')
+        # A newer answer on a, sent and not replied to yet, is Sent again, not settled.
+        e2 = self.e3('a', 'answer', ['y'], rev=2, supersedes=['s1'])
+        self.answered(posted3('s1', {'a': e, 'b': self.e3('b', 'later', verdict='later')}), posted3('s2', {'a': e2}, thread='t2', at=2000))
+        self.assertEqual([(x['id'], x['state'], x['outcome']) for x in self.pane()['decisions']][0], ('a', 'sent', 'Picked: Y'))
+
+    def test_an_answer_accepted_in_chat_says_so(self):
+        self.publish()
+        self.answered(self.draft3('b', ['q'], rev=2), args=('--use-drafts',))
+        self.assertEqual([(x['id'], x['state']) for x in self.pane()['decisions']], [('a', 'open'), ('b', 'chat')])
+
+    def test_the_page_link_is_https_only(self):
+        self.publish()
+        code, out = run('published', self.dir, '--url', 'https://claude.ai/code/artifact/abc', '--no-cost')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.pane()['url'], 'https://claude.ai/code/artifact/abc')
+        with open(os.path.join(self.dir, 'published.json'), encoding='utf-8') as f:
+            state = json.load(f)
+        state['url'] = 'javascript:alert(1)'
+        with open(os.path.join(self.dir, 'published.json'), 'w', encoding='utf-8') as f:
+            json.dump(state, f)
+        self.assertIsNone(self.pane()['url'])
+
+    def test_work_and_cost_never_say_zero_for_what_nobody_recorded(self):
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'w1', 'title': 'A fix', 'status': 'working'},
+                                 {'id': 'w2', 'title': 'Its helper', 'status': 'stuck', 'parent': 'w1'},
+                                 {'id': 'w3', 'title': 'Gone', 'status': 'dropped', 'reason': 'not needed'}]}, f)
+        with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+            json.dump({'rounds': [{'round': 'r1', 'title': 'Round 1', 'started': '2026-12-01T09:00+00:00',
+                                   'agents': [{'name': 'films', 'tokens': 246000, 'minutes': 52}]}],
+                       'weekly': {'percent': 46, 'at': '2026-12-01T10:00+00:00'}}, f)
+        rec = self.pane()
+        self.assertEqual(rec['work'], [{'id': 'w1', 'title': 'A fix', 'status': 'working'},
+                                       {'id': 'w2', 'title': 'Its helper', 'status': 'stuck', 'parent': 'w1'}], 'dropped work is not listed')
+        self.assertEqual(rec['cost'], {'round': 'Round 1', 'tokens': 246000, 'tokensMissing': 0, 'agentMinutes': 52.0,
+                                       'usd': None, 'listUsd': None, 'weekly': 46})
+
+    def test_a_home_folder_in_a_card_title_stops_sync_before_anything_is_written(self):
+        self.write_round([dict(ROUND['cards'][0], title='See /Users/alice/notes'), *ROUND['cards'][1:]])
+        code, out = run('sync', self.dir)
+        self.assertNotEqual(code, 0, out)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'out', 'pane.json')))
+
+    def test_build_writes_it_too(self):
+        if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+            self.skipTest('build checks for ffmpeg')
+        code, out = run('build', self.dir)
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.dir, 'out', 'pane.json'), encoding='utf-8') as f:
+            self.assertEqual(json.load(f)['round'], {'id': 'r1', 'title': 'Round 1'})
+
+    def test_the_record_holds_exactly_what_the_pane_declares(self):
+        """The pane's type contract (types/index.d.ts, PaneRecord) and what sync writes name the same fields."""
+        with open(os.path.join(PANE, 'types', 'index.d.ts'), encoding='utf-8') as f:
+            src = f.read()
+        body = re.search(r'export type PaneRecord = \{(.*?)\n\}', src, re.S)
+        self.assertTrue(body, 'types/index.d.ts declares PaneRecord')
+        declared = set(re.findall(r'^\s{2}(\w+)\??:', body.group(1), re.M))
+        self.assertEqual(set(self.pane()), declared)
+
+
+class PanePlugin(unittest.TestCase):
+    """The pane is its own optional plugin, listed in the marketplace beside Supersteward, and read-only: it reads
+    out/pane.json and draws; it never writes a file, runs a program, reaches the network or sends a prompt."""
+    READS = {'fs.read', 'fs.stat', 'clock.every', 'ui.open', 'ui.resolve', 'command.register'}
+
+    def module(self):
+        with open(os.path.join(PANE, 'hooks', 'hooks.json'), encoding='utf-8') as f:
+            mods = json.load(f)['modules']
+        self.assertEqual(len(mods), 1)
+        path = os.path.normpath(os.path.join(PANE, 'hooks', mods[0]))
+        with open(path, encoding='utf-8') as f:
+            return f.read()
+
+    def test_it_is_listed_and_named(self):
+        with open(os.path.join(REPO, '.claude-plugin', 'marketplace.json'), encoding='utf-8') as f:
+            market = json.load(f)
+        entry = next((x for x in market['plugins'] if x['name'] == 'supersteward-pane'), None)
+        self.assertIsNotNone(entry, 'the marketplace lists the pane')
+        self.assertEqual(os.path.normpath(os.path.join(REPO, entry['source'])), PANE)
+        with open(os.path.join(PANE, '.claude-plugin', 'plugin.json'), encoding='utf-8') as f:
+            man = json.load(f)
+        self.assertEqual(man['name'], 'supersteward-pane')
+        self.assertEqual(man['types'], './types/index.d.ts')
+        self.assertTrue(os.path.exists(os.path.join(PANE, 'README.md')))
+
+    def test_it_only_reads(self):
+        src = self.module()
+        calls = set(re.findall(r'\$\.(\w+\.\w+)', src))
+        self.assertTrue(calls, 'the module calls the engine through $')
+        self.assertEqual(calls - self.READS, set(), 'the pane only reads and draws')
+        self.assertNotRegex(src, r'\bimport\s*\(|\$\[|\bfetch\s*\(|\beval\s*\(')
+        self.assertIn('out/pane.json', src)
+
+
 class Ids(Folder):
     def test_b14_names_javascript_objects_already_have_are_plain_ids(self):
         cards = [
