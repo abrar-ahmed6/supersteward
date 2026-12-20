@@ -4005,6 +4005,122 @@ async function check() {
     const r3 = await img();
     expect(r3.w <= r0.w * 5 + 1, at('zoom stops at five times (' + (r3.w / r0.w).toFixed(2) + ')'));
   });
+  // Mark-up on a still: in the viewer, Mark up lets the reviewer draw on a card's picture. A drag draws a mark (never
+  // pans, zooms or steps), Undo mark takes the last back, and the marks stay with the picture while the page is open.
+  // They are the reviewer's own: nothing of them is saved (in the db or on the device) or copied, so a reload forgets
+  // them; they go only with the card's answer, when the reviewer sends: in the comment, in words (where on the picture),
+  // and in the send record, as points. Sent, they are gone from the picture. supersteward.py reads them back. Films
+  // and Work's pictures take no marks.
+  {
+    const mc = cards.find(c => pickable(c) && !c.choices.length && c.options.filter(o => o.type === 'image').length >= 2) || null;
+    const ims = cards.flatMap(c => c.options.filter(o => o.type === 'image'));
+    const wk = { id: 'shows', title: 'A piece with pictures', status: 'review', updated: new Date().toISOString(), show: { before: ims[0], after: ims[1] } };
+    if (mc) await dbFlow('x-markup', FRESH_SEED, async ({ open, db, at }) => {
+      const mo = mc.options.find(o => o.type === 'image'), P = await open('', { width: 1280, height: 900 });
+      const view = async () => {
+        await openCard(P, mc); await P.click(`${tileSel(mc, mo)} [data-act="open"]`);
+        await P.waitForFunction(() => { const i = document.querySelector('#viewer .frame img'); return !!i && i.complete && i.naturalWidth > 0; }, null, { timeout: 4000 }).catch(() => {});
+        await P.waitForTimeout(300);
+      };
+      const look = () => P.evaluate(() => {
+        const b = document.querySelector('#lb-mark'), u = document.querySelector('#lb-unmark'), f = document.querySelector('#viewer .frame');
+        return { mark: !!b && !b.hidden && b.checkVisibility() ? b.textContent.trim() + '|' + b.getAttribute('aria-pressed') : '', undo: !!u && !u.hidden && u.checkVisibility(),
+          strokes: f.querySelectorAll('svg.marks [data-stroke]').length, title: document.querySelector('#lb-name').textContent, zoom: f.style.transform, hint: (document.querySelector('#viewer .lb-hint') || {}).textContent || '' };
+      });
+      // A drag across the picture, from and to a share of it.
+      const draw = async (a, b) => {
+        const r = await P.evaluate(() => { const q = document.querySelector('#viewer .frame img').getBoundingClientRect(); return { l: q.left, t: q.top, w: q.width, h: q.height }; });
+        const pt = ([x, y]) => [r.l + x * r.w, r.t + y * r.h];
+        await P.mouse.move(...pt(a)); await P.mouse.down();
+        for (let k = 1; k <= 8; k++) await P.mouse.move(...pt([a[0] + (b[0] - a[0]) * k / 8, a[1] + (b[1] - a[1]) * k / 8]));
+        await P.mouse.up(); await P.waitForTimeout(100);
+      };
+      const kept = () => P.evaluate(() => { const all = []; for (const s of [localStorage, sessionStorage]) { try { for (let i = 0; i < s.length; i++) all.push(s.getItem(s.key(i)) || ''); } catch (e) {} } return all.join('\n'); });
+      const dbText = () => JSON.stringify([...(db().colls.entries())].map(([c, m]) => [c, [...m.entries()]]));
+      await view();
+      const a = await look();
+      expect(a.mark === 'Mark up|false' && !a.undo && a.strokes === 0, at('a card’s still in the viewer offers Mark up, not pressed, and no marks yet (' + JSON.stringify(a) + ')'));
+      if (!a.mark) return;
+      await P.click('#lb-mark'); await P.waitForTimeout(100);
+      const b = await look();
+      expect(b.mark === 'Mark up|true' && /when you send/.test(b.hint), at('pressed, Mark up says the marks go with the answer when the reviewer sends (' + JSON.stringify(b) + ')'));
+      await draw([0.2, 0.25], [0.6, 0.5]);
+      const c = await look();
+      expect(c.strokes === 1 && c.undo && c.title === a.title && c.zoom === a.zoom, at('a drag on the picture draws one mark, and neither steps, pans nor zooms (' + JSON.stringify(c) + ')'));
+      await draw([0.7, 0.1], [0.8, 0.2]); await P.click('#lb-unmark'); await P.waitForTimeout(100);
+      const d = await look();
+      expect(d.strokes === 1, at('Undo mark takes the last mark back (' + d.strokes + ' left)'));
+      // Nothing of them is saved anywhere, and a reload forgets them.
+      const w = await log(P);
+      expect(!/markup|stroke/i.test(JSON.stringify(w.writes)) && !/markup|stroke/i.test(dbText()) && !/markup|stroke/i.test(await kept()), at('marks are never saved: not in the db, not on the device'));
+      await P.click('#lb-close'); await P.waitForTimeout(200); await view();
+      const e = await look();
+      expect(e.strokes === 1 && e.mark === 'Mark up|false', at('closed and opened again, the picture keeps its mark, and Mark up starts unpressed (' + JSON.stringify(e) + ')'));
+      await P.click('#lb-close'); await P.reload(); await P.waitForTimeout(1500); await view();
+      const f = await look();
+      expect(f.strokes === 0, at('after a reload the marks are gone: they were never kept (' + f.strokes + ')'));
+      // Two marks, then the card's answer: What goes says them, the comment says where they are, the record holds them.
+      await P.click('#lb-mark'); await draw([0.2, 0.25], [0.6, 0.5]); await draw([0.1, 0.7], [0.15, 0.75]);
+      await P.click('#lb-close'); await P.waitForTimeout(200);
+      // The hand-off copies the round as text: never the marks.
+      await P.evaluate(() => { window.__copied = ''; try { navigator.clipboard.writeText = async t => { window.__copied = t; }; } catch (e) {} });
+      await pickIn(P, mc, mo); await P.waitForTimeout(1300);
+      const ho = P.locator('[data-act="copy-handoff"]:visible');
+      if (await ho.count()) { await ho.first().click(); await P.waitForTimeout(400); const t = await P.evaluate(() => window.__copied || (document.querySelector('.handoff .copybox') || {}).value || '');
+        expect(!!t && !/Marked on/.test(t), at('the hand-off never copies the marks (' + (t ? 'copied ' + t.length + ' characters' : 'nothing copied') + ')')); }
+      if (await P.locator('#what').isVisible()) { await P.click('#what'); await P.waitForTimeout(200); }
+      const what = await P.evaluate(() => (document.querySelector('#whatgoes') || {}).textContent || '');
+      const label = mo.label || mo.id;
+      expect(what.includes('Marked on “' + label + '”') && what.includes('2 marks'), at('What goes says the marks go with the answer (' + what.slice(0, 200) + ')'));
+      await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);
+      const sent = (await log(P)).sent.join('\n'), sub = subOf(sent);
+      const line = (sent.split('\n').find(l => l.includes('Marked on')) || '').trim();
+      expect(/^Marked on “[^”]+” \([^)]+\): 2 marks, at (?:19|20|21)–(?:59|60|61)% across and (?:24|25|26)–(?:49|50|51)% down; at (?:9|10|11)–(?:14|15|16)% across and (?:69|70|71)–(?:74|75|76)% down\.$/.test(line) && line.includes('“' + label + '”') && line.includes(mo.src),
+        at('the comment says each mark’s place on the picture, in words (' + JSON.stringify(line) + ')'));
+      const rec = (() => { const m = db().colls.get('answers'); return m && sub ? m.get(DATA.round.id + '--send.' + sub) : null; })();
+      const mk = rec && rec.entries && rec.entries[mc.id] && rec.entries[mc.id].markup, s = mk && mk[mo.id];
+      const ints = Array.isArray(s) && s.length === 2 && s.every(x => Array.isArray(x) && x.length >= 2 && x.length % 2 === 0 && x.every(n => Number.isInteger(n) && n >= 0 && n <= 1000));
+      expect(ints && Math.abs(s[0][0] - 200) <= 20 && Math.abs(s[0][1] - 250) <= 20 && Object.keys(mk).length === 1, at('the send record holds the marks as points, in thousandths of the picture (' + JSON.stringify(mk).slice(0, 160) + ')'));
+      await view();
+      const g = await look();
+      expect(g.strokes === 0, at('sent, the marks are gone from the picture (' + g.strokes + ')'));
+      await P.click('#lb-close');
+      // Claude's side reads them back: the digest says where they are, and nothing in the send is inconsistent.
+      const dir2 = scratchCopy();
+      try {
+        const f2 = join(dir2, 'db-export.json'); writeFileSync(f2, JSON.stringify({ docs: [...(db().colls.get('answers') || new Map()).entries()].map(([id, data]) => ({ id, data })) }));
+        const r = py('answered', dir2, '--db', f2, '--no-cost');
+        expect(r.ok && !/inconsistent/i.test(r.out) && r.out.includes('Marked on “' + label + '”'), at('supersteward.py reads the marks back and says where they are (' + r.out.trim().split('\n').filter(l => /Marked|inconsistent/.test(l)).join(' / ').slice(0, 300) + ')'));
+      } finally { rmSync(dir2, { recursive: true, force: true }); }
+      // Films and Work's pictures take no marks.
+      if (vidCard) {
+        const vo = vidCard.options.find(o => o.type === 'video');
+        await openCard(P, vidCard); await P.click(`${tileSel(vidCard, vo)} [data-act="open"]`); await P.waitForTimeout(400);
+        expect(!(await look()).mark, at('a film offers no Mark up')); await P.click('#lb-close');
+      }
+      if (ims.length >= 2) {
+        await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(600);
+        const btn = '#view-work .w[data-id="shows"] [data-act="open-work"][data-opt="before"]';
+        if (await P.locator(btn).count()) { await P.click(btn); await P.waitForTimeout(400); expect(!(await look()).mark, at('a picture in Work offers no Mark up')); await P.click('#lb-close'); }
+        else expect(false, at('Work shows the piece with pictures'));
+      }
+      // On a phone at 320 px, a still's controls with Mark up pressed and a mark made: 44 px each, on the screen, clear.
+      const Q = await open(); await Q.setViewportSize({ width: 320, height: 640 });
+      await openCard(Q, mc); await Q.click(`${tileSel(mc, mo)} [data-act="open"]`); await Q.waitForTimeout(400);
+      if (await Q.locator('#lb-mark').isVisible()) {
+        await Q.click('#lb-mark'); await Q.evaluate(() => { document.querySelector('#lb-unmark').hidden = false; }); await Q.waitForTimeout(150);
+        const q = await Q.evaluate(() => {
+          const box = el => { const r = el.getBoundingClientRect(); return { n: el.getAttribute('aria-label') || el.textContent.trim(), l: r.left, r: r.right, t: r.top, b: r.bottom, w: Math.round(r.width), h: Math.round(r.height) }; };
+          const ctl = [...document.querySelectorAll('#viewer button')].filter(b => b.checkVisibility({ visibilityProperty: true }) && !b.closest('.toast')).map(box), over = [];
+          ctl.forEach((a, i) => ctl.slice(i + 1).forEach(b => { if (a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5) over.push(a.n + ' / ' + b.n); }));
+          return { bad: ctl.filter(x => x.l < -0.5 || x.r > innerWidth + 0.5 || x.w < 44 || x.h < 44).map(x => x.n + ' ' + x.w + 'x' + x.h), over };
+        });
+        await Q.screenshot({ path: join(out, 'x-markup-320.png') });
+        expect(!q.bad.length && !q.over.length, at('at 320 px every control of a still being marked is 44 px, on the screen and clear of the others (' + JSON.stringify(q) + ')'));
+      } else expect(false, at('a phone offers Mark up on a card’s still'));
+    }, { ...DATA, progress: { ...PROGRESS, work: [...(PROGRESS.work || []), wk] } });
+    else if (runFlow('x-markup')) skipped.add('a card with two stills to pick from, for mark-up');
+  }
   // Earlier rounds, under the decisions: one line per round the reviewer answered (its name, when, whether Claude
   // replied, what was decided), newest first, closed; opened, each card of that round with its outcome. Read-only.
   await dbFlow('v-rounds', FRESH_SEED, async ({ open, at }) => {
