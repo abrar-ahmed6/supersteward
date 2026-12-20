@@ -15,7 +15,7 @@
    "context": 38,
    "tokens": 182000,
    "minutes": 41,
-   "note": "Recording the three options at real speed.",
+   "note": "Recording the three options at real speed. The slide and the fade are filmed, and the spring is half done. Each film is trimmed to the moment the card lands, so all three run the same length. The films stay on this computer until the round is published.",
    "git": {
     "repo": "you/example-app",
     "host": "GitHub",
@@ -55,7 +55,7 @@
    },
    "started": "2026-12-04T09:20+00:00",
    "updated": "2026-12-04T10:55+00:00",
-   "summary": "Films of the three ways a new card can arrive, at real speed and at **¼×**.",
+   "summary": "Films of the three ways a new card can arrive, at real speed and at **¼×**. Each is -40% smaller than last round’s, the longest **-55%**.",
    "next": "Your pick, then the same film in **Dark**.",
    "code": [
     {
@@ -119,7 +119,7 @@
    },
    "started": "2026-12-04T09:30+00:00",
    "updated": "2026-12-04T11:10+00:00",
-   "summary": "Three header colours, as mock-ups in Light. Dark isn’t checked yet.",
+   "summary": "Three header colours, as mock-ups in Light: warm sand, cool slate, and white with a coloured rule. Each is checked for contrast against the title and the chips, and slate is the closest call at 4.6:1. Dark isn’t checked yet; it waits for your pick, so only one set is drawn twice.",
    "next": "The colours you pick, in every screen.",
    "checks": {
     "run": 64,
@@ -205,7 +205,7 @@
     "run": 212,
     "passed": 209,
     "what": "Unit tests for the sync merge and queue",
-    "where": "Node 22 on this computer",
+    "where": "this Mac",
     "rev": "9f3e2a1",
     "at": "2026-12-04T07:55+00:00",
     "skipped": "Two real phones editing one note at once"
@@ -316,6 +316,7 @@
    },
    "started": "2026-11-28T09:00+00:00",
    "updated": "2026-11-28T12:00+00:00",
+   "ended": "2026-11-28T12:00+00:00",
    "summary": "Supersteward set up for this project: the page, the first films, costs logged per round.",
    "checks": {
     "run": 385,

@@ -1,6 +1,6 @@
 {
   "name": "supersteward",
-  "description": "Supersteward: one page between you and your agents, for decisions, work and insights.",
+  "description": "Supersteward: one page between you and your agents, for decisions and work.",
   "owner": {
     "name": "abrar-ahmed6"
   },
@@ -8,7 +8,7 @@
     {
       "name": "supersteward",
       "source": "./",
-      "description": "Supersteward keeps you in the loop with your agents on one page in Claude's own look: decisions with films, pictures, Claude's pick and links to the code; notes sent back to Claude; the work with its git state, changed files and checks; and insights on what each round took."
+      "description": "Supersteward keeps you in the loop with your agents on one page in Claude's own look: decisions with films, pictures, Claude's pick and links to the code; notes sent back to Claude; and the work with its git state, changed files and checks."
     }
   ]
 }

@@ -22,7 +22,7 @@ Seen with 0.4's second batch on 12 Dec 2026 (the same private artifact, phone wi
 - Tapping a chosen pick again cleared it, and the card saved.
 - The page's frame has an origin of its own for each artifact (`<slug>.frame.claudeusercontent.com`), with the version only in its path, so what the page keeps on the device survives a republish: after republishing, no card showed New, and a piece of work seen before it wasn't New after it.
 - `supersteward.py work add`, then `sync` and `db_write` of `progress/now`: the open page's Work showed the new piece with New and Not checked, without a reload.
-- Insights led with What moved, in Light and Dark. At 375 px a usual figure broke across two lines; it's kept whole since.
+- Insights (since removed) led with What moved, in Light and Dark. At 375 px a usual figure broke across two lines; it's kept whole since.
 
 Seen with 0.4's review fixes on 12 Dec 2026 (the same private artifact, phone width 375, the desktop app's browser pane):
 - Before the republish, What moved led with "Waiting on you · 16 times the usual" in red, for a round still waiting after eight days. After it, What moved named only Time to prepare (green), and the waiting showed only behind Details, its bars unmarked. No console errors.
@@ -30,6 +30,7 @@ Seen with 0.4's review fixes on 12 Dec 2026 (the same private artifact, phone wi
 ## Things to know
 - Consent prompts (Claude, comments, voice) are the reviewer's to answer. An agent testing the page must not click Allow for them.
 - `watch` from a desktop session answers `not_armed`: only the publishing session receives the page's comments there.
+- A send is a comment sent to Claude, and on 19 Dec 2026 the Claude in claude.ai answered one first, within two minutes, and republished the page with its own edit of it. So before you publish, compare `get_artifact`'s version with your last publish and read any change you didn't make; a later build replaces it. `reply_comment` in that thread then refuses with `summon_already_answered`, naming the standing reply as your own: reply with `continues_reply_id` set to it.
 - Once the owner shares the page publicly, every publish and `db_write` needs `shared_live: "public"` (and `artifact_title` on publishes), and replies go through `reply_shared_comment`. Test comments on a public page are public: ask first.
 - A page that uses the db gets no automatic gallery picture.
 - Resolved threads are hidden: the comments panel says "No open comments" and offers "Show 1 resolved". Resolving right after replying hid the reply from the reviewer, so Supersteward leaves the thread open until they've seen it.

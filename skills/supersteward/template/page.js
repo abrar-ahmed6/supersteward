@@ -53,23 +53,46 @@
   const EM_OPEN = '(^|[\\s(\\[\\u201c\\u2018;>\\u0000])', EM_SHUT = '(?=$|[\\s.,;:!?)\\]\\u201d\\u2019&<\\u0000])';
   const EM_STAR = new RegExp(EM_OPEN + '\\*(?=[^\\s*])([^*\\n]{0,300}?[^\\s*])\\*' + EM_SHUT, 'g');
   const EM_LINE = new RegExp(EM_OPEN + '_(?=[^\\s_])([^_\\n]{0,300}?[^\\s_])_' + EM_SHUT, 'g');
+  // A negative figure takes a true minus (−3, not -3), bold, in italics or quoted too (−40%), but only at the start of a
+  // word: a hyphen inside a name, a glob, a range or a date (app_-1, *-2024, 3-4, 2026-12-19) is left, and so is code
+  // (a command's flag belongs there: `git log -3`) and a link's address.
+  const minus = s => s.replace(/(^|[\s(\[“‘~]|&quot;|&#39;)([*_]{0,3})-(?=\d)/g, '$1$2\u2212');
   const mdInline = s => {
     const kept = [], hold = h => '\u0000' + (kept.push(h) - 1) + '\u0000';
     s = s.replace(/`([^`\n]+)`/g, (m, c) => hold('<code>' + c + '</code>'));
     const long = s.length > MD_LONG;
-    if (!long) s = s.replace(/\[([^\]\n\u0000]{1,300})\]\((https:\/\/(?:[^\s&<>()\u0000]|&amp;|\([^\s&<>()\u0000]{0,200}\))+)\)/g, (m, t, u) => hold(mdLink(u, t)));
+    if (!long) s = s.replace(/\[([^\]\n\u0000]{1,300})\]\((https:\/\/(?:[^\s&<>()\u0000]|&amp;|\([^\s&<>()\u0000]{0,200}\))+)\)/g, (m, t, u) => hold(mdLink(u, minus(t))));
     s = s.replace(MD_URL, m => { const [u, tail] = trimUrl(m); return (u.length > 8 ? hold(mdLink(u, u)) : u) + tail; });
+    s = minus(s);
     if (!long) {
       s = s.replace(/\*\*(?=[^\s*])((?:[^*\n]|\*(?!\*)){0,300}?\S)\*\*/g, '<strong>$1</strong>');
       s = s.replace(EM_STAR, '$1<em>$2</em>').replace(EM_LINE, '$1<em>$2</em>');
     }
     return s.replace(/\u0000(\d+)\u0000/g, (m, i) => kept[+i]);
   };
+  // What became of each note in a "What I heard from you" list (`- [done] **Topic.** Words`): its tone, its mark, its
+  // word and its word on the count chip. The colours are the page's own: done green, kept grey, later blue (queued, like
+  // work in progress), answered purple (Claude's reply, like a send), asking you amber (needs you).
+  const HEARD = { done: ['good', 'done', 'Done', 'done'], kept: ['neutral', 'i:check', 'Kept', 'kept'], later: ['info', 'later', 'Later', 'for later'],
+    answer: ['merged', 'i:note', 'Answered', 'answered'], ask: ['warn', 'needs', 'Asking you', 'for you'] };
+  const HEARD_ITEM = /^\[(done|kept|later|answer|ask)\]\s+(.+)$/;
+  // The rows: the mark in its colour, the topic in bold, the words under it, and what became of it on a chip like the
+  // counts above (the owner, round 6). Counts first, on chips of each colour; no rule between rows, no button on a row:
+  // the card's note is where to say Claude heard something wrong.
+  const heardList = items => {
+    const rows = items.map(x => { const [, k, rest] = HEARD_ITEM.exec(x), t = /^\*\*(\S(?:.{0,198}?\S)?)\*\*\s*(.*)$/.exec(rest); return { k, topic: t ? t[1].replace(/[.:]$/, '') : '', text: t ? t[2] : rest }; });
+    const n = {}; rows.forEach(r => { n[r.k] = (n[r.k] || 0) + 1; });
+    const chips = Object.keys(HEARD).filter(k => n[k]).map(k => '<li data-tone="' + HEARD[k][0] + '"><b>' + n[k] + '</b> ' + HEARD[k][3] + '</li>').join('');
+    const mark = m => m.startsWith('i:') ? ic(m.slice(2)) : '<svg class="g" aria-hidden="true"><use href="#g-' + m + '"/></svg>';
+    return '<ul class="summary h-sum" aria-label="What became of your notes">' + chips + '</ul><ul class="heard">' + rows.map(r => { const [tone, m, word] = HEARD[r.k];
+      return '<li data-h="' + r.k + '" data-tone="' + tone + '">' + mark(m) + (r.topic ? '<p class="h-t">' + mdInline(r.topic) + '</p>' : '') + '<span class="h-s">' + word + '</span>'
+        + (r.text ? '<div class="h-d">' + mdInline(r.text) + '</div>' : '') + '</li>'; }).join('') + '</ul>';
+  };
   const md = t => {
     const lines = esc(String(t ?? '').replace(/\r\n?/g, '\n').replace(/\u0000/g, '')).split('\n'), out = [];
     let para = [], list = null;
     const endPara = () => { if (para.length) out.push('<p>' + para.map(mdInline).join('<br>') + '</p>'); para = []; };
-    const endList = () => { if (list) out.push('<' + list.tag + (list.start > 1 ? ' start="' + list.start + '"' : '') + '>' + list.items.map(x => '<li>' + mdInline(x) + '</li>').join('') + '</' + list.tag + '>'); list = null; };
+    const endList = () => { if (list && list.tag === 'ul' && list.items.every(x => HEARD_ITEM.test(x))) { out.push(heardList(list.items)); list = null; } if (list) out.push('<' + list.tag + (list.start > 1 ? ' start="' + list.start + '"' : '') + '>' + list.items.map(x => '<li>' + mdInline(x) + '</li>').join('') + '</' + list.tag + '>'); list = null; };
     for (const line of lines) {
       const ul = /^\s*[-*•]\s+(.+)$/.exec(line), ol = /^\s*(\d{1,4})[.)]\s+(.+)$/.exec(line), qt = /^\s*&gt;\s?(.*)$/.exec(line);
       if (ul || ol) {
@@ -285,10 +308,14 @@
     const d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60), r = m % 60;
     return d ? d + 'd' + (h ? NB + h + 'h' : '') : h + 'h' + (r ? NB + r + 'm' : '');
   };
-  // A figure set large: its units smaller, beside their numbers (2h 15m, 46%).
-  const unitHtml = t => esc(t).replace(/(\d)([a-zA-Z%]+)/g, '$1<span class="u">$2</span>');
   const when = v => { const t = Date.parse(v || ''); return isNaN(t) ? null : t; };
-  const ago = t => { const sec = (Date.now() - t) / 1000; return sec < 60 ? 'just now' : sec < 3600 ? Math.floor(sec / 60) + 'm ago' : sec < 86400 ? Math.floor(sec / 3600) + 'h ago' : sec < 172800 ? 'yesterday' : day(t); };
+  // A moment as its date and time, in the reviewer's own format ("Dec 17, 1:18 AM"); the year only when it isn't this one.
+  const stamp = t => { const d = new Date(t), yr = d.getFullYear() !== new Date().getFullYear(); return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(yr ? { year: 'numeric' } : {}) }) + ', ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); };
+  // How long ago, within a week ("12m ago", "5h ago", "3d ago"); older says nothing, its date does.
+  const since = t => { const sec = (Date.now() - t) / 1000; return sec < 60 ? 'just now' : sec < 3600 ? Math.floor(sec / 60) + 'm ago' : sec < 86400 ? Math.floor(sec / 3600) + 'h ago' : sec < 604800 ? Math.floor(sec / 86400) + 'd ago' : ''; };
+  // Within the hour, how long ago; otherwise the date and time, never "yesterday" (the owner, round 4).
+  const whenShort = t => (Date.now() - t < 3600e3 ? since(t) : stamp(t));
+  const whenLong = t => stamp(t) + (since(t) ? ' · ' + since(t) : '');
   const prettyModel = m => { const x = /^claude-([a-z]+)-(\d+)(?:-(\d+))?/.exec(String(m || '')); return x ? x[1][0].toUpperCase() + x[1].slice(1) + ' ' + x[2] + (x[3] ? '.' + x[3] : '') : String(m || ''); };
   const https = u => (typeof u === 'string' && /^https:\/\//.test(u) ? u : '');
   const sentence = t => { t = String(t || '').trim(); t = t.charAt(0).toUpperCase() + t.slice(1); return /[.!?…]$/.test(t) ? t : t + '.'; };
@@ -297,10 +324,10 @@
   const hash = t => { let h = 5381; for (const ch of String(t)) h = (Math.imul(h, 33) + ch.codePointAt(0)) >>> 0; return h.toString(36); };
 
   // ---------- Details: technical evidence, closed unless the reviewer opens it ----------
-  // Opening or closing one is remembered on this device for its own tab (Review, Work and Insights apart: the owner's
+  // Opening or closing one is remembered on this device for its own tab (Review and Work apart: the owner's
   // call) and becomes how that tab's Details start on the next visit; where the page can't keep anything (a frame that
   // refuses storage), every Details starts closed.
-  const TAB = { c: 'review', w: 'work', i: 'insights' };
+  const TAB = { c: 'review', w: 'work' };
   const tabOf = id => TAB[String(id).split(':')[0]] || 'review';
   // The one setting Review and Work shared in the first build of 0.4.0 becomes where each of them starts, once.
   const shared = device.get('supersteward.details');
@@ -493,21 +520,22 @@
     return '<figure class="tile' + wide + (o.type === 'text' ? ' text' : '') + '" data-item="' + esc(c.key) + '" data-opt="' + esc(o.id) + '"' + (on ? ' data-picked' : '') + (wide === ' solo' && o.h ? ' style="--solo-ar:' + (o.w / o.h).toFixed(3) + '"' : '') + '>'
       + body
       // One line under it: its letter when the pictures are what's picked, and its label (Claude's pick is said once,
-      // in Claude's box under the options).
+      // in Claude's box above the options).
       // Always there, so the tiles of a row keep their rows: picture, caption, actions.
       + '<figcaption class="cap">' + (picksOnTiles(c) ? kbd(c.options.indexOf(o)) : '') + (o.label ? '<span class="label">' + esc(o.label) + '</span>' : '') + '</figcaption>'
       + '<div class="tile-foot"><div class="row">' + (picksOnTiles(c) ? pickBtn(c, o, on) : '') + noteBtn(c, o, !!note) + '</div>'
       + '<div class="tile-note"' + (note ? '' : ' hidden') + '>' + noteBlock(c.key, o.id, note, 'Your note on ' + (o.label || 'this')) + '</div></div>'
       + '</figure>';
   };
-  // After Claude's pick: None of these, an option row with its glyph where a letter goes, and Decide later, a quiet
-  // button; each says in a line what it does. Pressed, None of these lights as a picked option does and its glyph
-  // fills; Decide later sits on a deeper fill with its glyph filled. Each comes with Undo.
+  // After the options: None of these and Decide later, two more rows of the same kind, each glyph in a key tile where a
+  // letter goes. They say only their names; what each does is said on hover and to a screen reader (the owner, 17 Dec:
+  // less text, one size and spacing for every row). Pressed, each lights as a picked option does. Each comes with Undo.
   const VERDICT = { none: 'None of these', later: 'Decide later' };
+  const VERDICT_D = { none: 'None of them works; say why in your note.', later: 'Keep it open; Claude won’t act on it yet.' };
   const verdictBtn = (v, s, k) => {
-    const on = s.verdict === v, at = ' data-act="verdict" data-v="' + v + '" aria-pressed="' + on + '" aria-describedby="v' + v[0] + '-' + k + '"' + (canEdit(k) ? '' : ' disabled');
-    return v === 'none' ? '<button type="button" class="btn opt"' + at + ' aria-label="' + VERDICT.none + '"><span class="key gk">' + gl(on ? 'none-on' : 'none') + '</span><span class="l">' + VERDICT.none + '<span class="d" id="vn-' + k + '">None of them works; say why in your note.</span></span></button>'
-      : '<p class="later"><button type="button" class="btn small"' + at + '>' + gl(on ? 'later-on' : 'later') + '<span>' + VERDICT.later + '</span></button><span class="d" id="vl-' + k + '">Keep it open; Claude won’t act on it yet.</span></p>';
+    const on = s.verdict === v, id = 'v' + v[0] + '-' + k;
+    return '<button type="button" class="btn opt verdict" data-act="verdict" data-v="' + v + '" aria-pressed="' + on + '" aria-label="' + VERDICT[v] + '" aria-describedby="' + id + '" title="' + VERDICT_D[v] + '"' + (canEdit(k) ? '' : ' disabled') + '>'
+      + '<span class="key gk">' + gl(on ? v + '-on' : v) + '</span><span class="l">' + VERDICT[v] + '</span><span class="vh" id="' + id + '">' + VERDICT_D[v] + '</span></button>';
   };
   const pickable = c => c.mode !== 'none' && (c.options.length > 0 || c.choices.length > 0);
   // What counts: the moment a film note starts with is no note on its own (N3, noteText with the answer hash below);
@@ -589,6 +617,17 @@
   const REVERSIBLE = { easy: 'Easy to change later', hard: 'Hard to undo' };
   const choiceBtn = (c, x, on, i) => '<button type="button" class="btn opt" data-act="choose" data-choice="' + esc(x.id) + '"' + (c.mode === 'none' ? '' : ' role="' + pickRole(c) + '" aria-checked="' + on + '"' + stop(c, x.id))
     + (c.mode === 'none' || !canEdit(c.key) ? ' disabled' : '') + '>' + kbd(i) + '<span class="l">' + esc(x.label) + '</span></button>';
+  // Where a card stands, under its title: its place among the cards with something to pick ("2 of 5", "Decision 2 of 5"
+  // to a screen reader), and on a many-pick card how many are picked, kept up by showAnswer. Nothing on a card with
+  // nothing to pick, and no place when there is only one.
+  const picksWord = (c, s) => validPicks(c, s).length + ' of ' + optsOf(c).length + ' picked';
+  const posLine = (c, s) => {
+    if (!pickable(c)) return '';
+    const asks = DATA.cards.filter(pickable), many = c.mode === 'many', at = asks.length > 1;
+    if (!at && !many) return '';
+    return '<p class="dec-pos">' + (at ? '<span class="at"><span class="vh">Decision </span>' + (asks.indexOf(c) + 1) + ' of ' + asks.length + (many ? '<span class="vh">, </span>' : '') + '</span>' : '')
+      + (at && many ? '<span class="sep" aria-hidden="true"> · </span>' : '') + (many ? '<span class="picked">' + picksWord(c, s) + '</span>' : '') + '</p>';
+  };
   // The control that folds an open card (or an opened finished task) again: named Fold, described by the title.
   const foldUp = (act, ctl, by, shown) => '<button type="button" class="fold-up" data-act="' + act + '" aria-expanded="true" aria-controls="' + ctl + '" aria-label="Fold" aria-describedby="' + by + '" title="Fold"' + (shown ? '' : ' hidden') + '>' + ICON.chev + '</button>';
   // Where a card stands, as its glyph shows it: open, a draft, sent, settled, left for later, or changed since answered.
@@ -605,12 +644,15 @@
     const meta = [REVERSIBLE[c.reversible] ? '<span class="meta-i">' + ic(c.reversible === 'hard' ? 'lock' : 'undo') + '<span>' + esc(REVERSIBLE[c.reversible]) + '</span></span>' : '',
       evidenceHtml(c.evidence)].filter(Boolean);
     const tilesPick = picksOnTiles(c), metaHtml = meta.length ? '<p class="claude-meta">' + meta.join('') + '</p>' : '';
+    const wordRows = c.options.length > 0 && c.options.every(o => o.type === 'text');
+    const claudeHtml = c.pick && c.why ? '<div class="claude"><p class="suggest">' + ICON.sparkle + '<span>Claude suggests <b>' + esc(pickLabel || c.pick) + '</b></span></p><div class="why md">' + md(sentence(c.why)) + '</div></div>' : '';
     return '<article class="dec" id="item-' + k + '" data-item="' + k + '" data-state="' + st + '">'
       // Folded once answered: the decision, the answer and where it stands on one row; opening it shows the card again.
       + '<h2 class="fold" hidden><button type="button" data-act="unfold" aria-expanded="false" aria-controls="body-' + k + '">' + gl(st) + '<span class="fold-l"><span class="fold-t">' + esc(c.title) + '</span><span class="fold-a"></span></span><span class="fold-s"></span>' + ICON.chev + '</button></h2>'
       + '<div class="dec-body" id="body-' + k + '">'
       + '<h2 class="title" tabindex="-1">' + gl(st) + '<span class="tt"><span id="t-' + k + '">' + esc(c.title) + '</span><span class="vh st-word"></span>' + cardMark(c) + '</span></h2>'
       + foldUp('fold', 'body-' + k, 't-' + k)
+      + posLine(c, s)
       // `from` quotes the reviewer: their words exactly as written, never formatted.
       + (c.from ? '<p class="from">' + ic('note') + '<span>' + esc(c.from) + '</span></p>' : '')
       + (c.line ? '<div class="line md">' + md(c.line) + '</div>' : '') + (c.live ? '<p class="live-note">' + mdLine(c.live) + '</p>' : '')
@@ -618,10 +660,12 @@
       + '<div class="changed" role="note" hidden></div><div class="elsewhere" role="note" hidden></div><div class="conflict" role="note" hidden></div>'
       // How easy it is to undo and what the pick rests on come before the options, so they inform the choice (T6).
       + metaHtml
-      + (c.options.length ? '<div class="opts' + (c.options.every(o => o.type === 'text') ? ' text' : '') + '"' + (tilesPick ? groupAttrs(c) : '') + '>' + c.options.map(o => tile(c, o)).join('') + '</div>' : '')
+      // Claude's suggestion, a quiet box never picked for the reviewer, sits right before the rows they pick from: after
+      // any pictures or films and their Add a note (the owner, round 4), before wordings, which are those rows.
+      + (wordRows ? claudeHtml : '')
+      + (c.options.length ? '<div class="opts' + (wordRows ? ' text' : '') + '"' + (tilesPick ? groupAttrs(c) : '') + '>' + c.options.map(o => tile(c, o)).join('') + '</div>' : '')
+      + (wordRows ? '' : claudeHtml)
       + (c.choices.length ? '<div class="choices"' + (c.mode === 'none' ? '' : groupAttrs(c)) + '>' + c.choices.map((x, i) => choiceBtn(c, x, s.picks.includes(x.id), i)).join('') + '</div>' : '')
-      // Claude's suggestion: its own quiet box (never picked for the reviewer): the pick, and why in Claude's message type.
-      + (c.pick && c.why ? '<div class="claude"><p class="suggest">' + ICON.sparkle + '<span>Claude suggests <b>' + esc(pickLabel || c.pick) + '</b></span></p><div class="why md">' + md(sentence(c.why)) + '</div></div>' : '')
       // None of these and Decide later, and under them what was chosen, when it goes, and Undo while the card is open.
       + (pickable(c) ? '<div class="verdicts">' + verdictBtn('none', s, k) + verdictBtn('later', s, k) + '<p class="v-note" hidden></p></div>' : '')
       + noteBlock(c.key, null, s.note, c.mode === 'none' ? 'Anything to change?' : 'Add a note')
@@ -630,36 +674,21 @@
       + details('c:' + c.key, codeLinks(c.code))
       + '</div></article>';
   };
-  const views = { review: $('#view-review'), work: $('#view-work'), insights: $('#view-insights') };
-  const rail = $('#rail');
-  let railKey = '', spyAt = 0;
-  const renderRail = () => {
-    rail.hidden = DATA.cards.length < 2;
-    rail.innerHTML = '<ol>' + DATA.cards.map(c => '<li><a href="#item-' + esc(c.key) + '" data-act="goto" data-key="' + esc(c.key) + '">' + gl(cardState(c)) + '<span>' + esc(c.title) + '</span></a></li>').join('') + '</ol>';
-    spy();
-  };
-  // The decision in view: the last whose top has passed a line 30% down the window; at the page's end, the one the
-  // reviewer went to from the rail, when it is on screen.
-  const spy = () => {
-    spyAt = 0; if (!rail.getClientRects().length) return;
-    const line = innerHeight * 0.3, end = innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
-    let k = '';
-    for (const el of $$('#view-review > .dec')) if (!k || el.getBoundingClientRect().top <= line) k = el.dataset.item;
-    const r = end && railKey && document.getElementById('item-' + railKey); if (r && r.getBoundingClientRect().top < innerHeight) k = railKey;
-    $$('a', rail).forEach(a => { if (a.dataset.key === k) a.setAttribute('aria-current', 'location'); else a.removeAttribute('aria-current'); });
-  };
-  const spySoon = () => { if (!spyAt) spyAt = requestAnimationFrame(spy); };
-  addEventListener('scroll', spySoon, { passive: true }); addEventListener('resize', spySoon, { passive: true });
+  const views = { review: $('#view-review'), work: $('#view-work') };
+  // Clear all my answers, at the end of Review: a quiet control, its confirm drawn by the page (see clearAll).
+  const CLEAR_HTML = '<div class="clear-all" hidden><button type="button" class="btn" data-act="clear-all" aria-expanded="false" aria-controls="clear-confirm" aria-describedby="clear-why">' + ic('x') + '<span>Clear all my answers</span></button>'
+    + '<p id="clear-why" class="clear-why">Answers you’ve sent, or started to send, stay as they are.</p>'
+    + '<div id="clear-confirm" class="clear-confirm" role="group" aria-labelledby="clear-q" aria-describedby="clear-why" hidden><p id="clear-q"></p><div class="row"><button type="button" class="btn danger" data-act="clear-yes">Clear them</button><button type="button" class="btn ghost" data-act="clear-no">Keep them</button></div></div></div>';
   const renderItems = () => {
     unwatchSeen(views.review);
     // Who can read the answers is said before anything is written (T8).
-    views.review.innerHTML = DATA.cards.length ? '<p class="audience">' + ic('user') + '<span>People who can open this page can read your saved answers.</span></p>' + DATA.cards.map(card).join('')
-      : '<p class="empty">When Claude adds decisions, open this page again to see them.</p>';     // the top line says there are none (E2)
+    views.review.innerHTML = DATA.cards.length ? '<p class="audience">' + ic('user') + '<span>People who can open this page can read your saved answers.</span></p>' + DATA.cards.map(card).join('') + CLEAR_HTML
+      : '<div class="empty"><h2>Nothing to decide yet</h2><p>When Claude adds decisions, open this page again to see them.</p></div>';     // the top line says there are none (E2)
     $$('#view-review .new').forEach(m => { m.hidden = true; });       // shown once the saved answers say the card has none
     watchSeen(views.review);
     growAll($$('#view-review .note textarea'));
     syncAllTools();
-    watchVideos(); renderBar(); renderSummary(); renderRail();
+    watchVideos(); renderBar(); renderSummary();
   };
   // A note's height follows its words and its width: measured when it's drawn or typed in, and again whenever its
   // width changes. A field drawn inside a hidden tab or a folded card has no width yet, so it's measured once it
@@ -706,20 +735,22 @@
   addEventListener('pagehide', () => { saveNow(); if (keepAt) writeSeen(); });
 
   // ---------- routing ----------
-  const ALIAS = { waiting: 'review', progress: 'work', plan: 'work', board: 'review' };   // the addresses of earlier versions
+  const ALIAS = { waiting: 'review', progress: 'work', plan: 'work', board: 'review', insights: 'review' };   // the addresses of earlier versions; Insights was removed
   const route = () => {
     const name = (location.hash || '#review').slice(1), view = views[ALIAS[name] || name] ? ALIAS[name] || name : 'review';
     const was = document.body.dataset.view;
     for (const [k, el] of Object.entries(views)) el.hidden = k !== view;
     $$('.tabs a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + view ? 'page' : 'false'));
     document.body.dataset.view = view;
-    if (view === 'review') spySoon();
     if (view === 'work') renderWork();
-    if (view === 'insights') safely(renderInsights);
     bar.dataset.away = view === 'review' ? '' : '1'; renderBar();
     placePill(!!was && was !== view);
-    // The new tab's content fades in (120 ms, opacity only); the tab left goes at once.
-    if (was && was !== view && !reduce.matches) { const el = views[view]; el.classList.remove('fade'); el.getBoundingClientRect(); el.classList.add('fade'); }
+    // The new tab's content fades in from 8 px toward where the reviewer is going (the tabs' order); the tab left goes
+    // at once.
+    if (was && was !== view && !reduce.matches) {
+      const el = views[view], order = $$('.tabs a').map(a => a.getAttribute('href'));
+      el.classList.remove('fade'); el.dataset.from = order.indexOf('#' + view) < order.indexOf('#' + was) ? 'prev' : 'next'; el.getBoundingClientRect(); el.classList.add('fade');
+    }
   };
   addEventListener('hashchange', route);
   views.review.parentElement.addEventListener('animationend', ev => { if (ev.target.classList.contains('view')) ev.target.classList.remove('fade'); });
@@ -998,12 +1029,14 @@
     setTimeout(tick, 2000);
   };
   const timers = dict(), writing = dict(), again = dict(), retry = dict(), checks = dict(), failedAt = dict();
+  const foldSoon = dict();           // a one-pick card's fold after its pick, waiting (see foldAfterPick): any later change, fold or opening cancels it
   // This visit holds a change the db hasn't confirmed: its answer isn't the one the db last gave or took.
   const pending = key => bodySig(get(key)) !== bodySig(has(base, key) ? base[key] : blank());
   // Saving…, Saved and Not saved, under each note of the card: shown, not announced (the bar says what didn't save).
   const setState = (key, text) => $$('.note[data-item="' + CSS.escape(key) + '"] .state').forEach(el => { el.textContent = text; });
   // A change: the answer's revision moves past what this visit and the db hold, and it saves a moment later.
   const save = key => {
+    clearTimeout(foldSoon[key]);
     const s = get(key);
     // An answer always says which card it answered (contract §3): the card as shown when it got its first words.
     if (!(s.seen && s.seen.sig) && (s.picks.length || s.verdict || s.note.trim() || Object.values(s.notes).some(t => typeof t === 'string' && t.trim()))) s.seen = snapOf(itemsById.get(key));
@@ -1203,13 +1236,16 @@
     if (act === 'use-note') return useNote(key);
     if (act === 'keep') return keepAnswer(key);
     if (act === 'conflict') return settleConflict(key, b.dataset.field || 'picks', b.dataset.side, b.dataset.sub);
-    if (act === 'bar-drop') return settleSend('drop');
+    if (act === 'clear-all') return off ? undefined : openClear();
+    if (act === 'clear-no') return closeClear(true);
+    if (act === 'clear-yes') return clearAll();
+    if (act === 'drop-rest') return settleSend('drop');
     if (act === 'bar-there') return settleSend('there');
     if (act === 'bar-retry') { for (const k of unsaved) { clearTimeout(retry[k]); retry[k] = 0; flush(k); } return; }
     if (act === 'bar-show') { const k = [...unsaved][0]; return k && goTo(k); }
     if (act === 'copy-answers') return copyAnswers(b);
     if (act === 'relive') return liveTrying ? undefined : startProgressLive();
-    if (act === 'goto') { ev.preventDefault(); if (b.closest('#rail')) railKey = b.dataset.key; return goTo(b.dataset.key); }
+    if (act === 'goto') { ev.preventDefault(); return goTo(b.dataset.key); }
     if (act === 'done-toggle') { doneOpen = !doneOpen; return renderWork(); }
     if (act === 'work-open' || act === 'work-close') {
       const id = b.closest('.w').dataset.id; if (act === 'work-open') openWork.add(id); else openWork.delete(id); renderWork();
@@ -1238,6 +1274,7 @@
       if (pb && o) { pb.disabled = !canEdit(key); pb.setAttribute('aria-checked', on); setGlyph($('.g', pb), pickMark(c, on)); pb.lastElementChild.textContent = on ? 'Picked' : 'Pick'; }
     });
     $$('[role="radiogroup"]', el).forEach(g => rove(g));
+    const pk = $('.dec-pos > .picked', el); if (pk) pk.textContent = picksWord(c, s);
     $$('[data-act="verdict"]', el).forEach(x => { const on = s.verdict === x.dataset.v; x.disabled = !canEdit(key); x.setAttribute('aria-pressed', on); setGlyph($('.g', x), on ? x.dataset.v + '-on' : x.dataset.v); });
     syncVNote(key);
     const nt = $('.dec-body > .note textarea', el);
@@ -1382,6 +1419,7 @@
     else s.picks = c.mode === 'one' ? [opt] : [...validPicks(c, s), opt];
     s.verdict = ''; s.useNote = false; s.useNoteFor = null; s.cleared = null;
     touch(key); showAnswer(key); save(key);
+    if (c.mode === 'one' && s.picks.includes(opt)) foldAfterPick(key, opt);
   };
   // None of these, or Decide later: either one stands in for the picks. Pressing it again, or Undo, takes it back, and
   // the picks it cleared come back with it (kept with the answer, so Undo works after a reload too).
@@ -1402,6 +1440,70 @@
     touch(key); showAnswer(key); save(key);
     $('[data-act="verdict"][data-v="' + was + '"]', el || document.body)?.focus({ preventScroll: true });
     say(was === 'later' ? 'Decide later taken back.' : 'None of these taken back.');
+  };
+  // Clear all my answers (the owner, round 8): every answer not yet sent (picks, None of these, Decide later, notes),
+  // after a confirm the page draws itself, through the same save as an un-pick, so the db and other devices agree. A
+  // card whose answer was sent, or is in a send still going (it may be in Comments), or that holds two answers to
+  // choose between, is left as it is. Undo gives back each cleared answer the reviewer hasn't answered again since.
+  const hasWords = t => !!noteText(t);
+  const clearKeys = () => {
+    const rec = recovering(), going = new Set(rec ? rec.left.map(([cid]) => cid) : []);
+    return DATA.cards.filter(c => { const s = get(c.key); return canEdit(c.key) && !going.has(c.id) && !headsOf(c.id).length && !s.conflict && !headsSplit(c.key)
+      && (s.picks.length > 0 || !!s.verdict || hasWords(s.note) || Object.values(s.notes).some(hasWords)); }).map(c => c.key);
+  };
+  const clearQ = n => 'Clear your answers on ' + plural(n, 'card') + '?';      // what it never touches is said once, under the button, and read with this
+  // The cards the confirm named: Clear them clears those and no others, whatever arrives while it is open.
+  let clearNamed = [], clearing = false;
+  const syncClear = () => {
+    const box = $('.clear-all', views.review); if (!box) return;
+    const keys = clearKeys(), b = $('[data-act="clear-all"]', box), cf = $('.clear-confirm', box);
+    box.hidden = viewOnly || !canWrite || !ready;
+    b.setAttribute('aria-disabled', String(!keys.length || !!sending || clearing));
+    if (!cf.hidden && (sending || !clearNamed.some(k => keys.includes(k)))) closeClear(cf.contains(document.activeElement));
+  };
+  const openClear = () => {
+    const box = $('.clear-all', views.review), keys = clearKeys(); if (!box || !keys.length || clearing) return;
+    clearNamed = keys;
+    $('#clear-q').textContent = clearQ(keys.length); $('.clear-confirm', box).hidden = false;
+    $('[data-act="clear-all"]', box).setAttribute('aria-expanded', 'true'); $('[data-act="clear-no"]', box).focus();     // the safe choice first
+  };
+  const closeClear = back => {
+    const box = $('.clear-all', views.review); if (!box) return;
+    $('.clear-confirm', box).hidden = true; const b = $('[data-act="clear-all"]', box); b.setAttribute('aria-expanded', 'false'); if (back) b.focus();
+  };
+  document.addEventListener('keydown', ev => { const cf = $('.clear-confirm'); if (ev.key === 'Escape' && cf && !cf.hidden && cf.contains(document.activeElement)) closeClear(true); });
+  // Clear them reads the answers fresh first (as Send does), so a send another device made meanwhile is never cleared;
+  // a read that fails clears nothing and says so.
+  const clearAll = async () => {
+    const named = clearNamed; closeClear(true); if (!named.length || clearing) return;
+    const restWord = (recovering() || {}).done ? 'the rest' : 'it';      // as the bar names it now, before anything changes
+    // Send waits while the answers are read (the review of round 9): a send begun meanwhile would stop on the clear.
+    clearing = true; syncClear(); renderBar();
+    let read = true;
+    try { const tick = ++clock, docs = await within(store.roundAnswers(ROUND.id, true), 8000); afterLoad(joinDocs(docs, tick), false); } catch (e) { read = false; }
+    clearing = false; renderBar();
+    if (!read) { syncClear(); return toast('Couldn’t check for answers sent from another device, so nothing was cleared. Try again.'); }
+    if (sending) { syncClear(); return toast('Nothing was cleared: ' + (sending === 'dropping' ? 'Don’t send ' + restWord + ' was being noted' : sending === 'confirming' ? 'It’s there was being noted' : 'a send began') + ' meanwhile. Try again once it’s done.'); }
+    const now = new Set(clearKeys()), keys = named.filter(k => now.has(k));
+    if (!keys.length) { syncClear(); return toast('Nothing was cleared: those answers were sent or changed meanwhile.'); }
+    // Undo gives each answer back as it was, with the card it was given against (seen) and whether it was kept: an
+    // answer held because Claude changed its card stays held, never a fresh answer to today's card.
+    const was = new Map(keys.map(k => { const s = get(k); return [k, JSON.parse(JSON.stringify({ picks: s.picks, verdict: s.verdict || '', note: s.note || '', notes: s.notes, useNote: !!s.useNote, useNoteFor: s.useNoteFor || null, cleared: s.cleared || null, seen: s.seen || null, kept: !!s.kept }))]; }));
+    for (const k of keys) {
+      const s = get(k); s.picks = []; s.verdict = ''; s.note = ''; s.notes = dict(); s.useNote = false; s.useNoteFor = null; s.cleared = null;
+      touch(k); showCard(k); save(k);
+    }
+    toast('Cleared ' + plural(keys.length, 'answer') + '.' + (keys.length < named.length ? ' ' + (named.length - keys.length === 1 ? 'One was sent or changed meanwhile and stays as it is.' : named.length - keys.length + ' were sent or changed meanwhile and stay as they are.') : ''), () => undoClear(was));
+  };
+  const undoClear = was => {
+    let n = 0;
+    for (const [k, v] of was) {
+      const s = get(k);
+      if (!canEdit(k) || s.picks.length || s.verdict || hasWords(s.note) || Object.values(s.notes).some(hasWords)) continue;     // answered again since: that newer answer stays
+      s.picks = [...v.picks]; s.verdict = v.verdict; s.note = v.note; s.notes = toDict(v.notes); s.useNote = v.useNote; s.useNoteFor = v.useNoteFor; s.cleared = v.cleared; s.seen = v.seen; s.kept = v.kept;
+      touch(k, false); showCard(k); save(k); n++;
+    }
+    say(n ? (n === 1 ? 'One answer is back.' : n + ' answers are back.') : 'Nothing to give back: you answered those cards again.');
   };
   document.addEventListener('input', ev => {
     const ta = ev.target.closest('.note textarea'); if (!ta) return;
@@ -1467,7 +1569,7 @@
     if (sw) sw.textContent = word ? ', ' + word : '';
     el.toggleAttribute('data-alert', st === 'changed' || unsaved.has(key));
     const fu = $('.fold-up', el); if (fu) fu.hidden = !foldable(c);
-    if (el.dataset.state !== st) { el.dataset.state = st; [...$$('.fold button > .g, .dec-body > h2.title > .g', el), $('#rail [data-key="' + CSS.escape(key) + '"] > .g')].forEach(g => setGlyph(g, st)); }
+    if (el.dataset.state !== st) { el.dataset.state = st; $$('.fold button > .g, .dec-body > h2.title > .g', el).forEach(g => setGlyph(g, st)); }
   };
   // What was sent can change while the page is open: a second answer that arrives brings its chooser at once (R16).
   const syncFolds = () => DATA.cards.forEach(c => { syncFold(c.key); if (headsSplit(c.key) || choosers.has($('#item-' + CSS.escape(c.key) + ' .conflict'))) safely(() => syncChanged(c.key)); });
@@ -1477,11 +1579,45 @@
     const a = document.activeElement;
     return (a && a !== document.body && el.contains(a)) || (busy && !!micTa && el.contains(micTa)) || [...runs.keys()].some(b => el.contains(b)) || $$('.tidy', el).some(p => !p.hidden);
   };
+  // A card on screen folds and opens with a glide (180 ms), once the saved answers have settled in (as glyphs move): its
+  // height and padding go from one state's to the other's, and page.css cuts what doesn't fit yet. Folding, the body is
+  // inert at once (no focus, nothing read), fades, and is hidden at the end, while the folded row comes in over the
+  // card's top; opening, the folded row goes at once and the body shows from the top down. At the start nothing has
+  // moved, so keepPlace() holds what's on screen as before. Off screen, in a hidden tab or with Reduce Motion a card
+  // changes at once. Turned again while it glides, it glides on from where it is.
+  const GLIDE = 180, GLIDE_EASE = 'cubic-bezier(.31,.94,.34,1)', glides = new WeakMap(), gliding = new Set();     // page.css --ease
+  // The page's scroll anchoring stays out of it while a card glides (from before it measures), so the card's top holds.
+  const anchorOff = (el, on) => { if (on) gliding.add(el); else gliding.delete(el); document.documentElement.toggleAttribute('data-glide', gliding.size > 0); };
   const setFold = (el, on) => {
     const c = itemsById.get(el.dataset.item); if (!c) return;
+    clearTimeout(foldSoon[c.key]);      // folded or opened meanwhile, by the reviewer or by moving on: a waiting fold is over
+    const fold = $('.fold', el), body = $('.dec-body', el), run = glides.get(el), was = el.hasAttribute('data-folded');
+    if (run && was === on) { if (on) syncFold(c.key); return; }      // already gliding there
+    const r = was !== on && (glyphsMove || run) && !reduce.matches && typeof el.animate === 'function' ? el.getBoundingClientRect() : null;
+    const glide = !!r && r.height > 0 && r.bottom > 0 && r.top < innerHeight;
+    const cs = getComputedStyle(el), from = glide ? [r.height + 'px', cs.paddingTop, cs.paddingBottom] : null;     // as drawn now, mid-glide too
+    if (run) run.stop();
+    if (glide) anchorOff(el, true);
     el.toggleAttribute('data-folded', on);
-    $('.dec-body', el).hidden = on; $('.fold', el).hidden = !on;
+    body.hidden = on; fold.hidden = !on;
     $('.fold button', el).setAttribute('aria-expanded', !on);
+    if (glide) {
+      if (!on) growAll($$('textarea', body));    // the open height counts each note's own height
+      const to = [el.getBoundingClientRect().height + 'px', cs.paddingTop, cs.paddingBottom], opt = { duration: GLIDE, easing: GLIDE_EASE, fill: 'both' };
+      const anims = [el.animate({ height: [from[0], to[0]], paddingTop: [from[1], to[1]], paddingBottom: [from[2], to[2]] }, opt)];
+      if (on) {
+        fold.style.top = to[1]; body.hidden = false; body.inert = true;
+        anims.push(fold.animate([{ opacity: 0 }, { opacity: 0, offset: 0.4 }, { opacity: 1 }], opt), body.animate([{ opacity: 1 }, { opacity: 0, offset: 0.5 }, { opacity: 0 }], opt));
+      }
+      el.dataset.glide = '';
+      const g = { stop: () => {
+        if (glides.get(el) !== g) return;
+        glides.delete(el); el.removeAttribute('data-glide'); fold.style.top = ''; body.inert = false; body.hidden = el.hasAttribute('data-folded');
+        anims.forEach(a => a.cancel()); anchorOff(el, false);
+      } };
+      glides.set(el, g);
+      anims[0].finished.then(g.stop, g.stop);      // ended, or cancelled from outside: either way it settles
+    }
     if (on) syncFold(c.key);
   };
   // Folds the answered cards the reviewer has left. One still in sight stays open, so nothing moves under them, unless
@@ -1506,6 +1642,24 @@
     setFold(el, false); enter(el.dataset.item);
     $$('textarea', el).forEach(grow);
     $('.dec-body h2', el).focus({ preventScroll: true });
+  };
+  // A one-pick card folds to its row a moment after the pick (the owner, round 8: it shouldn't wait for them to move on):
+  // long enough to see the tick, at once with Reduce Motion. Only while that pick still stands and the card can fold,
+  // and never while something is being written in it (a note typed, dictated or improved) or it is open in the viewer.
+  // Focus on the option picked goes to its folded row, never to nothing; focus the reviewer moved elsewhere stays.
+  const foldAfterPick = (key, opt) => {
+    clearTimeout(foldSoon[key]);
+    foldSoon[key] = setTimeout(() => {
+      delete foldSoon[key];
+      const c = itemsById.get(key), el = document.getElementById('item-' + key), s = get(key), a = document.activeElement;
+      if (!c || !el || el.hasAttribute('data-folded') || !foldable(c) || cur || s.picks.length !== 1 || s.picks[0] !== opt) return;
+      // Focus still on the option picked (or on nothing) goes to the row; focus the reviewer moved to another control in
+      // the card (None of these, the note, the microphone, Improve) keeps the card open under it.
+      const pk = a && a.closest ? a.closest('[data-act="pick"], [data-act="choose"]') : null, onPick = !!pk && el.contains(pk) && (pk.dataset.choice || (pk.closest('.tile') || { dataset: {} }).dataset.opt) === opt;
+      if ((a && a !== document.body && el.contains(a) && !onPick) || (busy && !!micTa && el.contains(micTa)) || [...runs.keys()].some(b => el.contains(b)) || $$('.tidy', el).some(p => !p.hidden)) return;
+      keepPlace(() => setFold(el, true));
+      if (onPick || !a || a === document.body) $('.fold button', el).focus({ preventScroll: true });
+    }, reduce.matches ? 0 : 600);
   };
   // The card the reviewer works in: where they click, or where keyboard focus goes. Moving to another card folds the
   // answered ones left behind.
@@ -1703,7 +1857,7 @@
   // went only ever grows. What the page knows is kept apart (E20): changed here (Saving…), saved to the db (Draft),
   // posted to Comments (Sent, from the records), and Claude replied (Settled, from Claude's record). Nothing kept on the
   // device is taken as proof that something was saved; a part this device saw Comments take is written from it.
-  const bar = $('#sendbar'), barText = $('#sendbar p'), barMsg = $('#barmsg'), barSay = $('#barsay'), barActs = $('#baracts'), sendBtn = $('#send'), sendLabel = $('#send span'), sendWhy = $('#sendwhy'), whatBtn = $('#what'), whatBox = $('#whatgoes');
+  const bar = $('#sendbar'), barText = $('#sendbar p'), barMsg = $('#barmsg'), barSay = $('#barsay'), barActs = $('#baracts'), sendBtn = $('#send'), sendLabel = $('#send span'), sendWhy = $('#sendwhy'), whatBtn = $('#what'), whatLabel = $('#what > span'), whatBox = $('#whatgoes');
   let sending = '', sendPart = 0, sendTotal = 0;   // '' | 'checking' | 'waiting' | 'posting' | 'confirming' | 'dropping': one at a time
   let sendError = '', sendErrorFor = '';   // why the last send didn't go, and the send it was about: in the bar until the next one
   let stopped = null;                // S3: { keys, why }: cards another device changed or sent after Send was pressed
@@ -2107,6 +2261,7 @@
   const WHY_OFF = { no_session: 'Claude isn’t connected. Ask Claude in chat to use your saved answers.', writers_only: 'Only editors of this page can send answers to Claude.', off: 'Comments aren’t available here.',
     no_lease: 'This page can’t make sure answers are sent only once here, so it doesn’t send. Ask Claude in chat to use your saved answers.' };
   let sayTimer = 0, actsHtml = '', barPrimary = 'send';
+  const ACT_LOOK = { 'bar-there': [2, 'check'], 'bar-retry': [2, 'repeat'], 'bar-show': [3, 'scan'] };
   const announce = msg => { barSay.textContent = msg; clearTimeout(sayTimer); sayTimer = setTimeout(() => { barSay.textContent = ''; }, 10000); };
   // The bar says only what it knows (C5, S2, S7). Send stays in the Tab order when it can't send, with its reason beside
   // it (E16, E17). What Send did, and a change that didn't save, is also said to screen readers from a status outside
@@ -2118,30 +2273,37 @@
     const why = nConf && nChg ? held.length + ' cards wait for you to choose or check them.' : [nConf ? (nConf === 1 ? 'One card has' : nConf + ' cards have') + ' two different answers: choose one before it goes.' : '',
       nChg ? (nChg === 1 ? 'One card' : nChg + ' cards') + ' changed since you answered: check ' + (nChg === 1 ? 'it before it goes.' : 'them before they go.') : ''].filter(Boolean).join(' ');
     const off = avail ? '' : canSend === 'available' ? WHY_OFF.no_lease : WHY_OFF[canSend] || WHY_OFF.off;
-    let g = 'open', msg = '', can = false, show = true, acts = [], what = '', loud = true, label = 'Send to Claude';
+    let g = 'open', msg = '', can = false, show = true, acts = [], what = '', loud = true, label = 'Send to Claude', one = false, cut = 0;
     if (viewOnly || !canWrite) show = false;           // the notice at the top says why; no second line here
     else if (newerRound) { g = 'waiting'; msg = 'Claude has started a newer round. Reload the page to see it.'; }
     else if (roundChanged) { g = 'waiting'; msg = 'Claude changed this round since you opened it. Reload the page to see it.'; }
     else if (sending) {
       g = 'draft'; label = 'Sending…';
       msg = sending === 'checking' ? 'Checking for changes from other devices…' : sending === 'waiting' ? 'Waiting for another tab to finish sending…'
-        : sending === 'confirming' ? 'Noting that it’s there…' : sending === 'dropping' ? 'Dropping the rest…'
+        : sending === 'confirming' ? 'Noting that it’s there…' : sending === 'dropping' ? 'Noting that the rest won’t be sent…'
         : sendTotal > 1 ? 'Sending part ' + Math.min(sendPart + 1, sendTotal) + ' of ' + sendTotal + '…' : 'Sending…';
     }
+    else if (clearing) { g = 'draft'; msg = 'Checking your answers before clearing…'; }       // why Send waits (the review of round 10)
     else if (!verified) { msg = slowLoad ? 'Your saved answers haven’t loaded yet. Send waits for them.' : 'Loading your saved answers…'; loud = false; }
     else if (rec) {
       // A send that started and isn't finished comes first. A part that may have posted is never posted again on its
-      // own: the reviewer checks Comments, then says it's there, posts it, or drops it. Once an answer in it changed
-      // here, or Claude changed a card in it, its old words never post again.
+      // own: the reviewer checks Comments, then says it's there or posts it. The bar offers only the way forward (the
+      // owner, round 8: no one would send like that); not sending the rest is a quiet link at the end of What's left.
+      // Once an answer in it changed here, or Claude changed a card in it, its old words never post again.
       const head = rec.done ? rec.done + ' of ' + rec.total + ' parts sent.' : '', moved = rec.changed ? ' ' + (rec.changed === 1 ? 'One answer has' : rec.changed + ' answers have') + ' changed since.' : '';
       g = rec.done ? 'sent' : 'waiting'; what = 'What’s left';
       if (rec.unsure) {
-        msg = (rec.done ? head + ' Couldn’t confirm part ' + (rec.k + 1) + ': check' : 'Couldn’t confirm delivery. Check') + ' Comments before trying again.';
+        msg = (rec.done ? head + ' Couldn’t confirm part ' + (rec.k + 1) + ': check' : 'Couldn’t confirm delivery. Check') + ' Comments' + (rec.stale && leases ? '.' : ' before trying again.');
         if (rec.stale) label = 'It’s there'; else { label = 'Post it'; acts.push(['bar-there', 'It’s there']); }
-        acts.push(['bar-drop', rec.done ? 'Drop the rest' : 'Drop it']);
-      } else if (rec.stale) { msg = head + (moved || (rec.moved ? ' Claude changed a card in it since.' : ' An answer in it isn’t the one it holds any more.')); label = leftNow(rec).length ? 'Send as it is now' : 'Send to Claude'; if (label !== 'Send as it is now' && why) msg = [head, why].filter(Boolean).join(' '); acts.push(['bar-drop', 'Drop the rest']); }
-      else { msg = head + ' ' + (sendErrorFor === rec.sub && sendError ? sendError : 'The rest hasn’t gone yet.'); label = 'Send the rest'; acts.push(['bar-drop', 'Drop the rest']); }
+      } else if (rec.stale) { msg = head + (moved || (rec.moved ? ' Claude changed a card in it since.' : ' An answer in it isn’t the one it holds any more.')); label = leftNow(rec).length ? 'Send as it is now' : 'Send to Claude'; if (label !== 'Send as it is now' && why) msg = [head, why].filter(Boolean).join(' '); }
+      else { msg = head + ' ' + (sendErrorFor === rec.sub && sendError ? sendError : 'The rest hasn’t gone yet.'); label = 'Send the rest'; }
       can = label === 'It’s there' ? leases : avail && label !== 'Send to Claude';
+      // Where the bar can't send what's left as it is, it says where not sending it is (D2), in words that follow on and
+      // stay short (the review of round 9): after something to do (check, choose), in the same sentence; after a
+      // statement (it changed since), as a short sentence of its own.
+      // It names the control, never an order (the review of round 10).
+      const rest = 'choose ' + (rec.done ? 'Don’t send the rest' : 'Don’t send it') + ' under What’s left.';
+      if (leases && (label === 'It’s there' || label === 'Send to Claude')) msg = rec.unsure || (why && label === 'Send to Claude') ? msg.replace(/\.$/, ', or ' + rest) : msg + ' You can ' + rest;
       if (!leases) { acts = []; msg = head ? head + ' This page can’t finish it safely: ask Claude in chat to use your saved answers.' : WHY_OFF.no_lease; }
     }
     else if (sendError) { g = 'waiting'; msg = sendError; can = avail && n > 0; what = n ? 'What goes' : ''; }
@@ -2151,35 +2313,51 @@
     else if (why) { g = 'waiting'; msg = why; loud = false; }
     else {
       const lp = lastPosted();
-      if (lp) { const rep = repliedTo(lp.f); g = rep ? 'settled' : 'sent'; msg = rep ? 'Claude replied to your ' + sentWhen(lp.t) + ' send.' : 'Sent ' + sentWhen(lp.t) + '.'; }
+      // One sentence holding a date, which may have full stops of its own ("17. Dez."): never split (one).
+      if (lp) { const rep = repliedTo(lp.f); g = rep ? 'settled' : 'sent'; one = true; msg = rep ? 'Claude replied to your ' + sentWhen(lp.t) + ' send.' : 'Sent ' + sentWhen(lp.t) + '.'; }
       else if (DATA.cards.some(c => headsOf(c.id).length)) { msg = 'Nothing new to send.'; loud = false; }
       else { msg = 'No answers yet.'; loud = false; }
     }
-    if (lagging && show) msg = (msg.match(rec && rec.unsure ? /[^.!?…]+[.!?…]$/ : /^.*?[.!?…](?=\s|$)/) || [msg])[0].trim() + ' This page couldn’t record the send yet: keep it open.';      // one thing more, never a pile (D2)
+    if (lagging && show) { const first = one ? msg : (msg.match(rec && rec.unsure ? /[^.!?…]+[.!?…]$/ : /^.*?[.!?…](?=\s|$)/) || [msg])[0].trim(); msg = first + ' This page couldn’t record the send yet: keep it open.'; cut = first.length; }      // one thing more, never a pile (D2)
     // Show and Retry stay whatever else the bar says, while a change hasn't saved (P2).
     if (unsaved.size && show && !sending) acts.push(['bar-show', 'Show'], ['bar-retry', 'Retry']);
     if (loud && msg && barSay.textContent !== msg) announce(msg);
     const old = $(':scope > svg.g', barText);
     if (!old) barText.insertAdjacentHTML('afterbegin', gl(g));
     else if (old.dataset.s !== g) { old.dataset.s = g; old.firstElementChild.setAttribute('href', '#g-' + (SHAPE[g] || 'ring')); }
-    if (barMsg.textContent !== msg) barMsg.textContent = msg;
-    if (sendWhy.textContent !== off) sendWhy.textContent = off;      // why Send can't send, read with Send (E16)
+    // Its first sentence is the headline, on a line of its own; the rest goes under it (the owner, round 6: one block
+    // read as clutter). The words are the same, spaces included, so what is said and announced doesn't change. Every
+    // message is the page's own words, with no full stop inside a sentence, except one holding a date (one); where a
+    // line is added to one, the page knows where it starts (cut).
+    if (barMsg.textContent !== msg) { const m = cut ? [msg, msg.slice(0, cut), ' ', msg.slice(cut + 1)] : one ? null : /^(.*?[.!?…])(\s+)(\S[\s\S]*)$/.exec(msg); barMsg.innerHTML = '<span class="m1">' + esc(m ? m[1] : msg) + '</span>' + (m ? '<span class="m2">' + esc(m[2] + m[3]) + '</span>' : ''); }
+    // Long words take the bar's whole width on a narrow phone, Send under them (see .sendbar[data-long]).
+    if (bar.hasAttribute('data-long') !== msg.length > 60) bar.toggleAttribute('data-long', msg.length > 60);
+    const offWhy = clearing && !sending ? msg : off;
+    if (sendWhy.textContent !== offWhy) sendWhy.textContent = offWhy;      // why Send can't send, read with Send (E16)
     sendBtn.hidden = !show; sendBtn.removeAttribute('disabled');
-    sendBtn.setAttribute('aria-disabled', String(!can || !!sending));
+    sendBtn.setAttribute('aria-disabled', String(!can || !!sending || clearing));
     if (sendLabel.textContent !== label) sendLabel.textContent = label;
     barPrimary = label === 'It’s there' ? 'there' : label === 'Send as it is now' ? 'redo' : label === 'Post it' ? 'post' : 'send';
     whatBtn.hidden = !(what && show);
-    if (what && whatBtn.textContent !== what) whatBtn.textContent = what;
+    if (what && whatLabel.textContent !== what) whatLabel.textContent = what;
     if (whatBtn.hidden) { if (!whatBox.hidden) closeWhat(); } else renderWhat();
-    const ah = show ? acts.map(([a, t]) => '<button type="button" class="what" data-act="' + a + '">' + esc(t) + '</button>').join('') : '';
+    // Each action looks like what it does (the owner, round 7): one that settles something (It's there, Retry) is
+    // outlined, with its icon; one that only looks (Show) is quiet, words and an icon on no fill. Send is the only
+    // filled button. The ones about the send come first; Retry and Show, about a change that
+    // didn't save, keep together after them (on a row of their own when both are there). Outlined first in each.
+    const btn = ([a, t]) => '<button type="button" class="act" data-tier="' + ACT_LOOK[a][0] + '" data-act="' + a + '">' + ic(ACT_LOOK[a][1]) + '<span>' + esc(t) + '</span></button>';
+    const grp = xs => (xs.length ? '<span class="grp">' + xs.sort((x, y) => ACT_LOOK[x[0]][0] - ACT_LOOK[y[0]][0]).map(btn).join('') + '</span>' : '');
+    const SAVE = ['bar-retry', 'bar-show'];
+    const ah = show ? grp(acts.filter(x => !SAVE.includes(x[0]))) + grp(acts.filter(x => SAVE.includes(x[0]))) : '';
     if (ah !== actsHtml) {
-      // An action that goes (Retry that worked, a Drop done) leaves focus on Send, never on nothing (E2).
+      // An action that goes (Retry that worked, It's there done) leaves focus on Send, never on nothing (E2).
       const f = document.activeElement && barActs.contains(document.activeElement) ? document.activeElement.dataset.act : '';
       actsHtml = ah; barActs.innerHTML = ah;
       if (f) { const b = $('[data-act="' + f + '"]', barActs); if (b) b.focus(); else if (!sendBtn.hidden) sendBtn.focus(); }
     }
     bar.hidden = !!bar.dataset.away || !DATA.cards.length || !show;
     if (!barWatch) barHeight();
+    safely(syncClear);
   };
   // The page knows how tall Send is (--bar-h): Review pads its end by that, anything scrolled to (a control the
   // keyboard reaches) stops above it, and a toast sits above it, so Send never covers a decision. Measured again
@@ -2207,7 +2385,9 @@
     if (whatBox.hidden) return;
     const rec = recovering();
     let html = '';
-    if (rec) html = whatItems(rec.left.map(([cid, e]) => [cid, e, nowOf(cid, e)])) + '<p>' + (rec.total - rec.done) + ' of ' + plural(rec.total, 'part') + ' still to go.</p>';
+    // Under what's left, not sending it: a quiet link, out of the bar's way (the owner, round 8). It posts nothing.
+    if (rec) html = whatItems(rec.left.map(([cid, e]) => [cid, e, nowOf(cid, e)])) + '<p>' + (rec.total - rec.done) + ' of ' + plural(rec.total, 'part') + ' still to go.</p>'
+      + (leases && !sending ? '<p class="drop-rest"><button type="button" data-act="drop-rest">' + (rec.done ? 'Don’t send the rest' : 'Don’t send it') + '</button></p>' : '');
     else {
       const list = outgoing().map(k => [itemsById.get(k).id, entryFor(k)]); if (!list.length) return closeWhat();
       const parts = messages(list, nextSub).length;
@@ -2215,9 +2395,10 @@
     }
     if (html === whatHtml) return;
     // Drawn again in place: a link in it that had focus keeps it (E2).
-    const fa = document.activeElement && whatBox.contains(document.activeElement) ? document.activeElement.getAttribute('href') : null;
+    const ae = document.activeElement && whatBox.contains(document.activeElement) ? document.activeElement : null, fa = ae && ae.getAttribute('href'), fd = !!ae && ae.dataset.act === 'drop-rest';
     whatHtml = html; whatBox.innerHTML = html;
-    if (fa) ($('a[href="' + CSS.escape(fa) + '"]', whatBox) || whatBtn).focus({ preventScroll: true });      // its card left the list: back to the button
+    if (fa) ($('a[href="' + CSS.escape(fa) + '"]', whatBox) || whatBtn).focus({ preventScroll: true });
+    else if (fd) ($('[data-act="drop-rest"]', whatBox) || whatBtn).focus({ preventScroll: true });      // its card left the list: back to the button
   };
   const openWhat = () => { whatBox.hidden = false; whatBtn.setAttribute('aria-expanded', 'true'); whatHtml = ''; renderWhat(); whatHeight(); };
   const closeWhat = () => { const had = whatBox.contains(document.activeElement); whatBox.hidden = true; whatBtn.setAttribute('aria-expanded', 'false'); whatHeight(); if (had) (whatBtn.hidden ? sendBtn : whatBtn).focus({ preventScroll: true }); };
@@ -2232,10 +2413,26 @@
     const j = i + (ev.shiftKey ? -1 : 1); if (j < 0 || j >= order.length) return;
     ev.preventDefault(); order[j].focus();
   });
+  // A card above may fold while the page glides to a decision (an answered card folds once the reviewer moves on): when
+  // that glide ends, the decision's top lands where it should all the same. Only that glide: the reviewer's own wheel,
+  // touch, key or click, a newer goTo, or three seconds disarm it, so it never moves the page once they take over; and a
+  // click on the decision already in place, with nothing gliding, arms nothing (a scrollbar drag fires none of those).
+  let unland = () => {}, scrolledAt = 0;
+  addEventListener('scroll', () => { scrolledAt = performance.now(); }, { passive: true });
   const goTo = key => {
-    closeWhat(); const el = document.getElementById('item-' + key); if (!el) return;
+    unland(); closeWhat(); const el = document.getElementById('item-' + key); if (!el) return;
     if (el.hasAttribute('data-folded')) unfold(el);
-    el.scrollIntoView({ block: 'start', behavior: reduce.matches ? 'auto' : 'smooth' }); $('.dec-body h2', el)?.focus({ preventScroll: true });
+    const smooth = !reduce.matches, off = () => el.getBoundingClientRect().top - (parseFloat(getComputedStyle(el).scrollMarginTop) || 0) - (parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0);   // where scrollIntoView puts its top
+    const still = Math.abs(off()) <= 1 && performance.now() - scrolledAt > 150;
+    el.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' }); $('.dec-body h2', el)?.focus({ preventScroll: true });
+    if (!smooth || still) return;
+    const USER = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
+    let timer = 0;
+    const stop = () => { clearTimeout(timer); removeEventListener('scrollend', land); USER.forEach(t => removeEventListener(t, stop, true)); unland = () => {}; };
+    const land = () => { stop(); const o = off(); if (Math.abs(o) > 1 && Math.abs(o) < 160) el.scrollIntoView({ block: 'start' }); };
+    if ('onscrollend' in window) { addEventListener('scrollend', land); timer = setTimeout(stop, 3000); } else timer = setTimeout(land, 900);
+    USER.forEach(t => addEventListener(t, stop, { capture: true, passive: true }));
+    unland = stop;
   };
   // ---------- one send ----------
   // A part Comments took is noted on this device (its confirmation, as it will be written) until the db holds it: a
@@ -2360,7 +2557,7 @@
       safely(() => afterLoad(joinDocs(docs, tick), false));
       const rec = docs.find(d => String(d.id) === PRE + sub);
       if (!rec) return halt('Couldn’t read this send back, so ' + rests() + '. Try again.', sub);
-      if (asKept(rec.data) !== f.raw) return halt('The record of this send isn’t what this page wrote, so ' + rests() + '. Drop the rest, then send again.', sub);
+      if (asKept(rec.data) !== f.raw) return halt('The record of this send isn’t what this page wrote, so ' + rests() + '. Under What’s left, choose Don’t send the rest, then send again.', sub);
       if (f.drop) return;
       if (confirmed(f, i)) { sendPart = doneOf(f); continue; }
       if (uncertain(f, i) && o.repost !== i) return;
@@ -2485,8 +2682,8 @@
     } catch (e) { oddStop(e); }
     finally { letGo(lease); sending = ''; renderBar(); renderSummary(); syncFolds(); DATA.cards.forEach(c => safely(() => syncVNote(c.key))); checkSend(); }
   };
-  // Drop the rest, and It's there: under the lease, from the send's records read fresh. A part confirmed meanwhile is
-  // never dropped (a drop covers only parts without a confirmation); It's there confirms the part the reviewer found.
+  // Don't send the rest (a drop), and It's there: under the lease, from the send's records read fresh. A part confirmed
+  // meanwhile is never dropped (a drop covers only parts without a confirmation); It's there confirms the part found.
   const settleSend = async how => {
     const rec = recovering(); if (!rec || sending || (how === 'there' && !rec.unsure)) return;
     const back = !document.activeElement || document.activeElement === document.body || bar.contains(document.activeElement);
@@ -2494,20 +2691,20 @@
     let lease = '', msg = '', did = false;
     try {
       lease = await takeLease();
-      if (lease !== 'held') { msg = how === 'drop' ? 'Couldn’t drop it yet. Try again.' : 'Couldn’t note that yet. Try again.'; return; }
+      if (lease !== 'held') { msg = 'Couldn’t note that yet. Try again.'; return; }
       sending = how === 'drop' ? 'dropping' : 'confirming'; renderBar();
       try { (await within(store.roundAnswers(ROUND.id, true), 8000)).forEach(d => takeDoc(d.id, d.data)); }
-      catch (e) { msg = how === 'drop' ? 'Couldn’t drop it yet. Try again.' : 'Couldn’t note that yet. Try again.'; return; }
+      catch (e) { msg = 'Couldn’t note that yet. Try again.'; return; }
       const f = fam.get(rec.sub), visit = newVisit();
       if (firstLeft(f) < 0) { msg = 'That send had already gone in full.'; return; }
       if (f.drop) return;
       if (how === 'drop') {
         const d = { kind: 'drop', v: 3, round: ROUND.id, send: rec.sub, by: visit, at: Date.now() };
-        try { await within(store.put(PRE + rec.sub + '.drop', d), 8000); } catch (e) { msg = 'Couldn’t drop it yet. Try again.'; return; }
+        try { await within(store.put(PRE + rec.sub + '.drop', d), 8000); } catch (e) { msg = 'Couldn’t note that yet. Try again.'; return; }
         takeDoc(PRE + rec.sub + '.drop', d); did = true;
         // Ready only where nothing in it is held back; the bar says what waits (D1).
         const free = Object.keys(f.rec.entries).every(cid => !byId.has(cid) || !heldOf(byId.get(cid).key)) && outgoing().length > 0;
-        msg = (doneOf(f) ? 'Dropped the rest of that send.' : 'Dropped that send.') + (free ? ' Your answers as they are now are ready to send.' : '');
+        msg = (doneOf(f) ? 'The rest won’t be sent.' : 'Those answers won’t be sent.') + (free ? ' Your answers as they are now are ready to send.' : '');
       } else {
         if (confirmed(f, rec.k)) return;
         const id = PRE + rec.sub + '.' + rec.k + '.ok.' + visit, ok = { kind: 'ok', v: 3, round: ROUND.id, send: rec.sub, part: rec.k, by: visit, at: Date.now(), thread: null, reviewer: true };
@@ -2523,7 +2720,7 @@
     return did;
   };
   sendBtn.addEventListener('click', () => {
-    if (sending || sendBtn.getAttribute('aria-disabled') === 'true') return;
+    if (sending || clearing || sendBtn.getAttribute('aria-disabled') === 'true') return;
     const rec = recovering();
     if (rec && barPrimary === 'there') return settleSend('there');
     if (!toClaude.on()) return;
@@ -2698,14 +2895,16 @@
     const r = val / usual; return r > 2 ? ['very', 'Far above usual'] : r > 1.3 ? ['high', 'Above usual'] : null;
   };
   const lvHtml = lv => (lv ? '<span class="lv" data-l="' + lv[0] + '">' + ICON.up + esc(lv[1]) + '</span>' : '');
-  const pct = (v, max) => (max > 0 ? Math.max(1.5, Math.min(100, v / max * 100)).toFixed(1) : '0');
 
   // ---------- work: who is on what, where it stands, and what it took ----------
   const STATUS = { stuck: 'Stuck', waiting: 'Needs you', working: 'In progress', review: 'Being checked', done: 'Done', dropped: 'Dropped' };
   const GROUPS = ['waiting', 'stuck', 'working', 'review'];
-  const KIND = { main: 'Main session', session: 'Side session', subagent: 'Helper agent', person: 'Person' };
+  // Each status is said on a label tinted by what it means, as the header's chips are (the owner, 17 Dec).
+  const GROUP_TONE = { waiting: 'warn', stuck: 'bad', working: 'info', review: 'merged', done: 'good', dropped: 'neutral' };
+  const KIND = { main: 'Main session', session: 'Separate session', subagent: 'Helper agent', person: 'Person' };
   const KIND_ICON = { main: 'terminal', session: 'window', subagent: 'bot', person: 'user' };
-  const DAY = 864e5, FOLDED_SHOWN = 8;
+  // Finished or dropped work shows in full for a week, then folds to one row (the owner asked for its details, round 4).
+  const DAY = 864e5, WEEK = 7 * DAY, FOLDED_SHOWN = 8;
   let progressRec = DATA.progress || { work: [], rounds: [] }, progressLive = false;
   const builtRec = progressRec;      // Claude's record as this page was built with it
   const workItems = () => (progressRec.work || []).filter(x => x && typeof x === 'object' && x.id);
@@ -2757,8 +2956,61 @@
     }
     return out;
   };
-  // Claude's "next", with its label inside the first paragraph (or above a list).
-  const nextHtml = t => { const h = md(t); return h.startsWith('<p>') ? '<p><b>Next:</b> ' + h.slice(3) : '<p><b>Next:</b></p>' + h; };
+  // The words of a part the page drew, without its icons or what only a screen reader hears (read, never run: DOMParser).
+  const plainOf = h => { if (!h) return ''; const d = new DOMParser().parseFromString(h, 'text/html').body; d.querySelectorAll('svg, .vh').forEach(e => e.remove()); return d.textContent.replace(/\s+/g, ' ').trim(); };
+  // Sentence case for what the page shows as a value, and for Claude's words in Work (the owner, round 9: a Where row
+  // read "this Mac"): only a first word that is a plain word, all small letters (one letter only for "a" and "i") and
+  // followed by a space, a comma, ". " or ": " or the end, gets its capital. A word joined to . : / _ - or a digit (a
+  // file, a link, a version), one followed by a flag or a path (a command), and the commands, branches and hosts named
+  // here (never a plain English word) stay as written; when unsure, as written.
+  const KEEP_LOWER = new Set(('px npm pnpm npx yarn pip uv git gh cmake pytest tox vitest deno python3 cargo rustc xcodebuild xcrun gradle mvn dotnet rspec '
+    + 'bash zsh wget ssh kubectl terraform tsc webpack eslint ruff main localhost http https www').split(' '));
+  const capital = t => {
+    const s = String(t ?? ''), m = /^(\p{Ll}+)(?=$|[ ,;!?)]|[.:](?:\s|$))/u.exec(s);
+    if (!m || (m[1].length === 1 && !/^[ai]$/.test(m[1])) || KEEP_LOWER.has(m[1])) return s;
+    const next = (/^\S+ +(\S+)/.exec(s) || [])[1] || '';
+    return /^[-/~.]/.test(next) ? s : s.charAt(0).toUpperCase() + s.slice(1);
+  };
+  // Claude's words in Work, easy to scan (the owner, round 9: "big blocks of mashed up text"). Words that start as a list
+  // or are written in lines keep them. Steps numbered in the line ("Steps: 1. … 2. …") become a numbered list. A run-on
+  // paragraph (three sentences or more, or two past 160 characters), or one sentence of three or more clauses joined by
+  // semicolons, shows its first sentence as a lead and each one after it as a row of its own; clauses read as clauses,
+  // with no full stop on any. The words are Claude's, unchanged but for a capital where a clause now starts a row. Code,
+  // bold, links and abbreviations (e.g., Fig., Mr., No. and any short capitalised word) are never split, nor text with
+  // an unclosed ** or `.
+  const SPLIT_KEEP = /`[^`]*`|\*\*[^*]*?\*\*|\*[^*\s][^*]*?\*|(?<![\p{L}\d])_[^_\s][^_]*?_(?![\p{L}\d])|~~[^~]*?~~|\[[^\]]*\]\([^)]*\)|https?:\/\/\S+/gu;
+  const ABBR = /\b(?:e\.g|i\.e|etc|vs|cf|approx|incl|fig|figs|no|nos|vol|pp?|ch|sec|eq|ref|mr|mrs|ms|dr|st|jr|sr)\.$/i, SHORT_CAP = /(?:^|[\s(“"])\p{Lu}\p{Ll}{0,2}\.$/u;
+  const hide = t => { const keep = []; return [t.replace(SPLIT_KEEP, m => '\u0001' + (keep.push(m) - 1) + '\u0002'), x => x.replace(/\u0001(\d+)\u0002/g, (_, i) => keep[+i])]; };
+  const sentencesOf = s => {
+    const out = [], re = /[.!?…]["”’)]*\s+(?=["“‘(\u0001]*[\p{Lu}\d\u0001])/gu; let from = 0, m;
+    while ((m = re.exec(s))) { const end = m.index + m[0].trimEnd().length, head = s.slice(from, end); if (ABBR.test(head) || SHORT_CAP.test(head)) continue; out.push(head); from = m.index + m[0].length; }
+    out.push(s.slice(from));
+    return out.map(x => x.trim()).filter(Boolean);
+  };
+  const rowsHtml = (lead, rows, tag) => (lead ? '<p class="w-lead">' + mdLine(lead) + '</p>' : '') + '<' + tag + ' class="w-pts">' + rows.map(x => '<li>' + mdLine(x) + '</li>').join('') + '</' + tag + '>';
+  const points = t => {
+    const s = capital(String(t ?? '').trim());
+    if (!s || /\n/.test(s) || /^\s*(?:[-*•]|\d{1,4}[.)])\s/.test(s)) return md(s);
+    const [h, back] = hide(s);
+    if (/[*`]|~~/.test(h)) return md(s);      // an unclosed mark: never split inside it
+    // Steps numbered in the line ("Steps: 1. … 2. …"): only when what leads them is nothing or ends in a colon, they count
+    // from 1, and each number starts a step, after the last one's full stop (never "was 1." or "Step 1."). A number like
+    // that anywhere else leaves the words as written: when unsure, nothing is split and nothing dropped.
+    if (/(?:^|\s)\d{1,2}[.)]\s/.test(h)) {
+      const st = h.split(/\s+(?=\d{1,2}[.)]\s)/), lead0 = /^\d{1,2}[.)]\s/.test(st[0]) ? '' : st.shift();
+      const ok = st.length >= 2 && (!lead0 || /:$/.test(lead0)) && st.every((x, i) => new RegExp('^' + (i + 1) + '[.)]\\s').test(x) && (i === st.length - 1 || /[.!?;]$/.test(x)));
+      return ok ? rowsHtml(back(lead0 || ''), st.map(x => back(x.replace(/^\d{1,2}[.)]\s+/, ''))), 'ol') : md(s);
+    }
+    let parts = sentencesOf(h);
+    if (parts.length === 1) { const cl = h.split(/;\s+/); if (cl.length >= 3) parts = cl.map((c, i) => { c = i === cl.length - 1 && !ABBR.test(c) && !SHORT_CAP.test(c) && !/(?:^|\s)(?:\p{L}\.){2,}$/u.test(c) ? c.replace(/\.$/, '') : c; return i ? capital(c) : c; }); }
+    if (parts.length < 2 || (parts.length === 2 && s.length <= 160)) return md(s);
+    return rowsHtml(back(parts[0]), parts.slice(1).map(back), 'ul');
+  };
+  // A task's own words as rows (the owner, round 4): an icon on the gutter, a small label, then Claude's words.
+  // Where it stands is a band (the owner's idea, picked in round 7): its icon and label on one solid strip in its status's
+  // colour, its words under it from the same edge.
+  const wRow = (cls, icon, label, html, tone) => '<div class="w-row ' + cls + '"' + (tone ? ' data-tone="' + tone + '"' : '') + '>' + (cls === 'w-note' ? '<p class="w-lbl band">' + ic(icon) + '<span>' + label + '</span></p><div class="md">' + html + '</div>'
+    : ic(icon) + '<div class="w-c"><p class="w-lbl">' + label + '</p><div class="md">' + html + '</div></div>') + '</div>';
   // Lines added and removed: two columns of tabular figures, each right-aligned; a zero is grey.
   const addDel = (a, d) => '<span class="add' + (a ? '' : ' z') + '">+' + (a ?? '·') + '</span><span class="del' + (d ? '' : ' z') + '">−' + (d ?? '·') + '</span>';
   // A path cut in its middle when it must be: the folders give way first, the file's own name stays whole.
@@ -2783,19 +3035,26 @@
     const unchecked = (x.status === 'review' || done) && !(ck && num(ck.run)), mark = workMark(x);
     const glyph = gl(done && unchecked ? 'unchecked' : STATUS[x.status] ? x.status : 'open');
     const notChecked = unchecked ? chip(gl('unchecked'), 'Not checked', 'warn', 'unchecked') : '';
-    if (over && upd && Date.now() - upd > DAY && !openWork.has(x.id)) {
-      // Finished or dropped more than a day ago: folded to one row, opened on request.
+    // When it finished (or was dropped): `ended`, kept through later edits. A record without it says only when it was last
+    // updated, never "Finished" on the time of an edit.
+    const end = over ? when(x.ended) : null, fin = end || upd;
+    if (over && fin && Date.now() - fin > WEEK && !openWork.has(x.id)) {
+      // Finished or dropped more than a week ago: folded to one row that says when, by date and time, and who did it and
+      // where it went, in plain words (a button holds no links); opened on request, it shows everything.
+      const brief = [KIND[who.kind], x.model ? prettyModel(x.model) : '', plainOf(placeOf(g)), ck && num(ck.run) ? ((num(ck.passed) || 0) >= ck.run ? 'All ' + ck.run + ' checks passed' : (num(ck.passed) || 0) + ' of ' + ck.run + ' checks passed') : ''].filter(Boolean);
       return '<li class="w" id="w-' + hash(x.id) + '" data-id="' + esc(x.id) + '" data-status="' + x.status + '" data-folded><button type="button" class="w-fold" data-act="work-open" aria-expanded="false" aria-controls="w-' + hash(x.id) + '">' + glyph
-        + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title">' + esc(x.title) + '</span>' + mark + '</span><span class="w-when">' + esc(STATUS[x.status] + ' ' + ago(upd)) + notChecked + '</span></span>' + ICON.chev + '</button></li>';
+        + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title">' + esc(x.title) + '</span>' + mark + '</span><span class="w-when">' + esc(end ? (done ? 'Finished ' : 'Dropped ') + stamp(end) : STATUS[x.status] + ' · updated ' + stamp(upd)) + notChecked + '</span>'
+        + (brief.length ? '<span class="w-fold-m">' + brief.map(esc).join(' · ') + '</span>' : '') + '</span>' + ICON.chev + '</button></li>';
     }
     const meta = [KIND[who.kind] ? '<span>' + ic(KIND_ICON[who.kind]) + esc(KIND[who.kind]) + '</span>' : '', x.model ? '<span>' + ic('cpu') + esc(prettyModel(x.model)) + '</span>' : '', gitPart(g), placeOf(g), closedPr(g)].filter(Boolean);
     const chips = [];
     const stale = x.checksStale === true;
     if (ck && num(ck.run)) {
       const passed = num(ck.passed) || 0, allPassed = passed >= ck.run;
+      // In words (the owner, round 6: "64/64" didn't say what it counted).
+      const of_ = ' of ' + ck.run + (ck.run === 1 ? ' check ' : ' checks ');
       chips.push(stale && allPassed ? chip(ic('clock'), 'Checked at ' + esc(String(ck.rev || 'an earlier revision')) + '; branch has moved on', 'warn', 'checks stale')
-        : allPassed ? chip(ic('check'), passed + '/' + ck.run + '<span class="vh"> checks passed</span>', 'good', 'checks')
-        : chip(ic('x'), (ck.run - passed) + ' failed<span class="vh">: ' + passed + ' of ' + ck.run + ' checks passed</span>', 'bad', 'checks'));
+        : allPassed ? chip(ic('check'), ck.run + of_ + 'passed', 'good', 'checks') : chip(ic('x'), (ck.run - passed) + of_ + 'failed', 'bad', 'checks'));
     }
     const fd = x.findings && typeof x.findings === 'object' ? x.findings : null;
     const fixed = fd ? num(fd.fixed) || 0 : 0, open = fd && num(fd.found) ? fd.found - fixed : 0;
@@ -2807,27 +3066,33 @@
     // Details: Linear's property rows, a label with its icon, then the value.
     const props = [];
     if (who.name) props.push([KIND_ICON[who.kind] || 'user', 'Agent', '<code>' + esc(who.name) + '</code>']);
-    if (x.model || x.effort) props.push(['cpu', 'Model', esc([prettyModel(x.model), x.effort ? x.effort + ' effort' : ''].filter(Boolean).join(', '))]);
+    if (x.model || x.effort) props.push(['cpu', 'Model', esc(capital([prettyModel(x.model), x.effort ? x.effort + ' effort' : ''].filter(Boolean).join(', ')))]);
     if (g.branch) props.push(['branch', 'Branch', '<code>' + esc(g.branch) + '</code>']);
     const facts = gitFacts(g);
-    if (facts.length) props.push(['commit', 'Git', facts.map(([t, h]) => '<span class="ln"' + (t ? ' data-tone="' + t + '"' : '') + '>' + h + '</span>').join('')]);
+    // Each fact on a line in the ink; the row's icon takes the worst of their colours (the design review, round 7).
+    const gitTone = ['bad', 'warn'].find(t => facts.some(f => f[0] === t)) || (facts.find(f => f[0]) || [''])[0];
+    if (facts.length) props.push(['commit', 'Git', facts.map(([t, h]) => '<span class="ln"' + (t ? ' data-tone="' + t + '"' : '') + '>' + h + '</span>').join(''), gitTone]);
     if (ch && num(ch.files)) {
       const text = esc(plural(ch.files, 'file')) + ' ' + addDel(num(ch.added) || 0, num(ch.removed) || 0);
       props.push(['file', 'Changes', https(ch.url) ? '<a href="' + esc(ch.url) + '" target="_blank" rel="noopener" title="All the changes, in a new tab">' + text + ICON.out + '</a>' : text]);
     }
     if (ck && num(ck.run)) {
-      const ok = (num(ck.passed) || 0) >= ck.run, ran = when(ck.at);
-      const about = [ck.what && 'What ran: ' + ck.what, ck.where && 'Where: ' + ck.where,
-        stale ? 'Checked at ' + String(ck.rev || 'an earlier revision') + '; branch has moved on' : ck.rev && 'Revision ' + ck.rev,
-        ran && 'Ran ' + ago(ran), ck.skipped && 'Not covered: ' + ck.skipped].filter(x => typeof x === 'string');
-      props.push([ok ? 'check' : 'x', 'Checks', '<span class="ln">' + esc(ok ? 'All ' + ck.run + ' checks passed' : (num(ck.passed) || 0) + ' of ' + ck.run + ' checks passed') + '</span>'
-        + about.map(t => '<span class="ln">' + esc(t) + '</span>').join('') + (https(ck.url) ? '<span class="ln"><a href="' + esc(ck.url) + '" target="_blank" rel="noopener">The evidence' + ICON.out + '</a></span>' : ''), ok && !stale ? 'good' : ok ? 'warn' : 'bad']);
+      // The result, then one row for each fact about the run, each with its icon (the owner, round 4: never one block). A run
+      // at an older commit than the branch head says so on its Revision row, and its result is amber, never green.
+      const passed = num(ck.passed) || 0, ok = passed >= ck.run, ran = when(ck.at), str = (v, as) => (typeof v === 'string' && v.trim() ? esc(as ? v.trim() : capital(v.trim())) : '');
+      const rows = [['flask', 'Suite', str(ck.what, true)],      // a suite is often a command: never touched
+         ['laptop', 'Where', str(ck.where)], stale ? ['clock', 'Revision', 'Checked at <code>' + esc(String(ck.rev || 'an earlier revision')) + '</code>; branch has moved on'] : ['commit', 'Revision', str(ck.rev) && '<code>' + esc(ck.rev) + '</code>'], ['clock', 'Ran', ran ? esc(whenLong(ran)) : ''],
+        ['dashed', 'Not covered', str(ck.skipped)], ['out', 'Evidence', https(ck.url) ? '<a href="' + esc(ck.url) + '" target="_blank" rel="noopener">Open' + ICON.out + '</a>' : '']].filter(r => r[2]);
+      props.push([ok ? 'check' : 'x', 'Checks', '<p class="ck-head" data-tone="' + (ok && !stale ? 'good' : ok ? 'warn' : 'bad') + '">' + esc(ok ? 'All ' + ck.run + ' checks passed' : passed + ' of ' + ck.run + ' checks passed') + (ok ? '' : '<span class="ck-fail"> · ' + (ck.run - passed) + ' failed</span>') + '</p>'
+        + (rows.length ? '<ul class="ck">' + rows.map(([i, k, v]) => '<li><span class="ck-k">' + ic(i) + k + '</span><span class="ck-v">' + v + '</span></li>').join('') + '</ul>' : ''), ok && !stale ? 'good' : ok ? 'warn' : 'bad']);
     }
     const ev = x.evidence && typeof x.evidence === 'object' ? EVIDENCE[x.evidence.state] : null;
     if (ev) props.push([ev[0], 'Evidence', esc(ev[1]) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : ''), ev[2]]);
     if (fd && num(fd.found)) props.push(['scan', 'Review', esc(fd.found + ' found, ' + fixed + ' fixed'), open > 0 ? 'warn' : '']);
-    if (tok) props.push(['coins', 'Tokens', esc(fmtTok(tok)) + lvHtml(tokLv)]);
+    if (tok) props.push(['coins', 'Tokens', esc(fmtTok(tok)) + lvHtml(tokLv), tokLv ? (tokLv[0] === 'very' ? 'bad' : 'warn') : '']);
     if (ctx !== null && !over) props.push(['memory', 'Memory', esc(Math.round(ctx) + '% full'), ctx >= 90 ? 'bad' : ctx >= 70 ? 'warn' : '']);
+    if (end) props.push(['clock', done ? 'Finished' : 'Dropped', esc(whenLong(end))]);
+    if (upd && (!end || Math.abs(upd - end) > 60e3)) props.push(['clock', 'Updated', esc(whenLong(upd))]);
     const files = ch && Array.isArray(ch.list) ? ch.list.filter(f => f && typeof f.path === 'string') : [];
     const inner = (props.length ? '<ul class="facts">' + props.map(([i, k, v, t]) => '<li' + (t ? ' data-tone="' + t + '"' : '') + '><span class="k">' + ic(i) + k + '</span><span class="v">' + v + '</span></li>').join('') + '</ul>' : '')
       + codeLinks(x.code)
@@ -2836,17 +3101,17 @@
           + '<span class="n">' + addDel(num(f.added), num(f.removed)) + '</span></li>').join('')
         + ((num(ch.files) || 0) > files.length ? '<li class="more">' + plural(ch.files - files.length, 'more file') + '</li>' : '') + '</ul></details>' : '');
     const chipRow = chips.filter(Boolean);
-    const body = (x.summary ? '<div class="w-sum md">' + md(x.summary) + '</div>' : '') + (x.status === 'dropped' && x.reason ? '<div class="w-note md">' + md(x.reason) + '</div>' : '') + (x.note ? '<div class="w-note md">' + md(x.note) + '</div>' : '')
-      + (x.next ? '<div class="w-next">' + ic('next') + '<div class="md">' + nextHtml(x.next) + '</div></div>' : '');
+    const body = (x.summary ? wRow('w-sum', 'file', 'Summary', points(x.summary)) : '') + (x.status === 'dropped' && x.reason ? wRow('w-note', 'x', 'Why it stopped', points(x.reason), 'neutral') : '')
+      + (x.note ? wRow('w-note', 'note', 'Where it stands', points(x.note), GROUP_TONE[x.status] || 'neutral') : '') + (x.next ? wRow('w-next', 'next', 'Next', md(capital(x.next))) : '');
     // Before and after stand side by side at one size; a film shows its poster and loads only when opened.
     const sw = showOf(x), last = sw && sw.options[sw.options.length - 1];
     const shown = sw ? '<div class="w-show" role="group" aria-label="' + esc(sw.options.map(o => o.label).join(' and ')) + '" style="--ar:' + last.w + '/' + last.h + ';--arn:' + (last.w / last.h).toFixed(3) + '">'
       + sw.options.map(o => '<figure><button type="button" class="media" data-act="open-work" data-opt="' + o.id + '" aria-label="Open ' + o.id + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(num(o.dur) || 0) + ')' : '') + '">'
         + '<span class="wait">Loading picture…</span><img loading="lazy" decoding="async" src="' + esc(o.type === 'video' ? o.poster : o.src) + '" alt="">'
         + (o.type === 'video' ? '<span class="dur">' + ICON.play + fmtDur(num(o.dur) || 0) + '</span>' : '') + '</button><figcaption class="cap">' + o.label + '</figcaption></figure>').join('') + '</div>' : '';
-    const worked = min ? esc('Worked ' + fmtMin(min)) : '', h = hash(x.id), reopen = over && upd && Date.now() - upd > DAY;
+    const worked = min ? esc('Worked ' + fmtMin(min)) : '', h = hash(x.id), reopen = over && fin && Date.now() - fin > WEEK;
     return '<li class="w" id="w-' + h + '" data-id="' + esc(x.id) + '" data-status="' + esc(x.status) + '">'
-      + '<div class="w-top">' + glyph + '<p class="w-title" id="wt-' + h + '">' + esc(x.title) + mark + '</p>' + (upd ? '<span class="w-age"><span class="vh">Updated </span>' + esc(ago(upd)) + '</span>' : '') + '</div>'
+      + '<div class="w-top">' + glyph + '<p class="w-title" id="wt-' + h + '">' + esc(x.title) + mark + '</p>' + (upd ? '<span class="w-age"><span class="vh">Updated </span>' + esc(whenShort(upd)) + '</span>' : '') + '</div>'
       + (reopen ? foldUp('work-close', 'w-' + h, 'wt-' + h, true) : '')
       + (meta.length ? '<p class="w-meta">' + meta.join('') + '</p>' : '')
       + (chipRow.length ? '<div class="w-chips">' + chipRow.join('') + '</div>' : '')
@@ -2859,26 +3124,26 @@
   };
   const renderWork = () => {
     const rec = progressRec, b = rec.budgets || {}, items = workItems();
-    const byTime = (p, q) => (when(q.updated) || 0) - (when(p.updated) || 0);
+    const byTime = (p, q) => (when(q.ended) || when(q.updated) || 0) - (when(p.ended) || when(p.updated) || 0);   // finished work by when it finished
     const toks = items.map(x => num(x.tokens)), mins = items.map(x => num(x.minutes));
     const ref = { usualTok: median(toks), usualMin: median(mins) };
     let html = '';
     for (const k of GROUPS) {
       const list = items.filter(x => x.status === k).sort(byTime);
-      if (list.length) html += '<section class="group" data-group="' + k + '"><h2>' + gl(k) + esc(STATUS[k]) + ' <span class="n">' + list.length + '</span></h2><ol class="rows">' + list.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
+      if (list.length) html += '<section class="group" data-group="' + k + '"><h2>' + gl(k) + '<span class="st-lbl" data-tone="' + GROUP_TONE[k] + '">' + esc(STATUS[k]) + '</span> <span class="n">' + list.length + '</span></h2><ol class="rows">' + list.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
     }
-    // Done: the last day's work in full; older work folds to one row each (the first few shown), in the same order.
+    // Done: the last week's work in full; older work folds to one row each (the first few shown), in the same order.
     const done = items.filter(x => x.status === 'done').sort(byTime);
-    const old = x => { const t = when(x.updated); return !!t && Date.now() - t > DAY && !openWork.has(x.id); };
+    const old = x => { const t = when(x.ended) || when(x.updated); return !!t && Date.now() - t > WEEK && !openWork.has(x.id); };
     let folded = 0;
     const rows = done.map(x => (old(x) && ++folded > FOLDED_SHOWN && !doneOpen ? '' : workRow(x, ref, b))).join('');
-    if (done.length) html += '<section class="group" data-group="done"><h2>' + gl('done') + 'Done <span class="n">' + done.length + '</span></h2>'
+    if (done.length) html += '<section class="group" data-group="done"><h2>' + gl('done') + '<span class="st-lbl" data-tone="good">Done</span> <span class="n">' + done.length + '</span></h2>'
       + '<ol class="rows">' + rows + '</ol>'
       + (folded > FOLDED_SHOWN ? '<button type="button" class="btn ghost small toggle" data-act="done-toggle" aria-expanded="' + doneOpen + '">' + ic('down', doneOpen ? 'flip' : '') + (doneOpen ? 'Show fewer' : 'Show ' + (folded - FOLDED_SHOWN) + ' more') + '</button>' : '') + '</section>';
     // Dropped: stopped for good, kept with the reason, so what was tried isn't tried again.
     const dropped = items.filter(x => x.status === 'dropped').sort(byTime);
-    if (dropped.length) html += '<section class="group" data-group="dropped"><h2>' + gl('dropped') + 'Dropped <span class="n">' + dropped.length + '</span></h2><ol class="rows">' + dropped.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
-    if (!items.length) html += '<p class="empty">No tasks recorded yet.</p>';
+    if (dropped.length) html += '<section class="group" data-group="dropped"><h2>' + gl('dropped') + '<span class="st-lbl" data-tone="neutral">Dropped</span> <span class="n">' + dropped.length + '</span></h2><ol class="rows">' + dropped.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
+    if (!items.length) html += '<div class="empty"><h2>No tasks recorded yet</h2><p>When Claude starts a piece of work, it shows here with where it stands.</p></div>';
     // The live record has room for so many pieces: what it leaves out is said, never silently cut.
     const all = totalOf('work', items.length);
     if (all > items.length) html += '<p class="note-line">Showing ' + items.length + ' of ' + all + ' pieces of work: what isn’t finished, then the latest finished.</p>';
@@ -2892,193 +3157,11 @@
     if (same) same.focus({ preventScroll: true });
   };
 
-  // ---------- insights: the numbers, each with a sentence ----------
-  // Each figure is a row: its icon on the column, its name and a line under it on the gutter, a bar where a share
-  // helps, and the value: one right edge, tabular figures, coloured by what it means, never on a chip.
-  const statL = (label, small) => '<div class="stat-l"><b>' + esc(label) + '</b>' + (small ? '<small>' + small + '</small>' : '') + '</div>';
-  const statBar = (label, sub, val, max, valText, lv, mark, icon, stale) => '<li class="stat has-bar">' + (icon || '') + statL(label, sub || lv ? esc(sub) + (sub && lv ? ' ' : '') + lvHtml(lv) : '')
-    + '<div class="bar" aria-hidden="true"' + (stale ? ' data-stale' : '') + '><i' + (lv ? ' data-l="' + lv[0] + '"' : '') + ' style="width:' + pct(val, max) + '%"></i>' + (mark !== null && mark !== undefined ? '<b style="left:' + mark.toFixed(1) + '%"></b>' : '') + '</div>'
-    + '<span class="stat-v"' + (stale ? ' data-stale' : '') + '>' + esc(valText) + '</span></li>';
-  const statText = (label, sub, valText, tone, icon) => '<li class="stat">' + (icon || '') + statL(label, sub ? esc(sub) : '')
-    + '<span class="stat-v"' + (tone ? ' data-tone="' + tone + '"' : '') + '>' + esc(valText) + '</span></li>';
-  const section = (key, title, say, rows, after, h = 'h2', icon = '', extra = '') => '<section class="sec" data-k="' + key + '"><' + h + '>' + (icon ? ic(icon) : '') + '<span>' + esc(title) + '</span>' + extra + '</' + h + '>' + (say ? '<p class="say">' + esc(say) + '</p>' : '')
-    + (rows.length ? '<ul class="stats">' + rows.join('') + '</ul>' : '') + (after ? '<p class="note-line">' + after + '</p>' : '') + '</section>';
-  // A sparkline of the recent rounds, oldest to newest, the newest marked: the usual as a dashed line, the area under
-  // the line a fine still dot pattern. Only with three rounds or more that have a figure. It takes its colour from where
-  // it sits (what the change means, or grey).
-  let sparks = 0;
-  const spark = (vals, W = 64, H = 28) => {
-    const pts = vals.map((v, i) => [i, v]).filter(([, v]) => v !== null); if (pts.length < 3) return '';
-    const P = 3, n = Math.max(1, vals.length - 1), ys = pts.map(q => q[1]), usual = median(ys), lo = Math.min(...ys, usual || Infinity), hi = Math.max(...ys);
-    const y = v => +(hi === lo ? H / 2 : P + (H - 2 * P) * (1 - (v - lo) / (hi - lo))).toFixed(1);
-    const xy = pts.map(([i, v]) => [+(P + (W - 2 * P) * i / n).toFixed(1), y(v)]);
-    const line = xy.map(q => q.join(',')).join(' '), last = xy[xy.length - 1], id = 'sp' + (++sparks);
-    return '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" aria-hidden="true"><defs><pattern id="' + id + '" width="4" height="4" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".8" fill="currentColor" stroke="none"/></pattern></defs>'
-      + '<polygon class="area" fill="url(#' + id + ')" points="' + xy[0][0] + ',' + H + ' ' + line + ' ' + last[0] + ',' + H + '"/>'
-      + (usual ? '<line class="usual" x1="0" x2="' + W + '" y1="' + y(usual) + '" y2="' + y(usual) + '"/>' : '')
-      + '<polyline points="' + line + '"/><circle class="end" cx="' + last[0] + '" cy="' + last[1] + '" r="2.5"/></svg>';
-  };
-  // Each round's measures: null where nothing was recorded, which is never 0. More of any of them is worse, except waiting on you: that is shown, never marked (it's the
-  // reviewer's time to spend), so it has no level on its bars and no place in What moved.
-  const roundMeasures = b => {
-    const prep = r => { const s0 = when(r.started), p1 = when(r.published); return s0 && p1 ? (p1 - s0) / 60000 : s0 && r.current && !p1 ? (Date.now() - s0) / 60000 : null; };
-    const wait = r => { const p1 = when(r.published), a1 = when(r.answered); return p1 && a1 ? (a1 - p1) / 60000 : p1 && r.current && !a1 ? (Date.now() - p1) / 60000 : null; };
-    const pts = r => (num(r.usageEnd) !== null && num(r.usageStart) !== null ? Math.max(0, r.usageEnd - r.usageStart) : null);
-    // Some agents' figures weren't recorded: the sum says it is at least that much, and how many are missing.
-    const least = (n, what) => (num(n) > 0 ? 'at least: ' + plural(n, 'agent') + ' ' + what : '');
-    return [
-      { name: 'Time to prepare', icon: 'clock', f: prep, sized: true, fmt: fmtMin, budget: (b.roundHours || 0) * 60, note: r => (when(r.published) ? '' : r.current ? 'so far' : ''), done: r => !!when(r.published), more: 'took longer to prepare', less: 'was quicker to prepare' },
-      { name: 'Waiting on you', icon: 'user', f: wait, fmt: fmtMin, budget: 0, unmarked: true, note: r => (when(r.answered) ? '' : r.current && when(r.published) ? 'still waiting' : ''), done: r => !!when(r.answered) },
-      { name: 'Agent tokens', icon: 'coins', f: r => num(r.tokens), sized: true, fmt: fmtTok, budget: b.roundTokens || 0, note: r => least(r.tokensMissing, 'not recorded'), done: r => !r.current, more: 'used more agent tokens', less: 'used fewer agent tokens' },
-      { name: 'Weekly limit used', icon: 'gauge', f: pts, fmt: v => Math.round(v * 10) / 10 + '%', budget: b.roundPoints || 0, note: () => '', done: r => num(r.usageEnd) !== null, more: 'used more of the weekly limit', less: 'used less of the weekly limit' },
-      { name: 'Money', icon: 'dollar', f: r => num(r.usd), fmt: v => '$' + v.toFixed(2), budget: b.roundUsd || 0, note: () => '', done: r => !r.current, more: 'cost more', less: 'cost less' },
-      // What the same calls cost on the API: a way to compare work, so never marked, and never money.
-      { name: 'At list price', icon: 'dollar', f: r => num(r.listUsd), fmt: v => '$' + v.toFixed(2), budget: 0, unmarked: true, about: 'What these calls would cost on the API, not what you paid.', note: r => least(r.listMissing, 'not priced'), done: r => !r.current },
-    ];
-  };
-  // What moved: the newest round against the usual (the median of three or more rounds), in one plain sentence and the
-  // three measures at most that moved most, with their real numbers. Colour says better or worse, always with words.
-  // Time waiting on the reviewer never counts: it's theirs to spend. A figure still running (a round being prepared)
-  // counts only once it's above usual: it can only grow. With fewer than three rounds to compare, it says so rather
-  // than guess.
-  const MOVED = Math.log(1.15);              // within 15% of usual hasn't moved
-  // The change against the usual: shown as a figure with its triangle ("▼ 23%", "▲ 2.4×"), said in words to a screen
-  // reader ("23% less than usual", "2.4 times the usual").
-  const changeShown = r => (r >= 2 ? (r >= 10 ? Math.round(r) : Math.round(r * 10) / 10) + '×' : Math.round(Math.abs(r - 1) * 100) + '%');
-  const changeWords = r => (r >= 2 ? (r >= 10 ? Math.round(r) : Math.round(r * 10) / 10) + ' times the usual' : Math.round(Math.abs(r - 1) * 100) + '% ' + (r > 1 ? 'more' : 'less') + ' than usual');
-  // After a break (Claude changed models, say) older rounds say nothing about the usual: only those since are compared.
-  const sinceBreak = rounds => { const i = rounds.findIndex(r => r.break); return i < 0 ? rounds : rounds.slice(0, i + 1); };
-  const whatMoved = (all, measures) => {
-    const rounds = sinceBreak(all), from = rounds[rounds.length - 1], cut = from.break ? (from.title || from.id) + ' starts a new comparison (' + String(from.break).replace(/[.\s]+$/, '') + '). ' : '';
-    const M = measures.filter(m => !m.unmarked), R = rounds[0], n = rounds.filter(r => M.some(m => m.f(r) !== null)).length, top = [];
-    let underWay = false;                    // something below usual that may still grow
-    if (n >= 3) {
-      for (const m of M) {
-        const vals = rounds.map(m.f), v = vals[0], usual = median(vals);
-        if (v === null || !usual) continue;
-        const r = v / usual;
-        if (r < 1 && !m.done(R)) { underWay = true; continue; }
-        if (Math.abs(Math.log(r)) < MOVED) continue;
-        top.push({ m, v, usual, r, running: !m.done(R), vals: vals.slice().reverse() });
-      }
-      top.sort((p, q) => Math.abs(Math.log(q.r)) - Math.abs(Math.log(p.r)));
-      top.length = Math.min(top.length, 3);
-    }
-    const name = R.title || R.id, hasR = M.some(m => m.f(R) !== null);
-    // A round that held far more, or far less, than usual says so beside what it took.
-    const asked = num(R.asked), usualAsked = median(rounds.map(r => num(r.asked))), big = top.length && asked && usualAsked && (asked / usualAsked >= 1.5 || usualAsked / asked >= 1.5);
-    const size = big ? ' It asked ' + plural(asked, 'decision') + '; usual is ' + (Math.round(usualAsked * 10) / 10) + '.' : '';
-    const say = n < 3 && cut ? cut + 'That needs three rounds to say what moved, and there ' + ['are none', 'is one', 'are two'][n] + ' so far.' : n >= 3 && !hasR ? name + ' has no figures yet.' : n < 3 ? 'Too early to say what moved: that needs three rounds to compare, and there ' + ['are none', 'is one', 'are two'][n] + ' so far.'
-      : top.length ? name + ' ' + andList(top.map(x => (x.r > 1 ? x.m.more : x.m.less))) + ' than usual.' + size
-      : underWay ? name + ' is still going: nothing has moved far from usual so far.' : name + ': nothing moved far from usual.';
-    // Each as Profound shows a measure, as a tile: its name; the figure large in tabular figures, its units smaller; the
-    // recent rounds as a sparkline standing on the figure's baseline; and the change against the usual on one line,
-    // coloured by meaning, its triangle saying which way. A tile alone takes the whole row and a wider sparkline.
-    const lone = top.length === 1;
-    const rows = top.map(x => {
-      const how = x.r > 1 ? 'worse' : 'better';
-      return '<li class="moved' + (lone ? ' lone' : '') + '" data-m="' + how + '"><p class="mv-l">' + ic(x.m.icon) + '<span>' + esc(x.m.name) + '</span></p>'
-        + '<span class="mv-v">' + unitHtml(x.m.fmt(x.v)) + (x.running ? '<span class="sf"> so far</span>' : '') + '</span>' + (lone ? spark(x.vals, 160, 40) : spark(x.vals))
-        + '<p class="mv-d"><span class="mv">' + ICON.up + '<span aria-hidden="true">' + esc(changeShown(x.r)) + '</span><span class="vh">' + esc(changeWords(x.r)) + '</span></span>'
-        + '<span class="mv-u">usual ' + esc(x.m.fmt(x.usual)) + '</span></p></li>';
-    });
-    return '<p class="say">' + esc(say) + '</p>' + (rows.length ? '<ul class="tiles">' + rows.join('') + '</ul>' : '');
-  };
-  const renderInsights = () => {
-    const rec = progressRec, b = rec.budgets || {}, items = workItems();
-    let html = '';
-    // What moved leads; each round, measure by measure and newest first, sits behind its Details.
-    const rounds = (rec.rounds || []).filter(r => r && typeof r === 'object').slice(-6).reverse();
-    if (rounds.length) {
-      const M = roundMeasures(b), parts = [], era = sinceBreak(rounds).length, allRounds = totalOf('rounds', rounds.length);
-      for (const m of M) {
-        const vals = rounds.map(m.f); if (!vals.some(v => v !== null)) continue;
-        // Rounds before a break are shown and never marked against the usual since it.
-        const usual = m.unmarked ? 0 : median(vals.slice(0, era)), max = Math.max(...vals, m.budget);
-        const lvs = vals.map((v, i) => (m.unmarked || i >= era && !m.budget ? null : level(v, usual, m.budget)));
-        const flagged = rounds.findIndex((r, i) => lvs[i]);
-        let say = flagged >= 0 ? (rounds[flagged].title || rounds[flagged].id) + ': ' + lvs[flagged][1].toLowerCase() + (usual && !m.budget ? ' (usual is ' + m.fmt(usual) + ')' : m.budget ? ' (budget ' + m.fmt(m.budget) + ')' : '') + '.' : usual ? 'Usual is about ' + m.fmt(usual) + ' a round.' : '';
-        if (flagged >= 0 && rounds[flagged].note) say += ' ' + rounds[flagged].note;
-        if (m.about) say = m.about;
-        // A round that is over with no figure is named: it wasn't free, nobody wrote it down.
-        const gone = m.unmarked ? [] : rounds.filter((r, i) => vals[i] === null && !r.current).map(r => r.title || r.id).reverse();
-        if (gone.length) say += (say ? ' ' : '') + 'Not recorded for ' + andList(gone) + '.';
-        parts.push(section('measure', m.name, say, rounds.map((r, i) => (vals[i] !== null ? statBar(r.title || r.id, [r.started ? day(when(r.started)) : '', m.sized && num(r.asked) ? plural(r.asked, 'decision') : '', m.note(r)].filter(Boolean).join(', '), vals[i], max, m.fmt(vals[i]), lvs[i], null) : '')).filter(Boolean), '', 'h3', m.icon, spark(vals.slice().reverse())));
-      }
-      html += '<section class="sec" data-k="moved"><h2>' + ic('trend') + '<span>What moved</span></h2>' + whatMoved(rounds, M)
-        + details('i:rounds', parts.join(''), { icon: 'calendar', hint: (allRounds > rounds.length ? rounds.length + ' of ' : '') + plural(allRounds, 'round') + ', measure by measure' }) + '</section>';
-    }
-    // This week, as claude.ai's own usage page shows it: the share used, where today falls, and the pace.
-    const wk = rec.weekly && num(rec.weekly.percent) !== null ? rec.weekly : null;
-    if (wk) {
-      const resets = when(wk.resetsAt), start = resets ? resets - 7 * 864e5 : null, read = when(wk.at), now = Date.now();
-      const nowPct = start && now > start && now < resets ? (now - start) / (resets - start) * 100 : null;
-      let say = '';
-      if (start && read && read > start && read < resets && resets > now) {
-        const pace = wk.percent / ((read - start) / (resets - start));
-        if (pace > 100) say = 'At this pace the limit runs out before it resets.';
-        else if (pace >= 80) say = 'At this pace you’ll use about ' + Math.round(pace) + '% by the reset.';
-      }
-      // A reading from before the last reset is last week's: said so, greyed and never marked, apart from this week's.
-      const stale = !!resets && resets <= now;
-      const sub = stale ? (read ? 'Last recorded ' + day(read) + ', before the reset' : 'Recorded before the reset')
-        : [resets ? 'Resets ' + new Date(resets).toLocaleString(undefined, { weekday: 'long', hour: 'numeric', minute: '2-digit' }) : '', read ? 'read ' + ago(read) : ''].filter(Boolean).join(' · ');
-      const lv = stale ? null : wk.percent >= 90 ? ['very', 'Nearly used up'] : wk.percent >= 75 ? ['high', 'Running low'] : null;
-      html += section('week', 'This week', say, [statBar('Weekly limit', sub, wk.percent, 100, Math.round(wk.percent) + '%', lv, nowPct, ic('gauge'), stale)],
-        nowPct !== null ? esc('The mark is today: day ' + (Math.floor((now - start) / 864e5) + 1) + ' of 7.') : '', 'h2', 'calendar');
-    }
-    // Quality: what was checked, what review found, what came back.
-    const live = items.filter(x => x.status === 'review' || x.status === 'done');
-    // A run at an older commit than the branch head (checksStale) is never counted as passed: it says nothing of the code now.
-    const checked = live.filter(x => x.checks && num(x.checks.run)), failing = checked.filter(x => (num(x.checks.passed) || 0) < x.checks.run);
-    const stale = checked.filter(x => x.checksStale), allPass = checked.filter(x => !x.checksStale && !failing.includes(x));
-    const unchecked = live.filter(x => !(x.checks && num(x.checks.run)));
-    const found = items.reduce((n, x) => n + (num(x.findings?.found) || 0), 0), fixed = items.reduce((n, x) => n + (num(x.findings?.fixed) || 0), 0);
-    const reopened = items.filter(x => num(x.reopened));
-    const dec = rec.decisions && typeof rec.decisions === 'object' ? rec.decisions : null;
-    const rework = dec && Array.isArray(dec.rework) ? dec.rework.filter(r => r && typeof r === 'object') : [];
-    const reworkN = dec ? (num(dec.reworkCount) ?? rework.length) : 0;
-    // Numerals in the value column, words in the line under each name.
-    const q = [];
-    if (checked.length || unchecked.length) q.push(statText('Checks', [checked.length ? 'Pieces that passed every check' : 'None recorded', stale.length ? stale.length + ' checked at an older commit' : '', unchecked.length ? plural(unchecked.length, 'finished piece') + ' not checked' : ''].filter(Boolean).join(' · '),
-      checked.length ? allPass.length + '/' + checked.length : '–', failing.length ? 'bad' : stale.length || unchecked.length ? 'warn' : checked.length ? 'good' : '', ic('check')));
-    if (found) q.push(statText('Review findings fixed', fixed >= found ? 'All fixed' : (found - fixed) + ' still open', fixed + '/' + found, fixed < found ? 'warn' : 'good', ic('scan')));
-    if (items.length) q.push(statText('Reopened after you approved', reopened.length ? reopened.map(x => String(x.title || '')).join(', ') : 'Nothing came back', String(reopened.length), reopened.length ? 'warn' : '', ic('reopen')));
-    if (dec) q.push(statText('Asked again', reworkN ? rework.map(r => String(r.title || r.id || '') + ' (' + plural(num(r.rounds) || 2, 'round') + ')').join(', ') + (reworkN > rework.length ? ' and ' + (reworkN - rework.length) + ' more' : '') : 'No repeated decisions recorded', String(reworkN), '', ic('repeat')));
-    if (q.length) html += section('quality', 'Quality', '', q, '', 'h2', 'shield');
-    // Your decisions: counts, never a score.
-    const open = DATA.cards.filter(c => c.mode !== 'none'), done = open.filter(answered).length, later = open.filter(deferred).length;
-    const d = [];
-    if (open.length) d.push(statBar('This round', done === open.length ? 'All answered' : [open.length - done - later ? (open.length - done - later) + ' still need you' : '', later ? later + ' left for later' : ''].filter(Boolean).join(', '), done, open.length, done + ' of ' + open.length, null, null, ic('inbox')));
-    if (dec && num(dec.asked)) {
-      d.push(statText('Answered before', 'In ' + plural(dec.rounds, 'round'), dec.answered + ' of ' + dec.asked, '', gl('settled')));
-      if (num(dec.withPick)) d.push(statText('Went with Claude’s pick', 'Of the decisions where Claude had one. A count, not a score', dec.matched + ' of ' + dec.withPick, '', ic('sparkle')));
-      if (num(dec.noneFit)) d.push(statText('None of these', 'Times none of the options fit', String(dec.noneFit), '', gl('none')));
-      if (num(dec.noteOnly)) d.push(statText('A note instead of a pick', 'No option picked, a note left instead', String(dec.noteOnly), '', ic('note')));
-      if (num(dec.later)) d.push(statText('Left for later', 'Decisions put off to a later round', String(dec.later), '', gl('later')));
-    }
-    if (d.length) html += section('decisions', 'Your decisions', '', d, '', 'h2', 'list-checks');
-    // The work itself.
-    if (items.length) {
-      const count = k => items.filter(x => x.status === k).length;
-      const open2 = items.filter(x => x.status !== 'done' && x.status !== 'dropped' && x.git && x.git.changes && num(x.git.changes.files) && !x.git.merged);
-      const files = open2.reduce((n, x) => n + x.git.changes.files, 0), add = open2.reduce((n, x) => n + (num(x.git.changes.added) || 0), 0), del = open2.reduce((n, x) => n + (num(x.git.changes.removed) || 0), 0);
-      const w = [statText('Done', '', String(count('done')), '', gl('done')), statText('In progress', count('review') ? count('review') + ' being checked' : '', String(count('working') + count('review')), '', gl('working'))];
-      if (count('waiting')) w.push(statText('Needs you', '', String(count('waiting')), '', gl('waiting')));
-      if (count('stuck')) w.push(statText('Stuck', items.filter(x => x.status === 'stuck').map(x => x.title).join(', '), String(count('stuck')), 'bad', gl('stuck')));
-      if (count('dropped')) w.push(statText('Dropped', 'Stopped, and kept with the reason', String(count('dropped')), '', gl('dropped')));
-      if (files) w.push(statText('Files not merged yet', 'On ' + plural(open2.length, 'branch', 'branches') + ', +' + add + ' −' + del + ' lines', String(files), '', ic('branch')));
-      html += section('work', 'Work', '', w, totalOf('work', items.length) > items.length ? 'Counted from ' + items.length + ' of ' + totalOf('work', items.length) + ' pieces: what isn’t finished, then the latest finished.' : '', 'h2', 'layers');
-    }
-    if (rec.note) html += '<p class="note-line">' + mdLine(rec.note) + '</p>';
-    views.insights.innerHTML = html || '<p class="empty">There are no recorded rounds yet. The numbers show here after Claude logs the first round.</p>';
-  };
-
   // ---------- at a glance ----------
   // Answered: a pick, None of these, or the note chosen as the answer (a card with nothing to pick: its note). Decide
   // later is apart: neither answered nor waiting on the reviewer now, and counted where it can be found. A card Claude
   // changed after it was answered needs the reviewer again.
-  // One account of state (C9): the header, Insights and the bar count the same way. A card holding two answers is
+  // One account of state (C9): the header's chips, the tabs' counts and the bar count the same way. A card holding two answers is
   // neither answered nor left for later: it needs the reviewer.
   const deferred = c => kindOf(c, get(c.key)) === 'later' && !heldOf(c.key);
   const answered = c => kindOf(c, get(c.key)) === 'answer' && !heldOf(c.key);
@@ -3109,7 +3192,6 @@
     if (count('working') + count('review')) out.push('<li data-tone="info">' + gl('working') + '<span><b>' + (count('working') + count('review')) + '</b> in progress</span></li>');
     if (wk !== null) { const html = ic('gauge') + '<span><b>' + Math.round(wk) + '%</b> of this week’s limit</span>'; out.push(wk >= 75 ? whyLi(wk >= 90 ? 'bad' : 'warn', html, (wk >= 90 ? 'Almost all' : 'Most') + ' of this week’s usage limit is used' + (resets ? '; it resets ' + new Date(resets).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '') + '.') : '<li>' + html + '</li>'); }
     $('#summary').innerHTML = out.join('');
-    if (!views.insights.hidden) safely(renderInsights);     // its count of this round's answers follows them
     $('#n-review').textContent = open || '';
     const active = items.filter(x => x.status !== 'done' && x.status !== 'dropped').length; $('#n-work').textContent = active || '';
   };
@@ -3126,10 +3208,10 @@
       });
       return;
     }
-    const upd = when(progressRec.updated), text = upd ? (progressLive ? 'Live, updated ' : 'Updated ') + ago(upd) : '';
+    const upd = when(progressRec.updated), text = upd ? (progressLive ? 'Live, updated ' : 'Updated ') + whenShort(upd) : '';
     $$('.upd').forEach(el => { el.innerHTML = ic('clock') + '<span>' + esc(text) + '</span>'; el.title = upd ? new Date(upd).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : ''; el.hidden = !text; el.toggleAttribute('data-on', progressLive); });
   };
-  const rerender = () => { if (!views.work.hidden) safely(renderWork); safely(renderSummary); safely(syncFolds); safely(renderBar); DATA.cards.forEach(c => safely(() => syncVNote(c.key))); renderLive(); };     // renderSummary redraws Insights when it shows
+  const rerender = () => { if (!views.work.hidden) safely(renderWork); safely(renderSummary); safely(syncFolds); safely(renderBar); DATA.cards.forEach(c => safely(() => syncVNote(c.key))); renderLive(); };
   const startProgressLive = () => {
     if (typeof liveStop === 'function') { try { liveStop(); } catch (e) {} }
     const wasBroken = liveBroken, focused = !!document.activeElement && !!document.activeElement.matches && document.activeElement.matches('[data-act="relive"]');
@@ -3218,7 +3300,7 @@
   store.connect().then(async ok => {
     // Signed out: read-only, also when that is learned after the fields opened for writing (A1).
     if (!ok) { loaded = true; viewOnly = true; clearTimeout(loadTimer); showViewOnly(); if (ready) redraw(); else openEditing(); renderBar(); syncAllTools(); return; }
-    startProgressLive();                   // Work and Insights go live at once, whatever the answers take
+    startProgressLive();                   // Work goes live at once, whatever the answers take
     let r = null;
     try { r = await within(loadAnswers(), 10000); } catch (e) { r = null; }      // a first read that never answers is tried again (A4)
     linked = true; loaded = true; clearTimeout(loadTimer); leases = store.leases(ROUND.id);
