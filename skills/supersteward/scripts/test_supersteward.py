@@ -3238,6 +3238,58 @@ class Costs(Folder):
         self.assertNotIn(self.SID, kept)
         self.assertNotIn(self.dir, kept)
 
+    def session_total(self):
+        """How many of the session's tokens the rounds count, all together."""
+        return sum(a.get('tokens') or 0 for r in self.costs()['rounds'] for a in r['agents'])
+
+    def test_v5_a_round_with_no_start_never_takes_the_calls_of_the_round_before(self):
+        """A round started with no start time (no answers recorded before it) has no line between its calls and the
+        round before's: neither is read, rather than both taking every call, and the reason is said."""
+        with self.session(os.path.dirname(self.dir),
+                          main=[said(self.SID, 'm1', used(w5=1000, out=200), at='2026-12-18T10:00:00.000Z'),
+                                said(self.SID, 'm2', used(w5=50, out=100), at='2026-12-20T13:00:00.000Z')]):
+            self.write_round(ROUND['cards'], 'r2')
+            out = self.ok('sync', self.dir)
+            self.assertLessEqual(self.session_total(), 1350, out)
+            self.assertEqual([r['agents'] for r in self.costs()['rounds']], [[], []], out)
+            self.assertIn('start --at', out)
+            # By hand too: a window with no end, or no start after another round, is refused, never guessed.
+            for rid in ('r1', 'r2'):
+                code, said_ = run('cost', self.dir, 'transcript', '--round', rid, '--file', os.path.join(
+                    os.environ['CLAUDE_CONFIG_DIR'], 'projects', '-some-project', self.SID + '.jsonl'))
+                self.assertNotEqual(code, 0, said_)
+                self.assertIn('start --at', said_)
+            # Once its start is given, each call is counted once, in its own round.
+            self.ok('cost', self.dir, 'start', '--round', 'r2', '--at', '2026-12-20T09:00Z')
+            out = self.ok('sync', self.dir)
+        self.assertEqual([[(a['id'], a['tokens']) for a in r['agents']] for r in self.costs()['rounds']],
+                         [[('session-0123abcd', 1200)], [('session-0123abcd', 150)]], out)
+
+    def test_v5_a_notification_or_hand_figure_and_a_transcript_never_count_one_agent_twice(self):
+        """A helper logged from its notification with the id its result gives (agentId) is the transcript's agent-<id>:
+        the transcript's figure takes its place. One logged with no id can't be told from the transcripts' agents, so the
+        round isn't read automatically (said), and cost agent refuses an id-less figure in a round read from transcripts."""
+        main = [said(self.SID, 'm1', used(w5=2000, out=210), at='2026-12-18T10:00:00.000Z')]
+        helper = [('agent-a1b2c3', [said(self.SID, 'h1', used(w5=500, out=40), at='2026-12-18T10:05:00.000Z', isSidechain=True)])]
+        with self.session(os.path.dirname(self.dir), main=main, helpers=helper):
+            self.ok('cost', self.dir, 'agent', '--id', 'a1b2c3', '--name', 'films', '--tokens', '300')
+            out = self.ok('sync', self.dir)
+            self.assertEqual(sorted((a['id'], a['tokens'], a['source']) for a in self.agents()),
+                             [('agent-a1b2c3', 540, 'transcript'), ('session-0123abcd', 2210, 'transcript')], out)
+            # After a transcript read, an id-less notification or hand figure is refused: it may be one of those agents.
+            code, said_ = run('cost', self.dir, 'agent', '--name', 'Main session', '--tokens', '2200')
+            self.assertNotEqual(code, 0, said_)
+            self.assertIn('--id', said_)
+            self.ok('cost', self.dir, 'agent', '--name', 'Codex review', '--tokens', '900', '--source', 'host')
+            self.assertEqual(self.session_total(), 540 + 2210 + 900)
+        # A round with an id-less figure from before (an older round logged by hand) isn't read into: said, kept as it was.
+        self.setUp()
+        self.ok('cost', self.dir, 'agent', '--name', 'Main session', '--tokens', '2200', '--source', 'hand')
+        with self.session(os.path.dirname(self.dir), main=main, helpers=helper):
+            out = self.ok('sync', self.dir)
+        self.assertEqual([(a.get('id'), a['tokens']) for a in self.agents()], [(None, 2200)], out)
+        self.assertIn('--id', out)
+
     def test_v5_a_session_working_elsewhere_is_not_read(self):
         """Only the session working in this folder: an example built from another project's session keeps none of it."""
         elsewhere = tempfile.mkdtemp(prefix='supersteward-other-')
