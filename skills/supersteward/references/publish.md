@@ -34,6 +34,7 @@ The capabilities stay declared across publishes. Declare again only when the set
 - **The same**: the files are written to `out/` and the build says how long the second build took (about a third of a second on the example).
 - **Different**: the build stops with exit 1, naming the first file that differs and its line. Nothing is written, and an older `out/publish.json` is taken away, so nothing reads as ready to publish. Build again; if it differs again, publish nothing and say so: the build hangs on something besides its folder.
 - **The second build can't run** (it stops, crashes or takes over ten minutes): the build stops with exit 2, the same way.
+- **The folder changed while building** (a helper's `work update`, a `sync`): the files are looked at (size, last write) as the first build starts, once its own writes are done and after the second build. If any changed, other than what the first build wrote itself (`costs.json`, film posters), the two builds read different folders, and a difference or a stop says so instead, naming the files: exit 1, nothing written, the plan taken away. Build again once nothing else is writing to the folder; this is no fault of the build.
 
 ## What build and sync refuse
 

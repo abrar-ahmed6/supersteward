@@ -3952,8 +3952,8 @@ class Fresh(Folder):
     def test_every_file_is_compared_not_only_the_page(self):
         real = H.fresh_build
         for name in ('index.html', 'progress.json', 'publish.json'):
-            def tampered(d, at, secrets, outputs, name=name):
-                return real(d, at, secrets, {**outputs, name: outputs[name] + b' '})
+            def tampered(d, at, secrets, outputs, *rest, name=name):
+                return real(d, at, secrets, {**outputs, name: outputs[name] + b' '}, *rest)
             with self.subTest(name), mock.patch.object(H, 'fresh_build', tampered):
                 code, out = run('build', self.dir)
                 self.assertEqual(code, 1, out)

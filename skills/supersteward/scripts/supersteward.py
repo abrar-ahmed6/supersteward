@@ -1695,6 +1695,7 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
     if not os.path.isdir(d):
         die(f'{d} is not a folder; start one with: supersteward.py init {d}')
     need_tools('ffmpeg', 'ffprobe')
+    seen = folder_print(d) if into is None else None    # the folder as the first build starts to read it
     p = Problems()
     cfg = load_config(d, p)
     rnd = load_round(d, cfg, p)
@@ -1714,6 +1715,7 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
         if started:
             print(started)
         cost_auto_transcripts(d, costs)
+        seen = (seen, folder_print(d))   # and once its own writes are done
         q = Problems()               # read again as saved, the way the second build reads it (said once, above)
         costs = load_costs(d, q)
         q.warnings = []
@@ -1819,7 +1821,7 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
         for name, data in outputs.items():
             write_bytes(os.path.join(into, name), data)
         return plan
-    took = fresh_build(d, at, secrets, outputs)
+    took = fresh_build(d, at, secrets, outputs, seen)
     os.makedirs(out_dir, exist_ok=True)
     for name, data in outputs.items():       # the plan last: what it names is there before it says ready
         write_bytes(os.path.join(out_dir, name), data)
@@ -1847,12 +1849,59 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
     return plan
 
 
-def fresh_build(d, at, secrets, outputs):
+POSTER_FILE = re.compile(r'\.poster(-\d+)?\.jpg$')
+
+
+def folder_print(d):
+    """What the builds read, as it stands: every file in the folder and its subfolders (out/ but for progress.json, and
+    a writer's half-written .tmp, left out) with its size, last write and inode. Stat alone: cheap however large the films."""
+    got = {}
+    for root, dirs, files in os.walk(d):
+        rel_root = os.path.relpath(root, d)
+        dirs[:] = [x for x in dirs if x != '.git' and not (rel_root == '.' and x == 'out')]
+        for name in files:
+            if name.endswith('.tmp'):
+                continue
+            path = os.path.join(root, name)
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            got[os.path.normpath(os.path.join(rel_root, name))] = (st.st_size, st.st_mtime_ns, st.st_ino)
+    try:
+        st = os.stat(os.path.join(d, 'out', 'progress.json'))
+        got[os.path.join('out', 'progress.json')] = (st.st_size, st.st_mtime_ns, st.st_ino)
+    except OSError:
+        pass
+    return got
+
+
+def folder_moved(d, seen):
+    """The files that changed in the folder since the first build began to read it (seen: folder_print then, and again
+    once its own writes were done), other than what the first build wrote itself: costs.json and film posters before
+    its writes were done."""
+    if not seen:
+        return []
+    start, own, now = *seen, folder_print(d)
+    moved = {k for k in set(start) | set(now) if start.get(k) != now.get(k) and k != 'costs.json' and not POSTER_FILE.search(k)}
+    moved |= {k for k in set(own) | set(now) if own.get(k) != now.get(k)}
+    return sorted(moved)
+
+
+def fresh_build(d, at, secrets, outputs, seen=None):
     """Builds the page a second time from scratch: a new Python process (its own hash order, no cache or state of this
     one) reads the same folder at the same clock and writes into a temporary folder of its own. Returns the seconds it
     took when its files are byte for byte the same as outputs; else stops, naming the first file that differs, with the
-    last plan (out/publish.json) taken away, so nothing reads as ready to publish. A second build that can't run stops too."""
+    last plan (out/publish.json) taken away, so nothing reads as ready to publish. A second build that can't run stops too.
+    When the folder changed while it was building (seen, from build: a helper's work update, a sync), the two builds read
+    different folders: the stop says so and to build again, instead of blaming the build."""
     def stop(msg, code):
+        moved = folder_moved(d, seen)
+        if moved:
+            names = ', '.join(moved[:5]) + (f' and {len(moved) - 5} more' if len(moved) > 5 else '')
+            msg = (f'the folder changed while it was building ({names}), so the two builds read different folders: '
+                   f'build again once nothing else is writing to it.')
+            code = 1
         plan = os.path.join(d, 'out', 'publish.json')
         gone = os.path.exists(plan)
         if gone:
