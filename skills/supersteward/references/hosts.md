@@ -42,7 +42,7 @@ The adapter's `store` and `line`; a call marked optional may be left out, and th
 | `store.lease(round, holder, ms)` (optional) | `true` for one holder at a time, until it ends or `ms` passes; `false` to everyone else | `null`: no lease. The page must then keep the drafts and offer chat instead of sending |
 | `store.holds(id, body)` | Whether the store itself holds that record, word for word | Nothing is sent |
 | `store.remove(id)` (optional) | Remove one record | Nothing is removed |
-| `store.seenMarks()`, `store.keepMarks(body)` (optional, both or neither) | Read and replace one shared record of what has been on screen | New and Updated stay per device |
+| `store.seenMarks()`, `store.keepMarks(body)` (optional, both or neither) | Read and replace one shared record of what has been on screen (`{c: {key: 1}, w: {id: signature}}`; a record of another shape is set aside on the device, never read) | New and Updated stay per device |
 | `store.progressNow()` | The live record as stored now, never from a cache, or `null` | Nothing is sent |
 | `store.watchProgress(fn)` | Call `fn(record)` on each change, `fn({})` when it works and there is none yet, `fn(null, error)` when the line drops; return a way to stop | The page says live updates stopped, and offers Reconnect |
 | `line.connect()` | Say whether this viewer has a line to the agent | `false`: Send is off |

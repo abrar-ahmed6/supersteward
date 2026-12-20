@@ -316,6 +316,32 @@
     };
     return { ok: !!s, get: k => safe(x => read(x, k)), set: (k, v) => safe(x => x.setItem(k, v)), drop: k => safe(x => { x.removeItem(k); if (k.startsWith(KEY)) x.removeItem(LEGACY + k.slice(KEY.length)); }) };
   })();
+  // What the page kept (here, and on the page: its seen marks) is held to the shape the page writes before anything
+  // uses it: storage can be cut short or edited, and a host's store can hand back anything. One that doesn't hold is set
+  // aside: never used, its text kept as it was under 'supersteward.aside.<its name>' on this device (the newest of each),
+  // and the page says so (sayAside); the page goes on as if it had kept nothing. A good record beside a bad one is used.
+  const keptObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+  const allOf = (o, f) => keptObj(o) && Object.entries(o).every(([k, x]) => f(x, k));
+  const asideOf = new Set(), asideSaid = new Set(); let asideUp = false;
+  const setAside = (name, what, raw) => {
+    const ok = device.set('supersteward.aside.' + name, typeof raw === 'string' ? raw : JSON.stringify(raw)) !== null;
+    asideOf.add(what); if (asideUp) sayAside();
+    return ok;                                      // false: it couldn't be kept apart, so its own copy stays where it was
+  };
+  // A record kept on this device as JSON: null when there is none or it doesn't hold to `ok` (then it is set aside).
+  const keptRead = (k, ok, what) => {
+    const raw = device.get(k); if (raw === null) return null;
+    let v; try { v = JSON.parse(raw); } catch (e) { v = undefined; }
+    if (v !== undefined && ok(v)) return v;
+    if (setAside(k.replace(/^supersteward\./, ''), what, raw)) device.drop(k);
+    return null;
+  };
+  // A word kept on this device (how Details were left): one of `words`, or set aside.
+  const keptWord = (k, words, what) => {
+    const v = device.get(k); if (v === null || words.includes(v)) return v;
+    if (setAside(k.replace(/^supersteward\./, ''), what, v)) device.drop(k);
+    return null;
+  };
 
   // linked: the db answered and the saved answers were asked for once; until then nothing saves.
   let linked = false, loaded = false, dictCap = null, canSend = 'off', sample = null;
@@ -380,6 +406,13 @@
   // A quiet word for screen readers about something that changed on its own (an answer arriving, a choice taken).
   const sayEl = $('#say');
   const say = t => { if (!sayEl) return; sayEl.textContent = ''; requestAnimationFrame(() => { sayEl.textContent = t; }); };
+  // What the page kept and set aside (setAside), said once for each kind, as the page is up or when it happens later.
+  const ASIDE_WORDS = { details: 'how Details were left', seen: 'what you had seen', unsaved: 'changes not saved yet', sent: 'notes of what was sent' };
+  const sayAside = () => {
+    const now = [...asideOf].filter(k => !asideSaid.has(k)); if (!now.length) return;
+    now.forEach(k => asideSaid.add(k));
+    toast('Some of what this page kept couldn’t be read (' + andList(now.map(k => ASIDE_WORDS[k])) + '). It was set aside and not used.' + (now.includes('unsaved') ? ' Check your answers before you send.' : ''));
+  };
   const day = ms => { try { return new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }); } catch (e) { return ''; } };
   const num = x => (typeof x === 'number' && isFinite(x) ? x : null);
   // A figure read off the host (tokens, minutes): a number of 0 or more. Below 0 it can't be
@@ -482,9 +515,9 @@
   const TAB = { c: 'review', w: 'work', cost: 'cost' };
   const tabOf = id => TAB[String(id).split(':')[0]] || 'review';
   // The one setting Review and Work shared in the first build of 0.4.0 becomes where each of them starts, once.
-  const shared = device.get('supersteward.details');
+  const shared = keptWord('supersteward.details', ['open', 'closed'], 'details');
   if (shared) { ['review', 'work'].forEach(t => { if (device.get('supersteward.details.' + t) === null) device.set('supersteward.details.' + t, shared); }); device.drop('supersteward.details'); }
-  const startOpen = Object.fromEntries(Object.values(TAB).map(t => [t, device.get('supersteward.details.' + t) === 'open']));
+  const startOpen = Object.fromEntries(Object.values(TAB).map(t => [t, keptWord('supersteward.details.' + t, ['open', 'closed'], 'details') === 'open']));
   const detailsState = new Map();    // a Details the reviewer opened or closed on this visit keeps that when Work redraws
   // Its summary, the same everywhere: an icon, a label ("Details", or on Work "Worked 41m"), a hint, a chevron last.
   // A Details that repeats says whose it is to a screen reader (o.whose: "for <title>"), so a list of the page's
@@ -520,7 +553,9 @@
   // says, as it opens, that another device has seen it. A card that has an answer shows no New (the reviewer answered
   // it, here or elsewhere). Where the page can't keep anything on the device or on the page, nothing is marked.
   const SEEN = 'supersteward.seen.' + hash(document.title);
-  const seenRec = (() => { try { const v = JSON.parse(device.get(SEEN) || 'null'); return v && typeof v === 'object' && v.c && v.w ? { c: toDict(v.c), w: toDict(v.w) } : null; } catch (e) { return null; } })();
+  // Its shape, here and on the page: the cards seen (key: 1) and the work seen (id: the signature it had then).
+  const seenOk = v => keptObj(v) && allOf(v.c, x => typeof x === 'number') && allOf(v.w, x => typeof x === 'string');
+  const seenRec = (() => { const v = keptRead(SEEN, seenOk, 'seen'); return v ? { c: toDict(v.c), w: toDict(v.w) } : null; })();
   let firstLook = !seenRec;
   const seenHere = seenRec || { c: dict(), w: dict() };
   // What makes a piece of work Updated: its state and words, its checks, findings and evidence, and its git state.
@@ -539,7 +574,7 @@
   // only the newest 400 of each kind.
   const writeSeen = () => {
     clearTimeout(keepAt); keepAt = 0;
-    let now = null; try { now = JSON.parse(device.get(SEEN) || 'null'); } catch (e) {}
+    const now = keptRead(SEEN, seenOk, 'seen');
     const trim = o => Object.fromEntries(Object.entries(o).slice(-400));
     device.set(SEEN, JSON.stringify({ c: trim({ ...(now && now.c), ...seenHere.c }), w: trim({ ...(now && now.w), ...seenHere.w }) }));
     pushMarks();
@@ -547,7 +582,8 @@
   const keepSeen = () => { if ((device.ok || marksIn) && !keepAt) keepAt = setTimeout(writeSeen, 300); };
   // Joined with another device's marks: a card seen anywhere is seen; for a piece of work, the signature it has now wins
   // (seen as it is), else this device's.
-  const marksOk = v => !!v && typeof v === 'object' && !!v.c && typeof v.c === 'object' && !!v.w && typeof v.w === 'object';
+  // The page's record of another shape is set aside on this device, and written over with marks of the right one.
+  const marksOk = v => { if (v === null || v === undefined || seenOk(v)) return !!v; setAside('marks.' + SEEN.slice(18), 'seen', v); return false; };
   const joinMarks = (mine, theirs) => {
     const now = Object.fromEntries(workItems().map(x => [x.id, workSig(x)])), w = { ...toDict(theirs.w), ...mine.w };
     for (const [k, v] of Object.entries(toDict(theirs.w))) if (v === own(now, k)) w[k] = v;
@@ -1460,7 +1496,19 @@
   // changes not yet confirmed are kept on this device and each is saved the usual way; whatever the page has no time to
   // save is joined in and saved on its next visit here.
   const STASH = 'supersteward.pending.' + hash(document.title) + '.' + ROUND.id;
-  const readStash = () => { try { const v = JSON.parse(device.get(STASH) || 'null'); return v && typeof v === 'object' && !Array.isArray(v) ? toDict(v) : dict(); } catch (e) { return dict(); } };
+  // Each change kept is held to the shape stash() writes: for one card, by one visit, an answer of this round for that
+  // card (a card no longer on the page is passed over, as before), what it was joined from, and the saves it came after.
+  // One that isn't is set aside on its own; the others are used.
+  const keptBody = (key, b) => keptObj(b) && (b.v === 2 || b.v === 3) && b.round === ROUND.id && typeof b.card === 'string' && (!cardKeys.has(key) || b.card === itemsById.get(key).id)
+    && Array.isArray(b.picks) && b.picks.every(x => typeof x === 'string') && allOf(b.notes, x => typeof x === 'string') && typeof b.note === 'string' && Number.isInteger(b.rev) && b.rev >= 0;
+  const keptOk = (id, x) => keptObj(x) && typeof x.key === 'string' && typeof x.by === 'string' && !!x.by && id === x.key + '|' + x.by && keptBody(x.key, x.state)
+    && (x.base === null || x.base === undefined || keptBody(x.key, x.base)) && (x.after === undefined || allOf(x.after, n => Number.isInteger(n) && n > 0));
+  const readStash = () => {
+    const v = toDict(keptRead(STASH, keptObj, 'unsaved')), bad = dict();
+    for (const [id, x] of Object.entries(v)) if (!keptOk(id, x)) { bad[id] = x; delete v[id]; }
+    if (Object.keys(bad).length && setAside(STASH.slice(13), 'unsaved', bad)) writeStash(v);
+    return v;
+  };
   const writeStash = v => { if (Object.keys(v).length) device.set(STASH, JSON.stringify(v)); else if (device.get(STASH)) device.drop(STASH); };
   const stash = () => {
     const v = readStash();
@@ -2987,7 +3035,16 @@
   // A part Comments took is noted on this device (its confirmation, as it will be written) until the db holds it: a
   // part that posted while its confirmation couldn't be saved is confirmed from here, never posted again (C2).
   const RECEIPT = 'supersteward.sent.' + hash(document.title) + '.' + ROUND.id, recMem = dict();
-  const receipts = () => { let v = {}; try { v = JSON.parse(device.get(RECEIPT) || 'null'); } catch (e) {} return { ...recMem, ...(isObj(v) ? v : {}) }; };
+  // Each note is a confirmation as it will be written: of this round, for one part of one send, by one visit, with its
+  // time. One that isn't is set aside on its own (it is never written to the page as a confirmation); the others are used.
+  const receiptOk = (id, d) => keptObj(d) && d.kind === 'ok' && d.v === 3 && d.round === ROUND.id && typeof d.send === 'string' && Number.isInteger(d.part) && d.part >= 0
+    && typeof d.by === 'string' && id === PRE + d.send + '.' + d.part + '.ok.' + d.by && num(d.at) > 0;
+  const receipts = () => {
+    const v = toDict(keptRead(RECEIPT, keptObj, 'sent')), bad = dict();
+    for (const [id, x] of Object.entries(v)) if (!receiptOk(id, x)) { bad[id] = x; delete v[id]; }
+    if (Object.keys(bad).length && setAside(RECEIPT.slice(13), 'sent', bad)) putReceipts(v);
+    return { ...recMem, ...v };
+  };
   const putReceipts = v => { if (Object.keys(v).length) device.set(RECEIPT, JSON.stringify(v)); else device.drop(RECEIPT); };
   const keepReceipt = (id, ok) => { recMem[id] = ok; const v = receipts(); v[id] = ok; putReceipts(v); };
   const dropReceipt = id => { delete recMem[id]; const v = receipts(); if (has(v, id)) { delete v[id]; putReceipts(v); } };
@@ -4328,6 +4385,7 @@
 
   // ---------- start ----------
   renderItems(); route(); renderLive();      // the first look's baseline waits for the page's marks (takeMarks)
+  asideUp = true; sayAside();
   setTimeout(() => { if (!marksIn && !viewOnly) takeMarks(null); }, 8000);      // a db that never connects holds nothing up
   // A still or film says it's loading until it has (mediaBtn), and says so in its place if it can't, rather than leaving
   // it blank: Couldn't load in its name, said once out loud, with Try again right there. A tile's own button tries again
