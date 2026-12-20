@@ -1020,6 +1020,26 @@
   if (typeof ResizeObserver === 'function' && tabsEl) { const ro = new ResizeObserver(() => placePill(false)); ro.observe(tabsEl); $$('a', tabsEl).forEach(a => ro.observe(a)); }
   // A tab the keyboard reaches is brought into the row whole, its focus ring too (4 px each side, as showTab leaves).
   tabsEl?.addEventListener('focusin', ev => { const a = ev.target.closest('a'); if (a && tabsEl.scrollWidth > tabsEl.clientWidth) showTab(a); });
+  // Scrolled past the header, the round and its chips' counts come along on the band (.strip, shown by CSS once the tabs
+  // stick): whole items only, the round first, so what doesn't fit beside the tabs is left out from the end, never cut.
+  // It repeats the header, so it is hidden from screen readers.
+  function fitStrip() {
+    const s = document.querySelector('.nav .strip'); if (!s) return;
+    const kids = [...s.children], gap = parseFloat(getComputedStyle(s).columnGap) || 0, room = s.clientWidth;
+    kids.forEach(k => { k.hidden = false; });
+    let used = 0;
+    kids.forEach((k, i) => { used += k.getBoundingClientRect().width + (i ? gap : 0); if (used > room + 0.5) k.hidden = true; });
+    if (kids.length && kids[0].hidden) kids.forEach(k => { k.hidden = true; });
+  }
+  function fillStrip() {
+    const s = document.querySelector('.nav .strip'); if (!s) return;
+    s.replaceChildren(s.firstElementChild, ...[...document.querySelectorAll('#summary > li')].map(li => {
+      const x = document.createElement('span'), g = li.querySelector('svg'), w = li.querySelector('svg ~ span');
+      x.className = 's-n'; if (li.dataset.tone) x.dataset.tone = li.dataset.tone; if (g) x.append(g.cloneNode(true));
+      if (w) x.append(w.cloneNode(true)); else x.append(li.textContent.replace(/\s+/g, ' ').trim()); return x;
+    }));
+    fitStrip();
+  }
   // The tabs stick to the top as the page scrolls (CSS, not on a short screen); once they have, the band under them shows
   // (data-stuck). The band reaches the screen's edges: the gaps beside the tabs' row are measured when its place or the
   // window changes.
@@ -1030,8 +1050,8 @@
   const bandEdges = () => { if (!navEl) return; const r = navEl.getBoundingClientRect(), w = document.documentElement.clientWidth;
     navEl.style.setProperty('--nav-l', Math.max(0, r.left) + 'px'); navEl.style.setProperty('--nav-r', Math.max(0, w - r.right) + 'px'); };
   addEventListener('scroll', () => { if (!stuckAt) stuckAt = requestAnimationFrame(stick); }, { passive: true });
-  addEventListener('resize', () => { stickTop = null; bandEdges(); stick(); }, { passive: true });
-  if (typeof ResizeObserver === 'function' && navEl) new ResizeObserver(bandEdges).observe(navEl);
+  addEventListener('resize', () => { stickTop = null; bandEdges(); stick(); fitStrip(); }, { passive: true });
+  if (typeof ResizeObserver === 'function' && navEl) new ResizeObserver(() => { bandEdges(); fitStrip(); }).observe(navEl);
   bandEdges(); stuckAt = requestAnimationFrame(stick);
   // A redraw that meets data it can't draw leaves what's shown, never the step that called it (a save, a send).
   const safely = fn => { try { fn(); } catch (e) { if (window.console) console.warn('Supersteward: could not draw', e); } };
@@ -3719,7 +3739,7 @@
     if (count('stuck')) out.push(whyLi('bad', gl('stuck') + '<span><b>' + count('stuck') + '</b> stuck</span>', AGENT + ' can’t go on with ' + (count('stuck') === 1 ? 'this task' : 'these tasks') + ' without help. See Work.'));
     if (count('working') + count('review')) out.push('<li data-tone="info">' + gl('working') + '<span><b>' + (count('working') + count('review')) + '</b> in progress</span></li>');
     if (wk !== null) { const html = ic('gauge') + '<span><b>' + Math.round(wk) + '%</b> of this week’s limit</span>'; out.push(wk >= 75 ? whyLi(wk >= 90 ? 'bad' : 'warn', html, (wk >= 90 ? 'Almost all' : 'Most') + ' of this week’s usage limit is used' + (resets ? '; it resets ' + new Date(resets).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '') + '.') : '<li>' + html + '</li>'); }
-    $('#summary').innerHTML = out.join('');
+    $('#summary').innerHTML = out.join(''); fillStrip();
     $('#n-review').textContent = open || '';
     const active = items.filter(x => x.status !== 'done' && x.status !== 'dropped').length; $('#n-work').textContent = active || '';
   };

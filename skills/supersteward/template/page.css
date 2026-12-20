@@ -183,6 +183,20 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 .nav{position:sticky;top:env(safe-area-inset-top,0px);z-index:15;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin:16px 0;padding:8px 0}
 .nav::before{content:"";position:absolute;z-index:-1;top:calc(-1 * env(safe-area-inset-top,0px));bottom:0;left:calc(-1 * var(--nav-l,0px));right:calc(-1 * var(--nav-r,0px));background:var(--page);box-shadow:0 1px 0 var(--line),0 4px 12px light-dark(rgba(0,0,0,.06),rgba(0,0,0,.32));opacity:0;transition:opacity .2s var(--ease)}
 .nav[data-stuck]::before{opacity:1}
+/* Scrolled past the header, the round and its chips' counts come along on the band, beside the tabs: the round in the
+   ink at 14 px and 600, as in the header; each count at 13 px with its state's glyph, 12 px apart. Only whole items show
+   (page.js leaves out what doesn't fit, from the end). It rises 4 px and fades in with the band (200 ms); with Reduce
+   Motion it is simply there. */
+.strip{display:flex;flex:1 1 0;justify-content:flex-end;align-items:center;gap:12px;min-width:0;margin:0;overflow:hidden;white-space:nowrap;color:var(--ink-2);font-size:13px;line-height:20px;font-weight:500;font-variant-numeric:tabular-nums;visibility:hidden;opacity:0;transform:translateY(4px);transition:opacity .2s var(--ease),transform .2s var(--ease),visibility 0s linear .2s}
+.nav[data-stuck] .strip{visibility:visible;opacity:1;transform:none;transition:opacity .2s var(--ease),transform .2s var(--ease)}
+.strip > span{flex:none;display:inline-flex;align-items:center;gap:4px}
+.strip > [hidden]{display:none}
+.strip .s-rd{color:var(--ink);font-size:14px;font-weight:600;font-variant-numeric:lining-nums tabular-nums}
+.strip svg{width:14px;height:14px}
+.strip .g{stroke-width:1.71}
+.strip .i{stroke-width:2.57;color:var(--ink-3)}
+.strip [data-tone] > svg:first-child{color:var(--tone-mark)}
+.strip b{color:var(--ink);font-weight:600}
 /* On a short screen (a phone on its side, a window zoomed in a lot) the tabs and Send's bar would cover much of it: there
    the tabs scroll away with the page, and nothing scrolled to keeps room for them. */
 @media (max-height:480px){:root{--nav-h:0px}.nav{position:relative;top:auto}}
