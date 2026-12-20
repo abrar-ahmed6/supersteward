@@ -19,11 +19,16 @@ import re
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 # Run from a git hook or a linked worktree, GIT_DIR and friends name the caller's repository, and the fixtures' git
 # init, config and commit would act on it: the suite runs with no GIT_* variables at all.
 for _k in [k for k in os.environ if k.startswith('GIT_')]:
     del os.environ[_k]
+# Run from Claude Code, build and sync would read this very session's transcript into the fixtures' time and cost: the
+# suite runs as if outside it, and the checks that read a session give their own.
+for _k in ('CLAUDE_CODE_SESSION_ID', 'CLAUDE_CONFIG_DIR'):
+    os.environ.pop(_k, None)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PATH = os.environ.get('SUPERSTEWARD_PY') or os.path.join(HERE, 'supersteward.py')
@@ -3086,7 +3091,7 @@ class Costs(Folder):
         for x in (self.dir, 'whole-session-id', '1111-2222'):
             self.assertNotIn(x, kept)
 
-    # --- the prompt cache, read from the same transcripts (part 53)
+    # --- the prompt cache, read from the same transcripts
     def test_v53_a_transcript_counts_cache_misses_and_names_the_likely_cause_of_the_last(self):
         """A miss is a call, after a conversation's first, that wrote more to the cache than it read from it. Its likely
         cause is read off the transcript itself: a compaction since the call before, another model, another speed, another
@@ -3131,7 +3136,7 @@ class Costs(Folder):
         self.assertIsNone(self.rec()['cache'])
         self.assertNotIn('prompt cache', self.ok('cost', self.dir, 'show'))
 
-    # --- the auto mode server's row, as /status shows it (part 58)
+    # --- the auto mode server's row, as /status shows it
     def test_v58_the_auto_mode_server_reading_is_kept_for_its_round(self):
         self.assertIsNone(self.rec()['autoMode'], 'nothing read is nothing shown, never Enabled')
         for bad in (('--server', 'maybe'), ()):
@@ -3146,7 +3151,7 @@ class Costs(Folder):
         self.ok('cost', self.dir, 'auto-mode', '--server', 'off')
         self.assertEqual(self.rec()['autoMode']['server'], 'off')
 
-    # --- every round logged without being asked (part 5)
+    # --- every round logged without being asked
     def test_v5_sync_starts_a_new_rounds_cost_from_when_the_last_answers_came(self):
         """A round with no time and cost entry gets one from sync or build: its start is when the last round's answers
         came in, the moment its work began. With no answers recorded before it, its start is unknown, never now."""
@@ -3165,6 +3170,100 @@ class Costs(Folder):
         self.assertNotIn('started', r3)
         self.assertIn('time to prepare is unknown', out)
         self.assertIsNone(self.rec(2)['started'])
+
+    def test_v5_build_starts_a_new_rounds_cost_too(self):
+        """build, like sync, starts a round nobody started (SKILL.md, step 1)."""
+        if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+            self.skipTest('build checks for ffmpeg')
+        self.ok('cost', self.dir, 'answered', '--at', '2026-12-18T12:00Z')
+        self.write_round(ROUND['cards'], 'r2')
+        out = self.ok('build', self.dir)
+        r2 = self.costs()['rounds'][1]
+        self.assertEqual((r2['round'], r2['started']), ('r2', '2026-12-18T12:00Z'), out)
+
+    def test_v5_a_start_taken_from_the_last_answers_is_marked_as_such(self):
+        """The start sync gives a round is when the last answers came in: a likely start, not one recorded. The record says
+        so, so the page never weighs a weekend's wait as time spent preparing; a start given by hand clears it."""
+        self.ok('cost', self.dir, 'answered', '--at', '2026-12-18T12:00Z')
+        self.write_round(ROUND['cards'], 'r2')
+        self.ok('sync', self.dir)
+        self.assertEqual(self.costs()['rounds'][1].get('startedFrom'), 'answers')
+        self.assertIs(self.rec(1)['startedGuessed'], True)
+        self.assertIs(self.rec(0)['startedGuessed'], False)
+        self.ok('cost', self.dir, 'start', '--round', 'r2', '--at', '2026-12-21T09:00Z')
+        self.assertNotIn('startedFrom', self.costs()['rounds'][1])
+        self.assertIs(self.rec(1)['startedGuessed'], False)
+
+    # --- tokens logged without being asked: build and sync read the session's own transcript
+    SID = '0123abcd-1111-2222-3333-444455556666'
+
+    def session(self, cwd, main=(), helpers=()):
+        """A Claude Code config folder holding this session's transcript (each line with its working folder, as Claude
+        Code writes it) and its helpers' under <session>/subagents; CLAUDE_CODE_SESSION_ID names the session."""
+        home = tempfile.mkdtemp(prefix='supersteward-claude-')
+        self.addCleanup(shutil.rmtree, home, True)
+        proj = os.path.join(home, 'projects', '-some-project')
+        os.makedirs(os.path.join(proj, self.SID, 'subagents'))
+        def write(path, lines):
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(''.join(json.dumps({**x, 'cwd': cwd}) + '\n' for x in lines))
+        write(os.path.join(proj, self.SID + '.jsonl'), main)
+        for name, lines in helpers:
+            write(os.path.join(proj, self.SID, 'subagents', name + '.jsonl'), lines)
+        return mock.patch.dict(os.environ, {'CLAUDE_CODE_SESSION_ID': self.SID, 'CLAUDE_CONFIG_DIR': home})
+
+    def test_v5_sync_reads_the_sessions_transcript_without_being_asked(self):
+        """Run from Claude Code (CLAUDE_CODE_SESSION_ID, as its env-vars page documents), sync reads the session's own
+        transcript and its helpers', as `cost transcript` would: every round gets its tokens, list price and cache even
+        when Claude forgot to log them. The round's own time decides which calls are whose."""
+        with self.session(os.path.dirname(self.dir),
+                          main=[said(self.SID, 'm1', used(inp=10, w5=1000, out=200), at='2026-12-18T10:00:00.000Z'),
+                                said(self.SID, 'm2', used(read=1000, w5=50, out=100), at='2026-12-18T13:00:00.000Z')],
+                          helpers=[('agent-a1', [said(self.SID, 'h1', used(w5=500, out=40), at='2026-12-18T10:05:00.000Z', isSidechain=True)])]):
+            self.ok('cost', self.dir, 'answered', '--at', '2026-12-18T12:00Z')
+            self.write_round(ROUND['cards'], 'r2')
+            out = self.ok('sync', self.dir)
+        r1, r2 = self.costs()['rounds']
+        self.assertEqual(sorted((a['id'], a['tokens'], a['source']) for a in r1['agents']),
+                         [('agent-a1', 540, 'transcript'), ('session-0123abcd', 1210, 'transcript')], out)
+        self.assertEqual([(a['id'], a['tokens']) for a in r2['agents']], [('session-0123abcd', 150)], out)
+        self.assertIsNotNone(self.rec(1)['cache'])
+        kept = json.dumps(self.costs())
+        self.assertNotIn(self.SID, kept)
+        self.assertNotIn(self.dir, kept)
+
+    def test_v5_a_session_working_elsewhere_is_not_read(self):
+        """Only the session working in this folder: an example built from another project's session keeps none of it."""
+        elsewhere = tempfile.mkdtemp(prefix='supersteward-other-')
+        self.addCleanup(shutil.rmtree, elsewhere, True)
+        with self.session(elsewhere, main=[said(self.SID, 'm1', used(w5=1000), at='2026-12-18T10:00:00.000Z')]):
+            out = self.ok('sync', self.dir)
+        self.assertEqual(self.agents(), [])
+        self.assertIn('works in another folder', out)
+
+    def test_v5_outside_claude_code_sync_says_the_tokens_were_not_read(self):
+        """No session to read is said, never passed over: the round's tokens then need cost transcript or cost agent."""
+        out = self.ok('sync', self.dir)
+        self.assertEqual(self.agents(), [])
+        self.assertIn('tokens weren\'t read', out)
+        with self.session(os.path.dirname(self.dir)):
+            os.remove(next(os.path.join(dp, f) for dp, _, fs in os.walk(os.environ['CLAUDE_CONFIG_DIR']) for f in fs if f == self.SID + '.jsonl'))
+            out = self.ok('sync', self.dir)
+        self.assertIn('no transcript', out)
+
+    def test_v58_the_auto_mode_reading_comes_from_the_reviewer_never_assumed(self):
+        """/status is a prompt command only the person at the terminal can run: Claude asks the reviewer for its Auto mode
+        server row and records only what they read out, never one it assumed. On a Pro, Max, Ultra or Team plan the
+        session never falls back, so there is nothing to ask."""
+        for name in ('SKILL.md', os.path.join('references', 'costs.md')):
+            with open(os.path.join(SKILL, name), encoding='utf-8') as f:
+                text = f.read()
+            said_ = [x for x in re.split(r'\n\s*\n|\n(?=\|)', text) if 'auto-mode' in x and not x.lstrip().startswith('```')]
+            self.assertTrue(said_, name)
+            for x in said_:
+                self.assertRegex(x, r'reviewer', name + ': who reads /status')
+                self.assertRegex(x, r'[Nn]ever (record|log|fill|assume|guess)', name + ': a reading nobody gave is never recorded')
+                self.assertRegex(x, r'Pro, Max, Ultra (or|and) Team', name + ': when there is nothing to ask')
 
     # --- comparable rounds
     def test_k9_a_round_keeps_how_much_it_held(self):

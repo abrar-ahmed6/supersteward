@@ -2218,8 +2218,8 @@ async function check() {
     await p.goto(base + '/?' + q + '=' + Math.random() + '#work'); await p.waitForTimeout(900);
     return costOf(p);
   };
-  // Part 5: every round's time and cost, one line each, the newest measure by measure with the recent rounds as a
-  // sparkline. Part 17's rules hold: a round with no figure breaks the line (a figure alone between gaps is a dot, the
+  // Every round's time and cost, one line each, the newest measure by measure with the recent rounds as a sparkline.
+  // A missing figure is never a 0: a round with no figure breaks the line (a figure alone between gaps is a dot, the
   // newest marked only when it has one), says why where the figure can't be true, and is never shown as 0.
   await flow('v-cost', 'all', FRESH_SEED, async (p, at, serve) => {
     const rounds = [costRound(1), costRound(2, { tokens: null, tokensMissing: 1 }), costRound(3, { usageStart: 40, usageEnd: 30 }), costRound(4),
@@ -2243,8 +2243,17 @@ async function check() {
     await p.emulateMedia({ colorScheme: 'light' });
     c = await openCost(p, serve, [], 'none');
     expect(!c.on, at('with no round recorded there is no Time and cost section, rather than zeros'));
+    // A start sync took from when the last answers came in is a likely start, not a recorded one (a weekend between the
+    // answers and the next round's work would read as time spent preparing): it says so, and isn't weighed against the
+    // usual or a budget, or named in the sentence on what moved.
+    const slow = g => [costRound(1), costRound(2), costRound(3), costRound(4, { current: true, started: new Date(Date.now() - 4 * 864e5).toISOString(), startedGuessed: g })];
+    c = await openCost(p, serve, slow(false), 'slow');
+    expect(!!c.prep && /above usual/i.test(c.prep.text) && /longer to prepare/.test(c.say), at('a recorded start far from the usual is marked (' + JSON.stringify([c.prep, c.say]) + ')'));
+    c = await openCost(p, serve, slow(true), 'guessed');
+    expect(!!c.prep && /from when the last answers came in/i.test(c.prep.text) && !/usual|budget/i.test(c.prep.text) && !/prepare/.test(c.say),
+      at('a start taken from the last answers says so and is never marked (' + JSON.stringify([c.prep, c.say]) + ')'));
   });
-  // Part 53: the prompt cache, from the transcripts the costs already read: the share of input read from the cache,
+  // The prompt cache, from the transcripts the costs already read: the share of input read from the cache,
   // the misses, the likely cause of the last one and whether the main session's cache is still warm. A round with no
   // transcript read has no cache figure, never 0%.
   await flow('v-cache', 'all', FRESH_SEED, async (p, at, serve) => {
@@ -2259,7 +2268,7 @@ async function check() {
     c = await openCost(p, serve, [costRound(1), costRound(2, { current: true })], 'nocache');
     expect(c.on && !c.cache && !c.values.some(v => /^0%$/.test(v)), at('no transcript read: no cache row, never 0% (' + JSON.stringify(c.values) + ')'));
   });
-  // Part 58: the auto mode server's row, as /status shows it: Enabled while the server's checks decide; Disabled once the
+  // The auto mode server's row, as /status shows it: Enabled while the server's checks decide; Disabled once the
   // session falls back to its own classifier requests, billed as token usage. Nothing read, no row.
   await flow('v-automode', 'all', FRESH_SEED, async (p, at, serve) => {
     const at0 = new Date(Date.now() - 3600e3).toISOString();
