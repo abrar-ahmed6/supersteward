@@ -113,6 +113,7 @@ ICONS = {
     'scan': '<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/><path d="m16 16-1.9-1.9"/>',
     'clock': '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
     'coins': '<path d="M13.744 17.736a6 6 0 1 1-7.48-7.48"/><path d="M15 6h1v4"/><path d="m6.134 14.768.866-.5 2 3.464"/><circle cx="16" cy="8" r="6"/>',
+    'dollar': '<path d="M12 3v18"/><path d="M17 5H9.5a1 1 0 0 0 0 7h5a1 1 0 0 1 0 7H6"/>',
     'memory': '<path d="M12 12v-2M12 18v-2M16 12v-2M16 18v-2M2 11h1.5M20 18v-2M20.5 11H22M4 18v-2M8 12v-2M8 18v-2"/><rect x="2" y="6" width="20" height="10" rx="2"/>',
     'file': '<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/>',
     'code': '<path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/>',
@@ -1115,7 +1116,8 @@ def round_record(r, current, asked=None, pieces=None):
             'asked': r['asked'] if isint(r.get('asked')) else asked, 'pieces': pieces, 'break': str(r.get('break') or '') or None,
             'usageStart': f['u0'], 'usageEnd': f['u1'],
             'usd': money_json(f['usd'].quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) if f['usd'] is not None else None,
-            'note': str(r.get('notes') or r.get('note') or '')}
+            'note': str(r.get('notes') or r.get('note') or ''), 'cache': round_cache(r),
+            'autoMode': {'server': r['autoMode']['server'], 'at': r['autoMode'].get('at')} if isinstance(r.get('autoMode'), dict) and r['autoMode'].get('server') in AUTO_MODE else None}
 
 
 def load_work(d, p=None):
@@ -1584,9 +1586,10 @@ def build(d, quiet=False, secrets=None):
             p.error(f'card "{c["id"]}": work "{c["work"]}" is not in work.json')
     shows = {x['id']: m for x in keep_work([x for x in work.get('items') or [] if isinstance(x, dict) and x.get('id')])
              for m in [work_media(d, x, cfg, p)] if m}
-    if not any(isinstance(r, dict) and r.get('round') in (rnd['id'], rnd['title']) for r in costs.get('rounds') or []):
-        p.warn(f'no time and cost entry for {rnd["id"]}; at the start of each round run: supersteward.py cost {d} start')
     p.stop_if_any()
+    started = cost_auto_start(d, rnd, costs)
+    if started:
+        print(started)
 
     # What the artifact must hold, checked against its 512-file cap before anything is written.
     refs = {}
@@ -3881,6 +3884,23 @@ def cost_round(costs, rid, title=None):
     return next((r for r in costs['rounds'] if isinstance(r, dict) and r.get('round') in (rid, title or rid)), None)
 
 
+def cost_auto_start(d, rnd, costs):
+    """Every round is logged, asked for or not: a round with no time and cost entry gets one when it is built or synced.
+    Its work began when the last round's answers came in (the moment `answered` stamped), so that is its start; with no
+    answers recorded before it, its start is unknown, never now (build and sync come at a round's end). Returns what to say."""
+    if not isinstance(costs.get('rounds'), list) or cost_round(costs, rnd['id'], rnd['title']) is not None:
+        return ''
+    last = next((r for r in reversed(costs['rounds']) if isinstance(r, dict)), None)
+    began = last.get('answered') if last and parse_time(last.get('answered')) else None
+    costs['rounds'].append({'round': rnd['id'], 'title': rnd['title'], **({'started': began} if began else {}), 'agents': []})
+    write_json(os.path.join(d, 'costs.json'), costs)
+    if began:
+        return (f'Time and cost: started {rnd["id"]} at {began}, when {last.get("round")}\'s answers came in '
+                f'(supersteward.py cost {d} start --at <ISO time> to change it).')
+    return (f'warning: time and cost: started {rnd["id"]} with no start time, as no answers are recorded before it, so its time to '
+            f'prepare is unknown; give it with: supersteward.py cost {d} start --at <ISO time>')
+
+
 def say_left_for_later(d, costs):
     """At the start of a round: the decisions put off before, so none of them is forgotten."""
     try:
@@ -4095,15 +4115,23 @@ def call_usd(prices, model, u, day):
     return total * Decimal('1.1') if u['geo'] == 'us' else total
 
 
-def read_calls(path, seen):
+def read_calls(path, seen, compactions=None):
     """The API calls in a Claude Code transcript (a .jsonl), each once. Claude Code writes a message again for every block of
     its answer, with the same usage (an early copy may hold fewer output tokens), so adding up lines counts it two or three
-    times over; seen holds the ids other files already counted."""
+    times over; seen holds the ids other files already counted. compactions, a list, gets the time of each compaction."""
     calls = {}
     n = lambda v: v if isint(v) and v > 0 else 0
     try:
         with open(path, encoding='utf-8', errors='replace') as f:
             for line in f:
+                if compactions is not None and '"compact_boundary"' in line:
+                    try:
+                        x = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(x, dict) and x.get('type') == 'system' and x.get('subtype') == 'compact_boundary' and parse_time(x.get('timestamp')):
+                        compactions.append(parse_time(x['timestamp']))
+                    continue
                 if '"usage"' not in line:
                     continue
                 try:
@@ -4119,13 +4147,77 @@ def read_calls(path, seen):
                 c = {'model': re.sub(r'-\d{8}$', '', str(m.get('model') or '')), 'at': parse_time(x.get('timestamp')), 'input': n(u.get('input_tokens')),
                      'write1h': h1, 'write5m': max(n(u.get('cache_creation_input_tokens')) - h1, 0), 'read': n(u.get('cache_read_input_tokens')),
                      'output': n(u.get('output_tokens')), 'speed': u.get('speed'), 'geo': u.get('inference_geo'),
-                     'effort': x.get('effort'), 'side': x.get('isSidechain') is True}
+                     'effort': x.get('effort'), 'side': x.get('isSidechain') is True, 'version': x.get('version') if isinstance(x.get('version'), str) else None}
                 old = calls.get(m['id'])
                 if old is None or c['output'] >= old['output']:
                     calls[m['id']] = {**c, 'at': old['at'] if old else c['at']}
     except OSError as e:
         die(f'cannot read {show(path)}: {e.strerror}')
     return calls
+
+
+# What made a call miss the prompt cache, as Claude Code's prompt-caching page lists them, in the order they are tried.
+CACHE_CAUSES = ('compacted', 'model', 'speed', 'upgrade', 'idle')
+AUTO_MODE = ('enabled', 'disabled', 'off')        # /status's Auto mode server row; off: the session isn't in auto mode
+
+
+def cache_of(calls, compactions):
+    """The prompt cache over one conversation's calls. A miss is a call, after the first, that wrote more to the cache than
+    it read from it (a normal turn reads the whole conversation and writes only what is new). Its likely cause is what the
+    transcript shows changed since the call before: a compaction, the model, the speed (fast mode), Claude Code's version,
+    or a gap longer than the cache lasts (an hour once the conversation writes hour-long entries, else five minutes).
+    Anything else isn't known, and is left as None, never guessed."""
+    cs = sorted((c for c in calls if c['at']), key=lambda c: c['at'])
+    if not cs:
+        return None
+    ttl = 60 if any(c['write1h'] for c in cs) else 5
+    misses, causes, last = 0, {}, None
+    for prev, c in zip(cs, cs[1:]):
+        if c['write5m'] + c['write1h'] <= c['read']:
+            continue
+        cause = ('compacted' if any(prev['at'] < t <= c['at'] for t in compactions)
+                 else 'model' if c['model'] != prev['model']
+                 else 'speed' if (c['speed'] or 'standard') != (prev['speed'] or 'standard')
+                 else 'upgrade' if c['version'] and prev['version'] and c['version'] != prev['version']
+                 else 'idle' if (c['at'] - prev['at']).total_seconds() > ttl * 60 else None)
+        misses += 1
+        if cause:
+            causes[cause] = causes.get(cause, 0) + 1
+        last = {'at': iso(c['at']), 'cause': cause}
+    return {'misses': misses, 'causes': causes, 'lastMiss': last, 'lastCall': iso(cs[-1]['at']), 'ttl': ttl}
+
+
+def round_cache(r):
+    """A round's prompt cache, over the agents whose transcripts were read: what was read from the cache, written to it and
+    sent uncached, the misses and their likely causes, the latest miss, and until when the main session's cache stays warm.
+    Agents logged another way are counted as missing; a round with none read has no cache figure (None, never 0%)."""
+    agents = [a for a in r.get('agents') or [] if isinstance(a, dict)]
+    read = [a for a in agents if isinstance(a.get('usage'), dict) and isinstance(a.get('cache'), dict)]
+    if not read:
+        return None
+    u = lambda k: sum(a['usage'][k] for a in read if isint(a['usage'].get(k)) and a['usage'][k] > 0)
+    causes = {}
+    for a in read:
+        for k, v in (a['cache']['causes'].items() if isinstance(a['cache'].get('causes'), dict) else ()):
+            if k in CACHE_CAUSES and isint(v) and v > 0:
+                causes[k] = causes.get(k, 0) + v
+    lasts = [(parse_time(a['cache']['lastMiss'].get('at')), a) for a in read
+             if isinstance(a['cache'].get('lastMiss'), dict) and parse_time(a['cache']['lastMiss'].get('at'))]
+    at, who = max(lasts, key=lambda x: x[0]) if lasts else (None, None)
+    cause = who['cache']['lastMiss'].get('cause') if who else None
+    warm = [(parse_time(a['cache'].get('lastCall')), a['cache'].get('ttl')) for a in read if str(a.get('id') or '').startswith('session-')]
+    warm = [t + dt.timedelta(minutes=ttl) for t, ttl in warm if t and ttl in (5, 60)]
+    return {'read': u('read'), 'written': u('write5m') + u('write1h'), 'input': u('input'),
+            'misses': sum(a['cache']['misses'] for a in read if isint(a['cache'].get('misses')) and a['cache']['misses'] > 0), 'causes': causes,
+            'lastMiss': {'at': iso(at), 'cause': cause if cause in CACHE_CAUSES else None, 'who': str(who.get('name') or who.get('id') or '')} if who else None,
+            'agents': len(read), 'missing': len(agents) - len(read), 'warmUntil': iso(max(warm)) if warm else None}
+
+
+def cache_line(c):
+    """A round's prompt cache in words, for cost show."""
+    total = c['read'] + c['written'] + c['input']
+    return ((f'prompt cache {round(100 * c["read"] / total)}% read from it' if total else 'prompt cache: nothing sent')
+            + f', {c["misses"]} miss{"es" if c["misses"] != 1 else ""}')
 
 
 def log_transcripts(a, costs, r):
@@ -4145,7 +4237,8 @@ def log_transcripts(a, costs, r):
     seen, logged = set(), 0
     for path in files:
         stem = os.path.splitext(os.path.basename(path))[0]
-        every = read_calls(path, seen)
+        compactions = []
+        every = read_calls(path, seen, compactions)
         seen |= set(every)
         calls = [c for c in every.values() if not c['at'] or ((not since or c['at'] >= since) and (not until or c['at'] < until))]
         if not calls:
@@ -4169,7 +4262,7 @@ def log_transcripts(a, costs, r):
                  'tokens': total['input'] + total['write5m'] + total['write1h'] + total['output'],
                  'minutes': round((max(times) - min(times)).total_seconds() / 60, 1) if helper and times else None,
                  'model': friendly_model(max(by, key=by.get)), 'effort': a.effort or next((c['effort'] for c in reversed(calls) if c['effort'] in EFFORTS), None),
-                 'source': 'transcript', 'usage': {'calls': len(calls), **total}}
+                 'source': 'transcript', 'usage': {'calls': len(calls), **total}, 'cache': cache_of(calls, compactions)}
         bare = sorted({c['model'] for c, v in zip(calls, each) if v is None})
         if bare:
             print(f'{entry["id"]}: no list price here for {", ".join(bare)} (or it ran in fast mode), so its cost is left out')
@@ -4222,6 +4315,11 @@ def cmd_cost(a):
                 parts.append(f'weekly {f["u0"]:g}%' + (f' → {f["u1"]:g}%' if f['u1'] is not None else '') + (f' ({f["pointsWhy"].replace("the weekly limit", "the limit")})' if f['pointsWhy'] else ''))
             if f['usd'] is not None:
                 parts.append(money_text(f['usd']))
+            c = round_cache(r)
+            if c:
+                parts.append(cache_line(c))
+            if isinstance(r.get('autoMode'), dict) and r['autoMode'].get('server') in AUTO_MODE:
+                parts.append('auto mode server ' + {'enabled': 'Enabled', 'disabled': 'Disabled', 'off': 'off (not in auto mode)'}[r['autoMode']['server']])
             if r.get('break'):
                 parts.append(f'the usual starts again here: {r["break"]}')
             print(' · '.join(parts))
@@ -4291,6 +4389,10 @@ def cmd_cost(a):
                 r.setdefault('weeklyUsage', {})['atAnswer'] = a.usage
         elif a.action == 'note':
             r['notes'] = a.text or ''
+        elif a.action == 'auto-mode':
+            if not a.server:
+                die('give what /status says on its Auto mode server row: --server enabled, disabled, or off when the session isn\'t in auto mode')
+            r['autoMode'] = {'server': a.server, 'at': at}
     if a.usd is not None:
         r['usd'] = money_json(cents(a.usd))
     write_json(os.path.join(d, 'costs.json'), costs)
@@ -4776,6 +4878,9 @@ def cmd_sync(a):
     rnd = {'id': round_id(raw), 'title': str(raw.get('title') or raw.get('round') or round_id(raw))}     # half-written cards don't matter here
     costs, work = load_costs(d, p), load_work(d, p)
     p.stop_if_any('CANNOT SYNC')               # the work's warnings show here too, as in build
+    started = cost_auto_start(d, rnd, costs)
+    if started:
+        print(started)
     cards = raw.get('cards', raw.get('items'))
     rnd['cards'] = cards
     ids = {str(c.get('id')) for c in cards if isinstance(c, dict) and c.get('id')} if isinstance(cards, list) else set()
@@ -5172,7 +5277,7 @@ def main(argv=None):
     s.set_defaults(fn=cmd_lessons)
     s = sub.add_parser('cost', help='log a round’s time and cost')
     s.add_argument('dir')
-    s.add_argument('action', choices=('start', 'agent', 'transcript', 'published', 'answered', 'usage', 'break', 'note', 'show'))
+    s.add_argument('action', choices=('start', 'agent', 'transcript', 'published', 'answered', 'usage', 'break', 'note', 'auto-mode', 'show'))
     s.add_argument('--round', help='round id (default: the round in round.json, or the last one logged)')
     s.add_argument('--title', help='round title, at start')
     s.add_argument('--usage', type=figure_arg(float, share), help='weekly limit used, in percent (from get_usage or /usage)')
@@ -5187,6 +5292,7 @@ def main(argv=None):
     s.add_argument('--effort', help='agent effort: low, medium, high, xhigh or max')
     s.add_argument('--usd', type=money_arg, help='money spent on the round, where you know it (an exact decimal amount)')
     s.add_argument('--text', help='a note on the round; with break, why the usual starts again')
+    s.add_argument('--server', choices=AUTO_MODE, help='with auto-mode: the Auto mode server row of /status (off: the session isn\'t in auto mode)')
     s.add_argument('--at', help='an ISO time instead of now')
     s.set_defaults(fn=cmd_cost)
     s = sub.add_parser('work', help='log who is working on what, where, and its git state')
