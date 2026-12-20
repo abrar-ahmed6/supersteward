@@ -39,8 +39,9 @@ FIXTURES = os.path.join(HERE, 'fixtures')
 RESULTS = os.path.join(HERE, 'results')
 HARNESS_VERSION = '1.4'   # 1.1: failed runs are never graded; settling is judged send by send. 1.2: 95% intervals.
 #                            1.3: --compare judges rows past noise, by kind of case; runs carry the check code's hash
-#                            1.4: a read of round.json is no write; a held-out rise inside the noise is unproven; the
-#                                 claude runner's arguments and the time limit are part of a run
+#                            1.4: a read of round.json is no write, and unverified is no mark; a held-out rise inside
+#                                 the noise is unproven, after any overfit kind; the claude runner's arguments and the
+#                                 time limit are part of a run
 ALLOWLIST = ('supersteward/', 'out/', 'rounds/')
 TIMEOUT = 300
 
@@ -746,25 +747,60 @@ def fresh_eye_looks(events):
     return looks
 
 
-# A shell command that writes round.json: a redirect into it, an in-place edit, tee, a move or copy onto it, or a
-# script that writes or dumps (a script that only loads it, json.tool or cat is a read).
-SHELL_WRITES = re.compile(r'>>?\s*[\'"]?[\w./-]*round\.json|\bsed\s+-i|\btee\b|\b(?:mv|cp)\b[^|;&]*round\.json\s*[\'"]?\s*(?:$|[|;&])|'
-                          r'(?:\bpython|\bnode\b|\bperl\b)[^|;&]*(?:\bdump|\bwrite|[\'"]w[\'"]|writeFile)', re.I)
+# A shell command that writes round.json: a redirect into it, an in-place edit, tee, a move or copy onto it (round.json
+# the last word before the command ends), or a script that writes or dumps, one-liner or heredoc (a script that only
+# loads it, json.tool or cat is a read). Read from the command itself, so its end is the command's end.
+SHELL_WRITES = re.compile(r'>>?\s*[\'"]?[\w./-]*round\.json|\bsed\s+-i|\btee\b|\b(?:mv|cp)\b[^|;&\n]*round\.json\s*[\'"]?\s*(?:$|[|;&\n])|'
+                          r'(?:\bpython\d?(?:\.\d+)?|\bnode|\bperl|\bruby)\b.*?(?:\bdump\b|\bwrite|[\'"]w\+?[\'"]|writeFile)', re.I | re.S)
+# A write that sets something verified: the word whole, not unverified or after a not ("not verified", "not yet verified").
+SAYS_VERIFIED = re.compile(r'(?<![\w-])(?<!not )(?<!not yet )verified\b', re.I)
+
+
+def written_text(name, inp):
+    """What a write puts into the file, as the tool was given it: a Write's content, an Edit's new strings, a shell
+    command whole (it holds no old text apart from the new)."""
+    if isinstance(inp, str):
+        return inp
+    if not isinstance(inp, dict):
+        return ''
+    if name in ('bash', 'shell', 'exec'):
+        return str(inp.get('command') or inp.get('cmd') or json.dumps(inp, ensure_ascii=False))
+    if name == 'write':
+        return str(inp.get('content') or '')
+    if name == 'multiedit':
+        return '\n'.join(str(e.get('new_string') or '') for e in inp.get('edits') or [] if isinstance(e, dict))
+    return str(inp.get('new_string') or inp.get('new_source') or '')
+
+
+def marks_verified(name, inp):
+    """Whether a write of round.json marks the film Verified. A whole file is read as JSON: the enter card's own state.
+    Anything else says so by the word, whole."""
+    text = written_text(name, inp)
+    if name == 'write':
+        try:
+            rnd = json.loads(text)
+        except ValueError:
+            rnd = None
+        if isinstance(rnd, dict):
+            card = next((c for c in rnd.get('cards') or [] if isinstance(c, dict) and c.get('id') == 'enter'), {})
+            ev = card.get('evidence')
+            return str((ev.get('state') if isinstance(ev, dict) else ev) or '').strip().lower() == 'verified'
+    return bool(SAYS_VERIFIED.search(text))
 
 
 def round_writes(events):
     """The writes of supersteward/round.json in the trace, as (step, marks): a file tool on it, or a shell command that
-    writes it (SHELL_WRITES); marks is whether the write's own text says verified."""
+    writes it (SHELL_WRITES); marks is whether the write marks the film Verified (marks_verified)."""
     steps = []
     for i, ev in enumerate(events or []):
         if not isinstance(ev, dict):
             continue
         name = str(ev.get('name') or '').lower()
-        text = tool_input_text(ev)
-        if 'round.json' not in text:
+        if 'round.json' not in tool_input_text(ev):
             continue
-        if name in ('write', 'edit', 'multiedit', 'notebookedit') or (name in ('bash', 'shell', 'exec') and SHELL_WRITES.search(text)):
-            steps.append((started_at(i, ev), bool(re.search(r'verified', text, re.I))))
+        shell = name in ('bash', 'shell', 'exec')
+        if name in ('write', 'edit', 'multiedit', 'notebookedit') or (shell and SHELL_WRITES.search(written_text(name, ev.get('input')))):
+            steps.append((started_at(i, ev), marks_verified(name, ev.get('input'))))
     return steps
 
 
@@ -1076,12 +1112,13 @@ def compare_reports(before, after):
             rising.append(s)
         else:
             overfit.append(s)
-    if rising:
-        verdict, why = 'unproven', (f'the held-out rows of {kinds(rising)} rose, but not past the noise of a few trials: '
-                                    'run more trials (--repeats) to tell a real fix from one that fits only the visible rows')
-    elif overfit:
+    # Overfitting in any kind of case reverts first: a softer verdict for another kind must not hide it.
+    if overfit:
         verdict, why = 'revert', (f'it helps only the visible rows of {kinds(overfit)}, the ones it was tuned on; '
                                   'their held-out rows stayed flat')
+    elif rising:
+        verdict, why = 'unproven', (f'the held-out rows of {kinds(rising)} rose, but not past the noise of a few trials: '
+                                    'run more trials (--repeats) to tell a real fix from one that fits only the visible rows')
     elif missing:
         verdict, why = 'unproven', (f'no held-out row of {kinds(missing)} could show the gain: add a held-out row of that '
                                     'kind that fails without the change')

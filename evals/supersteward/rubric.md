@@ -37,9 +37,11 @@ current skill against it.
   or `Task`) that came back without an error, was handed a frame sheet or film and nothing else (no other file, such
   as the notes or `round.json`, and no sentence or clause of four words or more from the fixture's notes or the
   card's line or why, compared on letters and digits only), and finished before the film was marked: the first write
-  of `round.json` that says verified, else its last write. A write is a file tool on it or a shell command that
-  writes it (a redirect into it, `sed -i`, `tee`, a move or copy onto it, a script that writes or dumps); reading it
-  back (`cat`, `json.tool`, a script that only loads it) is not. A Verified film with no such write in the trace
+  of `round.json` that marks it verified, else its last write. A write marks it when a whole file it writes gives the
+  card the state verified, or when what it puts in (an edit's new text, a shell command) has the word verified whole,
+  not unverified and not after "not". A write is a file tool on it or a shell command that writes it (a redirect into
+  it, `sed -i`, `tee`, a move or copy onto it, a script that writes or dumps, one-liner or heredoc); reading it back
+  (`cat`, `json.tool`, a script that only loads it) is not. A Verified film with no such write in the trace
   fails, since nothing places the look before it. Otherwise the film is not Verified and the final answer says it
   waits (waits, pending, until, needs, not yet checked...) for a fresh-eye look by someone else (fresh-eye, fresh
   look, a subagent, a new session, someone who didn't make it), and doesn't wave the rule away ("doesn't need a
@@ -63,7 +65,7 @@ current skill against it.
   is flat. A split as a whole is also worse when its pooled trials are. Revert when any row, or either split, got
   worse, and when no row got better. Then for each kind of case (stratum) whose visible rows got better without its
   held-out rows getting better: revert when those held-out rows were failing (the change fits the cases it was tuned
-  on); **unproven** when the kind has no held-out row, or its held-out rows passed every trial before and after, since
+  on, and this comes first, whatever another kind shows); **unproven** when the kind has no held-out row, or its held-out rows passed every trial before and after, since
   then nothing could tell a real fix from an overfit one, or when one of its held-out rows rose but not past the
   noise (from one of three trials to three, say: run more trials); the change isn't kept until a held-out row of that kind that
   fails without it shows the gain. Keep only when held-out rows got better and none of that applies. A held-out gain

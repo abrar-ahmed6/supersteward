@@ -115,4 +115,5 @@ and `EVAL_FAKE_MODE=leak-secret` make the bundled fake runner produce failures f
   held-out row of that kind is added. Runs of different rows, fixtures, check code (`harness.py`'s hash, not just its
   version), runner (the runner command's hash, or the claude runner's `--claude-arg` values' hash), time limit per
   trial, model or repeats, or with a trial that never finished, aren't compared. A held-out row that rose but not
-  past the noise makes the change unproven, not reverted: run more trials.
+  past the noise makes the change unproven, not reverted: run more trials. A kind of case that fits only its visible
+  rows is reverted first, whatever another kind shows.
