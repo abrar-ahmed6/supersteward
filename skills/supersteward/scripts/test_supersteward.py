@@ -1794,6 +1794,21 @@ class Strict(Folder):
         self.assertIn('r1--b is inconsistent: its field "picks" is written twice', out)
         self.assertNotIn('b', self.saved()['answers'])
 
+    def test_a_draft_with_a_damaged_save_is_never_taken_from_the_chat(self):
+        self.publish()
+        d = self.draft3('b', ['q'])
+        edit = {'id': 'r1--edit.b.v1.1', 'data': Pairs([('v', 3), ('round', 'r1'), ('kind', 'edit'), ('card', 'b'), ('by', 'v1'),
+                                                       ('n', 1), ('writes', {'v1': 1}), ('state', {'picks': ['q']}),
+                                                       ('state', {'picks': ['p']})])}
+        code, out = self.answered_raw(self.good(), d, edit, args=('--use-drafts',))
+        self.assertEqual(code, 0, out)
+        self.assertIn('r1--edit.b.v1.1 is inconsistent: its field "state" is written twice', out)
+        self.assertIn('b: a save of this draft is damaged', out)
+        self.assertNotIn('b', self.saved()['answers'])
+        self.forget()
+        code, out = self.answered_raw(self.good(), d, args=('--use-drafts',))
+        self.assertIn('b', self.saved()['answers'], 'the same draft, with no damaged save beside it, is taken: ' + out)
+
     def test_a_damaged_saved_round_is_refused_and_left_as_it_is(self):
         code, out = self.answered_raw(self.good())
         self.assertEqual(code, 0, out)
