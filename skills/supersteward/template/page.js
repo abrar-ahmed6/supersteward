@@ -3598,6 +3598,9 @@
     const unchecked = (x.status === 'review' || done) && !(ck && num(ck.run)), mark = workMark(x);
     const kids = (ref.kids.get(x.id) || []).slice().sort((p, q) => ORDER.indexOf(p.status) - ORDER.indexOf(q.status) || ref.byTime(p, q));
     const glyph = gl(done && unchecked ? 'unchecked' : STATUS[x.status] ? x.status : 'open');
+    // Its status, as its glyph shows it, heard before its title (the glyph is drawn, not heard; the group's heading is
+    // far away on a long list).
+    const heard = '<span class="vh">' + esc((STATUS[x.status] || 'Open') + (done && unchecked ? ', not checked' : '') + ': ') + '</span>';
     const notChecked = unchecked ? chip(gl('unchecked'), 'Not checked', 'warn', 'unchecked') : '';
     // When it finished (or was dropped): `ended`, kept through later edits. A record without it says only when it was last
     // updated, never "Finished" on the time of an edit.
@@ -3607,7 +3610,7 @@
       // where it went, in plain words (a button holds no links); opened on request, it shows everything.
       const brief = [KIND[who.kind], x.model ? prettyModel(x.model) : '', plainOf(placeOf(g)), ck && num(ck.run) ? ((num(ck.passed) || 0) >= ck.run ? 'All ' + ck.run + ' checks passed' : (num(ck.passed) || 0) + ' of ' + ck.run + ' checks passed') : '', kids.length ? plural(kids.length, 'helper') : ''].filter(Boolean);
       return '<li class="w" id="w-' + hash(x.id) + '" data-id="' + esc(x.id) + '" data-status="' + x.status + '" data-folded><button type="button" class="w-fold" data-act="work-open" aria-expanded="false" aria-controls="w-' + hash(x.id) + '">' + glyph
-        + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title">' + esc(x.title) + '</span>' + mark + '</span><span class="w-when">' + (end ? stamp(end, done ? 'Finished ' : 'Dropped ', dateAt(end)) : stamp(upd, STATUS[x.status] + ' · updated ', dateAt(upd))) + notChecked + '</span>'
+        + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title">' + heard + esc(x.title) + '</span>' + mark + '</span><span class="w-when">' + (end ? stamp(end, done ? 'Finished ' : 'Dropped ', dateAt(end)) : stamp(upd, STATUS[x.status] + ' · updated ', dateAt(upd))) + notChecked + '</span>'
         + (brief.length ? '<span class="w-fold-m">' + brief.map(esc).join(' · ') + '</span>' : '') + '</span>' + ICON.chev + '</button></li>';
     }
     const meta = [KIND[who.kind] ? '<span>' + ic(KIND_ICON[who.kind]) + esc(KIND[who.kind]) + '</span>' : '', x.model ? '<span>' + ic('cpu') + esc(prettyModel(x.model)) + '</span>' : '', gitPart(g), placeOf(g), closedPr(g)].filter(Boolean);
@@ -3691,7 +3694,7 @@
         + (o.type === 'video' ? '<span class="dur">' + ICON.play + fmtDur(num(o.dur) || 0) + '</span>' : '') + '</button><figcaption class="cap">' + o.label + '</figcaption></figure>').join('') + '</div>' : '';
     const worked = min ? esc('Worked ' + fmtMin(min)) : '', h = hash(x.id), reopen = over && fin && Date.now() - fin > WEEK;
     return '<li class="w" id="w-' + h + '" data-id="' + esc(x.id) + '" data-status="' + esc(x.status) + '">'
-      + '<div class="w-top">' + glyph + '<p class="w-title" id="wt-' + h + '">' + esc(x.title) + mark + '</p>' + (upd ? '<span class="w-age">' + stamp(upd, '', whenShort(upd), 'w:' + x.id, 'Updated ') + '</span>' : '') + '</div>'
+      + '<div class="w-top">' + glyph + '<p class="w-title" id="wt-' + h + '">' + heard + esc(x.title) + mark + '</p>' + (upd ? '<span class="w-age">' + stamp(upd, '', whenShort(upd), 'w:' + x.id, 'Updated ') + '</span>' : '') + '</div>'
       + (reopen ? foldUp('work-close', 'w-' + h, 'wt-' + h, true) : '')
       + (meta.length ? '<p class="w-meta">' + meta.join('') + '</p>' : '')
       + nowLine(x) + progBar(x, title)
