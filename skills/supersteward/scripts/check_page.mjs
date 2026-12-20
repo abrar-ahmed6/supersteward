@@ -2187,7 +2187,7 @@ async function check() {
   await flow('x-retime', 'all', FRESH_SEED, async (p, at, serve) => {
     const now = Date.now(), iso = ms => new Date(now - ms).toISOString(), WEEK = 7 * 864e5;
     const piece = (id, status, ago, more) => ({ id, title: 'Piece ' + id, status, updated: iso(ago), who: { kind: 'main', name: 'main' }, minutes: 5, ...more });
-    const work = [piece('a', 'working', 10e3), piece('b', 'review', 58 * 60e3 + 30e3), piece('c', 'done', WEEK - 90e3, { ended: iso(WEEK - 90e3), checks: { run: 1, passed: 1 } })];
+    const work = [piece('a', 'working', 10e3, { phase: 'checking', since: iso(5 * 60e3 + 10e3) }), piece('b', 'review', 58 * 60e3 + 30e3), piece('c', 'done', WEEK - 90e3, { ended: iso(WEEK - 90e3), checks: { run: 1, passed: 1 } })];
     serve({ ...DATA, progress: { ...PROGRESS, updated: iso(10e3), rounds: [], work, totals: { work: 3, rounds: 0 }, weekly: null, budgets: {} } });
     await p.clock.install({ time: now });
     await p.goto(base + '/?retime=1#work'); await p.waitForTimeout(1200);
@@ -2198,11 +2198,13 @@ async function check() {
     const read = () => p.evaluate(() => { const t = id => document.querySelector('#view-work .w[data-id="' + id + '"] .w-age .tm'), up = [...document.querySelectorAll('.upd')].find(e => e.getClientRects().length);
       return { a: (t('a')?.querySelector('time')?.textContent || '').trim(), b: (t('b')?.querySelector('time')?.textContent || '').trim(), bOn: !!t('b')?.hasAttribute('data-on'), bRel: t('b')?.dataset.rel || '', head: (up?.textContent || '').replace(/\s+/g, ' ').trim(),
         kept: [...document.querySelectorAll('#view-work .w, #view-work .w-age time, .upd time')].every(el => el.__kept), open: !!document.querySelector('#view-work .w[data-id="a"] > details.more')?.open,
-        focus: document.activeElement?.dataset.tm || '', cFolded: !!document.querySelector('#view-work .w[data-id="c"][data-folded]') }; });
+        focus: document.activeElement?.dataset.tm || '', cFolded: !!document.querySelector('#view-work .w[data-id="c"][data-folded]'),
+        now: (document.querySelector('#view-work .w[data-id="a"] > .w-now [data-since] > [aria-hidden="true"]')?.textContent || '').trim() }; });
     const r0 = await read();
     expect(r0.a === 'just now' && /just now/.test(r0.head) && r0.bOn && r0.bRel === '58m ago' && !r0.cFolded, at('it starts at just now, b turned to its exact time (' + JSON.stringify(r0) + ')'));
     await p.clock.fastForward(61e3); await p.waitForTimeout(300);
     const r1 = await read();
+    expect(r0.now === '5m' && r1.now === '6m', at('how long a piece has been at its phase moves on with the minute (' + JSON.stringify([r0.now, r1.now]) + ')'));
     expect(r1.a === '1m ago' && /1m ago/.test(r1.head) && r1.bRel === '59m ago', at('a minute on, Work’s rows and the header say so (' + JSON.stringify(r1) + ')'));
     expect(r1.kept && r1.open && r1.bOn && /^w:b@/.test(r1.focus), at('and in place: the same rows and times, Details still open, b still exact and still focused (' + JSON.stringify(r1) + ')'));
     await p.clock.fastForward(60e3); await p.waitForTimeout(300);
@@ -2305,6 +2307,12 @@ async function check() {
       at('the prompt cache: share read from it, misses, the last one’s likely cause, warm, and what wasn’t read (' + JSON.stringify(c.cache) + ')'));
     c = await openCost(p, serve, rounds({ warmUntil: ago, lastMiss: { at: ago, cause: null, who: 'Main session' } }), 'cold');
     expect(!!c.cache && /Cold since/.test(c.cache.text) && /cause of the last isn’t known/.test(c.cache.text), at('a cache past its life says cold, and an unknown cause says so (' + JSON.stringify(c.cache) + ')'));
+    // With the page left open, Warm until turns to Cold since when the cache's life runs out, with no new record.
+    await p.clock.install({ time: Date.now() });
+    c = await openCost(p, serve, rounds({ warmUntil: new Date(Date.now() + 90e3).toISOString() }), 'cooling');
+    await p.clock.fastForward(120e3); await p.waitForTimeout(300);
+    const cold = await costOf(p);
+    expect(/Warm until/.test(c.cache?.text) && /Cold since/.test(cold.cache?.text), at('a cache left open turns cold when its life runs out (' + JSON.stringify([c.cache?.text, cold.cache?.text]) + ')'));
     c = await openCost(p, serve, [costRound(1), costRound(2, { current: true })], 'nocache');
     expect(c.on && !c.cache && !c.values.some(v => /^0%$/.test(v)), at('no transcript read: no cache row, never 0% (' + JSON.stringify(c.values) + ')'));
   });
@@ -2834,7 +2842,7 @@ async function check() {
     // the screen's edge (the layout's width: a phone's innerWidth grows with a page that runs over). A folded row keeps
     // its title to one line by design.
     const whole = view => p.evaluate(v => [...document.querySelectorAll('#view-' + v + ' .btn.to, #view-' + v + ' .w:not([data-folded]) .w-title, #view-' + v + ' .dec h2.title .tt')].filter(l => l.checkVisibility()).map(l => {
-      const s = l.querySelector(':scope > span') || l, r = document.createRange(); r.selectNodeContents(l);
+      const s = l.querySelector(':scope > span:not(.vh)') || l, r = document.createRange(); r.selectNodeContents(l);      // a title's status word, heard only, is no clip
       const right = Math.max(l.getBoundingClientRect().right, ...[...r.getClientRects()].map(q => q.right));
       return { text: l.textContent.trim().slice(0, 40), clip: s.scrollWidth - s.clientWidth, right: Math.round(right), w: document.documentElement.clientWidth };
     }).filter(x => x.clip > 1 || x.right > x.w), view);
