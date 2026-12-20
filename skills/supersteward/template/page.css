@@ -478,14 +478,14 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 
 /* ---------- Details: one disclosure everywhere: icon, label, what needs a look, a chevron last ---------- */
 details.more{margin:8px 0 0}
-.more summary,.files summary{display:flex;align-items:center;gap:4px;width:max-content;max-width:calc(100% + 8px);min-height:32px;margin-left:-8px;padding:0 8px;border-radius:var(--r);color:var(--ink-2);font-size:13px;line-height:18px;font-weight:500;list-style:none;cursor:pointer;transition:background-color .1s var(--ease),color .1s var(--ease)}
-.more summary:hover,.files summary:hover{background:var(--fill);color:var(--ink)}
-.more summary::-webkit-details-marker,.files summary::-webkit-details-marker{display:none}
-.more summary > .i:first-child,.files summary > .i:first-child{margin-right:4px;color:var(--ink-3)}
+.more summary,.files summary,.raw summary{display:flex;align-items:center;gap:4px;width:max-content;max-width:calc(100% + 8px);min-height:32px;margin-left:-8px;padding:0 8px;border-radius:var(--r);color:var(--ink-2);font-size:13px;line-height:18px;font-weight:500;list-style:none;cursor:pointer;transition:background-color .1s var(--ease),color .1s var(--ease)}
+.more summary:hover,.files summary:hover,.raw summary:hover{background:var(--fill);color:var(--ink)}
+.more summary::-webkit-details-marker,.files summary::-webkit-details-marker,.raw summary::-webkit-details-marker{display:none}
+.more summary > .i:first-child,.files summary > .i:first-child,.raw summary > .i:first-child{margin-right:4px;color:var(--ink-3)}
 .more summary .hint{margin-left:4px;color:var(--ink-3);font-weight:400}
-.more summary .chev,.files summary .chev{width:12px;height:12px;stroke-width:3;color:var(--ink-3);transition:transform .16s var(--ease)}
-.files[open] > summary .chev,.more[open] > summary .chev{transform:rotate(90deg)}
-@media (pointer:coarse){.files summary,.more summary{min-height:44px}}
+.more summary .chev,.files summary .chev,.raw summary .chev{width:12px;height:12px;stroke-width:3;color:var(--ink-3);transition:transform .16s var(--ease)}
+.files[open] > summary .chev,.more[open] > summary .chev,.raw[open] > summary .chev{transform:rotate(90deg)}
+@media (pointer:coarse){.files summary,.more summary,.raw summary{min-height:44px}}
 .more-body{padding:4px 0 0}
 .code{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0;padding:0;list-style:none}
 .code a,.code span.local{display:inline-flex;align-items:flex-start;gap:6px;max-width:100%;min-height:32px;padding:7px 12px 7px 8px;border-radius:var(--r);background:var(--fill-2);color:var(--ink-2);font:13px/18px var(--mono);text-decoration:none}
@@ -767,6 +767,12 @@ details.more{margin:8px 0 0}
 /* What a thing holds (the files a change touched): folded under its count; open, each hangs from a 1 px hairline, an L
    from the trunk under the count's icon, the trunk running on beside all but the last. One level, never a box. */
 .files{margin:8px 0 0}
+/* The raw record: the piece as the page holds it, in code type, wrapped to the screen, in a box of its own that scrolls
+   down when long, with Copy under it. */
+.raw{margin:8px 0 0}
+.raw-body{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin:4px 0 0}
+.raw pre{box-sizing:border-box;width:100%;max-height:320px;margin:0;padding:8px 12px;overflow:auto;border-radius:var(--r);background:var(--code-bg);font:13px/18px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.raw pre > code{padding:0;border-radius:0;background:none;font:inherit}
 .kids{margin:0;padding:0;list-style:none}
 .kids > li{position:relative;display:flex;align-items:center;gap:12px;min-height:28px;padding:4px 0 4px var(--gut);font:13px/20px var(--mono)}
 .kids > li::before,.kids > li::after{content:"";position:absolute;left:7px;top:0;border-left:1px solid var(--line)}
