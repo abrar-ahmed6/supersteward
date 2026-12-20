@@ -3126,7 +3126,8 @@ class Costs(Folder):
                                said('s', 'm1', used(w1=9000), at='2026-12-18T10:00:00.000Z', version='2.1.400'),
                                said('s', 'm2', used(read=500, w1=9500), at='2026-12-18T10:20:00.000Z', version='2.1.401'))
         self.ok('cost', self.dir, 'transcript', '--file', path)
-        self.ok('cost', self.dir, 'agent', '--name', 'films', '--tokens', '1000')
+        # A helper logged from its notification, with its id: its transcript wasn't read, so its cache is missing.
+        self.ok('cost', self.dir, 'agent', '--id', 'a9', '--name', 'films', '--tokens', '1000')
         c = self.rec()['cache']
         self.assertEqual((c['misses'], c['lastMiss']['cause'], c['lastMiss']['who'], c['warmUntil'], c['agents'], c['missing']),
                          (1, 'upgrade', 'Main session', '2026-12-18T11:20+00:00', 1, 1))

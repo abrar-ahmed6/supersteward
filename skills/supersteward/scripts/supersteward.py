@@ -4083,12 +4083,25 @@ def budget_warnings(d, cfg, costs, usage_now=None, now=None):
     return out
 
 
+def agent_key(i):
+    """An agent's id as its notification gives it (agentId) and as its transcript is named (agent-<agentId>): one agent."""
+    i = str(i or '')
+    return i[6:] if i.startswith('agent-') else i
+
+
+def unmatched_agents(r):
+    """A round's figures from a notification or by hand with no id: nothing tells whether a transcript holds the same
+    agent, so a transcript read beside them could count it twice. An agent outside the session says --source host."""
+    return [x for x in r.get('agents') or [] if isinstance(x, dict) and not x.get('id') and x.get('source') != 'host']
+
+
 def log_agent(r, new):
-    """Puts one agent's figures in a round, once: an entry with the same id is updated, and the same figures under the same
-    name are the same agent. A transcript holds the whole run, so a notification or a hand figure never replaces it."""
+    """Puts one agent's figures in a round, once: an entry with the same id (agentId or agent-<agentId>) is updated, and
+    the same figures under the same name are the same agent. A transcript holds the whole run, so a notification or a hand
+    figure never replaces it, and a transcript's figure takes the place of its agent's notification."""
     new = {k: v for k, v in new.items() if v is not None}
     agents = r.setdefault('agents', [])
-    old = next((x for x in agents if isinstance(x, dict) and x.get('id') == new['id']), None) if new.get('id') else None
+    old = next((x for x in agents if isinstance(x, dict) and x.get('id') and agent_key(x['id']) == agent_key(new['id'])), None) if new.get('id') else None
     if old is None:
         same = lambda x: all(x.get(k) == new.get(k) for k in ('name', 'tokens', 'minutes'))
         if not new.get('id') and any(isinstance(x, dict) and same(x) for x in agents):
@@ -4226,9 +4239,27 @@ def cache_line(c):
             + f', {c["misses"]} miss{"es" if c["misses"] != 1 else ""}')
 
 
+def transcript_window(costs, r):
+    """The round's own time, from its start to the next round's (a session often works on several rounds), or why it has
+    none: a round with no start after another, or a next round with no start, has no line between its calls and its
+    neighbour's, and reading it anyway would count the same calls in both. Returns (since, until, why not)."""
+    rounds = [x for x in costs['rounds'] if isinstance(x, dict)]
+    i = rounds.index(r)
+    since = parse_time(r.get('started'))
+    fix = 'give its start with: supersteward.py cost <folder> start --at <ISO time> --round {}'
+    if not since and i > 0:
+        return None, None, f'{r.get("round")} has no start time, so its calls can\'t be told from {rounds[i - 1].get("round")}\'s; ' + fix.format(r.get('round'))
+    if i + 1 < len(rounds) and not parse_time(rounds[i + 1].get('started')):
+        nxt = rounds[i + 1].get('round')
+        return None, None, f'{nxt} has no start time, so {r.get("round")}\'s calls can\'t be told from {nxt}\'s; ' + fix.format(nxt)
+    after = [t for t in (parse_time(x.get('started')) for x in rounds[i + 1:]) if t]
+    return since, min(after) if after else None, ''
+
+
 def log_transcripts(a, costs, r, quiet=False):
     """cost transcript: each file's own agent, or the session itself, read from what Claude Code kept of every call.
-    Returns how many it logged; quiet leaves out the files with nothing in the round's time."""
+    Returns how many it logged (None when it couldn't read the round); quiet (build and sync reading without being asked)
+    leaves out the files with nothing in the round's time, and says why a round can't be read instead of stopping."""
     if not a.file:
         die('give the transcript: --file <a .jsonl, or a folder of them> (repeat for more)')
     files = []
@@ -4236,11 +4267,17 @@ def log_transcripts(a, costs, r, quiet=False):
         files += sorted(os.path.join(f, x) for x in os.listdir(f) if x.endswith('.jsonl')) if os.path.isdir(f) else [f]
     if (a.name or a.id) and len(files) != 1:
         die(f'--name and --id are for one transcript, and there are {len(files)}')
+    since, until, why = transcript_window(costs, r)
+    if not why and unmatched_agents(r):
+        names = ', '.join(f'"{x.get("name")}"' for x in unmatched_agents(r))
+        why = (f'{r.get("round")} has figures with no id ({names}), and a transcript may hold the same agents; log them again '
+               f'with --id (the agentId a helper\'s result gives), or --source host for one outside this session')
+    if why:
+        if quiet:
+            print(f'warning: time and cost: {r.get("round")}\'s tokens weren\'t read from the transcripts, so nothing counts twice: {why}')
+            return None
+        die(why)
     prices = read_json(os.path.join(HERE, 'prices.json'), 'prices.json')
-    # The round's own time: from its start to the next round's. A session often works on several rounds.
-    rounds = [x for x in costs['rounds'] if isinstance(x, dict)]
-    after = [t for t in (parse_time(x.get('started')) for x in rounds[rounds.index(r) + 1:]) if t]
-    since, until = parse_time(r.get('started')), min(after) if after else None
     seen, logged = set(), 0
     for path in files:
         stem = os.path.splitext(os.path.basename(path))[0]
@@ -4277,7 +4314,7 @@ def log_transcripts(a, costs, r, quiet=False):
         else:
             entry['price'] = {'usd': money_json(sum(each, Decimal(0)).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)),
                               'id': sorted(by), 'asOf': prices['asOf']}
-        before = next((x for x in r.get('agents') or [] if isinstance(x, dict) and x.get('id') == entry['id']), None)
+        before = next((x for x in r.get('agents') or [] if isinstance(x, dict) and x.get('id') and agent_key(x['id']) == agent_key(entry['id'])), None)
         if before is not None and bare:
             before.pop('price', None)
         if before is not None and not a.name:
@@ -4329,8 +4366,9 @@ def session_transcripts(d):
 
 def cost_auto_transcripts(d, costs):
     """Every round's tokens, asked for or not: build and sync read the session's transcripts into the newest round and the
-    one before it (its last calls come after the next round was started), as `cost transcript` does. A notification or
-    hand figure is never replaced by them, and a figure from a transcript is brought up to date."""
+    one before it (its last calls come after the next round was started), as `cost transcript` does. A figure from a
+    transcript is brought up to date and takes the place of its agent's notification (the same agentId); a round that
+    can't be read without counting something twice is said and left as it is (log_transcripts)."""
     rounds = [r for r in costs.get('rounds') or [] if isinstance(r, dict)]
     if not rounds:
         return
@@ -4339,9 +4377,10 @@ def cost_auto_transcripts(d, costs):
         print('Time and cost: ' + why + '.')
         return
     a = argparse.Namespace(file=files, name=None, id=None, effort=None)
-    if sum(log_transcripts(a, costs, r, quiet=True) for r in rounds[-2:]):
+    logged = [log_transcripts(a, costs, r, quiet=True) for r in rounds[-2:]]
+    if any(logged):
         write_json(os.path.join(d, 'costs.json'), costs)
-    else:
+    elif None not in logged:
         print('Time and cost: this Claude Code session made no calls in the last two rounds\' time.')
 
 
@@ -4432,6 +4471,9 @@ def cmd_cost(a):
         if a.action == 'agent':
             if not (a.name or a.id):
                 die('an agent needs --name (what it did); give --tokens too, unless you could not read them')
+            if not a.id and a.source != 'host' and any(isinstance(x, dict) and x.get('source') == 'transcript' for x in r.get('agents') or []):
+                die(f'{rid}\'s agents are read from transcripts, and one with no id may be one of them, counted twice: give --id '
+                    '(the agentId a helper\'s result gives), or --source host for an agent outside this session')
             log_agent(r, {'id': a.id, 'name': a.name, 'tokens': a.tokens, 'minutes': round(a.minutes, 1) if a.minutes is not None else None,
                           'model': a.model, 'effort': a.effort, 'source': (a.source or 'notification') if a.tokens is not None else None})
         elif a.action == 'transcript':
