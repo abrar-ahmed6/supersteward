@@ -2404,7 +2404,7 @@ async function check() {
     await p.screenshot({ path: join(out, 'k-now-dark.png'), fullPage: true });
     await p.emulateMedia({ colorScheme: 'light' });
   });
-  // A row opens on Claude's plain words; the record behind it is one tap away: Details ends with Raw record, closed until
+  // A row opens on Claude's plain words; the record behind it is last in Details: Details ends with Raw record, closed until
   // opened, the piece exactly as the page holds it, wrapped to the screen, with Copy, kept open through a redraw. A row
   // with nothing behind it stays a plain line.
   await flow('k-raw', 'all', FRESH_SEED, async (p, at, serve) => {
@@ -2462,6 +2462,7 @@ async function check() {
       piece('h2', 'working', { parent: 'lead', minutes: 10, tokens: 50000, checks: ck(4, 3) }),
       piece('h3', 'stuck', { parent: 'lead', minutes: 5, tokens: 12000, note: 'No simulator' }),
       piece('h4', 'waiting', { parent: 'lead', note: 'Which list first?' }),
+      piece('h5', 'done', { parent: 'lead', ended: ago(20), minutes: 5, tokens: 10000 }),
       piece('chk', 'review', { checks: ck(2, 2) }),
       piece('hw', 'working', { parent: 'chk' }),
       piece('hr', 'review', { parent: 'chk', checks: ck(1, 1) }),
@@ -2487,8 +2488,8 @@ async function check() {
         roll: shown(roll), tone: roll ? roll.dataset.tone || '' : '', finKids: fin ? fin.querySelectorAll('.w').length : -1,
         oldFold: txt(old && old.querySelector('.w-fold-m')), oldKids: old ? old.querySelectorAll('.w').length : -1 };
     });
-    expect(JSON.stringify(g.kids) === '["h2","h1"]' && g.kidsName === 'Helpers of Piece lead' && JSON.stringify(g.chkKids) === '["hr"]', at('helpers sit under their parent, the ones that need a look first (' + JSON.stringify(g) + ')'));
-    expect(!Object.values(g.top).flat().some(id => ['h1', 'h2', 'h9', 'hr'].includes(id)), at('a helper under its parent isn’t listed again in a group (' + JSON.stringify(g.top) + ')'));
+    expect(JSON.stringify(g.kids) === '["h2","h1","h5"]' && g.kidsName === 'Helpers of Piece lead' && JSON.stringify(g.chkKids) === '["hr"]', at('helpers sit under their parent, the ones that need a look first (' + JSON.stringify(g) + ')'));
+    expect(!Object.values(g.top).flat().some(id => ['h1', 'h2', 'h5', 'h9', 'hr'].includes(id)), at('a helper under its parent isn’t listed again in a group (' + JSON.stringify(g.top) + ')'));
     expect((g.top.working || []).includes('late') && (g.top.review || []).includes('orph') && g.finKids === 0, at('a helper at work under finished work, or with no parent in the record, stands on its own (' + JSON.stringify(g.top) + ')'));
     expect((g.top.stuck || []).includes('h3') && (g.top.waiting || []).includes('h4') && (g.top.working || []).includes('hw'),
       at('a helper that is stuck or needs you, or still at work under a piece being checked, stands in its own group (' + JSON.stringify(g.top) + ')'));
@@ -2496,11 +2497,11 @@ async function check() {
     const sum = k => (g.groups[k] || { n: 0 }).n;
     expect(!off.length && g.stuck === sum('stuck') && g.moving === sum('working') + sum('review') && g.tab === sum('waiting') + sum('stuck') + sum('working') + sum('review'),
       at('the header, the tab and each group count the same pieces (' + JSON.stringify({ groups: g.groups, head: g.head, tab: g.tab }) + ')'));
-    expect(g.roll === '2 helpers: 1 in progress, 1 done · 67 of 68 checks passed in 2 of them' && g.tone === 'bad', at('the parent rolls its helpers up in one line, coloured by the worst (' + JSON.stringify([g.roll, g.tone]) + ')'));
+    expect(g.roll === '3 helpers: 1 in progress, 2 done · 67 of 68 checks passed in 2 of them' && g.tone === 'bad', at('the parent rolls its helpers up in one line, coloured by the worst (' + JSON.stringify([g.roll, g.tone]) + ')'));
     expect(/1 helper\b/.test(g.oldFold) && g.oldKids === 0, at('folded finished work names its helpers and keeps them folded with it (' + JSON.stringify([g.oldFold, g.oldKids]) + ')'));
     await p.evaluate(() => { document.querySelector('#view-work .w[data-id="lead"] > details.more').open = true; }); await p.waitForTimeout(150);
     const facts = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id="lead"] > details.more .facts > li')].map(li => { const v = li.querySelector('.v').cloneNode(true); v.querySelectorAll('.vh').forEach(x => x.remove()); return [li.querySelector('.k').textContent.trim(), v.textContent.replace(/\s+/g, ' ').trim()]; })));
-    expect(/^1h · 250k tokens/.test(facts['With helpers'] || ''), at('Details adds up the piece and its helpers, time and tokens (' + JSON.stringify(facts) + ')'));
+    expect(/^1h 5m · 260k tokens/.test(facts['With helpers'] || ''), at('Details adds up the piece and its helpers, time and tokens (' + JSON.stringify(facts) + ')'));
     // One helper without its figure: no sum, never a part passed off as the whole.
     serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work: work.map(x => x.id === 'h2' ? { ...x, tokens: undefined, minutes: undefined } : x), totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
     await p.goto(base + '/?helpers=2#work'); await p.waitForTimeout(900);
@@ -4303,7 +4304,7 @@ async function check() {
     // Each time-like phrase in the page's own words (not Claude's or the reviewer's), and whether a <time> carries it.
     const scan = () => P.evaluate(() => {
       const RE = /\b(just now|\d+[mhd] ago|yesterday|\d{1,2}:\d\d(\s?[AP]M)?|(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2})\b/;
-      const SKIP = '.md, .body, .said, q, .w-note, .w-sum, .w-next, .sendbar, #sendbar, textarea, script, style, .earlier, .r-cards, #toast, #say, .vh, .dur, .lb-vid';     // .dur, .lb-vid: a film's length, not a moment
+      const SKIP = '.md, .body, .said, q, .w-note, .w-sum, .w-next, .sendbar, #sendbar, textarea, script, style, .earlier, .r-cards, #toast, #say, .vh, .dur, .lb-vid, .raw-body pre';     // .dur, .lb-vid: a film's length, not a moment; .raw-body pre: the record itself, exactly as written
       const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       for (let n = w.nextNode(); n; n = w.nextNode()) {
         const el = n.parentElement; if (!el || el.closest(SKIP) || !RE.test(n.textContent)) continue;
