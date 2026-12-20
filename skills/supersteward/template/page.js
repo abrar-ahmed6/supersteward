@@ -1524,6 +1524,7 @@
     if (act === 'drop-rest') return settleSend('drop');
     if (act === 'bar-there') return settleSend('there');
     if (act === 'bar-load') return loadAgain();
+    if (act === 'bar-reload') return location.reload();
     if (act === 'bar-retry') { for (const k of unsaved) { clearTimeout(retry[k]); retry[k] = 0; flush(k); } return; }
     // Show: every card whose change didn't save opens, and the reviewer goes to the first, in page order: to the note
     // that didn't save, when one didn't, else to the card's title.
@@ -2663,8 +2664,8 @@
   // ---------- the bar ----------
   const WHY_OFF = { no_session: AGENT + ' isn’t connected. Ask ' + AGENT + ' in chat to use your saved answers.', writers_only: 'Only editors of this page can send answers to ' + AGENT + '.', off: HOST && HOST.id === 'claude' ? 'Comments aren’t available here.' : 'Sending isn’t available here.',
     no_lease: 'This page can’t make sure answers are sent only once here, so it doesn’t send. Ask ' + AGENT + ' in chat to use your saved answers.' };
-  let sayTimer = 0, actsHtml = '', barPrimary = 'send';
-  const ACT_LOOK = { 'bar-there': [2, 'check'], 'bar-retry': [2, 'repeat'], 'bar-load': [2, 'repeat'], 'bar-show': [3, 'scan'] };
+  let sayTimer = 0, actsHtml = '', barPrimary = 'send', barShown = '';
+  const ACT_LOOK = { 'bar-there': [2, 'check'], 'bar-retry': [2, 'repeat'], 'bar-load': [2, 'repeat'], 'bar-reload': [2, 'repeat'], 'bar-show': [3, 'scan'] };
   // A Send blocked because this page can't send here says so in the bar's own words, beside it, before any tap,
   // also while the bar says something else first: that headline, then the reason's (two sentences at most, D2;
   // the whole reason is read with Send).
@@ -2683,8 +2684,9 @@
     const off = avail ? '' : canSend === 'available' ? WHY_OFF.no_lease : WHY_OFF[canSend] || WHY_OFF.off;
     let g = 'open', msg = '', can = false, show = true, acts = [], what = '', loud = true, label = SEND_TO, one = false, cut = 0;
     if (viewOnly || !canWrite) show = false;           // the notice at the top says why; no second line here
-    else if (newerRound) { g = 'waiting'; msg = AGENT + ' has started a newer round. Reload the page to see it.'; }
-    else if (roundChanged) { g = 'waiting'; msg = AGENT + ' changed this round since you opened it. Reload the page to see it.'; }
+    // Reload, beside the words, does what they say.
+    else if (newerRound) { g = 'waiting'; msg = AGENT + ' has started a newer round. Reload the page to see it.'; acts.push(['bar-reload', 'Reload']); }
+    else if (roundChanged) { g = 'waiting'; msg = AGENT + ' changed this round since you opened it. Reload the page to see it.'; acts.push(['bar-reload', 'Reload']); }
     else if (sending) {
       g = 'draft'; label = 'Sending…';
       msg = sending === 'checking' ? 'Checking for changes from other devices…' : sending === 'waiting' ? 'Waiting for another tab to finish sending…'
@@ -2729,7 +2731,9 @@
     if (lagging && show) { const first = one ? msg : (msg.match(rec && rec.unsure ? /[^.!?…]+[.!?…]$/ : /^.*?[.!?…](?=\s|$)/) || [msg])[0].trim(); msg = first + ' This page couldn’t record the send yet: keep it open.'; cut = first.length; }      // one thing more, never a pile (D2)
     // Show and Retry stay whatever else the bar says, while a change hasn't saved (P2).
     if (unsaved.size && show && !sending) acts.push(['bar-show', 'Show'], ['bar-retry', 'Retry']);
-    if (loud && msg && barSay.textContent !== msg) announce(msg);
+    // Said once each time the words change, never again because the page drew the bar again (a live record arriving).
+    if (loud && msg && msg !== barShown) announce(msg);
+    barShown = msg;
     const old = $(':scope > svg.g', barText);
     if (!old) barText.insertAdjacentHTML('afterbegin', gl(g));
     else if (old.dataset.s !== g) { old.dataset.s = g; old.firstElementChild.setAttribute('href', '#g-' + (SHAPE[g] || 'ring')); }
