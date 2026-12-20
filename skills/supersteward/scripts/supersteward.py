@@ -42,6 +42,7 @@ import unicodedata
 from urllib.parse import quote, unquote, urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+SELF = os.path.join(HERE, os.path.basename(__file__))   # what build runs a second time, from scratch
 SKILL = os.path.dirname(HERE)
 TEMPLATE = os.path.join(SKILL, 'template')
 STARTER = os.path.join(SKILL, 'starter')
@@ -54,6 +55,7 @@ FILE_MAX = 32 * 1024 * 1024        # publish_files takes at most 32 MiB a file
 CALL_MAX_BYTES = 60_000_000        # and 64 MiB in one call: keep a margin
 CALL_MAX_FILES = 250               # and 256 files in one call
 ARTIFACT_MAX_FILES = 512           # an artifact holds at most 512 files
+FRESH_TIMEOUT = 600                # build's second build, from scratch, in seconds
 DB_DOC_MAX = 256 * 1024            # and its db at most 256 KiB in one document
 ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')
 SAFE_PATH = re.compile(r'^[A-Za-z0-9._/-]+$')   # media paths go into URLs as they are
@@ -260,11 +262,21 @@ def read_json(path, what):
         die(f'{what} is not valid JSON ({path}, line {e.lineno}): {e.msg}')
 
 
+def json_text(data):
+    return json.dumps(data, ensure_ascii=False, indent=1) + '\n'
+
+
 def write_json(path, data):
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(data, f, ensure_ascii=False, indent=1)
-        f.write('\n')
+        f.write(json_text(data))
+    os.replace(tmp, path)
+
+
+def write_bytes(path, data):
+    tmp = path + '.tmp'
+    with open(tmp, 'wb') as f:
+        f.write(data)
     os.replace(tmp, path)
 
 
@@ -1377,9 +1389,10 @@ def round_order(costs, rnd):
     return out if rnd['id'] in out else out + [rnd['id']]
 
 
-def next_seq(d):
+def next_seq(d, now=None):
     """The progress record's place in order: one more than the last one written here, and never behind the clock in ms,
-    so two records of the same second are told apart and a clock that once ran ahead never takes the order back."""
+    so two records of the same second are told apart and a clock that once ran ahead never takes the order back. now: the
+    clock a build reads once, for both of its builds."""
     last = 0
     try:
         with open(os.path.join(d, 'out', 'progress.json'), encoding='utf-8') as f:
@@ -1387,7 +1400,7 @@ def next_seq(d):
         last = rec['seq'] if isinstance(rec, dict) and isint(rec.get('seq')) else 0
     except (OSError, json.JSONDecodeError):
         pass
-    return max(last + 1, int(dt.datetime.now().timestamp() * 1000))
+    return max(last + 1, int((now or dt.datetime.now()).timestamp() * 1000))
 
 
 def archived_rounds(d, costs=None):
@@ -1523,11 +1536,11 @@ def keep_work(items):
     return [items[i] for i in sorted(ranked[:WORK_MAX])]
 
 
-def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None):
+def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None, now=None):
     """Everything the page draws from the record: work in flight, each round's time and cost, this week's limit, budgets and
     the answered rounds; and for Review, every answer Claude knows for each card with what it replaced (entries), the
     cards whose latest answer Claude replied to (settled), those whose action Claude recorded as run or not (ran) and each card's signature as published (sigs; a build passes
-    its own). shows is each piece's checked before and after, by id. The page shows this as built, and the same record from the db (supersteward.py sync) when its seq is
+    its own). shows is each piece's checked before and after, by id; now, the build's own clock. The page shows this as built, and the same record from the db (supersteward.py sync) when its seq is
     greater."""
     root = git(['rev-parse', '--show-toplevel'], d)
     repo = repo_web(root, cfg)
@@ -1547,24 +1560,24 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
               **({'show': shows[x['id']]} if x['id'] in shows else {})} for x in keep_work(logged)]
     weekly = costs.get('weekly') if isinstance(costs.get('weekly'), dict) else None
     weekly = {**weekly, 'percent': share(weekly.get('percent'))} if weekly else None
-    updated = dt.datetime.now().astimezone().isoformat(timespec='seconds')
+    updated = (now or dt.datetime.now()).astimezone().isoformat(timespec='seconds')
     entries, settled, _, _, ran = answer_marks(d, rnd['id'], card_ids)
     # published: sigs say how the cards were published, so none of them means every card went, not that nobody knows.
     published = sigs is not None or read_published(d).get('round') == rnd['id']
-    return {'seq': next_seq(d), 'updated': updated, 'round': rnd['id'], 'rounds': rounds[-ROUNDS_MAX:], 'order': round_order(costs, rnd),
+    return {'seq': next_seq(d, now), 'updated': updated, 'round': rnd['id'], 'rounds': rounds[-ROUNDS_MAX:], 'order': round_order(costs, rnd),
             'totals': {'work': len(logged), 'rounds': len(rounds)}, 'work': items, 'weekly': weekly, 'budgets': cfg['budgets'], 'decisions': decision_stats(d), 'entries': entries,
             'settled': settled, 'ran': ran, 'sigs': published_sigs(d, rnd['id']) if sigs is None else sigs, 'published': published, 'note': str(costs.get('note') or '')}
 
 
-def pane_record(d, rnd, cards, progress):
+def pane_record(d, rnd, cards, progress, now=None):
     """out/pane.json: the small record the optional read-only pane (plugins/supersteward-pane) draws beside the chat. The
     round's decisions on the page (none before the round is published: a card only in round.json is on no page), each
     with where its answer stands as Claude has read it (open: no answer read yet, which may be one the reviewer sent and
     Claude hasn't read; sent; chat: accepted in chat; settled: Claude replied; later; withdrawn; conflict: two answers;
     changed: the card on the page changed since the answer, as the page says) and what was decided, never a note's words
     (round_summary); the work that isn't dropped; the round's cost, a figure nobody recorded as None, never 0, and this
-    week's limit only while its week lasts, with when it resets; and the page's https link. The pane only reads it:
-    answers go through the page alone."""
+    week's limit only while its week lasts (now: the build's clock), with when it resets; and the page's https link. The
+    pane only reads it: answers go through the page alone."""
     data = None
     try:
         with open(os.path.join(d, 'rounds', f'{rnd["id"]}-answered.json'), encoding='utf-8') as f:
@@ -1607,7 +1620,7 @@ def pane_record(d, rnd, cards, progress):
     # This week's limit as the page's chip: gone once its week has reset; the pane hides it itself when that passes later.
     wk = progress.get('weekly') or {}
     resets = parse_time(wk.get('resetsAt'))
-    over = resets is not None and resets <= dt.datetime.now(dt.timezone.utc)
+    over = resets is not None and resets <= (now or dt.datetime.now(dt.timezone.utc))
     cost = {'round': cur['title'] if cur else rnd['title'], 'tokens': cur['tokens'] if cur else None,
             'tokensMissing': cur['tokensMissing'] if cur else 0, 'agentMinutes': cur['agentMinutes'] if cur else None,
             'usd': cur['usd'] if cur else None, 'listUsd': cur['listUsd'] if cur else None,
@@ -1735,11 +1748,16 @@ def round_title_html(title):
     return re.sub(r'\s+(\d+)$', '\u00a0\\1', esc(title))
 
 
-def build(d, quiet=False, secrets=None):
+def build(d, quiet=False, secrets=None, into=None, at=None):
+    """Checks the round and builds the page into out/: index.html, progress.json and the publish plan. Before writing them it
+    builds the page a second time from scratch (fresh_build) and compares the two byte for byte; a difference stops the
+    build, and nothing reads as ready to publish. into and at are that second build's: it writes into its own folder, reads
+    the first build's clock and leaves the Supersteward folder as it is."""
     d = os.path.abspath(d)
     if not os.path.isdir(d):
         die(f'{d} is not a folder; start one with: supersteward.py init {d}')
     need_tools('ffmpeg', 'ffprobe')
+    seen = folder_print(d) if into is None else None    # the folder as the first build starts to read it
     p = Problems()
     cfg = load_config(d, p)
     rnd = load_round(d, cfg, p)
@@ -1755,10 +1773,18 @@ def build(d, quiet=False, secrets=None):
              for m in [work_media(d, x, cfg, p)] if m}
     p.stop_if_any()
     read_saved(os.path.join(d, 'rounds', f'{rnd["id"]}-answered.json'))     # damaged: stop before anything is written
-    started = cost_auto_start(d, rnd, costs)
-    if started:
-        print(started)
-    cost_auto_transcripts(d, costs)
+    if into is None:                 # the record is brought up to date once, before both builds read it
+        started = cost_auto_start(d, rnd, costs)
+        if started:
+            print(started)
+        cost_auto_transcripts(d, costs)
+        seen = (seen, folder_print(d))   # and once its own writes are done
+        q = Problems()               # read again as saved, the way the second build reads it (said once, above)
+        costs = load_costs(d, q)
+        q.warnings = []
+        q.stop_if_any()
+    # The one clock both builds read: the progress record's seq and time and the plan's time come from it.
+    at = at or dt.datetime.now().astimezone()
 
     # What the artifact must hold, checked against its 512-file cap before anything is written.
     refs = {}
@@ -1773,7 +1799,7 @@ def build(d, quiet=False, secrets=None):
     def piece(name):
         with open(os.path.join(TEMPLATE, name), encoding='utf-8') as f:
             return f.read()
-    progress = progress_data(d, cfg, rnd, costs, work, {c['id'] for c in rnd['cards']}, {c['id']: c['sig'] for c in rnd['cards']}, shows)
+    progress = progress_data(d, cfg, rnd, costs, work, {c['id'] for c in rnd['cards']}, {c['id']: c['sig'] for c in rnd['cards']}, shows, at)
     # Code links open on the repository's host: at the card's ref, else its piece of work's branch, else the
     # repository's branch; a branch the remote doesn't have yet is marked as only on this computer.
     root = git(['rev-parse', '--show-toplevel'], d)
@@ -1792,7 +1818,7 @@ def build(d, quiet=False, secrets=None):
     check_leaks(d, {**data, 'title': cfg['title'], 'subtitle': rnd['subtitle'], 'update': rnd.get('update'), 'links': cfg['links']}, cfg, p,
                 secret_values(secrets) if secrets else None)
     refuse_not_finite(data, 'the page data', p)
-    pane = pane_record(d, rnd, rnd['cards'], progress)
+    pane = pane_record(d, rnd, rnd['cards'], progress, at)
     check_leaks(d, pane, cfg, p, secret_values(secrets) if secrets else None)
     p.stop_if_any()
     data_json = json.dumps(data, ensure_ascii=False).replace('<', '\\u003c')
@@ -1825,13 +1851,8 @@ def build(d, quiet=False, secrets=None):
     peak = len(existing | set(refs) | {'index.html'})
     remove_first = bool(remove) and peak > ARTIFACT_MAX_FILES
     out_dir = os.path.join(d, 'out')
-    os.makedirs(out_dir, exist_ok=True)
     index = os.path.join(out_dir, 'index.html')
-    with open(index, 'w', encoding='utf-8') as f:
-        f.write(page)
-    write_json(os.path.join(out_dir, 'progress.json'), progress)
-    write_json(os.path.join(out_dir, 'pane.json'), pane)
-    page_entry, page_bytes = {'as': 'index.html', 'path': index}, os.path.getsize(index)
+    page_entry, page_bytes = {'as': 'index.html', 'path': index}, len(page.encode('utf-8'))
     batches, cur, cur_bytes = [], [], 0
     if new_artifact:                     # a new artifact needs index.html in its first call
         cur, cur_bytes = [page_entry], page_bytes
@@ -1854,12 +1875,21 @@ def build(d, quiet=False, secrets=None):
     calls = [{'files': b, 'remove': remove if (i == len(batches) - 1 and not remove_first) else []} for i, b in enumerate(batches)]
     if remove_first:
         calls.insert(0, {'files': [], 'remove': remove})
-    plan = {'built': now_iso(), 'round': rnd['id'], 'title': rnd['title'], 'slug': state.get('slug'), 'url': state.get('url'),
+    plan = {'built': at.isoformat(timespec='minutes'), 'round': rnd['id'], 'title': rnd['title'], 'slug': state.get('slug'), 'url': state.get('url'),
             'newArtifact': new_artifact, 'calls': calls, 'keep': sorted(list(refs) + ['index.html']),
             'sigs': {c['id']: c['sig'] for c in rnd['cards']}, 'cards': {c['id']: card_snapshot(c) for c in rnd['cards']},
             'shown': {m['src']: m for s in shows.values() for m in s.values()},
             'artifactFiles': artifact_files, 'peakFiles': len(existing | set(refs) | {'index.html'}) if not remove_first else max(len(existing), artifact_files)}
-    write_json(os.path.join(out_dir, 'publish.json'), plan)
+    outputs = {'index.html': page.encode('utf-8'), 'progress.json': json_text(progress).encode('utf-8'),
+               'pane.json': json_text(pane).encode('utf-8'), 'publish.json': json_text(plan).encode('utf-8')}
+    if into is not None:
+        for name, data in outputs.items():
+            write_bytes(os.path.join(into, name), data)
+        return plan
+    took = fresh_build(d, at, secrets, outputs, seen)
+    os.makedirs(out_dir, exist_ok=True)
+    for name, data in outputs.items():       # the plan last: what it names is there before it says ready
+        write_bytes(os.path.join(out_dir, name), data)
     if quiet:
         return plan
     send = sum(os.path.getsize(v) for v in changed.values())
@@ -1878,9 +1908,104 @@ def build(d, quiet=False, secrets=None):
         print(f'warning: {artifact_files} files is close to the {ARTIFACT_MAX_FILES}-file cap')
     if remove_first:
         print('note: the old files are removed in a first call of their own, so the artifact never passes its cap')
+    print(f'Built twice from scratch: the same ({len(outputs)} files compared byte for byte; the second build took {took:.1f} s).')
     print(f'Publish: {len(calls)} call{"s" if len(calls) != 1 else ""} with publish_files, in order'
           + (' (a new artifact: the first call creates it)' if new_artifact else '') + f'; see {show(os.path.join(out_dir, "publish.json"))}')
     return plan
+
+
+POSTER_FILE = re.compile(r'\.poster(-\d+)?\.jpg$')
+
+
+def folder_print(d):
+    """What the builds read, as it stands: every file in the folder and its subfolders (out/ but for progress.json, and
+    a writer's half-written .tmp, left out) with its size, last write and inode. Stat alone: cheap however large the films."""
+    got = {}
+    for root, dirs, files in os.walk(d):
+        rel_root = os.path.relpath(root, d)
+        dirs[:] = [x for x in dirs if x != '.git' and not (rel_root == '.' and x == 'out')]
+        for name in files:
+            if name.endswith('.tmp'):
+                continue
+            path = os.path.join(root, name)
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            got[os.path.normpath(os.path.join(rel_root, name))] = (st.st_size, st.st_mtime_ns, st.st_ino)
+    try:
+        st = os.stat(os.path.join(d, 'out', 'progress.json'))
+        got[os.path.join('out', 'progress.json')] = (st.st_size, st.st_mtime_ns, st.st_ino)
+    except OSError:
+        pass
+    return got
+
+
+def folder_moved(d, seen):
+    """The files that changed in the folder since the first build began to read it (seen: folder_print then, and again
+    once its own writes were done), other than what the first build wrote itself: costs.json and film posters before
+    its writes were done."""
+    if not seen:
+        return []
+    start, own, now = *seen, folder_print(d)
+    moved = {k for k in set(start) | set(now) if start.get(k) != now.get(k) and k != 'costs.json' and not POSTER_FILE.search(k)}
+    moved |= {k for k in set(own) | set(now) if own.get(k) != now.get(k)}
+    return sorted(moved)
+
+
+def fresh_build(d, at, secrets, outputs, seen=None):
+    """Builds the page a second time from scratch: a new Python process (its own hash order, no cache or state of this
+    one) reads the same folder at the same clock and writes into a temporary folder of its own. Returns the seconds it
+    took when its files are byte for byte the same as outputs; else stops, naming the first file that differs, with the
+    last plan (out/publish.json) taken away, so nothing reads as ready to publish. A second build that can't run stops too.
+    When the folder changed while it was building (seen, from build: a helper's work update, a sync), the two builds read
+    different folders: the stop says so and to build again, instead of blaming the build."""
+    def stop(msg, code):
+        moved = folder_moved(d, seen)
+        if moved:
+            names = ', '.join(moved[:5]) + (f' and {len(moved) - 5} more' if len(moved) > 5 else '')
+            msg = (f'the folder changed while it was building ({names}), so the two builds read different folders: '
+                   f'build again once nothing else is writing to it.')
+            code = 1
+        plan = os.path.join(d, 'out', 'publish.json')
+        gone = os.path.exists(plan)
+        if gone:
+            os.remove(plan)
+        die(msg + ' Nothing was written' + (', and the last plan (out/publish.json) was taken away' if gone else '') +
+            ': the page is not ready to publish.', code)
+    tmp = tempfile.mkdtemp(prefix='supersteward-fresh-')
+    try:
+        cmd = [sys.executable, '-I', SELF, 'build', d, '--fresh-into', tmp, '--fresh-at', at.isoformat()]
+        if secrets:
+            cmd += ['--secrets', secrets]
+        began = dt.datetime.now()
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=FRESH_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            stop(f'the second build, from scratch, took longer than {FRESH_TIMEOUT} s.', 2)
+        except OSError as e:
+            stop(f'the second build, from scratch, could not start: {e.strerror or e}.', 2)
+        took = (dt.datetime.now() - began).total_seconds()
+        if r.returncode:
+            said = (r.stdout + r.stderr).strip().splitlines()
+            stop(f'the second build, from scratch, stopped (exit {r.returncode})' + (f': {said[-1]}' if said else '') + '.', 2)
+        for name, data in outputs.items():
+            try:
+                with open(os.path.join(tmp, name), 'rb') as f:
+                    again = f.read()
+            except OSError:
+                again = None
+            if again is None:
+                stop(f'the second build, from scratch, wrote no {name}.', 2)
+            if again != data:
+                at_byte = next((i for i, (x, y) in enumerate(zip(data, again)) if x != y), min(len(data), len(again)))
+                line = data.count(b'\n', 0, at_byte) + 1
+                stop(f'the page built a second time from scratch came out different: {name} differs from line '
+                     f'{line} (byte {at_byte}). A build must depend on its folder alone; build '
+                     f'again, and if it differs again, say so and do not publish.', 1)
+        return took
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def read_published(d):
@@ -5870,7 +5995,10 @@ def main(argv=None):
     s = sub.add_parser('build', help='check the round and build the page')
     s.add_argument('dir')
     s.add_argument('--secrets', help='a NAME=value file (.env): stop if any of its values would be on the page; they are never printed or kept')
-    s.set_defaults(fn=lambda a: build(a.dir, secrets=a.secrets))
+    s.add_argument('--fresh-into', help=argparse.SUPPRESS)       # the second build's own folder (fresh_build)
+    s.add_argument('--fresh-at', help=argparse.SUPPRESS)         # and the first build's clock
+    s.set_defaults(fn=lambda a: build(a.dir, secrets=a.secrets, into=a.fresh_into,
+                                      at=dt.datetime.fromisoformat(a.fresh_at) if a.fresh_at else None))
     s = sub.add_parser('published', help='after a successful publish: remember what the artifact holds')
     s.add_argument('dir')
     s.add_argument('--slug')

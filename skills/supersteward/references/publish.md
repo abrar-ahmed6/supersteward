@@ -27,6 +27,15 @@ Publish only a page that built cleanly and passed `check_page.mjs`, after you've
 
 The capabilities stay declared across publishes. Declare again only when the set changes, by the server's rule: a page gaining a capability is declared first, then published; a page losing one is published first, then declared.
 
+## Built twice
+
+`build` builds the page a second time from scratch before it writes anything: a new Python process reads the same folder at the first build's clock and writes into a temporary folder of its own, and the two outputs (`index.html`, `progress.json`, `pane.json`, `publish.json`) are compared byte for byte. The clock is read once and shared, so the progress record's `seq` and time and the plan's time are the same in both; everything else must come from the folder alone. The record is brought up to date once, before both (a round nobody started, the session's transcripts), and the second build changes nothing in the folder.
+
+- **The same**: the files are written to `out/` and the build says how long the second build took (about a third of a second on the example).
+- **Different**: the build stops with exit 1, naming the first file that differs and its line. Nothing is written, and an older `out/publish.json` is taken away, so nothing reads as ready to publish. Build again; if it differs again, publish nothing and say so: the build hangs on something besides its folder.
+- **The second build can't run** (it stops, crashes or takes over ten minutes): the build stops with exit 2, the same way.
+- **The folder changed while building** (a helper's `work update`, a `sync`): the files are looked at (size, last write) as the first build starts, once its own writes are done and after the second build. If any changed, other than what the first build wrote itself (`costs.json`, film posters), the two builds read different folders, and a difference or a stop says so instead, naming the files: exit 1, nothing written, the plan taken away. Build again once nothing else is writing to the folder; this is no fault of the build.
+
 ## What build and sync refuse
 
 Whoever the page is shared with can read all of it, the db included. So before writing anything, `build` and `sync` look through every string that would go there, also where it is written for JSON, HTML or a web address, for keys and tokens by their shape (Anthropic, OpenAI, GitHub, GitLab, AWS, Google, Slack, Stripe, npm, Hugging Face, signed web tokens, private keys) and for home and temporary folders. They stop with the file, the line and the kind of thing, never the value.
