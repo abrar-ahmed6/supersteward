@@ -39,6 +39,7 @@ It's for anyone building with Claude, technical or not. You don't run any comman
 - what it's doing now, while it's in progress or being checked: a stable word, how long and the step it's on (*Running checks for 12m · `npm test`*), and how far it has got, only from real counts (*3 of 5 films done · 1 failed*, on a still bar); nothing spins;
 - chips only for what needs a look: its checks in words (*✓ 64 of 64 checks passed* in green, *3 of 212 checks failed* in red; when the branch has moved past the commit the run covered, a passing run shows amber *Checked at 4c1e9b2; branch has moved on* instead of a stale green ✓); review findings (*2 findings to fix*); and one alarm when its time or tokens run high (*▲ Time and tokens far above usual*), or its memory is nearly full;
 - its own words as rows, each with its icon and a small label: **Summary**, **Where it stands** (its icon and label on a band in the status's colour) and **Next**; a long Summary or Where it stands shows its first sentence as a lead and each sentence after it as a row of its own, so it reads at a glance;
+- on work being checked or done, **What was checked**, right under the summary and apart from it: the checks run and the evidence, from the record, or *Nothing checked or verified yet* in amber;
 - helpers under the piece that started them, with one line that rolls them up (*3 helpers: 1 stuck, 1 in progress, 1 done · 67 of 68 checks passed in 2 of them*);
 - **Worked 2h 15m**, which opens its Details.
 

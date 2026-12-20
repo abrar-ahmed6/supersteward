@@ -694,6 +694,9 @@ details.more{margin:8px 0 0}
 .w-c > .md,.w-note > .md{font-size:14px;line-height:22px}
 .w-c > .md{margin-top:2px;color:var(--ink)}
 .w-sum > .w-c > .md{color:var(--ink-2)}
+/* What was checked, apart from the summary: its shield in what the record shows (green checked and passing, amber
+   stale or nothing checked, red failed), its words in the ink. */
+.w-proof > .i{color:var(--tone-mark)}
 /* Where it stands (the owner's band, round 7): its icon and label on one solid strip in its status's text colour, the
    icon and words in the page's colour (4.5:1 or more, Light and Dark); its words under it in the ink at 500, from the
    band's edge. */

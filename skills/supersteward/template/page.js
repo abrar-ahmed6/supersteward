@@ -3597,6 +3597,24 @@
       + '<span class="bar"><span class="fill" style="width:' + pc(pr.d) + '"></span>' + (pr.f ? '<span class="fail" style="width:' + pc(pr.f) + '"></span>' : '') + '</span>'
       + '<span class="w-prog-t">' + esc(words) + (pr.f ? ' · <span class="f">' + pr.f + ' failed</span>' : '') + '</span></div>';
   };
+  // What was checked, apart from the agent's own summary, on work that says it is ready or done (being checked or done):
+  // only what the record holds, the checks run (at which commit) and the evidence; with nothing recorded, it says so.
+  const proofRow = (x, ck, stale) => {
+    if (x.status !== 'review' && x.status !== 'done') return '';
+    const ev = x.evidence && typeof x.evidence === 'object' ? EVIDENCE[x.evidence.state] : null, lines = [];
+    let tone = 'warn';
+    if (ck && num(ck.run)) {
+      const passed = Math.min(num(ck.passed) || 0, ck.run), ok = passed >= ck.run, str = v => (typeof v === 'string' && v.trim() ? v.trim() : ''), rev = shortRev(ck.rev);
+      const head = stale && ok ? 'Checked at ' + (rev || 'an earlier revision') + '; branch has moved on' : ok ? 'All ' + ck.run + ' checks passed' : (ck.run - passed) + ' of ' + plural(ck.run, 'check') + ' failed';
+      const facts = [str(ck.what), str(ck.where) ? 'on ' + str(ck.where) : '', !stale && rev ? (x.checksAt === 'head' ? 'at the latest commit ' : 'at ') + rev : ''].filter(Boolean);
+      lines.push(esc(head + (facts.length ? ': ' + facts.join(', ') : '')));
+      tone = !ok ? 'bad' : stale ? 'warn' : 'good';
+    } else if (ev) lines.push('Not checked');
+    if (ev) { lines.push(esc(ev[1]) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : '')); if (tone !== 'bad') tone = ev[2] === 'good' && (tone === 'good' || lines[0] === 'Not checked') ? 'good' : 'warn'; }
+    if (!lines.length) lines.push(esc('Nothing checked or verified yet: the summary is ' + AGENT + '’s own account.'));
+    return '<div class="w-row w-proof" data-tone="' + tone + '">' + ic('shield') + '<div class="w-c"><p class="w-lbl">What was checked</p><div class="md">'
+      + (lines.length > 1 ? '<ul class="w-pts">' + lines.map(l => '<li>' + l + '</li>').join('') + '</ul>' : '<p>' + lines[0] + '</p>') + '</div></div></div>';
+  };
   // A row in Linear's order: its status glyph on the column, the title and how fresh it is; a quiet line of who and the
   // model; a row of chips (where it lives in git, checks, review findings, Not checked, an alarm when it runs high);
   // what it delivered, where it stands and what's next, in Claude's message type; and "Worked 2h 15m", which opens the
@@ -3696,7 +3714,7 @@
     const raw = inner ? '<details class="raw" data-id="' + esc(x.id) + '"' + (openRaw.has(x.id) ? ' open' : '') + '><summary>' + ic('code') + '<span>Raw record' + whose('for ' + title) + '</span>' + ICON.chev + '</summary>'
       + '<div class="raw-body"><pre><code>' + esc(JSON.stringify(x, null, 2)) + '</code></pre><button type="button" class="btn ghost small" data-act="copy-raw" aria-label="' + esc('Copy the raw record of ' + title) + '">Copy</button></div></details>' : '';
     const chipRow = chips.filter(Boolean);
-    const body = (x.summary ? wRow('w-sum', 'file', 'Summary', points(x.summary)) : '') + (x.status === 'dropped' && x.reason ? wRow('w-note', 'x', 'Why it stopped', points(x.reason), 'neutral') : '')
+    const body = (x.summary ? wRow('w-sum', 'file', 'Summary', points(x.summary)) : '') + proofRow(x, ck, stale) + (x.status === 'dropped' && x.reason ? wRow('w-note', 'x', 'Why it stopped', points(x.reason), 'neutral') : '')
       + (x.note ? wRow('w-note', 'note', 'Where it stands', points(x.note), GROUP_TONE[x.status] || 'neutral') : '') + (x.next ? wRow('w-next', 'next', 'Next', md(capital(x.next))) : '');
     // Before and after stand side by side at one size; a film shows its poster and loads only when opened.
     const sw = showOf(x), last = sw && sw.options[sw.options.length - 1];
