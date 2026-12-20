@@ -2489,6 +2489,33 @@ async function check() {
     await p.screenshot({ path: join(out, 'k-helpers-dark.png'), fullPage: true });
     await p.emulateMedia({ colorScheme: 'light' });
   });
+  // What a screen reader hears of a part of the page: its words and what only a screen reader hears, without what is
+  // hidden from it (aria-hidden) or drawn (svg).
+  const heardOf = (p, sel) => p.evaluate(s => {
+    // Each element apart, as a screen reader says it; no space before a comma or a full stop.
+    const walk = (n, skip) => n.nodeType === 3 ? n.textContent : n.nodeType !== 1 || n.matches(skip) ? '' : ' ' + [...n.childNodes].map(c => walk(c, skip)).join('') + ' ';
+    const tidy = t => t.replace(/\s+/g, ' ').replace(/ ([,.:;])/g, '$1').trim().replace(/^[,;] ?/, '');
+    return [...document.querySelectorAll(s)].map(el => ({ id: el.closest('[data-id]')?.dataset.id || '', heard: tidy(walk(el, 'svg, [aria-hidden="true"]')), shown: tidy(walk(el, 'svg, .vh')) }));
+  }, sel);
+  // Every Work row says its status before its title, to a screen reader, as its glyph shows it: open, folded and nested
+  // alike; what is shown doesn't change.
+  await flow('k-status-heard', 'all', FRESH_SEED, async (p, at, serve) => {
+    const ago = m => new Date(Date.now() - m * 60e3).toISOString();
+    const ck = { run: 2, passed: 2, what: 'Unit tests', where: 'Node 22' };
+    const piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(3), ...more });
+    const work = [piece('wt', 'waiting'), piece('st', 'stuck'), piece('wk', 'working'), piece('rv', 'review', { checks: ck }), piece('dn', 'done', { ended: ago(30), checks: ck }),
+      piece('un', 'done', { ended: ago(30) }), piece('dr', 'dropped', { reason: 'Not now', ended: ago(30) }), piece('old', 'done', { ended: ago(9 * 1440), checks: ck })];
+    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
+    await p.goto(base + '/?sh=1#work'); await p.waitForTimeout(900);
+    const want = { wt: 'Needs you', st: 'Stuck', wk: 'In progress', rv: 'Being checked', dn: 'Done', un: 'Done, not checked', dr: 'Dropped' };
+    // The New word after a title (marks are kept on the page) is the mark's to say, not this check's.
+    const unmark = r => ({ ...r, heard: r.heard.replace(/, (New|Updated) since you looked$/, ''), shown: r.shown.replace(/ (New|Updated)$/, '') });
+    const rows = (await heardOf(p, '#view-work .w:not([data-folded]) > .w-top > .w-title')).map(unmark);
+    const bad = Object.entries(want).filter(([id, w]) => { const r = rows.find(x => x.id === id); return !r || r.heard !== w + ': Piece ' + id || r.shown !== 'Piece ' + id; });
+    expect(rows.length === 7 && !bad.length, at('each row says its status before its title, and shows only its title (' + JSON.stringify(rows) + ')'));
+    const fold = (await heardOf(p, '#view-work .w[data-folded] .w-fold'))[0] || {};
+    expect(/^Done: Piece old\b/.test(fold.heard) && !/^Done:/.test(fold.shown), at('a folded row says its status first too (' + JSON.stringify(fold) + ')'));
+  });
   // Before and after on a piece of work: two pictures of one size, named in words, that open full screen with nothing to
   // pick or note there, and give focus back to the row even when it was drawn again meanwhile.
   await flow('k-show', 'all', FRESH_SEED, async (p, at, serve) => {
