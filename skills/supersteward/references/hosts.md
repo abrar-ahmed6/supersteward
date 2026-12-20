@@ -20,7 +20,7 @@ window.superstewardHost = {
   line: { … },                // optional: no line, no Send (answers stay drafts, and the bar says why)
   dictation: () => …,         // optional: resolves to the voice capability (claude.ai's shape), or null
   sample: () => …,            // optional: resolves to the Improve capability (claude.ai's shape), or null
-  voiceWhere: 'Voice works in Chrome.', // optional, up to 200 characters: where voice works, when dictation gives none here
+  voiceWhere: 'Voice works in Chrome.', // optional, one line of 1 to 200 characters, no spaces at either end: where voice works, when dictation gives none here (shown as text)
 }
 ```
 

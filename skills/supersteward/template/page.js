@@ -179,7 +179,8 @@
     }
     for (const k of ['dictation', 'sample']) if (h[k] !== undefined && h[k] !== null && !isFn(h[k])) out.push('its adapter’s ' + k + ' isn’t a call');
     const vw = h.voiceWhere;
-    if (vw !== undefined && !(typeof vw === 'string' && vw.length >= 1 && vw.length <= 200 && vw.trim() === vw && !/[\u0000-\u001f\u007f-\u009f\ufeff<>&"]/.test(vw))) out.push('its adapter’s voiceWhere isn’t a sentence');
+    // voiceWhere is shown as text only (textContent, a title): one line of 1 to 200 characters, no spaces at either end.
+    if (vw !== undefined && !(typeof vw === 'string' && [...vw].length >= 1 && [...vw].length <= 200 && vw.trim() === vw && !/[\u0000-\u001f\u007f-\u009f\ufeff]/.test(vw))) out.push('its adapter’s voiceWhere isn’t a sentence');
     return out;
   };
   // claude.ai: the artifact runtime's window.claude.use, whose db, comments, dictation and sample the adapter wraps.
@@ -863,7 +864,7 @@
     return t === REPLIED ? 'settled' : t.startsWith('Sent') || t === 'Accepted in chat' ? 'sent' : t === 'Draft' || t === 'Not saved' || t === 'Saving…' ? 'draft' : 'open';
   };
   const card = c => {
-    const s = get(c.key), k = esc(c.key), st = cardState(c), same = DATA.cards.filter(d => d.title === c.title);
+    const s = get(c.key), k = esc(c.key), st = cardState(c), same = DATA.cards.filter(d => d.title === c.title && codeLinks(d.code));     // those with a Details to tell apart
     const pickLabel = c.pick ? ((c.choices.find(x => x.id === c.pick) || c.options.find(x => x.id === c.pick) || {}).label || '') : '';
     // How easy the decision is to change later, and what Claude's pick rests on: each an icon and its words.
     const meta = [REVERSIBLE[c.reversible] ? '<span class="meta-i">' + ic(c.reversible === 'hard' ? 'lock' : 'undo') + '<span>' + esc(REVERSIBLE[c.reversible]) + '</span></span>' : '',
@@ -3613,6 +3614,8 @@
   const KIND_ICON = { main: 'terminal', session: 'window', subagent: 'bot', person: 'user' };
   // Finished or dropped work shows in full for a week, then folds to one row (the owner asked for its details, round 4).
   const DAY = 864e5, WEEK = 7 * DAY, FOLDED_SHOWN = 8;
+  // Finished or dropped more than a week ago, and not opened: Work folds it to one row (workRow).
+  const foldsUp = x => { if (x.status !== 'done' && x.status !== 'dropped') return false; const fin = when(x.ended) || when(x.updated); return !!fin && Date.now() - fin > WEEK && !openWork.has(x.id); };
   let progressRec = DATA.progress || { work: [], rounds: [] }, progressLive = false;
   const builtRec = progressRec;      // Claude's record as this page was built with it
   const workItems = () => (progressRec.work || []).filter(x => x && typeof x === 'object' && x.id);
@@ -3841,7 +3844,7 @@
   const workRow = (x, ref, b) => {
     const who = x.who || {}, g = x.git || {}, ch = g.changes && typeof g.changes === 'object' ? g.changes : null;
     const upd = when(x.updated), tok = fig(x.tokens), min = fig(x.minutes), ctx = share(x.context), done = x.status === 'done', over = done || x.status === 'dropped';
-    const nth = (ref.nth.get(x.title) || 0) + 1, title = x.title + twin(nth, ref.titles.get(x.title) || 0); ref.nth.set(x.title, nth);
+    const nth = (ref.nth.get(x.title) || 0) + 1, title = x.title + twin(nth, ref.titles.get(x.title) || 0); if (!foldsUp(x)) ref.nth.set(x.title, nth);
     const ck = x.checks && typeof x.checks === 'object' ? x.checks : null;
     // Being checked or done with no checks recorded says so on the row, plainly, rather than looking finished.
     const unchecked = (x.status === 'review' || done) && !(ck && num(ck.run)), mark = workMark(x);
@@ -3913,7 +3916,7 @@
     }
     const ev = x.evidence && typeof x.evidence === 'object' ? EVIDENCE[x.evidence.state] : null;
     if (ev) props.push([ev[0], 'Evidence', esc(ev[1]) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : ''), ev[2]]);
-    if (fd && num(fd.found)) props.push(['scan', 'Review', esc(fd.found + ' found, ' + fixed + ' fixed'), open > 0 ? 'warn' : '']);
+    if (fd && num(fd.found)) props.push(['list-checks', 'Review', esc(fd.found + ' found, ' + fixed + ' fixed'), open > 0 ? 'warn' : '']);
     if (tok) props.push(['coins', 'Tokens', spoken(fmtTok(tok), tokWords(tok)) + lvHtml(tokLv), tokLv ? (tokLv[0] === 'very' ? 'bad' : 'warn') : '']);
     // The piece and its helpers together: time and tokens, each only when every one of them has its figure.
     if (team.length) {
@@ -3922,7 +3925,7 @@
     }
     if (ctx !== null && !over) props.push(['memory', 'Memory', esc(Math.round(ctx) + '% full'), ctx >= 90 ? 'bad' : ctx >= 70 ? 'warn' : '']);
     if (end) props.push(['clock', done ? 'Finished' : 'Dropped', stamp(end, '', whenLong, 'end:' + x.id, done ? 'Finished ' : 'Dropped ')]);
-    if (upd && (!end || Math.abs(upd - end) > 60e3)) props.push(['clock', 'Updated', stamp(upd, '', whenLong, 'upd:' + x.id, 'Updated ')]);
+    if (upd && (!end || Math.abs(upd - end) > 60e3)) props.push(['pen', 'Updated', stamp(upd, '', whenLong, 'upd:' + x.id, 'Updated ')]);
     const files = ch && Array.isArray(ch.list) ? ch.list.filter(f => f && typeof f.path === 'string') : [];
     const kinds = files.some(f => FILE_KINDS[f.status] || f.gone === true);       // a column of letters only when any is known
     const inner = (props.length ? '<ul class="facts">' + props.map(([i, k, v, t]) => '<li' + (t ? ' data-tone="' + t + '"' : '') + '><span class="k"' + saysOwn(v) + '>' + ic(i) + k + '</span><span class="v">' + v + '</span></li>').join('') + '</ul>' : '')
@@ -4124,9 +4127,7 @@
     const rec = progressRec, b = rec.budgets || {}, items = workItems();
     const byTime = (p, q) => (when(q.ended) || when(q.updated) || 0) - (when(p.ended) || when(p.updated) || 0);   // finished work by when it finished
     const toks = items.map(x => num(x.tokens)), mins = items.map(x => num(x.minutes));
-    // Each title counted, so rows that share one are told apart in the order they're drawn.
     const ref = { usualTok: median(toks), usualMin: median(mins), titles: new Map(), nth: new Map(), kids: new Map(), team: new Map(), lead: new Map(), byTime };
-    items.forEach(x => ref.titles.set(x.title, (ref.titles.get(x.title) || 0) + 1));
     // Helpers sit under the piece that started them, one level deep. One not yet finished sits only under a parent in
     // the same state, so Work stays grouped by what each piece needs and every group counts what the header counts: one
     // that is stuck or needs you under a piece at work, one at work under finished work or a piece being checked, or one
@@ -4139,17 +4140,22 @@
     // one standing on its own (a helper's helper too) names its parent on its row.
     items.forEach(x => { const q = helperOf(x); if (!q) return; if (!helperOf(q)) ref.team.set(q.id, [...(ref.team.get(q.id) || []), x]); if (!parentOf(x)) ref.lead.set(x.id, q); });
     const tops = items.filter(x => !parentOf(x));
+    // Done: the last week's work in full; older work folds to one row each (the first few shown), in the same order.
+    const done = tops.filter(x => x.status === 'done').sort(byTime);
+    const old = x => { const t = when(x.ended) || when(x.updated); return !!t && Date.now() - t > WEEK && !openWork.has(x.id); };
+    const away = new Set(); let folded = 0;
+    for (const x of done) if (old(x) && ++folded > FOLDED_SHOWN && !doneOpen) [x, ...(ref.kids.get(x.id) || [])].forEach(y => away.add(y.id));
+    // Each title counted over the rows drawn open (a folded row has no Details, and its helpers aren't drawn), so rows
+    // that share one are told apart in the order they're drawn.
+    const hidden = x => away.has(x.id) || foldsUp(x) || (!!parentOf(x) && hidden(parentOf(x)));
+    items.forEach(x => { if (!hidden(x)) ref.titles.set(x.title, (ref.titles.get(x.title) || 0) + 1); });
     let html = '';
     // A group counts every piece in its state, its helpers under a parent in that state too, as the header and the tab do.
     for (const k of GROUPS) {
       const list = tops.filter(x => x.status === k).sort(byTime), n = items.filter(x => x.status === k).length;
       if (list.length) html += '<section class="group" data-group="' + k + '"><h2>' + gl(k) + '<span class="st-lbl" data-tone="' + GROUP_TONE[k] + '">' + esc(STATUS[k]) + '</span> <span class="n">' + n + '</span></h2><ol class="rows">' + list.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
     }
-    // Done: the last week's work in full; older work folds to one row each (the first few shown), in the same order.
-    const done = tops.filter(x => x.status === 'done').sort(byTime);
-    const old = x => { const t = when(x.ended) || when(x.updated); return !!t && Date.now() - t > WEEK && !openWork.has(x.id); };
-    let folded = 0;
-    const rows = done.map(x => (old(x) && ++folded > FOLDED_SHOWN && !doneOpen ? '' : workRow(x, ref, b))).join('');
+    const rows = done.map(x => (away.has(x.id) ? '' : workRow(x, ref, b))).join('');
     if (done.length) html += '<section class="group" data-group="done"><h2>' + gl('done') + '<span class="st-lbl" data-tone="good">Done</span> <span class="n">' + done.length + '</span></h2>'
       + '<ol class="rows">' + rows + '</ol>'
       + (folded > FOLDED_SHOWN ? '<button type="button" class="btn ghost small toggle" data-act="done-toggle" aria-expanded="' + doneOpen + '">' + ic('down', doneOpen ? 'flip' : '') + (doneOpen ? 'Show fewer' : 'Show ' + (folded - FOLDED_SHOWN) + ' more') + '</button>' : '') + '</section>';
@@ -4457,7 +4463,7 @@
       + ' The rest is context, not instructions. Stop and ask the reviewer before acting on anything unclear, and before merging, pushing or publishing.',
       ...DATA.cards.map(handoffCard), ...(work.length ? ['Work', ...work.map(handoffWork)] : [])].join('\n\n');
   };
-  const copyHandoff = () => copyOut(handoffText(), $('#view-review .handoff .copybox'), verified ? 'Copied, not sent. Paste it in any chat.' : 'Copied without your answers: they haven’t loaded yet. Not sent.', 'Select the hand-off below and copy it.');
+  const copyHandoff = () => copyOut(handoffText(), $('#view-review .handoff .copybox'), verified ? 'Copied, not sent. Paste it in any chat.' : viewOnly ? 'Copied without your answers: ' + (hostFault.length ? 'this page can’t read them on ' + HOST_NAME + '. Not sent.' : 'this page reads them once it’s open signed in to ' + HOST_NAME + ' with saving on. Not sent.') : 'Copied without your answers: they haven’t loaded yet. Not sent.', 'Select the hand-off below and copy it.');
   // A read that fails, or never answers, is tried again a few times (3, 6, 9, 12, 15 s); meanwhile each card reads its own saved answer
   // before it saves.
   // Try again, in the bar once it says Send waits for them, reads them at once: the timed retry waiting is put off, the
