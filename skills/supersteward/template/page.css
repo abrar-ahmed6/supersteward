@@ -663,6 +663,13 @@ details.more{margin:8px 0 0}
 .w-meta a{color:var(--ink-2)}
 .w-meta a:hover{color:var(--ink)}
 .w-chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}
+/* Cards and Work link to each other: a soft button that wraps its words, its status glyph on their first line. */
+.btn.to{justify-content:flex-start;align-items:flex-start;height:auto;min-height:32px;max-width:100%;padding:7px 12px 7px 8px;white-space:normal;text-align:left}
+.btn.to > .g{flex:none;height:18px}
+.btn.to b{font-weight:600}
+@media (pointer:coarse){.btn.to{min-height:44px;padding-block:13px}}
+.w-asks{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}
+.dec-body > .to-work{margin:12px 0 0}
 /* A task's own words as rows (the owner, round 4): its icon on the gutter, a small label, then Claude's words. Where it
    stands has its emphasis (the owner, round 5), its words in the ink at 500; its icon is a solid seal in its status's
    colour, the icon in the page's colour, and no rule (round 6: the rule and the icon as one element). Next is not an
@@ -702,8 +709,13 @@ details.more{margin:8px 0 0}
 .w-next{padding:10px 12px;border-radius:var(--r-tile);background:var(--next-bg);box-shadow:var(--shadow-next)}
 .w-next > .i{color:var(--accent-ink)}
 .w-next .w-lbl{color:var(--ink);font-weight:600}
-.w-show{display:grid;grid-template-columns:repeat(2,minmax(0,calc(240px*var(--arn))));gap:12px;margin:12px 0 0}
-.w-show figure{margin:0}
+/* Before and after side by side at one size. On a narrow screen each keeps a size that can be seen (up to 200 px, and
+   under three quarters of the row so the other peeks in) and the pair scrolls sideways inside its row: no scrollbar
+   shown, a swipe that reaches the end stays here rather than moving the page, and 4 px of room keep a focus ring whole. */
+.w-show{display:grid;grid-template-columns:repeat(2,minmax(min(calc(240px*var(--arn)),72%,200px),calc(240px*var(--arn))));gap:12px;margin:8px 0 -4px -4px;padding:4px;
+  overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;scroll-padding-inline:4px;scrollbar-width:none}
+.w-show::-webkit-scrollbar{display:none}
+.w-show figure{margin:0;scroll-snap-align:start}
 .w-show .cap{margin-top:4px;color:var(--ink-2)}
 .w > .more{margin:8px 0 0}
 .w-time{display:flex;align-items:center;gap:8px;min-height:32px;margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;font-weight:500}

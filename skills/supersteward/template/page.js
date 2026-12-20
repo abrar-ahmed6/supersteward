@@ -412,13 +412,17 @@
   // time and zone (`datetime`, and on hover); one that stands alone, outside another control, is a button that shows the
   // exact time in place and back. `place` names where it sits ('upd', 'w:<id>'…), so only that time turns, even when
   // another shows the same instant, and it stays turned through redraws; `hid` is a word read before it, not shown.
+  // A relative time is given as its wording (whenShort or whenLong), so it can move on in place (retime).
   const hm = d => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   const sentWhen = ms => { const d = new Date(ms); return d.toDateString() === new Date().toDateString() ? hm(d) : day(ms) + ', ' + hm(d); };
   const exact = ms => new Date(ms).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
   const exactShown = new Set();
+  const AGO = { s: whenShort, l: whenLong };
   const stamp = (ms, lead, rel, place, hid) => {
+    const ago = typeof rel === 'function' ? Object.keys(AGO).find(k => AGO[k] === rel) : '';
+    if (typeof rel === 'function') rel = rel(ms);
     const key = place ? place + '@' + ms : '', on = !!key && exactShown.has(key), ex = exact(ms);
-    const t = '<time datetime="' + new Date(ms).toISOString() + '" title="' + esc(ex) + '">' + esc(lead + (on ? ex : rel)) + '</time>';
+    const t = '<time datetime="' + new Date(ms).toISOString() + '" title="' + esc(ex) + '"' + (ago ? ' data-ago="' + ago + '"' + (lead ? ' data-lead="' + esc(lead) + '"' : '') : '') + '>' + esc(lead + (on ? ex : rel)) + '</time>';
     return key ? '<button type="button" class="tm" data-act="exact" data-tm="' + esc(key) + '" data-rel="' + esc(lead + rel) + '" data-ex="' + esc(lead + ex) + '"' + (on ? ' data-on' : '') + '>'
       + (hid ? '<span class="vh">' + esc(hid) + '</span>' : '') + t + '</button>' : t;
   };
@@ -866,6 +870,8 @@
       + '<div class="changed" role="note" hidden></div><div class="elsewhere" role="note" hidden></div><div class="conflict" role="note" hidden></div>'
       // How easy it is to undo and what the pick rests on come before the options, so they inform the choice (T6).
       + metaHtml
+      // The piece of work it belongs to, where it stands and a way to its row on Work (syncLinks), kept up as the work moves.
+      + (c.work ? '<p class="to-work" hidden></p>' : '')
       // Whether what the answer set going ran, has not run yet, or why it didn't: Claude's record, apart from the answer (runOf).
       + (c.action ? '<p class="claude-meta ran-line" hidden></p>' : '')
       // Claude's suggestion, a quiet box never picked for the reviewer, sits right before the rows they pick from: after
@@ -924,7 +930,7 @@
     watchSeen(views.review);
     growAll($$('#view-review .note textarea'));
     syncAllTools();
-    watchVideos(); renderBar(); renderSummary();
+    watchVideos(); renderBar(); renderSummary(); syncLinks();
   };
   // A note's height follows its words and its width: measured when it's drawn or typed in, and again whenever its
   // width changes. A field drawn inside a hidden tab or a folded card has no width yet, so it's measured once it
@@ -1541,6 +1547,8 @@
     if (act === 'relive') return liveTrying ? undefined : startProgressLive();
     if (act === 'exact') return toggleExact(b);
     if (act === 'goto') { ev.preventDefault(); return goTo(b.dataset.key); }
+    if (act === 'to-card') { ev.preventDefault(); toTab('review'); return goTo(b.dataset.key); }
+    if (act === 'to-work') { ev.preventDefault(); return toWork(b.dataset.id); }
     if (act === 'done-toggle') { doneOpen = !doneOpen; return renderWork(); }
     if (act === 'work-open' || act === 'work-close') {
       const id = b.closest('.w').dataset.id; if (act === 'work-open') openWork.add(id); else openWork.delete(id); renderWork();
@@ -3517,7 +3525,7 @@
     const sha = typeof g.head === 'string' && /^[0-9a-f]{7,40}$/i.test(g.head.trim()) ? g.head.trim() : '', t = when(g.lastCommit);
     if (!sha) return '';
     return '<span class="ln sha"><code>' + esc(sha.slice(0, 7)) + '</code><button type="button" class="btn ghost small" data-act="copy-commit" data-sha="' + esc(sha) + '" aria-label="Copy the commit id">Copy</button></span>'
-      + (t ? '<span class="ln">' + stamp(t, 'Committed ', whenShort(t), 'cm:' + id) + '</span>' : '');
+      + (t ? '<span class="ln">' + stamp(t, 'Committed ', whenShort, 'cm:' + id) + '</span>' : '');
   };
   // Copy puts the whole id on the clipboard; where the clipboard is refused, the whole id is shown selected instead.
   const copyCommit = async b => {
@@ -3604,7 +3612,7 @@
       const rev = shortRev(ck.rev), revHtml = stale ? 'Checked at <code>' + esc(rev || 'an earlier revision') + '</code>; branch has moved on'
         : rev ? (x.checksAt === 'head' ? 'At the latest commit ' : '') + '<code>' + esc(rev) + '</code>' : '';
       const rows = [['flask', 'Suite', str(ck.what, true)],      // a suite is often a command: never touched
-         ['laptop', 'Where', str(ck.where)], [stale ? 'clock' : 'commit', 'Revision', revHtml], ['clock', 'Ran', ran ? stamp(ran, '', whenLong(ran), 'ck:' + x.id, 'Ran ') : ''],
+         ['laptop', 'Where', str(ck.where)], [stale ? 'clock' : 'commit', 'Revision', revHtml], ['clock', 'Ran', ran ? stamp(ran, '', whenLong, 'ck:' + x.id, 'Ran ') : ''],
         ['dashed', 'Not covered', str(ck.skipped)], ['out', 'Evidence', https(ck.url) ? '<a href="' + esc(ck.url) + '" target="_blank" rel="noopener">Open' + ICON.out + '</a>' : '']].filter(r => r[2]);
       props.push([ok ? 'check' : 'x', 'Checks', '<p class="ck-head" data-tone="' + (ok && !stale ? 'good' : ok ? 'warn' : 'bad') + '">' + esc(ok ? 'All ' + ck.run + ' checks passed' : passed + ' of ' + ck.run + ' checks passed') + (ok ? '' : '<span class="ck-fail"> · ' + (ck.run - passed) + ' failed</span>') + '</p>'
         + (rows.length ? '<ul class="ck">' + rows.map(([i, k, v]) => '<li><span class="ck-k"' + saysOwn(v) + '>' + ic(i) + k + '</span><span class="ck-v">' + v + '</span></li>').join('') + '</ul>' : ''), ok && !stale ? 'good' : ok ? 'warn' : 'bad']);
@@ -3614,8 +3622,8 @@
     if (fd && num(fd.found)) props.push(['scan', 'Review', esc(fd.found + ' found, ' + fixed + ' fixed'), open > 0 ? 'warn' : '']);
     if (tok) props.push(['coins', 'Tokens', esc(fmtTok(tok)) + lvHtml(tokLv), tokLv ? (tokLv[0] === 'very' ? 'bad' : 'warn') : '']);
     if (ctx !== null && !over) props.push(['memory', 'Memory', esc(Math.round(ctx) + '% full'), ctx >= 90 ? 'bad' : ctx >= 70 ? 'warn' : '']);
-    if (end) props.push(['clock', done ? 'Finished' : 'Dropped', stamp(end, '', whenLong(end), 'end:' + x.id, done ? 'Finished ' : 'Dropped ')]);
-    if (upd && (!end || Math.abs(upd - end) > 60e3)) props.push(['clock', 'Updated', stamp(upd, '', whenLong(upd), 'upd:' + x.id, 'Updated ')]);
+    if (end) props.push(['clock', done ? 'Finished' : 'Dropped', stamp(end, '', whenLong, 'end:' + x.id, done ? 'Finished ' : 'Dropped ')]);
+    if (upd && (!end || Math.abs(upd - end) > 60e3)) props.push(['clock', 'Updated', stamp(upd, '', whenLong, 'upd:' + x.id, 'Updated ')]);
     const files = ch && Array.isArray(ch.list) ? ch.list.filter(f => f && typeof f.path === 'string') : [];
     const kinds = files.some(f => FILE_KINDS[f.status] || f.gone === true);       // a column of letters only when any is known
     const inner = (props.length ? '<ul class="facts">' + props.map(([i, k, v, t]) => '<li' + (t ? ' data-tone="' + t + '"' : '') + '><span class="k"' + saysOwn(v) + '>' + ic(i) + k + '</span><span class="v">' + v + '</span></li>').join('') + '</ul>' : '')
@@ -3625,6 +3633,10 @@
           + '<span class="n">' + addDel(num(f.added), num(f.removed)) + '</span></li>').join('')
         + ((num(ch.files) || 0) > files.length ? '<li class="more">' + plural(ch.files - files.length, 'more file') + '</li>' : '') + '</ul></details>' : '');
     const chipRow = chips.filter(Boolean);
+    // The decisions this piece waits on (cards whose `work` is it), each saying where it stands and taking the reviewer
+    // to its card.
+    const asks = DATA.cards.filter(c => c.work === x.id && c.mode !== 'none');
+    const asksHtml = asks.length ? '<p class="w-asks">' + asks.map(c => '<a class="btn small to" href="#item-' + esc(c.key) + '" data-act="to-card" data-key="' + esc(c.key) + '">' + askHtml(c) + '</a>').join('') + '</p>' : '';
     const body = (x.summary ? wRow('w-sum', 'file', 'Summary', points(x.summary)) : '') + (x.status === 'dropped' && x.reason ? wRow('w-note', 'x', 'Why it stopped', points(x.reason), 'neutral') : '')
       + (x.note ? wRow('w-note', 'note', 'Where it stands', points(x.note), GROUP_TONE[x.status] || 'neutral') : '') + (x.next ? wRow('w-next', 'next', 'Next', md(capital(x.next))) : '');
     // Before and after stand side by side at one size; a film shows its poster and loads only when opened.
@@ -3635,10 +3647,11 @@
         + (o.type === 'video' ? '<span class="dur">' + ICON.play + fmtDur(num(o.dur) || 0) + '</span>' : '') + '</button><figcaption class="cap">' + o.label + '</figcaption></figure>').join('') + '</div>' : '';
     const worked = min ? esc('Worked ' + fmtMin(min)) : '', h = hash(x.id), reopen = over && fin && Date.now() - fin > WEEK;
     return '<li class="w" id="w-' + h + '" data-id="' + esc(x.id) + '" data-status="' + esc(x.status) + '">'
-      + '<div class="w-top">' + glyph + '<p class="w-title" id="wt-' + h + '">' + esc(x.title) + mark + '</p>' + (upd ? '<span class="w-age">' + stamp(upd, '', whenShort(upd), 'w:' + x.id, 'Updated ') + '</span>' : '') + '</div>'
+      + '<div class="w-top">' + glyph + '<p class="w-title" id="wt-' + h + '">' + esc(x.title) + mark + '</p>' + (upd ? '<span class="w-age">' + stamp(upd, '', whenShort, 'w:' + x.id, 'Updated ') + '</span>' : '') + '</div>'
       + (reopen ? foldUp('work-close', 'w-' + h, 'wt-' + h, true) : '')
       + (meta.length ? '<p class="w-meta">' + meta.join('') + '</p>' : '')
       + (chipRow.length ? '<div class="w-chips">' + chipRow.join('') + '</div>' : '')
+      + asksHtml
       + (body ? '<div class="w-body">' + body + '</div>' : '')
       + shown
       // Time worked opens Details; with nothing behind it, it's a plain line.
@@ -3646,6 +3659,36 @@
         : worked ? '<p class="w-time">' + ic('clock') + '<span>' + worked + '</span></p>' : '')
       + '</li>';
   };
+  const ASK_WORD = { open: 'Needs your pick', draft: 'Answered, not sent yet', later: 'Left for later', changed: 'Changed since you answered' };
+  const askHtml = c => { const st = cardState(c); return gl(st) + '<span>' + esc(ASK_WORD[st] || 'Answered') + ': <b>' + esc(c.title) + '</b></span>'; };
+  // An answer that arrives while Work shows (another tab or device) moves the row's word on in place.
+  const syncAsk = key => { const c = itemsById.get(key); if (c) $$('#view-work [data-act="to-card"][data-key="' + CSS.escape(key) + '"]').forEach(a => paint(a, askHtml(c))); };
+  // A card's way to its piece of work: its status glyph, "Unblocks <title>" while the work waits on the reviewer or is
+  // stuck, else "Part of <title>", and its status in words. None when the work isn't on Work.
+  const workLink = c => {
+    const x = c.work ? workItems().find(w => w.id === c.work) : null; if (!x) return '';
+    return '<a class="btn small to" href="#work" data-act="to-work" data-id="' + esc(x.id) + '">' + gl(STATUS[x.status] ? x.status : 'open') + '<span>' + (x.status === 'waiting' || x.status === 'stuck' ? 'Unblocks ' : 'Part of ')
+      + '<b>' + esc(x.title) + '</b>' + (STATUS[x.status] ? ' · ' + esc(STATUS[x.status]) : '') + '</span></a>';
+  };
+  const syncLinks = () => DATA.cards.forEach(c => { const el = c.work ? $('#item-' + CSS.escape(c.key) + ' .to-work') : null; if (!el) return; const h = workLink(c); paint(el, h); el.hidden = !h; });
+  // From a card to its row on Work, or from a row to a card on Review: the tab changes as its own tab would (a step Back
+  // undoes), then the row or card comes into view with its title focused; a folded row or card opens first.
+  const toTab = v => { if (location.hash !== '#' + v) { try { history.pushState(null, '', '#' + v); } catch (e) { location.hash = v; } } route(); };
+  const toWork = id => {
+    toTab('work');
+    const at = () => $('#view-work .w[data-id="' + CSS.escape(id) + '"]');
+    if (at() && at().hasAttribute('data-folded')) { openWork.add(id); renderWork(); }
+    const row = at(), t = row && $('.w-title', row); if (!t) return;
+    t.tabIndex = -1; row.scrollIntoView({ block: 'start', behavior: reduce.matches ? 'auto' : 'smooth' }); t.focus({ preventScroll: true });
+  };
+  // Before and after scrolling sideways on a narrow screen: the one the keyboard reaches comes whole into view, its ring
+  // too (a browser leaves one already partly in view where it is).
+  views.work.addEventListener('focusin', ev => {
+    const f = ev.target.closest('.w-show figure'), s = f && f.parentElement; if (!s || s.scrollWidth <= s.clientWidth) return;
+    const q = f.getBoundingClientRect(), x = s.getBoundingClientRect().left + s.clientLeft, at = s.scrollLeft, w = s.clientWidth;
+    const L = Math.floor(q.left - x + at - 4), R = Math.ceil(q.right - x + at + 4), to = L < at ? L : R > at + w ? R - w : at;
+    if (to !== at) s.scrollTo({ left: Math.max(0, to), behavior: reduce.matches ? 'auto' : 'smooth' });
+  });
   const renderWork = () => {
     const rec = progressRec, b = rec.budgets || {}, items = workItems();
     const byTime = (p, q) => (when(q.ended) || when(q.updated) || 0) - (when(p.ended) || when(p.updated) || 0);   // finished work by when it finished
@@ -3677,7 +3720,7 @@
     // (a time by its place).
     const ctl = 'button, a, summary, [tabindex]', a = document.activeElement, had = a && a !== views.work && views.work.contains(a), row = had ? a.closest('.w') : null;
     const at = had ? $$(ctl, row || views.work).indexOf(a) : -1, id = row ? row.dataset.id : null, act = had ? a.dataset.act || '' : '', tm = had ? a.dataset.tm || '' : '';
-    unwatchSeen(views.work); views.work.innerHTML = html; watchSeen(views.work);
+    unwatchSeen(views.work); views.work.innerHTML = html; watchSeen(views.work); schedule();
     if (!had) return;
     const now = id === null ? views.work : $('.w[data-id="' + CSS.escape(id) + '"]', views.work), xs = now ? $$(ctl, now) : [];
     const same = (tm && xs.find(x => x.dataset.tm === tm)) || act && (xs[at]?.dataset.act === act ? xs[at] : xs.find(x => x.dataset.act === act)) || (act ? null : xs[at]) || xs[0];
@@ -3739,9 +3782,10 @@
     // Within the hour, how long ago; after it, the date and time, never "yesterday" (the owner, round 4).
     const upd = when(progressRec.updated), old = !!upd && Date.now() - upd > DAY;
     const lead = old ? (progressLive ? 'Live, not updated since ' : 'Not updated since ') : progressLive ? 'Live, updated ' : 'Updated ';
-    $$('.upd').forEach(el => { paint(el, upd ? ic('clock') + stamp(upd, lead, whenShort(upd), 'upd') : ''); el.hidden = !upd; el.toggleAttribute('data-on', progressLive); el.toggleAttribute('data-old', old); });
+    $$('.upd').forEach(el => { paint(el, upd ? ic('clock') + stamp(upd, lead, whenShort, 'upd') : ''); el.hidden = !upd; el.toggleAttribute('data-on', progressLive); el.toggleAttribute('data-old', old); });
+    schedule();
   };
-  const rerender = () => { if (!views.work.hidden) safely(renderWork); safely(renderSummary); safely(syncFolds); safely(renderBar); DATA.cards.forEach(c => safely(() => syncVNote(c.key))); renderLive(); };
+  const rerender = () => { if (!views.work.hidden) safely(renderWork); safely(renderSummary); safely(syncFolds); safely(renderBar); DATA.cards.forEach(c => safely(() => syncVNote(c.key))); safely(syncLinks); renderLive(); edgeAt = Infinity; schedule(); };
   const startProgressLive = () => {
     if (typeof liveStop === 'function') { try { liveStop(); } catch (e) {} }
     const wasBroken = liveBroken, focused = !!document.activeElement && !!document.activeElement.matches && document.activeElement.matches('[data-act="relive"]');
@@ -3755,8 +3799,48 @@
       applyProgress(v); workHeard = true;
     });
   };
-  setInterval(() => { if (document.visibilityState === 'visible') rerender(); }, 60000);   // keeps "updated 3m ago" true
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') rerender(); });     // at once on coming back: an old "just now" never shows
+  // Relative times move on in place ("just now", "3m ago", past the hour a date): each time's words change where it
+  // stands, so no list is drawn again for them and nothing the reviewer opened, turned or focused moves. A turned time
+  // keeps its exact form and turns back to the new words. The page wakes when the next words change (a minute, an hour
+  // or a day on, never sooner than a second), and at once when it is looked at again, so an old "just now" never shows.
+  // What a moment changes beyond words is drawn again at that moment: finished work folding when its week is up, the
+  // header's day-old warning, a weekly limit's reset, and a new day for times that name the day.
+  const retime = () => {
+    for (const t of $$('time[data-ago]')) {
+      const rel = (t.dataset.lead || '') + AGO[t.dataset.ago](Date.parse(t.getAttribute('datetime'))), b = t.closest('.tm');
+      if (b) { if (b.dataset.rel !== rel) { b.dataset.rel = rel; if (!b.hasAttribute('data-on')) t.textContent = rel; } }
+      else if (t.textContent !== rel) t.textContent = rel;
+    }
+  };
+  // When a time's words next change: whenShort's stop at the hour (a date from then on), whenLong's at a week.
+  const nextWords = (ms, k) => {
+    const age = Date.now() - ms, step = age < 3600e3 ? 60e3 : age < DAY ? 3600e3 : DAY;
+    return age >= (k === 's' ? 3600e3 : WEEK) ? Infinity : ms + (Math.floor(Math.max(0, age) / step) + 1) * step;
+  };
+  const nextEdge = () => {
+    const now = Date.now(), at = [], u = when(progressRec.updated), r = progressRec.weekly ? when(progressRec.weekly.resetsAt) : null, m = new Date(now);
+    for (const x of workItems()) if (x.status === 'done' || x.status === 'dropped') { const f = when(x.ended) || when(x.updated); if (f) at.push(f + WEEK + 1); }
+    if (u) at.push(u + DAY + 1);
+    if (r) at.push(r + 1);
+    m.setHours(24, 0, 0, 0); at.push(+m);
+    return Math.min(...at.filter(t => t > now));
+  };
+  let edgeAt = Infinity, tickTimer = 0;
+  const schedule = () => {
+    clearTimeout(tickTimer); tickTimer = 0;
+    if (document.visibilityState !== 'visible') return;
+    if (Date.now() < edgeAt) edgeAt = nextEdge();       // an edge passed while the page was hidden waits for its redraw
+    const at = Math.min(edgeAt, ...$$('time[data-ago]').map(t => nextWords(Date.parse(t.getAttribute('datetime')), t.dataset.ago)));
+    if (isFinite(at)) tickTimer = setTimeout(timeTick, Math.min(Math.max(at - Date.now(), 1000), 2 ** 31 - 1));
+  };
+  const timeTick = () => { if (Date.now() >= edgeAt) rerender(); else retime(); schedule(); };
+  // Coming back, Review's lines are brought up to date as before (the bar, the header's chips, folded rows); Work's
+  // rows only have their times moved on, unless a moment passed meanwhile changes more.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return schedule();
+    if (Date.now() < edgeAt) { safely(renderSummary); safely(syncFolds); safely(renderBar); DATA.cards.forEach(c => safely(() => syncVNote(c.key))); }
+    timeTick();
+  });
 
   // ---------- start ----------
   renderItems(); route(); renderLive();      // the first look's baseline waits for the page's marks (takeMarks)
@@ -3815,7 +3899,7 @@
   const showCard = key => {
     const c = itemsById.get(key), el = document.getElementById('item-' + key); if (!c || !el) return;
     const s = get(key), focused = document.activeElement && document.activeElement.matches('textarea') ? document.activeElement : null;
-    showAnswer(key);
+    showAnswer(key); syncAsk(key);
     $$('.note', el).forEach(box => {
       const ta = $('textarea', box), opt = box.dataset.opt, want = opt ? (own(s.notes, opt) || '') : s.note;
       ta.readOnly = !canEdit(key);
