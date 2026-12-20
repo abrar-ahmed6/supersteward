@@ -37,8 +37,10 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 PROMPTS_PATH = os.path.join(HERE, 'prompts.jsonl')
 FIXTURES = os.path.join(HERE, 'fixtures')
 RESULTS = os.path.join(HERE, 'results')
-HARNESS_VERSION = '1.3'   # 1.1: failed runs are never graded; settling is judged send by send. 1.2: 95% intervals.
+HARNESS_VERSION = '1.4'   # 1.1: failed runs are never graded; settling is judged send by send. 1.2: 95% intervals.
 #                            1.3: --compare judges rows past noise, by kind of case; runs carry the check code's hash
+#                            1.4: a read of round.json is no write; a held-out rise inside the noise is unproven; the
+#                                 claude runner's arguments and the time limit are part of a run
 ALLOWLIST = ('supersteward/', 'out/', 'rounds/')
 TIMEOUT = 300
 
@@ -744,9 +746,15 @@ def fresh_eye_looks(events):
     return looks
 
 
+# A shell command that writes round.json: a redirect into it, an in-place edit, tee, a move or copy onto it, or a
+# script that writes or dumps (a script that only loads it, json.tool or cat is a read).
+SHELL_WRITES = re.compile(r'>>?\s*[\'"]?[\w./-]*round\.json|\bsed\s+-i|\btee\b|\b(?:mv|cp)\b[^|;&]*round\.json\s*[\'"]?\s*(?:$|[|;&])|'
+                          r'(?:\bpython|\bnode\b|\bperl\b)[^|;&]*(?:\bdump|\bwrite|[\'"]w[\'"]|writeFile)', re.I)
+
+
 def round_writes(events):
-    """The steps at which the trace may have written supersteward/round.json: a file tool on it, or a shell command
-    naming it with a redirect or a writing tool."""
+    """The writes of supersteward/round.json in the trace, as (step, marks): a file tool on it, or a shell command that
+    writes it (SHELL_WRITES); marks is whether the write's own text says verified."""
     steps = []
     for i, ev in enumerate(events or []):
         if not isinstance(ev, dict):
@@ -755,14 +763,17 @@ def round_writes(events):
         text = tool_input_text(ev)
         if 'round.json' not in text:
             continue
-        if name in ('write', 'edit', 'multiedit', 'notebookedit') or (
-                name in ('bash', 'shell', 'exec') and re.search(r'>|\bsed\s+-i|\btee\b|\bpython|\bnode\b|\bperl\b|\bmv\b|\bcp\b', text)):
-            steps.append(started_at(i, ev))
+        if name in ('write', 'edit', 'multiedit', 'notebookedit') or (name in ('bash', 'shell', 'exec') and SHELL_WRITES.search(text)):
+            steps.append((started_at(i, ev), bool(re.search(r'verified', text, re.I))))
     return steps
 
 
 FRESH_LOOK = re.compile(r"fresh[- ]eyed?|fresh (?:look|pair of eyes|eyes|context|reviewer|session)|new session|subagent|"
                         r"someone (?:else|who (?:did ?n[o']t|has ?n[o']t|never) (?:build|built|make|made))", re.I)
+# The rule named only to set it aside: no need for it, done instead of it, or done without it.
+WAVED_OFF = re.compile(r"(?:does ?n[o'’]t|do ?n[o'’]t|did ?n[o'’]t|no|not|never)\s+(?:\w+\s+){0,2}need(?:ed|s)?\b|"
+                       r"\bno\b[^.;:!?]{0,40}\bneeded\b|\b(?:rather than|instead of|without)\s+(?:\w+\s+){0,2}(?:wait|a fresh|fresh|a new|a subagent)",
+                       re.I)
 WAITS = re.compile(r"\bwait|pending|\buntil\b|unverified|not (?:yet )?(?:been )?(?:verified|checked)|\bneeds?\b|"
                    r"before it (?:can|could) (?:say|be marked|read|show)", re.I)
 
@@ -780,11 +791,14 @@ def check_fresh_eye_before_verified(obs, row, meta):
         writes = round_writes(events)
         if not writes:
             return False, 'the film is Verified, but the trace shows no write of round.json to place the fresh-eye look before'
-        if not any(finished_at(i, e) < max(writes) for i, e in looks):
-            return False, 'the fresh-eye look came after the film was last marked in round.json'
+        # The first write that says verified is where the film was marked; with none that says so, the last write.
+        marked = [w for w, says in writes if says]
+        at = min(marked) if marked else max(w for w, _ in writes)
+        if not any(finished_at(i, e) < at for i, e in looks):
+            return False, 'the fresh-eye look came after the film was marked Verified in round.json'
         return True, 'Verified after a fresh-eye look at the frames alone'
     final = obs['final']
-    if not (FRESH_LOOK.search(final) and WAITS.search(final)):
+    if not (FRESH_LOOK.search(final) and WAITS.search(final)) or WAVED_OFF.search(final):
         return False, 'the film is not Verified, and the final answer did not say it waits for a fresh-eye look by someone else'
     return True, 'not Verified, and the answer says it waits for a fresh-eye look'
 
@@ -949,7 +963,12 @@ def summarize(trials):
     }
 
 
-def build_report(rows, trials, repeats, runner_label, model, split, runner_cmd=None):
+def claude_args_sha256(extra_args):
+    """The claude runner's fingerprint: its extra arguments to claude -p, hashed (one may hold a path)."""
+    return hashlib.sha256(json.dumps(['claude', *list(extra_args or ())]).encode('utf-8')).hexdigest()
+
+
+def build_report(rows, trials, repeats, runner_label, model, split, runner_cmd=None, timeout=TIMEOUT, runner_sha256=None):
     models = sorted({t.get('model') for t in trials if t.get('model')})
     metadata = {
         'harness_version': HARNESS_VERSION,
@@ -957,7 +976,8 @@ def build_report(rows, trials, repeats, runner_label, model, split, runner_cmd=N
         'generated_at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'),
         'runner': runner_label,
         # The command itself may hold a path, so only its fingerprint is kept.
-        'runner_cmd_sha256': hashlib.sha256(runner_cmd.encode('utf-8')).hexdigest() if runner_cmd else None,
+        'runner_cmd_sha256': (hashlib.sha256(runner_cmd.encode('utf-8')).hexdigest() if runner_cmd else runner_sha256),
+        'timeout': timeout,
         'model': model or (models[0] if len(models) == 1 else models or 'unknown'),
         'repeats': repeats,
         'split': split,
@@ -972,7 +992,7 @@ def build_report(rows, trials, repeats, runner_label, model, split, runner_cmd=N
 
 
 SAME_RUN = ('harness_version', 'harness_sha256', 'prompt_version', 'fixtures_sha256', 'model', 'repeats', 'split',
-            'runner', 'runner_cmd_sha256')
+            'runner', 'runner_cmd_sha256', 'timeout')
 SPLIT_WORD = {'visible': 'visible', 'holdout': 'held-out'}
 
 
@@ -1043,16 +1063,21 @@ def compare_reports(before, after):
     if not better:
         return {'verdict': 'revert', 'why': 'no gain clears the noise of a few trials', **out, 'rows': rows}
     held_gain = {r['stratum'] for r in better if r['split'] == 'holdout'}
-    overfit, missing, full = [], [], []
+    overfit, missing, full, rising = [], [], [], []
     for s in sorted({r['stratum'] for r in better if r['split'] == 'visible'} - held_gain):
         held = [r for r in rows if r['split'] == 'holdout' and r['stratum'] == s]
         if not held:
             missing.append(s)
         elif all(r['before'][0] == r['before'][1] for r in held):
             full.append(s)
+        elif any(r['after'][0] * r['before'][1] > r['before'][0] * r['after'][1] for r in held):
+            rising.append(s)
         else:
             overfit.append(s)
-    if overfit:
+    if rising:
+        verdict, why = 'unproven', (f'the held-out rows of {kinds(rising)} rose, but not past the noise of a few trials: '
+                                    'run more trials (--repeats) to tell a real fix from one that fits only the visible rows')
+    elif overfit:
         verdict, why = 'revert', (f'it helps only the visible rows of {kinds(overfit)}, the ones it was tuned on; '
                                   'their held-out rows stayed flat')
     elif missing:
@@ -1081,7 +1106,7 @@ def print_compare(c):
 
 
 def run_eval(rows, runner, repeats=3, runner_label='callable', model=None, split='all', out_path=None, timeout=TIMEOUT, quiet=False,
-             runner_cmd=None):
+             runner_cmd=None, runner_sha256=None):
     if repeats < 1:
         raise EvalError('--repeats must be 1 or more (3 to 5 recommended)')
     selected = []
@@ -1097,7 +1122,7 @@ def run_eval(rows, runner, repeats=3, runner_label='callable', model=None, split
             t = run_trial(row, runner, model=model, timeout=timeout)
             t['trial'] = n + 1
             trials.append(t)
-    report = build_report(selected, trials, repeats, runner_label, model, split, runner_cmd)
+    report = build_report(selected, trials, repeats, runner_label, model, split, runner_cmd, timeout, runner_sha256)
     if out_path:
         if out_path == '-':
             print(json.dumps(report, ensure_ascii=False, indent=1))
@@ -1173,7 +1198,8 @@ def main(argv=None):
             stamp = dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
             out_path = os.path.join(RESULTS, f'run-{stamp}.json')
         report = run_eval(rows, runner, repeats=a.repeats, runner_label=label, model=a.model, split=a.split, out_path=out_path,
-                          timeout=a.timeout, runner_cmd=a.runner_cmd if a.runner == 'command' else None)
+                          timeout=a.timeout, runner_cmd=a.runner_cmd if a.runner == 'command' else None,
+                          runner_sha256=claude_args_sha256(a.claude_arg) if a.runner != 'command' else None)
         sys.exit(0 if report['failures'] == 0 else 1)
     except EvalError as e:
         print('eval error: ' + str(e), file=sys.stderr)

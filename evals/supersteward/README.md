@@ -113,4 +113,6 @@ and `EVAL_FAKE_MODE=leak-secret` make the bundled fake runner produce failures f
   worse only past the noise of a few trials (with 3 trials, none to all or all to none), so one flaky trial decides
   nothing. Most kinds of case have rows in one split only today, so a change aimed at them comes out unproven until a
   held-out row of that kind is added. Runs of different rows, fixtures, check code (`harness.py`'s hash, not just its
-  version), runner, model or repeats, or with a trial that never finished, aren't compared.
+  version), runner (the runner command's hash, or the claude runner's `--claude-arg` values' hash), time limit per
+  trial, model or repeats, or with a trial that never finished, aren't compared. A held-out row that rose but not
+  past the noise makes the change unproven, not reverted: run more trials.
