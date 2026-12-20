@@ -2452,7 +2452,8 @@ async function check() {
   // tokens of the piece with its helpers, only when every one has its figure. A helper not yet finished sits under a
   // parent in the same state only: one that is stuck or needs you, at work under finished work or a piece being checked,
   // or whose parent isn't in the record, stands on its own in its group. So Work stays grouped by what each piece needs,
-  // and the header, the tab and each group count the same pieces.
+  // and the header, the tab and each group count the same pieces. A helper standing on its own still counts in its
+  // parent's roll-up and sum, and its row names the parent: the whole, never the part that happens to sit underneath.
   await flow('k-helpers', 'all', FRESH_SEED, async (p, at, serve) => {
     const ago = m => new Date(Date.now() - m * 60e3).toISOString();
     const piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(3), who: { kind: 'subagent', name: id }, ...more });
@@ -2461,8 +2462,10 @@ async function check() {
       piece('h1', 'done', { parent: 'lead', ended: ago(10), minutes: 20, tokens: 100000, checks: ck(64, 64) }),
       piece('h2', 'working', { parent: 'lead', minutes: 10, tokens: 50000, checks: ck(4, 3) }),
       piece('h3', 'stuck', { parent: 'lead', minutes: 5, tokens: 12000, note: 'No simulator' }),
-      piece('h4', 'waiting', { parent: 'lead', note: 'Which list first?' }),
+      piece('h4', 'waiting', { parent: 'lead', minutes: 2, tokens: 2000, note: 'Which list first?' }),
       piece('h5', 'done', { parent: 'lead', ended: ago(20), minutes: 5, tokens: 10000 }),
+      piece('solo', 'working', { minutes: 10 }),
+      piece('hs', 'stuck', { parent: 'solo', minutes: 5, note: 'No network' }),
       piece('chk', 'review', { checks: ck(2, 2) }),
       piece('hw', 'working', { parent: 'chk' }),
       piece('hr', 'review', { parent: 'chk', checks: ck(1, 1) }),
@@ -2482,7 +2485,10 @@ async function check() {
       // Each group's count beside the pieces in its state it holds, nested ones too; the header's figures and the tab's.
       const groups = Object.fromEntries([...document.querySelectorAll('#view-work .group')].map(s => [s.dataset.group, { n: +(s.querySelector(':scope > h2 > .n')?.textContent || 0), rows: s.querySelectorAll('.w[data-status="' + s.dataset.group + '"]').length }]));
       const head = txt(document.querySelector('#summary')), fromHead = re => +((re.exec(head) || [])[1] || 0);
-      return { top, groups, head, stuck: fromHead(/(\d+) stuck/), moving: fromHead(/(\d+) in progress/), tab: +(document.querySelector('#n-work')?.textContent || 0),
+      // What each row says of its parent, on its own line of facts; and the lone stuck helper's parent's roll-up.
+      const of = Object.fromEntries([...document.querySelectorAll('#view-work .w')].map(w => [w.dataset.id, txt(w.querySelector(':scope > .w-meta .w-of'))]));
+      const solo = document.querySelector('#view-work .w[data-id="solo"] > .w-roll');
+      return { top, groups, head, of, solo: shown(solo), soloTone: solo ? solo.dataset.tone || '' : '', stuck: fromHead(/(\d+) stuck/), moving: fromHead(/(\d+) in progress/), tab: +(document.querySelector('#n-work')?.textContent || 0),
         chkKids: chk ? [...chk.querySelectorAll(':scope > .w')].map(w => w.dataset.id) : null,
         kids: kids ? [...kids.querySelectorAll(':scope > .w')].map(w => w.dataset.id) : null, kidsName: kids ? kids.getAttribute('aria-label') : '',
         roll: shown(roll), tone: roll ? roll.dataset.tone || '' : '', finKids: fin ? fin.querySelectorAll('.w').length : -1,
@@ -2497,17 +2503,23 @@ async function check() {
     const sum = k => (g.groups[k] || { n: 0 }).n;
     expect(!off.length && g.stuck === sum('stuck') && g.moving === sum('working') + sum('review') && g.tab === sum('waiting') + sum('stuck') + sum('working') + sum('review'),
       at('the header, the tab and each group count the same pieces (' + JSON.stringify({ groups: g.groups, head: g.head, tab: g.tab }) + ')'));
-    expect(g.roll === '3 helpers: 1 in progress, 2 done · 67 of 68 checks passed in 2 of them' && g.tone === 'bad', at('the parent rolls its helpers up in one line, coloured by the worst (' + JSON.stringify([g.roll, g.tone]) + ')'));
+    expect(g.roll === '5 helpers: 1 needs you, 1 stuck, 1 in progress, 2 done · 67 of 68 checks passed in 2 of them' && g.tone === 'bad',
+      at('the parent rolls up every helper, the ones standing in their own groups too, coloured by the worst (' + JSON.stringify([g.roll, g.tone]) + ')'));
+    expect(g.solo === '1 helper: 1 stuck' && g.soloTone === 'bad', at('a piece whose only helper is stuck says so, in red (' + JSON.stringify([g.solo, g.soloTone]) + ')'));
+    const ofWant = { h3: 'Helper of Piece lead', h4: 'Helper of Piece lead', hs: 'Helper of Piece solo', hw: 'Helper of Piece chk', late: 'Helper of Piece fin', orph: '', h1: '', h2: '', lead: '' };
+    expect(Object.entries(ofWant).every(([id, w]) => g.of[id] === w), at('a helper standing on its own names its parent; one under it, or with no parent in the record, doesn’t (' + JSON.stringify(g.of) + ')'));
     expect(/1 helper\b/.test(g.oldFold) && g.oldKids === 0, at('folded finished work names its helpers and keeps them folded with it (' + JSON.stringify([g.oldFold, g.oldKids]) + ')'));
     await p.evaluate(() => { document.querySelector('#view-work .w[data-id="lead"] > details.more').open = true; }); await p.waitForTimeout(150);
     const facts = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id="lead"] > details.more .facts > li')].map(li => { const v = li.querySelector('.v').cloneNode(true); v.querySelectorAll('.vh').forEach(x => x.remove()); return [li.querySelector('.k').textContent.trim(), v.textContent.replace(/\s+/g, ' ').trim()]; })));
-    expect(/^1h 5m · 260k tokens/.test(facts['With helpers'] || ''), at('Details adds up the piece and its helpers, time and tokens (' + JSON.stringify(facts) + ')'));
-    // One helper without its figure: no sum, never a part passed off as the whole.
-    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work: work.map(x => x.id === 'h2' ? { ...x, tokens: undefined, minutes: undefined } : x), totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
-    await p.goto(base + '/?helpers=2#work'); await p.waitForTimeout(900);
-    await p.evaluate(() => { document.querySelector('#view-work .w[data-id="lead"] > details.more').open = true; }); await p.waitForTimeout(150);
-    const part = await p.evaluate(() => [...document.querySelectorAll('#view-work .w[data-id="lead"] > details.more .facts > li .k')].map(k => k.textContent.trim()));
-    expect(!part.includes('With helpers'), at('a helper with no figure means no sum (' + JSON.stringify(part) + ')'));
+    expect(/^1h 12m · 274k tokens/.test(facts['With helpers'] || ''), at('Details adds up the piece and every helper, the ones standing on their own too (' + JSON.stringify(facts) + ')'));
+    // One helper without its figure, under the parent or standing on its own: no sum, never a part passed off as the whole.
+    for (const [n, gap] of [['h2', 2], ['h3', 3]]) {
+      serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work: work.map(x => x.id === n ? { ...x, tokens: undefined, minutes: undefined } : x), totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
+      await p.goto(base + '/?helpers=' + gap + '#work'); await p.waitForTimeout(900);
+      await p.evaluate(() => { document.querySelector('#view-work .w[data-id="lead"] > details.more').open = true; }); await p.waitForTimeout(150);
+      const part = await p.evaluate(() => [...document.querySelectorAll('#view-work .w[data-id="lead"] > details.more .facts > li .k')].map(k => k.textContent.trim()));
+      expect(!part.includes('With helpers'), at('a helper with no figure (' + n + ') means no sum (' + JSON.stringify(part) + ')'));
+    }
     await layout(p, at, 'work', true);
     expect(!(await sideways(p)), at('helpers under their parent fit at phone width'));
     await p.screenshot({ path: join(out, 'k-helpers.png'), fullPage: true });
