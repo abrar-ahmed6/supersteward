@@ -1523,6 +1523,7 @@
     if (act === 'clear-yes') return clearAll();
     if (act === 'drop-rest') return settleSend('drop');
     if (act === 'bar-there') return settleSend('there');
+    if (act === 'bar-load') return loadAgain();
     if (act === 'bar-retry') { for (const k of unsaved) { clearTimeout(retry[k]); retry[k] = 0; flush(k); } return; }
     // Show: every card whose change didn't save opens, and the reviewer goes to the first, in page order: to the note
     // that didn't save, when one didn't, else to the card's title.
@@ -2664,6 +2665,11 @@
     no_lease: 'This page can’t make sure answers are sent only once here, so it doesn’t send. Ask ' + AGENT + ' in chat to use your saved answers.' };
   let sayTimer = 0, actsHtml = '', barPrimary = 'send';
   const ACT_LOOK = { 'bar-there': [2, 'check'], 'bar-retry': [2, 'repeat'], 'bar-show': [3, 'scan'] };
+  // A Send blocked because this page can't send here says so in the bar's own words, beside it, before any tap,
+  // also while the bar says something else first: that headline, then the reason's (two sentences at most, D2;
+  // the whole reason is read with Send).
+  const firstSentence = t => (t.match(/^.*?[.!?…](?=\s|$)/) || [t])[0];
+  const alsoOff = (msg, off) => (off ? firstSentence(msg) + ' ' + firstSentence(off) : msg);
   const announce = msg => { barSay.textContent = msg; clearTimeout(sayTimer); sayTimer = setTimeout(() => { barSay.textContent = ''; }, 10000); };
   // The bar says only what it knows (C5, S2, S7). Send stays in the Tab order when it can't send, with its reason beside
   // it (E16, E17). What Send did, and a change that didn't save, is also said to screen readers from a status outside
@@ -2708,9 +2714,9 @@
       if (leases && (label === 'It’s there' || label === SEND_TO)) msg = rec.unsure || (why && label === SEND_TO) ? msg.replace(/\.$/, ', or ' + rest) : msg + ' You can ' + rest;
       if (!leases) { acts = []; msg = head ? head + ' This page can’t finish it safely: ask ' + AGENT + ' in chat to use your saved answers.' : WHY_OFF.no_lease; }
     }
-    else if (sendError) { g = 'waiting'; msg = sendError; can = avail && n > 0; what = n ? 'What goes' : ''; }
-    else if (stopped) { g = 'waiting'; msg = stopped.why; can = avail && n > 0; what = n ? 'What goes' : ''; }
-    else if (unsaved.size) { g = 'waiting'; msg = unsaved.size === 1 ? 'One change hasn’t saved.' : unsaved.size + ' changes haven’t saved.'; can = avail && n > 0; what = n ? 'What goes' : ''; }
+    else if (sendError) { g = 'waiting'; msg = alsoOff(sendError, n && off); can = avail && n > 0; what = n ? 'What goes' : ''; }
+    else if (stopped) { g = 'waiting'; msg = alsoOff(stopped.why, n && off); can = avail && n > 0; what = n ? 'What goes' : ''; }
+    else if (unsaved.size) { g = 'waiting'; msg = alsoOff(unsaved.size === 1 ? 'One change hasn’t saved.' : unsaved.size + ' changes haven’t saved.', n && off); can = avail && n > 0; what = n ? 'What goes' : ''; }
     else if (n) { g = 'draft'; msg = avail ? [ready_, why].filter(Boolean).join(' ') : off; can = avail; what = 'What goes'; loud = false; }
     else if (why) { g = 'waiting'; msg = why; loud = false; }
     else {
@@ -2738,6 +2744,10 @@
     if (sendWhy.textContent !== offWhy) sendWhy.textContent = offWhy;      // why Send can't send, read with Send (E16)
     sendBtn.hidden = !show; sendBtn.removeAttribute('disabled');
     sendBtn.setAttribute('aria-disabled', String(!can || !!sending || clearing));
+    // Sending, Send says busy and keeps the width it had when it was pressed, so the bar doesn’t jump.
+    if (sending && show && !sendBtn.style.minWidth) sendBtn.style.minWidth = Math.ceil(sendBtn.getBoundingClientRect().width) + 'px';
+    else if (!sending && sendBtn.style.minWidth) sendBtn.style.minWidth = '';
+    if (sending) sendBtn.setAttribute('aria-busy', 'true'); else sendBtn.removeAttribute('aria-busy');
     if (sendLabel.textContent !== label) sendLabel.textContent = label;
     barPrimary = label === 'It’s there' ? 'there' : label === 'Send as it is now' ? 'redo' : label === 'Post it' ? 'post' : 'send';
     whatBtn.hidden = !(what && show);

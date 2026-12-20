@@ -6664,7 +6664,8 @@ async function check() {
   // over the bar, its fill, its width, and whether it says it is busy.
   const sendLook = P => P.evaluate(() => {
     const b = document.querySelector('#send'), lab = b.querySelector('span'), inner = b.closest('.inner');
-    const rgba = s => { const m = (s.match(/[\d.]+/g) || []).map(Number); return m.length === 3 ? [...m, 1] : m.length ? m : [0, 0, 0, 0]; };
+    // rgb()/rgba(), or color(srgb r g b / a) as a color-mix() resolves (0 to 1 each).
+    const rgba = s => { const m = (s.match(/[\d.]+/g) || []).map(Number), c = /^color\(srgb/.test(s) ? [...m.slice(0, 3).map(x => x * 255), ...m.slice(3)] : m; return c.length === 3 ? [...c, 1] : c.length ? c : [0, 0, 0, 0]; };
     const over = (c, g) => [0, 1, 2].map(i => c[i] * c[3] + g[i] * (1 - c[3]));
     const lum = c => c.map(x => x / 255).map(x => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((s, x, i) => s + x * [0.2126, 0.7152, 0.0722][i], 0);
     const ratio = (x, y) => { const A = lum(x), B = lum(y); return (Math.max(A, B) + 0.05) / (Math.min(A, B) + 0.05); };

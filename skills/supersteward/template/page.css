@@ -573,12 +573,16 @@ details.more{margin:8px 0 0}
 /* The message's first sentence is its headline, in the ink; the rest is on a line of its own under it (the owner, round 6). */
 #barmsg > .m1{color:var(--ink);font-weight:600}
 #barmsg > .m2{display:block;margin-top:2px}
-.send{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 16px 0 12px;border:0;border-radius:var(--r);background:var(--brand);color:#fff;font-size:14px;line-height:20px;font-weight:500;white-space:nowrap;transition:background-color .1s var(--ease)}
+.send{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:0 16px 0 12px;border:0;border-radius:var(--r);background:var(--brand);color:#fff;font-size:14px;line-height:20px;font-weight:500;white-space:nowrap;transition:background-color .1s var(--ease)}
 .send .i{stroke-width:2.6}
 /* Send sits 8 px in from the bar's bottom and end, so its corner and the bar's are concentric (8 + 8 = 16). */
 @media (min-width:561px){.sendbar .inner > .send{align-self:flex-end}}
 .send:hover,.send:active{background:var(--brand-hover)}
-.send[aria-disabled=true]{opacity:.4;cursor:default;background:var(--brand)}
+/* Send says what it is doing by its words and its fill, never by fading: blocked, it is drawn whole on a neutral
+   fill, its words in the ink; sending, it keeps the clay and its width (page.js holds it, its words centred), and says
+   busy. */
+.send[aria-disabled=true]{cursor:default;background:var(--fill-3);color:var(--ink)}
+.send[aria-busy=true]{cursor:progress;background:var(--brand);color:#fff}
 /* What goes and the bar's other actions (Show, Retry, It's there): text buttons under the bar's words. What goes
    opens a panel of its own above the bar (after its button in the page's order, so Tab reaches it next): each card that
    goes, with exactly the lines the message carries for it. */
