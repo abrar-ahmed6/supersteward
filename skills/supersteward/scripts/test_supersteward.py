@@ -2820,7 +2820,8 @@ class Example(unittest.TestCase):
             ev = c.get('evidence')
             self.assertTrue(isinstance(ev, dict) and ev.get('state') == 'unverified' and 'mock-up' in str(ev.get('how', '')).lower(),
                             f'{c["id"]}: generated films say they are mock-ups: {ev!r}')
-        self.assertIn('mock-up', (r.get('subtitle') or '').lower(), 'the example says at the top that its media are mock-ups')
+        top = ' '.join((r.get('update') or {}).values()) or r.get('subtitle') or ''
+        self.assertIn('mock-up', top.lower(), 'the example says at the top that its media are mock-ups')
 
     def test_t2_spacing_changes_only_the_gap(self):
         # The two halves of the spacing still, each drawn from x 0: the header and the first card at the same place,
@@ -2859,7 +2860,10 @@ class Example(unittest.TestCase):
     def test_d2_the_example_says_it_short_and_the_risk_first(self):
         r = self.round()
         words = lambda t: re.findall(r"[^\W_]+(?:['’][^\W_]+)?", t)
-        self.assertLessEqual(len(words(r['subtitle'])), 12, r['subtitle'])
+        if r.get('subtitle'):
+            self.assertLessEqual(len(words(r['subtitle'])), 12, r['subtitle'])
+        for k, sentence in (r.get('update') or {}).items():
+            self.assertLessEqual(len(words(sentence)), 20, f'update {k}: {sentence!r}')
         for c in r['cards']:
             for sentence in re.split(r'(?<=[.!?])\s+|\n+', c.get('line') or ''):
                 self.assertLessEqual(len(words(sentence)), 20, f'{c["id"]}: {sentence!r}')
@@ -4042,6 +4046,98 @@ class RoundTitle(unittest.TestCase):
         for t in ('2026-12-18', 'v0.6', 'Round 3 (fixes)', 'r12', '42'):
             self.assertNotIn('<b>', H.round_title_html(t), t)
             self.assertNotIn('\u00a0', H.round_title_html(t), t)
+
+
+class RoundUpdate(Folder):
+    """The round's update at the top (references/cards.md): three sentences, what was done, what needs the reviewer and
+    what's next, in the subtitle's place. What I heard from you stays a card."""
+    UPDATE = {'done': 'Built the list films & a calmer header.', 'needs': 'Pick an entrance and the colours.',
+              'next': 'Film the pick on a phone build.'}
+
+    def load(self, **extra):
+        with open(os.path.join(self.dir, 'round.json'), 'w', encoding='utf-8') as f:
+            json.dump({**ROUND, **extra}, f)
+        p = H.Problems()
+        return H.load_round(self.dir, H.load_config(self.dir, p), p, check_media=False), p
+
+    def page(self, **extra):
+        if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+            self.skipTest('build checks for ffmpeg')
+        with open(os.path.join(self.dir, 'round.json'), 'w', encoding='utf-8') as f:
+            json.dump({**ROUND, **extra}, f)
+        code, out = run('build', self.dir)
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.dir, 'out', 'index.html'), encoding='utf-8') as f:
+            html = f.read()
+        return html[html.index('<header'):html.index('</header>')]
+
+    def test_u1_the_update_reads_as_three_sentences_in_order(self):
+        r, p = self.load(update=dict((k, '  ' + v + '\n') for k, v in self.UPDATE.items()))
+        self.assertFalse(p.errors, p.errors)
+        self.assertEqual(r['update'], self.UPDATE)
+        r, p = self.load()
+        self.assertFalse(p.errors, p.errors)
+        self.assertIsNone(r['update'], 'a round without one has none')
+
+    def test_u2_a_broken_update_is_refused_by_name(self):
+        bad = [('a sentence', 'Done.'), ('a list', ['Done.', 'You.', 'Next.']),
+               ('one missing', {'done': 'Done.', 'next': 'Next.'}), ('one empty', dict(self.UPDATE, needs=' ')),
+               ('two lines', dict(self.UPDATE, done='Built it.\nFilmed it.')), ('not words', dict(self.UPDATE, next=3)),
+               ('too long', dict(self.UPDATE, done='Built ' + 'it ' * 120 + '.')), ('an extra', dict(self.UPDATE, why='Because.'))]
+        for name, u in bad:
+            with self.subTest(name):
+                _, p = self.load(update=u)
+                self.assertTrue(any('"update"' in e for e in p.errors), p.errors)
+
+    def test_u2b_a_sentence_longer_than_a_phone_line_is_warned_by_name(self):
+        # Each sentence and its word on one line of a 360 px phone, judged by how wide its letters draw, not by how many
+        # there are: wide letters wrap sooner (check_page.mjs v-header holds the estimate to the page).
+        _, p = self.load(update=self.UPDATE)
+        self.assertFalse(p.errors or p.warnings, (p.errors, p.warnings))
+        _, p = self.load(update=dict(self.UPDATE, needs='Pick an entrance, the colours that work and a ship date.'))
+        self.assertFalse(p.errors, p.errors)
+        self.assertTrue(any('"update" "needs"' in w and '360 px phone' in w for w in p.warnings), p.warnings)
+        self.assertFalse(any('"done"' in w or '"next"' in w for w in p.warnings), p.warnings)
+        # Under 50 characters with their word, and still two lines on a phone: each is warned.
+        wide = {'done': 'Moved Work, Review and Cost onto the new page', 'needs': 'Merge it now? Review the DOM and CSS.',
+                'next': 'We\u2019ll measure Webkit, Windows and Mac menus.'}
+        _, p = self.load(update=wide)
+        self.assertFalse(p.errors, p.errors)
+        for k in wide:
+            self.assertTrue(any(f'"update" "{k}"' in w for w in p.warnings), (k, p.warnings))
+        # Narrow letters fit more: a sentence of thin letters as long as those is no warning.
+        _, p = self.load(update=dict(self.UPDATE, needs='Illicit little lilies fill it all in, still.'))
+        self.assertFalse(p.warnings, p.warnings)
+
+    def test_u3_the_header_shows_the_update_in_the_subtitles_place(self):
+        with open(os.path.join(self.dir, 'config.json'), 'w', encoding='utf-8') as f:
+            json.dump({'title': 'Supersteward', 'subtitle': 'Decisions, work and cost.'}, f)
+        head = self.page(subtitle='Which entrance?', update=self.UPDATE)
+        self.assertNotIn('class="sub"', head, 'the update replaces the subtitle, the round\'s and the config\'s')
+        rows = re.findall(r'<li><b>([^<]+)</b> ([^<]*)</li>', head[head.index('class="update"'):])
+        self.assertEqual(rows, [('Done', 'Built the list films &amp; a calmer header.'), ('Needs you', 'Pick an entrance and the colours.'),
+                                ('Next', 'Film the pick on a phone build.')])
+        self.assertLess(head.index('class="update"'), head.index('id="summary"'), 'it reads before the chips')
+        head = self.page(subtitle='Which entrance?')
+        self.assertIn('<p class="sub">Which entrance?</p>', head, 'a round without an update keeps its subtitle')
+        self.assertNotIn('class="update"', head)
+
+    def test_u4_each_sentence_starts_with_a_capital(self):
+        if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+            self.skipTest('build checks for ffmpeg')
+        with open(os.path.join(self.dir, 'round.json'), 'w', encoding='utf-8') as f:
+            json.dump({**ROUND, 'update': dict(self.UPDATE, needs='pick an entrance.')}, f)
+        code, out = run('build', self.dir)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('update', out)
+        self.assertIn('pick an entrance.', out)
+
+    def test_u5_the_example_has_an_update_that_says_its_media_are_mock_ups(self):
+        with open(os.path.join(SKILL, 'example', 'round.json'), encoding='utf-8') as f:
+            r = json.load(f)
+        u = r.get('update') or {}
+        self.assertEqual(sorted(u), ['done', 'needs', 'next'])
+        self.assertIn('mock-up', ' '.join(u.values()).lower(), 'the example says at the top that its media are mock-ups')
 
 
 class CheckPageOnly(unittest.TestCase):

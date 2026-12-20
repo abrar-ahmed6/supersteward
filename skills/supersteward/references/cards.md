@@ -6,13 +6,18 @@
 {
   "id": "r2",
   "title": "Round 2",
-  "subtitle": "How new cards arrive, and when to ship.",
+  "update": {
+    "done": "Filmed three ways a new card can arrive.",
+    "needs": "Pick an entrance, and say whether to ship on Friday.",
+    "next": "Build the entrance you pick and film it on a phone."
+  },
   "cards": [ ... ]
 }
 ```
 
 - `id`: letters, digits, `-` and `_`. Make it new each round (`r1`, `r2`…): the page keys every saved answer by round and card, so a new id starts every card blank.
-- `title` names the round in the page header and in the answers comment. `subtitle` says in one line what this round is about.
+- `title` names the round in the page header and in the answers comment.
+- `update` is the round's update, at the top of the page under the round, so the reviewer sees where things stand before any card: three plain sentences, each starting with a capital and short enough to sit on one line of a 360 px phone with its word (about 40 characters; wide letters such as W and M fill it sooner). The update costs room: its three lines stand where the subtitle's one did, so on a phone the first decision starts two lines (52 px) lower than under a one-line subtitle, and a sentence that wraps costs a line more. The build warns about a sentence too wide for that line, judged by how wide its letters draw, and refuses a sentence over 200 characters or on more than one line. `done` says what this round did, `needs` what needs the reviewer, `next` what comes after. The page shows them as **Done**, **Needs you** and **Next**. Write them when the round is ready; the build refuses an update missing one of the three, or with anything else in it. It takes the place of a `subtitle` (one line on what the round is about), which a round without an update still shows. What I heard from you stays a card of its own (below).
 
 ## A card
 

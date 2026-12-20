@@ -479,6 +479,8 @@ def lint_round(cfg, rnd, p):
         lint_case('config: link label', link['label'], p)
     if rnd['title'] != rnd['id']:
         lint_case('round.json: the round title', rnd['title'], p)
+    for k, _ in UPDATE if rnd.get('update') else ():
+        lint_case(f'round.json: "update" "{k}"', rnd['update'][k], p)
     for c in rnd['cards']:
         where = f'card "{c["id"]}"'
         lint_case(f'{where}: the title', c['title'], p)
@@ -817,7 +819,63 @@ def load_round(d, cfg, p, check_media=True):
         p.warn('round.json has no cards yet; the page says there are no decisions in this round')
     if len(cards) > 20:
         p.warn(f'{len(cards)} cards is a long round; the decisions that matter get lost. Keep a round to the cards that need the reviewer')
-    return {'id': rid, 'title': str(title), 'subtitle': str(r.get('subtitle') or cfg['subtitle'] or ''), 'cards': cards}
+    return {'id': rid, 'title': str(title), 'subtitle': str(r.get('subtitle') or cfg['subtitle'] or ''),
+            'update': parse_update(r.get('update'), p), 'cards': cards}
+
+
+UPDATE = (('done', 'Done'), ('needs', 'Needs you'), ('next', 'Next'))   # the round's update, in the order the header says it
+UPDATE_MAX = 200                   # characters in one of its sentences
+UPDATE_PHONE = 360                 # the narrowest common phone: each sentence and its word on one line of it
+# How wide the page's system font draws each letter from space to ~, in thousandths of its size (measured in Chromium
+# on a Mac, whose system font is about as wide as a phone's); others count as a wide letter, beyond Latin as a square.
+EM = dict(zip(map(chr, range(32, 127)), (int(n) / 1000 for n in (
+    '266 295 462 614 614 910 696 281 366 366 456 614 281 456 281 289 614 448 588 611 628 603 621 572 623 621 281 281 614 '
+    '614 614 497 902 658 642 700 711 580 557 731 727 252 523 643 552 858 727 756 620 756 638 622 618 722 658 952 663 640 '
+    '646 366 289 366 614 531 484 536 599 544 599 556 346 594 573 231 231 527 237 855 568 575 595 594 375 499 348 568 526 '
+    '759 509 527 523 366 243 366 614').split())), **{'\u2018': .281, '\u2019': .281, '\u201c': .443, '\u201d': .443,
+                                                    '\u2013': .568, '\u2014': .869, '\u2026': .789})
+
+
+def update_line_px(word, sentence):
+    """About how wide a sentence of the update draws on a phone after its word (in the ink, at 600), in CSS pixels at
+    15 px, with 3% to spare for another phone's font."""
+    em = lambda t: sum(EM.get(c, .76 if ord(c) < 0x300 else 1.0) for c in t)
+    return 15 * (em(word + ' ') * 1.06 + em(sentence)) * 1.03
+
+
+def parse_update(u, p):
+    """The round's update, at the top of the page in the subtitle's place: three plain sentences, what was done, what
+    needs the reviewer and what's next ({"done", "needs", "next"}). Gives them stripped, or None when there is none."""
+    if u is None:
+        return None
+    how = ('"update" is three plain sentences, one line each and at most %d characters: {"done": "What this round did", '
+           '"needs": "What needs the reviewer", "next": "What comes after"}' % UPDATE_MAX)
+    keys = [k for k, _ in UPDATE]
+    if not isinstance(u, dict) or set(u) != set(keys):
+        p.error(f'round.json: {how}' + (f'; it has {", ".join(sorted(map(str, u)))}' if isinstance(u, dict) else ''))
+        return None
+    out = {}
+    for k in keys:
+        t = u[k].strip() if isinstance(u[k], str) else ''
+        if not t or '\n' in t or len(t) > UPDATE_MAX:
+            p.error(f'round.json: "update" "{k}" ' + ('is too long' if len(t) > UPDATE_MAX else 'is empty or not one line') + f'; {how}')
+            return None
+        out[k] = t
+    # The update's three lines stand where the subtitle's one did: two lines lower for the first decision on a phone.
+    # A sentence that wraps costs a line more each time; it still builds, with a warning.
+    room = UPDATE_PHONE - 32       # the page's 16 px gutters on a phone
+    for k, word in UPDATE:
+        wide = update_line_px(word, out[k])
+        if wide > room:
+            p.warn(f'round.json: "update" "{k}" is wider than one line of a {UPDATE_PHONE} px phone with "{word}" before it '
+                   f'(about {round(wide / room * 100)}% of the line): it wraps, and pushes the first decision down a line; say it shorter')
+    return out
+
+
+def update_html(u):
+    """The update for the header: each sentence after its word, as one short list (a screen reader hears it as one)."""
+    return ('<ul class="update" aria-label="This round">'
+            + ''.join(f'<li><b>{word}</b> {esc(u[k])}</li>' for k, word in UPDATE) + '</ul>')
 
 
 def parse_evidence(ev, where, p):
@@ -1668,13 +1726,14 @@ def build(d, quiet=False, secrets=None):
                       'code': [resolve_code(e, root, repo, e.get('ref') or ref, None if e.get('ref') else pushed, link_cache) for e in c.get('code') or []]})
     data = {'round': {'id': rnd['id'], 'title': rnd['title']}, 'agent': cfg['agent'], 'cards': cards, 'progress': progress,
             'history': round_history(d, rnd['id'], costs)}
-    check_leaks(d, {**data, 'title': cfg['title'], 'subtitle': rnd['subtitle'], 'links': cfg['links']}, cfg, p,
+    check_leaks(d, {**data, 'title': cfg['title'], 'subtitle': rnd['subtitle'], 'update': rnd.get('update'), 'links': cfg['links']}, cfg, p,
                 secret_values(secrets) if secrets else None)
     refuse_not_finite(data, 'the page data', p)
     p.stop_if_any()
     data_json = json.dumps(data, ensure_ascii=False).replace('<', '\\u003c')
     links = ''.join(f'<a href="{esc(l["url"])}" target="_blank" rel="noopener">{esc(l["label"])}{icon("out")}</a>' for l in cfg['links'])
-    subtitle = f'<p class="sub">{esc(rnd["subtitle"])}</p>' if rnd['subtitle'] else ''
+    # The round's update takes the subtitle's place: where things stand reads before any card.
+    subtitle = update_html(rnd['update']) if rnd.get('update') else f'<p class="sub">{esc(rnd["subtitle"])}</p>' if rnd['subtitle'] else ''
     waiting = sum(1 for c in rnd['cards'] if c['mode'] != 'none')
     fills = {
         'lang': esc(cfg['lang']), 'title': esc(cfg['title']), 'heading': esc(cfg['title']), 'search': esc(search_text(cfg).strip()),
@@ -3930,18 +3989,18 @@ def cmd_answered(a):
         print(f'Not marked {a.status}: {", ".join(in_order(not_marked))}. This copy of the records doesn\'t confirm their part of send '
               f'{one_line(named["id"])}, so they still wait for your reply; run this again with a copy that does.')
     if newly:
-        print(f'Settled on the page once you sync: {", ".join(newly)}. Run: supersteward.py sync {a.dir}, then db_write "progress/now".')
+        print(f'Claude replied, on the page, once you sync: {", ".join(newly)}. Run: supersteward.py sync {a.dir}, then db_write "progress/now".')
     if reopened:
         print(f'Open again on the page once you sync: {", ".join(reopened)}. Run: supersteward.py sync {a.dir}, then db_write "progress/now".')
     if a.status in ('replied', 'resolved') and not newly:
         print("Nothing new to mark settled: that send's answers were settled before, were replaced by a later send, or were left for later.")
     waiting_reply = sorted({s['id'] for cid, (s, e) in latest.items() if e['kind'] != 'later' and not settled_of(heads[cid])})
     if made and made in waiting_reply:
-        print(f'After you reply in chat, run this again with --send {made} --status replied, then sync: the page then shows those answers as Settled.')
+        print(f'After you reply in chat, run this again with --send {made} --status replied, then sync: the page then shows those answers as Claude replied.')
         waiting_reply.remove(made)
     if waiting_reply:
         print(f'Waiting for your reply: send {", ".join(waiting_reply)}. After you reply to one, run this again with --send <its id> '
-              '(or --thread <its thread>) and --status replied, then sync: the page then shows its answers as Settled.')
+              '(or --thread <its thread>) and --status replied, then sync: the page then shows its answers as Claude replied.')
     # A decision is not the action it sets going: until Claude records the run, the page says Recorded, not run. One that
     # didn't run is still to do. Either way, what merges, pushes or publishes waits for the reviewer's words in chat.
     going = {cid: ran_of(heads[cid]) for cid, (s, e) in latest.items() if sets_going(by_id.get(cid), e)}
@@ -5524,7 +5583,7 @@ def main(argv=None):
     s.add_argument('--summary', help='a JSON file {"<card id>": "what they decided"}')
     s.add_argument('--status', choices=('open', 'replied', 'resolved'),
                    help='replied or resolved: you replied to (or resolved) the send named by --send or --thread, so the answers it '
-                        'holds show as Settled on the page after the next sync (never Decide later); open: take that mark back')
+                        'holds show as Claude replied on the page after the next sync (never Decide later); open: take that mark back')
     s.add_argument('--note', default='', help='anything still open, in a few words')
     s.add_argument('--no-cost', action='store_true', help='leave costs.json alone')
     s.set_defaults(fn=cmd_answered)
