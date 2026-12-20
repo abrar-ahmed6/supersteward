@@ -4027,14 +4027,16 @@ async function check() {
         return { mark: !!b && !b.hidden && b.checkVisibility() ? b.textContent.trim() + '|' + b.getAttribute('aria-pressed') : '', undo: !!u && !u.hidden && u.checkVisibility(),
           strokes: f.querySelectorAll('svg.marks [data-stroke]').length, title: document.querySelector('#lb-name').textContent, zoom: f.style.transform, hint: (document.querySelector('#viewer .lb-hint') || {}).textContent || '' };
       });
-      // A drag across the picture, from and to a share of it.
-      const draw = async (a, b) => {
+      // A drag across the picture, from and to a share of it; or round a circle (centre and radius), in many small steps.
+      const drag = async (at, n) => {
         const r = await P.evaluate(() => { const q = document.querySelector('#viewer .frame img').getBoundingClientRect(); return { l: q.left, t: q.top, w: q.width, h: q.height }; });
         const pt = ([x, y]) => [r.l + x * r.w, r.t + y * r.h];
-        await P.mouse.move(...pt(a)); await P.mouse.down();
-        for (let k = 1; k <= 8; k++) await P.mouse.move(...pt([a[0] + (b[0] - a[0]) * k / 8, a[1] + (b[1] - a[1]) * k / 8]));
+        await P.mouse.move(...pt(at(0))); await P.mouse.down();
+        for (let k = 1; k <= n; k++) await P.mouse.move(...pt(at(k / n)));
         await P.mouse.up(); await P.waitForTimeout(100);
       };
+      const draw = (a, b) => drag(f => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], 8);
+      const ring = (c, rad) => drag(f => [c[0] + rad * Math.sin(f * 2 * Math.PI), c[1] - rad * Math.cos(f * 2 * Math.PI)], 240);
       const kept = () => P.evaluate(() => { const all = []; for (const s of [localStorage, sessionStorage]) { try { for (let i = 0; i < s.length; i++) all.push(s.getItem(s.key(i)) || ''); } catch (e) {} } return all.join('\n'); });
       const dbText = () => JSON.stringify([...(db().colls.entries())].map(([c, m]) => [c, [...m.entries()]]));
       await view();
@@ -4060,7 +4062,9 @@ async function check() {
       const f = await look();
       expect(f.strokes === 0, at('after a reload the marks are gone: they were never kept (' + f.strokes + ')'));
       // Two marks, then the card's answer: What goes says them, the comment says where they are, the record holds them.
-      await P.click('#lb-mark'); await draw([0.2, 0.25], [0.6, 0.5]); await draw([0.1, 0.7], [0.15, 0.75]);
+      // The second, round a circle in 240 steps, is thinned to the 64 points a mark keeps.
+      await P.click('#lb-mark'); await draw([0.2, 0.25], [0.6, 0.5]); await ring([0.5, 0.75], 0.1);
+      await P.screenshot({ path: join(out, 'x-markup-drawn.png') });
       await P.click('#lb-close'); await P.waitForTimeout(200);
       // The hand-off copies the round as text: never the marks.
       await P.evaluate(() => { window.__copied = ''; try { navigator.clipboard.writeText = async t => { window.__copied = t; }; } catch (e) {} });
@@ -4068,6 +4072,7 @@ async function check() {
       const ho = P.locator('[data-act="copy-handoff"]:visible');
       if (await ho.count()) { await ho.first().click(); await P.waitForTimeout(400); const t = await P.evaluate(() => window.__copied || (document.querySelector('.handoff .copybox') || {}).value || '');
         expect(!!t && !/Marked on/.test(t), at('the hand-off never copies the marks (' + (t ? 'copied ' + t.length + ' characters' : 'nothing copied') + ')')); }
+      else expect(false, at('Copy hand-off is there to try'));
       if (await P.locator('#what').isVisible()) { await P.click('#what'); await P.waitForTimeout(200); }
       const what = await P.evaluate(() => (document.querySelector('#whatgoes') || {}).textContent || '');
       const label = mo.label || mo.id;
@@ -4075,12 +4080,13 @@ async function check() {
       await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);
       const sent = (await log(P)).sent.join('\n'), sub = subOf(sent);
       const line = (sent.split('\n').find(l => l.includes('Marked on')) || '').trim();
-      expect(/^Marked on “[^”]+” \([^)]+\): 2 marks, at (?:19|20|21)–(?:59|60|61)% across and (?:24|25|26)–(?:49|50|51)% down; at (?:9|10|11)–(?:14|15|16)% across and (?:69|70|71)–(?:74|75|76)% down\.$/.test(line) && line.includes('“' + label + '”') && line.includes(mo.src),
+      expect(/^Marked on “[^”]+” \([^)]+\): 2 marks, at (?:19|20|21)–(?:59|60|61)% across and (?:24|25|26)–(?:49|50|51)% down; at (?:39|40|41)–(?:59|60|61)% across and (?:64|65|66)–(?:84|85|86)% down\.$/.test(line) && line.includes('“' + label + '”') && line.includes(mo.src),
         at('the comment says each mark’s place on the picture, in words (' + JSON.stringify(line) + ')'));
       const rec = (() => { const m = db().colls.get('answers'); return m && sub ? m.get(DATA.round.id + '--send.' + sub) : null; })();
       const mk = rec && rec.entries && rec.entries[mc.id] && rec.entries[mc.id].markup, s = mk && mk[mo.id];
       const ints = Array.isArray(s) && s.length === 2 && s.every(x => Array.isArray(x) && x.length >= 2 && x.length % 2 === 0 && x.every(n => Number.isInteger(n) && n >= 0 && n <= 1000));
       expect(ints && Math.abs(s[0][0] - 200) <= 20 && Math.abs(s[0][1] - 250) <= 20 && Object.keys(mk).length === 1, at('the send record holds the marks as points, in thousandths of the picture (' + JSON.stringify(mk).slice(0, 160) + ')'));
+      expect(ints && s[1].length === 128 && Math.abs(s[1][0] - 500) <= 20 && Math.abs(s[1][1] - 650) <= 20 && Math.abs(s[1][126] - 500) <= 20, at('a long mark keeps 64 points, its ends among them (' + (ints ? s[1].length / 2 + ' points' : 'none') + ')'));
       await view();
       const g = await look();
       expect(g.strokes === 0, at('sent, the marks are gone from the picture (' + g.strokes + ')'));

@@ -1711,7 +1711,7 @@ class Markup(Folder):
 
     def test_marks_that_dont_add_up_make_the_send_inconsistent(self):
         bad = [[], {}, {'one': []}, {'one': [[]]}, {'one': [[1, 2, 3]]}, {'one': [[1, 1001]]}, {'one': [[1, -1]]}, {'one': [[1.5, 2]]},
-               {'one': [[True, 2]]}, {'one': [['1', 2]]}, {'one': [[1, 2]] * 25}, {'one': [list(range(258))]}, {'nope': [[1, 2]]},
+               {'one': [[True, 2]]}, {'one': [['1', 2]]}, {'one': [[1, 2]] * 25}, {'one': [list(range(130))]}, {'nope': [[1, 2]]},
                {'one': 'x'}, 'x']
         for mk in bad:
             with self.subTest(markup=mk):
