@@ -6756,7 +6756,7 @@ async function check() {
   await dbFlow('send-shortcut', FRESH_SEED, async ({ open, at }) => {
     const c = oneOf(); if (!c) return skipped.add('one-pick card for the Send shortcut');
     const D = await open('', { width: 1280, height: 900 });
-    const hint = P => P.evaluate(() => { const b = document.querySelector('#send'), k = b.querySelector('kbd'); return { keys: b.getAttribute('aria-keyshortcuts') || '', shown: !!k && k.getClientRects().length > 0 && getComputedStyle(k).visibility !== 'hidden', text: k ? k.textContent : '', hidden: !!k && k.getAttribute('aria-hidden') === 'true' }; });
+    const hint = P => P.evaluate(() => { const b = document.querySelector('#send'), k = b.querySelector('kbd'); return { keys: b.getAttribute('aria-keyshortcuts') || '', shown: !!k && k.getClientRects().length > 0 && getComputedStyle(k).visibility !== 'hidden', text: k ? k.textContent + getComputedStyle(k, '::before').content : '', words: b.textContent.trim(), hidden: !!k && k.getAttribute('aria-hidden') === 'true' }; });
     const h0 = await hint(D);
     await D.keyboard.press('ControlOrMeta+Enter'); await D.waitForTimeout(800);
     const n0 = (await log(D)).sent.length;
@@ -6765,8 +6765,8 @@ async function check() {
     const v = await D.inputValue(noteTa(c)), n1 = (await log(D)).sent.length;
     await D.keyboard.press('ControlOrMeta+Enter'); await D.waitForTimeout(2500); await idle(D);
     const n2 = (await log(D)).sent.length, v2 = await D.inputValue(noteTa(c)), b2 = await barText(D);
-    expect(/Control\+Enter/.test(h0.keys) && /Meta\+Enter/.test(h0.keys) && h0.shown && h0.hidden && /⌘|Ctrl/.test(h0.text),
-      at('Send shows its shortcut where there is a keyboard, hidden from screen readers, which hear it from aria-keyshortcuts (' + JSON.stringify(h0) + ')'));
+    expect(/Control\+Enter/.test(h0.keys) && /Meta\+Enter/.test(h0.keys) && h0.shown && h0.hidden && /⌘|Ctrl/.test(h0.text) && h0.words === 'Send to Claude',
+      at('Send shows its shortcut where there is a keyboard, hidden from screen readers, which hear it from aria-keyshortcuts, and its own text stays its words (' + JSON.stringify(h0) + ')'));
     expect(n0 === 0 && v === 'One line\nand another' && n1 === 0 && n2 === 1 && v2 === v && /^Sent to Claude/.test(b2),
       at('Ctrl or Cmd+Enter in a note sends through Send, a plain Enter is a new line, and with nothing to send it does nothing (' + JSON.stringify({ n0, v, n1, n2, b2 }) + ')'));
     const M = await open();

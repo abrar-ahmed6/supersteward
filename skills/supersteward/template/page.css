@@ -575,6 +575,11 @@ details.more{margin:8px 0 0}
 #barmsg > .m2{display:block;margin-top:2px}
 .send{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:0 16px 0 12px;border:0;border-radius:var(--r);background:var(--brand);color:#fff;font-size:14px;line-height:20px;font-weight:500;white-space:nowrap;transition:background-color .1s var(--ease)}
 .send .i{stroke-width:2.6}
+/* Its shortcut, where there is a keyboard (none on a touch screen): in its words' colour, at the regular weight and
+   the scan size. Screen readers hear it from aria-keyshortcuts. */
+.send kbd{margin-left:2px;font:400 13px/18px var(--sans);color:inherit}
+.send kbd::before{content:attr(data-k)}
+@media (hover:none),(pointer:coarse){.send kbd{display:none}}
 /* Send sits 8 px in from the bar's bottom and end, so its corner and the bar's are concentric (8 + 8 = 16). */
 @media (min-width:561px){.sendbar .inner > .send{align-self:flex-end}}
 .send:hover,.send:active{background:var(--brand-hover)}

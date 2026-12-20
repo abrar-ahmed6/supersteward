@@ -3173,6 +3173,16 @@
     }
     return rec ? resumeSend(rec, barPrimary === 'post') : sendNew();
   });
+  // Ctrl or Cmd+Enter, anywhere in Review (a note included, where a plain Enter stays a new line), is a press of Send
+  // itself: it goes only when Send can, the same way. Send shows the keys where there is a keyboard (page.css), and
+  // names them to screen readers (aria-keyshortcuts).
+  const sendKeys = $('kbd', sendBtn);
+  if (sendKeys) sendKeys.dataset.k = /Mac|iPhone|iPad/.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '') ? '⌘↩' : 'Ctrl ↩';      // drawn by page.css, so Send's own text stays its words
+  document.addEventListener('keydown', ev => {
+    if (ev.key !== 'Enter' || !(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey || ev.isComposing || ev.defaultPrevented) return;
+    if (bar.hidden || sendBtn.hidden || !$('#viewer').hidden) return;
+    ev.preventDefault(); sendBtn.click();
+  });
 
   // ---------- viewer ----------
   const lb = $('#viewer'), stage = $('.lb-stage', lb), frame = $('.frame', lb);
