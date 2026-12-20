@@ -3645,7 +3645,7 @@ class RoundTitle(unittest.TestCase):
 class RoundUpdate(Folder):
     """The round's update at the top (references/cards.md): three sentences, what was done, what needs the reviewer and
     what's next, in the subtitle's place. What I heard from you stays a card."""
-    UPDATE = {'done': 'Built the list films & a calmer header.', 'needs': 'Pick an entrance and the colours that work.',
+    UPDATE = {'done': 'Built the list films & a calmer header.', 'needs': 'Pick an entrance and the colours.',
               'next': 'Film the pick on a phone build.'}
 
     def load(self, **extra):
@@ -3683,13 +3683,23 @@ class RoundUpdate(Folder):
                 _, p = self.load(update=u)
                 self.assertTrue(any('"update"' in e for e in p.errors), p.errors)
 
+    def test_u2b_a_sentence_longer_than_a_phone_line_is_warned_by_name(self):
+        # Each sentence and its word on one line of a 390 px phone (about 50 characters), so the update is no taller
+        # than the subtitle and the chip row it replaces, and the first decision starts no lower on a phone.
+        _, p = self.load(update=self.UPDATE)
+        self.assertFalse(p.errors or p.warnings, (p.errors, p.warnings))
+        _, p = self.load(update=dict(self.UPDATE, needs='Pick an entrance, the colours that work and a ship date.'))
+        self.assertFalse(p.errors, p.errors)
+        self.assertTrue(any('"update" "needs"' in w and 'phone' in w for w in p.warnings), p.warnings)
+        self.assertFalse(any('"done"' in w or '"next"' in w for w in p.warnings), p.warnings)
+
     def test_u3_the_header_shows_the_update_in_the_subtitles_place(self):
         with open(os.path.join(self.dir, 'config.json'), 'w', encoding='utf-8') as f:
             json.dump({'title': 'Supersteward', 'subtitle': 'Decisions, work and cost.'}, f)
         head = self.page(subtitle='Which entrance?', update=self.UPDATE)
         self.assertNotIn('class="sub"', head, 'the update replaces the subtitle, the round\'s and the config\'s')
         rows = re.findall(r'<li><b>([^<]+)</b> ([^<]*)</li>', head[head.index('class="update"'):])
-        self.assertEqual(rows, [('Done', 'Built the list films &amp; a calmer header.'), ('Needs you', 'Pick an entrance and the colours that work.'),
+        self.assertEqual(rows, [('Done', 'Built the list films &amp; a calmer header.'), ('Needs you', 'Pick an entrance and the colours.'),
                                 ('Next', 'Film the pick on a phone build.')])
         self.assertLess(head.index('class="update"'), head.index('id="summary"'), 'it reads before the chips')
         head = self.page(subtitle='Which entrance?')

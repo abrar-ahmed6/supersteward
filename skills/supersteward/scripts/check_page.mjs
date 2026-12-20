@@ -4032,16 +4032,20 @@ async function check() {
     }
   });
   // A quieter header: no chip says again what a tab's count says (how many decisions wait is Review's count, amber), so
-  // the chips say only what the tabs don't: stuck, in progress, left for later, the week's limit. A reply from Claude
-  // reads "Claude replied", never "Settled", on the page; Accepted in chat keeps its words.
+  // the chips say only what the tabs don't: stuck, in progress, left for later, the week's limit. Its reason was that the
+  // first decision started halfway down a phone screen: with the round's update in the subtitle's place, the example's
+  // first decision on a 390 x 844 phone starts no lower than it did with the subtitle and the chip that said how many
+  // decisions wait (FIRST_DEC, measured on that page). A reply from Claude reads "Claude replied", never "Settled"
+  // (r4-either, on a settled card).
   await dbFlow('v-header', FRESH_SEED, async ({ open, at }) => {
-    const P = await open(), asks = cards.filter(c => c.mode !== 'none').length;
+    const P = await open(), asks = cards.filter(c => c.mode !== 'none').length, FIRST_DEC = 340;
     const h = await P.evaluate(() => ({ chips: [...document.querySelectorAll('#summary > li')].map(li => li.textContent.replace(/\s+/g, ' ').trim()),
-      review: document.getElementById('n-review').textContent.trim(), work: document.getElementById('n-work').textContent.trim(), words: document.body.innerText }));
+      review: document.getElementById('n-review').textContent.trim(), work: document.getElementById('n-work').textContent.trim(),
+      first: Math.round(document.querySelector('#view-review .dec')?.getBoundingClientRect().top + scrollY), head: Math.round(document.querySelector('.head').getBoundingClientRect().height) }));
     const tabs = [h.review, h.work].filter(Boolean);
     expect(String(asks) === h.review && !h.chips.some(t => /decisions? needs? you/.test(t) || tabs.some(n => new RegExp('^' + n + ' (decisions?|pieces?|tasks?)\\b').test(t))),
       at('the chips never repeat a tab’s count: ' + asks + ' decisions wait, said once, on Review (' + JSON.stringify(h.chips) + ', Review ' + h.review + ', Work ' + h.work + ')'));
-    expect(!/\bSettled\b/.test(h.words), at('the page never says Settled'));
+    expect(h.first <= FIRST_DEC, at('on a 390 x 844 phone the first decision starts no lower than before the update (' + JSON.stringify({ first: h.first, was: FIRST_DEC, head: h.head }) + ')'));
     await P.locator('.head').screenshot({ path: join(out, 'v-header.png') }).catch(() => {});
   });
   // Scrolled past the header, the round's title and its chips' counts come along in a slim strip on the band the tabs
@@ -4053,12 +4057,14 @@ async function check() {
       const nav = document.querySelector('.nav'), s = nav && nav.querySelector('.strip'), tabs = document.querySelector('.tabs'); if (!s) return null;
       const cs = getComputedStyle(s), r = s.getBoundingClientRect(), t = tabs.getBoundingClientRect(), n = nav.getBoundingClientRect();
       const items = [...s.children].filter(x => !x.hidden && x.getClientRects().length).map(x => { const b = x.getBoundingClientRect(); return { text: x.textContent.replace(/\s+/g, ' ').trim(), whole: b.left >= r.left - 0.5 && b.right <= r.right + 0.5 && x.scrollWidth <= Math.ceil(b.width) + 0.5 }; });
+      // The band's height without a strip at all, to hold it to: laid out but hidden, a strip still takes room.
+      s.style.display = 'none'; const bare = Math.round(nav.getBoundingClientRect().height); s.style.display = '';
       return { shown: cs.visibility !== 'hidden' && +cs.opacity === 1 && items.length > 0, stuck: nav.hasAttribute('data-stuck'), hidden: s.getAttribute('aria-hidden') === 'true', dur: cs.transitionDuration,
-        items, navH: Math.round(n.height), over: r.width > 0 && r.left < t.right - 0.5 && r.right > t.left + 0.5, inRow: r.top >= n.top - 0.5 && r.bottom <= n.bottom + 0.5,
+        items, navH: Math.round(n.height), bare, over: r.width > 0 && r.left < t.right - 0.5 && r.right > t.left + 0.5, inRow: r.top >= n.top - 0.5 && r.bottom <= n.bottom + 0.5,
         rd: (document.querySelector('.head .rd')?.textContent || '').replace(/\s+/g, ' ').trim(), chips: [...document.querySelectorAll('#summary > li')].map(li => li.textContent.replace(/\s+/g, ' ').trim()),
         wide: document.documentElement.scrollWidth > document.documentElement.clientWidth };
     });
-    for (const [vp, tag] of [[null, '390 px'], [{ width: 1280, height: 900 }, '1280 px'], [{ width: 320, height: 640 }, '320 px']]) {
+    for (const [vp, tag] of [[null, '390 px'], [{ width: 1280, height: 900 }, '1280 px'], [{ width: 320, height: 640 }, '320 px'], [{ width: 555, height: 900 }, '555 px']]) {
       const P = await open('', vp);
       const top = await look(P);
       expect(!!top && !top.shown && top.hidden, at(tag + ': at the top there is no strip (the header says it), and it is hidden from screen readers (' + JSON.stringify(top) + ')'));
@@ -4066,10 +4072,18 @@ async function check() {
       await P.evaluate(() => scrollTo(0, 1200)); await P.waitForTimeout(450);
       let s = await look(P); if (s && !s.shown) { await P.waitForTimeout(300); s = await look(P); }
       const want = s ? [s.rd, ...s.chips] : [];
-      expect(!!s && s.stuck && s.shown && s.items[0].text === s.rd && s.items.every((x, i) => x.whole && x.text === want[i]) && !s.over && s.inRow && s.navH === top.navH && !s.wide,
+      expect(!!s && s.stuck && s.shown && s.items[0].text === s.rd && s.items.every((x, i) => x.whole && x.text === want[i]) && !s.over && s.inRow && s.navH === s.bare && !s.wide,
         at(tag + ': scrolled, the strip shows the round and then its counts, whole, in order, on the tabs’ row and never over them, the band no taller (' + JSON.stringify(s) + ')'));
       if (tag === '1280 px') expect(!!s && s.items.length === want.length, at(tag + ': on a wide screen every count comes along (' + JSON.stringify(s && s.items.map(x => x.text)) + ' of ' + JSON.stringify(want) + ')'));
       expect(!!s && parseFloat(s.dur) > 0, at(tag + ': it fades in with the band (' + (s && s.dur) + ')'));
+      // The tabs grow when their counts do (an Undo, a sync that reopens a card, more work): the strip fits again, whole
+      // items only, never cut. The counts are written here as a redraw writes them, after the strip was filled.
+      const was = await P.evaluate(() => [...document.querySelectorAll('.tabs .n')].map(n => n.textContent));
+      await P.evaluate(() => document.querySelectorAll('.tabs .n').forEach((n, i) => { n.textContent = i ? '128' : '64'; })); await P.waitForTimeout(150);
+      const grown = await look(P);
+      expect(!!grown && grown.items.every((x, i) => x.whole && x.text === want[i]) && !grown.over && grown.navH === grown.bare,
+        at(tag + ': when a tab’s count grows the strip fits again: whole items only, never over the tabs (' + JSON.stringify(grown) + ')'));
+      await P.evaluate(w => document.querySelectorAll('.tabs .n').forEach((n, i) => { n.textContent = w[i]; }), was); await P.waitForTimeout(150);
       await P.locator('.nav').screenshot({ path: join(out, 'x-strip-' + tag.replace(' ', '') + '.png') }).catch(() => {});
       await P.emulateMedia({ reducedMotion: 'reduce' }); await P.waitForTimeout(100);
       const rm = await look(P);
@@ -6137,7 +6151,7 @@ async function check() {
       await said('r4-records', 'R10: an answer that says it replaces itself is not one', ({ e }) => { e.supersedes = [S1]; }, not);
       const second = (answers, x, more) => { const e2 = entryN(c, stN([x.id]), 2, more); answers[sendId(S2)] = sendN(S2, [[c]], { [c.id]: e2 }); answers[sendId(S2) + '.0.ok.v' + S2] = okN(S2, 0, 't2'); };
       await said('r4-heads', 'R10: two answers that each say they replace the other both stand, and the card asks which', ({ answers, e }) => { e.supersedes = [S2]; second(answers, x2, { supersedes: [S1] }); }, g => g.conflict > 0 && not(g));
-      await said('r4-either', 'R4: the same answer in two sends is settled by a reply to either', ({ answers, e }) => { second(answers, x1); answers[sendId(S2)].entries[c.id] = { ...entryN(c, stN([x1.id]), 1) }; return { progress: { now: { ...PROGRESS, updated: new Date().toISOString(), seq: (PROGRESS.seq || 0) + 60000, settled: { [c.id]: { sub: S1, part: 0, rev: 1, hash: e.hash } } } } }; }, g => /^Settled/.test(g.fold));
+      await said('r4-either', 'R4: the same answer in two sends is settled by a reply to either', ({ answers, e }) => { second(answers, x1); answers[sendId(S2)].entries[c.id] = { ...entryN(c, stN([x1.id]), 1) }; return { progress: { now: { ...PROGRESS, updated: new Date().toISOString(), seq: (PROGRESS.seq || 0) + 60000, settled: { [c.id]: { sub: S1, part: 0, rev: 1, hash: e.hash } } } } }; }, g => g.fold === 'Claude replied' && !/Settled/.test(g.bar));
       await said('r4-part', 'R11: a reply recorded for another part of the send settles nothing', ({ e }) => ({ progress: { now: { ...PROGRESS, updated: new Date().toISOString(), seq: (PROGRESS.seq || 0) + 60000, settled: { [c.id]: { sub: S1, part: 99, rev: 1, hash: e.hash } } } } }), sent);
       await said('r4-round1cut', 'R12: a first-build send that posted no part, whatever a card’s flag says, sent nothing', ({ answers }) => { for (const k of Object.keys(answers)) if (k.includes('--send.')) delete answers[k]; answers[c.key] = { round: DATA.round.id, card: c.id, picks: [x1.id], verdict: '', note: '', notes: {}, updatedAt: T }; answers[sendId(S1)] = { kind: 'send', round: DATA.round.id, id: S1, at: T, status: 'cut', total: 2, posted: 0, cards: { [c.id]: { kind: 'answer', posted: true, state: stN([x1.id]) } } }; }, not);
     }
