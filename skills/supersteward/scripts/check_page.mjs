@@ -2516,6 +2516,32 @@ async function check() {
     const fold = (await heardOf(p, '#view-work .w[data-folded] .w-fold'))[0] || {};
     expect(/^Done: Piece old\b/.test(fold.heard) && !/^Done:/.test(fold.shown), at('a folded row says its status first too (' + JSON.stringify(fold) + ')'));
   });
+  // Short figures are shown short and heard in full words: "Worked 2h 15m" is "Worked 2 hours 15 minutes", 182k tokens
+  // "182 thousand", "+148 −22" "148 lines added, 22 removed", a phase's "for 12m" "for 12 minutes".
+  await flow('k-figures-heard', 'all', FRESH_SEED, async (p, at, serve) => {
+    const ago = m => new Date(Date.now() - m * 60e3).toISOString();
+    const work = [{ id: 'f', title: 'Piece f', status: 'working', updated: ago(1), minutes: 135, tokens: 182000, phase: 'checking', since: ago(12),
+      git: { branch: 'feat/f', exists: true, changes: { files: 1, added: 148, removed: 22, list: [{ path: 'src/a.ts', added: 148, removed: 22, status: 'modified' }] } } },
+      { id: 'g', title: 'Piece g', status: 'working', updated: ago(1), minutes: 0.5, tokens: 1234567, who: { kind: 'main', name: 'main' } },
+      { id: 'h', title: 'Piece h', status: 'working', updated: ago(1), minutes: 61 }];
+    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
+    await p.goto(base + '/?fh=1#work'); await p.waitForTimeout(900);
+    await p.evaluate(() => document.querySelectorAll('#view-work details').forEach(d => { d.open = true; })); await p.waitForTimeout(200);
+    const one = async sel => (await heardOf(p, sel))[0] || {};
+    const sum = await one('#view-work .w[data-id="f"] > details.more > summary');
+    expect(sum.heard === 'Worked 2 hours 15 minutes on Piece f' && sum.shown === 'Worked 2h 15m', at('time worked is heard in full words (' + JSON.stringify(sum) + ')'));
+    const fact = async (id, k) => (await heardOf(p, `#view-work .w[data-id="${id}"] > details.more .facts > li`)).find(x => x.shown.startsWith(k)) || {};
+    const tf = await fact('f', 'Tokens'), tg = await fact('g', 'Tokens');
+    expect(tf.heard === 'Tokens 182 thousand' && tf.shown === 'Tokens 182k' && tg.heard === 'Tokens 1.2 million', at('tokens are heard in full words (' + JSON.stringify([tf, tg]) + ')'));
+    const chg = await fact('f', 'Changes');
+    expect(/^Changes 1 file, 148 lines added, 22 removed/.test(chg.heard) && /\+148 ?−22/.test(chg.shown), at('lines added and removed are heard in words (' + JSON.stringify(chg) + ')'));
+    const file = await one('#view-work details.files[data-id="f"] li .n');
+    expect(file.heard === '148 lines added, 22 removed', at('a changed file’s lines are heard in words (' + JSON.stringify(file) + ')'));
+    const g = await one('#view-work .w[data-id="g"] > details.more > summary'), h = await one('#view-work .w[data-id="h"] > .w-time');
+    expect(g.heard === 'Worked 30 seconds on Piece g' && h.heard === 'Worked 1 hour 1 minute' && h.shown === 'Worked 1h 1m', at('seconds, and one of a unit, are heard right (' + JSON.stringify([g, h]) + ')'));
+    const now = await one('#view-work .w[data-id="f"] > .w-now');
+    expect(now.heard === 'Running checks for 12 minutes' && now.shown === 'Running checks for 12m', at('how long a phase has run is heard in words (' + JSON.stringify(now) + ')'));
+  });
   // Before and after on a piece of work: two pictures of one size, named in words, that open full screen with nothing to
   // pick or note there, and give focus back to the row even when it was drawn again meanwhile.
   await flow('k-show', 'all', FRESH_SEED, async (p, at, serve) => {
