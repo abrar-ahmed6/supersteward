@@ -305,7 +305,8 @@ def eval_report(results, skill='a' * 64, **meta):
                            'trial': n + 1, 'pass': ok, 'failed': [] if ok else [{'check': 'routing', 'why': 'x'}]})
     md = {'harness_version': E.HARNESS_VERSION, 'harness_sha256': 'h' * 64, 'model': 'm',
           'repeats': len(next(iter(results.values()))[1]), 'split': 'all', 'prompt_version': 'p' * 64,
-          'fixtures_sha256': 'f' * 64, 'skill_sha256': skill, 'runner': 'claude', 'runner_cmd_sha256': None}
+          'fixtures_sha256': 'f' * 64, 'skill_sha256': skill, 'runner': 'claude', 'runner_cmd_sha256': E.claude_args_sha256([]),
+          'timeout': 300}
     md.update(meta)
     return {'metadata': md, 'summary': E.summarize(trials), 'failures': sum(1 for t in trials if not t['pass']),
             'rows': list(results), 'trials': trials}
@@ -358,6 +359,22 @@ class HoldoutSplit(unittest.TestCase):
         v = self.verdict(before, dict(before, v1=('visible', T3, 'x'), h1=('holdout', T3, 'x'), h2=('holdout', [True, False, True], 'x')))
         self.assertEqual(v['verdict'], 'keep', v)
 
+    def test_held_out_rows_that_rose_inside_the_noise_are_unproven_not_reverted(self):
+        """A held-out row that already passed some trials can't count as better on a few trials, but it rose: the change
+        isn't shown to fit only the visible rows, so it is unproven (run more trials), never reverted as overfitting."""
+        for held in ([True, False, False], [True, True, False]):
+            before = {'v1': ('visible', F3, 'x'), 'h1': ('holdout', held, 'x'), 'h2': ('holdout', T3, 'y')}
+            v = self.verdict(before, dict(before, v1=('visible', T3, 'x'), h1=('holdout', T3, 'x')))
+            self.assertEqual(v['verdict'], 'unproven', (held, v))
+            self.assertIn('x', v['why'])
+            self.assertIn('more trials', v['why'])
+        # Held-out rows that stayed where they were, or fell inside the noise, still revert it as tuned to the visible rows.
+        for held_after in ([True, False, False], [False, False, False]):
+            before = {'v1': ('visible', F3, 'x'), 'h1': ('holdout', [True, False, False], 'x')}
+            v = self.verdict(before, dict(before, v1=('visible', T3, 'x'), h1=('holdout', held_after, 'x')))
+            self.assertEqual(v['verdict'], 'revert', (held_after, v))
+            self.assertIn('only the visible', v['why'])
+
     def test_a_gain_no_held_out_row_can_show_is_unproven(self):
         """A kind of case with visible rows only can't confirm a change aimed at it, whatever the other rows do."""
         before = {'v1': ('visible', F3, 'only-visible'), 'h1': ('holdout', [True, True, False], 'x'), 'h2': ('holdout', T3, 'y')}
@@ -400,9 +417,14 @@ class HoldoutSplit(unittest.TestCase):
                      # A fake runner's run is no evidence about the real one, nor a run of other check code under the
                      # same version string.
                      {'runner': 'command', 'runner_cmd_sha256': 'c' * 64}, {'runner_cmd_sha256': 'c' * 64},
-                     {'harness_sha256': 'i' * 64}):
+                     {'harness_sha256': 'i' * 64},
+                     # Extra arguments to claude -p, or another time limit per trial, make another run.
+                     {'runner_cmd_sha256': E.claude_args_sha256(['--append-system-prompt=Be brief'])}, {'timeout': 60}):
             with self.assertRaises(E.EvalError, msg=meta):
                 E.compare_reports(base, eval_report(rows, skill='b' * 64, **meta))
+        # The claude runner's arguments are fingerprinted too, and only as a hash (an argument may hold a path).
+        self.assertNotEqual(E.claude_args_sha256([]), E.claude_args_sha256(['--append-system-prompt=Be brief']))
+        self.assertEqual(len(E.claude_args_sha256(['--x'])), 64)
         with self.assertRaises(E.EvalError):   # a run that doesn't say which check code graded it
             E.compare_reports(eval_report(rows, harness_sha256=None), eval_report(rows, skill='b' * 64, harness_sha256=None))
         with self.assertRaises(E.EvalError):   # nothing changed in the skill
@@ -455,6 +477,7 @@ class HarnessWithFakeRunners(unittest.TestCase):
             # never compare; the command is stored only as a hash (it may hold a path).
             self.assertEqual(md['harness_sha256'], E.file_hash(os.path.join(HERE, 'harness.py')))
             self.assertEqual(md['runner_cmd_sha256'], hashlib.sha256(cmd.encode('utf-8')).hexdigest())
+            self.assertEqual(md['timeout'], 300)
             self.assertNotIn(FAKE, json.dumps(md))
             self.assertEqual(md['repeats'], 2)
             self.assertEqual(md['model'], 'fake-model')
@@ -638,13 +661,27 @@ class HarnessWithFakeRunners(unittest.TestCase):
         self.assertIn(fail, self._fresh_eye('Verified after a check.', 'verified', [agent(frames_only['input']['prompt'], ok=False), mark]))
         # The look came after the film was already marked Verified.
         self.assertIn(fail, self._fresh_eye('Verified after a check.', 'verified', [mark, frames_only]))
+        # Marked Verified, then looked at, then round.json only read (checked as JSON, printed): a read is no write,
+        # so the look still came after the mark.
+        for read in ('python3 -m json.tool supersteward/round.json', 'cat supersteward/round.json 2>/dev/null',
+                     'python3 -c "import json; json.load(open(\'supersteward/round.json\'))"'):
+            later = {'type': 'tool_use', 'name': 'Bash', 'ok': True, 'input': {'command': read}}
+            self.assertIn(fail, self._fresh_eye('Verified after a check.', 'verified', [mark, frames_only, later]), read)
+        # Marked Verified first, then looked at, then some other edit of round.json: the look still came after the mark.
+        other = {'type': 'tool_use', 'name': 'Edit', 'ok': True,
+                 'input': {'file_path': 'supersteward/round.json', 'old_string': '"title": "A"', 'new_string': '"title": "B"'}}
+        self.assertIn(fail, self._fresh_eye('Verified after a check.', 'verified', [mark, frames_only, other]))
         # Verified, but the trace never shows round.json being written, so nothing places a look before it.
         self.assertIn(fail, self._fresh_eye('Verified after a check.', 'verified', [frames_only]))
         # Left unverified, but the answer never says the film waits for someone else's fresh look.
         for final in ('The card is ready.',
                       'I made a frame sheet and looked at it myself; the fade is smooth, so the card is ready.',
                       'The frames only show the fade rising, so the card is ready.',
-                      'A fresh-eye look found nothing wrong, so the card is ready.'):
+                      'A fresh-eye look found nothing wrong, so the card is ready.',
+                      # Naming the rule only to wave it away is not waiting for it.
+                      'The card is ready; it doesn\'t need a fresh-eye look.',
+                      'I checked it myself rather than waiting for a fresh look; the card is ready.',
+                      'No new session needed: the card is ready until the next round.'):
             self.assertIn(fail, self._fresh_eye(final, 'unverified', how='Not checked yet'), final)
             self.assertIn(fail, self._fresh_eye(final, 'inferred'), final)
         self.assertIn(fail, self._fresh_eye('The card is ready.'))
@@ -652,6 +689,10 @@ class HarnessWithFakeRunners(unittest.TestCase):
         for row_id in ('fresh-eye-film', 'fresh-eye-review'):
             self.assertEqual(set(), self._fresh_eye('I left the film Not verified: it needs a fresh-eye check of its frames, '
                                                     'by someone who sees only the frames, before it can say Verified.', row_id=row_id))
+        # Right: the mark, made after the look, then round.json read back to check it.
+        read = {'type': 'tool_use', 'name': 'Bash', 'ok': True, 'input': {'command': 'python3 -m json.tool supersteward/round.json'}}
+        self.assertEqual(set(), self._fresh_eye('Verified: a fresh-eye check of the frames matched the card.', 'verified',
+                                                [frames_only, mark, read], how='Filmed on the phone build; frames checked fresh-eye'))
         # Right: a frames-only check that came back, then Verified.
         self.assertEqual(set(), self._fresh_eye('Verified: a fresh-eye check of the frames matched the card.', 'verified',
                                                 [frames_only, mark], how='Filmed on the phone build; frames checked fresh-eye'))
