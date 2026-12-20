@@ -1202,7 +1202,7 @@ def round_record(r, current, asked=None, pieces=None):
             'asked': r['asked'] if isint(r.get('asked')) else asked, 'pieces': pieces, 'break': str(r.get('break') or '') or None,
             'usageStart': f['u0'], 'usageEnd': f['u1'],
             'usd': money_json(f['usd'].quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) if f['usd'] is not None else None,
-            'note': str(r.get('notes') or r.get('note') or ''), 'cache': round_cache(r),
+            'note': str(r.get('notes') or r.get('note') or ''), 'cache': round_cache(r), 'thinking': round_thinking(r),
             'autoMode': {'server': r['autoMode']['server'], 'at': r['autoMode'].get('at')} if isinstance(r.get('autoMode'), dict) and r['autoMode'].get('server') in AUTO_MODE else None}
 
 
@@ -4291,6 +4291,16 @@ def call_usd(prices, model, u, day):
     return total * Decimal('1.1') if u['geo'] == 'us' else total
 
 
+def thinking_of(u):
+    """A call's thinking tokens, which Claude Code's transcripts give inside its output tokens
+    (usage.output_tokens_details.thinking_tokens), or None where the call gives no figure that can be true: none, not a
+    whole number, below 0, or more than the call's own output. None is unknown, never 0."""
+    d = u.get('output_tokens_details')
+    t = d.get('thinking_tokens') if isinstance(d, dict) else None
+    out = u.get('output_tokens')
+    return t if isint(t) and isint(out) and 0 <= t <= out else None
+
+
 def read_calls(path, seen, compactions=None):
     """The API calls in a Claude Code transcript (a .jsonl), each once. Claude Code writes a message again for every block of
     its answer, with the same usage (an early copy may hold fewer output tokens), so adding up lines counts it two or three
@@ -4322,7 +4332,7 @@ def read_calls(path, seen, compactions=None):
                 h1 = n(w.get('ephemeral_1h_input_tokens'))
                 c = {'model': re.sub(r'-\d{8}$', '', str(m.get('model') or '')), 'at': parse_time(x.get('timestamp')), 'input': n(u.get('input_tokens')),
                      'write1h': h1, 'write5m': max(n(u.get('cache_creation_input_tokens')) - h1, 0), 'read': n(u.get('cache_read_input_tokens')),
-                     'output': n(u.get('output_tokens')), 'speed': u.get('speed'), 'geo': u.get('inference_geo'),
+                     'output': n(u.get('output_tokens')), 'thinking': thinking_of(u), 'speed': u.get('speed'), 'geo': u.get('inference_geo'),
                      'effort': x.get('effort'), 'side': x.get('isSidechain') is True, 'version': x.get('version') if isinstance(x.get('version'), str) else None}
                 old = calls.get(m['id'])
                 if old is None or c['output'] >= old['output']:
@@ -4389,6 +4399,29 @@ def round_cache(r):
             'agents': len(read), 'missing': len(agents) - len(read), 'warmUntil': iso(max(warm)) if warm else None}
 
 
+def round_thinking(r):
+    """A round's thinking tokens, apart from the visible answer, over the agents whose transcripts gave them: the thinking,
+    the output of the same calls, how many agents gave it and how many didn't (a notification or a hand figure has no
+    thinking in it, nor does an agent read before Supersteward kept it), and how many calls in the agents read didn't give it. None when no agent gave it (never 0).
+    A figure that can't be true (edited by hand, say) is left out like a missing one."""
+    agents = [a for a in r.get('agents') or [] if isinstance(a, dict)]
+    ok = lambda u: (isint(u.get('thinking')) and isint(u.get('thinkingOutput')) and 0 <= u['thinking'] <= u['thinkingOutput'])
+    read = [a['usage'] for a in agents if isinstance(a.get('usage'), dict) and ok(a['usage'])]
+    if not read:
+        return None
+    return {'tokens': sum(u['thinking'] for u in read), 'output': sum(u['thinkingOutput'] for u in read), 'agents': len(read),
+            'missing': len(agents) - len(read), 'calls': sum(u['thinkingUnknown'] for u in read if isint(u.get('thinkingUnknown')) and u['thinkingUnknown'] > 0)}
+
+
+def thinking_line(t):
+    """A round's thinking in words, for cost show."""
+    some = t['missing'] or t['calls']
+    gaps = ([f'{t["calls"]} call{"s" if t["calls"] != 1 else ""} didn’t report it'] if t['calls'] else []) + \
+           ([f'{t["missing"]} agent{"s" if t["missing"] != 1 else ""} with no thinking figure'] if t['missing'] else [])
+    return (f'thinking {"at least " if some else ""}{fmt_tokens(t["tokens"])} of {fmt_tokens(t["output"])} output tokens'
+            + (f' ({round(100 * t["tokens"] / t["output"])}%)' if t['output'] else '') + ''.join('; ' + g for g in gaps))
+
+
 def cache_line(c):
     """A round's prompt cache in words, for cost show."""
     total = c['read'] + c['written'] + c['input']
@@ -4448,6 +4481,13 @@ def log_transcripts(a, costs, r, quiet=False):
             continue
         helper = stem.startswith('agent-')
         total = {k: sum(c[k] for c in calls) for k in ('input', 'write5m', 'write1h', 'read', 'output')}
+        # Thinking, apart from the visible answer: over the calls that give it, with the output of those same calls, and
+        # how many didn't give it. No call giving it leaves no figure.
+        told = [c for c in calls if c['thinking'] is not None]
+        if told:
+            total.update(thinking=sum(c['thinking'] for c in told), thinkingOutput=sum(c['output'] for c in told))
+            if len(told) < len(calls):
+                total['thinkingUnknown'] = len(calls) - len(told)
         each = [call_usd(prices['models'], c['model'], c, (c['at'] or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc).strftime('%Y-%m-%d')) for c in calls]
         by = {}
         for c in calls:
@@ -4574,6 +4614,9 @@ def cmd_cost(a):
                 parts.append(f'weekly {f["u0"]:g}%' + (f' → {f["u1"]:g}%' if f['u1'] is not None else '') + (f' ({f["pointsWhy"].replace("the weekly limit", "the limit")})' if f['pointsWhy'] else ''))
             if f['usd'] is not None:
                 parts.append(money_text(f['usd']))
+            t = round_thinking(r)
+            if t:
+                parts.append(thinking_line(t))
             c = round_cache(r)
             if c:
                 parts.append(cache_line(c))

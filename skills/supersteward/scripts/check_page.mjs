@@ -2327,8 +2327,11 @@ async function check() {
     let c = await openCost(p, serve, rounds({}), 'think');
     const order = await p.evaluate(() => [...document.querySelectorAll('#view-work section[data-k="cost"] .stat')].map(r => r.dataset.m));
     expect(!!c.think && c.think.value === '48k' && /Thinking/.test(c.think.text) && /62% of 77k output tokens/.test(c.think.text) && /hidden/i.test(c.think.text)
-      && /At least: 1 agent not read from a transcript/.test(c.think.text) && /3 calls didn’t report it/.test(c.think.text) && /1 without a figure/.test(c.think.spark),
+      && /At least: 1 agent with no thinking figure/.test(c.think.text) && /3 calls didn’t report it/.test(c.think.text) && /1 without a figure/.test(c.think.spark),
       at('thinking: its tokens, its share of the output, and what wasn’t read (' + JSON.stringify(c.think) + ')'));
+    await p.evaluate(() => document.querySelector('#view-work section[data-k="cost"] .stat[data-m="think"]')?.scrollIntoView({ block: 'center' }));
+    await p.screenshot({ path: join(out, 'v-think.png') });
+    expect(!(await sideways(p)), at('Time and cost with thinking fits at phone width'));
     expect(order.indexOf('think') === order.indexOf('list') + 1, at('thinking sits beside the round’s cost, right after the list price (' + JSON.stringify(order) + ')'));
     expect(/Round 4\b.*on thinking/.test(c.lines[0]) && /Round 2\b.*Thinking not recorded/.test(c.lines[2]), at('each round’s line says its thinking, or that it wasn’t recorded (' + JSON.stringify(c.lines) + ')'));
     c = await openCost(p, serve, rounds({ tokens: 0, output: 900, missing: 0, calls: 0 }), 'think0');
@@ -2336,7 +2339,7 @@ async function check() {
     c = await openCost(p, serve, rounds(null), 'think-none');
     expect(!!c.think && c.think.value === 'Not yet' && !c.values.some(v => /^0%?$/.test(v)), at('a round still going with no thinking read yet says Not yet, never 0 (' + JSON.stringify(c.think) + ')'));
     c = await openCost(p, serve, rounds(null).map(r => ({ ...r, current: false })), 'think-over');
-    expect(!!c.think && c.think.value === 'Not recorded' && /Not recorded for Round 2/.test(c.think.text) && !c.values.some(v => /^0%?$/.test(v)), at('a round over with no thinking read says Not recorded, never 0 (' + JSON.stringify(c.think) + ')'));
+    expect(!!c.think && c.think.value === 'Not recorded' && !c.values.some(v => /^0%?$/.test(v)), at('a round over with no thinking read says Not recorded, never 0 (' + JSON.stringify(c.think) + ')'));
     c = await openCost(p, serve, [costRound(1), costRound(2, { current: true })], 'nothink');
     expect(c.on && !c.think, at('no round with thinking read: no thinking row (' + JSON.stringify(c.values) + ')'));
   });

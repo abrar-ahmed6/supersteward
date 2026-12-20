@@ -3374,7 +3374,7 @@ class Costs(Folder):
         self.ok('cost', self.dir, 'transcript', '--file', path)
         self.ok('cost', self.dir, 'agent', '--id', 'a9', '--name', 'films', '--tokens', '1000')
         self.assertEqual(self.rec()['thinking'], {'tokens': 25, 'output': 100, 'agents': 1, 'missing': 1, 'calls': 0})
-        self.assertIn('thinking at least 25 of 100 output tokens (25%); 1 agent not read from a transcript', self.ok('cost', self.dir, 'show'))
+        self.assertIn('thinking at least 25 of 100 output tokens (25%); 1 agent with no thinking figure', self.ok('cost', self.dir, 'show'))
 
     def test_v59_a_thinking_figure_edited_by_hand_that_cant_be_true_is_none(self):
         path = self.transcript('agent-a1', said('s', 'm1', used(out=100, output_tokens_details={'thinking_tokens': 25})))
