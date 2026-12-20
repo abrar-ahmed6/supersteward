@@ -2419,8 +2419,10 @@ async function check() {
     const work = [piece('c', { head, ahead: 1, lastCommit: new Date(Date.now() - 2 * 3600e3).toISOString() }, { checks: checks('4c1e9b2'), checksAt: 'head' }),
       piece('s', { head, lastCommit: day(0.2) }, { checks: checks(older), checksStale: true }),
       // Evidence that was reasoned, not run, and a review's findings: each row keeps a glyph of its own beside them.
-      piece('n', {}, { checks: checks('release build'), evidence: { state: 'inferred', how: 'From the code' }, findings: { found: 2, fixed: 1 } })];
-    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: 3, rounds: 0 }, weekly: null, budgets: {} } });
+      piece('n', {}, { checks: checks('release build'), evidence: { state: 'inferred', how: 'From the code' }, findings: { found: 2, fixed: 1 } }),
+      // Finished, then edited an hour later: its Finished and Updated rows both show, each with its own glyph.
+      piece('f', {}, { status: 'done', ended: day(0.06), updated: day(0.01) })];
+    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: 4, rounds: 0 }, weekly: null, budgets: {} } });
     await p.goto(base + '/?commit=1#work'); await p.waitForTimeout(900);
     await p.evaluate(() => document.querySelectorAll('#view-work .w > details.more').forEach(d => { d.open = true; }));
     await p.waitForTimeout(200);
@@ -2431,7 +2433,7 @@ async function check() {
       return [li.querySelector('.k').textContent.trim(), { v: li.querySelector('.v').textContent.replace(/\s+/g, ' ').trim(), ck, code: li.querySelector('.v code')?.textContent || '',
         btn: b ? { act: b.dataset.act || '', name: b.getAttribute('aria-label') || b.textContent.trim(), h: Math.round(r.height) } : null }];
     })), id);
-    const c = await facts('c'), s = await facts('s'), n = await facts('n');
+    const c = await facts('c'), s = await facts('s'), n = await facts('n'), f = await facts('f');
     const cm = c.Commit || {};
     // Its age as round 4 asked: "12m ago" within the hour, then a date and time, never "yesterday"; two hours ago is a date,
     // with its year when that isn't this one (two hours ago, just after New Year).
@@ -2449,6 +2451,7 @@ async function check() {
       return ids.filter((h, i) => ids.indexOf(h) !== i);
     }));
     expect(!!n.Evidence && !!n.Review, at('the piece with evidence and a review shows both rows (' + JSON.stringify(Object.keys(n)) + ')'));
+    expect(!!f.Finished && !!f.Updated, at('the piece finished and edited later shows both its Finished and Updated rows (' + JSON.stringify(Object.keys(f)) + ')'));
     expect(!twins.length, at('no two property rows share an icon (' + JSON.stringify(twins) + ')'));
     const chip = await p.evaluate(() => (document.querySelector('#view-work .w[data-id="s"] > .w-chips .chip.checks')?.textContent || '').replace(/\s+/g, ' ').trim());
     expect(chip === 'Checked at 9f3e2a1; branch has moved on', at('a long run id reads short on the chip (' + JSON.stringify(chip) + ')'));
@@ -3216,6 +3219,11 @@ async function check() {
       const writes1 = (await log(B)).writes.length, sent = await B.evaluate(() => { const s = document.querySelector('#send'); return !!s && !s.hidden && s.getAttribute('aria-disabled') !== 'true'; });
       const uses = await B.evaluate(() => window.__runtimeUses);
       expect(note.includes(word) && note.includes('Codex') && writes1 === writes0 && !sent && uses === 0, at('an adapter that breaks the contract (' + q + ') is named in a notice, saves nothing, can’t send, and the claude.ai runtime goes unused (' + JSON.stringify({ note, writes: writes1 - writes0, sent, uses }) + ')'));
+      // Its hand-off is copied without answers, and the message never asks for a sign-in, which can't mend an adapter.
+      await B.evaluate(() => { try { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => {} } }); } catch (e) {} });
+      await B.click('#view-review [data-act="copy-handoff"]'); await B.waitForTimeout(400);
+      const hand = ((await B.locator('#toast').textContent().catch(() => '')) || '').trim();
+      expect(/without your answers/i.test(hand) && /Codex/.test(hand) && !/sign/i.test(hand), at('an adapter that breaks the contract (' + q + '): Copy hand-off says the page can’t read answers on Codex, not that the reviewer should sign in (' + JSON.stringify(hand) + ')'));
     }
     // voiceWhere is a sentence the page shows as text: one with & or quotes is kept; one that isn't a line is refused.
     for (const [vw, ok] of [['Voice works in Chrome & Edge, in the "desktop" app.', true], [' Voice works in Chrome.', false], ['Voice\nworks', false]]) {
@@ -4321,7 +4329,8 @@ async function check() {
     const lock = await P.locator('.viewonly').count();
     await P.click('#view-review [data-act="copy-handoff"]'); await P.waitForTimeout(400);
     const text = await P.evaluate(() => window.__clip.slice(-1)[0] || ''), msg = ((await P.locator('#toast').textContent().catch(() => '')) || '').trim();
-    expect(lock > 0 && /hadn’t read the reviewer’s saved answers/.test(text.split('\n')[2] || '') && /without your answers/i.test(msg) && /not sent/i.test(msg) && !/\byet\b/.test(msg) && /sign/i.test(msg),
+    // Signed in already, with saving not switched on, is a case too: the message says both, as the notice above does.
+    expect(lock > 0 && /hadn’t read the reviewer’s saved answers/.test(text.split('\n')[2] || '') && /without your answers/i.test(msg) && /not sent/i.test(msg) && !/\byet\b/.test(msg) && /signed in/i.test(msg) && /saving on/i.test(msg),
       at('signed out, the hand-off holds no answers and its message says why, not that they are still loading (' + JSON.stringify({ lock, line: text.split('\n')[2] || '', msg }) + ')'));
   });
   // C6: an answer is checked against the card shown. A card that became one-pick with two picks saved, a card that
