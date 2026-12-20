@@ -4033,11 +4033,13 @@ async function check() {
     }
   });
   // A quieter header: no chip says again what a tab's count says (how many decisions wait is Review's count, amber), so
-  // the chips say only what the tabs don't: stuck, in progress, left for later, the week's limit. Its reason was that the
-  // first decision started halfway down a phone screen: with the round's update in the subtitle's place, the example's
-  // first decision on a 390 x 844 phone starts no lower than it did with the subtitle and the chip that said how many
-  // decisions wait (FIRST_DEC, measured on that page). A reply from Claude reads "Claude replied", never "Settled"
-  // (r4-either, on a settled card).
+  // the chips say only what the tabs don't: stuck, in progress, left for later, the week's limit. A reply from Claude
+  // reads "Claude replied", never "Settled" (r4-either, on a settled card).
+  // The round's update costs room: its three lines stand where the subtitle's one did. That cost is held, never hidden:
+  // at every common phone width (360 to 430 px) each of the example's sentences takes one line, and the first decision
+  // starts no more than the update's two extra lines (52 px) lower than with a one-line subtitle in its place. The build
+  // warns about a sentence too wide for one line of a 360 px phone, and the page bears it out: a sentence it lets by
+  // without a warning draws on one line there, and one well inside the line draws no warning.
   await dbFlow('v-header', FRESH_SEED, async ({ open, at }) => {
     const P = await open(), asks = cards.filter(c => c.mode !== 'none').length, FIRST_DEC = 340;
     const h = await P.evaluate(() => ({ chips: [...document.querySelectorAll('#summary > li')].map(li => li.textContent.replace(/\s+/g, ' ').trim()),
@@ -4046,8 +4048,51 @@ async function check() {
     const tabs = [h.review, h.work].filter(Boolean);
     expect(String(asks) === h.review && !h.chips.some(t => /decisions? needs? you/.test(t) || tabs.some(n => new RegExp('^' + n + ' (decisions?|pieces?|tasks?)\\b').test(t))),
       at('the chips never repeat a tab’s count: ' + asks + ' decisions wait, said once, on Review (' + JSON.stringify(h.chips) + ', Review ' + h.review + ', Work ' + h.work + ')'));
-    expect(h.first <= FIRST_DEC, at('on a 390 x 844 phone the first decision starts no lower than before the update (' + JSON.stringify({ first: h.first, was: FIRST_DEC, head: h.head }) + ')'));
+    expect(h.first <= FIRST_DEC, at('on a 390 x 844 phone the example’s first decision starts by ' + FIRST_DEC + ' px (' + JSON.stringify({ first: h.first, head: h.head }) + ')'));
     await P.locator('.head').screenshot({ path: join(out, 'v-header.png') }).catch(() => {});
+    if (!await P.evaluate(() => !!document.querySelector('.head > ul.update'))) { expect(false, at('the example has a round update to measure')); return; }
+    // What the update costs at each phone width: the first decision as it is, then with a one-line subtitle in its place.
+    const LINE = 22, GAP = 4, COST = 2 * LINE + 2 * GAP;
+    for (const w of [360, 375, 390, 393, 402, 412, 414, 430]) {
+      await P.setViewportSize({ width: w, height: 844 }); await P.waitForTimeout(120);
+      const m = await P.evaluate(() => {
+        const ul = document.querySelector('.head > ul.update'), top = () => document.querySelector('#view-review .dec').getBoundingClientRect().top + scrollY;
+        const lines = [...ul.children].map(li => Math.round(li.getBoundingClientRect().height / parseFloat(getComputedStyle(li).lineHeight)));
+        const withIt = top(), sub = document.createElement('p'); sub.className = 'sub'; sub.textContent = 'One line.';
+        ul.replaceWith(sub); const without = top(); sub.replaceWith(ul);
+        return { lines, cost: Math.round(withIt - without) };
+      });
+      expect(m.lines.every(n => n === 1) && m.cost <= COST, at(w + ' px: each sentence of the update on one line, the first decision no more than ' + COST + ' px lower than with a one-line subtitle (' + JSON.stringify(m) + ')'));
+    }
+    // The build's warning against the page: sentences either side of the line, wide letters and narrow, at 360 px.
+    const corpus = [['Moved Work, Review and Cost onto the new page', 'Merge it now? Review the DOM and CSS.', 'We’ll measure Webkit, Windows and Mac menus.'],
+      ['Drew mock-up films and stills of the header.', 'Pick an entrance, colours, a ship date.', 'Film your picks on a phone build, then Dark.'],
+      ['Fixed the login bug and wrote its check.', 'One verdict on the new settings page.', 'Ship it to the store when you approve.'],
+      ['WWW MMM QQQ OOO GGG DDD HHH.', 'Five picks, from entrance to dates.', 'Measure memory, CPU and GPU time.'],
+      ['Mock-up films of the list.', 'Illicit little lilies fill it all in.', 'Film it on a phone.']];
+    const KEYS = [['done', 'Done'], ['needs', 'Needs you'], ['next', 'Next']], said = [];
+    for (const set of corpus) {
+      const d = scratchCopy();
+      try {
+        const f = join(d, 'round.json'), round = JSON.parse(readFileSync(f, 'utf8'));
+        round.update = Object.fromEntries(KEYS.map(([k], i) => [k, set[i]])); writeFileSync(f, JSON.stringify(round, null, 1));
+        const r = py('build', d);
+        if (!r.ok) { expect(false, at('the build takes an update of plain sentences (' + tailOf(r) + ')')); continue; }
+        KEYS.forEach(([k, word], i) => said.push({ word, s: set[i], warned: new RegExp('"update" "' + k + '"[^\\n]*phone').test(r.out) }));
+      } finally { rmSync(d, { recursive: true, force: true }); }
+    }
+    await P.setViewportSize({ width: 360, height: 844 }); await P.waitForTimeout(120);
+    const drawn = await P.evaluate(rows => { const li = document.querySelector('.head > ul.update > li'), b = li.querySelector(':scope > b'), keep = [...li.childNodes].map(n => n.cloneNode(true));
+      const out = rows.map(({ word, s }) => { b.textContent = word; li.lastChild.textContent = ' ' + s;
+        const room = li.getBoundingClientRect().width;
+        const one = Math.round(li.getBoundingClientRect().height / parseFloat(getComputedStyle(li).lineHeight)) === 1;
+        const probe = li.cloneNode(true); probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;width:auto'; li.parentNode.append(probe);
+        const wide = probe.getBoundingClientRect().width; probe.remove(); return { one, share: Math.round(wide / room * 100) / 100 }; });
+      li.replaceChildren(...keep); return out; }, said.map(({ word, s }) => ({ word, s })));
+    const missed = said.filter((x, i) => !x.warned && !drawn[i].one).map(x => x.word + ': ' + x.s);
+    const cried = said.filter((x, i) => x.warned && drawn[i].share <= 0.9).map(x => x.word + ': ' + x.s);
+    expect(said.length === 15 && !missed.length, at('every sentence the build lets by without a warning draws on one line of a 360 px phone (' + JSON.stringify({ missed, said: said.map((x, i) => [x.s, x.warned, drawn[i]]) }) + ')'));
+    expect(said.length === 15 && !cried.length, at('a sentence well inside the line (90% of it or less) draws no warning (' + JSON.stringify(cried) + ')'));
   });
   // Scrolled past the header, the round's title and its chips' counts come along in a slim strip on the band the tabs
   // stick to: on the tabs' row, never over them and never taller than it, whole items only (what doesn't fit is left out,

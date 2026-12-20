@@ -3684,14 +3684,24 @@ class RoundUpdate(Folder):
                 self.assertTrue(any('"update"' in e for e in p.errors), p.errors)
 
     def test_u2b_a_sentence_longer_than_a_phone_line_is_warned_by_name(self):
-        # Each sentence and its word on one line of a 390 px phone (about 50 characters), so the update is no taller
-        # than the subtitle and the chip row it replaces, and the first decision starts no lower on a phone.
+        # Each sentence and its word on one line of a 360 px phone, judged by how wide its letters draw, not by how many
+        # there are: wide letters wrap sooner (check_page.mjs v-header holds the estimate to the page).
         _, p = self.load(update=self.UPDATE)
         self.assertFalse(p.errors or p.warnings, (p.errors, p.warnings))
         _, p = self.load(update=dict(self.UPDATE, needs='Pick an entrance, the colours that work and a ship date.'))
         self.assertFalse(p.errors, p.errors)
-        self.assertTrue(any('"update" "needs"' in w and 'phone' in w for w in p.warnings), p.warnings)
+        self.assertTrue(any('"update" "needs"' in w and '360 px phone' in w for w in p.warnings), p.warnings)
         self.assertFalse(any('"done"' in w or '"next"' in w for w in p.warnings), p.warnings)
+        # Under 50 characters with their word, and still two lines on a phone: each is warned.
+        wide = {'done': 'Moved Work, Review and Cost onto the new page', 'needs': 'Merge it now? Review the DOM and CSS.',
+                'next': 'We\u2019ll measure Webkit, Windows and Mac menus.'}
+        _, p = self.load(update=wide)
+        self.assertFalse(p.errors, p.errors)
+        for k in wide:
+            self.assertTrue(any(f'"update" "{k}"' in w for w in p.warnings), (k, p.warnings))
+        # Narrow letters fit more: a sentence of thin letters as long as those is no warning.
+        _, p = self.load(update=dict(self.UPDATE, needs='Illicit little lilies fill it all in, still.'))
+        self.assertFalse(p.warnings, p.warnings)
 
     def test_u3_the_header_shows_the_update_in_the_subtitles_place(self):
         with open(os.path.join(self.dir, 'config.json'), 'w', encoding='utf-8') as f:
