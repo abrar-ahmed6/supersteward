@@ -9,6 +9,11 @@
       "name": "supersteward",
       "source": "./",
       "description": "Supersteward keeps you in the loop with your agents on one page in Claude's own look: decisions with films, pictures, Claude's pick and links to the code; notes sent back to Claude; and the work with its git state, changed files and checks."
+    },
+    {
+      "name": "supersteward-pane",
+      "source": "./plugins/supersteward-pane",
+      "description": "Optional: a read-only pane beside the chat with your Supersteward decisions (sent and settled), the work and the cost, and a link that opens the review page. Answers still go only through the page."
     }
   ]
 }

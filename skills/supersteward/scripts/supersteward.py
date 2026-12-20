@@ -1556,6 +1556,68 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
             'settled': settled, 'ran': ran, 'sigs': published_sigs(d, rnd['id']) if sigs is None else sigs, 'published': published, 'note': str(costs.get('note') or '')}
 
 
+def pane_record(d, rnd, cards, progress):
+    """out/pane.json: the small record the optional read-only pane (plugins/supersteward-pane) draws beside the chat. The
+    round's decisions on the page (none before the round is published: a card only in round.json is on no page), each
+    with where its answer stands as Claude has read it (open: no answer read yet, which may be one the reviewer sent and
+    Claude hasn't read; sent; chat: accepted in chat; settled: Claude replied; later; withdrawn; conflict: two answers;
+    changed: the card on the page changed since the answer, as the page says) and what was decided, never a note's words
+    (round_summary); the work that isn't dropped; the round's cost, a figure nobody recorded as None, never 0, and this
+    week's limit only while its week lasts, with when it resets; and the page's https link. The pane only reads it:
+    answers go through the page alone."""
+    data = None
+    try:
+        with open(os.path.join(d, 'rounds', f'{rnd["id"]}-answered.json'), encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        pass
+    v3 = isinstance(data, dict) and isinstance(data.get('answered'), dict) and data['answered'].get('v') == 3
+    rows = {r['id']: r for r in round_summary(data)['rows']} if v3 else {}
+    per = entries_by_card(archived_subs(data)) if v3 else {}
+    # The cards as the page shows them (progress_data: what this build will publish, else what was published).
+    sigs, published = progress.get('sigs') or {}, bool(progress.get('published'))
+    shown = read_published(d).get('cards') or {}
+    decisions = []
+    for c in cards if published else []:
+        if not (isinstance(c, dict) and isinstance(c.get('id'), str) and c['id']) or (sigs and c['id'] not in sigs):
+            continue
+        r = rows.get(c['id'])
+        cat = r['cat'] if r else 'none'
+        if c.get('mode') == 'none' and cat != 'answer':
+            continue                      # nothing to decide, and no note: nothing to show
+        heads = heads_of(per.get(c['id'], []))
+        top = latest_of(heads)
+        if cat in ('conflict', 'withdrawn'):
+            state = cat
+        elif cat in ('answer', 'note', 'later') and top and top[1].get('sig') and sigs.get(c['id']) and top[1]['sig'] != sigs[c['id']]:
+            state = 'changed'             # as the page: the answer was given against another card than the one it shows
+        elif cat == 'later':
+            state = cat
+        elif cat in ('answer', 'note'):
+            state = 'settled' if settled_of(heads) else 'chat' if top and top[0]['source'] == 'chat' else 'sent'
+        else:
+            state = 'open'
+        # Its title as the page shows it (sync: the published copy; build: the card being built).
+        title = ((shown.get(c['id']) or {}).get(sigs.get(c['id'])) or {}).get('title') or c.get('title')
+        decisions.append({'id': c['id'], 'title': one_line(title or c['id']), 'state': state,
+                          'outcome': r['outcome'] if r and state != 'open' else ''})
+    work = [{k: x[k] for k in ('id', 'title', 'status', 'parent') if x.get(k) is not None}
+            for x in progress['work'] if x.get('status') != 'dropped']
+    cur = next((r for r in progress['rounds'] if r.get('current')), None)
+    # This week's limit as the page's chip: gone once its week has reset; the pane hides it itself when that passes later.
+    wk = progress.get('weekly') or {}
+    resets = parse_time(wk.get('resetsAt'))
+    over = resets is not None and resets <= dt.datetime.now(dt.timezone.utc)
+    cost = {'round': cur['title'] if cur else rnd['title'], 'tokens': cur['tokens'] if cur else None,
+            'tokensMissing': cur['tokensMissing'] if cur else 0, 'agentMinutes': cur['agentMinutes'] if cur else None,
+            'usd': cur['usd'] if cur else None, 'listUsd': cur['listUsd'] if cur else None,
+            'weekly': None if over else wk.get('percent'), 'weeklyResets': wk['resetsAt'] if resets and not over else None}
+    url = read_published(d).get('url')
+    return {'v': 1, 'updated': progress['updated'], 'round': {'id': rnd['id'], 'title': rnd['title']},
+            'url': url if isinstance(url, str) and url.startswith('https://') else None, 'published': published,
+            'decisions': decisions, 'work': work, 'cost': cost}
+
+
 def send_time(v):
     """A time in ms as the page saves it (a receipt, never an order), or 0: never a flag, an infinity or text."""
     return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v > 0 else 0
@@ -1730,6 +1792,8 @@ def build(d, quiet=False, secrets=None):
     check_leaks(d, {**data, 'title': cfg['title'], 'subtitle': rnd['subtitle'], 'update': rnd.get('update'), 'links': cfg['links']}, cfg, p,
                 secret_values(secrets) if secrets else None)
     refuse_not_finite(data, 'the page data', p)
+    pane = pane_record(d, rnd, rnd['cards'], progress)
+    check_leaks(d, pane, cfg, p, secret_values(secrets) if secrets else None)
     p.stop_if_any()
     data_json = json.dumps(data, ensure_ascii=False).replace('<', '\\u003c')
     links = ''.join(f'<a href="{esc(l["url"])}" target="_blank" rel="noopener">{esc(l["label"])}{icon("out")}</a>' for l in cfg['links'])
@@ -1766,6 +1830,7 @@ def build(d, quiet=False, secrets=None):
     with open(index, 'w', encoding='utf-8') as f:
         f.write(page)
     write_json(os.path.join(out_dir, 'progress.json'), progress)
+    write_json(os.path.join(out_dir, 'pane.json'), pane)
     page_entry, page_bytes = {'as': 'index.html', 'path': index}, os.path.getsize(index)
     batches, cur, cur_bytes = [], [], 0
     if new_artifact:                     # a new artifact needs index.html in its first call
@@ -5456,7 +5521,9 @@ def cmd_sync(a):
     ids = {str(c.get('id')) for c in cards if isinstance(c, dict) and c.get('id')} if isinstance(cards, list) else set()
     shows, waiting = shown_there(d, work)
     rec = progress_data(d, cfg, rnd, costs, work, ids, shows=shows)
+    pane = pane_record(d, rnd, cards if isinstance(cards, list) else [], rec)
     check_leaks(d, rec, cfg, p, secret_values(a.secrets) if a.secrets else None)
+    check_leaks(d, pane, cfg, p, secret_values(a.secrets) if a.secrets else None)
     refuse_not_finite(rec, 'the record', p)
     p.stop_if_any('CANNOT SYNC')
     _, _, counts, old, _ = answer_marks(d, rnd['id'], ids)
@@ -5467,6 +5534,7 @@ def cmd_sync(a):
     os.makedirs(os.path.join(d, 'out'), exist_ok=True)
     path = os.path.join(d, 'out', 'progress.json')
     write_json(path, rec)
+    write_json(os.path.join(d, 'out', 'pane.json'), pane)       # what the optional read-only pane draws
     size = len(json.dumps(rec, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))      # as the db holds it
     n_sent, n_chat = counts['sent'], counts['chat']
     print(f'Wrote {show(path)} ({size // 1024 + 1} KB): {len(rec["work"])} pieces of work, {len(rec["rounds"])} rounds'

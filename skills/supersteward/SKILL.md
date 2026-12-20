@@ -25,7 +25,7 @@ supersteward/
   media/           films and stills, page-ready                        (references/media.md)
   rounds/          each answered round, its lessons, and index.md      (references/answers.md)
   published.json   what the artifact holds now                         (supersteward.py published)
-  out/             the built page, its publish plan, the live progress record (rebuilt each time)
+  out/             the built page, its publish plan, the live progress record, the pane's record (rebuilt each time)
 ```
 
 The scripts sit next to this file. Below, `supersteward.py` means `python3 <this skill's folder>/scripts/supersteward.py` and `check_page.mjs` means `node <this skill's folder>/scripts/check_page.mjs`.
@@ -48,7 +48,7 @@ The scripts sit next to this file. Below, `supersteward.py` means `python3 <this
 
 **5. Publish** with `publish_files`, call by call from `out/publish.json`; on a new artifact declare the capabilities next; then `supersteward.py published supersteward --slug <slug> --url <url>` (`references/publish.md`). Tell the reviewer in one line what's waiting and give the link.
 
-**6. Keep the page live between publishes.** After any change to work or costs: `supersteward.py sync supersteward`, then write `out/progress.json` to the db as `progress/now` (`references/progress.md`). Work shows it at once, without a republish.
+**6. Keep the page live between publishes.** After any change to work or costs: `supersteward.py sync supersteward`, then write `out/progress.json` to the db as `progress/now` (`references/progress.md`). Work shows it at once, without a republish. Build and sync also write `out/pane.json` for the optional read-only pane beside the chat; if the reviewer asks for a glance without leaving the chat, point them to its README (installing it is theirs to do: `references/progress.md`).
 
 **7. Read the sends, reply, act, save.** When a comment from the page arrives, or the reviewer says they've sent, follow "What to do, in order" in `references/answers.md`. In short: log the weekly limit (`cost supersteward answered --usage <weekly %>`), read the whole thread, run `answered` on the db's records to see what was sent and what not to act on yet, reply in the thread, then mark that send `replied` and sync, so its answers say Claude replied. `answered` and `sync` keep the compact round index, `rounds/index.md`, up to date from saved rounds only. Do the work and update Work. Where an answer set a card's `action` going, record whether it ran (`supersteward.py ran supersteward --card <id>`, or `--failed "<why>"`) and sync: until then the page says Recorded, not run. Once you've acted, you may record a few lessons (`supersteward.py lessons supersteward --why … --dead-end … --next …`), kept apart from the reviewer's words (`references/answers.md`). Leave the thread open until they have seen your reply: claude.ai hides resolved threads.
 

@@ -98,6 +98,10 @@ claude --plugin-dir /path/to/supersteward
 
 Then just ask Claude: *"Set up Supersteward for this project"*, or *"Put the options on my Supersteward page"*.
 
+### A pane beside the chat (optional)
+
+**Supersteward pane** is a second, optional plugin: a read-only glance at your page beside the chat in Claude Code, with your decisions (sent, accepted in chat, Claude replied, left for later), the work, the round's time and cost, and a link that opens the page. It only shows: answers still go through the page. Installing it changes your Claude Code settings, so it's yours to choose: `/plugin install supersteward-pane@supersteward`. Step by step, and what it can reach: [plugins/supersteward-pane/README.md](plugins/supersteward-pane/README.md).
+
 ## How a round works
 
 1. **Claude starts a round**: it notes the time and your weekly usage, and decides which decisions really need you. Starting a round warns plainly when a configured budget is near or over, or this week's limit is near or used up; the warning alerts Claude, it doesn't cap the host's spend.
@@ -187,6 +191,7 @@ skills/supersteward/template/     the page: HTML, CSS and JavaScript
 skills/supersteward/starter/      what supersteward.py init writes
 skills/supersteward/example/      the example (its films and pictures are made by supersteward.py example)
 evals/supersteward/               agent-level behaviour eval: prompts, fixtures, harness, rubric and fake-runner self-tests
+plugins/supersteward-pane/        the optional read-only pane beside the chat (a Claude Code mod)
 docs/                             the pictures in this README
 ```
 
