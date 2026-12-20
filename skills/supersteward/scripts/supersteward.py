@@ -1108,7 +1108,8 @@ def round_record(r, current, asked=None, pieces=None):
             agents.append({k: x[k] for k in ('name', 'tokens', 'minutes', 'model', 'effort', 'source')
                            if x.get(k) is not None and (k not in ('tokens', 'minutes') or figure(x[k]) is not None)})
     return {'id': r.get('round'), 'title': str(r.get('title') or r.get('round') or 'A round'), 'current': current,
-            'started': iso(f['started']), 'published': iso(f['published']), 'answered': iso(f['answered']),
+            'started': iso(f['started']), 'startedGuessed': bool(f['started']) and r.get('startedFrom') == 'answers',
+            'published': iso(f['published']), 'answered': iso(f['answered']),
             'tokens': f['tokens'], 'tokensMissing': f['missing'], 'agents': agents,
             'agentMinutes': round(f['minutes'], 1) if f['minutes'] is not None else None,
             'listUsd': money_json(f['listUsd'].quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) if f['listUsd'] is not None else None,
@@ -1590,6 +1591,7 @@ def build(d, quiet=False, secrets=None):
     started = cost_auto_start(d, rnd, costs)
     if started:
         print(started)
+    cost_auto_transcripts(d, costs)
 
     # What the artifact must hold, checked against its 512-file cap before anything is written.
     refs = {}
@@ -3892,7 +3894,9 @@ def cost_auto_start(d, rnd, costs):
         return ''
     last = next((r for r in reversed(costs['rounds']) if isinstance(r, dict)), None)
     began = last.get('answered') if last and parse_time(last.get('answered')) else None
-    costs['rounds'].append({'round': rnd['id'], 'title': rnd['title'], **({'started': began} if began else {}), 'agents': []})
+    # A start taken from the last answers is likely, not recorded (the work may have begun days later): it is marked, so the
+    # page never weighs it against the usual or a budget. `cost start --at` gives the real one and clears the mark.
+    costs['rounds'].append({'round': rnd['id'], 'title': rnd['title'], **({'started': began, 'startedFrom': 'answers'} if began else {}), 'agents': []})
     write_json(os.path.join(d, 'costs.json'), costs)
     if began:
         return (f'Time and cost: started {rnd["id"]} at {began}, when {last.get("round")}\'s answers came in '
@@ -3969,6 +3973,8 @@ def budget_warnings(d, cfg, costs, usage_now=None, now=None):
 
         if 'roundHours' in b and f['prepWhy']:
             unknown('time to prepare', f['prepWhy'])
+        elif 'roundHours' in b and f['prep'] is not None and chosen.get('startedFrom') == 'answers':
+            unknown('recorded start', 'its start was taken from when the last answers came in')
         elif 'roundHours' in b and f['prep'] is not None:
             budget = money_dec(b['roundHours'])
             used = Decimal(str(f['prep'].total_seconds())) / Decimal(3600)
@@ -4220,8 +4226,9 @@ def cache_line(c):
             + f', {c["misses"]} miss{"es" if c["misses"] != 1 else ""}')
 
 
-def log_transcripts(a, costs, r):
-    """cost transcript: each file's own agent, or the session itself, read from what Claude Code kept of every call."""
+def log_transcripts(a, costs, r, quiet=False):
+    """cost transcript: each file's own agent, or the session itself, read from what Claude Code kept of every call.
+    Returns how many it logged; quiet leaves out the files with nothing in the round's time."""
     if not a.file:
         die('give the transcript: --file <a .jsonl, or a folder of them> (repeat for more)')
     files = []
@@ -4242,7 +4249,8 @@ def log_transcripts(a, costs, r):
         seen |= set(every)
         calls = [c for c in every.values() if not c['at'] or ((not since or c['at'] >= since) and (not until or c['at'] < until))]
         if not calls:
-            print(f'{stem[:16]}: no calls in {r.get("round")}\'s time; not logged')
+            if not quiet:
+                print(f'{stem[:16]}: no calls in {r.get("round")}\'s time; not logged')
             continue
         helper = stem.startswith('agent-')
         total = {k: sum(c[k] for c in calls) for k in ('input', 'write5m', 'write1h', 'read', 'output')}
@@ -4276,10 +4284,65 @@ def log_transcripts(a, costs, r):
             entry['name'] = before.get('name') or entry['name']
         log_agent(r, entry)
         logged += 1
-        print(f'{entry["id"]}: {len(calls)} calls, {fmt_tokens(entry["tokens"])} new tokens, {fmt_tokens(total["read"])} read again from the cache'
+        print(f'{r.get("round")}, {entry["id"]}: {len(calls)} calls, {fmt_tokens(entry["tokens"])} new tokens, {fmt_tokens(total["read"])} read again from the cache'
               + (f', {money_text(entry["price"]["usd"])} at list price' if 'price' in entry else ''))
-    if not logged:
-        die('nothing to log from there', 1)
+    return logged
+
+
+def session_transcripts(d):
+    """The transcripts of the Claude Code session this runs from, for build and sync to read without being asked: Claude
+    Code sets CLAUDE_CODE_SESSION_ID in its Bash tool's commands and keeps the session under its config folder
+    (CLAUDE_CONFIG_DIR, else ~/.claude) as projects/<project>/<session>.jsonl, its helpers' in <session>/subagents. Only a
+    session working in this folder (or a folder holding it) is read, so an example built elsewhere keeps none of it.
+    Returns (files, why not): what can't be read is said, never passed over."""
+    later = ', so log them with: supersteward.py cost ' + show(d) + ' transcript --file <session>.jsonl (or cost agent)'
+    sid = os.environ.get('CLAUDE_CODE_SESSION_ID') or ''
+    if not sid:
+        return [], "this round's tokens weren't read: this didn't run from Claude Code" + later
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', sid):
+        return [], "this round's tokens weren't read: Claude Code's session id isn't one to look up" + later
+    home = os.environ.get('CLAUDE_CONFIG_DIR') or os.path.join(os.path.expanduser('~'), '.claude')
+    projects = os.path.join(home, 'projects')
+    found = sorted(os.path.join(projects, x, sid + '.jsonl') for x in (os.listdir(projects) if os.path.isdir(projects) else ())
+                   if os.path.isfile(os.path.join(projects, x, sid + '.jsonl')))
+    if len(found) != 1:
+        return [], ("this round's tokens weren't read: no transcript for this Claude Code session in its config folder" if not found
+                    else "this round's tokens weren't read: this Claude Code session's transcript is in more than one project folder") + later
+    here, cwds = os.path.realpath(d), set()
+    try:
+        with open(found[0], encoding='utf-8', errors='replace') as f:
+            for line in f:
+                if '"cwd"' in line:
+                    try:
+                        x = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(x, dict) and isinstance(x.get('cwd'), str) and x['cwd']:
+                        cwds.add(os.path.realpath(x['cwd']))
+    except OSError as e:
+        return [], f"this round's tokens weren't read: Claude Code's transcript can't be read ({e.strerror})" + later
+    if not any(os.path.commonpath([here, c]) == c for c in cwds):
+        return [], "this round's tokens weren't read: this Claude Code session works in another folder, not this one's project" + later
+    helpers = os.path.join(os.path.dirname(found[0]), sid, 'subagents')
+    return [found[0]] + ([helpers] if os.path.isdir(helpers) else []), ''
+
+
+def cost_auto_transcripts(d, costs):
+    """Every round's tokens, asked for or not: build and sync read the session's transcripts into the newest round and the
+    one before it (its last calls come after the next round was started), as `cost transcript` does. A notification or
+    hand figure is never replaced by them, and a figure from a transcript is brought up to date."""
+    rounds = [r for r in costs.get('rounds') or [] if isinstance(r, dict)]
+    if not rounds:
+        return
+    files, why = session_transcripts(d)
+    if not files:
+        print('Time and cost: ' + why + '.')
+        return
+    a = argparse.Namespace(file=files, name=None, id=None, effort=None)
+    if sum(log_transcripts(a, costs, r, quiet=True) for r in rounds[-2:]):
+        write_json(os.path.join(d, 'costs.json'), costs)
+    else:
+        print('Time and cost: this Claude Code session made no calls in the last two rounds\' time.')
 
 
 def cmd_cost(a):
@@ -4353,6 +4416,7 @@ def cmd_cost(a):
         else:
             if a.at or not r.get('started'):
                 r['started'] = at
+                r.pop('startedFrom', None)
             else:
                 print(f'{rid} started at {r["started"]}; kept (give --at to change it)')
             if a.title:
@@ -4371,7 +4435,8 @@ def cmd_cost(a):
             log_agent(r, {'id': a.id, 'name': a.name, 'tokens': a.tokens, 'minutes': round(a.minutes, 1) if a.minutes is not None else None,
                           'model': a.model, 'effort': a.effort, 'source': (a.source or 'notification') if a.tokens is not None else None})
         elif a.action == 'transcript':
-            log_transcripts(a, costs, r)
+            if not log_transcripts(a, costs, r):
+                die('nothing to log from there', 1)
         elif a.action == 'break':
             if a.text is None:
                 die('say why the usual starts again, in a few words: --text "Switched to Opus 5.5" (an empty --text takes it back)')
@@ -4881,6 +4946,7 @@ def cmd_sync(a):
     started = cost_auto_start(d, rnd, costs)
     if started:
         print(started)
+    cost_auto_transcripts(d, costs)
     cards = raw.get('cards', raw.get('items'))
     rnd['cards'] = cards
     ids = {str(c.get('id')) for c in cards if isinstance(c, dict) and c.get('id')} if isinstance(cards, list) else set()

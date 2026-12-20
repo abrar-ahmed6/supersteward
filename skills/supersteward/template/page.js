@@ -3685,7 +3685,7 @@
     // Some agents' figures weren't recorded: the sum is at least that much, and says how many are missing.
     const least = (n, what) => (num(n) > 0 ? 'At least: ' + plural(n, 'agent') + ' ' + what : '');
     return [
-      { key: 'prep', name: 'Time to prepare', icon: 'clock', f: prep, why: before('started', 'published', 'it shows as published before it started'), fmt: fmtMin, budget: (b.roundHours || 0) * 60, note: r => (r.current && !when(r.published) ? 'So far' : ''), done: r => !!when(r.published), more: 'took longer to prepare', less: 'was quicker to prepare', line: v => 'Prepared ' + v },
+      { key: 'prep', name: 'Time to prepare', icon: 'clock', f: prep, why: before('started', 'published', 'it shows as published before it started'), fmt: fmtMin, budget: (b.roundHours || 0) * 60, guess: r => r.startedGuessed === true, note: r => (r.startedGuessed === true ? 'Counted from when the last answers came in' : r.current && !when(r.published) ? 'So far' : ''), done: r => !!when(r.published), more: 'took longer to prepare', less: 'was quicker to prepare', line: v => 'Prepared ' + v },
       { key: 'wait', name: 'Waiting on you', icon: 'user', f: wait, why: before('published', 'answered', 'it shows as answered before it was published'), fmt: fmtMin, budget: 0, unmarked: true, note: r => (r.current && when(r.published) && !when(r.answered) ? 'Still waiting' : ''), done: r => !!when(r.answered), line: v => 'Answered after ' + v },
       { key: 'tokens', name: 'Agent tokens', icon: 'coins', f: r => fig(r.tokens), fmt: fmtTok, budget: b.roundTokens || 0, note: r => least(r.tokensMissing, 'not recorded'), done: r => !r.current, more: 'used more agent tokens', less: 'used fewer agent tokens', line: v => v + ' agent tokens' },
       { key: 'weekly', name: 'Weekly limit used', icon: 'gauge', f: pts, why: r => (share(r.usageStart) !== null && share(r.usageEnd) !== null && r.usageEnd < r.usageStart ? 'the weekly limit reset during it' : ''), fmt: v => Math.round(v * 10) / 10 + '%', budget: b.roundPoints || 0, note: () => '', done: r => share(r.usageEnd) !== null, more: 'used more of the weekly limit', less: 'used less of the weekly limit', line: v => v + ' of the weekly limit' },
@@ -3707,7 +3707,8 @@
     let underWay = false;
     if (n >= 3) {
       for (const m of M) {
-        const vals = rounds.map(m.f), v = vals[0], usual = median(vals);
+        // A likely start (taken from the last answers) is never weighed: the work may have begun days later.
+        const vals = rounds.map(r => (m.guess && m.guess(r) ? null : m.f(r))), v = vals[0], usual = median(vals);
         if (v === null || !usual) continue;
         const r = v / usual;
         if (r < 1 && !m.done(R)) { underWay = true; continue; }
@@ -3742,11 +3743,13 @@
     const b = rec.budgets || {}, rounds = kept.slice(-6).reverse(), R = rounds[0], era = sinceBreak(rounds).length, now = Date.now(), M = roundMeasures(b), rows = [];
     for (const m of M) {
       const vals = rounds.map(m.f); if (!vals.some(v => v !== null)) continue;
-      const v = vals[0], usual = m.unmarked ? 0 : median(vals.slice(0, era)), lv = m.unmarked || v === null ? null : level(v, usual, m.budget);
+      // A likely start (sync took it from the last answers) is shown, never weighed against the usual or a budget.
+      const weighed = vals.map((x, i) => (m.guess && m.guess(rounds[i]) ? null : x)), guessed = weighed[0] === null && vals[0] !== null;
+      const v = vals[0], usual = m.unmarked ? 0 : median(weighed.slice(0, era)), lv = m.unmarked || guessed || v === null ? null : level(v, usual, m.budget);
       // A round over with no figure is named: it wasn't free, nobody wrote it down. One whose figure can't be true says why.
       const why = rounds.map(r => (m.why ? m.why(r) : ''));
       const gone = m.unmarked ? [] : rounds.filter((r, i) => i && vals[i] === null && !r.current && !why[i]).map(rName).reverse();
-      const sub = [lvHtml(lv), usual && v !== null && !m.budget ? esc('Usual ' + m.fmt(usual)) : m.budget && v !== null ? esc('Budget ' + m.fmt(m.budget)) : '', esc(m.note(R)), m.about ? esc(m.about) : '',
+      const sub = [lvHtml(lv), guessed ? '' : usual && v !== null && !m.budget ? esc('Usual ' + m.fmt(usual)) : m.budget && v !== null ? esc('Budget ' + m.fmt(m.budget)) : '', esc(m.note(R)), m.about ? esc(m.about) : '',
         ...(m.key === 'cache' ? cacheWords(R, now) : []), gone.length ? esc('Not recorded for ' + andList(gone)) : '',
         ...rounds.map((r, i) => (why[i] ? esc(rName(r) + ' has no figure: ' + why[i] + '.') : '')).reverse()].filter(Boolean).join(' · ');
       const value = v !== null ? m.fmt(v) : why[0] ? 'No figure' : R.current && !m.done(R) ? 'Not yet' : 'Not recorded';
