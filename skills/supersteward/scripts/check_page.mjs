@@ -2188,7 +2188,8 @@ async function check() {
     for (const [name, figs, percent, shown] of cases) {
       serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work: [piece('g', figs)], totals: { work: 1, rounds: 0 }, weekly: { percent, at: day(0.1), resetsAt: day(-3) }, budgets: {} } });
       await p.goto(base + '/?g=' + Math.random() + '#work'); await p.waitForTimeout(900);
-      const w = await p.evaluate(() => ({ row: (document.querySelector('#view-work .w[data-id="g"]')?.textContent || '').replace(/\s+/g, ' '), top: (document.querySelector('#summary')?.textContent || '').replace(/\s+/g, ' ') }));
+      // The raw record shows the record as it came, on purpose: what the row shows as a figure is what counts here.
+      const w = await p.evaluate(() => ({ row: (() => { const r = document.querySelector('#view-work .w[data-id="g"]')?.cloneNode(true); r?.querySelectorAll('details.raw').forEach(d => d.remove()); return (r?.textContent || '').replace(/\s+/g, ' '); })(), top: (document.querySelector('#summary')?.textContent || '').replace(/\s+/g, ' ') }));
       expect(!!w.row && (shown ? /Worked 5m/.test(w.row) && /Memory 95% full/.test(w.row) && /40% of this week’s limit/.test(w.top)
         : !/Worked|Tokens|Memory|-10|−10|250/.test(w.row) && !/this week’s limit/.test(w.top)),
         at(name + (shown ? ' shows' : ' shows as none') + ' on Work and in the header (' + JSON.stringify(w) + ')'));
