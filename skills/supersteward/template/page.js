@@ -3638,6 +3638,9 @@
     // Being checked or done with no checks recorded says so on the row, plainly, rather than looking finished.
     const unchecked = (x.status === 'review' || done) && !(ck && num(ck.run)), mark = workMark(x);
     const kids = (ref.kids.get(x.id) || []).slice().sort((p, q) => ORDER.indexOf(p.status) - ORDER.indexOf(q.status) || ref.byTime(p, q));
+    // Every helper, the ones standing in their own groups too, for the roll-up and the sums: never only the part that sits
+    // underneath. A helper standing on its own names the piece it helps.
+    const team = ref.team.get(x.id) || [], lead = ref.lead.get(x.id);
     const glyph = gl(done && unchecked ? 'unchecked' : STATUS[x.status] ? x.status : 'open');
     // Its status, as its glyph shows it, heard before its title (the glyph is drawn, not heard; the group's heading is
     // far away on a long list).
@@ -3649,12 +3652,12 @@
     if (over && fin && Date.now() - fin > WEEK && !openWork.has(x.id)) {
       // Finished or dropped more than a week ago: folded to one row that says when, by date and time, and who did it and
       // where it went, in plain words (a button holds no links); opened on request, it shows everything.
-      const brief = [KIND[who.kind], x.model ? prettyModel(x.model) : '', plainOf(placeOf(g)), ck && num(ck.run) ? ((num(ck.passed) || 0) >= ck.run ? 'All ' + ck.run + ' checks passed' : (num(ck.passed) || 0) + ' of ' + ck.run + ' checks passed') : '', kids.length ? plural(kids.length, 'helper') : ''].filter(Boolean);
+      const brief = [KIND[who.kind], x.model ? prettyModel(x.model) : '', plainOf(placeOf(g)), ck && num(ck.run) ? ((num(ck.passed) || 0) >= ck.run ? 'All ' + ck.run + ' checks passed' : (num(ck.passed) || 0) + ' of ' + ck.run + ' checks passed') : '', team.length ? plural(team.length, 'helper') : '', lead ? 'Helper of ' + lead.title : ''].filter(Boolean);
       return '<li class="w" id="w-' + hash(x.id) + '" data-id="' + esc(x.id) + '" data-status="' + x.status + '" data-folded><button type="button" class="w-fold" data-act="work-open" aria-expanded="false" aria-controls="w-' + hash(x.id) + '">' + glyph
         + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title">' + heard + esc(x.title) + '</span>' + mark + '</span><span class="w-when">' + (end ? stamp(end, done ? 'Finished ' : 'Dropped ', dateAt(end)) : stamp(upd, STATUS[x.status] + ' · updated ', dateAt(upd))) + notChecked + '</span>'
         + (brief.length ? '<span class="w-fold-m">' + brief.map(esc).join(' · ') + '</span>' : '') + '</span>' + ICON.chev + '</button></li>';
     }
-    const meta = [KIND[who.kind] ? '<span>' + ic(KIND_ICON[who.kind]) + esc(KIND[who.kind]) + '</span>' : '', x.model ? '<span>' + ic('cpu') + esc(prettyModel(x.model)) + '</span>' : '', gitPart(g), placeOf(g), closedPr(g)].filter(Boolean);
+    const meta = [lead ? '<span class="w-of">' + ic('layers') + esc('Helper of ' + lead.title) + '</span>' : '', KIND[who.kind] ? '<span>' + ic(KIND_ICON[who.kind]) + esc(KIND[who.kind]) + '</span>' : '', x.model ? '<span>' + ic('cpu') + esc(prettyModel(x.model)) + '</span>' : '', gitPart(g), placeOf(g), closedPr(g)].filter(Boolean);
     const chips = [];
     const stale = x.checksStale === true;
     if (ck && num(ck.run)) {
@@ -3705,8 +3708,8 @@
     if (fd && num(fd.found)) props.push(['scan', 'Review', esc(fd.found + ' found, ' + fixed + ' fixed'), open > 0 ? 'warn' : '']);
     if (tok) props.push(['coins', 'Tokens', spoken(fmtTok(tok), tokWords(tok)) + lvHtml(tokLv), tokLv ? (tokLv[0] === 'very' ? 'bad' : 'warn') : '']);
     // The piece and its helpers together: time and tokens, each only when every one of them has its figure.
-    if (kids.length) {
-      const all = [x, ...kids], sum = k => (all.every(y => fig(y[k]) !== null) ? all.reduce((a, y) => a + fig(y[k]), 0) : null), m = sum('minutes'), t = sum('tokens');
+    if (team.length) {
+      const all = [x, ...team], sum = k => (all.every(y => fig(y[k]) !== null) ? all.reduce((a, y) => a + fig(y[k]), 0) : null), m = sum('minutes'), t = sum('tokens');
       if (m !== null || t !== null) props.push(['layers', 'With helpers', [m !== null ? spoken(fmtMin(m), minWords(m)) : '', t !== null ? spoken(fmtTok(t) + ' tokens', tokWords(t) + ' tokens') : ''].filter(Boolean).join(' · ')]);
     }
     if (ctx !== null && !over) props.push(['memory', 'Memory', esc(Math.round(ctx) + '% full'), ctx >= 90 ? 'bad' : ctx >= 70 ? 'warn' : '']);
@@ -3740,7 +3743,7 @@
       + (meta.length ? '<p class="w-meta">' + meta.join('') + '</p>' : '')
       + nowLine(x) + progBar(x, title)
       + (chipRow.length ? '<div class="w-chips">' + chipRow.join('') + '</div>' : '')
-      + (kids.length ? rollUp(kids) : '')
+      + (team.length ? rollUp(team) : '')
       + (body ? '<div class="w-body">' + body + '</div>' : '')
       + shown
       // Time worked opens Details; with nothing behind it, it's a plain line.
@@ -3754,7 +3757,7 @@
     const byTime = (p, q) => (when(q.ended) || when(q.updated) || 0) - (when(p.ended) || when(p.updated) || 0);   // finished work by when it finished
     const toks = items.map(x => num(x.tokens)), mins = items.map(x => num(x.minutes));
     // Each title counted, so rows that share one are told apart in the order they're drawn.
-    const ref = { usualTok: median(toks), usualMin: median(mins), titles: new Map(), nth: new Map(), kids: new Map(), byTime };
+    const ref = { usualTok: median(toks), usualMin: median(mins), titles: new Map(), nth: new Map(), kids: new Map(), team: new Map(), lead: new Map(), byTime };
     items.forEach(x => ref.titles.set(x.title, (ref.titles.get(x.title) || 0) + 1));
     // Helpers sit under the piece that started them, one level deep. One not yet finished sits only under a parent in
     // the same state, so Work stays grouped by what each piece needs and every group counts what the header counts: one
@@ -3764,6 +3767,9 @@
     const helperOf = x => (typeof x.parent === 'string' && x.parent !== x.id ? byId.get(x.parent) : null);
     const parentOf = x => { const q = helperOf(x); return q && !helperOf(q) && !(going(x) && x.status !== q.status) ? q : null; };
     items.forEach(x => { const q = parentOf(x); if (q) ref.kids.set(q.id, [...(ref.kids.get(q.id) || []), x]); });
+    // Its parent's roll-up and sums take every helper of a parent that can hold helpers, nested or standing on its own;
+    // one standing on its own (a helper's helper too) names its parent on its row.
+    items.forEach(x => { const q = helperOf(x); if (!q) return; if (!helperOf(q)) ref.team.set(q.id, [...(ref.team.get(q.id) || []), x]); if (!parentOf(x)) ref.lead.set(x.id, q); });
     const tops = items.filter(x => !parentOf(x));
     let html = '';
     // A group counts every piece in its state, its helpers under a parent in that state too, as the header and the tab do.
