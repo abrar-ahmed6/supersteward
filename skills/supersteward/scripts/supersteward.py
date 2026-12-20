@@ -58,6 +58,10 @@ DB_DOC_MAX = 256 * 1024            # and its db at most 256 KiB in one document
 ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')
 SAFE_PATH = re.compile(r'^[A-Za-z0-9._/-]+$')   # media paths go into URLs as they are
 WORK_STATUS = ('working', 'waiting', 'review', 'stuck', 'done', 'dropped')
+# What a piece of work is doing now, in one of a few stable words, only while it is in progress or being checked.
+WORK_PHASES = ('reading', 'planning', 'editing', 'building', 'checking', 'reviewing')
+NOW_STATUS = ('working', 'review')
+STEP_MAX, PROGRESS_OF_MAX = 200, 40   # characters in the step it is on, and in what its progress counts
 WORK_MAX, ROUNDS_MAX = 60, 30     # what the live record holds at most (totals says how much there is)
 MONEY_NEAR = Decimal('0.8')       # Near budget from 80% of it, Over budget past it (as on the page)
 SOURCES = ('hand', 'notification', 'transcript', 'host')     # where a token figure was read
@@ -938,6 +942,28 @@ def check_checks(ck, where, p):
         p.error(f'{where}: checks "url" is an https:// address')
 
 
+def check_now(x, where, p):
+    """What a piece is doing now (a phase from WORK_PHASES, the step it is on, since when) and its progress: real counts
+    of something named, never more done and failed than there are."""
+    if x.get('phase') is not None and x.get('phase') not in WORK_PHASES:
+        p.error(f'{where}: "phase" is one of {", ".join(WORK_PHASES)}')
+    st = x.get('step')
+    if st is not None and (not isinstance(st, str) or not st.strip() or '\n' in st or len(st) > STEP_MAX):
+        p.error(f'{where}: "step" is one plain line of at most {STEP_MAX} characters')
+    if x.get('since') is not None and not parse_time(x.get('since')):
+        p.error(f'{where}: "since" is an ISO time, like 2026-12-04T07:40+00:00')
+    pr = x.get('progress')
+    if pr is None:
+        return
+    whole = lambda v: isinstance(v, int) and not isinstance(v, bool)
+    if not (isinstance(pr, dict) and whole(pr.get('done')) and whole(pr.get('total')) and pr['total'] > 0 and pr['done'] >= 0
+            and (pr.get('failed') is None or (whole(pr['failed']) and pr['failed'] >= 0)) and pr['done'] + (pr.get('failed') or 0) <= pr['total']):
+        p.error(f'{where}: "progress" is {{"done": 3, "total": 5, "of": "films"}} in whole numbers (with "failed" if any did), '
+                'done and failed no more than the total')
+    elif not (isinstance(pr.get('of'), str) and pr['of'].strip() and '\n' not in pr['of'] and len(pr['of']) <= PROGRESS_OF_MAX):
+        p.error(f'{where}: "progress" says what it counts in "of", a few words ("films", "steps"), at most {PROGRESS_OF_MAX} characters')
+
+
 def load_costs(d, p):
     path = os.path.join(d, 'costs.json')
     if not os.path.exists(path):
@@ -1141,13 +1167,15 @@ def load_work(d, p=None):
             else:
                 parse_evidence(x.get('evidence'), where, p)
                 check_checks(x.get('checks'), where, p)
+                check_now(x, where, p)
                 for k, ok in WORK_FIGURES.items():
                     unfigured(where, x, (k,), p, ok)
     return data
 
 
 WORK_FIELDS = ('id', 'title', 'status', 'round', 'who', 'model', 'effort', 'context', 'tokens', 'minutes', 'git', 'started',
-               'updated', 'ended', 'note', 'summary', 'next', 'reason', 'checks', 'findings', 'reopened', 'code', 'evidence')
+               'updated', 'ended', 'note', 'summary', 'next', 'reason', 'checks', 'findings', 'reopened', 'code', 'evidence',
+               'phase', 'step', 'since', 'progress')
 
 
 def decision_stats(d):
@@ -4712,6 +4740,45 @@ def cmd_work(a):
         x['findings'] = fd
     if a.reopened is not None:
         x['reopened'] = max(0, a.reopened)
+    # What it is doing now, only while it is in progress or being checked: a new phase starts its clock and drops the
+    # last one's step; once it stops (or the phase is given empty), nothing is said about now.
+    if a.phase and status not in NOW_STATUS:
+        die('--phase says what work in progress or being checked is doing now: give it with --status working or review. '
+            'Nothing was changed.')
+    if a.step is not None and not a.phase and not x.get('phase') and a.step.strip():
+        die('--step is the step of a phase: give it with --phase. Nothing was changed.')
+    if a.phase is not None and a.phase != x.get('phase'):
+        for k in ('phase', 'step', 'since'):
+            x.pop(k, None)
+        if a.phase:
+            x['phase'], x['since'] = a.phase, now_iso()
+    if a.step is not None:
+        if a.step.strip():
+            x['step'] = a.step.strip()
+        else:
+            x.pop('step', None)
+    if status not in NOW_STATUS:
+        for k in ('phase', 'step', 'since'):
+            x.pop(k, None)
+    # How far it has got, from real counts only: what is counted, how many there are, how many are done (and failed).
+    if a.clear_progress:
+        x.pop('progress', None)
+    given = {k: getattr(a, 'progress_' + k) for k in ('done', 'total', 'of', 'failed')}
+    if any(v is not None for v in given.values()):
+        pr = dict(x.get('progress') or {})
+        if not pr and (given['total'] is None or given['done'] is None):
+            die('progress counts something real: give --progress-done with --progress-total and --progress-of ("films", '
+                '"steps"). Nothing was changed.')
+        if not pr and not (given['of'] or '').strip():
+            die('progress says what it counts: add --progress-of ("films", "steps"). Nothing was changed.')
+        pr.update({k: (v.strip() if isinstance(v, str) else v) for k, v in given.items() if v is not None})
+        if pr.get('failed') == 0:
+            pr.pop('failed')
+        p = Problems()
+        check_now({'progress': pr}, f'work "{a.id}"', p)
+        if p.errors:
+            die('; '.join(p.errors) + '. Nothing was changed.')
+        x['progress'] = pr
     if a.clear_code:
         x.pop('code', None)
     if a.code:
@@ -5227,6 +5294,14 @@ def main(argv=None):
     s.add_argument('--found', type=int, help='review findings found')
     s.add_argument('--fixed', type=int, help='review findings fixed')
     s.add_argument('--reopened', type=int, help='times it came back after the reviewer approved it')
+    s.add_argument('--phase', choices=WORK_PHASES + ('',), help='what it is doing now, while working or being checked: '
+                   'reading, planning, editing, building, checking (Running checks) or reviewing; an empty value takes it off')
+    s.add_argument('--step', help='the step it is on now: a file, a command (in `backticks`) or a few words; empty takes it off')
+    s.add_argument('--progress-done', type=int, help='how many are done, from a real count (with --progress-total and --progress-of)')
+    s.add_argument('--progress-total', type=int, help='how many there are in all')
+    s.add_argument('--progress-of', help='what is counted, in a few words: "films", "steps"')
+    s.add_argument('--progress-failed', type=int, help='how many of them failed')
+    s.add_argument('--clear-progress', action='store_true', help='take the progress off')
     s.add_argument('--code', action='append', help='a place in the code, path:line (relative to the repository); repeat for more')
     s.add_argument('--clear-code', action='store_true', help='drop its code links before adding --code ones')
     s.add_argument('--no-github', action='store_true', help='don’t ask GitHub about pull requests')

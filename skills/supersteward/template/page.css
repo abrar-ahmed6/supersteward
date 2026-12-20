@@ -663,6 +663,19 @@ details.more{margin:8px 0 0}
 .w-meta a{color:var(--ink-2)}
 .w-meta a:hover{color:var(--ink)}
 .w-chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}
+/* What it is doing now: one line under who, in the quiet line's type, its icon in the info colour. How far it has got: a
+   still bar from real counts (no spinner, nothing that moves by itself), done in blue (green once all are), failed in red,
+   its words beside it. */
+.w-now{display:flex;align-items:flex-start;gap:6px;margin:4px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
+.w-now > .i{flex:none;width:14px;height:18px;stroke-width:2.57;color:var(--tone-mark)}
+.w-now > span{min-width:0;overflow-wrap:anywhere}
+.w-prog{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
+.w-prog .bar{display:flex;flex:none;width:120px;height:6px;overflow:hidden;border-radius:var(--r-full);background:var(--fill-3)}
+.w-prog .fill{background:var(--info-mark)}
+.w-prog[data-all] .fill{background:var(--good-mark)}
+.w-prog .fail{background:var(--bad-mark)}
+.w-prog .f{color:var(--bad)}
+@media (forced-colors:active){.w-prog .bar{border:1px solid CanvasText}.w-prog :is(.fill,.fail){forced-color-adjust:none;background:CanvasText}}
 /* A task's own words as rows (the owner, round 4): its icon on the gutter, a small label, then Claude's words. Where it
    stands has its emphasis (the owner, round 5), its words in the ink at 500; its icon is a solid seal in its status's
    colour, the icon in the page's colour, and no rule (round 6: the rule and the icon as one element). Next is not an

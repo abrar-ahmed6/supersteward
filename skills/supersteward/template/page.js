@@ -3539,6 +3539,30 @@
     const text = same ? andList(hi.map(([n], i) => name(n, i))) + ' ' + hi[0][1][1].toLowerCase() : hi.map(([n, lv], i) => name(n, i) + ' ' + lv[1].toLowerCase()).join(', ');
     return chip(ICON.up, esc(text), hi[0][1][0] === 'very' ? 'bad' : 'warn', 'alarm');
   };
+  // What a piece is doing now (the record's phase, in one stable word), for how long, and the step it is on: only while it
+  // is in progress or being checked, and only a phase the page knows. No phase, no line: nothing spins in its place.
+  const PHASE = { reading: 'Reading', planning: 'Planning', editing: 'Editing', building: 'Building', checking: 'Running checks', reviewing: 'Reviewing' };
+  const nowLine = x => {
+    if (!['working', 'review'].includes(x.status) || !Object.hasOwn(PHASE, x.phase)) return '';
+    const t = when(x.since), m = t !== null && Date.now() >= t ? (Date.now() - t) / 60e3 : null;
+    const step = typeof x.step === 'string' && x.step.trim() ? ' · ' + mdLine(x.step.trim()) : '';
+    return '<p class="w-now" data-tone="info">' + ic('gauge') + '<span>' + esc(PHASE[x.phase]) + (m !== null ? ' for ' + fmtMin(m) : '') + step + '</span></p>';
+  };
+  // How far it has got, from the record's real counts only, with what they count: a still bar, done and failed apart,
+  // heard as a progress bar with its values. Counts that can't be true (more done than there are) are no counts.
+  const progressOf = x => {
+    const pr = x.progress, whole = v => Number.isInteger(v) && v >= 0;
+    if (!pr || typeof pr !== 'object' || x.status === 'dropped') return null;
+    const f = pr.failed ?? 0;
+    return whole(pr.done) && whole(pr.total) && pr.total > 0 && whole(f) && pr.done + f <= pr.total && typeof pr.of === 'string' && pr.of.trim() ? { d: pr.done, n: pr.total, f, of: pr.of.trim() } : null;
+  };
+  const progBar = (x, title) => {
+    const pr = progressOf(x); if (!pr) return '';
+    const words = pr.d + ' of ' + pr.n + ' ' + pr.of + ' done', pc = v => Math.round(v / pr.n * 1e4) / 100 + '%';
+    return '<div class="w-prog" role="progressbar" aria-valuemin="0" aria-valuemax="' + pr.n + '" aria-valuenow="' + pr.d + '" aria-valuetext="' + esc(words + (pr.f ? ', ' + pr.f + ' failed' : '')) + '" aria-label="' + esc('Progress of ' + title) + '"' + (pr.d === pr.n ? ' data-all' : '') + '>'
+      + '<span class="bar"><span class="fill" style="width:' + pc(pr.d) + '"></span>' + (pr.f ? '<span class="fail" style="width:' + pc(pr.f) + '"></span>' : '') + '</span>'
+      + '<span class="w-prog-t">' + esc(words) + (pr.f ? ' · <span class="f">' + pr.f + ' failed</span>' : '') + '</span></div>';
+  };
   // A row in Linear's order: its status glyph on the column, the title and how fresh it is; a quiet line of who and the
   // model; a row of chips (where it lives in git, checks, review findings, Not checked, an alarm when it runs high);
   // what it delivered, where it stands and what's next, in Claude's message type; and "Worked 2h 15m", which opens the
@@ -3638,6 +3662,7 @@
       + '<div class="w-top">' + glyph + '<p class="w-title" id="wt-' + h + '">' + esc(x.title) + mark + '</p>' + (upd ? '<span class="w-age">' + stamp(upd, '', whenShort(upd), 'w:' + x.id, 'Updated ') + '</span>' : '') + '</div>'
       + (reopen ? foldUp('work-close', 'w-' + h, 'wt-' + h, true) : '')
       + (meta.length ? '<p class="w-meta">' + meta.join('') + '</p>' : '')
+      + nowLine(x) + progBar(x, title)
       + (chipRow.length ? '<div class="w-chips">' + chipRow.join('') + '</div>' : '')
       + (body ? '<div class="w-body">' + body + '</div>' : '')
       + shown
