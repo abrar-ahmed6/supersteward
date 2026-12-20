@@ -5726,8 +5726,9 @@ def cmd_compare(a):
     print(f'{show(a.out)}  {info["w"]}×{info["h"]}, {info["duration"]:.1f} s, {size_text(a.out)}')
 
 
-# A contact sheet: each of a card's films as a row of frames, on a neutral grey that neither a light nor a dark screen
-# sits on, and nothing else: no titles, labels or times, so a fresh look sees only what the films show.
+# A contact sheet: each of a card’s films as a row of frames, on a mid grey that sets off both light and dark screens,
+# and nothing else: no titles, labels or times, so a fresh look sees only what the films show. Frames are picked by
+# number at the film's average frame rate, so --from and --to are close, not exact, on a film whose rate varies.
 SHEET_GAP, SHEET_BG = 8, '0x8E8E93'
 
 
