@@ -2455,29 +2455,47 @@ async function check() {
   });
   // Cards and Work link to each other: a card names the piece of work it unblocks, with where it stands, and takes the
   // reviewer to its row; the row names each decision it waits on, with where it stands, and takes them to the card. Both
-  // follow answers and live records; a card whose work isn't on Work names none.
+  // follow answers and live records; a card whose work isn't on Work names none. Titles carry a word wider than the
+  // screen, which every link shows whole; the tab changes as its own tab would, so Back returns; and a link reaches a row
+  // Work leaves out while older finished work is folded away.
   await flow('v-links', 'all', FRESH_SEED, async (p, at, serve) => {
     const a = cards.find(c => pickable(c) && !c.approval && c.choices.length) || cards.find(c => pickable(c) && !c.approval), b = cards.find(c => c !== a && pickable(c));
     if (!a || !b) { skipped.add('two cards to link to work'); return; }
     const day = n => new Date(Date.now() - n * 864e5).toISOString();
-    const piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: day(0.1), who: { kind: 'main', name: 'main' }, ...more });
+    const piece = (id, status, more) => ({ id, title: 'Piece ' + id + ' FilmTheNewListAnimationOnAPhoneWithEveryOptionAtRealSpeed', status, updated: day(0.1), who: { kind: 'main', name: 'main' }, ...more });
+    const aTitle = a.title + ' CardListArrivalAnimationControllerTimingCurveSpringDamping';
+    // Every link on the view shows its words whole: nothing past its own box or the screen's edge.
+    const whole = view => p.evaluate(v => [...document.querySelectorAll('#view-' + v + ' .btn.to')].filter(l => l.checkVisibility()).map(l => {
+      const s = l.querySelector(':scope > span'), q = l.getBoundingClientRect(), b = l.querySelector('b')?.getBoundingClientRect();
+      return { text: l.textContent.trim().slice(0, 40), clip: s.scrollWidth - s.clientWidth, right: Math.round(Math.max(q.right, b ? b.right : 0)), w: innerWidth };
+    }).filter(x => x.clip > 1 || x.right > x.w), view);
     const rec = (work, n) => ({ ...PROGRESS, round: DATA.round.id, updated: new Date(Date.now() + n).toISOString(), seq: (PROGRESS.seq || 0) + n, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} });
-    serve({ ...DATA, cards: DATA.cards.map(c => ({ ...c, work: c.key === a.key ? 'lw' : c.key === b.key ? 'gone' : '' })), progress: rec([piece('lw', 'waiting', { note: 'Waits on your pick' }), piece('lz', 'working')], 0) });
+    serve({ ...DATA, cards: DATA.cards.map(c => ({ ...c, title: c.key === a.key ? aTitle : c.title, work: c.key === a.key ? 'lw' : c.key === b.key ? 'gone' : '' })), progress: rec([piece('lw', 'waiting', { note: 'Waits on your pick' }), piece('lz', 'working')], 0) });
     await p.goto(base + '/?links=1#review'); await p.waitForTimeout(1200);
     const toWork = () => p.evaluate(([ka, kb]) => { const l = document.querySelector('#item-' + CSS.escape(ka) + ' [data-act="to-work"]'), m = document.querySelector('#item-' + CSS.escape(kb) + ' [data-act="to-work"]');
       return { text: l && l.checkVisibility() ? l.textContent.replace(/\s+/g, ' ').trim() : '', href: l ? l.getAttribute('href') : '', glyph: l ? l.querySelector('svg.g')?.dataset.s || '' : '', other: !!m && m.checkVisibility() }; }, [a.key, b.key]);
     const t1 = await toWork();
     expect(/^Unblocks Piece lw\b/.test(t1.text) && /Needs you/.test(t1.text) && t1.glyph === 'waiting' && t1.href === '#work' && !t1.other,
       at('a card names the work it unblocks, with where it stands; a card whose work isn’t on Work names none (' + JSON.stringify(t1) + ')'));
+    const cw = await whole('review');
+    expect(!cw.length && !(await sideways(p)), at('a card’s link shows a long title whole (' + JSON.stringify(cw) + ')'));
+    const h0 = await p.evaluate(() => { window.__linksMark = 1; return history.length; });
     await p.click(`${sel(a)} [data-act="to-work"]`); await p.waitForTimeout(800);
+    const h1 = await p.evaluate(() => history.length);
     const w1 = await p.evaluate(() => { const r = document.querySelector('#view-work .w[data-id="lw"]'), q = r && r.getBoundingClientRect(); return { hash: location.hash, shown: !document.querySelector('#view-work').hidden, focus: document.activeElement?.closest('.w')?.dataset.id || '', inView: !!q && q.top >= 0 && q.top < innerHeight / 2 }; });
     expect(w1.hash === '#work' && w1.shown && w1.focus === 'lw' && w1.inView, at('it takes the reviewer to that row on Work, its title focused (' + JSON.stringify(w1) + ')'));
+    await p.goBack(); await p.waitForTimeout(500);
+    const back1 = await p.evaluate(h => ({ added: h, hash: location.hash, same: window.__linksMark === 1, review: !document.querySelector('#view-review').hidden }), h1 - h0);
+    await p.goForward(); await p.waitForTimeout(500);
+    const fwd1 = await p.evaluate(() => ({ hash: location.hash, work: !document.querySelector('#view-work').hidden }));
+    expect(back1.added === 1 && back1.same && back1.hash === '#review' && back1.review && fwd1.hash === '#work' && fwd1.work, at('Back returns from Work to Review, as a tab change would (' + JSON.stringify([back1, fwd1]) + ')'));
     const toCard = () => p.evaluate(() => Object.fromEntries(['lw', 'lz'].map(id => [id, [...document.querySelectorAll('#view-work .w[data-id="' + id + '"] [data-act="to-card"]')].filter(l => l.checkVisibility())
       .map(l => ({ key: l.dataset.key, text: l.textContent.replace(/\s+/g, ' ').trim(), href: l.getAttribute('href'), glyph: l.querySelector('svg.g')?.dataset.s || '' }))])));
     const r1 = await toCard();
-    expect(r1.lw.length === 1 && r1.lw[0].key === a.key && r1.lw[0].text.includes(a.title) && /^Needs your pick/.test(r1.lw[0].text) && r1.lw[0].glyph === 'open' && r1.lw[0].href === '#item-' + a.key && !r1.lz.length,
+    expect(r1.lw.length === 1 && r1.lw[0].key === a.key && r1.lw[0].text.includes(aTitle) && /^Needs your pick/.test(r1.lw[0].text) && r1.lw[0].glyph === 'open' && r1.lw[0].href === '#item-' + a.key && !r1.lz.length,
       at('the row names the decision it waits on, with where it stands; work no card names has none (' + JSON.stringify(r1) + ')'));
-    expect(!(await sideways(p)), at('the links fit at phone width'));
+    const ww = await whole('work');
+    expect(!ww.length && !(await sideways(p)), at('the links fit at phone width, long titles whole (' + JSON.stringify(ww) + ')'));
     await p.screenshot({ path: join(out, 'v-links-work.png'), fullPage: true });
     await p.click('#view-work .w[data-id="lw"] [data-act="to-card"]'); await p.waitForTimeout(900);
     const c1 = await p.evaluate(k => { const el = document.getElementById('item-' + k), q = el && el.getBoundingClientRect(); return { hash: location.hash, shown: !document.querySelector('#view-review').hidden, focus: document.activeElement?.closest('.dec')?.dataset.item || '', inView: !!q && q.top >= -1 && q.top < innerHeight / 2 }; }, a.key);
@@ -2494,8 +2512,20 @@ async function check() {
     expect(/^Part of Piece lw\b/.test(t2.text) && /In progress/.test(t2.text) && t2.glyph === 'working', at('a live record moves the card’s link on, without a reload (' + JSON.stringify(t2) + ')'));
     await p.evaluate(r => window.__write('progress', 'now', r), rec([piece('lz', 'working')], 2000)); await p.waitForTimeout(700);
     expect(!(await toWork()).text, at('work gone from the record takes the card’s link with it'));
+    // Finished work more than a week old past the first few folds out of sight; a card's link still reaches it.
+    const olds = Array.from({ length: 10 }, (_, i) => piece('old' + i, 'done', { updated: day(10 + i), ended: day(10 + i) }));
+    olds[9] = { ...olds[9], id: 'gone' };
+    await p.evaluate(r => window.__write('progress', 'now', r), rec([piece('lw', 'waiting'), ...olds], 3000)); await p.waitForTimeout(700);
+    await p.evaluate(() => { location.hash = '#review'; }); await p.waitForTimeout(500);
+    const hid = await p.evaluate(() => !document.querySelector('#view-work .w[data-id="gone"]'));
+    await p.click(`${sel(b)} [data-act="to-work"]`); await p.waitForTimeout(900);
+    const w3 = await p.evaluate(() => ({ hash: location.hash, focus: document.activeElement?.closest('.w')?.dataset.id || '' }));
+    expect(hid && w3.hash === '#work' && w3.focus === 'gone', at('a card’s link reaches finished work folded out of sight, its title focused (' + JSON.stringify({ hid, ...w3 }) + ')'));
     await p.setViewportSize({ width: 320, height: 800 }); await p.waitForTimeout(300);
-    expect(!(await sideways(p)), at('the links fit at 320 px'));
+    const w320 = await whole('work');
+    await p.evaluate(() => { location.hash = '#review'; }); await p.waitForTimeout(400);
+    const r320 = await whole('review'), rs = await sideways(p);
+    expect(!w320.length && !r320.length && !rs, at('the links fit at 320 px, long titles whole (' + JSON.stringify([w320, r320]) + ')'));
   });
   // A fresh round: the bar's words from nothing to send to sent (C5, S2, S7), Decide later (V1 to V3), a withdrawal
   // (S9), and what the page says when it can't save or stops hearing about changes (A3, A7).
