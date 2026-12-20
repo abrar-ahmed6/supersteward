@@ -397,6 +397,16 @@
     const d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60), r = m % 60;
     return d ? d + 'd' + (h ? NB + h + 'h' : '') : h + 'h' + (r ? NB + r + 'm' : '');
   };
+  // The same figures heard in full words, where a screen reader would read "182k" as "182 k" and "2h" as "2 h": "182
+  // thousand", "1.2 million", "2 hours 15 minutes", "30 seconds". Shown short, heard whole (spoken).
+  const tokWords = n => (n >= 999500 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + ' million' : n >= 1e3 ? Math.round(n / 1e3) + ' thousand' : String(Math.round(n)));
+  const minWords = m => {
+    m = Math.max(0, m); if (m > 0 && m < 1) return plural(Math.round(m * 60), 'second');
+    m = Math.round(m); if (m < 60) return plural(m, 'minute');
+    const d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60), r = m % 60;
+    return d ? plural(d, 'day') + (h ? ' ' + plural(h, 'hour') : '') : plural(h, 'hour') + (r ? ' ' + plural(r, 'minute') : '');
+  };
+  const spoken = (shown, heard) => '<span aria-hidden="true">' + esc(shown) + '</span><span class="vh">' + esc(heard) + '</span>';
   const when = v => { const t = Date.parse(v || ''); return isNaN(t) ? null : t; };
   // A moment as its date and time, in the reviewer's own format ("Dec 17, 1:18 AM"); the year only when it isn't this one.
   const dateAt = t => { const d = new Date(t), yr = d.getFullYear() !== new Date().getFullYear(); return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(yr ? { year: 'numeric' } : {}) }) + ', ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); };
@@ -3496,7 +3506,9 @@
   const wRow = (cls, icon, label, html, tone) => '<div class="w-row ' + cls + '"' + (tone ? ' data-tone="' + tone + '"' : '') + '>' + (cls === 'w-note' ? '<p class="w-lbl band">' + ic(icon) + '<span>' + label + '</span></p><div class="md">' + html + '</div>'
     : ic(icon) + '<div class="w-c"><p class="w-lbl">' + label + '</p><div class="md">' + html + '</div></div>') + '</div>';
   // Lines added and removed: two columns of tabular figures, each right-aligned; a zero is grey.
-  const addDel = (a, d) => '<span class="add' + (a ? '' : ' z') + '">+' + (a ?? '·') + '</span><span class="del' + (d ? '' : ' z') + '">−' + (d ?? '·') + '</span>';
+  // Heard in words after what leads them ("3 files, 148 lines added, 22 removed"); a count not known is said so.
+  const addDel = (a, d) => '<span class="add' + (a ? '' : ' z') + '"><span aria-hidden="true">+' + (a ?? '·') + '</span><span class="vh">, ' + (a ?? 'not known how many') + (a === 1 ? ' line' : ' lines') + ' added</span></span>'
+    + '<span class="del' + (d ? '' : ' z') + '"><span aria-hidden="true">−' + (d ?? '·') + '</span><span class="vh">, ' + (d ?? 'not known how many') + ' removed</span></span>';
   // How a changed file changed: its letter in its own column (as code review tools show it), its word heard and on hover;
   // a renamed file says where it came from. Data from before statuses were read has none, unless git called it gone.
   const FILE_KINDS = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R' };
@@ -3568,7 +3580,7 @@
     if (!['working', 'review'].includes(x.status) || !Object.hasOwn(PHASE, x.phase)) return '';
     const t = when(x.since), m = t !== null && Date.now() >= t ? (Date.now() - t) / 60e3 : null;
     const step = typeof x.step === 'string' && x.step.trim() ? ' · ' + mdLine(x.step.trim()) : '';
-    return '<p class="w-now" data-tone="info">' + ic('gauge') + '<span>' + esc(PHASE[x.phase]) + (m !== null ? ' for ' + fmtMin(m) : '') + step + '</span></p>';
+    return '<p class="w-now" data-tone="info">' + ic('gauge') + '<span>' + esc(PHASE[x.phase]) + (m !== null ? ' for ' + spoken(fmtMin(m), minWords(m)) : '') + step + '</span></p>';
   };
   // How far it has got, from the record's real counts only, with what they count: a still bar, done and failed apart,
   // heard as a progress bar with its values. Counts that can't be true (more done than there are) are no counts.
@@ -3662,11 +3674,11 @@
     const ev = x.evidence && typeof x.evidence === 'object' ? EVIDENCE[x.evidence.state] : null;
     if (ev) props.push([ev[0], 'Evidence', esc(ev[1]) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : ''), ev[2]]);
     if (fd && num(fd.found)) props.push(['scan', 'Review', esc(fd.found + ' found, ' + fixed + ' fixed'), open > 0 ? 'warn' : '']);
-    if (tok) props.push(['coins', 'Tokens', esc(fmtTok(tok)) + lvHtml(tokLv), tokLv ? (tokLv[0] === 'very' ? 'bad' : 'warn') : '']);
+    if (tok) props.push(['coins', 'Tokens', spoken(fmtTok(tok), tokWords(tok)) + lvHtml(tokLv), tokLv ? (tokLv[0] === 'very' ? 'bad' : 'warn') : '']);
     // The piece and its helpers together: time and tokens, each only when every one of them has its figure.
     if (kids.length) {
       const all = [x, ...kids], sum = k => (all.every(y => fig(y[k]) !== null) ? all.reduce((a, y) => a + fig(y[k]), 0) : null), m = sum('minutes'), t = sum('tokens');
-      if (m !== null || t !== null) props.push(['layers', 'With helpers', esc([m !== null ? fmtMin(m) : '', t !== null ? fmtTok(t) + ' tokens' : ''].filter(Boolean).join(' · '))]);
+      if (m !== null || t !== null) props.push(['layers', 'With helpers', [m !== null ? spoken(fmtMin(m), minWords(m)) : '', t !== null ? spoken(fmtTok(t) + ' tokens', tokWords(t) + ' tokens') : ''].filter(Boolean).join(' · ')]);
     }
     if (ctx !== null && !over) props.push(['memory', 'Memory', esc(Math.round(ctx) + '% full'), ctx >= 90 ? 'bad' : ctx >= 70 ? 'warn' : '']);
     if (end) props.push(['clock', done ? 'Finished' : 'Dropped', stamp(end, '', whenLong(end), 'end:' + x.id, done ? 'Finished ' : 'Dropped ')]);
@@ -3692,7 +3704,7 @@
       + sw.options.map(o => '<figure>' + mediaBtn('open-work', ' aria-haspopup="dialog" data-opt="' + o.id + '"', 'Open ' + o.id + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(num(o.dur) || 0) + ')' : ''), o.label, o.type === 'video')
         + '<img loading="lazy" decoding="async" src="' + esc(o.type === 'video' ? o.poster : o.src) + '" alt="">'
         + (o.type === 'video' ? '<span class="dur">' + ICON.play + fmtDur(num(o.dur) || 0) + '</span>' : '') + '</button><figcaption class="cap">' + o.label + '</figcaption></figure>').join('') + '</div>' : '';
-    const worked = min ? esc('Worked ' + fmtMin(min)) : '', h = hash(x.id), reopen = over && fin && Date.now() - fin > WEEK;
+    const worked = min ? spoken('Worked ' + fmtMin(min), 'Worked ' + minWords(min)) : '', h = hash(x.id), reopen = over && fin && Date.now() - fin > WEEK;
     return '<li class="w" id="w-' + h + '" data-id="' + esc(x.id) + '" data-status="' + esc(x.status) + '">'
       + '<div class="w-top">' + glyph + '<p class="w-title" id="wt-' + h + '">' + heard + esc(x.title) + mark + '</p>' + (upd ? '<span class="w-age">' + stamp(upd, '', whenShort(upd), 'w:' + x.id, 'Updated ') + '</span>' : '') + '</div>'
       + (reopen ? foldUp('work-close', 'w-' + h, 'wt-' + h, true) : '')
