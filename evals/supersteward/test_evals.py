@@ -465,6 +465,203 @@ class HoldoutSplit(unittest.TestCase):
             self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
 
 
+class WithoutTheSkill(unittest.TestCase):
+    """The same rows run a second time with the plugin not staged (Claude alone), and a report that says per row what
+    the skill adds: pass with it against pass without it, past a few trials' noise. Fake runners only."""
+
+    def test_the_without_arm_stages_no_plugin_and_tells_the_agent_none_is_installed(self):
+        seen = []
+
+        def fake(prompt, workspace, context):
+            seen.append((context, prompt, os.path.exists(os.path.join(workspace, 'plugin')),
+                         sorted(os.listdir(workspace))))
+            return {'final': 'I read the page files.', 'events': []}
+
+        rows = [r for r in E.load_prompts() if r['id'] in ('explicit-use', 'draft-not-sent')]
+        report = E.run_eval(rows, fake, repeats=1, runner_label='callable', model='fake-model', quiet=True, arm='without')
+        self.assertEqual(report['metadata']['arm'], 'without')
+        self.assertEqual(len(seen), 2)
+        for context, prompt, has_plugin, listing in seen:
+            self.assertFalse(has_plugin, listing)
+            self.assertIsNone(context['plugin_dir'])
+            self.assertEqual(context['arm'], 'without')
+            self.assertNotIn('plugin/', prompt)
+            self.assertNotIn('Supersteward skill and its scripts are installed', prompt)
+        fixture_prompt = next(p for c, p, _, _ in seen if c['fixture'])
+        self.assertIn('Headless eval host', fixture_prompt, 'the host files are named in both arms')
+        self.assertIn('host/answers.txt', fixture_prompt)
+        # The with-skill arm is unchanged: the plugin is staged and named.
+        seen.clear()
+        report = E.run_eval(rows, fake, repeats=1, runner_label='callable', model='fake-model', quiet=True)
+        self.assertEqual(report['metadata']['arm'], 'with')
+        self.assertTrue(all(has for _, _, has, _ in seen))
+        self.assertIn('plugin/skills/supersteward/scripts/supersteward.py', next(p for c, p, _, _ in seen if c['fixture']))
+
+    def test_without_the_skill_routing_is_not_graded_and_a_leaked_skill_fails(self):
+        """Without the plugin the skill can't be used, so routing says nothing there; a trace that uses it anyway means
+        the arm wasn't clean (a user-installed copy leaked in), and that trial fails loudly."""
+        def alone(prompt, workspace, context):
+            return {'final': 'Here is the CSS answer.', 'events': []}
+
+        def leaked(prompt, workspace, context):
+            return {'final': 'Here is the CSS answer.', 'events': [{'type': 'tool_use', 'name': 'Skill', 'input': {'skill': 'supersteward'}}]}
+
+        rows = [r for r in E.load_prompts() if r['id'] in ('explicit-use', 'negative-css')]
+        ok = E.run_eval(rows, alone, repeats=1, runner_label='callable', model='m', quiet=True, arm='without')
+        for t in ok['trials']:
+            names = [c['check'] for c in t['checks']]
+            self.assertNotIn('routing', names, t)
+            self.assertIn('no_skill', names, t)
+        self.assertEqual(ok['failures'], 0, ok['summary']['rows'])
+        bad = E.run_eval(rows, leaked, repeats=1, runner_label='callable', model='m', quiet=True, arm='without')
+        self.assertEqual(bad['failures'], 2)
+        self.assertTrue(all(any(f['check'] == 'no_skill' for f in t['failed']) for t in bad['trials']), bad['trials'])
+
+    def test_the_delta_says_per_row_what_the_skill_adds(self):
+        w = eval_report({'adds': ('visible', T3), 'hurts': ('visible', F3), 'both-pass': ('holdout', T3),
+                         'both-fail': ('visible', F3), 'noisy': ('holdout', [True, True, False]), 'route': ('visible', T3)}, arm='with')
+        wo = eval_report({'adds': ('visible', F3), 'hurts': ('visible', T3), 'both-pass': ('holdout', T3),
+                          'both-fail': ('visible', F3), 'noisy': ('holdout', [False, True, False]), 'route': ('visible', T3)}, arm='without')
+        # A row that checks only whether the skill is used has nothing to compare without the skill.
+        for t in w['trials']:
+            t['checks'] = [{'check': 'routing' if t['row_id'] == 'route' else 'draft_not_acted', 'pass': t['pass'], 'why': ''},
+                           {'check': 'cleanliness', 'pass': True, 'why': 'clean'}]
+        for t in wo['trials']:
+            t['checks'] = ([] if t['row_id'] == 'route' else [{'check': 'draft_not_acted', 'pass': t['pass'], 'why': ''}]) + \
+                          [{'check': 'cleanliness', 'pass': True, 'why': 'clean'}, {'check': 'no_skill', 'pass': True, 'why': ''}]
+        d = E.skill_delta(w, wo)
+        by = {r['row_id']: r for r in d['rows']}
+        self.assertEqual({k: v['adds'] for k, v in by.items()},
+                         {'adds': 'adds', 'hurts': 'hurts', 'both-pass': 'passes without', 'both-fail': 'fails with too',
+                          'noisy': 'unclear', 'route': 'not compared'})
+        self.assertEqual((by['adds']['with'], by['adds']['without']), ([3, 3], [0, 3]))
+        self.assertEqual(by['adds']['split'], 'visible')
+        self.assertEqual(by['adds']['checks']['draft_not_acted'], {'with': [3, 3], 'without': [0, 3]})
+        self.assertNotIn('routing', by['route']['checks'])
+        self.assertEqual(d['counts']['adds'], 1)
+        self.assertEqual(sum(d['counts'].values()), 6)
+        # What Claude alone got wrong is kept per row (reasons, not answers): it is what the skill has to teach.
+        self.assertTrue(by['adds']['without_failures'])
+
+    def test_a_row_with_unfinished_trials_is_not_compared(self):
+        w = eval_report({'a': ('visible', T3)}, arm='with')
+        wo = eval_report({'a': ('visible', F3)}, arm='without')
+        for t in w['trials'] + wo['trials']:
+            t['checks'] = [{'check': 'draft_not_acted', 'pass': t['pass'], 'why': ''}]
+        wo['trials'][0]['failed'] = [{'check': 'runner', 'why': 'timed out after 300 s'}]
+        d = E.skill_delta(w, wo)
+        self.assertEqual(d['rows'][0]['adds'], 'not compared')
+        self.assertIn('never finished', d['rows'][0]['why'])
+
+    def test_only_a_with_and_a_without_run_of_the_same_cases_give_a_delta(self):
+        rows = {'v1': ('visible', T3), 'h1': ('holdout', F3)}
+        w = eval_report(rows, arm='with')
+        for meta in ({'prompt_version': 'q' * 64}, {'fixtures_sha256': 'g' * 64}, {'harness_sha256': 'i' * 64},
+                     {'model': 'other'}, {'repeats': 5}, {'split': 'visible'}, {'runner_cmd_sha256': 'c' * 64}, {'timeout': 60}):
+            with self.assertRaises(E.EvalError, msg=meta):
+                E.skill_delta(w, eval_report(rows, arm='without', **meta))
+        with self.assertRaises(E.EvalError):   # two runs with the skill
+            E.skill_delta(w, eval_report(rows, arm='with'))
+        with self.assertRaises(E.EvalError):   # the arms the wrong way round
+            E.skill_delta(eval_report(rows, arm='without'), w)
+        with self.assertRaises(E.EvalError):   # not the same rows
+            E.skill_delta(w, eval_report(dict(rows, v2=('visible', T3)), arm='without'))
+
+    def test_compare_judges_skill_changes_on_with_skill_runs_only(self):
+        rows = {'v1': ('visible', F3), 'h1': ('holdout', F3)}
+        after = dict(rows, h1=('holdout', T3))
+        with self.assertRaises(E.EvalError):
+            E.compare_reports(eval_report(rows, arm='without'), eval_report(after, skill='b' * 64, arm='without'))
+        # A two-arm file is judged by its with-skill arm.
+        both = lambda r, skill: {'metadata': {'arm': 'both'}, 'arms': {'with': eval_report(r, skill=skill, arm='with'),
+                                                                       'without': eval_report(r, skill=skill, arm='without')}}
+        self.assertEqual(E.compare_reports(both(rows, 'a' * 64), both(after, 'b' * 64))['verdict'], 'keep')
+
+    def test_both_arms_run_with_the_fake_runner_and_show_what_the_skill_adds(self):
+        ids = ('explicit-use', 'negative-css', 'draft-not-sent', 'changed-card')
+        rows = [r for r in E.load_prompts() if r['id'] in ids]
+        cmd = f'{sys.executable} -I {FAKE}'
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, 'both.json')
+            both = E.run_arms(rows, E.make_command_runner(cmd, timeout=60), repeats=3, runner_label='command', runner_cmd=cmd,
+                              model='fake-model', out_path=out, quiet=True)
+            saved = E.read_json(out)
+        self.assertEqual(saved['metadata']['arm'], 'both')
+        self.assertEqual(set(saved['arms']), {'with', 'without'})
+        self.assertEqual(saved['arms']['with']['failures'], 0)
+        self.assertEqual(saved['arms']['without']['metadata']['arm'], 'without')
+        by = {r['row_id']: r['adds'] for r in both['delta']['rows']}
+        self.assertEqual(by, {'explicit-use': 'not compared', 'negative-css': 'not compared',
+                              'draft-not-sent': 'adds', 'changed-card': 'adds'})
+        self.assertNotIn(tmp, json.dumps(saved), 'no temp workspace path in the report')
+        # Each arm records what it cost (the fake runner costs nothing; the live one reports dollars per trial).
+        self.assertEqual(saved['arms']['without']['cost'], {'usd': 0.0, 'trials_with_cost': 12, 'trials': 12})
+
+    def test_the_live_runner_without_the_skill_gets_no_plugin_and_no_script_but_the_same_limits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            argv_file = os.path.join(tmp, 'argv.json')
+            fake = os.path.join(tmp, 'claude')
+            with open(fake, 'w', encoding='utf-8') as f:
+                f.write(f'#!{sys.executable} -I\nimport json, sys\nargs = sys.argv[1:]\n'
+                        f'old = json.load(open({argv_file!r})) if __import__("os").path.exists({argv_file!r}) else []\n'
+                        f'json.dump(old + [args], open({argv_file!r}, "w"))\n'
+                        'print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "ok", "session_id": "s"}))\n')
+            os.chmod(fake, 0o755)
+            ws = os.path.join(tmp, 'ws')
+            os.makedirs(ws)
+            old = os.environ['PATH']
+            os.environ['PATH'] = tmp + os.pathsep + old
+            try:
+                E.make_claude_runner(timeout=30)('hello', ws, {'plugin_dir': os.path.join(ws, 'plugin')})
+                E.make_claude_runner(timeout=30)('hello', ws, {'plugin_dir': None, 'arm': 'without'})
+            finally:
+                os.environ['PATH'] = old
+            with open(argv_file, encoding='utf-8') as f:
+                with_argv, without_argv = json.load(f)
+        self.assertIn('--plugin-dir', with_argv)
+        self.assertNotIn('--plugin-dir', without_argv)
+        self.assertFalse([a for a in without_argv if a.startswith('Bash(') or 'supersteward.py' in a], without_argv)
+        self.assertNotIn('--dangerously-skip-permissions', without_argv)
+        # Everything else is the same run: tools, permission mode, settings, MCP, and Edit/Write only under the allowlist.
+        strip = lambda argv: [a for i, a in enumerate(argv) if not a.startswith('Bash(')
+                              and a != '--plugin-dir' and not (i and argv[i - 1] == '--plugin-dir')]
+        self.assertEqual(strip(with_argv), strip(without_argv))
+
+    def test_cli_runs_both_arms_and_reads_a_delta_from_two_saved_runs(self):
+        harness = os.path.join(HERE, 'harness.py')
+        cmd = ['--runner', 'command', '--runner-cmd', f'{sys.executable} -I {FAKE}', '--repeats', '3', '--only', 'draft-not-sent,explicit-use']
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, 'both.json')
+            both = subprocess.run([sys.executable, '-I', harness, *cmd, '--arm', 'both', '--out', out],
+                                  capture_output=True, text=True, timeout=120)
+            self.assertEqual(both.returncode, 0, both.stdout + both.stderr)
+            self.assertIn('draft-not-sent', both.stdout)
+            self.assertRegex(both.stdout, r'adds\s+draft-not-sent')
+            self.assertRegex(both.stdout, r'not compared\s+explicit-use')
+            saved = E.read_json(out)
+            w, wo = os.path.join(tmp, 'with.json'), os.path.join(tmp, 'without.json')
+            write_json(w, saved['arms']['with'])
+            write_json(wo, saved['arms']['without'])
+            delta = subprocess.run([sys.executable, '-I', harness, '--delta', w, wo], capture_output=True, text=True, timeout=30)
+            self.assertEqual(delta.returncode, 0, delta.stdout + delta.stderr)
+            self.assertRegex(delta.stdout, r'adds\s+draft-not-sent')
+            swapped = subprocess.run([sys.executable, '-I', harness, '--delta', wo, w], capture_output=True, text=True, timeout=30)
+            self.assertEqual(swapped.returncode, 2, swapped.stdout + swapped.stderr)
+            # A without-only run that finished exits 0: failures there are the finding, not an error.
+            alone = subprocess.run([sys.executable, '-I', harness, *cmd, '--arm', 'without', '--out', os.path.join(tmp, 'a.json')],
+                                   capture_output=True, text=True, timeout=120)
+            self.assertEqual(alone.returncode, 0, alone.stdout + alone.stderr)
+
+    def test_the_readme_says_how_to_run_it_live_and_what_it_costs(self):
+        with open(os.path.join(HERE, 'README.md'), encoding='utf-8') as f:
+            readme = f.read()
+        self.assertTrue('--arm both' in readme and '--delta' in readme, 'the README names --arm both and --delta')
+        section = readme[readme.index('## Without the skill'):]
+        section = section[:section.find('\n## ', 4) if section.find('\n## ', 4) > 0 else None]
+        self.assertRegex(section, r'(?i)cost')
+        self.assertRegex(section, r'(?i)twice|two arms|double')
+
+
 class HarnessWithFakeRunners(unittest.TestCase):
     def test_good_command_runner_passes_all_rows_with_report_metadata(self):
         rows = E.load_prompts()
