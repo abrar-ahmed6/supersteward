@@ -2414,7 +2414,7 @@ async function check() {
       const row = document.querySelector('#view-work .w[data-id="r"]'), d = row && row.querySelector(':scope > details.more .more-body details.raw'), pre = d && d.querySelector('pre');
       const shown = el => { if (!el) return ''; const c = el.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return c.textContent.replace(/\s+/g, ' ').trim(); };
       return { first: row && row.querySelector(':scope > .w-body > :first-child')?.className || '', has: !!d, last: !!d && !d.nextElementSibling, open: !!d && d.open, label: shown(d && d.querySelector('summary')),
-        heard: (d && d.querySelector('summary .vh')?.textContent || '').trim(), text: pre ? pre.textContent : '', wraps: !!pre && pre.scrollWidth <= pre.clientWidth + 1, visible: !!pre && pre.getClientRects().length > 0,
+        heard: (d && d.querySelector('summary .vh')?.textContent || '').trim(), text: pre ? pre.textContent : '', wraps: !!pre && pre.scrollWidth <= pre.clientWidth + 1, visible: !!pre && (pre.checkVisibility ? pre.checkVisibility() : pre.getClientRects().length > 0),
         copy: !!d && !!d.querySelector('[data-act="copy-raw"]'), bare: !!document.querySelector('#view-work .w[data-id="bare"] details.raw'), bareLine: !!document.querySelector('#view-work .w[data-id="bare"] > .w-time') };
     });
     let g = await look();
@@ -2523,7 +2523,7 @@ async function check() {
     const work = [{ id: 'f', title: 'Piece f', status: 'working', updated: ago(1), minutes: 135, tokens: 182000, phase: 'checking', since: ago(12),
       git: { branch: 'feat/f', exists: true, changes: { files: 1, added: 148, removed: 22, list: [{ path: 'src/a.ts', added: 148, removed: 22, status: 'modified' }] } } },
       { id: 'g', title: 'Piece g', status: 'working', updated: ago(1), minutes: 0.5, tokens: 1234567, who: { kind: 'main', name: 'main' } },
-      { id: 'h', title: 'Piece h', status: 'working', updated: ago(1), minutes: 61 }];
+      { id: 'h', title: 'Piece h', status: 'working', minutes: 61 }];     // no time it was updated: a plain line, no Details
     serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
     await p.goto(base + '/?fh=1#work'); await p.waitForTimeout(900);
     await p.evaluate(() => document.querySelectorAll('#view-work details').forEach(d => { d.open = true; })); await p.waitForTimeout(200);
