@@ -3086,6 +3086,86 @@ class Costs(Folder):
         for x in (self.dir, 'whole-session-id', '1111-2222'):
             self.assertNotIn(x, kept)
 
+    # --- the prompt cache, read from the same transcripts (part 53)
+    def test_v53_a_transcript_counts_cache_misses_and_names_the_likely_cause_of_the_last(self):
+        """A miss is a call, after a conversation's first, that wrote more to the cache than it read from it. Its likely
+        cause is read off the transcript itself: a compaction since the call before, another model, another speed, another
+        Claude Code version, or a gap longer than the cache lasts (an hour when the conversation writes hour-long entries,
+        else five minutes). With none of those it is not known, never guessed."""
+        t = lambda m, s=0: f'2026-12-18T10:{m:02d}:{s:02d}.000Z'
+        path = self.transcript('agent-a1',
+                               said('s', 'm1', used(w5=10000), at=t(0), version='2.1.400'),
+                               said('s', 'm2', used(read=10000, w5=200), at=t(1), version='2.1.400'),
+                               {'type': 'system', 'subtype': 'compact_boundary', 'timestamp': t(2)},
+                               said('s', 'm3', used(read=3000, w5=8000), at=t(3), version='2.1.400'),
+                               said('s', 'm4', used(read=11000, w5=100), at=t(4), version='2.1.400'),
+                               said('s', 'm5', used(read=3000, w5=9000), at=t(30), version='2.1.400'),
+                               said('s', 'm6', used(read=0, w5=12000), at=t(31), model='claude-sonnet-5-5', version='2.1.400'),
+                               said('s', 'm7', used(read=12000, w5=50), at=t(32), model='claude-sonnet-5-5', version='2.1.400'),
+                               said('s', 'm8', used(read=1000, w5=12000), at=t(33), model='claude-sonnet-5-5', version='2.1.400'))
+        self.ok('cost', self.dir, 'transcript', '--file', path, '--name', 'review')
+        a, = self.agents()
+        self.assertEqual(a['cache'], {'misses': 4, 'causes': {'compacted': 1, 'idle': 1, 'model': 1}, 'lastMiss': {'at': '2026-12-18T10:33+00:00', 'cause': None},
+                                      'lastCall': '2026-12-18T10:33+00:00', 'ttl': 5})
+        r = self.rec()
+        self.assertEqual(r['cache'], {'read': 40000, 'written': 51350, 'input': 0, 'misses': 4, 'causes': {'compacted': 1, 'idle': 1, 'model': 1},
+                                      'lastMiss': {'at': '2026-12-18T10:33+00:00', 'cause': None, 'who': 'review'},
+                                      'agents': 1, 'missing': 0, 'warmUntil': None})
+        out = self.ok('cost', self.dir, 'show')
+        self.assertIn('prompt cache 44% read from it, 4 misses', out)
+
+    def test_v53_the_main_sessions_cache_says_how_long_it_stays_warm(self):
+        """An hour-long cache entry lasts an hour from the last call; the main session's is the one the round leaves warm.
+        A Claude Code upgrade between two calls is named as the likely cause."""
+        path = self.transcript('0123abcd-1111-2222-3333-444455556666',
+                               said('s', 'm1', used(w1=9000), at='2026-12-18T10:00:00.000Z', version='2.1.400'),
+                               said('s', 'm2', used(read=500, w1=9500), at='2026-12-18T10:20:00.000Z', version='2.1.401'))
+        self.ok('cost', self.dir, 'transcript', '--file', path)
+        self.ok('cost', self.dir, 'agent', '--name', 'films', '--tokens', '1000')
+        c = self.rec()['cache']
+        self.assertEqual((c['misses'], c['lastMiss']['cause'], c['lastMiss']['who'], c['warmUntil'], c['agents'], c['missing']),
+                         (1, 'upgrade', 'Main session', '2026-12-18T11:20+00:00', 1, 1))
+
+    def test_v53_a_round_with_no_transcript_has_no_cache_figure_never_0(self):
+        self.ok('cost', self.dir, 'agent', '--name', 'films', '--tokens', '1000')
+        self.assertIsNone(self.rec()['cache'])
+        self.assertNotIn('prompt cache', self.ok('cost', self.dir, 'show'))
+
+    # --- the auto mode server's row, as /status shows it (part 58)
+    def test_v58_the_auto_mode_server_reading_is_kept_for_its_round(self):
+        self.assertIsNone(self.rec()['autoMode'], 'nothing read is nothing shown, never Enabled')
+        for bad in (('--server', 'maybe'), ()):
+            code, out = run('cost', self.dir, 'auto-mode', *bad)
+            self.assertEqual(code, 2, out)
+        self.ok('cost', self.dir, 'auto-mode', '--server', 'disabled', '--at', '2026-12-18T10:00Z')
+        self.assertEqual(self.costs()['rounds'][0]['autoMode'], {'server': 'disabled', 'at': '2026-12-18T10:00Z'})
+        self.assertEqual(self.rec()['autoMode'], {'server': 'disabled', 'at': '2026-12-18T10:00Z'})
+        self.assertIn('auto mode server Disabled', self.ok('cost', self.dir, 'show'))
+        self.ok('cost', self.dir, 'auto-mode', '--server', 'enabled', '--at', '2026-12-18T11:00Z')
+        self.assertEqual(self.rec()['autoMode'], {'server': 'enabled', 'at': '2026-12-18T11:00Z'})
+        self.ok('cost', self.dir, 'auto-mode', '--server', 'off')
+        self.assertEqual(self.rec()['autoMode']['server'], 'off')
+
+    # --- every round logged without being asked (part 5)
+    def test_v5_sync_starts_a_new_rounds_cost_from_when_the_last_answers_came(self):
+        """A round with no time and cost entry gets one from sync or build: its start is when the last round's answers
+        came in, the moment its work began. With no answers recorded before it, its start is unknown, never now."""
+        self.ok('cost', self.dir, 'answered', '--at', '2026-12-18T12:00Z')
+        self.write_round(ROUND['cards'], 'r2')
+        out = self.ok('sync', self.dir)
+        r2 = self.costs()['rounds'][1]
+        self.assertEqual((r2['round'], r2['started'], r2['agents']), ('r2', '2026-12-18T12:00Z', []))
+        self.assertIn('r2', out)
+        self.assertNotIn('no time and cost entry', out)
+        self.ok('sync', self.dir)
+        self.assertEqual(len(self.costs()['rounds']), 2, 'started once')
+        self.write_round(ROUND['cards'], 'r3')
+        out = self.ok('sync', self.dir)
+        r3 = self.costs()['rounds'][2]
+        self.assertNotIn('started', r3)
+        self.assertIn('time to prepare is unknown', out)
+        self.assertIsNone(self.rec(2)['started'])
+
     # --- comparable rounds
     def test_k9_a_round_keeps_how_much_it_held(self):
         self.ok('work', self.dir, 'add', '--id', 'w1', '--title', 'One', '--round', 'r1')
