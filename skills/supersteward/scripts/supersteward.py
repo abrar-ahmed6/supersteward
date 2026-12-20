@@ -819,7 +819,22 @@ def load_round(d, cfg, p, check_media=True):
 
 UPDATE = (('done', 'Done'), ('needs', 'Needs you'), ('next', 'Next'))   # the round's update, in the order the header says it
 UPDATE_MAX = 200                   # characters in one of its sentences
-UPDATE_LINE = 50                   # a sentence and its word on one line of a 390 px phone, about
+UPDATE_PHONE = 360                 # the narrowest common phone: each sentence and its word on one line of it
+# How wide the page's system font draws each letter from space to ~, in thousandths of its size (measured in Chromium
+# on a Mac, whose system font is about as wide as a phone's); others count as a wide letter, beyond Latin as a square.
+EM = dict(zip(map(chr, range(32, 127)), (int(n) / 1000 for n in (
+    '266 295 462 614 614 910 696 281 366 366 456 614 281 456 281 289 614 448 588 611 628 603 621 572 623 621 281 281 614 '
+    '614 614 497 902 658 642 700 711 580 557 731 727 252 523 643 552 858 727 756 620 756 638 622 618 722 658 952 663 640 '
+    '646 366 289 366 614 531 484 536 599 544 599 556 346 594 573 231 231 527 237 855 568 575 595 594 375 499 348 568 526 '
+    '759 509 527 523 366 243 366 614').split())), **{'\u2018': .281, '\u2019': .281, '\u201c': .443, '\u201d': .443,
+                                                    '\u2013': .568, '\u2014': .869, '\u2026': .789})
+
+
+def update_line_px(word, sentence):
+    """About how wide a sentence of the update draws on a phone after its word (in the ink, at 600), in CSS pixels at
+    15 px, with 3% to spare for another phone's font."""
+    em = lambda t: sum(EM.get(c, .76 if ord(c) < 0x300 else 1.0) for c in t)
+    return 15 * (em(word + ' ') * 1.06 + em(sentence)) * 1.03
 
 
 def parse_update(u, p):
@@ -840,12 +855,14 @@ def parse_update(u, p):
             p.error(f'round.json: "update" "{k}" ' + ('is too long' if len(t) > UPDATE_MAX else 'is empty or not one line') + f'; {how}')
             return None
         out[k] = t
-    # On one phone line each, the update is no taller than the subtitle and the chip row it replaced, so the first
-    # decision starts no lower on a phone (the reason for the quieter header). Longer still builds: it's a warning.
+    # The update's three lines stand where the subtitle's one did: two lines lower for the first decision on a phone.
+    # A sentence that wraps costs a line more each time; it still builds, with a warning.
+    room = UPDATE_PHONE - 32       # the page's 16 px gutters on a phone
     for k, word in UPDATE:
-        if len(word) + 1 + len(out[k]) > UPDATE_LINE:
-            p.warn(f'round.json: "update" "{k}" is {len(out[k])} characters, more than a line on a phone with "{word}" '
-                   f'before it (about {UPDATE_LINE - len(word) - 1}); a longer one pushes the first decision down a phone screen')
+        wide = update_line_px(word, out[k])
+        if wide > room:
+            p.warn(f'round.json: "update" "{k}" is wider than one line of a {UPDATE_PHONE} px phone with "{word}" before it '
+                   f'(about {round(wide / room * 100)}% of the line): it wraps, and pushes the first decision down a line; say it shorter')
     return out
 
 
