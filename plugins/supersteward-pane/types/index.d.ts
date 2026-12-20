@@ -1,7 +1,9 @@
 // The record supersteward.py writes to out/pane.json at each build and sync, and what the pane keeps of it.
-// test_supersteward.py checks that PaneRecord names exactly the fields sync writes.
+// test_supersteward.py checks that PaneRecord, PaneCost, PaneDecision and PaneWork name exactly the fields sync writes.
 
-export type PaneDecisionState = 'open' | 'sent' | 'chat' | 'settled' | 'later' | 'withdrawn' | 'conflict'
+// Where each answer stands as Claude has read it. open: no answer read yet (one the reviewer sent may still be
+// unread); changed: the card on the page changed since the answer, so it asks the reviewer again, as the page does.
+export type PaneDecisionState = 'open' | 'sent' | 'chat' | 'settled' | 'later' | 'withdrawn' | 'conflict' | 'changed'
 
 export type PaneDecision = { id: string; title: string; state: PaneDecisionState; outcome: string }
 
@@ -16,7 +18,9 @@ export type PaneCost = {
   agentMinutes: number | null
   usd: number | null
   listUsd: number | null
+  // This week's limit while its week lasts, and when it resets (an ISO time, or null when unknown).
   weekly: number | null
+  weeklyResets: string | null
 }
 
 export type PaneRecord = {
@@ -24,6 +28,8 @@ export type PaneRecord = {
   updated: string
   round: { id: string; title: string }
   url: string | null
+  // Whether this round is on the review page: before it is published, no decision is listed.
+  published: boolean
   decisions: PaneDecision[]
   work: PaneWork[]
   cost: PaneCost

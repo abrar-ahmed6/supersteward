@@ -92,7 +92,7 @@ test('the pane shows decisions, work, cost and the page link, on every surface',
       'An answer you sent from the page shows here once Claude has read it.',
     )
     expect(await ui.find({ type: 'Text', text: /Not sent/ })).toBeUndefined()
-    expect((await ui.find({ type: 'Text', text: /Claude replied/ }))?.text).toBe('✓ Claude replied · Picked: Warm')
+    expect((await ui.find({ type: 'Text', text: /^✓/ }))?.text).toBe('✓ Claude replied · Picked: Warm')
     expect((await ui.find({ type: 'Text', text: /Sent to Claude/ }))?.text).toBe('◕ Sent to Claude · None of these')
     expect((await ui.find({ type: 'Text', text: /^○/ }))?.text).toBe('○ No answer read yet')
     expect((await ui.find({ type: 'Text', text: /^◐/ }))?.text).toBe(

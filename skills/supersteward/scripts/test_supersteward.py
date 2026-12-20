@@ -1865,8 +1865,12 @@ class Pane(Folder):
         a, b = ROUND['cards'][0], ROUND['cards'][1]
         self.write_round([dict(a, choices=[*a['choices'], {'id': 'z', 'label': 'Z'}]), dict(b, title='Card B, asked again'), ROUND['cards'][2]])
         self.publish()
-        self.assertEqual([(x['id'], x['state'], x['outcome']) for x in self.pane()['decisions']],
-                         [('a', 'changed', 'Picked: X'), ('b', 'changed', 'Decide later')])
+        self.assertEqual([(x['id'], x['title'], x['state'], x['outcome']) for x in self.pane()['decisions']],
+                         [('a', 'Card A', 'changed', 'Picked: X'), ('b', 'Card B, asked again', 'changed', 'Decide later')])
+        # A change in round.json not published yet is on no page: the page still shows the card the answer was given for.
+        self.write_round([dict(ROUND['cards'][0], title='Card A, unpublished'), *ROUND['cards'][1:]])
+        self.assertEqual([(x['id'], x['title'], x['state']) for x in self.pane()['decisions']],
+                         [('a', 'Card A', 'changed'), ('b', 'Card B, asked again', 'changed')])
 
     def test_sent_settled_later_and_chat_are_told_apart_and_no_note_is_copied(self):
         self.publish()
@@ -1925,6 +1929,7 @@ class Pane(Folder):
 
     def test_a_home_folder_in_a_card_title_stops_sync_before_anything_is_written(self):
         self.write_round([dict(ROUND['cards'][0], title='See /Users/alice/notes'), *ROUND['cards'][1:]])
+        self.publish()
         code, out = run('sync', self.dir)
         self.assertNotEqual(code, 0, out)
         self.assertFalse(os.path.exists(os.path.join(self.dir, 'out', 'pane.json')))

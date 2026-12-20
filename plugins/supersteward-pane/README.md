@@ -4,9 +4,9 @@ An optional, read-only pane beside the chat in Claude Code: a glance at your Sup
 
 It shows:
 
-- **Decisions**: this round's cards, each with where your answer stands (Not sent yet, Sent to Claude, Accepted in chat, Claude replied, Left for later, Withdrawn, or Two answers) and what you decided ("Picked: Warm", "None of these"). Never your notes' words.
+- **Decisions**: this round's cards on the review page, each with where your answer stands as Claude has read it (No answer read yet, Sent to Claude, Accepted in chat, Claude replied, Left for later, Withdrawn, Two answers, or Changed since you answered when Claude changed the card after you answered it) and what you decided ("Picked: Warm", "None of these"). Never your notes' words. An answer you have just sent from the page shows here once Claude has read it: until then its card says **No answer read yet**, not that you didn't send it.
 - **Work**: each piece of work with its status (Needs you, Stuck, In progress, Being checked, Done), what needs you first.
-- **Time and cost** for the round: agent tokens, agent time, money, the list price and this week's limit. A figure nobody recorded says **Not recorded**, never 0.
+- **Time and cost** for the round: agent tokens, agent time, money, the list price and this week's limit. A figure nobody recorded says **Not recorded**, never 0, and the weekly limit says **Not read since it reset** once its week is over.
 - **Open the review page ↗**, a link to the page itself, once it is published.
 
 The pane only shows. To answer, open the review page: answers go through the page alone, exactly as before. The pane has no buttons or fields, writes no file, runs no program, reaches no network and sends nothing to Claude.
@@ -21,10 +21,10 @@ Each time Claude builds or syncs your page (`supersteward.py build` or `sync`), 
 
 Installing a plugin changes your Claude Code settings (it adds the plugin to the plugins you've turned on), so it's your choice; Supersteward never installs it for you.
 
-In Claude Code in a terminal (version 2.1.339 or later):
+In Claude Code in a terminal (up to date: type `claude update` in your terminal first):
 
 1. Type `/plugin marketplace add abrar-ahmed6/supersteward` and press Enter. If you already installed Supersteward from there, it is added already: go on.
-2. Type `/plugin install supersteward-pane@supersteward` and press Enter. This installs it for you in every project on this computer (user scope), with no further question. To choose another scope first, type `/plugin install supersteward-pane` instead, read its details, and pick a scope.
+2. Type `/plugin install supersteward-pane@supersteward` and press Enter. This installs it for you in every project on this computer (user scope). To choose another scope first, type `/plugin install supersteward-pane` instead, read its details, and pick a scope. If it asks for the **Supersteward folder**, leave `supersteward` as it is, unless your Supersteward folder has another name: then type that name.
 3. Type `/supersteward-pane` and press Enter. The pane opens beside the chat (in a wide terminal) or above the prompt.
 
 The pane's one setting, the **Supersteward folder**, is `supersteward` (the folder Supersteward uses in your project). If yours is another, type `/config`, find **Supersteward folder** and type it there.
