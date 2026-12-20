@@ -2572,11 +2572,11 @@ async function check() {
   const oneRow = (g, ids) => { const [s1 = []] = g.grps;
     return g.grps.length === 1 && s1.map(b => b.a).join() === ids && s1.every(b => Math.abs(b.top - s1[0].top) <= 1) && Math.abs(s1[0].ink) <= 1 && s1.every(b => b.whole && b.left >= 0 && b.right <= g.vw); };
   // Not sending the rest of a send cut short: the quiet link inside What's left (the owner, round 8). Opens What's left,
-  // presses it when it is there, and says whether it was.
+  // presses it when it is there, then Don't send in the question it asks (0.7), and says whether it was.
   const dropRest = async P => {
     if (!(await P.locator('#whatgoes').isVisible().catch(() => false)) && await P.locator('#what').isVisible().catch(() => false)) { await P.click('#what'); await P.waitForTimeout(150); }
     const n = await P.locator('#whatgoes [data-act="drop-rest"]:visible').count();
-    if (n) await P.click('#whatgoes [data-act="drop-rest"]');
+    if (n) { await P.click('#whatgoes [data-act="drop-rest"]'); await P.click('#whatgoes [data-act="drop-yes"]', { timeout: 3000 }); }
     return n > 0;
   };
   const dbFlow = async (name, seed, fn, data = null, extra = {}) => {
@@ -3290,7 +3290,7 @@ async function check() {
     await A.evaluate(() => { window.__failReply = false; });
     await A.locator(SEND).click({ timeout: 3000 }); await A.waitForTimeout(2500);
     const r1a = recs().find(r => r.id === sub), dropStill = await B.locator('#whatgoes [data-act="drop-rest"]:visible').count();
-    await B.click('#whatgoes [data-act="drop-rest"]:visible', { timeout: 3000 }); await B.waitForTimeout(2500);
+    await B.click('#whatgoes [data-act="drop-rest"]:visible', { timeout: 3000 }); await B.click('#whatgoes [data-act="drop-yes"]', { timeout: 3000 }); await B.waitForTimeout(2500);
     const t = ((await B.locator('#toast').textContent()) || '').trim(), r1 = recs().find(r => r.id === sub);
     const C = await open('bare=1'), bC = await barText(C), folds = [];
     for (const c of cs) folds.push(await foldWord(C, c));
@@ -5231,9 +5231,13 @@ async function check() {
       at('E2: Tab goes from What’s left into its list, then to Don’t send the rest, then Send (' + order.join(' → ') + ')'));
     await P.keyboard.press('Shift+Tab'); await P.waitForTimeout(100);
     const onLink = await P.evaluate(() => (document.activeElement || {}).dataset?.act);
-    await P.keyboard.press('Enter'); await P.waitForTimeout(1800);
+    // It asks first (0.7), Keep focused; Shift+Tab reaches Don't send, and Enter there does it.
+    const actNow = () => P.evaluate(() => (document.activeElement || {}).dataset?.act);
+    await P.keyboard.press('Enter'); await P.waitForTimeout(250);
+    const onKeep = await actNow(); await P.keyboard.press('Shift+Tab'); await P.waitForTimeout(100);
+    const onYes = await actNow(); await P.keyboard.press('Enter'); await P.waitForTimeout(1800);
     const f = await P.evaluate(() => { const a = document.activeElement; return a && (a.id || a.dataset.act || a.tagName); });
-    expect(onLink === 'drop-rest' && f === 'send', at('E2: Don’t send the rest, done, leaves focus on Send (' + JSON.stringify([onLink, f]) + ')'));
+    expect(onLink === 'drop-rest' && onKeep === 'drop-no' && onYes === 'drop-yes' && f === 'send', at('E2: Don’t send the rest asks first, Keep focused; Don’t send, done, leaves focus on Send (' + JSON.stringify([onLink, onKeep, onYes, f]) + ')'));
   });
   // P2: Show and Retry for a change that didn't save stay in the bar whatever else it says; a retry of the first read
   // that never answers gives way to the next, and the answers load.
@@ -6653,7 +6657,7 @@ async function check() {
     expect(kept.act === 'drop-rest' && kept.now, at('What’s left drawn again keeps focus on Don’t send the rest (' + JSON.stringify(kept) + ')'));
     await P.waitForFunction(() => !document.querySelector('#toast.on'), null, { timeout: 15000 }).catch(() => {});     // the other device's edit has been said
     const L0 = await log(P), n0 = L0.sent.length + L0.replies.length;
-    await P.click('#whatgoes [data-act="drop-rest"]', { timeout: 3000 }); await P.waitForTimeout(1800); await idle(P);
+    await P.click('#whatgoes [data-act="drop-rest"]', { timeout: 3000 }); await P.click('#whatgoes [data-act="drop-yes"]', { timeout: 3000 }); await P.waitForTimeout(1800); await idle(P);
     const r1 = recs().find(r => r.id === sub), L1 = await log(P), l1 = await sendLabel(P), b1 = await barText(P), f = await P.evaluate(() => { const a = document.activeElement; return a && (a.id || a.dataset.act || a.tagName); });
     const t = ((await P.locator('#toast').textContent().catch(() => '')) || '').trim();
     expect(!!r1 && r1.drop && r1.done === 1 && L1.sent.length + L1.replies.length === n0 && l1 !== 'Send the rest' && !/rest hasn’t gone/.test(b1) && f === 'send' && /won’t be sent/.test(t),

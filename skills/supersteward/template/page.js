@@ -1521,7 +1521,9 @@
     if (act === 'clear-all') return off ? undefined : openClear();
     if (act === 'clear-no') return closeClear(true);
     if (act === 'clear-yes') return clearAll();
-    if (act === 'drop-rest') return settleSend('drop');
+    if (act === 'drop-rest') return askDrop(true);
+    if (act === 'drop-no') return askDrop(false);
+    if (act === 'drop-yes') return settleSend('drop');
     if (act === 'bar-there') return settleSend('there');
     if (act === 'bar-load') return loadAgain();
     if (act === 'bar-reload') return location.reload();
@@ -2795,7 +2797,7 @@
   if (whatWatch) whatWatch.observe(whatBox);
   // What goes (S10), and What's left of a send cut short: each card and exactly the lines the message carries for it,
   // from the same builder as the comment, with the real number of parts. Redrawn while open, as answers change.
-  let whatHtml = '';
+  let whatHtml = '', dropAsk = false;
   const whatItems = list => '<ul>' + list.map(([cid, e, now]) => { const c = byId.get(cid); return '<li><a href="#item-' + esc(c ? c.key : cid) + '" data-act="goto" data-key="' + esc(c ? c.key : '') + '">' + esc(e.card.title) + '</a>'
     + linesOf(e).map(l => '<span>' + esc(l) + '</span>').join('') + (now ? '<span class="now">' + esc(now) + '</span>' : '') + '</li>'; }).join('') + '</ul>';
   // What becomes of a card that is left: how it reads now, or why it waits.
@@ -2804,9 +2806,15 @@
     if (whatBox.hidden) return;
     const rec = recovering();
     let html = '';
-    // Under what's left, not sending it: a quiet link, out of the bar's way (the owner, round 8). It posts nothing.
-    if (rec) html = whatItems(rec.left.map(([cid, e]) => [cid, e, nowOf(cid, e)])) + '<p>' + (rec.total - rec.done) + ' of ' + plural(rec.total, 'part') + ' still to go.</p>'
-      + (leases && !sending ? '<p class="drop-rest"><button type="button" data-act="drop-rest">' + (rec.done ? 'Don’t send the rest' : 'Don’t send it') + '</button></p>' : '');
+    // Under what's left, not sending it: a quiet link, out of the bar's way (the owner, round 8). It posts nothing. It
+    // asks first, in place, saying how many parts won't go, the safe choice focused (as Clear all does); only Don't
+    // send writes the drop.
+    if (!rec || !leases || sending) dropAsk = false;
+    const left = rec ? rec.total - rec.done : 0, it = left === 1 ? 'it' : 'them';
+    if (rec) html = whatItems(rec.left.map(([cid, e]) => [cid, e, nowOf(cid, e)])) + '<p>' + left + ' of ' + plural(rec.total, 'part') + ' still to go.</p>'
+      + (!leases || sending ? '' : dropAsk ? '<div class="drop-ask" role="group" aria-labelledby="drop-q"><p id="drop-q">' + (rec.done ? 'Don’t send the rest?' : 'Don’t send it?') + ' ' + plural(left, 'part') + ' won’t go to ' + esc(AGENT) + '.</p>'
+          + '<div class="row"><button type="button" class="btn danger" data-act="drop-yes">Don’t send ' + it + '</button><button type="button" class="btn ghost" data-act="drop-no">Keep ' + it + '</button></div></div>'
+        : '<p class="drop-rest"><button type="button" data-act="drop-rest">' + (rec.done ? 'Don’t send the rest' : 'Don’t send it') + '</button></p>');
     else {
       const list = outgoing().map(k => [itemsById.get(k).id, entryFor(k)]); if (!list.length) return closeWhat();
       const parts = messages(list, nextSub).length;
@@ -2814,15 +2822,17 @@
     }
     if (html === whatHtml) return;
     // Drawn again in place: a link in it that had focus keeps it (E2).
-    const ae = document.activeElement && whatBox.contains(document.activeElement) ? document.activeElement : null, fa = ae && ae.getAttribute('href'), fd = !!ae && ae.dataset.act === 'drop-rest';
+    const ae = document.activeElement && whatBox.contains(document.activeElement) ? document.activeElement : null, fa = ae && ae.getAttribute('href'), fd = !!ae && /^drop-/.test(ae.dataset.act || '') ? ae.dataset.act : '';
     whatHtml = html; whatBox.innerHTML = html;
     if (fa) ($('a[href="' + CSS.escape(fa) + '"]', whatBox) || whatBtn).focus({ preventScroll: true });
-    else if (fd) ($('[data-act="drop-rest"]', whatBox) || whatBtn).focus({ preventScroll: true });      // its card left the list: back to the button
+    else if (fd) ($('[data-act="' + fd + '"]', whatBox) || $('[data-act="drop-rest"]', whatBox) || whatBtn).focus({ preventScroll: true });      // its card left the list: back to the button
   };
+  // Don't send the rest asks first; Keep (or Escape) puts the link back, focused.
+  const askDrop = on => { dropAsk = on; whatHtml = ''; renderWhat(); $('[data-act="' + (on ? 'drop-no' : 'drop-rest') + '"]', whatBox)?.focus({ preventScroll: true }); };
   const openWhat = () => { whatBox.hidden = false; whatBtn.setAttribute('aria-expanded', 'true'); whatHtml = ''; renderWhat(); whatHeight(); };
-  const closeWhat = () => { const had = whatBox.contains(document.activeElement); whatBox.hidden = true; whatBtn.setAttribute('aria-expanded', 'false'); whatHeight(); if (had) (whatBtn.hidden ? sendBtn : whatBtn).focus({ preventScroll: true }); };
+  const closeWhat = () => { dropAsk = false; const had = whatBox.contains(document.activeElement); whatBox.hidden = true; whatBtn.setAttribute('aria-expanded', 'false'); whatHeight(); if (had) (whatBtn.hidden ? sendBtn : whatBtn).focus({ preventScroll: true }); };
   whatBtn.addEventListener('click', () => (whatBox.hidden ? openWhat() : closeWhat()));
-  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !whatBox.hidden) { closeWhat(); whatBtn.focus(); } });
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !whatBox.hidden) { if (dropAsk && whatBox.contains(document.activeElement)) return askDrop(false); closeWhat(); whatBtn.focus(); } });
   // With What goes open, Tab goes from it into its list, then to the bar's actions, then Send, and back the same way
   // (E2), whatever order they sit in.
   document.addEventListener('keydown', ev => {

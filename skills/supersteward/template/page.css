@@ -641,6 +641,12 @@ details.more{margin:8px 0 0}
 .whatgoes .drop-rest > button{display:inline-flex;align-items:center;min-height:32px;white-space:nowrap;margin:0;padding:0;border:0;background:none;color:var(--ink-2);font-size:13px;line-height:18px;font-weight:500;text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:3px}
 @media (hover:hover){.whatgoes .drop-rest > button:hover{color:var(--ink)}}
 @media (pointer:coarse){.whatgoes .drop-rest > button{min-height:44px}}
+/* Asked first, in its place at the panel's foot: how many parts won't go, then Don't send in the danger colour and
+   Keep, the safe choice, focused; the page's own buttons, as Clear all's confirm has them. */
+.whatgoes > .drop-ask{position:sticky;bottom:-12px;margin:8px -16px -12px;padding:4px 16px 12px;background:var(--pop)}
+.drop-ask > p{margin:0;color:var(--ink);font-size:13px;line-height:18px;font-weight:600}
+.drop-ask .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.drop-ask .btn.danger{color:var(--bad)}
 @media (pointer:coarse){.send{height:44px}}
 
 /* ---------- work: a row as Claude lists its tasks: the glyph in its column; the title, how fresh, and everything else
