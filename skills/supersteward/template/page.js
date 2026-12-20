@@ -1050,8 +1050,12 @@
   const bandEdges = () => { if (!navEl) return; const r = navEl.getBoundingClientRect(), w = document.documentElement.clientWidth;
     navEl.style.setProperty('--nav-l', Math.max(0, r.left) + 'px'); navEl.style.setProperty('--nav-r', Math.max(0, w - r.right) + 'px'); };
   addEventListener('scroll', () => { if (!stuckAt) stuckAt = requestAnimationFrame(stick); }, { passive: true });
-  addEventListener('resize', () => { stickTop = null; bandEdges(); stick(); fitStrip(); }, { passive: true });
-  if (typeof ResizeObserver === 'function' && navEl) new ResizeObserver(() => { bandEdges(); fitStrip(); }).observe(navEl);
+  addEventListener('resize', () => { stickTop = null; bandEdges(); stick(); }, { passive: true });
+  if (typeof ResizeObserver === 'function' && navEl) new ResizeObserver(bandEdges).observe(navEl);
+  // The strip takes the room the tabs leave (flex 1 1 0), so its width changes with anything that moves them: the window,
+  // a tab's count growing or going. Watching the strip itself refits it on every one of those; what it shows doesn't
+  // change its width, so a fit never sets off another.
+  if (typeof ResizeObserver === 'function') { const s = document.querySelector('.nav .strip'); if (s) new ResizeObserver(fitStrip).observe(s); }
   bandEdges(); stuckAt = requestAnimationFrame(stick);
   // A redraw that meets data it can't draw leaves what's shown, never the step that called it (a save, a send).
   const safely = fn => { try { fn(); } catch (e) { if (window.console) console.warn('Supersteward: could not draw', e); } };
@@ -3739,9 +3743,10 @@
     if (count('stuck')) out.push(whyLi('bad', gl('stuck') + '<span><b>' + count('stuck') + '</b> stuck</span>', AGENT + ' can’t go on with ' + (count('stuck') === 1 ? 'this task' : 'these tasks') + ' without help. See Work.'));
     if (count('working') + count('review')) out.push('<li data-tone="info">' + gl('working') + '<span><b>' + (count('working') + count('review')) + '</b> in progress</span></li>');
     if (wk !== null) { const html = ic('gauge') + '<span><b>' + Math.round(wk) + '%</b> of this week’s limit</span>'; out.push(wk >= 75 ? whyLi(wk >= 90 ? 'bad' : 'warn', html, (wk >= 90 ? 'Almost all' : 'Most') + ' of this week’s usage limit is used' + (resets ? '; it resets ' + new Date(resets).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '') + '.') : '<li>' + html + '</li>'); }
-    $('#summary').innerHTML = out.join(''); fillStrip();
+    $('#summary').innerHTML = out.join('');
     $('#n-review').textContent = open || '';
     const active = items.filter(x => x.status !== 'done' && x.status !== 'dropped').length; $('#n-work').textContent = active || '';
+    fillStrip();                                    // after the tabs' counts, which set the room it has
   };
   // The live record (supersteward.py sync puts it in db "progress", document "now"); the copy built into the page until then.
   // When the record was last brought up to date: on the header's line, under the title, on every screen.

@@ -4010,7 +4010,8 @@ async function check() {
   });
   // The round's update at the top, in the subtitle's place: three sentences, each after its word (Done, Needs you,
   // Next) in the ink, the sentence in the second ink at 15 px on a 62-character measure, before the chips. What I
-  // heard from you stays a card.
+  // heard from you stays a card: the accepted idea said the update would replace it, but the owner's later design
+  // rounds rebuilt that card's rows and kept it, and that later choice holds until the owner says otherwise.
   await dbFlow('v-update', FRESH_SEED, async ({ open, at }) => {
     for (const vp of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
       const P = await open('', vp.width < 700 ? null : vp), tag = vp.width + ' px';

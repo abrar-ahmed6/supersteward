@@ -819,6 +819,7 @@ def load_round(d, cfg, p, check_media=True):
 
 UPDATE = (('done', 'Done'), ('needs', 'Needs you'), ('next', 'Next'))   # the round's update, in the order the header says it
 UPDATE_MAX = 200                   # characters in one of its sentences
+UPDATE_LINE = 50                   # a sentence and its word on one line of a 390 px phone, about
 
 
 def parse_update(u, p):
@@ -839,6 +840,12 @@ def parse_update(u, p):
             p.error(f'round.json: "update" "{k}" ' + ('is too long' if len(t) > UPDATE_MAX else 'is empty or not one line') + f'; {how}')
             return None
         out[k] = t
+    # On one phone line each, the update is no taller than the subtitle and the chip row it replaced, so the first
+    # decision starts no lower on a phone (the reason for the quieter header). Longer still builds: it's a warning.
+    for k, word in UPDATE:
+        if len(word) + 1 + len(out[k]) > UPDATE_LINE:
+            p.warn(f'round.json: "update" "{k}" is {len(out[k])} characters, more than a line on a phone with "{word}" '
+                   f'before it (about {UPDATE_LINE - len(word) - 1}); a longer one pushes the first decision down a phone screen')
     return out
 
 
