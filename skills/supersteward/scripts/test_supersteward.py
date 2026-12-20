@@ -1916,7 +1916,7 @@ class Pane(Folder):
 class PanePlugin(unittest.TestCase):
     """The pane is its own optional plugin, listed in the marketplace beside Supersteward, and read-only: it reads
     out/pane.json and draws; it never writes a file, runs a program, reaches the network or sends a prompt."""
-    READS = {'fs.read', 'fs.stat', 'clock.every', 'ui.open', 'ui.resolve', 'command.register'}
+    READS = {'fs.read', 'fs.stat', 'clock.every', 'clock.now', 'ui.open', 'ui.resolve', 'command.register'}
 
     def module(self):
         with open(os.path.join(PANE, 'hooks', 'hooks.json'), encoding='utf-8') as f:

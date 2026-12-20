@@ -1,0 +1,23 @@
+{
+  "name": "supersteward-pane",
+  "displayName": "Supersteward pane",
+  "version": "0.7.0",
+  "description": "A read-only pane beside the chat with your Supersteward decisions (sent and settled), the work and the cost, and a link that opens the review page. Answers still go only through the page.",
+  "author": {
+    "name": "abrar-ahmed6",
+    "url": "https://github.com/abrar-ahmed6"
+  },
+  "homepage": "https://github.com/abrar-ahmed6/supersteward",
+  "repository": "https://github.com/abrar-ahmed6/supersteward",
+  "license": "MIT",
+  "keywords": ["supersteward", "pane", "review", "progress", "cost"],
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "folder": {
+      "type": "string",
+      "title": "Supersteward folder",
+      "description": "The project's Supersteward folder, from where you start Claude Code (usually supersteward). The pane reads its out/pane.json and nothing else.",
+      "default": "supersteward"
+    }
+  }
+}
