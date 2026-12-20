@@ -3905,6 +3905,78 @@ class Shown(Folder):
             self.assertNotIn('show', self.read('work.json')['items'][0])
 
 
+class Fresh(Folder):
+    """build builds the page a second time from scratch, in a fresh process writing to a folder of its own, and compares
+    the two byte for byte: a page that comes out different is never written as ready to publish (references/publish.md)."""
+    def setUp(self):
+        super().setUp()
+        if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+            self.skipTest('build checks for ffmpeg')
+
+    def outputs(self):
+        out = os.path.join(self.dir, 'out')
+        got = {}
+        for name in sorted(os.listdir(out)) if os.path.isdir(out) else []:
+            with open(os.path.join(out, name), 'rb') as f:
+                got[name] = f.read()
+        return got
+
+    def test_a_build_is_built_twice_and_the_two_compared(self):
+        before = set(os.listdir(self.dir))
+        code, out = run('build', self.dir)
+        self.assertEqual(code, 0, out)
+        self.assertIn('Built twice from scratch: the same', out)
+        self.assertEqual(sorted(self.outputs()), ['index.html', 'progress.json', 'publish.json'])
+        self.assertEqual(set(os.listdir(self.dir)) - before, {'out'}, 'the second build writes nothing into the folder')
+
+    def test_the_second_build_keeps_the_first_ones_clock(self):
+        import datetime as dt
+        import types
+        fixed = dt.datetime(2020, 2, 3, 4, 5, 6, tzinfo=dt.timezone.utc)
+
+        class Clock(dt.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return fixed if tz is None else fixed.astimezone(tz)
+        fake = types.SimpleNamespace(**{k: getattr(dt, k) for k in dir(dt) if not k.startswith('__')})
+        fake.datetime = Clock
+        with mock.patch.object(H, 'dt', fake):
+            code, out = run('build', self.dir)
+        self.assertEqual(code, 0, out)
+        progress = json.loads(self.outputs()['progress.json'])
+        self.assertTrue(progress['updated'].startswith('2020-02-03'), progress['updated'])
+
+    def test_a_page_that_comes_out_different_stops_before_anything_is_ready_to_publish(self):
+        self.assertEqual(run('build', self.dir)[0], 0)
+        os.remove(os.path.join(self.dir, 'out', 'publish.json'))
+        was = self.outputs()
+        # This process's page differs from the one a fresh process builds: the class of problem a build that hangs on
+        # anything but its inputs (a set's order, a cache, the clock) would make.
+        with mock.patch.object(H, 'round_title_html', lambda title: os.urandom(8).hex()):
+            code, out = run('build', self.dir)
+        self.assertEqual(code, 1, out)
+        self.assertIn('index.html', out)
+        self.assertIn('not ready to publish', out)
+        self.assertEqual(self.outputs(), was, 'nothing written: no publish.json, the last index.html kept')
+
+    def test_an_old_plan_is_taken_away_when_the_page_comes_out_different(self):
+        self.assertEqual(run('build', self.dir)[0], 0)
+        with mock.patch.object(H, 'round_title_html', lambda title: os.urandom(8).hex()):
+            code, out = run('build', self.dir)
+        self.assertEqual(code, 1, out)
+        self.assertNotIn('publish.json', self.outputs(), 'an older plan never reads as this build ready to publish')
+
+    def test_a_second_build_that_cannot_run_stops_the_build(self):
+        bad = os.path.join(self.dir, 'broken.py')
+        with open(bad, 'w', encoding='utf-8') as f:
+            f.write('import sys\nsys.exit(3)\n')
+        with mock.patch.object(H, 'SELF', bad, create=True):
+            code, out = run('build', self.dir)
+        self.assertEqual(code, 2, out)
+        self.assertIn('second build', out)
+        self.assertNotIn('publish.json', self.outputs())
+
+
 class FirstPublish(Folder):
     def test_a_new_page_is_told_to_switch_saving_on(self):
         if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
