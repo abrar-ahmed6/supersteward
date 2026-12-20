@@ -44,6 +44,7 @@
 - **Time and cost on Work.** Work shows every round's time and cost at its end: what moved against the usual, each measure with its recent rounds as a sparkline that breaks at a missing figure, and one line per round; `build` and `sync` start a round nobody started, from when the last answers came in.
 - **The prompt cache.** Work's Time and cost shows the prompt cache from the transcripts the costs read: the share of input read from it, the misses, the likely cause of the last, and whether the main session's cache is still warm.
 - **The auto mode server.** Work's Time and cost shows the auto mode server's reading from /status (new: `supersteward.py cost … auto-mode --server enabled|disabled|off`): Disabled says classifier requests are billed as token usage.
+- **Mark-up on a still.** Full screen, a card's picture has Mark up. Draw on it to show what you mean; Undo mark takes the last mark back. The marks are never saved. They go only with that card's answer when you send: in the comment, where each lies on the picture, and in the send record, as points (`markup`). supersteward.py reads them back and refuses marks that don't add up.
 
 ## Unreleased: the UX round (the owner's notes on rounds 3 and 4)
 
