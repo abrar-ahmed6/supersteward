@@ -770,6 +770,7 @@ details.more{margin:8px 0 0}
 .md > ul.w-pts > li::before{content:"";position:absolute;left:7px;top:9px;width:4px;height:4px;border-radius:50%;background:var(--ink-3)}
 .md > .w-pts > li + li{margin-top:4px}
 .w-sum .md > .w-pts{color:var(--ink-2)}
+.dec .line > .w-pts{color:var(--ink-2)}
 .w-note > .md > ul.w-pts > li::before{background:var(--tone-mark)}
 /* Next (the owner, round 7: lifted, polished, not as white as the card): a tile on a faint cool tint, lit along its top,
    with a shadow all round its edge from the research's raised token (a 1 px perimeter and a 1 px contact shadow) and a

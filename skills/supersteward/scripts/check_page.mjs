@@ -1202,11 +1202,12 @@ async function check() {
     for (const c of cards.filter(c => c.line)) {
       const bold = [...c.line.matchAll(/\*\*(?=\S)([^\n]*?\S)\*\*/g)].map(m => plainMd(m[1])), items = c.line.split('\n').filter(l => /^\s*([-*•]|\d{1,4}[.)])\s+\S/.test(l)).length;
       const got = await p.locator(`${sel(c)} .dec-body > .line`).evaluate(line => {
+        // A run-on paragraph's rows (a lead and its points) are its sentences, not list items Claude wrote (flow card-words).
         // What I heard from you: its count chips aren't Claude's words, and each row stands for a list item whose topic was
         // bold, followed by its words as written (bold inside them included).
         const el = line.cloneNode(true); el.querySelectorAll('.h-sum').forEach(x => x.remove());
         el.querySelectorAll('ul.heard > li').forEach(li => { const t = li.querySelector('.h-t'), d = li.querySelector('.h-d'), n = document.createElement('li'); if (t) { const b = document.createElement('strong'); b.textContent = t.textContent; n.append(b); } if (d) n.append(' ', ...d.childNodes); li.replaceWith(n); });
-        return ({ bold: [...el.querySelectorAll('strong')].map(b => b.textContent), items: el.querySelectorAll('li').length, tags: [...el.querySelectorAll('*')].map(x => x.tagName.toLowerCase()).filter(t => !['p', 'br', 'strong', 'em', 'code', 'a', 'ul', 'ol', 'li', 'blockquote'].includes(t)) }); }).catch(() => null);
+        return ({ bold: [...el.querySelectorAll('strong')].map(b => b.textContent), items: el.querySelectorAll('li:not(.w-pts > li)').length, tags: [...el.querySelectorAll('*')].map(x => x.tagName.toLowerCase()).filter(t => !['p', 'br', 'strong', 'em', 'code', 'a', 'ul', 'ol', 'li', 'blockquote'].includes(t)) }); }).catch(() => null);
       const stem = b => b.replace(/[.:]$/, '');
       expect(!!got && bold.every(b => got.bold.map(stem).includes(stem(b))) && got.items === items && !got.tags.length, at(`card ${c.id}: its line is Claude’s Markdown (${got ? got.bold.length + ' bold, ' + got.items + ' list items' : 'missing'})`));
     }

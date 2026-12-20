@@ -888,7 +888,7 @@
       // It informs; nothing in it is picked or sent (supersteward.py card_history).
       + ((c.earlier || []).length ? '<ul class="earlier" aria-label="Asked before">' + c.earlier.map(e => '<li class="from">' + ic('clock') + '<span><b>' + esc(e.round) + '</b>: ' + esc(e.outcome)
         + (e.note ? ', <span class="said">“' + esc(e.note) + '”</span>' : '') + '</span></li>').join('') + '</ul>' : '')
-      + (c.line ? '<div class="line md">' + md(c.line) + '</div>' : '') + (c.live ? '<p class="live-note">' + mdLine(c.live) + '</p>' : '')
+      + (c.line ? '<div class="line md">' + linePoints(c.line) + '</div>' : '') + (c.live ? '<p class="live-note">' + mdLine(c.live) + '</p>' : '')
       // What changed since the reviewer answered (Claude's change), or on another device just before Send; filled in place.
       + '<div class="changed" role="note" hidden></div><div class="elsewhere" role="note" hidden></div><div class="conflict" role="note" hidden></div>'
       // How easy it is to undo and what the pick rests on come before the options, so they inform the choice (T6).
@@ -3706,7 +3706,7 @@
   const rowsHtml = (lead, rows, tag) => (lead ? '<p class="w-lead">' + mdLine(lead) + '</p>' : '') + '<' + tag + ' class="w-pts">' + rows.map(x => '<li>' + mdLine(x) + '</li>').join('') + '</' + tag + '>';
   const points = t => {
     const s = capital(String(t ?? '').trim());
-    if (!s || /\n/.test(s) || /^\s*(?:[-*•]|\d{1,4}[.)])\s/.test(s)) return md(s);
+    if (!s || /\n/.test(s) || /^\s*(?:(?:[-*•]|\d{1,4}[.)])\s|>)/.test(s)) return md(s);      // a list or a quote Claude wrote keeps its layout
     const [h, back] = hide(s);
     if (/[*`]|~~/.test(h)) return md(s);      // an unclosed mark: never split inside it
     // Steps numbered in the line ("Steps: 1. … 2. …"): only when what leads them is nothing or ends in a colon, they count
@@ -3721,6 +3721,18 @@
     if (parts.length === 1) { const cl = h.split(/;\s+/); if (cl.length >= 3) parts = cl.map((c, i) => { c = i === cl.length - 1 && !ABBR.test(c) && !SHORT_CAP.test(c) && !/(?:^|\s)(?:\p{L}\.){2,}$/u.test(c) ? c.replace(/\.$/, '') : c; return i ? capital(c) : c; }); }
     if (parts.length < 2 || (parts.length === 2 && s.length <= 160)) return md(s);
     return rowsHtml(back(parts[0]), parts.slice(1).map(back), 'ul');
+  };
+  // A card's words, read as Work's are (the owner, on round 10): each paragraph on its own, so a run-on one shows a lead
+  // and its points and a source line under it stays a line. A paragraph written in lines (a list, What I heard) and a
+  // quote keep md()'s layout, the ones next to each other read together, as md() reads them.
+  const linePoints = t => {
+    const out = []; let held = [];
+    const keep = () => { if (held.length) out.push(md(held.join('\n\n'))); held = []; };
+    for (const b of String(t ?? '').replace(/\r\n?/g, '\n').split(/\n[ \t]*\n/).map(x => x.trim()).filter(Boolean)) {
+      if (/\n/.test(b) || b.startsWith('>')) held.push(b); else { keep(); out.push(points(b)); }
+    }
+    keep();
+    return out.join('');
   };
   // A task's own words as rows (the owner, round 4): an icon on the gutter, a small label, then Claude's words.
   // Where it stands is a band (the owner's idea, picked in round 7): its icon and label on one solid strip in its status's
