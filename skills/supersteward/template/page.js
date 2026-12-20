@@ -2341,7 +2341,7 @@
     // name may have changed since, as they may in the signature.
     const here = byId.get(cid); if (k && here && here.sig === e.sig && !sameAsked(k, snapshot(here))) return null;
     if (!st || !k || k.sig !== e.sig || !fitsCard(st, k) || !kindFits(e.kind, st, k) || (e.kind === 'withdrawn' && !e.supersedes.length)) return null;
-    if (e.markup !== undefined && !markupFits(e.markup, k)) return null;
+    if (e.markup !== undefined && (e.kind === 'withdrawn' || !markupFits(e.markup, k))) return null;     // marks go only with an answer
     if (e.hash !== answerHash({ ...st, seen: { sig: e.sig } })) return null;
     const was = isObj(e.was) && typeof e.was.sub === 'string' ? { sub: e.was.sub, kind: str(e.was.kind), state: readState(e.was.state), card: readCard(e.was.card) } : null;
     return { kind: e.kind, rev: e.rev, hash: e.hash, sig: e.sig, supersedes: [...e.supersedes], resolves: e.resolves ? [...e.resolves] : [], state: st, card: k, was, ...(e.markup ? { markup: e.markup } : {}) };
@@ -2538,10 +2538,25 @@
   const stateOf = s => ({ picks: [...s.picks], verdict: s.verdict || '', note: s.note, notes: Object.fromEntries(Object.entries(s.notes || {}).filter(([, t]) => typeof t === 'string' && t.trim())), useNote: noteOk(s), kept: !!s.kept });
   // Marks the reviewer drew on a card's stills in the viewer (Mark up): theirs alone. They stay on this page only while it
   // is open, never saved (not in the db, not on the device) and never copied (the hand-off leaves them out); they go
-  // only with the card's answer, when the reviewer sends (`withMarks`: What goes, and the send), and once that send is
-  // recorded they are gone from the picture. card key -> Map(option id -> [mark, …]); a mark, its points [x, y, x, y, …]
-  // in whole thousandths of the picture's width and height, so it means the same at any size or zoom.
-  const drawn = new Map();
+  // only with the card's answer, never a withdrawal, when the reviewer sends (`withMarks`: What goes, and the send), and
+  // leave the picture only once the part that holds them is confirmed (settleMarks): a send that never went, or that the
+  // reviewer chose not to send, leaves them for the next. card key -> Map(option id -> [mark, …]); a mark, its points
+  // [x, y, x, y, …] in whole thousandths of the picture's width and height, so it means the same at any size or zoom.
+  const drawn = new Map(), marksOut = new Map();     // marksOut: send id -> [[card key, option id, mark], …] it holds
+  const settleMarks = () => {
+    if (!marksOut.size) return;
+    let gone = 0;
+    for (const [sub, xs] of marksOut) {
+      const f = fam.get(sub); if (!f || !f.rec) continue;
+      const left = xs.filter(([key, opt, x]) => {
+        const c = itemsById.get(key); if (!c || !confirmed(f, f.rec.where[c.id])) return true;
+        const m = drawn.get(key), ys = m && m.get(opt); if (ys && ys.includes(x)) { m.set(opt, ys.filter(y => y !== x)); gone++; }
+        return false;
+      });
+      if (!left.length || f.drop) marksOut.delete(sub); else marksOut.set(sub, left);
+    }
+    if (gone && cur) renderMarks();
+  };
   const marksOn = (key, opt) => (drawn.get(key) && drawn.get(key).get(opt)) || [];
   const markupOf = key => {
     const c = itemsById.get(key), m = drawn.get(key); if (!c || !m) return null;
@@ -2553,7 +2568,7 @@
     const e = { kind: kind || goesAs(key), rev: s.rev || 0, hash: answerHash(s), sig: (s.seen && s.seen.sig) || '', supersedes: hs.map(x => x.sub).sort(), state: stateOf(s), card: snapshot(c) };
     if (split(hs) && resolvesAll(s, hs)) e.resolves = [...s.resolves].sort();
     if (h && h.state) e.was = { sub: h.sub, kind: h.kind, state: h.state, ...(h.card ? { card: h.card } : {}) };
-    const m = withMarks && markupOf(key); if (m) e.markup = m;
+    const m = withMarks && e.kind !== 'withdrawn' && markupOf(key); if (m) e.markup = m;
     return e;
   };
   const checkSend = async () => { canSend = await toAgent.can(); if (linked) leases = store.leases(ROUND.id); renderBar(); syncAllTools(); };
@@ -2697,6 +2712,7 @@
   // it (E16, E17). What Send did, and a change that didn't save, is also said to screen readers from a status outside
   // the bar (WCAG 4.1.3), kept long enough to be heard; the counts as you answer are not.
   const renderBar = () => {
+    settleMarks();     // marks whose part is confirmed leave the picture, whichever tab confirmed it
     if (sendErrorFor) { const f = fam.get(sendErrorFor); if (!f || !f.rec || f.drop || firstLeft(f) < 0) { sendError = ''; sendErrorFor = ''; } }
     const keys = outgoing(), n = keys.length, ready_ = readyText(tally(keys)), rec = recovering(), avail = canSend === 'available' && leases;
     const held = DATA.cards.map(c => heldOf(c.key)).filter(Boolean), nConf = held.filter(x => x === 'conflict').length, nChg = held.length - nConf;
@@ -3113,7 +3129,8 @@
       }
       if (recovering()) return;
       const go = keys.filter(k => goesAs(k)); if (!go.length) return;
-      const list = go.map(k => [itemsById.get(k).id, entryFor(k, '', true)]), took = go.flatMap(k => [...(drawn.get(k) || new Map()).values()].flat());
+      const list = go.map(k => [itemsById.get(k).id, entryFor(k, '', true)]);
+      const took = list.filter(([, e]) => e.markup).flatMap(([cid, e]) => { const key = byId.get(cid).key; return Object.keys(e.markup).flatMap(opt => marksOn(key, opt).map(x => [key, opt, x])); });
       const sub = nextSub, visit = newVisit(); nextSub = newSub();
       let parts;
       try { parts = messages(list, sub); } catch (e) { return halt('That didn’t send: the message couldn’t be put together. Try again.'); }
@@ -3121,9 +3138,7 @@
       try { await within(store.put(PRE + sub, body), 8000); }
       catch (e) { return halt('Couldn’t record this send, so nothing was sent. Try again.'); }     // landing late, it never starts: it holds nothing
       if (!readSend(sub, body)) return halt('That didn’t send: an answer doesn’t fit its card any more. Open it and answer again.');
-      // The marks it holds are in the send now: gone from the picture (any drawn since the press stay for the next).
-      for (const m of drawn.values()) for (const [opt, xs] of m) m.set(opt, xs.filter(x => !took.includes(x)));
-      if (cur) renderMarks();
+      if (took.length) marksOut.set(sub, took);     // they leave the picture once their part is confirmed (settleMarks)
       takeDoc(PRE + sub, body);
       await postFrom(sub, { visit });
     } catch (e) { oddStop(e); }
@@ -3234,11 +3249,21 @@
   // drag on the picture draws a mark, in the reviewer's colour, over the picture at any zoom (two fingers still zoom);
   // Undo mark takes the last back. It starts unpressed each time the viewer opens, so a swipe steps as before.
   const canMark = () => !!cur && !cur.c.showWork && mediaEl?.tagName === 'IMG' && !viewOnly && canWrite && !behind.has(cur.c.key);
+  // While marking, the hint says where the marks will go: with the answer about to go, once the card is answered, or
+  // (an answer already sent, or only cleared) only with a changed answer.
+  const markHint = () => {
+    const k = cur.c.key, g = goesAs(k);
+    return 'Draw on the picture. ' + (g && g !== 'withdrawn' ? 'Your marks go with this card’s answer when you send, and aren’t saved before.'
+      : !kindOf(cur.c, get(k)) ? 'Your marks go with this card’s answer once you answer it and send, and aren’t saved before.'
+      : 'This card has nothing new to send: your marks go only once its answer changes and you send. They aren’t saved.');
+  };
   const syncMarking = () => {
-    const ok = canMark(); if (!ok) { marking = false; pen = null; }
+    const ok = canMark(), had = document.activeElement; if (!ok) { marking = false; pen = null; }
     markBtn.hidden = !ok; markBtn.setAttribute('aria-pressed', marking); stage.classList.toggle('marking', marking);
     unmarkBtn.hidden = !ok || !marksOn(cur.c.key, cur.opt).length;
-    lbHint.innerHTML = marking ? 'Draw on the picture. Your marks go with this card’s answer when you send, and aren’t saved before.' : hintHtml;
+    lbHint.innerHTML = marking ? markHint() : hintHtml;
+    // A button that goes while it has focus (stepping to a film, or to a still without marks) hands it on in the viewer.
+    if ((had === markBtn || had === unmarkBtn) && had.hidden) (!markBtn.hidden ? markBtn : [lbNote, lbPick, playBtn].find(b => !b.hidden && b.getClientRects().length) || $('#lb-close')).focus();
   };
   const markPts = x => { const p = []; for (let i = 0; i < x.length; i += 2) p.push(x[i] + ',' + x[i + 1]); if (p.length === 1) p.push(p[0]); return p.join(' '); };
   const strokeSvg = x => '<g data-stroke><polyline class="halo" points="' + markPts(x) + '"/><polyline points="' + markPts(x) + '"/></g>';
@@ -3278,7 +3303,6 @@
     if (!cur) return; const m = drawn.get(cur.c.key), xs = m && m.get(cur.opt); if (!xs || !xs.length) return;
     m.set(cur.opt, xs.slice(0, -1)); renderMarks();
     say(xs.length > 1 ? plural(xs.length - 1, 'mark') + ' left on this picture.' : 'No marks left on this picture.');
-    if (unmarkBtn.hidden) markBtn.focus();
   });
   const media = c => c.options.filter(o => o.type !== 'text');
   const show = () => {

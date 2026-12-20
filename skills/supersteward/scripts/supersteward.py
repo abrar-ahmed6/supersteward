@@ -2204,8 +2204,10 @@ def markup_problem(m, card):
 
 
 def mark_place(x):
-    """Where one mark is on its picture, in words: "at 20–60% across and 25–50% down" (a dot: "at 10% across and 70% down")."""
-    span = lambda v: f'{round(min(v) / 10)}' + ('' if round(min(v) / 10) == round(max(v) / 10) else f'–{round(max(v) / 10)}')
+    """Where one mark is on its picture, in words: "at 20–60% across and 25–50% down" (a dot: "at 10% across and 70% down").
+    Halves round up, as the page's words do (205 thousandths is 21%)."""
+    pc = lambda n: (n + 5) // 10
+    span = lambda v: f'{pc(min(v))}' + ('' if pc(min(v)) == pc(max(v)) else f'–{pc(max(v))}')
     return f'at {span(x[0::2])}% across and {span(x[1::2])}% down'
 
 
@@ -2256,7 +2258,8 @@ def read_entry(e, v, sub='', published=None):
     h = state_hash(e['state'], sig)
     if v == 3 and e['hash'] != h:
         return 'its hash is not the answer it holds'
-    why = fit_problem(card, st) or kind_problem(kind, card, st, sup) or ('markup' in e and markup_problem(e['markup'], card))
+    why = fit_problem(card, st) or kind_problem(kind, card, st, sup) or ('markup' in e and (
+        'a withdrawal carries no marks' if kind == 'withdrawn' else markup_problem(e['markup'], card)))
     if why:
         return why
     out = {'kind': kind, 'rev': e['rev'], 'hash': h, 'sig': sig, 'supersedes': list(dict.fromkeys(sup)), 'state': whole(st), 'card': whole(card)}
@@ -2898,7 +2901,7 @@ def archived_entry(e):
     if isinstance(r, dict) and isinstance(r.get('ok'), bool) and isint(r.get('at')) and isint(r.get('rev')) and isinstance(r.get('hash'), str):
         x['ran'] = {'ok': r['ok'], 'at': r['at'], 'rev': r['rev'], 'hash': r['hash'],
                     **({'why': r['why']} if not r['ok'] and isinstance(r.get('why'), str) and r['why'] else {})}
-    if x['card'] and 'markup' in e and not markup_problem(e['markup'], x['card']):
+    if x['card'] and 'markup' in e and x.get('kind') != 'withdrawn' and not markup_problem(e['markup'], x['card']):
         x['markup'] = whole(e['markup'])
     was = read_was(e.get('was'))
     if was:
