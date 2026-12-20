@@ -3998,6 +3998,14 @@
   const money = v => '$' + v.toFixed(2);
   // The share of a round's input read from the prompt cache, where its transcripts were read.
   const cacheShare = r => { const c = r.cache; if (!c || typeof c !== 'object') return null; const rd = fig(c.read), all = (rd || 0) + (fig(c.written) || 0) + (fig(c.input) || 0); return rd !== null && all > 0 ? rd / all * 100 : null; };
+  // Thinking, apart from the visible answer, where the transcripts the costs read gave it: its tokens, and its share of the
+  // output of the same calls. What wasn't read says so (at least, never 0).
+  const thinkOf = r => { const t = r.thinking; return t && typeof t === 'object' ? t : null; };
+  const thinkNote = r => {
+    const t = thinkOf(r); if (!t) return '';
+    const tk = fig(t.tokens), o = fig(t.output), calls = num(t.calls) > 0 ? plural(t.calls, 'call') + ' didn’t report it' : '';
+    return [tk !== null && o ? Math.round(tk / o * 100) + '% of ' + fmtTok(o) + ' output tokens' : '', num(t.missing) > 0 ? 'At least: ' + plural(t.missing, 'agent') + ' with no thinking figure' : '', calls].filter(Boolean).join(' · ');
+  };
   // Each round's measures: null where nothing was recorded, which is never 0. More of any is worse, except waiting on
   // the reviewer (theirs to spend) and the list price (a way to compare, never money): shown, never marked. A figure that
   // can't be true is none, and its why is said: times out of order, or a weekly reading that went down.
@@ -4016,6 +4024,8 @@
       { key: 'weekly', name: 'Weekly limit used', icon: 'gauge', f: pts, why: r => (share(r.usageStart) !== null && share(r.usageEnd) !== null && r.usageEnd < r.usageStart ? 'the weekly limit reset during it' : ''), fmt: v => Math.round(v * 10) / 10 + '%', budget: b.roundPoints || 0, note: () => '', done: r => share(r.usageEnd) !== null, more: 'used more of the weekly limit', less: 'used less of the weekly limit', line: v => v + ' of the weekly limit' },
       { key: 'usd', name: 'Money', icon: 'dollar', f: r => fig(r.usd), fmt: money, budget: b.roundUsd || 0, note: () => '', done: r => !r.current, more: 'cost more', less: 'cost less', line: v => v + ' spent' },
       { key: 'list', name: 'At list price', icon: 'dollar', f: r => fig(r.listUsd), fmt: money, budget: 0, unmarked: true, about: 'What these calls would cost on the API, not what you paid', note: r => least(r.listMissing, 'not priced'), done: r => !r.current, line: v => v + ' at list price' },
+      // Thinking (from the same transcripts), beside the cost: shown, never marked; more of it isn't worse in itself.
+      { key: 'think', name: 'Thinking', icon: 'sparkle', f: r => { const t = thinkOf(r); return t ? fig(t.tokens) : null; }, fmt: fmtTok, budget: 0, unmarked: true, about: 'Hidden reasoning, counted in the output tokens', note: thinkNote, done: r => !r.current, line: v => v + ' on thinking' },
       // The prompt cache (from the transcripts the costs read): its share is shown, never marked.
       { key: 'cache', name: 'Prompt cache', icon: 'layers', f: cacheShare, fmt: v => Math.round(v) + '%', budget: 0, unmarked: true, note: () => '', done: () => true, line: v => v + ' read from the prompt cache' },
     ];

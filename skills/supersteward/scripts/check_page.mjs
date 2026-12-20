@@ -2254,7 +2254,7 @@ async function check() {
         lines: r.querySelectorAll('svg.spark polyline').length, dots: r.querySelectorAll('svg.spark circle.dot').length, end: r.querySelectorAll('svg.spark circle.end').length } : null;
     };
     return { on: !!s, head: txt(s && s.querySelector('h2')), say: txt(s && s.querySelector('.say')), afterWork: !!s && !s.nextElementSibling?.matches('.group'),
-      prep: row('prep'), wait: row('wait'), tokens: row('tokens'), weekly: row('weekly'), list: row('list'), cache: row('cache'), auto: row('auto'),
+      prep: row('prep'), wait: row('wait'), tokens: row('tokens'), weekly: row('weekly'), list: row('list'), think: row('think'), cache: row('cache'), auto: row('auto'),
       values: [...(s ? s.querySelectorAll('.stat-v') : [])].map(txt), lines: [...(s ? s.querySelectorAll('.rounds-c > li') : [])].map(txt) };
   });
   const openCost = async (p, serve, rounds, q) => {
@@ -2317,6 +2317,31 @@ async function check() {
     expect(/Warm until/.test(c.cache?.text) && /Cold since/.test(cold.cache?.text), at('a cache left open turns cold when its life runs out (' + JSON.stringify([c.cache?.text, cold.cache?.text]) + ')'));
     c = await openCost(p, serve, [costRound(1), costRound(2, { current: true })], 'nocache');
     expect(c.on && !c.cache && !c.values.some(v => /^0%$/.test(v)), at('no transcript read: no cache row, never 0% (' + JSON.stringify(c.values) + ')'));
+  });
+  // Thinking, beside the round's cost: how many of the output tokens went on hidden thinking, apart from the visible
+  // answer, from the transcripts the costs read (Claude Code's records give it per call). It sits right after the list
+  // price; what wasn't read says so, and a round with nothing read has no figure, never 0.
+  await flow('v-think', 'all', FRESH_SEED, async (p, at, serve) => {
+    const think = more => ({ tokens: 48000, output: 77000, agents: 2, missing: 1, calls: 3, ...more });
+    const rounds = more => [costRound(1, { thinking: think({ tokens: 30000, output: 60000, missing: 0, calls: 0 }) }), costRound(2), costRound(3, { thinking: think({ tokens: 20000, output: 50000 }) }), costRound(4, { current: true, thinking: more === null ? null : think(more) })];
+    let c = await openCost(p, serve, rounds({}), 'think');
+    const order = await p.evaluate(() => [...document.querySelectorAll('#view-work section[data-k="cost"] .stat')].map(r => r.dataset.m));
+    expect(!!c.think && c.think.value === '48k' && /Thinking/.test(c.think.text) && /62% of 77k output tokens/.test(c.think.text) && /hidden/i.test(c.think.text)
+      && /At least: 1 agent with no thinking figure/.test(c.think.text) && /3 calls didn’t report it/.test(c.think.text) && /1 without a figure/.test(c.think.spark),
+      at('thinking: its tokens, its share of the output, and what wasn’t read (' + JSON.stringify(c.think) + ')'));
+    await p.evaluate(() => document.querySelector('#view-work section[data-k="cost"] .stat[data-m="think"]')?.scrollIntoView({ block: 'center' }));
+    await p.screenshot({ path: join(out, 'v-think.png') });
+    expect(!(await sideways(p)), at('Time and cost with thinking fits at phone width'));
+    expect(order.indexOf('think') === order.indexOf('list') + 1, at('thinking sits beside the round’s cost, right after the list price (' + JSON.stringify(order) + ')'));
+    expect(/Round 4\b.*on thinking/.test(c.lines[0]) && /Round 2\b.*Thinking not recorded/.test(c.lines[2]), at('each round’s line says its thinking, or that it wasn’t recorded (' + JSON.stringify(c.lines) + ')'));
+    c = await openCost(p, serve, rounds({ tokens: 0, output: 900, missing: 0, calls: 0 }), 'think0');
+    expect(!!c.think && c.think.value === '0' && /0% of 900 output tokens/.test(c.think.text) && !/At least/.test(c.think.text), at('a real 0, every call read, is a figure like any other (' + JSON.stringify(c.think) + ')'));
+    c = await openCost(p, serve, rounds(null), 'think-none');
+    expect(!!c.think && c.think.value === 'Not yet' && !c.values.some(v => /^0%?$/.test(v)), at('a round still going with no thinking read yet says Not yet, never 0 (' + JSON.stringify(c.think) + ')'));
+    c = await openCost(p, serve, rounds(null).map(r => ({ ...r, current: false })), 'think-over');
+    expect(!!c.think && c.think.value === 'Not recorded' && !c.values.some(v => /^0%?$/.test(v)), at('a round over with no thinking read says Not recorded, never 0 (' + JSON.stringify(c.think) + ')'));
+    c = await openCost(p, serve, [costRound(1), costRound(2, { current: true })], 'nothink');
+    expect(c.on && !c.think, at('no round with thinking read: no thinking row (' + JSON.stringify(c.values) + ')'));
   });
   // The auto mode server's row, as /status shows it: Enabled while the server's checks decide; Disabled once the
   // session falls back to its own classifier requests, billed as token usage. Nothing read, no row.
