@@ -45,6 +45,12 @@
 - **The prompt cache.** Work's Time and cost shows the prompt cache from the transcripts the costs read: the share of input read from it, the misses, the likely cause of the last, and whether the main session's cache is still warm.
 - **The auto mode server.** Work's Time and cost shows the auto mode server's reading from /status (new: `supersteward.py cost … auto-mode --server enabled|disabled|off`): Disabled says classifier requests are billed as token usage.
 - **Mark-up on a still.** Full screen, a card's picture has Mark up. Draw on it to show what you mean; Undo mark takes the last mark back. The marks are never saved. They go only with that card's answer when you send: in the comment, where each lies on the picture, and in the send record, as points (`markup`). supersteward.py reads them back and refuses marks that don't add up.
+- **Work says what it's doing now, and how far it has got.** A piece in progress or being checked says its phase in a stable word, how long it has been at it and the step it is on (*Running checks for 12m · `npm test`*). Progress shows only from real counts, as a still bar with what it counts (*3 of 5 films done · 1 failed*), heard as a progress bar; nothing spins. `work update --phase`, `--step`, `--progress-done`, `--progress-total`, `--progress-of`, `--progress-failed`.
+- **The raw record, one tap away.** Work's rows still open on Claude's plain words; Details now ends with **Raw record**, the piece exactly as the page holds it, with Copy.
+- **Helpers under the piece that started them.** `work add --parent <id>` puts a helper under its parent's row, with one line that rolls them up (how many, where each stands, their checks together). Details adds their time and tokens together when every one has its figure.
+- **Every Work row says its status to a screen reader**, before its title, whether open, folded or nested.
+- **Short figures heard in full words.** *Worked 2h 15m* is heard as 2 hours 15 minutes, 182k tokens as 182 thousand, and +148 −22 as 148 lines added, 22 removed.
+- **What was checked, apart from the summary.** Work being checked or done shows the record's checks and evidence in a row of their own under the summary, or says that nothing was checked or verified.
 
 ## Unreleased: the UX round (the owner's notes on rounds 3 and 4)
 
