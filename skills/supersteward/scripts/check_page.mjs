@@ -534,7 +534,7 @@ function measure({ tab, scale, radii, phone }) {
       [':scope > .dec-body > .claude-meta', 'i'], [':scope > .dec-body > .opts', 'b'], [':scope > .dec-body > .choices', 'b'], [':scope > .dec-body > .claude', 'b'], [':scope > .dec-body > :is(.changed, .elsewhere, .conflict)', 'b'],
       [':scope > .dec-body > .verdicts > .opt[data-v="none"]', 'b'], [':scope > .dec-body > .verdicts > .opt[data-v="later"]', 'b'], [':scope > .dec-body > .verdicts > .v-note', 't'], [':scope > .dec-body > .note > .note-l', 't'], [':scope > .dec-body > .note > .field', 'b'],
       [':scope > .dec-body > details.more > summary', 'i'], [':scope > .fold .fold-t', 't']]] },
-    work: { 'a piece of work': ['#view-work .group', [[':scope > h2 > .st-lbl', 'b'], [':scope > .rows > .w > .w-top > .w-title', 't'], [':scope > .rows > .w > .w-meta', 'i'], [':scope > .rows > .w > .w-chips', 'b'],
+    work: { 'a piece of work': ['#view-work .group', [[':scope > h2 > .st-lbl', 'b'], [':scope > .rows > .w > .w-top > .w-title', 't'], [':scope > .rows > .w > .w-meta', 'i'], [':scope > .rows > .w > .w-now', 'i'], [':scope > .rows > .w > .w-prog', 'b'], [':scope > .rows > .w > .w-chips', 'b'],
       [':scope > .rows > .w > .w-body > .w-row:not(.w-next)', 'i'], [':scope > .rows > .w > .w-body > .w-next', 'b'], [':scope > .rows > .w > details.more > summary', 'i'],
       [':scope > .rows > .w > .w-time', 'i'], [':scope > .rows > .w > .w-fold .w-title', 't']]] },
   };
@@ -2348,6 +2348,55 @@ async function check() {
     await p.setViewportSize(size); await p.waitForTimeout(200);
     expect(!(await sideways(p)), at('the commit row fits at phone width'));
     await p.screenshot({ path: join(out, 'k-commit.png'), fullPage: true });
+  });
+  // What a piece is doing now and how far it has got, from the record only: a stable word for the phase (Running checks,
+  // Editing), the step it is on and how long it has been at it, while it is in progress or being checked; a bar only
+  // from real counts, saying what it counts, done and failed, heard as a progress bar with its values. Nothing turns,
+  // nothing is guessed: no phase, no line; no counts, no bar; a stuck piece says no phase.
+  await flow('k-now', 'all', FRESH_SEED, async (p, at, serve) => {
+    const ago = m => new Date(Date.now() - m * 60e3).toISOString();
+    const piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(1), who: { kind: 'subagent', name: id }, ...more });
+    const work = [piece('run', 'working', { phase: 'checking', step: '`node check_page.mjs --only k-now`', since: ago(12), progress: { done: 3, total: 5, of: 'films', failed: 1 } }),
+      piece('rev', 'review', { phase: 'reviewing', since: ago(150) }),
+      piece('stk', 'stuck', { phase: 'editing', step: 'src/list.ts', since: ago(30), progress: { done: 1, total: 4, of: 'steps' } }),
+      piece('end', 'done', { ended: ago(5), checks: { run: 2, passed: 2, what: 'Unit tests', where: 'Node 22' }, progress: { done: 5, total: 5, of: 'films' } }),
+      piece('bare', 'working', { phase: 'juggling', progress: { done: 7, total: 5, of: 'films' } })];
+    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
+    await p.goto(base + '/?now=1#work'); await p.waitForTimeout(900);
+    const read = () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id]')].map(r => {
+      const now = r.querySelector(':scope > .w-now'), bar = r.querySelector(':scope > .w-prog'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+      const shown = el => { if (!el) return ''; const c = el.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return txt(c); };
+      const fill = bar && bar.querySelector('.fill'), track = bar && bar.querySelector('.bar'), fail = bar && bar.querySelector('.fail');
+      return [r.dataset.id, { now: shown(now), code: txt(now && now.querySelector('code')), tone: now ? now.dataset.tone || '' : '',
+        bar: bar ? { role: bar.getAttribute('role'), min: bar.getAttribute('aria-valuemin'), max: bar.getAttribute('aria-valuemax'), val: bar.getAttribute('aria-valuenow'), text: bar.getAttribute('aria-valuetext'),
+          name: bar.getAttribute('aria-label') || '', words: shown(bar.querySelector('.w-prog-t')), fill: fill && track ? Math.round(fill.getBoundingClientRect().width / track.getBoundingClientRect().width * 100) : null,
+          fail: fail && track ? Math.round(fail.getBoundingClientRect().width / track.getBoundingClientRect().width * 100) : 0 } : null }];
+    })));
+    const got = await read();
+    expect(got.run && got.run.now === 'Running checks for 12m · node check_page.mjs --only k-now' && got.run.code === 'node check_page.mjs --only k-now' && got.run.tone === 'info',
+      at('a piece at work says what it is doing in a stable word, for how long, and the step it is on (' + JSON.stringify(got.run) + ')'));
+    expect(got.rev && got.rev.now === 'Reviewing for 2h 30m' && !got.rev.bar, at('a piece being checked says its phase too, and shows no bar without counts (' + JSON.stringify(got.rev) + ')'));
+    expect(got.stk && got.stk.now === '' && got.stk.bar && got.stk.bar.words === '1 of 4 steps done', at('a stuck piece says no phase, but its real counts stay (' + JSON.stringify(got.stk) + ')'));
+    const b = got.run && got.run.bar;
+    expect(!!b && b.role === 'progressbar' && b.min === '0' && b.max === '5' && b.val === '3' && b.text === '3 of 5 films done, 1 failed' && b.name === 'Progress of Piece run',
+      at('a bar from real counts is a progress bar with its values, heard with what it counts (' + JSON.stringify(b) + ')'));
+    expect(!!b && b.words === '3 of 5 films done · 1 failed' && b.fill === 60 && b.fail === 20, at('the bar says what it counts and is filled as far as the counts go, failed apart (' + JSON.stringify(b) + ')'));
+    expect(got.end && got.end.now === '' && got.end.bar && got.end.bar.words === '5 of 5 films done' && got.end.bar.fill === 100, at('finished work does nothing now; its counts stay (' + JSON.stringify(got.end) + ')'));
+    expect(got.bare && got.bare.now === '' && !got.bare.bar, at('a phase not in the list, or counts that can’t be true, show nothing rather than a guess (' + JSON.stringify(got.bare) + ')'));
+    const moving = await p.evaluate(() => [...document.querySelectorAll('#view-work .w-now, #view-work .w-now *, #view-work .w-prog, #view-work .w-prog *')].filter(el => { const c = getComputedStyle(el); return c.animationName !== 'none' || parseFloat(c.transitionDuration) > 0.3; }).length);
+    expect(!moving, at('nothing spins or pulses: the line and the bar stand still (' + moving + ')'));
+    // A newer phase from the db, without a republish.
+    await p.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, round: DATA.round.id, updated: new Date(Date.now() + 1000).toISOString(), seq: (PROGRESS.seq || 0) + 1000,
+      rounds: [], work: [{ ...work[0], phase: 'editing', step: 'src/films.ts', since: ago(3), progress: { done: 4, total: 5, of: 'films', failed: 1 } }], totals: { work: 1, rounds: 0 }, weekly: null, budgets: {} });
+    await p.waitForTimeout(600);
+    const live = (await read()).run || {};
+    expect(live.now === 'Editing for 3m · src/films.ts' && live.bar && live.bar.val === '4', at('a live record moves the phase and the bar on (' + JSON.stringify(live) + ')'));
+    await layout(p, at, 'work', true);
+    expect(!(await sideways(p)), at('the phase and the bar fit at phone width'));
+    await p.screenshot({ path: join(out, 'k-now.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200);
+    await p.screenshot({ path: join(out, 'k-now-dark.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'light' });
   });
   // Before and after on a piece of work: two pictures of one size, named in words, that open full screen with nothing to
   // pick or note there, and give focus back to the row even when it was drawn again meanwhile.
