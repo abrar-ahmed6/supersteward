@@ -3334,6 +3334,57 @@ class Costs(Folder):
         self.assertIsNone(self.rec()['cache'])
         self.assertNotIn('prompt cache', self.ok('cost', self.dir, 'show'))
 
+    # --- thinking, apart from the visible answer: Claude Code's transcripts give each call's thinking tokens
+    # (usage.output_tokens_details.thinking_tokens), counted inside its output tokens
+    def test_v59_a_transcript_keeps_thinking_apart_from_the_visible_output(self):
+        think = lambda t: {'output_tokens_details': {'thinking_tokens': t}}
+        path = self.transcript('agent-a1', said('s', 'm1', used(out=100, **think(60))), said('s', 'm1', used(out=100, **think(60))),
+                               said('s', 'm2', used(out=50, **think(0))))
+        self.ok('cost', self.dir, 'transcript', '--file', path, '--name', 'review')
+        a, = self.agents()
+        self.assertEqual((a['usage']['thinking'], a['usage']['thinkingOutput']), (60, 150))
+        self.assertNotIn('thinkingUnknown', a['usage'])
+        self.assertEqual(self.rec()['thinking'], {'tokens': 60, 'output': 150, 'agents': 1, 'missing': 0, 'calls': 0})
+        self.assertIn('thinking 60 of 150 output tokens (40%)', self.ok('cost', self.dir, 'show'))
+
+    def test_v59_a_call_that_doesnt_report_thinking_is_unknown_never_0(self):
+        """No figure, null, a figure that isn't a whole number, or one larger than the call's own output can't be read:
+        those calls are counted as not reporting it, and the round's thinking is at least what the rest reported."""
+        think = lambda t: {'output_tokens_details': {'thinking_tokens': t}}
+        path = self.transcript('agent-a1', said('s', 'm1', used(out=100, **think(40))), said('s', 'm2', used(out=80)),
+                               said('s', 'm3', used(out=80, output_tokens_details=None)), said('s', 'm4', used(out=0, **think(6000))),
+                               said('s', 'm5', used(out=70, **think('12'))), said('s', 'm6', used(out=70, **think(-1))))
+        self.ok('cost', self.dir, 'transcript', '--file', path)
+        u = self.agents()[0]['usage']
+        self.assertEqual((u['thinking'], u['thinkingOutput'], u['thinkingUnknown']), (40, 100, 5))
+        self.assertEqual(self.rec()['thinking'], {'tokens': 40, 'output': 100, 'agents': 1, 'missing': 0, 'calls': 5})
+        self.assertIn('at least 40 of 100 output tokens (40%); 5 calls didn’t report it', self.ok('cost', self.dir, 'show'))
+
+    def test_v59_no_call_reporting_thinking_or_no_transcript_has_no_thinking_figure(self):
+        path = self.transcript('agent-a1', said('s', 'm1', used(out=100)))
+        self.ok('cost', self.dir, 'transcript', '--file', path)
+        self.assertNotIn('thinking', self.agents()[0]['usage'])
+        self.assertIsNone(self.rec()['thinking'])
+        self.ok('cost', self.dir, 'agent', '--id', 'a9', '--name', 'films', '--tokens', '1000')
+        self.assertIsNone(self.rec()['thinking'])
+        self.assertNotIn('thinking', self.ok('cost', self.dir, 'show'))
+
+    def test_v59_agents_not_read_from_a_transcript_are_counted_as_missing(self):
+        path = self.transcript('agent-a1', said('s', 'm1', used(out=100, output_tokens_details={'thinking_tokens': 25})))
+        self.ok('cost', self.dir, 'transcript', '--file', path)
+        self.ok('cost', self.dir, 'agent', '--id', 'a9', '--name', 'films', '--tokens', '1000')
+        self.assertEqual(self.rec()['thinking'], {'tokens': 25, 'output': 100, 'agents': 1, 'missing': 1, 'calls': 0})
+        self.assertIn('thinking at least 25 of 100 output tokens (25%); 1 agent not read from a transcript', self.ok('cost', self.dir, 'show'))
+
+    def test_v59_a_thinking_figure_edited_by_hand_that_cant_be_true_is_none(self):
+        path = self.transcript('agent-a1', said('s', 'm1', used(out=100, output_tokens_details={'thinking_tokens': 25})))
+        self.ok('cost', self.dir, 'transcript', '--file', path)
+        c = self.costs()
+        for bad in ({'thinking': 200, 'thinkingOutput': 100}, {'thinking': -5, 'thinkingOutput': 100}, {'thinking': 25.5, 'thinkingOutput': 100}, {'thinking': 25, 'thinkingOutput': None}):
+            c['rounds'][0]['agents'][0]['usage'].update(bad)
+            H.write_json(os.path.join(self.dir, 'costs.json'), c)
+            self.assertIsNone(self.rec()['thinking'], bad)
+
     # --- the auto mode server's row, as /status shows it
     def test_v58_the_auto_mode_server_reading_is_kept_for_its_round(self):
         self.assertIsNone(self.rec()['autoMode'], 'nothing read is nothing shown, never Enabled')
