@@ -3888,6 +3888,49 @@ async function check() {
     expect(L.sent.length === 1 && !L.replies.length && !!before && !before.complete && !!r1 && r1.complete && /^Sent to Claude \d{1,2}:\d\d(?:\s[AP]M)?\./.test(b) && /^Sent /.test(fw) && !/ready/.test(bC),
       at('C2: a part posted while its record couldn’t be saved, refreshed and reloaded before the retry, is recorded from this device’s receipt and never posts again (' + JSON.stringify({ before: before && before.done, after: r1 && r1.done, bar: b, fold: fw }) + ')'));
   });
+  // C2, what the page kept: beside a good receipt, notes that aren't one (another round, an id that doesn't match its
+  // fields, another kind, a time that isn't one) are each set aside and never written to the page as a confirmation;
+  // the good one still confirms its part. When this device has no room to keep them apart (`full`), they stay where
+  // they were, as they were (with a change kept for another round beside them), and the page never says it set them aside.
+  for (const [name, full] of [['r3-receipt-kept', false], ['r3-receipt-full', true]]) await dbFlow(name, FRESH_SEED, async ({ open, recs, db, at }) => {
+    const c = oneOf(), c2 = cards.find(k => k !== c && k.mode !== 'verdict' && pickable(k)); if (!c || !c2) return skipped.add('two pickable cards for kept receipts');
+    const P = await open();
+    await pickIn(P, c, firstOf(c)); await P.waitForTimeout(1300);
+    await P.evaluate(() => { window.__afterPost = () => { window.__failSendRec = true; }; });
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(500);
+    await P.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await P.waitForTimeout(800);
+    const planted = await P.evaluate(([round, ck, cid]) => {
+      const k = Object.keys(localStorage).find(x => x.startsWith('supersteward.sent.')); if (!k) return null;
+      const v = JSON.parse(localStorage.getItem(k)), [gid, ok] = Object.entries(v)[0] || []; if (!ok) return null;
+      const at = by => gid.replace(/\.ok\.[^.]+$/, '.ok.' + by), bad = {
+        [at('forged')]: { ...ok },                                               // its id names another visit
+        [at('oldround')]: { ...ok, by: 'oldround', round: 'another-round' },
+        [at('notok')]: { ...ok, by: 'notok', kind: 'drop' },
+        [at('notime')]: { ...ok, by: 'notime', at: 'soon' },
+      };
+      localStorage.setItem(k, JSON.stringify({ ...v, ...bad }));
+      const body = { v: 3, round: 'another-round', card: cid, picks: [], notes: {}, note: 'HELD WORDS', rev: 1, hash: 'h', updatedAt: 0 };
+      const pk = k.replace('supersteward.sent.', 'supersteward.pending.');
+      localStorage.setItem(pk, JSON.stringify({ ...JSON.parse(localStorage.getItem(pk) || '{}'), [ck + '|old9']: { key: ck, by: 'old9', state: body, base: null, after: {} } }));
+      return { good: gid, bad: Object.keys(bad), sent: k, pending: pk };
+    }, [DATA.round.id, c2.key, c2.id]);
+    if (!planted) return problems.push(at('no receipt was kept on this device to plant beside'));
+    if (full) await P.addInitScript(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (String(k).startsWith('supersteward.aside.')) throw new DOMException('full', 'QuotaExceededError'); return set.call(this, k, v); }; });
+    await P.reload(); await P.waitForTimeout(1100);
+    const said = await P.waitForFunction(() => /couldn’t be read/.test(document.getElementById('toast').textContent), null, { timeout: 15000 }).then(() => P.evaluate(() => document.getElementById('toast').textContent), () => '');
+    await P.waitForTimeout(1500);
+    await openCard(P, c2); await P.fill(noteTa(c2), 'A new note'); await P.waitForTimeout(1500);       // a change kept and saved: the kept changes are written again
+    const L = await log(P), sub = subOf(L.sent[0] || ''), r1 = recs().find(r => r.id === sub), ids = [...(db().colls.get('answers') || new Map()).keys()];
+    await P.reload(); await P.waitForTimeout(1500);       // the page goes (what it kept is written as it goes) and comes back
+    const kept = await P.evaluate(([s, pk]) => ({ sent: localStorage.getItem(s) || '', pending: localStorage.getItem(pk) || '', aside: Object.keys(localStorage).filter(k => k.startsWith('supersteward.aside.')).map(k => localStorage.getItem(k)).join('\n') }), [planted.sent, planted.pending]);
+    const written = planted.bad.filter(id => ids.includes(id));
+    expect(L.sent.length === 1 && !!r1 && r1.complete && ids.includes(planted.good) && !written.length,
+      at('the good receipt confirms its part, and none of the four bad ones is ever written to the page as a confirmation (' + JSON.stringify({ sent: L.sent.length, complete: r1 && r1.complete, written }) + ')'));
+    if (!full) expect(planted.bad.every(id => kept.aside.includes(id)) && !planted.bad.some(id => kept.sent.includes(id)) && /set aside/.test(said),
+      at('each bad receipt is set aside as it was, not kept beside the rest, and the page says so (' + JSON.stringify({ aside: planted.bad.filter(id => !kept.aside.includes(id)), said }) + ')'));
+    else expect(planted.bad.every(id => kept.sent.includes(id)) && kept.pending.includes('HELD WORDS') && /couldn’t be read/.test(said) && !/set aside/.test(said),
+      at('with no room to keep them apart, the bad receipts and the bad change stay where they were, and the page doesn’t say it set them aside (' + JSON.stringify({ lost: planted.bad.filter(id => !kept.sent.includes(id)), held: kept.pending.includes('HELD WORDS'), said }) + ')'));
+  });
   // C2: while a part that posted can't be recorded, the next part waits (its record first), and the bar says so; once
   // the record saves, the send stands where it was.
   await dbFlow('r3-unrecorded', FRESH_SEED, async ({ open, recs, at }) => {
@@ -5220,7 +5263,14 @@ async function check() {
     const [c, c2] = cards.filter(k => k.mode !== 'verdict' && pickable(k)); if (!c2) return skipped.add('two cards with notes for what the page kept');
     const A = await open(); await A.waitForTimeout(2500);
     const body = (k, note) => ({ v: 3, round: DATA.round.id, card: k.id, picks: [], notes: {}, note, rev: 1, hash: 'h', updatedAt: 0 });
+    // Each bad change is bad in one way only: another card, another round, a pick that isn't words, a save it came after
+    // that isn't one, a base of the wrong shape, an id that doesn't name its visit.
     const stashed = { [c.key + '|old1']: { key: c.key, by: 'old1', state: { ...body(c, 'BAD WORDS'), card: 'not-' + c.id }, base: null, after: {} },
+      [c.key + '|old3']: { key: c.key, by: 'old3', state: { ...body(c, 'BAD WORDS'), round: 'another-round' }, base: null, after: {} },
+      [c.key + '|old4']: { key: c.key, by: 'old4', state: { ...body(c, 'BAD WORDS'), picks: [5] }, base: null, after: {} },
+      [c.key + '|old5']: { key: c.key, by: 'old5', state: body(c, 'BAD WORDS'), base: null, after: { x: -1 } },
+      [c.key + '|old6']: { key: c.key, by: 'old6', state: body(c, 'BAD WORDS'), base: { note: 3 }, after: {} },
+      [c.key + '|old7']: { key: c.key, by: 'someone-else', state: body(c, 'BAD WORDS'), base: null, after: {} },
       [c2.key + '|old2']: { key: c2.key, by: 'old2', state: body(c2, 'GOOD WORDS'), base: null, after: {} } };
     await A.evaluate(([round, st]) => {
       let h = 5381; for (const ch of document.title) h = (Math.imul(h, 33) + ch.codePointAt(0)) >>> 0; h = h.toString(36);
@@ -5240,7 +5290,7 @@ async function check() {
     const saved = JSON.stringify([...(db().colls.get('answers') || new Map()).values()]);
     expect(got.n1 !== 'BAD WORDS' && !/BAD WORDS/.test(saved) && !/BAD WORDS/.test(got.rest), at('a change kept on this device for another card is never used: not on the card, not saved, not kept beside the rest (' + JSON.stringify({ n1: got.n1 }) + ')'));
     expect(got.n2 === 'GOOD WORDS' && /GOOD WORDS/.test(saved), at('a good change kept beside it is still joined in and saved (' + JSON.stringify(got.n2) + ')'));
-    expect(['BAD WORDS', '{"broken', '["x"]', 'sideways'].every(x => got.aside.includes(x)), at('each bad thing kept is set aside as it was, not lost (' + JSON.stringify(got.aside.slice(0, 300)) + ')'));
+    expect(['BAD WORDS', '{"broken', '["x"]', 'sideways', ...['old1', 'old3', 'old4', 'old5', 'old6', 'old7'].map(b => '|' + b + '"')].every(x => got.aside.includes(x)), at('each bad thing kept is set aside as it was, not lost (' + JSON.stringify(got.aside.slice(0, 300)) + ')'));
     expect(/set aside/i.test(saidA), at('the page says it set something aside (' + JSON.stringify(saidA) + ')'));
     // The page's marks: a record of the wrong shape isn't taken for what another device saw.
     await A.close();
@@ -8226,7 +8276,8 @@ async function check() {
   // sections"): a run-on paragraph shows its first sentence as the lead, in full ink, then a short row for each sentence
   // after it, in the quieter ink, a dot on each row's first line; each paragraph on its own, so a source line under it
   // stays a line. Two short sentences stay one line; a list, a quote and What I heard keep their layout; numbered steps
-  // become a numbered list; e.g., decimals, versions and code stay whole. Light and Dark, at 1280, 390 and 320 px.
+  // become a numbered list; e.g., decimals, versions and code stay whole; a first sentence all in bold leads too. Light and
+  // Dark, at 1280, 390 and 320 px; in forced colours each row keeps its dot.
   if (runFlow('card-words')) {
     flowsRun.push('card-words');
     const at = what => 'card-words: ' + what;
@@ -8238,6 +8289,7 @@ async function check() {
       steps: 'To try it: 1. Open a film. 2. Tap ¼×. 3. Watch the card settle.',
       list: '- Every label starts with a capital. File names stay as written. Links too.\n- The rail is gone.',
       quote: '> You said the fold is too quick. It should settle first. Then the next card comes.',
+      bold: '**A sync bug has lost a note.** We saw it twice this week. The fix needs a second save.',
     };
     const plain = cards.filter(c => c.key !== 'heard' && !/^From your/.test(c.line || '')), heard = cards.find(c => /\n- \[(?:done|kept|later|answer|ask)\]/.test(c.line || ''));
     const keys = Object.keys(T), base0 = plain[0];
@@ -8253,7 +8305,25 @@ async function check() {
         steps: { lead: 'To try it:', rows: ['Open a film.', 'Tap ¼×.', 'Watch the card settle.'], ps: [], ol: true },
         list: { lead: null, rows: [], ps: [], ol: false, ul: 2 },
         quote: { lead: null, rows: [], ps: [], ol: false, bq: 'You said the fold is too quick. It should settle first. Then the next card comes.' },
+        bold: { lead: 'A sync bug has lost a note.', rows: ['We saw it twice this week.', 'The fix needs a second save.'], ps: [], ol: false },
       };
+      // Forced colours (Windows) drop the dot's fill: each row keeps a dot in a system colour, not the page's own.
+      {
+        page = withData(data).replace('<head>', '<head>' + stub('all', false, FRESH_SEED));
+        const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, forcedColors: 'active' }), p = await ctx.newPage(); p.setDefaultTimeout(8000);
+        try {
+          await p.goto(base + '/?cw=' + Math.random() + '#review'); await p.waitForTimeout(1200);
+          const fc = await p.evaluate(() => {
+            const li = document.querySelector('#item-cw-run .line.md > ul.w-pts > li'); if (!li) return null;
+            const probe = document.createElement('i'); probe.style.color = 'Canvas'; document.body.append(probe); const canvas = getComputedStyle(probe).color; probe.remove();
+            const d = getComputedStyle(li, '::before');
+            const n = c => (c.match(/[\d.]+/g) || []).map(Number), [dot, bg] = [n(d.backgroundColor), n(canvas)];
+            return { dot: d.backgroundColor, canvas, w: parseFloat(d.width), solid: dot.length === 3 || dot[3] === 1, apart: dot.slice(0, 3).some((x, i) => Math.abs(x - bg[i]) > 100) };
+          });
+          expect(!!fc && fc.w >= 3 && fc.solid && fc.apart, at('forced colours: each row keeps its dot, solid, in a system colour that stands apart from the page (' + JSON.stringify(fc) + ')'));
+        } catch (e) { problems.push(at('forced colours: stopped part-way: ' + String(e && e.message || e).split('\n')[0])); }
+        await ctx.close().catch(() => {});
+      }
       for (const [width, height, colorScheme] of [[1280, 900, 'light'], [1280, 900, 'dark'], [390, 844, 'light'], [390, 844, 'dark'], [320, 700, 'light'], [320, 700, 'dark']]) {
         const phone = width < 700, tag = width + ' px ' + colorScheme;
         page = withData(data).replace('<head>', '<head>' + stub('all', false, FRESH_SEED));
