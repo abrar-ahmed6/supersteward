@@ -2542,6 +2542,44 @@ async function check() {
     const now = await one('#view-work .w[data-id="f"] > .w-now');
     expect(now.heard === 'Running checks for 12 minutes' && now.shown === 'Running checks for 12m', at('how long a phase has run is heard in words (' + JSON.stringify(now) + ')'));
   });
+  // What was checked stands apart from the agent's own summary on work being checked or done: right under Summary, its own
+  // row, from the record only (the checks run, at which commit, and the evidence), coloured by what it shows; nothing
+  // checked or verified says so in words, so a summary that sounds done is never the only word. Work still in progress
+  // claims nothing, so it has no such row.
+  await flow('k-proof', 'all', FRESH_SEED, async (p, at, serve) => {
+    const ago = m => new Date(Date.now() - m * 60e3).toISOString();
+    const head = '4c1e9b2' + 'd'.repeat(33);
+    const ck = (run, passed, more) => ({ run, passed, what: 'Unit tests', where: 'Node 22', ...more });
+    const piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(3), summary: 'All three films are done and the list feels right', ...(status === 'done' ? { ended: ago(10) } : {}), ...more });
+    const work = [piece('claim', 'done'),
+      piece('ok', 'review', { checks: ck(64, 64, { rev: '4c1e9b2' }), checksAt: 'head', git: { branch: 'feat/ok', head, exists: true }, evidence: { state: 'verified', how: 'Filmed on the phone build' } }),
+      piece('stale', 'done', { checks: ck(3, 3, { rev: '9f3e2a1' }), checksStale: true }),
+      piece('fail', 'review', { checks: ck(5, 3) }),
+      piece('inf', 'done', { evidence: { state: 'inferred', how: 'Read the code' } }),
+      piece('wip', 'working', { checks: ck(2, 2) })];
+    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
+    await p.goto(base + '/?proof=1#work'); await p.waitForTimeout(900);
+    const got = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id]')].map(r => {
+      const pr = r.querySelector(':scope > .w-body > .w-proof'), sum = r.querySelector(':scope > .w-body > .w-sum'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+      return [r.dataset.id, { proof: pr ? [...pr.querySelectorAll('.md li, .md > p')].map(txt).join(' | ') : '', label: txt(pr && pr.querySelector('.w-lbl')), tone: pr ? pr.dataset.tone || '' : '', after: !!pr && pr.previousElementSibling === sum, inSum: /checks|Verified|Nothing checked/.test(txt(sum)) }];
+    })));
+    const row = id => got[id] || {};
+    expect(Object.values(got).every(g => !g.inSum) && ['claim', 'ok', 'stale', 'fail', 'inf'].every(id => row(id).after && row(id).label === 'What was checked'),
+      at('what was checked is a row of its own, right under the summary, never inside it (' + JSON.stringify(got) + ')'));
+    expect(row('claim').proof === 'Nothing checked or verified yet: the summary is Claude’s own account.' && row('claim').tone === 'warn', at('nothing recorded says so (' + JSON.stringify(row('claim')) + ')'));
+    expect(row('ok').proof === 'All 64 checks passed: Unit tests, on Node 22, at the latest commit 4c1e9b2 | Verified: Filmed on the phone build' && row('ok').tone === 'good',
+      at('checks and verified evidence, from the record (' + JSON.stringify(row('ok')) + ')'));
+    expect(row('stale').proof === 'Checked at 9f3e2a1; branch has moved on: Unit tests, on Node 22' && row('stale').tone === 'warn', at('checks from before the branch moved on say so (' + JSON.stringify(row('stale')) + ')'));
+    expect(row('fail').proof === '2 of 5 checks failed: Unit tests, on Node 22' && row('fail').tone === 'bad', at('failed checks are red (' + JSON.stringify(row('fail')) + ')'));
+    expect(row('inf').proof === 'Not checked | Inferred: Read the code' && row('inf').tone === 'warn', at('reasoning alone is not a check (' + JSON.stringify(row('inf')) + ')'));
+    expect(row('wip').proof === '' && !row('wip').after, at('work in progress claims nothing, so has no such row (' + JSON.stringify(row('wip')) + ')'));
+    await layout(p, at, 'work', true);
+    expect(!(await sideways(p)), at('what was checked fits at phone width'));
+    await p.screenshot({ path: join(out, 'k-proof.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200);
+    await p.screenshot({ path: join(out, 'k-proof-dark.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'light' });
+  });
   // Before and after on a piece of work: two pictures of one size, named in words, that open full screen with nothing to
   // pick or note there, and give focus back to the row even when it was drawn again meanwhile.
   await flow('k-show', 'all', FRESH_SEED, async (p, at, serve) => {
