@@ -2292,6 +2292,105 @@ class Work(Folder):
         with open(os.path.join(self.dir, 'work.json'), encoding='utf-8') as f:
             self.assertTrue([y for y in json.load(f)['items'] if y['id'] == 'w2'][0].get('ended'), 'added as done: finished now')
 
+    def test_now_what_it_is_doing_and_real_progress(self):
+        # What a piece is doing now, in one of a few stable words, with the step it is on and since when; and progress
+        # only from real counts, with what they count. Nothing is guessed: a count past its total, or one with nothing
+        # to count, is refused and changes nothing.
+        code, out = self.work('add', '--id', 'w1', '--title', 'Films', '--phase', 'checking', '--step', '`node check_page.mjs --only k-now`')
+        self.assertEqual(code, 0, out)
+        x = self.item()
+        self.assertEqual((x['phase'], x['step']), ('checking', '`node check_page.mjs --only k-now`'))
+        since = x['since']
+        self.assertTrue(since, 'a phase records when it began')
+        self.assertEqual(self.work('update', '--id', 'w1', '--phase', 'checking', '--step', 'the dark pass')[0], 0)
+        self.assertEqual((self.item()['since'], self.item()['step']), (since, 'the dark pass'), 'the same phase keeps its start')
+        x = self.item(); x['since'] = '2026-12-01T10:00:00+00:00'
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [x]}, f)
+        self.assertEqual(self.work('update', '--id', 'w1', '--phase', 'editing')[0], 0)
+        self.assertNotEqual(self.item()['since'], '2026-12-01T10:00:00+00:00', 'a new phase starts now')
+        self.assertNotIn('step', self.item(), 'a new phase drops the last one’s step')
+        self.assertNotEqual(self.work('update', '--id', 'w1', '--phase', 'dancing')[0], 0, 'a phase is one of a few words')
+        before = self.item()
+        code, out = self.work('update', '--id', 'w1', '--progress-done', '3')
+        self.assertNotEqual(code, 0, 'a count with nothing to count it against: ' + out)
+        self.assertIn('--progress-total', out)
+        code, out = self.work('update', '--id', 'w1', '--progress-done', '3', '--progress-total', '5')
+        self.assertNotEqual(code, 0, 'a count says what it counts: ' + out)
+        self.assertIn('--progress-of', out)
+        self.assertEqual(self.item(), before, 'nothing changed')
+        code, out = self.work('update', '--id', 'w1', '--progress-done', '3', '--progress-total', '5', '--progress-of', 'films')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.item()['progress'], {'done': 3, 'total': 5, 'of': 'films'})
+        for bad in (('--progress-done', '6'), ('--progress-failed', '3'), ('--progress-done', '-1'), ('--progress-total', '0')):
+            code, out = self.work('update', '--id', 'w1', *bad)
+            self.assertNotEqual(code, 0, f'{bad}: ' + out)
+            self.assertEqual(self.item()['progress'], {'done': 3, 'total': 5, 'of': 'films'}, f'{bad} changed nothing')
+        self.assertEqual(self.work('update', '--id', 'w1', '--progress-done', '4', '--progress-failed', '1')[0], 0)
+        self.assertEqual(self.item()['progress'], {'done': 4, 'total': 5, 'of': 'films', 'failed': 1})
+        # Once it stops being worked on or checked, it is doing nothing now: the phase goes; the counts stay, as facts.
+        self.assertEqual(self.work('update', '--id', 'w1', '--status', 'waiting')[0], 0)
+        x = self.item()
+        self.assertFalse({'phase', 'step', 'since'} & set(x), x)
+        self.assertEqual(x['progress']['done'], 4)
+        self.assertNotEqual(self.work('update', '--id', 'w1', '--phase', 'editing')[0], 0, 'a phase is for work in progress or being checked')
+        self.assertEqual(self.work('update', '--id', 'w1', '--status', 'working', '--phase', 'editing', '--step', 'src/list.ts')[0], 0)
+        # A step is held to the rule the build holds it to, and is never left without its phase: refused, nothing changed.
+        before = self.item()
+        for bad in (('--step', 'line one\nline two'), ('--step', 'x' * (H.STEP_MAX + 1)), ('--phase', '', '--step', 'src/a.ts')):
+            code, out = self.work('update', '--id', 'w1', *bad)
+            self.assertNotEqual(code, 0, f'{bad!r}: ' + out)
+            self.assertEqual(self.item(), before, f'{bad!r} changed nothing')
+        self.assertEqual(self.work('update', '--id', 'w1', '--phase', '')[0], 0)
+        self.assertFalse({'phase', 'step', 'since'} & set(self.item()), 'an empty phase takes it off')
+        self.assertEqual(self.work('update', '--id', 'w1', '--clear-progress')[0], 0)
+        self.assertNotIn('progress', self.item())
+        for k in ('phase', 'step', 'since', 'progress'):
+            self.assertIn(k, H.WORK_FIELDS, k + ' goes into the live record')
+        # A record written by hand is checked at build: a phase from the list, counts that add up.
+        for bad in ({'phase': 'dancing'}, {'progress': {'done': 6, 'total': 5, 'of': 'films'}}, {'progress': {'done': 1, 'total': 5}},
+                    {'progress': {'done': 1, 'total': 5, 'of': 'films', 'failed': 5}}, {'progress': {'done': True, 'total': 5, 'of': 'films'}}):
+            with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+                json.dump({'items': [{'id': 'w1', 'title': 'Films', 'status': 'working', **bad}]}, f)
+            p = H.Problems()
+            H.load_work(self.dir, p)
+            self.assertTrue(p.errors, f'{bad} is refused at build')
+
+    def test_helpers_sit_under_the_piece_that_started_them(self):
+        # A helper names the piece that started it (--parent): one that is logged, not itself, one level deep. Anything
+        # else is refused and changes nothing; removing a parent leaves its helpers standing on their own, and says so.
+        self.assertEqual(self.work('add', '--id', 'lead', '--title', 'Films')[0], 0)
+        code, out = self.work('add', '--id', 'h1', '--title', 'Film one', '--kind', 'subagent', '--parent', 'lead')
+        self.assertEqual(code, 0, out)
+        items = lambda: {x['id']: x for x in json.load(open(os.path.join(self.dir, 'work.json'), encoding='utf-8'))['items']}
+        self.assertEqual(items()['h1']['parent'], 'lead')
+        before = items()
+        for args, why in ((('update', '--id', 'h1', '--parent', 'nobody'), 'a parent that isn’t logged'),
+                          (('update', '--id', 'h1', '--parent', 'h1'), 'itself'),
+                          (('add', '--id', 'h2', '--title', 'Deeper', '--parent', 'h1'), 'a helper of a helper'),
+                          (('update', '--id', 'lead', '--parent', 'h1'), 'a piece with helpers made a helper')):
+            code, out = self.work(*args)
+            self.assertNotEqual(code, 0, why + ': ' + out)
+            self.assertEqual(items(), before, why + ' changed nothing')
+        self.assertEqual(self.work('add', '--id', 'h2', '--title', 'Film two', '--parent', 'lead')[0], 0)
+        self.assertEqual(self.work('update', '--id', 'h2', '--parent', '')[0], 0)
+        self.assertNotIn('parent', items()['h2'], 'an empty parent takes it off')
+        code, out = self.work('remove', '--id', 'lead')
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('parent', items()['h1'], 'its helpers stand on their own')
+        self.assertIn('h1', out)
+        self.assertIn('parent', H.WORK_FIELDS, 'the parent goes into the live record')
+        # A record written by hand is checked at build.
+        for bad in ([{'id': 'a', 'title': 'A', 'status': 'working', 'parent': 'zz'}],
+                    [{'id': 'a', 'title': 'A', 'status': 'working', 'parent': 'a'}],
+                    [{'id': 'a', 'title': 'A', 'status': 'working'}, {'id': 'b', 'title': 'B', 'status': 'working', 'parent': 'a'},
+                     {'id': 'c', 'title': 'C', 'status': 'working', 'parent': 'b'}]):
+            with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+                json.dump({'items': bad}, f)
+            p = H.Problems()
+            H.load_work(self.dir, p)
+            self.assertTrue(p.errors, f'{bad} is refused at build')
+
     def test_p2_a_new_run_says_again_what_the_work_rests_on(self):
         code, out = self.work('add', '--id', 'w1', '--title', 'A fix', '--checks-run', '3', '--checks-passed', '3',
                               '--checks-what', 'Unit tests', '--checks-where', 'Node 22',

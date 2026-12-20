@@ -397,6 +397,16 @@
     const d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60), r = m % 60;
     return d ? d + 'd' + (h ? NB + h + 'h' : '') : h + 'h' + (r ? NB + r + 'm' : '');
   };
+  // The same figures heard in full words, where a screen reader would read "182k" as "182 k" and "2h" as "2 h": "182
+  // thousand", "1.2 million", "2 hours 15 minutes", "30 seconds". Shown short, heard whole (spoken).
+  const tokWords = n => (n >= 999500 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + ' million' : n >= 1e3 ? Math.round(n / 1e3) + ' thousand' : String(Math.round(n)));
+  const minWords = m => {
+    m = Math.max(0, m); if (m > 0 && m < 1) return plural(Math.round(m * 60), 'second');
+    m = Math.round(m); if (m < 60) return plural(m, 'minute');
+    const d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60), r = m % 60;
+    return d ? plural(d, 'day') + (h ? ' ' + plural(h, 'hour') : '') : plural(h, 'hour') + (r ? ' ' + plural(r, 'minute') : '');
+  };
+  const spoken = (shown, heard) => '<span aria-hidden="true">' + esc(shown) + '</span><span class="vh">' + esc(heard) + '</span>';
   const when = v => { const t = Date.parse(v || ''); return isNaN(t) ? null : t; };
   // A moment as its date and time, in the reviewer's own format ("Dec 17, 1:18 AM"); the year only when it isn't this one.
   const dateAt = t => { const d = new Date(t), yr = d.getFullYear() !== new Date().getFullYear(); return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(yr ? { year: 'numeric' } : {}) }) + ', ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); };
@@ -416,10 +426,15 @@
   const sentWhen = ms => { const d = new Date(ms); return d.toDateString() === new Date().toDateString() ? hm(d) : day(ms) + ', ' + hm(d); };
   const exact = ms => new Date(ms).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
   const exactShown = new Set();
+  // How long ago is shown short and heard in full words ("3m ago" is "3 minutes ago"): a time you can tap is named in
+  // words, and turned in place it is named by what it then shows.
+  const UNIT = { s: 'second', m: 'minute', h: 'hour', d: 'day' };
+  const agoWords = t => t.replace(/\b(\d+)([smhd]) ago\b/g, (_, n, u) => plural(+n, UNIT[u]) + ' ago');
   const stamp = (ms, lead, rel, place, hid) => {
-    const key = place ? place + '@' + ms : '', on = !!key && exactShown.has(key), ex = exact(ms);
-    const t = '<time datetime="' + new Date(ms).toISOString() + '" title="' + esc(ex) + '">' + esc(lead + (on ? ex : rel)) + '</time>';
-    return key ? '<button type="button" class="tm" data-act="exact" data-tm="' + esc(key) + '" data-rel="' + esc(lead + rel) + '" data-ex="' + esc(lead + ex) + '"' + (on ? ' data-on' : '') + '>'
+    const key = place ? place + '@' + ms : '', on = !!key && exactShown.has(key), ex = exact(ms), text = lead + (on ? ex : rel);
+    const t = '<time datetime="' + new Date(ms).toISOString() + '" title="' + esc(ex) + '">' + (key || agoWords(text) === text ? esc(text) : spoken(text, agoWords(text))) + '</time>';
+    return key ? '<button type="button" class="tm" data-act="exact" data-tm="' + esc(key) + '" data-rel="' + esc(lead + rel) + '" data-ex="' + esc(lead + ex) + '"' + (on ? ' data-on' : '')
+      + (agoWords(text) !== text ? ' aria-label="' + esc((hid || '') + agoWords(text)) + '"' : '') + '>'
       + (hid ? '<span class="vh">' + esc(hid) + '</span>' : '') + t + '</button>' : t;
   };
   // A row whose value is a time that says its own word ("Ran Dec 4, 8:10 PM") hides the row's word from screen readers,
@@ -433,8 +448,11 @@
   };
   const toggleExact = b => {
     const key = b.dataset.tm, on = !exactShown.has(key); if (on) exactShown.add(key); else exactShown.delete(key);
-    $$('[data-act="exact"][data-tm="' + CSS.escape(key) + '"]').forEach(x => { const t = $('time', x); if (t) t.textContent = on ? x.dataset.ex : x.dataset.rel; x.toggleAttribute('data-on', on); });
-    say(on ? b.dataset.ex : b.dataset.rel);      // the button's own words changed under the focus: said, not left silent
+    $$('[data-act="exact"][data-tm="' + CSS.escape(key) + '"]').forEach(x => {
+      const t = $('time', x), now = on ? x.dataset.ex : x.dataset.rel; if (t) t.textContent = now; x.toggleAttribute('data-on', on);
+      if (agoWords(now) !== now) x.setAttribute('aria-label', ($('.vh', x)?.textContent || '') + agoWords(now)); else x.removeAttribute('aria-label');
+    });
+    say(agoWords(on ? b.dataset.ex : b.dataset.rel));      // the button's own words changed under the focus: said, not left silent
   };
   // Drawn again in place: what had the keyboard's focus keeps it, found by its time's place, else its action and order.
   const paint = (el, html) => {
@@ -472,14 +490,14 @@
       + (o.hint ? '<span class="hint">' + esc(o.hint) + '</span>' : '') + ICON.chev + '</summary><div class="more-body">' + inner + '</div></details>';
   };
   // A file list the reviewer opened stays open when Work redraws (each minute, or when a newer record arrives).
-  const openFiles = new Set();
+  const openFiles = new Set(), openRaw = new Set();     // and a raw record (Work's Details), by its piece
   document.addEventListener('toggle', ev => {
     const d = ev.target;
     if (d.matches?.('details.more')) {
       if (d.open === (d.dataset.was === 'open')) return;     // as drawn: not the reviewer's doing
       d.dataset.was = d.open ? 'open' : 'closed'; detailsState.set(d.dataset.id, d.open);
       device.set('supersteward.details.' + tabOf(d.dataset.id), d.open ? 'open' : 'closed');
-    } else if (d.matches?.('details.files[data-id]')) { if (d.open) openFiles.add(d.dataset.id); else openFiles.delete(d.dataset.id); }
+    } else if (d.matches?.('details.files[data-id], details.raw[data-id]')) { const s = d.classList.contains('raw') ? openRaw : openFiles; if (d.open) s.add(d.dataset.id); else s.delete(d.dataset.id); }
   }, true);
 
   // ---------- new since you looked, on any of the reviewer's devices ----------
@@ -1538,6 +1556,7 @@
     if (act === 'copy-answers') return copyAnswers(b);
     if (act === 'copy-handoff') return copyHandoff(b);
     if (act === 'copy-commit') return copyCommit(b);
+    if (act === 'copy-raw') return copyRaw(b);
     if (act === 'relive') return liveTrying ? undefined : startProgressLive();
     if (act === 'exact') return toggleExact(b);
     if (act === 'goto') { ev.preventDefault(); return goTo(b.dataset.key); }
@@ -3615,7 +3634,10 @@
   const wRow = (cls, icon, label, html, tone) => '<div class="w-row ' + cls + '"' + (tone ? ' data-tone="' + tone + '"' : '') + '>' + (cls === 'w-note' ? '<p class="w-lbl band">' + ic(icon) + '<span>' + label + '</span></p><div class="md">' + html + '</div>'
     : ic(icon) + '<div class="w-c"><p class="w-lbl">' + label + '</p><div class="md">' + html + '</div></div>') + '</div>';
   // Lines added and removed: two columns of tabular figures, each right-aligned; a zero is grey.
-  const addDel = (a, d) => '<span class="add' + (a ? '' : ' z') + '">+' + (a ?? '·') + '</span><span class="del' + (d ? '' : ' z') + '">−' + (d ?? '·') + '</span>';
+  // Heard in words after what leads them ("3 files, 148 lines added, 22 removed"); a count not known is said so.
+  // The words come first in each, so the figure's own right edge stays the column's.
+  const addDel = (a, d) => '<span class="add' + (a ? '' : ' z') + '"><span class="vh">, ' + (a ?? 'not known how many') + (a === 1 ? ' line' : ' lines') + ' added</span><span aria-hidden="true">+' + (a ?? '·') + '</span></span>'
+    + '<span class="del' + (d ? '' : ' z') + '"><span class="vh">, ' + (d ?? 'not known how many') + ' removed</span><span aria-hidden="true">−' + (d ?? '·') + '</span></span>';
   // How a changed file changed: its letter in its own column (as code review tools show it), its word heard and on hover;
   // a renamed file says where it came from. Data from before statuses were read has none, unless git called it gone.
   const FILE_KINDS = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R' };
@@ -3649,6 +3671,27 @@
     if (code) { code.textContent = sha; const r = document.createRange(); r.selectNodeContents(code); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); try { ok = document.execCommand('copy'); } catch (e) {} }
     toast(ok ? 'Copied the commit id ' + sha.slice(0, 7) + '.' : 'Couldn’t copy here: the whole id is selected, to copy yourself.');
   };
+  // The raw record, as shown, on the clipboard; where that is refused, selected (and copied from the selection where the
+  // page may), never a false "Copied".
+  const copyRaw = async b => {
+    const code = b.parentElement && b.parentElement.querySelector('pre code'), text = code ? code.textContent : ''; let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {}
+    if (!ok && code) { const r = document.createRange(); r.selectNodeContents(code); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); try { ok = document.execCommand('copy'); } catch (e) {} }
+    toast(ok ? 'Copied the raw record.' : 'Couldn’t copy here: the raw record is selected, to copy yourself.');
+  };
+  // Helpers under the piece that started them: the ones that need a look first, then by when they last moved.
+  const ORDER = [...GROUPS, 'done', 'dropped'];
+  // One line on the parent for all its helpers: how many, where each stands, their checks together (and how many of them
+  // were checked); red when one is stuck or a check failed, amber when one needs the reviewer.
+  const rollUp = kids => {
+    const n = {}; kids.forEach(k => { n[k.status] = (n[k.status] || 0) + 1; });
+    const cks = kids.map(k => k.checks).filter(c => c && typeof c === 'object' && num(c.run));
+    const run = cks.reduce((a, c) => a + c.run, 0), ok = cks.reduce((a, c) => a + Math.min(num(c.passed) || 0, c.run), 0);
+    const words = plural(kids.length, 'helper') + ': ' + ORDER.filter(s => n[s]).map(s => n[s] + ' ' + STATUS[s].toLowerCase()).join(', ')
+      + (cks.length ? ' · ' + ok + ' of ' + plural(run, 'check') + ' passed' + (cks.length < kids.length ? ' in ' + cks.length + ' of them' : '') : '');
+    const tone = n.stuck || ok < run ? 'bad' : n.waiting ? 'warn' : '';
+    return '<p class="w-roll"' + (tone ? ' data-tone="' + tone + '"' : '') + '>' + ic('layers') + '<span>' + esc(words) + '</span></p>';
+  };
   // A path cut in its middle when it must be: the folders give way first, the file's own name stays whole.
   const pathHtml = p => { const i = p.lastIndexOf('/') + 1; return (i ? '<span class="d">' + esc(p.slice(0, i)) + '</span>' : '') + '<span class="b">' + esc(p.slice(i)) + '</span>'; };
   // Time and tokens running high are one alarm on the row, naming each: "Time and tokens far above usual"; levels that
@@ -3658,6 +3701,50 @@
     const same = hi.every(([, lv]) => lv[1] === hi[0][1][1]), name = (n, i) => (i ? n.toLowerCase() : n);
     const text = same ? andList(hi.map(([n], i) => name(n, i))) + ' ' + hi[0][1][1].toLowerCase() : hi.map(([n, lv], i) => name(n, i) + ' ' + lv[1].toLowerCase()).join(', ');
     return chip(ICON.up, esc(text), hi[0][1][0] === 'very' ? 'bad' : 'warn', 'alarm');
+  };
+  // What a piece is doing now (the record's phase, in one stable word), for how long, and the step it is on: only while it
+  // is in progress or being checked, and only a phase the page knows. No phase, no line: nothing spins in its place.
+  const PHASE = { reading: 'Reading', planning: 'Planning', editing: 'Editing', building: 'Building', checking: 'Running checks', reviewing: 'Reviewing' };
+  const nowLine = x => {
+    if (!['working', 'review'].includes(x.status) || !Object.hasOwn(PHASE, x.phase)) return '';
+    const t = when(x.since), m = t !== null && Date.now() >= t ? (Date.now() - t) / 60e3 : null;
+    const step = typeof x.step === 'string' && x.step.trim() ? ' · ' + mdLine(x.step.trim()) : '';
+    return '<p class="w-now" data-tone="info">' + ic('gauge') + '<span>' + esc(PHASE[x.phase]) + (m !== null ? ' for ' + spoken(fmtMin(m), minWords(m)) : '') + step + '</span></p>';
+  };
+  // How far it has got, from the record's real counts only, with what they count: a still bar, done and failed apart,
+  // heard as a progress bar with its values. Counts that can't be true (more done than there are) are no counts.
+  const progressOf = x => {
+    const pr = x.progress, whole = v => Number.isInteger(v) && v >= 0;
+    if (!pr || typeof pr !== 'object' || x.status === 'dropped') return null;
+    const f = pr.failed ?? 0;
+    return whole(pr.done) && whole(pr.total) && pr.total > 0 && whole(f) && pr.done + f <= pr.total && typeof pr.of === 'string' && pr.of.trim() ? { d: pr.done, n: pr.total, f, of: pr.of.trim() } : null;
+  };
+  const progBar = (x, title) => {
+    const pr = progressOf(x); if (!pr) return '';
+    const words = pr.d + ' of ' + pr.n + ' ' + pr.of + ' done', pc = v => Math.round(v / pr.n * 1e4) / 100 + '%';
+    return '<div class="w-prog" role="progressbar" aria-valuemin="0" aria-valuemax="' + pr.n + '" aria-valuenow="' + pr.d + '" aria-valuetext="' + esc(words + (pr.f ? ', ' + pr.f + ' failed' : '')) + '" aria-label="' + esc('Progress of ' + title) + '"' + (pr.d === pr.n ? ' data-all' : '') + '>'
+      + '<span class="bar"><span class="fill" style="width:' + pc(pr.d) + '"></span>' + (pr.f ? '<span class="fail" style="width:' + pc(pr.f) + '"></span>' : '') + '</span>'
+      + '<span class="w-prog-t">' + esc(words) + (pr.f ? ' · <span class="f">' + pr.f + ' failed</span>' : '') + '</span></div>';
+  };
+  // What was checked, apart from the agent's own summary, on work that says it is ready or done (being checked or done):
+  // only what the record holds, the checks run (at which commit) and the evidence; with nothing recorded, it says so.
+  const proofRow = (x, ck, stale) => {
+    if (x.status !== 'review' && x.status !== 'done') return '';
+    const ev = x.evidence && typeof x.evidence === 'object' ? EVIDENCE[x.evidence.state] : null, lines = [];
+    let tone = 'warn';
+    if (ck && num(ck.run)) {
+      const passed = Math.min(num(ck.passed) || 0, ck.run), ok = passed >= ck.run, str = v => (typeof v === 'string' && v.trim() ? v.trim() : ''), rev = shortRev(ck.rev);
+      const head = stale && ok ? 'Checked at ' + (rev || 'an earlier revision') + '; branch has moved on' : ok ? 'All ' + ck.run + ' checks passed' : (ck.run - passed) + ' of ' + plural(ck.run, 'check') + ' failed';
+      const facts = [str(ck.what), str(ck.where) ? 'on ' + str(ck.where) : '', !stale && rev ? (x.checksAt === 'head' ? 'at the latest commit ' : 'at ') + rev : ''].filter(Boolean);
+      lines.push(esc(head + (facts.length ? ': ' + facts.join(', ') : '')));
+      tone = !ok ? 'bad' : stale ? 'warn' : 'good';
+    } else if (ev) lines.push('Not checked');
+    // Green only when the checks passed and the evidence holds too: evidence with no checks run is Not checked, amber,
+    // as the row's chip and glyph say.
+    if (ev) { lines.push(esc(ev[1]) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : '')); if (tone !== 'bad') tone = ev[2] === 'good' && tone === 'good' ? 'good' : 'warn'; }
+    if (!lines.length) lines.push(esc('Nothing checked or verified yet: the summary is ' + AGENT + '’s own account.'));
+    return '<div class="w-row w-proof" data-tone="' + tone + '">' + ic('shield') + '<div class="w-c"><p class="w-lbl">What was checked</p><div class="md">'
+      + (lines.length > 1 ? '<ul class="w-pts">' + lines.map(l => '<li>' + l + '</li>').join('') + '</ul>' : '<p>' + lines[0] + '</p>') + '</div></div></div>';
   };
   // A row in Linear's order: its status glyph on the column, the title and how fresh it is; a quiet line of who and the
   // model; a row of chips (where it lives in git, checks, review findings, Not checked, an alarm when it runs high);
@@ -3670,7 +3757,14 @@
     const ck = x.checks && typeof x.checks === 'object' ? x.checks : null;
     // Being checked or done with no checks recorded says so on the row, plainly, rather than looking finished.
     const unchecked = (x.status === 'review' || done) && !(ck && num(ck.run)), mark = workMark(x);
+    const kids = (ref.kids.get(x.id) || []).slice().sort((p, q) => ORDER.indexOf(p.status) - ORDER.indexOf(q.status) || ref.byTime(p, q));
+    // Every helper, the ones standing in their own groups too, for the roll-up and the sums: never only the part that sits
+    // underneath. A helper standing on its own names the piece it helps.
+    const team = ref.team.get(x.id) || [], lead = ref.lead.get(x.id);
     const glyph = gl(done && unchecked ? 'unchecked' : STATUS[x.status] ? x.status : 'open');
+    // Its status, as its glyph shows it, heard before its title (the glyph is drawn, not heard; the group's heading is
+    // far away on a long list).
+    const heard = '<span class="vh">' + esc((STATUS[x.status] || 'Open') + (done && unchecked ? ', not checked' : '') + ': ') + '</span>';
     const notChecked = unchecked ? chip(gl('unchecked'), 'Not checked', 'warn', 'unchecked') : '';
     // When it finished (or was dropped): `ended`, kept through later edits. A record without it says only when it was last
     // updated, never "Finished" on the time of an edit.
@@ -3678,12 +3772,12 @@
     if (over && fin && Date.now() - fin > WEEK && !openWork.has(x.id)) {
       // Finished or dropped more than a week ago: folded to one row that says when, by date and time, and who did it and
       // where it went, in plain words (a button holds no links); opened on request, it shows everything.
-      const brief = [KIND[who.kind], x.model ? prettyModel(x.model) : '', plainOf(placeOf(g)), ck && num(ck.run) ? ((num(ck.passed) || 0) >= ck.run ? 'All ' + ck.run + ' checks passed' : (num(ck.passed) || 0) + ' of ' + ck.run + ' checks passed') : ''].filter(Boolean);
+      const brief = [KIND[who.kind], x.model ? prettyModel(x.model) : '', plainOf(placeOf(g)), ck && num(ck.run) ? ((num(ck.passed) || 0) >= ck.run ? 'All ' + ck.run + ' checks passed' : (num(ck.passed) || 0) + ' of ' + ck.run + ' checks passed') : '', team.length ? plural(team.length, 'helper') : '', lead ? 'Helper of ' + lead.title : ''].filter(Boolean);
       return '<li class="w" id="w-' + hash(x.id) + '" data-id="' + esc(x.id) + '" data-status="' + x.status + '" data-folded><button type="button" class="w-fold" data-act="work-open" aria-expanded="false" aria-controls="w-' + hash(x.id) + '">' + glyph
-        + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title">' + esc(x.title) + '</span>' + mark + '</span><span class="w-when">' + (end ? stamp(end, done ? 'Finished ' : 'Dropped ', dateAt(end)) : stamp(upd, STATUS[x.status] + ' · updated ', dateAt(upd))) + notChecked + '</span>'
+        + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title">' + heard + esc(x.title) + '</span>' + mark + '</span><span class="w-when">' + (end ? stamp(end, done ? 'Finished ' : 'Dropped ', dateAt(end)) : stamp(upd, STATUS[x.status] + ' · updated ', dateAt(upd))) + notChecked + '</span>'
         + (brief.length ? '<span class="w-fold-m">' + brief.map(esc).join(' · ') + '</span>' : '') + '</span>' + ICON.chev + '</button></li>';
     }
-    const meta = [KIND[who.kind] ? '<span>' + ic(KIND_ICON[who.kind]) + esc(KIND[who.kind]) + '</span>' : '', x.model ? '<span>' + ic('cpu') + esc(prettyModel(x.model)) + '</span>' : '', gitPart(g), placeOf(g), closedPr(g)].filter(Boolean);
+    const meta = [lead ? '<span class="w-of">' + ic('layers') + esc('Helper of ' + lead.title) + '</span>' : '', KIND[who.kind] ? '<span>' + ic(KIND_ICON[who.kind]) + esc(KIND[who.kind]) + '</span>' : '', x.model ? '<span>' + ic('cpu') + esc(prettyModel(x.model)) + '</span>' : '', gitPart(g), placeOf(g), closedPr(g)].filter(Boolean);
     const chips = [];
     const stale = x.checksStale === true;
     if (ck && num(ck.run)) {
@@ -3732,7 +3826,12 @@
     const ev = x.evidence && typeof x.evidence === 'object' ? EVIDENCE[x.evidence.state] : null;
     if (ev) props.push([ev[0], 'Evidence', esc(ev[1]) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : ''), ev[2]]);
     if (fd && num(fd.found)) props.push(['scan', 'Review', esc(fd.found + ' found, ' + fixed + ' fixed'), open > 0 ? 'warn' : '']);
-    if (tok) props.push(['coins', 'Tokens', esc(fmtTok(tok)) + lvHtml(tokLv), tokLv ? (tokLv[0] === 'very' ? 'bad' : 'warn') : '']);
+    if (tok) props.push(['coins', 'Tokens', spoken(fmtTok(tok), tokWords(tok)) + lvHtml(tokLv), tokLv ? (tokLv[0] === 'very' ? 'bad' : 'warn') : '']);
+    // The piece and its helpers together: time and tokens, each only when every one of them has its figure.
+    if (team.length) {
+      const all = [x, ...team], sum = k => (all.every(y => fig(y[k]) !== null) ? all.reduce((a, y) => a + fig(y[k]), 0) : null), m = sum('minutes'), t = sum('tokens');
+      if (m !== null || t !== null) props.push(['layers', 'With helpers', [m !== null ? spoken(fmtMin(m), minWords(m)) : '', t !== null ? spoken(fmtTok(t) + ' tokens', tokWords(t) + ' tokens') : ''].filter(Boolean).join(' · ')]);
+    }
     if (ctx !== null && !over) props.push(['memory', 'Memory', esc(Math.round(ctx) + '% full'), ctx >= 90 ? 'bad' : ctx >= 70 ? 'warn' : '']);
     if (end) props.push(['clock', done ? 'Finished' : 'Dropped', stamp(end, '', whenLong(end), 'end:' + x.id, done ? 'Finished ' : 'Dropped ')]);
     if (upd && (!end || Math.abs(upd - end) > 60e3)) props.push(['clock', 'Updated', stamp(upd, '', whenLong(upd), 'upd:' + x.id, 'Updated ')]);
@@ -3744,8 +3843,12 @@
         + files.map(f => '<li>' + (kinds ? fileKind(f) : '') + '<span class="p">' + (https(f.url) ? '<a href="' + esc(f.url) + '" target="_blank" rel="noopener">' + pathHtml(f.path) + ICON.out + '</a>' : pathHtml(f.path)) + '</span>'
           + '<span class="n">' + addDel(num(f.added), num(f.removed)) + '</span></li>').join('')
         + ((num(ch.files) || 0) > files.length ? '<li class="more">' + plural(ch.files - files.length, 'more file') + '</li>' : '') + '</ul></details>' : '');
+    // The record behind the row, last in Details (a row with nothing behind it has none): the piece exactly as the page
+    // holds it, wrapped to the screen, in a box that takes the keyboard to scroll, with Copy.
+    const raw = inner ? '<details class="raw" data-id="' + esc(x.id) + '"' + (openRaw.has(x.id) ? ' open' : '') + '><summary>' + ic('code') + '<span>Raw record' + whose('for ' + title) + '</span>' + ICON.chev + '</summary>'
+      + '<div class="raw-body"><pre tabindex="0" role="region" aria-label="' + esc('Raw record for ' + title) + '"><code>' + esc(JSON.stringify(x, null, 2)) + '</code></pre><button type="button" class="btn ghost small" data-act="copy-raw" aria-label="' + esc('Copy the raw record of ' + title) + '">Copy</button></div></details>' : '';
     const chipRow = chips.filter(Boolean);
-    const body = (x.summary ? wRow('w-sum', 'file', 'Summary', points(x.summary)) : '') + (x.status === 'dropped' && x.reason ? wRow('w-note', 'x', 'Why it stopped', points(x.reason), 'neutral') : '')
+    const body = (x.summary ? wRow('w-sum', 'file', 'Summary', points(x.summary)) : '') + proofRow(x, ck, stale) + (x.status === 'dropped' && x.reason ? wRow('w-note', 'x', 'Why it stopped', points(x.reason), 'neutral') : '')
       + (x.note ? wRow('w-note', 'note', 'Where it stands', points(x.note), GROUP_TONE[x.status] || 'neutral') : '') + (x.next ? wRow('w-next', 'next', 'Next', md(capital(x.next))) : '');
     // Before and after stand side by side at one size; a film shows its poster and loads only when opened.
     const sw = showOf(x), last = sw && sw.options[sw.options.length - 1];
@@ -3753,17 +3856,20 @@
       + sw.options.map(o => '<figure>' + mediaBtn('open-work', ' aria-haspopup="dialog" data-opt="' + o.id + '"', 'Open ' + o.id + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(num(o.dur) || 0) + ')' : ''), o.label, o.type === 'video')
         + '<img loading="lazy" decoding="async" src="' + esc(o.type === 'video' ? o.poster : o.src) + '" alt="">'
         + (o.type === 'video' ? '<span class="dur">' + ICON.play + fmtDur(num(o.dur) || 0) + '</span>' : '') + '</button><figcaption class="cap">' + o.label + '</figcaption></figure>').join('') + '</div>' : '';
-    const worked = min ? esc('Worked ' + fmtMin(min)) : '', h = hash(x.id), reopen = over && fin && Date.now() - fin > WEEK;
+    const worked = min ? spoken('Worked ' + fmtMin(min), 'Worked ' + minWords(min)) : '', h = hash(x.id), reopen = over && fin && Date.now() - fin > WEEK;
     return '<li class="w" id="w-' + h + '" data-id="' + esc(x.id) + '" data-status="' + esc(x.status) + '">'
-      + '<div class="w-top">' + glyph + '<p class="w-title" id="wt-' + h + '">' + esc(x.title) + mark + '</p>' + (upd ? '<span class="w-age">' + stamp(upd, '', whenShort(upd), 'w:' + x.id, 'Updated ') + '</span>' : '') + '</div>'
+      + '<div class="w-top">' + glyph + '<p class="w-title" id="wt-' + h + '">' + heard + esc(x.title) + mark + '</p>' + (upd ? '<span class="w-age">' + stamp(upd, '', whenShort(upd), 'w:' + x.id, 'Updated ') + '</span>' : '') + '</div>'
       + (reopen ? foldUp('work-close', 'w-' + h, 'wt-' + h, true) : '')
       + (meta.length ? '<p class="w-meta">' + meta.join('') + '</p>' : '')
+      + nowLine(x) + progBar(x, title)
       + (chipRow.length ? '<div class="w-chips">' + chipRow.join('') + '</div>' : '')
+      + (team.length ? rollUp(team) : '')
       + (body ? '<div class="w-body">' + body + '</div>' : '')
       + shown
       // Time worked opens Details; with nothing behind it, it's a plain line.
-      + (inner ? details('w:' + x.id, inner, { label: worked || 'Details', icon: min ? 'clock' : 'list-checks', whose: (worked ? 'on ' : 'for ') + title })
+      + (inner ? details('w:' + x.id, inner + raw, { label: worked || 'Details', icon: min ? 'clock' : 'list-checks', whose: (worked ? 'on ' : 'for ') + title })
         : worked ? '<p class="w-time">' + ic('clock') + '<span>' + worked + '</span></p>' : '')
+      + (kids.length ? '<ol class="rows w-kids" aria-label="' + esc('Helpers of ' + title) + '">' + kids.map(k => workRow(k, ref, b)).join('') + '</ol>' : '')
       + '</li>';
   };
   // ---------- time and cost, beside the work ----------
@@ -3894,15 +4000,28 @@
     const byTime = (p, q) => (when(q.ended) || when(q.updated) || 0) - (when(p.ended) || when(p.updated) || 0);   // finished work by when it finished
     const toks = items.map(x => num(x.tokens)), mins = items.map(x => num(x.minutes));
     // Each title counted, so rows that share one are told apart in the order they're drawn.
-    const ref = { usualTok: median(toks), usualMin: median(mins), titles: new Map(), nth: new Map() };
+    const ref = { usualTok: median(toks), usualMin: median(mins), titles: new Map(), nth: new Map(), kids: new Map(), team: new Map(), lead: new Map(), byTime };
     items.forEach(x => ref.titles.set(x.title, (ref.titles.get(x.title) || 0) + 1));
+    // Helpers sit under the piece that started them, one level deep. One not yet finished sits only under a parent in
+    // the same state, so Work stays grouped by what each piece needs and every group counts what the header counts: one
+    // that is stuck or needs you under a piece at work, one at work under finished work or a piece being checked, or one
+    // whose parent isn't in the record (or is a helper itself), stands on its own in its group.
+    const byId = new Map(items.map(x => [x.id, x])), going = x => x.status !== 'done' && x.status !== 'dropped';
+    const helperOf = x => (typeof x.parent === 'string' && x.parent !== x.id ? byId.get(x.parent) : null);
+    const parentOf = x => { const q = helperOf(x); return q && !helperOf(q) && !(going(x) && x.status !== q.status) ? q : null; };
+    items.forEach(x => { const q = parentOf(x); if (q) ref.kids.set(q.id, [...(ref.kids.get(q.id) || []), x]); });
+    // Its parent's roll-up and sums take every helper of a parent that can hold helpers, nested or standing on its own;
+    // one standing on its own (a helper's helper too) names its parent on its row.
+    items.forEach(x => { const q = helperOf(x); if (!q) return; if (!helperOf(q)) ref.team.set(q.id, [...(ref.team.get(q.id) || []), x]); if (!parentOf(x)) ref.lead.set(x.id, q); });
+    const tops = items.filter(x => !parentOf(x));
     let html = '';
+    // A group counts every piece in its state, its helpers under a parent in that state too, as the header and the tab do.
     for (const k of GROUPS) {
-      const list = items.filter(x => x.status === k).sort(byTime);
-      if (list.length) html += '<section class="group" data-group="' + k + '"><h2>' + gl(k) + '<span class="st-lbl" data-tone="' + GROUP_TONE[k] + '">' + esc(STATUS[k]) + '</span> <span class="n">' + list.length + '</span></h2><ol class="rows">' + list.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
+      const list = tops.filter(x => x.status === k).sort(byTime), n = items.filter(x => x.status === k).length;
+      if (list.length) html += '<section class="group" data-group="' + k + '"><h2>' + gl(k) + '<span class="st-lbl" data-tone="' + GROUP_TONE[k] + '">' + esc(STATUS[k]) + '</span> <span class="n">' + n + '</span></h2><ol class="rows">' + list.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
     }
     // Done: the last week's work in full; older work folds to one row each (the first few shown), in the same order.
-    const done = items.filter(x => x.status === 'done').sort(byTime);
+    const done = tops.filter(x => x.status === 'done').sort(byTime);
     const old = x => { const t = when(x.ended) || when(x.updated); return !!t && Date.now() - t > WEEK && !openWork.has(x.id); };
     let folded = 0;
     const rows = done.map(x => (old(x) && ++folded > FOLDED_SHOWN && !doneOpen ? '' : workRow(x, ref, b))).join('');
@@ -3910,7 +4029,7 @@
       + '<ol class="rows">' + rows + '</ol>'
       + (folded > FOLDED_SHOWN ? '<button type="button" class="btn ghost small toggle" data-act="done-toggle" aria-expanded="' + doneOpen + '">' + ic('down', doneOpen ? 'flip' : '') + (doneOpen ? 'Show fewer' : 'Show ' + (folded - FOLDED_SHOWN) + ' more') + '</button>' : '') + '</section>';
     // Dropped: stopped for good, kept with the reason, so what was tried isn't tried again.
-    const dropped = items.filter(x => x.status === 'dropped').sort(byTime);
+    const dropped = tops.filter(x => x.status === 'dropped').sort(byTime);
     if (dropped.length) html += '<section class="group" data-group="dropped"><h2>' + gl('dropped') + '<span class="st-lbl" data-tone="neutral">Dropped</span> <span class="n">' + dropped.length + '</span></h2><ol class="rows">' + dropped.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
     if (!items.length) html += '<div class="empty"><h2>No tasks recorded yet</h2><p>When ' + esc(AGENT) + ' starts a piece of work, it shows here with where it stands.</p></div>';
     // The live record has room for so many pieces: what it leaves out is said, never silently cut.

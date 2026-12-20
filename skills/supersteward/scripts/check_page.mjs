@@ -534,7 +534,7 @@ function measure({ tab, scale, radii, phone }) {
       [':scope > .dec-body > .claude-meta', 'i'], [':scope > .dec-body > .opts', 'b'], [':scope > .dec-body > .choices', 'b'], [':scope > .dec-body > .claude', 'b'], [':scope > .dec-body > :is(.changed, .elsewhere, .conflict)', 'b'],
       [':scope > .dec-body > .verdicts > .opt[data-v="none"]', 'b'], [':scope > .dec-body > .verdicts > .opt[data-v="later"]', 'b'], [':scope > .dec-body > .verdicts > .v-note', 't'], [':scope > .dec-body > .note > .note-l', 't'], [':scope > .dec-body > .note > .field', 'b'],
       [':scope > .dec-body > details.more > summary', 'i'], [':scope > .fold .fold-t', 't']]] },
-    work: { 'a piece of work': ['#view-work .group', [[':scope > h2 > .st-lbl', 'b'], [':scope > .rows > .w > .w-top > .w-title', 't'], [':scope > .rows > .w > .w-meta', 'i'], [':scope > .rows > .w > .w-chips', 'b'],
+    work: { 'a piece of work': ['#view-work .group', [[':scope > h2 > .st-lbl', 'b'], [':scope > .rows > .w > .w-top > .w-title', 't'], [':scope > .rows > .w > .w-meta', 'i'], [':scope > .rows > .w > .w-now', 'i'], [':scope > .rows > .w > .w-prog', 'b'], [':scope > .rows > .w > .w-chips', 'b'], [':scope > .rows > .w > .w-roll', 'i'],
       [':scope > .rows > .w > .w-body > .w-row:not(.w-next)', 'i'], [':scope > .rows > .w > .w-body > .w-next', 'b'], [':scope > .rows > .w > details.more > summary', 'i'],
       [':scope > .rows > .w > .w-time', 'i'], [':scope > .rows > .w > .w-fold .w-title', 't']]] },
   };
@@ -2188,7 +2188,8 @@ async function check() {
     for (const [name, figs, percent, shown] of cases) {
       serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work: [piece('g', figs)], totals: { work: 1, rounds: 0 }, weekly: { percent, at: day(0.1), resetsAt: day(-3) }, budgets: {} } });
       await p.goto(base + '/?g=' + Math.random() + '#work'); await p.waitForTimeout(900);
-      const w = await p.evaluate(() => ({ row: (document.querySelector('#view-work .w[data-id="g"]')?.textContent || '').replace(/\s+/g, ' '), top: (document.querySelector('#summary')?.textContent || '').replace(/\s+/g, ' ') }));
+      // The raw record shows the record as it came, on purpose: what the row shows as a figure is what counts here.
+      const w = await p.evaluate(() => ({ row: (() => { const r = document.querySelector('#view-work .w[data-id="g"]')?.cloneNode(true); r?.querySelectorAll('details.raw').forEach(d => d.remove()); return (r?.textContent || '').replace(/\s+/g, ' '); })(), top: (document.querySelector('#summary')?.textContent || '').replace(/\s+/g, ' ') }));
       expect(!!w.row && (shown ? /Worked 5m/.test(w.row) && /Memory 95% full/.test(w.row) && /40% of this week’s limit/.test(w.top)
         : !/Worked|Tokens|Memory|-10|−10|250/.test(w.row) && !/this week’s limit/.test(w.top)),
         at(name + (shown ? ' shows' : ' shows as none') + ' on Work and in the header (' + JSON.stringify(w) + ')'));
@@ -2433,6 +2434,283 @@ async function check() {
     await p.setViewportSize(size); await p.waitForTimeout(200);
     expect(!(await sideways(p)), at('the commit row fits at phone width'));
     await p.screenshot({ path: join(out, 'k-commit.png'), fullPage: true });
+  });
+  // What a piece is doing now and how far it has got, from the record only: a stable word for the phase (Running checks,
+  // Editing), the step it is on and how long it has been at it, while it is in progress or being checked; a bar only
+  // from real counts, saying what it counts, done and failed, heard as a progress bar with its values. Nothing turns,
+  // nothing is guessed: no phase, no line; no counts, no bar; a stuck piece says no phase.
+  await flow('k-now', 'all', FRESH_SEED, async (p, at, serve) => {
+    const ago = m => new Date(Date.now() - m * 60e3).toISOString();
+    const piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(1), who: { kind: 'subagent', name: id }, ...more });
+    const work = [piece('run', 'working', { phase: 'checking', step: '`node check_page.mjs --only k-now`', since: ago(12), progress: { done: 3, total: 5, of: 'films', failed: 1 } }),
+      piece('rev', 'review', { phase: 'reviewing', since: ago(150) }),
+      piece('stk', 'stuck', { phase: 'editing', step: 'src/list.ts', since: ago(30), progress: { done: 1, total: 4, of: 'steps' } }),
+      piece('end', 'done', { ended: ago(5), checks: { run: 2, passed: 2, what: 'Unit tests', where: 'Node 22' }, progress: { done: 5, total: 5, of: 'films' } }),
+      piece('bare', 'working', { phase: 'juggling', progress: { done: 7, total: 5, of: 'films' } })];
+    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
+    await p.goto(base + '/?now=1#work'); await p.waitForTimeout(900);
+    const read = () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id]')].map(r => {
+      const now = r.querySelector(':scope > .w-now'), bar = r.querySelector(':scope > .w-prog'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+      const shown = el => { if (!el) return ''; const c = el.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return txt(c); };
+      const fill = bar && bar.querySelector('.fill'), track = bar && bar.querySelector('.bar'), fail = bar && bar.querySelector('.fail');
+      return [r.dataset.id, { now: shown(now), code: txt(now && now.querySelector('code')), tone: now ? now.dataset.tone || '' : '',
+        bar: bar ? { role: bar.getAttribute('role'), min: bar.getAttribute('aria-valuemin'), max: bar.getAttribute('aria-valuemax'), val: bar.getAttribute('aria-valuenow'), text: bar.getAttribute('aria-valuetext'),
+          name: bar.getAttribute('aria-label') || '', words: shown(bar.querySelector('.w-prog-t')), fill: fill && track ? Math.round(fill.getBoundingClientRect().width / track.getBoundingClientRect().width * 100) : null,
+          fail: fail && track ? Math.round(fail.getBoundingClientRect().width / track.getBoundingClientRect().width * 100) : 0 } : null }];
+    })));
+    const got = await read();
+    expect(got.run && got.run.now === 'Running checks for 12m · node check_page.mjs --only k-now' && got.run.code === 'node check_page.mjs --only k-now' && got.run.tone === 'info',
+      at('a piece at work says what it is doing in a stable word, for how long, and the step it is on (' + JSON.stringify(got.run) + ')'));
+    expect(got.rev && got.rev.now === 'Reviewing for 2h 30m' && !got.rev.bar, at('a piece being checked says its phase too, and shows no bar without counts (' + JSON.stringify(got.rev) + ')'));
+    expect(got.stk && got.stk.now === '' && got.stk.bar && got.stk.bar.words === '1 of 4 steps done', at('a stuck piece says no phase, but its real counts stay (' + JSON.stringify(got.stk) + ')'));
+    const b = got.run && got.run.bar;
+    expect(!!b && b.role === 'progressbar' && b.min === '0' && b.max === '5' && b.val === '3' && b.text === '3 of 5 films done, 1 failed' && b.name === 'Progress of Piece run',
+      at('a bar from real counts is a progress bar with its values, heard with what it counts (' + JSON.stringify(b) + ')'));
+    expect(!!b && b.words === '3 of 5 films done · 1 failed' && b.fill === 60 && b.fail === 20, at('the bar says what it counts and is filled as far as the counts go, failed apart (' + JSON.stringify(b) + ')'));
+    expect(got.end && got.end.now === '' && got.end.bar && got.end.bar.words === '5 of 5 films done' && got.end.bar.fill === 100, at('finished work does nothing now; its counts stay (' + JSON.stringify(got.end) + ')'));
+    expect(got.bare && got.bare.now === '' && !got.bare.bar, at('a phase not in the list, or counts that can’t be true, show nothing rather than a guess (' + JSON.stringify(got.bare) + ')'));
+    const moving = await p.evaluate(() => [...document.querySelectorAll('#view-work .w-now, #view-work .w-now *, #view-work .w-prog, #view-work .w-prog *')].filter(el => { const c = getComputedStyle(el); return c.animationName !== 'none' || parseFloat(c.transitionDuration) > 0.3; }).length);
+    expect(!moving, at('nothing spins or pulses: the line and the bar stand still (' + moving + ')'));
+    // A newer phase from the db, without a republish.
+    await p.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, round: DATA.round.id, updated: new Date(Date.now() + 1000).toISOString(), seq: (PROGRESS.seq || 0) + 1000,
+      rounds: [], work: [{ ...work[0], phase: 'editing', step: 'src/films.ts', since: ago(3), progress: { done: 4, total: 5, of: 'films', failed: 1 } }], totals: { work: 1, rounds: 0 }, weekly: null, budgets: {} });
+    await p.waitForTimeout(600);
+    const live = (await read()).run || {};
+    expect(live.now === 'Editing for 3m · src/films.ts' && live.bar && live.bar.val === '4', at('a live record moves the phase and the bar on (' + JSON.stringify(live) + ')'));
+    // In forced colours the bar keeps done and failed apart: failed is hatched, not the same solid ink.
+    await p.emulateMedia({ forcedColors: 'active' }); await p.waitForTimeout(150);
+    const fc = await p.evaluate(() => { const r = document.querySelector('#view-work .w[data-id="run"] > .w-prog'), cs = s => { const c = getComputedStyle(r.querySelector(s)); return c.backgroundColor + ' ' + c.backgroundImage; }; return r ? { fill: cs('.fill'), fail: cs('.fail') } : null; });
+    await p.emulateMedia({ forcedColors: 'none' });
+    expect(!!fc && fc.fill !== fc.fail, at('in forced colours, failed and done look different on the bar (' + JSON.stringify(fc) + ')'));
+    await layout(p, at, 'work', true);
+    expect(!(await sideways(p)), at('the phase and the bar fit at phone width'));
+    await p.screenshot({ path: join(out, 'k-now.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200);
+    await p.screenshot({ path: join(out, 'k-now-dark.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'light' });
+  });
+  // A row opens on Claude's plain words; the record behind it is last in Details: Details ends with Raw record, closed until
+  // opened, the piece exactly as the page holds it, wrapped to the screen, with Copy, kept open through a redraw. A row
+  // with nothing behind it stays a plain line.
+  await flow('k-raw', 'all', FRESH_SEED, async (p, at, serve) => {
+    const ago = m => new Date(Date.now() - m * 60e3).toISOString();
+    const long = 'src/' + 'very-long-folder-name/'.repeat(8) + 'Row.tsx';
+    const r = { id: 'r', title: 'Piece r', status: 'review', updated: ago(2), who: { kind: 'subagent', name: 'films' }, summary: 'Films of the three ways a card can arrive', note: 'Up for a look',
+      minutes: 41, tokens: 182000, checks: { run: 3, passed: 3, what: 'Unit tests', where: 'Node 22' }, git: { branch: 'feat/r', exists: true, changes: { files: 1, added: 3, removed: 1, list: [{ path: long, added: 3, removed: 1, status: 'modified' }] } } };
+    const bare = { id: 'bare', title: 'Piece bare', status: 'working', minutes: 5 };     // no time it was updated: nothing in Details
+    const rec = work => ({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
+    serve(rec([r, bare]));
+    await p.goto(base + '/?raw=1#work'); await p.waitForTimeout(900);
+    const look = () => p.evaluate(() => {
+      const row = document.querySelector('#view-work .w[data-id="r"]'), d = row && row.querySelector(':scope > details.more .more-body details.raw'), pre = d && d.querySelector('pre');
+      const shown = el => { if (!el) return ''; const c = el.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return c.textContent.replace(/\s+/g, ' ').trim(); };
+      return { first: row && row.querySelector(':scope > .w-body > :first-child')?.className || '', has: !!d, last: !!d && !d.nextElementSibling, open: !!d && d.open, label: shown(d && d.querySelector('summary')),
+        heard: (d && d.querySelector('summary .vh')?.textContent || '').trim(), text: pre ? pre.textContent : '', wraps: !!pre && pre.scrollWidth <= pre.clientWidth + 1, visible: !!pre && (pre.checkVisibility ? pre.checkVisibility() : pre.getClientRects().length > 0),
+        copy: !!d && !!d.querySelector('[data-act="copy-raw"]'), keys: !!pre && pre.tabIndex === 0 && pre.getAttribute('role') === 'region' && /^Raw record for Piece r$/.test(pre.getAttribute('aria-label') || ''), bare: !!document.querySelector('#view-work .w[data-id="bare"] details.raw'), bareLine: !!document.querySelector('#view-work .w[data-id="bare"] > .w-time') };
+    });
+    let g = await look();
+    expect(g.first.includes('w-sum') && g.has && g.last && !g.open && !g.visible, at('a row opens on its summary; the raw record waits, closed, at the end of Details (' + JSON.stringify({ ...g, text: g.text.length }) + ')'));
+    expect(g.label === 'Raw record' && g.heard === 'for Piece r', at('Raw record is named for its piece (' + JSON.stringify([g.label, g.heard]) + ')'));
+    expect(!g.bare && g.bareLine, at('a row with nothing behind it stays a plain line, with no raw record of its own (' + JSON.stringify({ bare: g.bare, line: g.bareLine }) + ')'));
+    await p.evaluate(() => { document.querySelector('#view-work .w[data-id="r"] > details.more').open = true; }); await p.waitForTimeout(150);
+    await p.click('#view-work .w[data-id="r"] details.raw > summary'); await p.waitForTimeout(200);
+    g = await look();
+    let parsed = null; try { parsed = JSON.parse(g.text); } catch (e) {}
+    expect(g.open && g.visible && !!parsed && Object.keys(r).every(k => JSON.stringify(parsed[k]) === JSON.stringify(r[k])), at('opened, it shows the piece as the page holds it, every field (' + g.text.slice(0, 160) + ')'));
+    expect(g.wraps && !(await sideways(p)), at('the raw record wraps to the screen, a long path too'));
+    expect(g.copy, at('the raw record has Copy'));
+    expect(g.keys, at('the raw record’s scroll box takes the keyboard and is named, so a long record can be scrolled without a pointer'));
+    await p.evaluate(() => { window.__copied = null; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__copied = t; } } }); });
+    await p.click('#view-work .w[data-id="r"] [data-act="copy-raw"]'); await p.waitForTimeout(300);
+    const c = await p.evaluate(() => ({ copied: window.__copied, toast: (document.querySelector('#toast')?.textContent || '').trim() }));
+    expect(c.copied === g.text && /^Copied the raw record/.test(c.toast), at('Copy puts the raw record on the clipboard and says so (' + JSON.stringify({ toast: c.toast, same: c.copied === g.text }) + ')'));
+    // A live record draws Work again: the raw record stays open, with the newer piece in it.
+    await p.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, round: DATA.round.id, updated: new Date(Date.now() + 1000).toISOString(), seq: (PROGRESS.seq || 0) + 1000,
+      rounds: [], work: [{ ...r, note: 'Moved on' }, bare], totals: { work: 2, rounds: 0 }, weekly: null, budgets: {} });
+    await p.waitForTimeout(600);
+    g = await look(); parsed = null; try { parsed = JSON.parse(g.text); } catch (e) {}
+    expect(g.open && parsed && parsed.note === 'Moved on', at('a redraw keeps the raw record open, with what the live record says (' + JSON.stringify({ open: g.open, note: parsed && parsed.note }) + ')'));
+    await p.screenshot({ path: join(out, 'k-raw.png'), fullPage: true });
+  });
+  // Helpers sit under the piece that started them (`parent`), the ones that need a look first, with one rolled-up line on
+  // the parent: how many, where each stands, their checks together, coloured by the worst; and in Details the time and
+  // tokens of the piece with its helpers, only when every one has its figure. A helper not yet finished sits under a
+  // parent in the same state only: one that is stuck or needs you, at work under finished work or a piece being checked,
+  // or whose parent isn't in the record, stands on its own in its group. So Work stays grouped by what each piece needs,
+  // and the header, the tab and each group count the same pieces. A helper standing on its own still counts in its
+  // parent's roll-up and sum, and its row names the parent: the whole, never the part that happens to sit underneath.
+  await flow('k-helpers', 'all', FRESH_SEED, async (p, at, serve) => {
+    const ago = m => new Date(Date.now() - m * 60e3).toISOString();
+    const piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(3), who: { kind: 'subagent', name: id }, ...more });
+    const ck = (run, passed) => ({ run, passed, what: 'Unit tests', where: 'Node 22' });
+    const work = [piece('lead', 'working', { who: { kind: 'main', name: 'main' }, minutes: 30, tokens: 100000, summary: 'Three films' }),
+      piece('h1', 'done', { parent: 'lead', ended: ago(10), minutes: 20, tokens: 100000, checks: ck(64, 64) }),
+      piece('h2', 'working', { parent: 'lead', minutes: 10, tokens: 50000, checks: ck(4, 3) }),
+      piece('h3', 'stuck', { parent: 'lead', minutes: 5, tokens: 12000, note: 'No simulator' }),
+      piece('h4', 'waiting', { parent: 'lead', minutes: 2, tokens: 2000, note: 'Which list first?' }),
+      piece('h5', 'done', { parent: 'lead', ended: ago(20), minutes: 5, tokens: 10000 }),
+      piece('solo', 'working', { minutes: 10 }),
+      piece('hs', 'stuck', { parent: 'solo', minutes: 5, note: 'No network' }),
+      piece('chk', 'review', { checks: ck(2, 2) }),
+      piece('hw', 'working', { parent: 'chk' }),
+      piece('hr', 'review', { parent: 'chk', checks: ck(1, 1) }),
+      piece('fin', 'done', { ended: ago(60), checks: ck(1, 1), minutes: 5 }),
+      piece('late', 'working', { parent: 'fin' }),
+      piece('orph', 'review', { parent: 'gone' }),
+      piece('old', 'done', { ended: ago(9 * 1440), checks: ck(2, 2) }),
+      piece('h9', 'done', { parent: 'old', ended: ago(9 * 1440), checks: ck(1, 1) })];
+    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
+    await p.goto(base + '/?helpers=1#work'); await p.waitForTimeout(900);
+    const g = await p.evaluate(() => {
+      const txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : ''), shown = el => { if (!el) return ''; const c = el.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return txt(c); };
+      const top = Object.fromEntries([...document.querySelectorAll('#view-work .group')].map(s => [s.dataset.group, [...s.querySelectorAll(':scope > .rows > .w')].map(w => w.dataset.id)]));
+      const lead = document.querySelector('#view-work .w[data-id="lead"]'), kids = lead && lead.querySelector(':scope > ol.w-kids'), roll = lead && lead.querySelector(':scope > .w-roll');
+      const fin = document.querySelector('#view-work .w[data-id="fin"]'), old = document.querySelector('#view-work .w[data-id="old"]');
+      const chk = document.querySelector('#view-work .w[data-id="chk"] > ol.w-kids');
+      // Each group's count beside the pieces in its state it holds, nested ones too; the header's figures and the tab's.
+      const groups = Object.fromEntries([...document.querySelectorAll('#view-work .group')].map(s => [s.dataset.group, { n: +(s.querySelector(':scope > h2 > .n')?.textContent || 0), rows: s.querySelectorAll('.w[data-status="' + s.dataset.group + '"]').length }]));
+      const head = txt(document.querySelector('#summary')), fromHead = re => +((re.exec(head) || [])[1] || 0);
+      // What each row says of its parent, on its own line of facts; and the lone stuck helper's parent's roll-up.
+      const of = Object.fromEntries([...document.querySelectorAll('#view-work .w')].map(w => [w.dataset.id, txt(w.querySelector(':scope > .w-meta .w-of'))]));
+      const solo = document.querySelector('#view-work .w[data-id="solo"] > .w-roll');
+      return { top, groups, head, of, solo: shown(solo), soloTone: solo ? solo.dataset.tone || '' : '', stuck: fromHead(/(\d+) stuck/), moving: fromHead(/(\d+) in progress/), tab: +(document.querySelector('#n-work')?.textContent || 0),
+        chkKids: chk ? [...chk.querySelectorAll(':scope > .w')].map(w => w.dataset.id) : null,
+        kids: kids ? [...kids.querySelectorAll(':scope > .w')].map(w => w.dataset.id) : null, kidsName: kids ? kids.getAttribute('aria-label') : '',
+        roll: shown(roll), tone: roll ? roll.dataset.tone || '' : '', finKids: fin ? fin.querySelectorAll('.w').length : -1,
+        oldFold: txt(old && old.querySelector('.w-fold-m')), oldKids: old ? old.querySelectorAll('.w').length : -1 };
+    });
+    expect(JSON.stringify(g.kids) === '["h2","h1","h5"]' && g.kidsName === 'Helpers of Piece lead' && JSON.stringify(g.chkKids) === '["hr"]', at('helpers sit under their parent, the ones that need a look first (' + JSON.stringify(g) + ')'));
+    expect(!Object.values(g.top).flat().some(id => ['h1', 'h2', 'h5', 'h9', 'hr'].includes(id)), at('a helper under its parent isn’t listed again in a group (' + JSON.stringify(g.top) + ')'));
+    expect((g.top.working || []).includes('late') && (g.top.review || []).includes('orph') && g.finKids === 0, at('a helper at work under finished work, or with no parent in the record, stands on its own (' + JSON.stringify(g.top) + ')'));
+    expect((g.top.stuck || []).includes('h3') && (g.top.waiting || []).includes('h4') && (g.top.working || []).includes('hw'),
+      at('a helper that is stuck or needs you, or still at work under a piece being checked, stands in its own group (' + JSON.stringify(g.top) + ')'));
+    const off = Object.entries(g.groups).filter(([k, v]) => ['waiting', 'stuck', 'working', 'review'].includes(k) && v.n !== v.rows);
+    const sum = k => (g.groups[k] || { n: 0 }).n;
+    expect(!off.length && g.stuck === sum('stuck') && g.moving === sum('working') + sum('review') && g.tab === sum('waiting') + sum('stuck') + sum('working') + sum('review'),
+      at('the header, the tab and each group count the same pieces (' + JSON.stringify({ groups: g.groups, head: g.head, tab: g.tab }) + ')'));
+    expect(g.roll === '5 helpers: 1 needs you, 1 stuck, 1 in progress, 2 done · 67 of 68 checks passed in 2 of them' && g.tone === 'bad',
+      at('the parent rolls up every helper, the ones standing in their own groups too, coloured by the worst (' + JSON.stringify([g.roll, g.tone]) + ')'));
+    expect(g.solo === '1 helper: 1 stuck' && g.soloTone === 'bad', at('a piece whose only helper is stuck says so, in red (' + JSON.stringify([g.solo, g.soloTone]) + ')'));
+    const ofWant = { h3: 'Helper of Piece lead', h4: 'Helper of Piece lead', hs: 'Helper of Piece solo', hw: 'Helper of Piece chk', late: 'Helper of Piece fin', orph: '', h1: '', h2: '', lead: '' };
+    expect(Object.entries(ofWant).every(([id, w]) => g.of[id] === w), at('a helper standing on its own names its parent; one under it, or with no parent in the record, doesn’t (' + JSON.stringify(g.of) + ')'));
+    expect(/1 helper\b/.test(g.oldFold) && g.oldKids === 0, at('folded finished work names its helpers and keeps them folded with it (' + JSON.stringify([g.oldFold, g.oldKids]) + ')'));
+    await p.evaluate(() => { document.querySelector('#view-work .w[data-id="lead"] > details.more').open = true; }); await p.waitForTimeout(150);
+    const facts = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id="lead"] > details.more .facts > li')].map(li => { const v = li.querySelector('.v').cloneNode(true); v.querySelectorAll('.vh').forEach(x => x.remove()); return [li.querySelector('.k').textContent.trim(), v.textContent.replace(/\s+/g, ' ').trim()]; })));
+    expect(/^1h 12m · 274k tokens/.test(facts['With helpers'] || ''), at('Details adds up the piece and every helper, the ones standing on their own too (' + JSON.stringify(facts) + ')'));
+    // One helper without its figure, under the parent or standing on its own: no sum, never a part passed off as the whole.
+    for (const [n, gap] of [['h2', 2], ['h3', 3]]) {
+      serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work: work.map(x => x.id === n ? { ...x, tokens: undefined, minutes: undefined } : x), totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
+      await p.goto(base + '/?helpers=' + gap + '#work'); await p.waitForTimeout(900);
+      await p.evaluate(() => { document.querySelector('#view-work .w[data-id="lead"] > details.more').open = true; }); await p.waitForTimeout(150);
+      const part = await p.evaluate(() => [...document.querySelectorAll('#view-work .w[data-id="lead"] > details.more .facts > li .k')].map(k => k.textContent.trim()));
+      expect(!part.includes('With helpers'), at('a helper with no figure (' + n + ') means no sum (' + JSON.stringify(part) + ')'));
+    }
+    await layout(p, at, 'work', true);
+    expect(!(await sideways(p)), at('helpers under their parent fit at phone width'));
+    await p.screenshot({ path: join(out, 'k-helpers.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200);
+    await p.screenshot({ path: join(out, 'k-helpers-dark.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'light' });
+  });
+  // What a screen reader hears of a part of the page: its words and what only a screen reader hears, without what is
+  // hidden from it (aria-hidden) or drawn (svg).
+  const heardOf = (p, sel) => p.evaluate(s => {
+    // Each element apart, as a screen reader says it; no space before a comma or a full stop.
+    // A control with a name of its own (aria-label) is heard by that name, not by what it holds.
+    const walk = (n, skip) => n.nodeType === 3 ? n.textContent : n.nodeType !== 1 || n.matches(skip) ? '' : skip.includes('.vh') || !n.matches('button[aria-label], a[aria-label], summary[aria-label]') ? ' ' + [...n.childNodes].map(c => walk(c, skip)).join('') + ' ' : ' ' + n.getAttribute('aria-label') + ' ';
+    const tidy = t => t.replace(/\s+/g, ' ').replace(/ ([,.:;])/g, '$1').trim().replace(/^[,;] ?/, '');
+    return [...document.querySelectorAll(s)].map(el => ({ id: el.closest('[data-id]')?.dataset.id || '', heard: tidy(walk(el, 'svg, [aria-hidden="true"]')), shown: tidy(walk(el, 'svg, .vh')) }));
+  }, sel);
+  // Every Work row says its status before its title, to a screen reader, as its glyph shows it: open, folded and nested
+  // alike; what is shown doesn't change.
+  await flow('k-status-heard', 'all', FRESH_SEED, async (p, at, serve) => {
+    const ago = m => new Date(Date.now() - m * 60e3).toISOString();
+    const ck = { run: 2, passed: 2, what: 'Unit tests', where: 'Node 22' };
+    const piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(3), ...more });
+    const work = [piece('wt', 'waiting'), piece('st', 'stuck'), piece('wk', 'working'), piece('rv', 'review', { checks: ck }), piece('dn', 'done', { ended: ago(30), checks: ck }),
+      piece('un', 'done', { ended: ago(30) }), piece('dr', 'dropped', { reason: 'Not now', ended: ago(30) }), piece('old', 'done', { ended: ago(9 * 1440), checks: ck })];
+    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
+    await p.goto(base + '/?sh=1#work'); await p.waitForTimeout(900);
+    const want = { wt: 'Needs you', st: 'Stuck', wk: 'In progress', rv: 'Being checked', dn: 'Done', un: 'Done, not checked', dr: 'Dropped' };
+    // The New word after a title (marks are kept on the page) is the mark's to say, not this check's.
+    const unmark = r => ({ ...r, heard: r.heard.replace(/, (New|Updated) since you looked$/, ''), shown: r.shown.replace(/ (New|Updated)$/, '') });
+    const rows = (await heardOf(p, '#view-work .w:not([data-folded]) > .w-top > .w-title')).map(unmark);
+    const bad = Object.entries(want).filter(([id, w]) => { const r = rows.find(x => x.id === id); return !r || r.heard !== w + ': Piece ' + id || r.shown !== 'Piece ' + id; });
+    expect(rows.length === 7 && !bad.length, at('each row says its status before its title, and shows only its title (' + JSON.stringify(rows) + ')'));
+    const fold = (await heardOf(p, '#view-work .w[data-folded] .w-fold'))[0] || {};
+    expect(/^Done: Piece old\b/.test(fold.heard) && !/^Done:/.test(fold.shown), at('a folded row says its status first too (' + JSON.stringify(fold) + ')'));
+  });
+  // Short figures are shown short and heard in full words: "Worked 2h 15m" is "Worked 2 hours 15 minutes", 182k tokens
+  // "182 thousand", "+148 −22" "148 lines added, 22 removed", a phase's "for 12m" "for 12 minutes".
+  await flow('k-figures-heard', 'all', FRESH_SEED, async (p, at, serve) => {
+    const ago = m => new Date(Date.now() - m * 60e3).toISOString();
+    const work = [{ id: 'f', title: 'Piece f', status: 'working', updated: ago(1), minutes: 135, tokens: 182000, phase: 'checking', since: ago(12),
+      git: { branch: 'feat/f', exists: true, changes: { files: 1, added: 148, removed: 22, list: [{ path: 'src/a.ts', added: 148, removed: 22, status: 'modified' }] } } },
+      { id: 'g', title: 'Piece g', status: 'working', updated: ago(1), minutes: 0.5, tokens: 1234567, who: { kind: 'main', name: 'main' } },
+      { id: 'h', title: 'Piece h', status: 'working', minutes: 61 }];     // no time it was updated: a plain line, no Details
+    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
+    await p.goto(base + '/?fh=1#work'); await p.waitForTimeout(900);
+    await p.evaluate(() => document.querySelectorAll('#view-work details').forEach(d => { d.open = true; })); await p.waitForTimeout(200);
+    const one = async sel => (await heardOf(p, sel))[0] || {};
+    const sum = await one('#view-work .w[data-id="f"] > details.more > summary');
+    expect(sum.heard === 'Worked 2 hours 15 minutes on Piece f' && sum.shown === 'Worked 2h 15m', at('time worked is heard in full words (' + JSON.stringify(sum) + ')'));
+    const fact = async (id, k) => (await heardOf(p, `#view-work .w[data-id="${id}"] > details.more .facts > li`)).find(x => x.shown.startsWith(k)) || {};
+    const tf = await fact('f', 'Tokens'), tg = await fact('g', 'Tokens');
+    expect(tf.heard === 'Tokens 182 thousand' && tf.shown === 'Tokens 182k' && tg.heard === 'Tokens 1.2 million', at('tokens are heard in full words (' + JSON.stringify([tf, tg]) + ')'));
+    const chg = await fact('f', 'Changes');
+    expect(/^Changes 1 file, 148 lines added, 22 removed/.test(chg.heard) && /\+148 ?−22/.test(chg.shown), at('lines added and removed are heard in words (' + JSON.stringify(chg) + ')'));
+    const file = await one('#view-work details.files[data-id="f"] li .n');
+    expect(file.heard === '148 lines added, 22 removed', at('a changed file’s lines are heard in words (' + JSON.stringify(file) + ')'));
+    const g = await one('#view-work .w[data-id="g"] > details.more > summary'), h = await one('#view-work .w[data-id="h"] > .w-time');
+    expect(g.heard === 'Worked 30 seconds on Piece g' && h.heard === 'Worked 1 hour 1 minute' && h.shown === 'Worked 1h 1m', at('seconds, and one of a unit, are heard right (' + JSON.stringify([g, h]) + ')'));
+    const now = await one('#view-work .w[data-id="f"] > .w-now');
+    expect(now.heard === 'Running checks for 12 minutes' && now.shown === 'Running checks for 12m', at('how long a phase has run is heard in words (' + JSON.stringify(now) + ')'));
+    // How long ago, on a row and in its Details, and on the header: "3m ago" is heard "3 minutes ago".
+    const age = await one('#view-work .w[data-id="f"] > .w-top .w-age'), upd = await fact('f', 'Updated');
+    expect(/^Updated [1-3] minutes? ago$/.test(age.heard) && /^[1-3]m ago$/.test(age.shown), at('a row’s age is heard in words (' + JSON.stringify(age) + ')'));
+    expect(/^Updated .+ · [1-3] minutes? ago$/.test(upd.heard) && /· [1-3]m ago$/.test(upd.shown), at('Details’ Updated is heard in words (' + JSON.stringify(upd) + ')'));
+    const times = (await heardOf(p, '.tm')).filter(t => /\d[smhd] ago/.test(t.heard));
+    expect(!times.length, at('no time on the page is heard short (' + JSON.stringify(times) + ')'));
+  });
+  // What was checked stands apart from the agent's own summary on work being checked or done: right under Summary, its own
+  // row, from the record only (the checks run, at which commit, and the evidence), coloured by what it shows; nothing
+  // checked or verified says so in words, so a summary that sounds done is never the only word. Work still in progress
+  // claims nothing, so it has no such row.
+  await flow('k-proof', 'all', FRESH_SEED, async (p, at, serve) => {
+    const ago = m => new Date(Date.now() - m * 60e3).toISOString();
+    const head = '4c1e9b2' + 'd'.repeat(33);
+    const ck = (run, passed, more) => ({ run, passed, what: 'Unit tests', where: 'Node 22', ...more });
+    const piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(3), summary: 'All three films are done and the list feels right', ...(status === 'done' ? { ended: ago(10) } : {}), ...more });
+    const work = [piece('claim', 'done'),
+      piece('ok', 'review', { checks: ck(64, 64, { rev: '4c1e9b2' }), checksAt: 'head', git: { branch: 'feat/ok', head, exists: true }, evidence: { state: 'verified', how: 'Filmed on the phone build' } }),
+      piece('stale', 'done', { checks: ck(3, 3, { rev: '9f3e2a1' }), checksStale: true }),
+      piece('fail', 'review', { checks: ck(5, 3) }),
+      piece('inf', 'done', { evidence: { state: 'inferred', how: 'Read the code' } }),
+      piece('vfy', 'done', { evidence: { state: 'verified', how: 'Filmed on the phone build' } }),
+      piece('wip', 'working', { checks: ck(2, 2) })];
+    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
+    await p.goto(base + '/?proof=1#work'); await p.waitForTimeout(900);
+    const got = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id]')].map(r => {
+      const pr = r.querySelector(':scope > .w-body > .w-proof'), sum = r.querySelector(':scope > .w-body > .w-sum'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+      return [r.dataset.id, { proof: pr ? [...pr.querySelectorAll('.md li, .md > p')].map(txt).join(' | ') : '', label: txt(pr && pr.querySelector('.w-lbl')), tone: pr ? pr.dataset.tone || '' : '', after: !!pr && pr.previousElementSibling === sum, inSum: /checks|Verified|Nothing checked/.test(txt(sum)) }];
+    })));
+    const row = id => got[id] || {};
+    expect(Object.values(got).every(g => !g.inSum) && ['claim', 'ok', 'stale', 'fail', 'inf'].every(id => row(id).after && row(id).label === 'What was checked'),
+      at('what was checked is a row of its own, right under the summary, never inside it (' + JSON.stringify(got) + ')'));
+    expect(row('claim').proof === 'Nothing checked or verified yet: the summary is Claude’s own account.' && row('claim').tone === 'warn', at('nothing recorded says so (' + JSON.stringify(row('claim')) + ')'));
+    expect(row('ok').proof === 'All 64 checks passed: Unit tests, on Node 22, at the latest commit 4c1e9b2 | Verified: Filmed on the phone build' && row('ok').tone === 'good',
+      at('checks and verified evidence, from the record (' + JSON.stringify(row('ok')) + ')'));
+    expect(row('stale').proof === 'Checked at 9f3e2a1; branch has moved on: Unit tests, on Node 22' && row('stale').tone === 'warn', at('checks from before the branch moved on say so (' + JSON.stringify(row('stale')) + ')'));
+    expect(row('fail').proof === '2 of 5 checks failed: Unit tests, on Node 22' && row('fail').tone === 'bad', at('failed checks are red (' + JSON.stringify(row('fail')) + ')'));
+    expect(row('inf').proof === 'Not checked | Inferred: Read the code' && row('inf').tone === 'warn', at('reasoning alone is not a check (' + JSON.stringify(row('inf')) + ')'));
+    expect(row('vfy').proof === 'Not checked | Verified: Filmed on the phone build' && row('vfy').tone === 'warn', at('verified evidence with no checks run stays amber, as its Not checked chip (' + JSON.stringify(row('vfy')) + ')'));
+    expect(row('wip').proof === '' && !row('wip').after, at('work in progress claims nothing, so has no such row (' + JSON.stringify(row('wip')) + ')'));
+    await layout(p, at, 'work', true);
+    expect(!(await sideways(p)), at('what was checked fits at phone width'));
+    await p.screenshot({ path: join(out, 'k-proof.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200);
+    await p.screenshot({ path: join(out, 'k-proof-dark.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'light' });
   });
   // Before and after on a piece of work: two pictures of one size, named in words, that open full screen with nothing to
   // pick or note there, and give focus back to the row even when it was drawn again meanwhile.
@@ -4301,7 +4579,7 @@ async function check() {
     // Each time-like phrase in the page's own words (not Claude's or the reviewer's), and whether a <time> carries it.
     const scan = () => P.evaluate(() => {
       const RE = /\b(just now|\d+[mhd] ago|yesterday|\d{1,2}:\d\d(\s?[AP]M)?|(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2})\b/;
-      const SKIP = '.md, .body, .said, q, .w-note, .w-sum, .w-next, .sendbar, #sendbar, textarea, script, style, .earlier, .r-cards, #toast, #say, .vh, .dur, .lb-vid';     // .dur, .lb-vid: a film's length, not a moment
+      const SKIP = '.md, .body, .said, q, .w-note, .w-sum, .w-next, .sendbar, #sendbar, textarea, script, style, .earlier, .r-cards, #toast, #say, .vh, .dur, .lb-vid, .raw-body pre';     // .dur, .lb-vid: a film's length, not a moment; .raw-body pre: the record itself, exactly as written
       const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       for (let n = w.nextNode(); n; n = w.nextNode()) {
         const el = n.parentElement; if (!el || el.closest(SKIP) || !RE.test(n.textContent)) continue;
