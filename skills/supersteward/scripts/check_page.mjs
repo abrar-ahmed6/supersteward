@@ -2194,6 +2194,91 @@ async function check() {
         at(name + (shown ? ' shows' : ' shows as none') + ' on Work and in the header (' + JSON.stringify(w) + ')'));
     }
   });
+  // Time and cost on Work, beside the work (the owner, 19 Dec: "put the Insights ideas on Work, beside the cost"). Rounds
+  // are made here, oldest first, as sync writes them; a few hours apart so the times are plain.
+  const costRound = (i, more) => {
+    const day = n => new Date(Date.now() - n * 864e5).toISOString();
+    return { id: 'r' + i, title: 'Round ' + i, current: false, started: day(11 - 2 * i), published: day(11 - 2 * i - 0.1), answered: day(11 - 2 * i - 0.5),
+      tokens: 100000 * i, tokensMissing: 0, agents: [], agentMinutes: null, listUsd: 2 * i, listMissing: 0, asked: 3, pieces: 1, break: null,
+      usageStart: 10 * i, usageEnd: 10 * i + 4, usd: null, note: '', cache: null, autoMode: null, ...more };
+  };
+  const costOf = p => p.evaluate(() => {
+    const s = document.querySelector('#view-work section[data-k="cost"]'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+    const row = k => {
+      const r = s && s.querySelector('.stat[data-m="' + k + '"]'), sp = r && r.querySelector('svg.spark');
+      return r ? { text: txt(r), value: txt(r.querySelector('.stat-v')), tone: r.querySelector('.stat-v')?.dataset.tone || '', spark: sp ? sp.getAttribute('aria-label') : '',
+        lines: r.querySelectorAll('svg.spark polyline').length, dots: r.querySelectorAll('svg.spark circle.dot').length, end: r.querySelectorAll('svg.spark circle.end').length } : null;
+    };
+    return { on: !!s, head: txt(s && s.querySelector('h2')), say: txt(s && s.querySelector('.say')), afterWork: !!s && !s.nextElementSibling?.matches('.group'),
+      prep: row('prep'), wait: row('wait'), tokens: row('tokens'), weekly: row('weekly'), list: row('list'), cache: row('cache'), auto: row('auto'),
+      values: [...(s ? s.querySelectorAll('.stat-v') : [])].map(txt), lines: [...(s ? s.querySelectorAll('.rounds-c > li') : [])].map(txt) };
+  });
+  const openCost = async (p, serve, rounds, q) => {
+    serve({ ...DATA, progress: { ...PROGRESS, rounds, totals: { ...(PROGRESS.totals || {}), rounds: rounds.length }, weekly: null, budgets: {} } });
+    await p.goto(base + '/?' + q + '=' + Math.random() + '#work'); await p.waitForTimeout(900);
+    return costOf(p);
+  };
+  // Every round's time and cost, one line each, the newest measure by measure with the recent rounds as a sparkline.
+  // A missing figure is never a 0: a round with no figure breaks the line (a figure alone between gaps is a dot, the
+  // newest marked only when it has one), says why where the figure can't be true, and is never shown as 0.
+  await flow('v-cost', 'all', FRESH_SEED, async (p, at, serve) => {
+    const rounds = [costRound(1), costRound(2, { tokens: null, tokensMissing: 1 }), costRound(3, { usageStart: 40, usageEnd: 30 }), costRound(4),
+      costRound(5, { current: true, answered: null, usageEnd: null, tokens: 900000 })];
+    let c = await openCost(p, serve, rounds, 'cost');
+    expect(c.on && c.head === 'Time and cost' && c.afterWork, at('Work has a Time and cost section after the work (' + JSON.stringify([c.on, c.head, c.afterWork]) + ')'));
+    expect(!!c.tokens && c.tokens.value === '900k' && c.tokens.lines === 1 && c.tokens.dots === 1 && c.tokens.end === 1 && /^The last 5 rounds, 1 without a figure/.test(c.tokens.spark),
+      at('agent tokens: this round’s figure, and a sparkline that breaks where a round has none (' + JSON.stringify(c.tokens) + ')'));
+    expect(!!c.weekly && c.weekly.value === 'Not yet' && c.weekly.end === 0 && /2 without a figure/.test(c.weekly.spark) && /Round 3 has no figure: the weekly limit reset during it/.test(c.weekly.text),
+      at('the weekly limit: not yet for a round still going, and a reset round has no figure, with why (' + JSON.stringify(c.weekly) + ')'));
+    expect(!!c.prep && c.prep.value === '2h 24m' && !!c.list && c.list.value === '$10.00' && /not what you paid/.test(c.list.text), at('time to prepare and the list price, with what the list price is (' + JSON.stringify([c.prep, c.list]) + ')'));
+    expect(!c.values.some(v => /^(0|0%|0m|\$0\.00)$/.test(v)), at('no missing figure shows as 0 (' + JSON.stringify(c.values) + ')'));
+    expect(c.lines.length === 5 && /^Round 5\b/.test(c.lines[0]) && /^Round 1\b/.test(c.lines[4]) && !/\b0 tokens|tokens: 0/.test(c.lines[3]) && /tokens not recorded/i.test(c.lines[3]),
+      at('one line per round, newest first; a round without its tokens says so, never 0 (' + JSON.stringify(c.lines) + ')'));
+    expect(/Round 5/.test(c.say), at('a sentence says how this round compares with the usual (' + c.say + ')'));
+    expect(!(await sideways(p)), at('Time and cost fits at phone width'));
+    await p.evaluate(() => document.querySelector('#view-work section[data-k="cost"]')?.scrollIntoView());
+    await p.screenshot({ path: join(out, 'v-cost.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200);
+    await p.screenshot({ path: join(out, 'v-cost-dark.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'light' });
+    c = await openCost(p, serve, [], 'none');
+    expect(!c.on, at('with no round recorded there is no Time and cost section, rather than zeros'));
+    // A start sync took from when the last answers came in is a likely start, not a recorded one (a weekend between the
+    // answers and the next round's work would read as time spent preparing): it says so, and isn't weighed against the
+    // usual or a budget, or named in the sentence on what moved.
+    const slow = g => [costRound(1), costRound(2), costRound(3), costRound(4, { current: true, started: new Date(Date.now() - 4 * 864e5).toISOString(), startedGuessed: g })];
+    c = await openCost(p, serve, slow(false), 'slow');
+    expect(!!c.prep && /above usual/i.test(c.prep.text) && /longer to prepare/.test(c.say), at('a recorded start far from the usual is marked (' + JSON.stringify([c.prep, c.say]) + ')'));
+    c = await openCost(p, serve, slow(true), 'guessed');
+    expect(!!c.prep && /from when the last answers came in/i.test(c.prep.text) && !/usual|budget/i.test(c.prep.text) && !/prepare/.test(c.say),
+      at('a start taken from the last answers says so and is never marked (' + JSON.stringify([c.prep, c.say]) + ')'));
+  });
+  // The prompt cache, from the transcripts the costs already read: the share of input read from the cache,
+  // the misses, the likely cause of the last one and whether the main session's cache is still warm. A round with no
+  // transcript read has no cache figure, never 0%.
+  await flow('v-cache', 'all', FRESH_SEED, async (p, at, serve) => {
+    const soon = new Date(Date.now() + 30 * 60e3).toISOString(), ago = new Date(Date.now() - 30 * 60e3).toISOString();
+    const cache = (more) => ({ read: 40000, written: 51350, input: 0, misses: 4, causes: { compacted: 1, idle: 1, model: 1 }, lastMiss: { at: ago, cause: 'model', who: 'review' }, agents: 1, missing: 1, warmUntil: soon, ...more });
+    const rounds = more => [costRound(1, { cache: cache({ read: 90000, written: 10000 }) }), costRound(2), costRound(3, { cache: cache({ read: 80000, written: 20000 }) }), costRound(4, { current: true, cache: cache(more) })];
+    let c = await openCost(p, serve, rounds({}), 'cache');
+    expect(!!c.cache && c.cache.value === '44%' && /Prompt cache/.test(c.cache.text) && /4 misses/.test(c.cache.text) && /likely because the model changed/.test(c.cache.text) && /Warm until/.test(c.cache.text) && /1 agent not read from a transcript/.test(c.cache.text) && /1 without a figure/.test(c.cache.spark),
+      at('the prompt cache: share read from it, misses, the last one’s likely cause, warm, and what wasn’t read (' + JSON.stringify(c.cache) + ')'));
+    c = await openCost(p, serve, rounds({ warmUntil: ago, lastMiss: { at: ago, cause: null, who: 'Main session' } }), 'cold');
+    expect(!!c.cache && /Cold since/.test(c.cache.text) && /cause of the last isn’t known/.test(c.cache.text), at('a cache past its life says cold, and an unknown cause says so (' + JSON.stringify(c.cache) + ')'));
+    c = await openCost(p, serve, [costRound(1), costRound(2, { current: true })], 'nocache');
+    expect(c.on && !c.cache && !c.values.some(v => /^0%$/.test(v)), at('no transcript read: no cache row, never 0% (' + JSON.stringify(c.values) + ')'));
+  });
+  // The auto mode server's row, as /status shows it: Enabled while the server's checks decide; Disabled once the
+  // session falls back to its own classifier requests, billed as token usage. Nothing read, no row.
+  await flow('v-automode', 'all', FRESH_SEED, async (p, at, serve) => {
+    const at0 = new Date(Date.now() - 3600e3).toISOString();
+    let c = await openCost(p, serve, [costRound(1), costRound(2, { current: true, autoMode: { server: 'disabled', at: at0 } })], 'auto');
+    expect(!!c.auto && c.auto.value === 'Disabled' && c.auto.tone === 'warn' && /Auto mode server/.test(c.auto.text) && /billed as token usage/.test(c.auto.text), at('Disabled says the classifier requests are billed, in amber (' + JSON.stringify(c.auto) + ')'));
+    c = await openCost(p, serve, [costRound(1), costRound(2, { current: true, autoMode: { server: 'enabled', at: at0 } })], 'auto-on');
+    expect(!!c.auto && c.auto.value === 'Enabled' && !c.auto.tone && /server’s checks/.test(c.auto.text), at('Enabled says the server’s checks decide (' + JSON.stringify(c.auto) + ')'));
+    c = await openCost(p, serve, [costRound(1, { autoMode: { server: 'disabled', at: at0 } }), costRound(2, { current: true })], 'auto-none');
+    expect(c.on && !c.auto, at('a round with no reading has no auto mode row: an older round’s reading is not this one’s'));
+  });
   // Checks tied to a revision: a recorded run against the branch head shows green; once the branch has moved on (the
   // built/live work data says checksStale), the green ✓ is replaced by "Checked at <rev>; branch has moved on", with
   // the same words in Details; a stale failing run stays red and says it is stale. Never a hard block.

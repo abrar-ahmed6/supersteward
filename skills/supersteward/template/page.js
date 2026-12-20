@@ -3646,6 +3646,129 @@
         : worked ? '<p class="w-time">' + ic('clock') + '<span>' + worked + '</span></p>' : '')
       + '</li>';
   };
+  // ---------- time and cost, beside the work ----------
+  // Every round's time and cost on Work (the owner had Insights removed, then asked for its ideas "on Work, beside the
+  // cost"): the newest round measure by measure, each with its recent rounds as a sparkline and how it compares with the
+  // usual; a sentence on what moved; the prompt cache and the auto mode server where they were read; and one line per
+  // round. A figure nobody recorded is never 0: it says Not recorded, Not yet (a round still going) or why it has none.
+  // A sparkline of the recent rounds, oldest to newest: the usual as a dashed line, the area under the line a fine still
+  // dot pattern. Only with three rounds or more that have a figure. A round with no figure leaves a gap: the line and its
+  // area stop and start again, a figure alone between gaps is a dot, and the newest is marked only when it has a figure.
+  // Nothing is drawn for a missing figure: a mark on the baseline would read as 0.
+  let sparks = 0;
+  const spark = (vals, W = 64, H = 20) => {
+    const ys = vals.filter(v => v !== null); if (ys.length < 3) return '';
+    const P = 3, n = Math.max(1, vals.length - 1), usual = median(ys), lo = Math.min(...ys, usual || Infinity), hi = Math.max(...ys), id = 'sp' + (++sparks);
+    const y = v => +(hi === lo ? H / 2 : P + (H - 2 * P) * (1 - (v - lo) / (hi - lo))).toFixed(1);
+    const runs = []; let run = null;
+    vals.forEach((v, i) => { if (v === null) { run = null; return; } if (!run) runs.push(run = []); run.push([+(P + (W - 2 * P) * i / n).toFixed(1), y(v)]); });
+    const line = r => r.map(q => q.join(',')).join(' '), last = vals[vals.length - 1] !== null ? runs[runs.length - 1][runs[runs.length - 1].length - 1] : null;
+    const none = vals.length - ys.length, said = 'The last ' + vals.length + ' rounds' + (none ? ', ' + none + ' without a figure' : '') + (usual ? ', with a line at the usual' : '');
+    return '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + said + '"><defs><pattern id="' + id + '" width="4" height="4" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".8" fill="currentColor" stroke="none"/></pattern></defs>'
+      + runs.filter(r => r.length > 1).map(r => '<polygon class="area" fill="url(#' + id + ')" points="' + r[0][0] + ',' + H + ' ' + line(r) + ' ' + r[r.length - 1][0] + ',' + H + '"/>').join('')
+      + (usual ? '<line class="usual" x1="0" x2="' + W + '" y1="' + y(usual) + '" y2="' + y(usual) + '"/>' : '')
+      + runs.map(r => (r.length > 1 ? '<polyline points="' + line(r) + '"/>' : r[0] === last ? '' : '<circle class="dot" cx="' + r[0][0] + '" cy="' + r[0][1] + '" r="1.75"/>')).join('')
+      + (last ? '<circle class="end" cx="' + last[0] + '" cy="' + last[1] + '" r="2.5"/>' : '') + '</svg>';
+  };
+  const money = v => '$' + v.toFixed(2);
+  // The share of a round's input read from the prompt cache, where its transcripts were read.
+  const cacheShare = r => { const c = r.cache; if (!c || typeof c !== 'object') return null; const rd = fig(c.read), all = (rd || 0) + (fig(c.written) || 0) + (fig(c.input) || 0); return rd !== null && all > 0 ? rd / all * 100 : null; };
+  // Each round's measures: null where nothing was recorded, which is never 0. More of any is worse, except waiting on
+  // the reviewer (theirs to spend) and the list price (a way to compare, never money): shown, never marked. A figure that
+  // can't be true is none, and its why is said: times out of order, or a weekly reading that went down.
+  const roundMeasures = b => {
+    const span = (t0, t1) => (t1 >= t0 ? (t1 - t0) / 60000 : null);
+    const prep = r => { const s0 = when(r.started), p1 = when(r.published); return s0 && p1 ? span(s0, p1) : s0 && r.current && !p1 ? span(s0, Date.now()) : null; };
+    const wait = r => { const p1 = when(r.published), a1 = when(r.answered); return p1 && a1 ? span(p1, a1) : p1 && r.current && !a1 ? span(p1, Date.now()) : null; };
+    const pts = r => { const u0 = share(r.usageStart), u1 = share(r.usageEnd); return u0 !== null && u1 !== null && u1 >= u0 ? u1 - u0 : null; };
+    const before = (a, z, why) => r => { const t0 = when(r[a]), t1 = when(r[z]); return t0 && t1 && t1 < t0 ? why : ''; };
+    // Some agents' figures weren't recorded: the sum is at least that much, and says how many are missing.
+    const least = (n, what) => (num(n) > 0 ? 'At least: ' + plural(n, 'agent') + ' ' + what : '');
+    return [
+      { key: 'prep', name: 'Time to prepare', icon: 'clock', f: prep, why: before('started', 'published', 'it shows as published before it started'), fmt: fmtMin, budget: (b.roundHours || 0) * 60, guess: r => r.startedGuessed === true, note: r => (r.startedGuessed === true ? 'Counted from when the last answers came in' : r.current && !when(r.published) ? 'So far' : ''), done: r => !!when(r.published), more: 'took longer to prepare', less: 'was quicker to prepare', line: v => 'Prepared ' + v },
+      { key: 'wait', name: 'Waiting on you', icon: 'user', f: wait, why: before('published', 'answered', 'it shows as answered before it was published'), fmt: fmtMin, budget: 0, unmarked: true, note: r => (r.current && when(r.published) && !when(r.answered) ? 'Still waiting' : ''), done: r => !!when(r.answered), line: v => 'Answered after ' + v },
+      { key: 'tokens', name: 'Agent tokens', icon: 'coins', f: r => fig(r.tokens), fmt: fmtTok, budget: b.roundTokens || 0, note: r => least(r.tokensMissing, 'not recorded'), done: r => !r.current, more: 'used more agent tokens', less: 'used fewer agent tokens', line: v => v + ' agent tokens' },
+      { key: 'weekly', name: 'Weekly limit used', icon: 'gauge', f: pts, why: r => (share(r.usageStart) !== null && share(r.usageEnd) !== null && r.usageEnd < r.usageStart ? 'the weekly limit reset during it' : ''), fmt: v => Math.round(v * 10) / 10 + '%', budget: b.roundPoints || 0, note: () => '', done: r => share(r.usageEnd) !== null, more: 'used more of the weekly limit', less: 'used less of the weekly limit', line: v => v + ' of the weekly limit' },
+      { key: 'usd', name: 'Money', icon: 'dollar', f: r => fig(r.usd), fmt: money, budget: b.roundUsd || 0, note: () => '', done: r => !r.current, more: 'cost more', less: 'cost less', line: v => v + ' spent' },
+      { key: 'list', name: 'At list price', icon: 'dollar', f: r => fig(r.listUsd), fmt: money, budget: 0, unmarked: true, about: 'What these calls would cost on the API, not what you paid', note: r => least(r.listMissing, 'not priced'), done: r => !r.current, line: v => v + ' at list price' },
+      // The prompt cache (from the transcripts the costs read): its share is shown, never marked.
+      { key: 'cache', name: 'Prompt cache', icon: 'layers', f: cacheShare, fmt: v => Math.round(v) + '%', budget: 0, unmarked: true, note: () => '', done: () => true, line: v => v + ' read from the prompt cache' },
+    ];
+  };
+  // After a break (Claude changed models, say) older rounds say nothing about the usual: only those since are compared.
+  const sinceBreak = rounds => { const i = rounds.findIndex(r => r.break); return i < 0 ? rounds : rounds.slice(0, i + 1); };
+  const rName = r => String(r.title || r.id || 'A round');
+  // What moved: the newest round against the usual (the median of three or more rounds), in one plain sentence. A figure
+  // still running counts only once it's above usual: it can only grow. With fewer than three rounds, it says so.
+  const MOVED = Math.log(1.15);              // within 15% of usual hasn't moved
+  const whatMoved = (all, measures) => {
+    const rounds = sinceBreak(all), from = rounds[rounds.length - 1], cut = from.break ? rName(from) + ' starts a new comparison (' + String(from.break).replace(/[.\s]+$/, '') + '). ' : '';
+    const M = measures.filter(m => !m.unmarked), R = rounds[0], n = rounds.filter(r => M.some(m => m.f(r) !== null)).length, top = [];
+    let underWay = false;
+    if (n >= 3) {
+      for (const m of M) {
+        // A likely start (taken from the last answers) is never weighed: the work may have begun days later.
+        const vals = rounds.map(r => (m.guess && m.guess(r) ? null : m.f(r))), v = vals[0], usual = median(vals);
+        if (v === null || !usual) continue;
+        const r = v / usual;
+        if (r < 1 && !m.done(R)) { underWay = true; continue; }
+        if (Math.abs(Math.log(r)) >= MOVED) top.push({ m, r });
+      }
+      top.sort((p, q) => Math.abs(Math.log(q.r)) - Math.abs(Math.log(p.r))); top.length = Math.min(top.length, 3);
+    }
+    const name = rName(R), hasR = M.some(m => m.f(R) !== null), few = 'there ' + ['are none', 'is one', 'are two'][Math.min(n, 2)] + ' so far.';
+    return n < 3 && cut ? cut + 'That needs three rounds to say what moved, and ' + few : n >= 3 && !hasR ? name + ' has no figures yet.' : n < 3 ? 'Too early to say what moved: that needs three rounds to compare, and ' + few
+      : top.length ? name + ' ' + andList(top.map(x => (x.r > 1 ? x.m.more : x.m.less))) + ' than usual.'
+      : underWay ? name + ' is still going: nothing has moved far from usual so far.' : name + ': nothing moved far from usual.';
+  };
+  // The likely cause of a cache miss, read off its transcript (supersteward.py's cache_of).
+  const CACHE_CAUSE = { compacted: 'the conversation was compacted', model: 'the model changed', speed: 'fast mode was turned on or off', upgrade: 'Claude Code was updated', idle: 'it sat idle longer than the cache lasts' };
+  const cacheWords = (R, now) => {
+    const c = R.cache && typeof R.cache === 'object' ? R.cache : null; if (!c) return [];
+    const n = num(c.misses) || 0, lm = c.lastMiss && typeof c.lastMiss === 'object' ? c.lastMiss : null, warm = when(c.warmUntil), out = [];
+    out.push(esc(plural(n, 'miss', 'misses')) + (n && lm ? esc(CACHE_CAUSE[lm.cause] ? '; the last likely because ' + CACHE_CAUSE[lm.cause] : '; the cause of the last isn’t known') : ''));
+    if (warm && R.current) out.push(warm > now ? stamp(warm, 'Warm until ', sentWhen(warm)) : stamp(warm, 'Cold since ', sentWhen(warm)));
+    if (num(c.missing) > 0) out.push(esc(plural(c.missing, 'agent') + ' not read from a transcript'));
+    return out;
+  };
+  // The Auto mode server row, as /status shows it: Enabled while the server's checks decide; Disabled once the session
+  // makes its own classifier requests, billed as token usage.
+  const AUTO = { enabled: ['Enabled', '', 'The server’s checks decide this session’s actions: no classifier requests of its own'],
+    disabled: ['Disabled', 'warn', 'Claude Code makes its own classifier requests, billed as token usage'], off: ['Off', '', 'The session isn’t in auto mode'] };
+  const statRow = (key, icon, name, sub, sp, value, tone, none) => '<li class="stat" data-m="' + key + '">' + ic(icon) + '<div class="stat-l"><b>' + esc(name) + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>'
+    + (sp || '') + '<span class="stat-v"' + (tone ? ' data-tone="' + tone + '"' : '') + (none ? ' data-none' : '') + '>' + esc(value) + '</span></li>';
+  const costHtml = rec => {
+    const kept = (rec.rounds || []).filter(r => r && typeof r === 'object');
+    if (!kept.length) return '';
+    const b = rec.budgets || {}, rounds = kept.slice(-6).reverse(), R = rounds[0], era = sinceBreak(rounds).length, now = Date.now(), M = roundMeasures(b), rows = [];
+    for (const m of M) {
+      const vals = rounds.map(m.f); if (!vals.some(v => v !== null)) continue;
+      // A likely start (sync took it from the last answers) is shown, never weighed against the usual or a budget.
+      const weighed = vals.map((x, i) => (m.guess && m.guess(rounds[i]) ? null : x)), guessed = weighed[0] === null && vals[0] !== null;
+      const v = vals[0], usual = m.unmarked ? 0 : median(weighed.slice(0, era)), lv = m.unmarked || guessed || v === null ? null : level(v, usual, m.budget);
+      // A round over with no figure is named: it wasn't free, nobody wrote it down. One whose figure can't be true says why.
+      const why = rounds.map(r => (m.why ? m.why(r) : ''));
+      const gone = m.unmarked ? [] : rounds.filter((r, i) => i && vals[i] === null && !r.current && !why[i]).map(rName).reverse();
+      const sub = [lvHtml(lv), guessed ? '' : usual && v !== null && !m.budget ? esc('Usual ' + m.fmt(usual)) : m.budget && v !== null ? esc('Budget ' + m.fmt(m.budget)) : '', esc(m.note(R)), m.about ? esc(m.about) : '',
+        ...(m.key === 'cache' ? cacheWords(R, now) : []), gone.length ? esc('Not recorded for ' + andList(gone)) : '',
+        ...rounds.map((r, i) => (why[i] ? esc(rName(r) + ' has no figure: ' + why[i] + '.') : '')).reverse()].filter(Boolean).join(' · ');
+      const value = v !== null ? m.fmt(v) : why[0] ? 'No figure' : R.current && !m.done(R) ? 'Not yet' : 'Not recorded';
+      rows.push(statRow(m.key, m.icon, m.name, sub, spark(vals.slice().reverse()), value, '', v === null));
+    }
+    const am = R.autoMode && typeof R.autoMode === 'object' ? AUTO[R.autoMode.server] : null, read = am && when(R.autoMode.at);
+    if (am) rows.push(statRow('auto', 'shield', 'Auto mode server', esc(am[2]) + (read ? ' · ' + stamp(read, 'Read ', sentWhen(read)) : ''), '', am[0], am[1]));
+    // One line per round, newest first: what it took, and what wasn't recorded, never 0.
+    const shown = M.filter(m => kept.some(r => m.f(r) !== null));
+    const lines = kept.slice().reverse().map(r => {
+      const t = when(r.started), parts = shown.map(m => { const v = m.f(r); return v !== null ? m.line(m.fmt(v)) : m.why && m.why(r) ? m.name + ': no figure' : r.current && !m.done(r) ? '' : m.name + ' not recorded'; }).filter(Boolean);
+      return '<li data-r="' + esc(r.id || '') + '"><b>' + esc(rName(r)) + '</b>' + (t ? ' · ' + stamp(t, 'Started ', day(t)) : '') + (parts.length ? ' · ' + parts.map(esc).join(' · ') : '') + '</li>';
+    });
+    const all = totalOf('rounds', kept.length);
+    return '<section class="sec cost" data-k="cost" aria-labelledby="h-cost"><h2 id="h-cost">' + ic('coins') + '<span>Time and cost</span></h2>'
+      + '<p class="say">' + esc(whatMoved(rounds, M)) + '</p>' + (rows.length ? '<ul class="stats">' + rows.join('') + '</ul>' : '')
+      + details('w:rounds', '<ol class="rounds-c">' + lines.join('') + '</ol>', { label: 'Round by round', icon: 'list-checks', hint: (all > kept.length ? kept.length + ' of ' : '') + plural(all, 'round') })
+      + (rec.note ? '<p class="note-line">' + mdLine(rec.note) + '</p>' : '') + '</section>';
+  };
   const renderWork = () => {
     const rec = progressRec, b = rec.budgets || {}, items = workItems();
     const byTime = (p, q) => (when(q.ended) || when(q.updated) || 0) - (when(p.ended) || when(p.updated) || 0);   // finished work by when it finished
@@ -3673,6 +3796,7 @@
     // The live record has room for so many pieces: what it leaves out is said, never silently cut.
     const all = totalOf('work', items.length);
     if (all > items.length) html += '<p class="note-line">Showing ' + items.length + ' of ' + all + ' pieces of work: what isn’t finished, then the latest finished.</p>';
+    html += costHtml(rec);         // time and cost, beside the work
     // Drawn again in place: what had the keyboard's focus keeps it, found by its row and its place among the row's controls
     // (a time by its place).
     const ctl = 'button, a, summary, [tabindex]', a = document.activeElement, had = a && a !== views.work && views.work.contains(a), row = had ? a.closest('.w') : null;

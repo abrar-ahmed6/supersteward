@@ -19,11 +19,16 @@ import re
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 # Run from a git hook or a linked worktree, GIT_DIR and friends name the caller's repository, and the fixtures' git
 # init, config and commit would act on it: the suite runs with no GIT_* variables at all.
 for _k in [k for k in os.environ if k.startswith('GIT_')]:
     del os.environ[_k]
+# Run from Claude Code, build and sync would read this very session's transcript into the fixtures' time and cost: the
+# suite runs as if outside it, and the checks that read a session give their own.
+for _k in ('CLAUDE_CODE_SESSION_ID', 'CLAUDE_CONFIG_DIR'):
+    os.environ.pop(_k, None)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PATH = os.environ.get('SUPERSTEWARD_PY') or os.path.join(HERE, 'supersteward.py')
@@ -3085,6 +3090,239 @@ class Costs(Folder):
         kept = json.dumps(self.costs())
         for x in (self.dir, 'whole-session-id', '1111-2222'):
             self.assertNotIn(x, kept)
+
+    # --- the prompt cache, read from the same transcripts
+    def test_v53_a_transcript_counts_cache_misses_and_names_the_likely_cause_of_the_last(self):
+        """A miss is a call, after a conversation's first, that wrote more to the cache than it read from it. Its likely
+        cause is read off the transcript itself: a compaction since the call before, another model, another speed, another
+        Claude Code version, or a gap longer than the cache lasts (an hour when the conversation writes hour-long entries,
+        else five minutes). With none of those it is not known, never guessed."""
+        t = lambda m, s=0: f'2026-12-18T10:{m:02d}:{s:02d}.000Z'
+        path = self.transcript('agent-a1',
+                               said('s', 'm1', used(w5=10000), at=t(0), version='2.1.400'),
+                               said('s', 'm2', used(read=10000, w5=200), at=t(1), version='2.1.400'),
+                               {'type': 'system', 'subtype': 'compact_boundary', 'timestamp': t(2)},
+                               said('s', 'm3', used(read=3000, w5=8000), at=t(3), version='2.1.400'),
+                               said('s', 'm4', used(read=11000, w5=100), at=t(4), version='2.1.400'),
+                               said('s', 'm5', used(read=3000, w5=9000), at=t(30), version='2.1.400'),
+                               said('s', 'm6', used(read=0, w5=12000), at=t(31), model='claude-sonnet-5-5', version='2.1.400'),
+                               said('s', 'm7', used(read=12000, w5=50), at=t(32), model='claude-sonnet-5-5', version='2.1.400'),
+                               said('s', 'm8', used(read=1000, w5=12000), at=t(33), model='claude-sonnet-5-5', version='2.1.400'))
+        self.ok('cost', self.dir, 'transcript', '--file', path, '--name', 'review')
+        a, = self.agents()
+        self.assertEqual(a['cache'], {'misses': 4, 'causes': {'compacted': 1, 'idle': 1, 'model': 1}, 'lastMiss': {'at': '2026-12-18T10:33+00:00', 'cause': None},
+                                      'lastCall': '2026-12-18T10:33+00:00', 'ttl': 5})
+        r = self.rec()
+        self.assertEqual(r['cache'], {'read': 40000, 'written': 51350, 'input': 0, 'misses': 4, 'causes': {'compacted': 1, 'idle': 1, 'model': 1},
+                                      'lastMiss': {'at': '2026-12-18T10:33+00:00', 'cause': None, 'who': 'review'},
+                                      'agents': 1, 'missing': 0, 'warmUntil': None})
+        out = self.ok('cost', self.dir, 'show')
+        self.assertIn('prompt cache 44% read from it, 4 misses', out)
+
+    def test_v53_the_main_sessions_cache_says_how_long_it_stays_warm(self):
+        """An hour-long cache entry lasts an hour from the last call; the main session's is the one the round leaves warm.
+        A Claude Code upgrade between two calls is named as the likely cause."""
+        path = self.transcript('0123abcd-1111-2222-3333-444455556666',
+                               said('s', 'm1', used(w1=9000), at='2026-12-18T10:00:00.000Z', version='2.1.400'),
+                               said('s', 'm2', used(read=500, w1=9500), at='2026-12-18T10:20:00.000Z', version='2.1.401'))
+        self.ok('cost', self.dir, 'transcript', '--file', path)
+        # A helper logged from its notification, with its id: its transcript wasn't read, so its cache is missing.
+        self.ok('cost', self.dir, 'agent', '--id', 'a9', '--name', 'films', '--tokens', '1000')
+        c = self.rec()['cache']
+        self.assertEqual((c['misses'], c['lastMiss']['cause'], c['lastMiss']['who'], c['warmUntil'], c['agents'], c['missing']),
+                         (1, 'upgrade', 'Main session', '2026-12-18T11:20+00:00', 1, 1))
+
+    def test_v53_a_round_with_no_transcript_has_no_cache_figure_never_0(self):
+        self.ok('cost', self.dir, 'agent', '--name', 'films', '--tokens', '1000')
+        self.assertIsNone(self.rec()['cache'])
+        self.assertNotIn('prompt cache', self.ok('cost', self.dir, 'show'))
+
+    # --- the auto mode server's row, as /status shows it
+    def test_v58_the_auto_mode_server_reading_is_kept_for_its_round(self):
+        self.assertIsNone(self.rec()['autoMode'], 'nothing read is nothing shown, never Enabled')
+        for bad in (('--server', 'maybe'), ()):
+            code, out = run('cost', self.dir, 'auto-mode', *bad)
+            self.assertEqual(code, 2, out)
+        self.ok('cost', self.dir, 'auto-mode', '--server', 'disabled', '--at', '2026-12-18T10:00Z')
+        self.assertEqual(self.costs()['rounds'][0]['autoMode'], {'server': 'disabled', 'at': '2026-12-18T10:00Z'})
+        self.assertEqual(self.rec()['autoMode'], {'server': 'disabled', 'at': '2026-12-18T10:00Z'})
+        self.assertIn('auto mode server Disabled', self.ok('cost', self.dir, 'show'))
+        self.ok('cost', self.dir, 'auto-mode', '--server', 'enabled', '--at', '2026-12-18T11:00Z')
+        self.assertEqual(self.rec()['autoMode'], {'server': 'enabled', 'at': '2026-12-18T11:00Z'})
+        self.ok('cost', self.dir, 'auto-mode', '--server', 'off')
+        self.assertEqual(self.rec()['autoMode']['server'], 'off')
+
+    # --- every round logged without being asked
+    def test_v5_sync_starts_a_new_rounds_cost_from_when_the_last_answers_came(self):
+        """A round with no time and cost entry gets one from sync or build: its start is when the last round's answers
+        came in, the moment its work began. With no answers recorded before it, its start is unknown, never now."""
+        self.ok('cost', self.dir, 'answered', '--at', '2026-12-18T12:00Z')
+        self.write_round(ROUND['cards'], 'r2')
+        out = self.ok('sync', self.dir)
+        r2 = self.costs()['rounds'][1]
+        self.assertEqual((r2['round'], r2['started'], r2['agents']), ('r2', '2026-12-18T12:00Z', []))
+        self.assertIn('r2', out)
+        self.assertNotIn('no time and cost entry', out)
+        self.ok('sync', self.dir)
+        self.assertEqual(len(self.costs()['rounds']), 2, 'started once')
+        self.write_round(ROUND['cards'], 'r3')
+        out = self.ok('sync', self.dir)
+        r3 = self.costs()['rounds'][2]
+        self.assertNotIn('started', r3)
+        self.assertIn('time to prepare is unknown', out)
+        self.assertIsNone(self.rec(2)['started'])
+
+    def test_v5_build_starts_a_new_rounds_cost_too(self):
+        """build, like sync, starts a round nobody started (SKILL.md, step 1)."""
+        if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+            self.skipTest('build checks for ffmpeg')
+        self.ok('cost', self.dir, 'answered', '--at', '2026-12-18T12:00Z')
+        self.write_round(ROUND['cards'], 'r2')
+        out = self.ok('build', self.dir)
+        r2 = self.costs()['rounds'][1]
+        self.assertEqual((r2['round'], r2['started']), ('r2', '2026-12-18T12:00Z'), out)
+
+    def test_v5_a_start_taken_from_the_last_answers_is_marked_as_such(self):
+        """The start sync gives a round is when the last answers came in: a likely start, not one recorded. The record says
+        so, so the page never weighs a weekend's wait as time spent preparing; a start given by hand clears it."""
+        self.ok('cost', self.dir, 'answered', '--at', '2026-12-18T12:00Z')
+        self.write_round(ROUND['cards'], 'r2')
+        self.ok('sync', self.dir)
+        self.assertEqual(self.costs()['rounds'][1].get('startedFrom'), 'answers')
+        self.assertIs(self.rec(1)['startedGuessed'], True)
+        self.assertIs(self.rec(0)['startedGuessed'], False)
+        # Nor is it held against a budget: the next start says the time to prepare can't be checked, and why.
+        self.ok('cost', self.dir, 'published', '--round', 'r2', '--at', '2026-12-21T12:00Z')
+        self.set_budgets(roundHours=2)
+        out = self.ok('cost', self.dir, 'start', '--round', 'r3', '--at', '2026-12-22T09:00Z')
+        self.assertNotIn('over budget', out)
+        self.assertIn('no recorded start', out)
+        self.ok('cost', self.dir, 'start', '--round', 'r2', '--at', '2026-12-21T09:00Z')
+        self.assertNotIn('startedFrom', self.costs()['rounds'][1])
+        self.assertIs(self.rec(1)['startedGuessed'], False)
+
+    # --- tokens logged without being asked: build and sync read the session's own transcript
+    SID = '0123abcd-1111-2222-3333-444455556666'
+
+    def session(self, cwd, main=(), helpers=()):
+        """A Claude Code config folder holding this session's transcript (each line with its working folder, as Claude
+        Code writes it) and its helpers' under <session>/subagents; CLAUDE_CODE_SESSION_ID names the session."""
+        home = tempfile.mkdtemp(prefix='supersteward-claude-')
+        self.addCleanup(shutil.rmtree, home, True)
+        proj = os.path.join(home, 'projects', '-some-project')
+        os.makedirs(os.path.join(proj, self.SID, 'subagents'))
+        def write(path, lines):
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(''.join(json.dumps({**x, 'cwd': cwd}) + '\n' for x in lines))
+        write(os.path.join(proj, self.SID + '.jsonl'), main)
+        for name, lines in helpers:
+            write(os.path.join(proj, self.SID, 'subagents', name + '.jsonl'), lines)
+        return mock.patch.dict(os.environ, {'CLAUDE_CODE_SESSION_ID': self.SID, 'CLAUDE_CONFIG_DIR': home})
+
+    def test_v5_sync_reads_the_sessions_transcript_without_being_asked(self):
+        """Run from Claude Code (CLAUDE_CODE_SESSION_ID, as its env-vars page documents), sync reads the session's own
+        transcript and its helpers', as `cost transcript` would: every round gets its tokens, list price and cache even
+        when Claude forgot to log them. The round's own time decides which calls are whose."""
+        with self.session(os.path.dirname(self.dir),
+                          main=[said(self.SID, 'm1', used(inp=10, w5=1000, out=200), at='2026-12-18T10:00:00.000Z'),
+                                said(self.SID, 'm2', used(read=1000, w5=50, out=100), at='2026-12-18T13:00:00.000Z')],
+                          helpers=[('agent-a1', [said(self.SID, 'h1', used(w5=500, out=40), at='2026-12-18T10:05:00.000Z', isSidechain=True)])]):
+            self.ok('cost', self.dir, 'answered', '--at', '2026-12-18T12:00Z')
+            self.write_round(ROUND['cards'], 'r2')
+            out = self.ok('sync', self.dir)
+        r1, r2 = self.costs()['rounds']
+        self.assertEqual(sorted((a['id'], a['tokens'], a['source']) for a in r1['agents']),
+                         [('agent-a1', 540, 'transcript'), ('session-0123abcd', 1210, 'transcript')], out)
+        self.assertEqual([(a['id'], a['tokens']) for a in r2['agents']], [('session-0123abcd', 150)], out)
+        self.assertIsNotNone(self.rec(1)['cache'])
+        kept = json.dumps(self.costs())
+        self.assertNotIn(self.SID, kept)
+        self.assertNotIn(self.dir, kept)
+
+    def session_total(self):
+        """How many of the session's tokens the rounds count, all together."""
+        return sum(a.get('tokens') or 0 for r in self.costs()['rounds'] for a in r['agents'])
+
+    def test_v5_a_round_with_no_start_never_takes_the_calls_of_the_round_before(self):
+        """A round started with no start time (no answers recorded before it) has no line between its calls and the
+        round before's: neither is read, rather than both taking every call, and the reason is said."""
+        with self.session(os.path.dirname(self.dir),
+                          main=[said(self.SID, 'm1', used(w5=1000, out=200), at='2026-12-18T10:00:00.000Z'),
+                                said(self.SID, 'm2', used(w5=50, out=100), at='2026-12-20T13:00:00.000Z')]):
+            self.write_round(ROUND['cards'], 'r2')
+            out = self.ok('sync', self.dir)
+            self.assertLessEqual(self.session_total(), 1350, out)
+            self.assertEqual([r['agents'] for r in self.costs()['rounds']], [[], []], out)
+            self.assertIn('start --at', out)
+            # By hand too: a window with no end, or no start after another round, is refused, never guessed.
+            for rid in ('r1', 'r2'):
+                code, said_ = run('cost', self.dir, 'transcript', '--round', rid, '--file', os.path.join(
+                    os.environ['CLAUDE_CONFIG_DIR'], 'projects', '-some-project', self.SID + '.jsonl'))
+                self.assertNotEqual(code, 0, said_)
+                self.assertIn('start --at', said_)
+            # Once its start is given, each call is counted once, in its own round.
+            self.ok('cost', self.dir, 'start', '--round', 'r2', '--at', '2026-12-20T09:00Z')
+            out = self.ok('sync', self.dir)
+        self.assertEqual([[(a['id'], a['tokens']) for a in r['agents']] for r in self.costs()['rounds']],
+                         [[('session-0123abcd', 1200)], [('session-0123abcd', 150)]], out)
+
+    def test_v5_a_notification_or_hand_figure_and_a_transcript_never_count_one_agent_twice(self):
+        """A helper logged from its notification with the id its result gives (agentId) is the transcript's agent-<id>:
+        the transcript's figure takes its place. One logged with no id can't be told from the transcripts' agents, so the
+        round isn't read automatically (said), and cost agent refuses an id-less figure in a round read from transcripts."""
+        main = [said(self.SID, 'm1', used(w5=2000, out=210), at='2026-12-18T10:00:00.000Z')]
+        helper = [('agent-a1b2c3', [said(self.SID, 'h1', used(w5=500, out=40), at='2026-12-18T10:05:00.000Z', isSidechain=True)])]
+        with self.session(os.path.dirname(self.dir), main=main, helpers=helper):
+            self.ok('cost', self.dir, 'agent', '--id', 'a1b2c3', '--name', 'films', '--tokens', '300')
+            out = self.ok('sync', self.dir)
+            self.assertEqual(sorted((a['id'], a['tokens'], a['source']) for a in self.agents()),
+                             [('agent-a1b2c3', 540, 'transcript'), ('session-0123abcd', 2210, 'transcript')], out)
+            # After a transcript read, an id-less notification or hand figure is refused: it may be one of those agents.
+            code, said_ = run('cost', self.dir, 'agent', '--name', 'Main session', '--tokens', '2200')
+            self.assertNotEqual(code, 0, said_)
+            self.assertIn('--id', said_)
+            self.ok('cost', self.dir, 'agent', '--name', 'Codex review', '--tokens', '900', '--source', 'host')
+            self.assertEqual(self.session_total(), 540 + 2210 + 900)
+        # A round with an id-less figure from before (an older round logged by hand) isn't read into: said, kept as it was.
+        self.setUp()
+        self.ok('cost', self.dir, 'agent', '--name', 'Main session', '--tokens', '2200', '--source', 'hand')
+        with self.session(os.path.dirname(self.dir), main=main, helpers=helper):
+            out = self.ok('sync', self.dir)
+        self.assertEqual([(a.get('id'), a['tokens']) for a in self.agents()], [(None, 2200)], out)
+        self.assertIn('--id', out)
+
+    def test_v5_a_session_working_elsewhere_is_not_read(self):
+        """Only the session working in this folder: an example built from another project's session keeps none of it."""
+        elsewhere = tempfile.mkdtemp(prefix='supersteward-other-')
+        self.addCleanup(shutil.rmtree, elsewhere, True)
+        with self.session(elsewhere, main=[said(self.SID, 'm1', used(w5=1000), at='2026-12-18T10:00:00.000Z')]):
+            out = self.ok('sync', self.dir)
+        self.assertEqual(self.agents(), [])
+        self.assertIn('works in another folder', out)
+
+    def test_v5_outside_claude_code_sync_says_the_tokens_were_not_read(self):
+        """No session to read is said, never passed over: the round's tokens then need cost transcript or cost agent."""
+        out = self.ok('sync', self.dir)
+        self.assertEqual(self.agents(), [])
+        self.assertIn('tokens weren\'t read', out)
+        with self.session(os.path.dirname(self.dir)):
+            os.remove(next(os.path.join(dp, f) for dp, _, fs in os.walk(os.environ['CLAUDE_CONFIG_DIR']) for f in fs if f == self.SID + '.jsonl'))
+            out = self.ok('sync', self.dir)
+        self.assertIn('no transcript', out)
+
+    def test_v58_the_auto_mode_reading_comes_from_the_reviewer_never_assumed(self):
+        """/status is a prompt command only the person at the terminal can run: Claude asks the reviewer for its Auto mode
+        server row and records only what they read out, never one it assumed. On a Pro, Max, Ultra or Team plan the
+        session never falls back, so there is nothing to ask."""
+        for name in ('SKILL.md', os.path.join('references', 'costs.md')):
+            with open(os.path.join(SKILL, name), encoding='utf-8') as f:
+                text = f.read()
+            said_ = [x for x in re.split(r'\n\s*\n|\n(?=\|)', text) if 'auto-mode' in x and not x.lstrip().startswith('```')]
+            self.assertTrue(said_, name)
+            for x in said_:
+                self.assertRegex(x, r'reviewer', name + ': who reads /status')
+                self.assertRegex(x, r'[Nn]ever (record|log|fill|assume|guess)', name + ': a reading nobody gave is never recorded')
+                self.assertRegex(x, r'Pro, Max, Ultra (or|and) Team', name + ': when there is nothing to ask')
 
     # --- comparable rounds
     def test_k9_a_round_keeps_how_much_it_held(self):
