@@ -478,7 +478,8 @@
   // Opening or closing one is remembered on this device for its own tab (Review and Work apart: the owner's
   // call) and becomes how that tab's Details start on the next visit; where the page can't keep anything (a frame that
   // refuses storage), every Details starts closed.
-  const TAB = { c: 'review', w: 'work' };
+  // Time and cost's Round by round keeps its own (cost:), apart from Work's pieces, whose ids are anyone's words.
+  const TAB = { c: 'review', w: 'work', cost: 'cost' };
   const tabOf = id => TAB[String(id).split(':')[0]] || 'review';
   // The one setting Review and Work shared in the first build of 0.4.0 becomes where each of them starts, once.
   const shared = device.get('supersteward.details');
@@ -1081,8 +1082,9 @@
   addEventListener('resize', () => { stickTop = null; bandEdges(); stick(); }, { passive: true });
   if (typeof ResizeObserver === 'function' && navEl) new ResizeObserver(bandEdges).observe(navEl);
   // The strip takes the room the tabs leave (flex 1 1 0), so its width changes with anything that moves them: the window,
-  // a tab's count growing or going. Watching the strip itself refits it on every one of those; what it shows doesn't
-  // change its width, so a fit never sets off another.
+  // a tab's count growing or going. Watching the strip itself refits it on every one of those; what it shows changes
+  // neither its width nor its height (a fixed 20 px: with every item left out it would otherwise collapse, and Safari's
+  // engine reports the loop), so a fit never sets off another.
   if (typeof ResizeObserver === 'function') { const s = document.querySelector('.nav .strip'); if (s) new ResizeObserver(fitStrip).observe(s); }
   bandEdges(); stuckAt = requestAnimationFrame(stick);
   // A redraw that meets data it can't draw leaves what's shown, never the step that called it (a save, a send).
@@ -2858,8 +2860,9 @@
     if (sending) sendBtn.setAttribute('aria-busy', 'true'); else sendBtn.removeAttribute('aria-busy');
     if (sendLabel.textContent !== label) sendLabel.textContent = label;
     barPrimary = label === 'It’s there' ? 'there' : label === 'Send as it is now' ? 'redo' : label === 'Post it' ? 'post' : 'send';
-    // The shortcut is only for a new send: while one is unfinished, Send acts on it, and only a deliberate press does.
-    const kOn = barPrimary === 'send' && !rec;
+    // The shortcut is only for a new send: while one is unfinished, Send acts on it, and only a deliberate press does;
+    // while one goes, there is nothing for it to do.
+    const kOn = barPrimary === 'send' && !rec && !sending;
     if (sendKeys && sendKeys.hidden === kOn) { sendKeys.hidden = !kOn; if (kOn) sendBtn.setAttribute('aria-keyshortcuts', 'Control+Enter Meta+Enter'); else sendBtn.removeAttribute('aria-keyshortcuts'); }
     whatBtn.hidden = !(what && show);
     if (what && whatLabel.textContent !== what) whatLabel.textContent = what;
@@ -4088,7 +4091,7 @@
     const all = totalOf('rounds', kept.length);
     return '<section class="sec cost" data-k="cost" aria-labelledby="h-cost"><h2 id="h-cost">' + ic('coins') + '<span>Time and cost</span></h2>'
       + '<p class="say">' + esc(whatMoved(rounds, M)) + '</p>' + (rows.length ? '<ul class="stats">' + rows.join('') + '</ul>' : '')
-      + details('w:rounds', '<ol class="rounds-c">' + lines.join('') + '</ol>', { label: 'Round by round', icon: 'list-checks', hint: (all > kept.length ? kept.length + ' of ' : '') + plural(all, 'round') })
+      + details('cost:rounds', '<ol class="rounds-c">' + lines.join('') + '</ol>', { label: 'Round by round', icon: 'list-checks', hint: (all > kept.length ? kept.length + ' of ' : '') + plural(all, 'round') })
       + (rec.note ? '<p class="note-line">' + mdLine(rec.note) + '</p>' : '') + '</section>';
   };
   const ASK_WORD = { open: 'Needs your pick', draft: 'Answered, not sent yet', later: 'Left for later', changed: 'Changed since you answered' };
@@ -4105,23 +4108,32 @@
   const syncLinks = () => DATA.cards.forEach(c => { const el = c.work ? $('#item-' + CSS.escape(c.key) + ' .to-work') : null; if (!el) return; const h = workLink(c); paint(el, h); el.hidden = !h; });
   // From a card to its row on Work, or from a row to a card on Review: the tab changes as its own tab would (a step Back
   // undoes), then the row or card comes into view with its title focused; a folded row or card opens first, and so does
-  // a finished one Work leaves out while older work is folded away. (`history` here is Earlier rounds' list: the
-  // browser's is window.history.)
+  // a finished one Work leaves out while older work is folded away, and a helper's folded parent. (`history` here is
+  // Earlier rounds' list: the browser's is window.history.)
   const toTab = v => { if (location.hash !== '#' + v) { try { window.history.pushState(null, '', '#' + v); } catch (e) { location.hash = v; } } route(); };
   const toWork = id => {
     toTab('work');
     const at = () => $('#view-work .w[data-id="' + CSS.escape(id) + '"]');
-    if (!at() || at().hasAttribute('data-folded')) { openWork.add(id); renderWork(); }
+    // A helper is drawn inside its parent, so a parent folded away opens too: the piece and every piece above it.
+    if (!at() || at().hasAttribute('data-folded')) {
+      const byId = new Map(workItems().map(x => [x.id, x]));
+      for (let x = byId.get(id), n = 0; x && n < 8; x = typeof x.parent === 'string' ? byId.get(x.parent) : null, n++) openWork.add(x.id);
+      openWork.add(id); renderWork();
+    }
     const row = at(), t = row && $('.w-title', row); if (!t) return;
     t.tabIndex = -1; row.scrollIntoView({ block: 'start', behavior: reduce.matches ? 'auto' : 'smooth' }); t.focus({ preventScroll: true });
   };
   // Before and after scrolling sideways on a narrow screen: the one the keyboard reaches comes whole into view, its ring
-  // too (a browser leaves one already partly in view where it is).
+  // too (a browser leaves one already partly in view where it is). After the focus has settled: Safari's engine reveals
+  // the focused element once focusin is over, which would stop a scroll begun inside it.
   views.work.addEventListener('focusin', ev => {
     const f = ev.target.closest('.w-show figure'), s = f && f.parentElement; if (!s || s.scrollWidth <= s.clientWidth) return;
-    const q = f.getBoundingClientRect(), x = s.getBoundingClientRect().left + s.clientLeft, at = s.scrollLeft, w = s.clientWidth;
-    const L = Math.floor(q.left - x + at - 4), R = Math.ceil(q.right - x + at + 4), to = L < at ? L : R > at + w ? R - w : at;
-    if (to !== at) s.scrollTo({ left: Math.max(0, to), behavior: reduce.matches ? 'auto' : 'smooth' });
+    requestAnimationFrame(() => {
+      if (!f.isConnected || !f.contains(document.activeElement)) return;
+      const q = f.getBoundingClientRect(), x = s.getBoundingClientRect().left + s.clientLeft, at = s.scrollLeft, w = s.clientWidth;
+      const L = Math.floor(q.left - x + at - 4), R = Math.ceil(q.right - x + at + 4), to = L < at ? L : R > at + w ? R - w : at;
+      if (to !== at) s.scrollTo({ left: Math.max(0, to), behavior: reduce.matches ? 'auto' : 'smooth' });
+    });
   });
   const renderWork = () => {
     const rec = progressRec, b = rec.budgets || {}, items = workItems();
@@ -4150,18 +4162,20 @@
     const hidden = x => away.has(x.id) || foldsUp(x) || (!!parentOf(x) && hidden(parentOf(x)));
     items.forEach(x => { if (!hidden(x)) ref.titles.set(x.title, (ref.titles.get(x.title) || 0) + 1); });
     let html = '';
-    // A group counts every piece in its state, its helpers under a parent in that state too, as the header and the tab do.
+    // Every group counts every piece in its state, helpers too wherever they sit, as the header and the tab do: finished
+    // and dropped work the same way as work still going.
+    const inState = k => items.filter(x => x.status === k).length;
     for (const k of GROUPS) {
-      const list = tops.filter(x => x.status === k).sort(byTime), n = items.filter(x => x.status === k).length;
+      const list = tops.filter(x => x.status === k).sort(byTime), n = inState(k);
       if (list.length) html += '<section class="group" data-group="' + k + '"><h2>' + gl(k) + '<span class="st-lbl" data-tone="' + GROUP_TONE[k] + '">' + esc(STATUS[k]) + '</span> <span class="n">' + n + '</span></h2><ol class="rows">' + list.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
     }
     const rows = done.map(x => (away.has(x.id) ? '' : workRow(x, ref, b))).join('');
-    if (done.length) html += '<section class="group" data-group="done"><h2>' + gl('done') + '<span class="st-lbl" data-tone="good">Done</span> <span class="n">' + done.length + '</span></h2>'
+    if (done.length) html += '<section class="group" data-group="done"><h2>' + gl('done') + '<span class="st-lbl" data-tone="good">Done</span> <span class="n">' + inState('done') + '</span></h2>'
       + '<ol class="rows">' + rows + '</ol>'
       + (folded > FOLDED_SHOWN ? '<button type="button" class="btn ghost small toggle" data-act="done-toggle" aria-expanded="' + doneOpen + '">' + ic('down', doneOpen ? 'flip' : '') + (doneOpen ? 'Show fewer' : 'Show ' + (folded - FOLDED_SHOWN) + ' more') + '</button>' : '') + '</section>';
     // Dropped: stopped for good, kept with the reason, so what was tried isn't tried again.
     const dropped = tops.filter(x => x.status === 'dropped').sort(byTime);
-    if (dropped.length) html += '<section class="group" data-group="dropped"><h2>' + gl('dropped') + '<span class="st-lbl" data-tone="neutral">Dropped</span> <span class="n">' + dropped.length + '</span></h2><ol class="rows">' + dropped.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
+    if (dropped.length) html += '<section class="group" data-group="dropped"><h2>' + gl('dropped') + '<span class="st-lbl" data-tone="neutral">Dropped</span> <span class="n">' + inState('dropped') + '</span></h2><ol class="rows">' + dropped.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
     if (!items.length) html += '<div class="empty"><h2>No tasks recorded yet</h2><p>When ' + esc(AGENT) + ' starts a piece of work, it shows here with where it stands.</p></div>';
     // The live record has room for so many pieces: what it leaves out is said, never silently cut.
     const all = totalOf('work', items.length);

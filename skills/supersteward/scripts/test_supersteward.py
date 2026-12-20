@@ -1668,6 +1668,21 @@ class Hosts(Folder):
                     self.assertNotEqual(code, 0, out)
                     self.assertIn('"agent"', out)
 
+    def test_answered_names_the_configured_agent_as_the_page_does(self):
+        cfg_path = os.path.join(self.dir, 'config.json')
+        with open(cfg_path, encoding='utf-8') as f:
+            cfg = json.load(f)
+        with open(cfg_path, 'w', encoding='utf-8') as f:
+            json.dump({**cfg, 'agent': 'Codex'}, f)
+        docs = posted3('s1', {'a': self.e3('a', 'answer', ['x'])})
+        code, out = self.answered(*docs)
+        self.assertEqual(code, 0, out)
+        self.assertIn('shows its answers as Codex replied', out)
+        code, out = self.answered(*docs, args=('--send', 's1', '--status', 'replied'))
+        self.assertEqual(code, 0, out)
+        self.assertIn('Codex replied, on the page, once you sync', out)
+        self.assertNotIn('Claude replied', out)
+
     def test_a_to_that_is_not_a_short_name_is_inconsistent(self):
         for bad in ('', 5, 'x' * 41, '\U0001F600' * 41, 'Co\ndex', ['Codex'], '<b>Codex</b>', ' Codex', 'Codex\ufeff', '\ufeffCodex'):
             with self.subTest(bad=bad):

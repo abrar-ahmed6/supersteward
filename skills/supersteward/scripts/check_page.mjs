@@ -2195,14 +2195,15 @@ async function check() {
     const mark = () => p.evaluate(() => { document.querySelectorAll('#view-work .w, #view-work .w-age time, .upd time').forEach(el => { el.__kept = 1; }); });
     await mark();
     await p.evaluate(() => { const d = document.querySelector('#view-work .w[data-id="a"] > details.more'); if (d) d.open = true; });
-    await p.click('#view-work .w[data-id="b"] .w-age [data-act="exact"]'); await p.waitForTimeout(200);
+    // From the keyboard, so b's time has the focus in every engine (Safari's doesn't focus a button it clicks).
+    await p.focus('#view-work .w[data-id="b"] .w-age [data-act="exact"]'); await p.keyboard.press('Enter'); await p.waitForTimeout(200);
     const read = () => p.evaluate(() => { const t = id => document.querySelector('#view-work .w[data-id="' + id + '"] .w-age .tm'), up = [...document.querySelectorAll('.upd')].find(e => e.getClientRects().length);
       return { a: (t('a')?.querySelector('time')?.textContent || '').trim(), b: (t('b')?.querySelector('time')?.textContent || '').trim(), bOn: !!t('b')?.hasAttribute('data-on'), bRel: t('b')?.dataset.rel || '', head: (up?.textContent || '').replace(/\s+/g, ' ').trim(),
         kept: [...document.querySelectorAll('#view-work .w, #view-work .w-age time, .upd time')].every(el => el.__kept), open: !!document.querySelector('#view-work .w[data-id="a"] > details.more')?.open,
         focus: document.activeElement?.dataset.tm || '', cFolded: !!document.querySelector('#view-work .w[data-id="c"][data-folded]'),
         now: (document.querySelector('#view-work .w[data-id="a"] > .w-now [data-since] > [aria-hidden="true"]')?.textContent || '').trim() }; });
     const r0 = await read();
-    expect(r0.a === 'just now' && /just now/.test(r0.head) && r0.bOn && r0.bRel === '58m ago' && !r0.cFolded, at('it starts at just now, b turned to its exact time (' + JSON.stringify(r0) + ')'));
+    expect(r0.a === 'just now' && /just now/.test(r0.head) && r0.bOn && r0.bRel === '58m ago' && !r0.cFolded && /^w:b@/.test(r0.focus), at('it starts at just now, b turned to its exact time and focused (' + JSON.stringify(r0) + ')'));
     await p.clock.fastForward(61e3); await p.waitForTimeout(300);
     const r1 = await read();
     expect(r0.now === '5m' && r1.now === '6m', at('how long a piece has been at its phase moves on with the minute (' + JSON.stringify([r0.now, r1.now]) + ')'));
@@ -2319,6 +2320,23 @@ async function check() {
   });
   // The auto mode server's row, as /status shows it: Enabled while the server's checks decide; Disabled once the
   // session falls back to its own classifier requests, billed as token usage. Nothing read, no row.
+  // Round by round is Time and cost's own Details: a piece of work whose id is "rounds" opening its Details leaves it
+  // closed, and Work's Details left open don't make it start open.
+  await flow('v-rounds-key', 'all', FRESH_SEED, async (p, at, serve) => {
+    const work = n => [{ id: 'rounds', title: 'Piece rounds', status: 'working', updated: new Date(Date.now() - 60e3).toISOString(), who: { kind: 'main', name: 'main' }, summary: 'What it did ' + n, minutes: 12 }];
+    const rec = n => ({ ...PROGRESS, round: DATA.round.id, updated: new Date(Date.now() + n).toISOString(), seq: (PROGRESS.seq || 0) + n, rounds: [costRound(1), costRound(2, { current: true })], work: work(n), totals: { work: 1, rounds: 2 }, weekly: null, budgets: {} });
+    serve({ ...DATA, progress: rec(0) });
+    await p.goto(base + '/?rk=1#work'); await p.waitForTimeout(900);
+    const look = () => p.evaluate(() => { const r = document.querySelector('#view-work .w[data-id="rounds"] > details.more'), c = document.querySelector('#view-work section[data-k="cost"] details.more'); return { row: r ? r.open : null, rounds: c ? c.open : null }; });
+    const g0 = await look();
+    await p.click('#view-work .w[data-id="rounds"] > details.more > summary'); await p.waitForTimeout(300);
+    await p.evaluate(r => window.__write('progress', 'now', r), rec(1000)); await p.waitForTimeout(700);
+    const g1 = await look();
+    await p.reload(); await p.waitForTimeout(1200);
+    const g2 = await look();
+    expect(g0.row === false && g0.rounds === false && g1.row === true && g1.rounds === false && g2.row === true && g2.rounds === false,
+      at('opening a piece’s Details, its id "rounds", leaves Round by round closed on a redraw and on the next visit (' + JSON.stringify({ before: g0, redrawn: g1, reloaded: g2 }) + ')'));
+  });
   await flow('v-automode', 'all', FRESH_SEED, async (p, at, serve) => {
     const at0 = new Date(Date.now() - 3600e3).toISOString();
     let c = await openCost(p, serve, [costRound(1), costRound(2, { current: true, autoMode: { server: 'disabled', at: at0 } })], 'auto');
@@ -2611,7 +2629,9 @@ async function check() {
       piece('late', 'working', { parent: 'fin' }),
       piece('orph', 'review', { parent: 'gone' }),
       piece('old', 'done', { ended: ago(9 * 1440), checks: ck(2, 2) }),
-      piece('h9', 'done', { parent: 'old', ended: ago(9 * 1440), checks: ck(1, 1) })];
+      piece('h9', 'done', { parent: 'old', ended: ago(9 * 1440), checks: ck(1, 1) }),
+      piece('drp', 'dropped', { ended: ago(30) }),
+      piece('hd', 'dropped', { parent: 'drp', ended: ago(30) })];
     serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
     await p.goto(base + '/?helpers=1#work'); await p.waitForTimeout(900);
     const g = await p.evaluate(() => {
@@ -2641,6 +2661,10 @@ async function check() {
     const sum = k => (g.groups[k] || { n: 0 }).n;
     expect(!off.length && g.stuck === sum('stuck') && g.moving === sum('working') + sum('review') && g.tab === sum('waiting') + sum('stuck') + sum('working') + sum('review'),
       at('the header, the tab and each group count the same pieces (' + JSON.stringify({ groups: g.groups, head: g.head, tab: g.tab }) + ')'));
+    // One rule for every group, finished and dropped work too: it counts every piece in its state, helpers included.
+    const inState = k => work.filter(x => x.status === k).length;
+    expect(Object.keys(g.groups).length >= 6 && Object.entries(g.groups).every(([k, v]) => v.n === inState(k)),
+      at('every group counts every piece in its state, helpers too, Done and Dropped as the groups still going (' + JSON.stringify(Object.fromEntries(Object.entries(g.groups).map(([k, v]) => [k, v.n + ' of ' + inState(k)]))) + ')'));
     expect(g.roll === '5 helpers: 1 needs you, 1 stuck, 1 in progress, 2 done · 67 of 68 checks passed in 2 of them' && g.tone === 'bad',
       at('the parent rolls up every helper, the ones standing in their own groups too, coloured by the worst (' + JSON.stringify([g.roll, g.tone]) + ')'));
     expect(g.solo === '1 helper: 1 stuck' && g.soloTone === 'bad', at('a piece whose only helper is stuck says so, in red (' + JSON.stringify([g.solo, g.soloTone]) + ')'));
@@ -2904,6 +2928,14 @@ async function check() {
     await p.click(`${sel(b)} [data-act="to-work"]`); await p.waitForTimeout(900);
     const w3 = await p.evaluate(() => ({ hash: location.hash, focus: document.activeElement?.matches('.w-title') ? document.activeElement.closest('.w')?.dataset.id || '' : 'not-title:' + (document.activeElement?.className || document.activeElement?.tagName || '') }));
     expect(hid && w3.hash === '#work' && w3.focus === 'gone', at('a card’s link reaches finished work folded out of sight, its title focused (' + JSON.stringify({ hid, ...w3 }) + ')'));
+    // A helper of finished work folded to one row isn't drawn until its parent opens: the link opens the parent and
+    // lands on the helper, its title focused.
+    await p.evaluate(r => window.__write('progress', 'now', r), rec([piece('lw', 'waiting'), piece('par', 'done', { updated: day(9), ended: day(9) }), piece('gone', 'done', { parent: 'par', updated: day(9), ended: day(9) })], 4000)); await p.waitForTimeout(700);
+    await p.evaluate(() => { location.hash = '#review'; }); await p.waitForTimeout(500);
+    await p.click(`${sel(b)} [data-act="to-work"]`); await p.waitForTimeout(900);
+    const w4 = await p.evaluate(() => { const par = document.querySelector('#view-work .w[data-id="par"]'); return { hash: location.hash, parentOpen: !!par && !par.hasAttribute('data-folded'), under: !!(par && par.querySelector('.w[data-id="gone"]')),
+      focus: document.activeElement?.matches('.w-title') ? document.activeElement.closest('.w')?.dataset.id || '' : 'not-title:' + (document.activeElement?.className || document.activeElement?.tagName || '') }; });
+    expect(w4.hash === '#work' && w4.parentOpen && w4.under && w4.focus === 'gone', at('a card’s link to a helper of folded finished work opens the parent and lands on the helper, its title focused (' + JSON.stringify(w4) + ')'));
     await p.setViewportSize({ width: 320, height: 800 }); await p.waitForTimeout(300);
     const w320 = await whole('work');
     await p.evaluate(() => { location.hash = '#review'; }); await p.waitForTimeout(400);
@@ -7695,7 +7727,11 @@ async function check() {
     await openCard(D, c); await pickIn(D, c, firstOf(c)); await D.waitForTimeout(300);
     await D.locator(noteTa(c)).click(); await D.keyboard.type('One line'); await D.keyboard.press('Enter'); await D.keyboard.type('and another'); await D.waitForTimeout(1500);
     const v = await D.inputValue(noteTa(c)), n1 = (await log(D)).sent.length;
-    await D.keyboard.press('ControlOrMeta+Enter'); await D.waitForTimeout(2500); await idle(D);
+    await D.evaluate(() => { window.__holdWrites = true; });
+    await D.keyboard.press('ControlOrMeta+Enter'); await D.waitForTimeout(400);
+    const hs = { ...(await hint(D)), label: await D.evaluate(() => (document.querySelector('#send span') || {}).textContent || '') };
+    await D.evaluate(() => window.__releaseWrites()); await D.waitForTimeout(2500); await idle(D);
+    expect(hs.label === 'Sending…' && !hs.shown && !hs.keys, at('while Send reads “Sending…” it shows and names no shortcut (' + JSON.stringify(hs) + ')'));
     const n2 = (await log(D)).sent.length, v2 = await D.inputValue(noteTa(c)), b2 = await barText(D);
     expect(/Control\+Enter/.test(h0.keys) && /Meta\+Enter/.test(h0.keys) && h0.shown && h0.hidden && /⌘|Ctrl/.test(h0.text) && h0.words === 'Send to Claude',
       at('Send shows its shortcut where there is a keyboard, hidden from screen readers, which hear it from aria-keyshortcuts, and its own text stays its words (' + JSON.stringify(h0) + ')'));

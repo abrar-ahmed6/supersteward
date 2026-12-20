@@ -192,7 +192,7 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
    ink at 14 px and 600, as in the header; each count at 13 px with its state's glyph, 12 px apart. Only whole items show
    (page.js leaves out what doesn't fit, from the end). It rises 4 px and fades in with the band (200 ms); with Reduce
    Motion it is simply there. */
-.strip{display:flex;flex:1 1 0;justify-content:flex-end;align-items:center;gap:12px;min-width:0;margin:0;overflow:hidden;white-space:nowrap;color:var(--ink-2);font-size:13px;line-height:20px;font-weight:500;font-variant-numeric:tabular-nums;visibility:hidden;opacity:0;transform:translateY(4px);transition:opacity .2s var(--ease),transform .2s var(--ease),visibility 0s linear .2s}
+.strip{display:flex;flex:1 1 0;justify-content:flex-end;align-items:center;gap:12px;min-width:0;height:20px;margin:0;overflow:hidden;white-space:nowrap;color:var(--ink-2);font-size:13px;line-height:20px;font-weight:500;font-variant-numeric:tabular-nums;visibility:hidden;opacity:0;transform:translateY(4px);transition:opacity .2s var(--ease),transform .2s var(--ease),visibility 0s linear .2s}
 .nav[data-stuck] .strip{visibility:visible;opacity:1;transform:none;transition:opacity .2s var(--ease),transform .2s var(--ease)}
 .strip > span{flex:none;display:inline-flex;align-items:center;gap:4px}
 .strip > [hidden]{display:none}
@@ -420,8 +420,9 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 .r-cards li{display:flex;flex-wrap:wrap;column-gap:8px;padding:4px 0;font-size:13px;line-height:18px;overflow-wrap:anywhere}
 .r-t{color:var(--ink)}
 .r-a{color:var(--ink-2)}
-/* New since you looked: a small accent badge after a title. */
-.new{display:inline-flex;align-items:center;height:20px;margin-left:8px;padding:0 6px;border-radius:var(--r-chip);background:var(--info-tint);color:var(--info);font-size:13px;line-height:16px;font-weight:500;letter-spacing:0;white-space:nowrap;vertical-align:middle}
+/* New since you looked: a small accent badge after a title. Its margins are drawn in, so it never makes a title's line
+   taller (a line a fraction taller puts every row under it off whole pixels, and a tap's edge with it). */
+.new{display:inline-flex;align-items:center;height:20px;margin:-4px 0 -4px 8px;padding:0 6px;border-radius:var(--r-chip);background:var(--info-tint);color:var(--info);font-size:13px;line-height:16px;font-weight:500;letter-spacing:0;white-space:nowrap;vertical-align:middle}
 .w-fold .new{flex:none}
 /* The options: a grid whose tiles share their rows (subgrid), so captions and Pick line up across a row. */
 .opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr));gap:16px 12px;margin-top:16px}
@@ -752,7 +753,7 @@ details.more{margin:8px 0 0}
    icon and words in the page's colour (4.5:1 or more, Light and Dark); its words under it in the ink at 500, from the
    band's edge. */
 .w-row.w-note{display:block}
-.w-note > .band{display:inline-flex;align-items:center;gap:6px;height:24px;margin:0;padding:0 8px 0 6px;border-radius:var(--r-chip);background:var(--tone);color:var(--page);font-size:13px;line-height:18px;font-weight:600}
+.w-note > .band{display:flex;width:fit-content;max-width:100%;align-items:center;gap:6px;height:24px;margin:0;padding:0 8px 0 6px;border-radius:var(--r-chip);background:var(--tone);color:var(--page);font-size:13px;line-height:18px;font-weight:600}
 .w-note > .band > .i{width:14px;height:14px;stroke-width:2.4}
 .w-note > .md{margin-top:8px;font-weight:500}
 /* Lists in Work's words, Claude's own and the page's, put their words on one edge, 20 px in. A run-on Summary or Where
@@ -874,21 +875,22 @@ details.more{margin:8px 0 0}
 /* ---------- time and cost, beside the work: a heading as the groups have; a sentence on what moved; a row per
    measure (its icon on the column, its name and a line under it, its recent rounds as a sparkline, the value on one
    right edge in tabular figures); then one line per round behind its Details. A missing figure is in the third ink,
-   in words. ---------- */
+   in words. All in Work's 13 (round 9's scale: 15 is for task titles only), each measure's name and value set apart
+   by weight. ---------- */
 .sec{margin-top:32px}
 .sec:first-child{margin-top:0}
 .sec h2{display:grid;grid-template-columns:var(--col) auto;justify-content:start;align-items:center;column-gap:var(--gap);margin:0;padding-bottom:8px;border-bottom:1px solid var(--line);font-size:13px;line-height:24px;font-weight:600;color:var(--ink)}
 .sec h2 > .i{color:var(--ink-3)}
-.sec .say{max-width:62ch;margin:12px 0 0 var(--gut);color:var(--ink-2);font-size:14px;line-height:20px;text-wrap:pretty}
+.sec .say{max-width:62ch;margin:12px 0 0 var(--gut);color:var(--ink-2);font-size:13px;line-height:18px;text-wrap:pretty}
 .stats{margin:4px 0 0;padding:0;list-style:none}
 .stat{display:grid;grid-template-columns:var(--col) minmax(0,1fr) auto auto;column-gap:var(--gap);align-items:start;padding:12px 0;border-top:1px solid var(--line-soft)}
 .stat:first-child{border-top:0}
 .stat > .i{grid-column:1;grid-row:1;height:22px;color:var(--ink-3)}
 .stat-l{grid-column:2;grid-row:1;min-width:0}
-.stat-l b{display:block;font-size:15px;line-height:22px;font-weight:500}
+.stat-l b{display:block;font-size:13px;line-height:22px;font-weight:600}
 .stat-l small{display:block;margin-top:2px;color:var(--ink-3);font-size:13px;line-height:18px;text-wrap:pretty}
 .stat > .spark{grid-column:3;grid-row:1;width:64px;height:20px;margin:1px 8px 0;color:var(--ink-3)}
-.stat-v{grid-column:4;grid-row:1;justify-self:end;color:var(--ink);font-size:15px;line-height:22px;font-weight:500;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.stat-v{grid-column:4;grid-row:1;justify-self:end;color:var(--ink);font-size:13px;line-height:22px;font-weight:600;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .stat-v[data-tone]{color:var(--tone)}
 .stat-v[data-none]{color:var(--ink-3);font-weight:400}
 @media (max-width:560px){.stat{grid-template-columns:var(--col) minmax(0,1fr) auto}.stat > .spark{grid-column:2;grid-row:2;margin:8px 0 0}.stat-v{grid-column:3}}
