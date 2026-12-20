@@ -23,18 +23,30 @@ const RECORD = {
   updated: '2026-12-20T11:57:00Z',
   round: { id: 'r4', title: 'Round 4' },
   url: 'https://claude.ai/code/artifact/example',
+  published: true,
   decisions: [
     { id: 'header', title: 'Header colour', state: 'settled', outcome: 'Picked: Warm' },
     { id: 'enter', title: 'What Enter does', state: 'sent', outcome: 'None of these' },
     { id: 'ship', title: 'Ship it?', state: 'open', outcome: '' },
     { id: 'later', title: 'Spacing', state: 'later', outcome: 'Decide later' },
+    { id: 'tone', title: 'Tone', state: 'chat', outcome: 'Picked: Plain' },
+    { id: 'icon', title: 'Icon', state: 'changed', outcome: 'Picked: Round' },
   ],
   work: [
     { id: 'w1', title: 'Dark header', status: 'done' },
     { id: 'w2', title: 'Film the fold', status: 'waiting' },
     { id: 'w3', title: 'Its helper', status: 'stuck', parent: 'w2' },
   ],
-  cost: { round: 'Round 4', tokens: 246000, tokensMissing: 1, agentMinutes: 52, usd: null, listUsd: 3.2, weekly: 46 },
+  cost: {
+    round: 'Round 4',
+    tokens: 246000,
+    tokensMissing: 1,
+    agentMinutes: 52,
+    usd: null,
+    listUsd: 3.2,
+    weekly: 46,
+    weeklyResets: '2026-12-22T09:00:00Z',
+  },
 }
 
 type Files = Record<string, string>
@@ -71,10 +83,21 @@ test('the pane shows decisions, work, cost and the page link, on every surface',
     const ui = await $.ui.mount({ ...PANE, surface })
     expect((await ui.find({ type: 'Text', text: /Round 4/ }))?.text).toBe('Round 4')
     expect((await ui.find({ type: 'Text', text: /^Updated/ }))?.text).toBe('Updated 3m ago')
-    expect((await ui.find({ type: 'Text', text: /sent ·/ }))?.text).toBe('2 of 4 sent · 1 replied · 1 not sent')
+    // An answer accepted in chat is never counted as sent; a card with no answer Claude has read is never called
+    // unsent: the reviewer may have sent it from the page already.
+    expect((await ui.find({ type: 'Text', text: /no answer read yet ·/ }))?.text).toBe(
+      '1 changed since you answered · 1 with no answer read yet · 1 sent · 1 accepted in chat · 1 Claude replied · 1 left for later',
+    )
+    expect((await ui.find({ type: 'Text', text: /once Claude/ }))?.text).toBe(
+      'An answer you sent from the page shows here once Claude has read it.',
+    )
+    expect(await ui.find({ type: 'Text', text: /Not sent/ })).toBeUndefined()
     expect((await ui.find({ type: 'Text', text: /Claude replied/ }))?.text).toBe('✓ Claude replied · Picked: Warm')
     expect((await ui.find({ type: 'Text', text: /Sent to Claude/ }))?.text).toBe('◕ Sent to Claude · None of these')
-    expect((await ui.find({ type: 'Text', text: /Not sent yet/ }))?.text).toBe('○ Not sent yet')
+    expect((await ui.find({ type: 'Text', text: /^○/ }))?.text).toBe('○ No answer read yet')
+    expect((await ui.find({ type: 'Text', text: /^◐/ }))?.text).toBe(
+      '◐ Changed since you answered: look again on the page · Picked: Round',
+    )
     expect((await ui.find({ type: 'Text', text: /Left for later/ }))?.text).toBe('◷ Left for later')
     expect((await ui.find({ type: 'Text', text: /Film the fold/ }))?.text).toBe('Needs you · Film the fold')
     expect((await ui.find({ type: 'Text', text: /Its helper/ }))?.text).toBe('Stuck · Helper: Its helper')
@@ -93,7 +116,31 @@ test('a glance as a widget', async ($, on) => {
   files(on, { 'supersteward/out/pane.json': JSON.stringify(RECORD) })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, placement: 'widget' } })
-  expect((await ui.find({ type: 'Text' }))?.text).toBe('Round 4 · 1 to answer · 2 sent')
+  expect((await ui.find({ type: 'Text' }))?.text).toBe(
+    'Round 4 · 1 changed since you answered · 1 with no answer read yet · 1 sent · 1 accepted in chat · 1 Claude replied · 1 left for later',
+  )
+  await ui.unmount()
+})
+
+test('a round not on the page yet lists no decisions and says why', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  files(on, { 'supersteward/out/pane.json': JSON.stringify({ ...RECORD, published: false, decisions: [] }) })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /isn't on/ }))?.text).toBe("This round isn't on the review page yet.")
+  expect(await ui.find({ type: 'Text', text: /None in this round/ })).toBeUndefined()
+  await ui.unmount()
+  const glance = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, placement: 'widget' } })
+  expect((await glance.find({ type: 'Text' }))?.text).toBe('Round 4 · Not on the review page yet')
+  await glance.unmount()
+})
+
+test('a weekly figure from a week that has since reset is not shown as current', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  files(on, { 'supersteward/out/pane.json': JSON.stringify({ ...RECORD, cost: { ...RECORD.cost, weeklyResets: '2026-12-08T09:00:00Z' } }) })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /Weekly/ }))?.text).toBe('Weekly limit used: Not read since it reset')
   await ui.unmount()
 })
 

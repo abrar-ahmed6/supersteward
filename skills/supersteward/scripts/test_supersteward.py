@@ -1836,13 +1836,37 @@ class Pane(Folder):
         with open(os.path.join(self.dir, 'out', 'pane.json'), encoding='utf-8') as f:
             return json.load(f)
 
-    def test_before_any_answers_every_card_with_something_to_decide_is_not_sent(self):
+    def test_before_any_answers_every_card_on_the_page_with_something_to_decide_has_none_read(self):
+        self.publish()
         rec = self.pane()
-        self.assertEqual((rec['v'], rec['round'], rec['url']), (1, {'id': 'r1', 'title': 'Round 1'}, None))
+        self.assertEqual((rec['v'], rec['round'], rec['url'], rec['published']), (1, {'id': 'r1', 'title': 'Round 1'}, None, True))
         self.assertEqual(rec['decisions'], [{'id': 'a', 'title': 'Card A', 'state': 'open', 'outcome': ''},
                                             {'id': 'b', 'title': 'Card B', 'state': 'open', 'outcome': ''}],
                          'card c has nothing to decide and no note: it is not listed')
         self.assertIsInstance(rec['updated'], str)
+
+    def test_only_cards_on_the_page_are_listed(self):
+        # A round not published yet is on no page: none of its cards is listed, and the record says so.
+        rec = self.pane()
+        self.assertEqual((rec['published'], rec['decisions']), (False, []))
+        # The next card being drafted into round.json is on no page either until it is published.
+        self.publish()
+        self.write_round([*ROUND['cards'], {'id': 'draft-next', 'kind': 'look', 'mode': 'one', 'title': 'Card D', 'textOnly': 'x',
+                                            'choices': [{'id': 'm', 'label': 'M'}, {'id': 'n', 'label': 'N'}]}])
+        self.assertEqual([x['id'] for x in self.pane()['decisions']], ['a', 'b'])
+
+    def test_a_card_changed_after_its_answer_is_changed_never_sent_or_replied(self):
+        # As the page: an answer keeps the sig it was given against; once the card on the page has another, the card
+        # asks the reviewer again (Changed since you answered), whether Claude replied or the answer was Decide later.
+        self.publish()
+        self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['x']), 'b': self.e3('b', 'later', verdict='later')}),
+                      args=('--send', 's1', '--status', 'replied'))
+        self.assertEqual([x['state'] for x in self.pane()['decisions']], ['settled', 'later'])
+        a, b = ROUND['cards'][0], ROUND['cards'][1]
+        self.write_round([dict(a, choices=[*a['choices'], {'id': 'z', 'label': 'Z'}]), dict(b, title='Card B, asked again'), ROUND['cards'][2]])
+        self.publish()
+        self.assertEqual([(x['id'], x['state'], x['outcome']) for x in self.pane()['decisions']],
+                         [('a', 'changed', 'Picked: X'), ('b', 'changed', 'Decide later')])
 
     def test_sent_settled_later_and_chat_are_told_apart_and_no_note_is_copied(self):
         self.publish()
@@ -1887,7 +1911,17 @@ class Pane(Folder):
         self.assertEqual(rec['work'], [{'id': 'w1', 'title': 'A fix', 'status': 'working'},
                                        {'id': 'w2', 'title': 'Its helper', 'status': 'stuck', 'parent': 'w1'}], 'dropped work is not listed')
         self.assertEqual(rec['cost'], {'round': 'Round 1', 'tokens': 246000, 'tokensMissing': 0, 'agentMinutes': 52.0,
-                                       'usd': None, 'listUsd': None, 'weekly': 46})
+                                       'usd': None, 'listUsd': None, 'weekly': 46, 'weeklyResets': None})
+
+    def test_a_weekly_figure_past_its_reset_is_none_and_one_still_current_says_when_it_resets(self):
+        # As the page's chip: once the week the figure was read in has reset, it no longer says anything about now.
+        def weekly(resets):
+            with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+                json.dump({'rounds': [], 'weekly': {'percent': 46, 'at': '2020-01-01T10:00+00:00', 'resetsAt': resets}}, f)
+            return self.pane()['cost']
+        self.assertEqual({k: weekly('2020-01-08T10:00+00:00')[k] for k in ('weekly', 'weeklyResets')}, {'weekly': None, 'weeklyResets': None})
+        self.assertEqual({k: weekly('2999-01-08T10:00+00:00')[k] for k in ('weekly', 'weeklyResets')},
+                         {'weekly': 46, 'weeklyResets': '2999-01-08T10:00+00:00'}, 'the pane hides it itself once the reset passes')
 
     def test_a_home_folder_in_a_card_title_stops_sync_before_anything_is_written(self):
         self.write_round([dict(ROUND['cards'][0], title='See /Users/alice/notes'), *ROUND['cards'][1:]])
@@ -1904,13 +1938,40 @@ class Pane(Folder):
             self.assertEqual(json.load(f)['round'], {'id': 'r1', 'title': 'Round 1'})
 
     def test_the_record_holds_exactly_what_the_pane_declares(self):
-        """The pane's type contract (types/index.d.ts, PaneRecord) and what sync writes name the same fields."""
+        """The pane's type contract (types/index.d.ts) and what sync writes name the same fields, nested ones too: a
+        field renamed on one side only would draw as undefined in the pane while every other check passes."""
         with open(os.path.join(PANE, 'types', 'index.d.ts'), encoding='utf-8') as f:
             src = f.read()
-        body = re.search(r'export type PaneRecord = \{(.*?)\n\}', src, re.S)
-        self.assertTrue(body, 'types/index.d.ts declares PaneRecord')
-        declared = set(re.findall(r'^\s{2}(\w+)\??:', body.group(1), re.M))
-        self.assertEqual(set(self.pane()), declared)
+
+        def fields(name):
+            # The type's own fields, {name: optional}: what sits one brace deep, never a nested object's.
+            m = re.search(r'export type ' + name + r' = \{', src)
+            self.assertTrue(m, f'types/index.d.ts declares {name}')
+            depth, top = 1, ''
+            for ch in src[m.end():]:
+                depth += (ch == '{') - (ch == '}')
+                if depth == 0:
+                    break
+                top += ch if depth == 1 and ch != '}' else ''
+            return {k: bool(opt) for k, opt in re.findall(r'(?:^|[;\n])\s*(\w+)(\??):', top)}
+
+        def same(rec, name):
+            declared = fields(name)
+            self.assertEqual(set(rec) - set(declared), set(), f'{name} declares every field written')
+            self.assertEqual({k for k, opt in declared.items() if not opt} - set(rec), set(), f'every field {name} needs is written')
+
+        self.publish()
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'w1', 'title': 'A fix', 'status': 'working'},
+                                 {'id': 'w2', 'title': 'Its helper', 'status': 'stuck', 'parent': 'w1'}]}, f)
+        rec = self.pane()
+        same(rec, 'PaneRecord')
+        same(rec['cost'], 'PaneCost')
+        self.assertTrue(rec['decisions'] and rec['work'])
+        for x in rec['decisions']:
+            same(x, 'PaneDecision')
+        for x in rec['work']:
+            same(x, 'PaneWork')
 
 
 class PanePlugin(unittest.TestCase):
