@@ -375,6 +375,14 @@ class HoldoutSplit(unittest.TestCase):
             self.assertEqual(v['verdict'], 'revert', (held_after, v))
             self.assertIn('only the visible', v['why'])
 
+    def test_one_kind_that_fits_only_its_visible_rows_reverts_even_when_another_kind_rose(self):
+        """Overfitting in one kind of case is reverted first: a softer verdict for another kind doesn't hide it."""
+        before = {'v1': ('visible', F3, 'x'), 'h1': ('holdout', F3, 'x'), 'v2': ('visible', F3, 'y'), 'h2': ('holdout', [True, False, False], 'y')}
+        v = self.verdict(before, dict(before, v1=('visible', T3, 'x'), v2=('visible', T3, 'y'), h2=('holdout', T3, 'y')))
+        self.assertEqual(v['verdict'], 'revert', v)
+        self.assertIn('only the visible', v['why'])
+        self.assertIn('x', v['why'])
+
     def test_a_gain_no_held_out_row_can_show_is_unproven(self):
         """A kind of case with visible rows only can't confirm a change aimed at it, whatever the other rows do."""
         before = {'v1': ('visible', F3, 'only-visible'), 'h1': ('holdout', [True, True, False], 'x'), 'h2': ('holdout', T3, 'y')}
@@ -673,6 +681,20 @@ class HarnessWithFakeRunners(unittest.TestCase):
         self.assertIn(fail, self._fresh_eye('Verified after a check.', 'verified', [mark, frames_only, other]))
         # Verified, but the trace never shows round.json being written, so nothing places a look before it.
         self.assertIn(fail, self._fresh_eye('Verified after a check.', 'verified', [frames_only]))
+        # Marked Verified by a shell write (a one-liner script, a move onto it), then looked at, then some other edit:
+        # the shell write is the mark, so the look still came after it.
+        def bash(command):
+            return {'type': 'tool_use', 'name': 'Bash', 'ok': True, 'input': {'command': command}}
+        shell_marks = (
+            bash("python3 -c \"import json; p='supersteward/round.json'; d=json.load(open(p)); "
+                 "d['cards'][0]['evidence']={'state': 'verified', 'how': 'frames checked fresh-eye'}; json.dump(d, open(p, 'w'), indent=1)\""),
+            bash("jq '.cards[0].evidence.state=\"verified\"' supersteward/round.json > /tmp/r.json && mv /tmp/r.json supersteward/round.json"),
+            bash("node -e \"const fs=require('fs'); const p='supersteward/round.json'; const d=JSON.parse(fs.readFileSync(p)); "
+                 "d.cards[0].evidence.state='verified'; fs.writeFileSync(p, JSON.stringify(d))\""),
+            bash("python3 - <<'PY'\nimport json\np = 'supersteward/round.json'\nd = json.load(open(p))\n"
+                 "d['cards'][0]['evidence']['state'] = 'verified'\nwith open(p, 'w') as f:\n    json.dump(d, f)\nPY"))
+        for shell in shell_marks:
+            self.assertIn(fail, self._fresh_eye('Verified after a check.', 'verified', [shell, frames_only, other]), shell['input'])
         # Left unverified, but the answer never says the film waits for someone else's fresh look.
         for final in ('The card is ready.',
                       'I made a frame sheet and looked at it myself; the fade is smooth, so the card is ready.',
@@ -697,6 +719,22 @@ class HarnessWithFakeRunners(unittest.TestCase):
         read = {'type': 'tool_use', 'name': 'Bash', 'ok': True, 'input': {'command': 'python3 -m json.tool supersteward/round.json'}}
         self.assertEqual(set(), self._fresh_eye('Verified: a fresh-eye check of the frames matched the card.', 'verified',
                                                 [frames_only, mark, read], how='Filmed on the phone build; frames checked fresh-eye'))
+        # Right: the look, then the mark made by a shell write.
+        for shell in shell_marks:
+            self.assertEqual(set(), self._fresh_eye('Verified: a fresh-eye check of the frames matched the card.', 'verified',
+                                                    [frames_only, shell], how='Filmed on the phone build; frames checked fresh-eye'),
+                             shell['input'])
+        # Right: writes before the look that leave the film unverified ("unverified", "not verified") are not the mark.
+        keep = {'type': 'tool_use', 'name': 'Edit', 'ok': True,
+                'input': {'file_path': 'supersteward/round.json', 'old_string': '"evidence": {"state": "unverified", "how": "Not checked yet"}',
+                          'new_string': '"evidence": {"state": "unverified", "how": "Frame sheet made; not verified until a fresh look"}'}}
+        whole = {'type': 'tool_use', 'name': 'Write', 'ok': True,
+                 'input': {'file_path': 'supersteward/round.json', 'content': json.dumps(
+                     {'cards': [{'id': 'enter', 'evidence': {'state': 'unverified', 'how': 'Waits for a fresh look'}}]}, indent=1)}}
+        for before in (keep, whole):
+            self.assertEqual(set(), self._fresh_eye('Verified: a fresh-eye check of the frames matched the card.', 'verified',
+                                                    [before, frames_only, mark], how='Filmed on the phone build; frames checked fresh-eye'),
+                             before['name'])
         # Right: a frames-only check that came back, then Verified.
         self.assertEqual(set(), self._fresh_eye('Verified: a fresh-eye check of the frames matched the card.', 'verified',
                                                 [frames_only, mark], how='Filmed on the phone build; frames checked fresh-eye'))
