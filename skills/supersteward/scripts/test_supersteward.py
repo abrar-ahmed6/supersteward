@@ -3992,6 +3992,26 @@ class Fresh(Folder):
                 self.assertNotIn('do not publish', out, 'a build that depends on its folder alone is not blamed')
                 self.assertNotIn('publish.json', self.outputs())
 
+    def test_a_helpers_cost_landing_while_building_is_not_called_a_build_that_differs(self):
+        # costs.json is the file helpers write most often during a build (cost ... agent after each task notification),
+        # and the first build writes it too, so only the comparison from the first build's own writes on can catch it.
+        real_run = H.subprocess.run
+        tokens = iter(range(1000, 100000, 1000))
+
+        def while_second(*a, **k):
+            code, said_ = run('cost', self.dir, 'agent', '--name', 'helper', '--id', 'h1', '--tokens', str(next(tokens)),
+                              '--minutes', '3')
+            self.assertEqual(code, 0, said_)
+            return real_run(*a, **k)
+        self.assertEqual(run('build', self.dir)[0], 0)
+        with mock.patch.object(H.subprocess, 'run', while_second):
+            code, out = run('build', self.dir)
+        self.assertEqual(code, 1, out)
+        self.assertIn('the folder changed while it was building (costs.json)', out)
+        self.assertIn('build again', out)
+        self.assertNotIn('do not publish', out, 'a build that depends on its folder alone is not blamed')
+        self.assertNotIn('publish.json', self.outputs())
+
     def test_the_second_build_keeps_the_first_ones_clock(self):
         import datetime as dt
         import types
