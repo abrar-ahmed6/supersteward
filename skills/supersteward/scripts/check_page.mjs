@@ -321,7 +321,7 @@ function runtime(seed, which, serve, opts) {
   // window.superstewardHost with the page's own calls, written here over the flow's records without the runtime's shapes
   // (no collection, where, doc or onSnapshot), and found before the runtime, which stays as a decoy. Its posts are
   // logged with the rest, and each call it took is counted in __hostCalls. ?hostbroken=<call> leaves that call out of
-  // its store; ?hostv=<n> says another version of the contract; ?hostsync=1 answers every call at once, with a plain value
+  // its store; ?hostv=<n> says another version of the contract; ?hostvoice=<text> gives its voiceWhere; ?hostsync=1 answers every call at once, with a plain value
   // and no promise (hosts.md lets a call do either); ?hostthrow=<call> makes that call throw at once, before it answers
   // anything (a line call is named line.<call>), and __escaped counts what the page let get away from it uncaught. Its
   // writes land in the flow's db and its log, as the runtime's do.
@@ -355,7 +355,8 @@ function runtime(seed, which, serve, opts) {
       start: took('start', (anchor, text) => { const out = sx('send', { text }); tell('Sent to ' + opts.host.agent, text); return out; }),
       reply: took('reply', (thread, text) => sx('reply', { threadId: thread, text })),
     };
-    window.superstewardHost = Object.freeze({ v: qs.get('hostv') ? +qs.get('hostv') : 1, id: 'stand-in', name: opts.host.name, agent: opts.host.agent, channel: opts.host.channel, store, line });
+    const vw = qs.get('hostvoice');
+    window.superstewardHost = Object.freeze({ v: qs.get('hostv') ? +qs.get('hostv') : 1, id: 'stand-in', name: opts.host.name, agent: opts.host.agent, channel: opts.host.channel, store, line, ...(vw !== null ? { voiceWhere: vw } : {}) });
   }
 }
 const stub = (which, serve = false, seed = SEED, opts = null) => `<script>(${runtime.toString()})(${JSON.stringify(seed)}, ${JSON.stringify(which)}, ${serve}, ${JSON.stringify(opts)});</script>`;
@@ -2417,7 +2418,8 @@ async function check() {
     const piece = (id, git, more) => ({ id, title: 'Piece ' + id, status: 'review', updated: day(0.01), git: { branch: 'feat/' + id, exists: true, ...git }, ...more });
     const work = [piece('c', { head, ahead: 1, lastCommit: new Date(Date.now() - 2 * 3600e3).toISOString() }, { checks: checks('4c1e9b2'), checksAt: 'head' }),
       piece('s', { head, lastCommit: day(0.2) }, { checks: checks(older), checksStale: true }),
-      piece('n', {}, { checks: checks('release build') })];
+      // Evidence that was reasoned, not run, and a review's findings: each row keeps a glyph of its own beside them.
+      piece('n', {}, { checks: checks('release build'), evidence: { state: 'inferred', how: 'From the code' }, findings: { found: 2, fixed: 1 } })];
     serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: 3, rounds: 0 }, weekly: null, budgets: {} } });
     await p.goto(base + '/?commit=1#work'); await p.waitForTimeout(900);
     await p.evaluate(() => document.querySelectorAll('#view-work .w > details.more').forEach(d => { d.open = true; }));
@@ -2446,6 +2448,7 @@ async function check() {
       const ids = [...f.querySelectorAll(':scope > li > .k use')].map(u => u.getAttribute('href'));
       return ids.filter((h, i) => ids.indexOf(h) !== i);
     }));
+    expect(!!n.Evidence && !!n.Review, at('the piece with evidence and a review shows both rows (' + JSON.stringify(Object.keys(n)) + ')'));
     expect(!twins.length, at('no two property rows share an icon (' + JSON.stringify(twins) + ')'));
     const chip = await p.evaluate(() => (document.querySelector('#view-work .w[data-id="s"] > .w-chips .chip.checks')?.textContent || '').replace(/\s+/g, ' ').trim());
     expect(chip === 'Checked at 9f3e2a1; branch has moved on', at('a long run id reads short on the chip (' + JSON.stringify(chip) + ')'));
@@ -3214,6 +3217,12 @@ async function check() {
       const uses = await B.evaluate(() => window.__runtimeUses);
       expect(note.includes(word) && note.includes('Codex') && writes1 === writes0 && !sent && uses === 0, at('an adapter that breaks the contract (' + q + ') is named in a notice, saves nothing, can’t send, and the claude.ai runtime goes unused (' + JSON.stringify({ note, writes: writes1 - writes0, sent, uses }) + ')'));
     }
+    // voiceWhere is a sentence the page shows as text: one with & or quotes is kept; one that isn't a line is refused.
+    for (const [vw, ok] of [['Voice works in Chrome & Edge, in the "desktop" app.', true], [' Voice works in Chrome.', false], ['Voice\nworks', false]]) {
+      const V = await open('hostvoice=' + encodeURIComponent(vw)); await V.waitForTimeout(1200);
+      const note = await V.evaluate(() => [...document.querySelectorAll('.viewonly')].map(x => x.textContent).join(' '));
+      expect(ok ? !note : /voiceWhere/.test(note), at('an adapter’s voiceWhere ' + JSON.stringify(vw) + (ok ? ' is kept, the adapter used' : ' is refused by name') + ' (' + JSON.stringify(note) + ')'));
+    }
     expect(await p.evaluate(() => window.__runtimeUses) === 0, at('on a host with its own adapter the page never asks the claude.ai runtime for anything'));
     // Any call may throw, at once as well as later (hosts.md), and the page takes that as the call's failure: nothing
     // escapes it uncaught, the saved answers still load, and a live line that throws says live updates stopped and
@@ -3610,8 +3619,9 @@ async function check() {
   }
   // A toast's time runs only while it can be read: while the page is hidden, or the toast is held under the pointer or
   // has focus, its clock stops (the ring stays full); afterwards it has the rest of its time, not a last moment, and then
-  // goes. One that comes while the page is hidden waits for the page to show before its time starts. A hold left by the
-  // last toast (Undo pressed from the keyboard) never stops the next one.
+  // goes. One that comes while the page is hidden waits for the page to show before its time starts. After Undo pressed
+  // from the keyboard, the next toast runs its time (a regression step: in Chromium focus moves to the card, so a
+  // focusout fires; showToast's own clearing of a stale focus hold is for engines where it doesn't, and isn't reached here).
   await dbFlow('x-toast', FRESH_SEED, async ({ open, at }) => {
     const ks = cards.filter(pickable).slice(0, 5); if (ks.length < 5) return skipped.add('five pickable cards for toast pauses');
     const P = await open('', { width: 1280, height: 800 }), later = k => `${sel(k)} [data-act="verdict"][data-v="later"]`;
@@ -3620,25 +3630,26 @@ async function check() {
     const lasts = async () => { const t0 = Date.now(); while (await on() && Date.now() - t0 < 12000) await P.waitForTimeout(100); return Date.now() - t0; };
     const tap = async k => { await openCard(P, k); await P.click(later(k)); await P.mouse.move(2, 2); };
     // The Undo toast has 8 seconds; the rest of it, and then it goes (lasts() gives up at 12 s, so a toast that never goes fails).
+    // Holds start 4 s in, so the rest (about 4 s) is told apart from its time starting over (8 s).
     const rest = (r, left) => r >= left - 1000 && r <= left + 1500;
     const ringFull = () => P.evaluate(() => { const t = document.getElementById('toast'), b = t.querySelector('.toast-act'); return t.classList.contains('held') && !!b && getComputedStyle(b, '::before').animationName === 'none'; });
-    // Hidden a second after it shows: still there when the page comes back, with about 7 of its 8 seconds left.
-    await tap(ks[0]); await P.waitForTimeout(1000); await shown(false); await P.waitForTimeout(9000);
+    // Hidden 4 seconds after it shows: still there when the page comes back, with about 4 of its 8 seconds left.
+    await tap(ks[0]); await P.waitForTimeout(4000); await shown(false); await P.waitForTimeout(9000);
     const m1 = await on(); await shown(true); const r1 = await lasts();
-    expect(/^Left for later\./.test(m1) && rest(r1, 7000), at('a toast waits while the page is hidden, then has the rest of its time and goes (' + JSON.stringify([m1, r1]) + ')'));
+    expect(/^Left for later\./.test(m1) && rest(r1, 4000), at('a toast waits while the page is hidden, then has the rest of its time and goes (' + JSON.stringify([m1, r1]) + ')'));
     // Shown while the page is hidden: its time starts when the page shows.
     await shown(false); await tap(ks[1]); await P.waitForTimeout(9000);
     const m2 = await on(); await shown(true); const r2 = await lasts();
     expect(/^Left for later\./.test(m2) && rest(r2, 8000), at('a toast that comes while the page is hidden starts its time when the page shows, and then goes (' + JSON.stringify([m2, r2]) + ')'));
     // Held under the pointer for longer than its time: let go, it has the rest of its time, not a moment and a half.
-    await tap(ks[2]); await P.waitForTimeout(1000); await P.hover('#toast'); await P.waitForTimeout(9000);
+    await tap(ks[2]); await P.waitForTimeout(4000); await P.hover('#toast'); await P.waitForTimeout(9000);
     const m3 = await on(), f3 = await ringFull(); await P.mouse.move(2, 2); const r3 = await lasts();
-    expect(/^Left for later\./.test(m3) && f3 && rest(r3, 7000), at('a toast held under the pointer keeps its ring full, then has the rest of its time and goes (' + JSON.stringify([m3, f3, r3]) + ')'));
+    expect(/^Left for later\./.test(m3) && f3 && rest(r3, 4000), at('a toast held under the pointer keeps its ring full, then has the rest of its time and goes (' + JSON.stringify([m3, f3, r3]) + ')'));
     // Focus on Undo from the keyboard holds it the same way; focus moving on lets it go.
-    await tap(ks[3]); await P.waitForTimeout(1000); await P.focus('#toast .toast-act'); await P.waitForTimeout(9000);
+    await tap(ks[3]); await P.waitForTimeout(4000); await P.focus('#toast .toast-act'); await P.waitForTimeout(9000);
     const m4 = await on(), f4 = await ringFull(); await P.evaluate(() => document.activeElement.blur()); const r4 = await lasts();
-    expect(/^Left for later\./.test(m4) && f4 && rest(r4, 7000), at('a toast with focus in it keeps its ring full, then has the rest of its time and goes (' + JSON.stringify([m4, f4, r4]) + ')'));
-    // Undo pressed from the keyboard takes the focused button away with no focusout; the next toast still runs its time.
+    expect(/^Left for later\./.test(m4) && f4 && rest(r4, 4000), at('a toast with focus in it keeps its ring full, then has the rest of its time and goes (' + JSON.stringify([m4, f4, r4]) + ')'));
+    // After Undo pressed from the keyboard, the next toast still runs its time.
     await tap(ks[4]); await P.waitForTimeout(300); await P.focus('#toast .toast-act'); await P.keyboard.press('Enter'); await P.waitForTimeout(600);
     await tap(ks[4]); const m5 = await on(), r5 = await lasts();
     expect(/^Left for later\./.test(m5) && rest(r5, 8000), at('after Undo pressed from the keyboard, the next toast runs its time and goes (' + JSON.stringify([m5, r5]) + ')'));
@@ -4302,6 +4313,17 @@ async function check() {
     const r2 = await copy(), nb = (r2.B[noteCardForSeed.id] || []).join('\n');
     expect(nb.includes('Saved on an earlier visit') && !/not read/.test(r2.text), at('once the answers load, the hand-off carries them (' + JSON.stringify({ bar: r2.bar, toast: r2.toast, card: r2.B[noteCardForSeed.id] || null }) + ')'));
   }); else skipped.add('a note card with a saved answer for the hand-off before load');
+  // Signed out, the page never reads the answers: copied there, the hand-off says it holds none, and its message says
+  // why, never that they are on the way ("yet").
+  await dbFlow('v-handoff-out', FRESH_SEED, async ({ open, at }) => {
+    const P = await open('lateout=50'); await P.waitForTimeout(1200);
+    await P.evaluate(() => { window.__clip = []; try { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__clip.push(String(t)); } } }); } catch (e) {} });
+    const lock = await P.locator('.viewonly').count();
+    await P.click('#view-review [data-act="copy-handoff"]'); await P.waitForTimeout(400);
+    const text = await P.evaluate(() => window.__clip.slice(-1)[0] || ''), msg = ((await P.locator('#toast').textContent().catch(() => '')) || '').trim();
+    expect(lock > 0 && /hadn’t read the reviewer’s saved answers/.test(text.split('\n')[2] || '') && /without your answers/i.test(msg) && /not sent/i.test(msg) && !/\byet\b/.test(msg) && /sign/i.test(msg),
+      at('signed out, the hand-off holds no answers and its message says why, not that they are still loading (' + JSON.stringify({ lock, line: text.split('\n')[2] || '', msg }) + ')'));
+  });
   // C6: an answer is checked against the card shown. A card that became one-pick with two picks saved, a card that
   // became note-only with a pick saved, and an option renamed under a note on it are each Changed; two picks can't be
   // kept on a one-pick card; and a card that became note-only goes as its note, never its old pick.
@@ -4461,7 +4483,7 @@ async function check() {
     expect(f2.cut <= 1 && f2.h > 120, at('at 320 px the film still fits, nothing of it cut off (' + JSON.stringify(f2) + ')'));
     // A phone turned on its side is wide enough for the scrubber beside play: it keeps its row, so the film, which the
     // reviewer turned the phone to see bigger, keeps the height (at least 35% of the screen's), whole and clear.
-    for (const [w, h] of [[844, 390], [667, 375]]) {
+    for (const [w, h] of [[844, 390], [667, 375], [640, 360]]) {
       await P.setViewportSize({ width: w, height: h }); await P.waitForTimeout(300);
       const c = await look(P), f = await fit(P), play = c.ctl.find(x => x.n === 'Play' || x.n === 'Pause');
       if (w === 844) await P.screenshot({ path: join(out, 'x-lb-touch-landscape.png') });
@@ -5070,6 +5092,13 @@ async function check() {
       expect(!!goes && mine.every(c => goes.includes(c.title)), at(w + ': What goes opens and lists each answered card’s whole title (' + JSON.stringify(goes && goes.slice(0, 3)) + ')'));
       if (goes) say(w + ', What goes', await cutIn(P, ['#whatgoes']));
       await P.keyboard.press('Escape'); await P.waitForTimeout(150);
+      // A message at the foot of the page names a card's whole title too ("Another edit arrived on “…”"): it wraps.
+      await P.evaluate(t => { const b = document.createElement('button'); b.type = 'button'; b.dataset.act = 'why'; b.title = t; document.getElementById('view-review').append(b); b.click(); b.remove(); }, 'Another edit arrived on “' + dc[0].title + '”.');
+      await P.waitForTimeout(500);
+      const msg = await P.evaluate(() => { const t = document.getElementById('toast'); return t.classList.contains('on') ? t.textContent : ''; });
+      expect(msg.includes(dc[0].title), at(w + ': a message names the card’s whole title (' + JSON.stringify(msg.slice(0, 60)) + ')'));
+      say(w + ', a message', await cutIn(P, ['#toast']));
+      await P.mouse.move(2, 2);
       // Each card opened, with its Details open: the title, the options' captions, the choices, Claude's words, the code.
       for (const c of dc) {
         await openCard(P, c);
@@ -5396,8 +5425,11 @@ async function check() {
   // browser gives a screen reader (its accessibility tree), so a label or hidden text is heard as it would be. A card
   // and a piece of work that share another's title are added, so two of the same title still differ.
   const twinCard = DATA.cards.find(c => c.code), twinWork = WORK.find(x => num(x.minutes) && x.git && x.git.changes);
-  const twins = { ...DATA, cards: twinCard ? [...DATA.cards, { ...twinCard, key: twinCard.key + '-twin', id: twinCard.id + '-twin' }] : DATA.cards,
-    progress: { ...PROGRESS, work: [...(PROGRESS.work || []), ...(twinWork ? [{ ...twinWork, id: twinWork.id + '-twin' }] : [])] } };
+  // A third card of the same title with no code has no Details, and of five finished pieces of one title, the two a
+  // month old fold to a row with none: the place counts only what has a Details and is drawn open.
+  const oldTwins = [1, 2, 3, 30, 31].map((n, i) => ({ id: 'old-twin-' + i, title: 'A finished piece of one title', status: 'done', minutes: 5, ended: new Date(Date.now() - n * 864e5).toISOString(), updated: new Date(Date.now() - n * 864e5).toISOString() }));
+  const twins = { ...DATA, cards: twinCard ? [...DATA.cards, { ...twinCard, key: twinCard.key + '-twin', id: twinCard.id + '-twin' }, { ...twinCard, key: twinCard.key + '-bare', id: twinCard.id + '-bare', code: undefined }] : DATA.cards,
+    progress: { ...PROGRESS, work: [...(PROGRESS.work || []), ...(twinWork ? [{ ...twinWork, id: twinWork.id + '-twin' }] : []), ...oldTwins] } };
   await dbFlow('x-details', FRESH_SEED, async ({ open, at }) => {
     if (!twinCard || !twinWork) skipped.add('a card with code links and a piece of work with time and files, to repeat their titles');
     if (!AX) return chromiumOnly.add('x-details (names from the accessibility tree)');
@@ -5428,6 +5460,11 @@ async function check() {
       const nameless = said.filter(g => g.title && !g.name.includes(g.title)).map(g => g.kind + ': ' + g.name);
       expect(!nameless.length, at(t + ': a card’s or a piece of work’s disclosure names its title (' + nameless.slice(0, 6).join('; ') + (nameless.length > 6 ? '; …' : '') + ')'));
       expect(said.filter(g => g.title === (t === 'review' ? twinCard : twinWork)?.title).length >= 2, at(t + ': the title that repeats is on the page twice (' + said.map(g => g.name).join('; ') + ')'));
+      // "(n of m)" counts only what is there to tell apart: cards with a Details, rows drawn.
+      const places = said.map(g => / \((\d+) of (\d+)\)$/.exec(g.name)).filter(Boolean), ofTitle = new Map();
+      said.forEach(g => { const m = / \((\d+) of (\d+)\)$/.exec(g.name); if (m) { const k = g.name.slice(0, m.index); ofTitle.set(k, [...(ofTitle.get(k) || []), [+m[1], +m[2]]]); } });
+      const off = [...ofTitle].filter(([, xs]) => xs.some(([, m]) => m !== xs.length) || xs.map(([n]) => n).sort((a, b) => a - b).some((n, i) => n !== i + 1)).map(([k, xs]) => k + ' ' + JSON.stringify(xs));
+      expect(places.length >= 2 && !off.length, at(t + ': each "(n of m)" counts the disclosures of that title on the tab, 1 to m (' + off.join('; ') + ')'));
     }
     expect(total > 3, at('the example has disclosures to name (' + total + ')'));
   }, twins);
@@ -5603,6 +5640,18 @@ async function check() {
     await motion('no-preference');
     const c6 = await settle(['viewer']);
     expect(!c5.length && !c6.length, at('a film paused by hand stays paused when Reduce Motion is turned off (' + J(c5) + ' then ' + J(c6) + ')'));
+    // So does one the reviewer stepped a frame or scrubbed, after the setting held it: it stays where they left it.
+    const scrubTo = () => P.evaluate(() => { const s = document.getElementById('lb-scrub'); s.value = '400'; s.dispatchEvent(new Event('input', { bubbles: true })); });
+    for (const [what, act] of [['stepped a frame', () => P.click('#viewer [data-step="1"]')], ['scrubbed', scrubTo]]) {
+      await motion('reduce'); await P.waitForTimeout(150);
+      await P.keyboard.press('Escape'); await P.waitForTimeout(250);
+      await P.click(`${tileSel(vidCard, vos[0])} [data-act="open"]`); await P.waitForTimeout(300);
+      const h0 = await settle([]);
+      await act(); await P.waitForTimeout(150);
+      await motion('no-preference');
+      const h1 = await settle(['viewer']);
+      expect(!h0.length && !h1.length, at('a viewer film the setting held and the reviewer then ' + what + ' stays still when Reduce Motion is turned off (' + J(h0) + ' then ' + J(h1) + ')'));
+    }
     await motion('reduce'); await P.waitForTimeout(150);
     await step('closing the viewer', async () => { await P.keyboard.press('Escape'); });
     const c4 = await playing();
@@ -5764,11 +5813,11 @@ async function check() {
       // The four faults, planted on probes fixed to the page (scrolling can't move them), must each be caught, each by
       // its own rule: a flicker both ways (leaving its place, and vanishing, alone and under an unrelated running
       // animation), each apart from the hole so the hole can't stand in for it. A box that pops back in with its own
-      // entrance (as a glyph changing state does) is no flicker.
+      // entrance (as a glyph changing state does) is no flicker, however short the entrance.
       const planted = await film(() => P.evaluate(() => new Promise(done => {
         const mk = (id, top, into = document.body) => { const d = document.createElement('div'); d.id = id; d.style.cssText = `position:fixed;left:20px;top:${top}px;width:40px;height:20px;background:#c33;z-index:99`; into.appendChild(d); return d; };
         const go = mk('mf-stutter', 60), settle = mk('mf-settle', 100), still = mk('mf-flicker', 140), raf = () => new Promise(r => requestAnimationFrame(() => r()));
-        const blink = mk('mf-blink', 180), calm = mk('mf-calm', 220), under = mk('mf-blink-under', 222, calm), pop = mk('mf-pop', 260), wait = ms => new Promise(r => setTimeout(r, ms));
+        const blink = mk('mf-blink', 180), calm = mk('mf-calm', 220), under = mk('mf-blink-under', 222, calm), pop = mk('mf-pop', 260), quick = mk('mf-quick', 300), wait = ms => new Promise(r => setTimeout(r, ms));
         calm.style.width = '60px'; calm.style.height = '30px'; calm.style.background = '#3c3';
         calm.animate([{ backgroundColor: '#3c3' }, { backgroundColor: '#3c4' }], { duration: 5000 });             // runs, moving and fading nothing
         go.style.transition = 'transform .5s linear'; settle.style.transition = 'transform .15s linear';
@@ -5783,14 +5832,17 @@ async function check() {
           await wait(150); under.style.visibility = 'hidden'; await raf(); under.style.visibility = '';        // the same, under a running animation
           await wait(150); pop.style.visibility = 'hidden'; await raf(); pop.style.visibility = '';            // an entrance, not a flicker
           pop.animate([{ opacity: 0, transform: 'scale(.55)' }, { opacity: 1, transform: 'none' }], { duration: 160 });
-          await wait(300); blink.remove(); calm.remove(); pop.remove();
+          // An entrance so short it is over before the third frame: back at once, with its own entrance, is no flicker.
+          await wait(150); quick.style.visibility = 'hidden'; await raf(); quick.style.visibility = '';
+          quick.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 30 });
+          await wait(300); blink.remove(); calm.remove(); pop.remove(); quick.remove();
           await wait(150); document.documentElement.style.visibility = 'hidden'; await raf(); await raf(); await raf();
           document.documentElement.style.visibility = '';                                                    // a hole
           await wait(300); go.remove(); settle.remove(); still.remove(); done();
         })();
       })));
       const kinds = ['stutter: #mf-stutter', 'settle hop: #mf-settle', 'flicker: #mf-flicker left its place', 'flicker: #mf-blink vanished', 'flicker: #mf-blink-under vanished', 'hole: '];
-      const missed = kinds.filter(k => !planted.faults.some(l => l.startsWith(k))), wrong = planted.faults.filter(l => /#mf-(pop|calm)\b/.test(l));
+      const missed = kinds.filter(k => !planted.faults.some(l => l.startsWith(k))), wrong = planted.faults.filter(l => /#mf-(pop|calm|quick)\b/.test(l));
       expect(!planted.why.length && !missed.length && !wrong.length, at(w + ': each planted fault is caught, and the planted entrance is not (' + (planted.why.length ? 'could not judge: ' + planted.why.join(', ') : 'missed: ' + J(missed) + ', wrongly caught: ' + J(wrong) + ', found: ' + J(planted.faults).slice(0, 1500)) + ')'));
       // The page's own transitions, one step at a time, each target in view first so nothing scrolls while filmed.
       const steps = [], show = async s => { const l = P.locator(s + ':visible').first(); if (!(await l.count())) return null; await l.scrollIntoViewIfNeeded(); return l; };
@@ -5865,7 +5917,7 @@ async function check() {
     while (cards.some(k => k.id === id)) id += '-v';
     const one = oneOf(), d = scratchCopy();
     try {
-      try { data = rebuildIn(d, r => { r.cards.push({ id, kind: 'look', mode: 'verdict', title: 'The new list is ready for the test server', line: 'Try it, then approve it or say what needs to change.', textOnly: 'Try it in the preview build', action: 'Deploy to the test server' }); if (one) Object.assign(r.cards.find(k => k.id === one.id), { action: 'Ship the chosen build' }); }); }
+      try { data = rebuildIn(d, r => { r.cards.push({ id, kind: 'look', mode: 'verdict', title: 'The new list is ready for the test server', line: 'Try it, then approve it or say what needs to change.', textOnly: 'Try it in the preview build', action: 'Deploy to the test server' }); if (one) Object.assign(r.cards.find(k => k.id === one.id), { action: 'Turn the chosen layout on in the preview' }); }); }
       catch (e) { return problems.push(at('a card with an action builds: ' + String(e.message))); }
       const c = data.cards.find(k => k.id === id), o = one && data.cards.find(k => k.id === one.id);
       if (!c || c.action !== 'Deploy to the test server') return problems.push(at('the action is in the built page (' + JSON.stringify(c && c.action) + ')'));
@@ -5876,7 +5928,7 @@ async function check() {
       const row = () => P.evaluate(s => { const el = document.querySelector(s), l = el.querySelector('.ran-line:not([hidden])'); return { fold: el.querySelector('.fold-s')?.textContent || '', run: el.querySelector('.fold-n')?.textContent || '', heard: el.querySelector('.st-word')?.textContent || '', line: l?.textContent || '', shown: !!l && l.getClientRects().length > 0 && l.getBoundingClientRect().height > 0 }; }, sel(c));
       const meta = await P.evaluate(s => document.querySelector(s + ' .claude-meta')?.textContent || '', sel(c));
       expect(/Once approved: Deploy to the test server/.test(meta), at('the card says what Claude does once it is approved, before the reviewer answers (' + JSON.stringify(meta) + ')'));
-      if (o) { await openCard(P, o); const m2 = await P.evaluate(s => document.querySelector(s + ' .claude-meta')?.textContent || '', sel(o)); expect(/Once you answer: Ship the chosen build/.test(m2), at('a card that takes a pick says what Claude does once it is answered (' + JSON.stringify(m2) + ')')); }
+      if (o) { await openCard(P, o); const m2 = await P.evaluate(s => document.querySelector(s + ' .claude-meta')?.textContent || '', sel(o)); expect(/Once you answer: Turn the chosen layout on in the preview/.test(m2), at('a card that takes a pick says what Claude does once it is answered (' + JSON.stringify(m2) + ')')); }
       await openCard(P, c); await P.click(`${sel(c)} [data-act="choose"][data-choice="approve"]`); await P.waitForTimeout(1500);
       const g0 = await row();
       expect(!g0.run, at('a draft is not yet recorded: no word about running it (' + JSON.stringify(g0) + ')'));
@@ -5888,20 +5940,8 @@ async function check() {
       await openCard(P, c); const g1o = await row();
       expect(/Recorded, not run/.test(g1o.line) && g1o.shown, at('the open card says its approval has not run yet (' + JSON.stringify(g1o) + ')'));
       await P.locator(sel(c)).screenshot({ path: join(out, 'v-ran-recorded.png') }).catch(() => {});
-      // Claude's side, for real: answered, then ran, then sync, read by the page as a live record.
-      const step = (...a) => { const x = py(...a); if (!x.ok) problems.push(at('supersteward.py ' + a[0] + ' failed: ' + tailOf(x))); return x.ok; };
-      if (!step('answered', d, '--db', exportDb(d), '--no-cost') || !step('ran', d, '--card', id) || !step('sync', d)) return;
-      put('progress', 'now', progNow(d)); await P.waitForTimeout(1500);
-      const g2 = await row();
-      expect(/^Ran /.test(g2.run) && /^Sent /.test(g2.fold) && /Ran /.test(g2.heard), at('once Claude records the run, the row says Ran, and the answer is still Sent (' + JSON.stringify(g2) + ')'));
-      await P.click(`${sel(c)} .fold-up`).catch(() => {}); await P.waitForTimeout(400);
-      await P.locator(sel(c)).screenshot({ path: join(out, 'v-ran-folded.png') }).catch(() => {});
-      if (!step('ran', d, '--card', id, '--failed', 'The test server was down') || !step('sync', d)) return;
-      put('progress', 'now', progNow(d)); await P.waitForTimeout(1500); await openCard(P, c);
-      const g3 = await row();
-      expect(g3.run === 'Didn’t run' && /The test server was down/.test(g3.line) && g3.shown, at('a run that failed says so, with Claude’s reason on the card (' + JSON.stringify(g3) + ')'));
-      await P.locator(sel(c)).screenshot({ path: join(out, 'v-ran-failed.png') }).catch(() => {});
-      // The run line on the open card and the run word on the folded row, on a phone and in Dark: inside the card, the
+      // The run line on the open card and the run word on the folded row, in each of their three states (Recorded, not
+      // run; Ran; Didn't run), on a phone and in Dark: inside the card, the
       // page not wider than the screen, the words at 4.5:1 on what is behind them; in forced colours, still drawn.
       const fit = which => P.evaluate(([s, which]) => {
         const el = document.querySelector(s), t = el.querySelector(which === 'open' ? '.ran-line:not([hidden]) b' : '.fold-n');
@@ -5912,18 +5952,36 @@ async function check() {
         const L = [lum(rgb(getComputedStyle(t).color)), lum(bg)].sort((x, y) => y - x), box = el.getBoundingClientRect(), r = t.getBoundingClientRect();
         return { drawn: r.width > 0 && r.height > 0, ratio: +((L[0] + 0.05) / (L[1] + 0.05)).toFixed(2), inside: r.left >= box.left - 0.5 && r.right <= box.right + 0.5, wide: document.documentElement.scrollWidth > innerWidth };
       }, [sel(c), which]);
+      const measure = async state => {
       for (const [width, scheme] of [[320, 'light'], [320, 'dark'], [390, 'dark']]) {
         await P.setViewportSize({ width, height: 844 }); await P.emulateMedia({ colorScheme: scheme }); await P.waitForTimeout(250);
         await openCard(P, c); const o1 = await fit('open');
         await P.click(`${sel(c)} .fold-up`).catch(() => {}); await P.waitForTimeout(400); const f1 = await fit('fold');
         for (const [what, x] of [['the open card’s run line', o1], ['the folded row’s run word', f1]])
-          expect(x.drawn && x.inside && !x.wide && x.ratio >= 4.5, at(`${width} px, ${scheme}: ${what} fits the card and reads at 4.5:1 (` + JSON.stringify(x) + ')'));
-        if (width === 320) await P.locator(sel(c)).screenshot({ path: join(out, `v-ran-320-${scheme}.png`) }).catch(() => {});
+          expect(x.drawn && x.inside && !x.wide && x.ratio >= 4.5, at(`${state}, ${width} px, ${scheme}: ${what} fits the card and reads at 4.5:1 (` + JSON.stringify(x) + ')'));
+        if (width === 320) await P.locator(sel(c)).screenshot({ path: join(out, `v-ran-320-${scheme}-${state.replace(/\W+/g, '-').toLowerCase()}.png`) }).catch(() => {});
       }
       await P.emulateMedia({ colorScheme: 'light', forcedColors: 'active' }); await P.waitForTimeout(200);
       const fc = await fit('fold'); await openCard(P, c); const oc = await fit('open');
-      expect(fc.drawn && oc.drawn && fc.ratio >= 4.5 && oc.ratio >= 4.5, at('forced colours: the run word and line are still drawn and read (' + JSON.stringify([fc, oc]) + ')'));
-      await P.emulateMedia({ forcedColors: 'none' }); await P.setViewportSize({ width: 390, height: 844 }); await P.waitForTimeout(200);
+      expect(fc.drawn && oc.drawn && fc.ratio >= 4.5 && oc.ratio >= 4.5, at(state + ', forced colours: the run word and line are still drawn and read (' + JSON.stringify([fc, oc]) + ')'));
+      await P.emulateMedia({ forcedColors: 'none', colorScheme: 'light' }); await P.setViewportSize({ width: 390, height: 844 }); await P.waitForTimeout(200);
+      };
+      await measure('Recorded, not run');
+      // Claude's side, for real: answered, then ran, then sync, read by the page as a live record.
+      const step = (...a) => { const x = py(...a); if (!x.ok) problems.push(at('supersteward.py ' + a[0] + ' failed: ' + tailOf(x))); return x.ok; };
+      if (!step('answered', d, '--db', exportDb(d), '--no-cost') || !step('ran', d, '--card', id) || !step('sync', d)) return;
+      put('progress', 'now', progNow(d)); await P.waitForTimeout(1500);
+      const g2 = await row();
+      expect(/^Ran /.test(g2.run) && /^Sent /.test(g2.fold) && /Ran /.test(g2.heard), at('once Claude records the run, the row says Ran, and the answer is still Sent (' + JSON.stringify(g2) + ')'));
+      await P.click(`${sel(c)} .fold-up`).catch(() => {}); await P.waitForTimeout(400);
+      await P.locator(sel(c)).screenshot({ path: join(out, 'v-ran-folded.png') }).catch(() => {});
+      await measure('Ran');
+      if (!step('ran', d, '--card', id, '--failed', 'The test server was down') || !step('sync', d)) return;
+      put('progress', 'now', progNow(d)); await P.waitForTimeout(1500); await openCard(P, c);
+      const g3 = await row();
+      expect(g3.run === 'Didn’t run' && /The test server was down/.test(g3.line) && g3.shown, at('a run that failed says so, with Claude’s reason on the card (' + JSON.stringify(g3) + ')'));
+      await P.locator(sel(c)).screenshot({ path: join(out, 'v-ran-failed.png') }).catch(() => {});
+      await measure('Didn’t run');
       // A mark for another answer says nothing about this one.
       const prog = progNow(d); prog.ran[id] = { ...prog.ran[id], ok: true, hash: 'not-this-one' }; prog.seq += 1000;
       put('progress', 'now', prog); await P.waitForTimeout(1500);
@@ -7117,7 +7175,7 @@ async function check() {
       // and it plays there again, as a film on screen does (one at a time).
       const pl = await P.evaluate(() => { const vis = v => { const r = v.getBoundingClientRect(); return r.height > 0 && (Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)) / r.height >= 0.6; };
         const on = [...document.querySelectorAll('#view-review video')].filter(vis); return { reduce: matchMedia('(prefers-reduced-motion: reduce)').matches, on: on.length, playing: on.filter(v => !v.paused).map(v => (v.getAttribute('src') || '').split('/').pop()) }; });
-      expect(!pl.reduce && pl.on > 0 && pl.playing.length === 1, at('a film tried again plays while it is on screen (' + JSON.stringify(pl) + ')'));
+      expect(!pl.reduce && pl.on > 0 && pl.playing.length === 1 && pl.playing[0] === String(of.src).split('/').pop(), at('the film tried again is the one that plays while it is on screen (' + JSON.stringify({ ...pl, want: String(of.src).split('/').pop() }) + ')'));
       // Loaded again, the still opens full screen; the next one there can't load, and is tried again there.
       await P.click(tileSel(cs, os) + ' .media'); await P.waitForTimeout(600);
       const v0 = await P.evaluate(() => !document.querySelector('#viewer').hidden);
