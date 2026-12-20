@@ -6834,8 +6834,8 @@ async function check() {
     const c = oneOf(); if (!c) return skipped.add('one-pick card for touch targets');
     const P = await open();
     await pickIn(P, c, firstOf(c)); await P.waitForTimeout(1300);
-    const small = () => P.evaluate(async () => {
-      const els = [...document.querySelectorAll('button, a[href], summary, input:not([type=hidden]), select, [role="radio"], [role="checkbox"], [role="button"], [tabindex="0"]')]
+    const small = (within = 'body') => P.evaluate(async within => {
+      const els = [...document.querySelectorAll(within)].flatMap(w => [...w.querySelectorAll('button, a[href], summary, input:not([type=hidden]), select, [role="radio"], [role="checkbox"], [role="button"], [tabindex="0"]')])
         .filter(e => e.getClientRects().length && e.checkVisibility({ visibilityProperty: true }) && !e.closest('[hidden], #viewer, .skip') && !(e.closest('details:not([open])') && e.tagName !== 'SUMMARY') && !e.closest('[inert]'));
       const bad = [];
       for (const el of els) {
@@ -6850,10 +6850,12 @@ async function check() {
         if (w < need || h < need) bad.push(name + ' ' + w + '×' + h);
       }
       return bad;
-    });
+    }, within);
+    // The page with What goes shut (open, it lies over the page on purpose), then the bar with it open.
     await P.evaluate(() => document.querySelectorAll('#view-review .dec[data-folded] > .fold button').forEach(b => b.click())); await P.waitForTimeout(500);
-    await P.click('#what'); await P.waitForTimeout(300);
     const review = await small();
+    await P.click('#what'); await P.waitForTimeout(300);
+    review.push(...(await small('#sendbar')).map(x => 'with What goes open: ' + x));
     await P.click('#what'); await P.waitForTimeout(200);
     await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(800);
     await P.evaluate(() => document.querySelectorAll('#view-work details:not([open]) > summary').forEach(s => s.click())); await P.waitForTimeout(600);
