@@ -2398,6 +2398,48 @@ async function check() {
     await p.screenshot({ path: join(out, 'k-now-dark.png'), fullPage: true });
     await p.emulateMedia({ colorScheme: 'light' });
   });
+  // A row opens on Claude's plain words; the record behind it is one tap away: Details ends with Raw record, closed until
+  // opened, the piece exactly as the page holds it, wrapped to the screen, with Copy, kept open through a redraw. A row
+  // with nothing behind it stays a plain line.
+  await flow('k-raw', 'all', FRESH_SEED, async (p, at, serve) => {
+    const ago = m => new Date(Date.now() - m * 60e3).toISOString();
+    const long = 'src/' + 'very-long-folder-name/'.repeat(8) + 'Row.tsx';
+    const r = { id: 'r', title: 'Piece r', status: 'review', updated: ago(2), who: { kind: 'subagent', name: 'films' }, summary: 'Films of the three ways a card can arrive', note: 'Up for a look',
+      minutes: 41, tokens: 182000, checks: { run: 3, passed: 3, what: 'Unit tests', where: 'Node 22' }, git: { branch: 'feat/r', exists: true, changes: { files: 1, added: 3, removed: 1, list: [{ path: long, added: 3, removed: 1, status: 'modified' }] } } };
+    const bare = { id: 'bare', title: 'Piece bare', status: 'working', minutes: 5 };     // no time it was updated: nothing in Details
+    const rec = work => ({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
+    serve(rec([r, bare]));
+    await p.goto(base + '/?raw=1#work'); await p.waitForTimeout(900);
+    const look = () => p.evaluate(() => {
+      const row = document.querySelector('#view-work .w[data-id="r"]'), d = row && row.querySelector(':scope > details.more .more-body details.raw'), pre = d && d.querySelector('pre');
+      const shown = el => { if (!el) return ''; const c = el.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return c.textContent.replace(/\s+/g, ' ').trim(); };
+      return { first: row && row.querySelector(':scope > .w-body > :first-child')?.className || '', has: !!d, last: !!d && !d.nextElementSibling, open: !!d && d.open, label: shown(d && d.querySelector('summary')),
+        heard: (d && d.querySelector('summary .vh')?.textContent || '').trim(), text: pre ? pre.textContent : '', wraps: !!pre && pre.scrollWidth <= pre.clientWidth + 1, visible: !!pre && pre.getClientRects().length > 0,
+        copy: !!d && !!d.querySelector('[data-act="copy-raw"]'), bare: !!document.querySelector('#view-work .w[data-id="bare"] details.raw'), bareLine: !!document.querySelector('#view-work .w[data-id="bare"] > .w-time') };
+    });
+    let g = await look();
+    expect(g.first.includes('w-sum') && g.has && g.last && !g.open && !g.visible, at('a row opens on its summary; the raw record waits, closed, at the end of Details (' + JSON.stringify({ ...g, text: g.text.length }) + ')'));
+    expect(g.label === 'Raw record' && g.heard === 'for Piece r', at('Raw record is named for its piece (' + JSON.stringify([g.label, g.heard]) + ')'));
+    expect(!g.bare && g.bareLine, at('a row with nothing behind it stays a plain line, with no raw record of its own (' + JSON.stringify({ bare: g.bare, line: g.bareLine }) + ')'));
+    await p.evaluate(() => { document.querySelector('#view-work .w[data-id="r"] > details.more').open = true; }); await p.waitForTimeout(150);
+    await p.click('#view-work .w[data-id="r"] details.raw > summary'); await p.waitForTimeout(200);
+    g = await look();
+    let parsed = null; try { parsed = JSON.parse(g.text); } catch (e) {}
+    expect(g.open && g.visible && !!parsed && Object.keys(r).every(k => JSON.stringify(parsed[k]) === JSON.stringify(r[k])), at('opened, it shows the piece as the page holds it, every field (' + g.text.slice(0, 160) + ')'));
+    expect(g.wraps && !(await sideways(p)), at('the raw record wraps to the screen, a long path too'));
+    expect(g.copy, at('the raw record has Copy'));
+    await p.evaluate(() => { window.__copied = null; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__copied = t; } } }); });
+    await p.click('#view-work .w[data-id="r"] [data-act="copy-raw"]'); await p.waitForTimeout(300);
+    const c = await p.evaluate(() => ({ copied: window.__copied, toast: (document.querySelector('#toast')?.textContent || '').trim() }));
+    expect(c.copied === g.text && /^Copied the raw record/.test(c.toast), at('Copy puts the raw record on the clipboard and says so (' + JSON.stringify({ toast: c.toast, same: c.copied === g.text }) + ')'));
+    // A live record draws Work again: the raw record stays open, with the newer piece in it.
+    await p.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, round: DATA.round.id, updated: new Date(Date.now() + 1000).toISOString(), seq: (PROGRESS.seq || 0) + 1000,
+      rounds: [], work: [{ ...r, note: 'Moved on' }, bare], totals: { work: 2, rounds: 0 }, weekly: null, budgets: {} });
+    await p.waitForTimeout(600);
+    g = await look(); parsed = null; try { parsed = JSON.parse(g.text); } catch (e) {}
+    expect(g.open && parsed && parsed.note === 'Moved on', at('a redraw keeps the raw record open, with what the live record says (' + JSON.stringify({ open: g.open, note: parsed && parsed.note }) + ')'));
+    await p.screenshot({ path: join(out, 'k-raw.png'), fullPage: true });
+  });
   // Before and after on a piece of work: two pictures of one size, named in words, that open full screen with nothing to
   // pick or note there, and give focus back to the row even when it was drawn again meanwhile.
   await flow('k-show', 'all', FRESH_SEED, async (p, at, serve) => {
