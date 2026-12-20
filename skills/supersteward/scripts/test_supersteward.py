@@ -1679,6 +1679,75 @@ class Hosts(Folder):
                 self.assertNotIn('a', self.saved()['answers'] if os.path.exists(self.saved_path) else {})
 
 
+class Markup(Folder):
+    """Marks the reviewer drew on a still go with that card's answer when they send, and only then (references/answers.md,
+    The comment): the send entry's `markup`, points in thousandths of the picture. Claude reads them back: kept in the
+    saved round with the still they were drawn on, said in the digest as places on it. Marks that don't add up make the
+    send inconsistent, as anything else in it would."""
+    STILLS = {'id': 'm', 'kind': 'look', 'mode': 'one', 'title': 'Card M',
+              'options': [{'id': 'one', 'label': 'One', 'media': 'media/one.png'}, {'id': 'two', 'label': 'Two', 'media': 'media/two.png'}]}
+
+    def setUp(self):
+        super().setUp()
+        self.write_round(ROUND['cards'] + [self.STILLS])
+
+    def marked(self, markup):
+        e = self.e3('m', 'answer', ['one'])
+        e['markup'] = markup
+        return e
+
+    def test_marks_are_kept_with_their_still_and_said_as_places(self):
+        mk = {'one': [[200, 250, 400, 300, 600, 500], [100, 700]]}
+        e = self.marked(mk)
+        self.assertEqual(e['hash'], self.e3('m', 'answer', ['one'])['hash'], 'marks are not part of the answer’s fingerprint')
+        docs = posted3('s1', {'m': e})
+        code, out = self.answered(docs)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('inconsistent', out)
+        got = self.saved()['answers']['m'].get('markup')
+        self.assertEqual(got, {'one': {'label': 'One', 'src': self.snaps['m']['options'][0]['src'], 'strokes': mk['one']}})
+        self.assertIn('Marked on “One” (' + self.snaps['m']['options'][0]['src'] + '): 2 marks, at 20–60% across and 25–50% down; at 10% across and 70% down.', out)
+        # Read again from a copy of the db that no longer holds that send, with a newer send: the saved round keeps the marks.
+        code, out = self.answered(posted3('s2', {'a': self.e3('a', 'answer', ['x'])}, thread='t2', at=2000))
+        self.assertEqual(code, 0, out)
+        self.assertIn('a', self.saved()['answers'])
+        self.assertEqual(self.saved()['answers']['m'].get('markup'), got)
+        self.assertNotIn('markup', json.dumps(self.progress()['entries']), 'the live record for the page carries no marks')
+
+    def test_marks_that_dont_add_up_make_the_send_inconsistent(self):
+        bad = [[], {}, {'one': []}, {'one': [[]]}, {'one': [[1, 2, 3]]}, {'one': [[1, 1001]]}, {'one': [[1, -1]]}, {'one': [[1.5, 2]]},
+               {'one': [[True, 2]]}, {'one': [['1', 2]]}, {'one': [[1, 2]] * 25}, {'one': [list(range(130))]}, {'nope': [[1, 2]]},
+               {'one': 'x'}, 'x']
+        for mk in bad:
+            with self.subTest(markup=mk):
+                self.forget()
+                code, out = self.answered(posted3('s1', {'m': self.marked(mk)}))
+                self.assertIn('r1--send.s1 is inconsistent', out)
+
+    def test_places_round_half_up_as_the_page_does(self):
+        # The page says 205 thousandths as 21% (half up): the digest says the same, never 20% (half to even).
+        code, out = self.answered(posted3('s1', {'m': self.marked({'one': [[205, 445], [5, 25, 995, 985]]})}))
+        self.assertEqual(code, 0, out)
+        self.assertIn('2 marks, at 21% across and 45% down; at 1–100% across and 3–99% down.', out)
+
+    def test_a_withdrawal_carries_no_marks(self):
+        # Marks go only with an answer: on an answer cleared, they would stand for an answer that no longer does.
+        s1 = posted3('s1', {'m': self.e3('m', 'answer', ['one'])})
+        w = {**self.e3('m', 'withdrawn', rev=2, supersedes=['s1']), 'markup': {'one': [[1, 2]]}}
+        code, out = self.answered(s1 + posted3('s2', {'m': w}, thread='t2', at=2000))
+        self.assertIn('r1--send.s2 is inconsistent', out)
+
+    def test_marks_only_on_a_still(self):
+        words = {'id': 't', 'kind': 'text', 'mode': 'one', 'title': 'Card T',
+                 'options': [{'id': 'w', 'label': 'Words', 'text': 'plain words'}, {'id': 'v', 'label': 'Other', 'text': 'other words'}]}
+        self.write_round(ROUND['cards'] + [self.STILLS, words])
+        code, out = self.answered(posted3('s1', {'t': {**self.e3('t', 'answer', ['w']), 'markup': {'w': [[1, 2]]}}}))
+        self.assertIn('r1--send.s1 is inconsistent', out, 'a wording is not a still')
+        self.forget()
+        code, out = self.answered(posted3('s1', {'a': {**self.e3('a', 'answer', ['x']), 'markup': {'x': [[1, 2]]}}}))
+        self.assertIn('r1--send.s1 is inconsistent', out, 'a choice is not a still')
+
+
 class Progress(Folder):
     def test_sync_writes_entries_settled_sigs_and_every_round_in_order(self):
         with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:

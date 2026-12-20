@@ -2326,6 +2326,12 @@
       byName(k.choices.map(x => [x.id, plain(x.label)])), k.pick || '', isObj(ev) ? [ev.state, plain(ev.how)] : plain(ev), k.reversible || '', ...(k.action ? [plain(k.action)] : [])]);
   };
   const sameAsked = (a, b) => asked(a) === asked(b);
+  // Marks drawn on a card's stills, as a send entry holds them (supersteward.py: markup_problem): {still's option id:
+  // [mark, …]}, 1 to 24 marks a still, each 1 to 64 points, x then y, in whole thousandths of the picture.
+  const MARK_STROKES = 24, MARK_POINTS = 64;
+  const markupFits = (m, k) => isObj(m) && Object.keys(m).length > 0 && Object.entries(m).every(([id, xs]) => k.options.some(o => o.id === id && o.type === 'image')
+    && Array.isArray(xs) && xs.length >= 1 && xs.length <= MARK_STROKES
+    && xs.every(x => Array.isArray(x) && x.length >= 2 && x.length <= 2 * MARK_POINTS && x.length % 2 === 0 && x.every(n => Number.isInteger(n) && n >= 0 && n <= 1000)));
   const readEntry = (e, cid, sub) => {
     if (!isObj(e) || !KINDS.includes(e.kind) || !Number.isInteger(e.rev) || e.rev < 1 || !e.sig || typeof e.hash !== 'string' || typeof e.sig !== 'string' || !strList(e.supersedes)) return null;
     if (e.resolves !== undefined && !strList(e.resolves)) return null;
@@ -2335,9 +2341,10 @@
     // name may have changed since, as they may in the signature.
     const here = byId.get(cid); if (k && here && here.sig === e.sig && !sameAsked(k, snapshot(here))) return null;
     if (!st || !k || k.sig !== e.sig || !fitsCard(st, k) || !kindFits(e.kind, st, k) || (e.kind === 'withdrawn' && !e.supersedes.length)) return null;
+    if (e.markup !== undefined && (e.kind === 'withdrawn' || !markupFits(e.markup, k))) return null;     // marks go only with an answer
     if (e.hash !== answerHash({ ...st, seen: { sig: e.sig } })) return null;
     const was = isObj(e.was) && typeof e.was.sub === 'string' ? { sub: e.was.sub, kind: str(e.was.kind), state: readState(e.was.state), card: readCard(e.was.card) } : null;
-    return { kind: e.kind, rev: e.rev, hash: e.hash, sig: e.sig, supersedes: [...e.supersedes], resolves: e.resolves ? [...e.resolves] : [], state: st, card: k, was };
+    return { kind: e.kind, rev: e.rev, hash: e.hash, sig: e.sig, supersedes: [...e.supersedes], resolves: e.resolves ? [...e.resolves] : [], state: st, card: k, was, ...(e.markup ? { markup: e.markup } : {}) };
   };
   // A send's comments as one text, without spacing: each part without its first line (the send it belongs to) and the
   // line that says more follow; where a long answer was cut doesn't count. What an entry holds has to be in it: the
@@ -2529,11 +2536,39 @@
   // What one card's answer carries in a send: kind, revision, hash, the card it answered (its signature), the answers
   // it replaces, the answer exactly as saved, and the card as shown (B4).
   const stateOf = s => ({ picks: [...s.picks], verdict: s.verdict || '', note: s.note, notes: Object.fromEntries(Object.entries(s.notes || {}).filter(([, t]) => typeof t === 'string' && t.trim())), useNote: noteOk(s), kept: !!s.kept });
-  const entryFor = (key, kind) => {
+  // Marks the reviewer drew on a card's stills in the viewer (Mark up): theirs alone. They stay on this page only while it
+  // is open, never saved (not in the db, not on the device) and never copied (the hand-off leaves them out); they go
+  // only with the card's answer, never a withdrawal, when the reviewer sends (`withMarks`: What goes, and the send), and
+  // leave the picture only once the part that holds them is confirmed (settleMarks): a send that never went, or that the
+  // reviewer chose not to send, leaves them for the next. card key -> Map(option id -> [mark, …]); a mark, its points
+  // [x, y, x, y, …] in whole thousandths of the picture's width and height, so it means the same at any size or zoom.
+  const drawn = new Map(), marksOut = new Map();     // marksOut: send id -> [[card key, option id, mark], …] it holds
+  const settleMarks = () => {
+    if (!marksOut.size) return;
+    let gone = 0;
+    for (const [sub, xs] of marksOut) {
+      const f = fam.get(sub); if (!f || !f.rec) continue;
+      const left = xs.filter(([key, opt, x]) => {
+        const c = itemsById.get(key); if (!c || !confirmed(f, f.rec.where[c.id])) return true;
+        const m = drawn.get(key), ys = m && m.get(opt); if (ys && ys.includes(x)) { m.set(opt, ys.filter(y => y !== x)); gone++; }
+        return false;
+      });
+      if (!left.length || f.drop) marksOut.delete(sub); else marksOut.set(sub, left);
+    }
+    if (gone && cur) renderMarks();
+  };
+  const marksOn = (key, opt) => (drawn.get(key) && drawn.get(key).get(opt)) || [];
+  const markupOf = key => {
+    const c = itemsById.get(key), m = drawn.get(key); if (!c || !m) return null;
+    const out = {}; for (const o of c.options) { const xs = m.get(o.id); if (o.type === 'image' && xs && xs.length) out[o.id] = xs.map(x => [...x]); }
+    return Object.keys(out).length ? out : null;
+  };
+  const entryFor = (key, kind, withMarks) => {
     const c = itemsById.get(key), s = get(key), hs = headsOf(c.id), h = headOf(c.id) || (hs.length ? latestOf(hs) : null);
     const e = { kind: kind || goesAs(key), rev: s.rev || 0, hash: answerHash(s), sig: (s.seen && s.seen.sig) || '', supersedes: hs.map(x => x.sub).sort(), state: stateOf(s), card: snapshot(c) };
     if (split(hs) && resolvesAll(s, hs)) e.resolves = [...s.resolves].sort();
     if (h && h.state) e.was = { sub: h.sub, kind: h.kind, state: h.state, ...(h.card ? { card: h.card } : {}) };
+    const m = withMarks && e.kind !== 'withdrawn' && markupOf(key); if (m) e.markup = m;
     return e;
   };
   const checkSend = async () => { canSend = await toAgent.can(); if (linked) leases = store.leases(ROUND.id); renderBar(); syncAllTools(); };
@@ -2554,6 +2589,13 @@
     if (n) return (metaPickable(card) && st.useNote ? 'Answered in a note: ' : 'Note: ') + q(firstWords(n, 12));
     return 'no answer';
   };
+  // Marks on a still, in words: the picture, how many, and where each is on it, as shares of its width and height
+  // ("at 20–60% across and 25–50% down"; a dot is one place). The same words as supersteward.py's (markup_line).
+  const pct = v => Math.floor((v + 5) / 10);
+  const span = v => { const a = pct(Math.min(...v)), b = pct(Math.max(...v)); return a === b ? '' + a : a + '–' + b; };
+  const markPlace = x => 'at ' + span(x.filter((_, i) => i % 2 === 0)) + '% across and ' + span(x.filter((_, i) => i % 2 === 1)) + '% down';
+  const markLines = (card, m) => (isObj(m) ? card.options.filter(o => Array.isArray(m[o.id]) && m[o.id].length)
+    .map(o => 'Marked on ' + q(optLabel(o)) + ' (' + clean(o.src || o.id).replace(/\s+/g, ' ') + '): ' + plural(m[o.id].length, 'mark') + ', ' + m[o.id].map(markPlace).join('; ') + '.') : []);
   const linesOf = e => {
     const st = e.state, card = e.card, picks = st.picks, note = noteText(st.note), pk = metaPickable(card), L = [];
     if (e.kind === 'withdrawn') L.push('Withdrawn: you cleared the answer from ' + (e.was ? 'send ' + e.was.sub + ' (it was: ' + answerLineOf(e.was.card && Array.isArray(e.was.card.options) ? { choices: [], ...e.was.card } : card, e.was.state) + ').' : 'an earlier send.'));
@@ -2564,6 +2606,7 @@
     else if (note && st.useNote) L.push('Answered in a note: ' + q(st.note));
     else if (note) L.push('Note (no pick yet): ' + q(st.note));
     for (const o of card.options) { const t = own(st.notes, o.id); if (noteText(t)) L.push('On ' + q(optLabel(o)) + ': ' + q(t)); }
+    L.push(...markLines(card, e.markup));
     if (note && pk && (st.verdict || picks.length)) L.push('Also: ' + q(st.note));
     if (st.kept) L.push('Kept after the card changed.');
     if (e.was && e.kind !== 'withdrawn') L.push('Replaces your answer from send ' + e.was.sub + '.');
@@ -2669,6 +2712,7 @@
   // it (E16, E17). What Send did, and a change that didn't save, is also said to screen readers from a status outside
   // the bar (WCAG 4.1.3), kept long enough to be heard; the counts as you answer are not.
   const renderBar = () => {
+    settleMarks();     // marks whose part is confirmed leave the picture, whichever tab confirmed it
     if (sendErrorFor) { const f = fam.get(sendErrorFor); if (!f || !f.rec || f.drop || firstLeft(f) < 0) { sendError = ''; sendErrorFor = ''; } }
     const keys = outgoing(), n = keys.length, ready_ = readyText(tally(keys)), rec = recovering(), avail = canSend === 'available' && leases;
     const held = DATA.cards.map(c => heldOf(c.key)).filter(Boolean), nConf = held.filter(x => x === 'conflict').length, nChg = held.length - nConf;
@@ -2794,7 +2838,7 @@
     if (rec) html = whatItems(rec.left.map(([cid, e]) => [cid, e, nowOf(cid, e)])) + '<p>' + (rec.total - rec.done) + ' of ' + plural(rec.total, 'part') + ' still to go.</p>'
       + (leases && !sending ? '<p class="drop-rest"><button type="button" data-act="drop-rest">' + (rec.done ? 'Don’t send the rest' : 'Don’t send it') + '</button></p>' : '');
     else {
-      const list = outgoing().map(k => [itemsById.get(k).id, entryFor(k)]); if (!list.length) return closeWhat();
+      const list = outgoing().map(k => [itemsById.get(k).id, entryFor(k, '', true)]); if (!list.length) return closeWhat();
       const parts = messages(list, nextSub).length;
       html = whatItems(list) + (parts > 1 ? '<p>It goes in ' + parts + ' parts.</p>' : '');
     }
@@ -3085,7 +3129,8 @@
       }
       if (recovering()) return;
       const go = keys.filter(k => goesAs(k)); if (!go.length) return;
-      const list = go.map(k => [itemsById.get(k).id, entryFor(k)]);
+      const list = go.map(k => [itemsById.get(k).id, entryFor(k, '', true)]);
+      const took = list.filter(([, e]) => e.markup).flatMap(([cid, e]) => { const key = byId.get(cid).key; return Object.keys(e.markup).flatMap(opt => marksOn(key, opt).map(x => [key, opt, x])); });
       const sub = nextSub, visit = newVisit(); nextSub = newSub();
       let parts;
       try { parts = messages(list, sub); } catch (e) { return halt('That didn’t send: the message couldn’t be put together. Try again.'); }
@@ -3093,6 +3138,7 @@
       try { await within(store.put(PRE + sub, body), 8000); }
       catch (e) { return halt('Couldn’t record this send, so nothing was sent. Try again.'); }     // landing late, it never starts: it holds nothing
       if (!readSend(sub, body)) return halt('That didn’t send: an answer doesn’t fit its card any more. Open it and answer again.');
+      if (took.length) marksOut.set(sub, took);     // they leave the picture once their part is confirmed (settleMarks)
       takeDoc(PRE + sub, body);
       await postFrom(sub, { visit });
     } catch (e) { oddStop(e); }
@@ -3165,6 +3211,8 @@
   frame.tabIndex = -1;        // holds the keyboard while a still or film is tried again (retryMedia)
   const lbTitle = $('.lb-title b', lb), lbCount = $('.lb-title span', lb), lbPick = $('#lb-pick'), lbNote = $('#lb-note'), lbVid = $('.lb-vid', lb);
   const playBtn = $('#lb-play'), scrub = $('#lb-scrub'), timeEl = $('.lb-vid .t', lb);
+  const markBtn = $('#lb-mark'), unmarkBtn = $('#lb-unmark'), lbHint = $('.lb-hint', lb), hintHtml = lbHint.innerHTML;
+  let marking = false, pen = null;     // Mark up pressed; the mark being drawn ({ id: its pointer, x: its points })
   let cur = null, opener = null, z = { s: 1, x: 0, y: 0 }, mediaEl = null, raf = 0, held = null;
   const apply = () => { frame.style.transform = 'translate(' + z.x + 'px,' + z.y + 'px) scale(' + z.s + ')'; stage.classList.toggle('zoomed', z.s > 1.01); };
   const clampPan = () => {
@@ -3190,11 +3238,72 @@
   const syncViewer = () => {
     if (!cur) return;
     const c = cur.c;
-    if (c.showWork) { lbPick.hidden = lbNote.hidden = true; return; }       // before and after: there to look at
+    if (c.showWork) { lbPick.hidden = lbNote.hidden = true; syncMarking(); return; }       // before and after: there to look at
     const s = get(cur.id), on = s.picks.includes(cur.opt);
     lbPick.hidden = viewOnly || !canWrite || behind.has(c.key) || c.mode === 'none' || c.choices.length > 0; lbNote.hidden = viewOnly || !canWrite || behind.has(c.key);
     lbPick.setAttribute('aria-pressed', on); lbPick.innerHTML = gl(pickMark(c, on)) + (on ? 'Picked' : 'Pick this');
+    syncMarking();
   };
+  // ---------- mark-up on a still (drawn: the marks, where they live and where they go) ----------
+  // Mark up is offered on a card's still the reviewer can answer; never on a film or on Work's pictures. Pressed, a
+  // drag on the picture draws a mark, in the reviewer's colour, over the picture at any zoom (two fingers still zoom);
+  // Undo mark takes the last back. It starts unpressed each time the viewer opens, so a swipe steps as before.
+  const canMark = () => !!cur && !cur.c.showWork && mediaEl?.tagName === 'IMG' && !viewOnly && canWrite && !behind.has(cur.c.key);
+  // While marking, the hint says where the marks will go: with the answer about to go, once the card is answered, or
+  // (an answer already sent, or only cleared) only with a changed answer.
+  const markHint = () => {
+    const k = cur.c.key, g = goesAs(k);
+    return 'Draw on the picture. ' + (g && g !== 'withdrawn' ? 'Your marks go with this card’s answer when you send, and aren’t saved before.'
+      : !kindOf(cur.c, get(k)) ? 'Your marks go with this card’s answer once you answer it and send, and aren’t saved before.'
+      : 'This card has nothing new to send: your marks go only once its answer changes and you send. They aren’t saved.');
+  };
+  const syncMarking = () => {
+    const ok = canMark(), had = document.activeElement; if (!ok) { marking = false; pen = null; }
+    markBtn.hidden = !ok; markBtn.setAttribute('aria-pressed', marking); stage.classList.toggle('marking', marking);
+    unmarkBtn.hidden = !ok || !marksOn(cur.c.key, cur.opt).length;
+    lbHint.innerHTML = marking ? markHint() : hintHtml;
+    // A button that goes while it has focus (stepping to a film, or to a still without marks) hands it on in the viewer.
+    if ((had === markBtn || had === unmarkBtn) && had.hidden) (!markBtn.hidden ? markBtn : [lbNote, lbPick, playBtn].find(b => !b.hidden && b.getClientRects().length) || $('#lb-close')).focus();
+  };
+  const markPts = x => { const p = []; for (let i = 0; i < x.length; i += 2) p.push(x[i] + ',' + x[i + 1]); if (p.length === 1) p.push(p[0]); return p.join(' '); };
+  const strokeSvg = x => '<g data-stroke><polyline class="halo" points="' + markPts(x) + '"/><polyline points="' + markPts(x) + '"/></g>';
+  const renderMarks = () => {
+    $$('svg.marks', frame).forEach(x => x.remove());
+    if (!cur || cur.c.showWork || mediaEl?.tagName !== 'IMG') return;
+    const xs = marksOn(cur.c.key, cur.opt);
+    if (xs.length || pen) frame.insertAdjacentHTML('beforeend', '<svg class="marks" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true" focusable="false">' + xs.map(strokeSvg).join('') + (pen ? strokeSvg(pen.x) : '') + '</svg>');
+    syncMarking();
+  };
+  // Where a pointer is on the picture, in whole thousandths of it (held to its edges); null off the picture.
+  const markAt = (ev, inside) => {
+    const r = mediaEl.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return null;
+    const fx = (ev.clientX - r.left) / r.width, fy = (ev.clientY - r.top) / r.height;
+    if (inside && (fx < 0 || fx > 1 || fy < 0 || fy > 1)) return null;
+    return [Math.round(Math.min(1, Math.max(0, fx)) * 1000), Math.round(Math.min(1, Math.max(0, fy)) * 1000)];
+  };
+  // A mark takes a point each time it moves 0.4% of the picture, and keeps at most MARK_POINTS, its ends among them.
+  const thin = x => {
+    const n = x.length / 2; if (n <= MARK_POINTS) return x;
+    const out = []; for (let i = 0; i < MARK_POINTS; i++) { const j = Math.round(i * (n - 1) / (MARK_POINTS - 1)); out.push(x[2 * j], x[2 * j + 1]); }
+    return out;
+  };
+  const endMark = () => {
+    if (!pen || !cur) { pen = null; return; }
+    const key = cur.c.key, m = drawn.get(key) || drawn.set(key, new Map()).get(key), xs = m.get(cur.opt) || [];
+    m.set(cur.opt, [...xs, thin(pen.x)]); pen = null; renderMarks();
+    say(plural(xs.length + 1, 'mark') + ' on this picture.');
+  };
+  markBtn.addEventListener('click', () => {
+    if (!canMark()) return;
+    if (!marking && marksOn(cur.c.key, cur.opt).length >= MARK_STROKES) return say('This picture has all the marks it takes (' + MARK_STROKES + '). Undo mark to draw another.');
+    marking = !marking; pen = null; syncMarking();
+    say(marking ? 'Mark up on. Draw on the picture.' : 'Mark up off.');
+  });
+  unmarkBtn.addEventListener('click', () => {
+    if (!cur) return; const m = drawn.get(cur.c.key), xs = m && m.get(cur.opt); if (!xs || !xs.length) return;
+    m.set(cur.opt, xs.slice(0, -1)); renderMarks();
+    say(xs.length > 1 ? plural(xs.length - 1, 'mark') + ' left on this picture.' : 'No marks left on this picture.');
+  });
   const media = c => c.options.filter(o => o.type !== 'text');
   const show = () => {
     const c = cur.c, list = media(c), i = list.findIndex(o => o.id === cur.opt), o = list[i];
@@ -3219,7 +3328,7 @@
       for (const e of ['loadedmetadata', 'seeked']) v.addEventListener(e, () => { if (v === mediaEl && v.paused) sayWhere(null); });
       if (reduce.matches) held = v; else v.play().catch(() => {});
     }
-    syncViewer();
+    pen = null; syncViewer(); renderMarks();
   };
   // A film in the viewer plays as it opens, unless Reduce Motion is on, and follows the setting as it changes: turned
   // on, a playing film stops; turned off, a film the setting stopped or kept from starting plays, unless the reviewer
@@ -3247,7 +3356,7 @@
   // It opens a card's media by the card's key, or what a piece of work shows (c, from showOf), held as it was when opened.
   const openViewer = (id, opt, from, c = itemsById.get(id)) => {
     if (!c) return;
-    cur = { id, opt, c }; opener = from;
+    cur = { id, opt, c }; opener = from; marking = false; pen = null;
     $$('.view video').forEach(v => v.pause());
     outlets(true); lb.hidden = false; requestAnimationFrame(() => lb.classList.add('on'));
     document.documentElement.style.overflow = 'hidden';
@@ -3257,7 +3366,7 @@
     if (!cur) return;
     // A Work row may have been drawn again meanwhile: focus goes to the picture last shown, found afresh.
     if (cur.c.showWork) opener = $('#view-work .w[data-id="' + CSS.escape(cur.c.showWork) + '"] [data-act="open-work"][data-opt="' + cur.opt + '"]') || opener;
-    cancelAnimationFrame(raf); lb.classList.remove('on'); lb.hidden = true; frame.innerHTML = ''; mediaEl = null; cur = null; outlets(false);
+    cancelAnimationFrame(raf); lb.classList.remove('on'); lb.hidden = true; frame.innerHTML = ''; mediaEl = null; cur = null; marking = false; pen = null; stage.classList.remove('marking'); outlets(false);
     document.documentElement.style.overflow = '';
     opener?.focus(); playOne();
   };
@@ -3325,7 +3434,7 @@
   });
   stage.addEventListener('wheel', ev => { if (!cur) return; ev.preventDefault(); zoomAt(z.s * Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.012 : 0.004)), ev.clientX, ev.clientY); }, { passive: false });
   let lastType = 'mouse';
-  stage.addEventListener('dblclick', ev => { if (lastType !== 'touch') zoomAt(z.s > 1.01 ? 1 : 2.5, ev.clientX, ev.clientY); });
+  stage.addEventListener('dblclick', ev => { if (lastType !== 'touch' && !marking) zoomAt(z.s > 1.01 ? 1 : 2.5, ev.clientX, ev.clientY); });
   // Two fingers zoom about the point between them and carry the picture as they move: the spot under the fingers at
   // the start stays under them (worked out from where the pinch began, so nothing drifts). Lifting one finger, the
   // other carries on moving the zoomed picture.
@@ -3335,7 +3444,13 @@
     lastType = ev.pointerType;
     if (ev.target.closest('button')) return;      // the arrows and Try again keep their own press (capture would take it)
     stage.setPointerCapture(ev.pointerId); ptrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-    if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: z.s, x: z.x, y: z.y, m: mid(a, b) }; drag = swipe = null; }
+    // A second finger while marking zooms instead: the mark it interrupted is not kept.
+    if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: z.s, x: z.x, y: z.y, m: mid(a, b) }; drag = swipe = null; if (pen) { pen = null; renderMarks(); } }
+    else if (marking && ptrs.size === 1) {
+      const at = markAt(ev, true);
+      if (at && marksOn(cur.c.key, cur.opt).length >= MARK_STROKES) say('This picture has all the marks it takes (' + MARK_STROKES + '). Undo mark to draw another.');
+      else if (at) { pen = { id: ev.pointerId, x: at }; renderMarks(); }
+    }
     else if (z.s > 1.01) { drag = { x: ev.clientX - z.x, y: ev.clientY - z.y }; stage.classList.add('dragging'); }
     else swipe = { x: ev.clientX, y: ev.clientY, t: performance.now() };
   });
@@ -3346,10 +3461,15 @@
       z = s === 1 ? { s, x: 0, y: 0 } : { s, x: m.x - s * (pinch.m.x - pinch.x) / pinch.s, y: m.y - s * (pinch.m.y - pinch.y) / pinch.s };
       clampPan(); apply();
     }
+    else if (pen && pen.id === ev.pointerId) {
+      const at = markAt(ev, false), n = pen.x.length;
+      if (at && (Math.abs(at[0] - pen.x[n - 2]) >= 4 || Math.abs(at[1] - pen.x[n - 1]) >= 4)) { pen.x.push(...at); const g = $('svg.marks [data-stroke]:last-child', frame); if (g) $$('polyline', g).forEach(l => l.setAttribute('points', markPts(pen.x))); }
+    }
     else if (drag) { z.x = ev.clientX - drag.x; z.y = ev.clientY - drag.y; clampPan(); apply(); }
   });
   const up = ev => {
     if (!ptrs.has(ev.pointerId)) return; ptrs.delete(ev.pointerId);
+    if (pen && pen.id === ev.pointerId) { if (ev.type === 'pointercancel') { pen = null; renderMarks(); } else endMark(); }
     if (swipe && ptrs.size === 0) {
       const dx = ev.clientX - swipe.x, dy = ev.clientY - swipe.y, dt = performance.now() - swipe.t;
       if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5 && dt < 600) step(dx < 0 ? 1 : -1);

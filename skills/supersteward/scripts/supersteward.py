@@ -120,6 +120,7 @@ ICONS = {
     'copy': '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
     'note': '<path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/><path d="M7 8h10M7 12h6"/>',
     'mic': '<path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/>',
+    'pen': '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
     'wand': '<path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72"/><path d="m14 7 3 3M5 6v4M19 14v4M10 2v2M7 8H3M21 16h-4M11 3H9"/>',
     # Claude's mark on the page: a plain four-point sparkle (Supersteward's own drawing), filled in clay. Never Claude's logo.
     'sparkle': '<path d="M12 2.5c.7 5.2 4.3 8.8 9.5 9.5-5.2.7-8.8 4.3-9.5 9.5-.7-5.2-4.3-8.8-9.5-9.5 5.2-.7 8.8-4.3 9.5-9.5z" fill="currentColor" stroke="none"/>',
@@ -1637,7 +1638,7 @@ def build(d, quiet=False, secrets=None):
         # template keeps them).
         'n_waiting': str(waiting or ''), 'css': re.sub(r'/\*.*?\*/\s*', '', piece('page.css'), flags=re.S), 'data': data_json,
         'js': re.sub(r'^[ \t]*//[^\n]*\n', '', piece('page.js'), flags=re.M), 'sprite': sprite(),
-        **{f'icon_{k}': icon(k) for k in ('send', 'x', 'prev', 'chev', 'down', 'play', 'inbox', 'layers', 'check', 'note')},
+        **{f'icon_{k}': icon(k) for k in ('send', 'x', 'prev', 'chev', 'down', 'play', 'inbox', 'layers', 'check', 'note', 'pen', 'undo')},
     }
     page = re.sub(r'\{\{(\w+)\}\}', lambda m: fills[m.group(1)], piece('page.html'))
 
@@ -2185,6 +2186,48 @@ def unsaid(cid, e, text):
     return next((what for what, t in want if says(t) not in text), '')
 
 
+# Marks the reviewer drew on a card's stills in the page's viewer, sent with that card's answer (and only then): at most
+# 24 marks a still, each through at most 64 points.
+MARK_STROKES, MARK_POINTS = 24, 64
+
+
+def markup_problem(m, card):
+    """Why a send entry's marks don't add up, or '': {still's option id: [mark, …]}, each mark the points it passes
+    through, x then y, in whole thousandths of the picture's width and height (0 to 1000). Only on the card's stills."""
+    stills = {o['id'] for o in card['options'] if o.get('type') == 'image'}
+    if not (isinstance(m, dict) and m):
+        return 'its marks are not marks on its stills'
+    for oid, strokes in m.items():
+        if oid not in stills:
+            return f'it has marks on {one_line(oid)}, which is not one of its stills'
+        if not (isinstance(strokes, list) and 1 <= len(strokes) <= MARK_STROKES):
+            return f'its marks on {one_line(oid)} are not 1 to {MARK_STROKES} marks'
+        for x in strokes:
+            if not (isinstance(x, list) and 2 <= len(x) <= 2 * MARK_POINTS and len(x) % 2 == 0 and all(isint(n) and 0 <= n <= 1000 for n in x)):
+                return f'a mark on {one_line(oid)} is not 1 to {MARK_POINTS} points in thousandths of the picture'
+    return ''
+
+
+def mark_place(x):
+    """Where one mark is on its picture, in words: "at 20–60% across and 25–50% down" (a dot: "at 10% across and 70% down").
+    Halves round up, as the page's words do (205 thousandths is 21%)."""
+    pc = lambda n: (n + 5) // 10
+    span = lambda v: f'{pc(min(v))}' + ('' if pc(min(v)) == pc(max(v)) else f'–{pc(max(v))}')
+    return f'at {span(x[0::2])}% across and {span(x[1::2])}% down'
+
+
+def markup_line(card, m):
+    """The marks on each still, as the page's comment says them (and the digest): one line per still."""
+    out = []
+    for o in card['options']:
+        strokes = m.get(o['id']) if isinstance(m, dict) else None
+        if strokes:
+            n = len(strokes)
+            out.append(f'Marked on “{one_line(option_label(o))}” ({one_line(o.get("src") or o["id"])}): {n} mark{"" if n == 1 else "s"}, '
+                       + '; '.join(mark_place(x) for x in strokes) + '.')
+    return out
+
+
 def read_entry(e, v, sub='', published=None):
     """One card's answer in a send record (v3, or an earlier 0.6 build's v2), or why it can't be used. Its fingerprint
     is worked out again from what it holds: in v3 it must be the one the record gives."""
@@ -2220,12 +2263,15 @@ def read_entry(e, v, sub='', published=None):
     h = state_hash(e['state'], sig)
     if v == 3 and e['hash'] != h:
         return 'its hash is not the answer it holds'
-    why = fit_problem(card, st) or kind_problem(kind, card, st, sup)
+    why = fit_problem(card, st) or kind_problem(kind, card, st, sup) or ('markup' in e and (
+        'a withdrawal carries no marks' if kind == 'withdrawn' else markup_problem(e['markup'], card)))
     if why:
         return why
     out = {'kind': kind, 'rev': e['rev'], 'hash': h, 'sig': sig, 'supersedes': list(dict.fromkeys(sup)), 'state': whole(st), 'card': whole(card)}
     if res:
         out['resolves'] = list(dict.fromkeys(res))
+    if 'markup' in e:
+        out['markup'] = whole(e['markup'])
     was = read_was(e.get('was'))
     if was:
         out['was'] = whole(was)
@@ -2658,6 +2704,7 @@ def answer_lines(e, card, today=False):
             lines.append('  Also: ' + quoted(st['note']))
     for oid, text in st['notes'].items():
         lines.append(f'  On “{one_line(note_label(card, oid))}”: ' + quoted(text))
+    lines += ['  ' + x for x in markup_line(e.get('card') or card, e.get('markup'))]
     if st['kept']:
         lines.append('  Kept after the card changed.')
     if kind != 'withdrawn' and e.get('supersedes'):
@@ -2807,6 +2854,10 @@ def saved_answer(sub, e, card, also=()):
             out['useNote'] = True                    # answered in a note: the reviewer said the note is the answer
     if st['notes']:
         out['optionNotes'] = {k: {'label': note_label(card, k), 'note': v} for k, v in st['notes'].items()}
+    if e.get('markup'):
+        seen = e.get('card') or card
+        out['markup'] = {k: {'label': note_label(seen, k), 'src': (find_option(seen, k, False) or {}).get('src', ''), 'strokes': v}
+                         for k, v in e['markup'].items()}
     if st['kept']:
         out['kept'] = True
     if kind == 'withdrawn':
@@ -2855,6 +2906,8 @@ def archived_entry(e):
     if isinstance(r, dict) and isinstance(r.get('ok'), bool) and isint(r.get('at')) and isint(r.get('rev')) and isinstance(r.get('hash'), str):
         x['ran'] = {'ok': r['ok'], 'at': r['at'], 'rev': r['rev'], 'hash': r['hash'],
                     **({'why': r['why']} if not r['ok'] and isinstance(r.get('why'), str) and r['why'] else {})}
+    if x['card'] and 'markup' in e and x.get('kind') != 'withdrawn' and not markup_problem(e['markup'], x['card']):
+        x['markup'] = whole(e['markup'])
     was = read_was(e.get('was'))
     if was:
         x['was'] = was
