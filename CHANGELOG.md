@@ -61,6 +61,9 @@
 - **The round's update at the top.** round.json's `update` gives three sentences (Done, Needs you, Next) in the subtitle's place, so where the round stands reads before any card; What I heard from you stays a card.
 - **A quieter header.** No chip says again how many decisions wait (Review's count does), and an answer Claude replied to reads "Claude replied" instead of Settled; Accepted in chat is unchanged.
 - **The round comes along on scroll.** Scrolled past the header, the round and its counts come along in a slim strip beside the tabs, as many as fit whole.
+- **Cards and Work link to each other.** A card names the piece of work it belongs to and where it stands ("Unblocks Header colours in Dark · Needs you") and takes you to its row; a Work row names the decisions it waits on ("Needs your pick: …", "Answered", "Left for later") and takes you to the card. Both follow your answers and the live record.
+- **Before and after on a narrow phone** keep a size you can see and scroll sideways within the row, the second peeking in; no scrollbar shows, a swipe never moves the page, and the keyboard brings each whole into view.
+- **Times move on in place.** "3m ago" on Work, in its Details and in the header changes where it stands, so nothing you opened, turned or focused is drawn again; a time turned to its exact form stays so; finished work still folds the moment its week is up.
 
 ## Unreleased: the UX round (the owner's notes on rounds 3 and 4)
 
