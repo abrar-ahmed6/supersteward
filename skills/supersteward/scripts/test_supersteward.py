@@ -3190,6 +3190,12 @@ class Costs(Folder):
         self.assertEqual(self.costs()['rounds'][1].get('startedFrom'), 'answers')
         self.assertIs(self.rec(1)['startedGuessed'], True)
         self.assertIs(self.rec(0)['startedGuessed'], False)
+        # Nor is it held against a budget: the next start says the time to prepare can't be checked, and why.
+        self.ok('cost', self.dir, 'published', '--round', 'r2', '--at', '2026-12-21T12:00Z')
+        self.set_budgets(roundHours=2)
+        out = self.ok('cost', self.dir, 'start', '--round', 'r3', '--at', '2026-12-22T09:00Z')
+        self.assertNotIn('over budget', out)
+        self.assertIn('no recorded start', out)
         self.ok('cost', self.dir, 'start', '--round', 'r2', '--at', '2026-12-21T09:00Z')
         self.assertNotIn('startedFrom', self.costs()['rounds'][1])
         self.assertIs(self.rec(1)['startedGuessed'], False)
