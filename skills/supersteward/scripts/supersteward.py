@@ -1154,6 +1154,7 @@ def load_work(d, p=None):
         return {'items': []}
     data.setdefault('items', [])
     if p:
+        check_parents(data['items'], p)
         for x in data['items']:
             where = f'work.json: "{x.get("id")}"' if isinstance(x, dict) else 'work.json'
             if not isinstance(x, dict) or not ID.match(str(x.get('id') or '')) or not str(x.get('title') or '').strip():
@@ -1173,9 +1174,25 @@ def load_work(d, p=None):
     return data
 
 
+def check_parents(items, p):
+    """A helper names the piece that started it (`parent`): one that is logged, not itself, and not a helper itself."""
+    byid = {x.get('id'): x for x in items if isinstance(x, dict)}
+    for x in byid.values():
+        par = x.get('parent')
+        if par is None:
+            continue
+        where = f'work.json: "{x.get("id")}"'
+        if not isinstance(par, str) or par not in byid:
+            p.error(f'{where}: "parent" is the id of the logged piece of work that started it')
+        elif par == x.get('id'):
+            p.error(f'{where}: "parent" is another piece of work, not itself')
+        elif byid[par].get('parent') is not None:
+            p.error(f'{where}: its parent "{par}" is itself a helper; a helper sits under the piece at the top, one level deep')
+
+
 WORK_FIELDS = ('id', 'title', 'status', 'round', 'who', 'model', 'effort', 'context', 'tokens', 'minutes', 'git', 'started',
                'updated', 'ended', 'note', 'summary', 'next', 'reason', 'checks', 'findings', 'reopened', 'code', 'evidence',
-               'phase', 'step', 'since', 'progress')
+               'phase', 'step', 'since', 'progress', 'parent')
 
 
 def decision_stats(d):
@@ -4605,8 +4622,12 @@ def cmd_work(a):
         if x is None:
             die(f'no work called {a.id}')
         items.remove(x)
+        freed = [i.get('id') for i in items if i.get('parent') == a.id]
+        for i in items:
+            if i.get('parent') == a.id:
+                del i['parent']
         write_json(os.path.join(d, 'work.json'), data)
-        print(f'Removed {a.id}.')
+        print(f'Removed {a.id}.' + (f' Its helpers stand on their own now: {", ".join(freed)}.' if freed else ''))
         return
     if a.action == 'add':
         if x is not None:
@@ -4618,6 +4639,16 @@ def cmd_work(a):
     elif x is None:
         die(f'no work called {a.id}; add it first: supersteward.py work {a.dir} add --id {a.id} --title "..."')
     status = a.status or x['status']
+    if a.parent:
+        if a.parent == a.id:
+            die('--parent is the piece of work that started this one, not itself. Nothing was changed.')
+        par = next((i for i in items if i.get('id') == a.parent), None)
+        if par is None:
+            die(f'no work called {a.parent} to sit under; log it first. Nothing was changed.')
+        if par.get('parent'):
+            die(f'{a.parent} is itself a helper of {par["parent"]}: give that as the parent, one level deep. Nothing was changed.')
+        if any(i.get('parent') == a.id for i in items):
+            die(f'{a.id} has helpers of its own, so it stays at the top. Nothing was changed.')
     if status == 'dropped' and not (a.reason or '').strip() and not (x.get('status') == 'dropped' and x.get('reason')):
         die('dropped work says why, in a few words: --reason "Too slow on older phones". Nothing was changed.')
     if a.reason is not None and status != 'dropped':
@@ -4645,6 +4676,10 @@ def cmd_work(a):
             x.pop('show', None)
     if a.title:
         x['title'] = a.title
+    if a.parent:
+        x['parent'] = a.parent
+    elif a.parent == '':
+        x.pop('parent', None)
     if status in ('done', 'dropped'):                # when it finished: kept through later edits, the page's "Finished".
         if a.action == 'add' or x.get('status') != status:  # Only a change of status is a finish: a record finished
             x['ended'] = now_iso()                    # before `ended` existed stays without it, never dated by an edit.
@@ -5302,6 +5337,7 @@ def main(argv=None):
     s.add_argument('--progress-of', help='what is counted, in a few words: "films", "steps"')
     s.add_argument('--progress-failed', type=int, help='how many of them failed')
     s.add_argument('--clear-progress', action='store_true', help='take the progress off')
+    s.add_argument('--parent', help='the id of the piece of work that started this one (a helper sits under it); empty takes it off')
     s.add_argument('--code', action='append', help='a place in the code, path:line (relative to the repository); repeat for more')
     s.add_argument('--clear-code', action='store_true', help='drop its code links before adding --code ones')
     s.add_argument('--no-github', action='store_true', help='don’t ask GitHub about pull requests')

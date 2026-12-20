@@ -3538,6 +3538,19 @@
     if (!ok && code) { const r = document.createRange(); r.selectNodeContents(code); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); try { ok = document.execCommand('copy'); } catch (e) {} }
     toast(ok ? 'Copied the raw record.' : 'Couldn’t copy here: the raw record is selected, to copy yourself.');
   };
+  // Helpers under the piece that started them: the ones that need a look first, then by when they last moved.
+  const ORDER = [...GROUPS, 'done', 'dropped'];
+  // One line on the parent for all its helpers: how many, where each stands, their checks together (and how many of them
+  // were checked); red when one is stuck or a check failed, amber when one needs the reviewer.
+  const rollUp = kids => {
+    const n = {}; kids.forEach(k => { n[k.status] = (n[k.status] || 0) + 1; });
+    const cks = kids.map(k => k.checks).filter(c => c && typeof c === 'object' && num(c.run));
+    const run = cks.reduce((a, c) => a + c.run, 0), ok = cks.reduce((a, c) => a + Math.min(num(c.passed) || 0, c.run), 0);
+    const words = plural(kids.length, 'helper') + ': ' + ORDER.filter(s => n[s]).map(s => n[s] + ' ' + STATUS[s].toLowerCase()).join(', ')
+      + (cks.length ? ' · ' + ok + ' of ' + plural(run, 'check') + ' passed' + (cks.length < kids.length ? ' in ' + cks.length + ' of them' : '') : '');
+    const tone = n.stuck || ok < run ? 'bad' : n.waiting ? 'warn' : '';
+    return '<p class="w-roll"' + (tone ? ' data-tone="' + tone + '"' : '') + '>' + ic('layers') + '<span>' + esc(words) + '</span></p>';
+  };
   // A path cut in its middle when it must be: the folders give way first, the file's own name stays whole.
   const pathHtml = p => { const i = p.lastIndexOf('/') + 1; return (i ? '<span class="d">' + esc(p.slice(0, i)) + '</span>' : '') + '<span class="b">' + esc(p.slice(i)) + '</span>'; };
   // Time and tokens running high are one alarm on the row, naming each: "Time and tokens far above usual"; levels that
@@ -3583,6 +3596,7 @@
     const ck = x.checks && typeof x.checks === 'object' ? x.checks : null;
     // Being checked or done with no checks recorded says so on the row, plainly, rather than looking finished.
     const unchecked = (x.status === 'review' || done) && !(ck && num(ck.run)), mark = workMark(x);
+    const kids = (ref.kids.get(x.id) || []).slice().sort((p, q) => ORDER.indexOf(p.status) - ORDER.indexOf(q.status) || ref.byTime(p, q));
     const glyph = gl(done && unchecked ? 'unchecked' : STATUS[x.status] ? x.status : 'open');
     const notChecked = unchecked ? chip(gl('unchecked'), 'Not checked', 'warn', 'unchecked') : '';
     // When it finished (or was dropped): `ended`, kept through later edits. A record without it says only when it was last
@@ -3591,7 +3605,7 @@
     if (over && fin && Date.now() - fin > WEEK && !openWork.has(x.id)) {
       // Finished or dropped more than a week ago: folded to one row that says when, by date and time, and who did it and
       // where it went, in plain words (a button holds no links); opened on request, it shows everything.
-      const brief = [KIND[who.kind], x.model ? prettyModel(x.model) : '', plainOf(placeOf(g)), ck && num(ck.run) ? ((num(ck.passed) || 0) >= ck.run ? 'All ' + ck.run + ' checks passed' : (num(ck.passed) || 0) + ' of ' + ck.run + ' checks passed') : ''].filter(Boolean);
+      const brief = [KIND[who.kind], x.model ? prettyModel(x.model) : '', plainOf(placeOf(g)), ck && num(ck.run) ? ((num(ck.passed) || 0) >= ck.run ? 'All ' + ck.run + ' checks passed' : (num(ck.passed) || 0) + ' of ' + ck.run + ' checks passed') : '', kids.length ? plural(kids.length, 'helper') : ''].filter(Boolean);
       return '<li class="w" id="w-' + hash(x.id) + '" data-id="' + esc(x.id) + '" data-status="' + x.status + '" data-folded><button type="button" class="w-fold" data-act="work-open" aria-expanded="false" aria-controls="w-' + hash(x.id) + '">' + glyph
         + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title">' + esc(x.title) + '</span>' + mark + '</span><span class="w-when">' + (end ? stamp(end, done ? 'Finished ' : 'Dropped ', dateAt(end)) : stamp(upd, STATUS[x.status] + ' · updated ', dateAt(upd))) + notChecked + '</span>'
         + (brief.length ? '<span class="w-fold-m">' + brief.map(esc).join(' · ') + '</span>' : '') + '</span>' + ICON.chev + '</button></li>';
@@ -3646,6 +3660,11 @@
     if (ev) props.push([ev[0], 'Evidence', esc(ev[1]) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : ''), ev[2]]);
     if (fd && num(fd.found)) props.push(['scan', 'Review', esc(fd.found + ' found, ' + fixed + ' fixed'), open > 0 ? 'warn' : '']);
     if (tok) props.push(['coins', 'Tokens', esc(fmtTok(tok)) + lvHtml(tokLv), tokLv ? (tokLv[0] === 'very' ? 'bad' : 'warn') : '']);
+    // The piece and its helpers together: time and tokens, each only when every one of them has its figure.
+    if (kids.length) {
+      const all = [x, ...kids], sum = k => (all.every(y => fig(y[k]) !== null) ? all.reduce((a, y) => a + fig(y[k]), 0) : null), m = sum('minutes'), t = sum('tokens');
+      if (m !== null || t !== null) props.push(['layers', 'With helpers', esc([m !== null ? fmtMin(m) : '', t !== null ? fmtTok(t) + ' tokens' : ''].filter(Boolean).join(' · '))]);
+    }
     if (ctx !== null && !over) props.push(['memory', 'Memory', esc(Math.round(ctx) + '% full'), ctx >= 90 ? 'bad' : ctx >= 70 ? 'warn' : '']);
     if (end) props.push(['clock', done ? 'Finished' : 'Dropped', stamp(end, '', whenLong(end), 'end:' + x.id, done ? 'Finished ' : 'Dropped ')]);
     if (upd && (!end || Math.abs(upd - end) > 60e3)) props.push(['clock', 'Updated', stamp(upd, '', whenLong(upd), 'upd:' + x.id, 'Updated ')]);
@@ -3677,11 +3696,13 @@
       + (meta.length ? '<p class="w-meta">' + meta.join('') + '</p>' : '')
       + nowLine(x) + progBar(x, title)
       + (chipRow.length ? '<div class="w-chips">' + chipRow.join('') + '</div>' : '')
+      + (kids.length ? rollUp(kids) : '')
       + (body ? '<div class="w-body">' + body + '</div>' : '')
       + shown
       // Time worked opens Details; with nothing behind it, it's a plain line.
       + (inner ? details('w:' + x.id, inner + raw, { label: worked || 'Details', icon: min ? 'clock' : 'list-checks', whose: (worked ? 'on ' : 'for ') + title })
         : worked ? '<p class="w-time">' + ic('clock') + '<span>' + worked + '</span></p>' : '')
+      + (kids.length ? '<ol class="rows w-kids" aria-label="' + esc('Helpers of ' + title) + '">' + kids.map(k => workRow(k, ref, b)).join('') + '</ol>' : '')
       + '</li>';
   };
   const renderWork = () => {
@@ -3689,15 +3710,22 @@
     const byTime = (p, q) => (when(q.ended) || when(q.updated) || 0) - (when(p.ended) || when(p.updated) || 0);   // finished work by when it finished
     const toks = items.map(x => num(x.tokens)), mins = items.map(x => num(x.minutes));
     // Each title counted, so rows that share one are told apart in the order they're drawn.
-    const ref = { usualTok: median(toks), usualMin: median(mins), titles: new Map(), nth: new Map() };
+    const ref = { usualTok: median(toks), usualMin: median(mins), titles: new Map(), nth: new Map(), kids: new Map(), byTime };
     items.forEach(x => ref.titles.set(x.title, (ref.titles.get(x.title) || 0) + 1));
+    // Helpers sit under the piece that started them, one level deep. One still at work under finished work, or whose
+    // parent isn't in the record (or is a helper itself), stands on its own in its group.
+    const byId = new Map(items.map(x => [x.id, x])), going = x => x.status !== 'done' && x.status !== 'dropped';
+    const helperOf = x => (typeof x.parent === 'string' && x.parent !== x.id ? byId.get(x.parent) : null);
+    const parentOf = x => { const q = helperOf(x); return q && !helperOf(q) && !(going(x) && !going(q)) ? q : null; };
+    items.forEach(x => { const q = parentOf(x); if (q) ref.kids.set(q.id, [...(ref.kids.get(q.id) || []), x]); });
+    const tops = items.filter(x => !parentOf(x));
     let html = '';
     for (const k of GROUPS) {
-      const list = items.filter(x => x.status === k).sort(byTime);
+      const list = tops.filter(x => x.status === k).sort(byTime);
       if (list.length) html += '<section class="group" data-group="' + k + '"><h2>' + gl(k) + '<span class="st-lbl" data-tone="' + GROUP_TONE[k] + '">' + esc(STATUS[k]) + '</span> <span class="n">' + list.length + '</span></h2><ol class="rows">' + list.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
     }
     // Done: the last week's work in full; older work folds to one row each (the first few shown), in the same order.
-    const done = items.filter(x => x.status === 'done').sort(byTime);
+    const done = tops.filter(x => x.status === 'done').sort(byTime);
     const old = x => { const t = when(x.ended) || when(x.updated); return !!t && Date.now() - t > WEEK && !openWork.has(x.id); };
     let folded = 0;
     const rows = done.map(x => (old(x) && ++folded > FOLDED_SHOWN && !doneOpen ? '' : workRow(x, ref, b))).join('');
@@ -3705,7 +3733,7 @@
       + '<ol class="rows">' + rows + '</ol>'
       + (folded > FOLDED_SHOWN ? '<button type="button" class="btn ghost small toggle" data-act="done-toggle" aria-expanded="' + doneOpen + '">' + ic('down', doneOpen ? 'flip' : '') + (doneOpen ? 'Show fewer' : 'Show ' + (folded - FOLDED_SHOWN) + ' more') + '</button>' : '') + '</section>';
     // Dropped: stopped for good, kept with the reason, so what was tried isn't tried again.
-    const dropped = items.filter(x => x.status === 'dropped').sort(byTime);
+    const dropped = tops.filter(x => x.status === 'dropped').sort(byTime);
     if (dropped.length) html += '<section class="group" data-group="dropped"><h2>' + gl('dropped') + '<span class="st-lbl" data-tone="neutral">Dropped</span> <span class="n">' + dropped.length + '</span></h2><ol class="rows">' + dropped.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
     if (!items.length) html += '<div class="empty"><h2>No tasks recorded yet</h2><p>When ' + esc(AGENT) + ' starts a piece of work, it shows here with where it stands.</p></div>';
     // The live record has room for so many pieces: what it leaves out is said, never silently cut.

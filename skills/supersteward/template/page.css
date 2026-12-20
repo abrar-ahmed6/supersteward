@@ -675,6 +675,13 @@ details.more{margin:8px 0 0}
 .w-prog[data-all] .fill{background:var(--good-mark)}
 .w-prog .fail{background:var(--bad-mark)}
 .w-prog .f{color:var(--bad)}
+/* Helpers under the piece that started them: one rolled-up line on the parent, in the quiet line's type, its icon in the
+   worst helper's colour; the helpers' own rows below, inside the parent's words, as rows of the same list. */
+.w-roll{display:flex;align-items:flex-start;gap:6px;margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;font-weight:500;font-variant-numeric:tabular-nums}
+.w-roll > .i{flex:none;width:14px;height:18px;stroke-width:2.57;color:var(--ink-3)}
+.w-roll[data-tone] > .i{color:var(--tone-mark)}
+.w-roll > span{min-width:0}
+.w-kids{margin:12px 0 0;border-top:1px solid var(--line-soft)}
 @media (forced-colors:active){.w-prog .bar{border:1px solid CanvasText}.w-prog :is(.fill,.fail){forced-color-adjust:none;background:CanvasText}}
 /* A task's own words as rows (the owner, round 4): its icon on the gutter, a small label, then Claude's words. Where it
    stands has its emphasis (the owner, round 5), its words in the ink at 500; its icon is a solid seal in its status's
