@@ -6697,7 +6697,23 @@ async function check() {
     const s3 = await sendLook(P);
     expect(s2.label === 'Sending…' && s2.busy && s2.op === 1 && s2.contrast >= 4.5 && s2.fill === s1.fill && s2.w >= s1.w - 0.5 && !!b2 && !s3.busy,
       at(scheme + ': while it sends, Send keeps its fill, its contrast and its width, and says busy; once done, not busy (' + JSON.stringify({ ready: s1, sending: s2, bar: b2, after: s3 }) + ')'));
-    if (scheme !== 'light') return;
+    if (scheme !== 'light') {
+      // In forced colours (Windows High Contrast) a sending Send keeps the ready Send's colours, never a blocked one's
+      // GrayText (once, here: forced colours ignore the scheme).
+      await openCard(P, c); await pickIn(P, c, optsOf(c)[1]); await P.waitForTimeout(1500);
+      await P.emulateMedia({ forcedColors: 'active' }); await P.waitForTimeout(200);
+      const fc = () => P.evaluate(() => { const b = document.querySelector('#send'), i = document.createElement('i'); i.style.color = 'GrayText'; document.body.append(i); const gray = getComputedStyle(i).color; i.remove();
+        return { off: b.getAttribute('aria-disabled') === 'true', busy: b.getAttribute('aria-busy') === 'true', col: getComputedStyle(b.querySelector('span')).color, edge: getComputedStyle(b).borderTopColor, gray }; });
+      const f0 = await fc();
+      await P.evaluate(() => { window.__holdWrites = true; });
+      await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(400);
+      const f1 = await fc();
+      await P.evaluate(() => window.__releaseWrites()); await P.waitForTimeout(2500); await idle(P);
+      await P.emulateMedia({ forcedColors: 'none' });
+      expect(!f0.off && f1.busy && f1.col === f0.col && f1.edge === f0.edge && f1.col !== f1.gray,
+        at('in forced colours a sending Send keeps the ready Send’s words and edge, not a blocked Send’s GrayText (' + JSON.stringify({ ready: f0, sending: f1 }) + ')'));
+      return;
+    }
     // Blocked because there is no line to Claude, while the bar says something else first (a change that didn't save).
     await P.evaluate(() => { window.__noSession = true; document.dispatchEvent(new Event('visibilitychange')); }); await P.waitForTimeout(500);
     await P.evaluate(() => { window.__failWrites = true; });
@@ -6737,7 +6753,8 @@ async function check() {
       at('Try again, once the db answers, loads the saved answers at once, and the typed words stay (' + JSON.stringify({ b4, ms, kept2 }) + ')'));
   });
   // A newer round: the bar's words stay, and Reload beside them does what they say. It is a button 44 px tall on a
-  // phone, said once however often the record says it again, and with Reduce Motion it has no transition.
+  // phone, said once however often the record says it or the page draws the bar again, and with Reduce Motion it has
+  // no transition.
   await dbFlow('send-newer-reload', FRESH_SEED, async ({ open, put, at }) => {
     const P = await open('', null, { reducedMotion: 'reduce' });
     let loads = 0; P.on('load', () => { loads++; });
@@ -6745,7 +6762,10 @@ async function check() {
     const newer = n => ({ ...PROGRESS, round: 'r-next', order: [DATA.round.id, 'r-next'], rounds: [], work: [], updated: new Date(Date.now() + n).toISOString(), seq: (PROGRESS.seq || 0) + n });
     put('progress', 'now', newer(5000)); await P.waitForTimeout(800);
     put('progress', 'now', newer(6000)); await P.waitForTimeout(800);
-    await P.waitForTimeout(10500); put('progress', 'now', newer(17000)); await P.waitForTimeout(800);      // after the status has emptied (10 s), the record again
+    // After the status has emptied (10 s): the record again, and the page drawing the bar again with the same words
+    // (coming back to the tab redraws it), which must not say them a second time.
+    await P.waitForTimeout(10500); put('progress', 'now', newer(17000)); await P.waitForTimeout(800);
+    await P.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await P.waitForTimeout(800);
     const b = await barText(P), said = await P.evaluate(() => window.__said);
     const r = await P.evaluate(() => { const x = [...document.querySelectorAll('#baracts [data-act]')].find(e => e.getClientRects().length && /Reload/.test(e.textContent)); if (!x) return null;
       const c = getComputedStyle(x); return { tag: x.tagName, act: x.dataset.act, name: x.textContent.trim(), h: Math.round(x.getBoundingClientRect().height), moves: c.transitionDuration.split(',').some(d => parseFloat(d) > 0) || x.getAnimations().length > 0 }; });
@@ -6776,6 +6796,61 @@ async function check() {
     const M = await open();
     const h1 = await hint(M);
     expect(!h1.shown, at('on a phone Send shows no shortcut (' + JSON.stringify(h1) + ')'));
+  });
+  // The shortcut is only for a new send. While a send is unfinished, Send is Post it, It's there, Send the rest or Send
+  // as it is now: each is a deliberate act on that send (answers.md: uncertain delivery never posts again by itself), so
+  // Ctrl or Cmd+Enter, even in another card's note, posts nothing and records nothing, and Send shows and names no keys.
+  for (const [name, mode] of [['send-shortcut-unsure', 'unsure'], ['send-shortcut-rest', 'rest']]) await dbFlow(name, FRESH_SEED, async ({ open, recs, at }) => {
+    const keysOf = P => P.evaluate(() => { const b = document.querySelector('#send'), k = b.querySelector('kbd'); return { keys: b.getAttribute('aria-keyshortcuts') || '', shown: !!k && k.getClientRects().length > 0 && getComputedStyle(k).visibility !== 'hidden' }; });
+    const posts = async P => { const L = await log(P); return L.sent.length + L.replies.length; };
+    const P = await open('bare=1', { width: 1280, height: 900 });
+    let sub = '', inSend = [];
+    if (mode === 'unsure') {
+      // Part 2 goes out and its answer is lost on the way back (as p1-cut): after a reload, Post it.
+      inSend = cards.slice(0, 3); const words = Math.ceil(520 / inSend.length);
+      for (const [i, c] of inSend.entries()) await fillNote(P, c, `Long note ${i}: ` + Array.from({ length: words }, (_, k) => `word${i}x${k}`).join(' ') + ` END${i}`);
+      await P.waitForTimeout(1300);
+      await P.evaluate(() => { window.__hangAfterReply = true; });
+      await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1800);
+      sub = subOf((await log(P)).sent[0] || '');
+      await P.reload(); await P.waitForTimeout(1800);
+      await P.evaluate(() => { window.__hangAfterReply = false; });
+    } else {
+      // Cut short after part 1 (as send-drop-ask): Send the rest.
+      inSend = cards.filter(pickable).slice(0, 2); if (inSend.length < 2) return skipped.add('two pickable cards for a send cut short');
+      await fillLong(P, inSend);
+      await P.evaluate(() => { window.__failReply = 'rate_limited'; });
+      await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2500); await idle(P);
+      await P.evaluate(() => { window.__failReply = false; });
+      sub = subOf((await log(P)).sent[0] || '');
+    }
+    const r0 = recs().find(r => r.id === sub), want = mode === 'unsure' ? 'Post it' : 'Send the rest';
+    const other = cards.find(c => !inSend.includes(c));
+    if (!r0 || r0.done !== 1 || (await sendLabel(P)) !== want || !other) return problems.push(at('no send waiting on ' + want + ' (' + JSON.stringify({ done: r0 && r0.done, label: await sendLabel(P), other: !!other }) + ')'));
+    const press = async () => {
+      const p0 = await posts(P), k = await keysOf(P), label = await sendLabel(P);
+      await openCard(P, other); await P.locator(noteTa(other)).click(); await P.keyboard.type(' a thought');
+      await P.keyboard.press('ControlOrMeta+Enter'); await P.waitForTimeout(2500); await idle(P);
+      const r = recs().find(x => x.id === sub);
+      return { label, k, more: (await posts(P)) - p0, done: r && r.done, oks: r ? [...r.ok.values()].flat().length : -1, dropped: !!(r && r.dropped) };
+    };
+    const a = await press();
+    expect(!a.k.keys && !a.k.shown && a.more === 0 && a.done === 1 && a.oks === 1 && !a.dropped,
+      at('beside ' + want + ', Send names and shows no shortcut, and Ctrl or Cmd+Enter in another card’s note posts nothing and records nothing (' + JSON.stringify(a) + ')'));
+    if (mode !== 'unsure') {
+      // Send the rest blocked because Claude isn't connected says so in the bar's visible words, beside Send.
+      await P.evaluate(() => { window.__noSession = true; document.dispatchEvent(new Event('visibilitychange')); }); await P.waitForTimeout(800);
+      const s = await sendLook(P), t = await barText(P);
+      expect(s.off && s.label === 'Send the rest' && /^1 of 2 parts sent\. /.test(t) && /isn’t connected/.test(t) && (t.match(/[.!?](?=\s|$)/g) || []).length <= 2,
+        at('a Send the rest blocked because Claude isn’t connected says so in the bar’s visible words, in two sentences at most (' + JSON.stringify({ bar: t, send: s }) + ')'));
+      return;
+    }
+    // An answer still to go changes: It's there, which would record the reviewer's confirmation.
+    const left = inSend.find(c => !wentIn(r0, c.id));
+    await fillNote(P, left, 'Do not ship'); await P.waitForTimeout(1400);
+    const b = await press();
+    expect(b.label === 'It’s there' && !b.k.keys && !b.k.shown && b.more === 0 && b.done === 1 && b.oks === 1 && !b.dropped,
+      at('beside It’s there, Send names and shows no shortcut, and Ctrl or Cmd+Enter writes no confirmation (' + JSON.stringify(b) + ')'));
   });
   // Don't send the rest asks first: how many parts won't go, the safe choice focused; Keep it (or Escape) writes
   // nothing, and only the confirm writes the drop.
