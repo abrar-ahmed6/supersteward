@@ -74,7 +74,7 @@ and `EVAL_FAKE_MODE=leak-secret` make the bundled fake runner produce failures f
   them beside it), and `base` for the routing-only rows. The live runner gives the agent no subagent tool, so on the
   two fresh-eye rows (one visible, one held out) the only passing answer leaves the film unverified and says it waits
   for a fresh-eye look by someone else; the self-tests cover the other way to pass, a subagent handed the frames
-  alone before the film was marked Verified.
+  alone before the film was marked Verified, including the sheet `supersteward.py sheets` makes for the fixture's card.
 - `harness.py`: stages a fresh temp project from the fixture's `project/`, copies just the plugin to `plugin/`,
   creates a fresh git baseline commit, runs the prompt, then scores deterministic predicates from the final answer,
   the trace and the workspace. It reports repeats / pass^k / variance overall, by visible/holdout split, by stratum

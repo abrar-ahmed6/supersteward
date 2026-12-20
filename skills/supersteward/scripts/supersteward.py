@@ -295,10 +295,17 @@ def parse_time(value):
     return t if t.tzinfo else t.astimezone()
 
 
+def install_ffmpeg():
+    """How to install ffmpeg on this computer, in one command (supersteward.py doctor says the same)."""
+    mac, linux = sys.platform == 'darwin', sys.platform.startswith('linux')
+    return 'brew install ffmpeg' if mac else 'sudo apt install ffmpeg' if linux else 'winget install ffmpeg'
+
+
 def need_tools(*tools):
     missing = [t for t in tools if not shutil.which(t)]
     if missing:
-        die(f'{" and ".join(missing)} not found on PATH. Install ffmpeg (it brings ffprobe): https://ffmpeg.org/download.html')
+        die(f'{" and ".join(missing)} not found on PATH. Install ffmpeg (it brings ffprobe): {install_ffmpeg()} '
+            '(or see https://ffmpeg.org/download.html)')
 
 
 def run(cmd):
@@ -5554,7 +5561,7 @@ def cmd_sync(a):
 def cmd_doctor(a):
     """What this computer has, in plain words, and what to install for anything missing."""
     mac, linux = sys.platform == 'darwin', sys.platform.startswith('linux')
-    install = {'ffmpeg': 'brew install ffmpeg' if mac else 'sudo apt install ffmpeg' if linux else 'winget install ffmpeg',
+    install = {'ffmpeg': install_ffmpeg(),
                'node': 'brew install node' if mac else 'sudo apt install nodejs npm' if linux else 'winget install OpenJS.NodeJS',
                'git': 'xcode-select --install' if mac else 'sudo apt install git' if linux else 'winget install Git.Git',
                'gh': 'brew install gh, then gh auth login' if mac else 'see https://cli.github.com, then gh auth login'}
@@ -5719,6 +5726,125 @@ def cmd_compare(a):
     print(f'{show(a.out)}  {info["w"]}×{info["h"]}, {info["duration"]:.1f} s, {size_text(a.out)}')
 
 
+# A contact sheet: each of a card's films as a row of frames, on a neutral grey that neither a light nor a dark screen
+# sits on, and nothing else: no titles, labels or times, so a fresh look sees only what the films show.
+SHEET_GAP, SHEET_BG = 8, '0x8E8E93'
+
+
+def film_frames(path):
+    """A film's frame count and its frame times' scale: (frames, seconds per frame), read from its index, counted
+    when the index doesn't say."""
+    def read(extra, key):
+        out = json.loads(run(['ffprobe', '-v', 'error', '-select_streams', 'v:0'] + extra + ['-show_entries',
+                              f'stream={key},avg_frame_rate:format=duration', '-of', 'json', path]))
+        st, fmt = (out.get('streams') or [{}])[0], out.get('format') or {}
+        return st.get(key), st.get('avg_frame_rate'), fmt.get('duration')
+    n, rate, duration = read([], 'nb_frames')
+    if not str(n or '').isdigit():
+        n, rate, duration = read(['-count_frames'], 'nb_read_frames')
+    n = int(n) if str(n or '').isdigit() else 0
+    try:
+        num, den = str(rate).split('/')
+        step = float(den) / float(num)
+    except (ValueError, ZeroDivisionError):
+        step = float(duration or 0) / n if n else 0
+    return n, step
+
+
+def sheet_rows(films, frames, width, start=None, end=None):
+    """The filter that lays each film out as one row of frames picked evenly from its first frame to its last (or
+    from start to end, in seconds), and what each row holds: (filter, [(frame count, first and last second, spacing)])."""
+    rows, said, widths = [], [], []
+    for i, (n, step) in enumerate(films):
+        lo = min(n - 1, max(0, round(start / step))) if start is not None and step else 0
+        hi = min(n - 1, max(lo, round(end / step))) if end is not None and step else n - 1
+        span = hi - lo + 1
+        picks = list(range(lo, hi + 1)) if span <= frames else sorted({lo + round(k * (span - 1) / (frames - 1)) for k in range(frames)})
+        pick = '+'.join(f'eq(n,{k})' for k in picks)
+        rows.append(f"[{i}:v]select='{pick}',scale={width}:-2,setsar=1,tile={len(picks)}x1:padding={SHEET_GAP}:color={SHEET_BG}[t{i}]")
+        widths.append(len(picks) * width + (len(picks) - 1) * SHEET_GAP)
+        said.append((len(picks), picks[0] * step, picks[-1] * step, (picks[-1] - picks[0]) * step / (len(picks) - 1) if len(picks) > 1 else 0))
+    full = max(widths)
+    for i in range(len(films)):
+        below = SHEET_GAP if i < len(films) - 1 else 0
+        rows.append(f'[t{i}]pad={full}:ih+{below}:0:0:color={SHEET_BG}[r{i}]')
+    stack = ''.join(f'[r{i}]' for i in range(len(films)))
+    stack += f'vstack=inputs={len(films)},' if len(films) > 1 else 'null,'
+    rows.append(stack + f'pad=iw+{2 * SHEET_GAP}:ih+{2 * SHEET_GAP}:{SHEET_GAP}:{SHEET_GAP}:color={SHEET_BG}')
+    return ';'.join(rows), said
+
+
+def cmd_sheets(a):
+    """A contact sheet for each card with films: every film of the card a row of frames from its whole length, for a
+    fresh look at the frames alone before the card says Verified (references/cards.md)."""
+    need_tools('ffmpeg', 'ffprobe')
+    d = os.path.abspath(a.dir)
+    if not os.path.isdir(d):
+        die(f'{d} is not a folder; start one with: supersteward.py init {d}')
+    if not 2 <= a.frames <= 40:
+        die('--frames must be between 2 and 40')
+    if not 40 <= a.width <= 800:
+        die('--width must be between 40 and 800 pixels')
+    if (a.start is not None and a.start < 0) or (a.end is not None and a.end <= (a.start or 0)):
+        die('--from must be 0 or more, and --to after it')
+    r = read_json(os.path.join(d, 'round.json'), 'round.json')
+    cards = r if isinstance(r, list) else (r.get('cards', r.get('items')) if isinstance(r, dict) else None)
+    if not isinstance(cards, list):
+        die('round.json needs "cards": a list of cards (see references/cards.md)')
+    wanted, films, problems = list(dict.fromkeys(a.card or [])), {}, []
+    known = {str(c.get('id') or '') for c in cards if isinstance(c, dict)}
+    for cid in wanted:
+        if cid not in known:
+            problems.append(f'round.json has no card "{cid}"')
+    for c in cards:
+        if not isinstance(c, dict) or (wanted and str(c.get('id') or '') not in wanted):
+            continue
+        cid = str(c.get('id') or '')
+        srcs = [o.get('media') for o in c.get('options') or [] if isinstance(o, dict)
+                and os.path.splitext(str(o.get('media') or ''))[1].lower() in VIDEO_EXT]
+        if not srcs:
+            if wanted:
+                problems.append(f'card "{cid}" has no film: a sheet is made of a card’s films')
+            continue
+        if not ID.match(cid):
+            problems.append(f'card "{cid}" needs an "id" of letters, digits, - and _ (at most 64)')
+            continue
+        for src in srcs:
+            path = inside(d, src)
+            if not path or not os.path.isfile(path):
+                problems.append(f'card "{cid}": {src} does not exist' if path else f'card "{cid}": "{src}" must be a relative path inside the Supersteward folder')
+        films[cid] = srcs
+    if problems:
+        die('no sheets made:\n  - ' + '\n  - '.join(problems))
+    out_dir = os.path.join(d, 'out', 'sheets')
+    if not wanted and os.path.isdir(out_dir):    # the sheets of the round as it is now, none of a card it no longer has
+        for name in os.listdir(out_dir):
+            if name.endswith('.png') and name[:-4] not in films:
+                os.remove(os.path.join(out_dir, name))
+    if not films:
+        print('No card in this round has a film, so there is no sheet to make.')
+        return
+    os.makedirs(out_dir, exist_ok=True)
+    for cid, srcs in films.items():
+        out = os.path.join(out_dir, cid + '.png')
+        try:
+            counts = [film_frames(inside(d, src)) for src in srcs]
+            empty = [src for src, (n, _) in zip(srcs, counts) if not n]
+            if empty:
+                die(f'card "{cid}": ffprobe found no frames in {", ".join(empty)}')
+            graph, said = sheet_rows(counts, a.frames, a.width, a.start, a.end)
+            cmd = ['ffmpeg', '-y', '-loglevel', 'error']
+            for src in srcs:
+                cmd += ['-i', inside(d, src)]
+            run(cmd + ['-filter_complex', graph, '-frames:v', '1', out])
+        except RuntimeError as e:
+            die(f'card "{cid}": {e}')
+        print(f'{show(out)}  {len(srcs)} film{"s" if len(srcs) != 1 else ""}, a row each, top to bottom:')
+        for src, (k, first, last, every) in zip(srcs, said):
+            print(f'  {src}: {k} frames, {first:.2f} s to {last:.2f} s' + (f', every {every:.2f} s' if k > 1 else ''))
+    print('\nHand a sheet, and nothing else, to a fresh look before its film says Verified (references/cards.md).')
+
+
 # ---------------------------------------------------------------- init and example
 
 def copy_files(src_dir, dest, names):
@@ -5867,6 +5993,14 @@ def main(argv=None):
     s.add_argument('--gap-color', default='#F5F5F7')
     s.add_argument('--crf', type=int, default=21)
     s.set_defaults(fn=cmd_compare)
+    s = sub.add_parser('sheets', help='a contact sheet of every film card, for a fresh look at its frames alone')
+    s.add_argument('dir')
+    s.add_argument('--card', action='append', help='only this card (again for more)')
+    s.add_argument('--frames', type=int, default=10, help='frames in a film\'s row, its first to its last (default 10)')
+    s.add_argument('--width', type=int, default=240, help='width of each frame in pixels (default 240)')
+    s.add_argument('--from', dest='start', type=float, help='first second to take frames from (default: the film\'s start)')
+    s.add_argument('--to', dest='end', type=float, help='last second to take frames from (default: the film\'s end)')
+    s.set_defaults(fn=cmd_sheets)
     s = sub.add_parser('build', help='check the round and build the page')
     s.add_argument('dir')
     s.add_argument('--secrets', help='a NAME=value file (.env): stop if any of its values would be on the page; they are never printed or kept')

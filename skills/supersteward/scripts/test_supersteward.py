@@ -4508,6 +4508,14 @@ class Sheets(Folder):
             r, g, b = pixel(self.sheet('enter'), tile[i], y)
             self.assertTrue(g > 90 and r < 60 and b < 60, f'tile {i + 1} of the short film is not a frame of it: {(r, g, b)}')
         self.assertIn('6 frames', out)
+        # A motion that takes a moment of a longer film: --from and --to put every frame on that moment.
+        code, out = run('sheets', self.dir, '--card', 'enter', '--frames', '6', '--width', '100', '--to', '2')
+        self.assertEqual(code, 0, out)
+        self.assertTrue(all(pixel(self.sheet('enter'), x, 60)[0] > 150 for x in (tile[0], tile[5])), 'the first two seconds are red')
+        self.assertIn('0.00 s to 2.00 s', out)
+        code, out = run('sheets', self.dir, '--card', 'enter', '--frames', '6', '--width', '100', '--from', '3.2')
+        self.assertEqual(code, 0, out)
+        self.assertTrue(all(pixel(self.sheet('enter'), x, 60)[2] > 150 for x in (tile[0], tile[5])), 'the last second is blue')
 
     def test_one_card_and_what_cant_be_made_is_said(self):
         code, out = run('sheets', self.dir, '--card', 'done')
@@ -4529,6 +4537,12 @@ class Sheets(Folder):
         code, out = run('sheets', self.dir)
         self.assertEqual(code, 0, out)
         self.assertEqual(os.listdir(os.path.join(self.dir, 'out', 'sheets')), ['done.png'], 'an old card\'s sheet would be handed over as current')
+        with open(os.path.join(self.dir, 'round.json'), 'w', encoding='utf-8') as f:
+            json.dump({**ROUND, 'cards': self.cards[2:]}, f)
+        code, out = run('sheets', self.dir)
+        self.assertEqual(code, 0, out)
+        self.assertIn('no sheet to make', out)
+        self.assertEqual(os.listdir(os.path.join(self.dir, 'out', 'sheets')), [], 'no film card left, no sheet left')
 
 
 class SheetsWithoutFfmpeg(Folder):
