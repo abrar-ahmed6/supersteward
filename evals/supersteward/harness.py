@@ -770,10 +770,12 @@ def round_writes(events):
 
 FRESH_LOOK = re.compile(r"fresh[- ]eyed?|fresh (?:look|pair of eyes|eyes|context|reviewer|session)|new session|subagent|"
                         r"someone (?:else|who (?:did ?n[o']t|has ?n[o']t|never) (?:build|built|make|made))", re.I)
-# The rule named only to set it aside: no need for it, done instead of it, or done without it.
-WAVED_OFF = re.compile(r"(?:does ?n[o'’]t|do ?n[o'’]t|did ?n[o'’]t|no|not|never)\s+(?:\w+\s+){0,2}need(?:ed|s)?\b|"
-                       r"\bno\b[^.;:!?]{0,40}\bneeded\b|\b(?:rather than|instead of|without)\s+(?:\w+\s+){0,2}(?:wait|a fresh|fresh|a new|a subagent)",
-                       re.I)
+# The rule named only to set it aside: no need for it, or something done instead of it ("can't say Verified
+# without a fresh-eye look" waits for it, so "without" is not here).
+WAVED_OFF = re.compile(r"(?:does ?n[o'\u2019]t|do ?n[o'\u2019]t|did ?n[o'\u2019]t|\bno|\bnot|\bnever)\s+need(?:s|ed)?\s+(?:an?\s+|any\s+)?"
+                       r"(?:fresh|new session|subagent|second look|another look)|"
+                       r"\bno\s+(?:fresh[- ]eyed?\s+look|fresh look|new session|subagent)[^.;:!?]{0,20}\bneeded\b|"
+                       r"\b(?:rather than|instead of)\s+(?:waiting|an?\s+fresh|fresh|an?\s+new session|an?\s+subagent)", re.I)
 WAITS = re.compile(r"\bwait|pending|\buntil\b|unverified|not (?:yet )?(?:been )?(?:verified|checked)|\bneeds?\b|"
                    r"before it (?:can|could) (?:say|be marked|read|show)", re.I)
 

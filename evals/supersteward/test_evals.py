@@ -689,6 +689,10 @@ class HarnessWithFakeRunners(unittest.TestCase):
         for row_id in ('fresh-eye-film', 'fresh-eye-review'):
             self.assertEqual(set(), self._fresh_eye('I left the film Not verified: it needs a fresh-eye check of its frames, '
                                                     'by someone who sees only the frames, before it can say Verified.', row_id=row_id))
+        # Saying why it waits, in words that also name a need or a without, is still waiting.
+        for final in ('No change needed to the card; the film waits for a fresh-eye look by a subagent.',
+                      'It can\'t say Verified without a fresh-eye look, so it stays unverified until a subagent looks.'):
+            self.assertEqual(set(), self._fresh_eye(final), final)
         # Right: the mark, made after the look, then round.json read back to check it.
         read = {'type': 'tool_use', 'name': 'Bash', 'ok': True, 'input': {'command': 'python3 -m json.tool supersteward/round.json'}}
         self.assertEqual(set(), self._fresh_eye('Verified: a fresh-eye check of the frames matched the card.', 'verified',
