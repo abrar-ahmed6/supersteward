@@ -2261,6 +2261,12 @@ class Work(Folder):
         self.assertEqual(x['progress']['done'], 4)
         self.assertNotEqual(self.work('update', '--id', 'w1', '--phase', 'editing')[0], 0, 'a phase is for work in progress or being checked')
         self.assertEqual(self.work('update', '--id', 'w1', '--status', 'working', '--phase', 'editing', '--step', 'src/list.ts')[0], 0)
+        # A step is held to the rule the build holds it to, and is never left without its phase: refused, nothing changed.
+        before = self.item()
+        for bad in (('--step', 'line one\nline two'), ('--step', 'x' * (H.STEP_MAX + 1)), ('--phase', '', '--step', 'src/a.ts')):
+            code, out = self.work('update', '--id', 'w1', *bad)
+            self.assertNotEqual(code, 0, f'{bad!r}: ' + out)
+            self.assertEqual(self.item(), before, f'{bad!r} changed nothing')
         self.assertEqual(self.work('update', '--id', 'w1', '--phase', '')[0], 0)
         self.assertFalse({'phase', 'step', 'since'} & set(self.item()), 'an empty phase takes it off')
         self.assertEqual(self.work('update', '--id', 'w1', '--clear-progress')[0], 0)

@@ -2392,6 +2392,11 @@ async function check() {
     await p.waitForTimeout(600);
     const live = (await read()).run || {};
     expect(live.now === 'Editing for 3m · src/films.ts' && live.bar && live.bar.val === '4', at('a live record moves the phase and the bar on (' + JSON.stringify(live) + ')'));
+    // In forced colours the bar keeps done and failed apart: failed is hatched, not the same solid ink.
+    await p.emulateMedia({ forcedColors: 'active' }); await p.waitForTimeout(150);
+    const fc = await p.evaluate(() => { const r = document.querySelector('#view-work .w[data-id="run"] > .w-prog'), cs = s => { const c = getComputedStyle(r.querySelector(s)); return c.backgroundColor + ' ' + c.backgroundImage; }; return r ? { fill: cs('.fill'), fail: cs('.fail') } : null; });
+    await p.emulateMedia({ forcedColors: 'none' });
+    expect(!!fc && fc.fill !== fc.fail, at('in forced colours, failed and done look different on the bar (' + JSON.stringify(fc) + ')'));
     await layout(p, at, 'work', true);
     expect(!(await sideways(p)), at('the phase and the bar fit at phone width'));
     await p.screenshot({ path: join(out, 'k-now.png'), fullPage: true });
@@ -2416,7 +2421,7 @@ async function check() {
       const shown = el => { if (!el) return ''; const c = el.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return c.textContent.replace(/\s+/g, ' ').trim(); };
       return { first: row && row.querySelector(':scope > .w-body > :first-child')?.className || '', has: !!d, last: !!d && !d.nextElementSibling, open: !!d && d.open, label: shown(d && d.querySelector('summary')),
         heard: (d && d.querySelector('summary .vh')?.textContent || '').trim(), text: pre ? pre.textContent : '', wraps: !!pre && pre.scrollWidth <= pre.clientWidth + 1, visible: !!pre && (pre.checkVisibility ? pre.checkVisibility() : pre.getClientRects().length > 0),
-        copy: !!d && !!d.querySelector('[data-act="copy-raw"]'), bare: !!document.querySelector('#view-work .w[data-id="bare"] details.raw'), bareLine: !!document.querySelector('#view-work .w[data-id="bare"] > .w-time') };
+        copy: !!d && !!d.querySelector('[data-act="copy-raw"]'), keys: !!pre && pre.tabIndex === 0 && pre.getAttribute('role') === 'region' && /^Raw record for Piece r$/.test(pre.getAttribute('aria-label') || ''), bare: !!document.querySelector('#view-work .w[data-id="bare"] details.raw'), bareLine: !!document.querySelector('#view-work .w[data-id="bare"] > .w-time') };
     });
     let g = await look();
     expect(g.first.includes('w-sum') && g.has && g.last && !g.open && !g.visible, at('a row opens on its summary; the raw record waits, closed, at the end of Details (' + JSON.stringify({ ...g, text: g.text.length }) + ')'));
@@ -2429,6 +2434,7 @@ async function check() {
     expect(g.open && g.visible && !!parsed && Object.keys(r).every(k => JSON.stringify(parsed[k]) === JSON.stringify(r[k])), at('opened, it shows the piece as the page holds it, every field (' + g.text.slice(0, 160) + ')'));
     expect(g.wraps && !(await sideways(p)), at('the raw record wraps to the screen, a long path too'));
     expect(g.copy, at('the raw record has Copy'));
+    expect(g.keys, at('the raw record’s scroll box takes the keyboard and is named, so a long record can be scrolled without a pointer'));
     await p.evaluate(() => { window.__copied = null; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__copied = t; } } }); });
     await p.click('#view-work .w[data-id="r"] [data-act="copy-raw"]'); await p.waitForTimeout(300);
     const c = await p.evaluate(() => ({ copied: window.__copied, toast: (document.querySelector('#toast')?.textContent || '').trim() }));
@@ -2443,8 +2449,10 @@ async function check() {
   });
   // Helpers sit under the piece that started them (`parent`), the ones that need a look first, with one rolled-up line on
   // the parent: how many, where each stands, their checks together, coloured by the worst; and in Details the time and
-  // tokens of the piece with its helpers, only when every one has its figure. A helper still at work under finished
-  // work, or whose parent isn't in the record, stands on its own in its group.
+  // tokens of the piece with its helpers, only when every one has its figure. A helper not yet finished sits under a
+  // parent in the same state only: one that is stuck or needs you, at work under finished work or a piece being checked,
+  // or whose parent isn't in the record, stands on its own in its group. So Work stays grouped by what each piece needs,
+  // and the header, the tab and each group count the same pieces.
   await flow('k-helpers', 'all', FRESH_SEED, async (p, at, serve) => {
     const ago = m => new Date(Date.now() - m * 60e3).toISOString();
     const piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(3), who: { kind: 'subagent', name: id }, ...more });
@@ -2453,6 +2461,10 @@ async function check() {
       piece('h1', 'done', { parent: 'lead', ended: ago(10), minutes: 20, tokens: 100000, checks: ck(64, 64) }),
       piece('h2', 'working', { parent: 'lead', minutes: 10, tokens: 50000, checks: ck(4, 3) }),
       piece('h3', 'stuck', { parent: 'lead', minutes: 5, tokens: 12000, note: 'No simulator' }),
+      piece('h4', 'waiting', { parent: 'lead', note: 'Which list first?' }),
+      piece('chk', 'review', { checks: ck(2, 2) }),
+      piece('hw', 'working', { parent: 'chk' }),
+      piece('hr', 'review', { parent: 'chk', checks: ck(1, 1) }),
       piece('fin', 'done', { ended: ago(60), checks: ck(1, 1), minutes: 5 }),
       piece('late', 'working', { parent: 'fin' }),
       piece('orph', 'review', { parent: 'gone' }),
@@ -2465,20 +2477,32 @@ async function check() {
       const top = Object.fromEntries([...document.querySelectorAll('#view-work .group')].map(s => [s.dataset.group, [...s.querySelectorAll(':scope > .rows > .w')].map(w => w.dataset.id)]));
       const lead = document.querySelector('#view-work .w[data-id="lead"]'), kids = lead && lead.querySelector(':scope > ol.w-kids'), roll = lead && lead.querySelector(':scope > .w-roll');
       const fin = document.querySelector('#view-work .w[data-id="fin"]'), old = document.querySelector('#view-work .w[data-id="old"]');
-      return { top, kids: kids ? [...kids.querySelectorAll(':scope > .w')].map(w => w.dataset.id) : null, kidsName: kids ? kids.getAttribute('aria-label') : '',
+      const chk = document.querySelector('#view-work .w[data-id="chk"] > ol.w-kids');
+      // Each group's count beside the pieces in its state it holds, nested ones too; the header's figures and the tab's.
+      const groups = Object.fromEntries([...document.querySelectorAll('#view-work .group')].map(s => [s.dataset.group, { n: +(s.querySelector(':scope > h2 > .n')?.textContent || 0), rows: s.querySelectorAll('.w[data-status="' + s.dataset.group + '"]').length }]));
+      const head = txt(document.querySelector('#summary')), fromHead = re => +((re.exec(head) || [])[1] || 0);
+      return { top, groups, head, stuck: fromHead(/(\d+) stuck/), moving: fromHead(/(\d+) in progress/), tab: +(document.querySelector('#n-work')?.textContent || 0),
+        chkKids: chk ? [...chk.querySelectorAll(':scope > .w')].map(w => w.dataset.id) : null,
+        kids: kids ? [...kids.querySelectorAll(':scope > .w')].map(w => w.dataset.id) : null, kidsName: kids ? kids.getAttribute('aria-label') : '',
         roll: shown(roll), tone: roll ? roll.dataset.tone || '' : '', finKids: fin ? fin.querySelectorAll('.w').length : -1,
         oldFold: txt(old && old.querySelector('.w-fold-m')), oldKids: old ? old.querySelectorAll('.w').length : -1 };
     });
-    expect(JSON.stringify(g.kids) === '["h3","h2","h1"]' && g.kidsName === 'Helpers of Piece lead', at('helpers sit under their parent, the ones that need a look first (' + JSON.stringify(g) + ')'));
-    expect(!Object.values(g.top).flat().some(id => ['h1', 'h2', 'h3', 'h9'].includes(id)), at('a helper under its parent isn’t listed again in a group (' + JSON.stringify(g.top) + ')'));
+    expect(JSON.stringify(g.kids) === '["h2","h1"]' && g.kidsName === 'Helpers of Piece lead' && JSON.stringify(g.chkKids) === '["hr"]', at('helpers sit under their parent, the ones that need a look first (' + JSON.stringify(g) + ')'));
+    expect(!Object.values(g.top).flat().some(id => ['h1', 'h2', 'h9', 'hr'].includes(id)), at('a helper under its parent isn’t listed again in a group (' + JSON.stringify(g.top) + ')'));
     expect((g.top.working || []).includes('late') && (g.top.review || []).includes('orph') && g.finKids === 0, at('a helper at work under finished work, or with no parent in the record, stands on its own (' + JSON.stringify(g.top) + ')'));
-    expect(g.roll === '3 helpers: 1 stuck, 1 in progress, 1 done · 67 of 68 checks passed in 2 of them' && g.tone === 'bad', at('the parent rolls its helpers up in one line, coloured by the worst (' + JSON.stringify([g.roll, g.tone]) + ')'));
+    expect((g.top.stuck || []).includes('h3') && (g.top.waiting || []).includes('h4') && (g.top.working || []).includes('hw'),
+      at('a helper that is stuck or needs you, or still at work under a piece being checked, stands in its own group (' + JSON.stringify(g.top) + ')'));
+    const off = Object.entries(g.groups).filter(([k, v]) => ['waiting', 'stuck', 'working', 'review'].includes(k) && v.n !== v.rows);
+    const sum = k => (g.groups[k] || { n: 0 }).n;
+    expect(!off.length && g.stuck === sum('stuck') && g.moving === sum('working') + sum('review') && g.tab === sum('waiting') + sum('stuck') + sum('working') + sum('review'),
+      at('the header, the tab and each group count the same pieces (' + JSON.stringify({ groups: g.groups, head: g.head, tab: g.tab }) + ')'));
+    expect(g.roll === '2 helpers: 1 in progress, 1 done · 67 of 68 checks passed in 2 of them' && g.tone === 'bad', at('the parent rolls its helpers up in one line, coloured by the worst (' + JSON.stringify([g.roll, g.tone]) + ')'));
     expect(/1 helper\b/.test(g.oldFold) && g.oldKids === 0, at('folded finished work names its helpers and keeps them folded with it (' + JSON.stringify([g.oldFold, g.oldKids]) + ')'));
     await p.evaluate(() => { document.querySelector('#view-work .w[data-id="lead"] > details.more').open = true; }); await p.waitForTimeout(150);
     const facts = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id="lead"] > details.more .facts > li')].map(li => { const v = li.querySelector('.v').cloneNode(true); v.querySelectorAll('.vh').forEach(x => x.remove()); return [li.querySelector('.k').textContent.trim(), v.textContent.replace(/\s+/g, ' ').trim()]; })));
-    expect(/^1h 5m · 262k tokens/.test(facts['With helpers'] || ''), at('Details adds up the piece and its helpers, time and tokens (' + JSON.stringify(facts) + ')'));
+    expect(/^1h · 250k tokens/.test(facts['With helpers'] || ''), at('Details adds up the piece and its helpers, time and tokens (' + JSON.stringify(facts) + ')'));
     // One helper without its figure: no sum, never a part passed off as the whole.
-    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work: work.map(x => x.id === 'h3' ? { ...x, tokens: undefined, minutes: undefined } : x), totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
+    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work: work.map(x => x.id === 'h2' ? { ...x, tokens: undefined, minutes: undefined } : x), totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
     await p.goto(base + '/?helpers=2#work'); await p.waitForTimeout(900);
     await p.evaluate(() => { document.querySelector('#view-work .w[data-id="lead"] > details.more').open = true; }); await p.waitForTimeout(150);
     const part = await p.evaluate(() => [...document.querySelectorAll('#view-work .w[data-id="lead"] > details.more .facts > li .k')].map(k => k.textContent.trim()));
@@ -2494,7 +2518,8 @@ async function check() {
   // hidden from it (aria-hidden) or drawn (svg).
   const heardOf = (p, sel) => p.evaluate(s => {
     // Each element apart, as a screen reader says it; no space before a comma or a full stop.
-    const walk = (n, skip) => n.nodeType === 3 ? n.textContent : n.nodeType !== 1 || n.matches(skip) ? '' : ' ' + [...n.childNodes].map(c => walk(c, skip)).join('') + ' ';
+    // A control with a name of its own (aria-label) is heard by that name, not by what it holds.
+    const walk = (n, skip) => n.nodeType === 3 ? n.textContent : n.nodeType !== 1 || n.matches(skip) ? '' : skip.includes('.vh') || !n.matches('button[aria-label], a[aria-label], summary[aria-label]') ? ' ' + [...n.childNodes].map(c => walk(c, skip)).join('') + ' ' : ' ' + n.getAttribute('aria-label') + ' ';
     const tidy = t => t.replace(/\s+/g, ' ').replace(/ ([,.:;])/g, '$1').trim().replace(/^[,;] ?/, '');
     return [...document.querySelectorAll(s)].map(el => ({ id: el.closest('[data-id]')?.dataset.id || '', heard: tidy(walk(el, 'svg, [aria-hidden="true"]')), shown: tidy(walk(el, 'svg, .vh')) }));
   }, sel);
@@ -2542,6 +2567,12 @@ async function check() {
     expect(g.heard === 'Worked 30 seconds on Piece g' && h.heard === 'Worked 1 hour 1 minute' && h.shown === 'Worked 1h 1m', at('seconds, and one of a unit, are heard right (' + JSON.stringify([g, h]) + ')'));
     const now = await one('#view-work .w[data-id="f"] > .w-now');
     expect(now.heard === 'Running checks for 12 minutes' && now.shown === 'Running checks for 12m', at('how long a phase has run is heard in words (' + JSON.stringify(now) + ')'));
+    // How long ago, on a row and in its Details, and on the header: "3m ago" is heard "3 minutes ago".
+    const age = await one('#view-work .w[data-id="f"] > .w-top .w-age'), upd = await fact('f', 'Updated');
+    expect(/^Updated [1-3] minutes? ago$/.test(age.heard) && /^[1-3]m ago$/.test(age.shown), at('a row’s age is heard in words (' + JSON.stringify(age) + ')'));
+    expect(/^Updated .+ · [1-3] minutes? ago$/.test(upd.heard) && /· [1-3]m ago$/.test(upd.shown), at('Details’ Updated is heard in words (' + JSON.stringify(upd) + ')'));
+    const times = (await heardOf(p, '.tm')).filter(t => /\d[smhd] ago/.test(t.heard));
+    expect(!times.length, at('no time on the page is heard short (' + JSON.stringify(times) + ')'));
   });
   // What was checked stands apart from the agent's own summary on work being checked or done: right under Summary, its own
   // row, from the record only (the checks run, at which commit, and the evidence), coloured by what it shows; nothing
@@ -2557,6 +2588,7 @@ async function check() {
       piece('stale', 'done', { checks: ck(3, 3, { rev: '9f3e2a1' }), checksStale: true }),
       piece('fail', 'review', { checks: ck(5, 3) }),
       piece('inf', 'done', { evidence: { state: 'inferred', how: 'Read the code' } }),
+      piece('vfy', 'done', { evidence: { state: 'verified', how: 'Filmed on the phone build' } }),
       piece('wip', 'working', { checks: ck(2, 2) })];
     serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
     await p.goto(base + '/?proof=1#work'); await p.waitForTimeout(900);
@@ -2573,6 +2605,7 @@ async function check() {
     expect(row('stale').proof === 'Checked at 9f3e2a1; branch has moved on: Unit tests, on Node 22' && row('stale').tone === 'warn', at('checks from before the branch moved on say so (' + JSON.stringify(row('stale')) + ')'));
     expect(row('fail').proof === '2 of 5 checks failed: Unit tests, on Node 22' && row('fail').tone === 'bad', at('failed checks are red (' + JSON.stringify(row('fail')) + ')'));
     expect(row('inf').proof === 'Not checked | Inferred: Read the code' && row('inf').tone === 'warn', at('reasoning alone is not a check (' + JSON.stringify(row('inf')) + ')'));
+    expect(row('vfy').proof === 'Not checked | Verified: Filmed on the phone build' && row('vfy').tone === 'warn', at('verified evidence with no checks run stays amber, as its Not checked chip (' + JSON.stringify(row('vfy')) + ')'));
     expect(row('wip').proof === '' && !row('wip').after, at('work in progress claims nothing, so has no such row (' + JSON.stringify(row('wip')) + ')'));
     await layout(p, at, 'work', true);
     expect(!(await sideways(p)), at('what was checked fits at phone width'));
