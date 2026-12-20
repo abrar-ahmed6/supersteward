@@ -3929,6 +3929,69 @@ class Fresh(Folder):
         self.assertEqual(sorted(self.outputs()), ['index.html', 'progress.json', 'publish.json'])
         self.assertEqual(set(os.listdir(self.dir)) - before, {'out'}, 'the second build writes nothing into the folder')
 
+    def tree(self):
+        """Every file under the folder, subfolders included: its bytes and when it was last written."""
+        got = {}
+        for root, _, files in os.walk(self.dir):
+            for name in files:
+                path = os.path.join(root, name)
+                with open(path, 'rb') as f:
+                    got[os.path.relpath(path, self.dir)] = (f.read(), os.stat(path).st_mtime_ns)
+        return got
+
+    def test_the_second_build_changes_nothing_in_the_folder(self):
+        self.assertEqual(run('build', self.dir)[0], 0)
+        was = self.tree()
+        into = tempfile.mkdtemp(prefix='supersteward-test-into-')
+        self.addCleanup(shutil.rmtree, into, True)
+        code, out = run('build', self.dir, '--fresh-into', into, '--fresh-at', '2020-02-03T04:05:06+00:00')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(sorted(os.listdir(into)), ['index.html', 'progress.json', 'publish.json'])
+        self.assertEqual(self.tree(), was, 'no file in the folder or its subfolders is written, rewritten or added')
+
+    def test_every_file_is_compared_not_only_the_page(self):
+        real = H.fresh_build
+        for name in ('index.html', 'progress.json', 'publish.json'):
+            def tampered(d, at, secrets, outputs, name=name):
+                return real(d, at, secrets, {**outputs, name: outputs[name] + b' '})
+            with self.subTest(name), mock.patch.object(H, 'fresh_build', tampered):
+                code, out = run('build', self.dir)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f'came out different: {name} differs', out)
+                self.assertNotIn('publish.json', self.outputs())
+
+    def change_round_title(self):
+        path = os.path.join(self.dir, 'round.json')
+        with open(path, encoding='utf-8') as f:
+            rnd = json.load(f)
+        rnd['title'] = rnd['title'] + ' again'
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(rnd, f)
+
+    def test_a_folder_that_changes_while_building_is_not_called_a_build_that_differs(self):
+        # A helper's work update or a sync lands while the page builds: the two builds read different folders. That is
+        # no fault of the build, and is said as what it is, wherever in the build it lands.
+        real_run, real_transcripts = H.subprocess.run, H.cost_auto_transcripts
+
+        def while_second(*a, **k):
+            self.change_round_title()
+            return real_run(*a, **k)
+
+        def while_first(d, costs):
+            self.change_round_title()        # after the first build read round.json, before the second starts
+            return real_transcripts(d, costs)
+        for where, patch in (('the second build', mock.patch.object(H.subprocess, 'run', while_second)),
+                             ('the first build', mock.patch.object(H, 'cost_auto_transcripts', while_first))):
+            with self.subTest(where):
+                self.assertEqual(run('build', self.dir)[0], 0)
+                with patch:
+                    code, out = run('build', self.dir)
+                self.assertEqual(code, 1, out)
+                self.assertIn('the folder changed while it was building (round.json)', out)
+                self.assertIn('build again', out)
+                self.assertNotIn('do not publish', out, 'a build that depends on its folder alone is not blamed')
+                self.assertNotIn('publish.json', self.outputs())
+
     def test_the_second_build_keeps_the_first_ones_clock(self):
         import datetime as dt
         import types
