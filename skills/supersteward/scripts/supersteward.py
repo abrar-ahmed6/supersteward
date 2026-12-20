@@ -1692,6 +1692,7 @@ def build(d, quiet=False, secrets=None):
     shows = {x['id']: m for x in keep_work([x for x in work.get('items') or [] if isinstance(x, dict) and x.get('id')])
              for m in [work_media(d, x, cfg, p)] if m}
     p.stop_if_any()
+    read_saved(os.path.join(d, 'rounds', f'{rnd["id"]}-answered.json'))     # damaged: stop before anything is written
     started = cost_auto_start(d, rnd, costs)
     if started:
         print(started)
@@ -1879,14 +1880,73 @@ def cmd_published(a):
                 print(f'Time and cost: {plan.get("round")} published at {r["published"]}.')
 
 
-def json_values(text):
+class Fields(dict):
+    """A JSON object read strictly: twice names the first field it held twice, else None (strict_decoder)."""
+    twice = None
+
+
+class BadNumber:
+    """A number in JSON that no page could have written: NaN, an infinity (or one too large to be finite), or a whole
+    number past those JavaScript keeps exactly. Kept as itself, so it is never read as a number."""
+    def __init__(self, text):
+        self.text = text
+
+
+JS_SAFE = 2 ** 53 - 1              # the largest whole number a page's JSON keeps exactly
+MS_MAX = 253402300799999           # the last millisecond of the year 9999: no page's clock says later
+
+
+def _fields(pairs):
+    out = Fields()
+    for k, v in pairs:
+        if k in out and out.twice is None:
+            out.twice = k
+        out[k] = v
+    return out
+
+
+def _whole(text):
+    return int(text) if len(text.lstrip('-')) <= 16 and abs(int(text)) <= JS_SAFE else BadNumber(text)
+
+
+def _real(text):
+    v = float(text)
+    return v if math.isfinite(v) else BadNumber(text)
+
+
+def strict_decoder():
+    """A JSON reader that takes no value on trust: a field written twice and a number no page could write are kept as
+    they are, for damage() to name, never settled by keeping the last value or reading NaN as a number."""
+    return json.JSONDecoder(object_pairs_hook=_fields, parse_constant=BadNumber, parse_int=_whole, parse_float=_real)
+
+
+def damage(value):
+    """Why a value read with strict_decoder is damaged, or '': the first field written twice, or a number no page could
+    have written."""
+    if isinstance(value, BadNumber):
+        return 'it holds a number that no page could have written'
+    if isinstance(value, dict):
+        if getattr(value, 'twice', None) is not None:
+            return f'its field "{one_line(value.twice)}" is written twice'
+        value = value.values()
+    if isinstance(value, (list, type({}.values()))):
+        for v in value:
+            why = damage(v)
+            if why:
+                return why
+    return ''
+
+
+def json_values(text, strict=False):
     """Every JSON value in a saved tool result: the whole text, or each value that starts a line (JSON lines, a
-    pretty-printed list after a line of words, a summary line before the documents)."""
+    pretty-printed list after a line of words, a summary line before the documents). strict: read with
+    strict_decoder, so damage() can name what is wrong in each."""
+    dec = strict_decoder() if strict else json.JSONDecoder()
     try:
-        return [json.loads(text)]
+        return [dec.decode(text)]
     except json.JSONDecodeError:
         pass
-    dec, out, pos = json.JSONDecoder(), [], 0
+    out, pos = [], 0
     for m in re.finditer(r'(?m)^[ \t]*([\[{])', text):
         if m.start(1) < pos:
             continue
@@ -1940,6 +2000,19 @@ def cmd_stale(a):
 
 ENTRY_KINDS = ('answer', 'note', 'later', 'withdrawn')
 RECORD_KINDS = ('send', 'try', 'ok', 'drop')
+# The fields a v3 record of each kind holds, as the page writes them (references/answers.md): one it doesn't know makes
+# the record damaged, never quietly passed over. Drafts, edits and older builds' records aren't held to these.
+V3_FIELDS = {'send': {'kind', 'v', 'round', 'id', 'to', 'n', 'by', 'at', 'total', 'parts', 'entries'},
+             'try': {'kind', 'v', 'round', 'send', 'part', 'by', 'at', 'state', 'code'},
+             'ok': {'kind', 'v', 'round', 'send', 'part', 'by', 'at', 'thread', 'comment', 'reviewer'},
+             'drop': {'kind', 'v', 'round', 'send', 'by', 'at'},
+             'part': {'text', 'cards'},
+             'entry': {'kind', 'rev', 'hash', 'sig', 'supersedes', 'resolves', 'state', 'card', 'markup', 'was'},
+             'state': {'picks', 'verdict', 'note', 'notes', 'useNote', 'kept'},
+             'card': {'sig', 'title', 'line', 'mode', 'pick', 'work', 'options', 'choices', 'evidence', 'reversible', 'action'},
+             'option': {'id', 'label', 'type', 'text', 'src', 'hash'},
+             'choice': {'id', 'label'},
+             'was': {'sub', 'kind', 'state', 'card'}}
 V2_STATUS = ('pending', 'posted', 'dropped')          # send records of an earlier 0.6 build (v2): still read
 R1_STATUS = ('sending', 'sent', 'cut', 'failed')      # send records of the first 0.6 build: read as an older page's sends
 REPLIES = ('open', 'replied', 'resolved')
@@ -1957,15 +2030,17 @@ def isint(v):
 
 def db_docs(path):
     """Documents from a saved db_query result: its JSON lines ({id, data, version}), a list, {docs|documents|results: [...]},
-    or flat documents with their fields beside the id. Gives ([(id, fields, flat)], whether the file held anything). A flat
-    document can't tell its own updatedAt from the db's, so it is marked: an older page's sentAt can't be trusted on it."""
+    or flat documents with their fields beside the id. Gives ([(id, fields, flat, damage)], whether the file held
+    anything). A flat document can't tell its own updatedAt from the db's, so it is marked: an older page's sentAt can't
+    be trusted on it. damage says why the document, as the file holds it, can't be read as written (a field written
+    twice, a number no page could write), or is ''."""
     try:
         with open(path, encoding='utf-8') as f:
             text = f.read()
     except (OSError, UnicodeDecodeError) as e:
         die(f'could not read {path}: {getattr(e, "strerror", None) or "it is not UTF-8 text"}. Nothing was changed.')
     found = []
-    for value in json_values(text):
+    for value in json_values(text, strict=True):
         if isinstance(value, dict):
             inner = next((value[k] for k in ('docs', 'documents', 'results', 'items') if isinstance(value.get(k), list)), None)
             found.extend(inner if inner is not None else [value])
@@ -1977,7 +2052,7 @@ def db_docs(path):
             continue
         flat = not isinstance(x.get('data'), dict)
         data = {k: v for k, v in x.items() if k not in ('id', 'version', 'updatedAt', 'path')} if flat else x['data']
-        docs.append((x['id'], data, flat))
+        docs.append((x['id'], data, flat, damage(x)))
     return docs, bool(text.strip())
 
 
@@ -2382,6 +2457,37 @@ def read_entry(e, v, sub='', published=None):
     return out
 
 
+def v3_problem(data, kind, flat=False):
+    """Why a v3 record of this kind can't be what a page wrote, or '': a field its kind doesn't have (in it, its parts,
+    its answers, their state, card and what they replaced; a flat copy's own fields sit beside the db's, so only what is
+    inside them is held to this), or a time (at) or place among the sends (n) no page could write."""
+    def unknown(x, what):
+        return next((k for k in x if k not in V3_FIELDS[what]), None) if isinstance(x, dict) else None
+
+    def in_card(c):
+        if not isinstance(c, dict):
+            return None
+        return unknown(c, 'card') or next((k for key, what in (('options', 'option'), ('choices', 'choice'))
+                                           for o in (c.get(key) if isinstance(c.get(key), list) else [])
+                                           for k in [unknown(o, what)] if k), None)
+    extra = None if flat else unknown(data, kind)
+    if not extra and kind == 'send':
+        parts = data.get('parts') if isinstance(data.get('parts'), list) else []
+        entries = data.get('entries') if isinstance(data.get('entries'), dict) else {}
+        extra = next((k for p in parts for k in [unknown(p, 'part')] if k), None) or next(
+            (k for e in entries.values() if isinstance(e, dict)
+             for k in [unknown(e, 'entry') or unknown(e.get('state'), 'state') or in_card(e.get('card'))
+                       or unknown(e.get('was'), 'was') or (unknown(e['was'].get('state'), 'state') or in_card(e['was'].get('card'))
+                                                           if isinstance(e.get('was'), dict) else None)] if k), None)
+    if extra is not None:
+        return f'it holds a field this version does not know ({one_line(extra)})'
+    if 'at' in data and not (isint(data['at']) and 0 < data['at'] <= MS_MAX):
+        return 'its time (at) is not a whole number of milliseconds'
+    if 'n' in data and not (isint(data['n']) and data['n'] >= 1):
+        return 'its place among the sends (n) is not a whole number from 1'
+    return ''
+
+
 def record_name(name, rid, kind):
     """What a record's name says: (send id, part, visit), or None when it is not the name of a record of that kind."""
     prefix = f'{rid}--send.'
@@ -2520,10 +2626,13 @@ def read_first_build(data, sub):
             'waiting': sorted(set(cards) - done)}, ''
 
 
-def mark_problem(kind, data, rid, sub, i, visit):
+def mark_problem(kind, data, rid, sub, i, visit, flat=False):
     """Why an attempt, a confirmation or a drop doesn't add up, or ''."""
     if data.get('v') != 3:
         return 'it is not a record this version reads (v3)'
+    why = v3_problem(data, kind, flat)
+    if why:
+        return why
     if data.get('round') != rid:
         return 'it names no round'
     if data.get('send') != sub:
@@ -2555,10 +2664,15 @@ def mark_problem(kind, data, rid, sub, i, visit):
 def read_records(docs, rid, cards=(), published=None):
     """This round's records in a copy of the db, each checked: the drafts by card; each send, with what its attempts,
     confirmations and drops say of every part; older pages' sends; and every record that doesn't add up, with why. The
-    page's lease, and records of a kind this version doesn't know, are left alone."""
-    out = {'drafts': {}, 'edits': {}, 'sends': {}, 'older': {}, 'rejected': [], 'mine': 0}
+    page's lease, and records of a kind this version doesn't know, are left alone. A record that is damaged (a field
+    written twice, a number no page could write: db_docs), or whose id the copy holds with two different bodies, is
+    never read for any of its values; a damaged save of a draft keeps that draft from the chat (damaged)."""
+    out = {'drafts': {}, 'edits': {}, 'sends': {}, 'older': {}, 'rejected': [], 'mine': 0, 'damaged': set()}
     sends, known, marks = {}, set(), {'try': {}, 'ok': {}, 'drop': {}}
-    for name, data, flat in docs:
+    bodies, done = {}, set()
+    for name, data, flat, *_ in docs:
+        bodies.setdefault(name, set()).add(json.dumps([data, flat], sort_keys=True, default=lambda v: f'\0{v.text}'))
+    for name, data, flat, *bad in docs:
         kind = data.get('kind')
         # Whose record it is: the round it says, with that round's exact name before its own. A round's id may hold "--",
         # so "r--4--x" is r's card "4--x" or r--4's card "x": the record says which, else only a card r has counts.
@@ -2570,6 +2684,17 @@ def read_records(docs, rid, cards=(), published=None):
         if named and dround is None and '--' in rest.split('.')[0].replace('--send', '') and rest not in cards and not rest.startswith(('send.', 'lease.')):
             continue                                   # a longer round id's, as far as anyone can tell
         out['mine'] += 1
+        reads = kind in ('edit', *RECORD_KINDS) or kind is None and ('picks' in data or 'note' in data or 'notes' in data)
+        if reads and not name.endswith('--lease.send'):
+            if name in done:
+                continue                               # the same record twice in the copy is one record
+            done.add(name)
+            why = (bad[0] if bad else '') or (len(bodies[name]) > 1 and 'the copy holds two different records under this id')
+            if why:
+                out['rejected'].append((name, why))
+                if kind == 'edit' and name.startswith(f'{rid}--edit.'):
+                    out['damaged'].add(name[len(rid) + 7:].split('.')[0])
+                continue
         if kind == 'edit':
             edit = read_edit(name, data, rid)
             if edit:
@@ -2599,12 +2724,14 @@ def read_records(docs, rid, cards=(), published=None):
         if kind == 'send':
             sends[got[0]] = (name, data, flat)
         else:
-            marks[kind].setdefault(got[0], []).append((name, data) + got[1:])
+            marks[kind].setdefault(got[0], []).append((name, data) + got[1:] + (flat,))
     v3, v2 = {}, {}
     for sub, (name, data, flat) in sorted(sends.items()):
         v = data.get('v')
         if v == 3 and data.get('round') != rid:
             out['rejected'].append((name, 'it names no round'))
+        elif v == 3 and v3_problem(data, 'send', flat):
+            out['rejected'].append((name, v3_problem(data, 'send', flat)))
         elif v in (2, 3):
             got, why = read_send(data, sub, flat, v, published)
             if why:
@@ -2624,8 +2751,8 @@ def read_records(docs, rid, cards=(), published=None):
     valid = {'try': {}, 'ok': {}, 'drop': {}}
     for kind in ('try', 'ok', 'drop'):
         for sub, items in sorted(marks[kind].items()):
-            for name, data, i, visit in sorted(items, key=lambda x: x[0]):
-                why = mark_problem(kind, data, rid, sub, i, visit)
+            for name, data, i, visit, flat in sorted(items, key=lambda x: x[0]):
+                why = mark_problem(kind, data, rid, sub, i, visit, flat)
                 if not why and sub not in sends and sub not in known:
                     why = "its send record isn't in this copy of the records, so it says nothing"
                 elif not why and sub not in v3 and sub not in v2:
@@ -3103,13 +3230,78 @@ def converted_subs(data):
     return subs
 
 
+def read_saved(path):
+    """rounds/<round>-answered.json as it is on disk: (what it holds, its bytes), or (None, None) when there is none. One
+    that isn't JSON, or is damaged (a field written twice, a number no page could write), stops the command: it holds
+    Claude's replies and the answers accepted in chat, which no db holds, so it is never read in part nor written over."""
+    try:
+        with open(path, 'rb') as f:
+            raw = f.read()
+    except FileNotFoundError:
+        return None, None
+    except OSError as e:
+        die(f'could not read {show(path)}: {e.strerror}. Nothing was changed.')
+    try:
+        data = strict_decoder().decode(raw.decode('utf-8'))
+        why = damage(data)
+    except UnicodeDecodeError:
+        why = 'it is not UTF-8 text'
+    except json.JSONDecodeError as e:
+        why = f'it is not valid JSON (line {e.lineno}: {e.msg})'
+    if why:
+        die(f'{show(path)} is damaged: {why}. It holds your replies and the answers accepted in chat, which the db does not, so '
+            'nothing in it was read and it is left as it is: look at it (or ask the owner) before reading this round again. '
+            'Nothing was changed.')
+    return data, raw
+
+
+def save_round_file(path, data, was):
+    """Writes rounds/<round>-answered.json whole. Where there was none (was is None) it is created only if still absent:
+    a hard link of the finished file, or an exclusive create where the disk has no hard links. Otherwise it is replaced
+    only while it still holds the bytes this run read (was), so what another run saved meanwhile is never written over.
+    Two runs at the very same instant could still both pass that look; each then holds a whole file, never half of one."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    text = json.dumps(data, ensure_ascii=False, indent=1) + '\n'
+    tmp = f'{path}.{os.getpid()}-{os.urandom(3).hex()}.tmp'
+    taken = (f'{show(path)} changed while this ran (another run saved it), so this reading was not saved over it: run this '
+             'again, which reads it as it is now. Nothing was changed.')
+    try:
+        with open(tmp, 'w', encoding='utf-8') as f:
+            f.write(text)
+        if was is None:
+            try:
+                os.link(tmp, path)
+            except FileExistsError:
+                die(taken)
+            except OSError:
+                try:
+                    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+                except FileExistsError:
+                    die(taken)
+                with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                    f.write(text)
+            return
+        try:
+            with open(path, 'rb') as f:
+                now = f.read()
+        except FileNotFoundError:
+            now = None
+        if now != was:
+            die(taken)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
 def load_archive(path):
     """The answers Claude saved for this round: (the file, its sends, Claude's summaries, whether it came from an earlier
-    version). A file from an earlier version is read into this version's shape (converted_subs); its summaries stay only
-    where they still sum up the answer that stands (summaryFor is set again)."""
-    if not os.path.exists(path):
-        return {}, {}, {}, False
-    data = read_json(path, 'the saved answers')
+    version, its bytes as read: None when there was none). A file from an earlier version is read into this version's
+    shape (converted_subs); its summaries stay only where they still sum up the answer that stands (summaryFor is set
+    again). A damaged file stops the command (read_saved)."""
+    data, raw = read_saved(path)
+    if data is None:
+        return {}, {}, {}, False, None
     if not isinstance(data, dict):
         die(f'{show(path)} is not a record of answers; move it aside and run this again. Nothing was changed.')
     ans = data.get('answered') if isinstance(data.get('answered'), dict) else {}
@@ -3119,7 +3311,7 @@ def load_archive(path):
     for cid, x in answers.items():
         if isinstance(x, dict) and isinstance(x.get('summary'), str) and x['summary'].strip():
             summaries[cid] = {'summary': x['summary'], 'summaryFor': x.get('summaryFor') if current else None, 'content': content_key(x)}
-    return data, (archived_subs(data) if current else converted_subs(data)), summaries, not current
+    return data, (archived_subs(data) if current else converted_subs(data)), summaries, not current, raw
 
 
 def draft_news(name, doc, heads, chat=False, pub_sig=None, pub_card=None):
@@ -3218,11 +3410,8 @@ def answer_marks(d, rid, card_ids=None):
     recorded as run, or as failed to run (ran_of). (entries, settled, counts, old, ran): old is True when the file is
     from an earlier version and says nothing here until answered reads it again."""
     counts = {'sent': 0, 'chat': 0}
-    path = os.path.join(d, 'rounds', f'{rid}-answered.json')
-    try:
-        with open(path, encoding='utf-8') as f:
-            data = json.load(f)
-    except (OSError, json.JSONDecodeError):
+    data, _ = read_saved(os.path.join(d, 'rounds', f'{rid}-answered.json'))
+    if data is None:
         return {}, {}, counts, False, {}
     if not (isinstance(data, dict) and isinstance(data.get('answered'), dict) and data['answered'].get('v') == 3):
         return {}, {}, counts, True, {}
@@ -3616,7 +3805,7 @@ def cmd_ran(a):
     path = os.path.join(d, 'rounds', f'{rid}-answered.json')
     if not os.path.exists(path):
         die(f'no answers saved for {rid} yet: read them with supersteward.py answered first. Nothing was changed.')
-    data, subs, _, converted = load_archive(path)
+    data, subs, _, converted, was = load_archive(path)
     if converted:
         die(f'{show(path)} is from an earlier Supersteward: run supersteward.py answered once to update it. Nothing was changed.')
     heads = heads_of(entries_by_card(subs).get(cid, []))
@@ -3648,7 +3837,7 @@ def cmd_ran(a):
         rec['cards'][cid]['ran'] = {'ok': why is None, 'at': int(dt.datetime.now().timestamp() * 1000), 'rev': e['rev'], 'hash': e['hash'],
                                     **({'why': why} if why else {})}
     data['answered']['updatedAt'] = now_iso()
-    write_json(path, data)
+    save_round_file(path, data, was)
     said = 'not run yet (Recorded, not run)' if a.open else 'ran' if why is None else 'didn\'t run'
     print(f'Marked "{cid}" as {said}, for its answer in send {one_line(sub["id"])}. The page shows it once you sync: '
           f'supersteward.py sync {a.dir}, then db_write "progress/now".')
@@ -3686,7 +3875,7 @@ def cmd_answered(a):
             f'after the next publish run supersteward.py published {a.dir} (it keeps each card as published), then run this again. '
             'Nothing was changed.')
     path = os.path.join(d, 'rounds', f'{rid}-answered.json')
-    before, subs, summaries, converted = load_archive(path)
+    before, subs, summaries, converted, was = load_archive(path)
     fresh, added, in_copy = set(), {}, {}
 
     def take(g):
@@ -3772,6 +3961,9 @@ def cmd_answered(a):
                 'again. Nothing was changed.')
     for cid in in_order(set(got['edits']) - set(drafts)):
         news[cid] = ('joining', 'an edit was saved and its draft was not: ask them to open the page, which saves it')
+    for cid in in_order(got['damaged'] & set(drafts)):
+        news[cid] = ('joining', "a save of this draft is damaged (under Not used), so the draft can't be shown to hold all they "
+                                'said: ask them to look at the card on the page and send it')
     waiting_drafts = [] if a.use_drafts else [cid for cid, (k, x) in news.items() if k not in ('same', 'empty', 'older')]
     skipped = [(cid, x) for cid, (k, x) in news.items() if k not in ('new', 'same', 'empty')]
     made = None
@@ -3955,8 +4147,7 @@ def cmd_answered(a):
     wrote = converted or not before or core(out) != core(before)
     if wrote:
         out['answered']['updatedAt'] = now_iso()
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        write_json(path, out)
+        save_round_file(path, out, was)
     write_round_index(d)
 
     print('\n\n'.join(digest))
@@ -5209,6 +5400,7 @@ def cmd_sync(a):
     rnd = {'id': round_id(raw), 'title': str(raw.get('title') or raw.get('round') or round_id(raw))}     # half-written cards don't matter here
     costs, work = load_costs(d, p), load_work(d, p)
     p.stop_if_any('CANNOT SYNC')               # the work's warnings show here too, as in build
+    read_saved(os.path.join(d, 'rounds', f'{rnd["id"]}-answered.json'))     # damaged: stop before anything is written
     started = cost_auto_start(d, rnd, costs)
     if started:
         print(started)

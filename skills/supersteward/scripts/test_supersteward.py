@@ -1799,12 +1799,21 @@ class Strict(Folder):
         self.assertEqual(code, 0, out)
         with open(self.saved_path, encoding='utf-8') as f:
             text = f.read()
+
+        def costs():
+            try:
+                with open(os.path.join(self.dir, 'costs.json'), encoding='utf-8') as f:
+                    return f.read()
+            except FileNotFoundError:
+                return None
+        costs_before = costs()
         for name, bad in (('a field written twice', text.replace('"answers": {', '"answers": {}, "answers": {', 1)),
                           ('a number JSON does not allow', text.replace('"rev": 1', '"rev": NaN', 1)),
                           ('not JSON', text[:-20])):
             with open(self.saved_path, 'w', encoding='utf-8') as f:
                 f.write(bad)
-            for cmd in (('answered', self.dir, '--db', self.db_raw(self.good()), '--no-cost'), ('sync', self.dir)):
+            for cmd in (('answered', self.dir, '--db', self.db_raw(self.good()), '--no-cost'), ('sync', self.dir),
+                        ('build', self.dir), ('ran', self.dir, '--card', 'a')):
                 with self.subTest(name, cmd=cmd[0]):
                     code, out = run(*cmd)
                     self.assertNotEqual(code, 0, out)
@@ -1815,6 +1824,7 @@ class Strict(Folder):
                         self.assertEqual(f.read(), bad, 'the damaged file is left for the owner to look at')
                     self.assertFalse(os.path.exists(os.path.join(self.dir, 'out', 'progress.json')),
                                      'no record for the page that would show the sent answers gone')
+                    self.assertEqual(costs(), costs_before, 'nothing else was written either')
 
     def test_the_saved_round_is_created_only_where_none_is(self):
         real = H.load_archive
