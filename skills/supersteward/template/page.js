@@ -2263,7 +2263,7 @@
   // went only ever grows. What the page knows is kept apart (E20): changed here (Saving…), saved to the db (Draft),
   // posted to Comments (Sent, from the records), and Claude replied (Settled, from Claude's record). Nothing kept on the
   // device is taken as proof that something was saved; a part this device saw Comments take is written from it.
-  const bar = $('#sendbar'), barText = $('#sendbar p'), barMsg = $('#barmsg'), barSay = $('#barsay'), barActs = $('#baracts'), sendBtn = $('#send'), sendLabel = $('#send span'), sendWhy = $('#sendwhy'), whatBtn = $('#what'), whatLabel = $('#what > span'), whatBox = $('#whatgoes');
+  const bar = $('#sendbar'), barText = $('#sendbar p'), barMsg = $('#barmsg'), barSay = $('#barsay'), barActs = $('#baracts'), sendBtn = $('#send'), sendKeys = $('#send kbd'), sendLabel = $('#send span'), sendWhy = $('#sendwhy'), whatBtn = $('#what'), whatLabel = $('#what > span'), whatBox = $('#whatgoes');
   let sending = '', sendPart = 0, sendTotal = 0;   // '' | 'checking' | 'waiting' | 'posting' | 'confirming' | 'dropping': one at a time
   let sendError = '', sendErrorFor = '';   // why the last send didn't go, and the send it was about: in the bar until the next one
   let stopped = null;                // S3: { keys, why }: cards another device changed or sent after Send was pressed
@@ -2708,7 +2708,9 @@
         msg = (rec.done ? head + ' Couldn’t confirm part ' + (rec.k + 1) + ': check' : 'Couldn’t confirm delivery. Check') + ' ' + CHANNEL + (rec.stale && leases ? '.' : ' before trying again.');
         if (rec.stale) label = 'It’s there'; else { label = 'Post it'; acts.push(['bar-there', 'It’s there']); }
       } else if (rec.stale) { msg = head + (moved || (rec.moved ? ' ' + AGENT + ' changed a card in it since.' : ' An answer in it isn’t the one it holds any more.')); label = leftNow(rec).length ? 'Send as it is now' : SEND_TO; if (label !== 'Send as it is now' && why) msg = [head, why].filter(Boolean).join(' '); }
-      else { msg = head + ' ' + (sendErrorFor === rec.sub && sendError ? sendError : 'The rest hasn’t gone yet.'); label = 'Send the rest'; }
+      // Blocked because this page can't send here, the reason takes the place of what else it would say (E16, D2):
+      // advice to send again can't be followed meanwhile.
+      else { msg = head + ' ' + (!avail && leases ? firstSentence(off) : sendErrorFor === rec.sub && sendError ? sendError : 'The rest hasn’t gone yet.'); label = 'Send the rest'; }
       can = label === 'It’s there' ? leases : avail && label !== SEND_TO;
       // Where the bar can't send what's left as it is, it says where not sending it is (D2), in words that follow on and
       // stay short (the review of round 9): after something to do (check, choose), in the same sentence; after a
@@ -2756,6 +2758,9 @@
     if (sending) sendBtn.setAttribute('aria-busy', 'true'); else sendBtn.removeAttribute('aria-busy');
     if (sendLabel.textContent !== label) sendLabel.textContent = label;
     barPrimary = label === 'It’s there' ? 'there' : label === 'Send as it is now' ? 'redo' : label === 'Post it' ? 'post' : 'send';
+    // The shortcut is only for a new send: while one is unfinished, Send acts on it, and only a deliberate press does.
+    const kOn = barPrimary === 'send' && !rec;
+    if (sendKeys && sendKeys.hidden === kOn) { sendKeys.hidden = !kOn; if (kOn) sendBtn.setAttribute('aria-keyshortcuts', 'Control+Enter Meta+Enter'); else sendBtn.removeAttribute('aria-keyshortcuts'); }
     whatBtn.hidden = !(what && show);
     if (what && whatLabel.textContent !== what) whatLabel.textContent = what;
     if (whatBtn.hidden) { if (!whatBox.hidden) closeWhat(); } else renderWhat();
@@ -3196,13 +3201,14 @@
     return rec ? resumeSend(rec, barPrimary === 'post') : sendNew();
   });
   // Ctrl or Cmd+Enter, anywhere in Review (a note included, where a plain Enter stays a new line), is a press of Send
-  // itself: it goes only when Send can, the same way. Send shows the keys where there is a keyboard (page.css), and
-  // names them to screen readers (aria-keyshortcuts).
-  const sendKeys = $('kbd', sendBtn);
+  // itself, for a new send only: it goes only when Send can, the same way. While a send is unfinished (Post it, It's
+  // there, Send the rest, Send as it is now) it does nothing: uncertain delivery never posts again without a deliberate
+  // press (answers.md). Send shows the keys where there is a keyboard (page.css), and names them to screen readers
+  // (aria-keyshortcuts), only while they work (renderBar).
   if (sendKeys) sendKeys.dataset.k = /Mac|iPhone|iPad/.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '') ? '⌘↩' : 'Ctrl ↩';      // drawn by page.css, so Send's own text stays its words
   document.addEventListener('keydown', ev => {
     if (ev.key !== 'Enter' || !(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey || ev.isComposing || ev.defaultPrevented) return;
-    if (bar.hidden || sendBtn.hidden || !$('#viewer').hidden) return;
+    if (bar.hidden || sendBtn.hidden || !$('#viewer').hidden || barPrimary !== 'send' || recovering()) return;
     ev.preventDefault(); sendBtn.click();
   });
 

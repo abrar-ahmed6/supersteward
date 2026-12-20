@@ -892,7 +892,7 @@ details.more{margin:8px 0 0}
   .tabs .pill{border:2px solid Highlight}
   .tile[data-picked] .media,.tile[data-picked] .txt{outline:3px solid Highlight;outline-offset:2px}
   :focus-visible,.dec h2.title:focus-visible{outline-color:CanvasText}
-  .btn:disabled,.send[aria-disabled=true]{color:GrayText;border-color:GrayText}
+  .btn:disabled,.send[aria-disabled=true]:not([aria-busy=true]){color:GrayText;border-color:GrayText}
 }
 @media (prefers-contrast:more){
   :root{--ink-2:light-dark(rgba(0,0,0,.78),rgba(255,255,255,.82));--ink-3:light-dark(rgba(0,0,0,.74),rgba(255,255,255,.78));
