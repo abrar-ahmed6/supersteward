@@ -2485,7 +2485,7 @@ async function check() {
     const h0 = await p.evaluate(() => { window.__linksMark = 1; return history.length; });
     await p.click(`${sel(a)} [data-act="to-work"]`); await p.waitForTimeout(800);
     const h1 = await p.evaluate(() => history.length);
-    const w1 = await p.evaluate(() => { const r = document.querySelector('#view-work .w[data-id="lw"]'), q = r && r.getBoundingClientRect(); return { hash: location.hash, shown: !document.querySelector('#view-work').hidden, focus: document.activeElement?.closest('.w')?.dataset.id || '', inView: !!q && q.top >= 0 && q.top < innerHeight / 2 }; });
+    const w1 = await p.evaluate(() => { const r = document.querySelector('#view-work .w[data-id="lw"]'), q = r && r.getBoundingClientRect(); return { hash: location.hash, shown: !document.querySelector('#view-work').hidden, focus: document.activeElement?.matches('.w-title') ? document.activeElement.closest('.w')?.dataset.id || '' : 'not-title:' + (document.activeElement?.className || document.activeElement?.tagName || ''), inView: !!q && q.top >= 0 && q.top < innerHeight / 2 }; });
     expect(w1.hash === '#work' && w1.shown && w1.focus === 'lw' && w1.inView, at('it takes the reviewer to that row on Work, its title focused (' + JSON.stringify(w1) + ')'));
     await p.goBack(); await p.waitForTimeout(500);
     const back1 = await p.evaluate(h => ({ added: h, hash: location.hash, same: window.__linksMark === 1, review: !document.querySelector('#view-review').hidden }), h1 - h0);
@@ -2501,14 +2501,14 @@ async function check() {
     expect(!ww.length && !(await sideways(p)), at('the links fit at phone width, long titles whole (' + JSON.stringify(ww) + ')'));
     await p.screenshot({ path: join(out, 'v-links-work.png'), fullPage: true });
     await p.click('#view-work .w[data-id="lw"] [data-act="to-card"]'); await p.waitForTimeout(900);
-    const c1 = await p.evaluate(k => { const el = document.getElementById('item-' + k), q = el && el.getBoundingClientRect(); return { hash: location.hash, shown: !document.querySelector('#view-review').hidden, focus: document.activeElement?.closest('.dec')?.dataset.item || '', inView: !!q && q.top >= -1 && q.top < innerHeight / 2 }; }, a.key);
+    const c1 = await p.evaluate(k => { const el = document.getElementById('item-' + k), q = el && el.getBoundingClientRect(); return { hash: location.hash, shown: !document.querySelector('#view-review').hidden, focus: document.activeElement?.matches('.dec-body h2') ? document.activeElement.closest('.dec')?.dataset.item || '' : 'not-title:' + (document.activeElement?.className || document.activeElement?.tagName || ''), inView: !!q && q.top >= -1 && q.top < innerHeight / 2 }; }, a.key);
     expect(c1.hash === '#review' && c1.shown && c1.focus === a.key && c1.inView, at('it takes the reviewer to the card on Review, its title focused (' + JSON.stringify(c1) + ')'));
     await pickIn(p, a, firstOf(a)); await p.waitForTimeout(1200);
     await p.evaluate(() => { location.hash = '#work'; }); await p.waitForTimeout(500);
     const r2 = await toCard();
     expect(r2.lw.length === 1 && /^Answered/.test(r2.lw[0].text) && r2.lw[0].glyph !== 'open', at('once answered, the row says so (' + JSON.stringify(r2.lw) + ')'));
     await p.click('#view-work .w[data-id="lw"] [data-act="to-card"]'); await p.waitForTimeout(900);
-    const c2 = await p.evaluate(k => ({ folded: document.getElementById('item-' + k)?.hasAttribute('data-folded'), focus: document.activeElement?.closest('.dec')?.dataset.item || '' }), a.key);
+    const c2 = await p.evaluate(k => ({ folded: document.getElementById('item-' + k)?.hasAttribute('data-folded'), focus: document.activeElement?.matches('.dec-body h2') ? document.activeElement.closest('.dec')?.dataset.item || '' : 'not-title:' + (document.activeElement?.className || document.activeElement?.tagName || '') }), a.key);
     expect(!c2.folded && c2.focus === a.key, at('a folded card opens when the reviewer comes to it from Work (' + JSON.stringify(c2) + ')'));
     await p.evaluate(r => window.__write('progress', 'now', r), rec([piece('lw', 'working'), piece('lz', 'working')], 1000)); await p.waitForTimeout(700);
     const t2 = await toWork();
@@ -2522,7 +2522,7 @@ async function check() {
     await p.evaluate(() => { location.hash = '#review'; }); await p.waitForTimeout(500);
     const hid = await p.evaluate(() => !document.querySelector('#view-work .w[data-id="gone"]'));
     await p.click(`${sel(b)} [data-act="to-work"]`); await p.waitForTimeout(900);
-    const w3 = await p.evaluate(() => ({ hash: location.hash, focus: document.activeElement?.closest('.w')?.dataset.id || '' }));
+    const w3 = await p.evaluate(() => ({ hash: location.hash, focus: document.activeElement?.matches('.w-title') ? document.activeElement.closest('.w')?.dataset.id || '' : 'not-title:' + (document.activeElement?.className || document.activeElement?.tagName || '') }));
     expect(hid && w3.hash === '#work' && w3.focus === 'gone', at('a card’s link reaches finished work folded out of sight, its title focused (' + JSON.stringify({ hid, ...w3 }) + ')'));
     await p.setViewportSize({ width: 320, height: 800 }); await p.waitForTimeout(300);
     const w320 = await whole('work');
