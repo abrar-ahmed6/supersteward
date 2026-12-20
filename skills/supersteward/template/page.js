@@ -3507,8 +3507,9 @@
     : ic(icon) + '<div class="w-c"><p class="w-lbl">' + label + '</p><div class="md">' + html + '</div></div>') + '</div>';
   // Lines added and removed: two columns of tabular figures, each right-aligned; a zero is grey.
   // Heard in words after what leads them ("3 files, 148 lines added, 22 removed"); a count not known is said so.
-  const addDel = (a, d) => '<span class="add' + (a ? '' : ' z') + '"><span aria-hidden="true">+' + (a ?? '·') + '</span><span class="vh">, ' + (a ?? 'not known how many') + (a === 1 ? ' line' : ' lines') + ' added</span></span>'
-    + '<span class="del' + (d ? '' : ' z') + '"><span aria-hidden="true">−' + (d ?? '·') + '</span><span class="vh">, ' + (d ?? 'not known how many') + ' removed</span></span>';
+  // The words come first in each, so the figure's own right edge stays the column's.
+  const addDel = (a, d) => '<span class="add' + (a ? '' : ' z') + '"><span class="vh">, ' + (a ?? 'not known how many') + (a === 1 ? ' line' : ' lines') + ' added</span><span aria-hidden="true">+' + (a ?? '·') + '</span></span>'
+    + '<span class="del' + (d ? '' : ' z') + '"><span class="vh">, ' + (d ?? 'not known how many') + ' removed</span><span aria-hidden="true">−' + (d ?? '·') + '</span></span>';
   // How a changed file changed: its letter in its own column (as code review tools show it), its word heard and on hover;
   // a renamed file says where it came from. Data from before statuses were read has none, unless git called it gone.
   const FILE_KINDS = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R' };
