@@ -8181,6 +8181,88 @@ async function check() {
     await p.locator('#view-work .w[data-id="c3"]').screenshot({ path: join(out, 'r10-words-c3-1280.png') }).catch(() => {});
     await p.locator('#view-work .w[data-id="c5"]').screenshot({ path: join(out, 'r10-words-c5-1280.png') }).catch(() => {});
   });
+  // A card's words get Work's treatment (the owner, on round 10: "give it the same treatment you gave to work's summary
+  // sections"): a run-on paragraph shows its first sentence as the lead, in full ink, then a short row for each sentence
+  // after it, in the quieter ink, a dot on each row's first line; each paragraph on its own, so a source line under it
+  // stays a line. Two short sentences stay one line; a list, a quote and What I heard keep their layout; numbered steps
+  // become a numbered list; e.g., decimals, versions and code stay whole. Light and Dark, at 1280, 390 and 320 px.
+  if (runFlow('card-words')) {
+    flowsRun.push('card-words');
+    const at = what => 'card-words: ' + what;
+    const T = {
+      run: 'The note box is no longer a pill: it has the same **12** corner as the option rows. The microphone sits **4** in, with an **8** corner. Send sits 8 in from the bar’s 16 corner the same way. The whole page now uses one scale, **6, 8, 12, 16**.',
+      short: 'Pick every colour that works in Light. Dark hasn’t been checked.',
+      paras: 'Show how much of a round’s tokens went on Claude’s hidden thinking, apart from what it wrote. First I’d check that the records give this separately; if they don’t, I’ll tell you rather than guess.\n\nFrom: a note on model APIs.',
+      keep: 'Use e.g. the 1.5 s fade on `a.b. Next` here. Version 0.7.1 ships the fix. Then the U.K. team checks it on a phone.',
+      steps: 'To try it: 1. Open a film. 2. Tap ¼×. 3. Watch the card settle.',
+      list: '- Every label starts with a capital. File names stay as written. Links too.\n- The rail is gone.',
+      quote: '> You said the fold is too quick. It should settle first. Then the next card comes.',
+    };
+    const plain = cards.filter(c => c.key !== 'heard' && !/^From your/.test(c.line || '')), heard = cards.find(c => /\n- \[(?:done|kept|later|answer|ask)\]/.test(c.line || ''));
+    const keys = Object.keys(T), base0 = plain[0];
+    if (!base0) skipped.add('a card for the card-words flow');
+    else {
+      const mine = keys.map((k, i) => ({ ...(plain[i] || base0), key: 'cw-' + k, id: 'cw-' + k, title: 'Words ' + k, line: T[k] }));
+      const data = { ...DATA, cards: [...mine, ...(heard ? [heard] : [])] };
+      const want = {
+        run: { lead: 'The note box is no longer a pill: it has the same 12 corner as the option rows.', rows: ['The microphone sits 4 in, with an 8 corner.', 'Send sits 8 in from the bar’s 16 corner the same way.', 'The whole page now uses one scale, 6, 8, 12, 16.'], ps: [], ol: false },
+        short: { lead: null, rows: [], ps: [T.short], ol: false },
+        paras: { lead: 'Show how much of a round’s tokens went on Claude’s hidden thinking, apart from what it wrote.', rows: ['First I’d check that the records give this separately; if they don’t, I’ll tell you rather than guess.'], ps: ['From: a note on model APIs.'], ol: false },
+        keep: { lead: 'Use e.g. the 1.5 s fade on a.b. Next here.', rows: ['Version 0.7.1 ships the fix.', 'Then the U.K. team checks it on a phone.'], ps: [], ol: false, code: 'a.b. Next' },
+        steps: { lead: 'To try it:', rows: ['Open a film.', 'Tap ¼×.', 'Watch the card settle.'], ps: [], ol: true },
+        list: { lead: null, rows: [], ps: [], ol: false, ul: 2 },
+        quote: { lead: null, rows: [], ps: [], ol: false, bq: 'You said the fold is too quick. It should settle first. Then the next card comes.' },
+      };
+      for (const [width, height, colorScheme] of [[1280, 900, 'light'], [1280, 900, 'dark'], [390, 844, 'light'], [390, 844, 'dark'], [320, 700, 'light'], [320, 700, 'dark']]) {
+        const phone = width < 700, tag = width + ' px ' + colorScheme;
+        page = withData(data).replace('<head>', '<head>' + stub('all', false, FRESH_SEED));
+        const ctx = await browser.newContext({ viewport: { width, height }, colorScheme, deviceScaleFactor: 2, hasTouch: phone, isMobile: phone });
+        const p = await ctx.newPage(); p.setDefaultTimeout(8000);
+        p.on('pageerror', e => problems.push(at(tag + ': page error: ' + e.message)));
+        try {
+          await p.goto(base + '/?cw=' + Math.random() + '#review'); await p.waitForTimeout(1200);
+          const got = await p.evaluate(() => {
+            const t = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : null);
+            const probe = document.createElement('i'); document.body.append(probe);
+            const col = v => { probe.style.color = 'var(' + v + ')'; return getComputedStyle(probe).color; };
+            const rgba = s => { const m = (s.match(/[\d.]+/g) || []).map(Number); return m.length === 3 ? [...m, 1] : m; };
+            const over = (c, bg) => [0, 1, 2].map(i => c[i] * c[3] + bg[i] * (1 - c[3]));
+            const lum = c => c.map(x => x / 255).map(x => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((s, x, i) => s + x * [0.2126, 0.7152, 0.0722][i], 0);
+            const ratio = (a, b) => { const A = lum(a), B = lum(b); return +((Math.max(A, B) + 0.05) / (Math.min(A, B) + 0.05)).toFixed(2); };
+            const pageBg = over(rgba(col('--page')), [255, 255, 255]), ink = col('--ink');
+            const out = { ink, cards: {}, wide: document.documentElement.scrollWidth > innerWidth + 1 };
+            for (const dec of document.querySelectorAll('#view-review > .dec')) {
+              const md = dec.querySelector('.line.md'); if (!md) continue;
+              const li = md.querySelector(':scope > .w-pts > li'), dot = li && getComputedStyle(li, '::before'), lh = li && parseFloat(getComputedStyle(li).lineHeight);
+              out.cards[dec.id.replace(/^item-/, '')] = {
+                lead: t(md.querySelector(':scope > p.w-lead')), leadFirst: !!md.querySelector(':scope > p.w-lead:first-child'),
+                rows: [...md.querySelectorAll(':scope > .w-pts > li')].map(t), ps: [...md.querySelectorAll(':scope > p:not(.w-lead)')].map(t),
+                ol: !!md.querySelector(':scope > ol.w-pts'), ul: md.querySelectorAll(':scope > ul:not(.w-pts):not(.heard):not(.h-sum) > li').length, bq: t(md.querySelector(':scope > blockquote')),
+                heard: !!md.querySelector(':scope > ul.heard'), code: t(md.querySelector('code')),
+                leadInk: md.querySelector(':scope > p.w-lead') ? getComputedStyle(md.querySelector(':scope > p.w-lead')).color : null,
+                rowContrast: li ? ratio(over(rgba(getComputedStyle(li).color), pageBg), pageBg) : null,
+                dot: li && md.querySelector(':scope > ul.w-pts') ? Math.round(Math.abs(parseFloat(dot.top) + parseFloat(dot.height) / 2 - lh / 2) * 10) / 10 : null,
+                over: md.scrollWidth > md.clientWidth + 1,
+              };
+            }
+            probe.remove();
+            return out;
+          });
+          const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+          const bad = Object.entries(want).map(([k, x]) => { const g = got.cards['cw-' + k]; if (!g) return k + ': not shown'; const ks = Object.keys(x).filter(f => !same(g[f], x[f])); return ks.length ? k + ': ' + ks.map(f => f + ' ' + JSON.stringify(g[f]) + ' (want ' + JSON.stringify(x[f]) + ')').join(', ') : ''; }).filter(Boolean);
+          expect(!bad.length, at(tag + ': a run-on paragraph is its first sentence then a row per sentence, each paragraph on its own; short words, a list, a quote, steps, e.g., decimals, versions and code stay as written (' + keys.length + ' cards)' + (bad.length ? ': ' + bad.join(' | ') : '')));
+          const split = Object.entries(got.cards).filter(([, g]) => g.rows.length && !g.ol);
+          const looks = split.filter(([, g]) => !(g.leadFirst && g.leadInk === got.ink && g.rowContrast >= 4.5 && g.dot !== null && g.dot <= 1.5 && !g.over));
+          expect(split.length >= 3 && !looks.length, at(tag + ': the lead is first, in full ink; the rows are readable (4.5:1 or more), each dot on its row’s first line, nothing sideways (' + split.map(([k, g]) => k + ' ' + g.rowContrast + ':1 dot ' + g.dot).join(', ') + ')' + (looks.length ? ': ' + JSON.stringify(Object.fromEntries(looks)) : '')));
+          expect(!got.wide, at(tag + ': the page has no sideways scroll'));
+          if (heard) expect(!!got.cards[heard.key] && got.cards[heard.key].heard && !got.cards[heard.key].rows.length, at(tag + ': What I heard keeps its own rows'));
+          await p.locator('#item-cw-run').screenshot({ path: join(out, `card-words-run-${width}-${colorScheme}.png`) }).catch(() => {});
+          await p.locator('#item-cw-paras').screenshot({ path: join(out, `card-words-paras-${width}-${colorScheme}.png`) }).catch(() => {});
+        } catch (e) { problems.push(at(tag + ': stopped part-way: ' + String(e && e.message || e).split('\n')[0])); }
+        await ctx.close().catch(() => {});
+      }
+    }
+  }
   // A link in What goes goes to its card (the rail's checks, moved here when the rail went, round 10's review): the
   // card's top lands near the top with focus on its title; a click with Cmd or Ctrl goes there too; a second click on
   // the card already in place, and the reviewer's own scroll after it (by the wheel or the scrollbar), stay put.
