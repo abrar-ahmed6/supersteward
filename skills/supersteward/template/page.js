@@ -426,10 +426,15 @@
   const sentWhen = ms => { const d = new Date(ms); return d.toDateString() === new Date().toDateString() ? hm(d) : day(ms) + ', ' + hm(d); };
   const exact = ms => new Date(ms).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
   const exactShown = new Set();
+  // How long ago is shown short and heard in full words ("3m ago" is "3 minutes ago"): a time you can tap is named in
+  // words, and turned in place it is named by what it then shows.
+  const UNIT = { s: 'second', m: 'minute', h: 'hour', d: 'day' };
+  const agoWords = t => t.replace(/\b(\d+)([smhd]) ago\b/g, (_, n, u) => plural(+n, UNIT[u]) + ' ago');
   const stamp = (ms, lead, rel, place, hid) => {
-    const key = place ? place + '@' + ms : '', on = !!key && exactShown.has(key), ex = exact(ms);
-    const t = '<time datetime="' + new Date(ms).toISOString() + '" title="' + esc(ex) + '">' + esc(lead + (on ? ex : rel)) + '</time>';
-    return key ? '<button type="button" class="tm" data-act="exact" data-tm="' + esc(key) + '" data-rel="' + esc(lead + rel) + '" data-ex="' + esc(lead + ex) + '"' + (on ? ' data-on' : '') + '>'
+    const key = place ? place + '@' + ms : '', on = !!key && exactShown.has(key), ex = exact(ms), text = lead + (on ? ex : rel);
+    const t = '<time datetime="' + new Date(ms).toISOString() + '" title="' + esc(ex) + '">' + (key || agoWords(text) === text ? esc(text) : spoken(text, agoWords(text))) + '</time>';
+    return key ? '<button type="button" class="tm" data-act="exact" data-tm="' + esc(key) + '" data-rel="' + esc(lead + rel) + '" data-ex="' + esc(lead + ex) + '"' + (on ? ' data-on' : '')
+      + (agoWords(text) !== text ? ' aria-label="' + esc((hid || '') + agoWords(text)) + '"' : '') + '>'
       + (hid ? '<span class="vh">' + esc(hid) + '</span>' : '') + t + '</button>' : t;
   };
   // A row whose value is a time that says its own word ("Ran Dec 4, 8:10 PM") hides the row's word from screen readers,
@@ -443,8 +448,11 @@
   };
   const toggleExact = b => {
     const key = b.dataset.tm, on = !exactShown.has(key); if (on) exactShown.add(key); else exactShown.delete(key);
-    $$('[data-act="exact"][data-tm="' + CSS.escape(key) + '"]').forEach(x => { const t = $('time', x); if (t) t.textContent = on ? x.dataset.ex : x.dataset.rel; x.toggleAttribute('data-on', on); });
-    say(on ? b.dataset.ex : b.dataset.rel);      // the button's own words changed under the focus: said, not left silent
+    $$('[data-act="exact"][data-tm="' + CSS.escape(key) + '"]').forEach(x => {
+      const t = $('time', x), now = on ? x.dataset.ex : x.dataset.rel; if (t) t.textContent = now; x.toggleAttribute('data-on', on);
+      if (agoWords(now) !== now) x.setAttribute('aria-label', ($('.vh', x)?.textContent || '') + agoWords(now)); else x.removeAttribute('aria-label');
+    });
+    say(agoWords(on ? b.dataset.ex : b.dataset.rel));      // the button's own words changed under the focus: said, not left silent
   };
   // Drawn again in place: what had the keyboard's focus keeps it, found by its time's place, else its action and order.
   const paint = (el, html) => {
@@ -3611,7 +3619,9 @@
       lines.push(esc(head + (facts.length ? ': ' + facts.join(', ') : '')));
       tone = !ok ? 'bad' : stale ? 'warn' : 'good';
     } else if (ev) lines.push('Not checked');
-    if (ev) { lines.push(esc(ev[1]) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : '')); if (tone !== 'bad') tone = ev[2] === 'good' && (tone === 'good' || lines[0] === 'Not checked') ? 'good' : 'warn'; }
+    // Green only when the checks passed and the evidence holds too: evidence with no checks run is Not checked, amber,
+    // as the row's chip and glyph say.
+    if (ev) { lines.push(esc(ev[1]) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : '')); if (tone !== 'bad') tone = ev[2] === 'good' && tone === 'good' ? 'good' : 'warn'; }
     if (!lines.length) lines.push(esc('Nothing checked or verified yet: the summary is ' + AGENT + '’s own account.'));
     return '<div class="w-row w-proof" data-tone="' + tone + '">' + ic('shield') + '<div class="w-c"><p class="w-lbl">What was checked</p><div class="md">'
       + (lines.length > 1 ? '<ul class="w-pts">' + lines.map(l => '<li>' + l + '</li>').join('') + '</ul>' : '<p>' + lines[0] + '</p>') + '</div></div></div>';
@@ -3710,10 +3720,10 @@
         + files.map(f => '<li>' + (kinds ? fileKind(f) : '') + '<span class="p">' + (https(f.url) ? '<a href="' + esc(f.url) + '" target="_blank" rel="noopener">' + pathHtml(f.path) + ICON.out + '</a>' : pathHtml(f.path)) + '</span>'
           + '<span class="n">' + addDel(num(f.added), num(f.removed)) + '</span></li>').join('')
         + ((num(ch.files) || 0) > files.length ? '<li class="more">' + plural(ch.files - files.length, 'more file') + '</li>' : '') + '</ul></details>' : '');
-    // The record behind the row, one tap away at the end of Details (a row with nothing behind it has none): the piece
-    // exactly as the page holds it, wrapped to the screen, with Copy.
+    // The record behind the row, last in Details (a row with nothing behind it has none): the piece exactly as the page
+    // holds it, wrapped to the screen, in a box that takes the keyboard to scroll, with Copy.
     const raw = inner ? '<details class="raw" data-id="' + esc(x.id) + '"' + (openRaw.has(x.id) ? ' open' : '') + '><summary>' + ic('code') + '<span>Raw record' + whose('for ' + title) + '</span>' + ICON.chev + '</summary>'
-      + '<div class="raw-body"><pre><code>' + esc(JSON.stringify(x, null, 2)) + '</code></pre><button type="button" class="btn ghost small" data-act="copy-raw" aria-label="' + esc('Copy the raw record of ' + title) + '">Copy</button></div></details>' : '';
+      + '<div class="raw-body"><pre tabindex="0" role="region" aria-label="' + esc('Raw record for ' + title) + '"><code>' + esc(JSON.stringify(x, null, 2)) + '</code></pre><button type="button" class="btn ghost small" data-act="copy-raw" aria-label="' + esc('Copy the raw record of ' + title) + '">Copy</button></div></details>' : '';
     const chipRow = chips.filter(Boolean);
     const body = (x.summary ? wRow('w-sum', 'file', 'Summary', points(x.summary)) : '') + proofRow(x, ck, stale) + (x.status === 'dropped' && x.reason ? wRow('w-note', 'x', 'Why it stopped', points(x.reason), 'neutral') : '')
       + (x.note ? wRow('w-note', 'note', 'Where it stands', points(x.note), GROUP_TONE[x.status] || 'neutral') : '') + (x.next ? wRow('w-next', 'next', 'Next', md(capital(x.next))) : '');
@@ -3746,17 +3756,20 @@
     // Each title counted, so rows that share one are told apart in the order they're drawn.
     const ref = { usualTok: median(toks), usualMin: median(mins), titles: new Map(), nth: new Map(), kids: new Map(), byTime };
     items.forEach(x => ref.titles.set(x.title, (ref.titles.get(x.title) || 0) + 1));
-    // Helpers sit under the piece that started them, one level deep. One still at work under finished work, or whose
-    // parent isn't in the record (or is a helper itself), stands on its own in its group.
+    // Helpers sit under the piece that started them, one level deep. One not yet finished sits only under a parent in
+    // the same state, so Work stays grouped by what each piece needs and every group counts what the header counts: one
+    // that is stuck or needs you under a piece at work, one at work under finished work or a piece being checked, or one
+    // whose parent isn't in the record (or is a helper itself), stands on its own in its group.
     const byId = new Map(items.map(x => [x.id, x])), going = x => x.status !== 'done' && x.status !== 'dropped';
     const helperOf = x => (typeof x.parent === 'string' && x.parent !== x.id ? byId.get(x.parent) : null);
-    const parentOf = x => { const q = helperOf(x); return q && !helperOf(q) && !(going(x) && !going(q)) ? q : null; };
+    const parentOf = x => { const q = helperOf(x); return q && !helperOf(q) && !(going(x) && x.status !== q.status) ? q : null; };
     items.forEach(x => { const q = parentOf(x); if (q) ref.kids.set(q.id, [...(ref.kids.get(q.id) || []), x]); });
     const tops = items.filter(x => !parentOf(x));
     let html = '';
+    // A group counts every piece in its state, its helpers under a parent in that state too, as the header and the tab do.
     for (const k of GROUPS) {
-      const list = tops.filter(x => x.status === k).sort(byTime);
-      if (list.length) html += '<section class="group" data-group="' + k + '"><h2>' + gl(k) + '<span class="st-lbl" data-tone="' + GROUP_TONE[k] + '">' + esc(STATUS[k]) + '</span> <span class="n">' + list.length + '</span></h2><ol class="rows">' + list.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
+      const list = tops.filter(x => x.status === k).sort(byTime), n = items.filter(x => x.status === k).length;
+      if (list.length) html += '<section class="group" data-group="' + k + '"><h2>' + gl(k) + '<span class="st-lbl" data-tone="' + GROUP_TONE[k] + '">' + esc(STATUS[k]) + '</span> <span class="n">' + n + '</span></h2><ol class="rows">' + list.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
     }
     // Done: the last week's work in full; older work folds to one row each (the first few shown), in the same order.
     const done = tops.filter(x => x.status === 'done').sort(byTime);

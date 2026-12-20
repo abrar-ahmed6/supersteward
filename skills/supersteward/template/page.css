@@ -682,7 +682,7 @@ details.more{margin:8px 0 0}
 .w-roll[data-tone] > .i{color:var(--tone-mark)}
 .w-roll > span{min-width:0}
 .w-kids{margin:12px 0 0;border-top:1px solid var(--line-soft)}
-@media (forced-colors:active){.w-prog .bar{border:1px solid CanvasText}.w-prog :is(.fill,.fail){forced-color-adjust:none;background:CanvasText}}
+@media (forced-colors:active){.w-prog .bar{border:1px solid CanvasText}.w-prog :is(.fill,.fail){forced-color-adjust:none;background:CanvasText}.w-prog .fail{background:repeating-linear-gradient(135deg,CanvasText 0 2px,Canvas 2px 4px)}}
 /* A task's own words as rows (the owner, round 4): its icon on the gutter, a small label, then Claude's words. Where it
    stands has its emphasis (the owner, round 5), its words in the ink at 500; its icon is a solid seal in its status's
    colour, the icon in the page's colour, and no rule (round 6: the rule and the icon as one element). Next is not an

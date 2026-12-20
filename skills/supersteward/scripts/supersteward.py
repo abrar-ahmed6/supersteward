@@ -4780,8 +4780,15 @@ def cmd_work(a):
     if a.phase and status not in NOW_STATUS:
         die('--phase says what work in progress or being checked is doing now: give it with --status working or review. '
             'Nothing was changed.')
-    if a.step is not None and not a.phase and not x.get('phase') and a.step.strip():
+    # A step belongs to the phase it will stand under (an empty --phase takes the phase off), and keeps the rule the
+    # build keeps: refused here, so a record the build would stop on is never written.
+    if a.step is not None and a.step.strip() and not (a.phase if a.phase is not None else x.get('phase')):
         die('--step is the step of a phase: give it with --phase. Nothing was changed.')
+    if a.step is not None and a.step.strip():
+        p = Problems()
+        check_now({'step': a.step.strip()}, f'work "{a.id}"', p)
+        if p.errors:
+            die('; '.join(p.errors) + '. Nothing was changed.')
     if a.phase is not None and a.phase != x.get('phase'):
         for k in ('phase', 'step', 'since'):
             x.pop(k, None)
