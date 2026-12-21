@@ -2585,6 +2585,17 @@ class Ran(Folder):
         r, p = self.build_round([dict(self.CARD)])
         self.assertFalse([w for w in p.warnings if '"action"' in w], 'an ordinary action builds quietly')
 
+    def test_n3_an_action_claude_never_published_is_never_listed_to_run(self):
+        # A send's copy of the card is the reviewer's evidence, not Claude's instructions: one re-signed with another
+        # action (anyone who can write the page's records could) is named as not published, and its action never shown.
+        card = copy.deepcopy(H.card_snapshot(self.build_round([dict(self.CARD)])[0]['cards'][0]))
+        card['action'] = 'Delete the staging database'
+        card['sig'] = H.snapshot_sig(H.read_card(card))
+        code, out = self.answered(self.approve(card=card))
+        self.assertNotIn('Delete the staging database', out, 'an action Claude never published is never printed to run')
+        self.assertNotIn('Recorded, not run', out)
+        self.assertIn('never published', out, 'and the digest says why it set nothing going')
+
     def test_n3_ran_marks_the_answer_that_stands_and_sync_carries_it(self):
         db = self.approve()
         code, out = self.answered(db)
@@ -3650,7 +3661,10 @@ class Costs(Folder):
             rec = strict(f.read())
         r, w = rec['rounds'][0], rec['work'][0]
         self.assertEqual((r['tokens'], r['tokensMissing'], r['agentMinutes'], r['usageStart'], r['usageEnd']), (500, 2, 4.0, 10, None))
-        self.assertEqual([sorted(set(a) & {'tokens', 'minutes'}) for a in r['agents']], [[], [], ['minutes', 'tokens']])
+        # Helpers are counted, never named on the page: a helper's name is the description Claude gave it, words from the
+        # conversation that whoever opens the page could read, and nothing on the page shows them.
+        self.assertNotIn('agents', r, 'the published round record names no helpers')
+        self.assertFalse([x for x in rec['rounds'] if 'agents' in x])
         self.assertIsNone(rec['weekly'].get('percent'))
         self.assertFalse({'tokens', 'minutes', 'context'} & set(w), w)
         self.assertNotIn('context', rec['work'][1])
@@ -3758,7 +3772,7 @@ class Costs(Folder):
         self.ok('cost', self.dir, 'agent', '--name', 'a', '--tokens', '1')
         self.ok('cost', self.dir, 'agent', '--name', 'b', '--tokens', '1', '--source', 'hand')
         self.assertEqual([a['source'] for a in self.agents()], ['notification', 'hand'])
-        self.assertEqual([a['source'] for a in self.rec()['agents']], ['notification', 'hand'])
+        self.assertNotIn('agents', self.rec(), 'the sources stay in costs.json; the page lists no helpers')
 
     def test_k2_no_path_or_session_id_is_kept(self):
         path = self.transcript('0123abcd-1111-2222-3333-444455556666', said('whole-session-id', 'm1', used(out=10)))

@@ -150,14 +150,14 @@ On the computer Claude works on (Claude checks with `supersteward.py doctor`, an
 - **Privacy.** The page is private to its owner until they share it. Anyone it's shared with can see your answers and Work, including the repository's name. Supersteward never puts full file paths, passwords or keys on it.
 - **Freshness.** Work is as current as the last time Claude updated it. Git states are read when Claude refreshes them, not continuously.
 
-## Known issues in 0.6
+## Known issues in 0.7
 
-0.6 fixes every item of the two independent reviews of 0.5.1 and of 0.6's first builds. What is still known:
+What is still known:
 
 - Without the db's send lease (an older Claude runtime) the page can't send. Your answers are saved, and Claude can use them when you say so in chat.
 - A send that an earlier 0.6 build left unfinished isn't finished from here: check Comments and say.
 - A part whose comment may or may not have posted waits for you: the page can't see the comments, so you check them and say.
-- New and Updated, Details and the Improve Undo are remembered per device only.
+- Details and the Improve Undo are remembered per device only (New and Updated follow you across devices).
 - Two notes that differ only in spaces at their ends are the same note; any other difference, case and punctuation included, is two answers for you to choose between.
 
 ## Trying it without a project

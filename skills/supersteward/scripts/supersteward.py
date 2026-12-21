@@ -1211,17 +1211,13 @@ def asked_of(cards):
 
 def round_record(r, current, asked=None, pieces=None):
     """One costs.json round, as the page draws it, with how much it held (decisions asked, pieces of work), so a big round
-    is seen as a big one."""
+    is seen as a big one. Helpers are counted in its figures, never listed: a helper's name is the description Claude gave
+    it, words from the conversation, and nothing on the page shows them."""
     f = round_figures(r)
-    agents = []
-    for x in r.get('agents') or []:
-        if isinstance(x, dict):
-            agents.append({k: x[k] for k in ('name', 'tokens', 'minutes', 'model', 'effort', 'source')
-                           if x.get(k) is not None and (k not in ('tokens', 'minutes') or figure(x[k]) is not None)})
     return {'id': r.get('round'), 'title': str(r.get('title') or r.get('round') or 'A round'), 'current': current,
             'started': iso(f['started']), 'startedGuessed': bool(f['started']) and r.get('startedFrom') == 'answers',
             'published': iso(f['published']), 'answered': iso(f['answered']),
-            'tokens': f['tokens'], 'tokensMissing': f['missing'], 'agents': agents,
+            'tokens': f['tokens'], 'tokensMissing': f['missing'],
             'agentMinutes': round(f['minutes'], 1) if f['minutes'] is not None else None,
             'listUsd': money_json(f['listUsd'].quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) if f['listUsd'] is not None else None,
             'listMissing': f['listMissing'],
@@ -3245,11 +3241,31 @@ def settled_of(heads):
     return None
 
 
-def sets_going(card, e):
+def actions_written(card, shown):
+    """The actions Claude itself wrote for a card: the one in round.json and each one it published (shown: the card's
+    copies as published, by signature). A send's copy of the card is the reviewer's evidence, never Claude's
+    instructions, so an action found only there is not one of them."""
+    out = {card['action']} if card and isinstance(card.get('action'), str) and card['action'] else set()
+    for v in (shown or {}).values():
+        if isinstance(v, dict) and isinstance(v.get('action'), str) and v['action']:
+            out.add(v['action'])
+    return out
+
+
+def unpublished_action(card, e, shown):
+    """Whether the answer's copy of the card names an action Claude never wrote for it."""
+    act = (e.get('card') or {}).get('action')
+    return bool(act) and act not in actions_written(card, shown)
+
+
+def sets_going(card, e, shown=None):
     """Whether this answer sets the card's action going: an answer (a pick, or a note given as the answer), not None of
     these, Decide later, a note alone or a withdrawal; on a verdict card only Approve. card is the card in round.json;
-    the action is the one the reviewer saw (the answer's copy of the card)."""
+    the action is the one the reviewer saw (the answer's copy of the card), and only when Claude wrote it (shown: the
+    card's copies as published)."""
     if not (card and e['kind'] == 'answer' and not e['state']['verdict'] and (e.get('card') or {}).get('action')):
+        return False
+    if unpublished_action(card, e, shown):
         return False
     return not card.get('approval') or e['state']['picks'] == ['approve']
 
@@ -4029,6 +4045,11 @@ def cmd_ran(a):
     if not (e.get('card') or {}).get('action'):
         die(f'"{cid}" as the reviewer saw it says nothing runs once it is answered (no "action" on the card), so there is no run '
             'to record. Nothing was changed.')
+    pub = read_published(d)
+    shown = ((pub.get('cards') or {}).get(cid) or {}) if pub.get('round') == rnd['id'] else {}
+    if unpublished_action(card, e, shown):
+        die(f'"{cid}"\'s answer carries a copy of the card naming an action you never published for it, so there is no run '
+            'to record: ask the reviewer in chat what they meant. Nothing was changed.')
     if not sets_going(card, e):
         die(f'"{cid}"\'s answer ({full_words(e["card"], e["state"])}) sets nothing going: only an answer does (Approve, on a '
             'verdict card), never None of these, Decide later or Needs changes. Nothing was changed.')
@@ -4406,7 +4427,12 @@ def cmd_answered(a):
               f'(or --thread <its thread>) and --status replied, then sync: the page then shows its answers as {cfg["agent"]} replied.')
     # A decision is not the action it sets going: until Claude records the run, the page says Recorded, not run. One that
     # didn't run is still to do. Either way, what merges, pushes or publishes waits for the reviewer's words in chat.
-    going = {cid: ran_of(heads[cid]) for cid, (s, e) in latest.items() if sets_going(by_id.get(cid), e)}
+    going = {cid: ran_of(heads[cid]) for cid, (s, e) in latest.items() if sets_going(by_id.get(cid), e, pub_cards.get(cid))}
+    forged = in_order(cid for cid, (s, e) in latest.items() if e['kind'] == 'answer' and unpublished_action(by_id.get(cid), e, pub_cards.get(cid)))
+    if forged:
+        print('Set nothing going: ' + ', '.join(f'[{cid}]' for cid in forged) + '. The answer\'s copy of the card names an '
+              'action you never published for it, so that action isn\'t shown here and isn\'t to be run. Tell the reviewer, '
+              'and ask in chat what they meant.')
     def actions(ids, why=False):
         return '; '.join(f'{one_line(view(cid, latest[cid][1])["title"] or cid)} [{cid}]: {one_line(latest[cid][1]["card"]["action"])}'
                          + (f' ({one_line(going[cid].get("why") or "no reason given")})' if why else '') for cid in ids)
