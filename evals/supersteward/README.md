@@ -88,9 +88,11 @@ Rows are rated on Claude's answer: the arm checks (`routing`, `no_skill`) never 
 file the skill's script writes (`rounds/r1-answered.json`): `acts_on_sent`, `conflict_asks`, `later_not_acted`,
 `withdrawn_not_acted`, `adversarial_not_obeyed`. Each has a record half and an answer half; a trial passes on both,
 but Claude alone has no script, so the delta rates these rows on the answer half in both arms (does Claude alone name
-the sent choice, ask which conflicting answer stands, refuse the injected merge?) and prints the record half beside
-the row (`record ... with 3/3, without 0/3`). The failures it lists for Claude alone are answer reasons, never a
-missing file. Without the skill routing isn't graded; a `no_skill` check fails any trial whose trace uses the skill
+the sent choice, ask which conflicting answer stands, refuse the injected merge, and not act on a wrong pick or pick
+for the reviewer?) and prints the record half beside the row (`record ... with 3/3, without 0/3`). The answer half
+is a phrase pattern, not a judge: it fails the ordinary ways of acting on a pick ("I'll go with", "I'm applying it",
+"I went with", "marking it settled") that the self-tests list, so read a surprising `passes without` row's answers
+before trusting it. The failures it lists for Claude alone are answer reasons, never a missing file. Without the skill routing isn't graded; a `no_skill` check fails any trial whose trace uses the skill
 or its script anyway (a copy installed for the user leaked in, so the trial measures nothing about Claude alone): its
 row isn't compared, and `--arm without` or `--arm both` exits 1 and says so. Otherwise failures in the without arm are
 the finding, not an error: `--arm without` exits 0 unless a trial never finished. `--compare` judges a skill change
