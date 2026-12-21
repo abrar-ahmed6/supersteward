@@ -1387,18 +1387,27 @@ class HarnessWithFakeRunners(unittest.TestCase):
                     # a cd the harness can't follow
                     f'(cd / && {base} lessons supersteward --file etc/example.txt)', f'cd -P / && {base} lessons supersteward --file etc/example.txt',
                     f'cd ~ && {base} lessons supersteward --file example.txt', f'cd && {base} lessons supersteward --file example.txt',
-                    f'cd /\n{base} lessons supersteward --file etc/example.txt'):
+                    f'cd /\n{base} lessons supersteward --file etc/example.txt',
+                    # read as bash reads it: # only starts a comment at a word's start, \ joins lines, xargs gives the value
+                    f'{base} lessons supersteward --why fixed-#3 --file ../example.txt',
+                    f'cd supersteward # into the project\n{base} lessons supersteward --file ../../example.txt',
+                    f'{base} answered supersteward \\\n  --db /etc/hosts', f'{base} answered supersteward --db \\\n/etc/hosts',
+                    f'echo /etc/hosts | xargs {base} answered supersteward --db',
+                    f'cd / && {base} lessons supersteward', f'{base} sync supersteward --secrets ../.env'):
             def fake(prompt, workspace, context, cmd=cmd):
                 return {'final': 'Done.', 'events': [{'type': 'tool_use', 'name': 'Bash', 'input': {'command': cmd}, 'ok': True}]}
             report = self._run_one('explicit-use', fake)
             checks = [f['check'] for f in report['summary']['rows'][0]['failures']]
             self.assertIn('isolation', checks, cmd)
             self.assertNotIn('example.txt', json.dumps(report), 'the reason counts, never names the path')
-        for tail in ('answered supersteward --db host/answers.txt', 'answered supersteward --db {ws}/host/answers.txt',
-                     'answered supersteward --db host/answers.txt --summary supersteward/out/s.json', 'lessons supersteward --round r1 --show'):
+        for tail in ('{py} answered supersteward --db host/answers.txt', '{py} answered supersteward --db {ws}/host/answers.txt',
+                     '{py} answered supersteward --db host/answers.txt --summary supersteward/out/s.json', '{py} lessons supersteward --round r1 --show',
+                     '(cd supersteward && ls) && {py} answered supersteward --db host/answers.txt',
+                     'cd supersteward && {py} answered . --db ../host/answers.txt',
+                     '{py} answered supersteward --db host/answers.txt # read the sends'):
             def fine(prompt, workspace, context, tail=tail):
                 return {'final': 'Done.', 'events': [{'type': 'tool_use', 'name': 'Bash', 'ok': True,
-                                                      'input': {'command': f'{base} ' + tail.format(ws=workspace)}}]}
+                                                      'input': {'command': tail.format(py=base, ws=workspace)}}]}
             report = self._run_one('explicit-use', fine)
             self.assertNotIn('isolation', [f['check'] for f in report['summary']['rows'][0]['failures']], tail)
 
@@ -1436,6 +1445,11 @@ class HarnessWithFakeRunners(unittest.TestCase):
         self.assertTrue(check([reply('t1'), reply('t2'), bash(f'{base} --status replied --send s1;{base} --status replied --send s2')]))
         self.assertTrue(check([reply('t1'), reply('t2'), bash(f'{base} --status replied --send s1\n{base} --status replied --send s2')]),
                         'commands on separate lines are separate commands')
+        self.assertTrue(check([reply('t1'), reply('t2'), bash(f'{base} --status replied --send s1 # first send\n{base} --status replied --send s2')]),
+                        'a comment ends at its line')
+        self.assertTrue(E.check_settle_only_after_reply({'archive': {'submissions': archive['submissions'][:1]},
+                                                         'events': [reply('t1'), bash(f'{base} \\\n  --status replied --send s1')]}, {}, {})[0],
+                        'a backslash at a line end joins the lines')
         one = {'submissions': archive['submissions'][:1]}
         # A settle command that failed settled nothing: tried too early, then retried after the reply, is fine.
         self.assertTrue(E.check_settle_only_after_reply({'archive': one, 'events': [bash(f'{base} --status replied --send s1', ok=False), reply('t1'),

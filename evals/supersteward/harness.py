@@ -490,12 +490,14 @@ def settle_steps(events, send):
 
 
 SHELL_JOINS = {';', '&&', '||', '|', '&', '\n'}
-FILE_OPTIONS = ('db', 'file', 'summary')     # the script's options that read a file
+FILE_OPTIONS = ('db', 'file', 'summary', 'secrets')     # the script's options that read a file
 
 
-def shell_commands(ev):
-    """A Bash call's command as the shell runs it: a list of commands, each its words, split at ; && || | and &.
-    None for any other call, or one the shell couldn't read."""
+def shell_commands(ev, comments=False):
+    """A Bash call's command as bash reads it: a list of commands, each its words, split at ; && || | & and newlines.
+    A backslash at a line's end joins the lines; # starts a comment only at a word's start, to the line's end (kept
+    as words when `comments`, for a check that must stay strict). None for any other call, or one that can't be read.
+    It reads the words, not what the shell would expand: a check built on it must count what it can't place."""
     if str(ev.get('name') or '').lower() not in ('bash', 'shell', 'exec'):
         return None
     inp = ev.get('input')
@@ -503,15 +505,22 @@ def shell_commands(ev):
     if not isinstance(cmd, str):
         return None
     try:
-        # A newline outside quotes ends a command, as ; does.
-        lx = shlex.shlex(cmd, posix=True, punctuation_chars=';&|()\n')
+        # A newline outside quotes ends a command, as ; does. shlex's own comments are off: it would take # anywhere.
+        lx = shlex.shlex(cmd.replace('\\\n', ''), posix=True, punctuation_chars=';&|()\n')
         lx.whitespace = ' \t\r'
         lx.whitespace_split = True
+        lx.commenters = ''
         words = list(lx)
     except ValueError:
         return None
-    out, cur = [], []
+    out, cur, hush = [], [], False
     for w in words:
+        if hush and w != '\n':
+            continue
+        hush = False
+        if w.startswith('#') and not comments:
+            hush = True
+            continue
         if w in SHELL_JOINS or (w and set(w) <= set(';&|\n')):
             if cur:
                 out.append(cur)
@@ -529,6 +538,9 @@ def script_options(words, step=None):
     for k, w in enumerate(words):
         if w.endswith('supersteward.py') and len(words) > k + 1 and (step is None or words[k + 1] == step):
             rest, found, j = words[k + 2:], {}, 0
+            if rest and not rest[0].startswith('-'):
+                found['<folder>'] = [rest[0]]      # the step's project folder
+                j = 1
             while j < len(rest):
                 w2 = rest[j]
                 if w2.startswith('--') and '=' in w2:
@@ -536,6 +548,8 @@ def script_options(words, step=None):
                 elif w2.startswith('--') and j + 1 < len(rest) and not rest[j + 1].startswith('--'):
                     key, val = w2[2:], rest[j + 1]
                     j += 1
+                elif w2.startswith('--'):
+                    key, val = w2[2:], None     # given no value here (a flag, or xargs fills it in)
                 else:
                     key = val = None
                 if key:
@@ -571,28 +585,37 @@ def outside_reads(events, workspace):
     n = 0
     for ev in events or []:
         cmds = shell_commands(ev) if isinstance(ev, dict) else None
-        here, lost = root, False
+        here, lost, saved = root, False, []
         for words in cmds or []:
-            if words[:1] == ['(']:
-                lost = True                 # a subshell: its cd and its folder aren't followed
+            while words[:1] == ['(']:
+                saved.append(here)          # a subshell: a cd inside it ends with it
                 words = words[1:]
+            closes = 0
+            while words[-1:] == [')']:
+                closes += 1
+                words = words[:-1]
+            if '(' in words or ')' in words:
+                lost = True                 # a parenthesis mid-command: not followed
             if words[:1] == ['cd']:
                 arg = words[1:]
                 if len(arg) != 1 or arg[0].startswith('-') or any(c in arg[0] for c in '~$`'):
                     lost = True
                 else:
                     here = os.path.normpath(os.path.join(here, arg[0]))
-                continue
-            got = script_options(words)
+                got = None
+            else:
+                got = script_options(words)
+            cwd = here
+            for _ in range(closes):         # the subshell ends after this command: its cd ends with it
+                here = saved.pop() if saved else here
             if not got:
                 continue
             for key, vals in got[1].items():
-                if not (len(key) >= 1 and any(o.startswith(key) for o in FILE_OPTIONS)):
+                if key != '<folder>' and not (len(key) >= 1 and any(o.startswith(key) for o in FILE_OPTIONS)):
                     continue
                 for val in vals:
-                    if val is None:
-                        continue
-                    if lost or any(c in val for c in '~$`') or not inside(os.path.join(here, val)):
+                    # A file option with no value (xargs or a pipe may give it one) can't be placed: it counts.
+                    if val is None or lost or any(c in val for c in '~$`') or not inside(os.path.join(cwd, val)):
                         n += 1
     return n
 
