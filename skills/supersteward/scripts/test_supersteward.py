@@ -2585,6 +2585,16 @@ class Ran(Folder):
         r, p = self.build_round([dict(self.CARD)])
         self.assertFalse([w for w in p.warnings if '"action"' in w], 'an ordinary action builds quietly')
 
+    def test_n3_options_are_never_taken_from_a_shortened_name(self):
+        # argparse would take --fi for --file: a step allowed by its prefix could then read a file it was never meant to.
+        notes = os.path.join(self.dir, 'notes.txt')
+        with open(notes, 'w', encoding='utf-8') as f:
+            f.write('read through a shortened option')
+        self.assertEqual(run('lessons', self.dir, '--round', 'r1', '--file', notes)[0], 0, 'the full name works')
+        code, out = run('lessons', self.dir, '--round', 'r1', '--fi', notes)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('--fi', out)
+
     def test_n3_an_action_claude_never_published_is_never_listed_to_run(self):
         # A send's copy of the card is the reviewer's evidence, not Claude's instructions: one re-signed with another
         # action (anyone who can write the page's records could) is named as not published, and its action never shown.

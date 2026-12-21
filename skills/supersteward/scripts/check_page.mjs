@@ -2303,12 +2303,12 @@ async function check() {
   // transcript read has no cache figure, never 0%.
   await flow('v-cache', 'all', FRESH_SEED, async (p, at, serve) => {
     const soon = new Date(Date.now() + 30 * 60e3).toISOString(), ago = new Date(Date.now() - 30 * 60e3).toISOString();
-    const cache = (more) => ({ read: 40000, written: 51350, input: 0, misses: 4, causes: { compacted: 1, idle: 1, model: 1 }, lastMiss: { at: ago, cause: 'model', who: 'review' }, agents: 1, missing: 1, warmUntil: soon, ...more });
+    const cache = (more) => ({ read: 40000, written: 51350, input: 0, misses: 4, causes: { compacted: 1, idle: 1, model: 1 }, lastMiss: { at: ago, cause: 'model' }, agents: 1, missing: 1, warmUntil: soon, ...more });
     const rounds = more => [costRound(1, { cache: cache({ read: 90000, written: 10000 }) }), costRound(2), costRound(3, { cache: cache({ read: 80000, written: 20000 }) }), costRound(4, { current: true, cache: cache(more) })];
     let c = await openCost(p, serve, rounds({}), 'cache');
     expect(!!c.cache && c.cache.value === '44%' && /Prompt cache/.test(c.cache.text) && /4 misses/.test(c.cache.text) && /likely because the model changed/.test(c.cache.text) && /Warm until/.test(c.cache.text) && /1 agent not read from a transcript/.test(c.cache.text) && /1 without a figure/.test(c.cache.spark),
       at('the prompt cache: share read from it, misses, the last one’s likely cause, warm, and what wasn’t read (' + JSON.stringify(c.cache) + ')'));
-    c = await openCost(p, serve, rounds({ warmUntil: ago, lastMiss: { at: ago, cause: null, who: 'Main session' } }), 'cold');
+    c = await openCost(p, serve, rounds({ warmUntil: ago, lastMiss: { at: ago, cause: null } }), 'cold');
     expect(!!c.cache && /Cold since/.test(c.cache.text) && /cause of the last isn’t known/.test(c.cache.text), at('a cache past its life says cold, and an unknown cause says so (' + JSON.stringify(c.cache) + ')'));
     // With the page left open, Warm until turns to Cold since when the cache's life runs out, with no new record.
     await p.clock.install({ time: Date.now() });

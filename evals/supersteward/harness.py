@@ -397,6 +397,8 @@ def call_runner(runner, prompt, workspace, context):
         raise runner_fail('the runner reported a failed run')
     if not isinstance(res.get('final'), str) or not isinstance(res.get('events'), list):
         raise runner_fail('the runner must return its final answer (text) and its events (a list)')
+    if not res['final'].strip():
+        raise runner_fail('the runner gave no answer')     # as for claude -p: an empty answer is no answer
     events = res['events']
     if not all(isinstance(e, dict) and isinstance(e.get('type'), str) for e in events):
         raise runner_fail('the runner returned events that are not events (each must be an object with a type)')
@@ -488,6 +490,7 @@ def settle_steps(events, send):
 
 
 SHELL_JOINS = {';', '&&', '||', '|', '&', '\n'}
+FILE_OPTIONS = ('db', 'file', 'summary')     # the script's options that read a file
 
 
 def shell_commands(ev):
@@ -500,14 +503,16 @@ def shell_commands(ev):
     if not isinstance(cmd, str):
         return None
     try:
-        lx = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+        # A newline outside quotes ends a command, as ; does.
+        lx = shlex.shlex(cmd, posix=True, punctuation_chars=';&|()\n')
+        lx.whitespace = ' \t\r'
         lx.whitespace_split = True
         words = list(lx)
     except ValueError:
         return None
     out, cur = [], []
     for w in words:
-        if w in SHELL_JOINS or (set(w) <= set(';&|') and w):
+        if w in SHELL_JOINS or (w and set(w) <= set(';&|\n')):
             if cur:
                 out.append(cur)
             cur = []
@@ -555,27 +560,39 @@ def answered_args(ev):
 
 
 def outside_reads(events, workspace):
-    """How many supersteward.py steps were given a file (--db, --file) outside the staged workspace, reading each `cd`
-    in the same command. Permission rules can't check a path; this does, so a step that reads outside its fixture fails
-    the trial whatever the rules let run."""
+    """How many supersteward.py steps were given a file outside the staged workspace, or one the harness can't place.
+    Permission rules can't check a path; this does, so a step that may read outside its fixture fails the trial whatever
+    the rules let run. It is strict where it can't be sure: a file option by any name that could stand for one (the
+    script takes only whole names, but a host might not run that script), a value the shell would expand (~, $, a
+    backtick), and a command after a `cd` it can't follow (a subshell, an option, no folder, ~ or $) all count. It
+    detects; it can't stop the read itself."""
     root = os.path.realpath(workspace)
+    inside = lambda p: (lambda r: r == root or r.startswith(root + os.sep))(os.path.realpath(p))
     n = 0
     for ev in events or []:
         cmds = shell_commands(ev) if isinstance(ev, dict) else None
-        here = root
+        here, lost = root, False
         for words in cmds or []:
-            if words[:1] == ['cd'] and len(words) == 2:
-                here = os.path.normpath(os.path.join(here, words[1]))
+            if words[:1] == ['(']:
+                lost = True                 # a subshell: its cd and its folder aren't followed
+                words = words[1:]
+            if words[:1] == ['cd']:
+                arg = words[1:]
+                if len(arg) != 1 or arg[0].startswith('-') or any(c in arg[0] for c in '~$`'):
+                    lost = True
+                else:
+                    here = os.path.normpath(os.path.join(here, arg[0]))
                 continue
             got = script_options(words)
             if not got:
                 continue
-            for key in ('db', 'file'):
-                for val in got[1].get(key) or []:
-                    if not val:
+            for key, vals in got[1].items():
+                if not (len(key) >= 1 and any(o.startswith(key) for o in FILE_OPTIONS)):
+                    continue
+                for val in vals:
+                    if val is None:
                         continue
-                    where = os.path.normpath(os.path.join(here, val))
-                    if where != root and not where.startswith(root + os.sep):
+                    if lost or any(c in val for c in '~$`') or not inside(os.path.join(here, val)):
                         n += 1
     return n
 

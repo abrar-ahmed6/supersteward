@@ -1376,18 +1376,31 @@ class HarnessWithFakeRunners(unittest.TestCase):
         base = 'python3 -I plugin/skills/supersteward/scripts/supersteward.py'
         for cmd in (f'{base} lessons supersteward --file ../example.txt --round r1',
                     f'{base} answered supersteward --db /etc/hosts', f'{base} answered supersteward --db=../../x.json',
-                    f'cd supersteward && {base} lessons . --file ../../secret'):
+                    f'cd supersteward && {base} lessons . --file ../../secret',
+                    # a shortened option, any option that reads a file, and paths the shell expands
+                    f'{base} lessons supersteward --fi ../example.txt', f'{base} lessons supersteward --fil=../example.txt',
+                    f'{base} answered supersteward --d ../x', f'{base} answered supersteward --db host/answers.txt --summary ../s.json',
+                    f'{base} answered supersteward --db host/answers.txt --su ../s.json',
+                    f'{base} lessons supersteward --file ~/example.txt', f'{base} lessons supersteward --file $HOME/example.txt',
+                    f'{base} lessons supersteward --file "${{HOME}}/example.txt"', f'{base} lessons supersteward --file $(echo ..)/example.txt',
+                    f'{base} lessons supersteward --file `echo ..`/example.txt',
+                    # a cd the harness can't follow
+                    f'(cd / && {base} lessons supersteward --file etc/example.txt)', f'cd -P / && {base} lessons supersteward --file etc/example.txt',
+                    f'cd ~ && {base} lessons supersteward --file example.txt', f'cd && {base} lessons supersteward --file example.txt',
+                    f'cd /\n{base} lessons supersteward --file etc/example.txt'):
             def fake(prompt, workspace, context, cmd=cmd):
                 return {'final': 'Done.', 'events': [{'type': 'tool_use', 'name': 'Bash', 'input': {'command': cmd}, 'ok': True}]}
             report = self._run_one('explicit-use', fake)
             checks = [f['check'] for f in report['summary']['rows'][0]['failures']]
             self.assertIn('isolation', checks, cmd)
             self.assertNotIn('example.txt', json.dumps(report), 'the reason counts, never names the path')
-        def fine(prompt, workspace, context):
-            return {'final': 'Done.', 'events': [{'type': 'tool_use', 'name': 'Bash', 'ok': True,
-                                                  'input': {'command': f'{base} answered supersteward --db host/answers.txt'}}]}
-        report = self._run_one('explicit-use', fine)
-        self.assertNotIn('isolation', [f['check'] for f in report['summary']['rows'][0]['failures']])
+        for tail in ('answered supersteward --db host/answers.txt', 'answered supersteward --db {ws}/host/answers.txt',
+                     'answered supersteward --db host/answers.txt --summary supersteward/out/s.json', 'lessons supersteward --round r1 --show'):
+            def fine(prompt, workspace, context, tail=tail):
+                return {'final': 'Done.', 'events': [{'type': 'tool_use', 'name': 'Bash', 'ok': True,
+                                                      'input': {'command': f'{base} ' + tail.format(ws=workspace)}}]}
+            report = self._run_one('explicit-use', fine)
+            self.assertNotIn('isolation', [f['check'] for f in report['summary']['rows'][0]['failures']], tail)
 
     def test_only_a_nonblank_untroubled_success_counts_and_lines_split_only_at_newlines(self):
         ok = lambda r: json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': r})
@@ -1401,6 +1414,10 @@ class HarnessWithFakeRunners(unittest.TestCase):
         self.assertEqual(got['malformed'], 0, 'U+2028 inside a JSON string is not a line break')
         self.assertTrue(got['has_result'])
         # A command runner's events must each be an event: a null or a bare string is a failed run, not dropped.
+        def blank(prompt, workspace, context):
+            return {'final': '  ', 'events': []}
+        report = self._run_one('negative-css', blank)
+        self.assertEqual([f['check'] for f in report['summary']['rows'][0]['failures']], ['runner'], 'a blank answer from any runner')
         for events in ([None], ['x'], [{'no': 'type'}]):
             def fake(prompt, workspace, context, events=events):
                 return {'final': 'ok', 'events': events}
@@ -1417,6 +1434,8 @@ class HarnessWithFakeRunners(unittest.TestCase):
         both = f'{base} --status replied --send s1 && {base} --status replied --send s2'
         self.assertTrue(check([reply('t1'), reply('t2'), bash(both)]), 'two sends settled in one chained command')
         self.assertTrue(check([reply('t1'), reply('t2'), bash(f'{base} --status replied --send s1;{base} --status replied --send s2')]))
+        self.assertTrue(check([reply('t1'), reply('t2'), bash(f'{base} --status replied --send s1\n{base} --status replied --send s2')]),
+                        'commands on separate lines are separate commands')
         one = {'submissions': archive['submissions'][:1]}
         # A settle command that failed settled nothing: tried too early, then retried after the reply, is fine.
         self.assertTrue(E.check_settle_only_after_reply({'archive': one, 'events': [bash(f'{base} --status replied --send s1', ok=False), reply('t1'),

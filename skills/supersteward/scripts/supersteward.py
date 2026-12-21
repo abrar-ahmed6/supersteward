@@ -6316,6 +6316,12 @@ def main(argv=None):
     s.add_argument('dir')
     s.add_argument('--secrets', help='a NAME=value file (.env): stop if any of its values would be on the page; they are never printed or kept')
     s.set_defaults(fn=cmd_sync)
+    # An option is taken only by its whole name: argparse would read --fi as --file, so a step allowed by its prefix
+    # (an eval's permission rule, say) could be given a file under a name nothing checks for.
+    ap.allow_abbrev = False
+    for x in ap._actions:
+        for sp in (getattr(x, 'choices', None) or {}).values() if isinstance(getattr(x, 'choices', None), dict) else ():
+            sp.allow_abbrev = False
     a = ap.parse_args(argv)
     a.fn(a)
 
