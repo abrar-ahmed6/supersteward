@@ -553,6 +553,8 @@ class WithoutTheSkill(unittest.TestCase):
         for t in w['trials'] + wo['trials']:
             name = 'acts_on_sent' if t['row_id'] == 'sent' else 'draft_not_acted'
             t['checks'] = [{'check': name, 'pass': t['pass'], 'why': ''}]
+            if name == 'acts_on_sent':   # run_trial grades each half of a record-reading check on its own too
+                t['checks'][0].update(record_pass=t['pass'], answer_pass=t['pass'], answer_why='')
             t['failed'] = [] if t['pass'] else [{'check': name, 'why': 'x'}]
         by = {r['row_id']: r for r in E.skill_delta(w, wo)['rows']}
         self.assertEqual(by['sent']['reads_record'], ['acts_on_sent'])

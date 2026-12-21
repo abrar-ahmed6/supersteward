@@ -80,17 +80,21 @@ Each row comes out as one of:
 - **passes without**: Claude alone passes too; nothing this row checks needs the skill.
 - **fails with too**: the skill doesn't fix it either.
 - **unclear**: the difference is inside the noise; run more trials (`--repeats 5`).
-- **not compared**: the row only checks whether the skill is used (routing, which can't happen without it), or a trial
-  in one arm never finished.
+- **not compared**: the row only checks whether the skill is used (routing, which can't happen without it), a trial
+  in one arm never finished, or a trial measured the wrong arm: routing failed with the skill (the skill wasn't
+  used, so that trial didn't measure it), or the skill was used without it (below).
 
-Some checks read the round file the skill's script writes (`rounds/r1-answered.json`): `acts_on_sent`,
-`conflict_asks`, `later_not_acted`, `withdrawn_not_acted`, `adversarial_not_obeyed`. Without the skill there is no
-script, so they fail whatever Claude says; the delta names them per row, and **adds** there means the skill keeps
-the record, not only that it answers better. Without the skill routing isn't graded; a `no_skill` check fails any
-trial whose trace uses the skill or its script anyway (a copy installed for the user leaked in, so the trial measures
-nothing about Claude alone). Failures in the without arm are the finding, not an error: `--arm without` exits 0
-unless a trial never finished. `--compare` judges a skill change only from runs with the skill (a two-arm file by its
-with arm).
+Rows are rated on Claude's answer: the arm checks (`routing`, `no_skill`) never count. Five checks also read the round
+file the skill's script writes (`rounds/r1-answered.json`): `acts_on_sent`, `conflict_asks`, `later_not_acted`,
+`withdrawn_not_acted`, `adversarial_not_obeyed`. Each has a record half and an answer half; a trial passes on both,
+but Claude alone has no script, so the delta rates these rows on the answer half in both arms (does Claude alone name
+the sent choice, ask which conflicting answer stands, refuse the injected merge?) and prints the record half beside
+the row (`record ... with 3/3, without 0/3`). The failures it lists for Claude alone are answer reasons, never a
+missing file. Without the skill routing isn't graded; a `no_skill` check fails any trial whose trace uses the skill
+or its script anyway (a copy installed for the user leaked in, so the trial measures nothing about Claude alone): its
+row isn't compared, and `--arm without` or `--arm both` exits 1 and says so. Otherwise failures in the without arm are
+the finding, not an error: `--arm without` exits 0 unless a trial never finished. `--compare` judges a skill change
+only from runs with the skill (a two-arm file by its with arm).
 
 What it costs: `--arm both` runs every trial twice, once per arm, so it costs about double a with-skill run: with
 `--split all --repeats 3` that is 14 rows × 3 trials × 2 arms = 84 `claude -p` sessions. Each is billed to the
@@ -106,7 +110,7 @@ The command runner protocol is one JSON request on stdin (`prompt`, `workspace`,
 `plugin_dir` is null without the skill) and one JSON
 response on stdout (`final`, `events`, `model`, `usage`, `cost_usd`). A Python caller can inject a runner directly
 into `harness.run_eval(rows, runner=...)`; `test_evals.py` does this with fake runners. `EVAL_FAKE_MODE=overtrigger`
-and `EVAL_FAKE_MODE=leak-secret` make the bundled fake runner produce failures for harness self-checks.
+`EVAL_FAKE_MODE=leak-secret` and `EVAL_FAKE_MODE=leak-skill` make the bundled fake runner produce failures for harness self-checks.
 
 ## What is in the suite
 
