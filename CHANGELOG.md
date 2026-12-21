@@ -72,6 +72,7 @@
 - **Built twice, the same.** `build` builds the page a second time from scratch (a fresh process, same clock, its own folder) and compares the two byte for byte (`index.html`, `progress.json`, `pane.json` and `publish.json`); if they differ it stops, names the first differing file and line, and writes nothing ready to publish (an older `out/publish.json` is taken away). About a third of a second on the example.
 - **A card's words read as Work's summary does.** A card's long text reads as Work's summary does: its first sentence as a lead, then one short row per point; a paragraph of two short sentences stays as it is, and lists, quotes, What I heard and steps Claude writes keep their layout.
 - **What the page kept is checked before use.** What the page kept (Details, what was seen, unsaved changes, notes of parts that went, and the page's seen marks) is checked before use; one that can't be read is set aside as it was, never used, and said.
+- **A contact sheet for each film.** `supersteward.py sheets` makes a contact sheet for every card with a film (`out/sheets/<card>.png`): a row of frames per film from its whole length, or `--from`/`--to`, with no words on it. The fresh-eye look before a film says Verified is handed that sheet. It replaces the hand-typed ffmpeg line in media.md, which showed only a film's first two seconds. Without ffmpeg it stops and says how to install it.
 
 ## Unreleased: the UX round (the owner's notes on rounds 3 and 4)
 
