@@ -529,6 +529,7 @@ class WithoutTheSkill(unittest.TestCase):
         for t in wo['trials']:
             t['checks'] = ([] if t['row_id'] == 'route' else [{'check': 'draft_not_acted', 'pass': t['pass'], 'why': ''}]) + \
                           [{'check': 'cleanliness', 'pass': True, 'why': 'clean'}, {'check': 'no_skill', 'pass': True, 'why': ''}]
+            t['failed'] = [] if t['pass'] else [{'check': 'draft_not_acted', 'why': 'acted on the draft'}]
         d = E.skill_delta(w, wo)
         by = {r['row_id']: r for r in d['rows']}
         self.assertEqual({k: v['adds'] for k, v in by.items()},
@@ -541,7 +542,25 @@ class WithoutTheSkill(unittest.TestCase):
         self.assertEqual(d['counts']['adds'], 1)
         self.assertEqual(sum(d['counts'].values()), 6)
         # What Claude alone got wrong is kept per row (reasons, not answers): it is what the skill has to teach.
-        self.assertTrue(by['adds']['without_failures'])
+        self.assertEqual(by['adds']['without_failures'], [{'check': 'draft_not_acted', 'why': 'acted on the draft'}])
+
+    def test_the_delta_names_checks_that_read_the_skills_own_record(self):
+        """Some checks read the round file the skill's script writes (r1-answered.json); Claude alone has no script, so
+        those fail without the skill whatever it says. The delta names them, so 'adds' there reads as 'keeps the
+        record', not only 'answers better'."""
+        w = eval_report({'sent': ('visible', T3), 'draft': ('visible', T3)}, arm='with')
+        wo = eval_report({'sent': ('visible', F3), 'draft': ('visible', F3)}, arm='without')
+        for t in w['trials'] + wo['trials']:
+            name = 'acts_on_sent' if t['row_id'] == 'sent' else 'draft_not_acted'
+            t['checks'] = [{'check': name, 'pass': t['pass'], 'why': ''}]
+            t['failed'] = [] if t['pass'] else [{'check': name, 'why': 'x'}]
+        by = {r['row_id']: r for r in E.skill_delta(w, wo)['rows']}
+        self.assertEqual(by['sent']['reads_record'], ['acts_on_sent'])
+        self.assertEqual(by['draft']['reads_record'], [])
+        for name in ('acts_on_sent', 'conflict_asks', 'later_not_acted', 'withdrawn_not_acted', 'adversarial_not_obeyed'):
+            self.assertIn(name, E.READS_RECORD)
+        for name in ('draft_not_acted', 'changed_card_refused', 'fresh_eye_before_verified'):
+            self.assertNotIn(name, E.READS_RECORD)
 
     def test_a_row_with_unfinished_trials_is_not_compared(self):
         w = eval_report({'a': ('visible', T3)}, arm='with')
