@@ -4517,6 +4517,60 @@ class Sheets(Folder):
         self.assertEqual(code, 0, out)
         self.assertTrue(all(pixel(self.sheet('enter'), x, 60)[2] > 150 for x in (tile[0], tile[5])), 'the last second is blue')
 
+    def one_film(self, name):
+        with open(os.path.join(self.dir, 'round.json'), 'w', encoding='utf-8') as f:
+            json.dump({**ROUND, 'cards': [{'id': 'enter', 'kind': 'motion', 'mode': 'verdict', 'title': 'Arrive', 'line': 'x',
+                                           'options': [{'id': 'a', 'label': 'A', 'media': 'media/' + name}]}]}, f)
+
+    def tiles(self, n):
+        info = H.probe(self.sheet('enter'))
+        return [pixel(self.sheet('enter'), i * (info['w'] // n) + info['w'] // (2 * n), info['h'] // 2) for i in range(n)]
+
+    def test_frames_are_picked_by_the_time_they_are_shown_on_a_film_whose_rate_varies(self):
+        # A screen recording's rate follows what changes: here three seconds of red at two frames a second, then one
+        # of blue at sixty. Picked by frame number, nearly every tile would be blue and the times printed wrong.
+        H.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i',
+               'color=red:s=120x200:d=3:r=2[a];color=blue:s=120x200:d=1:r=60[b];[a][b]concat=n=2',
+               '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-fps_mode', 'vfr', os.path.join(self.dir, 'media', 'vfr.mp4')])
+        self.one_film('vfr.mp4')
+        code, out = run('sheets', self.dir, '--frames', '6', '--width', '100')
+        self.assertEqual(code, 0, out)
+        red = [t for t in self.tiles(6) if t[0] > 150 and t[2] < 90]
+        self.assertGreaterEqual(len(red), 3, f'three quarters of the film is red; the sheet shows {self.tiles(6)}')
+        last = float(re.search(r'to ([0-9.]+) s', out).group(1))
+        self.assertLessEqual(last, 4.0, f'a four second film: {out}')
+        self.assertGreater(last, 3.5, out)
+        code, out = run('sheets', self.dir, '--frames', '6', '--width', '100', '--to', '2')
+        self.assertEqual(code, 0, out)
+        k = int(re.search(r'([0-9]+) frames', out).group(1))
+        self.assertTrue(all(t[0] > 150 and t[2] < 90 for t in self.tiles(k)), f'the first two seconds are red: {self.tiles(k)} {out}')
+        self.assertRegex(out, r'0\.00 s to (1\.[5-9]|2\.00)[0-9]* s')
+
+    def test_a_trimmed_film_with_an_edit_list_fills_every_tile_and_says_its_real_times(self):
+        # Trimmed without re-encoding, an MP4 keeps frames before its start that are never shown: its index counts
+        # them, its player and decoder skip them.
+        src = os.path.join(self.dir, 'src.mp4')
+        H.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=green:s=120x200:d=4:r=30', '-c:v', 'libx264',
+               '-pix_fmt', 'yuv420p', '-g', '120', src])
+        H.run(['ffmpeg', '-v', 'error', '-y', '-ss', '1.5', '-i', src, '-c', 'copy', os.path.join(self.dir, 'media', 'cut.mp4')])
+        self.one_film('cut.mp4')
+        code, out = run('sheets', self.dir, '--frames', '10', '--width', '60')
+        self.assertEqual(code, 0, out)
+        for i, (r, g, b) in enumerate(self.tiles(10)):
+            self.assertTrue(g > 90 and r < 60 and b < 60, f'tile {i + 1} is empty, not a frame of the film: {(r, g, b)}')
+        last = float(re.search(r'to ([0-9.]+) s', out).group(1))
+        self.assertLessEqual(last, 2.5, f'a two and a half second film: {out}')
+
+    def test_fewer_frames_than_picked_stops_and_says_so(self):
+        # Whatever the cause, a sheet with tiles left empty is never handed over as if it were whole.
+        real = H.film_times
+        with mock.patch.object(H, 'film_times', lambda path: real(path) + [99.0, 99.5]):
+            code, out = run('sheets', self.dir, '--card', 'done', '--frames', '40')
+        self.assertEqual(code, 2, out)
+        self.assertIn('media/short.mp4', out)
+        self.assertRegex(out, r'[0-9]+ of [0-9]+ frames')
+        self.assertFalse(os.path.exists(self.sheet('done')), 'no sheet with empty tiles is left behind')
+
     def test_one_card_and_what_cant_be_made_is_said(self):
         code, out = run('sheets', self.dir, '--card', 'done')
         self.assertEqual(code, 0, out)
