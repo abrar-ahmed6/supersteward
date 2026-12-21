@@ -2,6 +2,7 @@
 
 ## 0.7.0 (unreleased)
 
+- **Long text never stays one block because a sentence ends in a number.** A paragraph like “never counted as 0. It isn’t…” used to stay whole; now it reads as a lead and points, and the break right after a small number is never taken, so “Step 1. Read it.” and “It was 1. Then 2.” keep every word together. **What I heard from you** no longer shows an earlier round’s note under it: a card that only informs is never “asked before”, and its notes stay in their saved round.
 - **One host adapter.** The page runs on any host that gives it `window.superstewardHost` (contract version 1; `references/hosts.md`), and claude.ai's runtime makes its own; an adapter that breaks the contract is refused by name and saves nothing. Send and every receipt name where the answers go (**Sent to Claude 08:14**), each send records it (`to`), and `answered` and `sync` keep it; `config.json` may name the agent (`"agent"`) for a page with no host.
 - **Labelled notes, and the note that didn't save.** Every note has a label above it, and a note that didn't save is marked and named; Show takes you to it.
 - **Dictation in words.** Dictation shows and announces Starting, Listening and Finished, with a stop mark while it listens.

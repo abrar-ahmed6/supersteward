@@ -8236,6 +8236,11 @@ async function check() {
       // Italic and strikethrough are never split; a semicolon list keeps an abbreviation's full stop.
       w('c11', { summary: '*Done. Next* step. Then we tidy. Then we rest.', note: 'note: the list is calm.' }),
       w('c12', { summary: 'Fixed the tabs; tidied the list; shipped to the U.K.', note: 'Moved the files; renamed the tests; and so on etc.' }),
+      // A sentence that only ends in a number still lets the rest split (round 11's Thinking card stayed one block); the
+      // break right after that number is never taken, so "as 0. It" reads on, and steps that aren't 1, 2, 3 in a row are
+      // read as sentences, every word kept.
+      w('c13', { summary: 'On Work, under Time and cost, a **Thinking** row now sits right after the list price. It shows how many of the round’s tokens went on Claude’s hidden thinking, and what share of the output that is. Claude Code’s records give this per call, so it’s read, not guessed. A call or helper that didn’t report it is named, never counted as 0. It isn’t marked above or below usual: more thinking isn’t worse in itself.',
+        note: 'Step 1. Read it twice and note what is odd. Step 2. Fix the thing that is odd, then run the checks. Step 3. Ship it once the checks pass and say so.' }),
     ];
     serve({ ...DATA, progress: { ...PROGRESS, work, rounds: PROGRESS.rounds || [], weekly: null, budgets: {} } });
     await p.setViewportSize({ width: 1280, height: 900 });
@@ -8289,6 +8294,8 @@ async function check() {
       ['c11 Where it stands', got.c11?.note, { ps: ['Note: the list is calm.'] }],
       ['c12 Summary', got.c12?.sum, { lead: 'Fixed the tabs', rows: ['Tidied the list', 'Shipped to the U.K.'] }],
       ['c12 Where it stands', got.c12?.note, { lead: 'Moved the files', rows: ['Renamed the tests', 'And so on etc.'] }],
+      ['c13 Summary', got.c13?.sum, { lead: 'On Work, under Time and cost, a Thinking row now sits right after the list price.', rows: ['It shows how many of the round’s tokens went on Claude’s hidden thinking, and what share of the output that is.', 'Claude Code’s records give this per call, so it’s read, not guessed.', 'A call or helper that didn’t report it is named, never counted as 0. It isn’t marked above or below usual: more thinking isn’t worse in itself.'], ps: [], ol: false, strong: 'Thinking', star: false }],
+      ['c13 Where it stands', got.c13?.note, { lead: 'Step 1. Read it twice and note what is odd.', rows: ['Step 2. Fix the thing that is odd, then run the checks.', 'Step 3. Ship it once the checks pass and say so.'], ps: [], ol: false }],
     ];
     const bad = want.filter(([, g, x]) => !g || Object.keys(x).some(k => !same(g[k], x[k]))).map(([n, g, x]) => n + ': got ' + JSON.stringify(g && Object.fromEntries(Object.keys(x).map(k => [k, g[k]]))) + ', want ' + JSON.stringify(x));
     expect(!bad.length, at('the splitter keeps files, links, commands and branches as written, numbered steps, abbreviations, bold and a list Claude wrote, and a semicolon list reads with one punctuation (' + want.length + ' strings)' + (bad.length ? ': ' + bad.join(' | ') : '')));

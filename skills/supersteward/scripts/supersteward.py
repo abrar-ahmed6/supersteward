@@ -1458,7 +1458,9 @@ def left_for_later(d, costs, here=()):
 def card_history(d, current=None, costs=None):
     """What the reviewer said each time a card was asked before this round, by card id, oldest first: the round's
     title, the outcome and their note (keys and home folders removed). The page shows it on a card asked again under
-    the same id; nothing in it is picked or sent for them."""
+    the same id; nothing in it is picked or sent for them. A card that only informed (`mode: "none"`, such as What I
+    heard from you, which keeps its id every round) asked nothing, so it is never history: its notes stay in its saved
+    round and are never shown as what was said before on another round's card."""
     if costs is None:
         try:
             with open(os.path.join(d, 'costs.json'), encoding='utf-8') as f:
@@ -1471,7 +1473,10 @@ def card_history(d, current=None, costs=None):
             continue
         sm = round_summary(data)
         answers = data.get('answers') if isinstance(data.get('answers'), dict) else {}
+        informs = {c.get('id') for c in data.get('cards') or [] if isinstance(c, dict) and c.get('mode') == 'none'}
         for r in sm['rows']:
+            if r['id'] in informs:
+                continue
             a = answers.get(r['id']) if isinstance(answers.get(r['id']), dict) else {}
             if not a:
                 continue
@@ -1825,7 +1830,7 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
         merged = bool(wg.get('merged')) or ((wg.get('pr') or {}).get('state') == 'MERGED')
         ref = c.get('ref') or ((wg.get('base') or base_ref) if merged else wg.get('branch')) or base_ref
         pushed = (True if merged else bool(wg.get('pushed'))) if wg.get('branch') and not c.get('ref') else None
-        cards.append({**{k: v for k, v in c.items() if k != 'ref'}, **({'earlier': said[c['id']]} if said.get(c['id']) else {}),
+        cards.append({**{k: v for k, v in c.items() if k != 'ref'}, **({'earlier': said[c['id']]} if said.get(c['id']) and c.get('mode', 'one') != 'none' else {}),
                       'code': [resolve_code(e, root, repo, e.get('ref') or ref, None if e.get('ref') else pushed, link_cache) for e in c.get('code') or []]})
     data = {'round': {'id': rnd['id'], 'title': rnd['title']}, 'agent': cfg['agent'], 'cards': cards, 'progress': progress,
             'history': round_history(d, rnd['id'], costs)}
