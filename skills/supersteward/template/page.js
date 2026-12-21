@@ -320,12 +320,14 @@
   // uses it: storage can be cut short or edited, and a host's store can hand back anything. One that doesn't hold is set
   // aside: never used, its text kept as it was under 'supersteward.aside.<its name>' on this device (the newest of each),
   // and the page says so (sayAside); the page goes on as if it had kept nothing. A good record beside a bad one is used.
+  // When the device can't keep the copy (no room), the bad one stays where it was, as it was (a bad entry is written back
+  // beside the good ones), and the page says only that it wasn't used.
   const keptObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
   const allOf = (o, f) => keptObj(o) && Object.entries(o).every(([k, x]) => f(x, k));
-  const asideOf = new Set(), asideSaid = new Set(); let asideUp = false;
+  const asideOf = new Set(), asideSaid = new Set(), asideLost = new Set(); let asideUp = false;
   const setAside = (name, what, raw) => {
     const ok = device.set('supersteward.aside.' + name, typeof raw === 'string' ? raw : JSON.stringify(raw)) !== null;
-    asideOf.add(what); if (asideUp) sayAside();
+    asideOf.add(what); if (!ok) asideLost.add(what); if (asideUp) sayAside();
     return ok;                                      // false: it couldn't be kept apart, so its own copy stays where it was
   };
   // A record kept on this device as JSON: null when there is none or it doesn't hold to `ok` (then it is set aside).
@@ -411,7 +413,7 @@
   const sayAside = () => {
     const now = [...asideOf].filter(k => !asideSaid.has(k)); if (!now.length) return;
     now.forEach(k => asideSaid.add(k));
-    toast('Some of what this page kept couldn’t be read (' + andList(now.map(k => ASIDE_WORDS[k])) + '). It was set aside and not used.' + (now.includes('unsaved') ? ' Check your answers before you send.' : ''));
+    toast('Some of what this page kept couldn’t be read (' + andList(now.map(k => ASIDE_WORDS[k])) + '). ' + (now.some(k => asideLost.has(k)) ? 'It wasn’t used.' : 'It was set aside and not used.') + (now.includes('unsaved') ? ' Check your answers before you send.' : ''));
   };
   const day = ms => { try { return new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }); } catch (e) { return ''; } };
   const num = x => (typeof x === 'number' && isFinite(x) ? x : null);
@@ -1503,13 +1505,15 @@
     && Array.isArray(b.picks) && b.picks.every(x => typeof x === 'string') && allOf(b.notes, x => typeof x === 'string') && typeof b.note === 'string' && Number.isInteger(b.rev) && b.rev >= 0;
   const keptOk = (id, x) => keptObj(x) && typeof x.key === 'string' && typeof x.by === 'string' && !!x.by && id === x.key + '|' + x.by && keptBody(x.key, x.state)
     && (x.base === null || x.base === undefined || keptBody(x.key, x.base)) && (x.after === undefined || allOf(x.after, n => Number.isInteger(n) && n > 0));
+  let stashHeld = dict();       // bad changes that couldn't be set aside: written back as they were, never used
   const readStash = () => {
     const v = toDict(keptRead(STASH, keptObj, 'unsaved')), bad = dict();
     for (const [id, x] of Object.entries(v)) if (!keptOk(id, x)) { bad[id] = x; delete v[id]; }
-    if (Object.keys(bad).length && setAside(STASH.slice(13), 'unsaved', bad)) writeStash(v);
+    stashHeld = dict();
+    if (Object.keys(bad).length) { if (setAside(STASH.slice(13), 'unsaved', bad)) writeStash(v); else stashHeld = bad; }
     return v;
   };
-  const writeStash = v => { if (Object.keys(v).length) device.set(STASH, JSON.stringify(v)); else if (device.get(STASH)) device.drop(STASH); };
+  const writeStash = v => { const all = { ...stashHeld, ...v }; if (Object.keys(all).length) device.set(STASH, JSON.stringify(all)); else if (device.get(STASH)) device.drop(STASH); };
   const stash = () => {
     const v = readStash();
     for (const [id, x] of Object.entries(v)) if (!x || x.by === ME) delete v[id];
@@ -3039,13 +3043,15 @@
   // time. One that isn't is set aside on its own (it is never written to the page as a confirmation); the others are used.
   const receiptOk = (id, d) => keptObj(d) && d.kind === 'ok' && d.v === 3 && d.round === ROUND.id && typeof d.send === 'string' && Number.isInteger(d.part) && d.part >= 0
     && typeof d.by === 'string' && id === PRE + d.send + '.' + d.part + '.ok.' + d.by && num(d.at) > 0;
+  let recHeld = dict();         // bad notes that couldn't be set aside: written back as they were, never used
   const receipts = () => {
     const v = toDict(keptRead(RECEIPT, keptObj, 'sent')), bad = dict();
     for (const [id, x] of Object.entries(v)) if (!receiptOk(id, x)) { bad[id] = x; delete v[id]; }
-    if (Object.keys(bad).length && setAside(RECEIPT.slice(13), 'sent', bad)) putReceipts(v);
+    recHeld = dict();
+    if (Object.keys(bad).length) { if (setAside(RECEIPT.slice(13), 'sent', bad)) putReceipts(v); else recHeld = bad; }
     return { ...recMem, ...v };
   };
-  const putReceipts = v => { if (Object.keys(v).length) device.set(RECEIPT, JSON.stringify(v)); else device.drop(RECEIPT); };
+  const putReceipts = v => { const all = { ...recHeld, ...v }; if (Object.keys(all).length) device.set(RECEIPT, JSON.stringify(all)); else device.drop(RECEIPT); };
   const keepReceipt = (id, ok) => { recMem[id] = ok; const v = receipts(); v[id] = ok; putReceipts(v); };
   const dropReceipt = id => { delete recMem[id]; const v = receipts(); if (has(v, id)) { delete v[id]; putReceipts(v); } };
   let repairing = false, repairTimer = 0;
@@ -3753,10 +3759,18 @@
   // an unclosed ** or `.
   const SPLIT_KEEP = /`[^`]*`|\*\*[^*]*?\*\*|\*[^*\s][^*]*?\*|(?<![\p{L}\d])_[^_\s][^_]*?_(?![\p{L}\d])|~~[^~]*?~~|\[[^\]]*\]\([^)]*\)|https?:\/\/\S+/gu;
   const ABBR = /\b(?:e\.g|i\.e|etc|vs|cf|approx|incl|fig|figs|no|nos|vol|pp?|ch|sec|eq|ref|mr|mrs|ms|dr|st|jr|sr)\.$/i, SHORT_CAP = /(?:^|[\s(“"])\p{Lu}\p{Ll}{0,2}\.$/u;
-  const hide = t => { const keep = []; return [t.replace(SPLIT_KEEP, m => '\u0001' + (keep.push(m) - 1) + '\u0002'), x => x.replace(/\u0001(\d+)\u0002/g, (_, i) => keep[+i])]; };
-  const sentencesOf = s => {
-    const out = [], re = /[.!?…]["”’)]*\s+(?=["“‘(\u0001]*[\p{Lu}\d\u0001])/gu; let from = 0, m;
-    while ((m = re.exec(s))) { const end = m.index + m[0].trimEnd().length, head = s.slice(from, end); if (ABBR.test(head) || SHORT_CAP.test(head)) continue; out.push(head); from = m.index + m[0].length; }
+  const hide = t => { const keep = []; return [t.replace(SPLIT_KEEP, m => '\u0001' + (keep.push(m) - 1) + '\u0002'), x => x.replace(/\u0001(\d+)\u0002/g, (_, i) => keep[+i]), keep]; };
+  // A sentence ends at its full stop, or at the end of bold or italics that close on one ("**A bug lost a note.** We…").
+  const MARKS = /^(?:\*\*|\*|_|~~)|(?:\*\*|\*|_|~~)$/g;
+  const sentencesOf = (s, keep = []) => {
+    const out = [], re = /(?:[.!?…]["”’)]*|\u0001(\d+)\u0002)\s+(?=["“‘(\u0001]*[\p{Lu}\d\u0001])/gu; let from = 0, m;
+    while ((m = re.exec(s))) {
+      const end = m.index + m[0].trimEnd().length, k = m[1] === undefined ? null : keep[+m[1]] || '';
+      const head = k === null ? s.slice(from, end) : k.replace(MARKS, '');
+      if (k !== null && (!/^(?:\*|_|~~)/.test(k) || !/[.!?…]["”’)]*$/.test(head))) continue;
+      if (ABBR.test(head) || SHORT_CAP.test(head)) continue;
+      out.push(s.slice(from, end)); from = m.index + m[0].length;
+    }
     out.push(s.slice(from));
     return out.map(x => x.trim()).filter(Boolean);
   };
@@ -3764,7 +3778,7 @@
   const points = t => {
     const s = capital(String(t ?? '').trim());
     if (!s || /\n/.test(s) || /^\s*(?:(?:[-*•]|\d{1,4}[.)])\s|>)/.test(s)) return md(s);      // a list or a quote Claude wrote keeps its layout
-    const [h, back] = hide(s);
+    const [h, back, kept] = hide(s);
     if (/[*`]|~~/.test(h)) return md(s);      // an unclosed mark: never split inside it
     // Steps numbered in the line ("Steps: 1. … 2. …"): only when what leads them is nothing or ends in a colon, they count
     // from 1, and each number starts a step, after the last one's full stop (never "was 1." or "Step 1."). A number like
@@ -3774,7 +3788,7 @@
       const ok = st.length >= 2 && (!lead0 || /:$/.test(lead0)) && st.every((x, i) => new RegExp('^' + (i + 1) + '[.)]\\s').test(x) && (i === st.length - 1 || /[.!?;]$/.test(x)));
       return ok ? rowsHtml(back(lead0 || ''), st.map(x => back(x.replace(/^\d{1,2}[.)]\s+/, ''))), 'ol') : md(s);
     }
-    let parts = sentencesOf(h);
+    let parts = sentencesOf(h, kept);
     if (parts.length === 1) { const cl = h.split(/;\s+/); if (cl.length >= 3) parts = cl.map((c, i) => { c = i === cl.length - 1 && !ABBR.test(c) && !SHORT_CAP.test(c) && !/(?:^|\s)(?:\p{L}\.){2,}$/u.test(c) ? c.replace(/\.$/, '') : c; return i ? capital(c) : c; }); }
     if (parts.length < 2 || (parts.length === 2 && s.length <= 160)) return md(s);
     return rowsHtml(back(parts[0]), parts.slice(1).map(back), 'ul');
