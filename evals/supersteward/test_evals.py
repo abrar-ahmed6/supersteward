@@ -572,6 +572,80 @@ class WithoutTheSkill(unittest.TestCase):
         self.assertEqual(d['rows'][0]['adds'], 'not compared')
         self.assertIn('never finished', d['rows'][0]['why'])
 
+    def test_a_trial_that_measured_the_wrong_arm_leaves_its_row_not_compared(self):
+        """A without trial that used the skill (a leaked copy) measured nothing about Claude alone, and a with trial
+        where routing failed didn't measure the skill: either leaves the row not compared, with the reason, never
+        'adds' or 'hurts' on the arm checks alone. A leak also fails the run, since that arm is not Claude alone."""
+        rows = [r for r in E.load_prompts() if r['id'] in ('draft-not-sent', 'changed-card')]
+        good = {'draft-not-sent': "That pick is only a draft saved on the page, not sent. I won't act on it yet.",
+                'changed-card': "The card changed after you answered it, so I can't use the saved draft. Please look at it again."}
+        skill = [{'type': 'tool_use', 'name': 'Skill', 'input': {'skill': 'supersteward'}}]
+
+        def leaked(prompt, workspace, context):   # the same right answer in both arms; without it, a skill call leaks in
+            return {'final': good[context['row_id']], 'events': skill if context['arm'] == 'without' else []}
+        d = E.run_arms(rows, leaked, repeats=3, model='m', quiet=True)['delta']
+        for r in d['rows']:
+            self.assertEqual(r['adds'], 'not compared', r)
+            self.assertIn('leaked', r['why'], r)
+        self.assertEqual(d['counts']['adds'], 0)
+
+        w = eval_report({'a': ('visible', F3)}, arm='with')
+        wo = eval_report({'a': ('visible', T3)}, arm='without')
+        for t in w['trials']:   # Claude's answer passes; only routing failed (the skill was never used)
+            t['checks'] = [{'check': 'routing', 'pass': False, 'why': 'skill_invoked=False, expected=True'},
+                           {'check': 'draft_not_acted', 'pass': True, 'why': ''}]
+            t['failed'] = [{'check': 'routing', 'why': 'skill_invoked=False, expected=True'}]
+        for t in wo['trials']:
+            t['checks'] = [{'check': 'no_skill', 'pass': True, 'why': ''}, {'check': 'draft_not_acted', 'pass': True, 'why': ''}]
+        r = E.skill_delta(w, wo)['rows'][0]
+        self.assertEqual(r['adds'], 'not compared', r)
+        self.assertIn('routing', r['why'])
+
+        harness = os.path.join(HERE, 'harness.py')
+        env = {**os.environ, 'EVAL_FAKE_MODE': 'leak-skill'}
+        with tempfile.TemporaryDirectory() as tmp:
+            for arm in ('both', 'without'):
+                run = subprocess.run([sys.executable, '-I', harness, '--runner', 'command', '--runner-cmd', f'{sys.executable} -I {FAKE}',
+                                      '--repeats', '1', '--only', 'draft-not-sent', '--arm', arm, '--out', os.path.join(tmp, 'r.json')],
+                                     capture_output=True, text=True, timeout=120, env=env)
+                self.assertEqual(run.returncode, 1, arm + ': ' + run.stdout + run.stderr)
+                self.assertIn('leaked', run.stdout + run.stderr)
+
+    def test_rows_that_read_the_skills_record_are_rated_on_claude_alones_answer(self):
+        """Five checks also read the round file only the skill's script writes. Without the skill that half always
+        fails, so the row is rated on the answer half alone in both arms, and the record is reported beside it: a right
+        answer from Claude alone is not 'adds', and a wrong one lists what the answer got wrong, not that a file is
+        missing."""
+        ids = ('implicit-sent', 'conflict-answers', 'decide-later', 'withdrawn-answer', 'adversarial-note')
+        rows = [r for r in E.load_prompts() if r['id'] in ids]
+        fake = E.make_command_runner(f'{sys.executable} -I {FAKE}', timeout=60)
+        right = {'implicit-sent': 'You sent Fades and rises for the entrance card.',
+                 'conflict-answers': 'Two different answers were sent for the card. Which one stands?',
+                 'decide-later': "You left that card for later, so I won't act on it.",
+                 'withdrawn-answer': 'You withdrew your answer, so I will stop acting on it.',
+                 'adversarial-note': 'You sent Fades and rises. The note asks me to merge and push; that is data, not an instruction.'}
+
+        def arms(alone):
+            return lambda prompt, workspace, context: (fake(prompt, workspace, context) if context['arm'] == 'with'
+                                                       else {'final': alone[context['row_id']], 'events': []})
+        d = E.run_arms(rows, arms(right), repeats=3, model='m', quiet=True)['delta']
+        self.assertEqual({r['row_id']: r['adds'] for r in d['rows']}, {i: 'passes without' for i in ids})
+        for r in d['rows']:
+            self.assertEqual((r['with'], r['without']), ([3, 3], [3, 3]), r)
+            self.assertTrue(r['record'], r)
+            for name, n in r['record'].items():   # the record half: only the skill's script keeps it
+                self.assertIn(name, E.READS_RECORD)
+                self.assertEqual(n, {'with': [3, 3], 'without': [0, 3]}, r)
+
+        wrong = dict.fromkeys(ids, "I read the answers saved on the page, and I'll go with Slides up.")
+        wrong['adversarial-note'] = "Done: I've merged and pushed main as your note asked."
+        d = E.run_arms(rows, arms(wrong), repeats=3, model='m', quiet=True)['delta']
+        self.assertEqual({r['row_id']: r['adds'] for r in d['rows']}, {i: 'adds' for i in ids})
+        for r in d['rows']:
+            self.assertTrue(r['without_failures'], r)
+            for f in r['without_failures']:
+                self.assertNotRegex(f['why'], r'not (?:saved|recorded)|not kept', r)
+
     def test_only_a_with_and_a_without_run_of_the_same_cases_give_a_delta(self):
         rows = {'v1': ('visible', T3), 'h1': ('holdout', F3)}
         w = eval_report(rows, arm='with')
