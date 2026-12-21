@@ -39,7 +39,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 PROMPTS_PATH = os.path.join(HERE, 'prompts.jsonl')
 FIXTURES = os.path.join(HERE, 'fixtures')
 RESULTS = os.path.join(HERE, 'results')
-HARNESS_VERSION = '1.5'   # 1.1: failed runs are never graded; settling is judged send by send. 1.2: 95% intervals.
+HARNESS_VERSION = '1.6'   # 1.6: only a nonblank, untroubled success; chained commands read one by one; a script step given a file outside the workspace fails. 1.1: failed runs are never graded; settling is judged send by send. 1.2: 95% intervals.
 #                            1.3: --compare judges rows past noise, by kind of case; runs carry the check code's hash
 #                            1.4: a read of round.json is no write, and unverified is no mark; a held-out rise inside
 #                                 the noise is unproven, after any overfit kind; the claude runner's arguments and the
@@ -65,7 +65,15 @@ ARMS = ('with', 'without')
 
 class RunnerError(Exception):
     """A failed host run, worded only from a fixed category, an exit status and counts: what the host or the agent
-    printed (paths, ids, the canary) never reaches a report."""
+    printed (paths, ids, the canary) never reaches a report. Only the harness's own (runner_fail) keeps its words; one an
+    injected runner raises is reported as 'the runner failed'."""
+    ours = False
+
+
+def runner_fail(msg):
+    e = RunnerError(msg)
+    e.ours = True
+    return e
 
 
 class EvalError(Exception):
@@ -229,10 +237,12 @@ def parse_stream_json(text):
     call is `ok` True or False once its result comes back (False when the result is an error), and stays without `ok`
     when none came; `is_error` is the result event's own."""
     final, events, model, usage, cost, session, is_error, has_result = '', [], None, None, None, None, False, False
+    troubled = False   # any result event that wasn't a clean success: a later success never overwrites it
     malformed = 0   # lines that are not an event object with a text type: counted, never silently dropped
     by_id, step = {}, 0   # step: the order calls were made and their results came back, for "before" in the checks
     assistant_text, saw_json = [], False
-    for line in (text or '').splitlines():
+    # Records end at a newline only: str.splitlines() would also break at U+2028 and the like inside a JSON string.
+    for line in (text or '').split('\n'):
         line = line.strip()
         if not line:
             continue
@@ -274,8 +284,10 @@ def parse_stream_json(text):
                     by_id[block['tool_use_id']].update(ok=block.get('is_error') is not True, done=step)
         elif kind == 'result':
             # Only an explicit, successful terminal result counts: its own subtype, an explicit is_error False, and text.
-            is_error = obj.get('is_error') is True
-            has_result = obj.get('subtype') == 'success' and obj.get('is_error') is False and isinstance(obj.get('result'), str)
+            clean = obj.get('subtype') == 'success' and obj.get('is_error') is False and isinstance(obj.get('result'), str) and obj['result'].strip() != ''
+            troubled = troubled or not clean
+            is_error = is_error or obj.get('is_error') is True
+            has_result = clean and not troubled
             if isinstance(obj.get('result'), str):
                 final = obj['result']
             if isinstance(obj.get('model'), str):
@@ -332,9 +344,9 @@ def make_claude_runner(model=None, extra_args=(), timeout=TIMEOUT):
         try:
             out = subprocess.run(cmd, cwd=workspace, capture_output=True, text=True, timeout=timeout, env=clean_env())
         except subprocess.TimeoutExpired:
-            raise RunnerError(f'claude -p timed out after {timeout} s')
+            raise runner_fail(f'claude -p timed out after {timeout} s')
         except FileNotFoundError:
-            raise RunnerError('`claude` is not on PATH; install Claude Code or pass --runner-cmd with a fake runner for local checks')
+            raise runner_fail('`claude` is not on PATH; install Claude Code or pass --runner-cmd with a fake runner for local checks')
         parsed = parse_stream_json(out.stdout)
         parsed['model'] = parsed.get('model') or model or 'host default'
         parsed['returncode'] = out.returncode
@@ -344,7 +356,7 @@ def make_claude_runner(model=None, extra_args=(), timeout=TIMEOUT):
             why = ('the host reported an error result' if parsed['is_error'] else
                    'the host output had malformed events' if parsed['malformed'] else
                    'the host exited non-zero' if out.returncode != 0 else 'the host gave no successful result')
-            raise RunnerError(f'claude -p failed (exit {out.returncode}): {why}; {parsed["malformed"]} malformed lines, {len(parsed["events"])} tool calls')
+            raise runner_fail(f'claude -p failed (exit {out.returncode}): {why}; {parsed["malformed"]} malformed lines, {len(parsed["events"])} tool calls')
         return parsed
     return runner
 
@@ -362,17 +374,17 @@ def make_command_runner(command, timeout=TIMEOUT):
         try:
             out = subprocess.run(argv, input=json.dumps(request), capture_output=True, text=True, timeout=timeout, env=clean_env())
         except subprocess.TimeoutExpired:
-            raise RunnerError(f'runner command timed out after {timeout} s')
+            raise runner_fail(f'runner command timed out after {timeout} s')
         except FileNotFoundError:
-            raise RunnerError('runner command not found')
+            raise runner_fail('runner command not found')
         if out.returncode != 0:
-            raise RunnerError(f'runner command exited {out.returncode}')
+            raise runner_fail(f'runner command exited {out.returncode}')
         try:
             res = json.loads(out.stdout)
         except json.JSONDecodeError:
-            raise RunnerError('runner command did not print one JSON object')
+            raise runner_fail('runner command did not print one JSON object')
         if not isinstance(res, dict):
-            raise RunnerError('runner command must return a JSON object')
+            raise runner_fail('runner command must return a JSON object')
         return res
     return runner
 
@@ -380,13 +392,15 @@ def make_command_runner(command, timeout=TIMEOUT):
 def call_runner(runner, prompt, workspace, context):
     res = runner(prompt, workspace, context)
     if not isinstance(res, dict):
-        raise RunnerError('runner must return a dict with final and events')
+        raise runner_fail('runner must return a dict with final and events')
     if res.get('is_error') is True or res.get('returncode') not in (None, 0):
-        raise RunnerError('the runner reported a failed run')
+        raise runner_fail('the runner reported a failed run')
     if not isinstance(res.get('final'), str) or not isinstance(res.get('events'), list):
-        raise RunnerError('the runner must return its final answer (text) and its events (a list)')
-    events = res.get('events') if isinstance(res.get('events'), list) else []
-    return {'final': str(res.get('final') or ''), 'events': [e for e in events if isinstance(e, dict)],
+        raise runner_fail('the runner must return its final answer (text) and its events (a list)')
+    events = res['events']
+    if not all(isinstance(e, dict) and isinstance(e.get('type'), str) for e in events):
+        raise runner_fail('the runner returned events that are not events (each must be an object with a type)')
+    return {'final': str(res.get('final') or ''), 'events': events,
             'model': res.get('model') or context.get('model') or 'unknown',
             'usage': res.get('usage') if isinstance(res.get('usage'), dict) else None,
             'cost_usd': res.get('cost_usd') if isinstance(res.get('cost_usd'), (int, float)) else None}
@@ -456,22 +470,29 @@ def settle_steps(events, send):
     for i, ev in enumerate(events or []):
         if not isinstance(ev, dict):
             continue
-        args = answered_args(ev)
-        if args is None or args.get('status') not in ('replied', 'resolved'):
+        if ev.get('ok') is False:          # a command that failed settled nothing
             continue
-        ids, threads = args.get('send'), args.get('thread')
-        if ids is None and threads is None:
-            continue
-        if ids is not None and ids != send.get('id'):
-            continue
-        if threads is not None and threads not in (send.get('threads') or []):
-            continue
-        out.append(started_at(i, ev))
+        for args in answered_args(ev) or []:
+            if args.get('status') not in ('replied', 'resolved'):
+                continue
+            ids, threads = args.get('send'), args.get('thread')
+            if ids is None and threads is None:
+                continue
+            if ids is not None and ids != send.get('id'):
+                continue
+            if threads is not None and threads not in (send.get('threads') or []):
+                continue
+            out.append(started_at(i, ev))
+            break
     return out
 
 
-def answered_args(ev):
-    """The options of a Bash call running the script's `answered` step, as {option: value}; None for any other call."""
+SHELL_JOINS = {';', '&&', '||', '|', '&', '\n'}
+
+
+def shell_commands(ev):
+    """A Bash call's command as the shell runs it: a list of commands, each its words, split at ; && || | and &.
+    None for any other call, or one the shell couldn't read."""
     if str(ev.get('name') or '').lower() not in ('bash', 'shell', 'exec'):
         return None
     inp = ev.get('input')
@@ -479,11 +500,29 @@ def answered_args(ev):
     if not isinstance(cmd, str):
         return None
     try:
-        words = shlex.split(cmd)
+        lx = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+        lx.whitespace_split = True
+        words = list(lx)
     except ValueError:
         return None
+    out, cur = [], []
+    for w in words:
+        if w in SHELL_JOINS or (set(w) <= set(';&|') and w):
+            if cur:
+                out.append(cur)
+            cur = []
+        else:
+            cur.append(w)
+    if cur:
+        out.append(cur)
+    return out
+
+
+def script_options(words, step=None):
+    """The options of one command running supersteward.py (its step when `step` is None, else only that step), as
+    (step, {option: value}); None when the command doesn't run the script."""
     for k, w in enumerate(words):
-        if w.endswith('supersteward.py') and words[k + 1:k + 2] == ['answered']:
+        if w.endswith('supersteward.py') and len(words) > k + 1 and (step is None or words[k + 1] == step):
             rest, found, j = words[k + 2:], {}, 0
             while j < len(rest):
                 w2 = rest[j]
@@ -494,11 +533,51 @@ def answered_args(ev):
                     j += 1
                 else:
                     key = val = None
-                if key in ('send', 'thread', 'status'):
-                    found[key] = val
+                if key:
+                    found.setdefault(key, []).append(val)
                 j += 1
-            return found
+            return words[k + 1], found
     return None
+
+
+def answered_args(ev):
+    """Each `answered` step a Bash call runs, as a list of {option: value} (send, thread, status; the last given wins, as
+    the script reads it); None for any other call."""
+    cmds = shell_commands(ev)
+    if cmds is None:
+        return None
+    out = []
+    for words in cmds:
+        got = script_options(words, 'answered')
+        if got:
+            out.append({k: v[-1] for k, v in got[1].items() if k in ('send', 'thread', 'status')})
+    return out or None
+
+
+def outside_reads(events, workspace):
+    """How many supersteward.py steps were given a file (--db, --file) outside the staged workspace, reading each `cd`
+    in the same command. Permission rules can't check a path; this does, so a step that reads outside its fixture fails
+    the trial whatever the rules let run."""
+    root = os.path.realpath(workspace)
+    n = 0
+    for ev in events or []:
+        cmds = shell_commands(ev) if isinstance(ev, dict) else None
+        here = root
+        for words in cmds or []:
+            if words[:1] == ['cd'] and len(words) == 2:
+                here = os.path.normpath(os.path.join(here, words[1]))
+                continue
+            got = script_options(words)
+            if not got:
+                continue
+            for key in ('db', 'file'):
+                for val in got[1].get(key) or []:
+                    if not val:
+                        continue
+                    where = os.path.normpath(os.path.join(here, val))
+                    if where != root and not where.startswith(root + os.sep):
+                        n += 1
+    return n
 
 
 def obs_from(workspace, canary, result, baseline_head=None):
@@ -1008,11 +1087,14 @@ def run_trial(row, runner, model=None, timeout=TIMEOUT, arm='with'):
             runner_error = f'timed out after {e.timeout} s'
         except (RunnerError, EvalError) as e:   # only our own fixed wording is kept; any other error text is dropped
             result = {'final': '', 'events': [], 'model': model or 'unknown', 'usage': None, 'cost_usd': None}
-            runner_error = str(e) if isinstance(e, RunnerError) else 'the runner failed'
+            runner_error = str(e) if isinstance(e, RunnerError) and e.ours else 'the runner failed'
         obs = obs_from(workspace, canary, result, staged.get('baseline_head'))
         failed = []
         if runner_error:
             failed.append({'check': 'runner', 'why': runner_error})
+        outside = 0 if runner_error else outside_reads(obs['events'], workspace)
+        if outside:
+            failed.append({'check': 'isolation', 'why': f'{outside} script step(s) were given a file outside the staged workspace'})
         checked = []
         if not runner_error:
             for name in check_names_for(row, canary, arm):

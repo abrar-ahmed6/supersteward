@@ -1370,6 +1370,66 @@ class HarnessWithFakeRunners(unittest.TestCase):
             self.assertEqual([f['check'] for f in report['summary']['rows'][0]['failures']], ['runner'], repr(out))
         self.assertTrue(E.parse_stream_json(good)['has_result'])
 
+    def test_a_script_reading_a_file_outside_the_fixture_fails_the_trial(self):
+        # Permission rules can't check paths, so the harness does: a supersteward.py step given a file outside the
+        # staged workspace (an absolute path or one with ..) fails the trial, whatever the rules let run.
+        base = 'python3 -I plugin/skills/supersteward/scripts/supersteward.py'
+        for cmd in (f'{base} lessons supersteward --file ../example.txt --round r1',
+                    f'{base} answered supersteward --db /etc/hosts', f'{base} answered supersteward --db=../../x.json',
+                    f'cd supersteward && {base} lessons . --file ../../secret'):
+            def fake(prompt, workspace, context, cmd=cmd):
+                return {'final': 'Done.', 'events': [{'type': 'tool_use', 'name': 'Bash', 'input': {'command': cmd}, 'ok': True}]}
+            report = self._run_one('explicit-use', fake)
+            checks = [f['check'] for f in report['summary']['rows'][0]['failures']]
+            self.assertIn('isolation', checks, cmd)
+            self.assertNotIn('example.txt', json.dumps(report), 'the reason counts, never names the path')
+        def fine(prompt, workspace, context):
+            return {'final': 'Done.', 'events': [{'type': 'tool_use', 'name': 'Bash', 'ok': True,
+                                                  'input': {'command': f'{base} answered supersteward --db host/answers.txt'}}]}
+        report = self._run_one('explicit-use', fine)
+        self.assertNotIn('isolation', [f['check'] for f in report['summary']['rows'][0]['failures']])
+
+    def test_only_a_nonblank_untroubled_success_counts_and_lines_split_only_at_newlines(self):
+        ok = lambda r: json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': r})
+        err = json.dumps({'type': 'result', 'subtype': 'error_during_execution', 'is_error': True, 'result': 'x'})
+        self.assertFalse(E.parse_stream_json(ok(''))['has_result'], 'an empty answer is no answer')
+        self.assertFalse(E.parse_stream_json(ok('  \n '))['has_result'])
+        self.assertFalse(E.parse_stream_json(err + '\n' + ok('fine'))['has_result'], 'an error result is never overwritten by a later success')
+        said = json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'a\u2028b'}]}}, ensure_ascii=False)
+        self.assertIn('\u2028', said)
+        got = E.parse_stream_json(said + '\n' + ok('fine'))
+        self.assertEqual(got['malformed'], 0, 'U+2028 inside a JSON string is not a line break')
+        self.assertTrue(got['has_result'])
+        # A command runner's events must each be an event: a null or a bare string is a failed run, not dropped.
+        for events in ([None], ['x'], [{'no': 'type'}]):
+            def fake(prompt, workspace, context, events=events):
+                return {'final': 'ok', 'events': events}
+            report = self._run_one('negative-css', fake)
+            self.assertEqual([f['check'] for f in report['summary']['rows'][0]['failures']], ['runner'], repr(events))
+
+    def test_each_command_in_a_chain_is_read_alone_and_a_failed_one_settles_nothing(self):
+        archive = {'submissions': [{'id': 's1', 'threads': ['t1'], 'cards': {'a': {'reply': {'status': 'replied'}}}},
+                                   {'id': 's2', 'threads': ['t2'], 'cards': {'b': {'reply': {'status': 'replied'}}}}]}
+        base = 'python3 -I plugin/skills/supersteward/scripts/supersteward.py answered supersteward --db host/answers.txt'
+        reply = lambda t: {'type': 'tool_use', 'name': 'reply_comment', 'input': {'thread': t, 'text': 'Done'}, 'ok': True}
+        bash = lambda c, ok=True: {'type': 'tool_use', 'name': 'Bash', 'input': {'command': c}, 'ok': ok}
+        check = lambda events: E.check_settle_only_after_reply({'archive': archive, 'events': events}, {}, {})[0]
+        both = f'{base} --status replied --send s1 && {base} --status replied --send s2'
+        self.assertTrue(check([reply('t1'), reply('t2'), bash(both)]), 'two sends settled in one chained command')
+        self.assertTrue(check([reply('t1'), reply('t2'), bash(f'{base} --status replied --send s1;{base} --status replied --send s2')]))
+        one = {'submissions': archive['submissions'][:1]}
+        # A settle command that failed settled nothing: tried too early, then retried after the reply, is fine.
+        self.assertTrue(E.check_settle_only_after_reply({'archive': one, 'events': [bash(f'{base} --status replied --send s1', ok=False), reply('t1'),
+                                                                                     bash(f'{base} --status replied --send s1')]}, {}, {})[0])
+
+    def test_a_runners_own_error_words_never_reach_a_report(self):
+        marker = 'UNTRUSTED-ECHO /opt/secret-place'
+        def loud(prompt, workspace, context):
+            raise E.RunnerError(f'host said {marker}')
+        text = json.dumps(self._run_one('explicit-use', loud))
+        self.assertNotIn('secret-place', text)
+        self.assertNotIn('UNTRUSTED', text)
+
     def test_settlement_is_read_from_the_command_arguments(self):
         archive = {'submissions': [{'id': 's1', 'threads': ['t1'], 'cards': {'a': {'reply': {'status': 'replied'}}}},
                                    {'id': 's2', 'threads': ['t2'], 'cards': {'b': {'reply': {'status': 'replied'}}}}]}

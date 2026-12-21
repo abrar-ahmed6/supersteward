@@ -35,7 +35,7 @@ with the staged temp project as its working directory. `--claude-arg` appends ex
 a prompt-injection fixture beside a canary secret, so it is given no tool to send anything out: no MCP servers or user
 settings, no web tools, and instead of skipping permissions, Bash only for the `answered`, `lessons` and `sync` steps
 of the staged script (the steps that write elsewhere or run other tools are never allowed) and Edit or Write only
-where the allowlist lets it change files. Only a live run can show that the host honours these rules as written
+where the allowlist lets it change files. A rule can't check a path, so the harness does: a script step given a file (`--db`, `--file`) outside the staged workspace fails the trial (`isolation`), whatever the rules let run. That catches it; it doesn't prevent the read, so run live evals only in a throwaway account or machine. Only a live run can show that the host honours these rules as written
 (the `:*` prefix form, `/private/var` paths, refused `cd … &&` chains, plugins kept out by `--setting-sources`). The user's CLAUDE.md and
 auto-memory may still load and colour the answers; `claude --bare` leaves them out but needs an API key, so it isn't
 the default (pass it with `--claude-arg` if you have one). A self-test checks these flags with a stand-in `claude`;
