@@ -58,6 +58,6 @@ Keep films under about ten seconds: the reviewer watches them loop. When two opt
 ## Checking a film before it goes up
 
 - `ffprobe -v error -show_entries stream=codec_name,pix_fmt,width,height:format=duration -of csv=p=0 film.mp4` should say `h264` and `yuv420p`.
-- A frame sheet shows motion at a glance: `supersteward.py sheets supersteward` makes one for every card with a film, from each film's whole length (above). Make it again after any film changes.
+- A frame sheet shows motion at a glance: `supersteward.py sheets supersteward` makes one for every card with a film, from each film's whole length (above). Make it again after any film changes; `build` warns when a card's sheet is older than one of its films.
 - Hand that card's sheet (or the film itself) and nothing else to a fresh look (a subagent or a new session) before the card says Verified: no card text, notes or reasons beside it, so it reports what is there rather than what you meant (`references/cards.md`).
 - Look at the posters in `check_page.mjs`'s screenshots: every tile should show something.

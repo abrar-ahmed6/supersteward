@@ -755,6 +755,12 @@ def load_round(d, cfg, p, check_media=True):
             m = media_for(d, o, kind, where, cfg, p, check_media)
             if m:
                 opts.append({'id': o['id'], 'label': str(o.get('label') or ''), **m})
+        sheet = os.path.join(d, 'out', 'sheets', cid + '.png')
+        if check_media and os.path.isfile(sheet):     # a film made again after its sheet: the sheet shows the old one
+            newer = [o['src'] for o in opts if o.get('type') == 'video' and os.path.getmtime(inside(d, o['src'])) > os.path.getmtime(sheet)]
+            if newer:
+                p.warn(f'{where}: out/sheets/{cid}.png is older than {", ".join(newer)}, so it shows the film before it changed; '
+                       f'make it again with supersteward.py sheets {os.path.basename(d)} --card {cid} before a fresh look')
         choices, choice_ids = [], set()
         for ch in c.get('choices') or []:
             if not isinstance(ch, dict) or not ID.match(str(ch.get('id') or '')) or not str(ch.get('label') or '').strip():
