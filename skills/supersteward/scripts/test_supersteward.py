@@ -4598,6 +4598,20 @@ class Sheets(Folder):
         self.assertIn('no sheet to make', out)
         self.assertEqual(os.listdir(os.path.join(self.dir, 'out', 'sheets')), [], 'no film card left, no sheet left')
 
+    def test_build_says_when_a_sheet_is_older_than_its_cards_film(self):
+        self.assertEqual(run('sheets', self.dir)[0], 0)
+        code, out = run('build', self.dir)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('out/sheets/', out, 'a sheet made after its films is current')
+        # The film recorded again under the same name: its sheet still shows the old one.
+        later = os.path.getmtime(self.sheet('done')) + 60
+        os.utime(os.path.join(self.dir, 'media', 'short.mp4'), (later, later))
+        code, out = run('build', self.dir)
+        self.assertEqual(code, 0, out)
+        for card in ('enter', 'done'):
+            self.assertRegex(out, rf'warning: card "{card}":.*out/sheets/{card}\.png.*media/short\.mp4.*supersteward\.py sheets')
+        self.assertNotIn('media/long.mp4', ' '.join(l for l in out.splitlines() if 'out/sheets/' in l))
+
 
 class SheetsWithoutFfmpeg(Folder):
     def test_a_missing_ffmpeg_stops_and_says_how_to_install_it(self):
