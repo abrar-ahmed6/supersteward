@@ -25,6 +25,7 @@ used wrongly, a tool missing, a crash).
 Needs Python 3.9+, ffmpeg and ffprobe for media, and git for work. Nothing else.
 """
 import argparse
+import bisect
 import datetime as dt
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import hashlib
@@ -5727,44 +5728,55 @@ def cmd_compare(a):
 
 
 # A contact sheet: each of a card’s films as a row of frames, on a mid grey that sets off both light and dark screens,
-# and nothing else: no titles, labels or times, so a fresh look sees only what the films show. Frames are picked by
-# number at the film's average frame rate, so --from and --to are close, not exact, on a film whose rate varies.
+# and nothing else: no titles, labels or times, so a fresh look sees only what the films show. Frames are picked by the
+# times they are shown at, read from the decoded film, not by their place in its index: a screen recording's rate
+# varies, and a film trimmed without re-encoding keeps frames in its index that are never shown.
 SHEET_GAP, SHEET_BG = 8, '0x8E8E93'
+SHOWN = re.compile(r'\[showinfo@row([0-9]+) @ [^\]]*\] n: *[0-9]+ ')
 
 
-def film_frames(path):
-    """A film's frame count and its frame times' scale: (frames, seconds per frame), read from its index, counted
-    when the index doesn't say."""
-    def read(extra, key):
-        out = json.loads(run(['ffprobe', '-v', 'error', '-select_streams', 'v:0'] + extra + ['-show_entries',
-                              f'stream={key},avg_frame_rate:format=duration', '-of', 'json', path]))
-        st, fmt = (out.get('streams') or [{}])[0], out.get('format') or {}
-        return st.get(key), st.get('avg_frame_rate'), fmt.get('duration')
-    n, rate, duration = read([], 'nb_frames')
-    if not str(n or '').isdigit():
-        n, rate, duration = read(['-count_frames'], 'nb_read_frames')
-    n = int(n) if str(n or '').isdigit() else 0
-    try:
-        num, den = str(rate).split('/')
-        step = float(den) / float(num)
-    except (ValueError, ZeroDivisionError):
-        step = float(duration or 0) / n if n else 0
-    return n, step
+def film_times(path):
+    """The times, in seconds, of the frames a film shows, in the order they are decoded."""
+    out = json.loads(run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+                          'frame=best_effort_timestamp_time', '-of', 'json', path]))
+    times = []
+    for i, f in enumerate(out.get('frames') or []):
+        try:
+            times.append(float(f['best_effort_timestamp_time']))
+        except (KeyError, TypeError, ValueError):
+            raise RuntimeError(f'ffprobe gave no time for frame {i + 1}')
+    return times
+
+
+def sheet_picks(times, frames, start=None, end=None):
+    """The frames on screen at `frames` moments spread evenly from the film's first frame to its last (or from start to
+    end, in seconds from its first frame): their places in decoding order, each once."""
+    t = [x - times[0] for x in times]
+    lo = min(max(start or 0.0, 0.0), t[-1])
+    hi = min(end, t[-1]) if end is not None else t[-1]
+    hi = max(hi, lo)
+    picks = []
+    for k in range(frames):
+        at = lo + k * (hi - lo) / (frames - 1)
+        i = max(0, bisect.bisect_right(t, at + 1e-6) - 1)
+        if not picks or picks[-1] != i:
+            picks.append(i)
+    return picks, t
 
 
 def sheet_rows(films, frames, width, start=None, end=None):
-    """The filter that lays each film out as one row of frames picked evenly from its first frame to its last (or
-    from start to end, in seconds), and what each row holds: (filter, [(frame count, first and last second, spacing)])."""
+    """The filter that lays each film (its frame times) out as one row of frames, and what each row holds: (filter,
+    [(frames picked, first and last second, what their spacing is)])."""
     rows, said, widths = [], [], []
-    for i, (n, step) in enumerate(films):
-        lo = min(n - 1, max(0, round(start / step))) if start is not None and step else 0
-        hi = min(n - 1, max(lo, round(end / step))) if end is not None and step else n - 1
-        span = hi - lo + 1
-        picks = list(range(lo, hi + 1)) if span <= frames else sorted({lo + round(k * (span - 1) / (frames - 1)) for k in range(frames)})
+    for i, times in enumerate(films):
+        picks, t = sheet_picks(times, frames, start, end)
         pick = '+'.join(f'eq(n,{k})' for k in picks)
-        rows.append(f"[{i}:v]select='{pick}',scale={width}:-2,setsar=1,tile={len(picks)}x1:padding={SHEET_GAP}:color={SHEET_BG}[t{i}]")
+        rows.append(f"[{i}:v]select='{pick}',showinfo@row{i},scale={width}:-2,setsar=1,tile={len(picks)}x1:padding={SHEET_GAP}:color={SHEET_BG}[t{i}]")
         widths.append(len(picks) * width + (len(picks) - 1) * SHEET_GAP)
-        said.append((len(picks), picks[0] * step, picks[-1] * step, (picks[-1] - picks[0]) * step / (len(picks) - 1) if len(picks) > 1 else 0))
+        shown = [t[k] for k in picks]
+        gaps = [b - a for a, b in zip(shown, shown[1:])]
+        every = (f', every {gaps[0]:.2f} s' if max(gaps) - min(gaps) < 0.002 else f', about every {sum(gaps) / len(gaps):.2f} s') if gaps else ''
+        said.append((len(picks), shown[0], shown[-1], every))
     full = max(widths)
     for i in range(len(films)):
         below = SHEET_GAP if i < len(films) - 1 else 0
@@ -5773,6 +5785,19 @@ def sheet_rows(films, frames, width, start=None, end=None):
     stack += f'vstack=inputs={len(films)},' if len(films) > 1 else 'null,'
     rows.append(stack + f'pad=iw+{2 * SHEET_GAP}:ih+{2 * SHEET_GAP}:{SHEET_GAP}:{SHEET_GAP}:color={SHEET_BG}')
     return ';'.join(rows), said
+
+
+def make_sheet(paths, graph, out):
+    """Runs the sheet's filter; how many frames reached each row, in the films' order (its showinfo says each one)."""
+    res = subprocess.run(['ffmpeg', '-y', '-hide_banner', '-nostats', '-loglevel', 'info'] + [x for p in paths for x in ('-i', p)]
+                         + ['-filter_complex', graph, '-frames:v', '1', out], capture_output=True, text=True)
+    if res.returncode:
+        lines = [x for x in (res.stderr or '').strip().splitlines() if x.strip()]
+        raise RuntimeError(lines[-1] if lines else 'ffmpeg failed')
+    shown = {}
+    for m in SHOWN.finditer(res.stderr or ''):
+        shown[int(m.group(1))] = shown.get(int(m.group(1)), 0) + 1
+    return [shown.get(i, 0) for i in range(len(paths))]
 
 
 def cmd_sheets(a):
@@ -5828,21 +5853,25 @@ def cmd_sheets(a):
     os.makedirs(out_dir, exist_ok=True)
     for cid, srcs in films.items():
         out = os.path.join(out_dir, cid + '.png')
+        paths = [inside(d, src) for src in srcs]
         try:
-            counts = [film_frames(inside(d, src)) for src in srcs]
-            empty = [src for src, (n, _) in zip(srcs, counts) if not n]
+            times = [film_times(p) for p in paths]
+            empty = [src for src, t in zip(srcs, times) if not t]
             if empty:
                 die(f'card "{cid}": ffprobe found no frames in {", ".join(empty)}')
-            graph, said = sheet_rows(counts, a.frames, a.width, a.start, a.end)
-            cmd = ['ffmpeg', '-y', '-loglevel', 'error']
-            for src in srcs:
-                cmd += ['-i', inside(d, src)]
-            run(cmd + ['-filter_complex', graph, '-frames:v', '1', out])
+            graph, said = sheet_rows(times, a.frames, a.width, a.start, a.end)
+            got = make_sheet(paths, graph, out)
         except RuntimeError as e:
+            if os.path.isfile(out):       # an older sheet would look like this one
+                os.remove(out)
             die(f'card "{cid}": {e}')
+        short = [f'{src}: {g} of {k} frames' for src, g, (k, *_) in zip(srcs, got, said) if g != k]
+        if short:                   # a row with empty tiles is never handed over as if it were whole
+            os.remove(out)
+            die(f'card "{cid}": no sheet made, ffmpeg gave fewer frames than were picked:\n  - ' + '\n  - '.join(short))
         print(f'{show(out)}  {len(srcs)} film{"s" if len(srcs) != 1 else ""}, a row each, top to bottom:')
         for src, (k, first, last, every) in zip(srcs, said):
-            print(f'  {src}: {k} frames, {first:.2f} s to {last:.2f} s' + (f', every {every:.2f} s' if k > 1 else ''))
+            print(f'  {src}: {k} frames, {first:.2f} s to {last:.2f} s{every}')
     print('\nHand a sheet, and nothing else, to a fresh look before its film says Verified (references/cards.md).')
 
 
