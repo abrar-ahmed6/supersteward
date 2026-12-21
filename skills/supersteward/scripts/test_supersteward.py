@@ -4956,6 +4956,27 @@ class Later(Folder):
         self.assertEqual([(x['outcome'], x['note']) for x in hist['b']], [('Picked: P', '')])
         self.assertEqual(H.card_history(self.dir, current='r1'), {}, 'the round on the page is not history')
 
+    def test_c3_a_card_that_only_informs_is_never_asked_again(self):
+        # What I heard keeps its id every round, but it is a new card each time: a note on round 1's is never shown as
+        # what the reviewer said before on round 2's, nor on a decision that later takes that id. The saved round keeps it.
+        self.publish()
+        code, out = self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['x']), 'c': self.e3('c', 'answer', note='You missed the rail')}))
+        self.assertEqual(code, 0, out)
+        self.write_round(ROUND['cards'], rid='r2')
+        hist = H.card_history(self.dir, current='r2')
+        self.assertIn('a', hist, 'a decision asked again still carries what was said')
+        self.assertNotIn('c', hist, 'an informing card is never history')
+        self.write_round([{**ROUND['cards'][0], 'id': 'c'}], rid='r2')
+        self.assertNotIn('c', H.card_history(self.dir, current='r2'), 'nor when a decision takes its id later')
+        self.write_round(ROUND['cards'], rid='r2')
+        code, out = run('build', self.dir)
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.dir, 'out', 'index.html'), encoding='utf-8') as f:
+            page = f.read()
+        self.assertNotIn('You missed the rail', page, 'round 1’s note never shows on round 2’s page')
+        with open(os.path.join(self.dir, 'rounds', 'r1-answered.json'), encoding='utf-8') as f:
+            self.assertEqual(json.load(f)['answers']['c']['note'], 'You missed the rail', 'the saved answer stays')
+
 class ExitCodes(Folder):
     def test_k11_one_means_the_content_is_wrong_two_means_it_couldnt_run(self):
         missing = os.path.join(self.dir, 'nothing-here')

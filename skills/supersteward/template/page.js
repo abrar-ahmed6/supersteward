@@ -3762,13 +3762,16 @@
   const hide = t => { const keep = []; return [t.replace(SPLIT_KEEP, m => '\u0001' + (keep.push(m) - 1) + '\u0002'), x => x.replace(/\u0001(\d+)\u0002/g, (_, i) => keep[+i]), keep]; };
   // A sentence ends at its full stop, or at the end of bold or italics that close on one ("**A bug lost a note.** We…").
   const MARKS = /^(?:\*\*|\*|_|~~)|(?:\*\*|\*|_|~~)$/g;
+  // A sentence that ends in a one- or two-digit number ("counted as 0.", "Step 1.") never ends there: what follows may be
+  // the step's own words or a list of numbers, so it reads on with the next sentence, every word kept.
+  const NUM_END = /(?:^|\s)\d{1,2}[.)]["”’)]*$/;
   const sentencesOf = (s, keep = []) => {
     const out = [], re = /(?:[.!?…]["”’)]*|\u0001(\d+)\u0002)\s+(?=["“‘(\u0001]*[\p{Lu}\d\u0001])/gu; let from = 0, m;
     while ((m = re.exec(s))) {
       const end = m.index + m[0].trimEnd().length, k = m[1] === undefined ? null : keep[+m[1]] || '';
       const head = k === null ? s.slice(from, end) : k.replace(MARKS, '');
       if (k !== null && (!/^(?:\*|_|~~)/.test(k) || !/[.!?…]["”’)]*$/.test(head))) continue;
-      if (ABBR.test(head) || SHORT_CAP.test(head)) continue;
+      if (ABBR.test(head) || SHORT_CAP.test(head) || NUM_END.test(head)) continue;
       out.push(s.slice(from, end)); from = m.index + m[0].length;
     }
     out.push(s.slice(from));
@@ -3781,12 +3784,13 @@
     const [h, back, kept] = hide(s);
     if (/[*`]|~~/.test(h)) return md(s);      // an unclosed mark: never split inside it
     // Steps numbered in the line ("Steps: 1. … 2. …"): only when what leads them is nothing or ends in a colon, they count
-    // from 1, and each number starts a step, after the last one's full stop (never "was 1." or "Step 1."). A number like
-    // that anywhere else leaves the words as written: when unsure, nothing is split and nothing dropped.
+    // from 1, and each number starts a step, after the last one's full stop (never "was 1." or "Step 1."). Otherwise the
+    // words are read as sentences, never broken right after such a number ("counted as 0. It isn't…" reads on): when
+    // unsure, a break isn't taken, and nothing is dropped.
     if (/(?:^|\s)\d{1,2}[.)]\s/.test(h)) {
       const st = h.split(/\s+(?=\d{1,2}[.)]\s)/), lead0 = /^\d{1,2}[.)]\s/.test(st[0]) ? '' : st.shift();
       const ok = st.length >= 2 && (!lead0 || /:$/.test(lead0)) && st.every((x, i) => new RegExp('^' + (i + 1) + '[.)]\\s').test(x) && (i === st.length - 1 || /[.!?;]$/.test(x)));
-      return ok ? rowsHtml(back(lead0 || ''), st.map(x => back(x.replace(/^\d{1,2}[.)]\s+/, ''))), 'ol') : md(s);
+      if (ok) return rowsHtml(back(lead0 || ''), st.map(x => back(x.replace(/^\d{1,2}[.)]\s+/, ''))), 'ol');
     }
     let parts = sentencesOf(h, kept);
     if (parts.length === 1) { const cl = h.split(/;\s+/); if (cl.length >= 3) parts = cl.map((c, i) => { c = i === cl.length - 1 && !ABBR.test(c) && !SHORT_CAP.test(c) && !/(?:^|\s)(?:\p{L}\.){2,}$/u.test(c) ? c.replace(/\.$/, '') : c; return i ? capital(c) : c; }); }
