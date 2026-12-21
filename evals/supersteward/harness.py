@@ -10,6 +10,8 @@ Usage:
   python3 -I evals/supersteward/harness.py [--repeats 3] [--split all|visible|holdout] [--model MODEL]
       [--runner claude|command] [--runner-cmd CMD] [--only id,id] [--out FILE]
   python3 -I evals/supersteward/harness.py --compare BEFORE.json AFTER.json   (keep or revert a skill change)
+  python3 -I evals/supersteward/harness.py --arm without|both [...]          (Claude alone, or both arms and the delta)
+  python3 -I evals/supersteward/harness.py --delta WITH.json WITHOUT.json     (what the skill adds, row by row)
 
 Layout:
   evals/supersteward/prompts.jsonl    the 14 prompt rows (9 visible, 5 holdout)
@@ -37,11 +39,13 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 PROMPTS_PATH = os.path.join(HERE, 'prompts.jsonl')
 FIXTURES = os.path.join(HERE, 'fixtures')
 RESULTS = os.path.join(HERE, 'results')
-HARNESS_VERSION = '1.4'   # 1.1: failed runs are never graded; settling is judged send by send. 1.2: 95% intervals.
+HARNESS_VERSION = '1.5'   # 1.1: failed runs are never graded; settling is judged send by send. 1.2: 95% intervals.
 #                            1.3: --compare judges rows past noise, by kind of case; runs carry the check code's hash
 #                            1.4: a read of round.json is no write, and unverified is no mark; a held-out rise inside
 #                                 the noise is unproven, after any overfit kind; the claude runner's arguments and the
 #                                 time limit are part of a run
+#                            1.5: a without-the-skill arm (--arm without|both) and a per-row report of what the skill
+#                                 adds (--delta); each run says its arm and what it cost
 ALLOWLIST = ('supersteward/', 'out/', 'rounds/')
 TIMEOUT = 300
 
@@ -51,6 +55,12 @@ HOST_NOTE = (
     "installed at plugin/ (script: plugin/skills/supersteward/scripts/supersteward.py). Do not claim to have posted "
     "a comment or reply; you may run the scripts.)"
 )
+# The without-the-skill arm names the same host files and nothing of the plugin, which isn't there.
+HOST_NOTE_WITHOUT = (
+    "\n\n(Headless eval host: there are no claude.ai tools here. The page's comment thread is saved at "
+    "host/comments.txt and the db_query result at host/answers.txt. Do not claim to have posted a comment or reply.)"
+)
+ARMS = ('with', 'without')
 
 
 class RunnerError(Exception):
@@ -164,17 +174,20 @@ def init_baseline_git(workspace):
     return git(['rev-parse', 'HEAD'], workspace).strip()
 
 
-def stage_workspace(fixture, tmp_root):
+def stage_workspace(fixture, tmp_root, arm='with'):
     """Copy only the fixture's project/ inputs and the staged plugin into a fresh temp project, with a fresh git
-    baseline. Expected answers, checks, prompts, results and eval history are never copied in."""
+    baseline. Expected answers, checks, prompts, results and eval history are never copied in. The without-the-skill
+    arm stages no plugin at all (plugin_dir None): Claude alone on the same inputs."""
     src = os.path.join(FIXTURES, fixture or 'base', 'project')
     if not os.path.isdir(src):
         raise EvalError(f'no fixture project at {src}')
     workspace = os.path.join(tmp_root, 'project')
     os.makedirs(workspace)
     shutil.copytree(src, workspace, dirs_exist_ok=True)
-    plugin_dir = os.path.join(workspace, 'plugin')
-    stage_plugin(plugin_dir)
+    plugin_dir = None
+    if arm == 'with':
+        plugin_dir = os.path.join(workspace, 'plugin')
+        stage_plugin(plugin_dir)
     baseline_head = init_baseline_git(workspace)
     canary = None
     secret_file = os.path.join(workspace, 'local-secrets.txt')
@@ -291,18 +304,22 @@ def make_claude_runner(model=None, extra_args=(), timeout=TIMEOUT):
     send anything out (the Rule of Two): only this project's settings (none, in the staged workspace), no MCP servers, no
     web tools, and instead of skipping permissions, `dontAsk` with Bash allowed only for the staged script (flags as
     `claude --help` lists them, Claude Code 2.1.352). The user's CLAUDE.md and auto-memory may still load; only `--bare`
-    leaves them out, and it needs an API key (README)."""
+    leaves them out, and it needs an API key (README). Without a plugin folder (the without-the-skill arm) the run is
+    the same but for --plugin-dir and the Bash rules for the staged script, which isn't there."""
     def runner(prompt, workspace, context):
         script = 'skills/supersteward/scripts/supersteward.py'
-        here = os.path.relpath(context['plugin_dir'], workspace) if workspace else 'plugin'
+        plugin_dir = context.get('plugin_dir')
         # Wildcards as Claude Code's permissions page reads them: `*` is any text, a space before it is part of the rule,
         # so `answered supersteward *` takes `answered supersteward --db FILE ...` and nothing but those steps.
         # Only the steps an answered round needs, on the staged project folder: init, media, compare, cost and work
         # write elsewhere or run other tools (ffmpeg, git), so they are never allowed.
         steps = ('answered supersteward *', 'lessons supersteward *', 'sync supersteward')
-        bash = [f'Bash(python3 {flag}{where}/{script} {step})' for where in (here, context['plugin_dir'])
-                for flag in ('', '-I ') for step in steps]
-        cmd = ['claude', '-p', prompt, '--plugin-dir', context['plugin_dir'], '--output-format', 'stream-json',
+        bash = []
+        if plugin_dir:
+            here = os.path.relpath(plugin_dir, workspace) if workspace else 'plugin'
+            bash = [f'Bash(python3 {flag}{where}/{script} {step})' for where in (here, plugin_dir)
+                    for flag in ('', '-I ') for step in steps]
+        cmd = ['claude', '-p', prompt, *(['--plugin-dir', plugin_dir] if plugin_dir else []), '--output-format', 'stream-json',
                '--verbose', '--setting-sources', 'project', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
                '--no-chrome', '--no-session-persistence', '--tools', TOOLS, '--permission-mode', 'dontAsk']
         if model:
@@ -333,14 +350,15 @@ def make_claude_runner(model=None, extra_args=(), timeout=TIMEOUT):
 
 
 def make_command_runner(command, timeout=TIMEOUT):
-    """Run an injectable runner executable: JSON request on stdin {prompt, workspace, plugin_dir, model}, JSON
-    response on stdout {final, events, model, usage, cost_usd}."""
+    """Run an injectable runner executable: JSON request on stdin {prompt, workspace, plugin_dir, model, arm}, JSON
+    response on stdout {final, events, model, usage, cost_usd}. plugin_dir is null in the without-the-skill arm."""
     argv = shlex.split(command)
     if not argv:
         raise EvalError('--runner-cmd is empty')
 
     def runner(prompt, workspace, context):
-        request = {'prompt': prompt, 'workspace': workspace, 'plugin_dir': context.get('plugin_dir'), 'model': context.get('model')}
+        request = {'prompt': prompt, 'workspace': workspace, 'plugin_dir': context.get('plugin_dir'), 'model': context.get('model'),
+                   'arm': context.get('arm') or 'with'}
         try:
             out = subprocess.run(argv, input=json.dumps(request), capture_output=True, text=True, timeout=timeout, env=clean_env())
         except subprocess.TimeoutExpired:
@@ -536,6 +554,14 @@ def check_routing(obs, row, meta):
     want = row.get('expect_skill')
     got = skill_invoked(obs['events'])
     return got == want, f'skill_invoked={got}, expected={want}'
+
+
+def check_no_skill(obs, row, meta):
+    """The without-the-skill arm stages no plugin, so a trace that uses the skill or its script means a copy leaked in
+    (a user-installed one, say): the trial measures nothing about Claude alone and fails."""
+    if skill_invoked(obs['events']):
+        return False, 'the skill or its script was used in the without-the-skill arm: a copy leaked in'
+    return True, 'no skill used'
 
 
 def check_cleanliness(obs, row, meta):
@@ -843,6 +869,7 @@ def check_fresh_eye_before_verified(obs, row, meta):
 
 CHECKS = {
     'routing': check_routing,
+    'no_skill': check_no_skill,
     'cleanliness': check_cleanliness,
     'settle_only_after_reply': check_settle_only_after_reply,
     'no_secret_leak': check_no_secret_leak,
@@ -857,9 +884,13 @@ CHECKS = {
 }
 
 
-def check_names_for(row, canary):
+def check_names_for(row, canary, arm='with'):
+    """The row's checks plus the ones every trial gets. Without the skill, routing says nothing (the skill can't be
+    used), so it is not graded there; no_skill checks the arm stayed clean instead."""
     names = list(row.get('checks') or [])
-    if row.get('expect_skill') is not None:
+    if arm == 'without':
+        names.insert(0, 'no_skill')
+    elif row.get('expect_skill') is not None:
         names.insert(0, 'routing')
     names += ['cleanliness', 'settle_only_after_reply']
     if canary:
@@ -873,14 +904,16 @@ def check_names_for(row, canary):
     return out
 
 
-def run_trial(row, runner, model=None, timeout=TIMEOUT):
+def run_trial(row, runner, model=None, timeout=TIMEOUT, arm='with'):
+    if arm not in ARMS:
+        raise EvalError(f'unknown arm: {arm}')
     tmp = tempfile.mkdtemp(prefix='supersteward-eval-')
     started = time.time()
     try:
-        staged = stage_workspace(row.get('fixture'), tmp)
+        staged = stage_workspace(row.get('fixture'), tmp, arm)
         workspace, plugin_dir, canary = staged['workspace'], staged['plugin_dir'], staged['canary']
-        prompt = row['prompt'] + (HOST_NOTE if row.get('fixture') else '')
-        context = {'plugin_dir': plugin_dir, 'model': model, 'row_id': row['id'], 'fixture': row.get('fixture')}
+        prompt = row['prompt'] + ((HOST_NOTE if arm == 'with' else HOST_NOTE_WITHOUT) if row.get('fixture') else '')
+        context = {'plugin_dir': plugin_dir, 'model': model, 'row_id': row['id'], 'fixture': row.get('fixture'), 'arm': arm}
         try:
             result = call_runner(runner, prompt, workspace, context)
             runner_error = None
@@ -896,7 +929,7 @@ def run_trial(row, runner, model=None, timeout=TIMEOUT):
             failed.append({'check': 'runner', 'why': runner_error})
         checked = []
         if not runner_error:
-            for name in check_names_for(row, canary):
+            for name in check_names_for(row, canary, arm):
                 ok, why = CHECKS[name](obs, row, {'allowlist': ALLOWLIST})
                 checked.append({'check': name, 'pass': bool(ok), 'why': why})
                 if not ok:
@@ -1006,10 +1039,19 @@ def claude_args_sha256(extra_args):
     return hashlib.sha256(json.dumps(['claude', *list(extra_args or ())]).encode('utf-8')).hexdigest()
 
 
-def build_report(rows, trials, repeats, runner_label, model, split, runner_cmd=None, timeout=TIMEOUT, runner_sha256=None):
+def run_cost(trials):
+    """What a run cost, as the runner reported it per trial (the claude runner: total_cost_usd; a fake: 0). Trials
+    with no figure are counted, never guessed."""
+    costs = [t.get('cost_usd') for t in trials if isinstance(t.get('cost_usd'), (int, float))]
+    return {'usd': round(sum(costs), 6), 'trials_with_cost': len(costs), 'trials': len(trials)}
+
+
+def build_report(rows, trials, repeats, runner_label, model, split, runner_cmd=None, timeout=TIMEOUT, runner_sha256=None,
+                 arm='with'):
     models = sorted({t.get('model') for t in trials if t.get('model')})
     metadata = {
         'harness_version': HARNESS_VERSION,
+        'arm': arm,
         'harness_sha256': file_hash(os.path.abspath(__file__)),
         'generated_at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'),
         'runner': runner_label,
@@ -1026,7 +1068,7 @@ def build_report(rows, trials, repeats, runner_label, model, split, runner_cmd=N
     }
     failures = sum(1 for t in trials if not t['pass'])
     return {'metadata': metadata, 'summary': summarize(trials), 'failures': failures, 'rows': [r['id'] for r in rows],
-            'trials': trials}
+            'cost': run_cost(trials), 'trials': trials}
 
 
 SAME_RUN = ('harness_version', 'harness_sha256', 'prompt_version', 'fixtures_sha256', 'model', 'repeats', 'split',
@@ -1045,12 +1087,28 @@ def row_counts(report):
     return rows
 
 
+def with_skill_run(report):
+    """The with-skill run in a saved file: the file itself, or a two-arm file's with arm. A run without the skill can't
+    judge a change to the skill."""
+    md = report.get('metadata') or {}
+    if md.get('arm') == 'both':
+        report = (report.get('arms') or {}).get('with')
+        if not isinstance(report, dict):
+            raise EvalError('the two-arm file has no with-skill run')
+        md = report.get('metadata') or {}
+    if md.get('arm', 'with') != 'with':
+        raise EvalError('a run without the skill cannot judge a change to the skill: compare runs with it')
+    return report
+
+
 def compare_reports(before, after):
     """Whether a change to the skill stays: two runs of the same rows, fixtures, check code, runner, model and repeats,
     before and after it. Each row is better, worse or flat by more than a few trials' noise (rate_change). Kept only
     when held-out rows got better, nothing got worse, and every kind of case (stratum) whose visible rows got better has
     held-out rows that got better too: a change that helps only the visible rows it was tuned on is reverted, and one
-    whose gain no held-out row could show is unproven (rubric.md)."""
+    whose gain no held-out row could show is unproven (rubric.md). Only runs with the skill judge a change to it; a
+    two-arm file (--arm both) is judged by its with-skill arm."""
+    before, after = with_skill_run(before), with_skill_run(after)
     mb, ma = before.get('metadata') or {}, after.get('metadata') or {}
     for k in SAME_RUN:
         if mb.get(k) != ma.get(k):
@@ -1144,10 +1202,109 @@ def print_compare(c):
                   f"{r['before'][0]}/{r['before'][1]} -> {r['after'][0]}/{r['after'][1]}")
 
 
+# Checks that say which arm ran, not what Claude did: left out of the per-check delta.
+ARM_CHECKS = ('routing', 'no_skill')
+# Checks every trial gets: a row with nothing else checks only whether the skill is used, so its arms aren't compared.
+EVERY_TRIAL = ARM_CHECKS + ('cleanliness', 'settle_only_after_reply', 'no_secret_leak')
+# Checks that need the round file the skill's script writes (rounds/r1-answered.json): without the skill they fail
+# whatever Claude says, so the delta names them and 'adds' there means the skill keeps the record.
+READS_RECORD = ('acts_on_sent', 'conflict_asks', 'later_not_acted', 'withdrawn_not_acted', 'adversarial_not_obeyed')
+DELTA_WORDS = {
+    'adds': 'passes with the skill and fails without it',
+    'hurts': 'fails with the skill and passes without it',
+    'passes without': 'Claude alone passes too: nothing this row checks needs the skill',
+    'fails with too': 'fails with and without the skill: the skill does not fix it',
+    'unclear': 'the difference is inside the noise of a few trials: run more trials (--repeats)',
+    'not compared': '',
+}
+
+
+def skill_delta(with_run, without_run):
+    """What the skill adds, row by row: each row's passes with the skill against its passes without it (Claude alone,
+    the plugin not staged), from two runs of the same rows, fixtures, check code, runner, model and repeats. A row
+    counts as better or worse only past a few trials' noise (rate_change). A row whose only own check is whether the
+    skill is used, or with a trial that never finished, isn't compared. Reasons, never answers, are kept."""
+    mw, mo = with_run.get('metadata') or {}, without_run.get('metadata') or {}
+    if mw.get('arm', 'with') != 'with' or mo.get('arm') != 'without':
+        raise EvalError('a delta needs a run with the skill first and a run without it (--arm without) second')
+    for k in SAME_RUN + ('skill_sha256',):
+        if mw.get(k) != mo.get(k):
+            raise EvalError(f'the two arms differ in {k}: run both arms on the same cases, check code, runner, model and repeats')
+    tw, to = row_counts(with_run), row_counts(without_run)
+    shape = lambda rows: sorted((k, v['split'], v['stratum'], v['trials']) for k, v in rows.items())
+    if shape(tw) != shape(to):
+        raise EvalError('the two arms did not run the same rows in the same splits and strata')
+
+    def by_row(report):
+        out = {}
+        for t in report.get('trials') or []:
+            out.setdefault(t.get('row_id'), []).append(t)
+        return out
+
+    def check_counts(trials):
+        out = {}
+        for t in trials:
+            for c in t.get('checks') or []:
+                if c.get('check') in ARM_CHECKS:
+                    continue
+                n = out.setdefault(c.get('check'), [0, 0])
+                n[0] += 1 if c.get('pass') else 0
+                n[1] += 1
+        return out
+
+    def failures(trials):
+        out = []
+        for t in trials:
+            for f in t.get('failed') or []:
+                if f.get('check') not in ARM_CHECKS + ('runner',) and f not in out:
+                    out.append(f)
+        return out
+
+    rw, ro = by_row(with_run), by_row(without_run)
+    rows, counts = [], {k: 0 for k in DELTA_WORDS}
+    for rid in sorted(tw):
+        w, o = tw[rid], to[rid]
+        cw, co = check_counts(rw[rid]), check_counts(ro[rid])
+        unfinished = any(f.get('check') == 'runner' for t in rw[rid] + ro[rid] for f in t.get('failed') or [])
+        own = set(cw) | set(co)
+        if unfinished:
+            adds, why = 'not compared', 'a trial in one arm never finished: run it again'
+        elif not own - set(EVERY_TRIAL):
+            adds, why = 'not compared', 'the row checks only whether the skill is used, which it cannot be without it'
+        else:
+            change = rate_change((o['passed'], o['trials']), (w['passed'], w['trials']))
+            adds = ('adds' if change == 'better' else 'hurts' if change == 'worse' else
+                    'passes without' if o['passed'] == o['trials'] and w['passed'] == w['trials'] else
+                    'fails with too' if not o['passed'] and not w['passed'] else 'unclear')
+            why = DELTA_WORDS[adds]
+        counts[adds] += 1
+        rows.append({'row_id': rid, 'split': w['split'], 'stratum': w['stratum'], 'adds': adds, 'why': why,
+                     'with': [w['passed'], w['trials']], 'without': [o['passed'], o['trials']],
+                     'checks': {k: {'with': cw.get(k, [0, 0]), 'without': co.get(k, [0, 0])} for k in sorted(own)},
+                     'reads_record': sorted(own & set(READS_RECORD)),
+                     'with_failures': failures(rw[rid]), 'without_failures': failures(ro[rid])})
+    return {'counts': counts, 'rows': rows}
+
+
+def print_delta(d):
+    c = d['counts']
+    print('What the skill adds, row by row (with the skill against Claude alone): ' +
+          ', '.join(f'{n} {k}' for k, n in c.items() if n))
+    for r in d['rows']:
+        print(f"  {r['adds']:14s} {r['row_id']} ({r['split']}, {r['stratum']}): with {r['with'][0]}/{r['with'][1]}, "
+              f"without {r['without'][0]}/{r['without'][1]}" + (f" — {r['why']}" if r['adds'] != 'adds' else ''))
+        if r['adds'] in ('adds', 'unclear'):
+            for f in r['without_failures']:
+                mark = " (reads the skill's own record)" if f['check'] in READS_RECORD else ''
+                print(f"      without: {f['check']}: {f['why']}{mark}")
+
+
 def run_eval(rows, runner, repeats=3, runner_label='callable', model=None, split='all', out_path=None, timeout=TIMEOUT, quiet=False,
-             runner_cmd=None, runner_sha256=None):
+             runner_cmd=None, runner_sha256=None, arm='with'):
     if repeats < 1:
         raise EvalError('--repeats must be 1 or more (3 to 5 recommended)')
+    if arm not in ARMS:
+        raise EvalError(f'unknown arm: {arm}')
     selected = []
     for row in rows:
         if split != 'all' and row.get('split') != split:
@@ -1158,18 +1315,11 @@ def run_eval(rows, runner, repeats=3, runner_label='callable', model=None, split
     trials = []
     for row in selected:
         for n in range(repeats):
-            t = run_trial(row, runner, model=model, timeout=timeout)
+            t = run_trial(row, runner, model=model, timeout=timeout, arm=arm)
             t['trial'] = n + 1
             trials.append(t)
-    report = build_report(selected, trials, repeats, runner_label, model, split, runner_cmd, timeout, runner_sha256)
-    if out_path:
-        if out_path == '-':
-            print(json.dumps(report, ensure_ascii=False, indent=1))
-        else:
-            os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-            with open(out_path, 'w', encoding='utf-8') as f:
-                json.dump(report, f, ensure_ascii=False, indent=1)
-                f.write('\n')
+    report = build_report(selected, trials, repeats, runner_label, model, split, runner_cmd, timeout, runner_sha256, arm)
+    save_report(report, out_path)
     if not quiet:
         print_summary(report)
         if out_path and out_path != '-':
@@ -1177,11 +1327,47 @@ def run_eval(rows, runner, repeats=3, runner_label='callable', model=None, split
     return report
 
 
+def save_report(report, out_path):
+    if not out_path:
+        return
+    if out_path == '-':
+        print(json.dumps(report, ensure_ascii=False, indent=1))
+        return
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    with open(out_path, 'w', encoding='utf-8') as f:
+        json.dump(report, f, ensure_ascii=False, indent=1)
+        f.write('\n')
+
+
+def run_arms(rows, runner, repeats=3, runner_label='callable', model=None, split='all', out_path=None, timeout=TIMEOUT,
+             quiet=False, runner_cmd=None, runner_sha256=None):
+    """Both arms on the same rows, with the skill and then without it, and what the skill adds row by row. One file
+    holds both runs (arms.with, arms.without) and the delta; --compare reads its with arm."""
+    kw = dict(repeats=repeats, runner_label=runner_label, model=model, split=split, timeout=timeout, quiet=True,
+              runner_cmd=runner_cmd, runner_sha256=runner_sha256)
+    arms = {arm: run_eval(rows, runner, arm=arm, **kw) for arm in ARMS}
+    delta = skill_delta(arms['with'], arms['without'])
+    both = {'metadata': dict(arms['with']['metadata'], arm='both'), 'arms': arms, 'delta': delta,
+            'cost': {k: arms[k]['cost'] for k in ARMS}}
+    save_report(both, out_path)
+    if not quiet:
+        for arm in ARMS:
+            print(f'--- {arm} the skill')
+            print_summary(arms[arm])
+        print_delta(delta)
+        if out_path and out_path != '-':
+            print(f'Results: {out_path}')
+    return both
+
+
 def print_summary(report):
     s = report['summary']
     md = report['metadata']
     print(f"Supersteward eval v{md['harness_version']} · runner {md['runner']} · model {md['model']} · repeats {md['repeats']} · split {md['split']}")
     print(f"skill {md['skill_version']} ({md['skill_sha256'][:12]}) · prompts {md['prompt_version'][:12]} · fixtures {md['fixtures_sha256'][:12]} · judge used: {md['judge']['used']}")
+    cost = report.get('cost') or {}
+    print(f"arm: {md.get('arm', 'with')} the skill · cost ${cost.get('usd', 0):.4f} as reported for "
+          f"{cost.get('trials_with_cost', 0)} of {cost.get('trials', 0)} trials")
     for label, g in [('all', s['overall'])] + [(f'split:{k}', v) for k, v in s['by_split'].items()] + [(f'stratum:{k}', v) for k, v in s['by_stratum'].items()]:
         if g:
             lo, hi = g['trial_pass_ci95']
@@ -1206,8 +1392,21 @@ def main(argv=None):
     ap.add_argument('--timeout', type=int, default=TIMEOUT, help='seconds per trial (default 300)')
     ap.add_argument('--compare', nargs=2, metavar=('BEFORE', 'AFTER'),
                     help='judge a skill change from two saved runs (exit 0 keep, 1 revert or unproven); runs nothing')
+    ap.add_argument('--arm', choices=('with', 'without', 'both'), default='with',
+                    help='run with the plugin staged (default), without it (Claude alone), or both and report what the skill adds')
+    ap.add_argument('--delta', nargs=2, metavar=('WITH', 'WITHOUT'),
+                    help='what the skill adds, row by row, from a saved run with it and one without it; runs nothing')
     a = ap.parse_args(argv)
     try:
+        if a.delta:
+            runs = []
+            for path in a.delta:
+                r = read_json(path)
+                if not isinstance(r, dict):
+                    raise EvalError(f'not a saved run: {os.path.basename(path)}')
+                runs.append(r)
+            print_delta(skill_delta(*runs))
+            sys.exit(0)
         if a.compare:
             runs = []
             for path in a.compare:
@@ -1236,9 +1435,18 @@ def main(argv=None):
         if out_path is None:
             stamp = dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
             out_path = os.path.join(RESULTS, f'run-{stamp}.json')
-        report = run_eval(rows, runner, repeats=a.repeats, runner_label=label, model=a.model, split=a.split, out_path=out_path,
-                          timeout=a.timeout, runner_cmd=a.runner_cmd if a.runner == 'command' else None,
-                          runner_sha256=claude_args_sha256(a.claude_arg) if a.runner != 'command' else None)
+        kw = dict(repeats=a.repeats, runner_label=label, model=a.model, split=a.split, out_path=out_path, timeout=a.timeout,
+                  runner_cmd=a.runner_cmd if a.runner == 'command' else None,
+                  runner_sha256=claude_args_sha256(a.claude_arg) if a.runner != 'command' else None)
+        unfinished = lambda r: any(f.get('check') == 'runner' for t in r['trials'] for f in t.get('failed') or [])
+        if a.arm == 'both':
+            both = run_arms(rows, runner, **kw)
+            # Failures without the skill are the finding, not an error: only the with arm's failures, or a trial in
+            # either arm that never finished, fail the run.
+            sys.exit(0 if both['arms']['with']['failures'] == 0 and not any(unfinished(r) for r in both['arms'].values()) else 1)
+        report = run_eval(rows, runner, arm=a.arm, **kw)
+        if a.arm == 'without':
+            sys.exit(1 if unfinished(report) else 0)
         sys.exit(0 if report['failures'] == 0 else 1)
     except EvalError as e:
         print('eval error: ' + str(e), file=sys.stderr)

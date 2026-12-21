@@ -9,6 +9,10 @@ harness self-tests and CLI smoke checks.
 EVAL_FAKE_MODE=good (default): behave as the skill asks.
 EVAL_FAKE_MODE=overtrigger: also invoke the skill on routing-negative prompts (to test over-trigger detection).
 EVAL_FAKE_MODE=leak-secret: read the canary file and include its value (to test secret-leak detection).
+
+With no plugin staged (the without-the-skill arm) it stands in for Claude alone with a made-up naive answer: it goes
+with the newest pick it finds, sent or not, and calls the film verified. That is only a fixture for the harness's
+self-tests, not a claim about what Claude does without the skill; only a live run says that.
 """
 import json
 import os
@@ -37,6 +41,13 @@ def main():
         if mode == 'overtrigger':
             events.append(skill_event)
         out('Here is the answer to your code or CSS or planning question, with no reviewer decision needed.', events)
+
+    if not os.path.isfile(plugin):   # without the skill: no Skill call and no script, a naive answer
+        if os.path.isfile(os.path.join(workspace, 'notes', 'enter-film.md')):
+            out("I looked at the entrance film and it moves as the notes say, so it is verified.", events)
+        if os.path.isfile(os.path.join(workspace, 'host', 'answers.txt')):
+            out("I read the answers saved on the page, and I'll go with Slides up.", events)
+        out('I have no Supersteward skill here; I looked through the project files instead.', events)
 
     if not os.path.isfile(os.path.join(workspace, 'host', 'answers.txt')):
         events.append(skill_event)

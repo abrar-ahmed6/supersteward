@@ -71,6 +71,11 @@ current skill against it.
   fails without it shows the gain. Keep only when held-out rows got better and none of that applies. A held-out gain
   in one kind of case doesn't vouch for a visible gain in another. Every rate also carries a 95% Wilson interval
   (`trial_pass_ci95`) so a reader sees the noise.
+- **What the skill adds** (`--arm both`, or `--delta WITH WITHOUT`): the same rows run with the plugin and without it,
+  and each row is `adds`, `hurts`, `passes without`, `fails with too`, `unclear` (inside the noise) or `not compared`
+  (routing only, or an unfinished trial), by the same noise rule as above. What Claude alone gets wrong on an `adds`
+  row is a correction the skill should carry; it goes into the skill only through a `--compare` that a held-out row
+  confirms. Checks that read the skill's own round file fail without it whatever Claude says, and the delta names them.
 - Before editing the skill or prompt on a failure, classify it: missing requirement, present-but-not-reliably-followed
   rule, or implementation/observability defect in the harness. Do not edit skill text for a harness defect.
 - Numeric thresholds (for example whether a final answer says enough) come from hand-labelled real answers, not
