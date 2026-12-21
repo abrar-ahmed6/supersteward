@@ -5756,37 +5756,35 @@ def film_times(path):
 
 def sheet_picks(times, frames, start=None, end=None):
     """The frames on screen at `frames` moments spread evenly from the film's first frame to its last (or from start to
-    end, in seconds from its first frame): their places in decoding order, each once."""
+    end, in seconds from its first frame): their places in decoding order, one for each moment, so a frame held on
+    screen across several moments is picked for each of them; and the moments' first second, last and spacing."""
     t = [x - times[0] for x in times]
     lo = min(max(start or 0.0, 0.0), t[-1])
     hi = min(end, t[-1]) if end is not None else t[-1]
     hi = max(hi, lo)
-    picks = []
-    for k in range(frames):
-        at = lo + k * (hi - lo) / (frames - 1)
-        i = max(0, bisect.bisect_right(t, at + 1e-6) - 1)
-        if not picks or picks[-1] != i:
-            picks.append(i)
-    return picks, t
+    step = (hi - lo) / (frames - 1)
+    picks = [max(0, bisect.bisect_right(t, lo + k * step + 1e-6) - 1) for k in range(frames)]
+    return picks, (lo, hi, step)
 
 
 def sheet_rows(films, frames, width, start=None, end=None):
-    """The filter that lays each film (its frame times) out as one row of frames, and what each row holds: (filter,
-    [(frames picked, first and last second, what their spacing is)])."""
-    rows, said, widths = [], [], []
+    """The filter that lays each film (its frame times) out as one row of frames, a tile for each moment, and what each
+    row holds: (filter, [(tiles, first and last second, spacing, different frames)]). `select` passes a frame once, so
+    each different frame is picked once, the row is split into a branch per tile that takes its frame, and `concat`
+    puts the tiles in order; the showinfo after it counts the tiles that reach the row."""
+    rows, said = [], []
     for i, times in enumerate(films):
-        picks, t = sheet_picks(times, frames, start, end)
-        pick = '+'.join(f'eq(n,{k})' for k in picks)
-        rows.append(f"[{i}:v]select='{pick}',showinfo@row{i},scale={width}:-2,setsar=1,tile={len(picks)}x1:padding={SHEET_GAP}:color={SHEET_BG}[t{i}]")
-        widths.append(len(picks) * width + (len(picks) - 1) * SHEET_GAP)
-        shown = [t[k] for k in picks]
-        gaps = [b - a for a, b in zip(shown, shown[1:])]
-        every = (f', every {gaps[0]:.2f} s' if max(gaps) - min(gaps) < 0.002 else f', about every {sum(gaps) / len(gaps):.2f} s') if gaps else ''
-        said.append((len(picks), shown[0], shown[-1], every))
-    full = max(widths)
+        picks, (lo, hi, step) = sheet_picks(times, frames, start, end)
+        once = sorted(set(picks))
+        rows.append(f"[{i}:v]select='{'+'.join(f'eq(n,{k})' for k in once)}',scale={width}:-2,setsar=1,split={frames}"
+                    + ''.join(f'[c{i}_{j}]' for j in range(frames)))
+        rows += [f"[c{i}_{j}]select='eq(n,{once.index(k)})'[p{i}_{j}]" for j, k in enumerate(picks)]
+        rows.append(''.join(f'[p{i}_{j}]' for j in range(frames))
+                    + f'concat=n={frames}:v=1:a=0,showinfo@row{i},tile={frames}x1:padding={SHEET_GAP}:color={SHEET_BG}[t{i}]')
+        said.append((frames, lo, hi, step, len(once)))
     for i in range(len(films)):
         below = SHEET_GAP if i < len(films) - 1 else 0
-        rows.append(f'[t{i}]pad={full}:ih+{below}:0:0:color={SHEET_BG}[r{i}]')
+        rows.append(f'[t{i}]pad=iw:ih+{below}:0:0:color={SHEET_BG}[r{i}]')
     stack = ''.join(f'[r{i}]' for i in range(len(films)))
     stack += f'vstack=inputs={len(films)},' if len(films) > 1 else 'null,'
     rows.append(stack + f'pad=iw+{2 * SHEET_GAP}:ih+{2 * SHEET_GAP}:{SHEET_GAP}:{SHEET_GAP}:color={SHEET_BG}')
@@ -5876,8 +5874,9 @@ def cmd_sheets(a):
             os.remove(out)
             die(f'card "{cid}": no sheet made, ffmpeg gave fewer frames than were picked:\n  - ' + '\n  - '.join(short))
         print(f'{show(out)}  {len(srcs)} film{"s" if len(srcs) != 1 else ""}, a row each, top to bottom:')
-        for src, (k, first, last, every) in zip(srcs, said):
-            print(f'  {src}: {k} frames, {first:.2f} s to {last:.2f} s{every}')
+        for src, (k, first, last, step, different) in zip(srcs, said):
+            held = f'; {different} different, a frame repeats while the film holds it on screen' if different < k else ''
+            print(f'  {src}: {k} frames, {first:.2f} s to {last:.2f} s, every {step:.2f} s{held}')
     print('\nHand a sheet, and nothing else, to a fresh look before its film says Verified (references/cards.md).')
 
 
