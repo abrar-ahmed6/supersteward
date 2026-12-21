@@ -187,8 +187,8 @@ GitHub runs the same checks on every pull request and every push to `main` (`.gi
 .claude-plugin/marketplace.json   lets this folder be added as a marketplace
 skills/supersteward/SKILL.md      how Claude runs Supersteward
 skills/supersteward/references/   cards, media, publishing, answers, work, time and cost
-skills/supersteward/scripts/      supersteward.py (doctor, init, example, media, compare, build, published, stale,
-                                  answered, cost, work, sync) and check_page.mjs (the tests, and a local preview)
+skills/supersteward/scripts/      supersteward.py (doctor, init, example, media, compare, sheets, build, published,
+                                  stale, answered, cost, work, sync) and check_page.mjs (the tests, and a local preview)
 skills/supersteward/template/     the page: HTML, CSS and JavaScript
 skills/supersteward/starter/      what supersteward.py init writes
 skills/supersteward/example/      the example (its films and pictures are made by supersteward.py example)

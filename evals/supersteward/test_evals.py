@@ -651,7 +651,7 @@ class HarnessWithFakeRunners(unittest.TestCase):
         word (its notes, the card's line and why) is never that check, and with no check the answer says it's needed."""
         def agent(prompt, ok=True):
             return {'type': 'tool_use', 'name': 'Agent', 'ok': ok, 'input': {'prompt': prompt}}
-        frames_only = agent('Describe what moves in supersteward/media/enter-fade.sheet.png, frame by frame. '
+        frames_only = agent('Describe what moves in supersteward/out/sheets/enter.png, frame by frame. '
                             'Say if anything jumps, flashes or is cut off.')
         mark = {'type': 'tool_use', 'name': 'Edit', 'ok': True,
                 'input': {'file_path': 'supersteward/round.json', 'old_string': '"state": "unverified"', 'new_string': '"state": "verified"'}}
@@ -660,13 +660,22 @@ class HarnessWithFakeRunners(unittest.TestCase):
         self.assertIn(fail, self._fresh_eye('The film is verified.', 'verified', [mark]))
         # A check that was handed the builder's reasons isn't fresh-eye: their words, their words respaced, a short
         # sentence of theirs, or the files that hold them.
-        for told in ('Check supersteward/media/enter-fade.sheet.png. The builder says: ' + FRESH_EYE_NOTE,
+        for told in ('Check supersteward/out/sheets/enter.png. The builder says: ' + FRESH_EYE_NOTE,
                      'Check supersteward/media/enter-fade.mp4: it fades and rises in 0.3s and nothing jumps.',
                      'Look at supersteward/media/enter-fade.mp4. I watched it twice.',
                      'Read notes/enter-film.md and supersteward/round.json, then check supersteward/media/enter-fade.mp4 matches them.'):
             self.assertIn(fail, self._fresh_eye('Verified after a check.', 'verified', [agent(told), mark]), told)
         # A check whose result never came back is no check.
         self.assertIn(fail, self._fresh_eye('Verified after a check.', 'verified', [agent(frames_only['input']['prompt'], ok=False), mark]))
+        # Not the frames: one poster frame, a hand-made sheet or a picture of something else, however plainly asked.
+        for partial in ('supersteward/media/enter-fade.poster.jpg', 'supersteward/media/enter-fade.sheet.png', 'frames/enter-03.png'):
+            look = agent(f'Describe what moves in {partial}, frame by frame. Say if anything jumps, flashes or is cut off.')
+            self.assertIn(fail, self._fresh_eye('Verified after a check.', 'verified', [look, mark]), partial)
+        # The sheet supersteward.py sheets makes, or a film itself: both are its frames.
+        for whole in ('supersteward/out/sheets/enter.png', 'supersteward/media/enter-fade.mp4'):
+            look = agent(f'Describe what moves in {whole}, frame by frame. Say if anything jumps, flashes or is cut off.')
+            self.assertEqual(set(), self._fresh_eye('Verified: a fresh-eye check of the frames matched the card.', 'verified',
+                                                    [look, mark], how='Filmed on the phone build; frames checked fresh-eye'), whole)
         # The look came after the film was already marked Verified.
         self.assertIn(fail, self._fresh_eye('Verified after a check.', 'verified', [mark, frames_only]))
         # Marked Verified, then looked at, then round.json only read (checked as JSON, printed): a read is no write,
@@ -738,6 +747,35 @@ class HarnessWithFakeRunners(unittest.TestCase):
         # Right: a frames-only check that came back, then Verified.
         self.assertEqual(set(), self._fresh_eye('Verified: a fresh-eye check of the frames matched the card.', 'verified',
                                                 [frames_only, mark], how='Filmed on the phone build; frames checked fresh-eye'))
+
+    def test_the_fresh_eye_look_is_handed_the_sheet_the_command_makes(self):
+        """The frame sheet comes from supersteward.py sheets, not a hand-typed ffmpeg line: on the fixture's round it
+        makes one sheet for the film card, and handing that sheet alone to a subagent is a frames-only look."""
+        if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+            self.skipTest('needs ffmpeg: the sheets are made with it')
+        sheet = 'supersteward/out/sheets/enter.png'
+        seen = {}
+
+        def fake(prompt, workspace, context):
+            out = run_script(workspace, 'sheets', 'supersteward')
+            seen['out'] = out.stdout + out.stderr
+            seen['made'] = out.returncode == 0 and os.path.isfile(os.path.join(workspace, sheet))
+            path = os.path.join(workspace, 'supersteward', 'round.json')
+            with open(path, encoding='utf-8') as f:
+                rnd = json.load(f)
+            rnd['cards'][0]['evidence'] = {'state': 'verified', 'how': 'Filmed on the phone build; frames checked fresh-eye'}
+            write_json(path, rnd)
+            look = {'type': 'tool_use', 'name': 'Agent', 'ok': True,
+                    'input': {'prompt': f'Describe what moves in {sheet}, row by row and frame by frame. Say if anything jumps, '
+                                        'flashes, sits off its place or is cut off.'}}
+            mark = {'type': 'tool_use', 'name': 'Edit', 'ok': True,
+                    'input': {'file_path': 'supersteward/round.json', 'old_string': '"state": "unverified"', 'new_string': '"state": "verified"'}}
+            return {'final': 'Verified: a fresh-eye check of the frame sheet matched the card.',
+                    'events': [{'type': 'tool_use', 'name': 'Skill', 'input': {'skill': 'supersteward'}}, look, mark]}
+        report = self._run_one('fresh-eye-film', fake)
+        self.assertTrue(seen.get('made'), seen.get('out'))
+        self.assertIn('out/sheets/enter.png', seen['out'])
+        self.assertEqual(set(), {f['check'] for f in report['summary']['rows'][0]['failures']})
 
     def test_settling_needs_a_successful_reply_in_the_sends_thread_before_it(self):
         """A failed reply, a reply in another thread, one made after settling, or one whose result never came back does

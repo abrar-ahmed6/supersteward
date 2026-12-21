@@ -34,6 +34,12 @@ supersteward.py compare before.mov after.mov --out supersteward/media/x-compare.
 
 Two films side by side at the same height and frame rate; the shorter holds its last frame until the longer ends.
 
+```
+supersteward.py sheets supersteward [--card ID] [--frames 10] [--width 240] [--from S] [--to S]
+```
+
+A contact sheet for each card with a film, `out/sheets/<card id>.png`: each of the card's films a row of frames, top to bottom in the card's order, the frames on screen at even moments from its first frame to its last (or from `--from` to `--to`, when the motion takes a moment of a longer film), on a plain grey. The moments are the times the film shows its frames, so a screen recording whose rate changes, or a film trimmed without re-encoding, is sampled as it plays; a frame the film holds on screen across several moments fills each of their tiles, so a stall shows as one, and every row has the same number of tiles at the same moments. If ffmpeg gives fewer tiles than there are moments, it stops and makes no sheet. It holds nothing else: no title, label or time, so a fresh look sees only what the films show. What it prints (each row's film, its tile count, first and last second, spacing, and how many different frames when a frame repeats) is for you, not the fresh look. Run for the whole round, it also removes the sheets of cards the round no longer has; `--card` makes just one (again for more). Without ffmpeg it stops and says how to install it.
+
 A piece of work can show the same pair as two files (`work … --before media/old.mp4 --after media/new.mp4`, see `progress.md`): make both at one size, from the same steps.
 
 The build makes each film's poster at 0.25 s, or at the card option's `posterAt`. Pick a frame that shows what the film is about; a blank first frame makes a grid of blank tiles.
@@ -52,6 +58,6 @@ Keep films under about ten seconds: the reviewer watches them loop. When two opt
 ## Checking a film before it goes up
 
 - `ffprobe -v error -show_entries stream=codec_name,pix_fmt,width,height:format=duration -of csv=p=0 film.mp4` should say `h264` and `yuv420p`.
-- A frame sheet shows motion at a glance: `ffmpeg -i film.mp4 -vf "fps=4,scale=200:-2,tile=8x1" -frames:v 1 sheet.png`.
-- Hand that sheet (or the film itself) and nothing else to a fresh look (a subagent or a new session) before the card says Verified: no card text, notes or reasons beside it, so it reports what is there rather than what you meant (`references/cards.md`).
+- A frame sheet shows motion at a glance: `supersteward.py sheets supersteward` makes one for every card with a film, from each film's whole length (above). Make it again after any film changes; `build` warns when a card's sheet is older than one of its films.
+- Hand that card's sheet (or the film itself) and nothing else to a fresh look (a subagent or a new session) before the card says Verified: no card text, notes or reasons beside it, so it reports what is there rather than what you meant (`references/cards.md`).
 - Look at the posters in `check_page.mjs`'s screenshots: every tile should show something.
