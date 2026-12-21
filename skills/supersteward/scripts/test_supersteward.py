@@ -4546,6 +4546,31 @@ class Sheets(Folder):
         self.assertTrue(all(t[0] > 150 and t[2] < 90 for t in self.tiles(k)), f'the first two seconds are red: {self.tiles(k)} {out}')
         self.assertRegex(out, r'0\.00 s to (1\.[5-9]|2\.00)[0-9]* s')
 
+    def test_a_frame_held_on_screen_repeats_across_the_moments_it_covers(self):
+        # A screen recording writes no new frame while nothing changes: here half a second of a box moving on red, one
+        # blue frame held for a whole second, then half a second of the box moving on green. Each tile is the frame on
+        # screen at its moment, so the held frame fills the tiles of that second, and the stall shows as it plays
+        # instead of as smooth motion.
+        H.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i',
+               "color=white:s=10x10:d=2:r=25,split[w1][w2];color=red:s=120x200:d=0.5:r=25[r];[r][w1]overlay=x='n*4':y=0:shortest=1[a];"
+               "color=blue:s=120x200:d=1:r=25[b];color=green:s=120x200:d=0.5:r=25[g];[g][w2]overlay=x='n*4':y=0:shortest=1[c];"
+               '[a][b][c]concat=n=3,mpdecimate=max=0:hi=0:lo=0:frac=0', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+               '-fps_mode', 'vfr', os.path.join(self.dir, 'media', 'held.mp4')])
+        self.assertEqual(sum(1 for t in H.film_times(os.path.join(self.dir, 'media', 'held.mp4')) if 0.55 < t < 1.45), 0,
+                         'the film holds one frame through its middle second')
+        self.one_film('held.mp4')
+        code, out = run('sheets', self.dir, '--frames', '12', '--width', '60')
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r'\b12 frames\b', 'every moment is a tile')
+        tiles = self.tiles(12)
+        blue = [i for i, t in enumerate(tiles) if t[2] > 150 and t[0] < 90]
+        # The moments are 2/11 s apart: those from 0.55 s to 1.45 s, six of them, fall in the held second.
+        self.assertEqual(blue, [3, 4, 5, 6, 7, 8], f'the held frame on its six moments; the sheet shows {tiles}')
+        self.assertTrue(all(t[0] > 150 and t[2] < 90 for t in tiles[:3]), f'red first: {tiles}')
+        self.assertTrue(all(t[1] > 90 and t[0] < 60 for t in tiles[9:]), f'green last: {tiles}')
+        self.assertIn('every 0.18 s', out, 'the moments are even, whatever the frames are')
+        self.assertRegex(out, r'\b7 different\b', 'what it prints says some tiles repeat a frame')
+
     def test_a_trimmed_film_with_an_edit_list_fills_every_tile_and_says_its_real_times(self):
         # Trimmed without re-encoding, an MP4 keeps frames before its start that are never shown: its index counts
         # them, its player and decoder skip them.
