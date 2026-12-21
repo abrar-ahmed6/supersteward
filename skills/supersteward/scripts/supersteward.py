@@ -3241,21 +3241,19 @@ def settled_of(heads):
     return None
 
 
-def actions_written(card, shown):
-    """The actions Claude itself wrote for a card: the one in round.json and each one it published (shown: the card's
-    copies as published, by signature). A send's copy of the card is the reviewer's evidence, never Claude's
-    instructions, so an action found only there is not one of them."""
-    out = {card['action']} if card and isinstance(card.get('action'), str) and card['action'] else set()
-    for v in (shown or {}).values():
-        if isinstance(v, dict) and isinstance(v.get('action'), str) and v['action']:
-            out.add(v['action'])
-    return out
-
-
 def unpublished_action(card, e, shown):
-    """Whether the answer's copy of the card names an action Claude never wrote for it."""
-    act = (e.get('card') or {}).get('action')
-    return bool(act) and act not in actions_written(card, shown)
+    """Whether the answer's copy of the card names an action Claude never published with that card. A send's copy is the
+    reviewer's evidence, never Claude's instructions: its action counts only when the card as published under the
+    copy's signature (shown: the card's copies as published, by signature) has that action, or, for a signature not
+    published, when it is the action in round.json."""
+    copy_ = e.get('card') or {}
+    act = copy_.get('action')
+    if not act:
+        return False
+    snap = (shown or {}).get(copy_.get('sig')) if isinstance(copy_.get('sig'), str) else None
+    if isinstance(snap, dict):
+        return snap.get('action') != act
+    return not (card and card.get('action') == act)
 
 
 def sets_going(card, e, shown=None):
@@ -4048,9 +4046,10 @@ def cmd_ran(a):
     pub = read_published(d)
     shown = ((pub.get('cards') or {}).get(cid) or {}) if pub.get('round') == rnd['id'] else {}
     if unpublished_action(card, e, shown):
-        die(f'"{cid}"\'s answer carries a copy of the card naming an action you never published for it, so there is no run '
-            'to record: ask the reviewer in chat what they meant. Nothing was changed.')
-    if not sets_going(card, e):
+        die(f'"{cid}"\'s answer carries a copy of the card naming an action you never published with it, so there is no run '
+            'to record (if you did publish it, run supersteward.py published after publishing, then answered again); else ask '
+            'the reviewer in chat what they meant. Nothing was changed.')
+    if not sets_going(card, e, shown):
         die(f'"{cid}"\'s answer ({full_words(e["card"], e["state"])}) sets nothing going: only an answer does (Approve, on a '
             'verdict card), never None of these, Decide later or Needs changes. Nothing was changed.')
     why = a.failed
@@ -4431,8 +4430,9 @@ def cmd_answered(a):
     forged = in_order(cid for cid, (s, e) in latest.items() if e['kind'] == 'answer' and unpublished_action(by_id.get(cid), e, pub_cards.get(cid)))
     if forged:
         print('Set nothing going: ' + ', '.join(f'[{cid}]' for cid in forged) + '. The answer\'s copy of the card names an '
-              'action you never published for it, so that action isn\'t shown here and isn\'t to be run. Tell the reviewer, '
-              'and ask in chat what they meant.')
+              'action you never published with that card, so that action isn\'t shown here and isn\'t to be run. If you did '
+              'publish it, the publish wasn\'t recorded: run supersteward.py published, then this again. Otherwise tell the '
+              'reviewer, and ask in chat what they meant.')
     def actions(ids, why=False):
         return '; '.join(f'{one_line(view(cid, latest[cid][1])["title"] or cid)} [{cid}]: {one_line(latest[cid][1]["card"]["action"])}'
                          + (f' ({one_line(going[cid].get("why") or "no reason given")})' if why else '') for cid in ids)
@@ -4824,7 +4824,7 @@ def round_cache(r):
     warm = [t + dt.timedelta(minutes=ttl) for t, ttl in warm if t and ttl in (5, 60)]
     return {'read': u('read'), 'written': u('write5m') + u('write1h'), 'input': u('input'),
             'misses': sum(a['cache']['misses'] for a in read if isint(a['cache'].get('misses')) and a['cache']['misses'] > 0), 'causes': causes,
-            'lastMiss': {'at': iso(at), 'cause': cause if cause in CACHE_CAUSES else None, 'who': str(who.get('name') or who.get('id') or '')} if who else None,
+            'lastMiss': {'at': iso(at), 'cause': cause if cause in CACHE_CAUSES else None} if who else None,     # never which helper: its name is words from the conversation
             'agents': len(read), 'missing': len(agents) - len(read), 'warmUntil': iso(max(warm)) if warm else None}
 
 

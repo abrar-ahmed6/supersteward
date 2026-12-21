@@ -2,6 +2,7 @@
 
 ## 0.7.0 (21 Dec 2026)
 
+- **From the release review.** An action counts only on the card it was published with: a send's copy of a card naming another action (anyone who can write the page's records could re-sign one) sets nothing going, `answered` says so without repeating it, and `ran` refuses it; an answer on an earlier published version of the card is still recorded as run. Helpers are counted on the page, never named: the published round record no longer lists them, and the prompt cache's last miss no longer says which helper it was.
 - **Long text never stays one block because a sentence ends in a number.** A paragraph like “never counted as 0. It isn’t…” used to stay whole; now it reads as a lead and points, and the break right after a small number is never taken, so “Step 1. Read it.” and “It was 1. Then 2.” keep every word together. **What I heard from you** no longer shows an earlier round’s note under it: a card that only informs is never “asked before”, and its notes stay in their saved round.
 - **One host adapter.** The page runs on any host that gives it `window.superstewardHost` (contract version 1; `references/hosts.md`), and claude.ai's runtime makes its own; an adapter that breaks the contract is refused by name and saves nothing. Send and every receipt name where the answers go (**Sent to Claude 08:14**), each send records it (`to`), and `answered` and `sync` keep it; `config.json` may name the agent (`"agent"`) for a page with no host.
 - **Labelled notes, and the note that didn't save.** Every note has a label above it, and a note that didn't save is marked and named; Show takes you to it.
@@ -78,7 +79,7 @@
 
 ## 0.6, the UX round merged after 0.6.0 (the owner's notes on rounds 3 and 4, 20 Dec 2026)
 
-What went into release/0.6 and main after 0.6.0. 0.7.0 replaced some of it: the side rail of cards and Drop the rest are gone (see 0.7.0).
+What went into release/0.6 and main after 0.6.0. Later rounds changed some of it: Drop the rest left the bar in round 9 (below), and the side rail of cards is gone in 0.7.0 (its UX rounds 3 to 10, above).
 
 - **One kind of row.** None of these and Decide later are rows like the options: the same height, padding, corner and 24 px key tile, each glyph where a letter goes, all 8 px apart. On picture cards the letters under the pictures use the same tile, in the same column. They say only their names; what each does shows on hover and is read out to a screen reader.
 - **Claude's suggestion** sits right before the rows the reviewer picks from: after any films or pictures and their Add a note, before wordings. Its box is smaller and quieter (13 px words), and the line under each card's title is always smaller than the title.

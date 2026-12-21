@@ -2596,6 +2596,34 @@ class Ran(Folder):
         self.assertNotIn('Recorded, not run', out)
         self.assertIn('never published', out, 'and the digest says why it set nothing going')
 
+    def two_publishes(self, old='Deploy to the test server', new='Turn the new list on for everyone'):
+        # Published with one action, then again in the same round with another: both are Claude's own.
+        self.write_round([dict(self.CARD, action=old), *ROUND['cards'][1:]])
+        before = copy.deepcopy(self.snaps['list'])
+        self.publish()
+        self.write_round([dict(self.CARD, action=new), *ROUND['cards'][1:]])
+        self.publish()
+        return before
+
+    def test_n3_an_answer_on_an_earlier_published_action_can_be_recorded_as_run(self):
+        code, out = self.answered(self.approve(card=self.two_publishes()))
+        self.assertIn('Recorded, not run', out)
+        code, out = self.ran()
+        self.assertEqual(code, 0, out)
+        code, out = self.ran('--failed', 'the server was down')
+        self.assertEqual(code, 0, out)
+
+    def test_n3_ran_refuses_an_action_claude_never_published_and_a_borrowed_one(self):
+        before = self.two_publishes()
+        forged = copy.deepcopy(before)
+        forged['title'] += ' (changed)'          # a card the reviewer never saw, carrying an action Claude did publish
+        forged['sig'] = H.snapshot_sig(H.read_card(forged))
+        code, out = self.answered(self.approve(card=forged))
+        self.assertNotIn('Recorded, not run', out, 'an action counts only on the card it was published with')
+        code, out = self.ran()
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('never published', out)
+
     def test_n3_ran_marks_the_answer_that_stands_and_sync_carries_it(self):
         db = self.approve()
         code, out = self.answered(db)
@@ -3804,7 +3832,7 @@ class Costs(Folder):
                                       'lastCall': '2026-12-18T10:33+00:00', 'ttl': 5})
         r = self.rec()
         self.assertEqual(r['cache'], {'read': 40000, 'written': 51350, 'input': 0, 'misses': 4, 'causes': {'compacted': 1, 'idle': 1, 'model': 1},
-                                      'lastMiss': {'at': '2026-12-18T10:33+00:00', 'cause': None, 'who': 'review'},
+                                      'lastMiss': {'at': '2026-12-18T10:33+00:00', 'cause': None},
                                       'agents': 1, 'missing': 0, 'warmUntil': None})
         out = self.ok('cost', self.dir, 'show')
         self.assertIn('prompt cache 44% read from it, 4 misses', out)
@@ -3819,8 +3847,9 @@ class Costs(Folder):
         # A helper logged from its notification, with its id: its transcript wasn't read, so its cache is missing.
         self.ok('cost', self.dir, 'agent', '--id', 'a9', '--name', 'films', '--tokens', '1000')
         c = self.rec()['cache']
-        self.assertEqual((c['misses'], c['lastMiss']['cause'], c['lastMiss']['who'], c['warmUntil'], c['agents'], c['missing']),
-                         (1, 'upgrade', 'Main session', '2026-12-18T11:20+00:00', 1, 1))
+        self.assertEqual((c['misses'], c['lastMiss']['cause'], c['warmUntil'], c['agents'], c['missing']),
+                         (1, 'upgrade', '2026-12-18T11:20+00:00', 1, 1))
+        self.assertNotIn('who', c['lastMiss'], 'which helper missed is never on the page: its name is words from the conversation')
 
     def test_v53_a_round_with_no_transcript_has_no_cache_figure_never_0(self):
         self.ok('cost', self.dir, 'agent', '--name', 'films', '--tokens', '1000')
