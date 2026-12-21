@@ -3915,7 +3915,9 @@ async function check() {
       return { good: gid, bad: Object.keys(bad), sent: k, pending: pk };
     }, [DATA.round.id, c2.key, c2.id]);
     if (!planted) return problems.push(at('no receipt was kept on this device to plant beside'));
-    if (full) await P.addInitScript(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (String(k).startsWith('supersteward.aside.')) throw new DOMException('full', 'QuotaExceededError'); return set.call(this, k, v); }; });
+    // No room from now on: in this page too, since it reads what it kept again as it goes (and would set it aside then).
+    const noRoom = () => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (String(k).startsWith('supersteward.aside.')) throw new DOMException('full', 'QuotaExceededError'); return set.call(this, k, v); }; };
+    if (full) { await P.evaluate(noRoom); await P.addInitScript(noRoom); }
     await P.reload(); await P.waitForTimeout(1100);
     const said = await P.waitForFunction(() => /couldn’t be read/.test(document.getElementById('toast').textContent), null, { timeout: 15000 }).then(() => P.evaluate(() => document.getElementById('toast').textContent), () => '');
     await P.waitForTimeout(1500);
