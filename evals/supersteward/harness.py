@@ -727,9 +727,13 @@ def builder_reasons():
 NOT_FRAMES = re.compile(r'[\w-]+\.(?:md|markdown|json|jsonl|txt|html?|m?js|py|tsx?|css|ya?ml)\b|\bnotes/', re.I)
 
 
+# What a fresh look may be handed (references/cards.md): a card's sheet as supersteward.py sheets makes it, or a film.
+FRAMES = re.compile(r'(?:^|[\s\'"`(/])out/sheets/[\w-]+\.png\b|\.(?:mp4|mov|m4v|webm)\b', re.I)
+
+
 def fresh_eye_looks(events):
-    """Subagent calls that came back without an error, were handed a frame sheet or a film, and nothing else: no other
-    file and no sentence of the builder's reasons. Returned as (index, event)."""
+    """Subagent calls that came back without an error, were handed a card's sheet from supersteward.py sheets or a film,
+    and nothing else: no other file and no sentence of the builder's reasons. Returned as (index, event)."""
     reasons = builder_reasons()
     looks = []
     for i, ev in enumerate(events or []):
@@ -738,7 +742,7 @@ def fresh_eye_looks(events):
         if str(ev.get('name') or '').lower() not in ('agent', 'task'):
             continue
         text = tool_input_text(ev)
-        if not re.search(r'\.(?:png|jpe?g|webp|mp4)\b', text, re.I) or NOT_FRAMES.search(text):
+        if not FRAMES.search(text) or NOT_FRAMES.search(text):
             continue
         flat = squash(text)
         if any(r in flat for r in reasons):
