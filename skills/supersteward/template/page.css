@@ -770,6 +770,7 @@ details.more{margin:8px 0 0}
 .md > ul.w-pts > li::before{content:"";position:absolute;left:7px;top:9px;width:4px;height:4px;border-radius:50%;background:var(--ink-3)}
 .md > .w-pts > li + li{margin-top:4px}
 .w-sum .md > .w-pts{color:var(--ink-2)}
+.dec .line > .w-pts{color:var(--ink-2)}
 .w-note > .md > ul.w-pts > li::before{background:var(--tone-mark)}
 /* Next (the owner, round 7: lifted, polished, not as white as the card): a tile on a faint cool tint, lit along its top,
    with a shadow all round its edge from the research's raised token (a 1 px perimeter and a 1 px contact shadow) and a
@@ -982,13 +983,14 @@ details.more{margin:8px 0 0}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 /* High contrast (0.7). Forced colours (Windows) drop fills, tints and shadows, so what they drew gets a system-colour
-   edge: buttons, Send, the current tab, floating surfaces. A pick is filled with Highlight and keeps its words in
-   HighlightText, a picked picture keeps a Highlight ring, and focus stays an outline in CanvasText, so focus and
-   selection never look alike. Increase contrast (Mac and others) strengthens the quieter inks to 7:1 and the hairlines. */
+   edge: buttons, Send, the current tab, floating surfaces; a row's dot, drawn as a fill, is drawn in CanvasText. A pick
+   is filled with Highlight and keeps its words in HighlightText, a picked picture keeps a Highlight ring, and focus stays
+   an outline in CanvasText, so focus and selection never look alike. Increase contrast (Mac and others) strengthens the quieter inks to 7:1 and the hairlines. */
 @media (forced-colors:active){
   .btn,.send,.tabs .pill{border:1px solid ButtonText}
   .sendbar .inner,.whatgoes,.toast,.skip{border:1px solid CanvasText}
   .nav[data-stuck]::before{border-bottom:1px solid CanvasText}
+  .md > ul.w-pts > li::before,.w-note > .md > ul.w-pts > li::before{forced-color-adjust:none;background:CanvasText}
   .btn[aria-checked=true],.btn.opt[aria-checked=true],.btn.opt[aria-pressed=true]{forced-color-adjust:none;background:Highlight;color:HighlightText;border-color:Highlight;box-shadow:none}
   .btn[aria-checked=true] *,.btn.opt[aria-pressed=true] *{forced-color-adjust:none;color:HighlightText}
   .opt[aria-checked=true] > .key,.tile[data-picked] .cap .key{forced-color-adjust:none;background:HighlightText;color:Highlight}

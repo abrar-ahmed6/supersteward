@@ -1202,11 +1202,12 @@ async function check() {
     for (const c of cards.filter(c => c.line)) {
       const bold = [...c.line.matchAll(/\*\*(?=\S)([^\n]*?\S)\*\*/g)].map(m => plainMd(m[1])), items = c.line.split('\n').filter(l => /^\s*([-*•]|\d{1,4}[.)])\s+\S/.test(l)).length;
       const got = await p.locator(`${sel(c)} .dec-body > .line`).evaluate(line => {
+        // A run-on paragraph's rows (a lead and its points) are its sentences, not list items Claude wrote (flow card-words).
         // What I heard from you: its count chips aren't Claude's words, and each row stands for a list item whose topic was
         // bold, followed by its words as written (bold inside them included).
         const el = line.cloneNode(true); el.querySelectorAll('.h-sum').forEach(x => x.remove());
         el.querySelectorAll('ul.heard > li').forEach(li => { const t = li.querySelector('.h-t'), d = li.querySelector('.h-d'), n = document.createElement('li'); if (t) { const b = document.createElement('strong'); b.textContent = t.textContent; n.append(b); } if (d) n.append(' ', ...d.childNodes); li.replaceWith(n); });
-        return ({ bold: [...el.querySelectorAll('strong')].map(b => b.textContent), items: el.querySelectorAll('li').length, tags: [...el.querySelectorAll('*')].map(x => x.tagName.toLowerCase()).filter(t => !['p', 'br', 'strong', 'em', 'code', 'a', 'ul', 'ol', 'li', 'blockquote'].includes(t)) }); }).catch(() => null);
+        return ({ bold: [...el.querySelectorAll('strong')].map(b => b.textContent), items: el.querySelectorAll('li:not(.w-pts > li)').length, tags: [...el.querySelectorAll('*')].map(x => x.tagName.toLowerCase()).filter(t => !['p', 'br', 'strong', 'em', 'code', 'a', 'ul', 'ol', 'li', 'blockquote'].includes(t)) }); }).catch(() => null);
       const stem = b => b.replace(/[.:]$/, '');
       expect(!!got && bold.every(b => got.bold.map(stem).includes(stem(b))) && got.items === items && !got.tags.length, at(`card ${c.id}: its line is Claude’s Markdown (${got ? got.bold.length + ' bold, ' + got.items + ' list items' : 'missing'})`));
     }
@@ -3912,6 +3913,51 @@ async function check() {
     expect(L.sent.length === 1 && !L.replies.length && !!before && !before.complete && !!r1 && r1.complete && /^Sent to Claude \d{1,2}:\d\d(?:\s[AP]M)?\./.test(b) && /^Sent /.test(fw) && !/ready/.test(bC),
       at('C2: a part posted while its record couldn’t be saved, refreshed and reloaded before the retry, is recorded from this device’s receipt and never posts again (' + JSON.stringify({ before: before && before.done, after: r1 && r1.done, bar: b, fold: fw }) + ')'));
   });
+  // C2, what the page kept: beside a good receipt, notes that aren't one (another round, an id that doesn't match its
+  // fields, another kind, a time that isn't one) are each set aside and never written to the page as a confirmation;
+  // the good one still confirms its part. When this device has no room to keep them apart (`full`), they stay where
+  // they were, as they were (with a change kept for another round beside them), and the page never says it set them aside.
+  for (const [name, full] of [['r3-receipt-kept', false], ['r3-receipt-full', true]]) await dbFlow(name, FRESH_SEED, async ({ open, recs, db, at }) => {
+    const c = oneOf(), c2 = cards.find(k => k !== c && k.mode !== 'verdict' && pickable(k)); if (!c || !c2) return skipped.add('two pickable cards for kept receipts');
+    const P = await open();
+    await pickIn(P, c, firstOf(c)); await P.waitForTimeout(1300);
+    await P.evaluate(() => { window.__afterPost = () => { window.__failSendRec = true; }; });
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(500);
+    await P.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await P.waitForTimeout(800);
+    const planted = await P.evaluate(([round, ck, cid]) => {
+      const k = Object.keys(localStorage).find(x => x.startsWith('supersteward.sent.')); if (!k) return null;
+      const v = JSON.parse(localStorage.getItem(k)), [gid, ok] = Object.entries(v)[0] || []; if (!ok) return null;
+      const at = by => gid.replace(/\.ok\.[^.]+$/, '.ok.' + by), bad = {
+        [at('forged')]: { ...ok },                                               // its id names another visit
+        [at('oldround')]: { ...ok, by: 'oldround', round: 'another-round' },
+        [at('notok')]: { ...ok, by: 'notok', kind: 'drop' },
+        [at('notime')]: { ...ok, by: 'notime', at: 'soon' },
+      };
+      localStorage.setItem(k, JSON.stringify({ ...v, ...bad }));
+      const body = { v: 3, round: 'another-round', card: cid, picks: [], notes: {}, note: 'HELD WORDS', rev: 1, hash: 'h', updatedAt: 0 };
+      const pk = k.replace('supersteward.sent.', 'supersteward.pending.');
+      localStorage.setItem(pk, JSON.stringify({ ...JSON.parse(localStorage.getItem(pk) || '{}'), [ck + '|old9']: { key: ck, by: 'old9', state: body, base: null, after: {} } }));
+      return { good: gid, bad: Object.keys(bad), sent: k, pending: pk };
+    }, [DATA.round.id, c2.key, c2.id]);
+    if (!planted) return problems.push(at('no receipt was kept on this device to plant beside'));
+    // No room from now on: in this page too, since it reads what it kept again as it goes (and would set it aside then).
+    const noRoom = () => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (String(k).startsWith('supersteward.aside.')) throw new DOMException('full', 'QuotaExceededError'); return set.call(this, k, v); }; };
+    if (full) { await P.evaluate(noRoom); await P.addInitScript(noRoom); }
+    await P.reload(); await P.waitForTimeout(1100);
+    const said = await P.waitForFunction(() => /couldn’t be read/.test(document.getElementById('toast').textContent), null, { timeout: 15000 }).then(() => P.evaluate(() => document.getElementById('toast').textContent), () => '');
+    await P.waitForTimeout(1500);
+    await openCard(P, c2); await P.fill(noteTa(c2), 'A new note'); await P.waitForTimeout(1500);       // a change kept and saved: the kept changes are written again
+    const L = await log(P), sub = subOf(L.sent[0] || ''), r1 = recs().find(r => r.id === sub), ids = [...(db().colls.get('answers') || new Map()).keys()];
+    await P.reload(); await P.waitForTimeout(1500);       // the page goes (what it kept is written as it goes) and comes back
+    const kept = await P.evaluate(([s, pk]) => ({ sent: localStorage.getItem(s) || '', pending: localStorage.getItem(pk) || '', aside: Object.keys(localStorage).filter(k => k.startsWith('supersteward.aside.')).map(k => localStorage.getItem(k)).join('\n') }), [planted.sent, planted.pending]);
+    const written = planted.bad.filter(id => ids.includes(id));
+    expect(L.sent.length === 1 && !!r1 && r1.complete && ids.includes(planted.good) && !written.length,
+      at('the good receipt confirms its part, and none of the four bad ones is ever written to the page as a confirmation (' + JSON.stringify({ sent: L.sent.length, complete: r1 && r1.complete, written }) + ')'));
+    if (!full) expect(planted.bad.every(id => kept.aside.includes(id)) && !planted.bad.some(id => kept.sent.includes(id)) && /set aside/.test(said),
+      at('each bad receipt is set aside as it was, not kept beside the rest, and the page says so (' + JSON.stringify({ aside: planted.bad.filter(id => !kept.aside.includes(id)), said }) + ')'));
+    else expect(planted.bad.every(id => kept.sent.includes(id)) && kept.pending.includes('HELD WORDS') && /couldn’t be read/.test(said) && !/set aside/.test(said),
+      at('with no room to keep them apart, the bad receipts and the bad change stay where they were, and the page doesn’t say it set them aside (' + JSON.stringify({ lost: planted.bad.filter(id => !kept.sent.includes(id)), held: kept.pending.includes('HELD WORDS'), said }) + ')'));
+  });
   // C2: while a part that posted can't be recorded, the next part waits (its record first), and the bar says so; once
   // the record saves, the send stands where it was.
   await dbFlow('r3-unrecorded', FRESH_SEED, async ({ open, recs, at }) => {
@@ -5235,6 +5281,53 @@ async function check() {
     const C = await open('bare=1'); await C.waitForTimeout(2500);
     const onC = await C.evaluate(() => [...document.querySelectorAll('#view-review > .dec h2.title .new')].filter(m => !m.hidden).length);
     expect(onC === 0, at('a device that keeps nothing of its own shows nothing as New that another device has seen (' + onC + ')'));
+  });
+  // What the page kept is checked before it is used: on this device (how Details were left, what was seen, changes not
+  // saved yet, notes of parts that went) and on the page (the seen marks). One that doesn't have the shape the page
+  // writes is set aside, its text kept as it was, and said; it is never used and never stops the page. A good one
+  // beside it is still used, so no answer is lost.
+  await dbFlow('kept-shape', FRESH_SEED, async ({ open, db, put, doc, at }) => {
+    const [c, c2] = cards.filter(k => k.mode !== 'verdict' && pickable(k)); if (!c2) return skipped.add('two cards with notes for what the page kept');
+    const A = await open(); await A.waitForTimeout(2500);
+    const body = (k, note) => ({ v: 3, round: DATA.round.id, card: k.id, picks: [], notes: {}, note, rev: 1, hash: 'h', updatedAt: 0 });
+    // Each bad change is bad in one way only: another card, another round, a pick that isn't words, a save it came after
+    // that isn't one, a base of the wrong shape, an id that doesn't name its visit.
+    const stashed = { [c.key + '|old1']: { key: c.key, by: 'old1', state: { ...body(c, 'BAD WORDS'), card: 'not-' + c.id }, base: null, after: {} },
+      [c.key + '|old3']: { key: c.key, by: 'old3', state: { ...body(c, 'BAD WORDS'), round: 'another-round' }, base: null, after: {} },
+      [c.key + '|old4']: { key: c.key, by: 'old4', state: { ...body(c, 'BAD WORDS'), picks: [5] }, base: null, after: {} },
+      [c.key + '|old5']: { key: c.key, by: 'old5', state: body(c, 'BAD WORDS'), base: null, after: { x: -1 } },
+      [c.key + '|old6']: { key: c.key, by: 'old6', state: body(c, 'BAD WORDS'), base: { note: 3 }, after: {} },
+      [c.key + '|old7']: { key: c.key, by: 'someone-else', state: body(c, 'BAD WORDS'), base: null, after: {} },
+      [c2.key + '|old2']: { key: c2.key, by: 'old2', state: body(c2, 'GOOD WORDS'), base: null, after: {} } };
+    await A.evaluate(([round, st]) => {
+      let h = 5381; for (const ch of document.title) h = (Math.imul(h, 33) + ch.codePointAt(0)) >>> 0; h = h.toString(36);
+      localStorage.setItem('supersteward.seen.' + h, JSON.stringify({ c: ['x'], w: { zz: 5 } }));
+      localStorage.setItem('supersteward.pending.' + h + '.' + round, JSON.stringify(st));
+      localStorage.setItem('supersteward.sent.' + h + '.' + round, '{"broken');
+      localStorage.setItem('supersteward.details.review', 'sideways');
+    }, [DATA.round.id, stashed]);
+    const toastSaid = P => P.waitForFunction(() => /set aside/i.test(document.getElementById('toast').textContent), null, { timeout: 15000 }).then(() => P.evaluate(() => document.getElementById('toast').textContent), () => '');
+    await A.reload(); await A.waitForTimeout(1100);
+    const saidA = await toastSaid(A); await A.waitForTimeout(2500);
+    const got = await A.evaluate(([s1, s2]) => {
+      const all = Object.keys(localStorage).map(k => [k, localStorage.getItem(k)]);
+      return { n1: document.querySelector(s1)?.value ?? null, n2: document.querySelector(s2)?.value ?? null,
+        aside: all.filter(([k]) => k.startsWith('supersteward.aside.')).map(([, v]) => v).join('\n'), rest: all.filter(([k]) => !k.startsWith('supersteward.aside.')).map(([, v]) => v).join('\n') };
+    }, [noteTa(c), noteTa(c2)]);
+    const saved = JSON.stringify([...(db().colls.get('answers') || new Map()).values()]);
+    expect(got.n1 !== 'BAD WORDS' && !/BAD WORDS/.test(saved) && !/BAD WORDS/.test(got.rest), at('a change kept on this device for another card is never used: not on the card, not saved, not kept beside the rest (' + JSON.stringify({ n1: got.n1 }) + ')'));
+    expect(got.n2 === 'GOOD WORDS' && /GOOD WORDS/.test(saved), at('a good change kept beside it is still joined in and saved (' + JSON.stringify(got.n2) + ')'));
+    expect(['BAD WORDS', '{"broken', '["x"]', 'sideways', ...['old1', 'old3', 'old4', 'old5', 'old6', 'old7'].map(b => '|' + b + '"')].every(x => got.aside.includes(x)), at('each bad thing kept is set aside as it was, not lost (' + JSON.stringify(got.aside.slice(0, 300)) + ')'));
+    expect(/set aside/i.test(saidA), at('the page says it set something aside (' + JSON.stringify(saidA) + ')'));
+    // The page's marks: a record of the wrong shape isn't taken for what another device saw.
+    await A.close();
+    await put('seen', 'marks', { c: cards.map(k => k.key), w: [] });
+    const B = await open(); await B.waitForTimeout(1100);
+    const saidB = await toastSaid(B); await B.waitForTimeout(1500);
+    const onB = await B.evaluate(() => ({ n: [...document.querySelectorAll('#view-review > .dec h2.title .new')].filter(m => !m.hidden).length, aside: Object.keys(localStorage).filter(k => k.startsWith('supersteward.aside.')).map(k => localStorage.getItem(k)).join('\n') }));
+    const marks = doc('seen', 'marks');
+    expect(onB.n === 0 && /set aside/i.test(saidB) && onB.aside.includes(JSON.stringify(cards[0].key)), at('the page’s seen marks of the wrong shape are set aside on the device and said, never read as seen elsewhere (' + JSON.stringify({ n: onB.n, said: saidB, aside: onB.aside.slice(0, 120) }) + ')'));
+    expect(!!marks && !Array.isArray(marks.c) && cards.every(k => marks.c && k.key in marks.c), at('the page’s marks are written again in their own shape (' + JSON.stringify(marks).slice(0, 160) + ')'));
   });
   // The section tabs stay in reach: scrolled down a long page, on a phone and on a desktop, they stay at the top over a
   // band of the page's own colour (a hairline and soft shadow fading in once they stick, none under Reduce Motion), each
@@ -8206,6 +8299,108 @@ async function check() {
     await p.locator('#view-work .w[data-id="c3"]').screenshot({ path: join(out, 'r10-words-c3-1280.png') }).catch(() => {});
     await p.locator('#view-work .w[data-id="c5"]').screenshot({ path: join(out, 'r10-words-c5-1280.png') }).catch(() => {});
   });
+  // A card's words get Work's treatment (the owner, on round 10: "give it the same treatment you gave to work's summary
+  // sections"): a run-on paragraph shows its first sentence as the lead, in full ink, then a short row for each sentence
+  // after it, in the quieter ink, a dot on each row's first line; each paragraph on its own, so a source line under it
+  // stays a line. Two short sentences stay one line; a list, a quote and What I heard keep their layout; numbered steps
+  // become a numbered list; e.g., decimals, versions and code stay whole; a first sentence all in bold leads too. Light and
+  // Dark, at 1280, 390 and 320 px; in forced colours each row keeps its dot.
+  if (runFlow('card-words')) {
+    flowsRun.push('card-words');
+    const at = what => 'card-words: ' + what;
+    const T = {
+      run: 'The note box is no longer a pill: it has the same **12** corner as the option rows. The microphone sits **4** in, with an **8** corner. Send sits 8 in from the bar’s 16 corner the same way. The whole page now uses one scale, **6, 8, 12, 16**.',
+      short: 'Pick every colour that works in Light. Dark hasn’t been checked.',
+      paras: 'Show how much of a round’s tokens went on Claude’s hidden thinking, apart from what it wrote. First I’d check that the records give this separately; if they don’t, I’ll tell you rather than guess.\n\nFrom: a note on model APIs.',
+      keep: 'Use e.g. the 1.5 s fade on `a.b. Next` here. Version 0.7.1 ships the fix. Then the U.K. team checks it on a phone.',
+      steps: 'To try it: 1. Open a film. 2. Tap ¼×. 3. Watch the card settle.',
+      list: '- Every label starts with a capital. File names stay as written. Links too.\n- The rail is gone.',
+      quote: '> You said the fold is too quick. It should settle first. Then the next card comes.',
+      bold: '**A sync bug has lost a note.** We saw it twice this week. The fix needs a second save.',
+    };
+    const plain = cards.filter(c => c.key !== 'heard' && !/^From your/.test(c.line || '')), heard = cards.find(c => /\n- \[(?:done|kept|later|answer|ask)\]/.test(c.line || ''));
+    const keys = Object.keys(T), base0 = plain[0];
+    if (!base0) skipped.add('a card for the card-words flow');
+    else {
+      const mine = keys.map((k, i) => ({ ...(plain[i] || base0), key: 'cw-' + k, id: 'cw-' + k, title: 'Words ' + k, line: T[k] }));
+      const data = { ...DATA, cards: [...mine, ...(heard ? [heard] : [])] };
+      const want = {
+        run: { lead: 'The note box is no longer a pill: it has the same 12 corner as the option rows.', rows: ['The microphone sits 4 in, with an 8 corner.', 'Send sits 8 in from the bar’s 16 corner the same way.', 'The whole page now uses one scale, 6, 8, 12, 16.'], ps: [], ol: false },
+        short: { lead: null, rows: [], ps: [T.short], ol: false },
+        paras: { lead: 'Show how much of a round’s tokens went on Claude’s hidden thinking, apart from what it wrote.', rows: ['First I’d check that the records give this separately; if they don’t, I’ll tell you rather than guess.'], ps: ['From: a note on model APIs.'], ol: false },
+        keep: { lead: 'Use e.g. the 1.5 s fade on a.b. Next here.', rows: ['Version 0.7.1 ships the fix.', 'Then the U.K. team checks it on a phone.'], ps: [], ol: false, code: 'a.b. Next' },
+        steps: { lead: 'To try it:', rows: ['Open a film.', 'Tap ¼×.', 'Watch the card settle.'], ps: [], ol: true },
+        list: { lead: null, rows: [], ps: [], ol: false, ul: 2 },
+        quote: { lead: null, rows: [], ps: [], ol: false, bq: 'You said the fold is too quick. It should settle first. Then the next card comes.' },
+        bold: { lead: 'A sync bug has lost a note.', rows: ['We saw it twice this week.', 'The fix needs a second save.'], ps: [], ol: false },
+      };
+      // Forced colours (Windows) drop the dot's fill: each row keeps a dot in a system colour, not the page's own.
+      {
+        page = withData(data).replace('<head>', '<head>' + stub('all', false, FRESH_SEED));
+        const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, forcedColors: 'active' }), p = await ctx.newPage(); p.setDefaultTimeout(8000);
+        try {
+          await p.goto(base + '/?cw=' + Math.random() + '#review'); await p.waitForTimeout(1200);
+          const fc = await p.evaluate(() => {
+            const li = document.querySelector('#item-cw-run .line.md > ul.w-pts > li'); if (!li) return null;
+            const probe = document.createElement('i'); probe.style.color = 'Canvas'; document.body.append(probe); const canvas = getComputedStyle(probe).color; probe.remove();
+            const d = getComputedStyle(li, '::before');
+            const n = c => (c.match(/[\d.]+/g) || []).map(Number), [dot, bg] = [n(d.backgroundColor), n(canvas)];
+            return { dot: d.backgroundColor, canvas, w: parseFloat(d.width), solid: dot.length === 3 || dot[3] === 1, apart: dot.slice(0, 3).some((x, i) => Math.abs(x - bg[i]) > 100) };
+          });
+          expect(!!fc && fc.w >= 3 && fc.solid && fc.apart, at('forced colours: each row keeps its dot, solid, in a system colour that stands apart from the page (' + JSON.stringify(fc) + ')'));
+        } catch (e) { problems.push(at('forced colours: stopped part-way: ' + String(e && e.message || e).split('\n')[0])); }
+        await ctx.close().catch(() => {});
+      }
+      for (const [width, height, colorScheme] of [[1280, 900, 'light'], [1280, 900, 'dark'], [390, 844, 'light'], [390, 844, 'dark'], [320, 700, 'light'], [320, 700, 'dark']]) {
+        const phone = width < 700, tag = width + ' px ' + colorScheme;
+        page = withData(data).replace('<head>', '<head>' + stub('all', false, FRESH_SEED));
+        const ctx = await browser.newContext({ viewport: { width, height }, colorScheme, deviceScaleFactor: 2, hasTouch: phone, isMobile: phone });
+        const p = await ctx.newPage(); p.setDefaultTimeout(8000);
+        p.on('pageerror', e => problems.push(at(tag + ': page error: ' + e.message)));
+        try {
+          await p.goto(base + '/?cw=' + Math.random() + '#review'); await p.waitForTimeout(1200);
+          const got = await p.evaluate(() => {
+            const t = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : null);
+            const probe = document.createElement('i'); document.body.append(probe);
+            const col = v => { probe.style.color = 'var(' + v + ')'; return getComputedStyle(probe).color; };
+            const rgba = s => { const m = (s.match(/[\d.]+/g) || []).map(Number); return m.length === 3 ? [...m, 1] : m; };
+            const over = (c, bg) => [0, 1, 2].map(i => c[i] * c[3] + bg[i] * (1 - c[3]));
+            const lum = c => c.map(x => x / 255).map(x => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((s, x, i) => s + x * [0.2126, 0.7152, 0.0722][i], 0);
+            const ratio = (a, b) => { const A = lum(a), B = lum(b); return +((Math.max(A, B) + 0.05) / (Math.min(A, B) + 0.05)).toFixed(2); };
+            const pageBg = over(rgba(col('--page')), [255, 255, 255]), ink = col('--ink');
+            const out = { ink, cards: {}, wide: document.documentElement.scrollWidth > innerWidth + 1 };
+            for (const dec of document.querySelectorAll('#view-review > .dec')) {
+              const md = dec.querySelector('.line.md'); if (!md) continue;
+              const li = md.querySelector(':scope > .w-pts > li'), dot = li && getComputedStyle(li, '::before'), lh = li && parseFloat(getComputedStyle(li).lineHeight);
+              out.cards[dec.id.replace(/^item-/, '')] = {
+                lead: t(md.querySelector(':scope > p.w-lead')), leadFirst: !!md.querySelector(':scope > p.w-lead:first-child'),
+                rows: [...md.querySelectorAll(':scope > .w-pts > li')].map(t), ps: [...md.querySelectorAll(':scope > p:not(.w-lead)')].map(t),
+                ol: !!md.querySelector(':scope > ol.w-pts'), ul: md.querySelectorAll(':scope > ul:not(.w-pts):not(.heard):not(.h-sum) > li').length, bq: t(md.querySelector(':scope > blockquote')),
+                heard: !!md.querySelector(':scope > ul.heard'), code: t(md.querySelector('code')),
+                leadInk: md.querySelector(':scope > p.w-lead') ? getComputedStyle(md.querySelector(':scope > p.w-lead')).color : null,
+                rowContrast: li ? ratio(over(rgba(getComputedStyle(li).color), pageBg), pageBg) : null,
+                dot: li && md.querySelector(':scope > ul.w-pts') ? Math.round(Math.abs(parseFloat(dot.top) + parseFloat(dot.height) / 2 - lh / 2) * 10) / 10 : null,
+                over: md.scrollWidth > md.clientWidth + 1,
+              };
+            }
+            probe.remove();
+            return out;
+          });
+          const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+          const bad = Object.entries(want).map(([k, x]) => { const g = got.cards['cw-' + k]; if (!g) return k + ': not shown'; const ks = Object.keys(x).filter(f => !same(g[f], x[f])); return ks.length ? k + ': ' + ks.map(f => f + ' ' + JSON.stringify(g[f]) + ' (want ' + JSON.stringify(x[f]) + ')').join(', ') : ''; }).filter(Boolean);
+          expect(!bad.length, at(tag + ': a run-on paragraph is its first sentence then a row per sentence, each paragraph on its own; short words, a list, a quote, steps, e.g., decimals, versions and code stay as written (' + keys.length + ' cards)' + (bad.length ? ': ' + bad.join(' | ') : '')));
+          const split = Object.entries(got.cards).filter(([, g]) => g.rows.length && !g.ol);
+          const looks = split.filter(([, g]) => !(g.leadFirst && g.leadInk === got.ink && g.rowContrast >= 4.5 && g.dot !== null && g.dot <= 1.5 && !g.over));
+          expect(split.length >= 3 && !looks.length, at(tag + ': the lead is first, in full ink; the rows are readable (4.5:1 or more), each dot on its row’s first line, nothing sideways (' + split.map(([k, g]) => k + ' ' + g.rowContrast + ':1 dot ' + g.dot).join(', ') + ')' + (looks.length ? ': ' + JSON.stringify(Object.fromEntries(looks)) : '')));
+          expect(!got.wide, at(tag + ': the page has no sideways scroll'));
+          if (heard) expect(!!got.cards[heard.key] && got.cards[heard.key].heard && !got.cards[heard.key].rows.length, at(tag + ': What I heard keeps its own rows'));
+          await p.locator('#item-cw-run').screenshot({ path: join(out, `card-words-run-${width}-${colorScheme}.png`) }).catch(() => {});
+          await p.locator('#item-cw-paras').screenshot({ path: join(out, `card-words-paras-${width}-${colorScheme}.png`) }).catch(() => {});
+        } catch (e) { problems.push(at(tag + ': stopped part-way: ' + String(e && e.message || e).split('\n')[0])); }
+        await ctx.close().catch(() => {});
+      }
+    }
+  }
   // A link in What goes goes to its card (the rail's checks, moved here when the rail went, round 10's review): the
   // card's top lands near the top with focus on its title; a click with Cmd or Ctrl goes there too; a second click on
   // the card already in place, and the reviewer's own scroll after it (by the wheel or the scrollbar), stay put.
