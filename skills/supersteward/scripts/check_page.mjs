@@ -8720,9 +8720,16 @@ async function check() {
       if (ck) await part('None of these and Decide later', async () => {
         await p.locator(`${sel(ck)} > .fold button`).click({ timeout: 1500 }).catch(() => {});
         const first = p.locator(`${sel(ck)} [data-act="choose"]`).first();
-        await first.scrollIntoViewIfNeeded(); if ((await first.getAttribute('aria-checked')) !== 'true') await first.click(); await p.waitForTimeout(400);
+        await first.scrollIntoViewIfNeeded();
+        const fresh = (await first.getAttribute('aria-checked')) !== 'true';
+        if (fresh) await first.click();
+        await p.waitForTimeout(400);
         const picked = await first.evaluate(b => { const c = getComputedStyle(b); return c.backgroundColor + ' | ' + c.boxShadow; });
         const pickedKey = await first.evaluate(b => { const c = getComputedStyle(b.querySelector(':scope > .key')); return { bg: c.backgroundColor, fg: c.color }; });
+        // The pick folds this one-pick card 600 ms later (round 9). Wait for that fold and open the card again before
+        // anything in it is measured or clicked: looked at once, the fold could land after the look, on a slower machine.
+        if (fresh) await p.waitForSelector(`${sel(ck)}[data-folded]`, { state: 'attached', timeout: 5000 }).catch(() => {});   // a card of several picks stays open
+        if (await folded(p, ck)) { await p.locator(`${sel(ck)} > .fold button`).click(); await p.waitForTimeout(350); }
         await shot('options-text', sel(ck));
         // The owner's note (17 Dec): None of these says only its name; Decide later is a row like the options, its glyph in
         // the same key tile as A and B; every row the same height, padding, corner and key tile, all 8 px apart; Claude's
@@ -8752,8 +8759,6 @@ async function check() {
         expect(ix('claude') >= 0 && ix('claude') < ix('choices') && ix('choices') < ix('verdicts') && ix('verdicts') < ix('note'), at('the card reads Claude suggests, then the options, None of these and Decide later, then the note (' + v.order.join(' > ') + ')'));
         const none = p.locator(`${sel(ck)} [data-act="verdict"][data-v="none"]`);
         await p.waitForFunction(() => !document.querySelector('#toast.on'), null, { timeout: 12000 }).catch(() => {});   // an earlier toast holds the next back
-        // The pick folds this one-pick card 600 ms later (round 9), so after the wait for the toast it may be folded: open it.
-        if (await folded(p, ck)) { await p.locator(`${sel(ck)} > .fold button`).click(); await p.waitForTimeout(350); }
         await none.click(); await p.waitForTimeout(450);
         const lit = await none.evaluate((b, pk) => { const c = getComputedStyle(b), g = b.querySelector('svg.g'), k = b.querySelector(':scope > .key');
           return { on: b.getAttribute('aria-pressed'), look: c.backgroundColor + ' | ' + c.boxShadow, glyph: g.dataset.s, key: getComputedStyle(k).backgroundColor === pk.bg, gc: getComputedStyle(g).color === pk.fg }; }, pickedKey);
