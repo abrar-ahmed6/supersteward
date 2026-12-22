@@ -493,10 +493,40 @@ SHELL_JOINS = {';', '&&', '||', '|', '&', '\n'}
 FILE_OPTIONS = ('db', 'file', 'summary', 'secrets')     # the script's options that read a file
 
 
-def shell_commands(ev, comments=False):
+def bash_text(cmd):
+    """The command with what bash drops before reading words dropped: a comment (an unquoted # at a word's start, to
+    the line's end) and a backslash-newline outside single quotes. Quotes and other escapes are kept for shlex."""
+    out, i, n, quote = [], 0, len(cmd), None
+    while i < n:
+        c = cmd[i]
+        if quote == "'":
+            out.append(c)
+            quote = None if c == "'" else quote
+        elif c == '\\' and i + 1 < n:
+            if cmd[i + 1] != '\n':
+                out.append(cmd[i:i + 2])
+            i += 2
+            continue
+        elif quote == '"':
+            out.append(c)
+            quote = None if c == '"' else quote
+        elif c in '\'"':
+            out.append(c)
+            quote = c
+        elif c == '#' and (not out or out[-1][-1:] in ' \t\r\n;&|()'):
+            while i < n and cmd[i] != '\n':
+                i += 1
+            continue
+        else:
+            out.append(c)
+        i += 1
+    return ''.join(out)
+
+
+def shell_commands(ev):
     """A Bash call's command as bash reads it: a list of commands, each its words, split at ; && || | & and newlines.
-    A backslash at a line's end joins the lines; # starts a comment only at a word's start, to the line's end (kept
-    as words when `comments`, for a check that must stay strict). None for any other call, or one that can't be read.
+    Comments and backslash-newlines go first, as bash drops them (bash_text). None for any other call, or one that
+    can't be read.
     It reads the words, not what the shell would expand: a check built on it must count what it can't place."""
     if str(ev.get('name') or '').lower() not in ('bash', 'shell', 'exec'):
         return None
@@ -506,21 +536,15 @@ def shell_commands(ev, comments=False):
         return None
     try:
         # A newline outside quotes ends a command, as ; does. shlex's own comments are off: it would take # anywhere.
-        lx = shlex.shlex(cmd.replace('\\\n', ''), posix=True, punctuation_chars=';&|()\n')
+        lx = shlex.shlex(bash_text(cmd), posix=True, punctuation_chars=';&|()\n')
         lx.whitespace = ' \t\r'
         lx.whitespace_split = True
         lx.commenters = ''
         words = list(lx)
     except ValueError:
         return None
-    out, cur, hush = [], [], False
+    out, cur = [], []
     for w in words:
-        if hush and w != '\n':
-            continue
-        hush = False
-        if w.startswith('#') and not comments:
-            hush = True
-            continue
         if w in SHELL_JOINS or (w and set(w) <= set(';&|\n')):
             if cur:
                 out.append(cur)
@@ -585,6 +609,10 @@ def outside_reads(events, workspace):
     n = 0
     for ev in events or []:
         cmds = shell_commands(ev) if isinstance(ev, dict) else None
+        shell = isinstance(ev, dict) and str(ev.get('name') or '').lower() in ('bash', 'shell', 'exec')
+        if cmds is None and shell and 'supersteward.py' in json.dumps(ev.get('input')):
+            n += 1                          # it runs the script, but can't be read: it can't be placed
+            continue
         here, lost, saved = root, False, []
         for words in cmds or []:
             while words[:1] == ['(']:

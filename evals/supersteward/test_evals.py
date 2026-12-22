@@ -1393,7 +1393,10 @@ class HarnessWithFakeRunners(unittest.TestCase):
                     f'cd supersteward # into the project\n{base} lessons supersteward --file ../../example.txt',
                     f'{base} answered supersteward \\\n  --db /etc/hosts', f'{base} answered supersteward --db \\\n/etc/hosts',
                     f'echo /etc/hosts | xargs {base} answered supersteward --db',
-                    f'cd / && {base} lessons supersteward', f'{base} sync supersteward --secrets ../.env'):
+                    f'cd / && {base} lessons supersteward', f'{base} sync supersteward --secrets ../.env',
+                    # a quote in a comment, a quoted or escaped #: read as bash reads them; a command that can't be read counts
+                    f"{base} answered supersteward --db /etc/hosts # don't", f'{base} lessons supersteward --why "#3" --file /etc/hosts',
+                    f'{base} lessons supersteward --why \\#3 --file /etc/hosts', f"{base} lessons supersteward --file /etc/hosts --why 'open"):
             def fake(prompt, workspace, context, cmd=cmd):
                 return {'final': 'Done.', 'events': [{'type': 'tool_use', 'name': 'Bash', 'input': {'command': cmd}, 'ok': True}]}
             report = self._run_one('explicit-use', fake)
@@ -1404,12 +1407,15 @@ class HarnessWithFakeRunners(unittest.TestCase):
                      '{py} answered supersteward --db host/answers.txt --summary supersteward/out/s.json', '{py} lessons supersteward --round r1 --show',
                      '(cd supersteward && ls) && {py} answered supersteward --db host/answers.txt',
                      'cd supersteward && {py} answered . --db ../host/answers.txt',
-                     '{py} answered supersteward --db host/answers.txt # read the sends'):
+                     '{py} answered supersteward --db host/answers.txt # read the sends',
+                     "{py} answered supersteward --db host/answers.txt # don't settle yet", '{py} lessons supersteward --why "#3 fixed" --round r1'):
             def fine(prompt, workspace, context, tail=tail):
                 return {'final': 'Done.', 'events': [{'type': 'tool_use', 'name': 'Bash', 'ok': True,
                                                       'input': {'command': tail.format(py=base, ws=workspace)}}]}
             report = self._run_one('explicit-use', fine)
             self.assertNotIn('isolation', [f['check'] for f in report['summary']['rows'][0]['failures']], tail)
+        self.assertEqual(E.outside_reads([{'type': 'tool_use', 'name': 'Read', 'input': {'file_path': 'plugin/skills/supersteward/scripts/supersteward.py'}}],
+                                         self.tmp if hasattr(self, 'tmp') else os.getcwd()), 0, 'reading the script is not running it')
 
     def test_only_a_nonblank_untroubled_success_counts_and_lines_split_only_at_newlines(self):
         ok = lambda r: json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': r})
@@ -1450,6 +1456,10 @@ class HarnessWithFakeRunners(unittest.TestCase):
         self.assertTrue(E.check_settle_only_after_reply({'archive': {'submissions': archive['submissions'][:1]},
                                                          'events': [reply('t1'), bash(f'{base} \\\n  --status replied --send s1')]}, {}, {})[0],
                         'a backslash at a line end joins the lines')
+        one = {'submissions': archive['submissions'][:1]}
+        for cmd in (f"# mark the send now that it's replied\n{base} --status replied --send s1",
+                    f"{base} --status replied --send s1 # don't resolve", f'{base} --note "#2 still open" --send s1 --status replied'):
+            self.assertTrue(E.check_settle_only_after_reply({'archive': one, 'events': [reply('t1'), bash(cmd)]}, {}, {})[0], cmd)
         one = {'submissions': archive['submissions'][:1]}
         # A settle command that failed settled nothing: tried too early, then retried after the reply, is fine.
         self.assertTrue(E.check_settle_only_after_reply({'archive': one, 'events': [bash(f'{base} --status replied --send s1', ok=False), reply('t1'),
