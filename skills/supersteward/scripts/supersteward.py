@@ -25,6 +25,7 @@ used wrongly, a tool missing, a crash).
 Needs Python 3.9+, ffmpeg and ffprobe for media, and git for work. Nothing else.
 """
 import argparse
+import bisect
 import datetime as dt
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import hashlib
@@ -42,6 +43,7 @@ import unicodedata
 from urllib.parse import quote, unquote, urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+SELF = os.path.join(HERE, os.path.basename(__file__))   # what build runs a second time, from scratch
 SKILL = os.path.dirname(HERE)
 TEMPLATE = os.path.join(SKILL, 'template')
 STARTER = os.path.join(SKILL, 'starter')
@@ -54,20 +56,32 @@ FILE_MAX = 32 * 1024 * 1024        # publish_files takes at most 32 MiB a file
 CALL_MAX_BYTES = 60_000_000        # and 64 MiB in one call: keep a margin
 CALL_MAX_FILES = 250               # and 256 files in one call
 ARTIFACT_MAX_FILES = 512           # an artifact holds at most 512 files
+FRESH_TIMEOUT = 600                # build's second build, from scratch, in seconds
 DB_DOC_MAX = 256 * 1024            # and its db at most 256 KiB in one document
 ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')
 SAFE_PATH = re.compile(r'^[A-Za-z0-9._/-]+$')   # media paths go into URLs as they are
 WORK_STATUS = ('working', 'waiting', 'review', 'stuck', 'done', 'dropped')
+# What a piece of work is doing now, in one of a few stable words, only while it is in progress or being checked.
+WORK_PHASES = ('reading', 'planning', 'editing', 'building', 'checking', 'reviewing')
+NOW_STATUS = ('working', 'review')
+STEP_MAX, PROGRESS_OF_MAX = 200, 40   # characters in the step it is on, and in what its progress counts
 WORK_MAX, ROUNDS_MAX = 60, 30     # what the live record holds at most (totals says how much there is)
 MONEY_NEAR = Decimal('0.8')       # Near budget from 80% of it, Over budget past it (as on the page)
 SOURCES = ('hand', 'notification', 'transcript', 'host')     # where a token figure was read
 WHO_KINDS = ('main', 'session', 'subagent', 'person')
 EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
 MODES = ('one', 'many', 'none')
+# A verdict card (round.json's mode "verdict") asks for one of these, one tap each: finished work, approved or sent back
+# with a note. It is built as a one-pick card with these choices, so no record, fingerprint or snapshot holds "verdict".
+VERDICT_CHOICES = ({'id': 'approve', 'label': 'Approve'}, {'id': 'changes', 'label': 'Needs changes'})
 KINDS = ('motion', 'look', 'text')
 REVERSIBLE = ('easy', 'hard')
 TEXT_MAX = 2000                    # characters in one text option: a wording to compare, not a document
 EVIDENCE_MAX = 80                  # characters in a card's evidence line, or in its "how"
+# What never comes from the page (references/answers.md): an action that does it runs only on the reviewer's own words
+# in chat, whatever the page recorded. The build warns when a card's action says it; the answered digest always says it.
+OWNER_ONLY_ACTION = re.compile(r'\b(merg|push|publish)', re.I)
+OWNER_ONLY_RUN = 'only the reviewer\'s own words in chat do, whatever the page recorded'
 # What a pick (or a piece of work) rests on, in three states, each shown with a glyph and its word, never colour alone:
 # verified (seen: run, measured or filmed), inferred (reasoned from code, docs or data, not run) or unverified.
 EVIDENCE_STATES = ('verified', 'inferred', 'unverified')
@@ -106,11 +120,14 @@ ICONS = {
     'scan': '<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/><path d="m16 16-1.9-1.9"/>',
     'clock': '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
     'coins': '<path d="M13.744 17.736a6 6 0 1 1-7.48-7.48"/><path d="M15 6h1v4"/><path d="m6.134 14.768.866-.5 2 3.464"/><circle cx="16" cy="8" r="6"/>',
+    'dollar': '<path d="M12 3v18"/><path d="M17 5H9.5a1 1 0 0 0 0 7h5a1 1 0 0 1 0 7H6"/>',
     'memory': '<path d="M12 12v-2M12 18v-2M16 12v-2M16 18v-2M2 11h1.5M20 18v-2M20.5 11H22M4 18v-2M8 12v-2M8 18v-2"/><rect x="2" y="6" width="20" height="10" rx="2"/>',
     'file': '<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/>',
     'code': '<path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/>',
+    'copy': '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
     'note': '<path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/><path d="M7 8h10M7 12h6"/>',
     'mic': '<path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/>',
+    'pen': '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
     'wand': '<path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72"/><path d="m14 7 3 3M5 6v4M19 14v4M10 2v2M7 8H3M21 16h-4M11 3H9"/>',
     # Claude's mark on the page: a plain four-point sparkle (Supersteward's own drawing), filled in clay. Never Claude's logo.
     'sparkle': '<path d="M12 2.5c.7 5.2 4.3 8.8 9.5 9.5-5.2.7-8.8 4.3-9.5 9.5-.7-5.2-4.3-8.8-9.5-9.5 5.2-.7 8.8-4.3 9.5-9.5z" fill="currentColor" stroke="none"/>',
@@ -129,6 +146,8 @@ ICONS = {
     'next': '<path d="m15 10 5 5-5 5"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/>',
     'play': '<path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/>',
     'pause': '<path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="currentColor" stroke="none"/>',
+    # Stop, on the microphone while it listens: a filled square, as play and pause are filled.
+    'stop': '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>',
     # A level mark beside a figure: a small solid triangle, pointing up (more) or turned down (less).
     'up': '<path d="M12 4.5 20.5 19h-17z" fill="currentColor" stroke="none"/>',
 }
@@ -184,6 +203,7 @@ class Problems:
     def stop_if_any(self, what='BUILD FAILED'):
         for w in self.warnings:
             print('warning: ' + w)
+        self.warnings = []                     # said once, however many times a command stops to look
         if self.errors:
             print(f'{what}: {len(self.errors)} problem{"s" if len(self.errors) != 1 else ""}')
             for e in self.errors:
@@ -243,11 +263,21 @@ def read_json(path, what):
         die(f'{what} is not valid JSON ({path}, line {e.lineno}): {e.msg}')
 
 
+def json_text(data):
+    return json.dumps(data, ensure_ascii=False, indent=1) + '\n'
+
+
 def write_json(path, data):
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(data, f, ensure_ascii=False, indent=1)
-        f.write('\n')
+        f.write(json_text(data))
+    os.replace(tmp, path)
+
+
+def write_bytes(path, data):
+    tmp = path + '.tmp'
+    with open(tmp, 'wb') as f:
+        f.write(data)
     os.replace(tmp, path)
 
 
@@ -278,10 +308,17 @@ def parse_time(value):
     return t if t.tzinfo else t.astimezone()
 
 
+def install_ffmpeg():
+    """How to install ffmpeg on this computer, in one command (supersteward.py doctor says the same)."""
+    mac, linux = sys.platform == 'darwin', sys.platform.startswith('linux')
+    return 'brew install ffmpeg' if mac else 'sudo apt install ffmpeg' if linux else 'winget install ffmpeg'
+
+
 def need_tools(*tools):
     missing = [t for t in tools if not shutil.which(t)]
     if missing:
-        die(f'{" and ".join(missing)} not found on PATH. Install ffmpeg (it brings ffprobe): https://ffmpeg.org/download.html')
+        die(f'{" and ".join(missing)} not found on PATH. Install ffmpeg (it brings ffprobe): {install_ffmpeg()} '
+            '(or see https://ffmpeg.org/download.html)')
 
 
 def run(cmd):
@@ -462,6 +499,8 @@ def lint_round(cfg, rnd, p):
         lint_case('config: link label', link['label'], p)
     if rnd['title'] != rnd['id']:
         lint_case('round.json: the round title', rnd['title'], p)
+    for k, _ in UPDATE if rnd.get('update') else ():
+        lint_case(f'round.json: "update" "{k}"', rnd['update'][k], p)
     for c in rnd['cards']:
         where = f'card "{c["id"]}"'
         lint_case(f'{where}: the title', c['title'], p)
@@ -492,6 +531,10 @@ def load_config(d, p):
     out = {'title': cfg.get('title') or 'Supersteward', 'subtitle': cfg.get('subtitle') or '', 'lang': cfg.get('lang') or 'en',
            'links': [], 'repo': None, 'limits': {'filmMB': 16, 'stillMB': 6}, 'budgets': {},
            'allowPaths': [x for x in cfg.get('allowPaths') or [] if isinstance(x, str)] if isinstance(cfg.get('allowPaths') or [], list) else []}
+    # Who reads the answers, named on a page opened with no host (a host's adapter names its own agent).
+    out['agent'] = cfg.get('agent', 'Claude')
+    if not short_name(out['agent']):
+        p.error('config: "agent" must be a name of 1 to 40 characters, like "Codex"')
     for link in cfg.get('links') or []:
         if not (isinstance(link, dict) and link.get('label') and str(link.get('url', '')).startswith('https://')):
             p.error('config: each link needs a label and an https:// url')
@@ -687,8 +730,8 @@ def load_round(d, cfg, p, check_media=True):
             p.error(f'{where}: "kind" must be "motion" (films), "look" (stills) or "text" (wordings to compare)')
             continue
         mode = c.get('mode', 'one')
-        if mode not in MODES:
-            p.error(f'{where}: "mode" must be one, many or none')
+        if mode not in MODES + ('verdict',):
+            p.error(f'{where}: "mode" must be one, many, none or verdict')
             continue
         if not str(c.get('title') or '').strip():
             p.error(f'{where}: needs a "title"')
@@ -724,6 +767,12 @@ def load_round(d, cfg, p, check_media=True):
             m = media_for(d, o, kind, where, cfg, p, check_media)
             if m:
                 opts.append({'id': o['id'], 'label': str(o.get('label') or ''), **m})
+        sheet = os.path.join(d, 'out', 'sheets', cid + '.png')
+        if check_media and os.path.isfile(sheet):     # a film made again after its sheet: the sheet shows the old one
+            newer = [o['src'] for o in opts if o.get('type') == 'video' and os.path.getmtime(inside(d, o['src'])) > os.path.getmtime(sheet)]
+            if newer:
+                p.warn(f'{where}: out/sheets/{cid}.png is older than {", ".join(newer)}, so it shows the film before it changed; '
+                       f'make it again with supersteward.py sheets {os.path.basename(d)} --card {cid} before a fresh look')
         choices, choice_ids = [], set()
         for ch in c.get('choices') or []:
             if not isinstance(ch, dict) or not ID.match(str(ch.get('id') or '')) or not str(ch.get('label') or '').strip():
@@ -734,11 +783,20 @@ def load_round(d, cfg, p, check_media=True):
                 continue
             choice_ids.add(ch['id'])
             choices.append({'id': ch['id'], 'label': str(ch['label'])})
+        approval = mode == 'verdict'
+        if approval:
+            # Approve or Needs changes: the page gives both, and nothing is suggested, so the work is looked at before
+            # it is approved (approval fatigue: references/cards.md).
+            if c.get('choices'):
+                p.error(f'{where}: a verdict card gives its own two choices, Approve and Needs changes; remove "choices"')
+            if c.get('pick', c.get('mine')):
+                p.error(f'{where}: a verdict card carries no pick of yours; say what was done and checked in "line" and "evidence"')
+            mode, choices, choice_ids = 'one', [dict(x) for x in VERDICT_CHOICES], {x['id'] for x in VERDICT_CHOICES}
         if mode == 'none' and choices:
             p.error(f'{where}: mode "none" has nothing to pick; remove its choices or use mode "one"')
         if mode != 'none' and not choices and not options:
             p.error(f'{where}: there is nothing to pick; add choices, or use mode "none" for a card that only takes a note')
-        pick = c.get('pick', c.get('mine'))
+        pick = None if approval else c.get('pick', c.get('mine'))
         why = str(c.get('why', c.get('mineWhy')) or '').strip()
         if pick:
             ids = choice_ids if choices else opt_ids
@@ -755,6 +813,22 @@ def load_round(d, cfg, p, check_media=True):
             p.error(f'{where}: "reversible" is "easy" (easy to change later) or "hard" (hard to undo)')
             reversible = None
         evidence = parse_evidence(c.get('evidence'), where, p)
+        # What Claude does once the card is answered (approved, on a verdict card): shown before the reviewer answers,
+        # and apart from the answer once it went, as Recorded, not run until Claude records the run (cmd_ran).
+        action = c.get('action')
+        if action is not None:
+            if not isinstance(action, str) or not action.strip() or '\n' in action or len(action.strip()) > EVIDENCE_MAX:
+                p.error(f'{where}: "action" is one short plain line, at most {EVIDENCE_MAX} characters: what you do once it is '
+                        'answered, like "Deploy to the test server"')
+                action = None
+            elif mode == 'none':
+                p.error(f'{where}: "action" is for a card with something to answer; a card with mode "none" only takes a note')
+                action = None
+            else:
+                action = action.strip()
+                if OWNER_ONLY_ACTION.search(action):
+                    p.warn(f'{where}: "action" "{action}" merges, pushes or publishes: an answer on the page never sets that going, '
+                           f'{OWNER_ONLY_RUN}. Ask for it in chat, or name a step the answer can set going')
         code = [x for x in (parse_code(e, where, p) for e in (c.get('code') or [])) if x] if isinstance(c.get('code') or [], list) else []
         if c.get('code') is not None and not isinstance(c.get('code'), list):
             p.error(f'{where}: "code" is a list, like ["src/list.js:42", {{"path": "src/Card.swift", "line": 12, "label": "The card"}}]')
@@ -763,14 +837,71 @@ def load_round(d, cfg, p, check_media=True):
                 'live': str(c.get('live') or ''), 'options': opts, 'choices': choices,
                 'pick': pick or None, 'why': why, 'code': code, 'work': str(c.get('work') or '') or None,
                 'ref': str(c.get('ref') or c.get('branch') or '') or None,
-                **({'reversible': reversible} if reversible else {}), **({'evidence': evidence} if evidence else {})}
+                **({'reversible': reversible} if reversible else {}), **({'evidence': evidence} if evidence else {}),
+                **({'approval': True} if approval else {}), **({'action': action} if action else {})}
         card['sig'] = card_sig(card)
         cards.append(card)
     if not cards and not p.errors:
         p.warn('round.json has no cards yet; the page says there are no decisions in this round')
     if len(cards) > 20:
         p.warn(f'{len(cards)} cards is a long round; the decisions that matter get lost. Keep a round to the cards that need the reviewer')
-    return {'id': rid, 'title': str(title), 'subtitle': str(r.get('subtitle') or cfg['subtitle'] or ''), 'cards': cards}
+    return {'id': rid, 'title': str(title), 'subtitle': str(r.get('subtitle') or cfg['subtitle'] or ''),
+            'update': parse_update(r.get('update'), p), 'cards': cards}
+
+
+UPDATE = (('done', 'Done'), ('needs', 'Needs you'), ('next', 'Next'))   # the round's update, in the order the header says it
+UPDATE_MAX = 200                   # characters in one of its sentences
+UPDATE_PHONE = 360                 # the narrowest common phone: each sentence and its word on one line of it
+# How wide the page's system font draws each letter from space to ~, in thousandths of its size (measured in Chromium
+# on a Mac, whose system font is about as wide as a phone's); others count as a wide letter, beyond Latin as a square.
+EM = dict(zip(map(chr, range(32, 127)), (int(n) / 1000 for n in (
+    '266 295 462 614 614 910 696 281 366 366 456 614 281 456 281 289 614 448 588 611 628 603 621 572 623 621 281 281 614 '
+    '614 614 497 902 658 642 700 711 580 557 731 727 252 523 643 552 858 727 756 620 756 638 622 618 722 658 952 663 640 '
+    '646 366 289 366 614 531 484 536 599 544 599 556 346 594 573 231 231 527 237 855 568 575 595 594 375 499 348 568 526 '
+    '759 509 527 523 366 243 366 614').split())), **{'\u2018': .281, '\u2019': .281, '\u201c': .443, '\u201d': .443,
+                                                    '\u2013': .568, '\u2014': .869, '\u2026': .789})
+
+
+def update_line_px(word, sentence):
+    """About how wide a sentence of the update draws on a phone after its word (in the ink, at 600), in CSS pixels at
+    15 px, with 3% to spare for another phone's font."""
+    em = lambda t: sum(EM.get(c, .76 if ord(c) < 0x300 else 1.0) for c in t)
+    return 15 * (em(word + ' ') * 1.06 + em(sentence)) * 1.03
+
+
+def parse_update(u, p):
+    """The round's update, at the top of the page in the subtitle's place: three plain sentences, what was done, what
+    needs the reviewer and what's next ({"done", "needs", "next"}). Gives them stripped, or None when there is none."""
+    if u is None:
+        return None
+    how = ('"update" is three plain sentences, one line each and at most %d characters: {"done": "What this round did", '
+           '"needs": "What needs the reviewer", "next": "What comes after"}' % UPDATE_MAX)
+    keys = [k for k, _ in UPDATE]
+    if not isinstance(u, dict) or set(u) != set(keys):
+        p.error(f'round.json: {how}' + (f'; it has {", ".join(sorted(map(str, u)))}' if isinstance(u, dict) else ''))
+        return None
+    out = {}
+    for k in keys:
+        t = u[k].strip() if isinstance(u[k], str) else ''
+        if not t or '\n' in t or len(t) > UPDATE_MAX:
+            p.error(f'round.json: "update" "{k}" ' + ('is too long' if len(t) > UPDATE_MAX else 'is empty or not one line') + f'; {how}')
+            return None
+        out[k] = t
+    # The update's three lines stand where the subtitle's one did: two lines lower for the first decision on a phone.
+    # A sentence that wraps costs a line more each time; it still builds, with a warning.
+    room = UPDATE_PHONE - 32       # the page's 16 px gutters on a phone
+    for k, word in UPDATE:
+        wide = update_line_px(word, out[k])
+        if wide > room:
+            p.warn(f'round.json: "update" "{k}" is wider than one line of a {UPDATE_PHONE} px phone with "{word}" before it '
+                   f'(about {round(wide / room * 100)}% of the line): it wraps, and pushes the first decision down a line; say it shorter')
+    return out
+
+
+def update_html(u):
+    """The update for the header: each sentence after its word, as one short list (a screen reader hears it as one)."""
+    return ('<ul class="update" aria-label="This round">'
+            + ''.join(f'<li><b>{word}</b> {esc(u[k])}</li>' for k, word in UPDATE) + '</ul>')
 
 
 def parse_evidence(ev, where, p):
@@ -831,7 +962,8 @@ def card_sig(c):
     """The decision a card asks, as a short fingerprint: the question (title and line, by their words), how many answers
     it takes, each option by id with its label, its kind and its content (a picture or film by its content's hash, so a
     renamed file is the same and a new film under the old name is not; a wording by its words), each choice, Claude's
-    pick, what the pick rests on and how easy it is to undo. Not the why, code links, the from line or the live line, and
+    pick, what the pick rests on, how easy it is to undo and what Claude does once it is answered (only when the card says:
+    a card without one keeps the signature it had). Not the why, code links, the from line or the live line, and
     not the order of options: new words there are no new decision. An answer keeps the fingerprint it was given against,
     so the page can say when the card changed after it."""
     ev = c.get('evidence')
@@ -840,6 +972,8 @@ def card_sig(c):
                    for o in c['options']),
             sorted([x['id'], plain(x['label'])] for x in c['choices']), c['pick'],
             [ev['state'], plain(ev.get('how'))] if isinstance(ev, dict) else plain(ev), c.get('reversible') or '']
+    if c.get('action'):
+        body.append(plain(c['action']))
     return hashlib.sha1(json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode('utf-8')).hexdigest()[:12]
 
 
@@ -855,7 +989,8 @@ def snapshot_sig(shot):
 def card_snapshot(c):
     """A built card as the reviewer's page shows it (references/answers.md, the card snapshot): its signature, question,
     mode, Claude's pick, the id of the piece of work it belongs to, each option (a wording with its full text, a picture
-    or film by its file and content hash), each choice, what the pick rests on and how easy it is to undo. Every answer
+    or film by its file and content hash), each choice, what the pick rests on, how easy it is to undo and what Claude
+    does once it is answered (when it says). Every answer
     the page sends carries this copy, and
     published.json keeps it for each signature published, so an answer keeps its meaning when Claude later relabels or
     removes an option. page.js builds the identical object from the same built card."""
@@ -866,7 +1001,8 @@ def card_snapshot(c):
     return {'sig': c['sig'], 'title': c['title'], 'line': c.get('line') or '', 'mode': c['mode'], 'pick': c.get('pick') or '',
             'work': c.get('work') or '',
             'options': [opt(o) for o in c['options']], 'choices': [{'id': x['id'], 'label': x.get('label') or ''} for x in c['choices']],
-            'evidence': c.get('evidence') if c.get('evidence') is not None else None, 'reversible': c.get('reversible') or ''}
+            'evidence': c.get('evidence') if c.get('evidence') is not None else None, 'reversible': c.get('reversible') or '',
+            **({'action': c['action']} if c.get('action') else {})}
 
 
 def check_checks(ck, where, p):
@@ -892,6 +1028,28 @@ def check_checks(ck, where, p):
         p.error(f'{where}: checks "url" is an https:// address')
 
 
+def check_now(x, where, p):
+    """What a piece is doing now (a phase from WORK_PHASES, the step it is on, since when) and its progress: real counts
+    of something named, never more done and failed than there are."""
+    if x.get('phase') is not None and x.get('phase') not in WORK_PHASES:
+        p.error(f'{where}: "phase" is one of {", ".join(WORK_PHASES)}')
+    st = x.get('step')
+    if st is not None and (not isinstance(st, str) or not st.strip() or '\n' in st or len(st) > STEP_MAX):
+        p.error(f'{where}: "step" is one plain line of at most {STEP_MAX} characters')
+    if x.get('since') is not None and not parse_time(x.get('since')):
+        p.error(f'{where}: "since" is an ISO time, like 2026-12-04T07:40+00:00')
+    pr = x.get('progress')
+    if pr is None:
+        return
+    whole = lambda v: isinstance(v, int) and not isinstance(v, bool)
+    if not (isinstance(pr, dict) and whole(pr.get('done')) and whole(pr.get('total')) and pr['total'] > 0 and pr['done'] >= 0
+            and (pr.get('failed') is None or (whole(pr['failed']) and pr['failed'] >= 0)) and pr['done'] + (pr.get('failed') or 0) <= pr['total']):
+        p.error(f'{where}: "progress" is {{"done": 3, "total": 5, "of": "films"}} in whole numbers (with "failed" if any did), '
+                'done and failed no more than the total')
+    elif not (isinstance(pr.get('of'), str) and pr['of'].strip() and '\n' not in pr['of'] and len(pr['of']) <= PROGRESS_OF_MAX):
+        p.error(f'{where}: "progress" says what it counts in "of", a few words ("films", "steps"), at most {PROGRESS_OF_MAX} characters')
+
+
 def load_costs(d, p):
     path = os.path.join(d, 'costs.json')
     if not os.path.exists(path):
@@ -900,6 +1058,17 @@ def load_costs(d, p):
     if not isinstance(data, dict) or not isinstance(data.get('rounds', []), list):
         p.error('costs.json needs "rounds": a list (supersteward.py cost start makes one)')
         return {'rounds': []}
+    for r in data.get('rounds') or []:
+        if isinstance(r, dict):
+            name = f'costs.json: {r.get("title") or r.get("round")}'
+            unfigured(name, r, ('usd',), p, fig_dec)
+            if isinstance(r.get('weeklyUsage'), dict):
+                unfigured(name + ', weeklyUsage', r['weeklyUsage'], ('atStart', 'atAnswer', 'atEnd'), p, share)
+            for a in r.get('agents') or []:
+                if isinstance(a, dict):
+                    unfigured(f'{name}, agent "{a.get("name") or a.get("id")}"', a, ('tokens', 'minutes'), p)
+    if isinstance(data.get('weekly'), dict):
+        unfigured('costs.json: weekly', data['weekly'], ('percent',), p, share)
     return data
 
 
@@ -930,12 +1099,70 @@ def fmt_when(t):
     return f'{t.day} {t.strftime("%b")}, {t.strftime("%H:%M")}'
 
 
+def figure(v):
+    """A figure read off the host (tokens, minutes, a share of the weekly limit): a finite number of 0 or more, else None.
+    Not a number, infinity or below 0 can't be true: it is not recorded, never 0."""
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0 else None
+
+
+def share(v):
+    """A share in percent (how full an agent's memory is, how much of the weekly limit is used): a figure of at most 100,
+    else None. More can't be true."""
+    return v if figure(v) is not None and v <= 100 else None
+
+
+# Work's figures, and which of them is a share.
+WORK_FIGURES = {'tokens': figure, 'minutes': figure, 'context': share}
+
+
+def figure_arg(kind, ok=figure):
+    """The type of a figure's option: what figure() or share() would leave out is refused, so it is never logged."""
+    def parse(text):
+        try:
+            v = kind(text)
+        except ValueError:
+            v = None
+        if ok(v) is None:
+            most = ', and at most 100' if ok is share else ''
+            raise argparse.ArgumentTypeError(f'"{text}" is not a figure: give a number of 0 or more{most}, or leave it out when you couldn\'t read it')
+        return v
+    return parse
+
+
+def unfigured(where, holder, keys, p, ok=figure):
+    """Warns, by name, about each figure in a file (edited by hand, or written before figures were checked) that can't be
+    true: it is left out, as not recorded."""
+    for k in keys:
+        v = holder.get(k)
+        if v is not None and ok(v) is None:
+            p.warn(f'{where}: {k} is {v!r}, which can\'t be a figure (not a number, infinite, below 0{", or above 100%" if ok is share else ""}): left out as not recorded')
+
+
+def not_finite(v, where):
+    """Where a value holds NaN or infinity: JSON has neither, and one anywhere in the page's data stops the page reading
+    any of it."""
+    if isinstance(v, float) and not math.isfinite(v):
+        yield where
+    elif isinstance(v, dict):
+        for k, x in v.items():
+            yield from not_finite(x, f'{where}.{k}')
+    elif isinstance(v, list):
+        for i, x in enumerate(v):
+            yield from not_finite(x, f'{where}[{i}]')
+
+
+def refuse_not_finite(v, where, p):
+    for at in not_finite(v, where):
+        p.error(f"{at} is not a number (NaN or infinity), which the page can't read: fix it in the file it comes from")
+
+
 def round_figures(r):
     """What a costs.json round adds up to: wall times, agents, tokens, the weekly limit, money."""
     started, published, answered = (parse_time(r.get(k)) for k in ('started', 'published', 'answered'))
     agents = [a for a in r.get('agents') or [] if isinstance(a, dict)]
     # A figure nobody read is unknown, never 0: no figures at all give None, and some missing are counted beside the sum.
-    known = lambda k: [a[k] for a in agents if isinstance(a.get(k), (int, float)) and not isinstance(a.get(k), bool)]
+    # One that can't be true (figure()) is unknown too.
+    known = lambda k: [a[k] for a in agents if figure(a.get(k)) is not None]
     tokens = int(sum(known('tokens'))) if known('tokens') else None
     minutes = float(sum(known('minutes'))) if known('minutes') else None
     def price_of(a):
@@ -952,9 +1179,16 @@ def round_figures(r):
         round_usd = cents(money_dec(raw_usd)) if isinstance(raw_usd, (int, float, str)) and not isinstance(raw_usd, bool) else None
     except ValueError:
         round_usd = None
-    usage = r.get('weeklyUsage') or {}
-    u0, u1 = usage.get('atStart'), usage.get('atAnswer', usage.get('atEnd'))
+    usage = r.get('weeklyUsage') if isinstance(r.get('weeklyUsage'), dict) else {}
+    u0, u1 = share(usage.get('atStart')), share(usage.get('atAnswer', usage.get('atEnd')))
+    # What a span or the weekly limit's change can't be is unknown, never 0, with the reason why.
+    early = started and published and published < started
+    reset = u0 is not None and u1 is not None and u1 < u0
     return {'started': started, 'published': published, 'answered': answered, 'agents': len(agents), 'tokens': tokens,
+            'prep': None if early or not (started and published) else published - started,
+            'prepWhy': 'it shows as published before it started' if early else '',
+            'points': None if reset or u0 is None or u1 is None else u1 - u0,
+            'pointsWhy': 'the weekly limit reset during it' if reset else '',
             'minutes': minutes, 'u0': u0, 'u1': u1, 'usd': round_usd, 'missing': len(agents) - len(known('tokens')),
             'listUsd': sum(usd, Decimal(0)) if usd else None, 'listMissing': len(agents) - len(usd)}
 
@@ -977,23 +1211,21 @@ def asked_of(cards):
 
 def round_record(r, current, asked=None, pieces=None):
     """One costs.json round, as the page draws it, with how much it held (decisions asked, pieces of work), so a big round
-    is seen as a big one."""
+    is seen as a big one. Helpers are counted in its figures, never listed: a helper's name is the description Claude gave
+    it, words from the conversation, and nothing on the page shows them."""
     f = round_figures(r)
-    agents = []
-    for x in r.get('agents') or []:
-        if isinstance(x, dict):
-            agents.append({k: x[k] for k in ('name', 'tokens', 'minutes', 'model', 'effort', 'source') if x.get(k) is not None})
     return {'id': r.get('round'), 'title': str(r.get('title') or r.get('round') or 'A round'), 'current': current,
-            'started': iso(f['started']), 'published': iso(f['published']), 'answered': iso(f['answered']),
-            'tokens': f['tokens'], 'tokensMissing': f['missing'], 'agents': agents,
+            'started': iso(f['started']), 'startedGuessed': bool(f['started']) and r.get('startedFrom') == 'answers',
+            'published': iso(f['published']), 'answered': iso(f['answered']),
+            'tokens': f['tokens'], 'tokensMissing': f['missing'],
             'agentMinutes': round(f['minutes'], 1) if f['minutes'] is not None else None,
             'listUsd': money_json(f['listUsd'].quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) if f['listUsd'] is not None else None,
             'listMissing': f['listMissing'],
             'asked': r['asked'] if isint(r.get('asked')) else asked, 'pieces': pieces, 'break': str(r.get('break') or '') or None,
-            'usageStart': f['u0'] if isinstance(f['u0'], (int, float)) else None,
-            'usageEnd': f['u1'] if isinstance(f['u1'], (int, float)) else None,
+            'usageStart': f['u0'], 'usageEnd': f['u1'],
             'usd': money_json(f['usd'].quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) if f['usd'] is not None else None,
-            'note': str(r.get('notes') or r.get('note') or '')}
+            'note': str(r.get('notes') or r.get('note') or ''), 'cache': round_cache(r), 'thinking': round_thinking(r),
+            'autoMode': {'server': r['autoMode']['server'], 'at': r['autoMode'].get('at')} if isinstance(r.get('autoMode'), dict) and r['autoMode'].get('server') in AUTO_MODE else None}
 
 
 def load_work(d, p=None):
@@ -1006,6 +1238,7 @@ def load_work(d, p=None):
         return {'items': []}
     data.setdefault('items', [])
     if p:
+        check_parents(data['items'], p)
         for x in data['items']:
             where = f'work.json: "{x.get("id")}"' if isinstance(x, dict) else 'work.json'
             if not isinstance(x, dict) or not ID.match(str(x.get('id') or '')) or not str(x.get('title') or '').strip():
@@ -1019,11 +1252,31 @@ def load_work(d, p=None):
             else:
                 parse_evidence(x.get('evidence'), where, p)
                 check_checks(x.get('checks'), where, p)
+                check_now(x, where, p)
+                for k, ok in WORK_FIGURES.items():
+                    unfigured(where, x, (k,), p, ok)
     return data
 
 
+def check_parents(items, p):
+    """A helper names the piece that started it (`parent`): one that is logged, not itself, and not a helper itself."""
+    byid = {x.get('id'): x for x in items if isinstance(x, dict)}
+    for x in byid.values():
+        par = x.get('parent')
+        if par is None:
+            continue
+        where = f'work.json: "{x.get("id")}"'
+        if not isinstance(par, str) or par not in byid:
+            p.error(f'{where}: "parent" is the id of the logged piece of work that started it')
+        elif par == x.get('id'):
+            p.error(f'{where}: "parent" is another piece of work, not itself')
+        elif byid[par].get('parent') is not None:
+            p.error(f'{where}: its parent "{par}" is itself a helper; a helper sits under the piece at the top, one level deep')
+
+
 WORK_FIELDS = ('id', 'title', 'status', 'round', 'who', 'model', 'effort', 'context', 'tokens', 'minutes', 'git', 'started',
-               'updated', 'ended', 'note', 'summary', 'next', 'reason', 'checks', 'findings', 'reopened', 'code', 'evidence')
+               'updated', 'ended', 'note', 'summary', 'next', 'reason', 'checks', 'findings', 'reopened', 'code', 'evidence',
+               'phase', 'step', 'since', 'progress', 'parent')
 
 
 def decision_stats(d):
@@ -1094,8 +1347,11 @@ def work_links(x, root, repo, cache=None):
     where the host has it: at the commit the remote holds for the branch (or the base, once merged), so a file added
     in commits not pushed yet shows without a link, as only on this computer."""
     x = {k: x[k] for k in WORK_FIELDS if k in x}
-    if checks_stale(x.get('checks'), x.get('git')):
+    at_commit = checks_commit(x.get('checks'), x.get('git'))
+    if at_commit == 'older':
         x['checksStale'] = True
+    elif at_commit == 'head':
+        x['checksAt'] = 'head'           # the run is tied to the commit Details names
     if 'evidence' in x:
         ev = parse_evidence(x['evidence'], 'work', Problems())
         if ev:
@@ -1143,9 +1399,10 @@ def round_order(costs, rnd):
     return out if rnd['id'] in out else out + [rnd['id']]
 
 
-def next_seq(d):
+def next_seq(d, now=None):
     """The progress record's place in order: one more than the last one written here, and never behind the clock in ms,
-    so two records of the same second are told apart and a clock that once ran ahead never takes the order back."""
+    so two records of the same second are told apart and a clock that once ran ahead never takes the order back. now: the
+    clock a build reads once, for both of its builds."""
     last = 0
     try:
         with open(os.path.join(d, 'out', 'progress.json'), encoding='utf-8') as f:
@@ -1153,7 +1410,7 @@ def next_seq(d):
         last = rec['seq'] if isinstance(rec, dict) and isint(rec.get('seq')) else 0
     except (OSError, json.JSONDecodeError):
         pass
-    return max(last + 1, int(dt.datetime.now().timestamp() * 1000))
+    return max(last + 1, int((now or dt.datetime.now()).timestamp() * 1000))
 
 
 def archived_rounds(d, costs=None):
@@ -1178,18 +1435,51 @@ def archived_rounds(d, costs=None):
 
 
 def left_for_later(d, costs, here=()):
-    """Cards whose last answer, in any round, is Decide later, and that aren't in this round (here): what to bring back
-    if it still matters. Nothing is carried into the new card: the reviewer answers it afresh."""
+    """Cards whose last answer, in any round, is Decide later or, on a verdict card, Needs changes, and that aren't in
+    this round (here): what to bring back if it still matters. Nothing is carried into the new card's answer: the
+    reviewer answers it afresh (the page shows what they said before: card_history)."""
     last = {}
     for rid, data in archived_rounds(d, costs):
         cards = {c['id']: c for c in data.get('cards') or [] if isinstance(c, dict) and isinstance(c.get('id'), str)}
         answers = data.get('answers') if isinstance(data.get('answers'), dict) else {}
+        changes = {r['id'] for r in round_summary(data)['rows'] if r['verdict'] == 'changes'}
         for cid, a in answers.items():
             if isinstance(a, dict):
-                kind = a.get('kind') or ('later' if a.get('verdict') == 'later' else 'answer')
+                kind = 'changes' if cid in changes else a.get('kind') or ('later' if a.get('verdict') == 'later' else 'answer')
                 note = a.get('note') if isinstance(a.get('note'), str) else ''
                 last[cid] = {'id': cid, 'round': rid, 'kind': kind, 'title': str(cards.get(cid, {}).get('title') or cid), 'note': note}
-    return [x for x in last.values() if x['kind'] == 'later' and x['id'] not in here]
+    return [x for x in last.values() if x['kind'] in ('later', 'changes') and x['id'] not in here]
+
+
+def card_history(d, current=None, costs=None):
+    """What the reviewer said each time a card was asked before this round, by card id, oldest first: the round's
+    title, the outcome and their note (keys and home folders removed). The page shows it on a card asked again under
+    the same id; nothing in it is picked or sent for them. A card that only informed (`mode: "none"`, such as What I
+    heard from you, which keeps its id every round) asked nothing, so it is never history: its notes stay in its saved
+    round and are never shown as what was said before on another round's card."""
+    if costs is None:
+        try:
+            with open(os.path.join(d, 'costs.json'), encoding='utf-8') as f:
+                costs = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            costs = {}
+    out = {}
+    for rid, data in archived_rounds(d, costs if isinstance(costs, dict) else {}):
+        if rid == current:
+            continue
+        sm = round_summary(data)
+        answers = data.get('answers') if isinstance(data.get('answers'), dict) else {}
+        informs = {c.get('id') for c in data.get('cards') or [] if isinstance(c, dict) and c.get('mode') == 'none'}
+        for r in sm['rows']:
+            if r['id'] in informs:
+                continue
+            a = answers.get(r['id']) if isinstance(answers.get(r['id']), dict) else {}
+            if not a:
+                continue
+            note = a.get('note') if isinstance(a.get('note'), str) else ''
+            out.setdefault(r['id'], []).append({'round': index_safe(sm['title'] or rid), 'outcome': index_safe(r['outcome']),
+                                                'note': index_safe(note.strip())})
+    return out
 
 
 def work_media(d, x, cfg, p):
@@ -1209,19 +1499,24 @@ def work_media(d, x, cfg, p):
     return out
 
 
-def checks_stale(checks, g):
-    """Whether a recorded check run's commit-like rev is behind the branch head stored by refresh. Free text, a missing
-    rev or a missing head is unknown, never stale; never blocks, just a visible fact on the page."""
+def checks_commit(checks, g):
+    """Where a recorded check run stands against the branch head stored by refresh: 'head' (it ran at the latest commit),
+    'older' (the branch has moved on) or None (unknown: free text, a missing rev or a missing head). Never blocks."""
     if not (isinstance(checks, dict) and isinstance(g, dict)):
-        return False
+        return None
     rev, head = checks.get('rev'), g.get('head')
     if not (isinstance(rev, str) and isinstance(head, str)):
-        return False
+        return None
     commit = re.compile(r'^[0-9a-f]{7,40}$')
     rev, head = rev.strip().lower(), head.strip().lower()
     if not (commit.match(rev) and commit.match(head)):
-        return False
-    return head[:len(rev)] != rev and rev[:len(head)] != head
+        return None
+    return 'head' if head[:len(rev)] == rev or rev[:len(head)] == head else 'older'
+
+
+def checks_stale(checks, g):
+    """Whether a recorded check run's commit-like rev is behind the branch head: a visible fact on the page."""
+    return checks_commit(checks, g) == 'older'
 
 
 def shown_there(d, work):
@@ -1256,11 +1551,11 @@ def keep_work(items):
     return [items[i] for i in sorted(ranked[:WORK_MAX])]
 
 
-def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None):
+def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None, now=None):
     """Everything the page draws from the record: work in flight, each round's time and cost, this week's limit, budgets and
     the answered rounds; and for Review, every answer Claude knows for each card with what it replaced (entries), the
-    cards whose latest answer Claude replied to (settled) and each card's signature as published (sigs; a build passes
-    its own). shows is each piece's checked before and after, by id. The page shows this as built, and the same record from the db (supersteward.py sync) when its seq is
+    cards whose latest answer Claude replied to (settled), those whose action Claude recorded as run or not (ran) and each card's signature as published (sigs; a build passes
+    its own). shows is each piece's checked before and after, by id; now, the build's own clock. The page shows this as built, and the same record from the db (supersteward.py sync) when its seq is
     greater."""
     root = git(['rev-parse', '--show-toplevel'], d)
     repo = repo_web(root, cfg)
@@ -1275,15 +1570,80 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
             rounds.append(round_record(r, current, held.get(rid), sum(1 for x in logged if x.get('round') == rid) or None))
     cache = {}
     shows = shows or {}
-    items = [{**work_links(x, root, repo, cache), **({'show': shows[x['id']]} if x['id'] in shows else {})} for x in keep_work(logged)]
+    # A figure that can't be true goes as none (load_work and load_costs say which).
+    items = [{**{k: v for k, v in work_links(x, root, repo, cache).items() if k not in WORK_FIGURES or WORK_FIGURES[k](v) is not None},
+              **({'show': shows[x['id']]} if x['id'] in shows else {})} for x in keep_work(logged)]
     weekly = costs.get('weekly') if isinstance(costs.get('weekly'), dict) else None
-    updated = dt.datetime.now().astimezone().isoformat(timespec='seconds')
-    entries, settled, _, _ = answer_marks(d, rnd['id'], card_ids)
+    weekly = {**weekly, 'percent': share(weekly.get('percent'))} if weekly else None
+    updated = (now or dt.datetime.now()).astimezone().isoformat(timespec='seconds')
+    entries, settled, _, _, ran = answer_marks(d, rnd['id'], card_ids)
     # published: sigs say how the cards were published, so none of them means every card went, not that nobody knows.
     published = sigs is not None or read_published(d).get('round') == rnd['id']
-    return {'seq': next_seq(d), 'updated': updated, 'round': rnd['id'], 'rounds': rounds[-ROUNDS_MAX:], 'order': round_order(costs, rnd),
+    return {'seq': next_seq(d, now), 'updated': updated, 'round': rnd['id'], 'rounds': rounds[-ROUNDS_MAX:], 'order': round_order(costs, rnd),
             'totals': {'work': len(logged), 'rounds': len(rounds)}, 'work': items, 'weekly': weekly, 'budgets': cfg['budgets'], 'decisions': decision_stats(d), 'entries': entries,
-            'settled': settled, 'sigs': published_sigs(d, rnd['id']) if sigs is None else sigs, 'published': published, 'note': str(costs.get('note') or '')}
+            'settled': settled, 'ran': ran, 'sigs': published_sigs(d, rnd['id']) if sigs is None else sigs, 'published': published, 'note': str(costs.get('note') or '')}
+
+
+def pane_record(d, rnd, cards, progress, now=None):
+    """out/pane.json: the small record the optional read-only pane (plugins/supersteward-pane) draws beside the chat. The
+    round's decisions on the page (none before the round is published: a card only in round.json is on no page), each
+    with where its answer stands as Claude has read it (open: no answer read yet, which may be one the reviewer sent and
+    Claude hasn't read; sent; chat: accepted in chat; settled: Claude replied; later; withdrawn; conflict: two answers;
+    changed: the card on the page changed since the answer, as the page says) and what was decided, never a note's words
+    (round_summary); the work that isn't dropped; the round's cost, a figure nobody recorded as None, never 0, and this
+    week's limit only while its week lasts (now: the build's clock), with when it resets; and the page's https link. The
+    pane only reads it: answers go through the page alone."""
+    data = None
+    try:
+        with open(os.path.join(d, 'rounds', f'{rnd["id"]}-answered.json'), encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        pass
+    v3 = isinstance(data, dict) and isinstance(data.get('answered'), dict) and data['answered'].get('v') == 3
+    rows = {r['id']: r for r in round_summary(data)['rows']} if v3 else {}
+    per = entries_by_card(archived_subs(data)) if v3 else {}
+    # The cards as the page shows them (progress_data: what this build will publish, else what was published).
+    sigs, published = progress.get('sigs') or {}, bool(progress.get('published'))
+    shown = read_published(d).get('cards') or {}
+    decisions = []
+    for c in cards if published else []:
+        if not (isinstance(c, dict) and isinstance(c.get('id'), str) and c['id']) or (sigs and c['id'] not in sigs):
+            continue
+        r = rows.get(c['id'])
+        cat = r['cat'] if r else 'none'
+        if c.get('mode') == 'none' and cat != 'answer':
+            continue                      # nothing to decide, and no note: nothing to show
+        heads = heads_of(per.get(c['id'], []))
+        top = latest_of(heads)
+        if cat in ('conflict', 'withdrawn'):
+            state = cat
+        elif cat in ('answer', 'note', 'later') and top and top[1].get('sig') and sigs.get(c['id']) and top[1]['sig'] != sigs[c['id']]:
+            state = 'changed'             # as the page: the answer was given against another card than the one it shows
+        elif cat == 'later':
+            state = cat
+        elif cat in ('answer', 'note'):
+            state = 'settled' if settled_of(heads) else 'chat' if top and top[0]['source'] == 'chat' else 'sent'
+        else:
+            state = 'open'
+        # Its title as the page shows it (sync: the published copy; build: the card being built).
+        title = ((shown.get(c['id']) or {}).get(sigs.get(c['id'])) or {}).get('title') or c.get('title')
+        decisions.append({'id': c['id'], 'title': one_line(title or c['id']), 'state': state,
+                          'outcome': r['outcome'] if r and state != 'open' else ''})
+    work = [{k: x[k] for k in ('id', 'title', 'status', 'parent') if x.get(k) is not None}
+            for x in progress['work'] if x.get('status') != 'dropped']
+    cur = next((r for r in progress['rounds'] if r.get('current')), None)
+    # This week's limit as the page's chip: gone once its week has reset; the pane hides it itself when that passes later.
+    wk = progress.get('weekly') or {}
+    resets = parse_time(wk.get('resetsAt'))
+    over = resets is not None and resets <= (now or dt.datetime.now(dt.timezone.utc))
+    cost = {'round': cur['title'] if cur else rnd['title'], 'tokens': cur['tokens'] if cur else None,
+            'tokensMissing': cur['tokensMissing'] if cur else 0, 'agentMinutes': cur['agentMinutes'] if cur else None,
+            'usd': cur['usd'] if cur else None, 'listUsd': cur['listUsd'] if cur else None,
+            'weekly': None if over else wk.get('percent'), 'weeklyResets': wk['resetsAt'] if resets and not over else None}
+    url = read_published(d).get('url')
+    return {'v': 1, 'updated': progress['updated'], 'round': {'id': rnd['id'], 'title': rnd['title']},
+            'url': url if isinstance(url, str) and url.startswith('https://') else None, 'published': published,
+            'decisions': decisions, 'work': work, 'cost': cost}
 
 
 def send_time(v):
@@ -1403,11 +1763,16 @@ def round_title_html(title):
     return re.sub(r'\s+(\d+)$', '\u00a0\\1', esc(title))
 
 
-def build(d, quiet=False, secrets=None):
+def build(d, quiet=False, secrets=None, into=None, at=None):
+    """Checks the round and builds the page into out/: index.html, progress.json and the publish plan. Before writing them it
+    builds the page a second time from scratch (fresh_build) and compares the two byte for byte; a difference stops the
+    build, and nothing reads as ready to publish. into and at are that second build's: it writes into its own folder, reads
+    the first build's clock and leaves the Supersteward folder as it is."""
     d = os.path.abspath(d)
     if not os.path.isdir(d):
         die(f'{d} is not a folder; start one with: supersteward.py init {d}')
     need_tools('ffmpeg', 'ffprobe')
+    seen = folder_print(d) if into is None else None    # the folder as the first build starts to read it
     p = Problems()
     cfg = load_config(d, p)
     rnd = load_round(d, cfg, p)
@@ -1421,9 +1786,20 @@ def build(d, quiet=False, secrets=None):
             p.error(f'card "{c["id"]}": work "{c["work"]}" is not in work.json')
     shows = {x['id']: m for x in keep_work([x for x in work.get('items') or [] if isinstance(x, dict) and x.get('id')])
              for m in [work_media(d, x, cfg, p)] if m}
-    if not any(isinstance(r, dict) and r.get('round') in (rnd['id'], rnd['title']) for r in costs.get('rounds') or []):
-        p.warn(f'no time and cost entry for {rnd["id"]}; at the start of each round run: supersteward.py cost {d} start')
     p.stop_if_any()
+    read_saved(os.path.join(d, 'rounds', f'{rnd["id"]}-answered.json'))     # damaged: stop before anything is written
+    if into is None:                 # the record is brought up to date once, before both builds read it
+        started = cost_auto_start(d, rnd, costs)
+        if started:
+            print(started)
+        cost_auto_transcripts(d, costs)
+        seen = (seen, folder_print(d))   # and once its own writes are done
+        q = Problems()               # read again as saved, the way the second build reads it (said once, above)
+        costs = load_costs(d, q)
+        q.warnings = []
+        q.stop_if_any()
+    # The one clock both builds read: the progress record's seq and time and the plan's time come from it.
+    at = at or dt.datetime.now().astimezone()
 
     # What the artifact must hold, checked against its 512-file cap before anything is written.
     refs = {}
@@ -1438,27 +1814,32 @@ def build(d, quiet=False, secrets=None):
     def piece(name):
         with open(os.path.join(TEMPLATE, name), encoding='utf-8') as f:
             return f.read()
-    progress = progress_data(d, cfg, rnd, costs, work, {c['id'] for c in rnd['cards']}, {c['id']: c['sig'] for c in rnd['cards']}, shows)
+    progress = progress_data(d, cfg, rnd, costs, work, {c['id'] for c in rnd['cards']}, {c['id']: c['sig'] for c in rnd['cards']}, shows, at)
     # Code links open on the repository's host: at the card's ref, else its piece of work's branch, else the
     # repository's branch; a branch the remote doesn't have yet is marked as only on this computer.
     root = git(['rev-parse', '--show-toplevel'], d)
     repo = repo_web(root, cfg)
     base_ref = (repo or {}).get('branch') or (default_base(root) if root else 'main')
-    cards, link_cache = [], {}
+    cards, link_cache, said = [], {}, card_history(d, rnd['id'], costs)
     for c in rnd['cards']:
         wg = (known.get(c.get('work')) or {}).get('git') or {}
         merged = bool(wg.get('merged')) or ((wg.get('pr') or {}).get('state') == 'MERGED')
         ref = c.get('ref') or ((wg.get('base') or base_ref) if merged else wg.get('branch')) or base_ref
         pushed = (True if merged else bool(wg.get('pushed'))) if wg.get('branch') and not c.get('ref') else None
-        cards.append({**{k: v for k, v in c.items() if k != 'ref'},
+        cards.append({**{k: v for k, v in c.items() if k != 'ref'}, **({'earlier': said[c['id']]} if said.get(c['id']) and c.get('mode', 'one') != 'none' else {}),
                       'code': [resolve_code(e, root, repo, e.get('ref') or ref, None if e.get('ref') else pushed, link_cache) for e in c.get('code') or []]})
-    data = {'round': {'id': rnd['id'], 'title': rnd['title']}, 'cards': cards, 'progress': progress}
-    check_leaks(d, {**data, 'title': cfg['title'], 'subtitle': rnd['subtitle'], 'links': cfg['links']}, cfg, p,
+    data = {'round': {'id': rnd['id'], 'title': rnd['title']}, 'agent': cfg['agent'], 'cards': cards, 'progress': progress,
+            'history': round_history(d, rnd['id'], costs)}
+    check_leaks(d, {**data, 'title': cfg['title'], 'subtitle': rnd['subtitle'], 'update': rnd.get('update'), 'links': cfg['links']}, cfg, p,
                 secret_values(secrets) if secrets else None)
+    refuse_not_finite(data, 'the page data', p)
+    pane = pane_record(d, rnd, rnd['cards'], progress, at)
+    check_leaks(d, pane, cfg, p, secret_values(secrets) if secrets else None)
     p.stop_if_any()
     data_json = json.dumps(data, ensure_ascii=False).replace('<', '\\u003c')
     links = ''.join(f'<a href="{esc(l["url"])}" target="_blank" rel="noopener">{esc(l["label"])}{icon("out")}</a>' for l in cfg['links'])
-    subtitle = f'<p class="sub">{esc(rnd["subtitle"])}</p>' if rnd['subtitle'] else ''
+    # The round's update takes the subtitle's place: where things stand reads before any card.
+    subtitle = update_html(rnd['update']) if rnd.get('update') else f'<p class="sub">{esc(rnd["subtitle"])}</p>' if rnd['subtitle'] else ''
     waiting = sum(1 for c in rnd['cards'] if c['mode'] != 'none')
     fills = {
         'lang': esc(cfg['lang']), 'title': esc(cfg['title']), 'heading': esc(cfg['title']), 'search': esc(search_text(cfg).strip()),
@@ -1467,7 +1848,7 @@ def build(d, quiet=False, secrets=None):
         # template keeps them).
         'n_waiting': str(waiting or ''), 'css': re.sub(r'/\*.*?\*/\s*', '', piece('page.css'), flags=re.S), 'data': data_json,
         'js': re.sub(r'^[ \t]*//[^\n]*\n', '', piece('page.js'), flags=re.M), 'sprite': sprite(),
-        **{f'icon_{k}': icon(k) for k in ('send', 'x', 'prev', 'chev', 'down', 'play', 'inbox', 'layers', 'check', 'note')},
+        **{f'icon_{k}': icon(k) for k in ('send', 'x', 'prev', 'chev', 'down', 'play', 'inbox', 'layers', 'check', 'note', 'pen', 'undo')},
     }
     page = re.sub(r'\{\{(\w+)\}\}', lambda m: fills[m.group(1)], piece('page.html'))
 
@@ -1485,12 +1866,8 @@ def build(d, quiet=False, secrets=None):
     peak = len(existing | set(refs) | {'index.html'})
     remove_first = bool(remove) and peak > ARTIFACT_MAX_FILES
     out_dir = os.path.join(d, 'out')
-    os.makedirs(out_dir, exist_ok=True)
     index = os.path.join(out_dir, 'index.html')
-    with open(index, 'w', encoding='utf-8') as f:
-        f.write(page)
-    write_json(os.path.join(out_dir, 'progress.json'), progress)
-    page_entry, page_bytes = {'as': 'index.html', 'path': index}, os.path.getsize(index)
+    page_entry, page_bytes = {'as': 'index.html', 'path': index}, len(page.encode('utf-8'))
     batches, cur, cur_bytes = [], [], 0
     if new_artifact:                     # a new artifact needs index.html in its first call
         cur, cur_bytes = [page_entry], page_bytes
@@ -1513,12 +1890,21 @@ def build(d, quiet=False, secrets=None):
     calls = [{'files': b, 'remove': remove if (i == len(batches) - 1 and not remove_first) else []} for i, b in enumerate(batches)]
     if remove_first:
         calls.insert(0, {'files': [], 'remove': remove})
-    plan = {'built': now_iso(), 'round': rnd['id'], 'title': rnd['title'], 'slug': state.get('slug'), 'url': state.get('url'),
+    plan = {'built': at.isoformat(timespec='minutes'), 'round': rnd['id'], 'title': rnd['title'], 'slug': state.get('slug'), 'url': state.get('url'),
             'newArtifact': new_artifact, 'calls': calls, 'keep': sorted(list(refs) + ['index.html']),
             'sigs': {c['id']: c['sig'] for c in rnd['cards']}, 'cards': {c['id']: card_snapshot(c) for c in rnd['cards']},
             'shown': {m['src']: m for s in shows.values() for m in s.values()},
             'artifactFiles': artifact_files, 'peakFiles': len(existing | set(refs) | {'index.html'}) if not remove_first else max(len(existing), artifact_files)}
-    write_json(os.path.join(out_dir, 'publish.json'), plan)
+    outputs = {'index.html': page.encode('utf-8'), 'progress.json': json_text(progress).encode('utf-8'),
+               'pane.json': json_text(pane).encode('utf-8'), 'publish.json': json_text(plan).encode('utf-8')}
+    if into is not None:
+        for name, data in outputs.items():
+            write_bytes(os.path.join(into, name), data)
+        return plan
+    took = fresh_build(d, at, secrets, outputs, seen)
+    os.makedirs(out_dir, exist_ok=True)
+    for name, data in outputs.items():       # the plan last: what it names is there before it says ready
+        write_bytes(os.path.join(out_dir, name), data)
     if quiet:
         return plan
     send = sum(os.path.getsize(v) for v in changed.values())
@@ -1537,9 +1923,104 @@ def build(d, quiet=False, secrets=None):
         print(f'warning: {artifact_files} files is close to the {ARTIFACT_MAX_FILES}-file cap')
     if remove_first:
         print('note: the old files are removed in a first call of their own, so the artifact never passes its cap')
+    print(f'Built twice from scratch: the same ({len(outputs)} files compared byte for byte; the second build took {took:.1f} s).')
     print(f'Publish: {len(calls)} call{"s" if len(calls) != 1 else ""} with publish_files, in order'
           + (' (a new artifact: the first call creates it)' if new_artifact else '') + f'; see {show(os.path.join(out_dir, "publish.json"))}')
     return plan
+
+
+POSTER_FILE = re.compile(r'\.poster(-\d+)?\.jpg$')
+
+
+def folder_print(d):
+    """What the builds read, as it stands: every file in the folder and its subfolders (out/ but for progress.json, and
+    a writer's half-written .tmp, left out) with its size, last write and inode. Stat alone: cheap however large the films."""
+    got = {}
+    for root, dirs, files in os.walk(d):
+        rel_root = os.path.relpath(root, d)
+        dirs[:] = [x for x in dirs if x != '.git' and not (rel_root == '.' and x == 'out')]
+        for name in files:
+            if name.endswith('.tmp'):
+                continue
+            path = os.path.join(root, name)
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            got[os.path.normpath(os.path.join(rel_root, name))] = (st.st_size, st.st_mtime_ns, st.st_ino)
+    try:
+        st = os.stat(os.path.join(d, 'out', 'progress.json'))
+        got[os.path.join('out', 'progress.json')] = (st.st_size, st.st_mtime_ns, st.st_ino)
+    except OSError:
+        pass
+    return got
+
+
+def folder_moved(d, seen):
+    """The files that changed in the folder since the first build began to read it (seen: folder_print then, and again
+    once its own writes were done), other than what the first build wrote itself: costs.json and film posters before
+    its writes were done."""
+    if not seen:
+        return []
+    start, own, now = *seen, folder_print(d)
+    moved = {k for k in set(start) | set(now) if start.get(k) != now.get(k) and k != 'costs.json' and not POSTER_FILE.search(k)}
+    moved |= {k for k in set(own) | set(now) if own.get(k) != now.get(k)}
+    return sorted(moved)
+
+
+def fresh_build(d, at, secrets, outputs, seen=None):
+    """Builds the page a second time from scratch: a new Python process (its own hash order, no cache or state of this
+    one) reads the same folder at the same clock and writes into a temporary folder of its own. Returns the seconds it
+    took when its files are byte for byte the same as outputs; else stops, naming the first file that differs, with the
+    last plan (out/publish.json) taken away, so nothing reads as ready to publish. A second build that can't run stops too.
+    When the folder changed while it was building (seen, from build: a helper's work update, a sync), the two builds read
+    different folders: the stop says so and to build again, instead of blaming the build."""
+    def stop(msg, code):
+        moved = folder_moved(d, seen)
+        if moved:
+            names = ', '.join(moved[:5]) + (f' and {len(moved) - 5} more' if len(moved) > 5 else '')
+            msg = (f'the folder changed while it was building ({names}), so the two builds read different folders: '
+                   f'build again once nothing else is writing to it.')
+            code = 1
+        plan = os.path.join(d, 'out', 'publish.json')
+        gone = os.path.exists(plan)
+        if gone:
+            os.remove(plan)
+        die(msg + ' Nothing was written' + (', and the last plan (out/publish.json) was taken away' if gone else '') +
+            ': the page is not ready to publish.', code)
+    tmp = tempfile.mkdtemp(prefix='supersteward-fresh-')
+    try:
+        cmd = [sys.executable, '-I', SELF, 'build', d, '--fresh-into', tmp, '--fresh-at', at.isoformat()]
+        if secrets:
+            cmd += ['--secrets', secrets]
+        began = dt.datetime.now()
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=FRESH_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            stop(f'the second build, from scratch, took longer than {FRESH_TIMEOUT} s.', 2)
+        except OSError as e:
+            stop(f'the second build, from scratch, could not start: {e.strerror or e}.', 2)
+        took = (dt.datetime.now() - began).total_seconds()
+        if r.returncode:
+            said = (r.stdout + r.stderr).strip().splitlines()
+            stop(f'the second build, from scratch, stopped (exit {r.returncode})' + (f': {said[-1]}' if said else '') + '.', 2)
+        for name, data in outputs.items():
+            try:
+                with open(os.path.join(tmp, name), 'rb') as f:
+                    again = f.read()
+            except OSError:
+                again = None
+            if again is None:
+                stop(f'the second build, from scratch, wrote no {name}.', 2)
+            if again != data:
+                at_byte = next((i for i, (x, y) in enumerate(zip(data, again)) if x != y), min(len(data), len(again)))
+                line = data.count(b'\n', 0, at_byte) + 1
+                stop(f'the page built a second time from scratch came out different: {name} differs from line '
+                     f'{line} (byte {at_byte}). A build must depend on its folder alone; build '
+                     f'again, and if it differs again, say so and do not publish.', 1)
+        return took
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def read_published(d):
@@ -1604,14 +2085,73 @@ def cmd_published(a):
                 print(f'Time and cost: {plan.get("round")} published at {r["published"]}.')
 
 
-def json_values(text):
+class Fields(dict):
+    """A JSON object read strictly: twice names the first field it held twice, else None (strict_decoder)."""
+    twice = None
+
+
+class BadNumber:
+    """A number in JSON that no page could have written: NaN, an infinity (or one too large to be finite), or a whole
+    number past those JavaScript keeps exactly. Kept as itself, so it is never read as a number."""
+    def __init__(self, text):
+        self.text = text
+
+
+JS_SAFE = 2 ** 53 - 1              # the largest whole number a page's JSON keeps exactly
+MS_MAX = 253402300799999           # the last millisecond of the year 9999: no page's clock says later
+
+
+def _fields(pairs):
+    out = Fields()
+    for k, v in pairs:
+        if k in out and out.twice is None:
+            out.twice = k
+        out[k] = v
+    return out
+
+
+def _whole(text):
+    return int(text) if len(text.lstrip('-')) <= 16 and abs(int(text)) <= JS_SAFE else BadNumber(text)
+
+
+def _real(text):
+    v = float(text)
+    return v if math.isfinite(v) else BadNumber(text)
+
+
+def strict_decoder():
+    """A JSON reader that takes no value on trust: a field written twice and a number no page could write are kept as
+    they are, for damage() to name, never settled by keeping the last value or reading NaN as a number."""
+    return json.JSONDecoder(object_pairs_hook=_fields, parse_constant=BadNumber, parse_int=_whole, parse_float=_real)
+
+
+def damage(value):
+    """Why a value read with strict_decoder is damaged, or '': the first field written twice, or a number no page could
+    have written."""
+    if isinstance(value, BadNumber):
+        return 'it holds a number that no page could have written'
+    if isinstance(value, dict):
+        if getattr(value, 'twice', None) is not None:
+            return f'its field "{one_line(value.twice)}" is written twice'
+        value = value.values()
+    if isinstance(value, (list, type({}.values()))):
+        for v in value:
+            why = damage(v)
+            if why:
+                return why
+    return ''
+
+
+def json_values(text, strict=False):
     """Every JSON value in a saved tool result: the whole text, or each value that starts a line (JSON lines, a
-    pretty-printed list after a line of words, a summary line before the documents)."""
+    pretty-printed list after a line of words, a summary line before the documents). strict: read with
+    strict_decoder, so damage() can name what is wrong in each."""
+    dec = strict_decoder() if strict else json.JSONDecoder()
     try:
-        return [json.loads(text)]
+        return [dec.decode(text)]
     except json.JSONDecodeError:
         pass
-    dec, out, pos = json.JSONDecoder(), [], 0
+    out, pos = [], 0
     for m in re.finditer(r'(?m)^[ \t]*([\[{])', text):
         if m.start(1) < pos:
             continue
@@ -1665,6 +2205,19 @@ def cmd_stale(a):
 
 ENTRY_KINDS = ('answer', 'note', 'later', 'withdrawn')
 RECORD_KINDS = ('send', 'try', 'ok', 'drop')
+# The fields a v3 record of each kind holds, as the page writes them (references/answers.md): one it doesn't know makes
+# the record damaged, never quietly passed over. Drafts, edits and older builds' records aren't held to these.
+V3_FIELDS = {'send': {'kind', 'v', 'round', 'id', 'to', 'n', 'by', 'at', 'total', 'parts', 'entries'},
+             'try': {'kind', 'v', 'round', 'send', 'part', 'by', 'at', 'state', 'code'},
+             'ok': {'kind', 'v', 'round', 'send', 'part', 'by', 'at', 'thread', 'comment', 'reviewer'},
+             'drop': {'kind', 'v', 'round', 'send', 'by', 'at'},
+             'part': {'text', 'cards'},
+             'entry': {'kind', 'rev', 'hash', 'sig', 'supersedes', 'resolves', 'state', 'card', 'markup', 'was'},
+             'state': {'picks', 'verdict', 'note', 'notes', 'useNote', 'kept'},
+             'card': {'sig', 'title', 'line', 'mode', 'pick', 'work', 'options', 'choices', 'evidence', 'reversible', 'action'},
+             'option': {'id', 'label', 'type', 'text', 'src', 'hash'},
+             'choice': {'id', 'label'},
+             'was': {'sub', 'kind', 'state', 'card'}}
 V2_STATUS = ('pending', 'posted', 'dropped')          # send records of an earlier 0.6 build (v2): still read
 R1_STATUS = ('sending', 'sent', 'cut', 'failed')      # send records of the first 0.6 build: read as an older page's sends
 REPLIES = ('open', 'replied', 'resolved')
@@ -1682,15 +2235,17 @@ def isint(v):
 
 def db_docs(path):
     """Documents from a saved db_query result: its JSON lines ({id, data, version}), a list, {docs|documents|results: [...]},
-    or flat documents with their fields beside the id. Gives ([(id, fields, flat)], whether the file held anything). A flat
-    document can't tell its own updatedAt from the db's, so it is marked: an older page's sentAt can't be trusted on it."""
+    or flat documents with their fields beside the id. Gives ([(id, fields, flat, damage)], whether the file held
+    anything). A flat document can't tell its own updatedAt from the db's, so it is marked: an older page's sentAt can't
+    be trusted on it. damage says why the document, as the file holds it, can't be read as written (a field written
+    twice, a number no page could write), or is ''."""
     try:
         with open(path, encoding='utf-8') as f:
             text = f.read()
     except (OSError, UnicodeDecodeError) as e:
         die(f'could not read {path}: {getattr(e, "strerror", None) or "it is not UTF-8 text"}. Nothing was changed.')
     found = []
-    for value in json_values(text):
+    for value in json_values(text, strict=True):
         if isinstance(value, dict):
             inner = next((value[k] for k in ('docs', 'documents', 'results', 'items') if isinstance(value.get(k), list)), None)
             found.extend(inner if inner is not None else [value])
@@ -1702,7 +2257,7 @@ def db_docs(path):
             continue
         flat = not isinstance(x.get('data'), dict)
         data = {k: v for k, v in x.items() if k not in ('id', 'version', 'updatedAt', 'path')} if flat else x['data']
-        docs.append((x['id'], data, flat))
+        docs.append((x['id'], data, flat, damage(x)))
     return docs, bool(text.strip())
 
 
@@ -1858,7 +2413,7 @@ def read_card(x, sig=None):
     ev = {'state': txt(ev.get('state')), 'how': txt(ev.get('how'))} if isinstance(ev, dict) else ev if isinstance(ev, str) else None
     return {'sig': x['sig'] if isinstance(x.get('sig'), str) else (sig or ''), 'title': txt(x.get('title')), 'line': txt(x.get('line')),
             'mode': x['mode'], 'pick': txt(x.get('pick')), 'work': txt(x.get('work')), 'options': options, 'choices': choices, 'evidence': ev,
-            'reversible': txt(x.get('reversible'))}
+            'reversible': txt(x.get('reversible')), **({'action': x['action']} if isinstance(x.get('action'), str) and x['action'] else {})}
 
 
 def bare_card(cid):
@@ -2015,6 +2570,48 @@ def unsaid(cid, e, text):
     return next((what for what, t in want if says(t) not in text), '')
 
 
+# Marks the reviewer drew on a card's stills in the page's viewer, sent with that card's answer (and only then): at most
+# 24 marks a still, each through at most 64 points.
+MARK_STROKES, MARK_POINTS = 24, 64
+
+
+def markup_problem(m, card):
+    """Why a send entry's marks don't add up, or '': {still's option id: [mark, …]}, each mark the points it passes
+    through, x then y, in whole thousandths of the picture's width and height (0 to 1000). Only on the card's stills."""
+    stills = {o['id'] for o in card['options'] if o.get('type') == 'image'}
+    if not (isinstance(m, dict) and m):
+        return 'its marks are not marks on its stills'
+    for oid, strokes in m.items():
+        if oid not in stills:
+            return f'it has marks on {one_line(oid)}, which is not one of its stills'
+        if not (isinstance(strokes, list) and 1 <= len(strokes) <= MARK_STROKES):
+            return f'its marks on {one_line(oid)} are not 1 to {MARK_STROKES} marks'
+        for x in strokes:
+            if not (isinstance(x, list) and 2 <= len(x) <= 2 * MARK_POINTS and len(x) % 2 == 0 and all(isint(n) and 0 <= n <= 1000 for n in x)):
+                return f'a mark on {one_line(oid)} is not 1 to {MARK_POINTS} points in thousandths of the picture'
+    return ''
+
+
+def mark_place(x):
+    """Where one mark is on its picture, in words: "at 20–60% across and 25–50% down" (a dot: "at 10% across and 70% down").
+    Halves round up, as the page's words do (205 thousandths is 21%)."""
+    pc = lambda n: (n + 5) // 10
+    span = lambda v: f'{pc(min(v))}' + ('' if pc(min(v)) == pc(max(v)) else f'–{pc(max(v))}')
+    return f'at {span(x[0::2])}% across and {span(x[1::2])}% down'
+
+
+def markup_line(card, m):
+    """The marks on each still, as the page's comment says them (and the digest): one line per still."""
+    out = []
+    for o in card['options']:
+        strokes = m.get(o['id']) if isinstance(m, dict) else None
+        if strokes:
+            n = len(strokes)
+            out.append(f'Marked on “{one_line(option_label(o))}” ({one_line(o.get("src") or o["id"])}): {n} mark{"" if n == 1 else "s"}, '
+                       + '; '.join(mark_place(x) for x in strokes) + '.')
+    return out
+
+
 def read_entry(e, v, sub='', published=None):
     """One card's answer in a send record (v3, or an earlier 0.6 build's v2), or why it can't be used. Its fingerprint
     is worked out again from what it holds: in v3 it must be the one the record gives."""
@@ -2050,16 +2647,50 @@ def read_entry(e, v, sub='', published=None):
     h = state_hash(e['state'], sig)
     if v == 3 and e['hash'] != h:
         return 'its hash is not the answer it holds'
-    why = fit_problem(card, st) or kind_problem(kind, card, st, sup)
+    why = fit_problem(card, st) or kind_problem(kind, card, st, sup) or ('markup' in e and (
+        'a withdrawal carries no marks' if kind == 'withdrawn' else markup_problem(e['markup'], card)))
     if why:
         return why
     out = {'kind': kind, 'rev': e['rev'], 'hash': h, 'sig': sig, 'supersedes': list(dict.fromkeys(sup)), 'state': whole(st), 'card': whole(card)}
     if res:
         out['resolves'] = list(dict.fromkeys(res))
+    if 'markup' in e:
+        out['markup'] = whole(e['markup'])
     was = read_was(e.get('was'))
     if was:
         out['was'] = whole(was)
     return out
+
+
+def v3_problem(data, kind, flat=False):
+    """Why a v3 record of this kind can't be what a page wrote, or '': a field its kind doesn't have (in it, its parts,
+    its answers, their state, card and what they replaced; a flat copy's own fields sit beside the db's, so only what is
+    inside them is held to this), or a time (at) or place among the sends (n) no page could write."""
+    def unknown(x, what):
+        return next((k for k in x if k not in V3_FIELDS[what]), None) if isinstance(x, dict) else None
+
+    def in_card(c):
+        if not isinstance(c, dict):
+            return None
+        return unknown(c, 'card') or next((k for key, what in (('options', 'option'), ('choices', 'choice'))
+                                           for o in (c.get(key) if isinstance(c.get(key), list) else [])
+                                           for k in [unknown(o, what)] if k), None)
+    extra = None if flat else unknown(data, kind)
+    if not extra and kind == 'send':
+        parts = data.get('parts') if isinstance(data.get('parts'), list) else []
+        entries = data.get('entries') if isinstance(data.get('entries'), dict) else {}
+        extra = next((k for p in parts for k in [unknown(p, 'part')] if k), None) or next(
+            (k for e in entries.values() if isinstance(e, dict)
+             for k in [unknown(e, 'entry') or unknown(e.get('state'), 'state') or in_card(e.get('card'))
+                       or unknown(e.get('was'), 'was') or (unknown(e['was'].get('state'), 'state') or in_card(e['was'].get('card'))
+                                                           if isinstance(e.get('was'), dict) else None)] if k), None)
+    if extra is not None:
+        return f'it holds a field this version does not know ({one_line(extra)})'
+    if 'at' in data and not (isint(data['at']) and 0 < data['at'] <= MS_MAX):
+        return 'its time (at) is not a whole number of milliseconds'
+    if 'n' in data and not (isint(data['n']) and data['n'] >= 1):
+        return 'its place among the sends (n) is not a whole number from 1'
+    return ''
 
 
 def record_name(name, rid, kind):
@@ -2120,6 +2751,8 @@ def read_send(data, sub, flat, v, published=None):
         return None, 'it holds no answers'
     if not all(isinstance(cid, str) and ID.match(cid) for cid in cards):
         return None, 'a card id in it is not letters, digits, - and _'
+    if 'to' in data and not short_name(data['to']):
+        return None, 'where it went (to) is not a name of 1 to 40 characters'
     if v == 2:
         status, posted = data.get('status'), data.get('postedParts')
         if status not in V2_STATUS:
@@ -2148,7 +2781,8 @@ def read_send(data, sub, flat, v, published=None):
             missing = unsaid(cid, x, text)
             if missing:
                 return None, f'card {one_line(cid)}: its comment does not say {missing} as the record holds it'
-    return {'total': total, 'parts': [list(p['cards']) for p in data['parts']], 'entries': entries}, ''
+    return {'total': total, 'parts': [list(p['cards']) for p in data['parts']], 'entries': entries,
+            **({'to': data['to']} if 'to' in data else {})}, ''
 
 
 def read_first_build(data, sub):
@@ -2197,10 +2831,13 @@ def read_first_build(data, sub):
             'waiting': sorted(set(cards) - done)}, ''
 
 
-def mark_problem(kind, data, rid, sub, i, visit):
+def mark_problem(kind, data, rid, sub, i, visit, flat=False):
     """Why an attempt, a confirmation or a drop doesn't add up, or ''."""
     if data.get('v') != 3:
         return 'it is not a record this version reads (v3)'
+    why = v3_problem(data, kind, flat)
+    if why:
+        return why
     if data.get('round') != rid:
         return 'it names no round'
     if data.get('send') != sub:
@@ -2232,10 +2869,15 @@ def mark_problem(kind, data, rid, sub, i, visit):
 def read_records(docs, rid, cards=(), published=None):
     """This round's records in a copy of the db, each checked: the drafts by card; each send, with what its attempts,
     confirmations and drops say of every part; older pages' sends; and every record that doesn't add up, with why. The
-    page's lease, and records of a kind this version doesn't know, are left alone."""
-    out = {'drafts': {}, 'edits': {}, 'sends': {}, 'older': {}, 'rejected': [], 'mine': 0}
+    page's lease, and records of a kind this version doesn't know, are left alone. A record that is damaged (a field
+    written twice, a number no page could write: db_docs), or whose id the copy holds with two different bodies, is
+    never read for any of its values; a damaged save of a draft keeps that draft from the chat (damaged)."""
+    out = {'drafts': {}, 'edits': {}, 'sends': {}, 'older': {}, 'rejected': [], 'mine': 0, 'damaged': set()}
     sends, known, marks = {}, set(), {'try': {}, 'ok': {}, 'drop': {}}
-    for name, data, flat in docs:
+    bodies, done = {}, set()
+    for name, data, flat, *_ in docs:
+        bodies.setdefault(name, set()).add(json.dumps([data, flat], sort_keys=True, default=lambda v: f'\0{v.text}'))
+    for name, data, flat, *bad in docs:
         kind = data.get('kind')
         # Whose record it is: the round it says, with that round's exact name before its own. A round's id may hold "--",
         # so "r--4--x" is r's card "4--x" or r--4's card "x": the record says which, else only a card r has counts.
@@ -2247,6 +2889,17 @@ def read_records(docs, rid, cards=(), published=None):
         if named and dround is None and '--' in rest.split('.')[0].replace('--send', '') and rest not in cards and not rest.startswith(('send.', 'lease.')):
             continue                                   # a longer round id's, as far as anyone can tell
         out['mine'] += 1
+        reads = kind in ('edit', *RECORD_KINDS) or kind is None and ('picks' in data or 'note' in data or 'notes' in data)
+        if reads and not name.endswith('--lease.send'):
+            if name in done:
+                continue                               # the same record twice in the copy is one record
+            done.add(name)
+            why = (bad[0] if bad else '') or (len(bodies[name]) > 1 and 'the copy holds two different records under this id')
+            if why:
+                out['rejected'].append((name, why))
+                if kind == 'edit' and name.startswith(f'{rid}--edit.'):
+                    out['damaged'].add(name[len(rid) + 7:].split('.')[0])
+                continue
         if kind == 'edit':
             edit = read_edit(name, data, rid)
             if edit:
@@ -2276,12 +2929,14 @@ def read_records(docs, rid, cards=(), published=None):
         if kind == 'send':
             sends[got[0]] = (name, data, flat)
         else:
-            marks[kind].setdefault(got[0], []).append((name, data) + got[1:])
+            marks[kind].setdefault(got[0], []).append((name, data) + got[1:] + (flat,))
     v3, v2 = {}, {}
     for sub, (name, data, flat) in sorted(sends.items()):
         v = data.get('v')
         if v == 3 and data.get('round') != rid:
             out['rejected'].append((name, 'it names no round'))
+        elif v == 3 and v3_problem(data, 'send', flat):
+            out['rejected'].append((name, v3_problem(data, 'send', flat)))
         elif v in (2, 3):
             got, why = read_send(data, sub, flat, v, published)
             if why:
@@ -2301,8 +2956,8 @@ def read_records(docs, rid, cards=(), published=None):
     valid = {'try': {}, 'ok': {}, 'drop': {}}
     for kind in ('try', 'ok', 'drop'):
         for sub, items in sorted(marks[kind].items()):
-            for name, data, i, visit in sorted(items, key=lambda x: x[0]):
-                why = mark_problem(kind, data, rid, sub, i, visit)
+            for name, data, i, visit, flat in sorted(items, key=lambda x: x[0]):
+                why = mark_problem(kind, data, rid, sub, i, visit, flat)
                 if not why and sub not in sends and sub not in known:
                     why = "its send record isn't in this copy of the records, so it says nothing"
                 elif not why and sub not in v3 and sub not in v2:
@@ -2336,7 +2991,7 @@ def read_records(docs, rid, cards=(), published=None):
         part_thread = [min(t)[1] if t else None for t in threads]      # the confirmation whose name sorts first
         went = [min((send_time(d.get('at')) for _, d, j in valid['ok'].get(sub, []) if j == i and send_time(d.get('at'))), default=0) for i in range(n)]
         out['sends'][sub] = {
-            'id': sub, 'source': 'page', 'at': send_time(data.get('at')),
+            'id': sub, 'source': 'page', 'at': send_time(data.get('at')), **({'to': got['to']} if got.get('to') else {}),
             'thread': next((part_thread[i] for i in range(n) if part_thread[i]), None),
             'threads': sorted({t for ts in threads for _, t in ts}), 'total': n,
             'started': any(confirmed) or any(out_) or dropped,
@@ -2401,6 +3056,13 @@ def stamp(ms):
 def visible(t):
     """Text with control characters shown as escapes, never sent to the terminal (a joiner inside an emoji stays)."""
     return ''.join(ch if ch == '‍' or unicodedata.category(ch) not in ('Cc', 'Cf', 'Cs') else f'\\u{ord(ch):04x}' for ch in t)
+
+
+def short_name(x):
+    """A name the page shows and a send record may carry (`to`, where the send went): 1 to 40 characters, no control
+    characters, byte order marks or < > & ", no spaces at either end, counted in characters (code points); page.js's
+    shortName holds it to the same rule."""
+    return isinstance(x, str) and 1 <= len(x) <= 40 and x.strip() == x and not re.search('[\x00-\x1f\x7f-\x9f\ufeff<>&"]', x)
 
 
 def one_line(t):
@@ -2478,6 +3140,7 @@ def answer_lines(e, card, today=False):
             lines.append('  Also: ' + quoted(st['note']))
     for oid, text in st['notes'].items():
         lines.append(f'  On “{one_line(note_label(card, oid))}”: ' + quoted(text))
+    lines += ['  ' + x for x in markup_line(e.get('card') or card, e.get('markup'))]
     if st['kept']:
         lines.append('  Kept after the card changed.')
     if kind != 'withdrawn' and e.get('supersedes'):
@@ -2578,6 +3241,47 @@ def settled_of(heads):
     return None
 
 
+def unpublished_action(card, e, shown):
+    """Whether the answer's copy of the card names an action Claude never published with that card. A send's copy is the
+    reviewer's evidence, never Claude's instructions: its action counts only when the card as published under the
+    copy's signature (shown: the card's copies as published, by signature) has that action, or, for a signature not
+    published, when it is the action in round.json."""
+    copy_ = e.get('card') or {}
+    act = copy_.get('action')
+    if not act:
+        return False
+    snap = (shown or {}).get(copy_.get('sig')) if isinstance(copy_.get('sig'), str) else None
+    if isinstance(snap, dict):
+        return snap.get('action') != act
+    return not (card and card.get('action') == act)
+
+
+def sets_going(card, e, shown=None):
+    """Whether this answer sets the card's action going: an answer (a pick, or a note given as the answer), not None of
+    these, Decide later, a note alone or a withdrawal; on a verdict card only Approve. card is the card in round.json;
+    the action is the one the reviewer saw (the answer's copy of the card), and only when Claude wrote it (shown: the
+    card's copies as published)."""
+    if not (card and e['kind'] == 'answer' and not e['state']['verdict'] and (e.get('card') or {}).get('action')):
+        return False
+    if unpublished_action(card, e, shown):
+        return False
+    return not card.get('approval') or e['state']['picks'] == ['approve']
+
+
+def ran_of(heads):
+    """{sub, part, rev, hash, ok, at, why} while Claude's record of the run is for exactly the card's latest answer;
+    None otherwise (Recorded, not run), and never while two different answers stand."""
+    top = latest_of(heads)
+    if not top:
+        return None
+    for s, e in [top] + [x for x in heads if x is not top and x[1]['hash'] == top[1]['hash']]:
+        r = e.get('ran')
+        if isinstance(r, dict) and (r.get('rev'), r.get('hash')) == (e['rev'], e['hash']):
+            return {'sub': s['id'], 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash'], 'ok': r['ok'], 'at': r['at'],
+                    **({'why': r['why']} if r.get('why') else {})}
+    return None
+
+
 def picked_item(card, oid):
     o = find_option(card, oid)
     x = {'id': oid, 'label': option_label(o) if o else oid}
@@ -2591,7 +3295,7 @@ def saved_answer(sub, e, card, also=()):
     card the reviewer saw, the final words, the send it came in and that card (card: today's, where an older page kept
     no copy). also: other sends that carried the same answer."""
     st, kind = e['state'], e['kind']
-    out = {'kind': kind, 'send': sub['id'], 'source': sub['source'], 'thread': sub.get('thread'),
+    out = {'kind': kind, 'send': sub['id'], 'source': sub['source'], **({'to': sub['to']} if sub.get('to') else {}), 'thread': sub.get('thread'),
            'acceptedAt' if sub['source'] == 'chat' else 'sentAt': stamp(sub.get('at')), 'rev': e['rev'], 'hash': e['hash']}
     if e.get('part') is not None:
         out['part'] = e['part']
@@ -2604,6 +3308,10 @@ def saved_answer(sub, e, card, also=()):
             out['useNote'] = True                    # answered in a note: the reviewer said the note is the answer
     if st['notes']:
         out['optionNotes'] = {k: {'label': note_label(card, k), 'note': v} for k, v in st['notes'].items()}
+    if e.get('markup'):
+        seen = e.get('card') or card
+        out['markup'] = {k: {'label': note_label(seen, k), 'src': (find_option(seen, k, False) or {}).get('src', ''), 'strokes': v}
+                         for k, v in e['markup'].items()}
     if st['kept']:
         out['kept'] = True
     if kind == 'withdrawn':
@@ -2648,6 +3356,12 @@ def archived_entry(e):
     if isinstance(r, dict) and r.get('status') in ('replied', 'resolved'):
         x['reply'] = {'status': r['status'], 'part': r['part'] if isint(r.get('part')) else None,
                       'rev': r['rev'] if isint(r.get('rev')) else 0, 'hash': r['hash'] if isinstance(r.get('hash'), str) else ''}
+    r = e.get('ran')
+    if isinstance(r, dict) and isinstance(r.get('ok'), bool) and isint(r.get('at')) and isint(r.get('rev')) and isinstance(r.get('hash'), str):
+        x['ran'] = {'ok': r['ok'], 'at': r['at'], 'rev': r['rev'], 'hash': r['hash'],
+                    **({'why': r['why']} if not r['ok'] and isinstance(r.get('why'), str) and r['why'] else {})}
+    if x['card'] and 'markup' in e and x.get('kind') != 'withdrawn' and not markup_problem(e['markup'], x['card']):
+        x['markup'] = whole(e['markup'])
     was = read_was(e.get('was'))
     if was:
         x['was'] = was
@@ -2671,6 +3385,8 @@ def archived_subs(data):
                      if isinstance(x, dict) and isinstance(x.get('cards'), list) and x.get('state') in PART_RANK]
             sub.update(threads=[t for t in s.get('threads') or [] if isinstance(t, str) and t], parts=parts,
                        total=len(parts) or (s['total'] if isint(s.get('total')) else 1))
+            if short_name(s.get('to')):
+                sub['to'] = s['to']
         if s['source'] == 'legacy':
             sub['waiting'] = [c for c in s.get('waiting') or [] if isinstance(c, str)]
         sub['status'] = sub_status(sub)
@@ -2737,13 +3453,81 @@ def converted_subs(data):
     return subs
 
 
+def read_saved(path):
+    """rounds/<round>-answered.json as it is on disk: (what it holds, its bytes), or (None, None) when there is none. One
+    that isn't JSON, or whose answers are damaged (a field written twice, a number no page could write), stops the
+    command: it holds Claude's replies and the answers accepted in chat, which no db holds, so it is never read in part
+    nor written over."""
+    try:
+        with open(path, 'rb') as f:
+            raw = f.read()
+    except FileNotFoundError:
+        return None, None
+    except OSError as e:
+        die(f'could not read {show(path)}: {e.strerror}. Nothing was changed.')
+    try:
+        data = strict_decoder().decode(raw.decode('utf-8'))
+        # Its answers are held to damage(); the round's own fields beside them are copied from round.json as they were.
+        why = (f'its field "{one_line(data.twice)}" is written twice' if getattr(data, 'twice', None) is not None
+               else damage([data.get(k) for k in ('answered', 'submissions', 'answers')]) if isinstance(data, dict) else '')
+    except UnicodeDecodeError:
+        why = 'it is not UTF-8 text'
+    except json.JSONDecodeError as e:
+        why = f'it is not valid JSON (line {e.lineno}: {e.msg})'
+    if why:
+        die(f'{show(path)} is damaged: {why}. It holds your replies and the answers accepted in chat, which the db does not, so '
+            'nothing in it was read and it is left as it is: look at it (or ask the owner) before reading this round again. '
+            'Nothing was changed.')
+    return json.loads(raw), raw          # read again as plain JSON: the round's own fields go back out as they came
+
+
+def save_round_file(path, data, was):
+    """Writes rounds/<round>-answered.json whole. Where there was none (was is None) it is created only if still absent:
+    a hard link of the finished file, or an exclusive create where the disk has no hard links. Otherwise it is replaced
+    only while it still holds the bytes this run read (was), so what another run saved meanwhile is never written over.
+    Two runs at the very same instant could still both pass that look; each then holds a whole file, never half of one."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    text = json.dumps(data, ensure_ascii=False, indent=1) + '\n'
+    tmp = f'{path}.{os.getpid()}-{os.urandom(3).hex()}.tmp'
+    taken = (f'{show(path)} changed while this ran (another run saved it), so this reading was not saved over it: run this '
+             'again, which reads it as it is now. Nothing was changed.')
+    try:
+        with open(tmp, 'w', encoding='utf-8') as f:
+            f.write(text)
+        if was is None:
+            try:
+                os.link(tmp, path)
+            except FileExistsError:
+                die(taken)
+            except OSError:
+                try:
+                    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+                except FileExistsError:
+                    die(taken)
+                with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                    f.write(text)
+            return
+        try:
+            with open(path, 'rb') as f:
+                now = f.read()
+        except FileNotFoundError:
+            now = None
+        if now != was:
+            die(taken)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
 def load_archive(path):
     """The answers Claude saved for this round: (the file, its sends, Claude's summaries, whether it came from an earlier
-    version). A file from an earlier version is read into this version's shape (converted_subs); its summaries stay only
-    where they still sum up the answer that stands (summaryFor is set again)."""
-    if not os.path.exists(path):
-        return {}, {}, {}, False
-    data = read_json(path, 'the saved answers')
+    version, its bytes as read: None when there was none). A file from an earlier version is read into this version's
+    shape (converted_subs); its summaries stay only where they still sum up the answer that stands (summaryFor is set
+    again). A damaged file stops the command (read_saved)."""
+    data, raw = read_saved(path)
+    if data is None:
+        return {}, {}, {}, False, None
     if not isinstance(data, dict):
         die(f'{show(path)} is not a record of answers; move it aside and run this again. Nothing was changed.')
     ans = data.get('answered') if isinstance(data.get('answered'), dict) else {}
@@ -2753,7 +3537,7 @@ def load_archive(path):
     for cid, x in answers.items():
         if isinstance(x, dict) and isinstance(x.get('summary'), str) and x['summary'].strip():
             summaries[cid] = {'summary': x['summary'], 'summaryFor': x.get('summaryFor') if current else None, 'content': content_key(x)}
-    return data, (archived_subs(data) if current else converted_subs(data)), summaries, not current
+    return data, (archived_subs(data) if current else converted_subs(data)), summaries, not current, raw
 
 
 def draft_news(name, doc, heads, chat=False, pub_sig=None, pub_card=None):
@@ -2848,24 +3632,22 @@ def went_at(s, e):
 def answer_marks(d, rid, card_ids=None):
     """From rounds/<round>-answered.json, for the page: every answer Claude knows for each card (sent, accepted in chat,
     or sent from an older page), with what it replaced; the cards whose latest answer Claude replied to or resolved; and
-    how many cards' latest answer was sent and how many accepted in chat. (entries, settled, counts, old): old is True
-    when the file is from an earlier version and says nothing here until answered reads it again."""
+    how many cards' latest answer was sent and how many accepted in chat; and the cards whose latest answer Claude
+    recorded as run, or as failed to run (ran_of). (entries, settled, counts, old, ran): old is True when the file is
+    from an earlier version and says nothing here until answered reads it again."""
     counts = {'sent': 0, 'chat': 0}
-    path = os.path.join(d, 'rounds', f'{rid}-answered.json')
-    try:
-        with open(path, encoding='utf-8') as f:
-            data = json.load(f)
-    except (OSError, json.JSONDecodeError):
-        return {}, {}, counts, False
+    data, _ = read_saved(os.path.join(d, 'rounds', f'{rid}-answered.json'))
+    if data is None:
+        return {}, {}, counts, False, {}
     if not (isinstance(data, dict) and isinstance(data.get('answered'), dict) and data['answered'].get('v') == 3):
-        return {}, {}, counts, True
-    entries, settled = {}, {}
+        return {}, {}, counts, True, {}
+    entries, settled, ran = {}, {}, {}
     for cid, items in entries_by_card(archived_subs(data)).items():
         if card_ids is not None and cid not in card_ids:
             continue
         entries[cid] = []
         for s, e in sorted(items, key=lambda x: (x[0]['at'] or 0, x[0]['id'])):
-            x = {'sub': s['id'], 'source': s['source'], 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash'], 'kind': e['kind'], 'at': went_at(s, e),
+            x = {'sub': s['id'], 'source': s['source'], **({'to': s['to']} if s.get('to') else {}), 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash'], 'kind': e['kind'], 'at': went_at(s, e),
                  'supersedes': list(e['supersedes']), 'state': {k: e['state'][k] for k in ('picks', 'verdict', 'note', 'notes', 'useNote', 'kept')}}
             if e.get('resolves'):
                 x['resolves'] = list(e['resolves'])
@@ -2873,12 +3655,14 @@ def answer_marks(d, rid, card_ids=None):
                 x['card'] = e['card']
             entries[cid].append(x)
         heads = heads_of(items)
-        mark, top = settled_of(heads), latest_of(heads)
+        mark, top, run = settled_of(heads), latest_of(heads), ran_of(heads)
         if mark:
             settled[cid] = mark
+        if run:
+            ran[cid] = run
         if top:
             counts['chat' if top[0]['source'] == 'chat' else 'sent'] += 1
-    return entries, settled, counts, False
+    return entries, settled, counts, False, ran
 
 
 # ---------------------------------------------------------------- the round index and lessons
@@ -2941,6 +3725,99 @@ def index_outcome(a):
     return 'No answer', 'none'
 
 
+def round_summary(data):
+    """One saved round, read for the index and the page's earlier rounds: its cards in order, each with what was
+    decided (outcome and category), the work link the answer was given under and its states, and the round's counts.
+    Built only from the saved round file; never a note's words."""
+    raw_cards = [c for c in (data.get('cards') or []) if isinstance(c, dict) and isinstance(c.get('id'), str)]
+    card_map = {c['id']: c for c in raw_cards}
+    answers = data.get('answers') if isinstance(data.get('answers'), dict) else {}
+    v3 = isinstance(data.get('answered'), dict) and data['answered'].get('v') == 3
+    subs = archived_subs(data) if v3 else {}
+    per = entries_by_card(subs) if subs else {}
+    order = [c['id'] for c in raw_cards]
+    extra = list(answers) + [cid for s in subs.values() for cid in s['cards']]
+    for cid in extra:
+        if isinstance(cid, str) and cid not in order:
+            order.append(cid)
+    counts = {'answer': 0, 'later': 0, 'withdrawn': 0, 'conflict': 0, 'note': 0, 'none': 0, 'info': 0, 'settled': 0, 'supersedes': 0,
+              'approved': 0, 'changes': 0}
+    rows = []
+    for cid in order:
+        a = answers.get(cid) if isinstance(answers.get(cid), dict) else {}
+        shot = a.get('card') if isinstance(a.get('card'), dict) else {}
+        saved = card_map.get(cid) or {}
+        card_title = one_line(shot.get('title') or saved.get('title') or cid) or cid
+        # The work link the answer was given under: the card as sent, even when that had none. Two different
+        # answers keep one only where every send that holds them agrees; an older answer kept no copy of its card,
+        # so its link is unknown. Only a card nobody answered shows its saved link.
+        if not a:
+            links = [saved.get('work')]
+        elif shot:
+            links = [shot.get('work')]
+        elif a.get('kind') == 'conflict' and v3:
+            links = [(e.get('card') or {}).get('work') if isinstance(e.get('card'), dict) else None
+                     for _, e in heads_of(per.get(cid, []))]
+        else:
+            links = [None]
+        links = {x.strip() if isinstance(x, str) else '' for x in links}
+        work = links.pop() if len(links) == 1 else ''
+        outcome, cat = index_outcome(a)
+        # A card with nothing to pick (mode none): its note is the answer, and without one it had nothing to decide.
+        if (shot.get('mode') or saved.get('mode')) == 'none':
+            if cat == 'note':
+                outcome, cat = 'Note', 'answer'
+            elif cat == 'none':
+                outcome, cat = 'Nothing to decide', 'info'
+        # A verdict card (Approve or Needs changes) is counted as approved or needing changes.
+        verdict = None
+        choices = shot.get('choices') or saved.get('choices') or []
+        ids = [p.get('id') for p in a.get('picked') or [] if isinstance(p, dict)]
+        if cat == 'answer' and [(x.get('id'), x.get('label')) for x in choices if isinstance(x, dict)] == \
+                [(x['id'], x['label']) for x in VERDICT_CHOICES] and len(ids) == 1:
+            verdict = 'approved' if ids[0] == 'approve' else 'changes'
+            counts[verdict] += 1
+        counts[cat] += 1
+        states = []
+        if cat == 'withdrawn':
+            states.append('withdrawn')
+        if v3:
+            mark = settled_of(heads_of(per.get(cid, [])))
+            if mark:
+                states.append(f'settled (send {one_line(mark["sub"])})')
+                counts['settled'] += 1
+        repl = a.get('replaces') if isinstance(a.get('replaces'), list) else []
+        if repl:
+            states.append('supersedes send ' + ', '.join(one_line(x) for x in repl))
+            counts['supersedes'] += 1
+        rows.append({'id': cid, 'title': card_title, 'outcome': outcome, 'cat': cat, 'work': work, 'states': states, 'verdict': verdict})
+    return {'title': one_line(data.get('title') or ''), 'rows': rows, 'counts': counts}
+
+
+def round_history(d, current=None, costs=None):
+    """The rounds the reviewer answered before this one, newest first, for the page's Earlier rounds: each round's id,
+    title, when its answers arrived, whether Claude replied, its counts and each card's outcome. From the saved rounds
+    only, with no note's words, and keys and home folders removed (the round index's rule)."""
+    if costs is None:
+        try:
+            with open(os.path.join(d, 'costs.json'), encoding='utf-8') as f:
+                costs = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            costs = {}
+    out = []
+    for rid, data in archived_rounds(d, costs if isinstance(costs, dict) else {}):
+        if rid == current:
+            continue
+        sm, ans = round_summary(data), data.get('answered') if isinstance(data.get('answered'), dict) else {}
+        n = sm['counts']
+        out.append({'id': index_safe(rid), 'title': index_safe(sm['title'] or rid), 'at': index_safe(ans.get('at') or ''),
+                    'status': 'replied' if ans.get('status') in ('replied', 'resolved') else 'answered',
+                    'answered': n['answer'] - n['approved'] - n['changes'], 'approved': n['approved'], 'changes': n['changes'],
+                    'later': n['later'], 'unanswered': n['none'] + n['note'], 'withdrawn': n['withdrawn'], 'conflict': n['conflict'],
+                    'cards': [{'title': index_safe(r['title']), 'outcome': index_safe(r['outcome'])} for r in sm['rows']]})
+    return out[::-1]
+
+
 def round_index_text(d, costs=None):
     """The compact Markdown index of saved rounds, built only from rounds/<round>-answered.json and lessons files."""
     if costs is None:
@@ -2955,64 +3832,15 @@ def round_index_text(d, costs=None):
     lines = ['# Answered rounds', '']
     for rid, data in rounds:
         title = one_line(data.get('title') or rid)
-        raw_cards = [c for c in (data.get('cards') or []) if isinstance(c, dict) and isinstance(c.get('id'), str)]
-        card_map = {c['id']: c for c in raw_cards}
-        answers = data.get('answers') if isinstance(data.get('answers'), dict) else {}
-        v3 = isinstance(data.get('answered'), dict) and data['answered'].get('v') == 3
-        subs = archived_subs(data) if v3 else {}
-        per = entries_by_card(subs) if subs else {}
-        order = [c['id'] for c in raw_cards]
-        extra = list(answers) + [cid for s in subs.values() for cid in s['cards']]
-        for cid in extra:
-            if isinstance(cid, str) and cid not in order:
-                order.append(cid)
-        counts = {'answer': 0, 'later': 0, 'withdrawn': 0, 'conflict': 0, 'note': 0, 'none': 0, 'info': 0, 'settled': 0, 'supersedes': 0}
+        sm = round_summary(data)
+        counts, order = sm['counts'], sm['rows']
         rows = []
-        for cid in order:
-            a = answers.get(cid) if isinstance(answers.get(cid), dict) else {}
-            shot = a.get('card') if isinstance(a.get('card'), dict) else {}
-            saved = card_map.get(cid) or {}
-            card_title = one_line(shot.get('title') or saved.get('title') or cid) or cid
-            # The work link the answer was given under: the card as sent, even when that had none. Two different
-            # answers keep one only where every send that holds them agrees; an older answer kept no copy of its card,
-            # so its link is unknown. Only a card nobody answered shows its saved link.
-            if not a:
-                links = [saved.get('work')]
-            elif shot:
-                links = [shot.get('work')]
-            elif a.get('kind') == 'conflict' and v3:
-                links = [(e.get('card') or {}).get('work') if isinstance(e.get('card'), dict) else None
-                         for _, e in heads_of(per.get(cid, []))]
-            else:
-                links = [None]
-            links = {x.strip() if isinstance(x, str) else '' for x in links}
-            work = links.pop() if len(links) == 1 else ''
-            outcome, cat = index_outcome(a)
-            # A card with nothing to pick (mode none): its note is the answer, and without one it had nothing to decide.
-            if (shot.get('mode') or saved.get('mode')) == 'none':
-                if cat == 'note':
-                    outcome, cat = 'Note', 'answer'
-                elif cat == 'none':
-                    outcome, cat = 'Nothing to decide', 'info'
-            counts[cat] += 1
-            states = []
-            if cat == 'withdrawn':
-                states.append('withdrawn')
-            if v3:
-                hs = heads_of(per.get(cid, []))
-                mark = settled_of(hs)
-                if mark:
-                    states.append(f'settled (send {one_line(mark["sub"])})')
-                    counts['settled'] += 1
-            repl = a.get('replaces') if isinstance(a.get('replaces'), list) else []
-            if repl:
-                states.append('supersedes send ' + ', '.join(one_line(x) for x in repl))
-                counts['supersedes'] += 1
-            tail = [outcome]
-            if work:
-                tail.append('work: ' + one_line(work))
-            tail.extend(states)
-            rows.append(f'- **{card_title}** [{cid}]: ' + ' · '.join(tail))
+        for r in order:
+            tail = [r['outcome']]
+            if r['work']:
+                tail.append('work: ' + one_line(r['work']))
+            tail.extend(r['states'])
+            rows.append(f'- **{r["title"]}** [{r["id"]}]: ' + ' · '.join(tail))
         lines.append(f'## {rid} · {title}')
         count_line = (f'Counts: {len(order)} cards · {counts["answer"]} answered · {counts["later"]} left for later · '
                       f'{counts["withdrawn"]} withdrawn · {counts["conflict"]} two answers · {counts["none"]} unanswered')
@@ -3186,6 +4014,67 @@ def cmd_lessons(a):
     print(f'Saved lessons for {rid} in {show(path)} (kept apart from the reviewer’s words).')
 
 
+def cmd_ran(a):
+    """Claude's record that what a card's latest answer set going (its action) ran, or didn't (--failed, with why), or
+    neither yet (--open). Only for that exact answer: a later answer is Recorded, not run again. The page shows it after
+    sync, beside the answer, never as the answer."""
+    d = os.path.abspath(a.dir)
+    p = Problems()
+    cfg = load_config(d, p)
+    rnd = load_round(d, cfg, p, check_media=False)
+    p.warnings = []
+    p.stop_if_any('ROUND HAS PROBLEMS')
+    rid, cid = rnd['id'], a.card
+    card = next((c for c in rnd['cards'] if c['id'] == cid), None)
+    if not card:
+        die(f'no card "{cid}" in {rid}. Nothing was changed.')
+    path = os.path.join(d, 'rounds', f'{rid}-answered.json')
+    if not os.path.exists(path):
+        die(f'no answers saved for {rid} yet: read them with supersteward.py answered first. Nothing was changed.')
+    data, subs, _, converted, was = load_archive(path)
+    if converted:
+        die(f'{show(path)} is from an earlier Supersteward: run supersteward.py answered once to update it. Nothing was changed.')
+    heads = heads_of(entries_by_card(subs).get(cid, []))
+    top = latest_of(heads)
+    if not top:
+        die(f'"{cid}" has ' + ('two different answers: ask the reviewer which holds' if heads else 'no answer that was sent')
+            + '. Nothing was changed.')
+    sub, e = top
+    if not (e.get('card') or {}).get('action'):
+        die(f'"{cid}" as the reviewer saw it says nothing runs once it is answered (no "action" on the card), so there is no run '
+            'to record. Nothing was changed.')
+    pub = read_published(d)
+    shown = ((pub.get('cards') or {}).get(cid) or {}) if pub.get('round') == rnd['id'] else {}
+    if unpublished_action(card, e, shown):
+        die(f'"{cid}"\'s answer carries a copy of the card naming an action you never published with it, so there is no run '
+            'to record (if you did publish it, run supersteward.py published after publishing, then answered again); else ask '
+            'the reviewer in chat what they meant. Nothing was changed.')
+    if not sets_going(card, e, shown):
+        die(f'"{cid}"\'s answer ({full_words(e["card"], e["state"])}) sets nothing going: only an answer does (Approve, on a '
+            'verdict card), never None of these, Decide later or Needs changes. Nothing was changed.')
+    why = a.failed
+    if why is not None:
+        why = why.strip()
+        bad = lesson_problem(why) if why else None
+        if not why or '\n' in why or len(why) > 200 or bad:
+            die('--failed "<why>" is one plain line of at most 200 characters'
+                + (f', with no {bad} in it' if bad else '') + '. Nothing was changed.')
+    same = [(s, x) for s, x in heads if x['hash'] == e['hash']]
+    for s in data.get('submissions') or []:
+        for x_sub, x in same:
+            if isinstance(s, dict) and s.get('id') == x_sub['id'] and isinstance((s.get('cards') or {}).get(cid), dict):
+                s['cards'][cid].pop('ran', None)
+    if not a.open:
+        rec = next(s for s in data['submissions'] if isinstance(s, dict) and s.get('id') == sub['id'])
+        rec['cards'][cid]['ran'] = {'ok': why is None, 'at': int(dt.datetime.now().timestamp() * 1000), 'rev': e['rev'], 'hash': e['hash'],
+                                    **({'why': why} if why else {})}
+    data['answered']['updatedAt'] = now_iso()
+    save_round_file(path, data, was)
+    said = 'not run yet (Recorded, not run)' if a.open else 'ran' if why is None else 'didn\'t run'
+    print(f'Marked "{cid}" as {said}, for its answer in send {one_line(sub["id"])}. The page shows it once you sync: '
+          f'supersteward.py sync {a.dir}, then db_write "progress/now".')
+
+
 def cmd_answered(a):
     d = os.path.abspath(a.dir)
     p = Problems()
@@ -3218,7 +4107,7 @@ def cmd_answered(a):
             f'after the next publish run supersteward.py published {a.dir} (it keeps each card as published), then run this again. '
             'Nothing was changed.')
     path = os.path.join(d, 'rounds', f'{rid}-answered.json')
-    before, subs, summaries, converted = load_archive(path)
+    before, subs, summaries, converted, was = load_archive(path)
     fresh, added, in_copy = set(), {}, {}
 
     def take(g):
@@ -3241,6 +4130,8 @@ def cmd_answered(a):
                 old['parts'], old['total'] = g['parts'], g['total']
             old['threads'] = sorted(set(old.get('threads') or []) | set(g.get('threads') or []))
         old['thread'] = old.get('thread') or g.get('thread')
+        if g.get('to') and not old.get('to'):
+            old['to'] = g['to']
         new = [cid for cid in g['cards'] if cid not in old['cards']]
         for cid in new:
             old['cards'][cid] = g['cards'][cid]
@@ -3302,6 +4193,9 @@ def cmd_answered(a):
                 'again. Nothing was changed.')
     for cid in in_order(set(got['edits']) - set(drafts)):
         news[cid] = ('joining', 'an edit was saved and its draft was not: ask them to open the page, which saves it')
+    for cid in in_order(got['damaged'] & set(drafts)):
+        news[cid] = ('joining', "a save of this draft is damaged (under Not used), so the draft can't be shown to hold all they "
+                                'said: ask them to look at the card on the page and send it')
     waiting_drafts = [] if a.use_drafts else [cid for cid, (k, x) in news.items() if k not in ('same', 'empty', 'older')]
     skipped = [(cid, x) for cid, (k, x) in news.items() if k not in ('new', 'same', 'empty')]
     made = None
@@ -3441,7 +4335,7 @@ def cmd_answered(a):
             head = f'From the chat ({sid}): their saved answers, accepted because they asked in chat'
         else:
             head = (f'Sent from an older page (send {sid})' if sub['source'] == 'legacy' else f'Send {sid}') \
-                + (f', thread {one_line(sub["thread"])}' if sub.get('thread') else '')
+                + (f' to {one_line(sub["to"])}' if sub.get('to') else '') + (f', thread {one_line(sub["thread"])}' if sub.get('thread') else '')
             n = sum(1 for x in sub.get('parts') or [] if x['state'] == 'confirmed')
             if sub['source'] == 'page' and n < len(sub['parts']):
                 head += f', {n} of {len(sub["parts"])} parts confirmed'
@@ -3475,7 +4369,7 @@ def cmd_answered(a):
     first = before['answered'].get('at') if isinstance(before.get('answered'), dict) else None
     out['answered'] = {'v': 3, 'at': first or now_iso(), 'updatedAt': old.get('updatedAt'), 'status': a.status or old.get('status') or 'open',
                        'statusFor': named['id'] if named else old.get('statusFor'), 'note': a.note or old.get('note') or ''}
-    keep = {'page': ('id', 'source', 'at', 'time', 'thread', 'threads', 'status', 'total', 'parts', 'cards'),
+    keep = {'page': ('id', 'source', 'to', 'at', 'time', 'thread', 'threads', 'status', 'total', 'parts', 'cards'),
             'legacy': ('id', 'source', 'at', 'time', 'thread', 'status', 'waiting', 'cards'),
             'chat': ('id', 'source', 'at', 'time', 'thread', 'status', 'cards')}
     out['submissions'] = [{k: s[k] for k in keep[s['source']] if k in s} for s in sorted(subs.values(), key=lambda s: (s.get('at') or 0, s['id']))]
@@ -3485,8 +4379,7 @@ def cmd_answered(a):
     wrote = converted or not before or core(out) != core(before)
     if wrote:
         out['answered']['updatedAt'] = now_iso()
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        write_json(path, out)
+        save_round_file(path, out, was)
     write_round_index(d)
 
     print('\n\n'.join(digest))
@@ -3519,18 +4412,42 @@ def cmd_answered(a):
         print(f'Not marked {a.status}: {", ".join(in_order(not_marked))}. This copy of the records doesn\'t confirm their part of send '
               f'{one_line(named["id"])}, so they still wait for your reply; run this again with a copy that does.')
     if newly:
-        print(f'Settled on the page once you sync: {", ".join(newly)}. Run: supersteward.py sync {a.dir}, then db_write "progress/now".')
+        print(f'{cfg["agent"]} replied, on the page, once you sync: {", ".join(newly)}. Run: supersteward.py sync {a.dir}, then db_write "progress/now".')
     if reopened:
         print(f'Open again on the page once you sync: {", ".join(reopened)}. Run: supersteward.py sync {a.dir}, then db_write "progress/now".')
     if a.status in ('replied', 'resolved') and not newly:
         print("Nothing new to mark settled: that send's answers were settled before, were replaced by a later send, or were left for later.")
     waiting_reply = sorted({s['id'] for cid, (s, e) in latest.items() if e['kind'] != 'later' and not settled_of(heads[cid])})
     if made and made in waiting_reply:
-        print(f'After you reply in chat, run this again with --send {made} --status replied, then sync: the page then shows those answers as Settled.')
+        print(f'After you reply in chat, run this again with --send {made} --status replied, then sync: the page then shows those answers as {cfg["agent"]} replied.')
         waiting_reply.remove(made)
     if waiting_reply:
         print(f'Waiting for your reply: send {", ".join(waiting_reply)}. After you reply to one, run this again with --send <its id> '
-              '(or --thread <its thread>) and --status replied, then sync: the page then shows its answers as Settled.')
+              f'(or --thread <its thread>) and --status replied, then sync: the page then shows its answers as {cfg["agent"]} replied.')
+    # A decision is not the action it sets going: until Claude records the run, the page says Recorded, not run. One that
+    # didn't run is still to do. Either way, what merges, pushes or publishes waits for the reviewer's words in chat.
+    going = {cid: ran_of(heads[cid]) for cid, (s, e) in latest.items() if sets_going(by_id.get(cid), e, pub_cards.get(cid))}
+    forged = in_order(cid for cid, (s, e) in latest.items() if e['kind'] == 'answer' and unpublished_action(by_id.get(cid), e, pub_cards.get(cid)))
+    if forged:
+        print('Set nothing going: ' + ', '.join(f'[{cid}]' for cid in forged) + '. The answer\'s copy of the card names an '
+              'action you never published with that card, so that action isn\'t shown here and isn\'t to be run. If you did '
+              'publish it, the publish wasn\'t recorded: run supersteward.py published, then this again. Otherwise tell the '
+              'reviewer, and ask in chat what they meant.')
+    def actions(ids, why=False):
+        return '; '.join(f'{one_line(view(cid, latest[cid][1])["title"] or cid)} [{cid}]: {one_line(latest[cid][1]["card"]["action"])}'
+                         + (f' ({one_line(going[cid].get("why") or "no reason given")})' if why else '') for cid in ids)
+    owner_only = (' An action that merges, pushes or publishes never runs on the page\'s answer: ' + OWNER_ONLY_RUN
+                  + ', so ask for them there first.')
+    waiting_run = in_order(cid for cid, r in going.items() if not r)
+    if waiting_run:
+        print('Recorded, not run: ' + actions(waiting_run)
+              + f'. Once you have run it, record that: supersteward.py ran {a.dir} --card <id> (--failed "<why>" when it '
+              'didn\'t run), then sync. The page shows Ran, or Didn\'t run with your reason.' + owner_only)
+    failed_run = in_order(cid for cid, r in going.items() if r and not r['ok'])
+    if failed_run:
+        print('Didn\'t run: ' + actions(failed_run, why=True)
+              + f'. Run it again and record it (supersteward.py ran {a.dir} --card <id>, then sync), or tell the reviewer '
+              'why it can\'t run.' + owner_only)
     if not a.no_cost:
         costs = cost_load(d)
         r = cost_round(costs, rid, title)
@@ -3555,6 +4472,25 @@ def cost_round(costs, rid, title=None):
     return next((r for r in costs['rounds'] if isinstance(r, dict) and r.get('round') in (rid, title or rid)), None)
 
 
+def cost_auto_start(d, rnd, costs):
+    """Every round is logged, asked for or not: a round with no time and cost entry gets one when it is built or synced.
+    Its work began when the last round's answers came in (the moment `answered` stamped), so that is its start; with no
+    answers recorded before it, its start is unknown, never now (build and sync come at a round's end). Returns what to say."""
+    if not isinstance(costs.get('rounds'), list) or cost_round(costs, rnd['id'], rnd['title']) is not None:
+        return ''
+    last = next((r for r in reversed(costs['rounds']) if isinstance(r, dict)), None)
+    began = last.get('answered') if last and parse_time(last.get('answered')) else None
+    # A start taken from the last answers is likely, not recorded (the work may have begun days later): it is marked, so the
+    # page never weighs it against the usual or a budget. `cost start --at` gives the real one and clears the mark.
+    costs['rounds'].append({'round': rnd['id'], 'title': rnd['title'], **({'started': began, 'startedFrom': 'answers'} if began else {}), 'agents': []})
+    write_json(os.path.join(d, 'costs.json'), costs)
+    if began:
+        return (f'Time and cost: started {rnd["id"]} at {began}, when {last.get("round")}\'s answers came in '
+                f'(supersteward.py cost {d} start --at <ISO time> to change it).')
+    return (f'warning: time and cost: started {rnd["id"]} with no start time, as no answers are recorded before it, so its time to '
+            f'prepare is unknown; give it with: supersteward.py cost {d} start --at <ISO time>')
+
+
 def say_left_for_later(d, costs):
     """At the start of a round: the decisions put off before, so none of them is forgotten."""
     try:
@@ -3565,10 +4501,11 @@ def say_left_for_later(d, costs):
     cards = raw if isinstance(raw, list) else raw.get('cards', raw.get('items')) if isinstance(raw, dict) else []
     later = left_for_later(d, costs, {c.get('id') for c in cards or [] if isinstance(c, dict)})
     if later:
-        print('Left for later, and not decided since. Bring one back only if it still matters, as a fresh card under the same id, '
-              'with nothing picked:')
+        print('Left for later or sent back with Needs changes, and not decided since. Bring one back only if it still matters, '
+              'as a fresh card under the same id, with nothing picked (the page shows what they said before):')
         for x in later:
-            print(f'  • {one_line(x["title"])} [{one_line(x["id"])}], left in {one_line(x["round"])}'
+            where = f'needs changes since {one_line(x["round"])}' if x['kind'] == 'changes' else f'left in {one_line(x["round"])}'
+            print(f'  • {one_line(x["title"])} [{one_line(x["id"])}], {where}'
                   + (f'. Their note: “{one_line(x["note"])}”' if x['note'].strip() else ''))
 
 
@@ -3605,7 +4542,7 @@ def budget_warnings(d, cfg, costs, usage_now=None, now=None):
     for r in reversed(rounds):
         f = round_figures(r)
         if ((f['started'] and f['published']) or f['tokens'] is not None or f['usd'] is not None
-                or (isinstance(f['u0'], (int, float)) and isinstance(f['u1'], (int, float)))):
+                or (f['u0'] is not None and f['u1'] is not None)):
             chosen = r
             break
     if chosen is not None and b:
@@ -3617,17 +4554,26 @@ def budget_warnings(d, cfg, costs, usage_now=None, now=None):
             if lvl:
                 out.append(f'warning: {name} is {lvl} budget on {what} ({used_s} of {budget_s}).')
 
-        if 'roundHours' in b and f['started'] and f['published']:
+        def unknown(what, why):
+            out.append(f'warning: {name} has no {what}: {why}, so its budget can\'t be checked.')
+
+        if 'roundHours' in b and f['prepWhy']:
+            unknown('time to prepare', f['prepWhy'])
+        elif 'roundHours' in b and f['prep'] is not None and chosen.get('startedFrom') == 'answers':
+            unknown('recorded start', 'its start was taken from when the last answers came in')
+        elif 'roundHours' in b and f['prep'] is not None:
             budget = money_dec(b['roundHours'])
-            used = Decimal(str((f['published'] - f['started']).total_seconds())) / Decimal(3600)
+            used = Decimal(str(f['prep'].total_seconds())) / Decimal(3600)
             warn('time to prepare', used, budget, fmt_minutes(float(used * 60)), fmt_minutes(float(budget * 60)))
         if 'roundTokens' in b and f['tokens'] is not None:
             budget = money_dec(b['roundTokens'])
             used = Decimal(f['tokens'])
             warn('tokens', used, budget, fmt_tokens(int(used)), fmt_tokens(int(budget)))
-        if 'roundPoints' in b and isinstance(f['u0'], (int, float)) and isinstance(f['u1'], (int, float)):
+        if 'roundPoints' in b and f['pointsWhy']:
+            unknown('weekly usage figure', f['pointsWhy'])
+        elif 'roundPoints' in b and f['points'] is not None:
             try:
-                used = max(Decimal(0), money_dec(f['u1']) - money_dec(f['u0']))
+                used = money_dec(f['u1']) - money_dec(f['u0'])
                 budget = money_dec(b['roundPoints'])
                 warn('weekly usage', used, budget, dec_text(used) + '%', dec_text(budget) + '%')
             except ValueError:
@@ -3684,7 +4630,7 @@ def budget_warnings(d, cfg, costs, usage_now=None, now=None):
 
         def add_reading(val, when, prio):
             nonlocal order
-            if not (isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)):
+            if share(val) is None:     # not a share of the week (below 0, above 100, not a number): not recorded
                 return
             if week_start is None or when is None or not (week_start < when <= now):
                 return
@@ -3723,12 +4669,25 @@ def budget_warnings(d, cfg, costs, usage_now=None, now=None):
     return out
 
 
+def agent_key(i):
+    """An agent's id as its notification gives it (agentId) and as its transcript is named (agent-<agentId>): one agent."""
+    i = str(i or '')
+    return i[6:] if i.startswith('agent-') else i
+
+
+def unmatched_agents(r):
+    """A round's figures from a notification or by hand with no id: nothing tells whether a transcript holds the same
+    agent, so a transcript read beside them could count it twice. An agent outside the session says --source host."""
+    return [x for x in r.get('agents') or [] if isinstance(x, dict) and not x.get('id') and x.get('source') != 'host']
+
+
 def log_agent(r, new):
-    """Puts one agent's figures in a round, once: an entry with the same id is updated, and the same figures under the same
-    name are the same agent. A transcript holds the whole run, so a notification or a hand figure never replaces it."""
+    """Puts one agent's figures in a round, once: an entry with the same id (agentId or agent-<agentId>) is updated, and
+    the same figures under the same name are the same agent. A transcript holds the whole run, so a notification or a hand
+    figure never replaces it, and a transcript's figure takes the place of its agent's notification."""
     new = {k: v for k, v in new.items() if v is not None}
     agents = r.setdefault('agents', [])
-    old = next((x for x in agents if isinstance(x, dict) and x.get('id') == new['id']), None) if new.get('id') else None
+    old = next((x for x in agents if isinstance(x, dict) and x.get('id') and agent_key(x['id']) == agent_key(new['id'])), None) if new.get('id') else None
     if old is None:
         same = lambda x: all(x.get(k) == new.get(k) for k in ('name', 'tokens', 'minutes'))
         if not new.get('id') and any(isinstance(x, dict) and same(x) for x in agents):
@@ -3761,15 +4720,33 @@ def call_usd(prices, model, u, day):
     return total * Decimal('1.1') if u['geo'] == 'us' else total
 
 
-def read_calls(path, seen):
+def thinking_of(u):
+    """A call's thinking tokens, which Claude Code's transcripts give inside its output tokens
+    (usage.output_tokens_details.thinking_tokens), or None where the call gives no figure that can be true: none, not a
+    whole number, below 0, or more than the call's own output. None is unknown, never 0."""
+    d = u.get('output_tokens_details')
+    t = d.get('thinking_tokens') if isinstance(d, dict) else None
+    out = u.get('output_tokens')
+    return t if isint(t) and isint(out) and 0 <= t <= out else None
+
+
+def read_calls(path, seen, compactions=None):
     """The API calls in a Claude Code transcript (a .jsonl), each once. Claude Code writes a message again for every block of
     its answer, with the same usage (an early copy may hold fewer output tokens), so adding up lines counts it two or three
-    times over; seen holds the ids other files already counted."""
+    times over; seen holds the ids other files already counted. compactions, a list, gets the time of each compaction."""
     calls = {}
     n = lambda v: v if isint(v) and v > 0 else 0
     try:
         with open(path, encoding='utf-8', errors='replace') as f:
             for line in f:
+                if compactions is not None and '"compact_boundary"' in line:
+                    try:
+                        x = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(x, dict) and x.get('type') == 'system' and x.get('subtype') == 'compact_boundary' and parse_time(x.get('timestamp')):
+                        compactions.append(parse_time(x['timestamp']))
+                    continue
                 if '"usage"' not in line:
                     continue
                 try:
@@ -3784,8 +4761,8 @@ def read_calls(path, seen):
                 h1 = n(w.get('ephemeral_1h_input_tokens'))
                 c = {'model': re.sub(r'-\d{8}$', '', str(m.get('model') or '')), 'at': parse_time(x.get('timestamp')), 'input': n(u.get('input_tokens')),
                      'write1h': h1, 'write5m': max(n(u.get('cache_creation_input_tokens')) - h1, 0), 'read': n(u.get('cache_read_input_tokens')),
-                     'output': n(u.get('output_tokens')), 'speed': u.get('speed'), 'geo': u.get('inference_geo'),
-                     'effort': x.get('effort'), 'side': x.get('isSidechain') is True}
+                     'output': n(u.get('output_tokens')), 'thinking': thinking_of(u), 'speed': u.get('speed'), 'geo': u.get('inference_geo'),
+                     'effort': x.get('effort'), 'side': x.get('isSidechain') is True, 'version': x.get('version') if isinstance(x.get('version'), str) else None}
                 old = calls.get(m['id'])
                 if old is None or c['output'] >= old['output']:
                     calls[m['id']] = {**c, 'at': old['at'] if old else c['at']}
@@ -3794,8 +4771,114 @@ def read_calls(path, seen):
     return calls
 
 
-def log_transcripts(a, costs, r):
-    """cost transcript: each file's own agent, or the session itself, read from what Claude Code kept of every call."""
+# What made a call miss the prompt cache, as Claude Code's prompt-caching page lists them, in the order they are tried.
+CACHE_CAUSES = ('compacted', 'model', 'speed', 'upgrade', 'idle')
+AUTO_MODE = ('enabled', 'disabled', 'off')        # /status's Auto mode server row; off: the session isn't in auto mode
+
+
+def cache_of(calls, compactions):
+    """The prompt cache over one conversation's calls. A miss is a call, after the first, that wrote more to the cache than
+    it read from it (a normal turn reads the whole conversation and writes only what is new). Its likely cause is what the
+    transcript shows changed since the call before: a compaction, the model, the speed (fast mode), Claude Code's version,
+    or a gap longer than the cache lasts (an hour once the conversation writes hour-long entries, else five minutes).
+    Anything else isn't known, and is left as None, never guessed."""
+    cs = sorted((c for c in calls if c['at']), key=lambda c: c['at'])
+    if not cs:
+        return None
+    ttl = 60 if any(c['write1h'] for c in cs) else 5
+    misses, causes, last = 0, {}, None
+    for prev, c in zip(cs, cs[1:]):
+        if c['write5m'] + c['write1h'] <= c['read']:
+            continue
+        cause = ('compacted' if any(prev['at'] < t <= c['at'] for t in compactions)
+                 else 'model' if c['model'] != prev['model']
+                 else 'speed' if (c['speed'] or 'standard') != (prev['speed'] or 'standard')
+                 else 'upgrade' if c['version'] and prev['version'] and c['version'] != prev['version']
+                 else 'idle' if (c['at'] - prev['at']).total_seconds() > ttl * 60 else None)
+        misses += 1
+        if cause:
+            causes[cause] = causes.get(cause, 0) + 1
+        last = {'at': iso(c['at']), 'cause': cause}
+    return {'misses': misses, 'causes': causes, 'lastMiss': last, 'lastCall': iso(cs[-1]['at']), 'ttl': ttl}
+
+
+def round_cache(r):
+    """A round's prompt cache, over the agents whose transcripts were read: what was read from the cache, written to it and
+    sent uncached, the misses and their likely causes, the latest miss, and until when the main session's cache stays warm.
+    Agents logged another way are counted as missing; a round with none read has no cache figure (None, never 0%)."""
+    agents = [a for a in r.get('agents') or [] if isinstance(a, dict)]
+    read = [a for a in agents if isinstance(a.get('usage'), dict) and isinstance(a.get('cache'), dict)]
+    if not read:
+        return None
+    u = lambda k: sum(a['usage'][k] for a in read if isint(a['usage'].get(k)) and a['usage'][k] > 0)
+    causes = {}
+    for a in read:
+        for k, v in (a['cache']['causes'].items() if isinstance(a['cache'].get('causes'), dict) else ()):
+            if k in CACHE_CAUSES and isint(v) and v > 0:
+                causes[k] = causes.get(k, 0) + v
+    lasts = [(parse_time(a['cache']['lastMiss'].get('at')), a) for a in read
+             if isinstance(a['cache'].get('lastMiss'), dict) and parse_time(a['cache']['lastMiss'].get('at'))]
+    at, who = max(lasts, key=lambda x: x[0]) if lasts else (None, None)
+    cause = who['cache']['lastMiss'].get('cause') if who else None
+    warm = [(parse_time(a['cache'].get('lastCall')), a['cache'].get('ttl')) for a in read if str(a.get('id') or '').startswith('session-')]
+    warm = [t + dt.timedelta(minutes=ttl) for t, ttl in warm if t and ttl in (5, 60)]
+    return {'read': u('read'), 'written': u('write5m') + u('write1h'), 'input': u('input'),
+            'misses': sum(a['cache']['misses'] for a in read if isint(a['cache'].get('misses')) and a['cache']['misses'] > 0), 'causes': causes,
+            'lastMiss': {'at': iso(at), 'cause': cause if cause in CACHE_CAUSES else None} if who else None,     # never which helper: its name is words from the conversation
+            'agents': len(read), 'missing': len(agents) - len(read), 'warmUntil': iso(max(warm)) if warm else None}
+
+
+def round_thinking(r):
+    """A round's thinking tokens, apart from the visible answer, over the agents whose transcripts gave them: the thinking,
+    the output of the same calls, how many agents gave it and how many didn't (a notification or a hand figure has no
+    thinking in it, nor does an agent read before Supersteward kept it), and how many calls in the agents read didn't give it. None when no agent gave it (never 0).
+    A figure that can't be true (edited by hand, say) is left out like a missing one."""
+    agents = [a for a in r.get('agents') or [] if isinstance(a, dict)]
+    ok = lambda u: (isint(u.get('thinking')) and isint(u.get('thinkingOutput')) and 0 <= u['thinking'] <= u['thinkingOutput'])
+    read = [a['usage'] for a in agents if isinstance(a.get('usage'), dict) and ok(a['usage'])]
+    if not read:
+        return None
+    return {'tokens': sum(u['thinking'] for u in read), 'output': sum(u['thinkingOutput'] for u in read), 'agents': len(read),
+            'missing': len(agents) - len(read), 'calls': sum(u['thinkingUnknown'] for u in read if isint(u.get('thinkingUnknown')) and u['thinkingUnknown'] > 0)}
+
+
+def thinking_line(t):
+    """A round's thinking in words, for cost show."""
+    some = t['missing'] or t['calls']
+    gaps = ([f'{t["calls"]} call{"s" if t["calls"] != 1 else ""} didn’t report it'] if t['calls'] else []) + \
+           ([f'{t["missing"]} agent{"s" if t["missing"] != 1 else ""} with no thinking figure'] if t['missing'] else [])
+    return (f'thinking {"at least " if some else ""}{fmt_tokens(t["tokens"])} of {fmt_tokens(t["output"])} output tokens'
+            + (f' ({round(100 * t["tokens"] / t["output"])}%)' if t['output'] else '') + ''.join('; ' + g for g in gaps))
+
+
+def cache_line(c):
+    """A round's prompt cache in words, for cost show."""
+    total = c['read'] + c['written'] + c['input']
+    return ((f'prompt cache {round(100 * c["read"] / total)}% read from it' if total else 'prompt cache: nothing sent')
+            + f', {c["misses"]} miss{"es" if c["misses"] != 1 else ""}')
+
+
+def transcript_window(costs, r):
+    """The round's own time, from its start to the next round's (a session often works on several rounds), or why it has
+    none: a round with no start after another, or a next round with no start, has no line between its calls and its
+    neighbour's, and reading it anyway would count the same calls in both. Returns (since, until, why not)."""
+    rounds = [x for x in costs['rounds'] if isinstance(x, dict)]
+    i = rounds.index(r)
+    since = parse_time(r.get('started'))
+    fix = 'give its start with: supersteward.py cost <folder> start --at <ISO time> --round {}'
+    if not since and i > 0:
+        return None, None, f'{r.get("round")} has no start time, so its calls can\'t be told from {rounds[i - 1].get("round")}\'s; ' + fix.format(r.get('round'))
+    if i + 1 < len(rounds) and not parse_time(rounds[i + 1].get('started')):
+        nxt = rounds[i + 1].get('round')
+        return None, None, f'{nxt} has no start time, so {r.get("round")}\'s calls can\'t be told from {nxt}\'s; ' + fix.format(nxt)
+    after = [t for t in (parse_time(x.get('started')) for x in rounds[i + 1:]) if t]
+    return since, min(after) if after else None, ''
+
+
+def log_transcripts(a, costs, r, quiet=False):
+    """cost transcript: each file's own agent, or the session itself, read from what Claude Code kept of every call.
+    Returns how many it logged (None when it couldn't read the round); quiet (build and sync reading without being asked)
+    leaves out the files with nothing in the round's time, and says why a round can't be read instead of stopping."""
     if not a.file:
         die('give the transcript: --file <a .jsonl, or a folder of them> (repeat for more)')
     files = []
@@ -3803,22 +4886,37 @@ def log_transcripts(a, costs, r):
         files += sorted(os.path.join(f, x) for x in os.listdir(f) if x.endswith('.jsonl')) if os.path.isdir(f) else [f]
     if (a.name or a.id) and len(files) != 1:
         die(f'--name and --id are for one transcript, and there are {len(files)}')
+    since, until, why = transcript_window(costs, r)
+    if not why and unmatched_agents(r):
+        names = ', '.join(f'"{x.get("name")}"' for x in unmatched_agents(r))
+        why = (f'{r.get("round")} has figures with no id ({names}), and a transcript may hold the same agents; log them again '
+               f'with --id (the agentId a helper\'s result gives), or --source host for one outside this session')
+    if why:
+        if quiet:
+            print(f'warning: time and cost: {r.get("round")}\'s tokens weren\'t read from the transcripts, so nothing counts twice: {why}')
+            return None
+        die(why)
     prices = read_json(os.path.join(HERE, 'prices.json'), 'prices.json')
-    # The round's own time: from its start to the next round's. A session often works on several rounds.
-    rounds = [x for x in costs['rounds'] if isinstance(x, dict)]
-    after = [t for t in (parse_time(x.get('started')) for x in rounds[rounds.index(r) + 1:]) if t]
-    since, until = parse_time(r.get('started')), min(after) if after else None
     seen, logged = set(), 0
     for path in files:
         stem = os.path.splitext(os.path.basename(path))[0]
-        every = read_calls(path, seen)
+        compactions = []
+        every = read_calls(path, seen, compactions)
         seen |= set(every)
         calls = [c for c in every.values() if not c['at'] or ((not since or c['at'] >= since) and (not until or c['at'] < until))]
         if not calls:
-            print(f'{stem[:16]}: no calls in {r.get("round")}\'s time; not logged')
+            if not quiet:
+                print(f'{stem[:16]}: no calls in {r.get("round")}\'s time; not logged')
             continue
         helper = stem.startswith('agent-')
         total = {k: sum(c[k] for c in calls) for k in ('input', 'write5m', 'write1h', 'read', 'output')}
+        # Thinking, apart from the visible answer: over the calls that give it, with the output of those same calls, and
+        # how many didn't give it. No call giving it leaves no figure.
+        told = [c for c in calls if c['thinking'] is not None]
+        if told:
+            total.update(thinking=sum(c['thinking'] for c in told), thinkingOutput=sum(c['output'] for c in told))
+            if len(told) < len(calls):
+                total['thinkingUnknown'] = len(calls) - len(told)
         each = [call_usd(prices['models'], c['model'], c, (c['at'] or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc).strftime('%Y-%m-%d')) for c in calls]
         by = {}
         for c in calls:
@@ -3835,24 +4933,81 @@ def log_transcripts(a, costs, r):
                  'tokens': total['input'] + total['write5m'] + total['write1h'] + total['output'],
                  'minutes': round((max(times) - min(times)).total_seconds() / 60, 1) if helper and times else None,
                  'model': friendly_model(max(by, key=by.get)), 'effort': a.effort or next((c['effort'] for c in reversed(calls) if c['effort'] in EFFORTS), None),
-                 'source': 'transcript', 'usage': {'calls': len(calls), **total}}
+                 'source': 'transcript', 'usage': {'calls': len(calls), **total}, 'cache': cache_of(calls, compactions)}
         bare = sorted({c['model'] for c, v in zip(calls, each) if v is None})
         if bare:
             print(f'{entry["id"]}: no list price here for {", ".join(bare)} (or it ran in fast mode), so its cost is left out')
         else:
             entry['price'] = {'usd': money_json(sum(each, Decimal(0)).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)),
                               'id': sorted(by), 'asOf': prices['asOf']}
-        before = next((x for x in r.get('agents') or [] if isinstance(x, dict) and x.get('id') == entry['id']), None)
+        before = next((x for x in r.get('agents') or [] if isinstance(x, dict) and x.get('id') and agent_key(x['id']) == agent_key(entry['id'])), None)
         if before is not None and bare:
             before.pop('price', None)
         if before is not None and not a.name:
             entry['name'] = before.get('name') or entry['name']
         log_agent(r, entry)
         logged += 1
-        print(f'{entry["id"]}: {len(calls)} calls, {fmt_tokens(entry["tokens"])} new tokens, {fmt_tokens(total["read"])} read again from the cache'
+        print(f'{r.get("round")}, {entry["id"]}: {len(calls)} calls, {fmt_tokens(entry["tokens"])} new tokens, {fmt_tokens(total["read"])} read again from the cache'
               + (f', {money_text(entry["price"]["usd"])} at list price' if 'price' in entry else ''))
-    if not logged:
-        die('nothing to log from there', 1)
+    return logged
+
+
+def session_transcripts(d):
+    """The transcripts of the Claude Code session this runs from, for build and sync to read without being asked: Claude
+    Code sets CLAUDE_CODE_SESSION_ID in its Bash tool's commands and keeps the session under its config folder
+    (CLAUDE_CONFIG_DIR, else ~/.claude) as projects/<project>/<session>.jsonl, its helpers' in <session>/subagents. Only a
+    session working in this folder (or a folder holding it) is read, so an example built elsewhere keeps none of it.
+    Returns (files, why not): what can't be read is said, never passed over."""
+    later = ', so log them with: supersteward.py cost ' + show(d) + ' transcript --file <session>.jsonl (or cost agent)'
+    sid = os.environ.get('CLAUDE_CODE_SESSION_ID') or ''
+    if not sid:
+        return [], "this round's tokens weren't read: this didn't run from Claude Code" + later
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', sid):
+        return [], "this round's tokens weren't read: Claude Code's session id isn't one to look up" + later
+    home = os.environ.get('CLAUDE_CONFIG_DIR') or os.path.join(os.path.expanduser('~'), '.claude')
+    projects = os.path.join(home, 'projects')
+    found = sorted(os.path.join(projects, x, sid + '.jsonl') for x in (os.listdir(projects) if os.path.isdir(projects) else ())
+                   if os.path.isfile(os.path.join(projects, x, sid + '.jsonl')))
+    if len(found) != 1:
+        return [], ("this round's tokens weren't read: no transcript for this Claude Code session in its config folder" if not found
+                    else "this round's tokens weren't read: this Claude Code session's transcript is in more than one project folder") + later
+    here, cwds = os.path.realpath(d), set()
+    try:
+        with open(found[0], encoding='utf-8', errors='replace') as f:
+            for line in f:
+                if '"cwd"' in line:
+                    try:
+                        x = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(x, dict) and isinstance(x.get('cwd'), str) and x['cwd']:
+                        cwds.add(os.path.realpath(x['cwd']))
+    except OSError as e:
+        return [], f"this round's tokens weren't read: Claude Code's transcript can't be read ({e.strerror})" + later
+    if not any(os.path.commonpath([here, c]) == c for c in cwds):
+        return [], "this round's tokens weren't read: this Claude Code session works in another folder, not this one's project" + later
+    helpers = os.path.join(os.path.dirname(found[0]), sid, 'subagents')
+    return [found[0]] + ([helpers] if os.path.isdir(helpers) else []), ''
+
+
+def cost_auto_transcripts(d, costs):
+    """Every round's tokens, asked for or not: build and sync read the session's transcripts into the newest round and the
+    one before it (its last calls come after the next round was started), as `cost transcript` does. A figure from a
+    transcript is brought up to date and takes the place of its agent's notification (the same agentId); a round that
+    can't be read without counting something twice is said and left as it is (log_transcripts)."""
+    rounds = [r for r in costs.get('rounds') or [] if isinstance(r, dict)]
+    if not rounds:
+        return
+    files, why = session_transcripts(d)
+    if not files:
+        print('Time and cost: ' + why + '.')
+        return
+    a = argparse.Namespace(file=files, name=None, id=None, effort=None)
+    logged = [log_transcripts(a, costs, r, quiet=True) for r in rounds[-2:]]
+    if any(logged):
+        write_json(os.path.join(d, 'costs.json'), costs)
+    elif None not in logged:
+        print('Time and cost: this Claude Code session made no calls in the last two rounds\' time.')
 
 
 def cmd_cost(a):
@@ -3876,8 +5031,8 @@ def cmd_cost(a):
         for r in costs['rounds']:
             f = round_figures(r)
             parts = [str(r.get('title') or r.get('round'))]
-            if f['started'] and f['published']:
-                parts.append('prepared ' + fmt_minutes((f['published'] - f['started']).total_seconds() / 60))
+            if f['prep'] is not None:
+                parts.append('prepared ' + fmt_minutes(f['prep'].total_seconds() / 60))
             if f['published'] and f['answered']:
                 parts.append('answered after ' + fmt_minutes((f['answered'] - f['published']).total_seconds() / 60))
             if f['agents']:
@@ -3885,9 +5040,17 @@ def cmd_cost(a):
             if f['listUsd'] is not None:
                 parts.append(f'{money_text(f["listUsd"])} at list price' + (f' ({f["listMissing"]} not priced)' if f['listMissing'] else ''))
             if f['u0'] is not None:
-                parts.append(f'weekly {f["u0"]:g}%' + (f' → {f["u1"]:g}%' if f['u1'] is not None else ''))
+                parts.append(f'weekly {f["u0"]:g}%' + (f' → {f["u1"]:g}%' if f['u1'] is not None else '') + (f' ({f["pointsWhy"].replace("the weekly limit", "the limit")})' if f['pointsWhy'] else ''))
             if f['usd'] is not None:
                 parts.append(money_text(f['usd']))
+            t = round_thinking(r)
+            if t:
+                parts.append(thinking_line(t))
+            c = round_cache(r)
+            if c:
+                parts.append(cache_line(c))
+            if isinstance(r.get('autoMode'), dict) and r['autoMode'].get('server') in AUTO_MODE:
+                parts.append('auto mode server ' + {'enabled': 'Enabled', 'disabled': 'Disabled', 'off': 'off (not in auto mode)'}[r['autoMode']['server']])
             if r.get('break'):
                 parts.append(f'the usual starts again here: {r["break"]}')
             print(' · '.join(parts))
@@ -3921,6 +5084,7 @@ def cmd_cost(a):
         else:
             if a.at or not r.get('started'):
                 r['started'] = at
+                r.pop('startedFrom', None)
             else:
                 print(f'{rid} started at {r["started"]}; kept (give --at to change it)')
             if a.title:
@@ -3936,10 +5100,14 @@ def cmd_cost(a):
         if a.action == 'agent':
             if not (a.name or a.id):
                 die('an agent needs --name (what it did); give --tokens too, unless you could not read them')
+            if not a.id and a.source != 'host' and any(isinstance(x, dict) and x.get('source') == 'transcript' for x in r.get('agents') or []):
+                die(f'{rid}\'s agents are read from transcripts, and one with no id may be one of them, counted twice: give --id '
+                    '(the agentId a helper\'s result gives), or --source host for an agent outside this session')
             log_agent(r, {'id': a.id, 'name': a.name, 'tokens': a.tokens, 'minutes': round(a.minutes, 1) if a.minutes is not None else None,
                           'model': a.model, 'effort': a.effort, 'source': (a.source or 'notification') if a.tokens is not None else None})
         elif a.action == 'transcript':
-            log_transcripts(a, costs, r)
+            if not log_transcripts(a, costs, r):
+                die('nothing to log from there', 1)
         elif a.action == 'break':
             if a.text is None:
                 die('say why the usual starts again, in a few words: --text "Switched to Opus 5.5" (an empty --text takes it back)')
@@ -3957,6 +5125,10 @@ def cmd_cost(a):
                 r.setdefault('weeklyUsage', {})['atAnswer'] = a.usage
         elif a.action == 'note':
             r['notes'] = a.text or ''
+        elif a.action == 'auto-mode':
+            if not a.server:
+                die('give what /status says on its Auto mode server row: --server enabled, disabled, or off when the session isn\'t in auto mode')
+            r['autoMode'] = {'server': a.server, 'at': at}
     if a.usd is not None:
         r['usd'] = money_json(cents(a.usd))
     write_json(os.path.join(d, 'costs.json'), costs)
@@ -4062,8 +5234,52 @@ def default_base(root):
     return head.split('/', 1)[1] if head and '/' in head else 'main'
 
 
-def git_state(root, g, use_github=True):
-    """What git says about a piece of work's branch and folder, in plain fields the page turns into words."""
+FILE_KINDS = ('added', 'modified', 'deleted', 'renamed')
+# git's letters for how a file changed (diff --name-status): a copy is a new file, a type change a modified one.
+FILE_KIND = {'A': 'added', 'C': 'added', 'M': 'modified', 'T': 'modified', 'D': 'deleted', 'R': 'renamed'}
+
+
+def name_status(out):
+    """git diff --name-status -z, as {path: (kind, path it came from)}: a rename or copy names its old path, then its new.
+    A letter git may add later is left unnamed, never guessed."""
+    toks, kinds, i = out.split('\0'), {}, 0
+    while i < len(toks):
+        code = toks[i][:1]
+        if not code:
+            i += 1
+            continue
+        if code in 'RC' and i + 2 < len(toks):
+            kinds[toks[i + 2]] = (FILE_KIND[code], toks[i + 1] if code == 'R' else None)
+            i += 3
+        elif i + 1 < len(toks):
+            kinds[toks[i + 1]] = (FILE_KIND.get(code), None)
+            i += 2
+        else:
+            i += 1
+    return kinds
+
+
+def uncommitted(folder, own=None):
+    """How many uncommitted changes git sees in a work's folder, or None when git can't tell. The Supersteward folder
+    (its records change with every work command) and other worktrees nested in the checkout are left out: neither is
+    the work's own change. A Supersteward folder that is the checkout itself can't be told apart, so it still counts."""
+    top = git(['rev-parse', '--show-toplevel'], folder)
+    if not top:
+        return None
+    real = os.path.realpath(top)
+    listed = git(['worktree', 'list', '--porcelain'], top) or ''
+    skip = []
+    for path in [own] + [ln[len('worktree '):] for ln in listed.splitlines() if ln.startswith('worktree ')]:
+        rp = os.path.realpath(path) if path else None
+        if rp and rp.startswith(real + os.sep):
+            skip.append(':(exclude,literal)' + os.path.relpath(rp, real).replace(os.sep, '/'))
+    status = git(['status', '--porcelain', '--', '.', *skip], top)
+    return len([ln for ln in status.splitlines() if ln.strip()]) if status is not None else None
+
+
+def git_state(root, g, use_github=True, own=None):
+    """What git says about a piece of work's branch and folder, in plain fields the page turns into words.
+    own: the Supersteward folder, left out of the folder's uncommitted changes."""
     g = {k: v for k, v in (g or {}).items() if k in ('branch', 'worktree', 'base', 'pr', 'hadCommits', 'changes')}
     g['repo'], g['host'] = repo_name(root)
     base = g.get('base') or default_base(root)
@@ -4078,8 +5294,7 @@ def git_state(root, g, use_github=True):
             b = git(['rev-parse', '--abbrev-ref', 'HEAD'], full)
             if b and b != 'HEAD':
                 branch = b
-            status = git(['status', '--porcelain'], full)
-            g['dirty'] = len([ln for ln in (status or '').splitlines() if ln.strip()]) if status is not None else None
+            g['dirty'] = uncommitted(full, own)
         else:
             g['folder'] = 'gone'
     if not branch:
@@ -4111,7 +5326,8 @@ def git_state(root, g, use_github=True):
         if base_head and g['newCommits']:
             # NUL-separated, so renames keep their whole new path and odd file names arrive unquoted.
             toks = (git(['diff', '--numstat', '-z', '-M', f'{base_ref}...{branch}'], root) or '').split('\0')
-            gone = set((git(['diff', '--name-only', '-z', '-M', '--diff-filter=D', f'{base_ref}...{branch}'], root) or '').split('\0'))
+            kinds = name_status(git(['diff', '--name-status', '-z', '-M', f'{base_ref}...{branch}'], root) or '')
+            gone = {path for path, (kind, _) in kinds.items() if kind == 'deleted'}
             files, i = [], 0
             while i < len(toks):
                 parts = toks[i].split('\t')
@@ -4124,11 +5340,16 @@ def git_state(root, g, use_github=True):
                 else:
                     i += 1
                 if path:
+                    kind, was = kinds.get(path, (None, None))
                     files.append({'path': path, 'added': int(parts[0]) if parts[0].isdigit() else None,
-                                  'removed': int(parts[1]) if parts[1].isdigit() else None, **({'gone': True} if path in gone else {})})
+                                  'removed': int(parts[1]) if parts[1].isdigit() else None, **({'gone': True} if path in gone else {}),
+                                  **({'status': kind} if kind else {}), **({'from': was} if was else {})})
             if files:
                 g['changes'] = {'files': len(files), 'added': sum(f['added'] or 0 for f in files),
                                 'removed': sum(f['removed'] or 0 for f in files), 'list': files[:40]}
+                # How many of each kind, over every file (the list keeps the first 40); only when git named every one.
+                if all(f.get('status') for f in files):
+                    g['changes']['statuses'] = {k: sum(f['status'] == k for f in files) for k in FILE_KINDS}
     if use_github and g.get('host') == 'GitHub' and shutil.which('gh'):
         try:
             out = subprocess.run(['gh', 'pr', 'list', '--head', branch, '--state', 'all', '--limit', '1', '--json', 'number,state,url'],
@@ -4180,7 +5401,7 @@ def cmd_work(a):
         done = 0
         for x in items:
             if (not a.id or x.get('id') == a.id) and ((x.get('git') or {}).get('branch') or (x.get('git') or {}).get('worktree')):
-                x['git'] = git_state(root, x.get('git'), not a.no_github)
+                x['git'] = git_state(root, x.get('git'), not a.no_github, d)
                 done += 1
         if a.id and not done:
             die(f'no work called {a.id} with a branch or folder to read')
@@ -4194,8 +5415,12 @@ def cmd_work(a):
         if x is None:
             die(f'no work called {a.id}')
         items.remove(x)
+        freed = [i.get('id') for i in items if i.get('parent') == a.id]
+        for i in items:
+            if i.get('parent') == a.id:
+                del i['parent']
         write_json(os.path.join(d, 'work.json'), data)
-        print(f'Removed {a.id}.')
+        print(f'Removed {a.id}.' + (f' Its helpers stand on their own now: {", ".join(freed)}.' if freed else ''))
         return
     if a.action == 'add':
         if x is not None:
@@ -4207,6 +5432,16 @@ def cmd_work(a):
     elif x is None:
         die(f'no work called {a.id}; add it first: supersteward.py work {a.dir} add --id {a.id} --title "..."')
     status = a.status or x['status']
+    if a.parent:
+        if a.parent == a.id:
+            die('--parent is the piece of work that started this one, not itself. Nothing was changed.')
+        par = next((i for i in items if i.get('id') == a.parent), None)
+        if par is None:
+            die(f'no work called {a.parent} to sit under; log it first. Nothing was changed.')
+        if par.get('parent'):
+            die(f'{a.parent} is itself a helper of {par["parent"]}: give that as the parent, one level deep. Nothing was changed.')
+        if any(i.get('parent') == a.id for i in items):
+            die(f'{a.id} has helpers of its own, so it stays at the top. Nothing was changed.')
     if status == 'dropped' and not (a.reason or '').strip() and not (x.get('status') == 'dropped' and x.get('reason')):
         die('dropped work says why, in a few words: --reason "Too slow on older phones". Nothing was changed.')
     if a.reason is not None and status != 'dropped':
@@ -4234,6 +5469,10 @@ def cmd_work(a):
             x.pop('show', None)
     if a.title:
         x['title'] = a.title
+    if a.parent:
+        x['parent'] = a.parent
+    elif a.parent == '':
+        x.pop('parent', None)
     if status in ('done', 'dropped'):                # when it finished: kept through later edits, the page's "Finished".
         if a.action == 'add' or x.get('status') != status:  # Only a change of status is a finish: a record finished
             x['ended'] = now_iso()                    # before `ended` existed stays without it, never dated by an edit.
@@ -4329,6 +5568,52 @@ def cmd_work(a):
         x['findings'] = fd
     if a.reopened is not None:
         x['reopened'] = max(0, a.reopened)
+    # What it is doing now, only while it is in progress or being checked: a new phase starts its clock and drops the
+    # last one's step; once it stops (or the phase is given empty), nothing is said about now.
+    if a.phase and status not in NOW_STATUS:
+        die('--phase says what work in progress or being checked is doing now: give it with --status working or review. '
+            'Nothing was changed.')
+    # A step belongs to the phase it will stand under (an empty --phase takes the phase off), and keeps the rule the
+    # build keeps: refused here, so a record the build would stop on is never written.
+    if a.step is not None and a.step.strip() and not (a.phase if a.phase is not None else x.get('phase')):
+        die('--step is the step of a phase: give it with --phase. Nothing was changed.')
+    if a.step is not None and a.step.strip():
+        p = Problems()
+        check_now({'step': a.step.strip()}, f'work "{a.id}"', p)
+        if p.errors:
+            die('; '.join(p.errors) + '. Nothing was changed.')
+    if a.phase is not None and a.phase != x.get('phase'):
+        for k in ('phase', 'step', 'since'):
+            x.pop(k, None)
+        if a.phase:
+            x['phase'], x['since'] = a.phase, now_iso()
+    if a.step is not None:
+        if a.step.strip():
+            x['step'] = a.step.strip()
+        else:
+            x.pop('step', None)
+    if status not in NOW_STATUS:
+        for k in ('phase', 'step', 'since'):
+            x.pop(k, None)
+    # How far it has got, from real counts only: what is counted, how many there are, how many are done (and failed).
+    if a.clear_progress:
+        x.pop('progress', None)
+    given = {k: getattr(a, 'progress_' + k) for k in ('done', 'total', 'of', 'failed')}
+    if any(v is not None for v in given.values()):
+        pr = dict(x.get('progress') or {})
+        if not pr and (given['total'] is None or given['done'] is None):
+            die('progress counts something real: give --progress-done with --progress-total and --progress-of ("films", '
+                '"steps"). Nothing was changed.')
+        if not pr and not (given['of'] or '').strip():
+            die('progress says what it counts: add --progress-of ("films", "steps"). Nothing was changed.')
+        pr.update({k: (v.strip() if isinstance(v, str) else v) for k, v in given.items() if v is not None})
+        if pr.get('failed') == 0:
+            pr.pop('failed')
+        p = Problems()
+        check_now({'progress': pr}, f'work "{a.id}"', p)
+        if p.errors:
+            die('; '.join(p.errors) + '. Nothing was changed.')
+        x['progress'] = pr
     if a.clear_code:
         x.pop('code', None)
     if a.code:
@@ -4354,7 +5639,30 @@ def cmd_work(a):
     if g:
         if not root and g.get('worktree') and os.path.isabs(g['worktree']):
             g['worktree'] = os.path.basename(os.path.normpath(g['worktree']))    # no repository to be relative to
-        x['git'] = git_state(root, g, not a.no_github) if root and (g.get('branch') or g.get('worktree')) else g
+        x['git'] = git_state(root, g, not a.no_github, d) if root and (g.get('branch') or g.get('worktree')) else g
+    if ck is not None and str(ck.get('rev', '')).upper() == 'HEAD':
+        # The run is tied to the commit checked out in the work's folder, read in this same command, and only when that is
+        # the branch's latest commit. With no commit, no folder to read, a folder at another commit, or uncommitted edits
+        # in it (the run covered more than the commit), HEAD would be a guess: refused.
+        gg = x.get('git') or {}
+        if not gg.get('head'):
+            die('--checks-rev HEAD needs a branch with a commit to tie the run to (--branch or --worktree, in a git '
+                'repository); otherwise name the revision in words. Nothing was changed.')
+        if gg.get('folder') != 'here':
+            die('--checks-rev HEAD needs the folder the run happened in (--worktree, "." for the main checkout), to read the '
+                'commit it was at; otherwise name the revision. Nothing was changed.')
+        at = git(['rev-parse', '--verify', '--quiet', 'HEAD'], os.path.join(root, gg['worktree']))
+        if at != gg['head']:
+            die(f'--checks-rev HEAD: the folder is at {(at or "no commit")[:7]}, not the branch {gg.get("branch")}\'s latest commit '
+                f'{gg["head"][:7]}. Name the commit the run was at instead. Nothing was changed.')
+        if gg.get('dirty') is None:
+            die('--checks-rev HEAD: git can\'t tell whether the folder has uncommitted changes (git status failed there), '
+                'so the run may have covered more than its latest commit. Name the revision in words. Nothing was changed.')
+        if gg.get('dirty'):
+            die(f'--checks-rev HEAD: the folder has {gg["dirty"]} uncommitted change{"s" if gg["dirty"] != 1 else ""}, so the run covered more than '
+                'its latest commit. Commit first, or name the revision in words. Nothing was changed.')
+        ck['rev'] = gg['head']
+        x['checks'] = ck
     x['updated'] = now_iso()
     write_json(os.path.join(d, 'work.json'), data)
     gg = x.get('git') or {}
@@ -4373,14 +5681,22 @@ def cmd_sync(a):
     rnd = {'id': round_id(raw), 'title': str(raw.get('title') or raw.get('round') or round_id(raw))}     # half-written cards don't matter here
     costs, work = load_costs(d, p), load_work(d, p)
     p.stop_if_any('CANNOT SYNC')               # the work's warnings show here too, as in build
+    read_saved(os.path.join(d, 'rounds', f'{rnd["id"]}-answered.json'))     # damaged: stop before anything is written
+    started = cost_auto_start(d, rnd, costs)
+    if started:
+        print(started)
+    cost_auto_transcripts(d, costs)
     cards = raw.get('cards', raw.get('items'))
     rnd['cards'] = cards
     ids = {str(c.get('id')) for c in cards if isinstance(c, dict) and c.get('id')} if isinstance(cards, list) else set()
     shows, waiting = shown_there(d, work)
     rec = progress_data(d, cfg, rnd, costs, work, ids, shows=shows)
+    pane = pane_record(d, rnd, cards if isinstance(cards, list) else [], rec)
     check_leaks(d, rec, cfg, p, secret_values(a.secrets) if a.secrets else None)
+    check_leaks(d, pane, cfg, p, secret_values(a.secrets) if a.secrets else None)
+    refuse_not_finite(rec, 'the record', p)
     p.stop_if_any('CANNOT SYNC')
-    _, _, counts, old = answer_marks(d, rnd['id'], ids)
+    _, _, counts, old, _ = answer_marks(d, rnd['id'], ids)
     write_round_index(d, costs)
     if old:
         print(f'warning: rounds/{rnd["id"]}-answered.json is from an earlier Supersteward, so nothing shows as sent or settled from it; '
@@ -4388,6 +5704,7 @@ def cmd_sync(a):
     os.makedirs(os.path.join(d, 'out'), exist_ok=True)
     path = os.path.join(d, 'out', 'progress.json')
     write_json(path, rec)
+    write_json(os.path.join(d, 'out', 'pane.json'), pane)       # what the optional read-only pane draws
     size = len(json.dumps(rec, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))      # as the db holds it
     n_sent, n_chat = counts['sent'], counts['chat']
     print(f'Wrote {show(path)} ({size // 1024 + 1} KB): {len(rec["work"])} pieces of work, {len(rec["rounds"])} rounds'
@@ -4407,7 +5724,7 @@ def cmd_sync(a):
 def cmd_doctor(a):
     """What this computer has, in plain words, and what to install for anything missing."""
     mac, linux = sys.platform == 'darwin', sys.platform.startswith('linux')
-    install = {'ffmpeg': 'brew install ffmpeg' if mac else 'sudo apt install ffmpeg' if linux else 'winget install ffmpeg',
+    install = {'ffmpeg': install_ffmpeg(),
                'node': 'brew install node' if mac else 'sudo apt install nodejs npm' if linux else 'winget install OpenJS.NodeJS',
                'git': 'xcode-select --install' if mac else 'sudo apt install git' if linux else 'winget install Git.Git',
                'gh': 'brew install gh, then gh auth login' if mac else 'see https://cli.github.com, then gh auth login'}
@@ -4572,6 +5889,153 @@ def cmd_compare(a):
     print(f'{show(a.out)}  {info["w"]}×{info["h"]}, {info["duration"]:.1f} s, {size_text(a.out)}')
 
 
+# A contact sheet: each of a card’s films as a row of frames, on a mid grey that sets off both light and dark screens,
+# and nothing else: no titles, labels or times, so a fresh look sees only what the films show. Frames are picked by the
+# times they are shown at, read from the decoded film, not by their place in its index: a screen recording's rate
+# varies, and a film trimmed without re-encoding keeps frames in its index that are never shown.
+SHEET_GAP, SHEET_BG = 8, '0x8E8E93'
+SHOWN = re.compile(r'\[showinfo@row([0-9]+) @ [^\]]*\] n: *[0-9]+ ')
+
+
+def film_times(path):
+    """The times, in seconds, of the frames a film shows, in the order they are decoded."""
+    out = json.loads(run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+                          'frame=best_effort_timestamp_time', '-of', 'json', path]))
+    times = []
+    for i, f in enumerate(out.get('frames') or []):
+        try:
+            times.append(float(f['best_effort_timestamp_time']))
+        except (KeyError, TypeError, ValueError):
+            raise RuntimeError(f'ffprobe gave no time for frame {i + 1}')
+    return times
+
+
+def sheet_picks(times, frames, start=None, end=None):
+    """The frames on screen at `frames` moments spread evenly from the film's first frame to its last (or from start to
+    end, in seconds from its first frame): their places in decoding order, one for each moment, so a frame held on
+    screen across several moments is picked for each of them; and the moments' first second, last and spacing."""
+    t = [x - times[0] for x in times]
+    lo = min(max(start or 0.0, 0.0), t[-1])
+    hi = min(end, t[-1]) if end is not None else t[-1]
+    hi = max(hi, lo)
+    step = (hi - lo) / (frames - 1)
+    picks = [max(0, bisect.bisect_right(t, lo + k * step + 1e-6) - 1) for k in range(frames)]
+    return picks, (lo, hi, step)
+
+
+def sheet_rows(films, frames, width, start=None, end=None):
+    """The filter that lays each film (its frame times) out as one row of frames, a tile for each moment, and what each
+    row holds: (filter, [(tiles, first and last second, spacing, different frames)]). `select` passes a frame once, so
+    each different frame is picked once, the row is split into a branch per tile that takes its frame, and `concat`
+    puts the tiles in order; the showinfo after it counts the tiles that reach the row."""
+    rows, said = [], []
+    for i, times in enumerate(films):
+        picks, (lo, hi, step) = sheet_picks(times, frames, start, end)
+        once = sorted(set(picks))
+        rows.append(f"[{i}:v]select='{'+'.join(f'eq(n,{k})' for k in once)}',scale={width}:-2,setsar=1,split={frames}"
+                    + ''.join(f'[c{i}_{j}]' for j in range(frames)))
+        rows += [f"[c{i}_{j}]select='eq(n,{once.index(k)})'[p{i}_{j}]" for j, k in enumerate(picks)]
+        rows.append(''.join(f'[p{i}_{j}]' for j in range(frames))
+                    + f'concat=n={frames}:v=1:a=0,showinfo@row{i},tile={frames}x1:padding={SHEET_GAP}:color={SHEET_BG}[t{i}]')
+        said.append((frames, lo, hi, step, len(once)))
+    for i in range(len(films)):
+        below = SHEET_GAP if i < len(films) - 1 else 0
+        rows.append(f'[t{i}]pad=iw:ih+{below}:0:0:color={SHEET_BG}[r{i}]')
+    stack = ''.join(f'[r{i}]' for i in range(len(films)))
+    stack += f'vstack=inputs={len(films)},' if len(films) > 1 else 'null,'
+    rows.append(stack + f'pad=iw+{2 * SHEET_GAP}:ih+{2 * SHEET_GAP}:{SHEET_GAP}:{SHEET_GAP}:color={SHEET_BG}')
+    return ';'.join(rows), said
+
+
+def make_sheet(paths, graph, out):
+    """Runs the sheet's filter; how many frames reached each row, in the films' order (its showinfo says each one)."""
+    res = subprocess.run(['ffmpeg', '-y', '-hide_banner', '-nostats', '-loglevel', 'info'] + [x for p in paths for x in ('-i', p)]
+                         + ['-filter_complex', graph, '-frames:v', '1', out], capture_output=True, text=True)
+    if res.returncode:
+        lines = [x for x in (res.stderr or '').strip().splitlines() if x.strip()]
+        raise RuntimeError(lines[-1] if lines else 'ffmpeg failed')
+    shown = {}
+    for m in SHOWN.finditer(res.stderr or ''):
+        shown[int(m.group(1))] = shown.get(int(m.group(1)), 0) + 1
+    return [shown.get(i, 0) for i in range(len(paths))]
+
+
+def cmd_sheets(a):
+    """A contact sheet for each card with films: every film of the card a row of frames from its whole length, for a
+    fresh look at the frames alone before the card says Verified (references/cards.md)."""
+    need_tools('ffmpeg', 'ffprobe')
+    d = os.path.abspath(a.dir)
+    if not os.path.isdir(d):
+        die(f'{d} is not a folder; start one with: supersteward.py init {d}')
+    if not 2 <= a.frames <= 40:
+        die('--frames must be between 2 and 40')
+    if not 40 <= a.width <= 800:
+        die('--width must be between 40 and 800 pixels')
+    if (a.start is not None and a.start < 0) or (a.end is not None and a.end <= (a.start or 0)):
+        die('--from must be 0 or more, and --to after it')
+    r = read_json(os.path.join(d, 'round.json'), 'round.json')
+    cards = r if isinstance(r, list) else (r.get('cards', r.get('items')) if isinstance(r, dict) else None)
+    if not isinstance(cards, list):
+        die('round.json needs "cards": a list of cards (see references/cards.md)')
+    wanted, films, problems = list(dict.fromkeys(a.card or [])), {}, []
+    known = {str(c.get('id') or '') for c in cards if isinstance(c, dict)}
+    for cid in wanted:
+        if cid not in known:
+            problems.append(f'round.json has no card "{cid}"')
+    for c in cards:
+        if not isinstance(c, dict) or (wanted and str(c.get('id') or '') not in wanted):
+            continue
+        cid = str(c.get('id') or '')
+        srcs = [o.get('media') for o in c.get('options') or [] if isinstance(o, dict)
+                and os.path.splitext(str(o.get('media') or ''))[1].lower() in VIDEO_EXT]
+        if not srcs:
+            if wanted:
+                problems.append(f'card "{cid}" has no film: a sheet is made of a card’s films')
+            continue
+        if not ID.match(cid):
+            problems.append(f'card "{cid}" needs an "id" of letters, digits, - and _ (at most 64)')
+            continue
+        for src in srcs:
+            path = inside(d, src)
+            if not path or not os.path.isfile(path):
+                problems.append(f'card "{cid}": {src} does not exist' if path else f'card "{cid}": "{src}" must be a relative path inside the Supersteward folder')
+        films[cid] = srcs
+    if problems:
+        die('no sheets made:\n  - ' + '\n  - '.join(problems))
+    out_dir = os.path.join(d, 'out', 'sheets')
+    if not wanted and os.path.isdir(out_dir):    # the sheets of the round as it is now, none of a card it no longer has
+        for name in os.listdir(out_dir):
+            if name.endswith('.png') and name[:-4] not in films:
+                os.remove(os.path.join(out_dir, name))
+    if not films:
+        print('No card in this round has a film, so there is no sheet to make.')
+        return
+    os.makedirs(out_dir, exist_ok=True)
+    for cid, srcs in films.items():
+        out = os.path.join(out_dir, cid + '.png')
+        paths = [inside(d, src) for src in srcs]
+        try:
+            times = [film_times(p) for p in paths]
+            empty = [src for src, t in zip(srcs, times) if not t]
+            if empty:
+                die(f'card "{cid}": ffprobe found no frames in {", ".join(empty)}')
+            graph, said = sheet_rows(times, a.frames, a.width, a.start, a.end)
+            got = make_sheet(paths, graph, out)
+        except RuntimeError as e:
+            if os.path.isfile(out):       # an older sheet would look like this one
+                os.remove(out)
+            die(f'card "{cid}": {e}')
+        short = [f'{src}: {g} of {k} frames' for src, g, (k, *_) in zip(srcs, got, said) if g != k]
+        if short:                   # a row with empty tiles is never handed over as if it were whole
+            os.remove(out)
+            die(f'card "{cid}": no sheet made, ffmpeg gave fewer frames than were picked:\n  - ' + '\n  - '.join(short))
+        print(f'{show(out)}  {len(srcs)} film{"s" if len(srcs) != 1 else ""}, a row each, top to bottom:')
+        for src, (k, first, last, step, different) in zip(srcs, said):
+            held = f'; {different} different, a frame repeats while the film holds it on screen' if different < k else ''
+            print(f'  {src}: {k} frames, {first:.2f} s to {last:.2f} s, every {step:.2f} s{held}')
+    print('\nHand a sheet, and nothing else, to a fresh look before its film says Verified (references/cards.md).')
+
+
 # ---------------------------------------------------------------- init and example
 
 def copy_files(src_dir, dest, names):
@@ -4720,10 +6184,21 @@ def main(argv=None):
     s.add_argument('--gap-color', default='#F5F5F7')
     s.add_argument('--crf', type=int, default=21)
     s.set_defaults(fn=cmd_compare)
+    s = sub.add_parser('sheets', help='a contact sheet of every film card, for a fresh look at its frames alone')
+    s.add_argument('dir')
+    s.add_argument('--card', action='append', help='only this card (again for more)')
+    s.add_argument('--frames', type=int, default=10, help='frames in a film\'s row, its first to its last (default 10)')
+    s.add_argument('--width', type=int, default=240, help='width of each frame in pixels (default 240)')
+    s.add_argument('--from', dest='start', type=float, help='first second to take frames from (default: the film\'s start)')
+    s.add_argument('--to', dest='end', type=float, help='last second to take frames from (default: the film\'s end)')
+    s.set_defaults(fn=cmd_sheets)
     s = sub.add_parser('build', help='check the round and build the page')
     s.add_argument('dir')
     s.add_argument('--secrets', help='a NAME=value file (.env): stop if any of its values would be on the page; they are never printed or kept')
-    s.set_defaults(fn=lambda a: build(a.dir, secrets=a.secrets))
+    s.add_argument('--fresh-into', help=argparse.SUPPRESS)       # the second build's own folder (fresh_build)
+    s.add_argument('--fresh-at', help=argparse.SUPPRESS)         # and the first build's clock
+    s.set_defaults(fn=lambda a: build(a.dir, secrets=a.secrets, into=a.fresh_into,
+                                      at=dt.datetime.fromisoformat(a.fresh_at) if a.fresh_at else None))
     s = sub.add_parser('published', help='after a successful publish: remember what the artifact holds')
     s.add_argument('dir')
     s.add_argument('--slug')
@@ -4745,10 +6220,17 @@ def main(argv=None):
     s.add_argument('--summary', help='a JSON file {"<card id>": "what they decided"}')
     s.add_argument('--status', choices=('open', 'replied', 'resolved'),
                    help='replied or resolved: you replied to (or resolved) the send named by --send or --thread, so the answers it '
-                        'holds show as Settled on the page after the next sync (never Decide later); open: take that mark back')
+                        'holds show as Claude replied on the page after the next sync (never Decide later); open: take that mark back')
     s.add_argument('--note', default='', help='anything still open, in a few words')
     s.add_argument('--no-cost', action='store_true', help='leave costs.json alone')
     s.set_defaults(fn=cmd_answered)
+    s = sub.add_parser('ran', help='record whether what an answer set going ran (the page shows it beside the answer)')
+    s.add_argument('dir')
+    s.add_argument('--card', required=True, help='the card whose action you ran')
+    g = s.add_mutually_exclusive_group()
+    g.add_argument('--failed', metavar='WHY', help='it did not run: why, in one plain line')
+    g.add_argument('--open', action='store_true', help='take the mark back: not run yet')
+    s.set_defaults(fn=cmd_ran)
     s = sub.add_parser('lessons', help='record why a round went as it did, apart from the reviewer’s words')
     s.add_argument('dir')
     s.add_argument('--round', help='round id (default: the one in round.json)')
@@ -4761,21 +6243,22 @@ def main(argv=None):
     s.set_defaults(fn=cmd_lessons)
     s = sub.add_parser('cost', help='log a round’s time and cost')
     s.add_argument('dir')
-    s.add_argument('action', choices=('start', 'agent', 'transcript', 'published', 'answered', 'usage', 'break', 'note', 'show'))
+    s.add_argument('action', choices=('start', 'agent', 'transcript', 'published', 'answered', 'usage', 'break', 'note', 'auto-mode', 'show'))
     s.add_argument('--round', help='round id (default: the round in round.json, or the last one logged)')
     s.add_argument('--title', help='round title, at start')
-    s.add_argument('--usage', type=float, help='weekly limit used, in percent (from get_usage or /usage)')
+    s.add_argument('--usage', type=figure_arg(float, share), help='weekly limit used, in percent (from get_usage or /usage)')
     s.add_argument('--resets', help='with usage: when the weekly limit resets (ISO time)')
     s.add_argument('--name', help='agent name')
     s.add_argument('--id', help='the agent\'s own id: logging it again updates its entry instead of adding one')
-    s.add_argument('--tokens', type=int, help='agent tokens, from its task notification (its last request, not the whole run); leave out what you can\'t read')
+    s.add_argument('--tokens', type=figure_arg(int), help='agent tokens, from its task notification (its last request, not the whole run); leave out what you can\'t read')
     s.add_argument('--source', choices=SOURCES, help='where the tokens were read (default: notification)')
     s.add_argument('--file', action='append', help='with transcript: a Claude Code transcript (.jsonl) or a folder of them; repeat for more')
-    s.add_argument('--minutes', type=float, help='agent minutes, from its task notification')
+    s.add_argument('--minutes', type=figure_arg(float), help='agent minutes, from its task notification')
     s.add_argument('--model', help='agent model, e.g. "Opus 5.5"')
     s.add_argument('--effort', help='agent effort: low, medium, high, xhigh or max')
     s.add_argument('--usd', type=money_arg, help='money spent on the round, where you know it (an exact decimal amount)')
     s.add_argument('--text', help='a note on the round; with break, why the usual starts again')
+    s.add_argument('--server', choices=AUTO_MODE, help='with auto-mode: the Auto mode server row of /status (off: the session isn\'t in auto mode)')
     s.add_argument('--at', help='an ISO time instead of now')
     s.set_defaults(fn=cmd_cost)
     s = sub.add_parser('work', help='log who is working on what, where, and its git state')
@@ -4790,9 +6273,9 @@ def main(argv=None):
     s.add_argument('--agent', help='the agent type, e.g. general-purpose or reviewer')
     s.add_argument('--model', help='model, e.g. claude-opus-5-5 or "Opus 5.5"')
     s.add_argument('--effort', choices=EFFORTS, help='reasoning effort')
-    s.add_argument('--context', type=float, help='how full its context window is, in percent (get_usage)')
-    s.add_argument('--tokens', type=int, help='tokens so far (from its task notification)')
-    s.add_argument('--minutes', type=float, help='minutes so far')
+    s.add_argument('--context', type=figure_arg(float, share), help='how full its context window is, in percent (get_usage)')
+    s.add_argument('--tokens', type=figure_arg(int), help='tokens so far (from its task notification)')
+    s.add_argument('--minutes', type=figure_arg(float), help='minutes so far')
     s.add_argument('--branch', help='its git branch')
     s.add_argument('--worktree', help='its folder (a git worktree): relative to the repository, or absolute; stored relative')
     s.add_argument('--base', help='the branch it merges into (default: the repository’s default branch)')
@@ -4807,7 +6290,7 @@ def main(argv=None):
     s.add_argument('--checks-passed', type=int, help='of those, how many passed')
     s.add_argument('--checks-what', help='what ran, in plain words (e.g. "Unit tests for the merge")')
     s.add_argument('--checks-where', help='where it ran (e.g. "iPhone 17 Simulator", "Chromium at phone width")')
-    s.add_argument('--checks-rev', help='the revision the run covered (a commit)')
+    s.add_argument('--checks-rev', help='the revision the run covered: a commit, or HEAD for the commit in the work'"'"'s folder (--worktree), refused unless it is the branch'"'"'s latest and the folder is clean')
     s.add_argument('--checks-at', help='when it ran, as an ISO time (default: now, with a new --checks-run)')
     s.add_argument('--checks-skipped', help='what the run didn’t cover (e.g. "a real phone", "Dark mode")')
     s.add_argument('--checks-url', help='an https:// link to the run’s evidence')
@@ -4816,6 +6299,15 @@ def main(argv=None):
     s.add_argument('--found', type=int, help='review findings found')
     s.add_argument('--fixed', type=int, help='review findings fixed')
     s.add_argument('--reopened', type=int, help='times it came back after the reviewer approved it')
+    s.add_argument('--phase', choices=WORK_PHASES + ('',), help='what it is doing now, while working or being checked: '
+                   'reading, planning, editing, building, checking (Running checks) or reviewing; an empty value takes it off')
+    s.add_argument('--step', help='the step it is on now: a file, a command (in `backticks`) or a few words; empty takes it off')
+    s.add_argument('--progress-done', type=int, help='how many are done, from a real count (with --progress-total and --progress-of)')
+    s.add_argument('--progress-total', type=int, help='how many there are in all')
+    s.add_argument('--progress-of', help='what is counted, in a few words: "films", "steps"')
+    s.add_argument('--progress-failed', type=int, help='how many of them failed')
+    s.add_argument('--clear-progress', action='store_true', help='take the progress off')
+    s.add_argument('--parent', help='the id of the piece of work that started this one (a helper sits under it); empty takes it off')
     s.add_argument('--code', action='append', help='a place in the code, path:line (relative to the repository); repeat for more')
     s.add_argument('--clear-code', action='store_true', help='drop its code links before adding --code ones')
     s.add_argument('--no-github', action='store_true', help='don’t ask GitHub about pull requests')
@@ -4824,6 +6316,12 @@ def main(argv=None):
     s.add_argument('dir')
     s.add_argument('--secrets', help='a NAME=value file (.env): stop if any of its values would be on the page; they are never printed or kept')
     s.set_defaults(fn=cmd_sync)
+    # An option is taken only by its whole name: argparse would read --fi as --file, so a step allowed by its prefix
+    # (an eval's permission rule, say) could be given a file under a name nothing checks for.
+    ap.allow_abbrev = False
+    for x in ap._actions:
+        for sp in (getattr(x, 'choices', None) or {}).values() if isinstance(getattr(x, 'choices', None), dict) else ():
+            sp.allow_abbrev = False
     a = ap.parse_args(argv)
     a.fn(a)
 

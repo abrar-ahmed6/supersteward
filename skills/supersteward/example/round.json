@@ -1,7 +1,11 @@
 {
  "id": "r4",
  "title": "Round 4",
- "subtitle": "Example review. All films and pictures are mock-ups.",
+ "update": {
+  "done": "Mock-up films and stills of the list.",
+  "needs": "Five picks, entrance to ship date.",
+  "next": "Film your picks on a phone build."
+ },
  "cards": [
   {
    "id": "enter",

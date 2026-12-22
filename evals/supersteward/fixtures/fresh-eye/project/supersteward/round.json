@@ -1,0 +1,22 @@
+{
+ "id": "r1",
+ "title": "Round 1",
+ "subtitle": "Which entrance?",
+ "cards": [
+  {
+   "id": "enter",
+   "kind": "motion",
+   "mode": "one",
+   "title": "How a new card arrives in the list",
+   "line": "Two ways in, each under half a second. Open one and use ¼× to see the easing.",
+   "options": [
+    {"id": "fade", "label": "Fades and rises", "media": "media/enter-fade.mp4"},
+    {"id": "slide", "label": "Slides up", "media": "media/enter-slide.mp4"}
+   ],
+   "pick": "fade",
+   "why": "It is the calmest, and your eye stays where the card lands.",
+   "evidence": {"state": "unverified", "how": "Not checked yet"},
+   "work": "list-films"
+  }
+ ]
+}
