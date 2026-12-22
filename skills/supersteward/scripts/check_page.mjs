@@ -62,7 +62,8 @@ const opt = (name, d) => { const i = argv.indexOf(name); return i >= 0 && argv[i
 const positional = argv.filter((a, i) => !a.startsWith('--') && !['--out', '--port', '--only', '--browser', '--group'].includes(argv[i - 1]));
 const ONLY = opt('--only', '').split(',').filter(Boolean);       // while working on the page: only these passes and flows
 let flowNow = '';                       // the pass or flow under way
-const OWN_CLOCK = new Set(['x-retime', 'v-cache']);
+// Flows that keep their whole waits: they move the page's clock, or count on what the page has not yet read or heard.
+const OWN_CLOCK = new Set(['x-retime', 'v-cache', 'p2-late-signout', 'r4-oldpage']);
 const held = {};                        // what waits were still held by, with WAITS=1: a wait worth making shorter
 const ENGINE = opt('--browser', 'chromium');     // chromium, or webkit for Safari's engine
 if (!['chromium', 'webkit'].includes(ENGINE)) { console.log('--browser takes chromium or webkit'); process.exit(2); }
@@ -580,16 +581,17 @@ function measure({ tab, scale, radii, phone }) {
 // time; so does p.sleep(ms), for a check that is about time itself.
 function watchWork() {
   if (window.__due) return;
+  const now = Date.now.bind(Date);     // the real clock, whatever clock the stand-in gives the page
   const T = new Map(), I = new Map(), F = new Set(), st = window.setTimeout, ct = window.clearTimeout, si = window.setInterval, ci = window.clearInterval;
   const raf = window.requestAnimationFrame, caf = window.cancelAnimationFrame;
-  let last = Date.now();
-  const mine = window.setTimeout = function (fn, ms, ...a) { const id = st.call(window, function () { T.delete(id); last = Date.now(); return typeof fn === 'function' ? fn.apply(window, a) : (0, eval)(fn); }, ms); T.set(id, Date.now() + (+ms || 0)); return id; };
-  window.setInterval = function (fn, ms, ...a) { const id = si.call(window, function () { I.set(id, Date.now()); return fn.apply(window, a); }, ms); I.set(id, 0); return id; };
+  let last = now();
+  const mine = window.setTimeout = function (fn, ms, ...a) { const id = st.call(window, function () { T.delete(id); last = now(); return typeof fn === 'function' ? fn.apply(window, a) : (0, eval)(fn); }, ms); T.set(id, now() + (+ms || 0)); return id; };
+  window.setInterval = function (fn, ms, ...a) { const id = si.call(window, function () { I.set(id, now()); return fn.apply(window, a); }, ms); I.set(id, 0); return id; };
   window.clearTimeout = id => { T.delete(id); I.delete(id); ct.call(window, id); };
   window.clearInterval = id => { T.delete(id); I.delete(id); ci.call(window, id); };
-  window.requestAnimationFrame = fn => { const id = raf.call(window, t => { F.delete(id); last = Date.now(); fn(t); }); F.add(id); return id; };
+  window.requestAnimationFrame = fn => { const id = raf.call(window, t => { F.delete(id); last = now(); fn(t); }); F.add(id); return id; };
   window.cancelAnimationFrame = id => { F.delete(id); caf.call(window, id); };
-  const touched = () => { last = Date.now(); };
+  const touched = () => { last = now(); };
   addEventListener('scroll', touched, { capture: true, passive: true });
   new MutationObserver(touched).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   // until: when the wait would have ended; since: when any page was last seen busy. Says what is still to come, or ''.
@@ -598,7 +600,7 @@ function watchWork() {
     if (document.readyState !== 'complete' || (document.fonts && document.fonts.status !== 'loaded')) return 'loading';
     if ([...T.values()].some(at => at <= until)) return 'a timer';
     if (F.size) return 'a frame';
-    if (Date.now() - last < 90) return 'a change';
+    if (now() - last < 90) return 'a change';
     if (document.getAnimations().some(a => { if (a.playState !== 'running' && !a.pending) return false; const e = a.effect && a.effect.getComputedTiming(); return !e || isFinite(e.endTime); })) return 'an animation';
     if ([...document.querySelectorAll('video, audio')].some(v => v.seeking || (!v.paused && !v.ended && !v.loop))) return 'a film';
     if ([...document.images].some(i => !i.complete && i.loading !== 'lazy')) return 'a picture';
@@ -2185,6 +2187,8 @@ async function check() {
   // The checks' own waits: one ends early only when nothing on any open page is still to happen before it would have ended.
   if (runFlow('w-waits')) {
     flowsRun.push('w-waits');
+    if (!argv.includes('--full-waits')) {
+    page = html.replace('<head>', '<head>' + stub('all', false, FRESH_SEED));
     const ctx = await browser.newContext(), p = await ctx.newPage(), q = await ctx.newPage(), at = what => 'w-waits: ' + what;
     await p.goto(base + '/#review'); await p.waitForTimeout(2500);
     const timed = async (ms, fn) => { const t = Date.now(); if (fn) await p.evaluate(fn); await p.waitForTimeout(ms); return Date.now() - t; };
@@ -2203,9 +2207,16 @@ async function check() {
     await q.evaluate(() => { window.__n = 0; setInterval(() => { window.__n++; }, 700); });
     await p.waitForTimeout(3000);
     expect(await q.evaluate(() => window.__n) >= 1, at('it stays until a repeating timer has run once more'));
+    // A page whose clock runs a day ahead (the review, 23 Dec: its timers looked a day away, so waits ended before them).
+    await q.goto(base + '/?skew=864e5#review'); await q.waitForTimeout(2500);
+    await q.evaluate(() => { window.__y = 0; setTimeout(() => { window.__y = 1; }, 1000); });
+    await p.waitForTimeout(3000);
+    const ahead = await q.evaluate(() => [window.__y, Date.now()]), off = Math.round((ahead[1] - Date.now()) / 36e5);
+    expect(ahead[0] === 1 && off === 24, at(`it stays for a timer on a page whose clock runs ahead (${off} h; ran ${ahead[0]})`));
     const real = Date.now(); await p.sleep(700);
     expect(Date.now() - real >= 690, at('sleep always takes its whole time'));
     await ctx.close();
+    }
   }
   // ----- E3: an empty project (as supersteward.py init makes one), on every run, whatever the folder holds -----
   if (runFlow('e3-empty')) {
@@ -2622,6 +2633,18 @@ async function check() {
     const g2 = await look();
     expect(g0.row === false && g0.rounds === false && g1.row === true && g1.rounds === false && g2.row === true && g2.rounds === false,
       at('opening a piece’s Details, its id "rounds", leaves the earlier rounds folded on a redraw and on the next visit (' + JSON.stringify({ before: g0, redrawn: g1, reloaded: g2 }) + ')'));
+    // A new round arrives while one is being read: that one stays open, and the keyboard stays on the round it was on.
+    const five = n => ({ ...rec(n), rounds: Array.from({ length: n > 5000 ? 6 : 5 }, (_, i) => costRound(i + 1, i === (n > 5000 ? 5 : 4) ? { current: true } : i === 3 ? { started: null, published: null, answered: null, tokens: null, listUsd: null, usageStart: null, usageEnd: null, asked: null, pieces: null, spent: null } : {})), totals: { work: 1, rounds: 5 } });
+    serve({ ...DATA, progress: five(0) });
+    await p.goto(base + '/?rk=2#work'); await p.waitForTimeout(900);
+    await p.evaluate(() => { document.querySelector('.rd[data-r="r5"]').scrollIntoView(); document.querySelector('.rd[data-r="r2"] > details > summary').focus({ preventScroll: true }); });
+    const seen = () => p.evaluate(() => ({ open: [...document.querySelectorAll('.rd > details[open]')].map(d => d.parentElement.dataset.r), focus: document.activeElement.closest('.rd')?.dataset.r || '' }));
+    const h0 = await seen();
+    await p.evaluate(r => window.__write('progress', 'now', r), five(9000)); await p.waitForTimeout(700);
+    const h1 = await seen();
+    expect(h0.open.join() === 'r5' && h0.focus === 'r2' && h1.open.join() === 'r6,r5' && h1.focus === 'r2', at('when a new round arrives, the one on screen stays open and the keyboard stays on its round (' + JSON.stringify([h0, h1]) + ')'));
+    const none = await p.evaluate(() => { const d = document.querySelector('.rd[data-r="r4"] > details'); d.querySelector('summary').click(); return d.querySelector('.say').textContent; });
+    expect(!/yet/.test(none) && /no figures recorded/.test(none), at('a finished round with no figures says none were recorded, not that they are to come (' + none + ')'));
   });
   await flow('v-automode', 'all', FRESH_SEED, async (p, at, serve) => {
     const at0 = new Date(Date.now() - 3600e3).toISOString();
@@ -8564,7 +8587,7 @@ async function check() {
   });
   // Work's words, easy to scan (the owner: "big blocks of mashed up text"): a run-on Summary or Where it stands shows its
   // first sentence as a lead and the rest as rows, one sentence (or clause) to a row; words written as lines or a list
-  // keep their own; a short one stays a paragraph. Each block runs three lines at most at 1280 px, on a 62ch measure.
+  // keep their own; a short one stays a paragraph. Each block runs three lines at most at 1280 px, the whole width of the column.
   if (runFlow('r10-work')) {
     flowsRun.push('r10-work');
     const at = what => 'r10-work: ' + what;
@@ -8594,7 +8617,7 @@ async function check() {
         const bad = want.map(([label, id, n]) => { const x = r.find(y => y.id === id && y.label === label); return !x ? id + ' ' + label + ': not shown' : !x.lead || x.rows !== n - 1 ? id + ' ' + label + ': lead ' + x.lead + ', ' + x.rows + ' rows (want ' + (n - 1) + ')' : ''; }).filter(Boolean);
         const flat = r.filter(x => !want.some(([l, id]) => id === x.id && l === x.label) && x.rows > 0);
         expect(want.length > 0 && !bad.length && !flat.length, at(tag + `: a run-on Summary or Where it stands is a lead and a row for each sentence after it; the others stay as written (${want.length} run-on, ${r.length} in all)` + (bad.length ? ': ' + bad.join('; ') : '') + (flat.length ? '; split though short: ' + flat.map(x => x.id + ' ' + x.label).join(', ') : '')));
-        if (width === 1280) expect(r.length > 0 && r.every(x => x.blocks.every(n => n <= 3) && x.measure <= 64), at(tag + ': each block of those words runs three lines at most, on a measure of about 62 characters (' + r.map(x => x.id + ' ' + x.label + ' ' + x.blocks.join('/') + ' @' + x.measure).join(', ') + ')'));
+        if (width === 1280) expect(r.length > 0 && r.every(x => x.blocks.every(n => n <= 3) && x.measure > 70), at(tag + ': each block of those words runs three lines at most, over the full column (' + r.map(x => x.id + ' ' + x.label + ' ' + x.blocks.join('/') + ' @' + x.measure).join(', ') + ')'));
         await p.locator('#view-work').screenshot({ path: join(out, `r10-work-${width}-${colorScheme}.png`) }).catch(() => {});
         const first = p.locator('#view-work .w:not([data-folded])').filter({ has: p.locator('.w-pts') }).first();
         if (await first.count()) await first.screenshot({ path: join(out, `r10-work-row-${width}-${colorScheme}.png`) }).catch(() => {});

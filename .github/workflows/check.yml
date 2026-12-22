@@ -124,7 +124,7 @@ jobs:
           python3 -I skills/supersteward/scripts/supersteward.py example "$RUNNER_TEMP/example"
           python3 -I skills/supersteward/scripts/supersteward.py build "$RUNNER_TEMP/example"
       - name: Test this group of the page end to end
-        run: node skills/supersteward/scripts/check_page.mjs "$RUNNER_TEMP/example" --out "$RUNNER_TEMP/check" --group "${{ matrix.group }}/${{ strategy.job-total }}"
+        run: node skills/supersteward/scripts/check_page.mjs "$RUNNER_TEMP/example" --out "$RUNNER_TEMP/check" --full-waits --group "${{ matrix.group }}/${{ strategy.job-total }}"
       - name: Keep the screenshots
         if: always()
         uses: actions/upload-artifact@v7

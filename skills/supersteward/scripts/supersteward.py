@@ -1682,6 +1682,23 @@ def keep_work(items):
     return [items[i] for i in sorted(ranked[:WORK_MAX])]
 
 
+def fit_agents(rec):
+    """The record, with room left in the one db document that holds it: while it is near the db's limit, the oldest round
+    that still lists its agents gives up the list. Their number, and every figure of the round, stay."""
+    size = lambda x: len(json.dumps(x, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
+    over = size(rec) - DB_DOC_MAX * 0.75
+    for r in rec['rounds'][:-1]:
+        if over <= 0:
+            break
+        spent = r.get('spent')
+        if spent and spent['who']:
+            before = size(spent)
+            spent['more'] += len(spent['who'])
+            spent['who'] = []
+            over -= before - size(spent)
+    return rec
+
+
 def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None, now=None):
     """Everything the page draws from the record: work in flight, each round's time and cost, this week's limit, budgets and
     the answered rounds; and for Review, every answer Claude knows for each card with what it replaced (entries), the
@@ -1710,9 +1727,9 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
     entries, settled, _, _, ran = answer_marks(d, rnd['id'], card_ids)
     # published: sigs say how the cards were published, so none of them means every card went, not that nobody knows.
     published = sigs is not None or read_published(d).get('round') == rnd['id']
-    return {'seq': next_seq(d, now), 'updated': updated, 'round': rnd['id'], 'rounds': rounds[-ROUNDS_MAX:], 'order': round_order(costs, rnd),
+    return fit_agents({'seq': next_seq(d, now), 'updated': updated, 'round': rnd['id'], 'rounds': rounds[-ROUNDS_MAX:], 'order': round_order(costs, rnd),
             'totals': {'work': len(logged), 'rounds': len(rounds)}, 'work': items, 'weekly': weekly, 'budgets': cfg['budgets'], 'decisions': decision_stats(d), 'entries': entries,
-            'settled': settled, 'ran': ran, 'sigs': published_sigs(d, rnd['id']) if sigs is None else sigs, 'published': published, 'note': str(costs.get('note') or '')}
+            'settled': settled, 'ran': ran, 'sigs': published_sigs(d, rnd['id']) if sigs is None else sigs, 'published': published, 'note': str(costs.get('note') or '')})
 
 
 def pane_record(d, rnd, cards, progress, now=None):

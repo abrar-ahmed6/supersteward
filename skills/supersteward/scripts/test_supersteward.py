@@ -3781,6 +3781,29 @@ class Costs(Folder):
         self.assertEqual((len(old['spent']['who']), old['spent']['more'], old['agentCount'], new['agentCount']), (8, 12, 20, 55))
         self.assertEqual((len(new['spent']['who']), new['spent']['more']), (40, 15))
 
+    def test_r13_a_record_near_the_dbs_limit_drops_the_oldest_rounds_agents_first_and_no_figure(self):
+        agents = lambda r: [{'id': f'agent-{r}-{i}', 'name': 'x', 'tokens': 10 + i, 'minutes': 1, 'model': 'Opus 5.5'} for i in range(20)]
+        costs = {'rounds': [{'round': f'r{r}', 'title': f'Round {r}', 'agents': agents(r)} for r in range(25)] + [{'round': 'r1', 'title': 'Round 1', 'agents': agents(99)}]}
+        costs['rounds'] = [x for i, x in enumerate(costs['rounds']) if x['round'] != 'r1' or i == 25]
+        with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+            json.dump(costs, f)
+        self.rec()
+        path = os.path.join(self.dir, 'out', 'progress.json')
+        with open(path, encoding='utf-8') as f:
+            small = json.load(f)
+        self.assertTrue(all(len(r['spent']['who']) == 8 for r in small['rounds'][:-1]), 'with room, every round lists its agents')
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': f'w{i}', 'title': f'Piece {i}', 'status': 'done', 'updated': '2026-12-01T10:00Z', 'summary': 'word ' * 640} for i in range(50)]}, f)
+        self.rec()
+        with open(path, encoding='utf-8') as f:
+            full = json.load(f)
+        listed = [len(r['spent']['who']) for r in full['rounds']]
+        self.assertEqual(listed[0], 0)
+        self.assertEqual(listed, sorted(listed), 'the oldest go first')
+        self.assertEqual(listed[-1], 20)
+        self.assertEqual([r['spent']['more'] + len(r['spent']['who']) for r in full['rounds']], [20] * 25)
+        self.assertEqual([r['spent']['agents'] for r in full['rounds']], [20] * 25)
+
     def test_r11_the_example_shows_the_full_view(self):
         with open(os.path.join(SKILL, 'example', 'costs.json'), encoding='utf-8') as f:
             r = json.load(f)['rounds'][-1]
