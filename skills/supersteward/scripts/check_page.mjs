@@ -2272,6 +2272,13 @@ async function check() {
     await p.goto(base + '/?' + q + '=' + Math.random() + '#work'); await p.waitForTimeout(900);
     return costOf(p);
   };
+  // The section names no assistant, in its words or its labels: the page may be another host's (x-host sees only the
+  // example's own rounds, not every state).
+  const namesClaude = p => p.evaluate(() => {
+    const s = document.querySelector('#view-work section[data-k="cost"]'), out = [s.textContent];
+    for (const el of [s, ...s.querySelectorAll('*')]) for (const a of el.attributes) out.push(a.value);
+    return out.flatMap(x => x.match(/.{0,40}Claude.{0,40}/g) || []);
+  });
   // What the newest round took, each with its last rounds as columns from zero; then one row per round. A missing figure is
   // never a 0: a round with no figure leaves its column out, says why where the figure can't be true, and never shows as 0.
   await flow('v-cost', 'all', FRESH_SEED, async (p, at, serve) => {
@@ -2318,6 +2325,9 @@ async function check() {
       at('the prompt cache: share read from it, misses, the last one’s likely cause, warm, and what wasn’t read (' + JSON.stringify(c.cache) + ')'));
     c = await openCost(p, serve, rounds({ warmUntil: ago, lastMiss: { at: ago, cause: null } }), 'cold');
     expect(!!c.cache && /Cold since/.test(c.cache.text) && /cause of the last isn’t known/.test(c.cache.text), at('a cache past its life says cold, and an unknown cause says so (' + JSON.stringify(c.cache) + ')'));
+    c = await openCost(p, serve, rounds({ lastMiss: { at: ago, cause: 'upgrade' } }), 'upgrade');
+    let named = await namesClaude(p);
+    expect(/likely because the app was updated/.test(c.cache?.text) && !named.length, at('a miss after an update says so, naming no assistant (' + JSON.stringify([c.cache?.text, named]) + ')'));
     // With the page left open, Warm until turns to Cold since when the cache's life runs out, with no new record.
     await p.clock.install({ time: Date.now() });
     c = await openCost(p, serve, rounds({ warmUntil: new Date(Date.now() + 90e3).toISOString() }), 'cooling');
@@ -2402,6 +2412,16 @@ async function check() {
     const tiny = c.parts.find(x => x.p === 'input');
     expect(tiny.tokens === '900' && tiny.cost === 'Under $0.01' && c.bars.cost.map(x => x[0]).join() === 'read,write,output' && c.bars.tokens.length === 3 && await p.locator('.cost .flow .rib').count() === 3,
       at('a part under a cent says so, and one too thin to draw leaves both bars alike (' + JSON.stringify([tiny, c.bars]) + ')'));
+    // Thinking follows the same rule: some tokens and a price that rounds to nothing is under a cent; no thinking at all is a real 0.
+    const small = async (tokens, q) => (await openCost(p, serve, rounds({ thinkingUsd: 0 }).map(r => (r.current ? { ...r, thinking: { ...r.thinking, tokens } } : r)), q)).parts.find(x => x.p === 'thinking');
+    const [some, nil] = [await small(120, 'think-cent'), await small(0, 'think-nil')];
+    expect(some.tokens === '120' && some.cost === 'Under $0.01' && nil.tokens === '0' && nil.cost === '$0.00', at('thinking that cost under a cent says so, never $0.00 (' + JSON.stringify([some, nil]) + ')'));
+    // The bars' name holds every share they draw, what wasn't split included, and never 0% of a part that has tokens.
+    c = await openCost(p, serve, rounds({ usd: { read: 1, write: 1.5, input: 0, output: 0.5 }, rest: 3 }), 'said');
+    expect(/Price: Cache reads 17%, Cache writes 25%, Uncached input under 1%, Output 8%, Not split 50%$/.test(c.flow) && /Uncached input under 1%, Output under 1%\. Price/.test(c.flow) && !/\b0%/.test(c.flow),
+      at('the chart’s spoken shares include what wasn’t split and add up, a part that has tokens never 0% (' + c.flow + ')'));
+    const named = await namesClaude(p);
+    expect(!named.length, at('the parts and the agents name no assistant (' + JSON.stringify(named) + ')'));
     // Written by an older version: the price stays whole, never spread over the parts.
     c = await openCost(p, serve, rounds({ usd: null, rest: 6, thinkingUsd: null }), 'old');
     expect(c.on && c.parts.every(x => x.p === 'rest' ? x.cost === '$6.00' : x.cost === 'Not recorded') && c.parts.some(x => x.p === 'rest') && !c.bars.cost.length, at('a price with no parts stays whole and says so (' + JSON.stringify(c.parts) + ')'));
@@ -2434,6 +2454,8 @@ async function check() {
     const at0 = new Date(Date.now() - 3600e3).toISOString();
     let c = await openCost(p, serve, [costRound(1), costRound(2, { current: true, autoMode: { server: 'disabled', at: at0 } })], 'auto');
     expect(!!c.auto && c.auto.value === 'Disabled' && c.auto.tone === 'warn' && /Auto mode server/.test(c.auto.text) && /billed as token usage/.test(c.auto.text), at('Disabled says the classifier requests are billed, in amber (' + JSON.stringify(c.auto) + ')'));
+    const named = await namesClaude(p);
+    expect(!named.length, at('the auto mode row names no assistant (' + JSON.stringify(named) + ')'));
     c = await openCost(p, serve, [costRound(1), costRound(2, { current: true, autoMode: { server: 'enabled', at: at0 } })], 'auto-on');
     expect(!!c.auto && c.auto.value === 'Enabled' && !c.auto.tone && /server’s checks/.test(c.auto.text), at('Enabled says the server’s checks decide (' + JSON.stringify(c.auto) + ')'));
     c = await openCost(p, serve, [costRound(1, { autoMode: { server: 'disabled', at: at0 } }), costRound(2, { current: true })], 'auto-none');
@@ -9389,7 +9411,8 @@ async function check() {
   }
   // ---------- round 9 (the owner's round 8 answers): one type scale in Work, one corner scale, concentric, more motion ----------
   // (a) Work's words come in three sizes by role: 15 the task titles, 14 Claude's words a reader reads (Summary, Where it
-  // stands, Next; code in them 13), 13 everything scanned; nothing else, at 1280 and 390, Light. (b) Every corner on the
+  // stands, Next; code in them 13; Time and cost's line on what moved and its headings), 13 everything scanned; the one
+  // exception is Time and cost's three large figures, 28 with their units 18; nothing else, at 1280 and 390, Light. (b) Every corner on the
   // page is a token (0, 6 chips, 8 controls, 12 cards, 16 floating surfaces, 24 the note box) or a capsule or circle; in
   // the views nothing is rounder than a card except the note box and a touch option row (concentric with its key); the
   // floating surfaces (the bar, What goes, a message) share one radius. (c) Every nested rounded pair whose gap is less
@@ -9409,7 +9432,7 @@ async function check() {
       try {
         await p.goto(base + '/#work'); await p.waitForTimeout(1200);
         await p.evaluate(() => document.querySelectorAll('#view-work details').forEach(d => { d.open = true; })); await p.waitForTimeout(300);
-        const ty = await p.evaluate(() => {
+        const sizes = () => p.evaluate(() => {
           const vis = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
           const name = el => el.tagName.toLowerCase() + (typeof el.className === 'string' && el.className ? '.' + el.className.trim().split(/\s+/)[0] : '') + ' in ' + (el.parentElement.className || el.parentElement.tagName.toLowerCase()).toString().split(' ')[0];
           const out = { n: 0, bad: {} };
@@ -9418,12 +9441,27 @@ async function check() {
             out.n++;
             const fs = getComputedStyle(el).fontSize;
             // A task title is 15; the New or Updated word beside it is a scanned word, 13 (0.7's marks in 0.6's scale).
-            const want = el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
+            // The three large figures and nothing else: the number and its cents 28, its unit 18; one with no figure is words, 13.
+            const big = el.closest('.cost > .tiles .tc-f .stat-v:not([data-none])');
+            const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.matches('.cost > .say, .cost > section > h3') ? '14px' : el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
             if (fs !== want) out.bad[name(el)] = fs + ' (want ' + want + ')';
           }
-          return out;
+          return { ...out, big: document.querySelectorAll('.cost > .tiles .tc-f .stat-v:not([data-none])').length };
         });
-        expect(ty.n > 20 && !Object.keys(ty.bad).length, at(`${tag}: Work's words are 15 (task titles), 14 (Summary, Where it stands, Next) or 13 (the rest), nothing else (${ty.n} measured)` + (Object.keys(ty.bad).length ? ': ' + Object.entries(ty.bad).slice(0, 10).map(([k, v]) => k + ' ' + v).join(', ') : '')));
+        const ty = await sizes();
+        expect(ty.n > 20 && !Object.keys(ty.bad).length, at(`${tag}: Work's words are 15 (task titles), 14 (Summary, Where it stands, Next, Time and cost’s lead and headings) or 13 (the rest), and its ${ty.big} large figures 28 with units 18, nothing else (${ty.n} measured)` + (Object.keys(ty.bad).length ? ': ' + Object.entries(ty.bad).slice(0, 10).map(([k, v]) => k + ' ' + v).join(', ') : '')));
+        // The exception is as narrow as it says: any other size in the section, the figures' own included, is caught.
+        const missed = [];
+        for (const css of ['.tc-f .stat-v{font-size:24px!important}', '.tc-f .stat-v i:not(.c){font-size:16px!important}', '.tc-f .stat-v i.c{font-size:18px!important}', '.cost .say{font-size:15px!important}', '.cost h3{font-size:16px!important}',
+          '.cost .sub-l{font-size:14px!important}', '.tc-l{font-size:14px!important}', '.tc-s{font-size:14px!important}', '.flow-c b{font-size:28px!important}', '.pbar b{font-size:18px!important}', '.tb td .v{font-size:14px!important}', '.stat > .stat-v{font-size:28px!important}']) {
+          const tag2 = await p.addStyleTag({ content: css }), r = await sizes(); await tag2.evaluate(x => x.remove());
+          if (!Object.keys(r.bad).length) missed.push(css);
+        }
+        expect(ty.big === 3 && !missed.length, at(`${tag}: any other size in Time and cost still fails, its three figures' own included` + (missed.length ? ': not caught ' + missed.join(' ') : '')));
+        // A figure nobody recorded is words, not a figure: 13.
+        await p.evaluate(() => document.querySelectorAll('.tc-f .stat-v').forEach(v => { v.dataset.was = v.innerHTML; v.dataset.none = ''; v.textContent = 'Not recorded'; }));
+        const none = await sizes(); await p.evaluate(() => document.querySelectorAll('.tc-f .stat-v').forEach(v => { v.innerHTML = v.dataset.was; delete v.dataset.none; delete v.dataset.was; }));
+        expect(none.big === 0 && !Object.keys(none.bad).length, at(`${tag}: Not recorded in place of a large figure is 13 (${JSON.stringify(none.bad)})`));
         for (const tab of ['review', 'work']) {
           await p.evaluate(h => { location.hash = h; }, '#' + tab); await p.waitForTimeout(500);
           if (tab === 'review') await p.evaluate(() => { const t = document.getElementById('toast'); const b = document.createElement('button'); b.className = 'toast-act'; b.textContent = 'Undo'; t.textContent = 'Saved'; t.append(b); t.classList.add('on', 'act'); });

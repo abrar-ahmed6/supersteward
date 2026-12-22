@@ -3694,6 +3694,48 @@ class Costs(Folder):
         self.assertNotIn('agent-a1', json.dumps(self.rec()))
         self.assertIn('Helper 1: Secret plan for the launch', self.ok('cost', self.dir, 'show'), 'only here, on this computer, can a label be told from the next')
 
+    def test_r11_an_effort_that_isnt_a_known_word_is_not_recorded(self):
+        """A line whose effort is an object, a list, a number or another word is a call with no effort recorded, never a crash."""
+        for bad in ({'level': 'high'}, ['high'], 3, True, 'x' * 500):
+            with self.subTest(bad=str(bad)[:20]):
+                path = self.transcript('agent-a1', said('s', 'm1', used(out=10), effort=bad), said('s', 'm2', used(out=10), effort='high'))
+                self.ok('cost', self.dir, 'transcript', '--file', path)
+                w = self.rec()['spent']['who'][0]
+                self.assertEqual((w['efforts'], w['effortUnknown']), (['high'], 1))
+
+    def test_r11_a_model_reaches_the_page_only_by_its_plain_claude_name(self):
+        """A local model's path, or a Bedrock ARN with its account number, never leaves the transcript: not into costs.json,
+        not into the page's record. Bedrock's and Vertex's spellings of a Claude model read as that model."""
+        arn = 'arn:aws:bedrock:us-east-1:123456789012:'
+        for raw, want in (('claude-opus-5-5', 'Opus 5.5'), ('claude-opus-4-20250514', 'Opus 4'), ('claude-opus-5-5[1m]', 'Opus 5.5'), ('claude-3-5-sonnet-20241022', 'Sonnet 3.5'),
+                          ('us.anthropic.claude-sonnet-4-5-20250929-v1:0', 'Sonnet 4.5'), ('anthropic.claude-opus-5-5', 'Opus 5.5'),
+                          (arn + 'inference-profile/us.anthropic.claude-opus-5-5-v1:0', 'Opus 5.5'), ('claude-opus-4-5@20251101', 'Opus 4.5'),
+                          ('publishers/anthropic/models/claude-haiku-4-5@20251001', 'Haiku 4.5'), (arn + 'application-inference-profile/ab12cd34', 'Other model'),
+                          ('/Users/jane/models/qwen', 'Other model'), ('/Users/jane/models/claude-opus-5-5', 'Other model'), ('claude-opus-5-5-jane', 'Other model'), ('claude-123456789012-5', 'Other model')):
+            with self.subTest(raw=raw):
+                path = self.transcript('agent-a1', said('s', 'm1', used(out=10), model=raw))
+                self.ok('cost', self.dir, 'transcript', '--file', path)
+                self.assertEqual(self.rec()['spent']['who'][0]['models'], [want])
+                for text in (json.dumps(self.rec()), json.dumps(self.costs())):
+                    for leak in ('jane', '123456789012', 'arn:', 'ab12cd34', 'qwen'):
+                        self.assertNotIn(leak, text)
+
+    def test_r11_a_model_already_in_costs_json_is_shown_by_name_once(self):
+        """One logged by hand, or by an earlier build, is reduced as the record is made; two spellings of a model are one."""
+        with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+            json.dump({'rounds': [{'round': 'r1', 'title': 'Round 1', 'agents': [
+                {'id': 'a1', 'name': 'a', 'tokens': 1, 'models': {'claude-opus-5-5': 2, 'us.anthropic.claude-opus-5-5': 1, '/Users/jane/models/qwen': 1, '/Users/jane/models/llama': 1}},
+                {'id': 'a2', 'name': 'b', 'tokens': 1, 'model': '/Users/jane/models/qwen'}, {'id': 'a3', 'name': 'c', 'tokens': 1, 'model': 'Opus 5.5'}]}]}, f)
+        self.assertEqual([w['models'] for w in self.rec()['spent']['who']], [['Opus 5.5', 'Other model'], ['Other model'], ['Opus 5.5']])
+
+    def test_r11_a_piece_of_works_model_is_never_a_path_or_an_address(self):
+        for given, shown in (('claude-opus-5-5', 'Opus 5.5'), ('us.anthropic.claude-opus-5-5-v1:0', 'Opus 5.5'), ('GPT-5.5', 'GPT-5.5'),
+                             ('/Users/jane/models/qwen', 'Other model'), ('C:\\\\models\\\\qwen', 'Other model'),
+                             ('arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/ab12cd34', 'Other model')):
+            with self.subTest(given):
+                self.assertEqual(H.friendly_model(given), shown)
+                self.assertEqual(H.work_links({'id': 'w', 'title': 'W', 'status': 'review', 'model': given}, None, None)['model'], shown)
+
     def test_r11_what_wasnt_read_is_none_never_0(self):
         path = self.transcript('agent-a1', said('s', 'm1', used(inp=5, out=10)))
         self.ok('cost', self.dir, 'transcript', '--file', path)

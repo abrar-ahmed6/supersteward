@@ -1264,11 +1264,11 @@ def round_spent(r):
     thought = [x['thinking'] for x in split if x['thinking'] is not None]
     who = []
     for i, (a, kind, n, u, usd, parts) in enumerate(rows):
-        models = [str(m) for m in a['models']] if isinstance(a.get('models'), dict) else [str(a['model'])] if a.get('model') else []
+        models = list(dict.fromkeys(model_name(m) for m in (a['models'] if isinstance(a.get('models'), dict) else [a.get('model')]) if m))
         told = a.get('efforts') if isinstance(a.get('efforts'), dict) else None
         efforts = [e for e in told if e in EFFORTS] if told is not None else [a['effort']] if a.get('effort') in EFFORTS else []
         think = a['usage'].get('thinking') if u else None
-        who.append({'kind': kind, 'n': n, 'models': [friendly_model(m)[:40] for m in models], 'efforts': efforts,
+        who.append({'kind': kind, 'n': n, 'models': models, 'efforts': efforts,
                     'effortUnknown': a['effortUnknown'] if isint(a.get('effortUnknown')) and a['effortUnknown'] > 0 else 0,
                     'calls': u['calls'] if u else None, 'input': u['input'] + u['write'] + u['read'] if u else None, 'output': u['output'] if u else None,
                     'thinking': think if u and isint(think) and 0 <= think <= u['output'] else None,
@@ -1468,6 +1468,8 @@ def work_links(x, root, repo, cache=None):
     where the host has it: at the commit the remote holds for the branch (or the base, once merged), so a file added
     in commits not pushed yet shows without a link, as only on this computer."""
     x = {k: x[k] for k in WORK_FIELDS if k in x}
+    if x.get('model'):
+        x['model'] = friendly_model(x['model'])
     at_commit = checks_commit(x.get('checks'), x.get('git'))
     if at_commit == 'older':
         x['checksStale'] = True
@@ -4884,7 +4886,7 @@ def read_calls(path, seen, compactions=None):
                 c = {'model': re.sub(r'-\d{8}$', '', str(m.get('model') or '')), 'at': parse_time(x.get('timestamp')), 'input': n(u.get('input_tokens')),
                      'write1h': h1, 'write5m': max(n(u.get('cache_creation_input_tokens')) - h1, 0), 'read': n(u.get('cache_read_input_tokens')),
                      'output': n(u.get('output_tokens')), 'thinking': thinking_of(u), 'speed': u.get('speed'), 'geo': u.get('inference_geo'),
-                     'effort': x.get('effort'), 'side': x.get('isSidechain') is True, 'version': x.get('version') if isinstance(x.get('version'), str) else None}
+                     'effort': x.get('effort') if isinstance(x.get('effort'), str) and x['effort'] in EFFORTS else None, 'side': x.get('isSidechain') is True, 'version': x.get('version') if isinstance(x.get('version'), str) else None}
                 old = calls.get(m['id'])
                 if old is None or c['output'] >= old['output']:
                     calls[m['id']] = {**c, 'at': old['at'] if old else c['at']}
@@ -5043,10 +5045,12 @@ def log_transcripts(a, costs, r, quiet=False):
         by = {}
         for c in calls:
             by[c['model']] = by.get(c['model'], 0) + c['output'] + c['input'] + c['write5m'] + c['write1h']
-        # The model and effort of each call, most calls first. The effort is the one Claude Code writes on the answer's own
+        # The model (by its plain name: model_name) and effort of each call, most calls first. The effort is the one Claude Code writes on the answer's own
         # line, which is what it sent; the word inside a tool's input (an Agent call's, say) is never read.
-        count = lambda k, ok: {v: n for n, v in sorted(((sum(1 for c in calls if c[k] == v), v) for v in {c[k] for c in calls} if ok(v)), key=lambda x: (-x[0], x[1]))}
-        models, efforts = count('model', bool), count('effort', lambda v: v in EFFORTS)
+        def count(values):
+            values = [v for v in values if v]
+            return {v: values.count(v) for v in sorted(set(values), key=lambda v: (-values.count(v), v))}
+        models, efforts = count([c['model'] and model_name(c['model']) for c in calls]), count([c['effort'] for c in calls])
         times = [c['at'] for c in calls if c['at']]
         name = a.name
         if helper and not name:
@@ -5058,7 +5062,7 @@ def log_transcripts(a, costs, r, quiet=False):
         entry = {'id': a.id or (stem if helper else 'session-' + stem[:8]), 'name': name or ('Helper agent' if helper else 'Main session'),
                  'tokens': total['input'] + total['write5m'] + total['write1h'] + total['output'],
                  'minutes': round((max(times) - min(times)).total_seconds() / 60, 1) if helper and times else None,
-                 'model': friendly_model(max(by, key=by.get)), 'effort': a.effort or next((c['effort'] for c in reversed(calls) if c['effort'] in EFFORTS), None),
+                 'model': model_name(max(by, key=by.get)), 'effort': a.effort or next((c['effort'] for c in reversed(calls) if c['effort']), None),
                  'models': models, 'efforts': {a.effort: len(calls)} if a.effort else efforts, 'effortUnknown': 0 if a.effort else len(calls) - sum(efforts.values()),
                  'source': 'transcript', 'usage': {'calls': len(calls), **total}, 'cache': cache_of(calls, compactions)}
         bare = sorted({c['model'] for c, v in zip(calls, each) if v is None})
@@ -5497,8 +5501,35 @@ def git_state(root, g, use_github=True, own=None):
     return g
 
 
+# A Claude model as Claude Code, Bedrock (its ids, and the inference profiles named after a model, as an ARN) and Vertex
+# spell it, whole: claude-opus-5-5, claude-opus-4-5@20251101, us.anthropic.claude-sonnet-4-5-20250929-v1:0; or its plain name.
+FAMILIES = '(opus|sonnet|haiku|fable|mythos|instant)'
+MODEL_ID = re.compile(r'(?:arn:aws[a-z-]*:bedrock:[a-z0-9-]*:\d*:(?:foundation-model|inference-profile)/)?(?:(?:[a-z]{2,6}\.)?anthropic\.|publishers/anthropic/models/)?'
+                      rf'claude-(?:{FAMILIES}-(\d{{1,2}})(?:-(\d{{1,2}}))?|(\d{{1,2}})(?:-(\d{{1,2}}))?-{FAMILIES})'
+                      r'(?:[-@]\d{8})?(?:-v\d{1,2}(?::\d{1,2})?)?(?:\[1m\])?')
+MODEL_PLAIN = re.compile(rf'(?:claude )?{FAMILIES} (\d{{1,2}}(?:\.\d{{1,2}})?)', re.I)
+
+
+def model_name(m):
+    """A model by its plain Claude name (Opus 5.5), or "Other model": all of it must be a spelling this knows. Anything
+    else may be a path on this computer, or an address with an account number in it, and none of that is kept or published."""
+    text = str(m or '').strip()
+    x = MODEL_ID.fullmatch(text)
+    if x:
+        family, major, minor = (x.group(1), x.group(2), x.group(3)) if x.group(1) else (x.group(6), x.group(4), x.group(5))
+        return f'{family.capitalize()} {major}' + (f'.{minor}' if minor else '')
+    x = MODEL_PLAIN.fullmatch(text)
+    return f'{x.group(1).capitalize()} {x.group(2)}' if x else 'Other model'
+
+
 def friendly_model(m):
-    """claude-opus-5-5 → Opus 5.5; anything else as given."""
+    """claude-opus-5-5 → Opus 5.5. A piece of work's model is typed in, and may be another company's: that stays as given,
+    but never a path, or an address or number that could name an account."""
+    known = model_name(m) if m else m
+    if known != 'Other model':
+        return known
+    if re.search(r'[/\\:]|\d{9}', str(m)):
+        return known
     mm = re.match(r'^claude-([a-z]+)-(\d+)(?:-(\d+))?', str(m or ''))
     return f'{mm.group(1).capitalize()} {mm.group(2)}' + (f'.{mm.group(3)}' if mm.group(3) else '') if mm else m
 

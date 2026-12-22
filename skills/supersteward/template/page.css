@@ -4,8 +4,8 @@
    fills as a thing moves along. Clay only on Send and Claude's mark.
    The scales (0.5.1). Type: 13 meta and chips, 14 tabs and buttons, 15 body and rows, 16 section headings and fields,
    18 a decision, 28 a figure, 30 the title (28 on phones); nothing else, no half sizes. Work (round 9) uses three:
-   15 the task titles, 14 Claude's words a reader reads (Summary, Where it stands, Next), 13 everything scanned, its
-   group headings and code included; Time and cost adds the figure (28, its unit 18). Space: 4, 8, 12, 16, 24, 32.
+   15 the task titles, 14 Claude's words a reader reads (Summary, Where it stands, Next; Time and cost's lead and headings), 13 everything scanned, its
+   group headings and code included; the one exception is Time and cost's three large figures (28, their units 18). Space: 4, 8, 12, 16, 24, 32.
    Radius (round 10, one system): 6 chips, code and letter keys; 8 controls; 12 tiles, options, cards, panels and the
    note box; 16 what floats (the bar, What goes, a message); full for pills and dots. Each step is the one inside it plus
    the inset between them, so nested corners are concentric, as Apple recommends: a key 6 px inside a 12 px option row
@@ -922,7 +922,7 @@ details.more{margin:8px 0 0}
 .tc-f .stat-v{font-size:28px;line-height:36px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:normal;text-align:left}
 .tc-f .stat-v i{margin-left:1px;line-height:1;color:var(--ink-2);font-size:18px;font-style:normal;letter-spacing:0}
 .tc-f .stat-v i.c{margin-left:0;color:var(--ink-3);font-size:28px;letter-spacing:-.02em}
-.tc-f .stat-v[data-none]{font-size:15px;letter-spacing:0}
+.tc-f .stat-v[data-none]{font-size:13px;letter-spacing:0}
 .tc-s{margin:4px 0 0;color:var(--ink-3);font-size:13px;line-height:18px;text-wrap:pretty}
 .tc-s > span{display:block}
 .tc-s .lv{margin-left:0;color:var(--ink)}
