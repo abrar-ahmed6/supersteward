@@ -1976,8 +1976,7 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
         pushed = (True if merged else bool(wg.get('pushed'))) if wg.get('branch') and not c.get('ref') else None
         cards.append({**{k: v for k, v in c.items() if k != 'ref'}, **({'earlier': said[c['id']]} if said.get(c['id']) and c.get('mode', 'one') != 'none' else {}),
                       'code': [resolve_code(e, root, repo, e.get('ref') or ref, None if e.get('ref') else pushed, link_cache) for e in c.get('code') or []]})
-    data = {'round': {'id': rnd['id'], 'title': rnd['title']}, 'agent': cfg['agent'], 'cards': cards, 'progress': progress,
-            'history': round_history(d, rnd['id'], costs)}
+    data = {'round': {'id': rnd['id'], 'title': rnd['title']}, 'agent': cfg['agent'], 'cards': cards, 'progress': progress}
     check_leaks(d, {**data, 'title': cfg['title'], 'subtitle': rnd['subtitle'], 'update': rnd.get('update'), 'links': cfg['links']}, cfg, p,
                 secret_values(secrets) if secrets else None)
     refuse_not_finite(data, 'the page data', p)
@@ -3874,7 +3873,7 @@ def index_outcome(a):
 
 
 def round_summary(data):
-    """One saved round, read for the index and the page's earlier rounds: its cards in order, each with what was
+    """One saved round, read for the index: its cards in order, each with what was
     decided (outcome and category), the work link the answer was given under and its states, and the round's counts.
     Built only from the saved round file; never a note's words."""
     raw_cards = [c for c in (data.get('cards') or []) if isinstance(c, dict) and isinstance(c.get('id'), str)]
@@ -3940,30 +3939,6 @@ def round_summary(data):
             counts['supersedes'] += 1
         rows.append({'id': cid, 'title': card_title, 'outcome': outcome, 'cat': cat, 'work': work, 'states': states, 'verdict': verdict})
     return {'title': one_line(data.get('title') or ''), 'rows': rows, 'counts': counts}
-
-
-def round_history(d, current=None, costs=None):
-    """The rounds the reviewer answered before this one, newest first, for the page's Earlier rounds: each round's id,
-    title, when its answers arrived, whether Claude replied, its counts and each card's outcome. From the saved rounds
-    only, with no note's words, and keys and home folders removed (the round index's rule)."""
-    if costs is None:
-        try:
-            with open(os.path.join(d, 'costs.json'), encoding='utf-8') as f:
-                costs = json.load(f)
-        except (OSError, json.JSONDecodeError):
-            costs = {}
-    out = []
-    for rid, data in archived_rounds(d, costs if isinstance(costs, dict) else {}):
-        if rid == current:
-            continue
-        sm, ans = round_summary(data), data.get('answered') if isinstance(data.get('answered'), dict) else {}
-        n = sm['counts']
-        out.append({'id': index_safe(rid), 'title': index_safe(sm['title'] or rid), 'at': index_safe(ans.get('at') or ''),
-                    'status': 'replied' if ans.get('status') in ('replied', 'resolved') else 'answered',
-                    'answered': n['answer'] - n['approved'] - n['changes'], 'approved': n['approved'], 'changes': n['changes'],
-                    'later': n['later'], 'unanswered': n['none'] + n['note'], 'withdrawn': n['withdrawn'], 'conflict': n['conflict'],
-                    'cards': [{'title': index_safe(r['title']), 'outcome': index_safe(r['outcome'])} for r in sm['rows']]})
-    return out[::-1]
 
 
 def round_index_text(d, costs=None):

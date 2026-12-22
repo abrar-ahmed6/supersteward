@@ -376,7 +376,10 @@ function runtime(seed, which, serve, opts) {
     window.superstewardHost = Object.freeze({ v: qs.get('hostv') ? +qs.get('hostv') : 1, id: 'stand-in', name: opts.host.name, agent: opts.host.agent, channel: opts.host.channel, store, line, ...(vw !== null ? { voiceWhere: vw } : {}) });
   }
 }
-const stub = (which, serve = false, seed = SEED, opts = null) => `<script>(${runtime.toString()})(${JSON.stringify(seed)}, ${JSON.stringify(which)}, ${serve}, ${JSON.stringify(opts)});</script>`;
+// Work shows one of its two views at a time; every check but the control's own (v-panes) sees both at once, so none of
+// them passes on a view it never measured. The preview (--serve) shows the page as it is.
+const BOTH = '<style>#view-work .pane[hidden]{display:block!important}</style>';
+const stub = (which, serve = false, seed = SEED, opts = null) => `<script>(${runtime.toString()})(${JSON.stringify(seed)}, ${JSON.stringify(which)}, ${serve}, ${JSON.stringify(opts)});</script>` + (serve || (opts && opts.panes) ? '' : BOTH);
 // The stand-in dbs held by this server, by flow: documents, a version that counts every write, the writes, and the
 // comments (a thread id that only goes up, each post with the send records the db held as it posted).
 const DBS = new Map();
@@ -810,6 +813,8 @@ async function check() {
 
   // The page's scales (0.5.1): type sizes and corner radii; every row's words on the 24 px gutter (a tile's on its 16).
   const SCALE = ['13px', '14px', '15px', '16px', '18px', '28px', '30px'], RADII = ['0px', '6px', '8px', '12px', '16px', '24px', '999px', '50%'], GUTTER = 24, TILE = 16;
+  // Opens every finished or dropped piece on Work, each one line until then.
+  const openDone = async p => { for (let n = 0; n < 40; n++) if (!await p.evaluate(() => { const b = document.querySelector('#view-work .w-fold'); if (b) b.click(); return !!b; })) break; await p.waitForTimeout(150); };
   const layout = async (p, at, tab, phone, only) => {
     const m = await p.evaluate(measure, { tab, scale: SCALE, radii: RADII, phone });
     const uniq = a => [...new Set(a)];
@@ -1787,7 +1792,7 @@ async function check() {
             at('a folded answer says Draft, then Sent with the local time of the send (' + s0 + ' → ' + s1 + ')'));
           expect(g0 === SEEDED.map(() => 'draft').join(', ') && g1 === SEEDED.map(() => 'sent').join(', ') && (!laterOne || await gs(laterOne) === 'later'),
             at('its glyph moves with it: draft (half), then sent (three quarters); a card left for later shows the clock (' + g0 + ' → ' + g1 + ')'));
-          const guessed = await p.locator('#view-review .dec .fold-s', { hasText: /Settled|Claude replied/ }).count();      // a card's row, not Earlier rounds'
+          const guessed = await p.locator('#view-review .dec .fold-s', { hasText: /Settled|Claude replied/ }).count();      // a card's row
           // Claude's record settles the send it names (supersteward.py answered --status replied, then sync): by send, part,
           // rev and hash (contract v3, §6); an older send settles nothing.
           const ofRec = cid => ({ sub: subS, part: Math.max(0, (recS.parts || []).findIndex(x => (x.cards || []).includes(cid))), hash: recS.entries[cid].hash, rev: recS.entries[cid].rev });
@@ -2030,7 +2035,7 @@ async function check() {
       expect(await p.locator(`${row} details.files li:not(.more)`).count() === f.git.changes.list.length, at('the changed files open on request'));
     }
     if (oldDone.length) {
-      expect(await p.locator('#view-work .group[data-group="done"] .w[data-folded] .w-fold').count() === Math.min(oldDone.length, 8), at('work finished more than a week ago is folded to one row each'));
+      expect(await p.locator('#view-work .group[data-group="done"] .w[data-folded] .w-fold').count() === Math.min(oldDone.length, 8), at('finished work is folded to one row each'));
       const first = oldDone.slice().sort((a, b) => at0(b.updated) - at0(a.updated))[0];
       await p.click(`#view-work .w[data-id="${first.id}"] .w-fold`);
       expect(await p.locator(`#view-work .w[data-id="${first.id}"]:not([data-folded]) .w-title`).count() === 1, at('finished work opens on request'));
@@ -2064,7 +2069,7 @@ async function check() {
       }
       await p.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, updated: new Date(Date.now() + 2000).toISOString(), seq: (PROGRESS.seq || 0) + 2000,
         work: [...(PROGRESS.work || []).map(x => alone.get(x.id) || x), { id: 'live-check', title: 'Arrived live', status: 'working', who: { kind: 'subagent', name: 'live' }, updated: new Date().toISOString() },
-          { id: 'fresh-done', title: 'Finished just now', status: 'done', minutes: 12, updated: new Date().toISOString() },
+          { id: 'fresh-done', title: 'Fresh work', status: 'done', minutes: 12, ended: new Date().toISOString(), updated: new Date().toISOString() },
           { id: 'unchecked-review', title: 'Waiting for its checks', status: 'review', updated: new Date().toISOString() },
           { id: 'old-unchecked', title: 'Finished last week, never checked', status: 'done', updated: new Date(Date.now() - 5 * DAY).toISOString() }] });
       await p.waitForTimeout(400);
@@ -2077,8 +2082,10 @@ async function check() {
       expect(JSON.stringify(Object.keys(marks).sort().map(k => k + ':' + marks[k])) === JSON.stringify(Object.keys(wantMarks).sort().map(k => k + ':' + wantMarks[k])),
         at((loads < 2 ? 'A8: a first visit takes what it opened with as seen, once; what arrives during it is marked New, or Updated where the note, checks, findings, evidence or git changed, each alone' : 'Work marks pieces New since you looked, and Updated where the note, checks, findings, evidence or git changed, each alone, and nothing else') + ' (' + JSON.stringify(marks) + ', changed alone: ' + JSON.stringify(aloneWhy) + ')'));
       expect(await p.locator('#view-work .w[data-id="live-check"]').count() === 1 && /^Live, updated/.test(await p.locator('.upd:visible').textContent()), at('a newer progress record in the db shows at once, and the header says it’s live'));
-      expect(await p.locator('#view-work .w[data-id="fresh-done"]:not([data-folded]) .w-chips').count() === 1 && /^Worked 12m$/.test(await p.locator('#view-work .w[data-id="fresh-done"] > details.more > summary, #view-work .w[data-id="fresh-done"] > .w-time').first().evaluate(e => { const c = e.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return c.textContent.trim(); })),
-        at('work finished within the day shows in full, with its time worked'));
+      const freshLine = await p.locator('#view-work .w[data-id="fresh-done"][data-folded] .w-fold').innerText().catch(() => '');
+      await p.click('#view-work .w[data-id="fresh-done"] .w-fold').catch(() => {});
+      expect(/^Finished [A-Z][a-z]{2} \d+, \d+:\d\d/m.test(freshLine) && /Not checked/.test(freshLine) && await p.locator('#view-work .w[data-id="fresh-done"]:not([data-folded]) .w-chips').count() === 1 && /^Worked 12m$/.test(await p.locator('#view-work .w[data-id="fresh-done"] > details.more > summary, #view-work .w[data-id="fresh-done"] > .w-time').first().evaluate(e => { const c = e.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return c.textContent.trim(); })),
+        at('work just finished is one line, and opens in full, with its time worked (' + JSON.stringify(freshLine) + ')'));
       if (changed.length) expect(await p.locator(`#view-work details.files[data-id="${changed[0].id}"][open]`).count() === 1 && await p.locator(`#view-work .w[data-id="${changed[0].id}"] > details.more[open]`).count() === 1,
         at('Details and a file list opened before stay open when Work redraws'));
       // Claude's words are Markdown, made safe: escaped first, then only bold, italic, code, lists, a quote, line breaks
@@ -2285,9 +2292,12 @@ async function check() {
     // b finished 9 days ago and was edited since; f is done with no record of when it finished.
     const work = [w('a', 'working'), w('b', 'done', { checks: { run: 2, passed: 2 }, ended: day(9) }), w('c', 'dropped', { reason: 'Too slow on **older** phones', context: 95, git: { branch: 'try/c', changes: { files: 3, added: 5, removed: 1 } } }), w('d', 'dropped', { reason: 'Not now', updated: day(9), ended: day(9) }), w('f', 'done', { checks: { run: 1, passed: 1 }, updated: day(9) })];
     await open([], work, { work: 18, rounds: 0 }, 'work');
+    const shut = await p.evaluate(() => (document.querySelector('#view-work .w[data-id="c"][data-folded] .w-fold-m')?.textContent || '').trim());
+    expect(/^Too slow on older phones/.test(shut), at('a dropped piece says why on its one line (' + JSON.stringify(shut) + ')'));
+    await p.click('#view-work .w[data-id="c"] .w-fold');
     const g = await p.evaluate(() => { const s = document.querySelector('#view-work [data-group="dropped"]'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : ''); const r = s && s.querySelector('[data-id="c"]'); return { last: [...document.querySelectorAll('#view-work .group')].pop()?.dataset.group, head: txt(s && s.querySelector('h2')), row: txt(r), bold: !!r && !!r.querySelector('.w-note strong, .w-note b'), alarm: !!r && !!r.querySelector('[data-tone="bad"], [data-tone="warn"]'), fold: txt(s && s.querySelector('[data-id="d"][data-folded]')), glyph: s && s.querySelector('svg.g')?.dataset.s, foot: txt(document.querySelector('#view-work > .note-line')), tab: document.querySelector('#n-work').textContent, top: txt(document.querySelector('#summary')) }; });
     expect(g.last === 'dropped' && /^Dropped 2$/.test(g.head) && /Too slow on older phones/.test(g.row) && g.bold && !g.alarm && !/Not checked/.test(g.row) && g.glyph === 'dropped', at('dropped work stays, last, with its reason and no alarm (' + JSON.stringify(g) + ')'));
-    expect(/Dropped .*9d ago|Dropped [A-Z]/.test(g.fold), at('work dropped more than a week ago folds to one line (' + JSON.stringify(g.fold) + ')'));
+    expect(/Dropped .*9d ago|Dropped [A-Z]/.test(g.fold), at('dropped work folds to one line (' + JSON.stringify(g.fold) + ')'));
     expect(g.tab === '1' && /1 in progress/.test(g.top), at('dropped work is not counted as under way'));
     expect(/^Showing 5 of 18 pieces of work/.test(g.foot), at('Work says what it leaves out (' + JSON.stringify(g.foot) + ')'));
     // "Finished" is when it finished (ended), not the last edit: b folds a week after it finished though edited today,
@@ -2303,8 +2313,7 @@ async function check() {
   });
   // Relative times move on in place: the header's time and Work's rows say the new "1m ago" as each crosses its next
   // step (a minute; past the hour a row's time becomes its date), without the lists being drawn again: the same rows,
-  // Details left open, focus kept, a time turned to its exact form staying so and turning back to the new words. A
-  // finished piece still folds the moment its week is up.
+  // Details left open, focus kept, a time turned to its exact form staying so and turning back to the new words.
   await flow('x-retime', 'all', FRESH_SEED, async (p, at, serve) => {
     const now = Date.now(), iso = ms => new Date(now - ms).toISOString(), WEEK = 7 * 864e5;
     const piece = (id, status, ago, more) => ({ id, title: 'Piece ' + id, status, updated: iso(ago), who: { kind: 'main', name: 'main' }, minutes: 5, ...more });
@@ -2323,7 +2332,7 @@ async function check() {
         focus: document.activeElement?.dataset.tm || '', cFolded: !!document.querySelector('#view-work .w[data-id="c"][data-folded]'),
         now: (document.querySelector('#view-work .w[data-id="a"] > .w-now [data-since] > [aria-hidden="true"]')?.textContent || '').trim() }; });
     const r0 = await read();
-    expect(r0.a === 'just now' && /just now/.test(r0.head) && r0.bOn && r0.bRel === '58m ago' && !r0.cFolded && /^w:b@/.test(r0.focus), at('it starts at just now, b turned to its exact time and focused (' + JSON.stringify(r0) + ')'));
+    expect(r0.a === 'just now' && /just now/.test(r0.head) && r0.bOn && r0.bRel === '58m ago' && r0.cFolded && /^w:b@/.test(r0.focus), at('it starts at just now, b turned to its exact time and focused (' + JSON.stringify(r0) + ')'));
     await p.clock.fastForward(61e3); await p.waitForTimeout(300);
     const r1 = await read();
     expect(r0.now === '5m' && r1.now === '6m', at('how long a piece has been at its phase moves on with the minute (' + JSON.stringify([r0.now, r1.now]) + ')'));
@@ -2331,7 +2340,6 @@ async function check() {
     expect(r1.kept && r1.open && r1.bOn && /^w:b@/.test(r1.focus), at('and in place: the same rows and times, Details still open, b still exact and still focused (' + JSON.stringify(r1) + ')'));
     await p.clock.fastForward(60e3); await p.waitForTimeout(300);
     const r2 = await read();
-    expect(r2.cFolded, at('a finished piece folds the moment its week is up (' + JSON.stringify(r2) + ')'));
     expect(!/ago/.test(r2.bRel) && /\d/.test(r2.bRel) && r2.bOn, at('past the hour, a row’s time becomes its date, its exact form kept (' + JSON.stringify(r2) + ')'));
     await p.click('#view-work .w[data-id="b"] .w-age [data-act="exact"]'); await p.waitForTimeout(200);
     const r3 = await read();
@@ -2388,7 +2396,7 @@ async function check() {
   });
   const openCost = async (p, serve, rounds, q) => {
     serve({ ...DATA, progress: { ...PROGRESS, rounds, totals: { ...(PROGRESS.totals || {}), rounds: rounds.length }, weekly: null, budgets: {} } });
-    await p.goto(base + '/?' + q + '=' + Math.random() + '#work'); await p.waitForTimeout(900);
+    await p.goto(base + '/?' + q + '=' + Math.random() + '#rounds'); await p.waitForTimeout(900);
     return costOf(p);
   };
   // The section names no assistant, in its words or its labels: the page may be another host's (x-host sees only the
@@ -2420,7 +2428,7 @@ async function check() {
     expect(!c.values.some(v => /^(0|0%|0m|\$0\.00)$/.test(v)), at('no missing figure shows as 0 (' + JSON.stringify(c.values) + ')'));
     expect(c.rounds.length === 5 && /^Round 5\b/.test(c.rounds[0].name) && /^Round 1\b/.test(c.rounds[4].name) && c.rounds[3].tokens === 'Not recorded' && c.rounds[0].prep === '2h 24m' && c.rounds[4].list === '$2.00',
       at('each round’s heading gives its time, tokens and price, newest first; one without its tokens says so, never 0 (' + JSON.stringify(c.rounds) + ')'));
-    expect(/Round 5/.test(c.say) && c.say.length <= 110, at('a short line says how this round compares with the usual (' + c.say + ')'));
+    expect(/^This round .+ than usual\.$/.test(c.say) && c.say.length <= 110, at('a short line says how this round compares with the usual (' + c.say + ')'));
     expect(!(await sideways(p)), at('Time and cost fits at phone width'));
     await p.evaluate(() => document.querySelector('#view-work section[data-k="cost"]')?.scrollIntoView());
     await p.screenshot({ path: join(out, 'v-cost.png'), fullPage: true });
@@ -2644,7 +2652,7 @@ async function check() {
     const h1 = await seen();
     expect(h0.open.join() === 'r5' && h0.focus === 'r2' && h1.open.join() === 'r6,r5' && h1.focus === 'r2', at('when a new round arrives, the one on screen stays open and the keyboard stays on its round (' + JSON.stringify([h0, h1]) + ')'));
     const none = await p.evaluate(() => { const d = document.querySelector('.rd[data-r="r4"] > details'); d.querySelector('summary').click(); return d.querySelector('.say').textContent; });
-    expect(!/yet/.test(none) && /no figures recorded/.test(none), at('a finished round with no figures says none were recorded, not that they are to come (' + none + ')'));
+    expect(!/yet/.test(none) && /^No figures recorded/.test(none), at('a finished round with no figures says none were recorded, not that they are to come (' + none + ')'));
   });
   await flow('v-automode', 'all', FRESH_SEED, async (p, at, serve) => {
     const at0 = new Date(Date.now() - 3600e3).toISOString();
@@ -2752,7 +2760,7 @@ async function check() {
       // Finished, then edited an hour later: its Finished and Updated rows both show, each with its own glyph.
       piece('f', {}, { status: 'done', ended: day(0.06), updated: day(0.01) })];
     serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: 4, rounds: 0 }, weekly: null, budgets: {} } });
-    await p.goto(base + '/?commit=1#work'); await p.waitForTimeout(900);
+    await p.goto(base + '/?commit=1#work'); await p.waitForTimeout(900); await openDone(p);
     await p.evaluate(() => document.querySelectorAll('#view-work .w > details.more').forEach(d => { d.open = true; }));
     await p.waitForTimeout(200);
     const facts = id => p.evaluate(id => Object.fromEntries([...document.querySelectorAll(`#view-work .w[data-id="${id}"] > details.more .facts > li`)].map(li => {
@@ -2840,7 +2848,7 @@ async function check() {
           name: bar.getAttribute('aria-label') || '', words: shown(bar.querySelector('.w-prog-t')), fill: fill && track ? Math.round(fill.getBoundingClientRect().width / track.getBoundingClientRect().width * 100) : null,
           fail: fail && track ? Math.round(fail.getBoundingClientRect().width / track.getBoundingClientRect().width * 100) : 0 } : null }];
     })));
-    const got = await read();
+    await openDone(p); const got = await read();
     expect(got.run && got.run.now === 'Running checks for 12m · node check_page.mjs --only k-now' && got.run.code === 'node check_page.mjs --only k-now' && got.run.tone === 'info',
       at('a piece at work says what it is doing in a stable word, for how long, and the step it is on (' + JSON.stringify(got.run) + ')'));
     expect(got.rev && got.rev.now === 'Reviewing for 2h 30m' && !got.rev.bar, at('a piece being checked says its phase too, and shows no bar without counts (' + JSON.stringify(got.rev) + ')'));
@@ -3022,11 +3030,12 @@ async function check() {
     const want = { wt: 'Needs you', st: 'Stuck', wk: 'In progress', rv: 'Being checked', dn: 'Done', un: 'Done, not checked', dr: 'Dropped' };
     // The New word after a title (marks are kept on the page) is the mark's to say, not this check's.
     const unmark = r => ({ ...r, heard: r.heard.replace(/, (New|Updated) since you looked$/, ''), shown: r.shown.replace(/ (New|Updated)$/, '') });
-    const rows = (await heardOf(p, '#view-work .w:not([data-folded]) > .w-top > .w-title')).map(unmark);
+    const fold = (await heardOf(p, '#view-work .w[data-folded] .w-fold'))[0] || {};
+    await openDone(p);
+    const rows = (await heardOf(p, '#view-work .w:not([data-folded]) > .w-top > .w-title')).map(unmark).filter(x => x.id !== 'old');
     const bad = Object.entries(want).filter(([id, w]) => { const r = rows.find(x => x.id === id); return !r || r.heard !== w + ': Piece ' + id || r.shown !== 'Piece ' + id; });
     expect(rows.length === 7 && !bad.length, at('each row says its status before its title, and shows only its title (' + JSON.stringify(rows) + ')'));
-    const fold = (await heardOf(p, '#view-work .w[data-folded] .w-fold'))[0] || {};
-    expect(/^Done: Piece old\b/.test(fold.heard) && !/^Done:/.test(fold.shown), at('a folded row says its status first too (' + JSON.stringify(fold) + ')'));
+    expect(/^Done: Piece dn\b/.test(fold.heard) && !/^Done:/.test(fold.shown), at('a folded row says its status first too (' + JSON.stringify(fold) + ')'));
   });
   // Short figures are shown short and heard in full words: "Worked 2h 15m" is "Worked 2 hours 15 minutes", 182k tokens
   // "182 thousand", "+148 −22" "148 lines added, 22 removed", a phase's "for 12m" "for 12 minutes".
@@ -3077,19 +3086,19 @@ async function check() {
       piece('vfy', 'done', { evidence: { state: 'verified', how: 'Filmed on the phone build' } }),
       piece('wip', 'working', { checks: ck(2, 2) })];
     serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
-    await p.goto(base + '/?proof=1#work'); await p.waitForTimeout(900);
+    await p.goto(base + '/?proof=1#work'); await p.waitForTimeout(900); await openDone(p);
     const got = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id]')].map(r => {
       const pr = r.querySelector(':scope > .w-body > .w-proof'), sum = r.querySelector(':scope > .w-body > .w-sum'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
-      return [r.dataset.id, { proof: pr ? [...pr.querySelectorAll('.md li, .md > p')].map(txt).join(' | ') : '', label: txt(pr && pr.querySelector('.w-lbl')), tone: pr ? pr.dataset.tone || '' : '', after: !!pr && pr.previousElementSibling === sum, inSum: /checks|Verified|Nothing checked/.test(txt(sum)) }];
+      return [r.dataset.id, { proof: pr ? [...pr.querySelectorAll('.md li, .md > p')].map(txt).join(' | ') : '', label: txt(pr && pr.querySelector('.w-lbl')), chips: txt(r.querySelector(':scope > .w-chips')), tone: pr ? pr.dataset.tone || '' : '', after: !!pr && pr.previousElementSibling === sum, inSum: /checks|Verified|Nothing checked/.test(txt(sum)) }];
     })));
     const row = id => got[id] || {};
     expect(Object.values(got).every(g => !g.inSum) && ['claim', 'ok', 'stale', 'fail', 'inf'].every(id => row(id).after && row(id).label === 'What was checked'),
       at('what was checked is a row of its own, right under the summary, never inside it (' + JSON.stringify(got) + ')'));
     expect(row('claim').proof === 'Nothing checked or verified yet: the summary is Claude’s own account.' && row('claim').tone === 'warn', at('nothing recorded says so (' + JSON.stringify(row('claim')) + ')'));
-    expect(row('ok').proof === 'All 64 checks passed: Unit tests, on Node 22, at the latest commit 4c1e9b2 | Verified: Filmed on the phone build' && row('ok').tone === 'good',
+    expect(row('ok').proof === 'Unit tests, on Node 22, at the latest commit 4c1e9b2 | Verified: Filmed on the phone build' && row('ok').tone === 'good',
       at('checks and verified evidence, from the record (' + JSON.stringify(row('ok')) + ')'));
-    expect(row('stale').proof === 'Checked at 9f3e2a1; branch has moved on: Unit tests, on Node 22' && row('stale').tone === 'warn', at('checks from before the branch moved on say so (' + JSON.stringify(row('stale')) + ')'));
-    expect(row('fail').proof === '2 of 5 checks failed: Unit tests, on Node 22' && row('fail').tone === 'bad', at('failed checks are red (' + JSON.stringify(row('fail')) + ')'));
+    expect(row('stale').proof === 'Unit tests, on Node 22' && row('stale').tone === 'warn' && /Checked at 9f3e2a1; branch has moved on/.test(row('stale').chips), at('checks from before the branch moved on say so in the chip, amber (' + JSON.stringify(row('stale')) + ')'));
+    expect(row('fail').proof === 'Unit tests, on Node 22' && row('fail').tone === 'bad' && /2 of 5 checks failed/.test(row('fail').chips), at('failed checks are red (' + JSON.stringify(row('fail')) + ')'));
     expect(row('inf').proof === 'Not checked | Inferred: Read the code' && row('inf').tone === 'warn', at('reasoning alone is not a check (' + JSON.stringify(row('inf')) + ')'));
     expect(row('vfy').proof === 'Not checked | Verified: Filmed on the phone build' && row('vfy').tone === 'warn', at('verified evidence with no checks run stays amber, as its Not checked chip (' + JSON.stringify(row('vfy')) + ')'));
     expect(row('wip').proof === '' && !row('wip').after, at('work in progress claims nothing, so has no such row (' + JSON.stringify(row('wip')) + ')'));
@@ -4639,10 +4648,10 @@ async function check() {
     await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);       // sent: it stands as sent, replacing nothing
     const sent0 = (await log(P)).sent.length;
     const place = await P.evaluate(() => { const b = document.querySelector('#view-review [data-act="copy-handoff"]'); if (!b) return null;
-      const r = b.getBoundingClientRect(), decs = [...document.querySelectorAll('#view-review > .dec')], last = decs[decs.length - 1], hist = document.querySelector('#view-review .history');
-      return { label: b.textContent.trim(), shown: r.width > 0 && r.height > 0, inBar: !!b.closest('#sendbar'), afterCards: !!last && !!(last.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING), beforeRounds: !hist || !!(b.compareDocumentPosition(hist) & Node.DOCUMENT_POSITION_FOLLOWING) }; });
-    expect(!!place && place.label === 'Copy hand-off' && place.shown && !place.inBar && place.afterCards && place.beforeRounds,
-      at('Review offers Copy hand-off under the decisions, before Earlier rounds, outside the send bar (' + JSON.stringify(place) + ')'));
+      const r = b.getBoundingClientRect(), decs = [...document.querySelectorAll('#view-review > .dec')], last = decs[decs.length - 1];
+      return { label: b.textContent.trim(), shown: r.width > 0 && r.height > 0, inBar: !!b.closest('#sendbar'), afterCards: !!last && !!(last.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) }; });
+    expect(!!place && place.label === 'Copy hand-off' && place.shown && !place.inBar && place.afterCards,
+      at('Review offers Copy hand-off under the decisions, outside the send bar (' + JSON.stringify(place) + ')'));
     if (!place) return;
     await P.evaluate(() => { window.__clip = []; try { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__clip.push(String(t)); } } }); } catch (e) {} });
     const x1 = firstOf(hc);
@@ -5274,24 +5283,96 @@ async function check() {
     const short = await look(S);
     expect(!!short && !short.shown, at('on a short screen, where the tabs scroll away, there is no strip (' + JSON.stringify(short) + ')'));
   });
-  // Earlier rounds, under the decisions: one line per round the reviewer answered (its name, when, whether Claude
-  // replied, what was decided), newest first, closed; opened, each card of that round with its outcome. Read-only.
+  // Review ends with its decisions: no list of earlier rounds under them (the owner, round 13), though the example has
+  // answered rounds. The saved rounds stay in rounds/index.md.
   await dbFlow('v-rounds', FRESH_SEED, async ({ open, at }) => {
-    const want = (DATA.history || []).length;
-    if (!want) { expect(false, at('the example has earlier rounds, and the page carries them (DATA.history: ' + JSON.stringify(DATA.history ?? null) + ')')); return; }
-    const P = await open();
-    const got = await P.evaluate(() => { const h = document.querySelector('#view-review .history'); if (!h) return null;
-      return { head: h.querySelector('h2')?.textContent.trim(), rows: [...h.querySelectorAll('details.round')].map(d => ({ open: d.open, sum: d.querySelector('summary').textContent.replace(/\s+/g, ' ').trim(), cards: d.querySelectorAll('.r-cards li').length })),
-        after: !!document.querySelector('#view-review > .dec:last-of-type ~ .history'), edits: h.querySelectorAll('button, textarea, input').length }; });
-    expect(!!got && /^Earlier rounds/.test(got.head) && got.rows.length === want && got.after && got.edits === 0, at('Review ends with Earlier rounds, one closed row per answered round and nothing to edit (' + JSON.stringify(got) + ')'));
-    if (!got) return;
-    const first = DATA.history[0];
-    expect(got.rows.every(r => !r.open) && got.rows[0].sum.startsWith(first.title) && (first.status === 'replied' ? /Claude replied/.test(got.rows[0].sum) : /Answered/.test(got.rows[0].sum)) && /\d/.test(got.rows[0].sum),
-      at('the newest round comes first, its line saying when and whether Claude replied (' + JSON.stringify(got.rows.map(r => r.sum)) + ')'));
-    await P.click('#view-review .history details.round:first-of-type summary'); await P.waitForTimeout(200);
-    const opened = await P.evaluate(() => [...document.querySelectorAll('#view-review .history details.round')][0].querySelectorAll('.r-cards li').length ? [...[...document.querySelectorAll('#view-review .history details.round')][0].querySelectorAll('.r-cards li')].map(li => li.textContent.replace(/\s+/g, ' ').trim()) : []);
-    expect(opened.length === first.cards.length && first.cards.every((c, i) => opened[i].includes(c.title) && opened[i].includes(c.outcome)), at('opened, a round lists each of its cards with what was decided (' + JSON.stringify(opened) + ')'));
+    const P = await open(), got = await P.evaluate(() => ({ text: /Earlier rounds/.test(document.querySelector('#view-review').textContent), rows: document.querySelectorAll('#view-review :is(.history, .rounds, details.round)').length }));
+    expect(!got.text && !got.rows && !('history' in DATA), at('Review ends with its decisions, no earlier rounds under them, and the page carries none (' + JSON.stringify({ ...got, data: 'history' in DATA }) + ')'));
   });
+  // One left and one right edge to a card (the owner, round 13): its text, a lone picture and its caption, Claude's
+  // suggestion, the choices, the notes and Use my note all start on the title's words and end at the column's edge.
+  await dbFlow('v-edges', FRESH_SEED, async ({ open, at }) => {
+    const c = cards.find(x => x.options.length === 1 && x.options[0].type !== 'text' && x.choices.length), many = cards.find(x => x !== c && x.options.length > 1 && x.options.every(o => o.type !== 'text'));
+    if (!c || !many) { expect(false, at('the example has a card with one picture and choices, and one that picks on pictures')); return; }
+    for (const vp of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
+      const P = await open('', vp); await openCard(P, c); await P.fill(noteTa(c), 'A note of its own'); await P.waitForTimeout(300); await P.click(`${sel(c)} [data-act="use-note"]`); await P.waitForTimeout(300); await openCard(P, c);
+      const off = await P.evaluate(() => { const out = [], n = { l: 0, r: 0 };
+        for (const d of document.querySelectorAll('#view-review > .dec:not([data-folded])')) {
+          const B = d.querySelector('.dec-body'), q = B.getBoundingClientRect(), L = q.left + parseFloat(getComputedStyle(B).paddingLeft), R = q.right;
+          const see = (sel, l, r) => B.querySelectorAll(sel).forEach(e => { if (!e.checkVisibility() || e.closest('.claude .why, [hidden]')) return; const b = e.getBoundingClientRect(), name = d.id + ' ' + sel;
+            if (l) { n.l++; if (Math.abs(b.left - L) > .6) out.push(name + ' starts ' + (b.left - L).toFixed(1)); } if (r) { n.r++; if (Math.abs(b.right - R) > .6) out.push(name + ' ends ' + (b.right - R).toFixed(1)); } });
+          see('.line.md, .tile.solo .media, .claude, .choices, .verdicts, .dec-body > .note .field', true, true);
+          see('.dec-pos, .tile.solo .cap .label, .tile.solo .note-btn .i, .dec-body > .note .note-l, .note-use .btn, .note-use .g', true, false);
+        }
+        return { out: [...new Set(out)], n, use: !!document.querySelector('.note-use:not([hidden]) .btn') }; });
+      expect(off.n.l > 20 && off.n.r > 12 && off.use && !off.out.length, at(vp.width + ' px: everything on a card shares one left and one right edge (' + JSON.stringify(off) + ')'));
+      await P.locator(sel(c)).screenshot({ path: join(out, 'v-edges-' + vp.width + '.png') }).catch(() => {});
+    }
+  });
+  // Two pictures, tall or wide, or two wordings, fill the card's row too: no empty column beside them.
+  await dbFlow('v-pair', FRESH_SEED, async ({ open, serve, at }) => {
+    const m = cards.find(x => x.options.length > 1 && x.options.every(o => o.type !== 'text')); if (!m) { expect(false, at('the example has a card that picks on pictures')); return; }
+    for (const [name, w, h] of [['tall', 390, 844], ['wide', 1600, 900]]) {
+      serve({ ...DATA, cards: DATA.cards.map(c => (c.key === m.key ? { ...c, options: c.options.slice(0, 2).map(o => ({ ...o, w, h })) } : c)) });
+      const P = await open('', { width: 1280, height: 900 }); await openCard(P, m);
+      const g = await P.evaluate(q => { const d = document.querySelector(q), B = d.querySelector('.dec-body').getBoundingClientRect(), t = [...d.querySelectorAll('.tile')].map(e => e.getBoundingClientRect()); return { n: t.length, end: +(Math.max(...t.map(r => r.right)) - B.right).toFixed(1), widths: t.map(r => Math.round(r.width)), rows: new Set(t.map(r => Math.round(r.top))).size }; }, sel(m));
+      expect(g.n === 2 && Math.abs(g.end) <= .6 && g.widths[0] === g.widths[1], at('two ' + name + ' pictures end on the card’s right edge, the same width (' + JSON.stringify(g) + ')'));
+    }
+  });
+  // Work's two views behind one control (the owner, round 13): Tasks first, then Rounds and cost, one at a time; a tap or
+  // an arrow key changes it, the choice holds when Work is drawn again, #rounds opens on the rounds, and a card's way to
+  // its work always lands on Tasks. Finished work is one line until it is opened.
+  await dbFlow('v-panes', FRESH_SEED, async ({ open, at }) => {
+    const read = P => P.evaluate(() => { const v = document.querySelector('#view-work'), vis = e => !!e && e.checkVisibility();
+      const tabs = [...v.querySelectorAll('.seg [role=tab]')].map(b => { const q = document.getElementById(b.getAttribute('aria-controls')); return { t: b.textContent.trim(), on: b.getAttribute('aria-selected') === 'true', stop: b.tabIndex, shown: vis(q), h: b.getBoundingClientRect().height }; });
+      const fin = [...v.querySelectorAll('.w:is([data-status=done],[data-status=dropped])')].map(w => ({ id: w.dataset.id, folded: w.hasAttribute('data-folded') }));
+      return { tabs, tasks: vis(v.querySelector('.group')), rounds: vis(v.querySelector('section[data-k=cost]')), fin, tot: v.querySelector('.tot')?.textContent || '', focus: document.activeElement?.textContent.trim() || '' }; });
+    const is = (g, k) => g.tabs.length === 2 && g.tabs[0].t === 'Tasks' && g.tabs[1].t === 'Rounds and cost' && g.tabs.every((t, i) => t.on === (i === k) && t.shown === (i === k) && t.stop === (i === k ? 0 : -1)) && g.tasks === (k === 0) && g.rounds === (k === 1);
+    const to = async (p, h) => { await p.evaluate(x => { location.hash = x; }, h); await p.waitForTimeout(350); };
+    const P = await open(); await to(P, '#work'); const a = await read(P);
+    expect(is(a, 0), at('Work opens on Tasks, the rounds behind the second segment (' + JSON.stringify(a) + ')'));
+    const held = new Set(cards.filter(c => c.work && c.mode !== 'none').map(c => c.work));
+    expect(a.fin.length > 0 && a.fin.every(f => f.folded === !held.has(f.id)), at('finished and dropped work is one line each until opened, but for a piece a card here belongs to (' + JSON.stringify([a.fin, [...held]]) + ')'));
+    await P.click('#seg-rounds'); await P.waitForTimeout(250); const b = await read(P);
+    expect(is(b, 1), at('a tap shows the rounds instead (' + JSON.stringify(b.tabs) + ')'));
+    expect(/^(At least )?\$[\d,.]+ at list price for (all \d+ rounds|\d+ of \d+ rounds; the others have no price recorded)\.$/.test(b.tot), at('the rounds start with what they come to, and of how many (' + JSON.stringify(b.tot) + ')'));
+    await P.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, updated: new Date(Date.now() + 2000).toISOString(), seq: (PROGRESS.seq || 0) + 2000, work: [...PROGRESS.work, { id: 'came-later', title: 'Came later', status: 'done', updated: new Date().toISOString() }] }); await P.waitForTimeout(500);
+    expect(is(await read(P), 1) && await P.locator('#view-work .w[data-id="came-later"]').count() === 1, at('drawn again by a newer record, Work stays on the rounds'));
+    await P.focus('#seg-rounds'); await P.keyboard.press('ArrowLeft'); await P.waitForTimeout(200); const d = await read(P);
+    expect(is(d, 0) && d.focus === 'Tasks', at('an arrow key moves to the other view, with the focus (' + JSON.stringify([d.tabs, d.focus]) + ')'));
+    const R = await open(); await to(R, '#rounds'); const e = await read(R);
+    expect(is(e, 1) && e.tabs.every(t => t.h >= 44), at('#rounds opens on the rounds, each segment 44 px tall on touch (' + JSON.stringify(e.tabs) + ')'));
+    const wc = cards.find(c => c.work); if (!wc) return skipped.add('a card with its piece of work for the views');
+    await to(R, '#review'); await openCard(R, wc); await R.click(`${sel(wc)} [data-act="to-work"]`); await R.waitForTimeout(500);
+    expect(is(await read(R), 0), at('a card’s way to its work lands on Tasks, whichever view was last shown'));
+  }, null, { stub: { panes: true } });
+  // What a finished piece's one line must still say, and what must not fold (the reviews of 0.7.3): checks that failed and
+  // findings to fix keep their colour; a piece a card here belongs to stays in reach, as a helper too; a piece with no date
+  // says none; a total says which rounds it covers; and a newer record leaves the keyboard on the control it was on.
+  await dbFlow('v-folded', FRESH_SEED, async ({ open, at }) => {
+    const wc = cards.find(c => c.work && c.mode !== 'none' && PROGRESS.work.some(x => x.id === c.work)), R = PROGRESS.rounds || [];
+    if (!wc || !R.length) { expect(false, at('the example has a card with its work, and rounds')); return; }
+    const now = new Date().toISOString(), send = (p, n, rec) => p.evaluate(x => window.__write('progress', 'now', x), { ...PROGRESS, updated: new Date(Date.now() + n * 1000).toISOString(), seq: (PROGRESS.seq || 0) + n * 1000, ...rec }).then(() => p.waitForTimeout(500));
+    const others = PROGRESS.work.filter(x => x.id !== wc.work), linked = { ...PROGRESS.work.find(x => x.id === wc.work), status: 'done', ended: now, updated: now }; delete linked.parent;
+    const extra = [{ id: 'bad-done', title: 'Went in with failures', status: 'done', ended: now, updated: now, checks: { run: 5, passed: 3 }, findings: { found: 3, fixed: 0 } }, { id: 'no-date', title: 'No date kept', status: 'done', checks: { run: 1, passed: 1 } }];
+    const P = await open(); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(350); await send(P, 2, { work: [...others, linked, ...extra] });
+    const row = id => P.evaluate(i => { const w = document.querySelector('#view-work .w[data-id="' + i + '"]'); return w && { folded: w.hasAttribute('data-folded'), seen: w.checkVisibility(), text: w.textContent.replace(/\s+/g, ' '), chips: [...w.querySelectorAll('.chip')].filter(c => c.checkVisibility()).map(c => (c.dataset.tone || '') + ':' + c.textContent.trim()), card: !!w.querySelector(':scope > .w-asks'), lead: w.parentElement.closest('.w')?.dataset.id || '', name: Math.round(w.querySelector('.w-title').getBoundingClientRect().width) }; }, id);
+    const bad = await row('bad-done');
+    expect(bad && bad.folded && bad.chips.join() === 'bad:2 of 5 checks failed,warn:3 findings to fix', at('finished work whose checks failed says so in red on its one line, with its findings to fix (' + JSON.stringify(bad) + ')'));
+    await P.locator('#view-work .w[data-id="bad-done"]').screenshot({ path: join(out, 'v-folded.png') }).catch(() => {});
+    await P.setViewportSize({ width: 568, height: 900 }); await P.waitForTimeout(200); const slim = await row('bad-done'); await P.setViewportSize({ width: 1280, height: 900 }); await P.waitForTimeout(200);
+    expect(slim.name > 120, at('and keeps its name on a narrow window (' + slim.name + ' px)'));
+    const none = await row('no-date'); expect(none && none.folded && !/19(69|70)/.test(none.text), at('a finished piece with no date says none, never one it made up (' + JSON.stringify(none) + ')'));
+    const own = await row(linked.id); expect(own && !own.folded && own.card, at('a finished piece a card here belongs to stays open, its card in reach (' + JSON.stringify(own) + ')'));
+    await send(P, 4, { work: [...others, { id: 'lead-done', title: 'Its lead', status: 'done', ended: now, updated: now }, { ...linked, parent: 'lead-done' }] });
+    const kid = await row(linked.id); expect(kid && kid.seen && kid.card && kid.lead === 'lead-done', at('as a helper of finished work too (' + JSON.stringify(kid) + ')'));
+    const many = Array.from({ length: 30 }, (_, i) => ({ ...R[i % R.length], id: 'n' + i, title: 'Number ' + i })); await send(P, 6, { rounds: many, totals: { ...PROGRESS.totals, rounds: 42 } });
+    await P.click('#seg-rounds'); await P.waitForTimeout(250); const tot = await P.locator('#view-work .tot').textContent();
+    expect(/newest 30 rounds/.test(tot) && !/all 30/.test(tot), at('with more rounds than the record holds, the total says it covers the newest (' + JSON.stringify(tot) + ')'));
+    const more = '#view-work details[data-id="cost:rounds"] > summary'; await P.focus(more); await send(P, 8, { rounds: many.map((r, i) => (i === 29 ? { ...r, agents: Array.from({ length: 14 }, (_, k) => ({ ...((R.find(q => (q.agents || []).length) || {}).agents || [{}])[0], id: 'a' + k, name: 'Agent ' + k })), agentCount: 14 } : r)), totals: { ...PROGRESS.totals, rounds: 42 }, work: [...others, linked, ...extra] });
+    const f = await P.evaluate(q => ({ same: document.activeElement === document.querySelector(q), on: document.activeElement?.textContent.trim().slice(0, 60), drawn: !!document.querySelector('#view-work .w[data-id="bad-done"]') }), more);
+    expect(f.same && f.drawn, at('a newer record with more finished work leaves the keyboard on the control it was on (' + JSON.stringify(f) + ')'));
+  }, null, { stub: { panes: true } });
   // Times. Every time the page shows is in the reviewer's own locale and time zone (here 12-hour, India, half an hour
   // off the hour) and carries its exact date, time and zone (`datetime`, and on hover); one that stands alone shows it
   // in place on a tap. Coming back to the page brings relative times up to date at once, and figures over a day old say
@@ -5447,17 +5528,6 @@ async function check() {
     const WORD = 'CardListArrivalAnimationControllerSpringTransitionTiming', MORE = ' when the list is long, the window narrow and the words run on well past one line';
     let data; const d = scratchCopy();
     try {
-      for (const h of DATA.history || []) {
-        const f = join(d, 'rounds', h.id + '-answered.json'); if (!existsSync(f)) continue;
-        const r = JSON.parse(readFileSync(f, 'utf8')); r.title = (r.title || h.id) + ', with a name long enough to need a second line on a phone';
-        // Its rows too: each card's title and the labels it was answered with.
-        for (const c of r.cards || []) if (typeof c.title === 'string') c.title += ' in ' + WORD;
-        for (const a of Object.values(r.answers || {})) {
-          if (a && a.card && typeof a.card.title === 'string') a.card.title += ' in ' + WORD;
-          for (const x of (a && Array.isArray(a.picked) ? a.picked : [])) if (x && typeof x.label === 'string') x.label += ' in ' + WORD;
-        }
-        writeFileSync(f, JSON.stringify(r, null, 1));
-      }
       data = rebuildIn(d, r => r.cards.forEach((c, i) => {
         c.title = c.title.replace(/[.?]$/, '') + MORE + (i ? '' : ' in ' + WORD);
         for (const [j, o] of (c.options || []).entries()) if (o.label) o.label += ', a caption long enough to need a second line' + (j ? '' : ' in ' + WORD);
@@ -5489,13 +5559,6 @@ async function check() {
       say(w + ', folded', await cutIn(P, ['#view-review']));
       await P.screenshot({ path: join(out, 'x-wrap-' + vp.width + '.png') }).catch(() => {});
       if (vp.width >= 1100) continue;
-      if (!await P.locator('#view-review .history details.round').count()) skipped.add('an earlier round for whole rows');
-      else {
-        await P.evaluate(() => document.querySelectorAll('#view-review .history details.round').forEach(x => { x.open = true; })); await P.waitForTimeout(150);
-        const long = await P.evaluate(w => [...document.querySelectorAll('#view-review .history .r-t, #view-review .history .r-a')].some(e => e.textContent.includes(w)), WORD);
-        expect(long, at(w + ': an earlier round’s rows carry the long word, so their wrapping is tested'));
-        say(w + ', earlier rounds open', await cutIn(P, ['#view-review .history']));
-      }
       // What goes lists each card's whole title.
       await P.click('#what', { timeout: 3000 }).catch(() => {}); await P.waitForTimeout(250);
       const goes = await P.evaluate(() => { const b = document.getElementById('whatgoes'); return b && !b.hidden && b.getClientRects().length ? [...b.querySelectorAll('li a')].map(a => a.textContent) : null; });
@@ -8555,13 +8618,16 @@ async function check() {
     expect(await P.evaluate(() => document.getElementById('whatgoes').hidden), at('a second tap closes it'));
     const small = await at_(P, 320, 225);
     expect(small.row && !small.cut && !small.bad.length && small.share <= 28, at('at 320×225, one row, everything reachable, no more than 28% of the screen (' + JSON.stringify(small) + ')'));
+    // The db answers and Retry is pressed in one step, so the page's own next try can't take the button away in between.
+    const mendNow = async () => { await P.locator('#baracts [data-act="bar-retry"]').waitFor({ timeout: 5000 }); const hit = await P.evaluate(() => { const b = document.querySelector('#baracts [data-act="bar-retry"]'); if (!b || b.disabled || !b.checkVisibility()) return false; window.__failDraft = false; b.click(); return true; });
+      await P.waitForTimeout(1500); expect(hit && !(await P.locator('#baracts [data-act="bar-retry"]').count()), at('once the db answers, Retry saves the change')); };
     // A change that didn't save: said, with Show and Retry.
     await P.setViewportSize({ width: 390, height: 844 }); await P.evaluate(() => { window.__failDraft = true; }); await openCard(P, cs[1]); await pickIn(P, cs[1], firstOf(cs[1])); await P.waitForTimeout(2600);
     await each('unsaved', 3);
     const u320 = await at_(P, 320, 225);
     expect(!u320.cut && !u320.bad.length && ['Show', 'Retry'].every(n => u320.names.includes(n)), at('at 320×225 a change that didn’t save keeps Show and Retry on the screen, taking a second row (' + JSON.stringify(u320) + ')'));
     expect(['Show', 'Retry'].every(n => all['unsaved 568'].names.includes(n)) && /saved/.test(all['unsaved 568'].text), at('a change that didn’t save says so, with Show and Retry'));
-    await P.setViewportSize({ width: 390, height: 844 }); await P.evaluate(() => { window.__failDraft = false; }); await P.click('#baracts [data-act="bar-retry"]'); await P.waitForTimeout(1500);
+    await P.setViewportSize({ width: 390, height: 844 }); await mendNow();
     // Cut short; changed since; then, after a reply lost on its way, a part that may have posted.
     await fillLong(P, cs); await P.evaluate(() => { window.__failReply = 'rate_limited'; });
     await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2500); await idle(P);
@@ -8571,7 +8637,7 @@ async function check() {
     const both = async state => { for (const [w, h] of [...SHORT, [320, 225]]) { const m = all[state + ' ' + w] = await at_(P, w, h); await shot(P, 'r11-bar-' + state + '-' + w + 'x' + h);
       expect(!m.cut && !m.bad.length && !m.side && ['Retry', 'Show'].every(n => m.names.includes(n)) && m.row && m.lines <= 3 && m.inner <= m.lines * 18 + 4 + m.send + 10 && m.share <= (h < 300 ? 50 : 32), at(state + ' at ' + w + '×' + h + ': its words whole, the buttons on one row, the bar low (' + JSON.stringify(m) + ')')); } };
     const breakSave = async note => { await P.setViewportSize({ width: 390, height: 844 }); await P.evaluate(() => { window.__failDraft = true; }); await openCard(P, other); await P.fill(noteTa(other), note); await P.waitForTimeout(2600); };
-    const mendSave = async () => { await P.setViewportSize({ width: 390, height: 844 }); await P.evaluate(() => { window.__failDraft = false; }); await P.click('#baracts [data-act="bar-retry"]'); await P.waitForTimeout(1500); };
+    const mendSave = async () => { await P.setViewportSize({ width: 390, height: 844 }); await mendNow(); };
     await breakSave('Not saved yet'); await both('cut-unsaved'); await mendSave();
     await P.evaluate(() => { window.__failReply = false; window.__hangAfterReply = true; }); await P.setViewportSize({ width: 390, height: 844 });
     await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1800); await P.reload(); await P.waitForTimeout(1800);
@@ -9541,7 +9607,7 @@ async function check() {
           at(`no rail, at any width: Review is one centred column (${nr.wrap} px), Send centred under it, “2 of N” under each title (${JSON.stringify(nr)})`));
         if (!wide) return;
         const meas = await ev(() => [...document.querySelectorAll('#view-review .dec-body > h2.title .tt, #view-review .dec-body > .line, #view-review .opt .l, #view-review .claude .why')].filter(vis).map(e => { const pr = document.createElement('span'); pr.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;font:' + getComputedStyle(e).font; pr.textContent = '0'.repeat(100); document.body.append(pr); const ch = pr.getBoundingClientRect().width / 100; pr.remove(); return Math.round(e.getBoundingClientRect().width / ch * 10) / 10; }));
-        expect(meas.length > 0 && meas.every(x => x <= 68.5), at(`lines of words stay under about 68 characters on a wide window (${meas.length} measured, widest ${Math.max(...meas)})`));
+        expect(meas.length > 0 && meas.every(x => x <= 90), at(`lines of words run the column, never past 90 characters, on a wide window (${meas.length} measured, widest ${Math.max(...meas)})`));
       });
 
       // 10 and 14. Work: one left edge per row; the repository and branch on the row's quiet line, not chips; what a
@@ -9705,7 +9771,7 @@ async function check() {
             // A task title is 15; the New or Updated word beside it is a scanned word, 13 (0.7's marks in 0.6's scale).
             // The three large figures and nothing else: the number and its cents 28, its unit 18; one with no figure is words, 13.
             const big = el.closest('.cost .tiles .tc-f .stat-v:not([data-none])');
-            const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.matches('.cost .say') ? '14px' : el.matches('.rd-n') ? '15px' : el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
+            const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.matches('.cost :is(.say, .say b)') ? '14px' : el.matches('.rd-n') ? '15px' : el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
             if (fs !== want) out.bad[name(el)] = fs + ' (want ' + want + ')';
           }
           return { ...out, big: document.querySelectorAll('.cost .tiles .tc-f .stat-v:not([data-none])').length };
@@ -9713,8 +9779,8 @@ async function check() {
         const ty = await sizes();
         expect(ty.n > 20 && !Object.keys(ty.bad).length, at(`${tag}: Work's words are 15 (task and round titles), 14 (Summary, Where it stands, Next, Time and cost’s lead) or 13 (the rest, Time and cost’s headings included), and its ${ty.big} large figures 28 with units 18, nothing else (${ty.n} measured)` + (Object.keys(ty.bad).length ? ': ' + Object.entries(ty.bad).slice(0, 10).map(([k, v]) => k + ' ' + v).join(', ') : '')));
         // A sub-heading sits under the section's title (13): the same size, at 600, never above it.
-        const heads = await p.evaluate(() => [...document.querySelectorAll('.cost .rd-b > section > h3, #view-work section[data-k="cost"] h2')].map(h => getComputedStyle(h).fontSize + ' ' + getComputedStyle(h).fontWeight));
-        expect(heads.length >= 3 && heads.every(h => h === '13px 600'), at(`${tag}: Time and cost’s title and its sub-headings are all 13 at 600 (${heads.join(', ')})`));
+        const heads = await p.evaluate(() => [...document.querySelectorAll('.cost .rd-b > section > h3, #view-work section[data-k="cost"] h2:not(.vh)')].map(h => getComputedStyle(h).fontSize + ' ' + getComputedStyle(h).fontWeight));
+        expect(heads.length >= 3 && heads.every(h => h === '13px 600'), at(`${tag}: Time and cost’s sub-headings are all 13 at 600 (${heads.join(', ')})`));
         // The exception is as narrow as it says: any other size in the section, the figures' own included, is caught.
         const missed = [];
         for (const css of ['.tc-f .stat-v{font-size:24px!important}', '.tc-f .stat-v i:not(.c){font-size:16px!important}', '.tc-f .stat-v i.c{font-size:18px!important}', '.cost .say{font-size:15px!important}', '.cost h3{font-size:14px!important}',

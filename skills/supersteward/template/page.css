@@ -265,8 +265,8 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 .copybox{display:block;width:100%;min-height:120px;margin:8px 0 0;padding:8px 12px;border:1px solid var(--line);border-radius:var(--r);background:var(--raised);color:var(--ink);font:13px/18px ui-monospace,SFMono-Regular,Menlo,monospace}
 .viewonly + .dec,.viewonly + .dec[data-folded]{padding-top:0;border-top:0}
 
-/* ---------- Claude's words: the message typography of claude.ai, on a 62ch measure ---------- */
-.md{max-width:62ch;line-height:24px;overflow-wrap:anywhere;text-wrap:pretty}
+/* ---------- Claude's words: the message typography of claude.ai, the full width of what holds them ---------- */
+.md{line-height:24px;overflow-wrap:anywhere;text-wrap:pretty}
 .md > *{margin:0}
 .md > * + *{margin-top:8px}
 .md > :is(ul,ol) + p,.md > blockquote + p{margin-top:12px}
@@ -327,17 +327,16 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 /* Choices, and None of these: one option to a row, its letter (or its glyph) on the left, its words beside it. The row's
    corner is its key's plus the gap around the key (--in), so the two stay concentric on touch too. */
 .choices{display:flex;flex-direction:column;gap:8px;margin-top:16px}
-.choices,.verdicts,.claude,.dec-body > :is(.note,.changed,.elsewhere,.conflict){max-width:68ch}
 .btn.opt{--in:6px;justify-content:flex-start;align-items:flex-start;gap:8px;width:100%;height:auto;min-height:36px;padding:var(--in) 12px var(--in) var(--in);border-radius:calc(var(--r-chip) + var(--in));background:transparent;box-shadow:inset 0 0 0 1px var(--line);font-size:15px;line-height:22px;text-align:left;white-space:normal}
 .btn.opt:hover{background:var(--fill)}
 .btn.opt[aria-checked=true],.btn.opt[aria-pressed=true]{background:var(--sel-tint);color:var(--accent-ink);box-shadow:inset 0 0 0 2px var(--sel)}
 .opt > .key,.tile .cap .key{min-width:24px;height:24px}
-.tile .cap{padding-left:6px}
+.tile .cap:has(> .key){padding-left:6px}
 .opt > .key.gk > .g{width:16px;height:16px}
 .opt[aria-pressed=true] > .key{background:var(--accent-ink);color:var(--page)}
 .opt[aria-pressed=true] > .key .g{color:var(--page);--g-on:var(--accent-ink)}
 .opt > .l{min-width:0;padding-top:1px;overflow-wrap:anywhere}
-@media (pointer:coarse){.btn.opt{--in:10px}.tile .cap{padding-left:10px}}
+@media (pointer:coarse){.btn.opt{--in:10px}.tile .cap:has(> .key){padding-left:10px}}
 /* Chosen: a tick and the word Selected at the row's end (0.7), so the fill is never the only sign. */
 .btn.opt .sel-w{flex:none;display:none;align-items:center;gap:4px;margin-left:auto;padding-left:8px;font-size:13px;line-height:22px;font-weight:500;white-space:nowrap}
 .btn.opt .sel-w > svg{width:16px;height:16px}
@@ -350,7 +349,7 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 .dec-body{position:relative;padding-left:var(--gut)}
 .dec h2.title{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);align-items:start;margin-left:calc(-1 * var(--gut));font-size:18px;line-height:26px;font-weight:600;letter-spacing:-.005em}
 .dec h2.title > .g{justify-self:center;width:20px;height:26px;stroke-width:1.2}
-.dec h2.title .tt{max-width:68ch;text-wrap:balance;overflow-wrap:anywhere}
+.dec h2.title .tt{text-wrap:balance;overflow-wrap:anywhere}
 .dec h2.title:focus{outline:0}
 .dec h2.title:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
 /* Fold: on an open card that has its answer, where its folded row's chevron sits, turned up. */
@@ -359,7 +358,7 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 .fold-up .chev{width:12px;height:12px;stroke-width:3;transform:rotate(-90deg)}
 :has(> .fold-up:not([hidden])) > :is(h2.title,.w-top){padding-right:24px}
 @media (pointer:coarse){.fold-up{top:-9px;right:-16px;width:44px;height:44px}:has(> .fold-up:not([hidden])) > :is(h2.title,.w-top){padding-right:32px}}
-.from{display:flex;align-items:flex-start;gap:6px;max-width:68ch;margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
+.from{display:flex;align-items:flex-start;gap:6px;margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
 /* Where a card stands, quiet under its title: "2 of 5" among the cards with something to pick, and on a many-pick card
    how many are picked. */
 .dec-pos{margin:4px 0 0;color:var(--ink-3);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
@@ -418,36 +417,23 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
    all is (the owner, round 11). */
 .handoff{margin:32px 0 0 var(--gut)}
 .handoff > .hint{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
-.history{margin-top:48px}
-.rounds{margin:8px 0 0;padding:0;list-style:none}
-.round > summary{display:grid;grid-template-columns:var(--col) minmax(0,1fr) fit-content(40%) 12px;column-gap:var(--gap);align-items:start;min-height:48px;margin:0 -8px;padding:8px;border-radius:var(--r);color:var(--ink);font-size:15px;line-height:22px;list-style:none;cursor:pointer;transition:background-color .1s var(--ease)}
-.round > summary::-webkit-details-marker{display:none}
-.round > summary:hover{background:var(--fill)}
-.round > summary > .g{height:22px}
-.round > summary > .chev{width:12px;height:22px;stroke-width:3;color:var(--ink-3);transition:transform .16s var(--ease)}
-.round[open] > summary > .chev{transform:rotate(90deg)}
-.round[data-state=sent] .fold-s{color:var(--merged)}
-.round[data-state=settled] .fold-s{color:var(--good)}
 /* A receipt takes at most 40% of the row, wrapping beyond it; on a phone it goes under the decision, which keeps the row. */
 @media (max-width:560px){
-  :is(.fold button,.round > summary){grid-template-columns:var(--col) minmax(0,1fr) 12px}
-  :is(.fold button,.round > summary) > .fold-s{grid-column:2;grid-row:2;text-align:left;line-height:18px}
-  :is(.fold button,.round > summary) > .chev{grid-column:3;grid-row:1}
+  .fold button{grid-template-columns:var(--col) minmax(0,1fr) 12px}
+  .fold button > .fold-s{grid-column:2;grid-row:2;text-align:left;line-height:18px}
+  .fold button > .chev{grid-column:3;grid-row:1}
 }
-.r-cards{margin:0;padding:0 0 8px calc(var(--col) + var(--gap));list-style:none}
-.r-cards li{display:flex;flex-wrap:wrap;column-gap:8px;padding:4px 0;font-size:13px;line-height:18px;overflow-wrap:anywhere}
-.r-t{color:var(--ink)}
-.r-a{color:var(--ink-2)}
 /* New since you looked: a small accent badge after a title. Its margins are drawn in, so it never makes a title's line
    taller (a line a fraction taller puts every row under it off whole pixels, and a tap's edge with it). */
 .new{display:inline-flex;align-items:center;height:20px;margin:-4px 0 -4px 8px;padding:0 6px;border-radius:var(--r-chip);background:var(--info-tint);color:var(--info);font-size:13px;line-height:16px;font-weight:500;letter-spacing:0;white-space:nowrap;vertical-align:middle}
 .w-fold .new{flex:none}
-/* The options: a grid whose tiles share their rows (subgrid), so captions and Pick line up across a row. */
-.opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr));gap:16px 12px;margin-top:16px}
+/* The options: a grid whose tiles share their rows (subgrid), so captions and Pick line up across a row. A row with fewer
+   tiles than it has room for gives them the whole width (auto-fit), so it ends on the card's edge. */
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:16px 12px;margin-top:16px}
 .tile{display:grid;grid-row:span 3;grid-template-rows:subgrid;row-gap:8px;margin:0}
 .tile.wide{grid-column:span 2}
 .tile.solo{grid-column:1/-1}
-.opts.text{grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr))}
+.opts.text{grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
 @media (max-width:560px){
   .opts{grid-template-columns:repeat(2,minmax(0,1fr))}
   .tile.wide,.tile.solo{grid-column:1/-1}
@@ -517,7 +503,10 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 .v-note{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;min-height:32px;margin:0;color:var(--ink-2);font-size:13px;line-height:18px}
 .v-note .btn{margin-left:-4px}
 /* A note answers a card that asks for a pick only when the reviewer says so: this box, under the note. */
-.note-use{margin:8px 0 0 -8px}
+/* Its box starts on the card's edge, as every other part of the card does (the owner, round 13). */
+.note-use{margin:8px 0 0}
+.note-use .btn{padding-left:0}
+.note-use .btn.quiet:is(:hover,[aria-pressed=true],[aria-pressed=true]:hover){background:transparent;box-shadow:none;color:var(--ink)}
 .note-use .btn.quiet[aria-pressed=true] .g{color:var(--sel)}
 
 /* ---------- Details: one disclosure everywhere: icon, label, what needs a look, a chevron last ---------- */
@@ -677,10 +666,10 @@ details.more{margin:8px 0 0}
    and its confirm a quiet panel as wide as a card's note box, the safe choice focused (the owner, round 8). Clear them
    says what it does in the danger colour. */
 .clear-all{margin:0;padding:32px 0 0 var(--gut);border-top:1px solid var(--line-soft);font-size:15px;line-height:22px}
-.clear-why{max-width:68ch;margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
+.clear-why{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
 .clear-all .btn[aria-disabled=true]{opacity:.45;cursor:default}
 .clear-all .btn[aria-disabled=true]:hover{background:var(--fill-2)}
-.clear-confirm{max-width:68ch;margin:16px 0 0;padding:16px;border-radius:var(--r-tile);background:var(--fill)}
+.clear-confirm{margin:16px 0 0;padding:16px;border-radius:var(--r-tile);background:var(--fill)}
 .clear-confirm > p{margin:0;color:var(--ink);font-size:15px;line-height:22px}
 .clear-confirm .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .clear-confirm .btn.danger{color:var(--bad)}
@@ -698,6 +687,15 @@ details.more{margin:8px 0 0}
 /* ---------- work: a row as Claude lists its tasks: the glyph in its column; the title, how fresh, and everything else
    on the title's words: one quiet line of who, the model, the repository and branch (as Claude's composer shows them)
    and where the work lives; chips only for what needs a look; Claude's words; Details ---------- */
+/* Work's two views: a segmented control a step quieter than the tabs above it, an outline and one filled segment, their
+   corners concentric (6 + 2 = 8). */
+.seg{display:flex;gap:2px;width:max-content;max-width:100%;margin:0 0 24px;padding:2px;border-radius:var(--r);box-shadow:inset 0 0 0 1px var(--line)}
+.seg button{height:32px;padding:0 12px;border:0;border-radius:var(--r-chip);background:transparent;color:var(--ink-2);font-size:13px;line-height:18px;font-weight:500;white-space:nowrap;cursor:pointer;transition:background-color .1s var(--ease),color .1s var(--ease)}
+.seg button:hover{color:var(--ink)}
+.seg button[aria-selected=true]{background:var(--fill-2);color:var(--ink)}
+@media (pointer:coarse){.seg button{height:44px}}
+@keyframes pane-in{from{opacity:0}}
+.pane.fade{animation:pane-in .16s var(--ease)}
 .group{margin-top:32px}
 .group:first-child{margin-top:0}
 .group h2{display:grid;grid-template-columns:var(--col) auto auto;justify-content:start;align-items:center;column-gap:var(--gap);margin:0;padding-bottom:8px;border-bottom:1px solid var(--line);font-size:13px;line-height:24px;font-weight:600;color:var(--ink)}
@@ -779,7 +777,6 @@ details.more{margin:8px 0 0}
    after it a row of its own under a small dot (steps numbered in the line, a numbered list), 4 px apart, the whole
    width of the column (the owner, round 12). Where it stands keeps its rows in its own reading colour and weight, so a blocker in a later sentence is
    never the quietest words (the review of round 10); Summary's rows are its quieter second ink. */
-.w-row .md{max-width:none}
 .w-row .md :is(ul,ol){padding-inline-start:20px}
 .w-row .md li{padding-inline-start:0}
 .md > .w-lead{color:var(--ink)}
@@ -816,6 +813,7 @@ details.more{margin:8px 0 0}
 .w-fold > .g{height:22px}
 .w-fold-l{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 12px;min-width:0}
 .w-fold-m{grid-column:1/-1;overflow:hidden;color:var(--ink-3);font-size:13px;line-height:18px;text-overflow:ellipsis;white-space:nowrap}
+.w-fold-x{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 8px;margin:2px 0}
 .w-fold-t{flex:1;display:flex;align-items:baseline;min-width:0}
 .w-fold .w-title{flex:initial;min-width:0;overflow:hidden;font-weight:500;text-overflow:ellipsis;white-space:nowrap}
 .w-when{flex:none;display:inline-flex;align-items:center;gap:8px;color:var(--ink-3);font-size:13px;line-height:18px;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -891,6 +889,7 @@ details.more{margin:8px 0 0}
 .i.flip{transform:rotate(180deg)}
 
 .note-line{margin:12px 0 0 var(--gut);color:var(--ink-3);font-size:13px;line-height:18px}
+.cost > .note-line{margin-left:0}
 
 /* ---------- time and cost, beside the work: a short line on what moved; three figures (28, the scale's figure size) with
    their last rounds as columns; where it went, two bars over the same parts joined by ribbons, over the table that says
@@ -906,15 +905,14 @@ details.more{margin:8px 0 0}
 .cost [data-p=read]{--hue:var(--p-read);--on-p:#111}.cost [data-p=write]{--hue:var(--p-write);--on-p:#fff}.cost [data-p=input]{--hue:var(--p-input);--on-p:#fff}.cost :is([data-p=output],[data-p=thinking]){--hue:var(--p-output);--on-p:light-dark(#fff,#111)}.cost [data-p=rest]{--hue:var(--p-rest)}
 .sec{margin-top:32px}
 .sec:first-child{margin-top:0}
-.sec h2{display:grid;grid-template-columns:var(--col) auto;justify-content:start;align-items:center;column-gap:var(--gap);margin:0;padding-bottom:8px;border-bottom:1px solid var(--line);font-size:13px;line-height:24px;font-weight:600;color:var(--ink)}
+.sec h2.vh{font-size:13px;font-weight:600}
+.sec h2:not(.vh){display:grid;grid-template-columns:var(--col) auto;justify-content:start;align-items:center;column-gap:var(--gap);margin:0;padding-bottom:8px;border-bottom:1px solid var(--line);font-size:13px;line-height:24px;font-weight:600;color:var(--ink)}
 .sec h2 > .i{color:var(--ink-3)}
-.cost > details.more{margin-left:var(--gut)}
 /* The rounds, a section each: closed, their headings line up in columns (name, time, tokens, price, a chevron); open, a
    round's own time and cost sit under its heading, on the heading's edge, and the heading's figures step out: the round
    says them larger, just below. */
 .rdo > summary{display:grid;grid-template-columns:minmax(0,1fr) 88px 136px 88px 16px;column-gap:16px;align-items:start}
-.rds{margin:0 0 0 var(--gut);padding:0;list-style:none}
-.cost > details.more .rds{margin-left:0}
+.rds{margin:0;padding:0;list-style:none}
 .rd + .rd,.cost > details.more .rd{border-top:1px solid var(--line-soft)}
 .rdo[open] > summary > .rd-c{visibility:hidden}
 .rdo > summary{padding:12px 0;border-radius:var(--r-chip);cursor:pointer;list-style:none}
@@ -924,6 +922,9 @@ details.more{margin:8px 0 0}
 .rd-t small{display:block;color:var(--ink-3);font-size:13px;line-height:18px}
 .rd-c{color:var(--ink-2);font-size:13px;line-height:22px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .rd-c[data-c=list]{color:var(--ink);font-weight:600}
+.rd-c[data-c=both]{grid-column:span 2}
+.cost > .tot{margin:0 0 8px;color:var(--ink-2)}
+.tot b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 .rd-c .v[data-none]{color:var(--ink-3);font-weight:400}
 .rd-c:not([data-c=tokens]) .u{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .rdo > summary > .chev{justify-self:end;width:12px;height:22px;stroke-width:3;color:var(--ink-3);transition:transform .16s var(--ease)}
@@ -1026,7 +1027,7 @@ details.more{margin:8px 0 0}
   .rd-c[data-c=list]{grid-column:3;grid-row:1}
   .rdo > summary > .chev{grid-column:4;grid-row:1}
   .rd-c:not([data-c=list]){grid-row:2;line-height:18px;text-align:left;white-space:normal}
-  .rd-c[data-c=tokens]{grid-column:2/4}
+  .rd-c:is([data-c=tokens],[data-c=both]){grid-column:2/4}
   .rd-c[data-c=prep] .u{position:static;width:auto;height:auto;clip:auto}
   .rdo[open] > summary > .rd-c:not([data-c=list]){display:none}
   .tiles{grid-template-columns:minmax(0,1fr)}
@@ -1133,7 +1134,8 @@ details.more{margin:8px 0 0}
    is filled with Highlight and keeps its words in HighlightText, a picked picture keeps a Highlight ring, and focus stays
    an outline in CanvasText, so focus and selection never look alike. Increase contrast (Mac and others) strengthens the quieter inks to 7:1 and the hairlines. */
 @media (forced-colors:active){
-  .btn,.send,.tabs .pill{border:1px solid ButtonText}
+  .btn,.send,.tabs .pill,.seg{border:1px solid ButtonText}
+  .seg button[aria-selected=true]{forced-color-adjust:none;background:Highlight;color:HighlightText}
   .sendbar .inner,.whatgoes,.toast,.skip{border:1px solid CanvasText}
   .nav[data-stuck]::before{border-bottom:1px solid CanvasText}
   .md > ul.w-pts > li::before,.w-note > .md > ul.w-pts > li::before{forced-color-adjust:none;background:CanvasText}

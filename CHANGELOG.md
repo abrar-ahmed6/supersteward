@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.3 (23 Dec 2026)
+
+- **Work has two views behind one control: Tasks, and Rounds and cost.** Tasks comes first. The rounds start with what they come to at list price, and for how many of them.
+- **Finished work is one line until you open it**: when it finished, where it went and how its checks stand. It used to fold after a week.
+- **Every part of a card shares one left and one right edge**: its text, a lone picture and its caption, two pictures side by side, Claude's suggestion, the choices and the notes.
+- **Earlier rounds is gone from the end of Review.** The saved rounds stay in `rounds/index.md`.
+- **Said once.** What was checked names what ran, and the chip gives the result; a round with neither tokens nor a price says so in one place.
+- **"Nothing moved far from usual" needs something to compare.** With fewer than three rounds behind every figure, a round says there are too few.
+- **From the reviews.** On finished work's one line, failed checks and findings to fix keep their colour. A finished piece whose helper has a card on Review stays open. A total over more rounds than the page holds says it covers the newest, and a piece with no date shows none. When a new record arrives, the keyboard stays on the control it was on, whichever view shows.
+
 ## 0.7.2 (23 Dec 2026)
 
 - **Each round has its own section on Work, with its time and cost inside it.** The newest is open; the others line up by time, tokens and price, and open to the same figures. Older rounds now keep where their tokens and price went, and up to 8 of their agents. Round by round, and the section that stood apart, are gone.
