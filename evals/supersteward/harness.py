@@ -513,7 +513,7 @@ def bash_text(cmd):
         elif c in '\'"':
             out.append(c)
             quote = c
-        elif c == '#' and (not out or out[-1][-1:] in ' \t\r\n;&|()'):
+        elif c == '#' and (not out or out[-1][-1:] in ' \t\n;&|()'):      # bash doesn't split at \r
             while i < n and cmd[i] != '\n':
                 i += 1
             continue
@@ -537,10 +537,16 @@ def shell_commands(ev):
     try:
         # A newline outside quotes ends a command, as ; does. shlex's own comments are off: it would take # anywhere.
         lx = shlex.shlex(bash_text(cmd), posix=True, punctuation_chars=';&|()\n')
-        lx.whitespace = ' \t\r'
+        lx.whitespace = ' \t'
         lx.whitespace_split = True
         lx.commenters = ''
-        words = list(lx)
+        words = []
+        for w in lx:
+            # shlex runs punctuation together ('(\n', ');'): split it into ( ) newline and ;&| runs
+            if w and set(w) <= set(';&|()\n'):
+                words += [m for m in re.findall(r'[()\n]|[;&|]+', w)]
+            else:
+                words.append(w)
     except ValueError:
         return None
     out, cur = [], []
@@ -562,11 +568,15 @@ def script_options(words, step=None):
     for k, w in enumerate(words):
         if w.endswith('supersteward.py') and len(words) > k + 1 and (step is None or words[k + 1] == step):
             rest, found, j = words[k + 2:], {}, 0
-            if rest and not rest[0].startswith('-'):
-                found['<folder>'] = [rest[0]]      # the step's project folder
-                j = 1
             while j < len(rest):
                 w2 = rest[j]
+                if w2 == '--':
+                    found.setdefault('<folder>', []).extend(rest[j + 1:])     # all positional from here
+                    break
+                if not w2.startswith('-'):
+                    found.setdefault('<folder>', []).append(w2)               # the step's project folder
+                    j += 1
+                    continue
                 if w2.startswith('--') and '=' in w2:
                     key, _, val = w2[2:].partition('=')
                 elif w2.startswith('--') and j + 1 < len(rest) and not rest[j + 1].startswith('--'):
@@ -633,6 +643,8 @@ def outside_reads(events, workspace):
                 got = None
             else:
                 got = script_options(words)
+                if got and 'xargs' in [os.path.basename(w) for w in words]:
+                    got[1].setdefault('<folder>', []).append(None)     # xargs adds words the harness can't see
             cwd = here
             for _ in range(closes):         # the subshell ends after this command: its cd ends with it
                 here = saved.pop() if saved else here

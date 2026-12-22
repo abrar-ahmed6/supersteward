@@ -1396,7 +1396,10 @@ class HarnessWithFakeRunners(unittest.TestCase):
                     f'cd / && {base} lessons supersteward', f'{base} sync supersteward --secrets ../.env',
                     # a quote in a comment, a quoted or escaped #: read as bash reads them; a command that can't be read counts
                     f"{base} answered supersteward --db /etc/hosts # don't", f'{base} lessons supersteward --why "#3" --file /etc/hosts',
-                    f'{base} lessons supersteward --why \\#3 --file /etc/hosts', f"{base} lessons supersteward --file /etc/hosts --why 'open"):
+                    f'{base} lessons supersteward --why \\#3 --file /etc/hosts', f"{base} lessons supersteward --file /etc/hosts --why 'open",
+                    f'(# go up\ncd / && {base} lessons supersteward)', f'(\ncd / && {base} lessons supersteward)',
+                    f'{base} lessons supersteward --why x\r# --file /etc/hosts',
+                    f'{base} lessons --round r1 /etc', f'echo /etc | xargs -I{{}} {base} answered supersteward --db {{}}'):
             def fake(prompt, workspace, context, cmd=cmd):
                 return {'final': 'Done.', 'events': [{'type': 'tool_use', 'name': 'Bash', 'input': {'command': cmd}, 'ok': True}]}
             report = self._run_one('explicit-use', fake)
