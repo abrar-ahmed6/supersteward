@@ -27,7 +27,8 @@ Needs Python 3.9+, ffmpeg and ffprobe for media, and git for work. Nothing else.
 import argparse
 import bisect
 import datetime as dt
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP
+import errno
 import hashlib
 import html
 import json
@@ -79,8 +80,22 @@ REVERSIBLE = ('easy', 'hard')
 TEXT_MAX = 2000                    # characters in one text option: a wording to compare, not a document
 EVIDENCE_MAX = 80                  # characters in a card's evidence line, or in its "how"
 # What never comes from the page (references/answers.md): an action that does it runs only on the reviewer's own words
-# in chat, whatever the page recorded. The build warns when a card's action says it; the answered digest always says it.
-OWNER_ONLY_ACTION = re.compile(r'\b(merg|push|publish)', re.I)
+# in chat, whatever the page recorded. The build refuses a card whose action does it (acts_for_owner) and warns when an
+# action only names one; the answered digest always says it.
+OWNER_ONLY_ACTION = re.compile(r'(?:\b|_)(?:re|auto|force)?(?:merg|push|publish)', re.I)
+# An action is one of these unless each such word in it plainly only names something, in one of these few whole phrases:
+# "the merged build" (something already merged; "this merged" is an order), "enable push notifications", "fix merge
+# conflicts", "without publishing", "update the publishing guide" (following one would publish), "the publisher".
+# Anything else counts as doing it: reading a mention as an action costs a rewording, the other way round could set a
+# merge going.
+OWNER_ONLY_MENTION = re.compile(
+    r'\b(?:the|a|an)\s+(?:merged|pushed|published)\s+(?!(?:to|into|in|on|onto|by|with|from|and|or|then|before|after)\b)(?=\w)'
+    r'|\b(?:on|off|of|for|about|the|a)\s+push\s+(?:notification|alert)s?\b'
+    r'|\b(?:enable|disable|fix|test|check)\s+push\s+(?:notification|alert)s\b(?!-)'
+    r'|\b(?:the|a|any|all|fix|resolve)\s+merge\s+conflicts?\b(?!-)'
+    r'|\bwithout\s+(?:merging|pushing|publishing)\b'
+    r'|\b(?:update|fix|edit|write|draft|review)\s+(?:(?:the|a|an|our)\s+)?(?:merging|pushing|publishing)\s+guides?\b(?!-)'
+    r'|\b(?:the|a|an|our)\s+publishers?\b', re.I)
 OWNER_ONLY_RUN = 'only the reviewer\'s own words in chat do, whatever the page recorded'
 # What a pick (or a piece of work) rests on, in three states, each shown with a glyph and its word, never colour alone:
 # verified (seen: run, measured or filmed), inferred (reasoned from code, docs or data, not run) or unverified.
@@ -492,8 +507,9 @@ def lint_line(where, text, p):
 
 
 def lint_round(cfg, rnd, p):
-    """Sentence case on what the page shows as a heading, a title, an option, a choice or a link. Only build runs it:
-    answered and sync read the same files, and a label's case must never stop an answer being saved."""
+    """Sentence case on what the page shows as a heading, a title, an option, a choice or a link, and no action that
+    merges, pushes or publishes. Only build runs it: answered and sync read the same files, and neither may ever stop an
+    answer being saved."""
     lint_case('config: the title', cfg['title'], p)
     for link in cfg['links']:
         lint_case('config: link label', link['label'], p)
@@ -504,6 +520,14 @@ def lint_round(cfg, rnd, p):
     for c in rnd['cards']:
         where = f'card "{c["id"]}"'
         lint_case(f'{where}: the title', c['title'], p)
+        act = c.get('action') or ''
+        if acts_for_owner(act):
+            p.error(f'{where}: its "action" "{act}" would merge, push or publish. An answer on the page never sets that going: '
+                    f'{OWNER_ONLY_RUN}. Take "action" off the card, or name a step an answer can set going (like "Deploy to the '
+                    'test server"), and ask for the merge, push or publish in chat')
+        elif OWNER_ONLY_ACTION.search(act):
+            p.warn(f'{where}: "action" "{act}" names a merge, push or publish. If it would do one, take it off: an answer on the '
+                   f'page never sets that going, {OWNER_ONLY_RUN}')
         lint_line(where, c['line'], p)
         for o in c['options']:
             lint_case(f'{where}: the label of option "{o["id"]}"', o.get('label'), p)
@@ -698,6 +722,11 @@ def parse_code(entry, where, p):
     return {k: v for k, v in {**e, 'path': path}.items() if v is not None}
 
 
+def acts_for_owner(action):
+    """Whether a card's action would merge, push or publish, rather than only name something merged, pushed or published."""
+    return bool(OWNER_ONLY_ACTION.search(OWNER_ONLY_MENTION.sub(' ', action)))
+
+
 def load_round(d, cfg, p, check_media=True):
     path = os.path.join(d, 'round.json')
     r = read_json(path, 'round.json')
@@ -826,9 +855,6 @@ def load_round(d, cfg, p, check_media=True):
                 action = None
             else:
                 action = action.strip()
-                if OWNER_ONLY_ACTION.search(action):
-                    p.warn(f'{where}: "action" "{action}" merges, pushes or publishes: an answer on the page never sets that going, '
-                           f'{OWNER_ONLY_RUN}. Ask for it in chat, or name a step the answer can set going')
         code = [x for x in (parse_code(e, where, p) for e in (c.get('code') or [])) if x] if isinstance(c.get('code') or [], list) else []
         if c.get('code') is not None and not isinstance(c.get('code'), list):
             p.error(f'{where}: "code" is a list, like ["src/list.js:42", {{"path": "src/Card.swift", "line": 12, "label": "The card"}}]')
@@ -889,7 +915,7 @@ def parse_update(u, p):
         out[k] = t
     # The update's three lines stand where the subtitle's one did: two lines lower for the first decision on a phone.
     # A sentence that wraps costs a line more each time; it still builds, with a warning.
-    room = UPDATE_PHONE - 32       # the page's 16 px gutters on a phone
+    room = UPDATE_PHONE - 32 - 28  # the page's 16 px gutters on a phone, the icon's column and the word's space
     for k, word in UPDATE:
         wide = update_line_px(word, out[k])
         if wide > room:
@@ -899,9 +925,12 @@ def parse_update(u, p):
 
 
 def update_html(u):
-    """The update for the header: each sentence after its word, as one short list (a screen reader hears it as one)."""
+    """The update for the header: each sentence after its word, as one short list (a screen reader hears it as one). Each
+    line has an icon the page already uses for the same thing (done, needs you, next), only for the eye: the word says it."""
+    glyph = lambda state, shape: f'<svg class="g" data-s="{state}" aria-hidden="true"><use href="#g-{shape}"/></svg>'
+    marks = {'done': glyph('done', 'done'), 'needs': glyph('waiting', 'needs'), 'next': icon('next')}
     return ('<ul class="update" aria-label="This round">'
-            + ''.join(f'<li><b>{word}</b> {esc(u[k])}</li>' for k, word in UPDATE) + '</ul>')
+            + ''.join(f'<li>{marks[k]}<span class="u"><b>{word}</b> {esc(u[k])}</span></li>' for k, word in UPDATE) + '</ul>')
 
 
 def parse_evidence(ev, where, p):
@@ -1156,6 +1185,109 @@ def refuse_not_finite(v, where, p):
         p.error(f"{at} is not a number (NaN or infinity), which the page can't read: fix it in the file it comes from")
 
 
+def money_or_none(raw):
+    """A dollar figure in costs.json as an exact Decimal, or None where it can't be one."""
+    if not isinstance(raw, (int, float, Decimal)) or isinstance(raw, bool):
+        return None
+    try:
+        return money_dec(raw)
+    except ValueError:
+        return None
+
+
+def price_of(a):
+    """An agent's list price, or None where it has none."""
+    return money_or_none(a['price'].get('usd')) if isinstance(a.get('price'), dict) else None
+
+
+# Where a call's tokens go, and its price: the four parts add up to the whole. Thinking is inside the output, never a fifth.
+PARTS = ('input', 'write', 'read', 'output')
+WHO_MAX = 40            # agents listed for the newest round; the rest are counted (the live record has room for so much)
+
+
+def share_cents(values, total):
+    """Exact amounts rounded to the cent so that they add up to total, itself in cents: each is rounded down, and the cents
+    left over go to those that lost the most."""
+    out = {k: v.quantize(Decimal('0.01'), rounding=ROUND_DOWN) for k, v in values.items()}
+    left = int((total - sum(out.values(), Decimal(0))) * 100)
+    for k in sorted(values, key=lambda k: out[k] - values[k])[:max(left, 0)]:
+        out[k] += Decimal('0.01')
+    return out
+
+
+def is_main(a):
+    return str(a.get('id') or '').startswith('session-') or str(a.get('name') or '').strip().lower() == 'main session'
+
+
+def agent_labels(r):
+    """Each agent of a round with the neutral label the page gives it: the main session, and its helpers numbered in the
+    order they were logged, so a number stays with its helper from one sync to the next."""
+    seen = {'main': 0, 'helper': 0}
+    for a in r.get('agents') or []:
+        if isinstance(a, dict):
+            kind = 'main' if is_main(a) else 'helper'
+            seen[kind] += 1
+            yield a, kind, seen[kind]
+
+
+def agent_usage(a):
+    """An agent's calls and tokens by part, where its transcript was read, else None. A figure that can't be true is none."""
+    u = a.get('usage')
+    if not isinstance(u, dict) or not all(isint(u.get(k)) and u[k] >= 0 for k in ('calls', 'input', 'write5m', 'write1h', 'read', 'output')):
+        return None
+    return {'calls': u['calls'], 'input': u['input'], 'write': u['write5m'] + u['write1h'], 'read': u['read'], 'output': u['output']}
+
+
+def agent_price_parts(a):
+    """An agent's list price by part, or None where it was logged before the parts were kept, or they don't add up to it."""
+    raw = a['price'].get('parts') if isinstance(a.get('price'), dict) else None
+    if price_of(a) is None or not isinstance(raw, dict):
+        return None
+    out = {k: money_or_none(raw.get(k)) for k in PARTS}
+    if None in out.values() or abs(sum(out.values()) - price_of(a)) > Decimal('0.001'):
+        return None
+    t = money_or_none(raw.get('thinking'))
+    return {**out, 'thinking': t if t is not None and t <= out['output'] + Decimal('0.000001') else None}
+
+
+def round_spent(r):
+    """Where a round's tokens and list price went, by part, and what each agent took. The parts and the agents both add up
+    to the list price shown, to the cent; a price with no parts (from an older version) is the rest, never spread over
+    them. An agent is a label, never its name: that is the description Claude gave it, words from the conversation.
+    Anything not read is None or counted as unread, never 0."""
+    rows = [(a, kind, n, agent_usage(a), price_of(a), agent_price_parts(a)) for a, kind, n in agent_labels(r)]
+    if not rows:
+        return None
+    read = [u for _, _, _, u, _, _ in rows if u]
+    split = [x for *_, x in rows if x]
+    priced = {i: x[4] for i, x in enumerate(rows) if x[4] is not None}
+    total = cents(sum(priced.values(), Decimal(0)))
+    by = {k: sum((x[k] for x in split), Decimal(0)) for k in PARTS}
+    shown = share_cents({**by, 'rest': sum((x[4] for x in rows if x[4] is not None and not x[5]), Decimal(0))}, total)
+    each = share_cents(priced, total)
+    thought = [x['thinking'] for x in split if x['thinking'] is not None]
+    who = []
+    for i, (a, kind, n, u, usd, parts) in enumerate(rows):
+        models = list(dict.fromkeys(model_name(m) for m in (a['models'] if isinstance(a.get('models'), dict) else [a.get('model')]) if m))
+        told = a.get('efforts') if isinstance(a.get('efforts'), dict) else None
+        efforts = [e for e in told if e in EFFORTS] if told is not None else [a['effort']] if a.get('effort') in EFFORTS else []
+        think = a['usage'].get('thinking') if u else None
+        who.append({'kind': kind, 'n': n, 'models': models, 'efforts': efforts,
+                    'effortUnknown': a['effortUnknown'] if isint(a.get('effortUnknown')) and a['effortUnknown'] > 0 else 0,
+                    'calls': u['calls'] if u else None, 'input': u['input'] + u['write'] + u['read'] if u else None, 'output': u['output'] if u else None,
+                    'thinking': think if u and isint(think) and 0 <= think <= u['output'] else None,
+                    'usd': money_json(each[i]) if i in each else None, 'parts': {k: round(float(parts[k]), 4) for k in PARTS} if parts else None,
+                    'minutes': round(a['minutes'], 1) if figure(a.get('minutes')) is not None else None,
+                    'session': kind == 'main' and a.get('source') == 'transcript'})
+    # The main session first, then its helpers by what they cost, those with no price last.
+    who.sort(key=lambda w: (w['kind'] != 'main', w['usd'] is None, -(w['usd'] or 0), w['n']))
+    return {'agents': len(rows), 'calls': sum(u['calls'] for u in read) if read else None,
+            'tokens': {k: sum(u[k] for u in read) for k in PARTS} if read else None, 'unread': len(rows) - len(read),
+            'usd': {k: money_json(shown[k]) for k in PARTS} if split else None, 'rest': money_json(shown['rest']), 'unpriced': len(rows) - len(priced),
+            'thinkingUsd': money_json(min(cents(sum(thought, Decimal(0))), shown['output'])) if thought else None,
+            'who': who[:WHO_MAX], 'more': max(len(who) - WHO_MAX, 0)}
+
+
 def round_figures(r):
     """What a costs.json round adds up to: wall times, agents, tokens, the weekly limit, money."""
     started, published, answered = (parse_time(r.get(k)) for k in ('started', 'published', 'answered'))
@@ -1165,14 +1297,6 @@ def round_figures(r):
     known = lambda k: [a[k] for a in agents if figure(a.get(k)) is not None]
     tokens = int(sum(known('tokens'))) if known('tokens') else None
     minutes = float(sum(known('minutes'))) if known('minutes') else None
-    def price_of(a):
-        raw = a['price'].get('usd') if isinstance(a.get('price'), dict) else None
-        if not isinstance(raw, (int, float, Decimal)) or isinstance(raw, bool):
-            return None
-        try:
-            return money_dec(raw)
-        except ValueError:
-            return None
     usd = [x for x in (price_of(a) for a in agents) if x is not None]
     raw_usd = r.get('usd')
     try:
@@ -1190,6 +1314,8 @@ def round_figures(r):
             'points': None if reset or u0 is None or u1 is None else u1 - u0,
             'pointsWhy': 'the weekly limit reset during it' if reset else '',
             'minutes': minutes, 'u0': u0, 'u1': u1, 'usd': round_usd, 'missing': len(agents) - len(known('tokens')),
+            # Figures that hold less than was used: an agent read only in part, or transcripts a folder couldn't give.
+            'short': sum(1 for a in agents if a.get('short') is True) + (1 if r.get('transcriptsShort') else 0),
             'listUsd': sum(usd, Decimal(0)) if usd else None, 'listMissing': len(agents) - len(usd)}
 
 
@@ -1201,7 +1327,8 @@ def agents_line(f):
     """A round's agents in words: how many, their tokens, and how many of them have no figure."""
     n, gone = f['agents'], f['missing']
     return (f'{n} agent{"s" if n != 1 else ""}, ' + (f'{fmt_tokens(f["tokens"])} tokens' if f['tokens'] is not None else 'no token figure')
-            + (f' ({gone} without a figure)' if gone and f['tokens'] is not None else ''))
+            + (f' ({gone} without a figure)' if gone and f['tokens'] is not None else '')
+            + (' (at least: some use couldn’t be read)' if f['short'] else ''))
 
 
 def asked_of(cards):
@@ -1209,15 +1336,16 @@ def asked_of(cards):
     return sum(1 for c in cards if isinstance(c, dict) and c.get('mode', 'one') != 'none') if isinstance(cards, list) else None
 
 
-def round_record(r, current, asked=None, pieces=None):
+def round_record(r, current, asked=None, pieces=None, detail=False):
     """One costs.json round, as the page draws it, with how much it held (decisions asked, pieces of work), so a big round
-    is seen as a big one. Helpers are counted in its figures, never listed: a helper's name is the description Claude gave
-    it, words from the conversation, and nothing on the page shows them."""
+    is seen as a big one. Its agents are counted, and with detail (the newest round) listed under neutral labels
+    (round_spent), never named: a helper's name is the description Claude gave it, words from the conversation, and
+    nothing on the page shows it."""
     f = round_figures(r)
     return {'id': r.get('round'), 'title': str(r.get('title') or r.get('round') or 'A round'), 'current': current,
             'started': iso(f['started']), 'startedGuessed': bool(f['started']) and r.get('startedFrom') == 'answers',
             'published': iso(f['published']), 'answered': iso(f['answered']),
-            'tokens': f['tokens'], 'tokensMissing': f['missing'],
+            'tokens': f['tokens'], 'tokensMissing': f['missing'], 'partial': f['short'], 'agentCount': f['agents'], 'spent': round_spent(r) if detail else None,
             'agentMinutes': round(f['minutes'], 1) if f['minutes'] is not None else None,
             'listUsd': money_json(f['listUsd'].quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) if f['listUsd'] is not None else None,
             'listMissing': f['listMissing'],
@@ -1347,6 +1475,8 @@ def work_links(x, root, repo, cache=None):
     where the host has it: at the commit the remote holds for the branch (or the base, once merged), so a file added
     in commits not pushed yet shows without a link, as only on this computer."""
     x = {k: x[k] for k in WORK_FIELDS if k in x}
+    if x.get('model'):
+        x['model'] = friendly_model(x['model'])
     at_commit = checks_commit(x.get('checks'), x.get('git'))
     if at_commit == 'older':
         x['checksStale'] = True
@@ -1563,11 +1693,11 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
     held[rnd['id']] = asked_of(rnd.get('cards'))
     logged = [x for x in work.get('items') or [] if isinstance(x, dict) and x.get('id')]
     rounds = []
-    for r in costs.get('rounds') or []:
-        if isinstance(r, dict):
-            current = r.get('round') in (rnd['id'], rnd['title'])
-            rid = rnd['id'] if current else r.get('round')
-            rounds.append(round_record(r, current, held.get(rid), sum(1 for x in logged if x.get('round') == rid) or None))
+    kept = [r for r in costs.get('rounds') or [] if isinstance(r, dict)]
+    for r in kept:
+        current = r.get('round') in (rnd['id'], rnd['title'])
+        rid = rnd['id'] if current else r.get('round')
+        rounds.append(round_record(r, current, held.get(rid), sum(1 for x in logged if x.get('round') == rid) or None, detail=r is kept[-1]))
     cache = {}
     shows = shows or {}
     # A figure that can't be true goes as none (load_work and load_costs say which).
@@ -1637,7 +1767,7 @@ def pane_record(d, rnd, cards, progress, now=None):
     resets = parse_time(wk.get('resetsAt'))
     over = resets is not None and resets <= (now or dt.datetime.now(dt.timezone.utc))
     cost = {'round': cur['title'] if cur else rnd['title'], 'tokens': cur['tokens'] if cur else None,
-            'tokensMissing': cur['tokensMissing'] if cur else 0, 'agentMinutes': cur['agentMinutes'] if cur else None,
+            'tokensMissing': cur['tokensMissing'] + cur['partial'] if cur else 0, 'agentMinutes': cur['agentMinutes'] if cur else None,
             'usd': cur['usd'] if cur else None, 'listUsd': cur['listUsd'] if cur else None,
             'weekly': None if over else wk.get('percent'), 'weeklyResets': wk['resetsAt'] if resets and not over else None}
     url = read_published(d).get('url')
@@ -4708,16 +4838,17 @@ def price_on(rows, day):
 
 
 def call_usd(prices, model, u, day):
-    """One API call at list price, in dollars, or None where prices.json has no price for it (an unknown model, fast mode)."""
+    """One API call at list price, in dollars, by part (its thinking apart, inside the output, or None where the call gives
+    none), or None where prices.json has no price for it (an unknown model, fast mode)."""
     row = price_on(prices.get(model), day)
     if row is None or u['speed'] not in (None, 'standard'):
         return None
     over = row.get('over')
     if over and u['input'] + u['write5m'] + u['write1h'] + u['read'] > over['prompt']:
         row = over
-    total = sum((Decimal(str(u[k])) * money_dec(row[k]) for k in ('input', 'write5m', 'write1h', 'read', 'output')), Decimal(0))
-    total = total / Decimal(1000000)
-    return total * Decimal('1.1') if u['geo'] == 'us' else total
+    at = lambda n, k: Decimal(n) * money_dec(row[k]) / Decimal(1000000) * (Decimal('1.1') if u['geo'] == 'us' else 1)
+    return {'input': at(u['input'], 'input'), 'write': at(u['write5m'], 'write5m') + at(u['write1h'], 'write1h'), 'read': at(u['read'], 'read'),
+            'output': at(u['output'], 'output'), 'thinking': at(u['thinking'], 'output') if u['thinking'] is not None else None}
 
 
 def thinking_of(u):
@@ -4730,44 +4861,79 @@ def thinking_of(u):
     return t if isint(t) and isint(out) and 0 <= t <= out else None
 
 
-def read_calls(path, seen, compactions=None):
+def advisor_calls(u, mid, call, odd):
+    """The advisor tool's own calls inside one message: usage.iterations[] entries of type advisor_message, billed at the
+    advisor model's price and left out of the top-level usage (platform.claude.com, the advisor tool). Each is keyed by
+    message id and index, so it counts once. What can't be read in one goes to odd: the figures are then at least."""
+    its = u.get('iterations')
+    if its is None:
+        return
+    if not isinstance(its, list):
+        odd.append(call['at'])
+        return
+    for i, it in enumerate(its):
+        if not isinstance(it, dict):
+            odd.append(call['at'])
+            continue
+        if it.get('type') != 'advisor_message':
+            continue
+        w = it.get('cache_creation')
+        model = it.get('model') if isinstance(it.get('model'), str) else ''
+        raw = [it.get('input_tokens'), it.get('output_tokens'), it.get('cache_read_input_tokens', 0), it.get('cache_creation_input_tokens', 0),
+               (w.get('ephemeral_1h_input_tokens', 0) if isinstance(w, dict) else 0)]
+        good = [v if isint(v) and v >= 0 else 0 for v in raw]
+        if not model or any(not (isint(v) and v >= 0) for v in raw) or not (w is None or isinstance(w, dict)):
+            odd.append(call['at'])
+        if not model:
+            continue
+        inp, out, read, written, h1 = good
+        yield f'{mid}#advisor{i}', {**call, 'model': re.sub(r'-\d{8}$', '', model), 'input': inp, 'output': out, 'read': read, 'write1h': h1,
+                                    'write5m': max(written - h1, 0), 'thinking': None, 'speed': it.get('speed'), 'effort': None, 'advisor': True}
+
+
+def read_calls(path, seen, compactions=None, odd=None):
     """The API calls in a Claude Code transcript (a .jsonl), each once. Claude Code writes a message again for every block of
     its answer, with the same usage (an early copy may hold fewer output tokens), so adding up lines counts it two or three
-    times over; seen holds the ids other files already counted. compactions, a list, gets the time of each compaction."""
+    times over; seen holds the ids other files already counted. compactions, a list, gets the time of each compaction; odd,
+    a list, the time of each message with an advisor entry that couldn't be read whole. A file that can't be read raises."""
     calls = {}
     n = lambda v: v if isint(v) and v > 0 else 0
-    try:
-        with open(path, encoding='utf-8', errors='replace') as f:
-            for line in f:
-                if compactions is not None and '"compact_boundary"' in line:
-                    try:
-                        x = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    if isinstance(x, dict) and x.get('type') == 'system' and x.get('subtype') == 'compact_boundary' and parse_time(x.get('timestamp')):
-                        compactions.append(parse_time(x['timestamp']))
-                    continue
-                if '"usage"' not in line:
-                    continue
+    odd = [] if odd is None else odd
+    # Only a regular file: opening a pipe by that name would wait for ever.
+    if os.path.exists(path) and not os.path.isfile(path):
+        raise OSError(errno.EINVAL, 'not a file')
+    with open(path, encoding='utf-8', errors='replace') as f:
+        for line in f:
+            if compactions is not None and '"compact_boundary"' in line:
                 try:
                     x = json.loads(line)
-                except json.JSONDecodeError:          # a line still being written
+                except json.JSONDecodeError:
                     continue
-                m = x.get('message') if isinstance(x, dict) and x.get('type') == 'assistant' else None
-                u = m.get('usage') if isinstance(m, dict) else None
-                if not isinstance(u, dict) or not isinstance(m.get('id'), str) or m['id'] in seen or m.get('model') == '<synthetic>':
-                    continue
-                w = u.get('cache_creation') if isinstance(u.get('cache_creation'), dict) else {}
-                h1 = n(w.get('ephemeral_1h_input_tokens'))
-                c = {'model': re.sub(r'-\d{8}$', '', str(m.get('model') or '')), 'at': parse_time(x.get('timestamp')), 'input': n(u.get('input_tokens')),
-                     'write1h': h1, 'write5m': max(n(u.get('cache_creation_input_tokens')) - h1, 0), 'read': n(u.get('cache_read_input_tokens')),
-                     'output': n(u.get('output_tokens')), 'thinking': thinking_of(u), 'speed': u.get('speed'), 'geo': u.get('inference_geo'),
-                     'effort': x.get('effort'), 'side': x.get('isSidechain') is True, 'version': x.get('version') if isinstance(x.get('version'), str) else None}
-                old = calls.get(m['id'])
-                if old is None or c['output'] >= old['output']:
-                    calls[m['id']] = {**c, 'at': old['at'] if old else c['at']}
-    except OSError as e:
-        die(f'cannot read {show(path)}: {e.strerror}')
+                if isinstance(x, dict) and x.get('type') == 'system' and x.get('subtype') == 'compact_boundary' and parse_time(x.get('timestamp')):
+                    compactions.append(parse_time(x['timestamp']))
+                continue
+            if '"usage"' not in line:
+                continue
+            try:
+                x = json.loads(line)
+            except json.JSONDecodeError:          # a line still being written
+                continue
+            m = x.get('message') if isinstance(x, dict) and x.get('type') == 'assistant' else None
+            u = m.get('usage') if isinstance(m, dict) else None
+            if not isinstance(u, dict) or not isinstance(m.get('id'), str) or m['id'] in seen or m.get('model') == '<synthetic>':
+                continue
+            w = u.get('cache_creation') if isinstance(u.get('cache_creation'), dict) else {}
+            h1 = n(w.get('ephemeral_1h_input_tokens'))
+            c = {'model': re.sub(r'-\d{8}$', '', str(m.get('model') or '')), 'at': parse_time(x.get('timestamp')), 'input': n(u.get('input_tokens')),
+                 'write1h': h1, 'write5m': max(n(u.get('cache_creation_input_tokens')) - h1, 0), 'read': n(u.get('cache_read_input_tokens')),
+                 'output': n(u.get('output_tokens')), 'thinking': thinking_of(u), 'speed': u.get('speed'), 'geo': u.get('inference_geo'),
+                 'effort': x.get('effort') if isinstance(x.get('effort'), str) and x['effort'] in EFFORTS else None, 'side': x.get('isSidechain') is True, 'version': x.get('version') if isinstance(x.get('version'), str) else None}
+            old = calls.get(m['id'])
+            if old is None or c['output'] >= old['output']:
+                calls[m['id']] = {**c, 'at': old['at'] if old else c['at']}
+            for key, extra in advisor_calls(u, m['id'], calls[m['id']], odd):
+                if key not in seen and (key not in calls or extra['output'] >= calls[key]['output']):
+                    calls[key] = extra
     return calls
 
 
@@ -4810,7 +4976,9 @@ def round_cache(r):
     read = [a for a in agents if isinstance(a.get('usage'), dict) and isinstance(a.get('cache'), dict)]
     if not read:
         return None
-    u = lambda k: sum(a['usage'][k] for a in read if isint(a['usage'].get(k)) and a['usage'][k] > 0)
+    # The advisor's calls are in an agent's usage, but read no cache of the conversation's.
+    apart = lambda a, k: (lambda v: v if isint(v) and v > 0 else 0)((a['cache'].get('advisor') if isinstance(a['cache'].get('advisor'), dict) else {}).get(k))
+    u = lambda k: sum(max(0, a['usage'][k] - apart(a, k)) for a in read if isint(a['usage'].get(k)))
     causes = {}
     for a in read:
         for k, v in (a['cache']['causes'].items() if isinstance(a['cache'].get('causes'), dict) else ()):
@@ -4875,17 +5043,72 @@ def transcript_window(costs, r):
     return since, min(after) if after else None, ''
 
 
+AGENT_FILES_MAX = 5000            # agent transcripts read below one folder, and
+FOLDER_ENTRIES_MAX = 100000       # the files and folders looked at in it; past either, the figures are at least
+
+
+def folder_transcripts(folder):
+    """The transcripts in a folder: each .jsonl directly in it, and every agent-*.jsonl below it at any depth (an agent run
+    by a workflow sits in subagents/workflows/<run>/). A workflow's journal.jsonl is not a conversation, and no link
+    leads out of the folder. Returns (files, what was not looked at, in words)."""
+    top, root = os.path.normpath(folder), os.path.realpath(folder)
+    inside = lambda p: os.path.commonpath([root, os.path.realpath(p)]) == root
+    files, missed, seen, agents = [], [], 0, 0
+    shut = lambda e: missed.append(f'cannot read {show(e.filename or folder)}: {e.strerror}')
+    for at, dirs, names in os.walk(top, onerror=shut):
+        dirs.sort()
+        seen += len(dirs) + len(names)
+        for x in dirs:
+            if os.path.islink(os.path.join(at, x)) and not inside(os.path.join(at, x)):
+                missed.append(f'{show(os.path.join(at, x))} is a link out of the folder, so it was not followed')
+        for x in sorted(names):
+            path = os.path.join(at, x)
+            if not x.endswith('.jsonl') or x == 'journal.jsonl' or (at != top and not x.startswith('agent-')):
+                continue
+            if os.path.islink(path) and not inside(path):
+                missed.append(f'{show(path)} is a link out of the folder, so it was not read')
+                continue
+            if agents >= AGENT_FILES_MAX:
+                missed.append(f'{show(folder)} holds more than {AGENT_FILES_MAX} transcripts; the rest were not read')
+                return files, missed
+            agents += 1
+            files.append(path)
+        if seen > FOLDER_ENTRIES_MAX:
+            missed.append(f'{show(folder)} holds more than {FOLDER_ENTRIES_MAX} files and folders; the rest were not looked at')
+            break
+    return files, missed
+
+
+def helper_name(path):
+    try:
+        with open(os.path.splitext(path)[0] + '.meta.json', encoding='utf-8') as f:
+            return json.load(f).get('description')
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def log_transcripts(a, costs, r, quiet=False):
     """cost transcript: each file's own agent, or the session itself, read from what Claude Code kept of every call.
     Returns how many it logged (None when it couldn't read the round); quiet (build and sync reading without being asked)
     leaves out the files with nothing in the round's time, and says why a round can't be read instead of stopping."""
     if not a.file:
         die('give the transcript: --file <a .jsonl, or a folder of them> (repeat for more)')
-    files = []
+    files, missed, short, named = [], [], {}, set()
     for f in a.file:
-        files += sorted(os.path.join(f, x) for x in os.listdir(f) if x.endswith('.jsonl')) if os.path.isdir(f) else [f]
-    if (a.name or a.id) and len(files) != 1:
-        die(f'--name and --id are for one transcript, and there are {len(files)}')
+        if os.path.isdir(f):
+            found, gone = folder_transcripts(f)
+            files, missed = files + found, missed + gone
+            short[hashlib.sha256(os.path.realpath(f).encode()).hexdigest()[:12]] = bool(gone)
+        else:
+            files.append(f)
+            named.add(f)
+    # One agent, once: a transcript found in two places is one conversation, read together.
+    groups = {}
+    for path in files:
+        stem = os.path.splitext(os.path.basename(path))[0]
+        groups.setdefault(stem if stem.startswith('agent-') else path, []).append(path)
+    if (a.name or a.id) and len(groups) != 1:
+        die(f'--name and --id are for one transcript, and there are {len(groups)}')
     since, until, why = transcript_window(costs, r)
     if not why and unmatched_agents(r):
         names = ', '.join(f'"{x.get("name")}"' for x in unmatched_agents(r))
@@ -4898,17 +5121,56 @@ def log_transcripts(a, costs, r, quiet=False):
         die(why)
     prices = read_json(os.path.join(HERE, 'prices.json'), 'prices.json')
     seen, logged = set(), 0
-    for path in files:
+    for why_not in missed:
+        print(f'warning: time and cost: {r.get("round")}\'s figures are at least what is shown: {why_not}')
+    # What a folder couldn't give is said on the round until a read of that same folder gets it all. Each is kept by a mark
+    # made from its path, never the path.
+    was = [x for x in r['transcriptsShort'] if isinstance(x, str)] if isinstance(r.get('transcriptsShort'), list) else []
+    now = sorted({x for x in was if x not in short} | {x for x, gone in short.items() if gone})
+    if now != was:
+        logged += 1
+        r.pop('transcriptsShort', None)
+        if now:
+            r['transcriptsShort'] = now
+    inside = lambda t: not t or ((not since or t >= since) and (not until or t < until))
+    runs = set()                      # the workflows whose agents were logged here
+    for paths in groups.values():
+        path = paths[0]
         stem = os.path.splitext(os.path.basename(path))[0]
-        compactions = []
-        every = read_calls(path, seen, compactions)
+        helper = stem.startswith('agent-')
+        ident = a.id or (stem if helper else 'session-' + stem[:8])
+        before = next((x for x in r.get('agents') or [] if isinstance(x, dict) and x.get('id') and agent_key(x['id']) == agent_key(ident)), None)
+        compactions, odd, every, unread = [], [], {}, []
+        for p in paths:
+            try:
+                for k, c in read_calls(p, seen, compactions, odd).items():
+                    if k not in every or c['output'] >= every[k]['output']:
+                        every[k] = c
+            except OSError as e:
+                if p in named and not quiet:
+                    die(f'cannot read {show(p)}: {e.strerror}')
+                unread.append(p)
+                print(f'warning: time and cost: cannot read {show(p)}: {e.strerror}; {r.get("round")}\'s figures are at least what is shown')
         seen |= set(every)
-        calls = [c for c in every.values() if not c['at'] or ((not since or c['at'] >= since) and (not until or c['at'] < until))]
+        calls = [c for c in every.values() if inside(c['at'])]
         if not calls:
+            # A file that can't be read and was written since the round began is an agent with no figure, never nothing.
+            late = [p for p in unread if not since or not os.path.exists(p) or os.path.getmtime(p) >= since.timestamp()]
+            if late or (unread and before is not None):
+                if before is not None and before.get('tokens') is not None:
+                    before['short'] = True
+                elif before is None:
+                    log_agent(r, {'id': ident, 'name': a.name or (helper_name(path) if helper else None) or ('Helper agent' if helper else 'Main session'),
+                                  'source': 'transcript'})
+                logged += 1
+                continue
+            if before is not None and before.get('source') == 'transcript' and before.get('tokens') is None:
+                r['agents'].remove(before)          # read now, and it made no calls in this round
+                logged += 1
             if not quiet:
                 print(f'{stem[:16]}: no calls in {r.get("round")}\'s time; not logged')
             continue
-        helper = stem.startswith('agent-')
+        own = [c for c in calls if not c.get('advisor')] or calls        # the agent's own calls, the advisor's apart
         total = {k: sum(c[k] for c in calls) for k in ('input', 'write5m', 'write1h', 'read', 'output')}
         # Thinking, apart from the visible answer: over the calls that give it, with the output of those same calls, and
         # how many didn't give it. No call giving it leaves no figure.
@@ -4921,34 +5183,60 @@ def log_transcripts(a, costs, r, quiet=False):
         by = {}
         for c in calls:
             by[c['model']] = by.get(c['model'], 0) + c['output'] + c['input'] + c['write5m'] + c['write1h']
+        most = max((c['model'] for c in own), key=by.get)          # the agent's model is its own, not the advisor's
+        # The model (by its plain name: model_name) and effort of each call, most calls first. The effort is the one Claude Code writes on the answer's own
+        # line, which is what it sent; the word inside a tool's input (an Agent call's, say) is never read.
+        def count(values):
+            values = [v for v in values if v]
+            return {v: values.count(v) for v in sorted(set(values), key=lambda v: (-values.count(v), v))}
+        models, efforts = count([c['model'] and model_name(c['model']) for c in calls]), count([c['effort'] for c in own])
         times = [c['at'] for c in calls if c['at']]
         name = a.name
         if helper and not name:
-            try:
-                with open(os.path.splitext(path)[0] + '.meta.json', encoding='utf-8') as f:
-                    name = json.load(f).get('description')
-            except (OSError, json.JSONDecodeError, AttributeError):
-                pass
-        entry = {'id': a.id or (stem if helper else 'session-' + stem[:8]), 'name': name or ('Helper agent' if helper else 'Main session'),
+            name = helper_name(path)
+        entry = {'id': ident, 'name': name or ('Helper agent' if helper else 'Main session'),
                  'tokens': total['input'] + total['write5m'] + total['write1h'] + total['output'],
                  'minutes': round((max(times) - min(times)).total_seconds() / 60, 1) if helper and times else None,
-                 'model': friendly_model(max(by, key=by.get)), 'effort': a.effort or next((c['effort'] for c in reversed(calls) if c['effort'] in EFFORTS), None),
-                 'source': 'transcript', 'usage': {'calls': len(calls), **total}, 'cache': cache_of(calls, compactions)}
+                 'model': model_name(most), 'effort': a.effort or next((c['effort'] for c in reversed(own) if c['effort']), None),
+                 'models': models, 'efforts': {a.effort: len(own)} if a.effort else efforts, 'effortUnknown': 0 if a.effort else len(own) - sum(efforts.values()),
+                 'source': 'transcript', 'usage': {'calls': len(own), **total}, 'cache': cache_of([c for c in own if not c.get('advisor')], compactions)}
+        advice = [c for c in calls if c.get('advisor')]
+        if advice and entry['cache']:     # inside usage, for the tokens and price, but not this conversation's own cache
+            entry['cache']['advisor'] = {k: sum(c[k] for c in advice) for k in ('input', 'write5m', 'write1h', 'read')}
+        if unread or any(inside(t) for t in odd):
+            entry['short'] = True
         bare = sorted({c['model'] for c, v in zip(calls, each) if v is None})
         if bare:
             print(f'{entry["id"]}: no list price here for {", ".join(bare)} (or it ran in fast mode), so its cost is left out')
         else:
-            entry['price'] = {'usd': money_json(sum(each, Decimal(0)).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)),
+            fine = lambda d: money_json(d.quantize(Decimal('0.000001'), rounding=ROUND_HALF_UP))
+            thought = [v['thinking'] for v in each if v['thinking'] is not None]
+            entry['price'] = {'usd': money_json(sum((v[k] for v in each for k in PARTS), Decimal(0)).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)),
+                              'parts': {**{k: fine(sum(v[k] for v in each)) for k in PARTS}, **({'thinking': fine(sum(thought))} if thought else {})},
                               'id': sorted(by), 'asOf': prices['asOf']}
-        before = next((x for x in r.get('agents') or [] if isinstance(x, dict) and x.get('id') and agent_key(x['id']) == agent_key(entry['id'])), None)
+        if before is not None:
+            before.pop('short', None)
         if before is not None and bare:
             before.pop('price', None)
         if before is not None and not a.name:
             entry['name'] = before.get('name') or entry['name']
         log_agent(r, entry)
         logged += 1
-        print(f'{r.get("round")}, {entry["id"]}: {len(calls)} calls, {fmt_tokens(entry["tokens"])} new tokens, {fmt_tokens(total["read"])} read again from the cache'
+        for p in paths:
+            at = os.path.abspath(p).split(os.sep)
+            runs |= {at[i + 1] for i, x in enumerate(at[:-2]) if x == 'workflows' and at[i - 1] == 'subagents'}
+        print(f'{r.get("round")}, {entry["id"]}: {len(own)} calls, {fmt_tokens(entry["tokens"])} new tokens, {fmt_tokens(total["read"])} read again from the cache'
               + (f', {money_text(entry["price"]["usd"])} at list price' if 'price' in entry else ''))
+    # A workflow's own total, logged from its notification, is the same work as the agents just read from its folder.
+    if runs:
+        rest = [x for x in r['agents'] if isinstance(x, dict) and x.get('id') and x.get('source') not in ('transcript', 'host')]
+        for x in [x for x in rest if x['id'] in runs]:
+            r['agents'].remove(x)
+            rest.remove(x)
+            print(f'{x["id"]}: its own total gives way to its agents, read from their transcripts')
+        if rest:
+            print(f'warning: time and cost: if {", ".join(str(x["id"]) for x in rest)} is a workflow whose agents were just read, it is counted twice; '
+                  'log it with --source host only if it ran outside this session')
     return logged
 
 
@@ -5054,6 +5342,10 @@ def cmd_cost(a):
             if r.get('break'):
                 parts.append(f'the usual starts again here: {r["break"]}')
             print(' · '.join(parts))
+        if costs['rounds']:        # the page's labels, told apart only here: the names stay on this computer
+            for x, kind, n in agent_labels(costs['rounds'][-1]):
+                if kind == 'helper':
+                    print(f'  Helper {n}: {x.get("name") or x.get("id")}')
         if not costs['rounds']:
             print('No rounds logged yet. Start one with: supersteward.py cost DIR start --usage <weekly %>')
         return
@@ -5363,8 +5655,35 @@ def git_state(root, g, use_github=True, own=None):
     return g
 
 
+# A Claude model as Claude Code, Bedrock (its ids, and the inference profiles named after a model, as an ARN) and Vertex
+# spell it, whole: claude-opus-5-5, claude-opus-4-5@20251101, us.anthropic.claude-sonnet-4-5-20250929-v1:0; or its plain name.
+FAMILIES = '(opus|sonnet|haiku|fable|mythos|instant)'
+MODEL_ID = re.compile(r'(?:arn:aws[a-z-]*:bedrock:[a-z0-9-]*:\d*:(?:foundation-model|inference-profile)/)?(?:(?:[a-z]{2,6}\.)?anthropic\.|publishers/anthropic/models/)?'
+                      rf'claude-(?:{FAMILIES}-(\d{{1,2}})(?:-(\d{{1,2}}))?|(\d{{1,2}})(?:-(\d{{1,2}}))?-{FAMILIES})'
+                      r'(?:[-@]\d{8})?(?:-v\d{1,2}(?::\d{1,2})?)?(?:\[1m\])?')
+MODEL_PLAIN = re.compile(rf'(?:claude )?{FAMILIES} (\d{{1,2}}(?:\.\d{{1,2}})?)', re.I)
+
+
+def model_name(m):
+    """A model by its plain Claude name (Opus 5.5), or "Other model": all of it must be a spelling this knows. Anything
+    else may be a path on this computer, or an address with an account number in it, and none of that is kept or published."""
+    text = str(m or '').strip()
+    x = MODEL_ID.fullmatch(text)
+    if x:
+        family, major, minor = (x.group(1), x.group(2), x.group(3)) if x.group(1) else (x.group(6), x.group(4), x.group(5))
+        return f'{family.capitalize()} {major}' + (f'.{minor}' if minor else '')
+    x = MODEL_PLAIN.fullmatch(text)
+    return f'{x.group(1).capitalize()} {x.group(2)}' if x else 'Other model'
+
+
 def friendly_model(m):
-    """claude-opus-5-5 → Opus 5.5; anything else as given."""
+    """claude-opus-5-5 → Opus 5.5. A piece of work's model is typed in, and may be another company's: that stays as given,
+    but never a path, or an address or number that could name an account."""
+    known = model_name(m) if m else m
+    if known != 'Other model':
+        return known
+    if re.search(r'[/\\:]|\d{9}', str(m)):
+        return known
     mm = re.match(r'^claude-([a-z]+)-(\d+)(?:-(\d+))?', str(m or ''))
     return f'{mm.group(1).capitalize()} {mm.group(2)}' + (f'.{mm.group(3)}' if mm.group(3) else '') if mm else m
 

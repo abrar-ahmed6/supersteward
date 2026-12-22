@@ -1,6 +1,6 @@
 # What the real claude.ai runtime does
 
-Everything below was seen with earlier versions of the page. 0.6 hasn't been published on claude.ai yet: what it adds is under **Not yet seen live**. The first test, on 12 Dec 2026 (runtime contract 0.2.110), used the example as the page was then, before 0.4, published as a private artifact and then shared publicly by its owner.
+Everything below was seen with earlier versions of the page. Later versions have been published on claude.ai too, but what is listed under **Not yet seen live** hasn't been checked there. The first test, on 12 Dec 2026 (runtime contract 0.2.110), used the example as the page was then, before 0.4, published as a private artifact and then shared publicly by its owner.
 
 ## Works as the page expects
 - Picks and notes save to `answers` as they're made and come back after a reload.

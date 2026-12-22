@@ -2534,7 +2534,7 @@ class Ran(Folder):
     CARD = dict(Verdict.CARD, action='Deploy to the test server')
     # What never comes from the page (AGENTS.md, references/answers.md): an action that does it needs the reviewer's
     # own words in chat, whatever the page recorded.
-    OWNER_ONLY = re.compile(r'\b(merg|push|publish)', re.I)
+    OWNER_ONLY = re.compile(r'\b(?:re)?(merg|push|publish)', re.I)
 
     def setUp(self):
         super().setUp()
@@ -2575,15 +2575,59 @@ class Ran(Folder):
         r, p = self.build_round([dict(ROUND['cards'][2], action='Deploy to the test server')])
         self.assertTrue(any('"action"' in e and 'none' in e for e in p.errors), 'a card that only takes a note sets nothing going: ' + repr(p.errors))
 
-    def test_n2_an_action_that_merges_pushes_or_publishes_is_flagged_at_build(self):
-        for act in ('Merge the branch into main', 'Push the fix to the remote', 'Publish the page for everyone'):
+    def linted(self, action):
+        r, p = self.build_round([dict(self.CARD, action=action)])
+        H.lint_round(H.load_config(self.dir, H.Problems()), r, p)
+        return p
+
+    def test_n2_an_action_that_merges_pushes_or_publishes_stops_the_build(self):
+        # The owner, round 11: refuse, where the build only warned. The message names the card and says what to do.
+        for act in ('Merge the branch into main', 'Push the fix to the remote', 'Publish the page for everyone', 'Run the checks, then merge',
+                    'Get it merged', 'Have the branch merged into main', 'Deploy once pushed', 'Force-push the branch', 'Auto-merge on green',
+                    'Deploy without merging, then push', "Don't publish until Friday", 'Send the published page to main and push',
+                    'Merge the merged branches', 'Publishing the page', 'Run the checks before the merge', 'Push notifications and the build',
+                    'Push notification fix to main', 'Merge conflict-free branches', 'Push message copy live',
+                    'Without merging main, publish', 'Republish the page', 'Re-publish it for everyone', 'Remerge main',
+                    'Get this merged today', 'Have this merged now', 'Get that published tonight', 'Get this pushed live',
+                    'Have this pushed upstream', 'Get each merged once green', 'Automerge the PR when green', 'force_push main',
+                    'Forcepush main', 'Auto_merge it', 'Send the merged push to main', 'Enable push notifications, then merge',
+                    'Fix and push notifications', 'Fix, push notifications', 'Resolve and merge conflicts', 'Follow the publishing guide',
+                    'Start publishing guides', 'Fix merge conflict-free branches', 'Update the publishing guide and publish it'):
             with self.subTest(action=act):
-                r, p = self.build_round([dict(self.CARD, action=act)])
+                p = self.linted(act)
+                self.assertTrue(any('card "list"' in e and act in e and 'own words in chat' in e and 'Take' in e for e in p.errors), repr((p.errors, p.warnings)))
+        # Words that only name one: warned as before, never refused, so an honest round builds.
+        for act in ('Deploy the merged build to the test server', 'Turn on push notifications for testers', 'Fix the merge conflicts on the branch',
+                    'Rebuild the page without publishing it', 'Test the published page on a phone', 'Send the draft to the publisher',
+                    'Enable push notifications for testers', 'Fix push notifications', 'Fix merge conflicts on the branch',
+                    'Resolve merge conflicts', 'Update the publishing guide', 'Update publishing guide'):
+            with self.subTest(action=act):
+                p = self.linted(act)
                 self.assertFalse(p.errors, p.errors)
-                self.assertTrue(any('"action"' in w and 'own words in chat' in w for w in p.warnings),
-                                'approving on the page never sets it going, so the build says so: ' + repr(p.warnings))
-        r, p = self.build_round([dict(self.CARD)])
-        self.assertFalse([w for w in p.warnings if '"action"' in w], 'an ordinary action builds quietly')
+                self.assertTrue(any('"action"' in w and 'own words in chat' in w for w in p.warnings), p.warnings)
+        p = self.linted('Deploy to the test server')
+        self.assertFalse(p.errors or p.warnings, 'an ordinary action builds quietly')
+
+    def test_n2_only_the_action_is_judged_and_only_by_build(self):
+        # A card that talks about a merge is an honest card: only its action sets anything going.
+        r, p = self.build_round([dict(Verdict.CARD, title='Merge the branch now?', line='It would be merged, pushed and published.')])
+        H.lint_round(H.load_config(self.dir, H.Problems()), r, p)
+        self.assertFalse(p.errors or [w for w in p.warnings if '"action"' in w], (p.errors, p.warnings))
+        # A round published before the build refused it: its answers are still read and saved, never stranded.
+        self.write_round([dict(self.CARD, action='Merge the branch'), *ROUND['cards'][1:]])
+        code, out = self.answered(self.approve())
+        self.assertEqual(code, 0, out)
+        self.assertIn('Recorded, not run', out)
+        self.assertIn('never runs on the page', out)
+
+    def test_n2_build_exits_with_the_card_named(self):
+        if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+            self.skipTest('build checks for ffmpeg')
+        self.write_round([dict(self.CARD, action='Merge the branch into main'), *ROUND['cards'][1:]])
+        code, out = run('build', self.dir)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('card "list"', out)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'out', 'index.html')), 'no page is left to publish')
 
     def test_n3_options_are_never_taken_from_a_shortened_name(self):
         # argparse would take --fi for --file: a step allowed by its prefix could then read a file it was never meant to.
@@ -3611,6 +3655,143 @@ class Costs(Folder):
             f.write(''.join((x if isinstance(x, str) else json.dumps(x)) + '\n' for x in lines))
         return path
 
+    # --- where a round's tokens and price went, and who did it: from the same transcripts, each message id once
+    def test_r11_the_price_is_split_by_part_and_adds_up_to_the_list_price_shown(self):
+        """Uncached input, cache writes, cache reads and output, with thinking inside the output: tokens and dollars. The
+        parts shown add up to the list price shown, to the cent, and so do the agents'."""
+        think = lambda t: {'output_tokens_details': {'thinking_tokens': t}}
+        main = self.transcript('0123abcd-1111-2222-3333-444455556666',
+                               said('s', 'm1', {**used(inp=1111, w1=33333, read=777777, out=5555), **think(3333)}, effort='max'),
+                               said('s', 'm1', {**used(inp=1111, w1=33333, read=777777, out=5555), **think(3333)}, effort='max'))
+        helper = self.transcript('agent-a1', said('s', 'm2', {**used(inp=10, w5=2222, read=4444, out=999), **think(0)}, model='claude-haiku-5-5', effort='medium'))
+        self.ok('cost', self.dir, 'transcript', '--file', main, '--file', helper)
+        r = self.rec()
+        s = r['spent']
+        self.assertEqual(s['tokens'], {'input': 1121, 'write': 35555, 'read': 782221, 'output': 6554})
+        self.assertEqual((s['agents'], s['calls'], s['unread'], s['unpriced'], s['rest'], s['more']), (2, 2, 0, 0, 0, 0))
+        cents = lambda xs: round(sum(xs) * 100)
+        self.assertEqual(cents(s['usd'].values()), round(r['listUsd'] * 100))
+        self.assertEqual(cents(w['usd'] for w in s['who']), round(r['listUsd'] * 100))
+        self.assertAlmostEqual(s['thinkingUsd'], 3333 * 20 / 1e6, places=2)
+        a = self.agents()[0]
+        self.assertAlmostEqual(sum(a['price']['parts'][k] for k in ('input', 'write', 'read', 'output')), a['price']['usd'], places=4)
+
+    def test_r11_cents_are_shared_out_so_they_add_up(self):
+        got = H.share_cents({'a': H.Decimal('0.004'), 'b': H.Decimal('0.004'), 'c': H.Decimal('0.004')}, H.Decimal('0.01'))
+        self.assertEqual(sum(got.values()), H.Decimal('0.01'))
+        self.assertEqual(H.share_cents({'a': H.Decimal('1.005'), 'b': H.Decimal('0')}, H.Decimal('1.01')), {'a': H.Decimal('1.01'), 'b': H.Decimal('0.00')})
+
+    def test_r11_each_agent_has_a_neutral_label_its_model_and_the_effort_its_calls_ran_at(self):
+        """The effort is the one Claude Code writes on each answer's own line. The same word inside a tool's input (what an
+        Agent call asked for) is not it, and an agent that changed model or effort lists each, by calls."""
+        ask = said('s', 'm1', used(inp=5, out=10), effort='high')
+        ask['message']['content'] = [{'type': 'tool_use', 'name': 'Agent', 'input': {'effort': 'low', 'model': 'haiku'}}]
+        ask['wireToolInputs'] = {'x': {'effort': 'low'}}
+        main = self.transcript('0123abcd-1111-2222-3333-444455556666', ask, said('s', 'm2', used(out=10), effort='high'),
+                               said('s', 'm3', used(out=10), model='claude-sonnet-5-5', effort='medium'))
+        one = self.transcript('agent-a1', said('s', 'm4', used(out=10), effort='xhigh'), said('s', 'm5', used(out=10), at='2026-12-18T10:09:00.000Z'))
+        self.ok('cost', self.dir, 'transcript', '--file', main)
+        self.ok('cost', self.dir, 'transcript', '--file', one, '--name', 'Secret plan for the launch')
+        s = self.rec()['spent']
+        got = [{k: w[k] for k in ('kind', 'n', 'models', 'efforts', 'effortUnknown', 'calls', 'input', 'output', 'minutes')} for w in s['who']]
+        self.assertEqual(got, [
+            {'kind': 'main', 'n': 1, 'models': ['Opus 5.5', 'Sonnet 5.5'], 'efforts': ['high', 'medium'], 'effortUnknown': 0, 'calls': 3, 'input': 5, 'output': 30, 'minutes': None},
+            {'kind': 'helper', 'n': 1, 'models': ['Opus 5.5'], 'efforts': ['xhigh'], 'effortUnknown': 1, 'calls': 2, 'input': 0, 'output': 20, 'minutes': 9.0}])
+        self.assertNotIn('Secret plan', json.dumps(self.rec()), 'helpers are never named in the published record')
+        self.assertNotIn('agent-a1', json.dumps(self.rec()))
+        self.assertIn('Helper 1: Secret plan for the launch', self.ok('cost', self.dir, 'show'), 'only here, on this computer, can a label be told from the next')
+
+    def test_r11_an_effort_that_isnt_a_known_word_is_not_recorded(self):
+        """A line whose effort is an object, a list, a number or another word is a call with no effort recorded, never a crash."""
+        for bad in ({'level': 'high'}, ['high'], 3, True, 'x' * 500):
+            with self.subTest(bad=str(bad)[:20]):
+                path = self.transcript('agent-a1', said('s', 'm1', used(out=10), effort=bad), said('s', 'm2', used(out=10), effort='high'))
+                self.ok('cost', self.dir, 'transcript', '--file', path)
+                w = self.rec()['spent']['who'][0]
+                self.assertEqual((w['efforts'], w['effortUnknown']), (['high'], 1))
+
+    def test_r11_a_model_reaches_the_page_only_by_its_plain_claude_name(self):
+        """A local model's path, or a Bedrock ARN with its account number, never leaves the transcript: not into costs.json,
+        not into the page's record. Bedrock's and Vertex's spellings of a Claude model read as that model."""
+        arn = 'arn:aws:bedrock:us-east-1:123456789012:'
+        for raw, want in (('claude-opus-5-5', 'Opus 5.5'), ('claude-opus-4-20250514', 'Opus 4'), ('claude-opus-5-5[1m]', 'Opus 5.5'), ('claude-3-5-sonnet-20241022', 'Sonnet 3.5'),
+                          ('us.anthropic.claude-sonnet-4-5-20250929-v1:0', 'Sonnet 4.5'), ('anthropic.claude-opus-5-5', 'Opus 5.5'),
+                          (arn + 'inference-profile/us.anthropic.claude-opus-5-5-v1:0', 'Opus 5.5'), ('claude-opus-4-5@20251101', 'Opus 4.5'),
+                          ('publishers/anthropic/models/claude-haiku-4-5@20251001', 'Haiku 4.5'), (arn + 'application-inference-profile/ab12cd34', 'Other model'),
+                          ('/Users/jane/models/qwen', 'Other model'), ('/Users/jane/models/claude-opus-5-5', 'Other model'), ('claude-opus-5-5-jane', 'Other model'), ('claude-123456789012-5', 'Other model')):
+            with self.subTest(raw=raw):
+                path = self.transcript('agent-a1', said('s', 'm1', used(out=10), model=raw))
+                self.ok('cost', self.dir, 'transcript', '--file', path)
+                self.assertEqual(self.rec()['spent']['who'][0]['models'], [want])
+                for text in (json.dumps(self.rec()), json.dumps(self.costs())):
+                    for leak in ('jane', '123456789012', 'arn:', 'ab12cd34', 'qwen'):
+                        self.assertNotIn(leak, text)
+
+    def test_r11_a_model_already_in_costs_json_is_shown_by_name_once(self):
+        """One logged by hand, or by an earlier build, is reduced as the record is made; two spellings of a model are one."""
+        with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+            json.dump({'rounds': [{'round': 'r1', 'title': 'Round 1', 'agents': [
+                {'id': 'a1', 'name': 'a', 'tokens': 1, 'models': {'claude-opus-5-5': 2, 'us.anthropic.claude-opus-5-5': 1, '/Users/jane/models/qwen': 1, '/Users/jane/models/llama': 1}},
+                {'id': 'a2', 'name': 'b', 'tokens': 1, 'model': '/Users/jane/models/qwen'}, {'id': 'a3', 'name': 'c', 'tokens': 1, 'model': 'Opus 5.5'}]}]}, f)
+        self.assertEqual([w['models'] for w in self.rec()['spent']['who']], [['Opus 5.5', 'Other model'], ['Other model'], ['Opus 5.5']])
+
+    def test_r11_a_piece_of_works_model_is_never_a_path_or_an_address(self):
+        for given, shown in (('claude-opus-5-5', 'Opus 5.5'), ('us.anthropic.claude-opus-5-5-v1:0', 'Opus 5.5'), ('GPT-5.5', 'GPT-5.5'),
+                             ('/Users/jane/models/qwen', 'Other model'), ('C:\\\\models\\\\qwen', 'Other model'),
+                             ('arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/ab12cd34', 'Other model')):
+            with self.subTest(given):
+                self.assertEqual(H.friendly_model(given), shown)
+                self.assertEqual(H.work_links({'id': 'w', 'title': 'W', 'status': 'review', 'model': given}, None, None)['model'], shown)
+
+    def test_r11_what_wasnt_read_is_none_never_0(self):
+        path = self.transcript('agent-a1', said('s', 'm1', used(inp=5, out=10)))
+        self.ok('cost', self.dir, 'transcript', '--file', path)
+        self.ok('cost', self.dir, 'agent', '--id', 'a2', '--name', 'films', '--tokens', '1000')
+        s = self.rec()['spent']
+        self.assertEqual((s['agents'], s['unread'], s['unpriced']), (2, 1, 1))
+        a, b = s['who']
+        self.assertEqual((a['efforts'], a['effortUnknown'], a['thinking']), ([], 1, None))
+        self.assertIsNone(s['thinkingUsd'])
+        self.assertEqual({k: b[k] for k in ('models', 'efforts', 'calls', 'input', 'output', 'usd', 'minutes')},
+                         {'models': [], 'efforts': [], 'calls': None, 'input': None, 'output': None, 'usd': None, 'minutes': None})
+
+    def test_r11_a_model_with_no_price_leaves_its_tokens_and_no_dollars(self):
+        path = self.transcript('agent-a1', said('s', 'm1', used(inp=5, out=10), model='claude-someday-9'))
+        self.ok('cost', self.dir, 'transcript', '--file', path)
+        s = self.rec()['spent']
+        self.assertEqual((s['tokens']['output'], s['usd'], s['unpriced'], s['who'][0]['usd']), (10, None, 1, None))
+
+    def test_r11_an_older_costs_file_still_builds_and_what_it_cant_split_is_said(self):
+        """Written before the parts were kept: its price stays whole, as the rest, never spread over the parts."""
+        with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+            json.dump({'rounds': [{'round': 'r1', 'title': 'Round 1', 'started': '2026-12-18T09:00Z', 'agents': [
+                {'id': 'session-0123abcd', 'name': 'Main session', 'tokens': 30, 'model': 'Opus 5.5', 'effort': 'max', 'source': 'transcript',
+                 'usage': {'calls': 2, 'input': 10, 'write5m': 0, 'write1h': 10, 'read': 500, 'output': 10}, 'price': {'usd': 1.5, 'id': ['claude-opus-5-5'], 'asOf': '2026-12-18'}},
+                {'name': 'by hand', 'tokens': 7}]}]}, f)
+        s = self.rec()['spent']
+        self.assertEqual((s['usd'], s['rest'], s['tokens']['read']), (None, 1.5, 500))
+        self.assertEqual((s['who'][0]['efforts'], s['who'][0]['models'], s['who'][0]['parts']), (['max'], ['Opus 5.5'], None))
+        self.ok('cost', self.dir, 'show')
+
+    def test_r11_only_the_newest_round_lists_its_agents_and_a_long_list_is_cut_with_its_count(self):
+        many = [{'id': f'agent-{i:03d}', 'name': f'n{i}', 'tokens': i, 'minutes': 1} for i in range(55)]
+        with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+            json.dump({'rounds': [{'round': 'r0', 'title': 'Round 0', 'agents': many[:2]}, {'round': 'r1', 'title': 'Round 1', 'agents': many}]}, f)
+        old, new = self.rec(0), self.rec(1)
+        self.assertEqual((old['spent'], old['agentCount'], new['agentCount']), (None, 2, 55))
+        self.assertEqual((len(new['spent']['who']), new['spent']['more']), (40, 15))
+
+    def test_r11_the_example_shows_the_full_view(self):
+        with open(os.path.join(SKILL, 'example', 'costs.json'), encoding='utf-8') as f:
+            r = json.load(f)['rounds'][-1]
+        rec = H.round_record(r, True, detail=True)
+        s = rec['spent']
+        self.assertGreaterEqual(len(s['who']), 3)
+        self.assertTrue(all(s['usd'][k] > 0 and s['tokens'][k] > 0 for k in ('input', 'write', 'read', 'output')))
+        self.assertEqual((s['rest'], s['unread'], s['unpriced']), (0, 0, 0))
+        self.assertEqual(round(sum(s['usd'].values()) * 100), round(rec['listUsd'] * 100))
+        self.assertTrue(rec['thinking'] and rec['cache'] and s['thinkingUsd'])
+
     # --- the same agent logged twice counts once
     def test_k3_the_same_command_twice_counts_once(self):
         for _ in range(2):
@@ -3981,6 +4162,155 @@ class Costs(Folder):
         self.assertNotIn('startedFrom', self.costs()['rounds'][1])
         self.assertIs(self.rec(1)['startedGuessed'], False)
 
+    # --- agents run by workflows, and advisor calls (round 11)
+    def nest(self, rel, *lines):
+        path = os.path.join(self.dir, 'subagents', *rel.split('/'))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(''.join(json.dumps(x) + '\n' for x in lines))
+        return path
+
+    def read_folder(self):
+        return self.ok('cost', self.dir, 'transcript', '--file', os.path.join(self.dir, 'subagents'))
+
+    def test_r11_agents_run_by_workflows_are_read_at_any_depth_each_once(self):
+        """Workflow agents sit in subagents/workflows/<run>/agent-*.jsonl. Only agent-* is read below the folder (a
+        workflow's journal is not a conversation), and one agent found in two places is counted once, whole."""
+        one = said('s', 'm1', used(w5=100, out=10))
+        self.nest('agent-a1.jsonl', one)
+        self.nest('workflows/wf_1/agent-b2.jsonl', said('s', 'm2', used(w5=200, out=20)))
+        self.nest('workflows/wf_1/deeper/agent-c3.jsonl', said('s', 'm3', used(w5=300, out=30)))
+        self.nest('workflows/wf_1/journal.jsonl', said('s', 'm4', used(w5=5000, out=1)))
+        self.nest('workflows/wf_1/notes.jsonl', said('s', 'm5', used(w5=7000, out=1)))
+        self.nest('workflows/wf_2/agent-a1.jsonl', one, said('s', 'm6', used(w5=1000, out=0)))
+        self.read_folder()
+        self.assertEqual(sorted((a['id'], a['tokens']) for a in self.agents()), [('agent-a1', 1110), ('agent-b2', 220), ('agent-c3', 330)])
+        self.assertEqual((self.rec()['tokens'], self.rec()['tokensMissing'], self.rec()['partial']), (1660, 0, 0))
+
+    def test_r11_sync_reads_workflow_agents_without_being_asked(self):
+        with self.session(os.path.dirname(self.dir), main=[said(self.SID, 'm1', used(w5=1000, out=200))],
+                          helpers=[('workflows/wf_1/agent-w1', [said(self.SID, 'h1', used(w5=500, out=40), isSidechain=True)])]):
+            out = self.ok('sync', self.dir)
+        self.assertEqual(sorted((a['id'], a['tokens']) for a in self.agents()), [('agent-w1', 540), ('session-0123abcd', 1200)], out)
+
+    def test_r11_a_link_out_of_the_folder_is_not_followed_and_the_figure_is_at_least(self):
+        away = tempfile.mkdtemp(prefix='supersteward-away-')
+        self.addCleanup(shutil.rmtree, away, True)
+        with open(os.path.join(away, 'agent-z9.jsonl'), 'w') as f:
+            f.write(json.dumps(said('s', 'z', used(w5=9999))) + '\n')
+        self.nest('agent-a1.jsonl', said('s', 'm1', used(w5=100)))
+        os.symlink(away, os.path.join(self.dir, 'subagents', 'linkdir'))
+        os.symlink(os.path.join(away, 'agent-z9.jsonl'), os.path.join(self.dir, 'subagents', 'agent-z9.jsonl'))
+        out = self.read_folder()
+        self.assertEqual([(a['id'], a['tokens']) for a in self.agents()], [('agent-a1', 100)], out)
+        self.assertIn('link', out)
+        self.assertGreater(self.rec()['partial'], 0)
+
+    def test_r11_a_folder_past_its_limit_stops_there_and_says_at_least(self):
+        for i in range(4):
+            self.nest(f'agent-a{i}.jsonl', said('s', f'm{i}', used(w5=100)))
+        with mock.patch.object(H, 'AGENT_FILES_MAX', 2):
+            out = self.read_folder()
+        self.assertEqual(len(self.agents()), 2, out)
+        self.assertIn('at least', out)
+        self.assertGreater(self.rec()['partial'], 0)
+        self.read_folder()                                # all of it read: no longer at least
+        self.assertEqual((len(self.agents()), self.rec()['partial']), (4, 0))
+
+    @unittest.skipIf(not hasattr(os, 'geteuid') or os.geteuid() == 0, 'file permissions do not stop root')
+    def test_r11_a_file_that_cannot_be_read_is_an_agent_without_a_figure_not_a_crash(self):
+        self.nest('agent-a1.jsonl', said('s', 'm1', used(w5=100)))
+        shut = self.nest('workflows/wf_1/agent-b2.jsonl', said('s', 'm2', used(w5=200)))
+        folder = os.path.dirname(self.nest('workflows/wf_2/agent-c3.jsonl', said('s', 'm3', used(w5=300))))
+        os.chmod(shut, 0)
+        os.chmod(folder, 0)
+        self.addCleanup(lambda: os.path.isdir(folder) and os.chmod(folder, 0o700))
+        out = self.read_folder()
+        self.assertIn('cannot read', out)
+        rec = self.rec()
+        self.assertEqual((rec['tokens'], rec['tokensMissing']), (100, 1), out)
+        self.assertGreater(rec['partial'], 0)
+        os.chmod(shut, 0o600)
+        os.chmod(folder, 0o700)
+        self.read_folder()
+        rec = self.rec()
+        self.assertEqual((rec['tokens'], rec['tokensMissing'], rec['partial']), (600, 0, 0))
+
+    def test_r11_one_folder_read_whole_does_not_clear_anothers_at_least(self):
+        self.nest('one/agent-a1.jsonl', said('s', 'm1', used(w5=100)))
+        self.nest('two/agent-b2.jsonl', said('s', 'm2', used(w5=200)))
+        link = os.path.join(self.dir, 'subagents', 'one', 'agent-z9.jsonl')
+        os.symlink(os.path.abspath(__file__), link)
+        read = lambda x: self.ok('cost', self.dir, 'transcript', '--file', os.path.join(self.dir, 'subagents', x))
+        read('one')
+        self.assertEqual(self.rec()['partial'], 1)
+        read('two')
+        self.assertEqual(self.rec()['partial'], 1, 'folder one is still short')
+        self.assertNotIn(self.dir, json.dumps(self.costs()), 'no path is kept')
+        os.remove(link)
+        read('one')
+        self.assertEqual((self.rec()['partial'], self.rec()['tokens']), (0, 300))
+
+    def test_r11_a_workflows_own_total_gives_way_to_its_agents(self):
+        self.ok('cost', self.dir, 'agent', '--name', 'A workflow', '--id', 'wf_1', '--tokens', '1000')
+        self.nest('workflows/wf_1/agent-a1.jsonl', said('s', 'm1', used(w5=500)))
+        self.nest('workflows/wf_1/agent-b2.jsonl', said('s', 'm2', used(w5=500)))
+        out = self.read_folder()
+        self.assertEqual((self.rec()['tokens'], [a['id'] for a in self.agents()]), (1000, ['agent-a1', 'agent-b2']), out)
+        self.assertIn('wf_1', out)
+        # Under an id that isn't the run's, nothing says it is the same work: it stays, and the output says so.
+        self.ok('cost', self.dir, 'agent', '--name', 'A workflow', '--id', 'task9', '--tokens', '1000')
+        self.assertIn('counted twice', self.read_folder())
+        self.assertEqual(len(self.agents()), 3)
+
+    def test_r11_a_workflow_with_nothing_in_the_round_keeps_its_logged_total(self):
+        self.ok('cost', self.dir, 'agent', '--name', 'A workflow', '--id', 'wf_1', '--tokens', '1000')
+        self.nest('workflows/wf_1/agent-a1.jsonl', {'type': 'user', 'message': {}})
+        self.nest('agent-b2.jsonl', said('s', 'm2', used(w5=500)))
+        self.read_folder()
+        self.assertEqual([a['id'] for a in self.agents()], ['wf_1', 'agent-b2'])
+
+    def test_r11_the_advisors_input_is_not_the_conversations_cache(self):
+        line = said('s', 'm1', self.advised(), model='claude-sonnet-5-5')
+        self.ok('cost', self.dir, 'transcript', '--file', self.transcript('agent-a1', line))
+        c = self.rec()['cache']
+        self.assertEqual((c['input'], c['written'], c['read']), (100, 1000, 0))
+
+    def advised(self, *extra, **over):
+        advice = {'type': 'advisor_message', 'model': 'claude-opus-5-5', 'input_tokens': 10000, 'output_tokens': 2000,
+                  'cache_read_input_tokens': 0, 'cache_creation_input_tokens': 0,
+                  'cache_creation': {'ephemeral_5m_input_tokens': 0, 'ephemeral_1h_input_tokens': 0}, **over}
+        return used(inp=100, w5=1000, out=500, iterations=[{'type': 'message', 'input_tokens': 100, 'output_tokens': 500}, advice, *extra])
+
+    def test_r11_advisor_calls_are_counted_once_each_under_their_own_model(self):
+        """usage.iterations[] entries of type advisor_message are billed at the advisor model's price and are not in the
+        top-level usage. The message is written once a block, so each counts once (message id and index)."""
+        line = said('s', 'm1', self.advised(), model='claude-sonnet-5-5', effort='high')
+        self.ok('cost', self.dir, 'transcript', '--file', self.transcript('agent-a1', line, line))
+        a, = self.agents()
+        u = a['usage']
+        self.assertEqual((u['calls'], u['input'], u['output'], u['write5m'], a['tokens']), (1, 10100, 2500, 1000, 13600))
+        self.assertEqual((a['model'], a['models'], a['efforts'], a['effortUnknown']),
+                         ('Sonnet 5.5', {'Opus 5.5': 1, 'Sonnet 5.5': 1}, {'high': 1}, 0))
+        # Sonnet 5.5: 100 x $2 + 1000 x $2.50 + 500 x $10; Opus 5.5: 10000 x $4 + 2000 x $20; per million.
+        self.assertEqual(a['price']['usd'], round((200 + 2500 + 5000 + 40000 + 40000) / 1e6, 4))
+        self.assertEqual(a['price']['id'], ['claude-opus-5-5', 'claude-sonnet-5-5'])
+        self.assertEqual(a['cache']['misses'], 0, 'the advisor’s call is not a cache miss of the agent’s')
+        self.assertEqual(self.rec()['partial'], 0)
+
+    def test_r11_an_advisor_entry_with_odd_fields_says_at_least_and_never_crashes(self):
+        # What can be read of the entry still counts: it is the least that was used.
+        for i, (over, least) in enumerate((({'input_tokens': 'many'}, 3600), ({'model': None}, 1600), ({'output_tokens': -1}, 11600),
+                                           ({'cache_read_input_tokens': 1.5}, 13600))):
+            with self.subTest(over=over):
+                line = said('s', f'm{i}', self.advised(None, 7, {'type': 'advisor_message'}, **over), model='claude-sonnet-5-5')
+                out = self.ok('cost', self.dir, 'transcript', '--file', self.transcript('agent-a1', line))
+                a, = self.agents()
+                self.assertEqual(a['tokens'], least, out)
+                self.assertIs(a['short'], True)
+                self.assertEqual(self.rec()['partial'], 1)
+                self.assertIn('at least', self.ok('cost', self.dir, 'show'))
+
     # --- tokens logged without being asked: build and sync read the session's own transcript
     SID = '0123abcd-1111-2222-3333-444455556666'
 
@@ -3992,6 +4322,7 @@ class Costs(Folder):
         proj = os.path.join(home, 'projects', '-some-project')
         os.makedirs(os.path.join(proj, self.SID, 'subagents'))
         def write(path, lines):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, 'w', encoding='utf-8') as f:
                 f.write(''.join(json.dumps({**x, 'cwd': cwd}) + '\n' for x in lines))
         write(os.path.join(proj, self.SID + '.jsonl'), main)
@@ -5108,9 +5439,11 @@ class RoundUpdate(Folder):
     def test_u2b_a_sentence_longer_than_a_phone_line_is_warned_by_name(self):
         # Each sentence and its word on one line of a 360 px phone, judged by how wide its letters draw, not by how many
         # there are: wide letters wrap sooner (check_page.mjs v-header holds the estimate to the page).
-        _, p = self.load(update=self.UPDATE)
+        # The line's icon takes 24 px of it too.
+        fits = {'done': 'Built the list films.', 'needs': 'Pick an entrance.', 'next': 'Film the pick on a phone build.'}
+        _, p = self.load(update=fits)
         self.assertFalse(p.errors or p.warnings, (p.errors, p.warnings))
-        _, p = self.load(update=dict(self.UPDATE, needs='Pick an entrance, the colours that work and a ship date.'))
+        _, p = self.load(update=dict(fits, needs='Pick an entrance, the colours that work and a ship date.'))
         self.assertFalse(p.errors, p.errors)
         self.assertTrue(any('"update" "needs"' in w and '360 px phone' in w for w in p.warnings), p.warnings)
         self.assertFalse(any('"done"' in w or '"next"' in w for w in p.warnings), p.warnings)
@@ -5122,7 +5455,7 @@ class RoundUpdate(Folder):
         for k in wide:
             self.assertTrue(any(f'"update" "{k}"' in w for w in p.warnings), (k, p.warnings))
         # Narrow letters fit more: a sentence of thin letters as long as those is no warning.
-        _, p = self.load(update=dict(self.UPDATE, needs='Illicit little lilies fill it all in, still.'))
+        _, p = self.load(update=dict(fits, needs='Illicit little lilies fill it all in.'))
         self.assertFalse(p.warnings, p.warnings)
 
     def test_u3_the_header_shows_the_update_in_the_subtitles_place(self):
@@ -5130,7 +5463,7 @@ class RoundUpdate(Folder):
             json.dump({'title': 'Supersteward', 'subtitle': 'Decisions, work and cost.'}, f)
         head = self.page(subtitle='Which entrance?', update=self.UPDATE)
         self.assertNotIn('class="sub"', head, 'the update replaces the subtitle, the round\'s and the config\'s')
-        rows = re.findall(r'<li><b>([^<]+)</b> ([^<]*)</li>', head[head.index('class="update"'):])
+        rows = re.findall(r'<li><svg class="[gi]"[^>]*aria-hidden="true"><use href="#[gi]-[a-z]+"/></svg><span class="u"><b>([^<]+)</b> ([^<]*)</span></li>', head[head.index('class="update"'):])
         self.assertEqual(rows, [('Done', 'Built the list films &amp; a calmer header.'), ('Needs you', 'Pick an entrance and the colours.'),
                                 ('Next', 'Film the pick on a phone build.')])
         self.assertLess(head.index('class="update"'), head.index('id="summary"'), 'it reads before the chips')
@@ -5157,10 +5490,14 @@ class RoundUpdate(Folder):
 
 
 class CheckPageOnly(unittest.TestCase):
-    """check_page.mjs --only: a name it doesn't know, or one that checked nothing, is a failure, never "All passed" (§D)."""
+    """check_page.mjs --only and --group: a name it doesn't know, or a run that checked nothing of its own, is a failure,
+    never "All passed" (§D); the groups share every pass, flow and UX size out, each once."""
     CHECK = os.path.join(HERE, 'check_page.mjs')
 
     def run_only(self, names, env=None):
+        return self.run_check(['--only', names], env)
+
+    def run_check(self, args, env=None):
         import subprocess
         node = shutil.which('node')
         if not node:
@@ -5174,7 +5511,7 @@ class CheckPageOnly(unittest.TestCase):
                     + json.dumps(data) + '</script></body></html>')
         e = {k: v for k, v in os.environ.items() if k != 'PLAYWRIGHT_PATH'}
         e.update(env or {})
-        r = subprocess.run([node, self.CHECK, d, '--out', os.path.join(d, 'shots'), '--only', names],
+        r = subprocess.run([node, self.CHECK, d, '--out', os.path.join(d, 'shots')] + args,
                            capture_output=True, text=True, timeout=600, env=e)
         return r.returncode, r.stdout + r.stderr
 
@@ -5209,7 +5546,7 @@ class CheckPageOnly(unittest.TestCase):
         # list of its own (one that drifted from OPT_IN, or kept naming a flow nothing held back, would mislead).
         m = re.search(r"const runFlow = name => \{(.*?)\};\n", src, re.S)
         self.assertTrue(m, 'runFlow is not the one place opt-in flows are held back')
-        self.assertIn("if (ONLY.length) return ONLY.includes(name);", m.group(1))
+        self.assertIn("if (ONLY.length) return ONLY.includes(name) && started(name);", m.group(1))
         self.assertIn("if (OPT_IN.has(name)) { heldBack.add(name); return false; }", m.group(1))
         self.assertIn("if (heldBack.size) console.log('Opt-in, not run: ' + [...heldBack].join(', ')", src)
         self.assertNotRegex(src, r"console\.log\('Opt-in, not run: [a-z]", 'the closing line names a flow by hand')
@@ -5220,6 +5557,59 @@ class CheckPageOnly(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertRegex(out, r'Unknown name in --only: doesnt-exist\s*$|Unknown name in --only: doesnt-exist\n')
 
+
+    def group_names(self, i, n):
+        import subprocess
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        r = subprocess.run([node, self.CHECK, 'no-folder', '--group', '%d/%d' % (i, n), '--names'],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r.stdout.split()
+
+    def test_g1_the_groups_share_out_every_name_once(self):
+        with open(self.CHECK, encoding='utf-8') as f:
+            src = f.read()
+        whole = self.group_names(1, 1)
+        self.assertEqual(len(whole), len(set(whole)))
+        # Every way a name is given: in a call, through said(), heading a list (passes, flows run in a loop), a UX size.
+        want = set(re.findall(r"\b(?:runFlow|dbFlow|flow|said)\('([a-z0-9-]+)'", src))
+        passes = re.search(r"const ALL_PASSES = \[(.*?)\n  \];", src, re.S).group(1)
+        want |= set(re.findall(r"\['([a-z-]+)',", passes))
+        want |= {'r3-receipt-kept', 'r3-quiet-sigs', 'r3-unread', 'send-legible-dark', 'send-shortcut-rest', 'r4-records',
+                 'ux-390-light', 'ux-390-dark', 'ux-1280-light', 'ux-1280-dark'}
+        self.assertEqual(sorted(want - set(whole)), [])
+        for n in (2, 3, 8, 40, 99):
+            shared = [x for i in range(1, n + 1) for x in self.group_names(i, n)]
+            self.assertEqual(sorted(shared), sorted(whole), '%d groups' % n)
+
+    def test_g2_a_bad_group_is_refused(self):
+        import subprocess
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        for args in (['--group'], ['--group', '0/6'], ['--group', '7/6'], ['--group', '2'], ['--group', '2/6/1'],
+                     ['--group', 'a/b'], ['--group', '1/100'], ['--group=2/6'],
+                     ['--group', '1/2', '--only', 'phone-light']):
+            r = subprocess.run([node, self.CHECK, 'no-folder'] + args, capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 2, '%s: %s' % (args, r.stdout + r.stderr))
+            self.assertIn('--group takes', r.stdout, args)
+
+    def test_g3_a_group_that_checked_nothing_fails(self):
+        pw = os.environ.get('PLAYWRIGHT_PATH')
+        if not pw:
+            self.skipTest('PLAYWRIGHT_PATH is not set')
+        with open(self.CHECK, encoding='utf-8') as f:
+            src = f.read()
+        # A group holding only flows that need a card, on a round with none: the checks every group makes still pass
+        # or fail, but nothing of the group's own was checked.
+        need_cards = set(re.findall(r"await dbFlow\('([a-z0-9-]+)'", src))
+        group = next((i for i in range(1, 100) if (lambda x: x and set(x) <= need_cards)(self.group_names(i, 99))), None)
+        self.assertIsNotNone(group, 'no group of 99 holds only flows that need a card')
+        code, out = self.run_check(['--group', '%d/99' % group], {'PLAYWRIGHT_PATH': pw})
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('--group %d/99 checked nothing' % group, out)
 
 
 class CallerRepository(unittest.TestCase):

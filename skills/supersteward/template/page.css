@@ -4,8 +4,8 @@
    fills as a thing moves along. Clay only on Send and Claude's mark.
    The scales (0.5.1). Type: 13 meta and chips, 14 tabs and buttons, 15 body and rows, 16 section headings and fields,
    18 a decision, 28 a figure, 30 the title (28 on phones); nothing else, no half sizes. Work (round 9) uses three:
-   15 the task titles, 14 Claude's words a reader reads (Summary, Where it stands, Next), 13 everything scanned, its
-   group headings and code included. Space: 4, 8, 12, 16, 24, 32.
+   15 the task titles, 14 Claude's words a reader reads (Summary, Where it stands, Next; Time and cost's lead), 13 everything scanned, its
+   group headings and code included; the one exception is Time and cost's three large figures (28, their units 18). Space: 4, 8, 12, 16, 24, 32.
    Radius (round 10, one system): 6 chips, code and letter keys; 8 controls; 12 tiles, options, cards, panels and the
    note box; 16 what floats (the bar, What goes, a message); full for pills and dots. Each step is the one inside it plus
    the inset between them, so nested corners are concentric, as Apple recommends: a key 6 px inside a 12 px option row
@@ -156,10 +156,27 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 @media (pointer:coarse){.relive::after{inset:-13px -8px}}
 .head .sub{margin:8px 0 0;max-width:62ch;color:var(--ink-2);font-size:15px;line-height:22px;text-wrap:pretty}
 /* The round's update, in the subtitle's place: three sentences (Done, Needs you, Next), each after its word in the ink,
-   on the subtitle's measure and type, 4 px apart, so where things stand reads before any card. */
-.head .update{display:flex;flex-direction:column;gap:4px;max-width:62ch;margin:8px 0 0;padding:0;list-style:none;color:var(--ink-2);font-size:15px;line-height:22px;text-wrap:pretty}
-.head .update li{margin:0}
-.head .update b{color:var(--ink);font-weight:600}
+   on the subtitle's measure and type, 4 px apart, so where things stand reads before any card. Each is led by the mark
+   the page already uses for the same thing (Work's Done disc, the amber ring that needs you, Next's arrow), in the 16 px
+   column the cards hang theirs in, so the words start on the page's 24 px gutter and wrap under themselves (the owner,
+   round 11: icons, more polished). With room, the three words are a column and the sentences another. */
+.head .update{display:grid;gap:4px;max-width:62ch;margin:8px 0 0;padding:0;list-style:none;color:var(--ink-2);font-size:15px;line-height:22px}
+.head .update li{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);margin:0}
+.head .update li > svg{height:22px}
+.head .update li > .i{color:var(--ink-3)}
+.head .update .u{min-width:0;overflow-wrap:anywhere;text-wrap:pretty}
+.head .update b{margin-right:4px;color:var(--ink);font-weight:600}
+@media (min-width:561px){
+  .head .update{gap:6px 0;margin-top:12px}
+  .head .update + .summary{margin-top:16px}
+  @supports (grid-template-columns:subgrid){
+    .head .update{grid-template-columns:calc(var(--col) + var(--gap)) max-content minmax(0,1fr)}
+    .head .update li,.head .update .u{display:grid;grid-template-columns:subgrid;column-gap:0}
+    .head .update li{grid-column:1/-1}
+    .head .update .u{grid-column:2/-1}
+    .head .update b{margin-right:16px}
+  }
+}
 /* At a glance: what the tabs' counts don't say (how many decisions wait is Review's count, never a chip again). A chip with no state is neutral; one with a state sits on its meaning's tint, its words in its meaning's
    colour (the owner, 17 Dec: the colours of 0.5.2). One that warns says why on hover, and on a tap. */
 .summary{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0;padding:0;list-style:none}
@@ -397,8 +414,9 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 .dec[data-state=sent] .fold-s{color:var(--merged)}
 .dec[data-state=settled] .fold-s{color:var(--good)}
 .fold button > .chev{width:12px;height:22px;stroke-width:3;color:var(--ink-3)}
-/* Copy hand-off, under the decisions: a quiet button and one line saying what it copies. */
-.handoff{margin-top:32px}
+/* Copy hand-off, under the decisions: a quiet button and one line saying what it copies, on the cards' words, as Clear
+   all is (the owner, round 11). */
+.handoff{margin:32px 0 0 var(--gut)}
 .handoff > .hint{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
 .history{margin-top:48px}
 .rounds{margin:8px 0 0;padding:0;list-style:none}
@@ -873,38 +891,133 @@ details.more{margin:8px 0 0}
 
 .note-line{max-width:62ch;margin:12px 0 0 var(--gut);color:var(--ink-3);font-size:13px;line-height:18px}
 
-/* ---------- time and cost, beside the work: a heading as the groups have; a sentence on what moved; a row per
-   measure (its icon on the column, its name and a line under it, its recent rounds as a sparkline, the value on one
-   right edge in tabular figures); then one line per round behind its Details. A missing figure is in the third ink,
-   in words. All in Work's 13 (round 9's scale: 15 is for task titles only), each measure's name and value set apart
-   by weight. ---------- */
+/* ---------- time and cost, beside the work: a short line on what moved; three figures (28, the scale's figure size) with
+   their last rounds as columns; where it went, two bars over the same parts joined by ribbons, over the table that says
+   every figure; who did it, a row per agent; then the rest in 13. A missing figure is in the third ink, in words. ---------- */
+/* The parts' colours, in the order the bars draw them, chosen for each theme and checked side by side (colour-blind
+   separation, 3:1 on the page, 4.5:1 under a printed share). Plum, clay and rose: none is one of the page's status
+   colours, so no part reads as Needs you or In progress. Cache reads are a quiet slate: most of the tokens, none of them
+   new. Thinking is output's own hue, hatched: a part of it. */
+.cost{
+  --p-read:light-dark(#8390a5,#7f8da3);--p-write:light-dark(#733281,#9553a4);--p-input:light-dark(#7c410e,#a35c42);--p-output:light-dark(#a85772,#dd7b9b);
+  --p-rest:var(--ink-3);--on-p:light-dark(#fff,#111);
+}
+.cost [data-p=read]{--hue:var(--p-read);--on-p:#111}.cost [data-p=write]{--hue:var(--p-write);--on-p:#fff}.cost [data-p=input]{--hue:var(--p-input);--on-p:#fff}.cost :is([data-p=output],[data-p=thinking]){--hue:var(--p-output);--on-p:light-dark(#fff,#111)}.cost [data-p=rest]{--hue:var(--p-rest)}
 .sec{margin-top:32px}
 .sec:first-child{margin-top:0}
 .sec h2{display:grid;grid-template-columns:var(--col) auto;justify-content:start;align-items:center;column-gap:var(--gap);margin:0;padding-bottom:8px;border-bottom:1px solid var(--line);font-size:13px;line-height:24px;font-weight:600;color:var(--ink)}
 .sec h2 > .i{color:var(--ink-3)}
-.sec .say{max-width:62ch;margin:12px 0 0 var(--gut);color:var(--ink-2);font-size:13px;line-height:18px;text-wrap:pretty}
+.cost > :is(.tiles,section,details){margin-left:var(--gut)}
+.cost .say{max-width:62ch;margin:16px 0 0 var(--gut);color:var(--ink);font-size:14px;line-height:20px;text-wrap:pretty}
+.cost h3{margin:0;font-size:13px;line-height:20px;font-weight:600}
+.cost .sub-l{margin:2px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;text-wrap:pretty}
+.cost > section{margin-top:32px}
+.cost .gaps{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px;text-wrap:pretty}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:16px 0 0;padding:0;list-style:none}
+.tile-c{padding:0 16px;border-left:1px solid var(--line-soft)}
+.tile-c:first-child{padding-left:0;border-left:0}
+.tile-c:last-child{padding-right:0}
+.tc-l{display:flex;align-items:center;gap:6px;margin:0;color:var(--ink-2);font-size:13px;line-height:18px}
+.tc-l .i{width:14px;height:14px;color:var(--ink-3)}
+.tc-f{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;min-height:36px;margin:8px 0 0}
+.tc-f .stat-v{font-size:28px;line-height:36px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:normal;text-align:left}
+.tc-f .stat-v i{margin-left:1px;line-height:1;color:var(--ink-2);font-size:18px;font-style:normal;letter-spacing:0}
+.tc-f .stat-v i.c{margin-left:0;color:var(--ink-3);font-size:28px;letter-spacing:-.02em}
+.tc-f .stat-v[data-none]{font-size:13px;letter-spacing:0}
+.tc-s{margin:4px 0 0;color:var(--ink-3);font-size:13px;line-height:18px;text-wrap:pretty}
+.tc-s > span{display:block}
+.tc-s .lv{margin-left:0;color:var(--ink)}
+.cols{margin-bottom:5px;fill:var(--line-strong)}
+.cols .now{fill:var(--ink)}
+/* Where it went. */
+.flow{margin:16px 0 0}
+.flow-c{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0;color:var(--ink-2);font-size:13px;line-height:18px}
+.flow-c b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.flow-c .al{color:var(--ink-3);font-weight:400}
+.pbar + .flow-c{margin-top:6px}
+.pbar{display:flex;gap:2px;height:28px;margin-top:6px}
+.ribs + .pbar{margin-top:0}
+.pbar > span{position:relative;flex:0 0 0;display:flex;align-items:center;overflow:visible;background:var(--hue);color:var(--on-p);transition:background-color .15s var(--ease),color .15s var(--ease)}
+.pbar > span:first-child{border-radius:var(--r-chip) 0 0 var(--r-chip)}.pbar > span:last-child{border-radius:0 var(--r-chip) var(--r-chip) 0}
+.pbar b{padding-left:8px;font-size:13px;line-height:18px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pbar .in{position:absolute;left:0;bottom:0;height:5px;background:repeating-linear-gradient(135deg,var(--on-p) 0 2px,transparent 2px 4px);opacity:.6}
+.ribs{position:relative;height:44px}
+.ribs.none{height:12px}
+.rib{position:absolute;inset:0;background:var(--hue);opacity:var(--rib,.2);transition:opacity .15s var(--ease)}
+/* Pointing at a part, in a bar, a ribbon or its row, brings it forward in all of them. The others' fill fades, never their
+   words, which turn to the ink. */
+@media (hover:hover){
+  .where:has(:is(.flow,tbody) [data-p]:hover){--rib:.08}
+  .where:has([data-p=read]:hover) .pbar > span:not([data-p=read]),.where:has([data-p=write]:hover) .pbar > span:not([data-p=write]),.where:has([data-p=input]:hover) .pbar > span:not([data-p=input]),.where:has(:is([data-p=output],[data-p=thinking]):hover) .pbar > span:not([data-p=output]){background:color-mix(in srgb,var(--hue) 35%,var(--page));--on-p:var(--ink)}
+  .where:has([data-p=read]:hover) .rib[data-p=read],.where:has([data-p=write]:hover) .rib[data-p=write],.where:has([data-p=input]:hover) .rib[data-p=input],.where:has(:is([data-p=output],[data-p=thinking]):hover) .rib[data-p=output]{--rib:.45}
+}
+/* The section's tables, one shape: a grid of columns, figures on their right edges in tabular figures. */
+.tb,.tb :is(thead,tbody){display:block;width:100%}
+.tb{margin:12px 0 0;border-spacing:0}
+.tb tr{display:grid;column-gap:12px;align-items:start;padding:10px 0;border-top:1px solid var(--line-soft)}
+.tb thead tr{padding:0 0 6px;border-top:0}
+.tb :is(th,td){padding:0;text-align:right;font-size:13px;line-height:20px;font-weight:400}
+.tb thead th{color:var(--ink-3);line-height:18px}
+.tb :is(thead th:first-child,tbody th){text-align:left}
+.tb td{color:var(--ink-2);font-variant-numeric:tabular-nums}
+.tb td[data-c]:last-child{color:var(--ink);font-weight:600}
+.tb .v[data-none]{color:var(--ink-3);font-weight:400}
+.tb .u{display:none}
+.tb th b{display:block;color:var(--ink);font-weight:600}
+.tb th small{display:block;color:var(--ink-3);font-size:13px;line-height:18px;text-wrap:pretty}
+.t-parts{margin-top:20px}
+.t-parts tr{grid-template-columns:minmax(0,1fr) 88px 88px}
+.t-parts tbody tr{padding:8px 0}
+.t-parts tbody th{display:grid;grid-template-columns:10px minmax(0,1fr);column-gap:8px}
+.t-parts .pn{display:flex;flex-wrap:wrap;column-gap:8px}
+.t-parts th small{line-height:20px}
+.sw{width:10px;height:10px;margin-top:5px;border-radius:var(--r-full);background:var(--hue)}
+.t-parts tr[data-p=thinking]{padding-top:0;border-top:0}
+.t-parts tr[data-p=thinking] th{padding-left:18px}
+.t-parts tr[data-p=thinking] :is(b,td){color:var(--ink-2);font-weight:400}
+.sw[data-p=thinking]{background:repeating-linear-gradient(135deg,var(--hue) 0 2px,transparent 2px 4px)}
+.t-who tr{grid-template-columns:minmax(0,1fr) 40px 52px 52px 80px 72px}
+.wbar{display:block;margin-top:8px}
+.wbar > span{display:flex;gap:1px;height:4px;min-width:4px;overflow:hidden;border-radius:var(--r-full)}
+.wbar i{flex:0 0 0;background:var(--hue)}
+.t-rounds tr{grid-template-columns:minmax(0,1fr) 68px 72px 56px 76px 72px}
+.t-rounds.six tr{grid-template-columns:minmax(0,1fr) 60px 64px 52px 72px 56px 68px}
+.cost > details.more{margin-top:24px}
+.whodid > details.more{margin-top:4px}
+/* What else was read: each its icon, its name and a line under it, its value on the right. */
 .stats{margin:4px 0 0;padding:0;list-style:none}
-.stat{display:grid;grid-template-columns:var(--col) minmax(0,1fr) auto auto;column-gap:var(--gap);align-items:start;padding:12px 0;border-top:1px solid var(--line-soft)}
+.stat{display:grid;grid-template-columns:var(--col) minmax(0,1fr) auto;column-gap:var(--gap);align-items:start;padding:10px 0;border-top:1px solid var(--line-soft)}
 .stat:first-child{border-top:0}
-.stat > .i{grid-column:1;grid-row:1;height:22px;color:var(--ink-3)}
-.stat-l{grid-column:2;grid-row:1;min-width:0}
-.stat-l b{display:block;font-size:13px;line-height:22px;font-weight:600}
-.stat-l small{display:block;margin-top:2px;color:var(--ink-3);font-size:13px;line-height:18px;text-wrap:pretty}
-.stat > .spark{grid-column:3;grid-row:1;width:64px;height:20px;margin:1px 8px 0;color:var(--ink-3)}
-.stat-v{grid-column:4;grid-row:1;justify-self:end;color:var(--ink);font-size:13px;line-height:22px;font-weight:600;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.stat > .i{height:20px;color:var(--ink-3)}
+.stat-l b{display:block;font-size:13px;line-height:20px;font-weight:600}
+.stat-l small{display:block;color:var(--ink-3);font-size:13px;line-height:18px;text-wrap:pretty}
+.stat-v{color:var(--ink);font-size:13px;line-height:20px;font-weight:600;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .stat-v[data-tone]{color:var(--tone)}
 .stat-v[data-none]{color:var(--ink-3);font-weight:400}
-@media (max-width:560px){.stat{grid-template-columns:var(--col) minmax(0,1fr) auto}.stat > .spark{grid-column:2;grid-row:2;margin:8px 0 0}.stat-v{grid-column:3}}
-.spark{overflow:visible;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
-.spark .area{stroke:none;opacity:.6}
-.spark .usual{stroke:var(--ink-3);stroke-width:1;stroke-dasharray:2 3;stroke-linecap:butt}
-.spark .end{fill:currentColor;stroke:var(--page);stroke-width:2}
-.spark .dot{fill:currentColor;stroke:none}
-.cost > .more{margin:8px 0 0 var(--gut)}
-.rounds-c{margin:0;padding:0;list-style:none}
-.rounds-c > li{padding:6px 0;border-top:1px solid var(--line-soft);color:var(--ink-2);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
-.rounds-c > li:first-child{border-top:0}
-.rounds-c b{color:var(--ink);font-weight:600}
+@media (max-width:560px){
+  .tiles{grid-template-columns:minmax(0,1fr)}
+  .tile-c,.tile-c:first-child,.tile-c:last-child{padding:12px 0;border-left:0;border-top:1px solid var(--line-soft)}
+  .tile-c:first-child{padding-top:0;border-top:0}
+  .tc-f{margin-top:2px}
+  .pbar b.wide{display:none}
+  .t-parts tr{grid-template-columns:minmax(0,1fr) 64px 72px}
+  .t-parts .pn{display:block}
+  .t-parts th small{line-height:18px}
+  /* A row's name and its last figure on one line; the others under it, each over its name. */
+  :is(.t-who,.t-rounds) thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .t-who tr,.t-rounds tr{grid-template-columns:repeat(3,minmax(0,1fr)) 78px;column-gap:8px;padding:12px 0}
+  .t-rounds.six tr{grid-template-columns:repeat(3,minmax(0,1fr)) 78px;row-gap:4px}
+  :is(.t-who,.t-rounds) tbody th{grid-column:1/-1;grid-row:1;padding-right:88px}
+  :is(.t-who,.t-rounds) td:not(:last-child){margin-top:8px;text-align:left;color:var(--ink)}
+  :is(.t-who,.t-rounds) td:last-child{grid-column:1/-1;grid-row:1;justify-self:end}
+  :is(.t-who,.t-rounds) td:last-child .u{display:none}
+  :is(.t-who,.t-rounds) .u{display:block;color:var(--ink-3);font-weight:400;line-height:18px}
+  .wbar{margin-right:-88px}
+}
+@media (forced-colors:active){
+  .pbar > span,.rib,.sw,.wbar i{forced-color-adjust:none}
+  .cols{fill:GrayText}.cols .now{fill:CanvasText}
+}
 
 /* ---------- toast: floating, so a soft shadow and a faint inner edge instead of a border. Undo is its whole right end,
    its corners the toast's; a thin ring beside the word drains over as long as Undo lasts (one CSS animation, full
@@ -1018,6 +1131,8 @@ details.more{margin:8px 0 0}
      through it (the design review, round 7), and where a browser can't blur, it is the page's own colour. */
   .sendbar .inner{--lead:9px}
   @supports ((-webkit-backdrop-filter:blur(1px)) or (backdrop-filter:blur(1px))){.sendbar .inner{background:color-mix(in srgb,var(--page) 86%,transparent);-webkit-backdrop-filter:saturate(1.8) blur(20px);backdrop-filter:saturate(1.8) blur(20px)}}
+}
+@media (max-width:560px) and (min-height:481px){
   .sendbar .inner:has(#baracts > *){display:grid;grid-template-columns:var(--col) minmax(0,1fr) auto;column-gap:var(--gap);align-items:start}
   .sendbar .inner:has(#baracts > *) > p{display:contents}
   .sendbar .inner:has(#baracts > *) > p > .g{grid-area:1/1;margin-top:var(--lead)}
@@ -1029,10 +1144,52 @@ details.more{margin:8px 0 0}
 @media (max-width:560px) and (pointer:coarse){.sendbar .inner{--lead:13px}}
 /* What goes, the bar's last row on a phone, keeps its 44 px inside the screen: the bar's foot is 12 px there, not 8
    (a phone with a home indicator already has more). */
-@media (max-width:560px) and (pointer:coarse){.sendbar .inner:has(> p > #what:not([hidden])){padding-bottom:max(12px,env(safe-area-inset-bottom))}}
+@media (max-width:560px) and (min-height:481px) and (pointer:coarse){.sendbar .inner:has(> p > #what:not([hidden])){padding-bottom:max(12px,env(safe-area-inset-bottom))}}
 /* A phone up to 440 px wide (the review of round 9: five or six lines beside Send at 320 px; 375 and 390 too): long words take the bar's whole
    width and Send goes under them, at its end; with actions, the bar's grid keeps its own rows. */
-@media (max-width:440px){
+@media (max-width:440px) and (min-height:481px){
   .sendbar[data-long] .inner:not(:has(#baracts > *)) > p{flex-basis:100%}
   .sendbar[data-long] .inner:not(:has(#baracts > *)) > .send{margin-left:auto}
+}
+/* A short screen (a phone on its side, a window zoomed in a lot; the same height at which the tabs stop sticking): the
+   bar folds to one row as tall as Send, so the cards keep the room (the owner, round 11). The words, What goes, the
+   actions and Send stand side by side; What goes opens on a tap, as ever. The words are never cut or hidden, whatever
+   they say of a send that failed, went in part or may have posted: they take a second or third line beside Send. Where
+   the width can't hold everything (320 px), the last of it goes to a row of its own rather than out of sight. */
+@media (max-height:480px){
+  .sendbar{padding-top:4px;padding-bottom:max(8px,env(safe-area-inset-bottom))}
+  .sendbar .inner{gap:4px 8px;padding:4px 4px 4px 12px;border-radius:var(--r-tile)}
+  .sendbar p{display:contents}
+  .sendbar p > .g{align-self:center}
+  #barmsg{flex:1 1 80px;min-width:0;color:var(--ink-2);font-size:13px;line-height:18px;text-wrap:pretty}
+  #barmsg > .m2{display:inline;margin:0}
+  #what{height:36px;margin:0;padding:0 4px}
+  .sendbar p > .acts{margin:0;flex-wrap:nowrap}
+  .sendbar .grp{flex-wrap:nowrap}
+  .sendbar .grp + .grp{flex-basis:auto}
+  .sendbar .grp > .act[data-tier="3"]:first-child{margin-left:0}
+  .sendbar .inner > .send{align-self:center;margin-left:auto}
+  .whatgoes{max-height:min(360px,calc(100vh - 84px))}
+}
+@media (max-height:480px) and (pointer:coarse){#what{height:44px;margin:0}.sendbar p > .acts{margin:0}}
+@media (max-height:480px) and (max-width:560px){
+  .sendbar{padding:0}
+  .sendbar .inner{gap:4px 6px;padding:4px max(8px,env(safe-area-inset-right)) max(4px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));border-radius:0}
+  .sendbar[data-long] #barmsg,.sendbar:has(#baracts > *) #barmsg{flex-basis:calc(100% - 22px)}
+  .send kbd{display:none}
+}
+/* Where its words would push a control on to a second row (320 px; beside Retry and Show on a small phone), What goes
+   shows its chevron alone, after the words it opens: its name is still heard, and shown on hover. */
+@media (max-height:480px) and (max-width:440px){#barmsg{flex-basis:64px}#what{width:36px;justify-content:center}#what > span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
+@media (max-height:480px) and (max-width:620px){.sendbar:not([data-long]):has(.act + .act) #what{width:36px;justify-content:center}.sendbar:not([data-long]):has(.act + .act) #what > span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
+/* A change that didn't save beside a send cut short: Retry and Show leave the words a sliver to pile up in, so the words
+   take the first row whole and every button stands on the second. At 320 px that row holds them by their words alone,
+   closer together. */
+@media (max-height:480px){.sendbar:has(.grp + .grp) #barmsg{flex-basis:calc(100% - 24px)}}
+@media (max-height:480px) and (max-width:700px){.sendbar[data-long]:has(.act + .act) #barmsg{flex-basis:calc(100% - 24px)}}
+@media (max-height:480px) and (max-width:440px){
+  .sendbar:has(.act + .act) .inner{column-gap:4px}
+  .sendbar:has(.act + .act) :is(.acts,.grp){gap:4px}
+  .sendbar:has(.act + .act) :is(.act,.send) > .i{display:none}
+  .sendbar:has(.act + .act) :is(.act,.act[data-tier],.send){padding:0 8px}
 }

@@ -7,11 +7,58 @@ on:
 
 permissions:
   contents: read
+  checks: read
+
+# A newer push to a pull request cancels the run it replaces. A run on main has a group of its own: never cancelled.
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
+  # Whether the page suite must run at all: not for a change to documents alone, nor again on main for files whose pull
+  # request passed. plan.sh says why in its log, and runs the suite whenever it can't be sure.
+  plan:
+    name: What to check
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 40
+    outputs:
+      page: ${{ steps.plan.outputs.page }}
+      ffmpeg: ${{ steps.image.outputs.ffmpeg }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Test plan.sh
+        run: python3 -I .github/test_plan.py
+      - id: plan
+        name: Decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/plan.sh >> "$GITHUB_OUTPUT"
+      # Ubuntu's package mirror can take twenty minutes to hand over ffmpeg, so one machine fetches it, once per version of
+      # the runner's image, and the others take it from the cache.
+      - id: image
+        run: echo "ffmpeg=ffmpeg-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - id: debs
+        uses: actions/cache@v6
+        with:
+          path: ~/ffmpeg-debs
+          key: ${{ steps.image.outputs.ffmpeg }}
+      - name: Fetch ffmpeg's packages
+        if: steps.debs.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/ffmpeg-debs/partial
+          sudo apt-get update
+          sudo apt-get install -y --download-only -o Dir::Cache::archives="$HOME/ffmpeg-debs" ffmpeg
+          sudo chown -R "$USER" ~/ffmpeg-debs
+          rm -rf ~/ffmpeg-debs/partial ~/ffmpeg-debs/lock
+          ls ~/ffmpeg-debs/*.deb | wc -l
+
+  tests:
+    name: Python tests and eval self-tests
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -20,8 +67,14 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
+      - name: Fetch ffmpeg's packages
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/ffmpeg-debs
+          key: ${{ needs.plan.outputs.ffmpeg }}
+          fail-on-cache-miss: true
       - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        run: sudo dpkg -i ~/ffmpeg-debs/*.deb > /dev/null && ffmpeg -version | head -1
       - name: Install Playwright and Chromium
         run: |
           npm install --no-save --no-package-lock playwright@1.64.1
@@ -32,18 +85,73 @@ jobs:
           python3 -I skills/supersteward/scripts/test_supersteward.py
       - name: Test the eval harness (fake runners only, no paid calls)
         run: python3 -I evals/supersteward/test_evals.py
+
+  # The page suite in groups, each on a machine of its own: check_page.mjs --group gives every pass, flow and UX size to
+  # one group by its name, so to change how many there are, change only this list.
+  page:
+    name: Page, group ${{ matrix.group }}
+    needs: plan
+    if: needs.plan.outputs.page != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Fetch ffmpeg's packages
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/ffmpeg-debs
+          key: ${{ needs.plan.outputs.ffmpeg }}
+          fail-on-cache-miss: true
+      - name: Install ffmpeg
+        run: sudo dpkg -i ~/ffmpeg-debs/*.deb > /dev/null && ffmpeg -version | head -1
+      - name: Install Playwright and Chromium
+        run: |
+          npm install --no-save --no-package-lock playwright@1.64.1
+          npx playwright install --with-deps chromium
       - name: Make the example and build its page
         run: |
           python3 -I skills/supersteward/scripts/supersteward.py doctor
           python3 -I skills/supersteward/scripts/supersteward.py example "$RUNNER_TEMP/example"
           python3 -I skills/supersteward/scripts/supersteward.py build "$RUNNER_TEMP/example"
-      - name: Test the page end to end
-        run: node skills/supersteward/scripts/check_page.mjs "$RUNNER_TEMP/example" --out "$RUNNER_TEMP/check"
+      - name: Test this group of the page end to end
+        run: node skills/supersteward/scripts/check_page.mjs "$RUNNER_TEMP/example" --out "$RUNNER_TEMP/check" --group "${{ matrix.group }}/${{ strategy.job-total }}"
       - name: Keep the screenshots
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: page-check
+          name: page-check-${{ matrix.group }}
           path: ${{ runner.temp }}/check
           retention-days: 14
           if-no-files-found: ignore
+          overwrite: true
+
+  # The one status main's ruleset requires, by this name. It always runs, and passes only when every job it needs
+  # succeeded: a failed, cancelled or skipped one fails it (a skipped required check would count as passed). The one
+  # exception is the page suite skipped because plan said so.
+  check:
+    name: check
+    needs: [plan, tests, page]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job succeeded
+        env:
+          PLAN: ${{ needs.plan.result }}
+          RUN_PAGE: ${{ needs.plan.outputs.page }}
+          TESTS: ${{ needs.tests.result }}
+          PAGE: ${{ needs.page.result }}
+        run: |
+          echo "plan: $PLAN (page: $RUN_PAGE), tests: $TESTS, page: $PAGE"
+          [ "$PLAN" = success ] && [ "$TESTS" = success ] || exit 1
+          [ "$PAGE" = success ] || { [ "$RUN_PAGE" = false ] && [ "$PAGE" = skipped ]; }

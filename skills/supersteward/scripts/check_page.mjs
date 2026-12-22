@@ -1,5 +1,7 @@
 // node check_page.mjs <supersteward-dir> [--out <dir>]      check the built page end to end, with screenshots
 // node check_page.mjs <supersteward-dir> --serve [--port N]  serve it locally with a stand-in runtime, to look and click
+// --group 2/6 runs one of six groups that between them check everything a whole run does, each thing once: start them on
+// machines of their own (.github/workflows/check.yml), or a few at once on a computer that isn't busy.
 //
 // Serves <supersteward-dir>/out/index.html (run supersteward.py build first) with a stand-in for the claude.ai runtime: a db
 // with live snapshots and frozen data, comments, dictation and sample (Claude in the page). Eleven passes: phone Light,
@@ -57,18 +59,29 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const argv = process.argv.slice(2);
 const opt = (name, d) => { const i = argv.indexOf(name); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
-const positional = argv.filter((a, i) => !a.startsWith('--') && !['--out', '--port', '--only', '--browser'].includes(argv[i - 1]));
+const positional = argv.filter((a, i) => !a.startsWith('--') && !['--out', '--port', '--only', '--browser', '--group'].includes(argv[i - 1]));
 const ONLY = opt('--only', '').split(',').filter(Boolean);       // while working on the page: only these passes and flows
 const ENGINE = opt('--browser', 'chromium');     // chromium, or webkit for Safari's engine
 if (!['chromium', 'webkit'].includes(ENGINE)) { console.log('--browser takes chromium or webkit'); process.exit(2); }
-if (!positional.length) { console.log('usage: node check_page.mjs <review-dir> [--out <dir>] | --serve [--port N]'); process.exit(2); }
-// --only names passes and flows this file defines: a name in a call (runFlow, flow, dbFlow, said), one that heads a list of
-// passes or flows ([['r3-two', …]]), or ux. A name it doesn't know would check nothing and still say All passed (§D).
+if (!positional.length) { console.log('usage: node check_page.mjs <review-dir> [--out <dir>] [--only a,b | --group i/n] | --serve [--port N]'); process.exit(2); }
+// The names this file defines: a name in a call (runFlow, flow, dbFlow, said), or one that heads a list of passes or flows
+// ([['r3-two', …]]). The second also catches a few other hyphenated words; they name nothing that runs.
+const SRC = readFileSync(fileURLToPath(import.meta.url), 'utf8');
+const NAMED = new Set([...[...SRC.matchAll(/\b(?:runFlow|dbFlow|flow|said)\('([a-z0-9-]+)'/g)].map(m => m[1]), ...[...SRC.matchAll(/\[\s*'([a-z0-9]+(?:-[a-z0-9]+)+)'\s*,/g)].map(m => m[1])]);
+const UX_SIZES = [[390, 844, 'light'], [390, 844, 'dark'], [1280, 900, 'light'], [1280, 900, 'dark']];
+const sizeName = ([width, , scheme]) => `ux-${width}-${scheme}`;
+// --only names passes and flows, or ux. A name it doesn't know would check nothing and still say All passed (§D).
 {
-  const src = readFileSync(fileURLToPath(import.meta.url), 'utf8');
-  const known = new Set(['ux', ...[...src.matchAll(/\b(?:runFlow|dbFlow|flow|said)\('([a-z0-9-]+)'/g)].map(m => m[1]), ...[...src.matchAll(/\[\s*'([a-z0-9]+(?:-[a-z0-9]+)+)'\s*,/g)].map(m => m[1])]);
-  const unknown = ONLY.filter(n => !known.has(n));
+  const unknown = ONLY.filter(n => n !== 'ux' && !NAMED.has(n));
   if (unknown.length) { console.log('Unknown name in --only: ' + unknown.join(', ') + '\n(a pass such as phone-light, a flow such as p1-race, or ux)'); process.exit(2); }
+}
+// --group i/n: a pass, a flow or a size of the UX round belongs to one group by its name alone (FNV-1a), never by a list or by
+// the order things run in, so a new flow has a group from the day it's written and no two groups can disagree.
+const GROUP = argv.includes('--group') ? (/^([1-9]\d?)\/([1-9]\d?)$/.exec(opt('--group', '')) || []).slice(1).map(Number) : null;
+if (argv.some(a => a.startsWith('--group=')) || (GROUP && (GROUP.length !== 2 || GROUP[0] > GROUP[1] || ONLY.length))) { console.log('--group takes one of a number of groups, like 2/6, without --only'); process.exit(2); }
+const grouped = name => { if (!GROUP) return true; let h = 2166136261; for (const c of name) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; return ((h ^ h >>> 15) >>> 0) % GROUP[1] === GROUP[0] - 1; };
+if (argv.includes('--names')) {     // the names this group takes, to see that the groups share everything out
+  console.log([...NAMED, ...UX_SIZES.map(sizeName)].filter(grouped).join('\n')); process.exit(0);
 }
 const dir = resolve(positional[0]);
 const serveMode = argv.includes('--serve');
@@ -513,7 +526,7 @@ function measure({ tab, scale, radii, phone }) {
     for (const m of tn.textContent.matchAll(UNIT)) { const r = document.createRange(); r.setStart(tn, m.index); r.setEnd(tn, m.index + m[0].length); const rs = rects(r); if (rs.length && lines(rs) > 1) out.split.push(m[0]); }
     if (OLD.test(tn.textContent)) out.spaced.push(tn.textContent.trim().slice(0, 40));
   }
-  for (const el of document.querySelectorAll('.mv-v, .mv-d, .stat-v, .w-age, .fold-s, .w-when, .chip, .tabs .n, .summary li, .lv, .dur')) {
+  for (const el of document.querySelectorAll('.mv-v, .mv-d, .stat-v, .cost .tb .v:not([data-none]), .w-age, .fold-s, .w-when, .chip, .tabs .n, .summary li, .lv, .dur')) {
     if (!inScope(el) || !vis(el)) continue;
     const rs = [], w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n;
     while ((n = w.nextNode())) { if (!n.textContent.trim() || n.parentElement.closest('.vh')) continue; const r = document.createRange(); r.selectNodeContents(n); rs.push(...rects(r)); }
@@ -758,14 +771,17 @@ async function check() {
     ['phone-refresh', { width: 390, height: 844 }, 'light', 'refresh'],
     ['phone-race', { width: 390, height: 844 }, 'light', 'race'],
   ];
-  const PASSES = ONLY.length ? ALL_PASSES.filter(x => ONLY.includes(x[0])) : ALL_PASSES;
+  const PASSES = ONLY.length ? ALL_PASSES.filter(x => ONLY.includes(x[0])) : ALL_PASSES.filter(x => grouped(x[0]));
   // Opt-in flows run only when --only names them: a default run checks and takes what it did before.
   const OPT_IN = new Set(['x-faults']);
   const heldBack = new Set();                  // the opt-in flows a default run passed over, named at the end
+  // How long each pass, flow and UX size took: from its start to the next one's.
+  const starts = [];
+  const started = name => { starts.push([name, Date.now()]); return true; };
   const runFlow = name => {
-    if (ONLY.length) return ONLY.includes(name);
+    if (ONLY.length) return ONLY.includes(name) && started(name);
     if (OPT_IN.has(name)) { heldBack.add(name); return false; }
-    return true;
+    return grouped(name) && started(name);
   };
   // Every call to the claude.ai runtime (db, comments, voice, Improve) is in its adapter, claudeHost, and where the page
   // picks its host: nothing else in the page meets the runtime's own shapes, so another host's adapter stands in for them.
@@ -823,6 +839,7 @@ async function check() {
     expect(res && res.status === 200, `${src} is served`);
   }
   for (const [name, viewport, colorScheme, which] of PASSES) {
+    started(name);
     // Saved answers arriving in a hidden tab, late, or from another tab need a card to arrive on.
     if (!cards.length && ['tabs', 'refresh', 'race'].includes(which)) { skipped.add('card for the ' + which + ' pass'); continue; }
     page = html.replace('<head>', '<head>' + stub(which, false, which === 'tabs' ? TABS_SEED : SEED));      // inside <head>, so the page keeps its standards mode
@@ -1935,7 +1952,8 @@ async function check() {
     // Who ran it, in plain words: a separate Claude session is never a "side session" (round 6).
     const kinds = await p.evaluate(s => [...document.querySelectorAll(s)].map(w => [w.dataset.id, (w.querySelector(':scope > .w-meta') || {}).textContent || '']), inFlight);
     const sess = activeWork.filter(x => x.who && x.who.kind === 'session').map(x => x.id), wrongKind = kinds.filter(([id, t]) => sess.includes(id) !== /Separate session/.test(t) || /Side session/.test(t));
-    expect(!wrongKind.length && (sess.length > 0 || !WORK.some(x => x.who && x.who.kind === 'session')), at('work run by another Claude session says “Separate session” on its quiet line' + (wrongKind.length ? ': ' + JSON.stringify(wrongKind) : '')));
+    if (!sess.length) skipped.add('unfinished work run by another session');
+    expect(!wrongKind.length, at('work run by another Claude session says “Separate session” on its quiet line' + (wrongKind.length ? ': ' + JSON.stringify(wrongKind) : '')));
     const changed = activeWork.filter(x => x.git?.changes?.list?.length);
     expect(await p.locator(`${inFlight} details.files`).count() === changed.length, at(`changed files listed for ${changed.length} pieces`));
     if (changed.length) {
@@ -2247,39 +2265,54 @@ async function check() {
       tokens: 100000 * i, tokensMissing: 0, agents: [], agentMinutes: null, listUsd: 2 * i, listMissing: 0, asked: 3, pieces: 1, break: null,
       usageStart: 10 * i, usageEnd: 10 * i + 4, usd: null, note: '', cache: null, autoMode: null, ...more };
   };
+  const spent = more => {
+    const who = (kind, n, usd, o) => ({ kind, n, models: ['Opus 5.5'], efforts: ['high'], effortUnknown: 0, calls: 20, input: 1000000, output: 13500, thinking: 9000, usd, parts: { read: usd * 0.3, write: usd * 0.4, input: usd * 0.05, output: usd * 0.25 }, minutes: 14, session: false, ...o });
+    return { agents: 3, calls: 232, tokens: { read: 9000000, write: 360000, input: 36600, output: 77000 }, usd: { read: 1.8, write: 2.4, input: 0.26, output: 1.54 }, rest: 0, thinkingUsd: 0.96, unread: 0, unpriced: 0, more: 0,
+      who: [who('main', 1, 4, { models: ['Opus 5.5', 'Sonnet 5.5'], efforts: ['high', 'medium'], calls: 148, input: 7400000, output: 50000, minutes: null, session: true }), who('helper', 2, 1.5, { calls: 64, minutes: 52 }), who('helper', 1, 0.5)], ...more };
+  };
   const costOf = p => p.evaluate(() => {
     const s = document.querySelector('#view-work section[data-k="cost"]'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
     const row = k => {
-      const r = s && s.querySelector('.stat[data-m="' + k + '"]'), sp = r && r.querySelector('svg.spark');
+      const r = s && s.querySelector(':is(.stat, .tile-c)[data-m="' + k + '"]'), sp = r && r.querySelector('svg.cols');
       return r ? { text: txt(r), value: txt(r.querySelector('.stat-v')), tone: r.querySelector('.stat-v')?.dataset.tone || '', spark: sp ? sp.getAttribute('aria-label') : '',
-        lines: r.querySelectorAll('svg.spark polyline').length, dots: r.querySelectorAll('svg.spark circle.dot').length, end: r.querySelectorAll('svg.spark circle.end').length } : null;
+        bars: r.querySelectorAll('svg.cols rect').length, now: r.querySelectorAll('svg.cols rect.now').length } : null;
     };
+    const cells = tr => Object.fromEntries([...tr.querySelectorAll('[data-c]')].map(td => { const q = td.cloneNode(true); q.querySelectorAll('.u').forEach(u => u.remove()); return [td.dataset.c, txt(q)]; }));
+    const wide = b => [...(s ? s.querySelectorAll('.flow [data-b="' + b + '"] > [data-p]') : [])].map(x => [x.dataset.p, x.getBoundingClientRect().width]);
     return { on: !!s, head: txt(s && s.querySelector('h2')), say: txt(s && s.querySelector('.say')), afterWork: !!s && !s.nextElementSibling?.matches('.group'),
-      prep: row('prep'), wait: row('wait'), tokens: row('tokens'), weekly: row('weekly'), list: row('list'), think: row('think'), cache: row('cache'), auto: row('auto'),
-      values: [...(s ? s.querySelectorAll('.stat-v') : [])].map(txt), lines: [...(s ? s.querySelectorAll('.rounds-c > li') : [])].map(txt) };
+      prep: row('prep'), usd: row('usd'), wait: row('wait'), tokens: row('tokens'), weekly: row('weekly'), list: row('list'), think: row('think'), cache: row('cache'), auto: row('auto'),
+      values: [...(s ? s.querySelectorAll('.stat-v') : [])].map(txt), rounds: [...(s ? s.querySelectorAll('.t-rounds tbody tr') : [])].map(cells),
+      parts: [...(s ? s.querySelectorAll('.t-parts tbody tr') : [])].map(tr => ({ p: tr.dataset.p, ...cells(tr) })), who: [...(s ? s.querySelectorAll('.t-who tbody tr') : [])].map(tr => ({ ...cells(tr), folded: !!tr.closest('details') })),
+      bars: { tokens: wide('tokens'), cost: wide('cost') }, flow: s?.querySelector('.flow')?.getAttribute('aria-label') || '', where: txt(s && s.querySelector('.where')), whoText: txt(s && s.querySelector('.whodid')) };
   });
   const openCost = async (p, serve, rounds, q) => {
     serve({ ...DATA, progress: { ...PROGRESS, rounds, totals: { ...(PROGRESS.totals || {}), rounds: rounds.length }, weekly: null, budgets: {} } });
     await p.goto(base + '/?' + q + '=' + Math.random() + '#work'); await p.waitForTimeout(900);
     return costOf(p);
   };
-  // Every round's time and cost, one line each, the newest measure by measure with the recent rounds as a sparkline.
-  // A missing figure is never a 0: a round with no figure breaks the line (a figure alone between gaps is a dot, the
-  // newest marked only when it has one), says why where the figure can't be true, and is never shown as 0.
+  // The section names no assistant, in its words or its labels: the page may be another host's (x-host sees only the
+  // example's own rounds, not every state).
+  const namesClaude = p => p.evaluate(() => {
+    const s = document.querySelector('#view-work section[data-k="cost"]'), out = [s.textContent];
+    for (const el of [s, ...s.querySelectorAll('*')]) for (const a of el.attributes) out.push(a.value);
+    return out.flatMap(x => x.match(/.{0,40}Claude.{0,40}/g) || []);
+  });
+  // What the newest round took, each with its last rounds as columns from zero; then one row per round. A missing figure is
+  // never a 0: a round with no figure leaves its column out, says why where the figure can't be true, and never shows as 0.
   await flow('v-cost', 'all', FRESH_SEED, async (p, at, serve) => {
     const rounds = [costRound(1), costRound(2, { tokens: null, tokensMissing: 1 }), costRound(3, { usageStart: 40, usageEnd: 30 }), costRound(4),
       costRound(5, { current: true, answered: null, usageEnd: null, tokens: 900000 })];
     let c = await openCost(p, serve, rounds, 'cost');
     expect(c.on && c.head === 'Time and cost' && c.afterWork, at('Work has a Time and cost section after the work (' + JSON.stringify([c.on, c.head, c.afterWork]) + ')'));
-    expect(!!c.tokens && c.tokens.value === '900k' && c.tokens.lines === 1 && c.tokens.dots === 1 && c.tokens.end === 1 && /^The last 5 rounds, 1 without a figure/.test(c.tokens.spark),
-      at('agent tokens: this round’s figure, and a sparkline that breaks where a round has none (' + JSON.stringify(c.tokens) + ')'));
-    expect(!!c.weekly && c.weekly.value === 'Not yet' && c.weekly.end === 0 && /2 without a figure/.test(c.weekly.spark) && /Round 3 has no figure: the weekly limit reset during it/.test(c.weekly.text),
+    expect(!!c.tokens && c.tokens.value === '900k' && c.tokens.bars === 4 && c.tokens.now === 1 && /^The last 5 rounds, 1 without a figure/.test(c.tokens.spark),
+      at('tokens: this round’s figure, and a column for each round that has one, none drawn for a round without (' + JSON.stringify(c.tokens) + ')'));
+    expect(!!c.weekly && c.weekly.value === 'Not yet' && /Round 3 has no figure: the weekly limit reset during it/.test(c.weekly.text),
       at('the weekly limit: not yet for a round still going, and a reset round has no figure, with why (' + JSON.stringify(c.weekly) + ')'));
     expect(!!c.prep && c.prep.value === '2h 24m' && !!c.list && c.list.value === '$10.00' && /not what you paid/.test(c.list.text), at('time to prepare and the list price, with what the list price is (' + JSON.stringify([c.prep, c.list]) + ')'));
     expect(!c.values.some(v => /^(0|0%|0m|\$0\.00)$/.test(v)), at('no missing figure shows as 0 (' + JSON.stringify(c.values) + ')'));
-    expect(c.lines.length === 5 && /^Round 5\b/.test(c.lines[0]) && /^Round 1\b/.test(c.lines[4]) && !/\b0 tokens|tokens: 0/.test(c.lines[3]) && /tokens not recorded/i.test(c.lines[3]),
-      at('one line per round, newest first; a round without its tokens says so, never 0 (' + JSON.stringify(c.lines) + ')'));
-    expect(/Round 5/.test(c.say), at('a sentence says how this round compares with the usual (' + c.say + ')'));
+    expect(c.rounds.length === 5 && /^Round 5\b/.test(c.rounds[0].name) && /^Round 1\b/.test(c.rounds[4].name) && c.rounds[3].tokens === 'Not recorded' && c.rounds[0].weekly === 'Not yet' && c.rounds[2].weekly === 'No figure' && c.rounds[4].list === '$2.00',
+      at('one row per round, newest first, in columns; a round without its tokens says so, never 0 (' + JSON.stringify(c.rounds) + ')'));
+    expect(/Round 5/.test(c.say) && c.say.length <= 110, at('a short line says how this round compares with the usual (' + c.say + ')'));
     expect(!(await sideways(p)), at('Time and cost fits at phone width'));
     await p.evaluate(() => document.querySelector('#view-work section[data-k="cost"]')?.scrollIntoView());
     await p.screenshot({ path: join(out, 'v-cost.png'), fullPage: true });
@@ -2306,10 +2339,13 @@ async function check() {
     const cache = (more) => ({ read: 40000, written: 51350, input: 0, misses: 4, causes: { compacted: 1, idle: 1, model: 1 }, lastMiss: { at: ago, cause: 'model' }, agents: 1, missing: 1, warmUntil: soon, ...more });
     const rounds = more => [costRound(1, { cache: cache({ read: 90000, written: 10000 }) }), costRound(2), costRound(3, { cache: cache({ read: 80000, written: 20000 }) }), costRound(4, { current: true, cache: cache(more) })];
     let c = await openCost(p, serve, rounds({}), 'cache');
-    expect(!!c.cache && c.cache.value === '44%' && /Prompt cache/.test(c.cache.text) && /4 misses/.test(c.cache.text) && /likely because the model changed/.test(c.cache.text) && /Warm until/.test(c.cache.text) && /1 agent not read from a transcript/.test(c.cache.text) && /1 without a figure/.test(c.cache.spark),
+    expect(!!c.cache && c.cache.value === '44%' && /Prompt cache/.test(c.cache.text) && /4 misses/.test(c.cache.text) && /likely because the model changed/.test(c.cache.text) && /Warm until/.test(c.cache.text) && /1 agent not read from a transcript/.test(c.cache.text),
       at('the prompt cache: share read from it, misses, the last one’s likely cause, warm, and what wasn’t read (' + JSON.stringify(c.cache) + ')'));
     c = await openCost(p, serve, rounds({ warmUntil: ago, lastMiss: { at: ago, cause: null } }), 'cold');
     expect(!!c.cache && /Cold since/.test(c.cache.text) && /cause of the last isn’t known/.test(c.cache.text), at('a cache past its life says cold, and an unknown cause says so (' + JSON.stringify(c.cache) + ')'));
+    c = await openCost(p, serve, rounds({ lastMiss: { at: ago, cause: 'upgrade' } }), 'upgrade');
+    let named = await namesClaude(p);
+    expect(/likely because the app was updated/.test(c.cache?.text) && !named.length, at('a miss after an update says so, naming no assistant (' + JSON.stringify([c.cache?.text, named]) + ')'));
     // With the page left open, Warm until turns to Cold since when the cache's life runs out, with no new record.
     await p.clock.install({ time: Date.now() });
     c = await openCost(p, serve, rounds({ warmUntil: new Date(Date.now() + 90e3).toISOString() }), 'cooling');
@@ -2319,30 +2355,152 @@ async function check() {
     c = await openCost(p, serve, [costRound(1), costRound(2, { current: true })], 'nocache');
     expect(c.on && !c.cache && !c.values.some(v => /^0%$/.test(v)), at('no transcript read: no cache row, never 0% (' + JSON.stringify(c.values) + ')'));
   });
-  // Thinking, beside the round's cost: how many of the output tokens went on hidden thinking, apart from the visible
-  // answer, from the transcripts the costs read (Claude Code's records give it per call). It sits right after the list
-  // price; what wasn't read says so, and a round with nothing read has no figure, never 0.
+  // Thinking is part of the output, never a fifth part: a row under Output with its share of the same calls' output, its
+  // tokens and its price. What wasn't read says so. A record from before the parts were kept shows it on a row of its own.
   await flow('v-think', 'all', FRESH_SEED, async (p, at, serve) => {
     const think = more => ({ tokens: 48000, output: 77000, agents: 2, missing: 1, calls: 3, ...more });
-    const rounds = more => [costRound(1, { thinking: think({ tokens: 30000, output: 60000, missing: 0, calls: 0 }) }), costRound(2), costRound(3, { thinking: think({ tokens: 20000, output: 50000 }) }), costRound(4, { current: true, thinking: more === null ? null : think(more) })];
-    let c = await openCost(p, serve, rounds({}), 'think');
-    const order = await p.evaluate(() => [...document.querySelectorAll('#view-work section[data-k="cost"] .stat')].map(r => r.dataset.m));
-    expect(!!c.think && c.think.value === '48k' && /Thinking/.test(c.think.text) && /62% of 77k output tokens/.test(c.think.text) && /hidden/i.test(c.think.text)
-      && /At least: 1 agent with no thinking figure/.test(c.think.text) && /3 calls didn’t report it/.test(c.think.text) && /1 without a figure/.test(c.think.spark),
-      at('thinking: its tokens, its share of the output, and what wasn’t read (' + JSON.stringify(c.think) + ')'));
-    await p.evaluate(() => document.querySelector('#view-work section[data-k="cost"] .stat[data-m="think"]')?.scrollIntoView({ block: 'center' }));
-    await p.screenshot({ path: join(out, 'v-think.png') });
-    expect(!(await sideways(p)), at('Time and cost with thinking fits at phone width'));
-    expect(order.indexOf('think') === order.indexOf('list') + 1, at('thinking sits beside the round’s cost, right after the list price (' + JSON.stringify(order) + ')'));
-    expect(/Round 4\b.*on thinking/.test(c.lines[0]) && /Round 2\b.*Thinking not recorded/.test(c.lines[2]), at('each round’s line says its thinking, or that it wasn’t recorded (' + JSON.stringify(c.lines) + ')'));
-    c = await openCost(p, serve, rounds({ tokens: 0, output: 900, missing: 0, calls: 0 }), 'think0');
-    expect(!!c.think && c.think.value === '0' && /0% of 900 output tokens/.test(c.think.text) && !/At least/.test(c.think.text), at('a real 0, every call read, is a figure like any other (' + JSON.stringify(c.think) + ')'));
-    c = await openCost(p, serve, rounds(null), 'think-none');
-    expect(!!c.think && c.think.value === 'Not yet' && !c.values.some(v => /^0%?$/.test(v)), at('a round still going with no thinking read yet says Not yet, never 0 (' + JSON.stringify(c.think) + ')'));
-    c = await openCost(p, serve, rounds(null).map(r => ({ ...r, current: false })), 'think-over');
-    expect(!!c.think && c.think.value === 'Not recorded' && !c.values.some(v => /^0%?$/.test(v)), at('a round over with no thinking read says Not recorded, never 0 (' + JSON.stringify(c.think) + ')'));
-    c = await openCost(p, serve, [costRound(1), costRound(2, { current: true })], 'nothink');
-    expect(c.on && !c.think, at('no round with thinking read: no thinking row (' + JSON.stringify(c.values) + ')'));
+    const last = (t, more) => [costRound(1), costRound(2), costRound(3), costRound(4, { current: true, thinking: t, ...more })];
+    let c = await openCost(p, serve, last(think({}), { spent: spent() }), 'think');
+    const i = c.parts.findIndex(x => x.p === 'thinking'), t = c.parts[i];
+    expect(!!t && c.parts[i - 1].p === 'output' && t.tokens === '48k' && t.cost === '$0.96' && /62%/.test(t.name) && /1 agent with no thinking figure/.test(c.where) && /3 calls didn’t report/.test(c.where) && !c.think,
+      at('thinking is a row under Output, with its share, tokens and price, and what wasn’t read (' + JSON.stringify([t, c.where]) + ')'));
+    c = await openCost(p, serve, last(think({ tokens: 0, output: 77000, missing: 0, calls: 0 }), { spent: spent({ thinkingUsd: 0 }) }), 'think0');
+    expect(c.parts.some(x => x.p === 'thinking' && x.tokens === '0') && !/no thinking figure/.test(c.where), at('a real 0, every call read, is a figure like any other (' + JSON.stringify(c.parts) + ')'));
+    c = await openCost(p, serve, last(null, { spent: spent({ thinkingUsd: null }) }), 'think-none');
+    expect(c.parts.some(x => x.p === 'thinking' && x.tokens === 'Not recorded' && x.cost === 'Not recorded'), at('no thinking read says Not recorded, never 0 (' + JSON.stringify(c.parts) + ')'));
+    c = await openCost(p, serve, last(think({})), 'think-old');
+    expect(!!c.think && c.think.value === '48k' && /62% of 77k output tokens/.test(c.think.text) && !c.parts.length, at('a record from before the parts were kept still says its thinking (' + JSON.stringify(c.think) + ')'));
+    c = await openCost(p, serve, last(null), 'nothink');
+    expect(c.on && !c.think && !c.parts.length, at('no thinking read and no parts: no row for either (' + JSON.stringify(c.values) + ')'));
+  });
+  // Where a round's tokens and price went, and who did it. Two bars over the same parts, each drawn to its own whole (never
+  // a broken or a log scale), the tables beside them saying every figure; agents under neutral labels, their columns aligned.
+  await flow('v-spent', 'all', FRESH_SEED, async (p, at, serve) => {
+    const rounds = more => [costRound(1), costRound(2), costRound(3), costRound(4, { current: true, listUsd: 6, thinking: { tokens: 48000, output: 77000, agents: 3, missing: 0, calls: 0 }, spent: spent(more) })];
+    const near = (xs, whole) => { const sum = xs.reduce((n, x) => n + x[1], 0), all = Object.values(whole).reduce((n, v) => n + v, 0); return xs.length > 0 && xs.every(([k, w]) => Math.abs(w / sum - whole[k] / all) < 0.01); };
+    let c = await openCost(p, serve, rounds(), 'spent');
+    const S = spent();
+    expect(near(c.bars.tokens, S.tokens) && near(c.bars.cost, S.usd) && c.bars.tokens.map(x => x[0]).join() === c.bars.cost.map(x => x[0]).join(),
+      at('both bars hold the same parts in one order, each part as wide as its true share (' + JSON.stringify(c.bars) + ')'));
+    const usd = c.parts.filter(x => x.p !== 'thinking').map(x => +x.cost.replace(/[^\d.]/g, ''));
+    expect(c.parts.map(x => x.p).join() === 'read,write,input,output,thinking' && Math.abs(usd.reduce((a, b) => a + b, 0) - 6) < 0.001 && c.list.value === '$6.00' && c.parts[0].tokens === '9M',
+      at('uncached input, cache writes, cache reads and output add up to the list price shown (' + JSON.stringify(c.parts) + ')'));
+    expect(/Tokens/.test(c.flow) && /Cache reads 95%/.test(c.flow) && /Price/.test(c.flow) && /Cache reads 30%/.test(c.flow), at('the chart is a picture named with every share (' + c.flow + ')'));
+    expect(c.who.length === 3 && c.who[0].name.startsWith('Main session') && /Opus 5\.5 and Sonnet 5\.5/.test(c.who[0].name) && /High and medium effort/.test(c.who[0].name) && c.who[0].calls === '148' && c.who[0].output === '50k' && c.who[0].cost === '$4.00',
+      at('one row per agent, the main session first, with its models, efforts, calls, tokens and cost (' + JSON.stringify(c.who[0]) + ')'));
+    expect(/^Helper 2/.test(c.who[1].name) && c.who[1].time === '52m' && /^Helper 1/.test(c.who[2].name) && /3 agents/.test(c.whoText), at('helpers go by number, the dearest first, with the time each took (' + JSON.stringify(c.who.slice(1)) + ')'));
+    const sem = await p.evaluate(() => [...document.querySelectorAll('.cost .t-parts, .cost .t-who')].map(t => ({ role: t.getAttribute('role'), named: !!(t.getAttribute('aria-label') || t.getAttribute('aria-labelledby')), heads: t.querySelectorAll('[role="columnheader"]').length, rows: t.querySelectorAll('tbody [role="row"] > [role="rowheader"]').length })));
+    expect(sem.length === 2 && sem.every(x => x.role === 'table' && x.named && x.heads >= 3 && x.rows >= 3), at('each is a named table with column and row headings, whatever its layout (' + JSON.stringify(sem) + ')'));
+    for (const [w, h] of [[320, 700], [390, 844], [1280, 900]]) for (const cs of ['light', 'dark']) {
+      await p.setViewportSize({ width: w, height: h }); await p.emulateMedia({ colorScheme: cs }); await p.waitForTimeout(150);
+      const m = await p.evaluate(() => {
+        const cv = document.createElement('canvas').getContext('2d', { willReadFrequently: true }), rgb = c => { cv.clearRect(0, 0, 1, 1); cv.fillStyle = c; cv.fillRect(0, 0, 1, 1); return [...cv.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+        const lum = c => { const q = c.map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2]; }, ratio = (a, b) => { const [x, y] = [lum(rgb(a)), lum(rgb(b))].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+        const page = getComputedStyle(document.body).backgroundColor, weak = [], cut = [];
+        for (const b of document.querySelectorAll('.cost .flow [data-b] > [data-p]')) {
+          const f = getComputedStyle(b).backgroundColor, l = b.querySelector('b'); if (ratio(f, page) < 3) weak.push(b.dataset.p + ' on the page ' + ratio(f, page).toFixed(2));
+          if (l && l.getClientRects().length) { if (ratio(getComputedStyle(l).color, f) < 4.5) weak.push(b.dataset.p + ' label ' + ratio(getComputedStyle(l).color, f).toFixed(2)); const g = document.createRange(); g.selectNodeContents(l); const r = g.getBoundingClientRect(), q = b.getBoundingClientRect(); if (r.left < q.left + 2 || r.right > q.right - 2) cut.push(b.dataset.p); }
+        }
+        const right = {}; for (const td of document.querySelectorAll('.cost .t-who tbody [data-c="cost"]')) if (td.getClientRects().length) right[Math.round(td.getBoundingClientRect().right)] = 1;
+        return { weak, cut, edges: Object.keys(right).length };
+      });
+      expect(!m.weak.length && !m.cut.length && m.edges === 1 && !(await sideways(p)), at(w + ' ' + cs + ': parts stand out from the page, a share printed in a bar is readable and fits it, the costs share one edge, nothing goes sideways (' + JSON.stringify(m) + ')'));
+      await p.locator('#view-work section[data-k="cost"]').screenshot({ path: join(out, 'v-spent-' + w + '-' + cs + '.png') });
+    }
+    await p.setViewportSize({ width: 390, height: 844 }); await p.emulateMedia({ colorScheme: 'light' });
+    // Many helpers: the first few in view, the others behind their count, in the same columns.
+    const crowd = [spent().who[0], ...Array.from({ length: 9 }, (_, i) => ({ ...spent().who[1], n: i + 1, usd: 0.2 }))];
+    c = await openCost(p, serve, rounds({ who: crowd, agents: 14, more: 4 }), 'crowd');
+    const shut = c.who.filter(x => x.folded).length;
+    expect(c.who.length === 10 && shut >= 5 && /4 more agents aren’t listed/.test(c.whoText) && /14 agents/.test(c.whoText), at('many helpers: the rest fold, and any the record left out are counted (' + JSON.stringify([shut, c.whoText.slice(-160)]) + ')'));
+    // Some agents not read: at least, and the ribbons between the bars go, as the two bars no longer hold the same agents.
+    const gap = { ...spent().who[2], models: [], efforts: [], effortUnknown: 0, calls: null, input: null, output: null, thinking: null, usd: null, parts: null, minutes: null };
+    c = await openCost(p, serve, rounds({ unread: 1, unpriced: 1, who: [spent().who[0], spent().who[1], gap] }), 'unread');
+    expect(/At least/.test(c.where) && /1 agent not read from a transcript/.test(c.where) && /Model not recorded/i.test(c.who[2].name) && /Not recorded/.test(JSON.stringify(c.who[2])) && !/"0"|\$0\.00|"0m"/.test(JSON.stringify(c.who[2])),
+      at('an agent nobody read says Not recorded, never 0, and the breakdown says at least (' + JSON.stringify([c.where, c.who[2]]) + ')'));
+    const over = async () => { const bad = []; for (const w of [320, 390, 1280]) { await p.setViewportSize({ width: w, height: 900 }); await p.waitForTimeout(80);
+      bad.push(...await p.evaluate(w => [...document.querySelectorAll('.cost .tb .v')].filter(v => { if (!v.getClientRects().length) return false; const g = document.createRange(); g.selectNodeContents(v); const r = g.getBoundingClientRect(), q = v.closest('td').getBoundingClientRect(); return r.left < q.left - 1 || r.right > q.right + 1; }).map(v => w + ': ' + v.closest('td').dataset.c + ' ' + v.textContent), w)); }
+      await p.setViewportSize({ width: 390, height: 844 }); return bad; };
+    const spill = await over();
+    expect(!spill.length, at('no cell’s words run into the next, at 320, 390 and 1280 (' + JSON.stringify(spill) + ')'));
+    const priced = await openCost(p, serve, rounds({ unpriced: 1 }), 'unpriced');
+    expect(!(await p.locator('.cost .flow .rib').count()) && /1 agent not priced/.test(priced.where), at('with an agent that has no price, nothing joins the two bars, and it is said (' + priced.where + ')'));
+    // As most real rounds go: next to no uncached input, under a cent. It says so, never $0.00, and the bars still join.
+    c = await openCost(p, serve, rounds({ tokens: { read: 9000000, write: 360000, input: 900, output: 77000 }, usd: { read: 1.8, write: 2.4, input: 0, output: 1.8 } }), 'tiny');
+    const tiny = c.parts.find(x => x.p === 'input');
+    const lines = await p.evaluate(() => [...document.querySelectorAll('.t-parts td .v, .t-who td .v')].filter(v => { const r = document.createRange(); r.selectNodeContents(v); return new Set([...r.getClientRects()].map(x => Math.round(x.top))).size > 1; }).map(v => v.textContent));
+    expect(!lines.length, at('a price under a cent, like every figure in both tables, fits its column on one line at 390 px (' + JSON.stringify(lines) + ')'));
+    expect(tiny.tokens === '900' && tiny.cost === 'Under 1¢' && c.bars.cost.map(x => x[0]).join() === 'read,write,output' && c.bars.tokens.length === 3 && await p.locator('.cost .flow .rib').count() === 3,
+      at('a part under a cent says so, and one too thin to draw leaves both bars alike (' + JSON.stringify([tiny, c.bars]) + ')'));
+    // Thinking follows the same rule: some tokens and a price that rounds to nothing is under a cent; no thinking at all is a real 0.
+    const small = async (tokens, q) => (await openCost(p, serve, rounds({ thinkingUsd: 0 }).map(r => (r.current ? { ...r, thinking: { ...r.thinking, tokens } } : r)), q)).parts.find(x => x.p === 'thinking');
+    const [some, nil] = [await small(120, 'think-cent'), await small(0, 'think-nil')];
+    expect(some.tokens === '120' && some.cost === 'Under 1¢' && nil.tokens === '0' && nil.cost === '$0.00', at('thinking that cost under a cent says so, never $0.00 (' + JSON.stringify([some, nil]) + ')'));
+    // The bars' name holds every share they draw, what wasn't split included, and never 0% of a part that has tokens.
+    c = await openCost(p, serve, rounds({ usd: { read: 1, write: 1.5, input: 0, output: 0.5 }, rest: 3 }), 'said');
+    expect(/Price: Cache reads 17%, Cache writes 25%, Uncached input under 1%, Output 8%, Not split 50%$/.test(c.flow) && /Uncached input under 1%, Output under 1%\. Price/.test(c.flow) && !/\b0%/.test(c.flow),
+      at('the chart’s spoken shares include what wasn’t split and add up, a part that has tokens never 0% (' + c.flow + ')'));
+    // Pointing at a part fades the other parts' fill, never their words: every share printed stays readable.
+    // A pointer's own context: the phone's one has no hover, so nothing would fade there.
+    const dctx = await browser.newContext({ viewport: { width: 1280, height: 900 } }), d = await dctx.newPage(); d.setDefaultTimeout(8000);
+    d.on('pageerror', e => problems.push(at('page error: ' + e.message)));
+    await openCost(d, serve, rounds({ tokens: { read: 400000, write: 300000, input: 200000, output: 100000 }, usd: { read: 1.6, write: 1.5, input: 1.5, output: 1.4 } }), 'hover');
+        for (const cs of ['light', 'dark']) {
+      await d.emulateMedia({ colorScheme: cs }); await d.waitForTimeout(150);
+      const weak = [], seen = { n: 0, faded: 0 };
+      for (const part of ['read', 'write', 'input', 'output', 'thinking']) {
+        await d.locator('.cost .t-parts tbody tr[data-p="' + part + '"]').hover(); await d.waitForTimeout(350);
+        const m = await d.evaluate(() => {
+          const cv = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+          const rgba = c => { cv.clearRect(0, 0, 1, 1); cv.fillStyle = c; cv.fillRect(0, 0, 1, 1); const d = cv.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+          const over = (top, a, under) => under.map((v, i) => top[i] * a + v * (1 - a));
+          const lum = c => { const q = c.map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2]; };
+          const page = rgba(getComputedStyle(document.body).backgroundColor).slice(0, 3), out = [];
+          for (const b of document.querySelectorAll('.cost .flow .pbar > span > b')) {
+            if (!b.getClientRects().length) continue;
+            const seg = b.parentElement; let op = 1; for (let e = b; e; e = e.parentElement) op *= +getComputedStyle(e).opacity;
+            const f = rgba(getComputedStyle(seg).backgroundColor), fill = over(f, f[3], page), t = rgba(getComputedStyle(b).color), ink = over(t, t[3], fill);
+            const [x, y] = [lum(over(ink, op, page)), lum(over(fill, op, page))].sort((m, n) => n - m);
+            out.push({ p: seg.dataset.p, ratio: (x + 0.05) / (y + 0.05), solid: getComputedStyle(seg).backgroundColor });
+          }
+          return out;
+        });
+        seen.n += m.length; seen.faded += new Set(m.map(x => x.solid)).size > 1 ? 1 : 0;
+        for (const x of m) if (x.ratio < 4.5) weak.push('at ' + part + ': ' + x.p + ' ' + x.ratio.toFixed(2));
+      }
+      await d.mouse.move(2, 2); await d.waitForTimeout(350);
+      expect(seen.n >= 20 && seen.faded === 5 && !weak.length, at(cs + ': while pointing at a part, every share printed in the bars stays at 4.5:1 or more (' + seen.n + ' measured' + (weak.length ? '; ' + weak.join(', ') : '') + ')'));
+      // The parts are not the page's status colours: none reads as Needs you (amber), In progress (blue) or any other.
+      const near = await d.evaluate(() => {
+        const cost = document.querySelector('.cost'), probe = document.createElement('i'); cost.append(probe);
+        const cv = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        const lab = v => { probe.style.color = 'var(' + v + ')'; cv.clearRect(0, 0, 1, 1); cv.fillStyle = getComputedStyle(probe).color; cv.fillRect(0, 0, 1, 1);
+          const [r, g, b] = [...cv.getImageData(0, 0, 1, 1).data].slice(0, 3).map(x => { x /= 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
+          const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b), m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b), s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+          return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s]; };
+        const apart = (a, b) => 100 * Math.hypot(...a.map((v, i) => v - b[i])), parts = ['--p-write', '--p-input', '--p-output'], out = [];
+        for (const k of parts) for (const [st, least] of [['--warn-mark', 14], ['--info-mark', 14], ['--good-mark', 10], ['--bad-mark', 10], ['--merged-mark', 10]]) { const d = apart(lab(k), lab(st)); if (d < least) out.push(k + ' ' + st + ' ' + d.toFixed(1)); }
+        for (const k of parts) for (const j of ['--p-read', ...parts]) if (j !== k && apart(lab(k), lab(j)) < 15) out.push(k + ' ' + j + ' ' + apart(lab(k), lab(j)).toFixed(1));
+        probe.remove(); return out;
+      });
+      expect(!near.length, at(cs + ': the parts’ colours are apart from the status colours and from each other (' + JSON.stringify(near) + ')'));
+    }
+    await dctx.close();
+    // Some use couldn't be read (an advisor's entry, a folder that wouldn't open): at least, on the figures and the parts.
+    c = await openCost(p, serve, rounds({}).map(r => (r.current ? { ...r, partial: 1 } : r)), 'partial');
+    expect(/At least: some use couldn’t be read/.test(c.tokens.text) && /At least: some use couldn’t be read/.test(c.list.text) && /At least/.test(c.where) && /some use couldn’t be read/.test(c.where) && /made at least/.test(c.whoText)
+      && (await p.evaluate(() => [...document.querySelectorAll('.t-rounds tbody tr')].map(r => /At least: some use couldn’t be read/.test(r.textContent)).join())).replace(/(,false)+$/, '') === 'true',
+      at('a figure that holds less than was used says at least, everywhere it shows (' + JSON.stringify([c.tokens.text, c.where.slice(0, 80)]) + ')'));
+    const named = await namesClaude(p);
+    expect(!named.length, at('the parts and the agents name no assistant (' + JSON.stringify(named) + ')'));
+    // Written by an older version: the price stays whole, never spread over the parts.
+    c = await openCost(p, serve, rounds({ usd: null, rest: 6, thinkingUsd: null }), 'old');
+    expect(c.on && c.parts.every(x => x.p === 'rest' ? x.cost === '$6.00' : x.cost === 'Not recorded') && c.parts.some(x => x.p === 'rest') && !c.bars.cost.length, at('a price with no parts stays whole and says so (' + JSON.stringify(c.parts) + ')'));
+    // Nothing read at all, and a record that isn't what it should be: the section stands, with no zeros and no error.
+    c = await openCost(p, serve, [costRound(1, { current: true, started: null, published: null, answered: null, tokens: null, tokensMissing: 0, listUsd: null, usageStart: null, usageEnd: null, spent: null })], 'empty');
+    expect(c.on && c.values.length >= 3 && c.values.every(v => /^Not (yet|recorded)$/.test(v)) && !/At least|So far/.test(c.prep.text + c.list.text + c.tokens.text) && !c.parts.length && !c.who.length && !(await sideways(p)), at('a round with nothing recorded says so in words (' + JSON.stringify([c.values, c.say]) + ')'));
+    c = await openCost(p, serve, rounds({ tokens: { input: -1, write: 'x', read: null, output: 5 }, usd: { input: 'a' }, who: [null, { kind: 'helper' }, 7] }), 'odd');
+    expect(c.on && c.who.length === 1, at('a record with figures that can’t be true still draws (' + JSON.stringify([c.parts, c.who]) + ')'));
   });
   // The auto mode server's row, as /status shows it: Enabled while the server's checks decide; Disabled once the
   // session falls back to its own classifier requests, billed as token usage. Nothing read, no row.
@@ -2367,6 +2525,8 @@ async function check() {
     const at0 = new Date(Date.now() - 3600e3).toISOString();
     let c = await openCost(p, serve, [costRound(1), costRound(2, { current: true, autoMode: { server: 'disabled', at: at0 } })], 'auto');
     expect(!!c.auto && c.auto.value === 'Disabled' && c.auto.tone === 'warn' && /Auto mode server/.test(c.auto.text) && /billed as token usage/.test(c.auto.text), at('Disabled says the classifier requests are billed, in amber (' + JSON.stringify(c.auto) + ')'));
+    const named = await namesClaude(p);
+    expect(!named.length, at('the auto mode row names no assistant (' + JSON.stringify(named) + ')'));
     c = await openCost(p, serve, [costRound(1), costRound(2, { current: true, autoMode: { server: 'enabled', at: at0 } })], 'auto-on');
     expect(!!c.auto && c.auto.value === 'Enabled' && !c.auto.tone && /server’s checks/.test(c.auto.text), at('Enabled says the server’s checks decide (' + JSON.stringify(c.auto) + ')'));
     c = await openCost(p, serve, [costRound(1, { autoMode: { server: 'disabled', at: at0 } }), costRound(2, { current: true })], 'auto-none');
@@ -4091,8 +4251,8 @@ async function check() {
     put('answers', cs[1].key, { ...st, rev: (d.rev || 0) + 1, hash: answerHashN(st), by: 'elsewhere', writes: { ...(d.writes || {}), elsewhere: 1 } });
     await R.locator(SEND).click({ timeout: 3000 }).catch(() => {}); await R.waitForTimeout(2500);
     const L = await log(R), b1 = await barText(R), m1 = await barLines(R);
-    expect(m1.head === '1 of 2 parts sent.' && m1.rest === 'One answer has changed since.' && m1.below, at('the bar puts how far the send got and what changed on two lines (' + JSON.stringify(m1) + ')'));
-    expect(!!sub && /^1 of 2 parts sent\./.test(b0) && !L.replies.length && /changed since/.test(b1),
+    expect(m1.head === '1 of 2 sent, then an answer changed.' && m1.rest === 'Send it as it is now, or don’t send the rest.' && m1.below, at('the bar puts how far the send got and what changed on two lines (' + JSON.stringify(m1) + ')'));
+    expect(!!sub && /^1 of 2 parts sent\./.test(b0) && !L.replies.length && /^1 of 2 sent, then an answer changed\./.test(b1),
       at('B6: an answer still to go, corrected elsewhere after this tab loaded, stops the rest of the send, and the bar says it changed (' + JSON.stringify({ b0, b1, replies: L.replies.length }) + ')'));
   });
   // B9: Sent and Settled belong to the exact revision: the same answer saved again later is a new answer.
@@ -4855,13 +5015,23 @@ async function check() {
         const probe = c => { const i = document.createElement('i'); i.style.color = 'var(' + c + ')'; document.body.append(i); const r = getComputedStyle(i).color; i.remove(); return r; };
         const ch = (() => { const pr = document.createElement('span'); pr.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;font:' + getComputedStyle(ul).font; pr.textContent = '0'.repeat(100); document.body.append(pr); const w = pr.getBoundingClientRect().width / 100; pr.remove(); return w; })();
         const sum = document.getElementById('summary');
-        return { name: ul.getAttribute('aria-label') || '', rows: [...ul.children].map(li => { const b = li.querySelector(':scope > b'), cs = getComputedStyle(li), bs = b && getComputedStyle(b);
+        return { name: ul.getAttribute('aria-label') || '', rows: [...ul.children].map(li => { const b = li.querySelector(':scope > .u > b'), cs = getComputedStyle(li), bs = b && getComputedStyle(b);
             return { word: b ? b.textContent.trim() : '', said: li.textContent.replace(b ? b.textContent : '', '').trim(), fs: cs.fontSize, ink2: cs.color === probe('--ink-2'), bold: !!bs && bs.fontWeight === '600' && bs.color === probe('--ink') }; }),
           measure: Math.round(ul.getBoundingClientRect().width / ch * 10) / 10, before: !!sum && !!(ul.compareDocumentPosition(sum) & Node.DOCUMENT_POSITION_FOLLOWING),
-          sub: !!document.querySelector('.head .sub'), heard };
+          sub: !!document.querySelector('.head .sub'), heard,
+          // Each line led by an icon of the page's own set, in one column with the page's 24 px gutter, centred on its line.
+          marks: [...ul.children].map(li => { const g = li.querySelector(':scope > svg'), u = li.querySelector(':scope > .u'); if (!g || !u) return null; const r = g.getBoundingClientRect(), t = document.createRange(); t.selectNodeContents(u.querySelector('b')); const w = t.getClientRects()[0], n = t.cloneRange(); n.selectNode(u.lastChild); const q = n.getClientRects()[0];
+            return { use: g.querySelector('use').getAttribute('href'), one: t.getClientRects().length === 1, hid: g.getAttribute('aria-hidden') === 'true', x: Math.round((r.left - ul.getBoundingClientRect().left) * 10) / 10, w: r.width, words: Math.round((w.left - ul.getBoundingClientRect().left) * 10) / 10, mid: Math.round((r.top + r.height / 2 - w.top - w.height / 2) * 10) / 10, said: Math.round((q.left - ul.getBoundingClientRect().left) * 10) / 10 }; }) };
       });
       expect(!!u.rows && u.rows.map(r => r.word).join('|') === 'Done|Needs you|Next' && u.rows.every(r => r.said.length > 2 && r.fs === '15px' && r.ink2 && r.bold) && !!u.name && u.before && !u.sub,
         at(tag + ': the header says the round’s update in three sentences, Done, Needs you and Next, in the subtitle’s place and before the chips (' + JSON.stringify(u) + ')'));
+      const mk = u.marks || [];
+      expect(mk.length === 3 && mk.every(m => m && m.hid && m.one && m.x === 0 && m.w === 16 && m.words === 24 && Math.abs(m.mid) <= 1) && new Set(mk.map(m => m && m.use)).size === 3 && (vp.width < 700 || new Set(mk.map(m => m.said)).size === 1),
+        at(tag + ': each line of the update has its own icon in one 16 px column, its words 24 px in' + (vp.width < 700 ? '' : ', the sentences in a column of their own') + ' (' + JSON.stringify(mk) + ')'));
+      for (const scheme of ['light', 'dark']) for (const w of vp.width < 700 ? [390, 320] : [1280]) {
+        await P.emulateMedia({ colorScheme: scheme }); await P.setViewportSize({ width: w, height: vp.height }); await P.waitForTimeout(200);
+        await P.screenshot({ path: join(out, 'v-update-' + w + '-' + scheme + '.png'), clip: { x: 0, y: 0, width: w, height: 420 } }).catch(() => {});
+      }
       if (u.rows && vp.width >= 700) expect(u.measure <= 64, at(tag + ': the update runs on a measure of about 62 characters (' + u.measure + ')'));
       expect(u.heard === cards.some(c => c.id === 'heard'), at(tag + ': What I heard from you is still a card of its own'));
       await P.locator('.head').screenshot({ path: join(out, 'v-update-' + vp.width + '.png') }).catch(() => {});
@@ -4917,8 +5087,8 @@ async function check() {
       } finally { rmSync(d, { recursive: true, force: true }); }
     }
     await P.setViewportSize({ width: 360, height: 844 }); await P.waitForTimeout(120);
-    const drawn = await P.evaluate(rows => { const li = document.querySelector('.head > ul.update > li'), b = li.querySelector(':scope > b'), keep = [...li.childNodes].map(n => n.cloneNode(true));
-      const out = rows.map(({ word, s }) => { b.textContent = word; li.lastChild.textContent = ' ' + s;
+    const drawn = await P.evaluate(rows => { const li = document.querySelector('.head > ul.update > li'), u = li.querySelector(':scope > .u') || li, b = u.querySelector(':scope > b'), keep = [...li.childNodes].map(n => n.cloneNode(true));
+      const out = rows.map(({ word, s }) => { b.textContent = word; u.lastChild.textContent = ' ' + s;
         const room = li.getBoundingClientRect().width;
         const one = Math.round(li.getBoundingClientRect().height / parseFloat(getComputedStyle(li).lineHeight)) === 1;
         const probe = li.cloneNode(true); probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;width:auto'; li.parentNode.append(probe);
@@ -5632,8 +5802,8 @@ async function check() {
   }, twins);
   // Live Work changes are said once to screen readers (the page's status line), while Work is on screen, in one message
   // for changes that come together: what they add up to, each piece once: one new to Claude's record, one Done, one
-  // Updated (as its mark counts it, git aside). Three names of each, then "and N more"; a long name is cut. Tokens,
-  // minutes or git alone, a record that changes no work, another round's record, the record the page starts from and
+  // Updated (as its mark counts it, a new commit or merge included). Three names of each, then "and N more"; a long name
+  // is cut. Tokens or minutes alone, a record that changes no work, another round's record, the record the page starts from and
   // changes while another tab is on screen say nothing.
   {
     const live = WORK.filter(x => x.status !== 'done' && x.status !== 'dropped');
@@ -5653,12 +5823,24 @@ async function check() {
       expect(s2.length === 1 && /^Work: /.test(m) && new RegExp('New: [^.]*“' + fresh.title + '”').test(m) && new RegExp('Done: [^.]*“' + fin.title + '”').test(m) && new RegExp('Updated: [^.]*“' + upd.title + '”').test(m) && !m.includes(quiet.title),
         at('a live record says, once, what is New, Done and Updated on Work, and not tokens or minutes alone (' + JSON.stringify(s2) + ')'));
       await write(rec(3, w2)); await P.waitForTimeout(400);
-      // Git alone (pushed, files changed: what every sync refreshes) is no news either.
-      const gitOn = x => ({ ...x, git: { ...(x.git || {}), pushed: !(x.git && x.git.pushed), changes: { ...((x.git && x.git.changes) || {}), files: (Number(x.git && x.git.changes && x.git.changes.files) || 0) + 1 } } });
-      await write(rec(4, w2.map(x => (x.id === quiet.id ? { ...x, tokens: (Number(x.tokens) || 0) + 2000 } : x.id === upd.id || x.id === fin.id ? gitOn(x) : x)))); await P.waitForTimeout(400);
+      // What a refresh writes when nothing happened (when git was read) is no news.
+      const gitOf = (x, more) => ({ ...x, git: { ...(x.git || {}), ...more } });
+      await write(rec(4, w2.map(x => (x.id === quiet.id ? { ...x, tokens: (Number(x.tokens) || 0) + 2000 } : x.id === upd.id || x.id === fin.id ? gitOf(x, { checked: new Date().toISOString() }) : x)))); await P.waitForTimeout(400);
       await write({ ...rec(5, [...w2, { id: 'other-round', title: 'From another round', status: 'working' }]), round: 'another-round', seq: seq0 + 1000 }); await P.waitForTimeout(1600);
       const s3 = await said();
-      expect(!s3.length, at('a newer record that changes no work, only tokens or git, or comes from another round says nothing (' + JSON.stringify(s3) + ')'));
+      expect(!s3.length, at('a newer record that changes no work, only tokens or when git was read, or comes from another round says nothing (' + JSON.stringify(s3) + ')'));
+      // A new commit alone, and a merge alone, are news (the owner, round 11), said and marked alike.
+      const markOf = id => P.evaluate(k => ((document.querySelector('[data-seen="w:' + k + '"]') || {}).textContent || ''), id);
+      const mk0 = await markOf(quiet.id), g1 = w2.map(x => (x.id === quiet.id ? gitOf(x, { head: 'a'.repeat(40) }) : x));
+      await write(rec(5, g1)); await P.waitForTimeout(1800);
+      const c0 = await said(), mk1 = await markOf(quiet.id);
+      await write(rec(5.2, g1.map(x => (x.id === quiet.id ? gitOf(x, { head: 'b'.repeat(40) }) : x)))); await P.waitForTimeout(1800);
+      const c1 = await said();
+      await write(rec(5.4, g1.map(x => (x.id === quiet.id ? gitOf(x, { head: 'b'.repeat(40), merged: true }) : x)))); await P.waitForTimeout(1800);
+      const c2 = await said(), want = 'Work: Updated: “' + quiet.title + '”.';
+      expect(!mk0 && /Updated/.test(mk1) && [c0, c1, c2].every(c => c.join() === want),
+        at('a new commit alone marks work Updated and is said, and so is a merge alone (' + JSON.stringify({ mk0, mk1, c0, c1, c2 }) + ')'));
+      await write(rec(5.6, w2)); await P.waitForTimeout(1800); await said();
       // The window's records add up: quiet changes in the first record only, upd in both.
       const w6 = w2.map(x => (x.id === quiet.id ? { ...x, title: x.title + ' (renamed)' } : x.id === upd.id ? { ...x, note: x.note + ' again' } : x)), w7 = w6.map(x => (x.id === upd.id ? { ...x, note: x.note + ' and again' } : x));
       await write(rec(6, w6)); await P.waitForTimeout(100); await write(rec(7, w7)); await P.waitForTimeout(2000);
@@ -8136,6 +8318,148 @@ async function check() {
     expect(/choose Don’t send the rest under What’s left\.$/.test(b1) && !/To stop here/.test(b1) && !/(since|more|again)[,.]? or\b/.test(b1) && !/, or, /.test(b1) && Object.values(n1).every(n => n <= 4),
       at('after an answer still to go was cleared elsewhere, the bar says what changed, then names Don’t send the rest under What’s left, in four lines at most at 320, 375 and 390 px (' + JSON.stringify({ b1, l1, lines: n1 }) + ')'));
   });
+  // ---------- round 11 (the owner's answers) ----------
+  // A send cut short and then an answer changed (the owner picked these words, round 11): how far it got and what
+  // happened, then both ways on, with the real counts, one answer or several, seen and heard alike. Where nothing can be
+  // sent as it is now, or this page can't send, it never offers that.
+  await dbFlow('r11-bar-words', FRESH_SEED, async ({ open, doc, put, at }) => {
+    const cs = cards.filter(pickable).slice(0, 3); if (cs.length < 3) return skipped.add('three pickable cards for the bar’s words when a send was cut short');
+    const P = await open(); await fillLong(P, cs);
+    await P.evaluate(() => { window.__failReply = 'rate_limited'; });
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2500); await idle(P);
+    await P.evaluate(() => { window.__failReply = false; window.__heard = []; const s = document.getElementById('barsay'); new MutationObserver(() => { const t = s.textContent.trim(); if (t) window.__heard.push(t); }).observe(s, { childList: true, characterData: true, subtree: true }); });
+    const b0 = await barText(P), of = (b0.match(/^1 of (\d+) parts sent\./) || [])[1];
+    if (!of) return problems.push(at('three long answers made no send cut after its first part (' + b0 + ')'));
+    const heard = () => P.evaluate(() => window.__heard.splice(0)), change = async (c, note) => { await openCard(P, c); await P.fill(noteTa(c), note); await P.waitForTimeout(1500); };
+    await change(cs[1], 'Changed since'); const b1 = await barText(P), l1 = await barLines(P), h1 = await heard(), s1 = await sendLabel(P);
+    await P.locator('#sendbar').screenshot({ path: join(out, 'r11-bar-words.png') }).catch(() => {});
+    await change(cs[2], 'This one too'); const b2 = await barText(P), h2 = await heard();
+    const one = '1 of ' + of + ' sent, then an answer changed. Send it as it is now, or don’t send the rest.', two = '1 of ' + of + ' sent, then 2 answers changed. Send them as they are now, or don’t send the rest.';
+    expect(b1 === one && l1.head === one.slice(0, one.indexOf('.') + 1) && l1.below && h1[h1.length - 1] === one && s1 === 'Send as it is now', at('one answer changed after a send was cut short: the owner’s words with the real counts, on two lines, heard the same (' + JSON.stringify({ b1, h1, s1 }) + ')'));
+    expect(b2 === two && h2[h2.length - 1] === two, at('two answers changed: the same words, in the plural (' + JSON.stringify({ b2, h2 }) + ')'));
+    await P.evaluate(() => { window.__noSession = true; document.dispatchEvent(new Event('visibilitychange')); }); await P.waitForTimeout(900);
+    const b3 = await barText(P);
+    expect(/^1 of \d sent, then 2 answers changed\. /.test(b3) && !/Send them/.test(b3) && /isn’t connected/.test(b3) && await sendOff(P), at('while this page can’t send, the bar says why instead of offering to send (' + JSON.stringify(b3) + ')'));
+  });
+  // Parts and answers counted together: where a part holds several answers, the count says it is of parts, never
+  // "1 of 2 sent, then 2 answers changed" of a send of three answers.
+  await dbFlow('r11-bar-parts', FRESH_SEED, async ({ open, recs, at }) => {
+    const cs = cards.filter(pickable).slice(0, 3); if (cs.length < 3) return skipped.add('three pickable cards for a part with several answers');
+    const P = await open();
+    for (const [i, c] of cs.entries()) { await openCard(P, c); await pickIn(P, c, firstOf(c)); await P.fill(noteTa(c), 'word '.repeat(i ? 230 : 640) + 'END' + i); await P.waitForTimeout(80); } await P.waitForTimeout(1300);
+    await P.evaluate(() => { window.__failReply = 'rate_limited'; });
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2500); await idle(P);
+    await P.evaluate(() => { window.__failReply = false; });
+    const r = recs()[0]; if (!r || r.total !== 2 || r.done !== 1) return problems.push(at('three answers made no send of two parts cut after the first (' + JSON.stringify(r && [r.total, r.done]) + ')'));
+    for (const c of cs.slice(1)) { await openCard(P, c); await P.fill(noteTa(c), 'Changed since'); await P.waitForTimeout(1500); }
+    const b = await barText(P);
+    expect(b === '1 of 2 parts sent, then 2 answers changed. Send them as they are now, or don’t send the rest.', at('where a part holds several answers, the bar counts parts by name (' + JSON.stringify(b) + ')'));
+  });
+  // What the reviewer has seen stays seen when the live record is newer than the built page (every sync after a commit
+  // makes it so): the page draws the built record first, and once the live one is in, nothing they saw says Updated, on
+  // any tab, device or reload. Work that did change says it, and goes on saying it until it has been on screen.
+  await dbFlow('r11-seen-live', FRESH_SEED, async ({ open, put, doc, at }) => {
+    const live = WORK.filter(x => x.status !== 'done' && x.status !== 'dropped'); if (live.length < 2) return skipped.add('two unfinished pieces of work for marks and a live record');
+    const seq0 = PROGRESS.seq || 0, [one] = live, late = live[live.length - 1];
+    const rec = (n, more) => ({ ...PROGRESS, updated: new Date(Date.now() + n * 1000).toISOString(), seq: seq0 + n * 10, work: PROGRESS.work.map(x => (more[x.id] ? { ...x, ...more[x.id], git: { ...(x.git || {}), ...more[x.id].git } } : x)) });
+    const v1 = { [one.id]: { note: 'Changed in the live record' }, [late.id]: { git: { head: 'a'.repeat(40) } } };
+    put('progress', 'now', rec(1, v1));
+    const marked = P => P.evaluate(() => [...document.querySelectorAll('#view-work [data-seen]')].filter(m => /Updated|New/.test(m.textContent)).map(m => m.dataset.seen.slice(2)));
+    const load = async (P, tab) => { await P.evaluate(t => { location.hash = t; }, tab); await P.reload(); await P.waitForTimeout(2600); return marked(P); };
+    const lookAll = async P => { await P.evaluate(async () => { location.hash = '#work'; await new Promise(r => setTimeout(r, 400)); for (const w of document.querySelectorAll('#view-work .w')) { w.scrollIntoView({ block: 'center' }); await new Promise(r => setTimeout(r, 250)); } }); await P.waitForTimeout(2500); await P.evaluate(() => scrollTo(0, 0)); };
+    const A = await open(); await lookAll(A);
+    const r1 = await load(A, '#work'), r2 = await load(A, '#work'), r3 = await load(A, '#review'), r4 = await load(A, '#work');
+    expect(![r1, r2, r3, r4].flat().length, at('work already seen as the live record has it never says Updated again on a reload, on either tab (' + JSON.stringify([r1, r2, r3, r4]) + ')'));
+    // Another device that saw the same agrees, and takes what a third brings.
+    const B = await open(); await lookAll(B); const b1 = await load(B, '#work');
+    expect(!b1.length, at('nor on a second device (' + JSON.stringify(b1) + ')'));
+    await B.evaluate(() => { location.hash = '#review'; }); await B.waitForTimeout(300);     // else its own screen may hold the row, and sees it
+    // Real news: a new commit while the page was away, on the row furthest down, unseen until it is on screen.
+    put('progress', 'now', rec(2, { ...v1, [late.id]: { git: { head: 'b'.repeat(40) } } }));
+    await A.setViewportSize({ width: 390, height: 500 });
+    const n1 = await load(A, '#work'), n2 = await load(A, '#work');
+    expect(n1.join() === late.id && n2.join() === late.id, at('a commit since they looked still says Updated, on every visit until they have seen it (' + JSON.stringify([n1, n2]) + ')'));
+    await lookAll(A); const n3 = await load(A, '#work'), n4 = await load(B, '#work');
+    expect(!n3.length && !n4.length, at('once seen it no longer does, here or on the other device (' + JSON.stringify([n3, n4]) + ')'));
+    // While the page is open: a change nobody has looked at, then taken back, is as they last saw it.
+    const seq = n => rec(n, { ...v1, [late.id]: { git: { head: (n % 2 ? 'c' : 'b').repeat(40) } } });
+    const now = async r => { await A.evaluate(v => window.__write('progress', 'now', v), r); await A.waitForTimeout(700); return marked(A); };
+    const n5 = await now(seq(3)), n6 = await now(seq(4)), n7 = await now(seq(5));
+    expect(n5.join() === late.id && !n6.length && n7.join() === late.id, at('a live change says Updated, taken back before they looked it doesn’t, and changed again it does (' + JSON.stringify([n5, n6, n7]) + ')'));
+    await lookAll(A); const n8 = await now(seq(6)), n9 = await load(A, '#work');
+    expect(n8.join() === late.id && n9.join() === late.id, at('once they have looked at the change, going back is news too (' + JSON.stringify([n8, n9]) + ')'));
+  });
+  // Copy hand-off starts where Clear all's button does (the owner, round 11), and what it opens with it.
+  await dbFlow('r11-handoff-align', FRESH_SEED, async ({ open, at }) => {
+    for (const w of [1280, 390, 320]) for (const scheme of w === 320 ? ['light'] : ['light', 'dark']) {
+      const P = await open('', w > 700 ? { width: w, height: 900 } : null); if (w === 320) await P.setViewportSize({ width: 320, height: 700 });
+      await P.emulateMedia({ colorScheme: scheme }); await P.locator('[data-act="copy-handoff"]').scrollIntoViewIfNeeded(); await P.waitForTimeout(200);
+      const m = await P.evaluate(() => { const x = s => { const e = document.querySelector('#view-review ' + s), r = e.getBoundingClientRect(); return { l: Math.round(r.left * 10) / 10, r: Math.round(r.right) }; };
+        return { clear: x('[data-act="clear-all"]'), hand: x('[data-act="copy-handoff"]'), vw: innerWidth, side: document.documentElement.scrollWidth > innerWidth }; });
+      expect(m.clear.l > 0 && Math.abs(m.clear.l - m.hand.l) <= 0.5 && m.hand.r <= m.vw && !m.side, at(w + ' px ' + scheme + ': Copy hand-off starts on Clear all’s left edge (' + JSON.stringify(m) + ')'));
+      await P.screenshot({ path: join(out, `r11-handoff-${w}-${scheme}.png`) }).catch(() => {});
+    }
+  });
+  // On a short screen (a phone on its side) the bar folds to one row, as tall as Send (the owner, round 11): the words,
+  // What goes, the actions and Send side by side. What goes opens on a tap. Nothing is cut or hidden: a send cut short,
+  // one that may have posted and a change that didn't save still say so in full, and every control is on the screen, its
+  // centre its own, 32 px or more each way. A tall screen keeps its bar.
+  await dbFlow('r11-bar-short', FRESH_SEED, async ({ open, at }) => {
+    const cs = cards.filter(pickable).slice(0, 2), other = cards.filter(pickable)[2]; if (!other) return skipped.add('three pickable cards for the bar on a short screen');
+    const SHORT = [[844, 390], [667, 375], [568, 320]];
+    const look = P => P.evaluate(() => {
+      const R = e => e.getBoundingClientRect(), bar = document.getElementById('sendbar'), inner = bar.querySelector('.inner'), msg = document.getElementById('barmsg'), send = document.getElementById('send'), vis = e => !e.hidden && e.getClientRects().length > 0;
+      const bs = [...bar.querySelectorAll('.inner button')].filter(b => vis(b) && !b.closest('#whatgoes')), g = document.createRange(); g.selectNodeContents(msg);
+      const words = [...g.getClientRects()].filter(r => r.width > 1 && r.height > 1), i = R(inner), s = R(send);
+      const cut = words.some(r => r.left < i.left || r.right > i.right || r.top < i.top - 1 || r.bottom > i.bottom + 1 || bs.some(b => { const q = R(b); return r.left < q.right - 1 && r.right > q.left + 1 && r.top < q.bottom - 1 && r.bottom > q.top + 1; }));
+      return { h: Math.round(innerHeight - i.top), inner: Math.round(i.height), send: Math.round(s.height), lines: new Set(words.map(r => Math.round(r.top))).size, share: Math.round((innerHeight - i.top) / innerHeight * 100), cut, text: msg.textContent.trim(),
+        row: bs.every(b => Math.abs(R(b).top + R(b).height / 2 - (s.top + s.height / 2)) <= 1), side: document.documentElement.scrollWidth > innerWidth,
+        bad: bs.filter(b => { const r = R(b), h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return r.width < 32 || r.height < 32 || r.left < 0 || r.right > innerWidth || r.bottom > innerHeight || r.top < 0 || !(h === b || b.contains(h)); }).map(b => b.textContent.trim() + ' ' + Math.round(R(b).width) + '×' + Math.round(R(b).height)), names: bs.map(b => b.textContent.trim()) }; });
+    const at_ = async (P, w, h) => { await P.setViewportSize({ width: w, height: h }); await P.waitForTimeout(300); return look(P); };
+    const shot = async (P, name) => { for (const scheme of ['light', 'dark']) { await P.emulateMedia({ colorScheme: scheme }); await P.waitForTimeout(150); await P.screenshot({ path: join(out, name + '-' + scheme + '.png') }).catch(() => {}); } await P.emulateMedia({ colorScheme: 'light' }); };
+    const P = await open(), all = {};
+    const each = async (state, max) => { for (const [w, h] of SHORT) { const m = all[state + ' ' + w] = await at_(P, w, h); await shot(P, 'r11-bar-' + state + '-' + w + 'x' + h);
+      expect(m.row && !m.cut && !m.bad.length && !m.side && m.lines <= max && m.inner <= Math.max(m.send, m.lines * 18) + 10, at(state + ' at ' + w + '×' + h + ': one row as tall as Send, its words whole, every control on the screen and 32 px or more (' + JSON.stringify(m) + ')')); } };
+    await openCard(P, cs[0]); await pickIn(P, cs[0], firstOf(cs[0])); await P.waitForTimeout(1500);
+    await each('ready', 1);
+    // What goes opens on a tap, in the room above the bar, and closes again.
+    await P.setViewportSize({ width: 568, height: 320 }); await P.waitForTimeout(200); await P.click('#what'); await P.waitForTimeout(250);
+    const w = await P.evaluate(() => { const r = document.getElementById('whatgoes').getBoundingClientRect(), b = document.querySelector('#sendbar .inner').getBoundingClientRect(); return { on: !document.getElementById('whatgoes').hidden, top: Math.round(r.top), clear: r.bottom <= b.top, items: document.querySelectorAll('#whatgoes li').length }; });
+    expect(w.on && w.top >= 0 && w.clear && w.items === 1, at('What goes opens on a tap, whole above the bar at 568×320 (' + JSON.stringify(w) + ')'));
+    await shot(P, 'r11-bar-open-568x320'); await P.click('#what'); await P.waitForTimeout(150);
+    expect(await P.evaluate(() => document.getElementById('whatgoes').hidden), at('a second tap closes it'));
+    const small = await at_(P, 320, 225);
+    expect(small.row && !small.cut && !small.bad.length && small.share <= 28, at('at 320×225, one row, everything reachable, no more than 28% of the screen (' + JSON.stringify(small) + ')'));
+    // A change that didn't save: said, with Show and Retry.
+    await P.setViewportSize({ width: 390, height: 844 }); await P.evaluate(() => { window.__failDraft = true; }); await openCard(P, cs[1]); await pickIn(P, cs[1], firstOf(cs[1])); await P.waitForTimeout(2600);
+    await each('unsaved', 3);
+    const u320 = await at_(P, 320, 225);
+    expect(!u320.cut && !u320.bad.length && ['Show', 'Retry'].every(n => u320.names.includes(n)), at('at 320×225 a change that didn’t save keeps Show and Retry on the screen, taking a second row (' + JSON.stringify(u320) + ')'));
+    expect(['Show', 'Retry'].every(n => all['unsaved 568'].names.includes(n)) && /saved/.test(all['unsaved 568'].text), at('a change that didn’t save says so, with Show and Retry'));
+    await P.setViewportSize({ width: 390, height: 844 }); await P.evaluate(() => { window.__failDraft = false; }); await P.click('#baracts [data-act="bar-retry"]'); await P.waitForTimeout(1500);
+    // Cut short; changed since; then, after a reply lost on its way, a part that may have posted.
+    await fillLong(P, cs); await P.evaluate(() => { window.__failReply = 'rate_limited'; });
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2500); await idle(P);
+    await each('cut', 3);
+    // Cut short and a change on another card that didn't save: long words, Retry and Show too. The words take a row of
+    // their own where beside the buttons they would pile up, so the bar is as low as it can be with nothing cut.
+    const both = async state => { for (const [w, h] of [...SHORT, [320, 225]]) { const m = all[state + ' ' + w] = await at_(P, w, h); await shot(P, 'r11-bar-' + state + '-' + w + 'x' + h);
+      expect(!m.cut && !m.bad.length && !m.side && ['Retry', 'Show'].every(n => m.names.includes(n)) && m.row && m.lines <= 3 && m.inner <= m.lines * 18 + 4 + m.send + 10 && m.share <= (h < 300 ? 50 : 32), at(state + ' at ' + w + '×' + h + ': its words whole, the buttons on one row, the bar low (' + JSON.stringify(m) + ')')); } };
+    const breakSave = async note => { await P.setViewportSize({ width: 390, height: 844 }); await P.evaluate(() => { window.__failDraft = true; }); await openCard(P, other); await P.fill(noteTa(other), note); await P.waitForTimeout(2600); };
+    const mendSave = async () => { await P.setViewportSize({ width: 390, height: 844 }); await P.evaluate(() => { window.__failDraft = false; }); await P.click('#baracts [data-act="bar-retry"]'); await P.waitForTimeout(1500); };
+    await breakSave('Not saved yet'); await both('cut-unsaved'); await mendSave();
+    await P.evaluate(() => { window.__failReply = false; window.__hangAfterReply = true; }); await P.setViewportSize({ width: 390, height: 844 });
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1800); await P.reload(); await P.waitForTimeout(1800);
+    await each('unsure', 4);
+    expect(/^1 of 2 parts sent\. Couldn’t confirm part 2: check Comments before trying again\.$/.test(all['unsure 568'].text) && all['unsure 568'].names.join() === 'What’s left,It’s there,Post it', at('a part that may have posted says so in full on a short screen, with It’s there beside Post it (' + JSON.stringify(all['unsure 568']) + ')'));
+    const un = await at_(P, 320, 225); expect(!un.cut && !un.bad.length, at('and at 320×225 nothing of it is cut or off the screen (' + JSON.stringify(un) + ')'));
+    await breakSave('Not saved either'); await both('unsure-unsaved'); await mendSave();
+    // Then the answer still to go changed as well: the longest words the bar says.
+    await openCard(P, cs[1]); await P.fill(noteTa(cs[1]), 'Changed since'); await P.waitForTimeout(1500); await breakSave('Nor this'); await both('changed-unsaved'); await mendSave();
+    // A tall screen keeps its bar: What goes under the words.
+    const tall = await at_(P, 390, 844), under = await P.evaluate(() => document.getElementById('what').getBoundingClientRect().top >= document.getElementById('barmsg').getBoundingClientRect().bottom - 9);
+    expect(under && !tall.row, at('upright, the bar is as before: What’s left under the words'));
+  });
   // Work's words, easy to scan (the owner: "big blocks of mashed up text"): a run-on Summary or Where it stands shows its
   // first sentence as a lead and the rest as rows, one sentence (or clause) to a row; words written as lines or a list
   // keep their own; a short one stays a paragraph. Each block runs three lines at most at 1280 px, on a 62ch measure.
@@ -8482,10 +8806,10 @@ async function check() {
   // a fold control on open cards and opened finished work; tree lines where a thing has children; links that leave the
   // page; the Undo ring; no rail; no dividers inside a card. Screenshots: ux-<width>-<scheme>-<what>.png.
   // A round with no cards (the starter) has none of this to measure: that is not checked, never a fault of the page.
-  const uxOn = !ONLY.length || ONLY.includes('ux');
+  const UX = UX_SIZES.filter(size => grouped(sizeName(size)));
+  const uxOn = (!ONLY.length || ONLY.includes('ux')) && UX.length > 0;
   if (uxOn && !cards.length) skipped.add('card for the UX round');
   else if (uxOn) {
-    const UX = [[390, 844, 'light'], [390, 844, 'dark'], [1280, 900, 'light'], [1280, 900, 'dark']];
     const LET = i => (i > 25 ? LET(Math.floor(i / 26) - 1) : '') + String.fromCharCode(65 + i % 26);
     const LETTER_PREFIX = /^(?:\(?[A-Za-z]\)|[A-Za-z]\s*[:.]|[A-Za-z]\s+[-–—])\s/;
     const vk = cards.find(c => c.mode !== 'none' && c.options.length >= 2 && c.options.every(o => o.type !== 'text') && !c.choices.length);
@@ -8501,6 +8825,7 @@ async function check() {
       const lum = c => { const v = c.map(x => { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
       const contrast = (fg, bg, page) => { const b = over(bg, page), f = over(fg, 'rgb(' + b.join(',') + ')'), l1 = lum(f), l2 = lum(b); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };`;
     for (const [width, height, colorScheme] of UX) {
+      started(sizeName([width, height, colorScheme]));
       const phone = width < 700, tag = `ux-${width}-${colorScheme}`, wide = width >= 1100;
       page = html.replace('<head>', '<head>' + stub('all', false, SEED));
       const ctx = await browser.newContext({ viewport: { width, height }, colorScheme, deviceScaleFactor: 2, hasTouch: phone, isMobile: phone });
@@ -8759,6 +9084,8 @@ async function check() {
         expect(ix('claude') >= 0 && ix('claude') < ix('choices') && ix('choices') < ix('verdicts') && ix('verdicts') < ix('note'), at('the card reads Claude suggests, then the options, None of these and Decide later, then the note (' + v.order.join(' > ') + ')'));
         const none = p.locator(`${sel(ck)} [data-act="verdict"][data-v="none"]`);
         await p.waitForFunction(() => !document.querySelector('#toast.on'), null, { timeout: 12000 }).catch(() => {});   // an earlier toast holds the next back
+        // Clicked in the middle of the screen: where the message lands on it, the pointer left there would hold Undo's ring.
+        await none.evaluate(b => b.scrollIntoView({ block: 'center' })); await p.waitForTimeout(100);
         await none.click(); await p.waitForTimeout(450);
         const lit = await none.evaluate((b, pk) => { const c = getComputedStyle(b), g = b.querySelector('svg.g'), k = b.querySelector(':scope > .key');
           return { on: b.getAttribute('aria-pressed'), look: c.backgroundColor + ' | ' + c.boxShadow, glyph: g.dataset.s, key: getComputedStyle(k).backgroundColor === pk.bg, gc: getComputedStyle(g).color === pk.fg }; }, pickedKey);
@@ -9221,7 +9548,8 @@ async function check() {
   }
   // ---------- round 9 (the owner's round 8 answers): one type scale in Work, one corner scale, concentric, more motion ----------
   // (a) Work's words come in three sizes by role: 15 the task titles, 14 Claude's words a reader reads (Summary, Where it
-  // stands, Next; code in them 13), 13 everything scanned; nothing else, at 1280 and 390, Light. (b) Every corner on the
+  // stands, Next; code in them 13; Time and cost's line on what moved and its headings), 13 everything scanned; the one
+  // exception is Time and cost's three large figures, 28 with their units 18; nothing else, at 1280 and 390, Light. (b) Every corner on the
   // page is a token (0, 6 chips, 8 controls, 12 cards, 16 floating surfaces, 24 the note box) or a capsule or circle; in
   // the views nothing is rounder than a card except the note box and a touch option row (concentric with its key); the
   // floating surfaces (the bar, What goes, a message) share one radius. (c) Every nested rounded pair whose gap is less
@@ -9241,7 +9569,7 @@ async function check() {
       try {
         await p.goto(base + '/#work'); await p.waitForTimeout(1200);
         await p.evaluate(() => document.querySelectorAll('#view-work details').forEach(d => { d.open = true; })); await p.waitForTimeout(300);
-        const ty = await p.evaluate(() => {
+        const sizes = () => p.evaluate(() => {
           const vis = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
           const name = el => el.tagName.toLowerCase() + (typeof el.className === 'string' && el.className ? '.' + el.className.trim().split(/\s+/)[0] : '') + ' in ' + (el.parentElement.className || el.parentElement.tagName.toLowerCase()).toString().split(' ')[0];
           const out = { n: 0, bad: {} };
@@ -9250,12 +9578,30 @@ async function check() {
             out.n++;
             const fs = getComputedStyle(el).fontSize;
             // A task title is 15; the New or Updated word beside it is a scanned word, 13 (0.7's marks in 0.6's scale).
-            const want = el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
+            // The three large figures and nothing else: the number and its cents 28, its unit 18; one with no figure is words, 13.
+            const big = el.closest('.cost > .tiles .tc-f .stat-v:not([data-none])');
+            const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.matches('.cost > .say') ? '14px' : el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
             if (fs !== want) out.bad[name(el)] = fs + ' (want ' + want + ')';
           }
-          return out;
+          return { ...out, big: document.querySelectorAll('.cost > .tiles .tc-f .stat-v:not([data-none])').length };
         });
-        expect(ty.n > 20 && !Object.keys(ty.bad).length, at(`${tag}: Work's words are 15 (task titles), 14 (Summary, Where it stands, Next) or 13 (the rest), nothing else (${ty.n} measured)` + (Object.keys(ty.bad).length ? ': ' + Object.entries(ty.bad).slice(0, 10).map(([k, v]) => k + ' ' + v).join(', ') : '')));
+        const ty = await sizes();
+        expect(ty.n > 20 && !Object.keys(ty.bad).length, at(`${tag}: Work's words are 15 (task titles), 14 (Summary, Where it stands, Next, Time and cost’s lead) or 13 (the rest, Time and cost’s headings included), and its ${ty.big} large figures 28 with units 18, nothing else (${ty.n} measured)` + (Object.keys(ty.bad).length ? ': ' + Object.entries(ty.bad).slice(0, 10).map(([k, v]) => k + ' ' + v).join(', ') : '')));
+        // A sub-heading sits under the section's title (13): the same size, at 600, never above it.
+        const heads = await p.evaluate(() => [...document.querySelectorAll('.cost > section > h3, #view-work section[data-k="cost"] h2')].map(h => getComputedStyle(h).fontSize + ' ' + getComputedStyle(h).fontWeight));
+        expect(heads.length >= 3 && heads.every(h => h === '13px 600'), at(`${tag}: Time and cost’s title and its sub-headings are all 13 at 600 (${heads.join(', ')})`));
+        // The exception is as narrow as it says: any other size in the section, the figures' own included, is caught.
+        const missed = [];
+        for (const css of ['.tc-f .stat-v{font-size:24px!important}', '.tc-f .stat-v i:not(.c){font-size:16px!important}', '.tc-f .stat-v i.c{font-size:18px!important}', '.cost .say{font-size:15px!important}', '.cost h3{font-size:14px!important}',
+          '.cost .sub-l{font-size:14px!important}', '.tc-l{font-size:14px!important}', '.tc-s{font-size:14px!important}', '.flow-c b{font-size:28px!important}', '.pbar b{font-size:18px!important}', '.tb td .v{font-size:14px!important}', '.stat > .stat-v{font-size:28px!important}']) {
+          const tag2 = await p.addStyleTag({ content: css }), r = await sizes(); await tag2.evaluate(x => x.remove());
+          if (!Object.keys(r.bad).length) missed.push(css);
+        }
+        expect(ty.big === 3 && !missed.length, at(`${tag}: any other size in Time and cost still fails, its three figures' own included` + (missed.length ? ': not caught ' + missed.join(' ') : '')));
+        // A figure nobody recorded is words, not a figure: 13.
+        await p.evaluate(() => document.querySelectorAll('.tc-f .stat-v').forEach(v => { v.dataset.was = v.innerHTML; v.dataset.none = ''; v.textContent = 'Not recorded'; }));
+        const none = await sizes(); await p.evaluate(() => document.querySelectorAll('.tc-f .stat-v').forEach(v => { v.innerHTML = v.dataset.was; delete v.dataset.none; delete v.dataset.was; }));
+        expect(none.big === 0 && !Object.keys(none.bad).length, at(`${tag}: Not recorded in place of a large figure is 13 (${JSON.stringify(none.bad)})`));
         for (const tab of ['review', 'work']) {
           await p.evaluate(h => { location.hash = h; }, '#' + tab); await p.waitForTimeout(500);
           if (tab === 'review') await p.evaluate(() => { const t = document.getElementById('toast'); const b = document.createElement('button'); b.className = 'toast-act'; b.textContent = 'Undo'; t.textContent = 'Saved'; t.append(b); t.classList.add('on', 'act'); });
@@ -9361,6 +9707,9 @@ async function check() {
     }
   }
   await browser.close(); server.close();
+  const took = starts.map(([name, at], i) => [name, Math.round(((starts[i + 1] || [0, Date.now()])[1] - at) / 1000)]).sort((a, b) => b[1] - a[1]);
+  writeFileSync(join(out, 'times.json'), JSON.stringify(took));
+  if (took.length > 1) console.log('Longest: ' + took.slice(0, 10).map(([name, s]) => `${name} ${s} s`).join(', '));
   if (process.env.VERBOSE) console.log('Passed:\n' + passed.map(x => '  + ' + x).join('\n'));
   if (skipped.size) console.log('Not checked (this round has no ' + [...skipped].map(x => x.replace(/^an? /, '')).join(', no ') + ')');
   if (chromiumOnly.size) console.log('Chromium only, not checked in Safari’s engine: ' + [...chromiumOnly].join(', '));
@@ -9371,7 +9720,15 @@ async function check() {
     const mine = x => (n === 'ux' ? x.startsWith('ux-') : x.startsWith(n + ': '));
     if (!passed.some(mine) && !problems.some(mine) && ![...chromiumOnly].some(x => x.startsWith(n + ' '))) problems.push(`--only ${n} checked nothing (see Not checked)`);
   }
+  // A group is held to the same: every group also makes a few checks of its own accord, so those don't count, only checks
+  // that say one of its passes or flows first, or a size of the UX round.
+  if (GROUP) {
+    const ran = [...PASSES.map(x => x[0]), ...flowsRun];
+    const own = x => x.startsWith('ux-') || ran.some(n => x.startsWith(n + ': '));
+    if (!passed.some(own) && !problems.some(own) && ![...chromiumOnly].some(x => ran.some(n => x.startsWith(n + ' ')))) problems.push(`--group ${GROUP.join('/')} checked nothing`);
+  }
   if (stillOpen.length) console.log('Known open, not passed (' + stillOpen.length + '):\n' + stillOpen.map(x => '  ~ ' + x).join('\n'));
+  if (GROUP) console.log(`Group ${GROUP.join(' of ')}: the rest is checked by the others`);
   console.log(problems.length ? 'PROBLEMS:\n' + problems.map(x => '  - ' + x).join('\n') + `\n(${passed.length} checks passed)`
     : `All ${passed.length} checks passed${stillOpen.length ? `, ${stillOpen.length} known open` : ''} (${cards.length} card${cards.length === 1 ? "" : "s"}, ${PASSES.length} passes, ${flowsRun.length} flow${flowsRun.length === 1 ? '' : 's'}${flowsRun.length ? ': ' + flowsRun.join(', ') : ''}). Screenshots: ${out}`);
   process.exit(problems.length ? 1 : 0);
