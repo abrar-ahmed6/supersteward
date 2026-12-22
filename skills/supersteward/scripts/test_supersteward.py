@@ -5546,7 +5546,7 @@ class CheckPageOnly(unittest.TestCase):
         # list of its own (one that drifted from OPT_IN, or kept naming a flow nothing held back, would mislead).
         m = re.search(r"const runFlow = name => \{(.*?)\};\n", src, re.S)
         self.assertTrue(m, 'runFlow is not the one place opt-in flows are held back')
-        self.assertIn("if (ONLY.length) return ONLY.includes(name);", m.group(1))
+        self.assertIn("if (ONLY.length) return ONLY.includes(name) && started(name);", m.group(1))
         self.assertIn("if (OPT_IN.has(name)) { heldBack.add(name); return false; }", m.group(1))
         self.assertIn("if (heldBack.size) console.log('Opt-in, not run: ' + [...heldBack].join(', ')", src)
         self.assertNotRegex(src, r"console\.log\('Opt-in, not run: [a-z]", 'the closing line names a flow by hand')

@@ -775,10 +775,13 @@ async function check() {
   // Opt-in flows run only when --only names them: a default run checks and takes what it did before.
   const OPT_IN = new Set(['x-faults']);
   const heldBack = new Set();                  // the opt-in flows a default run passed over, named at the end
+  // How long each pass, flow and UX size took: from its start to the next one's.
+  const starts = [];
+  const started = name => { starts.push([name, Date.now()]); return true; };
   const runFlow = name => {
-    if (ONLY.length) return ONLY.includes(name);
+    if (ONLY.length) return ONLY.includes(name) && started(name);
     if (OPT_IN.has(name)) { heldBack.add(name); return false; }
-    return grouped(name);
+    return grouped(name) && started(name);
   };
   // Every call to the claude.ai runtime (db, comments, voice, Improve) is in its adapter, claudeHost, and where the page
   // picks its host: nothing else in the page meets the runtime's own shapes, so another host's adapter stands in for them.
@@ -836,6 +839,7 @@ async function check() {
     expect(res && res.status === 200, `${src} is served`);
   }
   for (const [name, viewport, colorScheme, which] of PASSES) {
+    started(name);
     // Saved answers arriving in a hidden tab, late, or from another tab need a card to arrive on.
     if (!cards.length && ['tabs', 'refresh', 'race'].includes(which)) { skipped.add('card for the ' + which + ' pass'); continue; }
     page = html.replace('<head>', '<head>' + stub(which, false, which === 'tabs' ? TABS_SEED : SEED));      // inside <head>, so the page keeps its standards mode
@@ -8818,6 +8822,7 @@ async function check() {
       const lum = c => { const v = c.map(x => { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
       const contrast = (fg, bg, page) => { const b = over(bg, page), f = over(fg, 'rgb(' + b.join(',') + ')'), l1 = lum(f), l2 = lum(b); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };`;
     for (const [width, height, colorScheme] of UX) {
+      started(sizeName([width, height, colorScheme]));
       const phone = width < 700, tag = `ux-${width}-${colorScheme}`, wide = width >= 1100;
       page = html.replace('<head>', '<head>' + stub('all', false, SEED));
       const ctx = await browser.newContext({ viewport: { width, height }, colorScheme, deviceScaleFactor: 2, hasTouch: phone, isMobile: phone });
@@ -9697,6 +9702,9 @@ async function check() {
     }
   }
   await browser.close(); server.close();
+  const took = starts.map(([name, at], i) => [name, Math.round(((starts[i + 1] || [0, Date.now()])[1] - at) / 1000)]).sort((a, b) => b[1] - a[1]);
+  writeFileSync(join(out, 'times.json'), JSON.stringify(took));
+  if (took.length > 1) console.log('Longest: ' + took.slice(0, 10).map(([name, s]) => `${name} ${s} s`).join(', '));
   if (process.env.VERBOSE) console.log('Passed:\n' + passed.map(x => '  + ' + x).join('\n'));
   if (skipped.size) console.log('Not checked (this round has no ' + [...skipped].map(x => x.replace(/^an? /, '')).join(', no ') + ')');
   if (chromiumOnly.size) console.log('Chromium only, not checked in Safari’s engine: ' + [...chromiumOnly].join(', '));

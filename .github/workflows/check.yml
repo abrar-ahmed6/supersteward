@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  checks: read
 
 # A newer push to a pull request cancels the run it replaces. A run on main has a group of its own: never cancelled.
 concurrency:
@@ -14,6 +15,26 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Whether the page suite must run at all: not for a change to documents alone, nor again on main for files whose pull
+  # request passed. plan.sh says why in its log, and runs the suite whenever it can't be sure.
+  plan:
+    name: What to check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      page: ${{ steps.plan.outputs.page }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Test plan.sh
+        run: python3 -I .github/test_plan.py
+      - id: plan
+        name: Decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/plan.sh >> "$GITHUB_OUTPUT"
+
   tests:
     name: Python tests and eval self-tests
     runs-on: ubuntu-latest
@@ -43,6 +64,8 @@ jobs:
   # one group by its name, so to change how many there are, change only this list.
   page:
     name: Page, group ${{ matrix.group }}
+    needs: plan
+    if: needs.plan.outputs.page != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -81,18 +104,22 @@ jobs:
           overwrite: true
 
   # The one status main's ruleset requires, by this name. It always runs, and passes only when every job it needs
-  # succeeded: a failed, cancelled or skipped one fails it (a skipped required check would count as passed).
+  # succeeded: a failed, cancelled or skipped one fails it (a skipped required check would count as passed). The one
+  # exception is the page suite skipped because plan said so.
   check:
     name: check
-    needs: [tests, page]
+    needs: [plan, tests, page]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every job succeeded
         env:
+          PLAN: ${{ needs.plan.result }}
+          RUN_PAGE: ${{ needs.plan.outputs.page }}
           TESTS: ${{ needs.tests.result }}
           PAGE: ${{ needs.page.result }}
         run: |
-          echo "tests: $TESTS, page: $PAGE"
-          [ "$TESTS" = success ] && [ "$PAGE" = success ]
+          echo "plan: $PLAN (page: $RUN_PAGE), tests: $TESTS, page: $PAGE"
+          [ "$PLAN" = success ] && [ "$TESTS" = success ] || exit 1
+          [ "$PAGE" = success ] || { [ "$RUN_PAGE" = false ] && [ "$PAGE" = skipped ]; }
