@@ -2420,6 +2420,56 @@ async function check() {
     c = await openCost(p, serve, rounds({ usd: { read: 1, write: 1.5, input: 0, output: 0.5 }, rest: 3 }), 'said');
     expect(/Price: Cache reads 17%, Cache writes 25%, Uncached input under 1%, Output 8%, Not split 50%$/.test(c.flow) && /Uncached input under 1%, Output under 1%\. Price/.test(c.flow) && !/\b0%/.test(c.flow),
       at('the chart’s spoken shares include what wasn’t split and add up, a part that has tokens never 0% (' + c.flow + ')'));
+    // Pointing at a part fades the other parts' fill, never their words: every share printed stays readable.
+    // A pointer's own context: the phone's one has no hover, so nothing would fade there.
+    const dctx = await browser.newContext({ viewport: { width: 1280, height: 900 } }), d = await dctx.newPage(); d.setDefaultTimeout(8000);
+    d.on('pageerror', e => problems.push(at('page error: ' + e.message)));
+    await openCost(d, serve, rounds({ tokens: { read: 400000, write: 300000, input: 200000, output: 100000 }, usd: { read: 1.6, write: 1.5, input: 1.5, output: 1.4 } }), 'hover');
+        for (const cs of ['light', 'dark']) {
+      await d.emulateMedia({ colorScheme: cs }); await d.waitForTimeout(150);
+      const weak = [], seen = { n: 0, faded: 0 };
+      for (const part of ['read', 'write', 'input', 'output', 'thinking']) {
+        await d.locator('.cost .t-parts tbody tr[data-p="' + part + '"]').hover(); await d.waitForTimeout(350);
+        const m = await d.evaluate(() => {
+          const cv = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+          const rgba = c => { cv.clearRect(0, 0, 1, 1); cv.fillStyle = c; cv.fillRect(0, 0, 1, 1); const d = cv.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+          const over = (top, a, under) => under.map((v, i) => top[i] * a + v * (1 - a));
+          const lum = c => { const q = c.map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2]; };
+          const page = rgba(getComputedStyle(document.body).backgroundColor).slice(0, 3), out = [];
+          for (const b of document.querySelectorAll('.cost .flow .pbar > span > b')) {
+            if (!b.getClientRects().length) continue;
+            const seg = b.parentElement; let op = 1; for (let e = b; e; e = e.parentElement) op *= +getComputedStyle(e).opacity;
+            const f = rgba(getComputedStyle(seg).backgroundColor), fill = over(f, f[3], page), t = rgba(getComputedStyle(b).color), ink = over(t, t[3], fill);
+            const [x, y] = [lum(over(ink, op, page)), lum(over(fill, op, page))].sort((m, n) => n - m);
+            out.push({ p: seg.dataset.p, ratio: (x + 0.05) / (y + 0.05), solid: getComputedStyle(seg).backgroundColor });
+          }
+          return out;
+        });
+        seen.n += m.length; seen.faded += new Set(m.map(x => x.solid)).size > 1 ? 1 : 0;
+        for (const x of m) if (x.ratio < 4.5) weak.push('at ' + part + ': ' + x.p + ' ' + x.ratio.toFixed(2));
+      }
+      await d.mouse.move(2, 2); await d.waitForTimeout(350);
+      expect(seen.n >= 20 && seen.faded === 5 && !weak.length, at(cs + ': while pointing at a part, every share printed in the bars stays at 4.5:1 or more (' + seen.n + ' measured' + (weak.length ? '; ' + weak.join(', ') : '') + ')'));
+      // The parts are not the page's status colours: none reads as Needs you (amber), In progress (blue) or any other.
+      const near = await d.evaluate(() => {
+        const cost = document.querySelector('.cost'), probe = document.createElement('i'); cost.append(probe);
+        const cv = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        const lab = v => { probe.style.color = 'var(' + v + ')'; cv.clearRect(0, 0, 1, 1); cv.fillStyle = getComputedStyle(probe).color; cv.fillRect(0, 0, 1, 1);
+          const [r, g, b] = [...cv.getImageData(0, 0, 1, 1).data].slice(0, 3).map(x => { x /= 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
+          const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b), m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b), s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+          return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s]; };
+        const apart = (a, b) => 100 * Math.hypot(...a.map((v, i) => v - b[i])), parts = ['--p-write', '--p-input', '--p-output'], out = [];
+        for (const k of parts) for (const [st, least] of [['--warn-mark', 14], ['--info-mark', 14], ['--good-mark', 10], ['--bad-mark', 10], ['--merged-mark', 10]]) { const d = apart(lab(k), lab(st)); if (d < least) out.push(k + ' ' + st + ' ' + d.toFixed(1)); }
+        for (const k of parts) for (const j of ['--p-read', ...parts]) if (j !== k && apart(lab(k), lab(j)) < 15) out.push(k + ' ' + j + ' ' + apart(lab(k), lab(j)).toFixed(1));
+        probe.remove(); return out;
+      });
+      expect(!near.length, at(cs + ': the parts’ colours are apart from the status colours and from each other (' + JSON.stringify(near) + ')'));
+    }
+    await dctx.close();
+    // Some use couldn't be read (an advisor's entry, a folder that wouldn't open): at least, on the figures and the parts.
+    c = await openCost(p, serve, rounds({}).map(r => (r.current ? { ...r, partial: 1 } : r)), 'partial');
+    expect(/At least: some use couldn’t be read/.test(c.tokens.text) && /At least: some use couldn’t be read/.test(c.list.text) && /At least/.test(c.where) && /some use couldn’t be read/.test(c.where) && /made at least/.test(c.whoText),
+      at('a figure that holds less than was used says at least, everywhere it shows (' + JSON.stringify([c.tokens.text, c.where.slice(0, 80)]) + ')'));
     const named = await namesClaude(p);
     expect(!named.length, at('the parts and the agents name no assistant (' + JSON.stringify(named) + ')'));
     // Written by an older version: the price stays whole, never spread over the parts.
@@ -9443,16 +9493,19 @@ async function check() {
             // A task title is 15; the New or Updated word beside it is a scanned word, 13 (0.7's marks in 0.6's scale).
             // The three large figures and nothing else: the number and its cents 28, its unit 18; one with no figure is words, 13.
             const big = el.closest('.cost > .tiles .tc-f .stat-v:not([data-none])');
-            const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.matches('.cost > .say, .cost > section > h3') ? '14px' : el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
+            const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.matches('.cost > .say') ? '14px' : el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
             if (fs !== want) out.bad[name(el)] = fs + ' (want ' + want + ')';
           }
           return { ...out, big: document.querySelectorAll('.cost > .tiles .tc-f .stat-v:not([data-none])').length };
         });
         const ty = await sizes();
-        expect(ty.n > 20 && !Object.keys(ty.bad).length, at(`${tag}: Work's words are 15 (task titles), 14 (Summary, Where it stands, Next, Time and cost’s lead and headings) or 13 (the rest), and its ${ty.big} large figures 28 with units 18, nothing else (${ty.n} measured)` + (Object.keys(ty.bad).length ? ': ' + Object.entries(ty.bad).slice(0, 10).map(([k, v]) => k + ' ' + v).join(', ') : '')));
+        expect(ty.n > 20 && !Object.keys(ty.bad).length, at(`${tag}: Work's words are 15 (task titles), 14 (Summary, Where it stands, Next, Time and cost’s lead) or 13 (the rest, Time and cost’s headings included), and its ${ty.big} large figures 28 with units 18, nothing else (${ty.n} measured)` + (Object.keys(ty.bad).length ? ': ' + Object.entries(ty.bad).slice(0, 10).map(([k, v]) => k + ' ' + v).join(', ') : '')));
+        // A sub-heading sits under the section's title (13): the same size, at 600, never above it.
+        const heads = await p.evaluate(() => [...document.querySelectorAll('.cost > section > h3, #view-work section[data-k="cost"] h2')].map(h => getComputedStyle(h).fontSize + ' ' + getComputedStyle(h).fontWeight));
+        expect(heads.length >= 3 && heads.every(h => h === '13px 600'), at(`${tag}: Time and cost’s title and its sub-headings are all 13 at 600 (${heads.join(', ')})`));
         // The exception is as narrow as it says: any other size in the section, the figures' own included, is caught.
         const missed = [];
-        for (const css of ['.tc-f .stat-v{font-size:24px!important}', '.tc-f .stat-v i:not(.c){font-size:16px!important}', '.tc-f .stat-v i.c{font-size:18px!important}', '.cost .say{font-size:15px!important}', '.cost h3{font-size:16px!important}',
+        for (const css of ['.tc-f .stat-v{font-size:24px!important}', '.tc-f .stat-v i:not(.c){font-size:16px!important}', '.tc-f .stat-v i.c{font-size:18px!important}', '.cost .say{font-size:15px!important}', '.cost h3{font-size:14px!important}',
           '.cost .sub-l{font-size:14px!important}', '.tc-l{font-size:14px!important}', '.tc-s{font-size:14px!important}', '.flow-c b{font-size:28px!important}', '.pbar b{font-size:18px!important}', '.tb td .v{font-size:14px!important}', '.stat > .stat-v{font-size:28px!important}']) {
           const tag2 = await p.addStyleTag({ content: css }), r = await sizes(); await tag2.evaluate(x => x.remove());
           if (!Object.keys(r.bad).length) missed.push(css);

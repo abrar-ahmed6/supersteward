@@ -4155,6 +4155,115 @@ class Costs(Folder):
         self.assertNotIn('startedFrom', self.costs()['rounds'][1])
         self.assertIs(self.rec(1)['startedGuessed'], False)
 
+    # --- agents run by workflows, and advisor calls (round 11)
+    def nest(self, rel, *lines):
+        path = os.path.join(self.dir, 'subagents', *rel.split('/'))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(''.join(json.dumps(x) + '\n' for x in lines))
+        return path
+
+    def read_folder(self):
+        return self.ok('cost', self.dir, 'transcript', '--file', os.path.join(self.dir, 'subagents'))
+
+    def test_r11_agents_run_by_workflows_are_read_at_any_depth_each_once(self):
+        """Workflow agents sit in subagents/workflows/<run>/agent-*.jsonl. Only agent-* is read below the folder (a
+        workflow's journal is not a conversation), and one agent found in two places is counted once, whole."""
+        one = said('s', 'm1', used(w5=100, out=10))
+        self.nest('agent-a1.jsonl', one)
+        self.nest('workflows/wf_1/agent-b2.jsonl', said('s', 'm2', used(w5=200, out=20)))
+        self.nest('workflows/wf_1/deeper/agent-c3.jsonl', said('s', 'm3', used(w5=300, out=30)))
+        self.nest('workflows/wf_1/journal.jsonl', said('s', 'm4', used(w5=5000, out=1)))
+        self.nest('workflows/wf_1/notes.jsonl', said('s', 'm5', used(w5=7000, out=1)))
+        self.nest('workflows/wf_2/agent-a1.jsonl', one, said('s', 'm6', used(w5=1000, out=0)))
+        self.read_folder()
+        self.assertEqual(sorted((a['id'], a['tokens']) for a in self.agents()), [('agent-a1', 1110), ('agent-b2', 220), ('agent-c3', 330)])
+        self.assertEqual((self.rec()['tokens'], self.rec()['tokensMissing'], self.rec()['partial']), (1660, 0, 0))
+
+    def test_r11_sync_reads_workflow_agents_without_being_asked(self):
+        with self.session(os.path.dirname(self.dir), main=[said(self.SID, 'm1', used(w5=1000, out=200))],
+                          helpers=[('workflows/wf_1/agent-w1', [said(self.SID, 'h1', used(w5=500, out=40), isSidechain=True)])]):
+            out = self.ok('sync', self.dir)
+        self.assertEqual(sorted((a['id'], a['tokens']) for a in self.agents()), [('agent-w1', 540), ('session-0123abcd', 1200)], out)
+
+    def test_r11_a_link_out_of_the_folder_is_not_followed_and_the_figure_is_at_least(self):
+        away = tempfile.mkdtemp(prefix='supersteward-away-')
+        self.addCleanup(shutil.rmtree, away, True)
+        with open(os.path.join(away, 'agent-z9.jsonl'), 'w') as f:
+            f.write(json.dumps(said('s', 'z', used(w5=9999))) + '\n')
+        self.nest('agent-a1.jsonl', said('s', 'm1', used(w5=100)))
+        os.symlink(away, os.path.join(self.dir, 'subagents', 'linkdir'))
+        os.symlink(os.path.join(away, 'agent-z9.jsonl'), os.path.join(self.dir, 'subagents', 'agent-z9.jsonl'))
+        out = self.read_folder()
+        self.assertEqual([(a['id'], a['tokens']) for a in self.agents()], [('agent-a1', 100)], out)
+        self.assertIn('link', out)
+        self.assertGreater(self.rec()['partial'], 0)
+
+    def test_r11_a_folder_past_its_limit_stops_there_and_says_at_least(self):
+        for i in range(4):
+            self.nest(f'agent-a{i}.jsonl', said('s', f'm{i}', used(w5=100)))
+        with mock.patch.object(H, 'AGENT_FILES_MAX', 2):
+            out = self.read_folder()
+        self.assertEqual(len(self.agents()), 2, out)
+        self.assertIn('at least', out)
+        self.assertGreater(self.rec()['partial'], 0)
+        self.read_folder()                                # all of it read: no longer at least
+        self.assertEqual((len(self.agents()), self.rec()['partial']), (4, 0))
+
+    @unittest.skipIf(not hasattr(os, 'geteuid') or os.geteuid() == 0, 'file permissions do not stop root')
+    def test_r11_a_file_that_cannot_be_read_is_an_agent_without_a_figure_not_a_crash(self):
+        self.nest('agent-a1.jsonl', said('s', 'm1', used(w5=100)))
+        shut = self.nest('workflows/wf_1/agent-b2.jsonl', said('s', 'm2', used(w5=200)))
+        folder = os.path.dirname(self.nest('workflows/wf_2/agent-c3.jsonl', said('s', 'm3', used(w5=300))))
+        os.chmod(shut, 0)
+        os.chmod(folder, 0)
+        self.addCleanup(lambda: os.path.isdir(folder) and os.chmod(folder, 0o700))
+        out = self.read_folder()
+        self.assertIn('cannot read', out)
+        rec = self.rec()
+        self.assertEqual((rec['tokens'], rec['tokensMissing']), (100, 1), out)
+        self.assertGreater(rec['partial'], 0)
+        os.chmod(shut, 0o600)
+        os.chmod(folder, 0o700)
+        self.read_folder()
+        rec = self.rec()
+        self.assertEqual((rec['tokens'], rec['tokensMissing'], rec['partial']), (600, 0, 0))
+
+    def advised(self, *extra, **over):
+        advice = {'type': 'advisor_message', 'model': 'claude-opus-5-5', 'input_tokens': 10000, 'output_tokens': 2000,
+                  'cache_read_input_tokens': 0, 'cache_creation_input_tokens': 0,
+                  'cache_creation': {'ephemeral_5m_input_tokens': 0, 'ephemeral_1h_input_tokens': 0}, **over}
+        return used(inp=100, w5=1000, out=500, iterations=[{'type': 'message', 'input_tokens': 100, 'output_tokens': 500}, advice, *extra])
+
+    def test_r11_advisor_calls_are_counted_once_each_under_their_own_model(self):
+        """usage.iterations[] entries of type advisor_message are billed at the advisor model's price and are not in the
+        top-level usage. The message is written once a block, so each counts once (message id and index)."""
+        line = said('s', 'm1', self.advised(), model='claude-sonnet-5-5', effort='high')
+        self.ok('cost', self.dir, 'transcript', '--file', self.transcript('agent-a1', line, line))
+        a, = self.agents()
+        u = a['usage']
+        self.assertEqual((u['calls'], u['input'], u['output'], u['write5m'], a['tokens']), (1, 10100, 2500, 1000, 13600))
+        self.assertEqual((a['model'], a['models'], a['efforts'], a['effortUnknown']),
+                         ('Sonnet 5.5', {'Opus 5.5': 1, 'Sonnet 5.5': 1}, {'high': 1}, 0))
+        # Sonnet 5.5: 100 x $2 + 1000 x $2.50 + 500 x $10; Opus 5.5: 10000 x $4 + 2000 x $20; per million.
+        self.assertEqual(a['price']['usd'], round((200 + 2500 + 5000 + 40000 + 40000) / 1e6, 4))
+        self.assertEqual(a['price']['id'], ['claude-opus-5-5', 'claude-sonnet-5-5'])
+        self.assertEqual(a['cache']['misses'], 0, 'the advisor’s call is not a cache miss of the agent’s')
+        self.assertEqual(self.rec()['partial'], 0)
+
+    def test_r11_an_advisor_entry_with_odd_fields_says_at_least_and_never_crashes(self):
+        # What can be read of the entry still counts: it is the least that was used.
+        for i, (over, least) in enumerate((({'input_tokens': 'many'}, 3600), ({'model': None}, 1600), ({'output_tokens': -1}, 11600),
+                                           ({'cache_read_input_tokens': 1.5}, 13600))):
+            with self.subTest(over=over):
+                line = said('s', f'm{i}', self.advised(None, 7, {'type': 'advisor_message'}, **over), model='claude-sonnet-5-5')
+                out = self.ok('cost', self.dir, 'transcript', '--file', self.transcript('agent-a1', line))
+                a, = self.agents()
+                self.assertEqual(a['tokens'], least, out)
+                self.assertIs(a['short'], True)
+                self.assertEqual(self.rec()['partial'], 1)
+                self.assertIn('at least', self.ok('cost', self.dir, 'show'))
+
     # --- tokens logged without being asked: build and sync read the session's own transcript
     SID = '0123abcd-1111-2222-3333-444455556666'
 
@@ -4166,6 +4275,7 @@ class Costs(Folder):
         proj = os.path.join(home, 'projects', '-some-project')
         os.makedirs(os.path.join(proj, self.SID, 'subagents'))
         def write(path, lines):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, 'w', encoding='utf-8') as f:
                 f.write(''.join(json.dumps({**x, 'cwd': cwd}) + '\n' for x in lines))
         write(os.path.join(proj, self.SID + '.jsonl'), main)
