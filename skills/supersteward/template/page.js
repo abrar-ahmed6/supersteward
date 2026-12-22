@@ -4201,7 +4201,7 @@
   const partsOf = o => { if (!o || typeof o !== 'object') return null; const v = PARTS.map(([k]) => fig(o[k])); return v.some(x => x === null) ? null : v; };
   const sumOf = xs => xs.reduce((n, x) => n + x, 0);
   // A price that rounds to nothing for tokens there were is under a cent, never $0.00.
-  const priceOf = (v, tokens) => (v > 0 && v < .005 || v === 0 && tokens > 0 ? 'Under $0.01' : money(v));
+  const priceOf = (v, tokens) => (v > 0 && v < .005 || v === 0 && tokens > 0 ? 'Under 1¢' : money(v));
   const pctOf = (v, all) => { const q = v / all * 100; return q > 0 && q < 1 ? 'under 1%' : Math.round(q) + '%'; };
   // One bar over its own whole: every part as wide as its share, thinking as a hatched foot inside the output. A share is printed where it fits (a narrower one only on a
   // wider screen); the rest are read in the table.

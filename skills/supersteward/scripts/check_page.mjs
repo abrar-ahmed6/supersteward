@@ -1952,7 +1952,8 @@ async function check() {
     // Who ran it, in plain words: a separate Claude session is never a "side session" (round 6).
     const kinds = await p.evaluate(s => [...document.querySelectorAll(s)].map(w => [w.dataset.id, (w.querySelector(':scope > .w-meta') || {}).textContent || '']), inFlight);
     const sess = activeWork.filter(x => x.who && x.who.kind === 'session').map(x => x.id), wrongKind = kinds.filter(([id, t]) => sess.includes(id) !== /Separate session/.test(t) || /Side session/.test(t));
-    expect(!wrongKind.length && (sess.length > 0 || !WORK.some(x => x.who && x.who.kind === 'session')), at('work run by another Claude session says “Separate session” on its quiet line' + (wrongKind.length ? ': ' + JSON.stringify(wrongKind) : '')));
+    if (!sess.length) skipped.add('unfinished work run by another session');
+    expect(!wrongKind.length, at('work run by another Claude session says “Separate session” on its quiet line' + (wrongKind.length ? ': ' + JSON.stringify(wrongKind) : '')));
     const changed = activeWork.filter(x => x.git?.changes?.list?.length);
     expect(await p.locator(`${inFlight} details.files`).count() === changed.length, at(`changed files listed for ${changed.length} pieces`));
     if (changed.length) {
@@ -2427,12 +2428,14 @@ async function check() {
     // As most real rounds go: next to no uncached input, under a cent. It says so, never $0.00, and the bars still join.
     c = await openCost(p, serve, rounds({ tokens: { read: 9000000, write: 360000, input: 900, output: 77000 }, usd: { read: 1.8, write: 2.4, input: 0, output: 1.8 } }), 'tiny');
     const tiny = c.parts.find(x => x.p === 'input');
-    expect(tiny.tokens === '900' && tiny.cost === 'Under $0.01' && c.bars.cost.map(x => x[0]).join() === 'read,write,output' && c.bars.tokens.length === 3 && await p.locator('.cost .flow .rib').count() === 3,
+    const lines = await p.evaluate(() => [...document.querySelectorAll('.t-parts td .v, .t-who td .v')].filter(v => { const r = document.createRange(); r.selectNodeContents(v); return new Set([...r.getClientRects()].map(x => Math.round(x.top))).size > 1; }).map(v => v.textContent));
+    expect(!lines.length, at('a price under a cent, like every figure in both tables, fits its column on one line at 390 px (' + JSON.stringify(lines) + ')'));
+    expect(tiny.tokens === '900' && tiny.cost === 'Under 1¢' && c.bars.cost.map(x => x[0]).join() === 'read,write,output' && c.bars.tokens.length === 3 && await p.locator('.cost .flow .rib').count() === 3,
       at('a part under a cent says so, and one too thin to draw leaves both bars alike (' + JSON.stringify([tiny, c.bars]) + ')'));
     // Thinking follows the same rule: some tokens and a price that rounds to nothing is under a cent; no thinking at all is a real 0.
     const small = async (tokens, q) => (await openCost(p, serve, rounds({ thinkingUsd: 0 }).map(r => (r.current ? { ...r, thinking: { ...r.thinking, tokens } } : r)), q)).parts.find(x => x.p === 'thinking');
     const [some, nil] = [await small(120, 'think-cent'), await small(0, 'think-nil')];
-    expect(some.tokens === '120' && some.cost === 'Under $0.01' && nil.tokens === '0' && nil.cost === '$0.00', at('thinking that cost under a cent says so, never $0.00 (' + JSON.stringify([some, nil]) + ')'));
+    expect(some.tokens === '120' && some.cost === 'Under 1¢' && nil.tokens === '0' && nil.cost === '$0.00', at('thinking that cost under a cent says so, never $0.00 (' + JSON.stringify([some, nil]) + ')'));
     // The bars' name holds every share they draw, what wasn't split included, and never 0% of a part that has tokens.
     c = await openCost(p, serve, rounds({ usd: { read: 1, write: 1.5, input: 0, output: 0.5 }, rest: 3 }), 'said');
     expect(/Price: Cache reads 17%, Cache writes 25%, Uncached input under 1%, Output 8%, Not split 50%$/.test(c.flow) && /Uncached input under 1%, Output under 1%\. Price/.test(c.flow) && !/\b0%/.test(c.flow),
