@@ -3773,13 +3773,36 @@ class Costs(Folder):
         self.assertEqual((s['who'][0]['efforts'], s['who'][0]['models'], s['who'][0]['parts']), (['max'], ['Opus 5.5'], None))
         self.ok('cost', self.dir, 'show')
 
-    def test_r11_only_the_newest_round_lists_its_agents_and_a_long_list_is_cut_with_its_count(self):
+    def test_r12_every_round_lists_its_agents_and_a_long_list_is_cut_with_its_count(self):
         many = [{'id': f'agent-{i:03d}', 'name': f'n{i}', 'tokens': i, 'minutes': 1} for i in range(55)]
         with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
-            json.dump({'rounds': [{'round': 'r0', 'title': 'Round 0', 'agents': many[:2]}, {'round': 'r1', 'title': 'Round 1', 'agents': many}]}, f)
+            json.dump({'rounds': [{'round': 'r0', 'title': 'Round 0', 'agents': many[:20]}, {'round': 'r1', 'title': 'Round 1', 'agents': many}]}, f)
         old, new = self.rec(0), self.rec(1)
-        self.assertEqual((old['spent'], old['agentCount'], new['agentCount']), (None, 2, 55))
+        self.assertEqual((len(old['spent']['who']), old['spent']['more'], old['agentCount'], new['agentCount']), (8, 12, 20, 55))
         self.assertEqual((len(new['spent']['who']), new['spent']['more']), (40, 15))
+
+    def test_r13_a_record_near_the_dbs_limit_drops_the_oldest_rounds_agents_first_and_no_figure(self):
+        agents = lambda r: [{'id': f'agent-{r}-{i}', 'name': 'x', 'tokens': 10 + i, 'minutes': 1, 'model': 'Opus 5.5'} for i in range(20)]
+        costs = {'rounds': [{'round': f'r{r}', 'title': f'Round {r}', 'agents': agents(r)} for r in range(25)] + [{'round': 'r1', 'title': 'Round 1', 'agents': agents(99)}]}
+        costs['rounds'] = [x for i, x in enumerate(costs['rounds']) if x['round'] != 'r1' or i == 25]
+        with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+            json.dump(costs, f)
+        self.rec()
+        path = os.path.join(self.dir, 'out', 'progress.json')
+        with open(path, encoding='utf-8') as f:
+            small = json.load(f)
+        self.assertTrue(all(len(r['spent']['who']) == 8 for r in small['rounds'][:-1]), 'with room, every round lists its agents')
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': f'w{i}', 'title': f'Piece {i}', 'status': 'done', 'updated': '2026-12-01T10:00Z', 'summary': 'word ' * 640} for i in range(50)]}, f)
+        self.rec()
+        with open(path, encoding='utf-8') as f:
+            full = json.load(f)
+        listed = [len(r['spent']['who']) for r in full['rounds']]
+        self.assertEqual(listed[0], 0)
+        self.assertEqual(listed, sorted(listed), 'the oldest go first')
+        self.assertEqual(listed[-1], 20)
+        self.assertEqual([r['spent']['more'] + len(r['spent']['who']) for r in full['rounds']], [20] * 25)
+        self.assertEqual([r['spent']['agents'] for r in full['rounds']], [20] * 25)
 
     def test_r11_the_example_shows_the_full_view(self):
         with open(os.path.join(SKILL, 'example', 'costs.json'), encoding='utf-8') as f:

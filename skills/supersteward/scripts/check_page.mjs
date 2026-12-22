@@ -61,6 +61,10 @@ const argv = process.argv.slice(2);
 const opt = (name, d) => { const i = argv.indexOf(name); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
 const positional = argv.filter((a, i) => !a.startsWith('--') && !['--out', '--port', '--only', '--browser', '--group'].includes(argv[i - 1]));
 const ONLY = opt('--only', '').split(',').filter(Boolean);       // while working on the page: only these passes and flows
+let flowNow = '';                       // the pass or flow under way
+// Flows that keep their whole waits: they move the page's clock, or count on what the page has not yet read or heard.
+const OWN_CLOCK = new Set(['x-retime', 'v-cache', 'p2-late-signout', 'r4-oldpage']);
+const held = {};                        // what waits were still held by, with WAITS=1: a wait worth making shorter
 const ENGINE = opt('--browser', 'chromium');     // chromium, or webkit for Safari's engine
 if (!['chromium', 'webkit'].includes(ENGINE)) { console.log('--browser takes chromium or webkit'); process.exit(2); }
 if (!positional.length) { console.log('usage: node check_page.mjs <review-dir> [--out <dir>] [--only a,b | --group i/n] | --serve [--port N]'); process.exit(2); }
@@ -569,6 +573,67 @@ function measure({ tab, scale, radii, phone }) {
   return out;
 }
 
+// The checks wait a fixed time for the page to finish something. Most of that time nothing is left to happen, so a wait
+// ends early once no open page has anything due before it would have ended: no timer, frame, animation, film (one that
+// loops never ends, so it isn't waited for), picture,
+// font, scroll or redraw under way, and every repeating timer (another tab's saves are read on one) has run once more
+// since. The page is then as it would be at the end. Under a test's own clock, or with --full-waits, it takes its whole
+// time; so does p.sleep(ms), for a check that is about time itself.
+function watchWork() {
+  if (window.__due) return;
+  const now = Date.now.bind(Date);     // the real clock, whatever clock the stand-in gives the page
+  const T = new Map(), I = new Map(), F = new Set(), st = window.setTimeout, ct = window.clearTimeout, si = window.setInterval, ci = window.clearInterval;
+  const raf = window.requestAnimationFrame, caf = window.cancelAnimationFrame;
+  let last = now();
+  const mine = window.setTimeout = function (fn, ms, ...a) { const id = st.call(window, function () { T.delete(id); last = now(); return typeof fn === 'function' ? fn.apply(window, a) : (0, eval)(fn); }, ms); T.set(id, now() + (+ms || 0)); return id; };
+  window.setInterval = function (fn, ms, ...a) { const id = si.call(window, function () { I.set(id, now()); return fn.apply(window, a); }, ms); I.set(id, 0); return id; };
+  window.clearTimeout = id => { T.delete(id); I.delete(id); ct.call(window, id); };
+  window.clearInterval = id => { T.delete(id); I.delete(id); ci.call(window, id); };
+  window.requestAnimationFrame = fn => { const id = raf.call(window, t => { F.delete(id); last = now(); fn(t); }); F.add(id); return id; };
+  window.cancelAnimationFrame = id => { F.delete(id); caf.call(window, id); };
+  const touched = () => { last = now(); };
+  addEventListener('scroll', touched, { capture: true, passive: true });
+  new MutationObserver(touched).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  // until: when the wait would have ended; since: when any page was last seen busy. Says what is still to come, or ''.
+  window.__due = (until, since) => {
+    if (window.setTimeout !== mine) return 'its own clock';
+    if (document.readyState !== 'complete' || (document.fonts && document.fonts.status !== 'loaded')) return 'loading';
+    if ([...T.values()].some(at => at <= until)) return 'a timer';
+    if (F.size) return 'a frame';
+    if (now() - last < 90) return 'a change';
+    if (document.getAnimations().some(a => { if (a.playState !== 'running' && !a.pending) return false; const e = a.effect && a.effect.getComputedTiming(); return !e || isFinite(e.endTime); })) return 'an animation';
+    if ([...document.querySelectorAll('video, audio')].some(v => v.seeking || (!v.paused && !v.ended && !v.loop))) return 'a film';
+    if ([...document.images].some(i => !i.complete && i.loading !== 'lazy')) return 'a picture';
+    if ([...I.values()].some(at => at <= since)) return 'a repeating timer';
+    return '';
+  };
+}
+async function shorterWaits(browser) {
+  const c = await browser.newContext(), Page = Object.getPrototypeOf(await c.newPage()), whole = Page.waitForTimeout;
+  await c.close();
+  Page.sleep = whole;
+  if (argv.includes('--full-waits')) return;
+  const make = browser.newContext;
+  // A flow with a clock of its own keeps its whole waits, and a page an earlier flow left open holds up no later one.
+  browser.newContext = async function (...a) { const ctx = await make.apply(this, a); ctx.flow = flowNow; if (!OWN_CLOCK.has(flowNow)) await ctx.addInitScript(watchWork); return ctx; };
+  Page.waitForTimeout = async function (ms) {
+    const until = Date.now() + ms, left = () => until - Date.now();
+    let since = Date.now(), calm = 0;
+    await whole.call(this, Math.min(ms, 60));
+    while (left() > 40) {
+      const pages = browser.contexts().filter(x => x.flow === flowNow || x === this.context()).flatMap(x => x.pages());
+      const asked = Promise.all(pages.map(x => x.evaluate(([u, s]) => (window.__due ? window.__due(u, s) : 'not watched'), [until, since]).catch(() => (x.isClosed() ? '' : 'moving'))));
+      const says = await Promise.race([asked, new Promise(r => setTimeout(() => r(null), left()))]);
+      if (!says) return;
+      const busy = says.filter(Boolean);
+      if (!busy.length) { if (++calm > 1) return; }
+      else { calm = 0; if (process.env.WAITS) for (const x of new Set(busy)) held[flowNow + ' ' + x] = (held[flowNow + ' ' + x] || 0) + 1; if (busy.some(x => x !== 'a repeating timer')) since = Date.now(); }
+      await whole.call(this, Math.max(0, Math.min(left(), 25)));
+    }
+    if (left() > 0) await whole.call(this, left());
+  };
+}
+
 async function check() {
   const pw = await loadPlaywright();
   const chromium = pw[ENGINE] || pw.default?.[ENGINE];
@@ -597,6 +662,8 @@ async function check() {
     await c.close();
     console.log('In Safari’s engine every Tab is pressed as Option-Tab, so links are reached as in other browsers.');
   }
+
+  await shorterWaits(browser);
 
   const cards = DATA.cards;
   const oneCard = cards.find(c => c.mode === 'one' && !c.choices.length && c.options.length >= 2 && c.options.every(o => o.type !== 'text'));
@@ -646,7 +713,7 @@ async function check() {
   const watchToasts = p => p.evaluate(() => { const t = document.getElementById('toast'), text = () => (t.firstChild ? t.firstChild.textContent : ''); window.__toastLog = []; let on = t.classList.contains('on') ? { at: performance.now(), msg: text() } : null;
     new MutationObserver(() => { const now = t.classList.contains('on'); if (now && !on) on = { at: performance.now(), msg: text() }; else if (!now && on) { window.__toastLog.push({ msg: on.msg, ms: Math.round(performance.now() - on.at) }); on = null; } }).observe(t, { attributes: true, attributeFilter: ['class'] }); });
   const toastLog = p => p.evaluate(() => window.__toastLog || []);
-  const toastGone = async (p, ms = 15000) => { for (let t = 0; t < ms; t += 250) { if ((await toastLog(p)).length) break; await p.waitForTimeout(250); } return (await toastLog(p))[0] || null; };
+  const toastGone = async (p, ms = 15000) => { for (let t = 0; t < ms; t += 250) { if ((await toastLog(p)).length) break; await p.sleep(250); } return (await toastLog(p))[0] || null; };
   const sendLabel = p => p.locator('#send > span').textContent();
   // The bar's message: its first sentence on a line of its own, the rest on the line under it (round 6).
   const barLines = p => p.evaluate(() => { const m = document.querySelector('#barmsg'), h = m && m.querySelector(':scope > .m1'), r = m && m.querySelector(':scope > .m2');
@@ -777,7 +844,7 @@ async function check() {
   const heldBack = new Set();                  // the opt-in flows a default run passed over, named at the end
   // How long each pass, flow and UX size took: from its start to the next one's.
   const starts = [];
-  const started = name => { starts.push([name, Date.now()]); return true; };
+  const started = name => { flowNow = name; starts.push([name, Date.now()]); return true; };
   const runFlow = name => {
     if (ONLY.length) return ONLY.includes(name) && started(name);
     if (OPT_IN.has(name)) { heldBack.add(name); return false; }
@@ -2117,6 +2184,40 @@ async function check() {
   // ----- trust (0.6): each flow on a page of its own, so each one's checks stand alone -----
   const withData = d => html.replace(/(<script type="application\/json" id="rv-data">)[\s\S]*?(<\/script>)/, (m, a, b) => a + JSON.stringify(d).replace(/</g, '\\u003c') + b);
   const flowsRun = [];
+  // The checks' own waits: one ends early only when nothing on any open page is still to happen before it would have ended.
+  if (runFlow('w-waits')) {
+    flowsRun.push('w-waits');
+    if (!argv.includes('--full-waits')) {
+    page = html.replace('<head>', '<head>' + stub('all', false, FRESH_SEED));
+    const ctx = await browser.newContext(), p = await ctx.newPage(), q = await ctx.newPage(), at = what => 'w-waits: ' + what;
+    await p.goto(base + '/#review'); await p.waitForTimeout(2500);
+    const timed = async (ms, fn) => { const t = Date.now(); if (fn) await p.evaluate(fn); await p.waitForTimeout(ms); return Date.now() - t; };
+    const idle = await timed(3000);
+    expect(idle < 1500, at(`a wait with nothing left to happen ends early (${idle} ms of 3000)`));
+    const timer = await timed(3000, () => { window.__x = 0; setTimeout(() => setTimeout(() => { window.__x = 1; }, 400), 600); });
+    expect(timer < 2500 && await p.evaluate(() => window.__x) === 1, at(`it stays for a timer that starts another (${timer} ms)`));
+    const later = await timed(900, () => { window.__x = 0; window.__t = setTimeout(() => { window.__x = 1; }, 5000); });
+    expect(later < 900 && await p.evaluate(() => { clearTimeout(window.__t); return window.__x; }) === 0, at(`a timer due after the wait doesn't hold it (${later} ms of 900)`));
+    const moving = await timed(3000, () => { document.body.animate([{ opacity: 1 }, { opacity: 0.5 }], { duration: 900 }).finished.then(() => { window.__x = 2; }); });
+    expect(moving >= 900 && moving < 2500 && await p.evaluate(() => window.__x) === 2, at(`it stays for an animation (${moving} ms)`));
+    await q.goto(base + '/#review'); await q.waitForTimeout(2500);
+    await q.evaluate(() => { window.__y = 0; setTimeout(() => { window.__y = 1; }, 1000); });
+    await p.waitForTimeout(3000);
+    expect(await q.evaluate(() => window.__y) === 1, at('it stays for another open page’s timer'));
+    await q.evaluate(() => { window.__n = 0; setInterval(() => { window.__n++; }, 700); });
+    await p.waitForTimeout(3000);
+    expect(await q.evaluate(() => window.__n) >= 1, at('it stays until a repeating timer has run once more'));
+    // A page whose clock runs a day ahead (the review, 23 Dec: its timers looked a day away, so waits ended before them).
+    await q.goto(base + '/?skew=864e5#review'); await q.waitForTimeout(2500);
+    await q.evaluate(() => { window.__y = 0; setTimeout(() => { window.__y = 1; }, 1000); });
+    await p.waitForTimeout(3000);
+    const ahead = await q.evaluate(() => [window.__y, Date.now()]), off = Math.round((ahead[1] - Date.now()) / 36e5);
+    expect(ahead[0] === 1 && off === 24, at(`it stays for a timer on a page whose clock runs ahead (${off} h; ran ${ahead[0]})`));
+    const real = Date.now(); await p.sleep(700);
+    expect(Date.now() - real >= 690, at('sleep always takes its whole time'));
+    await ctx.close();
+    }
+  }
   // ----- E3: an empty project (as supersteward.py init makes one), on every run, whatever the folder holds -----
   if (runFlow('e3-empty')) {
     flowsRun.push('e3-empty');
@@ -2271,7 +2372,7 @@ async function check() {
       who: [who('main', 1, 4, { models: ['Opus 5.5', 'Sonnet 5.5'], efforts: ['high', 'medium'], calls: 148, input: 7400000, output: 50000, minutes: null, session: true }), who('helper', 2, 1.5, { calls: 64, minutes: 52 }), who('helper', 1, 0.5)], ...more };
   };
   const costOf = p => p.evaluate(() => {
-    const s = document.querySelector('#view-work section[data-k="cost"]'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+    const whole = document.querySelector('#view-work section[data-k="cost"]'), s = whole && whole.querySelector('.rd[data-r]'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
     const row = k => {
       const r = s && s.querySelector(':is(.stat, .tile-c)[data-m="' + k + '"]'), sp = r && r.querySelector('svg.cols');
       return r ? { text: txt(r), value: txt(r.querySelector('.stat-v')), tone: r.querySelector('.stat-v')?.dataset.tone || '', spark: sp ? sp.getAttribute('aria-label') : '',
@@ -2279,9 +2380,9 @@ async function check() {
     };
     const cells = tr => Object.fromEntries([...tr.querySelectorAll('[data-c]')].map(td => { const q = td.cloneNode(true); q.querySelectorAll('.u').forEach(u => u.remove()); return [td.dataset.c, txt(q)]; }));
     const wide = b => [...(s ? s.querySelectorAll('.flow [data-b="' + b + '"] > [data-p]') : [])].map(x => [x.dataset.p, x.getBoundingClientRect().width]);
-    return { on: !!s, head: txt(s && s.querySelector('h2')), say: txt(s && s.querySelector('.say')), afterWork: !!s && !s.nextElementSibling?.matches('.group'),
+    return { on: !!whole, head: txt(whole && whole.querySelector('h2')), say: txt(s && s.querySelector('.say')), afterWork: !!whole && !whole.nextElementSibling?.matches('.group'), open: [...(whole ? whole.querySelectorAll('.rd > details') : [])].map(d => d.open),
       prep: row('prep'), usd: row('usd'), wait: row('wait'), tokens: row('tokens'), weekly: row('weekly'), list: row('list'), think: row('think'), cache: row('cache'), auto: row('auto'),
-      values: [...(s ? s.querySelectorAll('.stat-v') : [])].map(txt), rounds: [...(s ? s.querySelectorAll('.t-rounds tbody tr') : [])].map(cells),
+      values: [...(s ? s.querySelectorAll('.stat-v') : [])].map(txt), rounds: [...(whole ? whole.querySelectorAll('.rd > details > summary') : [])].map(cells),
       parts: [...(s ? s.querySelectorAll('.t-parts tbody tr') : [])].map(tr => ({ p: tr.dataset.p, ...cells(tr) })), who: [...(s ? s.querySelectorAll('.t-who tbody tr') : [])].map(tr => ({ ...cells(tr), folded: !!tr.closest('details') })),
       bars: { tokens: wide('tokens'), cost: wide('cost') }, flow: s?.querySelector('.flow')?.getAttribute('aria-label') || '', where: txt(s && s.querySelector('.where')), whoText: txt(s && s.querySelector('.whodid')) };
   });
@@ -2303,15 +2404,22 @@ async function check() {
     const rounds = [costRound(1), costRound(2, { tokens: null, tokensMissing: 1 }), costRound(3, { usageStart: 40, usageEnd: 30 }), costRound(4),
       costRound(5, { current: true, answered: null, usageEnd: null, tokens: 900000 })];
     let c = await openCost(p, serve, rounds, 'cost');
-    expect(c.on && c.head === 'Time and cost' && c.afterWork, at('Work has a Time and cost section after the work (' + JSON.stringify([c.on, c.head, c.afterWork]) + ')'));
+    expect(c.on && c.head === 'Rounds' && c.afterWork, at('Work has the rounds after the work (' + JSON.stringify([c.on, c.head, c.afterWork]) + ')'));
+    // The owner, round 12: a round's time and cost belong in its own section, never in one apart.
+    expect(c.open.join() === 'true,false,false,false,false' && !(await p.locator('.t-rounds, #view-work section[data-k="cost"] > .tiles').count()), at('each round is a section of its own, the newest open, with no table of rounds beside them (' + c.open.join() + ')'));
+    const third = await p.evaluate(async () => { const li = document.querySelector('.rd[data-r="r3"]'); li.querySelector('summary').click(); await new Promise(r => setTimeout(r, 400)); const t = k => (li.querySelector(':is(.stat,.tile-c)[data-m="' + k + '"]')?.textContent || '').replace(/\s+/g, ' ').trim(); return { open: li.querySelector('details').open, tokens: t('tokens'), list: t('list'), weekly: t('weekly') }; });
+    expect(third.open && /300k/.test(third.tokens) && /\$6\.00/.test(third.list) && /No figure/.test(third.weekly) && /The weekly limit reset during it/.test(third.weekly), at('an older round opens to its own figures, and says itself why one is missing (' + JSON.stringify(third) + ')'));
+    await p.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, rounds, totals: { ...(PROGRESS.totals || {}), rounds: 5 }, weekly: null, budgets: {}, updated: new Date(Date.now() + 2000).toISOString(), seq: (PROGRESS.seq || 0) + 2000 }); await p.waitForTimeout(600);
+    expect((await costOf(p)).open.join() === 'true,false,true,false,false', at('a round opened stays open when a newer record arrives'));
+    await p.reload(); await p.waitForTimeout(900);
+    expect((await costOf(p)).open.join() === 'true,false,false,false,false', at('the next visit starts with the newest round open again'));
     expect(!!c.tokens && c.tokens.value === '900k' && c.tokens.bars === 4 && c.tokens.now === 1 && /^The last 5 rounds, 1 without a figure/.test(c.tokens.spark),
       at('tokens: this round’s figure, and a column for each round that has one, none drawn for a round without (' + JSON.stringify(c.tokens) + ')'));
-    expect(!!c.weekly && c.weekly.value === 'Not yet' && /Round 3 has no figure: the weekly limit reset during it/.test(c.weekly.text),
-      at('the weekly limit: not yet for a round still going, and a reset round has no figure, with why (' + JSON.stringify(c.weekly) + ')'));
+    expect(!!c.weekly && c.weekly.value === 'Not yet' && !/Round \d/.test(c.weekly.text), at('the weekly limit: not yet for a round still going, and nothing about another round (' + JSON.stringify(c.weekly) + ')'));
     expect(!!c.prep && c.prep.value === '2h 24m' && !!c.list && c.list.value === '$10.00' && /not what you paid/.test(c.list.text), at('time to prepare and the list price, with what the list price is (' + JSON.stringify([c.prep, c.list]) + ')'));
     expect(!c.values.some(v => /^(0|0%|0m|\$0\.00)$/.test(v)), at('no missing figure shows as 0 (' + JSON.stringify(c.values) + ')'));
-    expect(c.rounds.length === 5 && /^Round 5\b/.test(c.rounds[0].name) && /^Round 1\b/.test(c.rounds[4].name) && c.rounds[3].tokens === 'Not recorded' && c.rounds[0].weekly === 'Not yet' && c.rounds[2].weekly === 'No figure' && c.rounds[4].list === '$2.00',
-      at('one row per round, newest first, in columns; a round without its tokens says so, never 0 (' + JSON.stringify(c.rounds) + ')'));
+    expect(c.rounds.length === 5 && /^Round 5\b/.test(c.rounds[0].name) && /^Round 1\b/.test(c.rounds[4].name) && c.rounds[3].tokens === 'Not recorded' && c.rounds[0].prep === '2h 24m' && c.rounds[4].list === '$2.00',
+      at('each round’s heading gives its time, tokens and price, newest first; one without its tokens says so, never 0 (' + JSON.stringify(c.rounds) + ')'));
     expect(/Round 5/.test(c.say) && c.say.length <= 110, at('a short line says how this round compares with the usual (' + c.say + ')'));
     expect(!(await sideways(p)), at('Time and cost fits at phone width'));
     await p.evaluate(() => document.querySelector('#view-work section[data-k="cost"]')?.scrollIntoView());
@@ -2385,6 +2493,11 @@ async function check() {
     const usd = c.parts.filter(x => x.p !== 'thinking').map(x => +x.cost.replace(/[^\d.]/g, ''));
     expect(c.parts.map(x => x.p).join() === 'read,write,input,output,thinking' && Math.abs(usd.reduce((a, b) => a + b, 0) - 6) < 0.001 && c.list.value === '$6.00' && c.parts[0].tokens === '9M',
       at('uncached input, cache writes, cache reads and output add up to the list price shown (' + JSON.stringify(c.parts) + ')'));
+    // The owner, round 12: every colour is named where the bars are, before them, and on a part wide enough to hold its name.
+    const key = await p.evaluate(() => { const w = document.querySelector('.cost .where'), k = w.querySelector('.hues'), f = w.querySelector('.flow'); return { names: k ? [...k.querySelectorAll('li')].map(li => li.querySelector('.sw')?.dataset.p + ':' + li.textContent.trim()).join() : '', first: !!k && k.getBoundingClientRect().bottom <= f.getBoundingClientRect().top + 1,
+      same: !!k && [...k.querySelectorAll('.sw:not([data-p=thinking])')].every(x => { const b = f.querySelector('.pbar [data-p="' + x.dataset.p + '"]'); return !b || getComputedStyle(b).backgroundColor === getComputedStyle(x).backgroundColor; }), named: [...f.querySelectorAll('.pbar b em')].filter(e => e.getClientRects().length).map(e => e.textContent.trim()) }; });
+    expect(key.names === 'read:Cache reads,write:Cache writes,input:Uncached input,output:Output,thinking:Thinking' && key.first && key.same && key.named.includes('Cache reads'), at('a key above the bars names every colour drawn, and a wide part carries its name (' + JSON.stringify(key) + ')'));
+    expect(/same colours/.test(c.whoText), at('the agents’ bars say their colours are the same (' + c.whoText.slice(0, 120) + ')'));
     expect(/Tokens/.test(c.flow) && /Cache reads 95%/.test(c.flow) && /Price/.test(c.flow) && /Cache reads 30%/.test(c.flow), at('the chart is a picture named with every share (' + c.flow + ')'));
     expect(c.who.length === 3 && c.who[0].name.startsWith('Main session') && /Opus 5\.5 and Sonnet 5\.5/.test(c.who[0].name) && /High and medium effort/.test(c.who[0].name) && c.who[0].calls === '148' && c.who[0].output === '50k' && c.who[0].cost === '$4.00',
       at('one row per agent, the main session first, with its models, efforts, calls, tokens and cost (' + JSON.stringify(c.who[0]) + ')'));
@@ -2489,7 +2602,7 @@ async function check() {
     // Some use couldn't be read (an advisor's entry, a folder that wouldn't open): at least, on the figures and the parts.
     c = await openCost(p, serve, rounds({}).map(r => (r.current ? { ...r, partial: 1 } : r)), 'partial');
     expect(/At least: some use couldn’t be read/.test(c.tokens.text) && /At least: some use couldn’t be read/.test(c.list.text) && /At least/.test(c.where) && /some use couldn’t be read/.test(c.where) && /made at least/.test(c.whoText)
-      && (await p.evaluate(() => [...document.querySelectorAll('.t-rounds tbody tr')].map(r => /At least: some use couldn’t be read/.test(r.textContent)).join())).replace(/(,false)+$/, '') === 'true',
+      && (await p.evaluate(() => [...document.querySelectorAll('.rd > details > summary')].map(r => /At least: some use couldn’t be read/.test(r.textContent)).join())).replace(/(,false)+$/, '') === 'true',
       at('a figure that holds less than was used says at least, everywhere it shows (' + JSON.stringify([c.tokens.text, c.where.slice(0, 80)]) + ')'));
     const named = await namesClaude(p);
     expect(!named.length, at('the parts and the agents name no assistant (' + JSON.stringify(named) + ')'));
@@ -2504,11 +2617,11 @@ async function check() {
   });
   // The auto mode server's row, as /status shows it: Enabled while the server's checks decide; Disabled once the
   // session falls back to its own classifier requests, billed as token usage. Nothing read, no row.
-  // Round by round is Time and cost's own Details: a piece of work whose id is "rounds" opening its Details leaves it
+  // The earlier rounds fold into the rounds' own Details: a piece of work whose id is "rounds" opening its Details leaves it
   // closed, and Work's Details left open don't make it start open.
   await flow('v-rounds-key', 'all', FRESH_SEED, async (p, at, serve) => {
     const work = n => [{ id: 'rounds', title: 'Piece rounds', status: 'working', updated: new Date(Date.now() - 60e3).toISOString(), who: { kind: 'main', name: 'main' }, summary: 'What it did ' + n, minutes: 12 }];
-    const rec = n => ({ ...PROGRESS, round: DATA.round.id, updated: new Date(Date.now() + n).toISOString(), seq: (PROGRESS.seq || 0) + n, rounds: [costRound(1), costRound(2, { current: true })], work: work(n), totals: { work: 1, rounds: 2 }, weekly: null, budgets: {} });
+    const rec = n => ({ ...PROGRESS, round: DATA.round.id, updated: new Date(Date.now() + n).toISOString(), seq: (PROGRESS.seq || 0) + n, rounds: Array.from({ length: 9 }, (_, i) => costRound(i + 1, i === 8 ? { current: true } : {})), work: work(n), totals: { work: 1, rounds: 9 }, weekly: null, budgets: {} });
     serve({ ...DATA, progress: rec(0) });
     await p.goto(base + '/?rk=1#work'); await p.waitForTimeout(900);
     const look = () => p.evaluate(() => { const r = document.querySelector('#view-work .w[data-id="rounds"] > details.more'), c = document.querySelector('#view-work section[data-k="cost"] details.more'); return { row: r ? r.open : null, rounds: c ? c.open : null }; });
@@ -2519,7 +2632,19 @@ async function check() {
     await p.reload(); await p.waitForTimeout(1200);
     const g2 = await look();
     expect(g0.row === false && g0.rounds === false && g1.row === true && g1.rounds === false && g2.row === true && g2.rounds === false,
-      at('opening a piece’s Details, its id "rounds", leaves Round by round closed on a redraw and on the next visit (' + JSON.stringify({ before: g0, redrawn: g1, reloaded: g2 }) + ')'));
+      at('opening a piece’s Details, its id "rounds", leaves the earlier rounds folded on a redraw and on the next visit (' + JSON.stringify({ before: g0, redrawn: g1, reloaded: g2 }) + ')'));
+    // A new round arrives while one is being read: that one stays open, and the keyboard stays on the round it was on.
+    const five = n => ({ ...rec(n), rounds: Array.from({ length: n > 5000 ? 6 : 5 }, (_, i) => costRound(i + 1, i === (n > 5000 ? 5 : 4) ? { current: true } : i === 3 ? { started: null, published: null, answered: null, tokens: null, listUsd: null, usageStart: null, usageEnd: null, asked: null, pieces: null, spent: null } : {})), totals: { work: 1, rounds: 5 } });
+    serve({ ...DATA, progress: five(0) });
+    await p.goto(base + '/?rk=2#work'); await p.waitForTimeout(900);
+    await p.evaluate(() => { document.querySelector('.rd[data-r="r5"]').scrollIntoView(); document.querySelector('.rd[data-r="r2"] > details > summary').focus({ preventScroll: true }); });
+    const seen = () => p.evaluate(() => ({ open: [...document.querySelectorAll('.rd > details[open]')].map(d => d.parentElement.dataset.r), focus: document.activeElement.closest('.rd')?.dataset.r || '' }));
+    const h0 = await seen();
+    await p.evaluate(r => window.__write('progress', 'now', r), five(9000)); await p.waitForTimeout(700);
+    const h1 = await seen();
+    expect(h0.open.join() === 'r5' && h0.focus === 'r2' && h1.open.join() === 'r6,r5' && h1.focus === 'r2', at('when a new round arrives, the one on screen stays open and the keyboard stays on its round (' + JSON.stringify([h0, h1]) + ')'));
+    const none = await p.evaluate(() => { const d = document.querySelector('.rd[data-r="r4"] > details'); d.querySelector('summary').click(); return d.querySelector('.say').textContent; });
+    expect(!/yet/.test(none) && /no figures recorded/.test(none), at('a finished round with no figures says none were recorded, not that they are to come (' + none + ')'));
   });
   await flow('v-automode', 'all', FRESH_SEED, async (p, at, serve) => {
     const at0 = new Date(Date.now() - 3600e3).toISOString();
@@ -4580,7 +4705,7 @@ async function check() {
     await P.waitForTimeout(Math.max(0, 11500 - (Date.now() - t0)));
     const r1 = await copy();
     expect(/haven’t loaded yet/.test(r1.bar) && unread(r1), at('after the first read gives up, the hand-off still says the answers weren’t read (' + JSON.stringify({ bar: r1.bar, toast: r1.toast, card: r1.B[noteCardForSeed.id] || null }) + ')'));
-    for (let i = 0; i < 40 && /haven’t loaded yet|Loading your saved answers/.test(await barText(P)); i++) await P.waitForTimeout(1000);
+    for (let i = 0; i < 40 && /haven’t loaded yet|Loading your saved answers/.test(await barText(P)); i++) await P.sleep(1000);
     const r2 = await copy(), nb = (r2.B[noteCardForSeed.id] || []).join('\n');
     expect(nb.includes('Saved on an earlier visit') && !/not read/.test(r2.text), at('once the answers load, the hand-off carries them (' + JSON.stringify({ bar: r2.bar, toast: r2.toast, card: r2.B[noteCardForSeed.id] || null }) + ')'));
   }); else skipped.add('a note card with a saved answer for the hand-off before load');
@@ -5277,7 +5402,7 @@ async function check() {
       if (tab !== 'review') { await S.evaluate(h => { location.hash = '#' + h; }, tab); await S.waitForTimeout(500); }
       await S.evaluate(() => document.querySelectorAll('#view-work details, #view-review details').forEach(d => { d.open = true; })); await S.waitForTimeout(150);
       const n = await S.evaluate(`(${shown})().length`);
-      for (let i = 0; i < n; i++) { const b = S.locator('.tm >> visible=true').nth(i); if (!/GMT/.test(await b.textContent())) { await b.tap({ timeout: 3000 }); await S.waitForTimeout(120); } }     // the header's, open already, is left open
+      for (let i = 0; i < n; i++) { const b = S.locator('.tm >> visible=true').nth(i); if (!/GMT/.test(await b.textContent())) { await b.tap({ timeout: 3000 }); await S.sleep(120); } }     // the header's, open already, is left open
       const m = await S.evaluate(`(() => { const W = innerWidth, tms = (${shown})();
         return { n: tms.length, exact: tms.filter(b => /GMT\\+5:30/.test(b.textContent)).length, scroll: document.documentElement.scrollWidth, W,
           out: tms.filter(b => { const r = b.getBoundingClientRect(); return r.left < -0.5 || r.right > W + 0.5; }).map(b => b.textContent.trim()),
@@ -8462,7 +8587,7 @@ async function check() {
   });
   // Work's words, easy to scan (the owner: "big blocks of mashed up text"): a run-on Summary or Where it stands shows its
   // first sentence as a lead and the rest as rows, one sentence (or clause) to a row; words written as lines or a list
-  // keep their own; a short one stays a paragraph. Each block runs three lines at most at 1280 px, on a 62ch measure.
+  // keep their own; a short one stays a paragraph. Each block runs three lines at most at 1280 px, the whole width of the column.
   if (runFlow('r10-work')) {
     flowsRun.push('r10-work');
     const at = what => 'r10-work: ' + what;
@@ -8492,7 +8617,7 @@ async function check() {
         const bad = want.map(([label, id, n]) => { const x = r.find(y => y.id === id && y.label === label); return !x ? id + ' ' + label + ': not shown' : !x.lead || x.rows !== n - 1 ? id + ' ' + label + ': lead ' + x.lead + ', ' + x.rows + ' rows (want ' + (n - 1) + ')' : ''; }).filter(Boolean);
         const flat = r.filter(x => !want.some(([l, id]) => id === x.id && l === x.label) && x.rows > 0);
         expect(want.length > 0 && !bad.length && !flat.length, at(tag + `: a run-on Summary or Where it stands is a lead and a row for each sentence after it; the others stay as written (${want.length} run-on, ${r.length} in all)` + (bad.length ? ': ' + bad.join('; ') : '') + (flat.length ? '; split though short: ' + flat.map(x => x.id + ' ' + x.label).join(', ') : '')));
-        if (width === 1280) expect(r.length > 0 && r.every(x => x.blocks.every(n => n <= 3) && x.measure <= 64), at(tag + ': each block of those words runs three lines at most, on a measure of about 62 characters (' + r.map(x => x.id + ' ' + x.label + ' ' + x.blocks.join('/') + ' @' + x.measure).join(', ') + ')'));
+        if (width === 1280) expect(r.length > 0 && r.every(x => x.blocks.every(n => n <= 3) && x.measure > 70), at(tag + ': each block of those words runs three lines at most, over the full column (' + r.map(x => x.id + ' ' + x.label + ' ' + x.blocks.join('/') + ' @' + x.measure).join(', ') + ')'));
         await p.locator('#view-work').screenshot({ path: join(out, `r10-work-${width}-${colorScheme}.png`) }).catch(() => {});
         const first = p.locator('#view-work .w:not([data-folded])').filter({ has: p.locator('.w-pts') }).first();
         if (await first.count()) await first.screenshot({ path: join(out, `r10-work-row-${width}-${colorScheme}.png`) }).catch(() => {});
@@ -9579,16 +9704,16 @@ async function check() {
             const fs = getComputedStyle(el).fontSize;
             // A task title is 15; the New or Updated word beside it is a scanned word, 13 (0.7's marks in 0.6's scale).
             // The three large figures and nothing else: the number and its cents 28, its unit 18; one with no figure is words, 13.
-            const big = el.closest('.cost > .tiles .tc-f .stat-v:not([data-none])');
-            const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.matches('.cost > .say') ? '14px' : el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
+            const big = el.closest('.cost .tiles .tc-f .stat-v:not([data-none])');
+            const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.matches('.cost .say') ? '14px' : el.matches('.rd-n') ? '15px' : el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
             if (fs !== want) out.bad[name(el)] = fs + ' (want ' + want + ')';
           }
-          return { ...out, big: document.querySelectorAll('.cost > .tiles .tc-f .stat-v:not([data-none])').length };
+          return { ...out, big: document.querySelectorAll('.cost .tiles .tc-f .stat-v:not([data-none])').length };
         });
         const ty = await sizes();
-        expect(ty.n > 20 && !Object.keys(ty.bad).length, at(`${tag}: Work's words are 15 (task titles), 14 (Summary, Where it stands, Next, Time and cost’s lead) or 13 (the rest, Time and cost’s headings included), and its ${ty.big} large figures 28 with units 18, nothing else (${ty.n} measured)` + (Object.keys(ty.bad).length ? ': ' + Object.entries(ty.bad).slice(0, 10).map(([k, v]) => k + ' ' + v).join(', ') : '')));
+        expect(ty.n > 20 && !Object.keys(ty.bad).length, at(`${tag}: Work's words are 15 (task and round titles), 14 (Summary, Where it stands, Next, Time and cost’s lead) or 13 (the rest, Time and cost’s headings included), and its ${ty.big} large figures 28 with units 18, nothing else (${ty.n} measured)` + (Object.keys(ty.bad).length ? ': ' + Object.entries(ty.bad).slice(0, 10).map(([k, v]) => k + ' ' + v).join(', ') : '')));
         // A sub-heading sits under the section's title (13): the same size, at 600, never above it.
-        const heads = await p.evaluate(() => [...document.querySelectorAll('.cost > section > h3, #view-work section[data-k="cost"] h2')].map(h => getComputedStyle(h).fontSize + ' ' + getComputedStyle(h).fontWeight));
+        const heads = await p.evaluate(() => [...document.querySelectorAll('.cost .rd-b > section > h3, #view-work section[data-k="cost"] h2')].map(h => getComputedStyle(h).fontSize + ' ' + getComputedStyle(h).fontWeight));
         expect(heads.length >= 3 && heads.every(h => h === '13px 600'), at(`${tag}: Time and cost’s title and its sub-headings are all 13 at 600 (${heads.join(', ')})`));
         // The exception is as narrow as it says: any other size in the section, the figures' own included, is caught.
         const missed = [];
@@ -9597,7 +9722,7 @@ async function check() {
           const tag2 = await p.addStyleTag({ content: css }), r = await sizes(); await tag2.evaluate(x => x.remove());
           if (!Object.keys(r.bad).length) missed.push(css);
         }
-        expect(ty.big === 3 && !missed.length, at(`${tag}: any other size in Time and cost still fails, its three figures' own included` + (missed.length ? ': not caught ' + missed.join(' ') : '')));
+        expect(ty.big >= 3 && !missed.length, at(`${tag}: any other size in Time and cost still fails, its three figures' own included` + (missed.length ? ': not caught ' + missed.join(' ') : '')));
         // A figure nobody recorded is words, not a figure: 13.
         await p.evaluate(() => document.querySelectorAll('.tc-f .stat-v').forEach(v => { v.dataset.was = v.innerHTML; v.dataset.none = ''; v.textContent = 'Not recorded'; }));
         const none = await sizes(); await p.evaluate(() => document.querySelectorAll('.tc-f .stat-v').forEach(v => { v.innerHTML = v.dataset.was; delete v.dataset.none; delete v.dataset.was; }));
@@ -9709,6 +9834,7 @@ async function check() {
   await browser.close(); server.close();
   const took = starts.map(([name, at], i) => [name, Math.round(((starts[i + 1] || [0, Date.now()])[1] - at) / 1000)]).sort((a, b) => b[1] - a[1]);
   writeFileSync(join(out, 'times.json'), JSON.stringify(took));
+  if (process.env.WAITS) console.log('Waits held by: ' + Object.entries(held).sort((a, b) => b[1] - a[1]).slice(0, 40).map(([k, n]) => k + ' ' + n).join(', '));
   if (took.length > 1) console.log('Longest: ' + took.slice(0, 10).map(([name, s]) => `${name} ${s} s`).join(', '));
   if (process.env.VERBOSE) console.log('Passed:\n' + passed.map(x => '  + ' + x).join('\n'));
   if (skipped.size) console.log('Not checked (this round has no ' + [...skipped].map(x => x.replace(/^an? /, '')).join(', no ') + ')');
