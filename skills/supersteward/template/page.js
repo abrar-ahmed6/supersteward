@@ -4116,6 +4116,7 @@
   // Each round's measures: null where nothing was recorded, which is never 0. More of any is worse, except waiting on
   // the reviewer (theirs to spend) and the list price (a way to compare, never money): shown, never marked. A figure that
   // can't be true is none, and its why is said: times out of order, or a weekly reading that went down.
+  const SHORT = 'At least: some use couldn’t be read';
   const roundMeasures = b => {
     const span = (t0, t1) => (t1 >= t0 ? (t1 - t0) / 60000 : null);
     const prep = r => { const s0 = when(r.started), p1 = when(r.published); return s0 && p1 ? span(s0, p1) : s0 && r.current && !p1 ? span(s0, Date.now()) : null; };
@@ -4124,13 +4125,15 @@
     const before = (a, z, why) => r => { const t0 = when(r[a]), t1 = when(r[z]); return t0 && t1 && t1 < t0 ? why : ''; };
     // Some agents' figures weren't recorded: the sum is at least that much, and says how many are missing.
     const least = (n, what) => (num(n) > 0 ? 'At least: ' + plural(n, 'agent') + ' ' + what : '');
+    // An agent read only in part, or transcripts that couldn't be read: at least too.
+    const short = r => (num(r.partial) > 0 ? SHORT : '');
     return [
       { key: 'prep', name: 'Time to prepare', icon: 'clock', f: prep, why: before('started', 'published', 'it shows as published before it started'), fmt: fmtMin, budget: (b.roundHours || 0) * 60, guess: r => r.startedGuessed === true, note: r => (r.startedGuessed === true ? 'Counted from when the last answers came in' : r.current && !when(r.published) ? 'So far' : ''), done: r => !!when(r.published), more: 'took longer to prepare', less: 'was quicker to prepare' },
       { key: 'wait', name: 'Waiting on you', icon: 'user', f: wait, why: before('published', 'answered', 'it shows as answered before it was published'), fmt: fmtMin, budget: 0, unmarked: true, note: r => (r.current && when(r.published) && !when(r.answered) ? 'Still waiting' : ''), done: r => !!when(r.answered) },
-      { key: 'tokens', name: 'Tokens', icon: 'coins', f: r => fig(r.tokens), fmt: fmtTok, budget: b.roundTokens || 0, note: r => { const c = r.cache && typeof r.cache === 'object' ? fig(r.cache.read) : null; return [c ? fmtTok(c) + ' more read from the cache' : '', least(r.tokensMissing, 'not recorded')].filter(Boolean).join(' · '); }, done: r => !r.current, more: 'used more tokens', less: 'used fewer tokens' },
+      { key: 'tokens', name: 'Tokens', icon: 'coins', f: r => fig(r.tokens), fmt: fmtTok, budget: b.roundTokens || 0, note: r => { const c = r.cache && typeof r.cache === 'object' ? fig(r.cache.read) : null; return [c ? fmtTok(c) + ' more read from the cache' : '', least(r.tokensMissing, 'not recorded'), short(r)].filter(Boolean).join(' · '); }, done: r => !r.current, more: 'used more tokens', less: 'used fewer tokens' },
       { key: 'weekly', name: 'Weekly limit used', icon: 'gauge', f: pts, why: r => (share(r.usageStart) !== null && share(r.usageEnd) !== null && r.usageEnd < r.usageStart ? 'the weekly limit reset during it' : ''), fmt: v => Math.round(v * 10) / 10 + '%', budget: b.roundPoints || 0, note: () => '', done: r => share(r.usageEnd) !== null, more: 'used more of the weekly limit', less: 'used less of the weekly limit' },
       { key: 'usd', name: 'Money', icon: 'dollar', f: r => fig(r.usd), fmt: money, budget: b.roundUsd || 0, note: () => '', done: r => !r.current, more: 'cost more', less: 'cost less' },
-      { key: 'list', name: 'At list price', icon: 'dollar', f: r => fig(r.listUsd), fmt: money, budget: 0, unmarked: true, about: 'On the API; not what you paid', note: r => least(r.listMissing, 'not priced'), done: r => !r.current },
+      { key: 'list', name: 'At list price', icon: 'dollar', f: r => fig(r.listUsd), fmt: money, budget: 0, unmarked: true, about: 'On the API; not what you paid', note: r => [least(r.listMissing, 'not priced'), short(r)].filter(Boolean).join(' · '), done: r => !r.current },
       // Thinking (from the same transcripts), beside the cost: shown, never marked; more of it isn't worse in itself.
       { key: 'think', name: 'Thinking', icon: 'sparkle', f: r => { const t = thinkOf(r); return t ? fig(t.tokens) : null; }, fmt: fmtTok, budget: 0, unmarked: true, about: 'Hidden reasoning, counted in the output tokens', note: thinkNote, done: r => !r.current },
       // The prompt cache (from the transcripts the costs read): its share is shown, never marked.
@@ -4164,7 +4167,7 @@
       : underWay ? name + ' is still going: nothing has moved far from usual so far.' : name + ': nothing moved far from usual.';
   };
   // The likely cause of a cache miss, read off its transcript (supersteward.py's cache_of).
-  const CACHE_CAUSE = { compacted: 'the conversation was compacted', model: 'the model changed', speed: 'fast mode was turned on or off', upgrade: 'Claude Code was updated', idle: 'it sat idle longer than the cache lasts' };
+  const CACHE_CAUSE = { compacted: 'the conversation was compacted', model: 'the model changed', speed: 'fast mode was turned on or off', upgrade: 'the app was updated', idle: 'it sat idle longer than the cache lasts' };
   const cacheWords = (R, now) => {
     const c = R.cache && typeof R.cache === 'object' ? R.cache : null; if (!c) return [];
     const n = num(c.misses) || 0, lm = c.lastMiss && typeof c.lastMiss === 'object' ? c.lastMiss : null, warm = when(c.warmUntil), out = [];
@@ -4176,7 +4179,7 @@
   // The Auto mode server row, as /status shows it: Enabled while the server's checks decide; Disabled once the session
   // makes its own classifier requests, billed as token usage.
   const AUTO = { enabled: ['Enabled', '', 'The server’s checks decide this session’s actions: no classifier requests of its own'],
-    disabled: ['Disabled', 'warn', 'Claude Code makes its own classifier requests, billed as token usage'], off: ['Off', '', 'The session isn’t in auto mode'] };
+    disabled: ['Disabled', 'warn', 'The session makes its own classifier requests, billed as token usage'], off: ['Off', '', 'The session isn’t in auto mode'] };
   const statRow = (key, icon, name, sub, value, tone, none) => '<li class="stat" data-m="' + key + '">' + ic(icon) + '<div class="stat-l"><b>' + esc(name) + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>'
     + '<span class="stat-v"' + (tone ? ' data-tone="' + tone + '"' : '') + (none ? ' data-none' : '') + '>' + esc(value) + '</span></li>';
   // A big figure: its unit and its cents step back, so the number is what is read first.
@@ -4194,9 +4197,11 @@
   const plainV = v => ({ html: '<span class="v" data-none>' + esc(v) + '</span>' });
   // Where a round went: its parts, in one order everywhere, the cheapest token first. Their colours pass the usual colour-blind
   // checks side by side (page.css), and never stand alone: a row beside the bars names each and gives its figures.
-  const PARTS = [['read', 'Cache reads', 'Read again on each call'], ['write', 'Cache writes', 'Kept for the next call'], ['input', 'Uncached input', 'Sent fresh'], ['output', 'Output', 'Everything Claude wrote']];
+  const PARTS = [['read', 'Cache reads', 'Read again on each call'], ['write', 'Cache writes', 'Kept for the next call'], ['input', 'Uncached input', 'Sent fresh'], ['output', 'Output', 'Everything written back']];
   const partsOf = o => { if (!o || typeof o !== 'object') return null; const v = PARTS.map(([k]) => fig(o[k])); return v.some(x => x === null) ? null : v; };
   const sumOf = xs => xs.reduce((n, x) => n + x, 0);
+  // A price that rounds to nothing for tokens there were is under a cent, never $0.00.
+  const priceOf = (v, tokens) => (v > 0 && v < .005 || v === 0 && tokens > 0 ? 'Under $0.01' : money(v));
   const pctOf = (v, all) => { const q = v / all * 100; return q > 0 && q < 1 ? 'under 1%' : Math.round(q) + '%'; };
   // One bar over its own whole: every part as wide as its share, thinking as a hatched foot inside the output. A share is printed where it fits (a narrower one only on a
   // wider screen); the rest are read in the table.
@@ -4214,24 +4219,25 @@
   };
   const whereHtml = R => {
     const S = R.spent && typeof R.spent === 'object' ? R.spent : null; if (!S) return '';
-    const T = partsOf(S.tokens), U = partsOf(S.usd), rest = fig(S.rest) || 0, unread = fig(S.unread) || 0, bare = fig(S.unpriced) || 0; if (!T && !U && !rest) return '';
-    const allT = T ? sumOf(T) : 0, allU = (U ? sumOf(U) : 0) + rest, th = thinkOf(R), tk = th ? fig(th.tokens) : null, tu = fig(S.thinkingUsd), cent = v => (v > 0 && v < .005 ? 'Under $0.01' : money(v));
+    const T = partsOf(S.tokens), U = partsOf(S.usd), rest = fig(S.rest) || 0, unread = fig(S.unread) || 0, bare = fig(S.unpriced) || 0, part = num(R.partial) > 0; if (!T && !U && !rest) return '';
+    const allT = T ? sumOf(T) : 0, allU = (U ? sumOf(U) : 0) + rest, th = thinkOf(R), tk = th ? fig(th.tokens) : null, tu = fig(S.thinkingUsd);
     // The two bars hold the same agents only when every one read has a price, by part.
     const same = !!T && !!U && allT > 0 && allU > 0 && !rest && bare === unread;
     const top = same ? U.indexOf(Math.max(...U)) : -1;
     const lead = same ? PARTS[top][1] + ' cost the most: ' + pctOf(U[top], allU) + ' of the price, from ' + pctOf(T[top], allT) + ' of the tokens.' : '';
-    const gaps = [unread ? 'At least: ' + plural(unread, 'agent') + ' not read from a transcript' : '', bare > unread ? plural(bare - unread, 'agent') + ' not priced' : '', rest ? money(rest) + ' was priced before the parts were kept' : '',
+    const gaps = [unread ? 'At least: ' + plural(unread, 'agent') + ' not read from a transcript' : '', part ? SHORT : '', bare > unread ? plural(bare - unread, 'agent') + ' not priced' : '', rest ? money(rest) + ' was priced before the parts were kept' : '',
       th && num(th.missing) > unread ? plural(th.missing - unread, 'agent') + ' with no thinking figure' : '', th && num(th.calls) > 0 ? plural(th.calls, 'call') + ' didn’t report thinking' : ''].filter(Boolean);
     // A part under a thousandth of both is too thin to draw (uncached input, most rounds): the table still says it. Where the
     // two bars are joined they hold the same parts.
     const ks = PARTS.map((x, i) => i).filter(i => (T && allT > 0 && T[i] / allT >= .001) || (U && allU > 0 && U[i] / allU >= .001));
     const cap = (l, v, some) => '<p class="flow-c"><span>' + l + '</span><b>' + (some ? '<span class="al">At least</span> ' : '') + v + '</b></p>';
-    const said = (l, v, all) => l + ': ' + PARTS.map(([, n], i) => n + ' ' + pctOf(v[i], all)).join(', ');
-    const flow = (T && allT > 0) || (U && allU > 0) ? '<div class="flow" role="img" aria-label="' + esc([T && allT > 0 ? said('Tokens', T, allT) : '', U && allU > 0 ? said('Price', U, allU) : ''].filter(Boolean).join('. ')) + '">'
-      + (T && allT > 0 ? cap('All tokens', fmtTok(allT), unread) + barOf(ks, 'tokens', T, 0, tk) : '') + (same && ks.every(i => T[i] > 0 && U[i] > 0) ? ribbons(ks, T, U) : '<div class="ribs none"></div>') + (U && allU > 0 ? barOf(ks, 'cost', U, rest, tu) + cap('List price', money(allU), bare) : '') + '</div>' : '';
+    // Every share the bar holds, said: what wasn't split too, and a part that has tokens never as 0%.
+    const said = (l, v, all, left) => l + ': ' + PARTS.map(([, n], i) => n + ' ' + (v[i] === 0 && T && T[i] > 0 ? 'under 1%' : pctOf(v[i], all))).concat(left > 0 ? 'Not split ' + pctOf(left, all) : []).join(', ');
+    const flow = (T && allT > 0) || (U && allU > 0) ? '<div class="flow" role="img" aria-label="' + esc([T && allT > 0 ? said('Tokens', T, allT, 0) : '', U && allU > 0 ? said('Price', U, allU, rest) : ''].filter(Boolean).join('. ')) + '">'
+      + (T && allT > 0 ? cap('All tokens', fmtTok(allT), unread || part) + barOf(ks, 'tokens', T, 0, tk) : '') + (same && ks.every(i => T[i] > 0 && U[i] > 0) ? ribbons(ks, T, U) : '<div class="ribs none"></div>') + (U && allU > 0 ? barOf(ks, 'cost', U, rest, tu) + cap('List price', money(allU), bare || part) : '') + '</div>' : '';
     const name = (k, n, d) => '<i class="sw" data-p="' + k + '"></i><span class="pn"><b>' + n + '</b> <small>' + d + '</small></span>';
-    const rows = PARTS.map(([k, n, d], i) => ({ attr: ' data-p="' + k + '"', name: name(k, n, d), tokens: T ? fmtTok(T[i]) : null, cost: U ? (U[i] === 0 && T && T[i] > 0 ? 'Under $0.01' : cent(U[i])) : null }));
-    rows.push({ attr: ' data-p="thinking"', name: name('thinking', 'Thinking', tk !== null && fig(th.output) ? pctOf(tk, th.output) + ' of the output' : 'Part of the output'), tokens: tk !== null ? fmtTok(tk) : null, cost: tu !== null ? cent(tu) : null });
+    const rows = PARTS.map(([k, n, d], i) => ({ attr: ' data-p="' + k + '"', name: name(k, n, d), tokens: T ? fmtTok(T[i]) : null, cost: U ? priceOf(U[i], T ? T[i] : 0) : null }));
+    rows.push({ attr: ' data-p="thinking"', name: name('thinking', 'Thinking', tk !== null && fig(th.output) ? pctOf(tk, th.output) + ' of the output' : 'Part of the output'), tokens: tk !== null ? fmtTok(tk) : null, cost: tu !== null ? priceOf(tu, tk) : null });
     if (rest) rows.push({ attr: ' data-p="rest"', name: name('rest', 'Not split', 'Priced before the parts were kept'), tokens: plainV('In the parts above'), cost: money(rest) });
     return '<section class="where" aria-labelledby="h-where"><h3 id="h-where">Where it went</h3>' + (lead ? '<p class="sub-l">' + lead + '</p>' : '') + flow
       + tableOf('t-parts', 'Tokens and list price by part', [['name', 'Part'], ['tokens', 'Tokens'], ['cost', 'List price']], rows) + (gaps.length ? '<p class="gaps">' + esc(gaps.join(' · ')) + '</p>' : '') + '</section>';
@@ -4250,14 +4256,14 @@
       const v = partsOf(w.parts), usd = fig(w.usd), min = fig(w.minutes), n = (x, f) => (fig(x) !== null ? f(x) : null);
       const bar = v && usd > 0 && dear > 0 ? '<span class="wbar" aria-hidden="true"><span style="width:' + (usd / dear * 100).toFixed(2) + '%">' + PARTS.map(([k], i) => (v[i] > 0 ? '<i data-p="' + k + '" style="flex-grow:' + (v[i] / sumOf(v) * 1000).toFixed(2) + '"></i>' : '')).join('') + '</span></span>' : '';
       const o = { name: '<b>' + esc(label) + '</b> <small>' + esc((models.length ? andList(models) : 'Model not recorded') + ' · ' + eff) + '</small>' + bar, calls: n(w.calls, String), input: n(w.input, fmtTok), output: n(w.output, fmtTok),
-        time: min !== null ? fmtMin(min) : w.session === true ? plainV('Whole round') : null, cost: usd === null ? null : usd < .005 && fig(w.output) > 0 ? 'Under $0.01' : money(usd) };
+        time: min !== null ? fmtMin(min) : w.session === true ? plainV('Whole round') : null, cost: usd === null ? null : priceOf(usd, fig(w.output)) };
       // No transcript read: its calls and tokens are one gap, said once.
       if (o.calls === null && o.input === null && o.output === null) Object.assign(o, { calls: { html: NOREC, span: 3, unit: 'Calls, input and output' }, input: SKIP, output: SKIP });
       return o;
     };
     const heads = [['name', 'Agent'], ['calls', 'Calls'], ['input', 'Input'], ['output', 'Output'], ['time', 'Time'], ['cost', 'List price']];
     const n = list.length > WHO_SHOWN + 1 ? WHO_SHOWN : list.length, hid = list.slice(n), hidUsd = hid.map(w => fig(w.usd));
-    return '<section class="whodid" aria-labelledby="h-who"><h3 id="h-who">Who did it</h3><p class="sub-l">' + esc(plural(fig(S.agents) || list.length, 'agent') + (calls !== null ? ' made ' + (num(S.unread) > 0 ? 'at least ' : '') + plural(calls, 'call') : '') + '.') + '</p>'
+    return '<section class="whodid" aria-labelledby="h-who"><h3 id="h-who">Who did it</h3><p class="sub-l">' + esc(plural(fig(S.agents) || list.length, 'agent') + (calls !== null ? ' made ' + (num(S.unread) > 0 || num(R.partial) > 0 ? 'at least ' : '') + plural(calls, 'call') : '') + '.') + '</p>'
       + tableOf('t-who', 'What each agent took', heads, list.slice(0, n).map(row))
       + (hid.length ? details('cost:agents', tableOf('t-who', 'What the other agents took', heads, hid.map(row)), { label: plural(hid.length, 'more agent'), icon: 'bot', hint: hidUsd.every(v => v !== null) ? esc(money(sumOf(hidUsd))) : '' }) : '')
       + (more ? '<p class="gaps">' + (more === 1 ? '1 more agent isn’t' : more + ' more agents aren’t') + ' listed; the figures above count ' + (more === 1 ? 'it' : 'them') + '.</p>' : '') + '</section>';
