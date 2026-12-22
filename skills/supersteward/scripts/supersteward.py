@@ -1315,7 +1315,7 @@ def round_figures(r):
             'pointsWhy': 'the weekly limit reset during it' if reset else '',
             'minutes': minutes, 'u0': u0, 'u1': u1, 'usd': round_usd, 'missing': len(agents) - len(known('tokens')),
             # Figures that hold less than was used: an agent read only in part, or transcripts a folder couldn't give.
-            'short': sum(1 for a in agents if a.get('short') is True) + (1 if r.get('transcriptsShort') is True else 0),
+            'short': sum(1 for a in agents if a.get('short') is True) + (1 if r.get('transcriptsShort') else 0),
             'listUsd': sum(usd, Decimal(0)) if usd else None, 'listMissing': len(agents) - len(usd)}
 
 
@@ -4976,7 +4976,9 @@ def round_cache(r):
     read = [a for a in agents if isinstance(a.get('usage'), dict) and isinstance(a.get('cache'), dict)]
     if not read:
         return None
-    u = lambda k: sum(a['usage'][k] for a in read if isint(a['usage'].get(k)) and a['usage'][k] > 0)
+    # The advisor's calls are in an agent's usage, but read no cache of the conversation's.
+    apart = lambda a, k: (lambda v: v if isint(v) and v > 0 else 0)((a['cache'].get('advisor') if isinstance(a['cache'].get('advisor'), dict) else {}).get(k))
+    u = lambda k: sum(max(0, a['usage'][k] - apart(a, k)) for a in read if isint(a['usage'].get(k)))
     causes = {}
     for a in read:
         for k, v in (a['cache']['causes'].items() if isinstance(a['cache'].get('causes'), dict) else ()):
@@ -5091,11 +5093,12 @@ def log_transcripts(a, costs, r, quiet=False):
     leaves out the files with nothing in the round's time, and says why a round can't be read instead of stopping."""
     if not a.file:
         die('give the transcript: --file <a .jsonl, or a folder of them> (repeat for more)')
-    files, missed, walked, named = [], [], False, set()
+    files, missed, short, named = [], [], {}, set()
     for f in a.file:
         if os.path.isdir(f):
             found, gone = folder_transcripts(f)
-            files, missed, walked = files + found, missed + gone, True
+            files, missed = files + found, missed + gone
+            short[hashlib.sha256(os.path.realpath(f).encode()).hexdigest()[:12]] = bool(gone)
         else:
             files.append(f)
             named.add(f)
@@ -5120,13 +5123,17 @@ def log_transcripts(a, costs, r, quiet=False):
     seen, logged = set(), 0
     for why_not in missed:
         print(f'warning: time and cost: {r.get("round")}\'s figures are at least what is shown: {why_not}')
-    if walked:                        # what a folder couldn't give is said on the round until a read gets it all
-        if bool(r.get('transcriptsShort')) != bool(missed):
-            logged += 1
+    # What a folder couldn't give is said on the round until a read of that same folder gets it all. Each is kept by a mark
+    # made from its path, never the path.
+    was = [x for x in r['transcriptsShort'] if isinstance(x, str)] if isinstance(r.get('transcriptsShort'), list) else []
+    now = sorted({x for x in was if x not in short} | {x for x, gone in short.items() if gone})
+    if now != was:
+        logged += 1
         r.pop('transcriptsShort', None)
-        if missed:
-            r['transcriptsShort'] = True
+        if now:
+            r['transcriptsShort'] = now
     inside = lambda t: not t or ((not since or t >= since) and (not until or t < until))
+    runs = set()                      # the workflows whose agents were logged here
     for paths in groups.values():
         path = paths[0]
         stem = os.path.splitext(os.path.basename(path))[0]
@@ -5193,6 +5200,9 @@ def log_transcripts(a, costs, r, quiet=False):
                  'model': model_name(most), 'effort': a.effort or next((c['effort'] for c in reversed(own) if c['effort']), None),
                  'models': models, 'efforts': {a.effort: len(own)} if a.effort else efforts, 'effortUnknown': 0 if a.effort else len(own) - sum(efforts.values()),
                  'source': 'transcript', 'usage': {'calls': len(own), **total}, 'cache': cache_of([c for c in own if not c.get('advisor')], compactions)}
+        advice = [c for c in calls if c.get('advisor')]
+        if advice and entry['cache']:     # inside usage, for the tokens and price, but not this conversation's own cache
+            entry['cache']['advisor'] = {k: sum(c[k] for c in advice) for k in ('input', 'write5m', 'write1h', 'read')}
         if unread or any(inside(t) for t in odd):
             entry['short'] = True
         bare = sorted({c['model'] for c, v in zip(calls, each) if v is None})
@@ -5212,8 +5222,21 @@ def log_transcripts(a, costs, r, quiet=False):
             entry['name'] = before.get('name') or entry['name']
         log_agent(r, entry)
         logged += 1
+        for p in paths:
+            at = os.path.abspath(p).split(os.sep)
+            runs |= {at[i + 1] for i, x in enumerate(at[:-2]) if x == 'workflows' and at[i - 1] == 'subagents'}
         print(f'{r.get("round")}, {entry["id"]}: {len(own)} calls, {fmt_tokens(entry["tokens"])} new tokens, {fmt_tokens(total["read"])} read again from the cache'
               + (f', {money_text(entry["price"]["usd"])} at list price' if 'price' in entry else ''))
+    # A workflow's own total, logged from its notification, is the same work as the agents just read from its folder.
+    if runs:
+        rest = [x for x in r['agents'] if isinstance(x, dict) and x.get('id') and x.get('source') not in ('transcript', 'host')]
+        for x in [x for x in rest if x['id'] in runs]:
+            r['agents'].remove(x)
+            rest.remove(x)
+            print(f'{x["id"]}: its own total gives way to its agents, read from their transcripts')
+        if rest:
+            print(f'warning: time and cost: if {", ".join(str(x["id"]) for x in rest)} is a workflow whose agents were just read, it is counted twice; '
+                  'log it with --source host only if it ran outside this session')
     return logged
 
 

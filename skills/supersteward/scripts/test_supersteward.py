@@ -4236,6 +4236,46 @@ class Costs(Folder):
         rec = self.rec()
         self.assertEqual((rec['tokens'], rec['tokensMissing'], rec['partial']), (600, 0, 0))
 
+    def test_r11_one_folder_read_whole_does_not_clear_anothers_at_least(self):
+        self.nest('one/agent-a1.jsonl', said('s', 'm1', used(w5=100)))
+        self.nest('two/agent-b2.jsonl', said('s', 'm2', used(w5=200)))
+        link = os.path.join(self.dir, 'subagents', 'one', 'agent-z9.jsonl')
+        os.symlink(os.path.abspath(__file__), link)
+        read = lambda x: self.ok('cost', self.dir, 'transcript', '--file', os.path.join(self.dir, 'subagents', x))
+        read('one')
+        self.assertEqual(self.rec()['partial'], 1)
+        read('two')
+        self.assertEqual(self.rec()['partial'], 1, 'folder one is still short')
+        self.assertNotIn(self.dir, json.dumps(self.costs()), 'no path is kept')
+        os.remove(link)
+        read('one')
+        self.assertEqual((self.rec()['partial'], self.rec()['tokens']), (0, 300))
+
+    def test_r11_a_workflows_own_total_gives_way_to_its_agents(self):
+        self.ok('cost', self.dir, 'agent', '--name', 'A workflow', '--id', 'wf_1', '--tokens', '1000')
+        self.nest('workflows/wf_1/agent-a1.jsonl', said('s', 'm1', used(w5=500)))
+        self.nest('workflows/wf_1/agent-b2.jsonl', said('s', 'm2', used(w5=500)))
+        out = self.read_folder()
+        self.assertEqual((self.rec()['tokens'], [a['id'] for a in self.agents()]), (1000, ['agent-a1', 'agent-b2']), out)
+        self.assertIn('wf_1', out)
+        # Under an id that isn't the run's, nothing says it is the same work: it stays, and the output says so.
+        self.ok('cost', self.dir, 'agent', '--name', 'A workflow', '--id', 'task9', '--tokens', '1000')
+        self.assertIn('counted twice', self.read_folder())
+        self.assertEqual(len(self.agents()), 3)
+
+    def test_r11_a_workflow_with_nothing_in_the_round_keeps_its_logged_total(self):
+        self.ok('cost', self.dir, 'agent', '--name', 'A workflow', '--id', 'wf_1', '--tokens', '1000')
+        self.nest('workflows/wf_1/agent-a1.jsonl', {'type': 'user', 'message': {}})
+        self.nest('agent-b2.jsonl', said('s', 'm2', used(w5=500)))
+        self.read_folder()
+        self.assertEqual([a['id'] for a in self.agents()], ['wf_1', 'agent-b2'])
+
+    def test_r11_the_advisors_input_is_not_the_conversations_cache(self):
+        line = said('s', 'm1', self.advised(), model='claude-sonnet-5-5')
+        self.ok('cost', self.dir, 'transcript', '--file', self.transcript('agent-a1', line))
+        c = self.rec()['cache']
+        self.assertEqual((c['input'], c['written'], c['read']), (100, 1000, 0))
+
     def advised(self, *extra, **over):
         advice = {'type': 'advisor_message', 'model': 'claude-opus-5-5', 'input_tokens': 10000, 'output_tokens': 2000,
                   'cache_read_input_tokens': 0, 'cache_creation_input_tokens': 0,

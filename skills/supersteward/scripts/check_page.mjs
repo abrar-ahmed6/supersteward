@@ -2481,7 +2481,8 @@ async function check() {
     await dctx.close();
     // Some use couldn't be read (an advisor's entry, a folder that wouldn't open): at least, on the figures and the parts.
     c = await openCost(p, serve, rounds({}).map(r => (r.current ? { ...r, partial: 1 } : r)), 'partial');
-    expect(/At least: some use couldn’t be read/.test(c.tokens.text) && /At least: some use couldn’t be read/.test(c.list.text) && /At least/.test(c.where) && /some use couldn’t be read/.test(c.where) && /made at least/.test(c.whoText),
+    expect(/At least: some use couldn’t be read/.test(c.tokens.text) && /At least: some use couldn’t be read/.test(c.list.text) && /At least/.test(c.where) && /some use couldn’t be read/.test(c.where) && /made at least/.test(c.whoText)
+      && (await p.evaluate(() => [...document.querySelectorAll('.t-rounds tbody tr')].map(r => /At least: some use couldn’t be read/.test(r.textContent)).join())).replace(/(,false)+$/, '') === 'true',
       at('a figure that holds less than was used says at least, everywhere it shows (' + JSON.stringify([c.tokens.text, c.where.slice(0, 80)]) + ')'));
     const named = await namesClaude(p);
     expect(!named.length, at('the parts and the agents name no assistant (' + JSON.stringify(named) + ')'));

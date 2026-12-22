@@ -4296,7 +4296,7 @@
     // One row per round, newest first, the same measures in the same columns, and what wasn't recorded in words, never 0.
     const by = k => M.find(m => m.key === k), COLS = [['prep', 'Time'], ['wait', 'Waiting'], ['weekly', 'Weekly'], ['tokens', kept.every(r => fig(r.tokens) === null || cacheShare(r) !== null) ? 'New tokens' : 'Tokens'], kept.some(r => fig(r.usd) !== null) ? ['usd', 'Money'] : null, ['list', 'List price']].filter(Boolean);
     const lines = kept.slice().reverse().map(r => {
-      const t = when(r.started), n = fig(r.agentCount), o = { attr: ' data-r="' + esc(r.id || '') + '"', name: '<b>' + esc(rName(r)) + '</b> <small>' + [t ? stamp(t, '', day(t)) : '', n ? plural(n, 'agent') : ''].filter(Boolean).join(' · ') + '</small>' };
+      const t = when(r.started), n = fig(r.agentCount), o = { attr: ' data-r="' + esc(r.id || '') + '"', name: '<b>' + esc(rName(r)) + '</b> <small>' + [t ? stamp(t, '', day(t)) : '', n ? plural(n, 'agent') : '', num(r.partial) > 0 ? SHORT : ''].filter(Boolean).join(' · ') + '</small>' };
       COLS.forEach(([k]) => { const m = by(k), v = m.f(r); o[k] = v !== null ? m.fmt(v) : plainV(wordOf(m, r)); });
       return o;
     });
