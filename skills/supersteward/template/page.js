@@ -977,26 +977,6 @@
   const CLEAR_HTML = '<div class="clear-all" hidden><button type="button" class="btn" data-act="clear-all" aria-expanded="false" aria-controls="clear-confirm" aria-describedby="clear-why">' + ic('x') + '<span>Clear all my answers</span></button>'
     + '<p id="clear-why" class="clear-why">Answers you’ve sent, or started to send, stay as they are.</p>'
     + '<div id="clear-confirm" class="clear-confirm" role="group" aria-labelledby="clear-q" aria-describedby="clear-why" hidden><p id="clear-q"></p><div class="row"><button type="button" class="btn danger" data-act="clear-yes">Clear them</button><button type="button" class="btn ghost" data-act="clear-no">Keep them</button></div></div></div>';
-  // Earlier rounds, under the decisions: one closed row per round the reviewer answered, newest first, its name, when,
-  // whether Claude replied and what was decided; opened, each card with its outcome. Read-only, from the saved rounds
-  // (supersteward.py build), with none of the reviewer's notes.
-  const roundLine = h => {
-    const n = [h.approved ? h.approved + ' approved' : '', h.changes ? h.changes + (h.changes === 1 ? ' needs' : ' need') + ' changes' : '',
-      h.answered ? h.answered + ' answered' : '', h.later ? h.later + ' left for later' : '', h.unanswered ? h.unanswered + ' not answered' : '',
-      h.withdrawn ? h.withdrawn + ' withdrawn' : '', h.conflict ? plural(h.conflict, 'with two answers', 'with two answers') : ''].filter(Boolean);
-    const when = Date.parse(h.at || '');
-    return [isFinite(when) ? stamp(when, '', day(when)) : '', ...n.map(esc)].filter(Boolean).join(' · ');
-  };
-  const history = () => {
-    const hs = Array.isArray(DATA.history) ? DATA.history : [];
-    if (!hs.length) return '';
-    return '<section class="history group" aria-labelledby="h-rounds"><h2 id="h-rounds">' + ic('clock') + '<span>Earlier rounds</span><span class="n">' + hs.length + '</span></h2><ol class="rounds">'
-      + hs.map(h => { const st = h.status === 'replied' ? 'settled' : 'sent';
-        return '<li><details class="round" data-state="' + st + '"><summary>' + gl(st) + '<span class="fold-l"><span class="fold-t">' + esc(h.title) + '</span><span class="fold-a">' + roundLine(h) + '</span></span>'
-          + '<span class="fold-s">' + (st === 'settled' ? esc(AGENT) + ' replied' : 'Answered') + '</span>' + ICON.chev + '</summary>'
-          + '<ul class="r-cards">' + (h.cards || []).map(c => '<li><span class="r-t">' + esc(c.title) + '</span><span class="r-a">' + esc(c.outcome) + '</span></li>').join('') + '</ul></details></li>'; }).join('')
-      + '</ol></section>';
-  };
   // The whole round as text to paste into any chat (copyHandoff): offered under the decisions, whatever the page can
   // save or send. Copying sends nothing; where the clipboard is refused, the text shows here, selected.
   const handoff = () => '<div class="handoff"><button type="button" class="btn small" data-act="copy-handoff">' + ic('copy') + '<span>Copy hand-off</span></button>'
@@ -1007,7 +987,7 @@
     // Who can read the answers is said before anything is written (T8).
     views.review.innerHTML = DATA.cards.length ? '<p class="audience">' + ic('user') + '<span>People who can open this page can read your saved answers.</span></p>' + DATA.cards.map(card).join('') + CLEAR_HTML
       : '<div class="empty"><h2>Nothing to decide yet</h2><p>When ' + esc(AGENT) + ' adds decisions, open this page again to see them.</p></div>';     // the top line says there are none (E2)
-    views.review.insertAdjacentHTML('beforeend', (DATA.cards.length ? handoff() : '') + history());
+    views.review.insertAdjacentHTML('beforeend', DATA.cards.length ? handoff() : '');
     $$('#view-review .new').forEach(m => { m.hidden = true; });       // shown once the saved answers say the card has none
     watchSeen(views.review);
     growAll($$('#view-review .note textarea'));
@@ -1061,13 +1041,14 @@
   addEventListener('pagehide', () => { saveNow(); if (keepAt) writeSeen(); if (marksAt) pushMarks(true); });
 
   // ---------- routing ----------
-  const ALIAS = { waiting: 'review', progress: 'work', plan: 'work', board: 'review', insights: 'review' };   // the addresses of earlier versions; Insights was removed
+  const ALIAS = { waiting: 'review', progress: 'work', plan: 'work', board: 'review', insights: 'review', rounds: 'work' };   // the addresses of earlier versions; Insights was removed
   const route = () => {
     const name = (location.hash || '#review').slice(1), view = views[ALIAS[name] || name] ? ALIAS[name] || name : 'review';
     const was = document.body.dataset.view;
     for (const [k, el] of Object.entries(views)) el.hidden = k !== view;
     $$('.tabs a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + view ? 'page' : 'false'));
     document.body.dataset.view = view;
+    if (name === 'rounds') pane = 'rounds';
     if (view === 'work') renderWork();
     bar.dataset.away = view === 'review' ? '' : '1'; renderBar();
     placePill(!!was && was !== view); bandEdges();
@@ -1675,6 +1656,7 @@
     if (act === 'goto') { ev.preventDefault(); return goTo(b.dataset.key); }
     if (act === 'to-card') { ev.preventDefault(); toTab('review'); return goTo(b.dataset.key); }
     if (act === 'to-work') { ev.preventDefault(); return toWork(b.dataset.id); }
+    if (act === 'pane') return showPane(b.dataset.pane);
     if (act === 'done-toggle') { doneOpen = !doneOpen; return renderWork(); }
     if (act === 'work-open' || act === 'work-close') {
       const id = b.closest('.w').dataset.id; if (act === 'work-open') openWork.add(id); else openWork.delete(id); renderWork();
@@ -3711,10 +3693,9 @@
   const GROUP_TONE = { waiting: 'warn', stuck: 'bad', working: 'info', review: 'merged', done: 'good', dropped: 'neutral' };
   const KIND = { main: 'Main session', session: 'Separate session', subagent: 'Helper agent', person: 'Person' };
   const KIND_ICON = { main: 'terminal', session: 'window', subagent: 'bot', person: 'user' };
-  // Finished or dropped work shows in full for a week, then folds to one row (the owner asked for its details, round 4).
   const DAY = 864e5, WEEK = 7 * DAY, FOLDED_SHOWN = 8;
-  // Finished or dropped more than a week ago, and not opened: Work folds it to one row (workRow).
-  const foldsUp = x => { if (x.status !== 'done' && x.status !== 'dropped') return false; const fin = when(x.ended) || when(x.updated); return !!fin && Date.now() - fin > WEEK && !openWork.has(x.id); };
+  // Finished or dropped, and not opened: one row (workRow; the owner, round 13). One a card on Review belongs to stays open.
+  const foldsUp = x => (x.status === 'done' || x.status === 'dropped') && !openWork.has(x.id) && !DATA.cards.some(c => c.work === x.id && c.mode !== 'none');
   let progressRec = DATA.progress || { work: [], rounds: [] }, progressLive = false;
   const builtRec = progressRec;      // Claude's record as this page was built with it
   const workItems = () => (progressRec.work || []).filter(x => x && typeof x === 'object' && x.id);
@@ -3950,7 +3931,7 @@
       const passed = Math.min(num(ck.passed) || 0, ck.run), ok = passed >= ck.run, str = v => (typeof v === 'string' && v.trim() ? v.trim() : ''), rev = shortRev(ck.rev);
       const head = stale && ok ? 'Checked at ' + (rev || 'an earlier revision') + '; branch has moved on' : ok ? 'All ' + ck.run + ' checks passed' : (ck.run - passed) + ' of ' + plural(ck.run, 'check') + ' failed';
       const facts = [str(ck.what), str(ck.where) ? 'on ' + str(ck.where) : '', !stale && rev ? (x.checksAt === 'head' ? 'at the latest commit ' : 'at ') + rev : ''].filter(Boolean);
-      lines.push(esc(head + (facts.length ? ': ' + facts.join(', ') : '')));
+      lines.push(esc(facts.length ? facts.join(', ') : head));      // the chip above says the result: here, what ran
       tone = !ok ? 'bad' : stale ? 'warn' : 'good';
     } else if (ev) lines.push('Not checked');
     // Green only when the checks passed and the evidence holds too: evidence with no checks run is Not checked, amber,
@@ -3983,10 +3964,12 @@
     // When it finished (or was dropped): `ended`, kept through later edits. A record without it says only when it was last
     // updated, never "Finished" on the time of an edit.
     const end = over ? when(x.ended) : null, fin = end || upd;
-    if (over && fin && Date.now() - fin > WEEK && !openWork.has(x.id)) {
-      // Finished or dropped more than a week ago: folded to one row that says when, by date and time, and who did it and
-      // where it went, in plain words (a button holds no links); opened on request, it shows everything.
-      const brief = [KIND[who.kind], x.model ? prettyModel(x.model) : '', plainOf(placeOf(g)), ck && num(ck.run) ? ((num(ck.passed) || 0) >= ck.run ? 'All ' + ck.run + ' checks passed' : (num(ck.passed) || 0) + ' of ' + ck.run + ' checks passed') : '', team.length ? plural(team.length, 'helper') : '', lead ? 'Helper of ' + lead.title : ''].filter(Boolean);
+    if (foldsUp(x)) {
+      // Finished or dropped: folded at once (the owner, round 13) to one row that says when, by date and time, where it went
+      // and how its checks stand, in plain words (a button holds no links); who did it and the rest show on a tap. A piece
+      // a card on Review belongs to stays open.
+      const ran = ck && num(ck.run) ? num(ck.run) : 0, good = ran ? Math.min(num(ck.passed) || 0, ran) : 0;
+      const brief = [x.status === 'dropped' && x.reason ? plainOf(mdLine(x.reason)) : '', plainOf(placeOf(g)), !ran ? '' : good < ran ? ran - good + ' of ' + plural(ran, 'check') + ' failed' : x.checksStale === true ? 'Checked at ' + (shortRev(ck.rev) || 'an earlier revision') + '; branch has moved on' : 'All ' + ran + ' checks passed', team.length ? plural(team.length, 'helper') : '', lead ? 'Helper of ' + lead.title : ''].filter(Boolean);
       return '<li class="w" id="w-' + hash(x.id) + '" data-id="' + esc(x.id) + '" data-status="' + x.status + '" data-folded><button type="button" class="w-fold" data-act="work-open" aria-expanded="false" aria-controls="w-' + hash(x.id) + '">' + glyph
         + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title">' + heard + esc(x.title) + '</span>' + mark + '</span><span class="w-when">' + (end ? stamp(end, done ? 'Finished ' : 'Dropped ', dateAt(end)) : stamp(upd, STATUS[x.status] + ' · updated ', dateAt(upd))) + notChecked + '</span>'
         + (brief.length ? '<span class="w-fold-m">' + brief.map(esc).join(' · ') + '</span>' : '') + '</span>' + ICON.chev + '</button></li>';
@@ -4074,7 +4057,7 @@
       + sw.options.map(o => '<figure>' + mediaBtn('open-work', ' aria-haspopup="dialog" data-opt="' + o.id + '"', 'Open ' + o.id + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(num(o.dur) || 0) + ')' : ''), o.label, o.type === 'video')
         + '<img loading="lazy" decoding="async" src="' + esc(o.type === 'video' ? o.poster : o.src) + '" alt="">'
         + (o.type === 'video' ? '<span class="dur">' + ICON.play + fmtDur(num(o.dur) || 0) + '</span>' : '') + '</button><figcaption class="cap">' + o.label + '</figcaption></figure>').join('') + '</div>' : '';
-    const worked = min ? spoken('Worked ' + fmtMin(min), 'Worked ' + minWords(min)) : '', h = hash(x.id), reopen = over && fin && Date.now() - fin > WEEK;
+    const worked = min ? spoken('Worked ' + fmtMin(min), 'Worked ' + minWords(min)) : '', h = hash(x.id), reopen = over && openWork.has(x.id);
     return '<li class="w" id="w-' + h + '" data-id="' + esc(x.id) + '" data-status="' + esc(x.status) + '">'
       + '<div class="w-top">' + glyph + '<p class="w-title" id="wt-' + h + '">' + heard + esc(x.title) + mark + '</p>' + (upd ? '<span class="w-age">' + stamp(upd, '', whenShort, 'w:' + x.id, 'Updated ') + '</span>' : '') + '</div>'
       + (reopen ? foldUp('work-close', 'w-' + h, 'wt-' + h, true) : '')
@@ -4151,22 +4134,24 @@
   const whatMoved = (all, measures) => {
     const rounds = sinceBreak(all), from = rounds[rounds.length - 1], cut = from.break ? rName(from) + ' starts a new comparison (' + String(from.break).replace(/[.\s]+$/, '') + '). ' : '';
     const M = measures.filter(m => !m.unmarked), R = rounds[0], n = rounds.filter(r => M.some(m => m.f(r) !== null)).length, top = [];
-    let underWay = false;
+    let underWay = false, compared = 0;
     if (n >= 3) {
       for (const m of M) {
         // A likely start (taken from the last answers) is never weighed: the work may have begun days later.
         const vals = rounds.map(r => (m.guess && m.guess(r) ? null : m.f(r))), v = vals[0], usual = median(vals);
-        if (v === null || !usual) continue;
-        const r = v / usual;
+        // Nothing moved is said only of a figure three rounds have, this one among them (a day's worth is no usual).
+        if (v === null || !usual || vals.filter(x => x !== null).length < 3) continue;
+        compared++; const r = v / usual;
         if (r < 1 && !m.done(R)) { underWay = true; continue; }
         if (Math.abs(Math.log(r)) >= MOVED) top.push({ m, r });
       }
       top.sort((p, q) => Math.abs(Math.log(q.r)) - Math.abs(Math.log(p.r))); top.length = Math.min(top.length, 3);
     }
-    const name = rName(R), hasR = M.some(m => m.f(R) !== null);
-    return n < 3 && cut ? cut + 'Comparing takes three rounds.' : n >= 3 && !hasR ? name + (R.current ? ' has no figures yet.' : ' has no figures recorded.') : n < 3 ? name + ' is too early to compare: that takes three rounds.'
-      : top.length ? name + ' ' + andList(top.map(x => (x.r > 1 ? x.m.more : x.m.less))) + ' than usual.'
-      : underWay ? name + ' is still going: nothing has moved far from usual so far.' : name + ': nothing moved far from usual.';
+    // In the round's own section, so it doesn't name the round again.
+    const hasR = M.some(m => m.f(R) !== null);
+    return n < 3 && cut ? cut + 'Comparing takes three rounds.' : n >= 3 && !hasR ? (R.current ? 'No figures yet.' : 'No figures recorded.') : n < 3 ? 'Too early to compare: that takes three rounds.'
+      : !compared ? 'Too few recorded rounds to compare.' : top.length ? 'This round ' + andList(top.map(x => (x.r > 1 ? x.m.more : x.m.less))) + ' than usual.'
+      : underWay ? 'Still going: nothing has moved far from usual so far.' : 'Nothing moved far from usual.';
   };
   // The likely cause of a cache miss, read off its transcript (supersteward.py's cache_of).
   const CACHE_CAUSE = { compacted: 'the conversation was compacted', model: 'the model changed', speed: 'fast mode was turned on or off', upgrade: 'the app was updated', idle: 'it sat idle longer than the cache lasts' };
@@ -4297,9 +4282,15 @@
       + (rows.length ? '<section class="also" aria-labelledby="h-also-' + hash(R.id) + '"><h3 id="h-also-' + hash(R.id) + '">Limits and waiting</h3><ul class="stats">' + rows.join('') + '</ul></section>' : '');
   };
   const wordOf = (m, r) => (m.why && m.why(r) ? 'No figure' : r.current && !m.done(r) ? 'Not yet' : 'Not recorded');
-  // The rounds, after the work: a section each, newest first and open, its time, tokens and price in its heading, so the
+  // The rounds, in Work's second view: a section each, newest first and open, its time, tokens and price in its heading, so the
   // rounds read as one table while closed. Time and cost live in the round they belong to (the owner, round 12).
   const ROUNDS_SHOWN = 6;
+  // All of them in one sentence, before the list: what they come to, and of how many, so a total never hides a gap.
+  const totalLine = (kept, m) => {
+    const vs = kept.map(m.f), has = vs.filter(v => v !== null), short = kept.some((r, i) => vs[i] !== null && (r.current || num(r.partial) > 0 || num(r.listMissing) > 0));
+    if (!has.length) return plural(kept.length, 'round') + ', no price recorded.';
+    return '<b>' + (short ? 'At least ' : '') + esc(m.fmt(sumOf(has))) + '</b> at list price for ' + (has.length === kept.length ? 'all ' + kept.length + ' rounds.' : has.length + ' of ' + kept.length + ' rounds; the others have no price recorded.');
+  };
   const costHtml = rec => {
     const kept = (rec.rounds || []).filter(r => r && typeof r === 'object');
     if (!kept.length) return '';
@@ -4309,11 +4300,13 @@
       const id = 'round:' + String(r.id || i), open = detailsState.has(id) ? detailsState.get(id) : i === 0, t = when(r.started), n = fig(r.agentCount);
       const sub = [t ? stamp(t, '', day(t)) : '', n ? plural(n, 'agent') : '', num(r.partial) > 0 ? SHORT : ''].filter(Boolean).join(' · ');
       const cell = ([k, u]) => { const m = by(k), v = m.f(r); return '<span class="rd-c" data-c="' + k + '"><span class="v"' + (v === null ? ' data-none' : '') + '>' + esc(v !== null ? m.fmt(v) : wordOf(m, r)) + '</span><span class="u"> ' + (v === null && k === 'tokens' ? '' : esc(u)) + '</span></span>'; };
+      // Neither recorded: said once, across both.
+      const bare = !r.current && by('tokens').f(r) === null && by('list').f(r) === null && wordOf(by('tokens'), r) === wordOf(by('list'), r);
       return '<li class="rd" data-r="' + esc(r.id || '') + '"><details class="rdo" data-id="' + esc(id) + '" data-was="' + (open ? 'open' : 'closed') + '"' + (open ? ' open' : '') + '><summary><span class="rd-t" data-c="name"><b class="rd-n">' + esc(rName(r)) + '</b> <small>' + sub + '</small></span>'
-        + COLS.map(cell).join('') + ICON.chev + '</summary><div class="rd-b">' + roundBody(all.slice(i, i + 6), M, now) + '</div></details></li>';
+        + (bare ? cell(COLS[0]) + '<span class="rd-c" data-c="both"><span class="v" data-none>Tokens and price not recorded</span></span>' : COLS.map(cell).join('')) + ICON.chev + '</summary><div class="rd-b">' + roundBody(all.slice(i, i + 6), M, now) + '</div></details></li>';
     };
     const list = all.map(row), shown = list.length > ROUNDS_SHOWN + 1 ? ROUNDS_SHOWN : list.length;
-    return '<section class="sec cost" data-k="cost" aria-labelledby="h-cost"><h2 id="h-cost">' + ic('coins') + '<span>Rounds</span></h2>'
+    return '<section class="sec cost" data-k="cost" aria-labelledby="h-cost"><h2 id="h-cost" class="vh">Rounds</h2>' + (kept.length > 1 ? '<p class="say tot">' + totalLine(kept, by('list')) + '</p>' : '')
       + '<ol class="rds">' + list.slice(0, shown).join('') + '</ol>'
       + (shown < list.length ? details('cost:rounds', '<ol class="rds">' + list.slice(shown).join('') + '</ol>', { label: plural(list.length - shown, 'earlier round'), icon: 'list-checks' }) : '')
       + (total > kept.length ? '<p class="note-line">Showing ' + kept.length + ' of ' + total + ' rounds.</p>' : '')
@@ -4333,11 +4326,10 @@
   const syncLinks = () => DATA.cards.forEach(c => { const el = c.work ? $('#item-' + CSS.escape(c.key) + ' .to-work') : null; if (!el) return; const h = workLink(c); paint(el, h); el.hidden = !h; });
   // From a card to its row on Work, or from a row to a card on Review: the tab changes as its own tab would (a step Back
   // undoes), then the row or card comes into view with its title focused; a folded row or card opens first, and so does
-  // a finished one Work leaves out while older work is folded away, and a helper's folded parent. (`history` here is
-  // Earlier rounds' list: the browser's is window.history.)
+  // a finished one Work leaves out while older work is folded away, and a helper's folded parent.
   const toTab = v => { if (location.hash !== '#' + v) { try { window.history.pushState(null, '', '#' + v); } catch (e) { location.hash = v; } } route(); };
   const toWork = id => {
-    toTab('work');
+    toTab('work'); showPane('tasks');
     const at = () => $('#view-work .w[data-id="' + CSS.escape(id) + '"]');
     // A helper is drawn inside its parent, so a parent folded away opens too: the piece and every piece above it.
     if (!at() || at().hasAttribute('data-folded')) {
@@ -4360,6 +4352,29 @@
       if (to !== at) s.scrollTo({ left: Math.max(0, to), behavior: reduce.matches ? 'auto' : 'smooth' });
     });
   });
+  // Work's two views behind one control (the owner, round 13): the tasks, and the rounds with their time and cost. Tasks
+  // first on every visit; the choice holds while the page is open, and #rounds opens on the rounds. With no round
+  // recorded there is nothing to choose, so no control.
+  let pane = 'tasks';
+  const PANES = [['tasks', 'Tasks'], ['rounds', 'Rounds and cost']];
+  const panes = (tasks, rounds) => {
+    if (!rounds) return tasks;
+    const body = { tasks, rounds };
+    return '<div class="seg" role="tablist" aria-label="Work">' + PANES.map(([k, n]) => '<button type="button" role="tab" id="seg-' + k + '" data-act="pane" data-pane="' + k + '" aria-controls="pane-' + k + '" aria-selected="' + (pane === k) + '" tabindex="' + (pane === k ? 0 : -1) + '">' + n + '</button>').join('') + '</div>'
+      + PANES.map(([k]) => '<div class="pane" id="pane-' + k + '" role="tabpanel" aria-labelledby="seg-' + k + '"' + (pane === k ? '' : ' hidden') + '>' + body[k] + '</div>').join('');
+  };
+  const showPane = k => {
+    if (!PANES.some(([x]) => x === k)) return;
+    const was = pane; pane = k;
+    $$('.seg [role=tab]', views.work).forEach(b => { const on = b.dataset.pane === k; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; });
+    PANES.forEach(([x]) => { const el = $('#pane-' + x, views.work); if (!el) return; el.hidden = x !== k; el.classList.toggle('fade', x === k && was !== k && !reduce.matches); });
+  };
+  views.work.addEventListener('keydown', ev => {
+    const b = ev.target.closest('.seg [role=tab]'); if (!b || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    const i = PANES.findIndex(([k]) => k === b.dataset.pane), n = PANES.length, j = { ArrowRight: (i + 1) % n, ArrowLeft: (i + n - 1) % n, Home: 0, End: n - 1 }[ev.key];
+    if (j === undefined) return;
+    ev.preventDefault(); showPane(PANES[j][0]); $('#seg-' + PANES[j][0], views.work)?.focus();
+  });
   const renderWork = () => {
     const rec = progressRec, b = rec.budgets || {}, items = workItems();
     const byTime = (p, q) => (when(q.ended) || when(q.updated) || 0) - (when(p.ended) || when(p.updated) || 0);   // finished work by when it finished
@@ -4377,11 +4392,10 @@
     // one standing on its own (a helper's helper too) names its parent on its row.
     items.forEach(x => { const q = helperOf(x); if (!q) return; if (!helperOf(q)) ref.team.set(q.id, [...(ref.team.get(q.id) || []), x]); if (!parentOf(x)) ref.lead.set(x.id, q); });
     const tops = items.filter(x => !parentOf(x));
-    // Done: the last week's work in full; older work folds to one row each (the first few shown), in the same order.
+    // Done: one row each (the first few shown), the latest first; opened, a piece shows in full.
     const done = tops.filter(x => x.status === 'done').sort(byTime);
-    const old = x => { const t = when(x.ended) || when(x.updated); return !!t && Date.now() - t > WEEK && !openWork.has(x.id); };
     const away = new Set(); let folded = 0;
-    for (const x of done) if (old(x) && ++folded > FOLDED_SHOWN && !doneOpen) [x, ...(ref.kids.get(x.id) || [])].forEach(y => away.add(y.id));
+    for (const x of done) if (foldsUp(x) && ++folded > FOLDED_SHOWN && !doneOpen) [x, ...(ref.kids.get(x.id) || [])].forEach(y => away.add(y.id));
     // Each title counted over the rows drawn open (a folded row has no Details, and its helpers aren't drawn), so rows
     // that share one are told apart in the order they're drawn.
     const hidden = x => away.has(x.id) || foldsUp(x) || (!!parentOf(x) && hidden(parentOf(x)));
@@ -4407,7 +4421,7 @@
     if (all > items.length) html += '<p class="note-line">Showing ' + items.length + ' of ' + all + ' pieces of work: what isn’t finished, then the latest finished.</p>';
     // A round open on the screen is being read: it stays open when a newer one arrives and opens too.
     $$('.rdo[open]', views.work).forEach(d => { const q = d.getBoundingClientRect(); if (q.height && q.bottom > 0 && q.top < innerHeight) detailsState.set(d.dataset.id, true); });
-    html += costHtml(rec);         // time and cost, beside the work
+    html = panes(html, costHtml(rec));
     // Drawn again in place: what had the keyboard's focus keeps it, found by its row and its place among the row's controls
     // (a time by its place).
     const ctl = 'button, a, summary, [tabindex]', a = document.activeElement, had = a && a !== views.work && views.work.contains(a), row = had ? a.closest('.w, .rd[data-r]:not([data-r=""])') : null;
@@ -4515,7 +4529,6 @@
   };
   const nextEdge = () => {
     const now = Date.now(), at = [], u = when(progressRec.updated), r = progressRec.weekly ? when(progressRec.weekly.resetsAt) : null, m = new Date(now);
-    for (const x of workItems()) if (x.status === 'done' || x.status === 'dropped') { const f = when(x.ended) || when(x.updated); if (f) at.push(f + WEEK + 1); }
     if (u) at.push(u + DAY + 1);
     if (r) at.push(r + 1);
     const R = (progressRec.rounds || []).filter(q => q && typeof q === 'object').pop(), w = R && R.current && R.cache && typeof R.cache === 'object' ? when(R.cache.warmUntil) : null;
