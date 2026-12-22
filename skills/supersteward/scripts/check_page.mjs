@@ -9081,6 +9081,8 @@ async function check() {
         expect(ix('claude') >= 0 && ix('claude') < ix('choices') && ix('choices') < ix('verdicts') && ix('verdicts') < ix('note'), at('the card reads Claude suggests, then the options, None of these and Decide later, then the note (' + v.order.join(' > ') + ')'));
         const none = p.locator(`${sel(ck)} [data-act="verdict"][data-v="none"]`);
         await p.waitForFunction(() => !document.querySelector('#toast.on'), null, { timeout: 12000 }).catch(() => {});   // an earlier toast holds the next back
+        // Clicked in the middle of the screen: where the message lands on it, the pointer left there would hold Undo's ring.
+        await none.evaluate(b => b.scrollIntoView({ block: 'center' })); await p.waitForTimeout(100);
         await none.click(); await p.waitForTimeout(450);
         const lit = await none.evaluate((b, pk) => { const c = getComputedStyle(b), g = b.querySelector('svg.g'), k = b.querySelector(':scope > .key');
           return { on: b.getAttribute('aria-pressed'), look: c.backgroundColor + ' | ' + c.boxShadow, glyph: g.dataset.s, key: getComputedStyle(k).backgroundColor === pk.bg, gc: getComputedStyle(g).color === pk.fg }; }, pickedKey);
