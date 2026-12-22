@@ -27,7 +27,7 @@ Needs Python 3.9+, ffmpeg and ffprobe for media, and git for work. Nothing else.
 import argparse
 import bisect
 import datetime as dt
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP
 import hashlib
 import html
 import json
@@ -1156,6 +1156,109 @@ def refuse_not_finite(v, where, p):
         p.error(f"{at} is not a number (NaN or infinity), which the page can't read: fix it in the file it comes from")
 
 
+def money_or_none(raw):
+    """A dollar figure in costs.json as an exact Decimal, or None where it can't be one."""
+    if not isinstance(raw, (int, float, Decimal)) or isinstance(raw, bool):
+        return None
+    try:
+        return money_dec(raw)
+    except ValueError:
+        return None
+
+
+def price_of(a):
+    """An agent's list price, or None where it has none."""
+    return money_or_none(a['price'].get('usd')) if isinstance(a.get('price'), dict) else None
+
+
+# Where a call's tokens go, and its price: the four parts add up to the whole. Thinking is inside the output, never a fifth.
+PARTS = ('input', 'write', 'read', 'output')
+WHO_MAX = 40            # agents listed for the newest round; the rest are counted (the live record has room for so much)
+
+
+def share_cents(values, total):
+    """Exact amounts rounded to the cent so that they add up to total, itself in cents: each is rounded down, and the cents
+    left over go to those that lost the most."""
+    out = {k: v.quantize(Decimal('0.01'), rounding=ROUND_DOWN) for k, v in values.items()}
+    left = int((total - sum(out.values(), Decimal(0))) * 100)
+    for k in sorted(values, key=lambda k: out[k] - values[k])[:max(left, 0)]:
+        out[k] += Decimal('0.01')
+    return out
+
+
+def is_main(a):
+    return str(a.get('id') or '').startswith('session-') or str(a.get('name') or '').strip().lower() == 'main session'
+
+
+def agent_labels(r):
+    """Each agent of a round with the neutral label the page gives it: the main session, and its helpers numbered in the
+    order they were logged, so a number stays with its helper from one sync to the next."""
+    seen = {'main': 0, 'helper': 0}
+    for a in r.get('agents') or []:
+        if isinstance(a, dict):
+            kind = 'main' if is_main(a) else 'helper'
+            seen[kind] += 1
+            yield a, kind, seen[kind]
+
+
+def agent_usage(a):
+    """An agent's calls and tokens by part, where its transcript was read, else None. A figure that can't be true is none."""
+    u = a.get('usage')
+    if not isinstance(u, dict) or not all(isint(u.get(k)) and u[k] >= 0 for k in ('calls', 'input', 'write5m', 'write1h', 'read', 'output')):
+        return None
+    return {'calls': u['calls'], 'input': u['input'], 'write': u['write5m'] + u['write1h'], 'read': u['read'], 'output': u['output']}
+
+
+def agent_price_parts(a):
+    """An agent's list price by part, or None where it was logged before the parts were kept, or they don't add up to it."""
+    raw = a['price'].get('parts') if isinstance(a.get('price'), dict) else None
+    if price_of(a) is None or not isinstance(raw, dict):
+        return None
+    out = {k: money_or_none(raw.get(k)) for k in PARTS}
+    if None in out.values() or abs(sum(out.values()) - price_of(a)) > Decimal('0.001'):
+        return None
+    t = money_or_none(raw.get('thinking'))
+    return {**out, 'thinking': t if t is not None and t <= out['output'] + Decimal('0.000001') else None}
+
+
+def round_spent(r):
+    """Where a round's tokens and list price went, by part, and what each agent took. The parts and the agents both add up
+    to the list price shown, to the cent; a price with no parts (from an older version) is the rest, never spread over
+    them. An agent is a label, never its name: that is the description Claude gave it, words from the conversation.
+    Anything not read is None or counted as unread, never 0."""
+    rows = [(a, kind, n, agent_usage(a), price_of(a), agent_price_parts(a)) for a, kind, n in agent_labels(r)]
+    if not rows:
+        return None
+    read = [u for _, _, _, u, _, _ in rows if u]
+    split = [x for *_, x in rows if x]
+    priced = {i: x[4] for i, x in enumerate(rows) if x[4] is not None}
+    total = cents(sum(priced.values(), Decimal(0)))
+    by = {k: sum((x[k] for x in split), Decimal(0)) for k in PARTS}
+    shown = share_cents({**by, 'rest': sum((x[4] for x in rows if x[4] is not None and not x[5]), Decimal(0))}, total)
+    each = share_cents(priced, total)
+    thought = [x['thinking'] for x in split if x['thinking'] is not None]
+    who = []
+    for i, (a, kind, n, u, usd, parts) in enumerate(rows):
+        models = [str(m) for m in a['models']] if isinstance(a.get('models'), dict) else [str(a['model'])] if a.get('model') else []
+        told = a.get('efforts') if isinstance(a.get('efforts'), dict) else None
+        efforts = [e for e in told if e in EFFORTS] if told is not None else [a['effort']] if a.get('effort') in EFFORTS else []
+        think = a['usage'].get('thinking') if u else None
+        who.append({'kind': kind, 'n': n, 'models': [friendly_model(m)[:40] for m in models], 'efforts': efforts,
+                    'effortUnknown': a['effortUnknown'] if isint(a.get('effortUnknown')) and a['effortUnknown'] > 0 else 0,
+                    'calls': u['calls'] if u else None, 'input': u['input'] + u['write'] + u['read'] if u else None, 'output': u['output'] if u else None,
+                    'thinking': think if u and isint(think) and 0 <= think <= u['output'] else None,
+                    'usd': money_json(each[i]) if i in each else None, 'parts': {k: round(float(parts[k]), 4) for k in PARTS} if parts else None,
+                    'minutes': round(a['minutes'], 1) if figure(a.get('minutes')) is not None else None,
+                    'session': kind == 'main' and a.get('source') == 'transcript'})
+    # The main session first, then its helpers by what they cost, those with no price last.
+    who.sort(key=lambda w: (w['kind'] != 'main', w['usd'] is None, -(w['usd'] or 0), w['n']))
+    return {'agents': len(rows), 'calls': sum(u['calls'] for u in read) if read else None,
+            'tokens': {k: sum(u[k] for u in read) for k in PARTS} if read else None, 'unread': len(rows) - len(read),
+            'usd': {k: money_json(shown[k]) for k in PARTS} if split else None, 'rest': money_json(shown['rest']), 'unpriced': len(rows) - len(priced),
+            'thinkingUsd': money_json(min(cents(sum(thought, Decimal(0))), shown['output'])) if thought else None,
+            'who': who[:WHO_MAX], 'more': max(len(who) - WHO_MAX, 0)}
+
+
 def round_figures(r):
     """What a costs.json round adds up to: wall times, agents, tokens, the weekly limit, money."""
     started, published, answered = (parse_time(r.get(k)) for k in ('started', 'published', 'answered'))
@@ -1165,14 +1268,6 @@ def round_figures(r):
     known = lambda k: [a[k] for a in agents if figure(a.get(k)) is not None]
     tokens = int(sum(known('tokens'))) if known('tokens') else None
     minutes = float(sum(known('minutes'))) if known('minutes') else None
-    def price_of(a):
-        raw = a['price'].get('usd') if isinstance(a.get('price'), dict) else None
-        if not isinstance(raw, (int, float, Decimal)) or isinstance(raw, bool):
-            return None
-        try:
-            return money_dec(raw)
-        except ValueError:
-            return None
     usd = [x for x in (price_of(a) for a in agents) if x is not None]
     raw_usd = r.get('usd')
     try:
@@ -1209,15 +1304,16 @@ def asked_of(cards):
     return sum(1 for c in cards if isinstance(c, dict) and c.get('mode', 'one') != 'none') if isinstance(cards, list) else None
 
 
-def round_record(r, current, asked=None, pieces=None):
+def round_record(r, current, asked=None, pieces=None, detail=False):
     """One costs.json round, as the page draws it, with how much it held (decisions asked, pieces of work), so a big round
-    is seen as a big one. Helpers are counted in its figures, never listed: a helper's name is the description Claude gave
-    it, words from the conversation, and nothing on the page shows them."""
+    is seen as a big one. Its agents are counted, and with detail (the newest round) listed under neutral labels
+    (round_spent), never named: a helper's name is the description Claude gave it, words from the conversation, and
+    nothing on the page shows it."""
     f = round_figures(r)
     return {'id': r.get('round'), 'title': str(r.get('title') or r.get('round') or 'A round'), 'current': current,
             'started': iso(f['started']), 'startedGuessed': bool(f['started']) and r.get('startedFrom') == 'answers',
             'published': iso(f['published']), 'answered': iso(f['answered']),
-            'tokens': f['tokens'], 'tokensMissing': f['missing'],
+            'tokens': f['tokens'], 'tokensMissing': f['missing'], 'agentCount': f['agents'], 'spent': round_spent(r) if detail else None,
             'agentMinutes': round(f['minutes'], 1) if f['minutes'] is not None else None,
             'listUsd': money_json(f['listUsd'].quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) if f['listUsd'] is not None else None,
             'listMissing': f['listMissing'],
@@ -1563,11 +1659,11 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
     held[rnd['id']] = asked_of(rnd.get('cards'))
     logged = [x for x in work.get('items') or [] if isinstance(x, dict) and x.get('id')]
     rounds = []
-    for r in costs.get('rounds') or []:
-        if isinstance(r, dict):
-            current = r.get('round') in (rnd['id'], rnd['title'])
-            rid = rnd['id'] if current else r.get('round')
-            rounds.append(round_record(r, current, held.get(rid), sum(1 for x in logged if x.get('round') == rid) or None))
+    kept = [r for r in costs.get('rounds') or [] if isinstance(r, dict)]
+    for r in kept:
+        current = r.get('round') in (rnd['id'], rnd['title'])
+        rid = rnd['id'] if current else r.get('round')
+        rounds.append(round_record(r, current, held.get(rid), sum(1 for x in logged if x.get('round') == rid) or None, detail=r is kept[-1]))
     cache = {}
     shows = shows or {}
     # A figure that can't be true goes as none (load_work and load_costs say which).
@@ -4708,16 +4804,17 @@ def price_on(rows, day):
 
 
 def call_usd(prices, model, u, day):
-    """One API call at list price, in dollars, or None where prices.json has no price for it (an unknown model, fast mode)."""
+    """One API call at list price, in dollars, by part (its thinking apart, inside the output, or None where the call gives
+    none), or None where prices.json has no price for it (an unknown model, fast mode)."""
     row = price_on(prices.get(model), day)
     if row is None or u['speed'] not in (None, 'standard'):
         return None
     over = row.get('over')
     if over and u['input'] + u['write5m'] + u['write1h'] + u['read'] > over['prompt']:
         row = over
-    total = sum((Decimal(str(u[k])) * money_dec(row[k]) for k in ('input', 'write5m', 'write1h', 'read', 'output')), Decimal(0))
-    total = total / Decimal(1000000)
-    return total * Decimal('1.1') if u['geo'] == 'us' else total
+    at = lambda n, k: Decimal(n) * money_dec(row[k]) / Decimal(1000000) * (Decimal('1.1') if u['geo'] == 'us' else 1)
+    return {'input': at(u['input'], 'input'), 'write': at(u['write5m'], 'write5m') + at(u['write1h'], 'write1h'), 'read': at(u['read'], 'read'),
+            'output': at(u['output'], 'output'), 'thinking': at(u['thinking'], 'output') if u['thinking'] is not None else None}
 
 
 def thinking_of(u):
@@ -4921,6 +5018,10 @@ def log_transcripts(a, costs, r, quiet=False):
         by = {}
         for c in calls:
             by[c['model']] = by.get(c['model'], 0) + c['output'] + c['input'] + c['write5m'] + c['write1h']
+        # The model and effort of each call, most calls first. The effort is the one Claude Code writes on the answer's own
+        # line, which is what it sent; the word inside a tool's input (an Agent call's, say) is never read.
+        count = lambda k, ok: {v: n for n, v in sorted(((sum(1 for c in calls if c[k] == v), v) for v in {c[k] for c in calls} if ok(v)), key=lambda x: (-x[0], x[1]))}
+        models, efforts = count('model', bool), count('effort', lambda v: v in EFFORTS)
         times = [c['at'] for c in calls if c['at']]
         name = a.name
         if helper and not name:
@@ -4933,12 +5034,16 @@ def log_transcripts(a, costs, r, quiet=False):
                  'tokens': total['input'] + total['write5m'] + total['write1h'] + total['output'],
                  'minutes': round((max(times) - min(times)).total_seconds() / 60, 1) if helper and times else None,
                  'model': friendly_model(max(by, key=by.get)), 'effort': a.effort or next((c['effort'] for c in reversed(calls) if c['effort'] in EFFORTS), None),
+                 'models': models, 'efforts': {a.effort: len(calls)} if a.effort else efforts, 'effortUnknown': 0 if a.effort else len(calls) - sum(efforts.values()),
                  'source': 'transcript', 'usage': {'calls': len(calls), **total}, 'cache': cache_of(calls, compactions)}
         bare = sorted({c['model'] for c, v in zip(calls, each) if v is None})
         if bare:
             print(f'{entry["id"]}: no list price here for {", ".join(bare)} (or it ran in fast mode), so its cost is left out')
         else:
-            entry['price'] = {'usd': money_json(sum(each, Decimal(0)).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)),
+            fine = lambda d: money_json(d.quantize(Decimal('0.000001'), rounding=ROUND_HALF_UP))
+            thought = [v['thinking'] for v in each if v['thinking'] is not None]
+            entry['price'] = {'usd': money_json(sum((v[k] for v in each for k in PARTS), Decimal(0)).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)),
+                              'parts': {**{k: fine(sum(v[k] for v in each)) for k in PARTS}, **({'thinking': fine(sum(thought))} if thought else {})},
                               'id': sorted(by), 'asOf': prices['asOf']}
         before = next((x for x in r.get('agents') or [] if isinstance(x, dict) and x.get('id') and agent_key(x['id']) == agent_key(entry['id'])), None)
         if before is not None and bare:
@@ -5054,6 +5159,10 @@ def cmd_cost(a):
             if r.get('break'):
                 parts.append(f'the usual starts again here: {r["break"]}')
             print(' · '.join(parts))
+        if costs['rounds']:        # the page's labels, told apart only here: the names stay on this computer
+            for x, kind, n in agent_labels(costs['rounds'][-1]):
+                if kind == 'helper':
+                    print(f'  Helper {n}: {x.get("name") or x.get("id")}')
         if not costs['rounds']:
             print('No rounds logged yet. Start one with: supersteward.py cost DIR start --usage <weekly %>')
         return
