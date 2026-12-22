@@ -2534,7 +2534,7 @@ class Ran(Folder):
     CARD = dict(Verdict.CARD, action='Deploy to the test server')
     # What never comes from the page (AGENTS.md, references/answers.md): an action that does it needs the reviewer's
     # own words in chat, whatever the page recorded.
-    OWNER_ONLY = re.compile(r'\b(merg|push|publish)', re.I)
+    OWNER_ONLY = re.compile(r'\b(?:re)?(merg|push|publish)', re.I)
 
     def setUp(self):
         super().setUp()
@@ -2587,7 +2587,7 @@ class Ran(Folder):
                     'Deploy without merging, then push', "Don't publish until Friday", 'Send the published page to main and push',
                     'Merge the merged branches', 'Publishing the page', 'Run the checks before the merge', 'Push notifications and the build',
                     'Push notification fix to main', 'Merge conflict-free branches', 'Push message copy live',
-                    'Without merging main, publish'):
+                    'Without merging main, publish', 'Republish the page', 'Re-publish it for everyone', 'Remerge main'):
             with self.subTest(action=act):
                 p = self.linted(act)
                 self.assertTrue(any('card "list"' in e and act in e and 'own words in chat' in e and 'Take' in e for e in p.errors), repr((p.errors, p.warnings)))

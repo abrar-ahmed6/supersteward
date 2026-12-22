@@ -81,7 +81,7 @@ EVIDENCE_MAX = 80                  # characters in a card's evidence line, or in
 # What never comes from the page (references/answers.md): an action that does it runs only on the reviewer's own words
 # in chat, whatever the page recorded. The build refuses a card whose action does it (acts_for_owner) and warns when an
 # action only names one; the answered digest always says it.
-OWNER_ONLY_ACTION = re.compile(r'\b(merg|push|publish)', re.I)
+OWNER_ONLY_ACTION = re.compile(r'\b(?:re)?(merg|push|publish)', re.I)
 # An action is one of these unless each such word in it plainly only names something, in one of these few whole phrases:
 # "the merged build" (something already merged), "on push notifications", "the merge conflicts", "without publishing",
 # "the publisher". Anything else counts as doing it: reading a mention as an action costs a rewording, the other way
