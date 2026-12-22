@@ -4,7 +4,7 @@
    fills as a thing moves along. Clay only on Send and Claude's mark.
    The scales (0.5.1). Type: 13 meta and chips, 14 tabs and buttons, 15 body and rows, 16 section headings and fields,
    18 a decision, 28 a figure, 30 the title (28 on phones); nothing else, no half sizes. Work (round 9) uses three:
-   15 the task titles, 14 Claude's words a reader reads (Summary, Where it stands, Next; Time and cost's lead and headings), 13 everything scanned, its
+   15 the task titles, 14 Claude's words a reader reads (Summary, Where it stands, Next; Time and cost's lead), 13 everything scanned, its
    group headings and code included; the one exception is Time and cost's three large figures (28, their units 18). Space: 4, 8, 12, 16, 24, 32.
    Radius (round 10, one system): 6 chips, code and letter keys; 8 controls; 12 tiles, options, cards, panels and the
    note box; 16 what floats (the bar, What goes, a message); full for pills and dots. Each step is the one inside it plus
@@ -895,20 +895,21 @@ details.more{margin:8px 0 0}
    their last rounds as columns; where it went, two bars over the same parts joined by ribbons, over the table that says
    every figure; who did it, a row per agent; then the rest in 13. A missing figure is in the third ink, in words. ---------- */
 /* The parts' colours, in the order the bars draw them, chosen for each theme and checked side by side (colour-blind
-   separation, 3:1 on the page, 4.5:1 under a printed share). Cache reads are a quiet slate: most of the tokens, none of
-   them new. Thinking is output's own hue, hatched: a part of it. */
+   separation, 3:1 on the page, 4.5:1 under a printed share). Plum, clay and rose: none is one of the page's status
+   colours, so no part reads as Needs you or In progress. Cache reads are a quiet slate: most of the tokens, none of them
+   new. Thinking is output's own hue, hatched: a part of it. */
 .cost{
-  --p-read:light-dark(#8390a5,#9aa8bb);--p-write:light-dark(#2a6fd8,#4486ea);--p-input:light-dark(#b07800,#b8880f);--p-output:light-dark(#b8397f,#dc5f98);
+  --p-read:light-dark(#8390a5,#7f8da3);--p-write:light-dark(#733281,#9553a4);--p-input:light-dark(#7c410e,#a35c42);--p-output:light-dark(#a85772,#dd7b9b);
   --p-rest:var(--ink-3);--on-p:light-dark(#fff,#111);
 }
-.cost [data-p=read]{--hue:var(--p-read);--on-p:#111}.cost [data-p=write]{--hue:var(--p-write)}.cost [data-p=input]{--hue:var(--p-input)}.cost :is([data-p=output],[data-p=thinking]){--hue:var(--p-output)}.cost [data-p=rest]{--hue:var(--p-rest)}
+.cost [data-p=read]{--hue:var(--p-read);--on-p:#111}.cost [data-p=write]{--hue:var(--p-write);--on-p:#fff}.cost [data-p=input]{--hue:var(--p-input);--on-p:#fff}.cost :is([data-p=output],[data-p=thinking]){--hue:var(--p-output);--on-p:light-dark(#fff,#111)}.cost [data-p=rest]{--hue:var(--p-rest)}
 .sec{margin-top:32px}
 .sec:first-child{margin-top:0}
 .sec h2{display:grid;grid-template-columns:var(--col) auto;justify-content:start;align-items:center;column-gap:var(--gap);margin:0;padding-bottom:8px;border-bottom:1px solid var(--line);font-size:13px;line-height:24px;font-weight:600;color:var(--ink)}
 .sec h2 > .i{color:var(--ink-3)}
 .cost > :is(.tiles,section,details){margin-left:var(--gut)}
 .cost .say{max-width:62ch;margin:16px 0 0 var(--gut);color:var(--ink);font-size:14px;line-height:20px;text-wrap:pretty}
-.cost h3{margin:0;font-size:14px;line-height:20px;font-weight:600}
+.cost h3{margin:0;font-size:13px;line-height:20px;font-weight:600}
 .cost .sub-l{margin:2px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;text-wrap:pretty}
 .cost > section{margin-top:32px}
 .cost .gaps{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px;text-wrap:pretty}
@@ -936,17 +937,18 @@ details.more{margin:8px 0 0}
 .pbar + .flow-c{margin-top:6px}
 .pbar{display:flex;gap:2px;height:28px;margin-top:6px}
 .ribs + .pbar{margin-top:0}
-.pbar > span{position:relative;flex:0 0 0;display:flex;align-items:center;overflow:visible;background:var(--hue);color:var(--on-p);transition:opacity .15s var(--ease)}
+.pbar > span{position:relative;flex:0 0 0;display:flex;align-items:center;overflow:visible;background:var(--hue);color:var(--on-p);transition:background-color .15s var(--ease),color .15s var(--ease)}
 .pbar > span:first-child{border-radius:var(--r-chip) 0 0 var(--r-chip)}.pbar > span:last-child{border-radius:0 var(--r-chip) var(--r-chip) 0}
 .pbar b{padding-left:8px;font-size:13px;line-height:18px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .pbar .in{position:absolute;left:0;bottom:0;height:5px;background:repeating-linear-gradient(135deg,var(--on-p) 0 2px,transparent 2px 4px);opacity:.6}
 .ribs{position:relative;height:44px}
 .ribs.none{height:12px}
 .rib{position:absolute;inset:0;background:var(--hue);opacity:var(--rib,.2);transition:opacity .15s var(--ease)}
-/* Pointing at a part, in a bar, a ribbon or its row, brings it forward in all of them. */
+/* Pointing at a part, in a bar, a ribbon or its row, brings it forward in all of them. The others' fill fades, never their
+   words, which turn to the ink. */
 @media (hover:hover){
   .where:has(:is(.flow,tbody) [data-p]:hover){--rib:.08}
-  .where:has([data-p=read]:hover) .pbar > span:not([data-p=read]),.where:has([data-p=write]:hover) .pbar > span:not([data-p=write]),.where:has([data-p=input]:hover) .pbar > span:not([data-p=input]),.where:has(:is([data-p=output],[data-p=thinking]):hover) .pbar > span:not([data-p=output]){opacity:.35}
+  .where:has([data-p=read]:hover) .pbar > span:not([data-p=read]),.where:has([data-p=write]:hover) .pbar > span:not([data-p=write]),.where:has([data-p=input]:hover) .pbar > span:not([data-p=input]),.where:has(:is([data-p=output],[data-p=thinking]):hover) .pbar > span:not([data-p=output]){background:color-mix(in srgb,var(--hue) 35%,var(--page));--on-p:var(--ink)}
   .where:has([data-p=read]:hover) .rib[data-p=read],.where:has([data-p=write]:hover) .rib[data-p=write],.where:has([data-p=input]:hover) .rib[data-p=input],.where:has(:is([data-p=output],[data-p=thinking]):hover) .rib[data-p=output]{--rib:.45}
 }
 /* The section's tables, one shape: a grid of columns, figures on their right edges in tabular figures. */
