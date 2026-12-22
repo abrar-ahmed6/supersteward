@@ -3694,8 +3694,10 @@
   const KIND = { main: 'Main session', session: 'Separate session', subagent: 'Helper agent', person: 'Person' };
   const KIND_ICON = { main: 'terminal', session: 'window', subagent: 'bot', person: 'user' };
   const DAY = 864e5, WEEK = 7 * DAY, FOLDED_SHOWN = 8;
-  // Finished or dropped, and not opened: one row (workRow; the owner, round 13). One a card on Review belongs to stays open.
-  const foldsUp = x => (x.status === 'done' || x.status === 'dropped') && !openWork.has(x.id) && !DATA.cards.some(c => c.work === x.id && c.mode !== 'none');
+  // Finished or dropped, and not opened: one row (workRow; the owner, round 13). One a card on Review belongs to stays open,
+  // and so does the piece whose helper it belongs to, since a helper is drawn inside it.
+  const carded = id => DATA.cards.some(c => c.work === id && c.mode !== 'none');
+  const foldsUp = x => (x.status === 'done' || x.status === 'dropped') && !openWork.has(x.id) && !carded(x.id) && !workItems().some(k => k.parent === x.id && carded(k.id));
   let progressRec = DATA.progress || { work: [], rounds: [] }, progressLive = false;
   const builtRec = progressRec;      // Claude's record as this page was built with it
   const workItems = () => (progressRec.work || []).filter(x => x && typeof x === 'object' && x.id);
@@ -3969,9 +3971,12 @@
       // and how its checks stand, in plain words (a button holds no links); who did it and the rest show on a tap. A piece
       // a card on Review belongs to stays open.
       const ran = ck && num(ck.run) ? num(ck.run) : 0, good = ran ? Math.min(num(ck.passed) || 0, ran) : 0;
-      const brief = [x.status === 'dropped' && x.reason ? plainOf(mdLine(x.reason)) : '', plainOf(placeOf(g)), !ran ? '' : good < ran ? ran - good + ' of ' + plural(ran, 'check') + ' failed' : x.checksStale === true ? 'Checked at ' + (shortRev(ck.rev) || 'an earlier revision') + '; branch has moved on' : 'All ' + ran + ' checks passed', team.length ? plural(team.length, 'helper') : '', lead ? 'Helper of ' + lead.title : ''].filter(Boolean);
+      // What went wrong keeps its colour here too: checks that failed, and findings to fix.
+      const fd = x.findings && typeof x.findings === 'object' ? x.findings : null, open = fd && num(fd.found) ? fd.found - (num(fd.fixed) || 0) : 0;
+      const wrong = (ran && good < ran ? chip(ic('x'), ran - good + ' of ' + plural(ran, 'check') + ' failed', 'bad', 'checks') : '') + (open > 0 ? chip(ic('scan'), plural(open, 'finding') + ' to fix', 'warn', 'findings') : '');
+      const brief = [x.status === 'dropped' && x.reason ? plainOf(mdLine(x.reason)) : '', plainOf(placeOf(g)), !ran || good < ran ? '' : x.checksStale === true ? 'Checked at ' + (shortRev(ck.rev) || 'an earlier revision') + '; branch has moved on' : ran === 1 ? '1 check passed' : 'All ' + ran + ' checks passed', team.length ? plural(team.length, 'helper') : '', lead ? 'Helper of ' + lead.title : ''].filter(Boolean);
       return '<li class="w" id="w-' + hash(x.id) + '" data-id="' + esc(x.id) + '" data-status="' + x.status + '" data-folded><button type="button" class="w-fold" data-act="work-open" aria-expanded="false" aria-controls="w-' + hash(x.id) + '">' + glyph
-        + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title">' + heard + esc(x.title) + '</span>' + mark + '</span><span class="w-when">' + (end ? stamp(end, done ? 'Finished ' : 'Dropped ', dateAt(end)) : stamp(upd, STATUS[x.status] + ' · updated ', dateAt(upd))) + notChecked + '</span>'
+        + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title">' + heard + esc(x.title) + '</span>' + mark + '</span><span class="w-when">' + (end ? stamp(end, done ? 'Finished ' : 'Dropped ', dateAt(end)) : upd ? stamp(upd, STATUS[x.status] + ' · updated ', dateAt(upd)) : '') + wrong + notChecked + '</span>'
         + (brief.length ? '<span class="w-fold-m">' + brief.map(esc).join(' · ') + '</span>' : '') + '</span>' + ICON.chev + '</button></li>';
     }
     const meta = [lead ? '<span class="w-of">' + ic('layers') + esc('Helper of ' + lead.title) + '</span>' : '', KIND[who.kind] ? '<span>' + ic(KIND_ICON[who.kind]) + esc(KIND[who.kind]) + '</span>' : '', x.model ? '<span>' + ic('cpu') + esc(prettyModel(x.model)) + '</span>' : '', gitPart(g), placeOf(g), closedPr(g)].filter(Boolean);
@@ -4286,10 +4291,10 @@
   // rounds read as one table while closed. Time and cost live in the round they belong to (the owner, round 12).
   const ROUNDS_SHOWN = 6;
   // All of them in one sentence, before the list: what they come to, and of how many, so a total never hides a gap.
-  const totalLine = (kept, m) => {
+  const totalLine = (kept, m, total) => {
     const vs = kept.map(m.f), has = vs.filter(v => v !== null), short = kept.some((r, i) => vs[i] !== null && (r.current || num(r.partial) > 0 || num(r.listMissing) > 0));
     if (!has.length) return plural(kept.length, 'round') + ', no price recorded.';
-    return '<b>' + (short ? 'At least ' : '') + esc(m.fmt(sumOf(has))) + '</b> at list price for ' + (has.length === kept.length ? 'all ' + kept.length + ' rounds.' : has.length + ' of ' + kept.length + ' rounds; the others have no price recorded.');
+    return '<b>' + (short ? 'At least ' : '') + esc(m.fmt(sumOf(has))) + '</b> at list price for ' + (has.length === kept.length ? (total > kept.length ? 'the newest ' : 'all ') + kept.length + ' rounds.' : has.length + ' of ' + (total > kept.length ? 'the newest ' : '') + kept.length + ' rounds; the others have no price recorded.');
   };
   const costHtml = rec => {
     const kept = (rec.rounds || []).filter(r => r && typeof r === 'object');
@@ -4306,7 +4311,7 @@
         + (bare ? cell(COLS[0]) + '<span class="rd-c" data-c="both"><span class="v" data-none>Tokens and price not recorded</span></span>' : COLS.map(cell).join('')) + ICON.chev + '</summary><div class="rd-b">' + roundBody(all.slice(i, i + 6), M, now) + '</div></details></li>';
     };
     const list = all.map(row), shown = list.length > ROUNDS_SHOWN + 1 ? ROUNDS_SHOWN : list.length;
-    return '<section class="sec cost" data-k="cost" aria-labelledby="h-cost"><h2 id="h-cost" class="vh">Rounds</h2>' + (kept.length > 1 ? '<p class="say tot">' + totalLine(kept, by('list')) + '</p>' : '')
+    return '<section class="sec cost" data-k="cost" aria-labelledby="h-cost"><h2 id="h-cost" class="vh">Rounds</h2>' + (kept.length > 1 ? '<p class="say tot">' + totalLine(kept, by('list'), total) + '</p>' : '')
       + '<ol class="rds">' + list.slice(0, shown).join('') + '</ol>'
       + (shown < list.length ? details('cost:rounds', '<ol class="rds">' + list.slice(shown).join('') + '</ol>', { label: plural(list.length - shown, 'earlier round'), icon: 'list-checks' }) : '')
       + (total > kept.length ? '<p class="note-line">Showing ' + kept.length + ' of ' + total + ' rounds.</p>' : '')
@@ -4423,9 +4428,9 @@
     $$('.rdo[open]', views.work).forEach(d => { const q = d.getBoundingClientRect(); if (q.height && q.bottom > 0 && q.top < innerHeight) detailsState.set(d.dataset.id, true); });
     html = panes(html, costHtml(rec));
     // Drawn again in place: what had the keyboard's focus keeps it, found by its row and its place among the row's controls
-    // (a time by its place).
-    const ctl = 'button, a, summary, [tabindex]', a = document.activeElement, had = a && a !== views.work && views.work.contains(a), row = had ? a.closest('.w, .rd[data-r]:not([data-r=""])') : null;
-    const at = had ? $$(ctl, row || views.work).indexOf(a) : -1, id = !row ? null : row.matches('.rd') ? '.rd[data-r="' + CSS.escape(row.dataset.r) + '"]' : '.w[data-id="' + CSS.escape(row.dataset.id) + '"]', act = had ? a.dataset.act || '' : '', tm = had ? a.dataset.tm || '' : '';
+    // (a time by its place); outside a row, by its place in its own view, so a change in the other view doesn't move it.
+    const ctl = 'button, a, summary, [tabindex]', a = document.activeElement, had = a && a !== views.work && views.work.contains(a), row = had ? a.closest('.w, .rd[data-r]:not([data-r=""])') || a.closest('.pane') : null;
+    const at = had ? $$(ctl, row || views.work).indexOf(a) : -1, id = !row ? null : row.matches('.pane') ? '#' + row.id : row.matches('.rd') ? '.rd[data-r="' + CSS.escape(row.dataset.r) + '"]' : '.w[data-id="' + CSS.escape(row.dataset.id) + '"]', act = had ? a.dataset.act || '' : '', tm = had ? a.dataset.tm || '' : '';
     unwatchSeen(views.work); views.work.innerHTML = html; watchSeen(views.work); schedule();
     if (!had) return;
     const now = id === null ? views.work : $(id, views.work), xs = now ? $$(ctl, now) : [];

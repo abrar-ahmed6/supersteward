@@ -8,6 +8,7 @@
 - **Earlier rounds is gone from the end of Review.** The saved rounds stay in `rounds/index.md`.
 - **Said once.** What was checked names what ran, and the chip gives the result; a round with neither tokens nor a price says so in one place.
 - **"Nothing moved far from usual" needs something to compare.** With fewer than three rounds behind every figure, a round says there are too few.
+- **From the reviews.** On finished work's one line, failed checks and findings to fix keep their colour. A finished piece whose helper has a card on Review stays open. A total over more rounds than the page holds says it covers the newest, and a piece with no date shows none. When a new record arrives, the keyboard stays on the control it was on, whichever view shows.
 
 ## 0.7.2 (23 Dec 2026)
 

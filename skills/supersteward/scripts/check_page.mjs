@@ -377,9 +377,9 @@ function runtime(seed, which, serve, opts) {
   }
 }
 // Work shows one of its two views at a time; every check but the control's own (v-panes) sees both at once, so none of
-// them passes on a view it never measured.
+// them passes on a view it never measured. The preview (--serve) shows the page as it is.
 const BOTH = '<style>#view-work .pane[hidden]{display:block!important}</style>';
-const stub = (which, serve = false, seed = SEED, opts = null) => `<script>(${runtime.toString()})(${JSON.stringify(seed)}, ${JSON.stringify(which)}, ${serve}, ${JSON.stringify(opts)});</script>` + (opts && opts.panes ? '' : BOTH);
+const stub = (which, serve = false, seed = SEED, opts = null) => `<script>(${runtime.toString()})(${JSON.stringify(seed)}, ${JSON.stringify(which)}, ${serve}, ${JSON.stringify(opts)});</script>` + (serve || (opts && opts.panes) ? '' : BOTH);
 // The stand-in dbs held by this server, by flow: documents, a version that counts every write, the writes, and the
 // comments (a thread id that only goes up, each post with the send records the db held as it posted).
 const DBS = new Map();
@@ -2069,7 +2069,7 @@ async function check() {
       }
       await p.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, updated: new Date(Date.now() + 2000).toISOString(), seq: (PROGRESS.seq || 0) + 2000,
         work: [...(PROGRESS.work || []).map(x => alone.get(x.id) || x), { id: 'live-check', title: 'Arrived live', status: 'working', who: { kind: 'subagent', name: 'live' }, updated: new Date().toISOString() },
-          { id: 'fresh-done', title: 'Finished just now', status: 'done', minutes: 12, updated: new Date().toISOString() },
+          { id: 'fresh-done', title: 'Fresh work', status: 'done', minutes: 12, ended: new Date().toISOString(), updated: new Date().toISOString() },
           { id: 'unchecked-review', title: 'Waiting for its checks', status: 'review', updated: new Date().toISOString() },
           { id: 'old-unchecked', title: 'Finished last week, never checked', status: 'done', updated: new Date(Date.now() - 5 * DAY).toISOString() }] });
       await p.waitForTimeout(400);
@@ -2084,7 +2084,7 @@ async function check() {
       expect(await p.locator('#view-work .w[data-id="live-check"]').count() === 1 && /^Live, updated/.test(await p.locator('.upd:visible').textContent()), at('a newer progress record in the db shows at once, and the header says it’s live'));
       const freshLine = await p.locator('#view-work .w[data-id="fresh-done"][data-folded] .w-fold').innerText().catch(() => '');
       await p.click('#view-work .w[data-id="fresh-done"] .w-fold').catch(() => {});
-      expect(/Finished just now/.test(freshLine) && /Not checked/.test(freshLine) && await p.locator('#view-work .w[data-id="fresh-done"]:not([data-folded]) .w-chips').count() === 1 && /^Worked 12m$/.test(await p.locator('#view-work .w[data-id="fresh-done"] > details.more > summary, #view-work .w[data-id="fresh-done"] > .w-time').first().evaluate(e => { const c = e.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return c.textContent.trim(); })),
+      expect(/^Finished [A-Z][a-z]{2} \d+, \d+:\d\d/m.test(freshLine) && /Not checked/.test(freshLine) && await p.locator('#view-work .w[data-id="fresh-done"]:not([data-folded]) .w-chips').count() === 1 && /^Worked 12m$/.test(await p.locator('#view-work .w[data-id="fresh-done"] > details.more > summary, #view-work .w[data-id="fresh-done"] > .w-time').first().evaluate(e => { const c = e.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return c.textContent.trim(); })),
         at('work just finished is one line, and opens in full, with its time worked (' + JSON.stringify(freshLine) + ')'));
       if (changed.length) expect(await p.locator(`#view-work details.files[data-id="${changed[0].id}"][open]`).count() === 1 && await p.locator(`#view-work .w[data-id="${changed[0].id}"] > details.more[open]`).count() === 1,
         at('Details and a file list opened before stay open when Work redraws'));
@@ -5326,8 +5326,8 @@ async function check() {
     await P.click('#seg-rounds'); await P.waitForTimeout(250); const b = await read(P);
     expect(is(b, 1), at('a tap shows the rounds instead (' + JSON.stringify(b.tabs) + ')'));
     expect(/^(At least )?\$[\d,.]+ at list price for (all \d+ rounds|\d+ of \d+ rounds; the others have no price recorded)\.$/.test(b.tot), at('the rounds start with what they come to, and of how many (' + JSON.stringify(b.tot) + ')'));
-    await P.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, updated: new Date(Date.now() + 2000).toISOString(), seq: (PROGRESS.seq || 0) + 2000 }); await P.waitForTimeout(500);
-    expect(is(await read(P), 1), at('drawn again by a newer record, Work stays on the rounds'));
+    await P.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, updated: new Date(Date.now() + 2000).toISOString(), seq: (PROGRESS.seq || 0) + 2000, work: [...PROGRESS.work, { id: 'came-later', title: 'Came later', status: 'done', updated: new Date().toISOString() }] }); await P.waitForTimeout(500);
+    expect(is(await read(P), 1) && await P.locator('#view-work .w[data-id="came-later"]').count() === 1, at('drawn again by a newer record, Work stays on the rounds'));
     await P.focus('#seg-rounds'); await P.keyboard.press('ArrowLeft'); await P.waitForTimeout(200); const d = await read(P);
     expect(is(d, 0) && d.focus === 'Tasks', at('an arrow key moves to the other view, with the focus (' + JSON.stringify([d.tabs, d.focus]) + ')'));
     const R = await open(); await to(R, '#rounds'); const e = await read(R);
@@ -5335,6 +5335,31 @@ async function check() {
     const wc = cards.find(c => c.work); if (!wc) return skipped.add('a card with its piece of work for the views');
     await to(R, '#review'); await openCard(R, wc); await R.click(`${sel(wc)} [data-act="to-work"]`); await R.waitForTimeout(500);
     expect(is(await read(R), 0), at('a card’s way to its work lands on Tasks, whichever view was last shown'));
+  }, null, { stub: { panes: true } });
+  // What a finished piece's one line must still say, and what must not fold (the reviews of 0.7.3): checks that failed and
+  // findings to fix keep their colour; a piece a card here belongs to stays in reach, as a helper too; a piece with no date
+  // says none; a total says which rounds it covers; and a newer record leaves the keyboard on the control it was on.
+  await dbFlow('v-folded', FRESH_SEED, async ({ open, at }) => {
+    const wc = cards.find(c => c.work && c.mode !== 'none' && PROGRESS.work.some(x => x.id === c.work)), R = PROGRESS.rounds || [];
+    if (!wc || !R.length) { expect(false, at('the example has a card with its work, and rounds')); return; }
+    const now = new Date().toISOString(), send = (p, n, rec) => p.evaluate(x => window.__write('progress', 'now', x), { ...PROGRESS, updated: new Date(Date.now() + n * 1000).toISOString(), seq: (PROGRESS.seq || 0) + n * 1000, ...rec }).then(() => p.waitForTimeout(500));
+    const others = PROGRESS.work.filter(x => x.id !== wc.work), linked = { ...PROGRESS.work.find(x => x.id === wc.work), status: 'done', ended: now, updated: now }; delete linked.parent;
+    const extra = [{ id: 'bad-done', title: 'Went in with failures', status: 'done', ended: now, updated: now, checks: { run: 5, passed: 3 }, findings: { found: 3, fixed: 0 } }, { id: 'no-date', title: 'No date kept', status: 'done', checks: { run: 1, passed: 1 } }];
+    const P = await open(); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(350); await send(P, 2, { work: [...others, linked, ...extra] });
+    const row = id => P.evaluate(i => { const w = document.querySelector('#view-work .w[data-id="' + i + '"]'); return w && { folded: w.hasAttribute('data-folded'), seen: w.checkVisibility(), text: w.textContent.replace(/\s+/g, ' '), chips: [...w.querySelectorAll('.chip')].filter(c => c.checkVisibility()).map(c => (c.dataset.tone || '') + ':' + c.textContent.trim()), card: !!w.querySelector(':scope > .w-asks') }; }, id);
+    const bad = await row('bad-done');
+    expect(bad && bad.folded && bad.chips.join() === 'bad:2 of 5 checks failed,warn:3 findings to fix', at('finished work whose checks failed says so in red on its one line, with its findings to fix (' + JSON.stringify(bad) + ')'));
+    await P.locator('#view-work .w[data-id="bad-done"]').screenshot({ path: join(out, 'v-folded.png') }).catch(() => {});
+    const none = await row('no-date'); expect(none && none.folded && !/19(69|70)/.test(none.text), at('a finished piece with no date says none, never one it made up (' + JSON.stringify(none) + ')'));
+    const own = await row(linked.id); expect(own && !own.folded && own.card, at('a finished piece a card here belongs to stays open, its card in reach (' + JSON.stringify(own) + ')'));
+    await send(P, 4, { work: [...others, { id: 'lead-done', title: 'Its lead', status: 'done', ended: now, updated: now }, { ...linked, parent: 'lead-done' }] });
+    const kid = await row(linked.id); expect(kid && kid.seen && kid.card, at('as a helper of finished work too (' + JSON.stringify(kid) + ')'));
+    const many = Array.from({ length: 30 }, (_, i) => ({ ...R[i % R.length], id: 'n' + i, title: 'Number ' + i })); await send(P, 6, { rounds: many, totals: { ...PROGRESS.totals, rounds: 42 } });
+    await P.click('#seg-rounds'); await P.waitForTimeout(250); const tot = await P.locator('#view-work .tot').textContent();
+    expect(/newest 30 rounds/.test(tot) && !/all 30/.test(tot), at('with more rounds than the record holds, the total says it covers the newest (' + JSON.stringify(tot) + ')'));
+    const more = '#view-work details[data-id="cost:rounds"] > summary'; await P.focus(more); await send(P, 8, { rounds: many, totals: { ...PROGRESS.totals, rounds: 42 }, work: [...others, linked, ...extra] });
+    const f = await P.evaluate(q => ({ same: document.activeElement === document.querySelector(q), on: document.activeElement?.textContent.trim().slice(0, 60) }), more);
+    expect(f.same, at('a newer record with more finished work leaves the keyboard on the control it was on (' + JSON.stringify(f) + ')'));
   }, null, { stub: { panes: true } });
   // Times. Every time the page shows is in the reviewer's own locale and time zone (here 12-hour, India, half an hour
   // off the hour) and carries its exact date, time and zone (`datetime`, and on hover); one that stands alone shows it
@@ -8581,13 +8606,16 @@ async function check() {
     expect(await P.evaluate(() => document.getElementById('whatgoes').hidden), at('a second tap closes it'));
     const small = await at_(P, 320, 225);
     expect(small.row && !small.cut && !small.bad.length && small.share <= 28, at('at 320×225, one row, everything reachable, no more than 28% of the screen (' + JSON.stringify(small) + ')'));
+    // The db answers and Retry is pressed in one step, so the page's own next try can't take the button away in between.
+    const mendNow = async () => { await P.locator('#baracts [data-act="bar-retry"]').waitFor({ timeout: 5000 }); const hit = await P.evaluate(() => { const b = document.querySelector('#baracts [data-act="bar-retry"]'); if (!b || b.disabled || !b.checkVisibility()) return false; window.__failDraft = false; b.click(); return true; });
+      await P.waitForTimeout(1500); expect(hit && !(await P.locator('#baracts [data-act="bar-retry"]').count()), at('once the db answers, Retry saves the change')); };
     // A change that didn't save: said, with Show and Retry.
     await P.setViewportSize({ width: 390, height: 844 }); await P.evaluate(() => { window.__failDraft = true; }); await openCard(P, cs[1]); await pickIn(P, cs[1], firstOf(cs[1])); await P.waitForTimeout(2600);
     await each('unsaved', 3);
     const u320 = await at_(P, 320, 225);
     expect(!u320.cut && !u320.bad.length && ['Show', 'Retry'].every(n => u320.names.includes(n)), at('at 320×225 a change that didn’t save keeps Show and Retry on the screen, taking a second row (' + JSON.stringify(u320) + ')'));
     expect(['Show', 'Retry'].every(n => all['unsaved 568'].names.includes(n)) && /saved/.test(all['unsaved 568'].text), at('a change that didn’t save says so, with Show and Retry'));
-    await P.setViewportSize({ width: 390, height: 844 }); await P.evaluate(() => { window.__failDraft = false; }); await P.click('#baracts [data-act="bar-retry"]', { timeout: 1500 }).catch(() => {}); await P.waitForTimeout(1500); expect(!(await P.locator('#baracts [data-act="bar-retry"]').count()), at('once the db answers, the change saves, by Retry or by the page’s own next try'));
+    await P.setViewportSize({ width: 390, height: 844 }); await mendNow();
     // Cut short; changed since; then, after a reply lost on its way, a part that may have posted.
     await fillLong(P, cs); await P.evaluate(() => { window.__failReply = 'rate_limited'; });
     await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2500); await idle(P);
@@ -8597,7 +8625,7 @@ async function check() {
     const both = async state => { for (const [w, h] of [...SHORT, [320, 225]]) { const m = all[state + ' ' + w] = await at_(P, w, h); await shot(P, 'r11-bar-' + state + '-' + w + 'x' + h);
       expect(!m.cut && !m.bad.length && !m.side && ['Retry', 'Show'].every(n => m.names.includes(n)) && m.row && m.lines <= 3 && m.inner <= m.lines * 18 + 4 + m.send + 10 && m.share <= (h < 300 ? 50 : 32), at(state + ' at ' + w + '×' + h + ': its words whole, the buttons on one row, the bar low (' + JSON.stringify(m) + ')')); } };
     const breakSave = async note => { await P.setViewportSize({ width: 390, height: 844 }); await P.evaluate(() => { window.__failDraft = true; }); await openCard(P, other); await P.fill(noteTa(other), note); await P.waitForTimeout(2600); };
-    const mendSave = async () => { await P.setViewportSize({ width: 390, height: 844 }); await P.evaluate(() => { window.__failDraft = false; }); await P.click('#baracts [data-act="bar-retry"]', { timeout: 1500 }).catch(() => {}); await P.waitForTimeout(1500); expect(!(await P.locator('#baracts [data-act="bar-retry"]').count()), at('once the db answers, the change saves, by Retry or by the page’s own next try')); };
+    const mendSave = async () => { await P.setViewportSize({ width: 390, height: 844 }); await mendNow(); };
     await breakSave('Not saved yet'); await both('cut-unsaved'); await mendSave();
     await P.evaluate(() => { window.__failReply = false; window.__hangAfterReply = true; }); await P.setViewportSize({ width: 390, height: 844 });
     await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1800); await P.reload(); await P.waitForTimeout(1800);
