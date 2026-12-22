@@ -16,6 +16,7 @@
 - **Time and cost reads better.** The four parts no longer use the page's status colours, pointing at one keeps every printed share readable, and the sub-headings are the title's size.
 - **Prices for Opus 5.6 and Sonnet 5.6**, and every price checked against Anthropic's page on 23 Dec 2026.
 - **The GitHub check runs in parallel.** The page suite runs as 8 groups on machines of their own (`check_page.mjs --group i/n` gives each pass, flow and UX size to one group), beside the Python tests and eval self-tests; the required `check` passes only when all of them succeeded, and a newer push to a pull request cancels the run it replaces.
+- **No page checks that prove nothing new.** GitHub skips the page suite when a change touches only documents or evals, and on `main` when a merge holds exactly the files its pull request's check passed on. `.github/plan.sh` decides, says why in its log, and runs the suite whenever it can't be sure; the Python tests always run.
 
 ## 0.7.0 (23 Dec 2026)
 
