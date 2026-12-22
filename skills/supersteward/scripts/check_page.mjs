@@ -1,5 +1,7 @@
 // node check_page.mjs <supersteward-dir> [--out <dir>]      check the built page end to end, with screenshots
 // node check_page.mjs <supersteward-dir> --serve [--port N]  serve it locally with a stand-in runtime, to look and click
+// --group 2/6 runs one of six groups that between them check everything a whole run does, each thing once: start them on
+// machines of their own (.github/workflows/check.yml), or a few at once on a computer that isn't busy.
 //
 // Serves <supersteward-dir>/out/index.html (run supersteward.py build first) with a stand-in for the claude.ai runtime: a db
 // with live snapshots and frozen data, comments, dictation and sample (Claude in the page). Eleven passes: phone Light,
@@ -57,18 +59,29 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const argv = process.argv.slice(2);
 const opt = (name, d) => { const i = argv.indexOf(name); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
-const positional = argv.filter((a, i) => !a.startsWith('--') && !['--out', '--port', '--only', '--browser'].includes(argv[i - 1]));
+const positional = argv.filter((a, i) => !a.startsWith('--') && !['--out', '--port', '--only', '--browser', '--group'].includes(argv[i - 1]));
 const ONLY = opt('--only', '').split(',').filter(Boolean);       // while working on the page: only these passes and flows
 const ENGINE = opt('--browser', 'chromium');     // chromium, or webkit for Safari's engine
 if (!['chromium', 'webkit'].includes(ENGINE)) { console.log('--browser takes chromium or webkit'); process.exit(2); }
-if (!positional.length) { console.log('usage: node check_page.mjs <review-dir> [--out <dir>] | --serve [--port N]'); process.exit(2); }
-// --only names passes and flows this file defines: a name in a call (runFlow, flow, dbFlow, said), one that heads a list of
-// passes or flows ([['r3-two', …]]), or ux. A name it doesn't know would check nothing and still say All passed (§D).
+if (!positional.length) { console.log('usage: node check_page.mjs <review-dir> [--out <dir>] [--only a,b | --group i/n] | --serve [--port N]'); process.exit(2); }
+// The names this file defines: a name in a call (runFlow, flow, dbFlow, said), or one that heads a list of passes or flows
+// ([['r3-two', …]]). The second also catches a few other hyphenated words; they name nothing that runs.
+const SRC = readFileSync(fileURLToPath(import.meta.url), 'utf8');
+const NAMED = new Set([...[...SRC.matchAll(/\b(?:runFlow|dbFlow|flow|said)\('([a-z0-9-]+)'/g)].map(m => m[1]), ...[...SRC.matchAll(/\[\s*'([a-z0-9]+(?:-[a-z0-9]+)+)'\s*,/g)].map(m => m[1])]);
+const UX_SIZES = [[390, 844, 'light'], [390, 844, 'dark'], [1280, 900, 'light'], [1280, 900, 'dark']];
+const sizeName = ([width, , scheme]) => `ux-${width}-${scheme}`;
+// --only names passes and flows, or ux. A name it doesn't know would check nothing and still say All passed (§D).
 {
-  const src = readFileSync(fileURLToPath(import.meta.url), 'utf8');
-  const known = new Set(['ux', ...[...src.matchAll(/\b(?:runFlow|dbFlow|flow|said)\('([a-z0-9-]+)'/g)].map(m => m[1]), ...[...src.matchAll(/\[\s*'([a-z0-9]+(?:-[a-z0-9]+)+)'\s*,/g)].map(m => m[1])]);
-  const unknown = ONLY.filter(n => !known.has(n));
+  const unknown = ONLY.filter(n => n !== 'ux' && !NAMED.has(n));
   if (unknown.length) { console.log('Unknown name in --only: ' + unknown.join(', ') + '\n(a pass such as phone-light, a flow such as p1-race, or ux)'); process.exit(2); }
+}
+// --group i/n: a pass, a flow or a size of the UX round belongs to one group by its name alone (FNV-1a), never by a list or by
+// the order things run in, so a new flow has a group from the day it's written and no two groups can disagree.
+const GROUP = argv.includes('--group') ? (/^([1-9]\d?)\/([1-9]\d?)$/.exec(opt('--group', '')) || []).slice(1).map(Number) : null;
+if (argv.some(a => a.startsWith('--group=')) || (GROUP && (GROUP.length !== 2 || GROUP[0] > GROUP[1] || ONLY.length))) { console.log('--group takes one of a number of groups, like 2/6, without --only'); process.exit(2); }
+const grouped = name => { if (!GROUP) return true; let h = 2166136261; for (const c of name) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; return ((h ^ h >>> 15) >>> 0) % GROUP[1] === GROUP[0] - 1; };
+if (argv.includes('--names')) {     // the names this group takes, to see that the groups share everything out
+  console.log([...NAMED, ...UX_SIZES.map(sizeName)].filter(grouped).join('\n')); process.exit(0);
 }
 const dir = resolve(positional[0]);
 const serveMode = argv.includes('--serve');
@@ -758,14 +771,14 @@ async function check() {
     ['phone-refresh', { width: 390, height: 844 }, 'light', 'refresh'],
     ['phone-race', { width: 390, height: 844 }, 'light', 'race'],
   ];
-  const PASSES = ONLY.length ? ALL_PASSES.filter(x => ONLY.includes(x[0])) : ALL_PASSES;
+  const PASSES = ONLY.length ? ALL_PASSES.filter(x => ONLY.includes(x[0])) : ALL_PASSES.filter(x => grouped(x[0]));
   // Opt-in flows run only when --only names them: a default run checks and takes what it did before.
   const OPT_IN = new Set(['x-faults']);
   const heldBack = new Set();                  // the opt-in flows a default run passed over, named at the end
   const runFlow = name => {
     if (ONLY.length) return ONLY.includes(name);
     if (OPT_IN.has(name)) { heldBack.add(name); return false; }
-    return true;
+    return grouped(name);
   };
   // Every call to the claude.ai runtime (db, comments, voice, Improve) is in its adapter, claudeHost, and where the page
   // picks its host: nothing else in the page meets the runtime's own shapes, so another host's adapter stands in for them.
@@ -8482,10 +8495,10 @@ async function check() {
   // a fold control on open cards and opened finished work; tree lines where a thing has children; links that leave the
   // page; the Undo ring; no rail; no dividers inside a card. Screenshots: ux-<width>-<scheme>-<what>.png.
   // A round with no cards (the starter) has none of this to measure: that is not checked, never a fault of the page.
-  const uxOn = !ONLY.length || ONLY.includes('ux');
+  const UX = UX_SIZES.filter(size => grouped(sizeName(size)));
+  const uxOn = (!ONLY.length || ONLY.includes('ux')) && UX.length > 0;
   if (uxOn && !cards.length) skipped.add('card for the UX round');
   else if (uxOn) {
-    const UX = [[390, 844, 'light'], [390, 844, 'dark'], [1280, 900, 'light'], [1280, 900, 'dark']];
     const LET = i => (i > 25 ? LET(Math.floor(i / 26) - 1) : '') + String.fromCharCode(65 + i % 26);
     const LETTER_PREFIX = /^(?:\(?[A-Za-z]\)|[A-Za-z]\s*[:.]|[A-Za-z]\s+[-–—])\s/;
     const vk = cards.find(c => c.mode !== 'none' && c.options.length >= 2 && c.options.every(o => o.type !== 'text') && !c.choices.length);
@@ -9371,7 +9384,15 @@ async function check() {
     const mine = x => (n === 'ux' ? x.startsWith('ux-') : x.startsWith(n + ': '));
     if (!passed.some(mine) && !problems.some(mine) && ![...chromiumOnly].some(x => x.startsWith(n + ' '))) problems.push(`--only ${n} checked nothing (see Not checked)`);
   }
+  // A group is held to the same: every group also makes a few checks of its own accord, so those don't count, only checks
+  // that say one of its passes or flows first, or a size of the UX round.
+  if (GROUP) {
+    const ran = [...PASSES.map(x => x[0]), ...flowsRun];
+    const own = x => x.startsWith('ux-') || ran.some(n => x.startsWith(n + ': '));
+    if (!passed.some(own) && !problems.some(own) && ![...chromiumOnly].some(x => ran.some(n => x.startsWith(n + ' ')))) problems.push(`--group ${GROUP.join('/')} checked nothing`);
+  }
   if (stillOpen.length) console.log('Known open, not passed (' + stillOpen.length + '):\n' + stillOpen.map(x => '  ~ ' + x).join('\n'));
+  if (GROUP) console.log(`Group ${GROUP.join(' of ')}: the rest is checked by the others`);
   console.log(problems.length ? 'PROBLEMS:\n' + problems.map(x => '  - ' + x).join('\n') + `\n(${passed.length} checks passed)`
     : `All ${passed.length} checks passed${stillOpen.length ? `, ${stillOpen.length} known open` : ''} (${cards.length} card${cards.length === 1 ? "" : "s"}, ${PASSES.length} passes, ${flowsRun.length} flow${flowsRun.length === 1 ? '' : 's'}${flowsRun.length ? ': ' + flowsRun.join(', ') : ''}). Screenshots: ${out}`);
   process.exit(problems.length ? 1 : 0);

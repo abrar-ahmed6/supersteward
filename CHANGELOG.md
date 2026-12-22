@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.1 (unreleased)
+
+- **The GitHub check runs in parallel.** The page suite runs as 8 groups on machines of their own (`check_page.mjs --group i/n` gives each pass, flow and UX size to one group), beside the Python tests and eval self-tests; the required `check` passes only when all of them succeeded, and a newer push to a pull request cancels the run it replaces.
+
 ## 0.7.0 (23 Dec 2026)
 
 - **Eval harness 1.6, from its fourth review.** A script step given a file (`--db`, `--file`, `--summary`) outside the staged workspace, or one it can't place (a path the shell would expand, a `cd` it can't follow, a file option left for `xargs` to fill), fails the trial (`isolation`); commands are read as bash reads them (# comments, `\` line joins, subshells): the Bash rules can't check paths. It detects the read; it can't stop it. `supersteward.py` now takes options only by their whole names. Only a nonblank, untroubled success counts: an empty answer, or an error result followed by a success, is a failed run. Records split only at newlines, so a U+2028 inside a note is no longer a malformed line. Each command in a chain (`&&`, `;`) is read on its own, and a settle command that failed settles nothing. A command runner must give a nonblank answer and events that are each an event, and only the harness's own error words reach a report.
