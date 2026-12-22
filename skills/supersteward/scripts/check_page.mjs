@@ -711,7 +711,7 @@ async function check() {
   const watchToasts = p => p.evaluate(() => { const t = document.getElementById('toast'), text = () => (t.firstChild ? t.firstChild.textContent : ''); window.__toastLog = []; let on = t.classList.contains('on') ? { at: performance.now(), msg: text() } : null;
     new MutationObserver(() => { const now = t.classList.contains('on'); if (now && !on) on = { at: performance.now(), msg: text() }; else if (!now && on) { window.__toastLog.push({ msg: on.msg, ms: Math.round(performance.now() - on.at) }); on = null; } }).observe(t, { attributes: true, attributeFilter: ['class'] }); });
   const toastLog = p => p.evaluate(() => window.__toastLog || []);
-  const toastGone = async (p, ms = 15000) => { for (let t = 0; t < ms; t += 250) { if ((await toastLog(p)).length) break; await p.waitForTimeout(250); } return (await toastLog(p))[0] || null; };
+  const toastGone = async (p, ms = 15000) => { for (let t = 0; t < ms; t += 250) { if ((await toastLog(p)).length) break; await p.sleep(250); } return (await toastLog(p))[0] || null; };
   const sendLabel = p => p.locator('#send > span').textContent();
   // The bar's message: its first sentence on a line of its own, the rest on the line under it (round 6).
   const barLines = p => p.evaluate(() => { const m = document.querySelector('#barmsg'), h = m && m.querySelector(':scope > .m1'), r = m && m.querySelector(':scope > .m2');
@@ -4682,7 +4682,7 @@ async function check() {
     await P.waitForTimeout(Math.max(0, 11500 - (Date.now() - t0)));
     const r1 = await copy();
     expect(/haven’t loaded yet/.test(r1.bar) && unread(r1), at('after the first read gives up, the hand-off still says the answers weren’t read (' + JSON.stringify({ bar: r1.bar, toast: r1.toast, card: r1.B[noteCardForSeed.id] || null }) + ')'));
-    for (let i = 0; i < 40 && /haven’t loaded yet|Loading your saved answers/.test(await barText(P)); i++) await P.waitForTimeout(1000);
+    for (let i = 0; i < 40 && /haven’t loaded yet|Loading your saved answers/.test(await barText(P)); i++) await P.sleep(1000);
     const r2 = await copy(), nb = (r2.B[noteCardForSeed.id] || []).join('\n');
     expect(nb.includes('Saved on an earlier visit') && !/not read/.test(r2.text), at('once the answers load, the hand-off carries them (' + JSON.stringify({ bar: r2.bar, toast: r2.toast, card: r2.B[noteCardForSeed.id] || null }) + ')'));
   }); else skipped.add('a note card with a saved answer for the hand-off before load');
@@ -5379,7 +5379,7 @@ async function check() {
       if (tab !== 'review') { await S.evaluate(h => { location.hash = '#' + h; }, tab); await S.waitForTimeout(500); }
       await S.evaluate(() => document.querySelectorAll('#view-work details, #view-review details').forEach(d => { d.open = true; })); await S.waitForTimeout(150);
       const n = await S.evaluate(`(${shown})().length`);
-      for (let i = 0; i < n; i++) { const b = S.locator('.tm >> visible=true').nth(i); if (!/GMT/.test(await b.textContent())) { await b.tap({ timeout: 3000 }); await S.waitForTimeout(120); } }     // the header's, open already, is left open
+      for (let i = 0; i < n; i++) { const b = S.locator('.tm >> visible=true').nth(i); if (!/GMT/.test(await b.textContent())) { await b.tap({ timeout: 3000 }); await S.sleep(120); } }     // the header's, open already, is left open
       const m = await S.evaluate(`(() => { const W = innerWidth, tms = (${shown})();
         return { n: tms.length, exact: tms.filter(b => /GMT\\+5:30/.test(b.textContent)).length, scroll: document.documentElement.scrollWidth, W,
           out: tms.filter(b => { const r = b.getBoundingClientRect(); return r.left < -0.5 || r.right > W + 0.5; }).map(b => b.textContent.trim()),
