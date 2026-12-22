@@ -149,7 +149,7 @@
   const wrote = dict(), saw = dict();
   const setBase = (key, rec, tick) => { base[key] = rec; known[key] = tick; const h = has(saw, key) ? saw[key] : (saw[key] = []); if (h[h.length - 1] !== rec) h.push(rec); if (h.length > 30) h.shift(); };
   // A read that never answers (a dropped connection) must not hold anything up: past its time it counts as failed.
-  const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no({ code: 'timeout' }), ms))]);
+  const within = (p, ms) => { let t = 0; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no({ code: 'timeout' }), ms); })]).finally(() => clearTimeout(t)); };
 
   // ---------- the host: everything the page needs from where it runs ----------
   // One adapter (references/hosts.md, contract version 1) gives the page its names (the host's, the agent's who reads
@@ -621,7 +621,8 @@
   };
   // The page's marks, as it opens: joined in; when this device had none but the page has, this is not a first look, and
   // what neither has seen is New; when this device had marks, what another device has seen since is no longer marked.
-  const takeMarks = got => {
+  let marksLate = 0;
+  const takeMarks = got => { clearTimeout(marksLate);
     if (marksIn) return;
     marksIn = true;
     if (marksOk(got)) {
@@ -4530,7 +4531,7 @@
   // ---------- start ----------
   renderItems(); route(); renderLive();      // the first look's baseline waits for the page's marks (takeMarks)
   asideUp = true; sayAside();
-  setTimeout(() => { if (!marksIn && !viewOnly) takeMarks(null); }, 8000);      // a db that never connects holds nothing up
+  marksLate = setTimeout(() => { if (!marksIn && !viewOnly) takeMarks(null); }, 8000);      // a db that never connects holds nothing up
   // A still or film says it's loading until it has (mediaBtn), and says so in its place if it can't, rather than leaving
   // it blank: Couldn't load in its name, said once out loud, with Try again right there. A tile's own button tries again
   // (it would open nothing full screen); full screen has a Try again button of its own. Tried again, it says how it went.

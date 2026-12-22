@@ -61,6 +61,9 @@ const argv = process.argv.slice(2);
 const opt = (name, d) => { const i = argv.indexOf(name); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
 const positional = argv.filter((a, i) => !a.startsWith('--') && !['--out', '--port', '--only', '--browser', '--group'].includes(argv[i - 1]));
 const ONLY = opt('--only', '').split(',').filter(Boolean);       // while working on the page: only these passes and flows
+let flowNow = '';                       // the pass or flow under way
+const OWN_CLOCK = new Set(['x-retime', 'v-cache']);
+const held = {};                        // what waits were still held by, with WAITS=1: a wait worth making shorter
 const ENGINE = opt('--browser', 'chromium');     // chromium, or webkit for Safari's engine
 if (!['chromium', 'webkit'].includes(ENGINE)) { console.log('--browser takes chromium or webkit'); process.exit(2); }
 if (!positional.length) { console.log('usage: node check_page.mjs <review-dir> [--out <dir>] [--only a,b | --group i/n] | --serve [--port N]'); process.exit(2); }
@@ -569,6 +572,66 @@ function measure({ tab, scale, radii, phone }) {
   return out;
 }
 
+// The checks wait a fixed time for the page to finish something. Most of that time nothing is left to happen, so a wait
+// ends early once no open page has anything due before it would have ended: no timer, frame, animation, film (one that
+// loops never ends, so it isn't waited for), picture,
+// font, scroll or redraw under way, and every repeating timer (another tab's saves are read on one) has run once more
+// since. The page is then as it would be at the end. Under a test's own clock, or with --full-waits, it takes its whole
+// time; so does p.sleep(ms), for a check that is about time itself.
+function watchWork() {
+  if (window.__due) return;
+  const T = new Map(), I = new Map(), F = new Set(), st = window.setTimeout, ct = window.clearTimeout, si = window.setInterval, ci = window.clearInterval;
+  const raf = window.requestAnimationFrame, caf = window.cancelAnimationFrame;
+  let last = Date.now();
+  const mine = window.setTimeout = function (fn, ms, ...a) { const id = st.call(window, function () { T.delete(id); last = Date.now(); return typeof fn === 'function' ? fn.apply(window, a) : (0, eval)(fn); }, ms); T.set(id, Date.now() + (+ms || 0)); return id; };
+  window.setInterval = function (fn, ms, ...a) { const id = si.call(window, function () { I.set(id, Date.now()); return fn.apply(window, a); }, ms); I.set(id, 0); return id; };
+  window.clearTimeout = id => { T.delete(id); I.delete(id); ct.call(window, id); };
+  window.clearInterval = id => { T.delete(id); I.delete(id); ci.call(window, id); };
+  window.requestAnimationFrame = fn => { const id = raf.call(window, t => { F.delete(id); last = Date.now(); fn(t); }); F.add(id); return id; };
+  window.cancelAnimationFrame = id => { F.delete(id); caf.call(window, id); };
+  const touched = () => { last = Date.now(); };
+  addEventListener('scroll', touched, { capture: true, passive: true });
+  new MutationObserver(touched).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  // until: when the wait would have ended; since: when any page was last seen busy. Says what is still to come, or ''.
+  window.__due = (until, since) => {
+    if (window.setTimeout !== mine) return 'its own clock';
+    if (document.readyState !== 'complete' || (document.fonts && document.fonts.status !== 'loaded')) return 'loading';
+    if ([...T.values()].some(at => at <= until)) return 'a timer';
+    if (F.size) return 'a frame';
+    if (Date.now() - last < 90) return 'a change';
+    if (document.getAnimations().some(a => { if (a.playState !== 'running' && !a.pending) return false; const e = a.effect && a.effect.getComputedTiming(); return !e || isFinite(e.endTime); })) return 'an animation';
+    if ([...document.querySelectorAll('video, audio')].some(v => v.seeking || (!v.paused && !v.ended && !v.loop))) return 'a film';
+    if ([...document.images].some(i => !i.complete && i.loading !== 'lazy')) return 'a picture';
+    if ([...I.values()].some(at => at <= since)) return 'a repeating timer';
+    return '';
+  };
+}
+async function shorterWaits(browser) {
+  const c = await browser.newContext(), Page = Object.getPrototypeOf(await c.newPage()), whole = Page.waitForTimeout;
+  await c.close();
+  Page.sleep = whole;
+  if (argv.includes('--full-waits')) return;
+  const make = browser.newContext;
+  // A flow with a clock of its own keeps its whole waits, and a page an earlier flow left open holds up no later one.
+  browser.newContext = async function (...a) { const ctx = await make.apply(this, a); ctx.flow = flowNow; if (!OWN_CLOCK.has(flowNow)) await ctx.addInitScript(watchWork); return ctx; };
+  Page.waitForTimeout = async function (ms) {
+    const until = Date.now() + ms, left = () => until - Date.now();
+    let since = Date.now(), calm = 0;
+    await whole.call(this, Math.min(ms, 60));
+    while (left() > 40) {
+      const pages = browser.contexts().filter(x => x.flow === flowNow || x === this.context()).flatMap(x => x.pages());
+      const asked = Promise.all(pages.map(x => x.evaluate(([u, s]) => (window.__due ? window.__due(u, s) : 'not watched'), [until, since]).catch(() => (x.isClosed() ? '' : 'moving'))));
+      const says = await Promise.race([asked, new Promise(r => setTimeout(() => r(null), left()))]);
+      if (!says) return;
+      const busy = says.filter(Boolean);
+      if (!busy.length) { if (++calm > 1) return; }
+      else { calm = 0; if (process.env.WAITS) for (const x of new Set(busy)) held[flowNow + ' ' + x] = (held[flowNow + ' ' + x] || 0) + 1; if (busy.some(x => x !== 'a repeating timer')) since = Date.now(); }
+      await whole.call(this, Math.max(0, Math.min(left(), 25)));
+    }
+    if (left() > 0) await whole.call(this, left());
+  };
+}
+
 async function check() {
   const pw = await loadPlaywright();
   const chromium = pw[ENGINE] || pw.default?.[ENGINE];
@@ -597,6 +660,8 @@ async function check() {
     await c.close();
     console.log('In Safari’s engine every Tab is pressed as Option-Tab, so links are reached as in other browsers.');
   }
+
+  await shorterWaits(browser);
 
   const cards = DATA.cards;
   const oneCard = cards.find(c => c.mode === 'one' && !c.choices.length && c.options.length >= 2 && c.options.every(o => o.type !== 'text'));
@@ -777,7 +842,7 @@ async function check() {
   const heldBack = new Set();                  // the opt-in flows a default run passed over, named at the end
   // How long each pass, flow and UX size took: from its start to the next one's.
   const starts = [];
-  const started = name => { starts.push([name, Date.now()]); return true; };
+  const started = name => { flowNow = name; starts.push([name, Date.now()]); return true; };
   const runFlow = name => {
     if (ONLY.length) return ONLY.includes(name) && started(name);
     if (OPT_IN.has(name)) { heldBack.add(name); return false; }
@@ -2117,6 +2182,31 @@ async function check() {
   // ----- trust (0.6): each flow on a page of its own, so each one's checks stand alone -----
   const withData = d => html.replace(/(<script type="application\/json" id="rv-data">)[\s\S]*?(<\/script>)/, (m, a, b) => a + JSON.stringify(d).replace(/</g, '\\u003c') + b);
   const flowsRun = [];
+  // The checks' own waits: one ends early only when nothing on any open page is still to happen before it would have ended.
+  if (runFlow('w-waits')) {
+    flowsRun.push('w-waits');
+    const ctx = await browser.newContext(), p = await ctx.newPage(), q = await ctx.newPage(), at = what => 'w-waits: ' + what;
+    await p.goto(base + '/#review'); await p.waitForTimeout(2500);
+    const timed = async (ms, fn) => { const t = Date.now(); if (fn) await p.evaluate(fn); await p.waitForTimeout(ms); return Date.now() - t; };
+    const idle = await timed(3000);
+    expect(idle < 1500, at(`a wait with nothing left to happen ends early (${idle} ms of 3000)`));
+    const timer = await timed(3000, () => { window.__x = 0; setTimeout(() => setTimeout(() => { window.__x = 1; }, 400), 600); });
+    expect(timer < 2500 && await p.evaluate(() => window.__x) === 1, at(`it stays for a timer that starts another (${timer} ms)`));
+    const later = await timed(900, () => { window.__x = 0; window.__t = setTimeout(() => { window.__x = 1; }, 5000); });
+    expect(later < 900 && await p.evaluate(() => { clearTimeout(window.__t); return window.__x; }) === 0, at(`a timer due after the wait doesn't hold it (${later} ms of 900)`));
+    const moving = await timed(3000, () => { document.body.animate([{ opacity: 1 }, { opacity: 0.5 }], { duration: 900 }).finished.then(() => { window.__x = 2; }); });
+    expect(moving >= 900 && moving < 2500 && await p.evaluate(() => window.__x) === 2, at(`it stays for an animation (${moving} ms)`));
+    await q.goto(base + '/#review'); await q.waitForTimeout(2500);
+    await q.evaluate(() => { window.__y = 0; setTimeout(() => { window.__y = 1; }, 1000); });
+    await p.waitForTimeout(3000);
+    expect(await q.evaluate(() => window.__y) === 1, at('it stays for another open page’s timer'));
+    await q.evaluate(() => { window.__n = 0; setInterval(() => { window.__n++; }, 700); });
+    await p.waitForTimeout(3000);
+    expect(await q.evaluate(() => window.__n) >= 1, at('it stays until a repeating timer has run once more'));
+    const real = Date.now(); await p.sleep(700);
+    expect(Date.now() - real >= 690, at('sleep always takes its whole time'));
+    await ctx.close();
+  }
   // ----- E3: an empty project (as supersteward.py init makes one), on every run, whatever the folder holds -----
   if (runFlow('e3-empty')) {
     flowsRun.push('e3-empty');
@@ -9709,6 +9799,7 @@ async function check() {
   await browser.close(); server.close();
   const took = starts.map(([name, at], i) => [name, Math.round(((starts[i + 1] || [0, Date.now()])[1] - at) / 1000)]).sort((a, b) => b[1] - a[1]);
   writeFileSync(join(out, 'times.json'), JSON.stringify(took));
+  if (process.env.WAITS) console.log('Waits held by: ' + Object.entries(held).sort((a, b) => b[1] - a[1]).slice(0, 40).map(([k, n]) => k + ' ' + n).join(', '));
   if (took.length > 1) console.log('Longest: ' + took.slice(0, 10).map(([name, s]) => `${name} ${s} s`).join(', '));
   if (process.env.VERBOSE) console.log('Passed:\n' + passed.map(x => '  + ' + x).join('\n'));
   if (skipped.size) console.log('Not checked (this round has no ' + [...skipped].map(x => x.replace(/^an? /, '')).join(', no ') + ')');
