@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.1 (unreleased)
+
+- **A send cut short says it shorter.** When an answer changed after part of a send went, the bar reads "1 of 2 sent, then an answer changed. Send it as it is now, or don't send the rest.", with the real counts, on screen and to a screen reader.
+- **Copy hand-off lines up with Clear all my answers**, on the cards' words, on phones and wide screens.
+- **On a short screen the Send bar is one row.** A phone on its side keeps the room for the cards; What goes opens on a tap, and what the bar says of a send that failed, went in part or may have posted is never cut.
+- **The build refuses an action that merges, pushes or publishes**, naming the card and what to do instead. It used to warn. An action that only names one still builds, with the warning, and answers to a round already published are still read.
+- **A new commit or a merge alone is news.** Work says Updated for it, and a screen reader hears it, by one rule. Work with a commit recorded may say Updated once after this upgrade.
+- **The round's update has icons.** Done, Needs you and Next each carry the mark the page uses for it, in one column, the sentences in another where there is room; the build's warning about a sentence too wide for a phone counts the icon.
+
 ## 0.7.0 (23 Dec 2026)
 
 - **Eval harness 1.6, from its fourth review.** A script step given a file (`--db`, `--file`, `--summary`) outside the staged workspace, or one it can't place (a path the shell would expand, a `cd` it can't follow, a file option left for `xargs` to fill), fails the trial (`isolation`); commands are read as bash reads them (# comments, `\` line joins, subshells): the Bash rules can't check paths. It detects the read; it can't stop it. `supersteward.py` now takes options only by their whole names. Only a nonblank, untroubled success counts: an empty answer, or an error result followed by a success, is a failed run. Records split only at newlines, so a U+2028 inside a note is no longer a malformed line. Each command in a chain (`&&`, `;`) is read on its own, and a settle command that failed settles nothing. A command runner must give a nonblank answer and events that are each an event, and only the harness's own error words reach a report.

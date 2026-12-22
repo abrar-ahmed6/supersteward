@@ -4091,8 +4091,8 @@ async function check() {
     put('answers', cs[1].key, { ...st, rev: (d.rev || 0) + 1, hash: answerHashN(st), by: 'elsewhere', writes: { ...(d.writes || {}), elsewhere: 1 } });
     await R.locator(SEND).click({ timeout: 3000 }).catch(() => {}); await R.waitForTimeout(2500);
     const L = await log(R), b1 = await barText(R), m1 = await barLines(R);
-    expect(m1.head === '1 of 2 parts sent.' && m1.rest === 'One answer has changed since.' && m1.below, at('the bar puts how far the send got and what changed on two lines (' + JSON.stringify(m1) + ')'));
-    expect(!!sub && /^1 of 2 parts sent\./.test(b0) && !L.replies.length && /changed since/.test(b1),
+    expect(m1.head === '1 of 2 sent, then an answer changed.' && m1.rest === 'Send it as it is now, or don’t send the rest.' && m1.below, at('the bar puts how far the send got and what changed on two lines (' + JSON.stringify(m1) + ')'));
+    expect(!!sub && /^1 of 2 parts sent\./.test(b0) && !L.replies.length && /^1 of 2 sent, then an answer changed\./.test(b1),
       at('B6: an answer still to go, corrected elsewhere after this tab loaded, stops the rest of the send, and the bar says it changed (' + JSON.stringify({ b0, b1, replies: L.replies.length }) + ')'));
   });
   // B9: Sent and Settled belong to the exact revision: the same answer saved again later is a new answer.
@@ -4855,13 +4855,23 @@ async function check() {
         const probe = c => { const i = document.createElement('i'); i.style.color = 'var(' + c + ')'; document.body.append(i); const r = getComputedStyle(i).color; i.remove(); return r; };
         const ch = (() => { const pr = document.createElement('span'); pr.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;font:' + getComputedStyle(ul).font; pr.textContent = '0'.repeat(100); document.body.append(pr); const w = pr.getBoundingClientRect().width / 100; pr.remove(); return w; })();
         const sum = document.getElementById('summary');
-        return { name: ul.getAttribute('aria-label') || '', rows: [...ul.children].map(li => { const b = li.querySelector(':scope > b'), cs = getComputedStyle(li), bs = b && getComputedStyle(b);
+        return { name: ul.getAttribute('aria-label') || '', rows: [...ul.children].map(li => { const b = li.querySelector(':scope > .u > b'), cs = getComputedStyle(li), bs = b && getComputedStyle(b);
             return { word: b ? b.textContent.trim() : '', said: li.textContent.replace(b ? b.textContent : '', '').trim(), fs: cs.fontSize, ink2: cs.color === probe('--ink-2'), bold: !!bs && bs.fontWeight === '600' && bs.color === probe('--ink') }; }),
           measure: Math.round(ul.getBoundingClientRect().width / ch * 10) / 10, before: !!sum && !!(ul.compareDocumentPosition(sum) & Node.DOCUMENT_POSITION_FOLLOWING),
-          sub: !!document.querySelector('.head .sub'), heard };
+          sub: !!document.querySelector('.head .sub'), heard,
+          // Each line led by an icon of the page's own set, in one column with the page's 24 px gutter, centred on its line.
+          marks: [...ul.children].map(li => { const g = li.querySelector(':scope > svg'), u = li.querySelector(':scope > .u'); if (!g || !u) return null; const r = g.getBoundingClientRect(), t = document.createRange(); t.selectNodeContents(u.querySelector('b')); const w = t.getClientRects()[0], n = t.cloneRange(); n.selectNode(u.lastChild); const q = n.getClientRects()[0];
+            return { use: g.querySelector('use').getAttribute('href'), one: t.getClientRects().length === 1, hid: g.getAttribute('aria-hidden') === 'true', x: Math.round((r.left - ul.getBoundingClientRect().left) * 10) / 10, w: r.width, words: Math.round((w.left - ul.getBoundingClientRect().left) * 10) / 10, mid: Math.round((r.top + r.height / 2 - w.top - w.height / 2) * 10) / 10, said: Math.round((q.left - ul.getBoundingClientRect().left) * 10) / 10 }; }) };
       });
       expect(!!u.rows && u.rows.map(r => r.word).join('|') === 'Done|Needs you|Next' && u.rows.every(r => r.said.length > 2 && r.fs === '15px' && r.ink2 && r.bold) && !!u.name && u.before && !u.sub,
         at(tag + ': the header says the round’s update in three sentences, Done, Needs you and Next, in the subtitle’s place and before the chips (' + JSON.stringify(u) + ')'));
+      const mk = u.marks || [];
+      expect(mk.length === 3 && mk.every(m => m && m.hid && m.one && m.x === 0 && m.w === 16 && m.words === 24 && Math.abs(m.mid) <= 1) && new Set(mk.map(m => m && m.use)).size === 3 && (vp.width < 700 || new Set(mk.map(m => m.said)).size === 1),
+        at(tag + ': each line of the update has its own icon in one 16 px column, its words 24 px in' + (vp.width < 700 ? '' : ', the sentences in a column of their own') + ' (' + JSON.stringify(mk) + ')'));
+      for (const scheme of ['light', 'dark']) for (const w of vp.width < 700 ? [390, 320] : [1280]) {
+        await P.emulateMedia({ colorScheme: scheme }); await P.setViewportSize({ width: w, height: vp.height }); await P.waitForTimeout(200);
+        await P.screenshot({ path: join(out, 'v-update-' + w + '-' + scheme + '.png'), clip: { x: 0, y: 0, width: w, height: 420 } }).catch(() => {});
+      }
       if (u.rows && vp.width >= 700) expect(u.measure <= 64, at(tag + ': the update runs on a measure of about 62 characters (' + u.measure + ')'));
       expect(u.heard === cards.some(c => c.id === 'heard'), at(tag + ': What I heard from you is still a card of its own'));
       await P.locator('.head').screenshot({ path: join(out, 'v-update-' + vp.width + '.png') }).catch(() => {});
@@ -4917,8 +4927,8 @@ async function check() {
       } finally { rmSync(d, { recursive: true, force: true }); }
     }
     await P.setViewportSize({ width: 360, height: 844 }); await P.waitForTimeout(120);
-    const drawn = await P.evaluate(rows => { const li = document.querySelector('.head > ul.update > li'), b = li.querySelector(':scope > b'), keep = [...li.childNodes].map(n => n.cloneNode(true));
-      const out = rows.map(({ word, s }) => { b.textContent = word; li.lastChild.textContent = ' ' + s;
+    const drawn = await P.evaluate(rows => { const li = document.querySelector('.head > ul.update > li'), u = li.querySelector(':scope > .u') || li, b = u.querySelector(':scope > b'), keep = [...li.childNodes].map(n => n.cloneNode(true));
+      const out = rows.map(({ word, s }) => { b.textContent = word; u.lastChild.textContent = ' ' + s;
         const room = li.getBoundingClientRect().width;
         const one = Math.round(li.getBoundingClientRect().height / parseFloat(getComputedStyle(li).lineHeight)) === 1;
         const probe = li.cloneNode(true); probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;width:auto'; li.parentNode.append(probe);
@@ -5632,8 +5642,8 @@ async function check() {
   }, twins);
   // Live Work changes are said once to screen readers (the page's status line), while Work is on screen, in one message
   // for changes that come together: what they add up to, each piece once: one new to Claude's record, one Done, one
-  // Updated (as its mark counts it, git aside). Three names of each, then "and N more"; a long name is cut. Tokens,
-  // minutes or git alone, a record that changes no work, another round's record, the record the page starts from and
+  // Updated (as its mark counts it, a new commit or merge included). Three names of each, then "and N more"; a long name
+  // is cut. Tokens or minutes alone, a record that changes no work, another round's record, the record the page starts from and
   // changes while another tab is on screen say nothing.
   {
     const live = WORK.filter(x => x.status !== 'done' && x.status !== 'dropped');
@@ -5653,12 +5663,24 @@ async function check() {
       expect(s2.length === 1 && /^Work: /.test(m) && new RegExp('New: [^.]*“' + fresh.title + '”').test(m) && new RegExp('Done: [^.]*“' + fin.title + '”').test(m) && new RegExp('Updated: [^.]*“' + upd.title + '”').test(m) && !m.includes(quiet.title),
         at('a live record says, once, what is New, Done and Updated on Work, and not tokens or minutes alone (' + JSON.stringify(s2) + ')'));
       await write(rec(3, w2)); await P.waitForTimeout(400);
-      // Git alone (pushed, files changed: what every sync refreshes) is no news either.
-      const gitOn = x => ({ ...x, git: { ...(x.git || {}), pushed: !(x.git && x.git.pushed), changes: { ...((x.git && x.git.changes) || {}), files: (Number(x.git && x.git.changes && x.git.changes.files) || 0) + 1 } } });
-      await write(rec(4, w2.map(x => (x.id === quiet.id ? { ...x, tokens: (Number(x.tokens) || 0) + 2000 } : x.id === upd.id || x.id === fin.id ? gitOn(x) : x)))); await P.waitForTimeout(400);
+      // What a refresh writes when nothing happened (when git was read) is no news.
+      const gitOf = (x, more) => ({ ...x, git: { ...(x.git || {}), ...more } });
+      await write(rec(4, w2.map(x => (x.id === quiet.id ? { ...x, tokens: (Number(x.tokens) || 0) + 2000 } : x.id === upd.id || x.id === fin.id ? gitOf(x, { checked: new Date().toISOString() }) : x)))); await P.waitForTimeout(400);
       await write({ ...rec(5, [...w2, { id: 'other-round', title: 'From another round', status: 'working' }]), round: 'another-round', seq: seq0 + 1000 }); await P.waitForTimeout(1600);
       const s3 = await said();
-      expect(!s3.length, at('a newer record that changes no work, only tokens or git, or comes from another round says nothing (' + JSON.stringify(s3) + ')'));
+      expect(!s3.length, at('a newer record that changes no work, only tokens or when git was read, or comes from another round says nothing (' + JSON.stringify(s3) + ')'));
+      // A new commit alone, and a merge alone, are news (the owner, round 11), said and marked alike.
+      const markOf = id => P.evaluate(k => ((document.querySelector('[data-seen="w:' + k + '"]') || {}).textContent || ''), id);
+      const mk0 = await markOf(quiet.id), g1 = w2.map(x => (x.id === quiet.id ? gitOf(x, { head: 'a'.repeat(40) }) : x));
+      await write(rec(5, g1)); await P.waitForTimeout(1800);
+      const c0 = await said(), mk1 = await markOf(quiet.id);
+      await write(rec(5.2, g1.map(x => (x.id === quiet.id ? gitOf(x, { head: 'b'.repeat(40) }) : x)))); await P.waitForTimeout(1800);
+      const c1 = await said();
+      await write(rec(5.4, g1.map(x => (x.id === quiet.id ? gitOf(x, { head: 'b'.repeat(40), merged: true }) : x)))); await P.waitForTimeout(1800);
+      const c2 = await said(), want = 'Work: Updated: “' + quiet.title + '”.';
+      expect(!mk0 && /Updated/.test(mk1) && [c0, c1, c2].every(c => c.join() === want),
+        at('a new commit alone marks work Updated and is said, and so is a merge alone (' + JSON.stringify({ mk0, mk1, c0, c1, c2 }) + ')'));
+      await write(rec(5.6, w2)); await P.waitForTimeout(1800); await said();
       // The window's records add up: quiet changes in the first record only, upd in both.
       const w6 = w2.map(x => (x.id === quiet.id ? { ...x, title: x.title + ' (renamed)' } : x.id === upd.id ? { ...x, note: x.note + ' again' } : x)), w7 = w6.map(x => (x.id === upd.id ? { ...x, note: x.note + ' and again' } : x));
       await write(rec(6, w6)); await P.waitForTimeout(100); await write(rec(7, w7)); await P.waitForTimeout(2000);
@@ -8135,6 +8157,90 @@ async function check() {
     // The control is named, never an order (the review of round 10: "To stop here, don't send the rest" read as one).
     expect(/choose Don’t send the rest under What’s left\.$/.test(b1) && !/To stop here/.test(b1) && !/(since|more|again)[,.]? or\b/.test(b1) && !/, or, /.test(b1) && Object.values(n1).every(n => n <= 4),
       at('after an answer still to go was cleared elsewhere, the bar says what changed, then names Don’t send the rest under What’s left, in four lines at most at 320, 375 and 390 px (' + JSON.stringify({ b1, l1, lines: n1 }) + ')'));
+  });
+  // ---------- round 11 (the owner's answers) ----------
+  // A send cut short and then an answer changed (the owner picked these words, round 11): how far it got and what
+  // happened, then both ways on, with the real counts, one answer or several, seen and heard alike. Where nothing can be
+  // sent as it is now, or this page can't send, it never offers that.
+  await dbFlow('r11-bar-words', FRESH_SEED, async ({ open, doc, put, at }) => {
+    const cs = cards.filter(pickable).slice(0, 3); if (cs.length < 3) return skipped.add('three pickable cards for the bar’s words when a send was cut short');
+    const P = await open(); await fillLong(P, cs);
+    await P.evaluate(() => { window.__failReply = 'rate_limited'; });
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2500); await idle(P);
+    await P.evaluate(() => { window.__failReply = false; window.__heard = []; const s = document.getElementById('barsay'); new MutationObserver(() => { const t = s.textContent.trim(); if (t) window.__heard.push(t); }).observe(s, { childList: true, characterData: true, subtree: true }); });
+    const b0 = await barText(P), of = (b0.match(/^1 of (\d+) parts sent\./) || [])[1];
+    if (!of) return problems.push(at('three long answers made no send cut after its first part (' + b0 + ')'));
+    const heard = () => P.evaluate(() => window.__heard.splice(0)), change = async (c, note) => { await openCard(P, c); await P.fill(noteTa(c), note); await P.waitForTimeout(1500); };
+    await change(cs[1], 'Changed since'); const b1 = await barText(P), l1 = await barLines(P), h1 = await heard(), s1 = await sendLabel(P);
+    await P.locator('#sendbar').screenshot({ path: join(out, 'r11-bar-words.png') }).catch(() => {});
+    await change(cs[2], 'This one too'); const b2 = await barText(P), h2 = await heard();
+    const one = '1 of ' + of + ' sent, then an answer changed. Send it as it is now, or don’t send the rest.', two = '1 of ' + of + ' sent, then 2 answers changed. Send them as they are now, or don’t send the rest.';
+    expect(b1 === one && l1.head === one.slice(0, one.indexOf('.') + 1) && l1.below && h1[h1.length - 1] === one && s1 === 'Send as it is now', at('one answer changed after a send was cut short: the owner’s words with the real counts, on two lines, heard the same (' + JSON.stringify({ b1, h1, s1 }) + ')'));
+    expect(b2 === two && h2[h2.length - 1] === two, at('two answers changed: the same words, in the plural (' + JSON.stringify({ b2, h2 }) + ')'));
+    await P.evaluate(() => { window.__noSession = true; document.dispatchEvent(new Event('visibilitychange')); }); await P.waitForTimeout(900);
+    const b3 = await barText(P);
+    expect(/^1 of \d sent, then 2 answers changed\. /.test(b3) && !/Send them/.test(b3) && /isn’t connected/.test(b3) && await sendOff(P), at('while this page can’t send, the bar says why instead of offering to send (' + JSON.stringify(b3) + ')'));
+  });
+  // Copy hand-off starts where Clear all's button does (the owner, round 11), and what it opens with it.
+  await dbFlow('r11-handoff-align', FRESH_SEED, async ({ open, at }) => {
+    for (const w of [1280, 390, 320]) for (const scheme of w === 320 ? ['light'] : ['light', 'dark']) {
+      const P = await open('', w > 700 ? { width: w, height: 900 } : null); if (w === 320) await P.setViewportSize({ width: 320, height: 700 });
+      await P.emulateMedia({ colorScheme: scheme }); await P.locator('[data-act="copy-handoff"]').scrollIntoViewIfNeeded(); await P.waitForTimeout(200);
+      const m = await P.evaluate(() => { const x = s => { const e = document.querySelector('#view-review ' + s), r = e.getBoundingClientRect(); return { l: Math.round(r.left * 10) / 10, r: Math.round(r.right) }; };
+        return { clear: x('[data-act="clear-all"]'), hand: x('[data-act="copy-handoff"]'), vw: innerWidth, side: document.documentElement.scrollWidth > innerWidth }; });
+      expect(m.clear.l > 0 && Math.abs(m.clear.l - m.hand.l) <= 0.5 && m.hand.r <= m.vw && !m.side, at(w + ' px ' + scheme + ': Copy hand-off starts on Clear all’s left edge (' + JSON.stringify(m) + ')'));
+      await P.screenshot({ path: join(out, `r11-handoff-${w}-${scheme}.png`) }).catch(() => {});
+    }
+  });
+  // On a short screen (a phone on its side) the bar folds to one row, as tall as Send (the owner, round 11): the words,
+  // What goes, the actions and Send side by side. What goes opens on a tap. Nothing is cut or hidden: a send cut short,
+  // one that may have posted and a change that didn't save still say so in full, and every control is on the screen, its
+  // centre its own, 32 px or more each way. A tall screen keeps its bar.
+  await dbFlow('r11-bar-short', FRESH_SEED, async ({ open, at }) => {
+    const cs = cards.filter(pickable).slice(0, 2), other = cards.filter(pickable)[2]; if (!other) return skipped.add('three pickable cards for the bar on a short screen');
+    const SHORT = [[844, 390], [667, 375], [568, 320]];
+    const look = P => P.evaluate(() => {
+      const R = e => e.getBoundingClientRect(), bar = document.getElementById('sendbar'), inner = bar.querySelector('.inner'), msg = document.getElementById('barmsg'), send = document.getElementById('send'), vis = e => !e.hidden && e.getClientRects().length > 0;
+      const bs = [...bar.querySelectorAll('.inner button')].filter(b => vis(b) && !b.closest('#whatgoes')), g = document.createRange(); g.selectNodeContents(msg);
+      const words = [...g.getClientRects()].filter(r => r.width > 1 && r.height > 1), i = R(inner), s = R(send);
+      const cut = words.some(r => r.left < i.left || r.right > i.right || r.top < i.top - 1 || r.bottom > i.bottom + 1 || bs.some(b => { const q = R(b); return r.left < q.right - 1 && r.right > q.left + 1 && r.top < q.bottom - 1 && r.bottom > q.top + 1; }));
+      return { h: Math.round(innerHeight - i.top), inner: Math.round(i.height), send: Math.round(s.height), lines: new Set(words.map(r => Math.round(r.top))).size, share: Math.round((innerHeight - i.top) / innerHeight * 100), cut, text: msg.textContent.trim(),
+        row: bs.every(b => Math.abs(R(b).top + R(b).height / 2 - (s.top + s.height / 2)) <= 1), side: document.documentElement.scrollWidth > innerWidth,
+        bad: bs.filter(b => { const r = R(b), h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return r.width < 32 || r.height < 32 || r.left < 0 || r.right > innerWidth || r.bottom > innerHeight || r.top < 0 || !(h === b || b.contains(h)); }).map(b => b.textContent.trim() + ' ' + Math.round(R(b).width) + '×' + Math.round(R(b).height)), names: bs.map(b => b.textContent.trim()) }; });
+    const at_ = async (P, w, h) => { await P.setViewportSize({ width: w, height: h }); await P.waitForTimeout(300); return look(P); };
+    const shot = async (P, name) => { for (const scheme of ['light', 'dark']) { await P.emulateMedia({ colorScheme: scheme }); await P.waitForTimeout(150); await P.screenshot({ path: join(out, name + '-' + scheme + '.png') }).catch(() => {}); } await P.emulateMedia({ colorScheme: 'light' }); };
+    const P = await open(), all = {};
+    const each = async (state, max) => { for (const [w, h] of SHORT) { const m = all[state + ' ' + w] = await at_(P, w, h); await shot(P, 'r11-bar-' + state + '-' + w + 'x' + h);
+      expect(m.row && !m.cut && !m.bad.length && !m.side && m.lines <= max && m.inner <= Math.max(m.send, m.lines * 18) + 10, at(state + ' at ' + w + '×' + h + ': one row as tall as Send, its words whole, every control on the screen and 32 px or more (' + JSON.stringify(m) + ')')); } };
+    await openCard(P, cs[0]); await pickIn(P, cs[0], firstOf(cs[0])); await P.waitForTimeout(1500);
+    await each('ready', 1);
+    // What goes opens on a tap, in the room above the bar, and closes again.
+    await P.setViewportSize({ width: 568, height: 320 }); await P.waitForTimeout(200); await P.click('#what'); await P.waitForTimeout(250);
+    const w = await P.evaluate(() => { const r = document.getElementById('whatgoes').getBoundingClientRect(), b = document.querySelector('#sendbar .inner').getBoundingClientRect(); return { on: !document.getElementById('whatgoes').hidden, top: Math.round(r.top), clear: r.bottom <= b.top, items: document.querySelectorAll('#whatgoes li').length }; });
+    expect(w.on && w.top >= 0 && w.clear && w.items === 1, at('What goes opens on a tap, whole above the bar at 568×320 (' + JSON.stringify(w) + ')'));
+    await shot(P, 'r11-bar-open-568x320'); await P.click('#what'); await P.waitForTimeout(150);
+    expect(await P.evaluate(() => document.getElementById('whatgoes').hidden), at('a second tap closes it'));
+    const small = await at_(P, 320, 225);
+    expect(small.row && !small.cut && !small.bad.length && small.share <= 28, at('at 320×225, one row, everything reachable, no more than 28% of the screen (' + JSON.stringify(small) + ')'));
+    // A change that didn't save: said, with Show and Retry.
+    await P.setViewportSize({ width: 390, height: 844 }); await P.evaluate(() => { window.__failDraft = true; }); await openCard(P, cs[1]); await pickIn(P, cs[1], firstOf(cs[1])); await P.waitForTimeout(2600);
+    await each('unsaved', 3);
+    const u320 = await at_(P, 320, 225);
+    expect(!u320.cut && !u320.bad.length && ['Show', 'Retry'].every(n => u320.names.includes(n)), at('at 320×225 a change that didn’t save keeps Show and Retry on the screen, taking a second row (' + JSON.stringify(u320) + ')'));
+    expect(['Show', 'Retry'].every(n => all['unsaved 568'].names.includes(n)) && /saved/.test(all['unsaved 568'].text), at('a change that didn’t save says so, with Show and Retry'));
+    await P.setViewportSize({ width: 390, height: 844 }); await P.evaluate(() => { window.__failDraft = false; }); await P.click('#baracts [data-act="bar-retry"]'); await P.waitForTimeout(1500);
+    // Cut short; changed since; then, after a reply lost on its way, a part that may have posted.
+    await fillLong(P, cs); await P.evaluate(() => { window.__failReply = 'rate_limited'; });
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2500); await idle(P);
+    await each('cut', 3);
+    await P.evaluate(() => { window.__failReply = false; window.__hangAfterReply = true; }); await P.setViewportSize({ width: 390, height: 844 });
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1800); await P.reload(); await P.waitForTimeout(1800);
+    await each('unsure', 4);
+    expect(/^1 of 2 parts sent\. Couldn’t confirm part 2: check Comments before trying again\.$/.test(all['unsure 568'].text) && all['unsure 568'].names.join() === 'What’s left,It’s there,Post it', at('a part that may have posted says so in full on a short screen, with It’s there beside Post it (' + JSON.stringify(all['unsure 568']) + ')'));
+    const un = await at_(P, 320, 225); expect(!un.cut && !un.bad.length, at('and at 320×225 nothing of it is cut or off the screen (' + JSON.stringify(un) + ')'));
+    // A tall screen keeps its bar: What goes under the words.
+    const tall = await at_(P, 390, 844), under = await P.evaluate(() => document.getElementById('what').getBoundingClientRect().top >= document.getElementById('barmsg').getBoundingClientRect().bottom - 9);
+    expect(under && !tall.row, at('upright, the bar is as before: What’s left under the words'));
   });
   // Work's words, easy to scan (the owner: "big blocks of mashed up text"): a run-on Summary or Where it stands shows its
   // first sentence as a lead and the rest as rows, one sentence (or clause) to a row; words written as lines or a list

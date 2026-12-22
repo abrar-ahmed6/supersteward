@@ -560,7 +560,8 @@
   const seenRec = (() => { const v = keptRead(SEEN, seenOk, 'seen'); return v ? { c: toDict(v.c), w: toDict(v.w) } : null; })();
   let firstLook = !seenRec;
   const seenHere = seenRec || { c: dict(), w: dict() };
-  // What makes a piece of work Updated: its state and words, its checks, findings and evidence, and its git state.
+  // What makes a piece of work Updated: its state and words, its checks, findings and evidence, and its git state (a
+  // new commit or a merge alone counts: the owner, round 11).
   // What a piece of work shows, in the shape the viewer takes: before and after, or after alone; null when there is none.
   const showOf = x => {
     const s = x && x.show && typeof x.show === 'object' ? x.show : {};
@@ -568,7 +569,7 @@
       .filter(o => typeof o.src === 'string' && (o.type === 'image' || o.type === 'video') && num(o.w) > 0 && num(o.h) > 0);
     return options.length ? { showWork: x.id, title: x.title, options } : null;
   };
-  const gitSig = g => (g && typeof g === 'object' ? [g.branch, g.pushed, g.merged, g.pr && g.pr.state, g.changes && g.changes.files].map(v => String(v ?? '')).join('/') : '');
+  const gitSig = g => (g && typeof g === 'object' ? [g.branch, g.pushed, g.merged, g.pr && g.pr.state, g.changes && g.changes.files, g.head].map(v => String(v ?? '')).join('/') : '');
   const workSig = x => hash([x.status, x.title, x.note, x.summary, x.next, JSON.stringify(x.checks || null), x.checksStale === true ? 1 : 0, JSON.stringify(x.findings || null), x.reopened, x.reason, JSON.stringify(x.evidence || null), gitSig(x.git), ...(showOf(x) ? [showOf(x).options.map(o => o.hash).join()] : [])].map(v => String(v ?? '')).join('\u0001'));
   const words = new Map();           // this visit's word for each item ('c:<card>' or 'w:<work>'), kept once it's seen
   let keepAt = 0;
@@ -2856,12 +2857,22 @@
       // own: the reviewer checks Comments, then says it's there or posts it. The bar offers only the way forward (the
       // owner, round 8: no one would send like that); not sending the rest is a quiet link at the end of What's left.
       // Once an answer in it changed here, or Claude changed a card in it, its old words never post again.
-      const head = rec.done ? rec.done + ' of ' + rec.total + ' parts sent.' : '', moved = rec.changed ? ' ' + (rec.changed === 1 ? 'One answer has' : rec.changed + ' answers have') + ' changed since.' : '';
+      const head = rec.done ? rec.done + ' of ' + rec.total + ' parts sent.' : '';
       g = rec.done ? 'sent' : 'waiting'; what = 'What’s left';
       if (rec.unsure) {
         msg = (rec.done ? head + ' Couldn’t confirm part ' + (rec.k + 1) + ': check' : 'Couldn’t confirm delivery. Check') + ' ' + CHANNEL + (rec.stale && leases ? '.' : ' before trying again.');
         if (rec.stale) label = 'It’s there'; else { label = 'Post it'; acts.push(['bar-there', 'It’s there']); }
-      } else if (rec.stale) { msg = head + (moved || (rec.moved ? ' ' + AGENT + ' changed a card in it since.' : ' An answer in it isn’t the one it holds any more.')); label = leftNow(rec).length ? 'Send as it is now' : SEND_TO; if (label !== 'Send as it is now' && why) msg = [head, why].filter(Boolean).join(' '); }
+      } else if (rec.stale) {
+        // An answer changed after a send was cut short: the owner's words (round 11), how far it got and what happened,
+        // then both ways on. Where some of what changed can't go yet (held, or cleared) it never offers all of it, and
+        // where this page can't send, the reason takes the place of the ways on.
+        const go = leftNow(rec), n = rec.changed, ready = rec.left.filter(([cid, e]) => nowIfChanged(cid, e) && go.includes((byId.get(cid) || {}).key)).length;
+        const cut = n ? (rec.done ? rec.done + ' of ' + rec.total + ' sent, then ' : 'Not sent yet, and ') + (n === 1 ? 'an answer' : n + ' answers') + ' changed.' : '';
+        label = go.length ? 'Send as it is now' : SEND_TO;
+        msg = !go.length && why ? [head, why].filter(Boolean).join(' ')
+          : cut ? cut + (!go.length ? '' : ' ' + (!avail && leases ? firstSentence(off) : 'Send ' + (ready < n ? 'what’s ready' : n === 1 ? 'it as it is' : 'them as they are') + ' now, or don’t send ' + (rec.done ? 'the rest.' : 'it.')))
+          : [head, rec.moved ? AGENT + ' changed a card in it since.' : 'An answer in it isn’t the one it holds any more.'].filter(Boolean).join(' ');
+      }
       // Blocked because this page can't send here, the reason takes the place of what else it would say (E16, D2):
       // advice to send again can't be followed meanwhile.
       else { msg = head + ' ' + (!avail && leases ? firstSentence(off) : sendErrorFor === rec.sub && sendError ? sendError : 'The rest hasn’t gone yet.'); label = 'Send the rest'; }
@@ -2917,7 +2928,7 @@
     const kOn = barPrimary === 'send' && !rec && !sending;
     if (sendKeys && sendKeys.hidden === kOn) { sendKeys.hidden = !kOn; if (kOn) sendBtn.setAttribute('aria-keyshortcuts', 'Control+Enter Meta+Enter'); else sendBtn.removeAttribute('aria-keyshortcuts'); }
     whatBtn.hidden = !(what && show);
-    if (what && whatLabel.textContent !== what) whatLabel.textContent = what;
+    if (what && whatLabel.textContent !== what) { whatLabel.textContent = what; whatBtn.title = what; }     // on a short, narrow screen it is only its chevron
     if (whatBtn.hidden) { if (!whatBox.hidden) closeWhat(); } else renderWhat();
     // Each action looks like what it does (the owner, round 7): one that settles something (It's there, Retry) is
     // outlined, with its icon; one that only looks (Show) is quiet, words and an icon on no fill. Send is the only
@@ -3113,18 +3124,17 @@
   };
   // Live Work changes, said once on the status line for screen readers while Work is on screen (on another tab its New
   // and Updated words wait for the reviewer): a piece new to Claude's record, one now Done, one Updated (by the
-  // signature its Updated mark uses, git aside, so tokens, minutes or what a sync refreshes say nothing). Records within
+  // signature its Updated mark uses, a new commit or merge included; tokens and minutes say nothing). Records within
   // a second of the first go in one message, said as they leave Work against where it stood before them: each piece
   // once, as it is now. The first record the live line brings is where the page starts, not news.
   let workHeard = false, workNewsAt = 0, workBefore = null;
-  const heardSig = x => workSig({ ...x, git: null });
   const noteWork = was => { if (!workBefore) workBefore = was; if (!workNewsAt) workNewsAt = setTimeout(() => safely(tellWork), 1000); };
   const tellWork = () => {
     const before = new Map(workBefore.map(x => [x.id, x])); workNewsAt = 0; workBefore = null;
     if (views.work.hidden) return;
     const all = [];
     for (const x of workItems()) {
-      const o = before.get(x.id), k = !o ? 'new' : x.status === 'done' && o.status !== 'done' ? 'done' : heardSig(o) !== heardSig(x) ? 'upd' : '';
+      const o = before.get(x.id), k = !o ? 'new' : x.status === 'done' && o.status !== 'done' ? 'done' : workSig(o) !== workSig(x) ? 'upd' : '';
       if (k) all.push({ k, title: x.title || x.id });
     }
     const name = t => { const s = plain(t); return '“' + (s.length > 80 ? s.slice(0, 79) + '…' : s) + '”'; };

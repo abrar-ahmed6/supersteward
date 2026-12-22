@@ -79,8 +79,19 @@ REVERSIBLE = ('easy', 'hard')
 TEXT_MAX = 2000                    # characters in one text option: a wording to compare, not a document
 EVIDENCE_MAX = 80                  # characters in a card's evidence line, or in its "how"
 # What never comes from the page (references/answers.md): an action that does it runs only on the reviewer's own words
-# in chat, whatever the page recorded. The build warns when a card's action says it; the answered digest always says it.
+# in chat, whatever the page recorded. The build refuses a card whose action does it (acts_for_owner) and warns when an
+# action only names one; the answered digest always says it.
 OWNER_ONLY_ACTION = re.compile(r'\b(merg|push|publish)', re.I)
+# An action is one of these unless each such word in it plainly only names something, in one of these few whole phrases:
+# "the merged build" (something already merged), "on push notifications", "the merge conflicts", "without publishing",
+# "the publisher". Anything else counts as doing it: reading a mention as an action costs a rewording, the other way
+# round could set a merge going.
+OWNER_ONLY_MENTION = re.compile(
+    r'\b(?:the|a|an|this|that|each|every)\s+(?:merged|pushed|published)\s+(?!(?:to|into|in|on|onto|by|with|from|and|or|then|before|after)\b)\w+'
+    r'|\b(?:on|off|of|for|about|the|a)\s+push\s+(?:notification|alert)s?\b'
+    r'|\b(?:the|a|any|all)\s+merge\s+conflicts?\b(?!-)'
+    r'|\bwithout\s+(?:merging|pushing|publishing)\b'
+    r'|\b(?:the|a|an|our)\s+publishers?\b', re.I)
 OWNER_ONLY_RUN = 'only the reviewer\'s own words in chat do, whatever the page recorded'
 # What a pick (or a piece of work) rests on, in three states, each shown with a glyph and its word, never colour alone:
 # verified (seen: run, measured or filmed), inferred (reasoned from code, docs or data, not run) or unverified.
@@ -492,8 +503,9 @@ def lint_line(where, text, p):
 
 
 def lint_round(cfg, rnd, p):
-    """Sentence case on what the page shows as a heading, a title, an option, a choice or a link. Only build runs it:
-    answered and sync read the same files, and a label's case must never stop an answer being saved."""
+    """Sentence case on what the page shows as a heading, a title, an option, a choice or a link, and no action that
+    merges, pushes or publishes. Only build runs it: answered and sync read the same files, and neither may ever stop an
+    answer being saved."""
     lint_case('config: the title', cfg['title'], p)
     for link in cfg['links']:
         lint_case('config: link label', link['label'], p)
@@ -504,6 +516,14 @@ def lint_round(cfg, rnd, p):
     for c in rnd['cards']:
         where = f'card "{c["id"]}"'
         lint_case(f'{where}: the title', c['title'], p)
+        act = c.get('action') or ''
+        if acts_for_owner(act):
+            p.error(f'{where}: its "action" "{act}" would merge, push or publish. An answer on the page never sets that going: '
+                    f'{OWNER_ONLY_RUN}. Take "action" off the card, or name a step an answer can set going (like "Deploy to the '
+                    'test server"), and ask for the merge, push or publish in chat')
+        elif OWNER_ONLY_ACTION.search(act):
+            p.warn(f'{where}: "action" "{act}" names a merge, push or publish. If it would do one, take it off: an answer on the '
+                   f'page never sets that going, {OWNER_ONLY_RUN}')
         lint_line(where, c['line'], p)
         for o in c['options']:
             lint_case(f'{where}: the label of option "{o["id"]}"', o.get('label'), p)
@@ -698,6 +718,11 @@ def parse_code(entry, where, p):
     return {k: v for k, v in {**e, 'path': path}.items() if v is not None}
 
 
+def acts_for_owner(action):
+    """Whether a card's action would merge, push or publish, rather than only name something merged, pushed or published."""
+    return bool(OWNER_ONLY_ACTION.search(OWNER_ONLY_MENTION.sub(' ', action)))
+
+
 def load_round(d, cfg, p, check_media=True):
     path = os.path.join(d, 'round.json')
     r = read_json(path, 'round.json')
@@ -826,9 +851,6 @@ def load_round(d, cfg, p, check_media=True):
                 action = None
             else:
                 action = action.strip()
-                if OWNER_ONLY_ACTION.search(action):
-                    p.warn(f'{where}: "action" "{action}" merges, pushes or publishes: an answer on the page never sets that going, '
-                           f'{OWNER_ONLY_RUN}. Ask for it in chat, or name a step the answer can set going')
         code = [x for x in (parse_code(e, where, p) for e in (c.get('code') or [])) if x] if isinstance(c.get('code') or [], list) else []
         if c.get('code') is not None and not isinstance(c.get('code'), list):
             p.error(f'{where}: "code" is a list, like ["src/list.js:42", {{"path": "src/Card.swift", "line": 12, "label": "The card"}}]')
@@ -889,7 +911,7 @@ def parse_update(u, p):
         out[k] = t
     # The update's three lines stand where the subtitle's one did: two lines lower for the first decision on a phone.
     # A sentence that wraps costs a line more each time; it still builds, with a warning.
-    room = UPDATE_PHONE - 32       # the page's 16 px gutters on a phone
+    room = UPDATE_PHONE - 32 - 28  # the page's 16 px gutters on a phone, the icon's column and the word's space
     for k, word in UPDATE:
         wide = update_line_px(word, out[k])
         if wide > room:
@@ -899,9 +921,12 @@ def parse_update(u, p):
 
 
 def update_html(u):
-    """The update for the header: each sentence after its word, as one short list (a screen reader hears it as one)."""
+    """The update for the header: each sentence after its word, as one short list (a screen reader hears it as one). Each
+    line has an icon the page already uses for the same thing (done, needs you, next), only for the eye: the word says it."""
+    glyph = lambda state, shape: f'<svg class="g" data-s="{state}" aria-hidden="true"><use href="#g-{shape}"/></svg>'
+    marks = {'done': glyph('done', 'done'), 'needs': glyph('waiting', 'needs'), 'next': icon('next')}
     return ('<ul class="update" aria-label="This round">'
-            + ''.join(f'<li><b>{word}</b> {esc(u[k])}</li>' for k, word in UPDATE) + '</ul>')
+            + ''.join(f'<li>{marks[k]}<span class="u"><b>{word}</b> {esc(u[k])}</span></li>' for k, word in UPDATE) + '</ul>')
 
 
 def parse_evidence(ev, where, p):

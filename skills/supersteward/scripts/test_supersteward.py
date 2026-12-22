@@ -2575,15 +2575,52 @@ class Ran(Folder):
         r, p = self.build_round([dict(ROUND['cards'][2], action='Deploy to the test server')])
         self.assertTrue(any('"action"' in e and 'none' in e for e in p.errors), 'a card that only takes a note sets nothing going: ' + repr(p.errors))
 
-    def test_n2_an_action_that_merges_pushes_or_publishes_is_flagged_at_build(self):
-        for act in ('Merge the branch into main', 'Push the fix to the remote', 'Publish the page for everyone'):
+    def linted(self, action):
+        r, p = self.build_round([dict(self.CARD, action=action)])
+        H.lint_round(H.load_config(self.dir, H.Problems()), r, p)
+        return p
+
+    def test_n2_an_action_that_merges_pushes_or_publishes_stops_the_build(self):
+        # The owner, round 11: refuse, where the build only warned. The message names the card and says what to do.
+        for act in ('Merge the branch into main', 'Push the fix to the remote', 'Publish the page for everyone', 'Run the checks, then merge',
+                    'Get it merged', 'Have the branch merged into main', 'Deploy once pushed', 'Force-push the branch', 'Auto-merge on green',
+                    'Deploy without merging, then push', "Don't publish until Friday", 'Send the published page to main and push',
+                    'Merge the merged branches', 'Publishing the page', 'Run the checks before the merge', 'Push notifications and the build',
+                    'Push notification fix to main', 'Merge conflict-free branches', 'Push message copy live',
+                    'Without merging main, publish'):
             with self.subTest(action=act):
-                r, p = self.build_round([dict(self.CARD, action=act)])
+                p = self.linted(act)
+                self.assertTrue(any('card "list"' in e and act in e and 'own words in chat' in e and 'Take' in e for e in p.errors), repr((p.errors, p.warnings)))
+        # Words that only name one: warned as before, never refused, so an honest round builds.
+        for act in ('Deploy the merged build to the test server', 'Turn on push notifications for testers', 'Fix the merge conflicts on the branch',
+                    'Rebuild the page without publishing it', 'Test the published page on a phone', 'Send the draft to the publisher'):
+            with self.subTest(action=act):
+                p = self.linted(act)
                 self.assertFalse(p.errors, p.errors)
-                self.assertTrue(any('"action"' in w and 'own words in chat' in w for w in p.warnings),
-                                'approving on the page never sets it going, so the build says so: ' + repr(p.warnings))
-        r, p = self.build_round([dict(self.CARD)])
-        self.assertFalse([w for w in p.warnings if '"action"' in w], 'an ordinary action builds quietly')
+                self.assertTrue(any('"action"' in w and 'own words in chat' in w for w in p.warnings), p.warnings)
+        p = self.linted('Deploy to the test server')
+        self.assertFalse(p.errors or p.warnings, 'an ordinary action builds quietly')
+
+    def test_n2_only_the_action_is_judged_and_only_by_build(self):
+        # A card that talks about a merge is an honest card: only its action sets anything going.
+        r, p = self.build_round([dict(Verdict.CARD, title='Merge the branch now?', line='It would be merged, pushed and published.')])
+        H.lint_round(H.load_config(self.dir, H.Problems()), r, p)
+        self.assertFalse(p.errors or [w for w in p.warnings if '"action"' in w], (p.errors, p.warnings))
+        # A round published before the build refused it: its answers are still read and saved, never stranded.
+        self.write_round([dict(self.CARD, action='Merge the branch'), *ROUND['cards'][1:]])
+        code, out = self.answered(self.approve())
+        self.assertEqual(code, 0, out)
+        self.assertIn('Recorded, not run', out)
+        self.assertIn('never runs on the page', out)
+
+    def test_n2_build_exits_with_the_card_named(self):
+        if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+            self.skipTest('build checks for ffmpeg')
+        self.write_round([dict(self.CARD, action='Merge the branch into main'), *ROUND['cards'][1:]])
+        code, out = run('build', self.dir)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('card "list"', out)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'out', 'index.html')), 'no page is left to publish')
 
     def test_n3_options_are_never_taken_from_a_shortened_name(self):
         # argparse would take --fi for --file: a step allowed by its prefix could then read a file it was never meant to.
@@ -5108,9 +5145,11 @@ class RoundUpdate(Folder):
     def test_u2b_a_sentence_longer_than_a_phone_line_is_warned_by_name(self):
         # Each sentence and its word on one line of a 360 px phone, judged by how wide its letters draw, not by how many
         # there are: wide letters wrap sooner (check_page.mjs v-header holds the estimate to the page).
-        _, p = self.load(update=self.UPDATE)
+        # The line's icon takes 24 px of it too.
+        fits = {'done': 'Built the list films.', 'needs': 'Pick an entrance.', 'next': 'Film the pick on a phone build.'}
+        _, p = self.load(update=fits)
         self.assertFalse(p.errors or p.warnings, (p.errors, p.warnings))
-        _, p = self.load(update=dict(self.UPDATE, needs='Pick an entrance, the colours that work and a ship date.'))
+        _, p = self.load(update=dict(fits, needs='Pick an entrance, the colours that work and a ship date.'))
         self.assertFalse(p.errors, p.errors)
         self.assertTrue(any('"update" "needs"' in w and '360 px phone' in w for w in p.warnings), p.warnings)
         self.assertFalse(any('"done"' in w or '"next"' in w for w in p.warnings), p.warnings)
@@ -5122,7 +5161,7 @@ class RoundUpdate(Folder):
         for k in wide:
             self.assertTrue(any(f'"update" "{k}"' in w for w in p.warnings), (k, p.warnings))
         # Narrow letters fit more: a sentence of thin letters as long as those is no warning.
-        _, p = self.load(update=dict(self.UPDATE, needs='Illicit little lilies fill it all in, still.'))
+        _, p = self.load(update=dict(fits, needs='Illicit little lilies fill it all in.'))
         self.assertFalse(p.warnings, p.warnings)
 
     def test_u3_the_header_shows_the_update_in_the_subtitles_place(self):
@@ -5130,7 +5169,7 @@ class RoundUpdate(Folder):
             json.dump({'title': 'Supersteward', 'subtitle': 'Decisions, work and cost.'}, f)
         head = self.page(subtitle='Which entrance?', update=self.UPDATE)
         self.assertNotIn('class="sub"', head, 'the update replaces the subtitle, the round\'s and the config\'s')
-        rows = re.findall(r'<li><b>([^<]+)</b> ([^<]*)</li>', head[head.index('class="update"'):])
+        rows = re.findall(r'<li><svg class="[gi]"[^>]*aria-hidden="true"><use href="#[gi]-[a-z]+"/></svg><span class="u"><b>([^<]+)</b> ([^<]*)</span></li>', head[head.index('class="update"'):])
         self.assertEqual(rows, [('Done', 'Built the list films &amp; a calmer header.'), ('Needs you', 'Pick an entrance and the colours.'),
                                 ('Next', 'Film the pick on a phone build.')])
         self.assertLess(head.index('class="update"'), head.index('id="summary"'), 'it reads before the chips')

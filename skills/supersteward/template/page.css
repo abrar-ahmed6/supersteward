@@ -156,10 +156,27 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 @media (pointer:coarse){.relive::after{inset:-13px -8px}}
 .head .sub{margin:8px 0 0;max-width:62ch;color:var(--ink-2);font-size:15px;line-height:22px;text-wrap:pretty}
 /* The round's update, in the subtitle's place: three sentences (Done, Needs you, Next), each after its word in the ink,
-   on the subtitle's measure and type, 4 px apart, so where things stand reads before any card. */
-.head .update{display:flex;flex-direction:column;gap:4px;max-width:62ch;margin:8px 0 0;padding:0;list-style:none;color:var(--ink-2);font-size:15px;line-height:22px;text-wrap:pretty}
-.head .update li{margin:0}
-.head .update b{color:var(--ink);font-weight:600}
+   on the subtitle's measure and type, 4 px apart, so where things stand reads before any card. Each is led by the mark
+   the page already uses for the same thing (Work's Done disc, the amber ring that needs you, Next's arrow), in the 16 px
+   column the cards hang theirs in, so the words start on the page's 24 px gutter and wrap under themselves (the owner,
+   round 11: icons, more polished). With room, the three words are a column and the sentences another. */
+.head .update{display:grid;gap:4px;max-width:62ch;margin:8px 0 0;padding:0;list-style:none;color:var(--ink-2);font-size:15px;line-height:22px}
+.head .update li{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);margin:0}
+.head .update li > svg{height:22px}
+.head .update li > .i{color:var(--ink-3)}
+.head .update .u{min-width:0;overflow-wrap:anywhere;text-wrap:pretty}
+.head .update b{margin-right:4px;color:var(--ink);font-weight:600}
+@media (min-width:561px){
+  .head .update{gap:6px 0;margin-top:12px}
+  .head .update + .summary{margin-top:16px}
+  @supports (grid-template-columns:subgrid){
+    .head .update{grid-template-columns:calc(var(--col) + var(--gap)) max-content minmax(0,1fr)}
+    .head .update li,.head .update .u{display:grid;grid-template-columns:subgrid;column-gap:0}
+    .head .update li{grid-column:1/-1}
+    .head .update .u{grid-column:2/-1}
+    .head .update b{margin-right:16px}
+  }
+}
 /* At a glance: what the tabs' counts don't say (how many decisions wait is Review's count, never a chip again). A chip with no state is neutral; one with a state sits on its meaning's tint, its words in its meaning's
    colour (the owner, 17 Dec: the colours of 0.5.2). One that warns says why on hover, and on a tap. */
 .summary{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0;padding:0;list-style:none}
@@ -397,8 +414,9 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 .dec[data-state=sent] .fold-s{color:var(--merged)}
 .dec[data-state=settled] .fold-s{color:var(--good)}
 .fold button > .chev{width:12px;height:22px;stroke-width:3;color:var(--ink-3)}
-/* Copy hand-off, under the decisions: a quiet button and one line saying what it copies. */
-.handoff{margin-top:32px}
+/* Copy hand-off, under the decisions: a quiet button and one line saying what it copies, on the cards' words, as Clear
+   all is (the owner, round 11). */
+.handoff{margin:32px 0 0 var(--gut)}
 .handoff > .hint{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
 .history{margin-top:48px}
 .rounds{margin:8px 0 0;padding:0;list-style:none}
@@ -1018,6 +1036,8 @@ details.more{margin:8px 0 0}
      through it (the design review, round 7), and where a browser can't blur, it is the page's own colour. */
   .sendbar .inner{--lead:9px}
   @supports ((-webkit-backdrop-filter:blur(1px)) or (backdrop-filter:blur(1px))){.sendbar .inner{background:color-mix(in srgb,var(--page) 86%,transparent);-webkit-backdrop-filter:saturate(1.8) blur(20px);backdrop-filter:saturate(1.8) blur(20px)}}
+}
+@media (max-width:560px) and (min-height:481px){
   .sendbar .inner:has(#baracts > *){display:grid;grid-template-columns:var(--col) minmax(0,1fr) auto;column-gap:var(--gap);align-items:start}
   .sendbar .inner:has(#baracts > *) > p{display:contents}
   .sendbar .inner:has(#baracts > *) > p > .g{grid-area:1/1;margin-top:var(--lead)}
@@ -1029,10 +1049,40 @@ details.more{margin:8px 0 0}
 @media (max-width:560px) and (pointer:coarse){.sendbar .inner{--lead:13px}}
 /* What goes, the bar's last row on a phone, keeps its 44 px inside the screen: the bar's foot is 12 px there, not 8
    (a phone with a home indicator already has more). */
-@media (max-width:560px) and (pointer:coarse){.sendbar .inner:has(> p > #what:not([hidden])){padding-bottom:max(12px,env(safe-area-inset-bottom))}}
+@media (max-width:560px) and (min-height:481px) and (pointer:coarse){.sendbar .inner:has(> p > #what:not([hidden])){padding-bottom:max(12px,env(safe-area-inset-bottom))}}
 /* A phone up to 440 px wide (the review of round 9: five or six lines beside Send at 320 px; 375 and 390 too): long words take the bar's whole
    width and Send goes under them, at its end; with actions, the bar's grid keeps its own rows. */
-@media (max-width:440px){
+@media (max-width:440px) and (min-height:481px){
   .sendbar[data-long] .inner:not(:has(#baracts > *)) > p{flex-basis:100%}
   .sendbar[data-long] .inner:not(:has(#baracts > *)) > .send{margin-left:auto}
 }
+/* A short screen (a phone on its side, a window zoomed in a lot; the same height at which the tabs stop sticking): the
+   bar folds to one row as tall as Send, so the cards keep the room (the owner, round 11). The words, What goes, the
+   actions and Send stand side by side; What goes opens on a tap, as ever. The words are never cut or hidden, whatever
+   they say of a send that failed, went in part or may have posted: they take a second or third line beside Send. Where
+   the width can't hold everything (320 px), the last of it goes to a row of its own rather than out of sight. */
+@media (max-height:480px){
+  .sendbar{padding-top:4px;padding-bottom:max(8px,env(safe-area-inset-bottom))}
+  .sendbar .inner{gap:4px 8px;padding:4px 4px 4px 12px;border-radius:var(--r-tile)}
+  .sendbar p{display:contents}
+  .sendbar p > .g{align-self:center}
+  #barmsg{flex:1 1 80px;min-width:0;color:var(--ink-2);font-size:13px;line-height:18px;text-wrap:pretty}
+  #barmsg > .m2{display:inline;margin:0}
+  #what{height:36px;margin:0;padding:0 4px}
+  .sendbar p > .acts{margin:0;flex-wrap:nowrap}
+  .sendbar .grp{flex-wrap:nowrap}
+  .sendbar .grp > .act[data-tier="3"]:first-child{margin-left:0}
+  .sendbar .inner > .send{align-self:center;margin-left:auto}
+  .whatgoes{max-height:min(360px,calc(100vh - 84px))}
+}
+@media (max-height:480px) and (pointer:coarse){#what{height:44px;margin:0}.sendbar p > .acts{margin:0}}
+@media (max-height:480px) and (max-width:560px){
+  .sendbar{padding:0}
+  .sendbar .inner{gap:4px 6px;padding:4px max(8px,env(safe-area-inset-right)) max(4px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));border-radius:0}
+  .sendbar[data-long] #barmsg,.sendbar:has(#baracts > *) #barmsg{flex-basis:calc(100% - 22px)}
+  .send kbd{display:none}
+}
+/* Where its words would push a control on to a second row (320 px; beside Retry and Show on a small phone), What goes
+   shows its chevron alone, after the words it opens: its name is still heard, and shown on hover. */
+@media (max-height:480px) and (max-width:440px){#barmsg{flex-basis:64px}#what{width:36px;justify-content:center}#what > span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
+@media (max-height:480px) and (max-width:620px){.sendbar:has(.act + .act) #what{width:36px;justify-content:center}.sendbar:has(.act + .act) #what > span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
