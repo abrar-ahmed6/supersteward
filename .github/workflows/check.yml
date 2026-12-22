@@ -20,9 +20,10 @@ jobs:
   plan:
     name: What to check
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 40
     outputs:
       page: ${{ steps.plan.outputs.page }}
+      ffmpeg: ${{ steps.image.outputs.ffmpeg }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -34,9 +35,28 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: .github/plan.sh >> "$GITHUB_OUTPUT"
+      # Ubuntu's package mirror can take twenty minutes to hand over ffmpeg, so one machine fetches it, once per version of
+      # the runner's image, and the others take it from the cache.
+      - id: image
+        run: echo "ffmpeg=ffmpeg-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - id: debs
+        uses: actions/cache@v6
+        with:
+          path: ~/ffmpeg-debs
+          key: ${{ steps.image.outputs.ffmpeg }}
+      - name: Fetch ffmpeg's packages
+        if: steps.debs.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/ffmpeg-debs/partial
+          sudo apt-get update
+          sudo apt-get install -y --download-only -o Dir::Cache::archives="$HOME/ffmpeg-debs" ffmpeg
+          sudo chown -R "$USER" ~/ffmpeg-debs
+          rm -rf ~/ffmpeg-debs/partial ~/ffmpeg-debs/lock
+          ls ~/ffmpeg-debs/*.deb | wc -l
 
   tests:
     name: Python tests and eval self-tests
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -47,8 +67,14 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
+      - name: Fetch ffmpeg's packages
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/ffmpeg-debs
+          key: ${{ needs.plan.outputs.ffmpeg }}
+          fail-on-cache-miss: true
       - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        run: sudo dpkg -i ~/ffmpeg-debs/*.deb > /dev/null && ffmpeg -version | head -1
       - name: Install Playwright and Chromium
         run: |
           npm install --no-save --no-package-lock playwright@1.64.1
@@ -71,7 +97,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4, 5, 6, 7, 8]
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -80,8 +106,14 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
+      - name: Fetch ffmpeg's packages
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/ffmpeg-debs
+          key: ${{ needs.plan.outputs.ffmpeg }}
+          fail-on-cache-miss: true
       - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        run: sudo dpkg -i ~/ffmpeg-debs/*.deb > /dev/null && ffmpeg -version | head -1
       - name: Install Playwright and Chromium
         run: |
           npm install --no-save --no-package-lock playwright@1.64.1
