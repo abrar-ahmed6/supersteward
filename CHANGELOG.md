@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.1 (unreleased)
+## 0.7.1 (23 Dec 2026)
 
 - **A send cut short says it shorter.** When an answer changed after part of a send went, the bar reads "1 of 2 sent, then an answer changed. Send it as it is now, or don't send the rest.", with the real counts, on screen and to a screen reader.
 - **Copy hand-off lines up with Clear all my answers**, on the cards' words, on phones and wide screens.
