@@ -513,7 +513,7 @@ function measure({ tab, scale, radii, phone }) {
     for (const m of tn.textContent.matchAll(UNIT)) { const r = document.createRange(); r.setStart(tn, m.index); r.setEnd(tn, m.index + m[0].length); const rs = rects(r); if (rs.length && lines(rs) > 1) out.split.push(m[0]); }
     if (OLD.test(tn.textContent)) out.spaced.push(tn.textContent.trim().slice(0, 40));
   }
-  for (const el of document.querySelectorAll('.mv-v, .mv-d, .stat-v, .w-age, .fold-s, .w-when, .chip, .tabs .n, .summary li, .lv, .dur')) {
+  for (const el of document.querySelectorAll('.mv-v, .mv-d, .stat-v, .cost .tb .v:not([data-none]), .w-age, .fold-s, .w-when, .chip, .tabs .n, .summary li, .lv, .dur')) {
     if (!inScope(el) || !vis(el)) continue;
     const rs = [], w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n;
     while ((n = w.nextNode())) { if (!n.textContent.trim() || n.parentElement.closest('.vh')) continue; const r = document.createRange(); r.selectNodeContents(n); rs.push(...rects(r)); }
@@ -2247,39 +2247,47 @@ async function check() {
       tokens: 100000 * i, tokensMissing: 0, agents: [], agentMinutes: null, listUsd: 2 * i, listMissing: 0, asked: 3, pieces: 1, break: null,
       usageStart: 10 * i, usageEnd: 10 * i + 4, usd: null, note: '', cache: null, autoMode: null, ...more };
   };
+  const spent = more => {
+    const who = (kind, n, usd, o) => ({ kind, n, models: ['Opus 5.5'], efforts: ['high'], effortUnknown: 0, calls: 20, input: 1000000, output: 13500, thinking: 9000, usd, parts: { read: usd * 0.3, write: usd * 0.4, input: usd * 0.05, output: usd * 0.25 }, minutes: 14, session: false, ...o });
+    return { agents: 3, calls: 232, tokens: { read: 9000000, write: 360000, input: 36600, output: 77000 }, usd: { read: 1.8, write: 2.4, input: 0.26, output: 1.54 }, rest: 0, thinkingUsd: 0.96, unread: 0, unpriced: 0, more: 0,
+      who: [who('main', 1, 4, { models: ['Opus 5.5', 'Sonnet 5.5'], efforts: ['high', 'medium'], calls: 148, input: 7400000, output: 50000, minutes: null, session: true }), who('helper', 2, 1.5, { calls: 64, minutes: 52 }), who('helper', 1, 0.5)], ...more };
+  };
   const costOf = p => p.evaluate(() => {
     const s = document.querySelector('#view-work section[data-k="cost"]'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
     const row = k => {
-      const r = s && s.querySelector('.stat[data-m="' + k + '"]'), sp = r && r.querySelector('svg.spark');
+      const r = s && s.querySelector(':is(.stat, .tile-c)[data-m="' + k + '"]'), sp = r && r.querySelector('svg.cols');
       return r ? { text: txt(r), value: txt(r.querySelector('.stat-v')), tone: r.querySelector('.stat-v')?.dataset.tone || '', spark: sp ? sp.getAttribute('aria-label') : '',
-        lines: r.querySelectorAll('svg.spark polyline').length, dots: r.querySelectorAll('svg.spark circle.dot').length, end: r.querySelectorAll('svg.spark circle.end').length } : null;
+        bars: r.querySelectorAll('svg.cols rect').length, now: r.querySelectorAll('svg.cols rect.now').length } : null;
     };
+    const cells = tr => Object.fromEntries([...tr.querySelectorAll('[data-c]')].map(td => { const q = td.cloneNode(true); q.querySelectorAll('.u').forEach(u => u.remove()); return [td.dataset.c, txt(q)]; }));
+    const wide = b => [...(s ? s.querySelectorAll('.flow [data-b="' + b + '"] > [data-p]') : [])].map(x => [x.dataset.p, x.getBoundingClientRect().width]);
     return { on: !!s, head: txt(s && s.querySelector('h2')), say: txt(s && s.querySelector('.say')), afterWork: !!s && !s.nextElementSibling?.matches('.group'),
-      prep: row('prep'), wait: row('wait'), tokens: row('tokens'), weekly: row('weekly'), list: row('list'), think: row('think'), cache: row('cache'), auto: row('auto'),
-      values: [...(s ? s.querySelectorAll('.stat-v') : [])].map(txt), lines: [...(s ? s.querySelectorAll('.rounds-c > li') : [])].map(txt) };
+      prep: row('prep'), usd: row('usd'), wait: row('wait'), tokens: row('tokens'), weekly: row('weekly'), list: row('list'), think: row('think'), cache: row('cache'), auto: row('auto'),
+      values: [...(s ? s.querySelectorAll('.stat-v') : [])].map(txt), rounds: [...(s ? s.querySelectorAll('.t-rounds tbody tr') : [])].map(cells),
+      parts: [...(s ? s.querySelectorAll('.t-parts tbody tr') : [])].map(tr => ({ p: tr.dataset.p, ...cells(tr) })), who: [...(s ? s.querySelectorAll('.t-who tbody tr') : [])].map(tr => ({ ...cells(tr), folded: !!tr.closest('details') })),
+      bars: { tokens: wide('tokens'), cost: wide('cost') }, flow: s?.querySelector('.flow')?.getAttribute('aria-label') || '', where: txt(s && s.querySelector('.where')), whoText: txt(s && s.querySelector('.whodid')) };
   });
   const openCost = async (p, serve, rounds, q) => {
     serve({ ...DATA, progress: { ...PROGRESS, rounds, totals: { ...(PROGRESS.totals || {}), rounds: rounds.length }, weekly: null, budgets: {} } });
     await p.goto(base + '/?' + q + '=' + Math.random() + '#work'); await p.waitForTimeout(900);
     return costOf(p);
   };
-  // Every round's time and cost, one line each, the newest measure by measure with the recent rounds as a sparkline.
-  // A missing figure is never a 0: a round with no figure breaks the line (a figure alone between gaps is a dot, the
-  // newest marked only when it has one), says why where the figure can't be true, and is never shown as 0.
+  // What the newest round took, each with its last rounds as columns from zero; then one row per round. A missing figure is
+  // never a 0: a round with no figure leaves its column out, says why where the figure can't be true, and never shows as 0.
   await flow('v-cost', 'all', FRESH_SEED, async (p, at, serve) => {
     const rounds = [costRound(1), costRound(2, { tokens: null, tokensMissing: 1 }), costRound(3, { usageStart: 40, usageEnd: 30 }), costRound(4),
       costRound(5, { current: true, answered: null, usageEnd: null, tokens: 900000 })];
     let c = await openCost(p, serve, rounds, 'cost');
     expect(c.on && c.head === 'Time and cost' && c.afterWork, at('Work has a Time and cost section after the work (' + JSON.stringify([c.on, c.head, c.afterWork]) + ')'));
-    expect(!!c.tokens && c.tokens.value === '900k' && c.tokens.lines === 1 && c.tokens.dots === 1 && c.tokens.end === 1 && /^The last 5 rounds, 1 without a figure/.test(c.tokens.spark),
-      at('agent tokens: this round’s figure, and a sparkline that breaks where a round has none (' + JSON.stringify(c.tokens) + ')'));
-    expect(!!c.weekly && c.weekly.value === 'Not yet' && c.weekly.end === 0 && /2 without a figure/.test(c.weekly.spark) && /Round 3 has no figure: the weekly limit reset during it/.test(c.weekly.text),
+    expect(!!c.tokens && c.tokens.value === '900k' && c.tokens.bars === 4 && c.tokens.now === 1 && /^The last 5 rounds, 1 without a figure/.test(c.tokens.spark),
+      at('tokens: this round’s figure, and a column for each round that has one, none drawn for a round without (' + JSON.stringify(c.tokens) + ')'));
+    expect(!!c.weekly && c.weekly.value === 'Not yet' && /Round 3 has no figure: the weekly limit reset during it/.test(c.weekly.text),
       at('the weekly limit: not yet for a round still going, and a reset round has no figure, with why (' + JSON.stringify(c.weekly) + ')'));
     expect(!!c.prep && c.prep.value === '2h 24m' && !!c.list && c.list.value === '$10.00' && /not what you paid/.test(c.list.text), at('time to prepare and the list price, with what the list price is (' + JSON.stringify([c.prep, c.list]) + ')'));
     expect(!c.values.some(v => /^(0|0%|0m|\$0\.00)$/.test(v)), at('no missing figure shows as 0 (' + JSON.stringify(c.values) + ')'));
-    expect(c.lines.length === 5 && /^Round 5\b/.test(c.lines[0]) && /^Round 1\b/.test(c.lines[4]) && !/\b0 tokens|tokens: 0/.test(c.lines[3]) && /tokens not recorded/i.test(c.lines[3]),
-      at('one line per round, newest first; a round without its tokens says so, never 0 (' + JSON.stringify(c.lines) + ')'));
-    expect(/Round 5/.test(c.say), at('a sentence says how this round compares with the usual (' + c.say + ')'));
+    expect(c.rounds.length === 5 && /^Round 5\b/.test(c.rounds[0].name) && /^Round 1\b/.test(c.rounds[4].name) && c.rounds[3].tokens === 'Not recorded' && c.rounds[0].weekly === 'Not yet' && c.rounds[2].weekly === 'No figure' && c.rounds[4].list === '$2.00',
+      at('one row per round, newest first, in columns; a round without its tokens says so, never 0 (' + JSON.stringify(c.rounds) + ')'));
+    expect(/Round 5/.test(c.say) && c.say.length <= 110, at('a short line says how this round compares with the usual (' + c.say + ')'));
     expect(!(await sideways(p)), at('Time and cost fits at phone width'));
     await p.evaluate(() => document.querySelector('#view-work section[data-k="cost"]')?.scrollIntoView());
     await p.screenshot({ path: join(out, 'v-cost.png'), fullPage: true });
@@ -2306,7 +2314,7 @@ async function check() {
     const cache = (more) => ({ read: 40000, written: 51350, input: 0, misses: 4, causes: { compacted: 1, idle: 1, model: 1 }, lastMiss: { at: ago, cause: 'model' }, agents: 1, missing: 1, warmUntil: soon, ...more });
     const rounds = more => [costRound(1, { cache: cache({ read: 90000, written: 10000 }) }), costRound(2), costRound(3, { cache: cache({ read: 80000, written: 20000 }) }), costRound(4, { current: true, cache: cache(more) })];
     let c = await openCost(p, serve, rounds({}), 'cache');
-    expect(!!c.cache && c.cache.value === '44%' && /Prompt cache/.test(c.cache.text) && /4 misses/.test(c.cache.text) && /likely because the model changed/.test(c.cache.text) && /Warm until/.test(c.cache.text) && /1 agent not read from a transcript/.test(c.cache.text) && /1 without a figure/.test(c.cache.spark),
+    expect(!!c.cache && c.cache.value === '44%' && /Prompt cache/.test(c.cache.text) && /4 misses/.test(c.cache.text) && /likely because the model changed/.test(c.cache.text) && /Warm until/.test(c.cache.text) && /1 agent not read from a transcript/.test(c.cache.text),
       at('the prompt cache: share read from it, misses, the last one’s likely cause, warm, and what wasn’t read (' + JSON.stringify(c.cache) + ')'));
     c = await openCost(p, serve, rounds({ warmUntil: ago, lastMiss: { at: ago, cause: null } }), 'cold');
     expect(!!c.cache && /Cold since/.test(c.cache.text) && /cause of the last isn’t known/.test(c.cache.text), at('a cache past its life says cold, and an unknown cause says so (' + JSON.stringify(c.cache) + ')'));
@@ -2319,30 +2327,89 @@ async function check() {
     c = await openCost(p, serve, [costRound(1), costRound(2, { current: true })], 'nocache');
     expect(c.on && !c.cache && !c.values.some(v => /^0%$/.test(v)), at('no transcript read: no cache row, never 0% (' + JSON.stringify(c.values) + ')'));
   });
-  // Thinking, beside the round's cost: how many of the output tokens went on hidden thinking, apart from the visible
-  // answer, from the transcripts the costs read (Claude Code's records give it per call). It sits right after the list
-  // price; what wasn't read says so, and a round with nothing read has no figure, never 0.
+  // Thinking is part of the output, never a fifth part: a row under Output with its share of the same calls' output, its
+  // tokens and its price. What wasn't read says so. A record from before the parts were kept shows it on a row of its own.
   await flow('v-think', 'all', FRESH_SEED, async (p, at, serve) => {
     const think = more => ({ tokens: 48000, output: 77000, agents: 2, missing: 1, calls: 3, ...more });
-    const rounds = more => [costRound(1, { thinking: think({ tokens: 30000, output: 60000, missing: 0, calls: 0 }) }), costRound(2), costRound(3, { thinking: think({ tokens: 20000, output: 50000 }) }), costRound(4, { current: true, thinking: more === null ? null : think(more) })];
-    let c = await openCost(p, serve, rounds({}), 'think');
-    const order = await p.evaluate(() => [...document.querySelectorAll('#view-work section[data-k="cost"] .stat')].map(r => r.dataset.m));
-    expect(!!c.think && c.think.value === '48k' && /Thinking/.test(c.think.text) && /62% of 77k output tokens/.test(c.think.text) && /hidden/i.test(c.think.text)
-      && /At least: 1 agent with no thinking figure/.test(c.think.text) && /3 calls didn’t report it/.test(c.think.text) && /1 without a figure/.test(c.think.spark),
-      at('thinking: its tokens, its share of the output, and what wasn’t read (' + JSON.stringify(c.think) + ')'));
-    await p.evaluate(() => document.querySelector('#view-work section[data-k="cost"] .stat[data-m="think"]')?.scrollIntoView({ block: 'center' }));
-    await p.screenshot({ path: join(out, 'v-think.png') });
-    expect(!(await sideways(p)), at('Time and cost with thinking fits at phone width'));
-    expect(order.indexOf('think') === order.indexOf('list') + 1, at('thinking sits beside the round’s cost, right after the list price (' + JSON.stringify(order) + ')'));
-    expect(/Round 4\b.*on thinking/.test(c.lines[0]) && /Round 2\b.*Thinking not recorded/.test(c.lines[2]), at('each round’s line says its thinking, or that it wasn’t recorded (' + JSON.stringify(c.lines) + ')'));
-    c = await openCost(p, serve, rounds({ tokens: 0, output: 900, missing: 0, calls: 0 }), 'think0');
-    expect(!!c.think && c.think.value === '0' && /0% of 900 output tokens/.test(c.think.text) && !/At least/.test(c.think.text), at('a real 0, every call read, is a figure like any other (' + JSON.stringify(c.think) + ')'));
-    c = await openCost(p, serve, rounds(null), 'think-none');
-    expect(!!c.think && c.think.value === 'Not yet' && !c.values.some(v => /^0%?$/.test(v)), at('a round still going with no thinking read yet says Not yet, never 0 (' + JSON.stringify(c.think) + ')'));
-    c = await openCost(p, serve, rounds(null).map(r => ({ ...r, current: false })), 'think-over');
-    expect(!!c.think && c.think.value === 'Not recorded' && !c.values.some(v => /^0%?$/.test(v)), at('a round over with no thinking read says Not recorded, never 0 (' + JSON.stringify(c.think) + ')'));
-    c = await openCost(p, serve, [costRound(1), costRound(2, { current: true })], 'nothink');
-    expect(c.on && !c.think, at('no round with thinking read: no thinking row (' + JSON.stringify(c.values) + ')'));
+    const last = (t, more) => [costRound(1), costRound(2), costRound(3), costRound(4, { current: true, thinking: t, ...more })];
+    let c = await openCost(p, serve, last(think({}), { spent: spent() }), 'think');
+    const i = c.parts.findIndex(x => x.p === 'thinking'), t = c.parts[i];
+    expect(!!t && c.parts[i - 1].p === 'output' && t.tokens === '48k' && t.cost === '$0.96' && /62%/.test(t.name) && /1 agent with no thinking figure/.test(c.where) && /3 calls didn’t report/.test(c.where) && !c.think,
+      at('thinking is a row under Output, with its share, tokens and price, and what wasn’t read (' + JSON.stringify([t, c.where]) + ')'));
+    c = await openCost(p, serve, last(think({ tokens: 0, output: 77000, missing: 0, calls: 0 }), { spent: spent({ thinkingUsd: 0 }) }), 'think0');
+    expect(c.parts.some(x => x.p === 'thinking' && x.tokens === '0') && !/no thinking figure/.test(c.where), at('a real 0, every call read, is a figure like any other (' + JSON.stringify(c.parts) + ')'));
+    c = await openCost(p, serve, last(null, { spent: spent({ thinkingUsd: null }) }), 'think-none');
+    expect(c.parts.some(x => x.p === 'thinking' && x.tokens === 'Not recorded' && x.cost === 'Not recorded'), at('no thinking read says Not recorded, never 0 (' + JSON.stringify(c.parts) + ')'));
+    c = await openCost(p, serve, last(think({})), 'think-old');
+    expect(!!c.think && c.think.value === '48k' && /62% of 77k output tokens/.test(c.think.text) && !c.parts.length, at('a record from before the parts were kept still says its thinking (' + JSON.stringify(c.think) + ')'));
+    c = await openCost(p, serve, last(null), 'nothink');
+    expect(c.on && !c.think && !c.parts.length, at('no thinking read and no parts: no row for either (' + JSON.stringify(c.values) + ')'));
+  });
+  // Where a round's tokens and price went, and who did it. Two bars over the same parts, each drawn to its own whole (never
+  // a broken or a log scale), the tables beside them saying every figure; agents under neutral labels, their columns aligned.
+  await flow('v-spent', 'all', FRESH_SEED, async (p, at, serve) => {
+    const rounds = more => [costRound(1), costRound(2), costRound(3), costRound(4, { current: true, listUsd: 6, thinking: { tokens: 48000, output: 77000, agents: 3, missing: 0, calls: 0 }, spent: spent(more) })];
+    const near = (xs, whole) => { const sum = xs.reduce((n, x) => n + x[1], 0), all = Object.values(whole).reduce((n, v) => n + v, 0); return xs.length > 0 && xs.every(([k, w]) => Math.abs(w / sum - whole[k] / all) < 0.01); };
+    let c = await openCost(p, serve, rounds(), 'spent');
+    const S = spent();
+    expect(near(c.bars.tokens, S.tokens) && near(c.bars.cost, S.usd) && c.bars.tokens.map(x => x[0]).join() === c.bars.cost.map(x => x[0]).join(),
+      at('both bars hold the same parts in one order, each part as wide as its true share (' + JSON.stringify(c.bars) + ')'));
+    const usd = c.parts.filter(x => x.p !== 'thinking').map(x => +x.cost.replace(/[^\d.]/g, ''));
+    expect(c.parts.map(x => x.p).join() === 'read,write,input,output,thinking' && Math.abs(usd.reduce((a, b) => a + b, 0) - 6) < 0.001 && c.list.value === '$6.00' && c.parts[0].tokens === '9M',
+      at('uncached input, cache writes, cache reads and output add up to the list price shown (' + JSON.stringify(c.parts) + ')'));
+    expect(/Tokens/.test(c.flow) && /Cache reads 95%/.test(c.flow) && /Price/.test(c.flow) && /Cache reads 30%/.test(c.flow), at('the chart is a picture named with every share (' + c.flow + ')'));
+    expect(c.who.length === 3 && c.who[0].name.startsWith('Main session') && /Opus 5\.5 and Sonnet 5\.5/.test(c.who[0].name) && /High and medium effort/.test(c.who[0].name) && c.who[0].calls === '148' && c.who[0].output === '50k' && c.who[0].cost === '$4.00',
+      at('one row per agent, the main session first, with its models, efforts, calls, tokens and cost (' + JSON.stringify(c.who[0]) + ')'));
+    expect(/^Helper 2/.test(c.who[1].name) && c.who[1].time === '52m' && /^Helper 1/.test(c.who[2].name) && /3 agents/.test(c.whoText), at('helpers go by number, the dearest first, with the time each took (' + JSON.stringify(c.who.slice(1)) + ')'));
+    const sem = await p.evaluate(() => [...document.querySelectorAll('.cost .t-parts, .cost .t-who')].map(t => ({ role: t.getAttribute('role'), named: !!(t.getAttribute('aria-label') || t.getAttribute('aria-labelledby')), heads: t.querySelectorAll('[role="columnheader"]').length, rows: t.querySelectorAll('tbody [role="row"] > [role="rowheader"]').length })));
+    expect(sem.length === 2 && sem.every(x => x.role === 'table' && x.named && x.heads >= 3 && x.rows >= 3), at('each is a named table with column and row headings, whatever its layout (' + JSON.stringify(sem) + ')'));
+    for (const [w, h] of [[320, 700], [390, 844], [1280, 900]]) for (const cs of ['light', 'dark']) {
+      await p.setViewportSize({ width: w, height: h }); await p.emulateMedia({ colorScheme: cs }); await p.waitForTimeout(150);
+      const m = await p.evaluate(() => {
+        const cv = document.createElement('canvas').getContext('2d', { willReadFrequently: true }), rgb = c => { cv.clearRect(0, 0, 1, 1); cv.fillStyle = c; cv.fillRect(0, 0, 1, 1); return [...cv.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+        const lum = c => { const q = c.map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2]; }, ratio = (a, b) => { const [x, y] = [lum(rgb(a)), lum(rgb(b))].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+        const page = getComputedStyle(document.body).backgroundColor, weak = [], cut = [];
+        for (const b of document.querySelectorAll('.cost .flow [data-b] > [data-p]')) {
+          const f = getComputedStyle(b).backgroundColor, l = b.querySelector('b'); if (ratio(f, page) < 3) weak.push(b.dataset.p + ' on the page ' + ratio(f, page).toFixed(2));
+          if (l && l.getClientRects().length) { if (ratio(getComputedStyle(l).color, f) < 4.5) weak.push(b.dataset.p + ' label ' + ratio(getComputedStyle(l).color, f).toFixed(2)); const g = document.createRange(); g.selectNodeContents(l); const r = g.getBoundingClientRect(), q = b.getBoundingClientRect(); if (r.left < q.left + 2 || r.right > q.right - 2) cut.push(b.dataset.p); }
+        }
+        const right = {}; for (const td of document.querySelectorAll('.cost .t-who tbody [data-c="cost"]')) if (td.getClientRects().length) right[Math.round(td.getBoundingClientRect().right)] = 1;
+        return { weak, cut, edges: Object.keys(right).length };
+      });
+      expect(!m.weak.length && !m.cut.length && m.edges === 1 && !(await sideways(p)), at(w + ' ' + cs + ': parts stand out from the page, a share printed in a bar is readable and fits it, the costs share one edge, nothing goes sideways (' + JSON.stringify(m) + ')'));
+      await p.locator('#view-work section[data-k="cost"]').screenshot({ path: join(out, 'v-spent-' + w + '-' + cs + '.png') });
+    }
+    await p.setViewportSize({ width: 390, height: 844 }); await p.emulateMedia({ colorScheme: 'light' });
+    // Many helpers: the first few in view, the others behind their count, in the same columns.
+    const crowd = [spent().who[0], ...Array.from({ length: 9 }, (_, i) => ({ ...spent().who[1], n: i + 1, usd: 0.2 }))];
+    c = await openCost(p, serve, rounds({ who: crowd, agents: 14, more: 4 }), 'crowd');
+    const shut = c.who.filter(x => x.folded).length;
+    expect(c.who.length === 10 && shut >= 5 && /4 more agents aren’t listed/.test(c.whoText) && /14 agents/.test(c.whoText), at('many helpers: the rest fold, and any the record left out are counted (' + JSON.stringify([shut, c.whoText.slice(-160)]) + ')'));
+    // Some agents not read: at least, and the ribbons between the bars go, as the two bars no longer hold the same agents.
+    const gap = { ...spent().who[2], models: [], efforts: [], effortUnknown: 0, calls: null, input: null, output: null, thinking: null, usd: null, parts: null, minutes: null };
+    c = await openCost(p, serve, rounds({ unread: 1, unpriced: 1, who: [spent().who[0], spent().who[1], gap] }), 'unread');
+    expect(/At least/.test(c.where) && /1 agent not read from a transcript/.test(c.where) && /Model not recorded/i.test(c.who[2].name) && /Not recorded/.test(JSON.stringify(c.who[2])) && !/"0"|\$0\.00|"0m"/.test(JSON.stringify(c.who[2])),
+      at('an agent nobody read says Not recorded, never 0, and the breakdown says at least (' + JSON.stringify([c.where, c.who[2]]) + ')'));
+    const over = async () => { const bad = []; for (const w of [320, 390, 1280]) { await p.setViewportSize({ width: w, height: 900 }); await p.waitForTimeout(80);
+      bad.push(...await p.evaluate(w => [...document.querySelectorAll('.cost .tb .v')].filter(v => { if (!v.getClientRects().length) return false; const g = document.createRange(); g.selectNodeContents(v); const r = g.getBoundingClientRect(), q = v.closest('td').getBoundingClientRect(); return r.left < q.left - 1 || r.right > q.right + 1; }).map(v => w + ': ' + v.closest('td').dataset.c + ' ' + v.textContent), w)); }
+      await p.setViewportSize({ width: 390, height: 844 }); return bad; };
+    const spill = await over();
+    expect(!spill.length, at('no cell’s words run into the next, at 320, 390 and 1280 (' + JSON.stringify(spill) + ')'));
+    const priced = await openCost(p, serve, rounds({ unpriced: 1 }), 'unpriced');
+    expect(!(await p.locator('.cost .flow .rib').count()) && /1 agent not priced/.test(priced.where), at('with an agent that has no price, nothing joins the two bars, and it is said (' + priced.where + ')'));
+    // As most real rounds go: next to no uncached input, under a cent. It says so, never $0.00, and the bars still join.
+    c = await openCost(p, serve, rounds({ tokens: { read: 9000000, write: 360000, input: 900, output: 77000 }, usd: { read: 1.8, write: 2.4, input: 0, output: 1.8 } }), 'tiny');
+    const tiny = c.parts.find(x => x.p === 'input');
+    expect(tiny.tokens === '900' && tiny.cost === 'Under $0.01' && c.bars.cost.map(x => x[0]).join() === 'read,write,output' && c.bars.tokens.length === 3 && await p.locator('.cost .flow .rib').count() === 3,
+      at('a part under a cent says so, and one too thin to draw leaves both bars alike (' + JSON.stringify([tiny, c.bars]) + ')'));
+    // Written by an older version: the price stays whole, never spread over the parts.
+    c = await openCost(p, serve, rounds({ usd: null, rest: 6, thinkingUsd: null }), 'old');
+    expect(c.on && c.parts.every(x => x.p === 'rest' ? x.cost === '$6.00' : x.cost === 'Not recorded') && c.parts.some(x => x.p === 'rest') && !c.bars.cost.length, at('a price with no parts stays whole and says so (' + JSON.stringify(c.parts) + ')'));
+    // Nothing read at all, and a record that isn't what it should be: the section stands, with no zeros and no error.
+    c = await openCost(p, serve, [costRound(1, { current: true, started: null, published: null, answered: null, tokens: null, tokensMissing: 0, listUsd: null, usageStart: null, usageEnd: null, spent: null })], 'empty');
+    expect(c.on && c.values.length >= 3 && c.values.every(v => /^Not (yet|recorded)$/.test(v)) && !/At least|So far/.test(c.prep.text + c.list.text + c.tokens.text) && !c.parts.length && !c.who.length && !(await sideways(p)), at('a round with nothing recorded says so in words (' + JSON.stringify([c.values, c.say]) + ')'));
+    c = await openCost(p, serve, rounds({ tokens: { input: -1, write: 'x', read: null, output: 5 }, usd: { input: 'a' }, who: [null, { kind: 'helper' }, 7] }), 'odd');
+    expect(c.on && c.who.length === 1, at('a record with figures that can’t be true still draws (' + JSON.stringify([c.parts, c.who]) + ')'));
   });
   // The auto mode server's row, as /status shows it: Enabled while the server's checks decide; Disabled once the
   // session falls back to its own classifier requests, billed as token usage. Nothing read, no row.

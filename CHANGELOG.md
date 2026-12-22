@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1 (unreleased)
+
+- **Time and cost, redrawn.** It answers, in order: what the round took (time, list price and tokens as large figures, each with its last rounds as columns), where it went (tokens and list price by part, as two bars joined by ribbons over one table: cache reads, cache writes, uncached input and output, with thinking inside the output), and who did it (a row per agent with its models, reasoning effort, calls, input, output, time and list price). The summary is one short line. Round by round is a table. Many agents fold; on a phone every row keeps its columns.
+- **`cost transcript` keeps each agent's models, efforts and price by part**, from the same calls, each message once. The effort is the one Claude Code records on the answer itself, never the word inside a tool's input. The parts and the agents add up to the list price shown, to the cent. Helpers stay unnamed: the page and its record call them Helper 1, Helper 2, and only `cost show`, on your computer, says which is which. Anything not read says Not recorded, and an older `costs.json` still builds, its price shown whole.
+
 ## 0.7.0 (23 Dec 2026)
 
 - **Eval harness 1.6, from its fourth review.** A script step given a file (`--db`, `--file`, `--summary`) outside the staged workspace, or one it can't place (a path the shell would expand, a `cd` it can't follow, a file option left for `xargs` to fill), fails the trial (`isolation`); commands are read as bash reads them (# comments, `\` line joins, subshells): the Bash rules can't check paths. It detects the read; it can't stop it. `supersteward.py` now takes options only by their whole names. Only a nonblank, untroubled success counts: an empty answer, or an error result followed by a success, is a failed run. Records split only at newlines, so a U+2028 inside a note is no longer a malformed line. Each command in a chain (`&&`, `;`) is read on its own, and a settle command that failed settles nothing. A command runner must give a nonblank answer and events that are each an event, and only the harness's own error words reach a report.
