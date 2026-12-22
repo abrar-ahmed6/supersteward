@@ -3773,12 +3773,12 @@ class Costs(Folder):
         self.assertEqual((s['who'][0]['efforts'], s['who'][0]['models'], s['who'][0]['parts']), (['max'], ['Opus 5.5'], None))
         self.ok('cost', self.dir, 'show')
 
-    def test_r11_only_the_newest_round_lists_its_agents_and_a_long_list_is_cut_with_its_count(self):
+    def test_r12_every_round_lists_its_agents_and_a_long_list_is_cut_with_its_count(self):
         many = [{'id': f'agent-{i:03d}', 'name': f'n{i}', 'tokens': i, 'minutes': 1} for i in range(55)]
         with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
-            json.dump({'rounds': [{'round': 'r0', 'title': 'Round 0', 'agents': many[:2]}, {'round': 'r1', 'title': 'Round 1', 'agents': many}]}, f)
+            json.dump({'rounds': [{'round': 'r0', 'title': 'Round 0', 'agents': many[:20]}, {'round': 'r1', 'title': 'Round 1', 'agents': many}]}, f)
         old, new = self.rec(0), self.rec(1)
-        self.assertEqual((old['spent'], old['agentCount'], new['agentCount']), (None, 2, 55))
+        self.assertEqual((len(old['spent']['who']), old['spent']['more'], old['agentCount'], new['agentCount']), (8, 12, 20, 55))
         self.assertEqual((len(new['spent']['who']), new['spent']['more']), (40, 15))
 
     def test_r11_the_example_shows_the_full_view(self):

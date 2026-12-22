@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Each round has its own section on Work, with its time and cost inside it.** The newest is open; the others line up by time, tokens and price, and open to the same figures. Older rounds now keep where their tokens and price went, and up to 8 of their agents. Round by round, and the section that stood apart, are gone.
+- **Every colour in a round's cost is named**: a key above the bars, and the name on a part wide enough to hold it. The Light colours are calmer.
+- **Work's sentences run the full width of the column.**
+
 ## 0.7.1 (23 Dec 2026)
 
 - **A send cut short says it shorter.** When an answer changed after part of a send went, the bar reads "1 of 2 sent, then an answer changed. Send it as it is now, or don't send the rest.", with the real counts, on screen and to a screen reader.

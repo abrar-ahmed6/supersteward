@@ -2271,7 +2271,7 @@ async function check() {
       who: [who('main', 1, 4, { models: ['Opus 5.5', 'Sonnet 5.5'], efforts: ['high', 'medium'], calls: 148, input: 7400000, output: 50000, minutes: null, session: true }), who('helper', 2, 1.5, { calls: 64, minutes: 52 }), who('helper', 1, 0.5)], ...more };
   };
   const costOf = p => p.evaluate(() => {
-    const s = document.querySelector('#view-work section[data-k="cost"]'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+    const whole = document.querySelector('#view-work section[data-k="cost"]'), s = whole && whole.querySelector('.rd[data-r]'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
     const row = k => {
       const r = s && s.querySelector(':is(.stat, .tile-c)[data-m="' + k + '"]'), sp = r && r.querySelector('svg.cols');
       return r ? { text: txt(r), value: txt(r.querySelector('.stat-v')), tone: r.querySelector('.stat-v')?.dataset.tone || '', spark: sp ? sp.getAttribute('aria-label') : '',
@@ -2279,9 +2279,9 @@ async function check() {
     };
     const cells = tr => Object.fromEntries([...tr.querySelectorAll('[data-c]')].map(td => { const q = td.cloneNode(true); q.querySelectorAll('.u').forEach(u => u.remove()); return [td.dataset.c, txt(q)]; }));
     const wide = b => [...(s ? s.querySelectorAll('.flow [data-b="' + b + '"] > [data-p]') : [])].map(x => [x.dataset.p, x.getBoundingClientRect().width]);
-    return { on: !!s, head: txt(s && s.querySelector('h2')), say: txt(s && s.querySelector('.say')), afterWork: !!s && !s.nextElementSibling?.matches('.group'),
+    return { on: !!whole, head: txt(whole && whole.querySelector('h2')), say: txt(s && s.querySelector('.say')), afterWork: !!whole && !whole.nextElementSibling?.matches('.group'), open: [...(whole ? whole.querySelectorAll('.rd > details') : [])].map(d => d.open),
       prep: row('prep'), usd: row('usd'), wait: row('wait'), tokens: row('tokens'), weekly: row('weekly'), list: row('list'), think: row('think'), cache: row('cache'), auto: row('auto'),
-      values: [...(s ? s.querySelectorAll('.stat-v') : [])].map(txt), rounds: [...(s ? s.querySelectorAll('.t-rounds tbody tr') : [])].map(cells),
+      values: [...(s ? s.querySelectorAll('.stat-v') : [])].map(txt), rounds: [...(whole ? whole.querySelectorAll('.rd > details > summary') : [])].map(cells),
       parts: [...(s ? s.querySelectorAll('.t-parts tbody tr') : [])].map(tr => ({ p: tr.dataset.p, ...cells(tr) })), who: [...(s ? s.querySelectorAll('.t-who tbody tr') : [])].map(tr => ({ ...cells(tr), folded: !!tr.closest('details') })),
       bars: { tokens: wide('tokens'), cost: wide('cost') }, flow: s?.querySelector('.flow')?.getAttribute('aria-label') || '', where: txt(s && s.querySelector('.where')), whoText: txt(s && s.querySelector('.whodid')) };
   });
@@ -2303,15 +2303,22 @@ async function check() {
     const rounds = [costRound(1), costRound(2, { tokens: null, tokensMissing: 1 }), costRound(3, { usageStart: 40, usageEnd: 30 }), costRound(4),
       costRound(5, { current: true, answered: null, usageEnd: null, tokens: 900000 })];
     let c = await openCost(p, serve, rounds, 'cost');
-    expect(c.on && c.head === 'Time and cost' && c.afterWork, at('Work has a Time and cost section after the work (' + JSON.stringify([c.on, c.head, c.afterWork]) + ')'));
+    expect(c.on && c.head === 'Rounds' && c.afterWork, at('Work has the rounds after the work (' + JSON.stringify([c.on, c.head, c.afterWork]) + ')'));
+    // The owner, round 12: a round's time and cost belong in its own section, never in one apart.
+    expect(c.open.join() === 'true,false,false,false,false' && !(await p.locator('.t-rounds, #view-work section[data-k="cost"] > .tiles').count()), at('each round is a section of its own, the newest open, with no table of rounds beside them (' + c.open.join() + ')'));
+    const third = await p.evaluate(async () => { const li = document.querySelector('.rd[data-r="r3"]'); li.querySelector('summary').click(); await new Promise(r => setTimeout(r, 400)); const t = k => (li.querySelector(':is(.stat,.tile-c)[data-m="' + k + '"]')?.textContent || '').replace(/\s+/g, ' ').trim(); return { open: li.querySelector('details').open, tokens: t('tokens'), list: t('list'), weekly: t('weekly') }; });
+    expect(third.open && /300k/.test(third.tokens) && /\$6\.00/.test(third.list) && /No figure/.test(third.weekly) && /The weekly limit reset during it/.test(third.weekly), at('an older round opens to its own figures, and says itself why one is missing (' + JSON.stringify(third) + ')'));
+    await p.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, rounds, totals: { ...(PROGRESS.totals || {}), rounds: 5 }, weekly: null, budgets: {}, updated: new Date(Date.now() + 2000).toISOString(), seq: (PROGRESS.seq || 0) + 2000 }); await p.waitForTimeout(600);
+    expect((await costOf(p)).open.join() === 'true,false,true,false,false', at('a round opened stays open when a newer record arrives'));
+    await p.reload(); await p.waitForTimeout(900);
+    expect((await costOf(p)).open.join() === 'true,false,false,false,false', at('the next visit starts with the newest round open again'));
     expect(!!c.tokens && c.tokens.value === '900k' && c.tokens.bars === 4 && c.tokens.now === 1 && /^The last 5 rounds, 1 without a figure/.test(c.tokens.spark),
       at('tokens: this round’s figure, and a column for each round that has one, none drawn for a round without (' + JSON.stringify(c.tokens) + ')'));
-    expect(!!c.weekly && c.weekly.value === 'Not yet' && /Round 3 has no figure: the weekly limit reset during it/.test(c.weekly.text),
-      at('the weekly limit: not yet for a round still going, and a reset round has no figure, with why (' + JSON.stringify(c.weekly) + ')'));
+    expect(!!c.weekly && c.weekly.value === 'Not yet' && !/Round \d/.test(c.weekly.text), at('the weekly limit: not yet for a round still going, and nothing about another round (' + JSON.stringify(c.weekly) + ')'));
     expect(!!c.prep && c.prep.value === '2h 24m' && !!c.list && c.list.value === '$10.00' && /not what you paid/.test(c.list.text), at('time to prepare and the list price, with what the list price is (' + JSON.stringify([c.prep, c.list]) + ')'));
     expect(!c.values.some(v => /^(0|0%|0m|\$0\.00)$/.test(v)), at('no missing figure shows as 0 (' + JSON.stringify(c.values) + ')'));
-    expect(c.rounds.length === 5 && /^Round 5\b/.test(c.rounds[0].name) && /^Round 1\b/.test(c.rounds[4].name) && c.rounds[3].tokens === 'Not recorded' && c.rounds[0].weekly === 'Not yet' && c.rounds[2].weekly === 'No figure' && c.rounds[4].list === '$2.00',
-      at('one row per round, newest first, in columns; a round without its tokens says so, never 0 (' + JSON.stringify(c.rounds) + ')'));
+    expect(c.rounds.length === 5 && /^Round 5\b/.test(c.rounds[0].name) && /^Round 1\b/.test(c.rounds[4].name) && c.rounds[3].tokens === 'Not recorded' && c.rounds[0].prep === '2h 24m' && c.rounds[4].list === '$2.00',
+      at('each round’s heading gives its time, tokens and price, newest first; one without its tokens says so, never 0 (' + JSON.stringify(c.rounds) + ')'));
     expect(/Round 5/.test(c.say) && c.say.length <= 110, at('a short line says how this round compares with the usual (' + c.say + ')'));
     expect(!(await sideways(p)), at('Time and cost fits at phone width'));
     await p.evaluate(() => document.querySelector('#view-work section[data-k="cost"]')?.scrollIntoView());
@@ -2385,6 +2392,11 @@ async function check() {
     const usd = c.parts.filter(x => x.p !== 'thinking').map(x => +x.cost.replace(/[^\d.]/g, ''));
     expect(c.parts.map(x => x.p).join() === 'read,write,input,output,thinking' && Math.abs(usd.reduce((a, b) => a + b, 0) - 6) < 0.001 && c.list.value === '$6.00' && c.parts[0].tokens === '9M',
       at('uncached input, cache writes, cache reads and output add up to the list price shown (' + JSON.stringify(c.parts) + ')'));
+    // The owner, round 12: every colour is named where the bars are, before them, and on a part wide enough to hold its name.
+    const key = await p.evaluate(() => { const w = document.querySelector('.cost .where'), k = w.querySelector('.hues'), f = w.querySelector('.flow'); return { names: k ? [...k.querySelectorAll('li')].map(li => li.querySelector('.sw')?.dataset.p + ':' + li.textContent.trim()).join() : '', first: !!k && k.getBoundingClientRect().bottom <= f.getBoundingClientRect().top + 1,
+      same: !!k && [...k.querySelectorAll('.sw:not([data-p=thinking])')].every(x => { const b = f.querySelector('.pbar [data-p="' + x.dataset.p + '"]'); return !b || getComputedStyle(b).backgroundColor === getComputedStyle(x).backgroundColor; }), named: [...f.querySelectorAll('.pbar b em')].filter(e => e.getClientRects().length).map(e => e.textContent.trim()) }; });
+    expect(key.names === 'read:Cache reads,write:Cache writes,input:Uncached input,output:Output,thinking:Thinking' && key.first && key.same && key.named.includes('Cache reads'), at('a key above the bars names every colour drawn, and a wide part carries its name (' + JSON.stringify(key) + ')'));
+    expect(/same colours/.test(c.whoText), at('the agents’ bars say their colours are the same (' + c.whoText.slice(0, 120) + ')'));
     expect(/Tokens/.test(c.flow) && /Cache reads 95%/.test(c.flow) && /Price/.test(c.flow) && /Cache reads 30%/.test(c.flow), at('the chart is a picture named with every share (' + c.flow + ')'));
     expect(c.who.length === 3 && c.who[0].name.startsWith('Main session') && /Opus 5\.5 and Sonnet 5\.5/.test(c.who[0].name) && /High and medium effort/.test(c.who[0].name) && c.who[0].calls === '148' && c.who[0].output === '50k' && c.who[0].cost === '$4.00',
       at('one row per agent, the main session first, with its models, efforts, calls, tokens and cost (' + JSON.stringify(c.who[0]) + ')'));
@@ -2489,7 +2501,7 @@ async function check() {
     // Some use couldn't be read (an advisor's entry, a folder that wouldn't open): at least, on the figures and the parts.
     c = await openCost(p, serve, rounds({}).map(r => (r.current ? { ...r, partial: 1 } : r)), 'partial');
     expect(/At least: some use couldn’t be read/.test(c.tokens.text) && /At least: some use couldn’t be read/.test(c.list.text) && /At least/.test(c.where) && /some use couldn’t be read/.test(c.where) && /made at least/.test(c.whoText)
-      && (await p.evaluate(() => [...document.querySelectorAll('.t-rounds tbody tr')].map(r => /At least: some use couldn’t be read/.test(r.textContent)).join())).replace(/(,false)+$/, '') === 'true',
+      && (await p.evaluate(() => [...document.querySelectorAll('.rd > details > summary')].map(r => /At least: some use couldn’t be read/.test(r.textContent)).join())).replace(/(,false)+$/, '') === 'true',
       at('a figure that holds less than was used says at least, everywhere it shows (' + JSON.stringify([c.tokens.text, c.where.slice(0, 80)]) + ')'));
     const named = await namesClaude(p);
     expect(!named.length, at('the parts and the agents name no assistant (' + JSON.stringify(named) + ')'));
@@ -2504,11 +2516,11 @@ async function check() {
   });
   // The auto mode server's row, as /status shows it: Enabled while the server's checks decide; Disabled once the
   // session falls back to its own classifier requests, billed as token usage. Nothing read, no row.
-  // Round by round is Time and cost's own Details: a piece of work whose id is "rounds" opening its Details leaves it
+  // The earlier rounds fold into the rounds' own Details: a piece of work whose id is "rounds" opening its Details leaves it
   // closed, and Work's Details left open don't make it start open.
   await flow('v-rounds-key', 'all', FRESH_SEED, async (p, at, serve) => {
     const work = n => [{ id: 'rounds', title: 'Piece rounds', status: 'working', updated: new Date(Date.now() - 60e3).toISOString(), who: { kind: 'main', name: 'main' }, summary: 'What it did ' + n, minutes: 12 }];
-    const rec = n => ({ ...PROGRESS, round: DATA.round.id, updated: new Date(Date.now() + n).toISOString(), seq: (PROGRESS.seq || 0) + n, rounds: [costRound(1), costRound(2, { current: true })], work: work(n), totals: { work: 1, rounds: 2 }, weekly: null, budgets: {} });
+    const rec = n => ({ ...PROGRESS, round: DATA.round.id, updated: new Date(Date.now() + n).toISOString(), seq: (PROGRESS.seq || 0) + n, rounds: Array.from({ length: 9 }, (_, i) => costRound(i + 1, i === 8 ? { current: true } : {})), work: work(n), totals: { work: 1, rounds: 9 }, weekly: null, budgets: {} });
     serve({ ...DATA, progress: rec(0) });
     await p.goto(base + '/?rk=1#work'); await p.waitForTimeout(900);
     const look = () => p.evaluate(() => { const r = document.querySelector('#view-work .w[data-id="rounds"] > details.more'), c = document.querySelector('#view-work section[data-k="cost"] details.more'); return { row: r ? r.open : null, rounds: c ? c.open : null }; });
@@ -2519,7 +2531,7 @@ async function check() {
     await p.reload(); await p.waitForTimeout(1200);
     const g2 = await look();
     expect(g0.row === false && g0.rounds === false && g1.row === true && g1.rounds === false && g2.row === true && g2.rounds === false,
-      at('opening a piece’s Details, its id "rounds", leaves Round by round closed on a redraw and on the next visit (' + JSON.stringify({ before: g0, redrawn: g1, reloaded: g2 }) + ')'));
+      at('opening a piece’s Details, its id "rounds", leaves the earlier rounds folded on a redraw and on the next visit (' + JSON.stringify({ before: g0, redrawn: g1, reloaded: g2 }) + ')'));
   });
   await flow('v-automode', 'all', FRESH_SEED, async (p, at, serve) => {
     const at0 = new Date(Date.now() - 3600e3).toISOString();
@@ -9579,16 +9591,16 @@ async function check() {
             const fs = getComputedStyle(el).fontSize;
             // A task title is 15; the New or Updated word beside it is a scanned word, 13 (0.7's marks in 0.6's scale).
             // The three large figures and nothing else: the number and its cents 28, its unit 18; one with no figure is words, 13.
-            const big = el.closest('.cost > .tiles .tc-f .stat-v:not([data-none])');
-            const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.matches('.cost > .say') ? '14px' : el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
+            const big = el.closest('.cost .tiles .tc-f .stat-v:not([data-none])');
+            const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.matches('.cost .say') ? '14px' : el.matches('.rd-n') ? '15px' : el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
             if (fs !== want) out.bad[name(el)] = fs + ' (want ' + want + ')';
           }
-          return { ...out, big: document.querySelectorAll('.cost > .tiles .tc-f .stat-v:not([data-none])').length };
+          return { ...out, big: document.querySelectorAll('.cost .tiles .tc-f .stat-v:not([data-none])').length };
         });
         const ty = await sizes();
-        expect(ty.n > 20 && !Object.keys(ty.bad).length, at(`${tag}: Work's words are 15 (task titles), 14 (Summary, Where it stands, Next, Time and cost’s lead) or 13 (the rest, Time and cost’s headings included), and its ${ty.big} large figures 28 with units 18, nothing else (${ty.n} measured)` + (Object.keys(ty.bad).length ? ': ' + Object.entries(ty.bad).slice(0, 10).map(([k, v]) => k + ' ' + v).join(', ') : '')));
+        expect(ty.n > 20 && !Object.keys(ty.bad).length, at(`${tag}: Work's words are 15 (task and round titles), 14 (Summary, Where it stands, Next, Time and cost’s lead) or 13 (the rest, Time and cost’s headings included), and its ${ty.big} large figures 28 with units 18, nothing else (${ty.n} measured)` + (Object.keys(ty.bad).length ? ': ' + Object.entries(ty.bad).slice(0, 10).map(([k, v]) => k + ' ' + v).join(', ') : '')));
         // A sub-heading sits under the section's title (13): the same size, at 600, never above it.
-        const heads = await p.evaluate(() => [...document.querySelectorAll('.cost > section > h3, #view-work section[data-k="cost"] h2')].map(h => getComputedStyle(h).fontSize + ' ' + getComputedStyle(h).fontWeight));
+        const heads = await p.evaluate(() => [...document.querySelectorAll('.cost .rd-b > section > h3, #view-work section[data-k="cost"] h2')].map(h => getComputedStyle(h).fontSize + ' ' + getComputedStyle(h).fontWeight));
         expect(heads.length >= 3 && heads.every(h => h === '13px 600'), at(`${tag}: Time and cost’s title and its sub-headings are all 13 at 600 (${heads.join(', ')})`));
         // The exception is as narrow as it says: any other size in the section, the figures' own included, is caught.
         const missed = [];
@@ -9597,7 +9609,7 @@ async function check() {
           const tag2 = await p.addStyleTag({ content: css }), r = await sizes(); await tag2.evaluate(x => x.remove());
           if (!Object.keys(r.bad).length) missed.push(css);
         }
-        expect(ty.big === 3 && !missed.length, at(`${tag}: any other size in Time and cost still fails, its three figures' own included` + (missed.length ? ': not caught ' + missed.join(' ') : '')));
+        expect(ty.big >= 3 && !missed.length, at(`${tag}: any other size in Time and cost still fails, its three figures' own included` + (missed.length ? ': not caught ' + missed.join(' ') : '')));
         // A figure nobody recorded is words, not a figure: 13.
         await p.evaluate(() => document.querySelectorAll('.tc-f .stat-v').forEach(v => { v.dataset.was = v.innerHTML; v.dataset.none = ''; v.textContent = 'Not recorded'; }));
         const none = await sizes(); await p.evaluate(() => document.querySelectorAll('.tc-f .stat-v').forEach(v => { v.innerHTML = v.dataset.was; delete v.dataset.none; delete v.dataset.was; }));

@@ -1202,7 +1202,7 @@ def price_of(a):
 
 # Where a call's tokens go, and its price: the four parts add up to the whole. Thinking is inside the output, never a fifth.
 PARTS = ('input', 'write', 'read', 'output')
-WHO_MAX = 40            # agents listed for the newest round; the rest are counted (the live record has room for so much)
+WHO_MAX, WHO_OLD = 40, 8     # agents listed for the newest round, and for each older one; the rest are counted (the live record has room for so much)
 
 
 def share_cents(values, total):
@@ -1250,7 +1250,7 @@ def agent_price_parts(a):
     return {**out, 'thinking': t if t is not None and t <= out['output'] + Decimal('0.000001') else None}
 
 
-def round_spent(r):
+def round_spent(r, most=None):
     """Where a round's tokens and list price went, by part, and what each agent took. The parts and the agents both add up
     to the list price shown, to the cent; a price with no parts (from an older version) is the rest, never spread over
     them. An agent is a label, never its name: that is the description Claude gave it, words from the conversation.
@@ -1285,7 +1285,7 @@ def round_spent(r):
             'tokens': {k: sum(u[k] for u in read) for k in PARTS} if read else None, 'unread': len(rows) - len(read),
             'usd': {k: money_json(shown[k]) for k in PARTS} if split else None, 'rest': money_json(shown['rest']), 'unpriced': len(rows) - len(priced),
             'thinkingUsd': money_json(min(cents(sum(thought, Decimal(0))), shown['output'])) if thought else None,
-            'who': who[:WHO_MAX], 'more': max(len(who) - WHO_MAX, 0)}
+            'who': who[:most or WHO_MAX], 'more': max(len(who) - (most or WHO_MAX), 0)}
 
 
 def round_figures(r):
@@ -1336,16 +1336,17 @@ def asked_of(cards):
     return sum(1 for c in cards if isinstance(c, dict) and c.get('mode', 'one') != 'none') if isinstance(cards, list) else None
 
 
-def round_record(r, current, asked=None, pieces=None, detail=False):
+def round_record(r, current, asked=None, pieces=None, detail=False, most=None):
     """One costs.json round, as the page draws it, with how much it held (decisions asked, pieces of work), so a big round
-    is seen as a big one. Its agents are counted, and with detail (the newest round) listed under neutral labels
+    is seen as a big one. Its agents are counted, and with detail listed (the newest round's more than an
+    older one's) under neutral labels
     (round_spent), never named: a helper's name is the description Claude gave it, words from the conversation, and
     nothing on the page shows it."""
     f = round_figures(r)
     return {'id': r.get('round'), 'title': str(r.get('title') or r.get('round') or 'A round'), 'current': current,
             'started': iso(f['started']), 'startedGuessed': bool(f['started']) and r.get('startedFrom') == 'answers',
             'published': iso(f['published']), 'answered': iso(f['answered']),
-            'tokens': f['tokens'], 'tokensMissing': f['missing'], 'partial': f['short'], 'agentCount': f['agents'], 'spent': round_spent(r) if detail else None,
+            'tokens': f['tokens'], 'tokensMissing': f['missing'], 'partial': f['short'], 'agentCount': f['agents'], 'spent': round_spent(r, most) if detail else None,
             'agentMinutes': round(f['minutes'], 1) if f['minutes'] is not None else None,
             'listUsd': money_json(f['listUsd'].quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) if f['listUsd'] is not None else None,
             'listMissing': f['listMissing'],
@@ -1697,7 +1698,7 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
     for r in kept:
         current = r.get('round') in (rnd['id'], rnd['title'])
         rid = rnd['id'] if current else r.get('round')
-        rounds.append(round_record(r, current, held.get(rid), sum(1 for x in logged if x.get('round') == rid) or None, detail=r is kept[-1]))
+        rounds.append(round_record(r, current, held.get(rid), sum(1 for x in logged if x.get('round') == rid) or None, detail=True, most=WHO_MAX if r is kept[-1] else WHO_OLD))
     cache = {}
     shows = shows or {}
     # A figure that can't be true goes as none (load_work and load_costs say which).
