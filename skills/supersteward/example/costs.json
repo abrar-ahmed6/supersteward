@@ -18,11 +18,102 @@
    },
    "agents": [
     {
+     "id": "session-e1a4c0d2",
+     "name": "Main session",
+     "tokens": 173800,
+     "model": "Opus 5.5",
+     "effort": "high",
+     "models": {
+      "claude-opus-5-5": 71
+     },
+     "efforts": {
+      "high": 71
+     },
+     "effortUnknown": 0,
+     "source": "transcript",
+     "usage": {
+      "calls": 71,
+      "input": 8200,
+      "write5m": 0,
+      "write1h": 141000,
+      "read": 3650000,
+      "output": 24600,
+      "thinking": 11800,
+      "thinkingOutput": 24600
+     },
+     "cache": {
+      "misses": 1,
+      "causes": {
+       "idle": 1
+      },
+      "lastMiss": {
+       "at": "2026-11-28T10:20+00:00",
+       "cause": "idle"
+      },
+      "lastCall": "2026-11-28T11:38+00:00",
+      "ttl": 60
+     },
+     "price": {
+      "usd": 2.3828,
+      "parts": {
+       "input": 0.0328,
+       "write": 1.128,
+       "read": 0.73,
+       "output": 0.492,
+       "thinking": 0.236
+      },
+      "id": [
+       "claude-opus-5-5"
+      ],
+      "asOf": "2026-12-18"
+     }
+    },
+    {
+     "id": "agent-setup",
      "name": "setup",
-     "tokens": 182000,
+     "tokens": 90000,
      "minutes": 38,
      "model": "Opus 5.5",
-     "effort": "high"
+     "effort": "high",
+     "models": {
+      "claude-opus-5-5": 33
+     },
+     "efforts": {
+      "high": 33
+     },
+     "effortUnknown": 0,
+     "source": "transcript",
+     "usage": {
+      "calls": 33,
+      "input": 4100,
+      "write5m": 72000,
+      "write1h": 0,
+      "read": 1180000,
+      "output": 13900,
+      "thinking": 6100,
+      "thinkingOutput": 13900
+     },
+     "cache": {
+      "misses": 0,
+      "causes": {},
+      "lastMiss": null,
+      "lastCall": "2026-11-28T10:55+00:00",
+      "ttl": 5
+     },
+     "price": {
+      "usd": 0.8904,
+      "parts": {
+       "input": 0.0164,
+       "write": 0.36,
+       "read": 0.236,
+       "output": 0.278,
+       "thinking": 0.122
+      },
+      "id": [
+       "claude-opus-5-5"
+      ],
+      "asOf": "2026-12-18"
+     }
     }
    ]
   },
@@ -38,18 +129,149 @@
    },
    "agents": [
     {
-     "name": "list films",
-     "tokens": 240000,
-     "minutes": 52,
+     "id": "session-e1a4c0d2",
+     "name": "Main session",
+     "tokens": 239400,
      "model": "Opus 5.5",
-     "effort": "high"
+     "effort": "high",
+     "models": {
+      "claude-opus-5-5": 92
+     },
+     "efforts": {
+      "high": 92
+     },
+     "effortUnknown": 0,
+     "source": "transcript",
+     "usage": {
+      "calls": 92,
+      "input": 9600,
+      "write5m": 0,
+      "write1h": 196000,
+      "read": 5240000,
+      "output": 33800,
+      "thinking": 16900,
+      "thinkingOutput": 33800
+     },
+     "cache": {
+      "misses": 1,
+      "causes": {
+       "idle": 1
+      },
+      "lastMiss": {
+       "at": "2026-11-30T10:40+00:00",
+       "cause": "idle"
+      },
+      "lastCall": "2026-11-30T12:06+00:00",
+      "ttl": 60
+     },
+     "price": {
+      "usd": 3.3304,
+      "parts": {
+       "input": 0.0384,
+       "write": 1.568,
+       "read": 1.048,
+       "output": 0.676,
+       "thinking": 0.338
+      },
+      "id": [
+       "claude-opus-5-5"
+      ],
+      "asOf": "2026-12-18"
+     }
     },
     {
-     "name": "reviewer",
-     "tokens": 90000,
-     "minutes": 14,
+     "id": "agent-films",
+     "name": "list films",
+     "tokens": 162000,
+     "minutes": 52,
      "model": "Opus 5.5",
-     "effort": "medium"
+     "effort": "high",
+     "models": {
+      "claude-opus-5-5": 58
+     },
+     "efforts": {
+      "high": 58
+     },
+     "effortUnknown": 0,
+     "source": "transcript",
+     "usage": {
+      "calls": 58,
+      "input": 6900,
+      "write5m": 128000,
+      "write1h": 0,
+      "read": 2410000,
+      "output": 27100,
+      "thinking": 12200,
+      "thinkingOutput": 27100
+     },
+     "cache": {
+      "misses": 0,
+      "causes": {},
+      "lastMiss": null,
+      "lastCall": "2026-11-30T11:20+00:00",
+      "ttl": 5
+     },
+     "price": {
+      "usd": 1.6916,
+      "parts": {
+       "input": 0.0276,
+       "write": 0.64,
+       "read": 0.482,
+       "output": 0.542,
+       "thinking": 0.244
+      },
+      "id": [
+       "claude-opus-5-5"
+      ],
+      "asOf": "2026-12-18"
+     }
+    },
+    {
+     "id": "agent-review",
+     "name": "reviewer",
+     "tokens": 72100,
+     "minutes": 14,
+     "model": "Sonnet 5.5",
+     "effort": "medium",
+     "models": {
+      "claude-sonnet-5-5": 21
+     },
+     "efforts": {
+      "medium": 21
+     },
+     "effortUnknown": 0,
+     "source": "transcript",
+     "usage": {
+      "calls": 21,
+      "input": 2300,
+      "write5m": 61000,
+      "write1h": 0,
+      "read": 590000,
+      "output": 8800,
+      "thinking": 2600,
+      "thinkingOutput": 8800
+     },
+     "cache": {
+      "misses": 0,
+      "causes": {},
+      "lastMiss": null,
+      "lastCall": "2026-11-30T11:52+00:00",
+      "ttl": 5
+     },
+     "price": {
+      "usd": 0.3041,
+      "parts": {
+       "input": 0.0046,
+       "write": 0.1525,
+       "read": 0.059,
+       "output": 0.088,
+       "thinking": 0.026
+      },
+      "id": [
+       "claude-sonnet-5-5"
+      ],
+      "asOf": "2026-12-18"
+     }
     }
    ]
   },
@@ -66,25 +288,201 @@
    "notes": "The sync fix took three tries.",
    "agents": [
     {
+     "id": "session-e1a4c0d2",
+     "name": "Main session",
+     "tokens": 630600,
+     "model": "Opus 5.5",
+     "effort": "max",
+     "models": {
+      "claude-opus-5-5": 204
+     },
+     "efforts": {
+      "max": 204
+     },
+     "effortUnknown": 0,
+     "source": "transcript",
+     "usage": {
+      "calls": 204,
+      "input": 21400,
+      "write5m": 0,
+      "write1h": 512000,
+      "read": 16800000,
+      "output": 97200,
+      "thinking": 58300,
+      "thinkingOutput": 97200
+     },
+     "cache": {
+      "misses": 4,
+      "causes": {
+       "compacted": 4
+      },
+      "lastMiss": {
+       "at": "2026-12-02T15:10+00:00",
+       "cause": "compacted"
+      },
+      "lastCall": "2026-12-02T17:41+00:00",
+      "ttl": 60
+     },
+     "price": {
+      "usd": 9.4856,
+      "parts": {
+       "input": 0.0856,
+       "write": 4.096,
+       "read": 3.36,
+       "output": 1.944,
+       "thinking": 1.166
+      },
+      "id": [
+       "claude-opus-5-5"
+      ],
+      "asOf": "2026-12-18"
+     }
+    },
+    {
+     "id": "agent-sync1",
      "name": "sync fix",
-     "tokens": 910000,
+     "tokens": 423300,
      "minutes": 160,
      "model": "Opus 5.5",
-     "effort": "max"
+     "effort": "max",
+     "models": {
+      "claude-opus-5-5": 131
+     },
+     "efforts": {
+      "max": 131
+     },
+     "effortUnknown": 0,
+     "source": "transcript",
+     "usage": {
+      "calls": 131,
+      "input": 13800,
+      "write5m": 338000,
+      "write1h": 0,
+      "read": 7900000,
+      "output": 71500,
+      "thinking": 44100,
+      "thinkingOutput": 71500
+     },
+     "cache": {
+      "misses": 1,
+      "causes": {
+       "compacted": 1
+      },
+      "lastMiss": {
+       "at": "2026-12-02T11:30+00:00",
+       "cause": "compacted"
+      },
+      "lastCall": "2026-12-02T12:40+00:00",
+      "ttl": 5
+     },
+     "price": {
+      "usd": 4.7552,
+      "parts": {
+       "input": 0.0552,
+       "write": 1.69,
+       "read": 1.58,
+       "output": 1.43,
+       "thinking": 0.882
+      },
+      "id": [
+       "claude-opus-5-5"
+      ],
+      "asOf": "2026-12-18"
+     }
     },
     {
+     "id": "agent-sync2",
      "name": "sync fix, second pass",
-     "tokens": 420000,
+     "tokens": 206100,
      "minutes": 75,
      "model": "Opus 5.5",
-     "effort": "max"
+     "effort": "max",
+     "models": {
+      "claude-opus-5-5": 66
+     },
+     "efforts": {
+      "max": 66
+     },
+     "effortUnknown": 0,
+     "source": "transcript",
+     "usage": {
+      "calls": 66,
+      "input": 7200,
+      "write5m": 164000,
+      "write1h": 0,
+      "read": 3300000,
+      "output": 34900,
+      "thinking": 21800,
+      "thinkingOutput": 34900
+     },
+     "cache": {
+      "misses": 0,
+      "causes": {},
+      "lastMiss": null,
+      "lastCall": "2026-12-02T16:20+00:00",
+      "ttl": 5
+     },
+     "price": {
+      "usd": 2.2068,
+      "parts": {
+       "input": 0.0288,
+       "write": 0.82,
+       "read": 0.66,
+       "output": 0.698,
+       "thinking": 0.436
+      },
+      "id": [
+       "claude-opus-5-5"
+      ],
+      "asOf": "2026-12-18"
+     }
     },
     {
+     "id": "agent-review",
      "name": "reviewer",
-     "tokens": 110000,
+     "tokens": 80300,
      "minutes": 18,
-     "model": "Opus 5.5",
-     "effort": "medium"
+     "model": "Sonnet 5.5",
+     "effort": "medium",
+     "models": {
+      "claude-sonnet-5-5": 24
+     },
+     "efforts": {
+      "medium": 24
+     },
+     "effortUnknown": 0,
+     "source": "transcript",
+     "usage": {
+      "calls": 24,
+      "input": 2600,
+      "write5m": 68000,
+      "write1h": 0,
+      "read": 720000,
+      "output": 9700,
+      "thinking": 3100,
+      "thinkingOutput": 9700
+     },
+     "cache": {
+      "misses": 0,
+      "causes": {},
+      "lastMiss": null,
+      "lastCall": "2026-12-02T17:10+00:00",
+      "ttl": 5
+     },
+     "price": {
+      "usd": 0.3442,
+      "parts": {
+       "input": 0.0052,
+       "write": 0.17,
+       "read": 0.072,
+       "output": 0.097,
+       "thinking": 0.031
+      },
+      "id": [
+       "claude-sonnet-5-5"
+      ],
+      "asOf": "2026-12-18"
+     }
     }
    ]
   },
@@ -98,13 +496,250 @@
    },
    "agents": [
     {
+     "id": "session-e1a4c0d2",
+     "name": "Main session",
+     "tokens": 341000,
+     "model": "Opus 5.5",
+     "effort": "high",
+     "models": {
+      "claude-opus-5-5": 148
+     },
+     "efforts": {
+      "high": 131,
+      "max": 17
+     },
+     "effortUnknown": 0,
+     "source": "transcript",
+     "usage": {
+      "calls": 148,
+      "input": 18600,
+      "write5m": 0,
+      "write1h": 264000,
+      "read": 9240000,
+      "output": 58400,
+      "thinking": 31700,
+      "thinkingOutput": 58400
+     },
+     "cache": {
+      "misses": 2,
+      "causes": {
+       "model": 2
+      },
+      "lastMiss": {
+       "at": "2026-12-04T10:32+00:00",
+       "cause": "model"
+      },
+      "lastCall": "2026-12-04T11:28+00:00",
+      "ttl": 60
+     },
+     "price": {
+      "usd": 5.2024,
+      "parts": {
+       "input": 0.0744,
+       "write": 2.112,
+       "read": 1.848,
+       "output": 1.168,
+       "thinking": 0.634
+      },
+      "id": [
+       "claude-opus-5-5"
+      ],
+      "asOf": "2026-12-18"
+     }
+    },
+    {
+     "id": "agent-motion",
      "name": "motion films",
-     "tokens": 246000,
+     "tokens": 180600,
      "minutes": 52,
      "model": "Opus 5.5",
-     "effort": "high"
+     "effort": "high",
+     "models": {
+      "claude-opus-5-5": 64
+     },
+     "efforts": {
+      "high": 64
+     },
+     "effortUnknown": 0,
+     "source": "transcript",
+     "usage": {
+      "calls": 64,
+      "input": 7400,
+      "write5m": 142000,
+      "write1h": 0,
+      "read": 2870000,
+      "output": 31200,
+      "thinking": 14300,
+      "thinkingOutput": 31200
+     },
+     "cache": {
+      "misses": 0,
+      "causes": {},
+      "lastMiss": null,
+      "lastCall": "2026-12-04T10:40+00:00",
+      "ttl": 5
+     },
+     "price": {
+      "usd": 1.9376,
+      "parts": {
+       "input": 0.0296,
+       "write": 0.71,
+       "read": 0.574,
+       "output": 0.624,
+       "thinking": 0.286
+      },
+      "id": [
+       "claude-opus-5-5"
+      ],
+      "asOf": "2026-12-18"
+     }
+    },
+    {
+     "id": "agent-header",
+     "name": "header stills",
+     "tokens": 118500,
+     "minutes": 23,
+     "model": "Sonnet 5.5",
+     "effort": "medium",
+     "models": {
+      "claude-sonnet-5-5": 41
+     },
+     "efforts": {
+      "medium": 41
+     },
+     "effortUnknown": 0,
+     "source": "transcript",
+     "usage": {
+      "calls": 41,
+      "input": 5200,
+      "write5m": 96000,
+      "write1h": 0,
+      "read": 1520000,
+      "output": 17300,
+      "thinking": 5900,
+      "thinkingOutput": 17300
+     },
+     "cache": {
+      "misses": 0,
+      "causes": {},
+      "lastMiss": null,
+      "lastCall": "2026-12-04T10:58+00:00",
+      "ttl": 5
+     },
+     "price": {
+      "usd": 0.5754,
+      "parts": {
+       "input": 0.0104,
+       "write": 0.24,
+       "read": 0.152,
+       "output": 0.173,
+       "thinking": 0.059
+      },
+      "id": [
+       "claude-sonnet-5-5"
+      ],
+      "asOf": "2026-12-18"
+     }
+    },
+    {
+     "id": "agent-review",
+     "name": "reviewer",
+     "tokens": 58000,
+     "minutes": 14,
+     "model": "Opus 5.5",
+     "effort": "medium",
+     "models": {
+      "claude-opus-5-5": 19
+     },
+     "efforts": {
+      "medium": 19
+     },
+     "effortUnknown": 0,
+     "source": "transcript",
+     "usage": {
+      "calls": 19,
+      "input": 2100,
+      "write5m": 48000,
+      "write1h": 0,
+      "read": 540000,
+      "output": 7900,
+      "thinking": 2400,
+      "thinkingOutput": 7900
+     },
+     "cache": {
+      "misses": 0,
+      "causes": {},
+      "lastMiss": null,
+      "lastCall": "2026-12-04T11:15+00:00",
+      "ttl": 5
+     },
+     "price": {
+      "usd": 0.5144,
+      "parts": {
+       "input": 0.0084,
+       "write": 0.24,
+       "read": 0.108,
+       "output": 0.158,
+       "thinking": 0.048
+      },
+      "id": [
+       "claude-opus-5-5"
+      ],
+      "asOf": "2026-12-18"
+     }
+    },
+    {
+     "id": "agent-links",
+     "name": "link check",
+     "tokens": 39000,
+     "minutes": 6,
+     "model": "Haiku 5.5",
+     "effort": "low",
+     "models": {
+      "claude-haiku-5-5": 12
+     },
+     "efforts": {
+      "low": 12
+     },
+     "effortUnknown": 0,
+     "source": "transcript",
+     "usage": {
+      "calls": 12,
+      "input": 3900,
+      "write5m": 31000,
+      "write1h": 0,
+      "read": 260000,
+      "output": 4100,
+      "thinking": 800,
+      "thinkingOutput": 4100
+     },
+     "cache": {
+      "misses": 0,
+      "causes": {},
+      "lastMiss": null,
+      "lastCall": "2026-12-04T11:20+00:00",
+      "ttl": 5
+     },
+     "price": {
+      "usd": 0.0089,
+      "parts": {
+       "input": 0.00039,
+       "write": 0.003875,
+       "read": 0.0026,
+       "output": 0.00205,
+       "thinking": 0.0004
+      },
+      "id": [
+       "claude-haiku-5-5"
+      ],
+      "asOf": "2026-12-18"
+     }
     }
-   ]
+   ],
+   "autoMode": {
+    "server": "enabled",
+    "at": "2026-12-04T09:20+00:00"
+   }
   }
  ]
 }

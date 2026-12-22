@@ -3648,6 +3648,101 @@ class Costs(Folder):
             f.write(''.join((x if isinstance(x, str) else json.dumps(x)) + '\n' for x in lines))
         return path
 
+    # --- where a round's tokens and price went, and who did it: from the same transcripts, each message id once
+    def test_r11_the_price_is_split_by_part_and_adds_up_to_the_list_price_shown(self):
+        """Uncached input, cache writes, cache reads and output, with thinking inside the output: tokens and dollars. The
+        parts shown add up to the list price shown, to the cent, and so do the agents'."""
+        think = lambda t: {'output_tokens_details': {'thinking_tokens': t}}
+        main = self.transcript('0123abcd-1111-2222-3333-444455556666',
+                               said('s', 'm1', {**used(inp=1111, w1=33333, read=777777, out=5555), **think(3333)}, effort='max'),
+                               said('s', 'm1', {**used(inp=1111, w1=33333, read=777777, out=5555), **think(3333)}, effort='max'))
+        helper = self.transcript('agent-a1', said('s', 'm2', {**used(inp=10, w5=2222, read=4444, out=999), **think(0)}, model='claude-haiku-5-5', effort='medium'))
+        self.ok('cost', self.dir, 'transcript', '--file', main, '--file', helper)
+        r = self.rec()
+        s = r['spent']
+        self.assertEqual(s['tokens'], {'input': 1121, 'write': 35555, 'read': 782221, 'output': 6554})
+        self.assertEqual((s['agents'], s['calls'], s['unread'], s['unpriced'], s['rest'], s['more']), (2, 2, 0, 0, 0, 0))
+        cents = lambda xs: round(sum(xs) * 100)
+        self.assertEqual(cents(s['usd'].values()), round(r['listUsd'] * 100))
+        self.assertEqual(cents(w['usd'] for w in s['who']), round(r['listUsd'] * 100))
+        self.assertAlmostEqual(s['thinkingUsd'], 3333 * 20 / 1e6, places=2)
+        a = self.agents()[0]
+        self.assertAlmostEqual(sum(a['price']['parts'][k] for k in ('input', 'write', 'read', 'output')), a['price']['usd'], places=4)
+
+    def test_r11_cents_are_shared_out_so_they_add_up(self):
+        got = H.share_cents({'a': H.Decimal('0.004'), 'b': H.Decimal('0.004'), 'c': H.Decimal('0.004')}, H.Decimal('0.01'))
+        self.assertEqual(sum(got.values()), H.Decimal('0.01'))
+        self.assertEqual(H.share_cents({'a': H.Decimal('1.005'), 'b': H.Decimal('0')}, H.Decimal('1.01')), {'a': H.Decimal('1.01'), 'b': H.Decimal('0.00')})
+
+    def test_r11_each_agent_has_a_neutral_label_its_model_and_the_effort_its_calls_ran_at(self):
+        """The effort is the one Claude Code writes on each answer's own line. The same word inside a tool's input (what an
+        Agent call asked for) is not it, and an agent that changed model or effort lists each, by calls."""
+        ask = said('s', 'm1', used(inp=5, out=10), effort='high')
+        ask['message']['content'] = [{'type': 'tool_use', 'name': 'Agent', 'input': {'effort': 'low', 'model': 'haiku'}}]
+        ask['wireToolInputs'] = {'x': {'effort': 'low'}}
+        main = self.transcript('0123abcd-1111-2222-3333-444455556666', ask, said('s', 'm2', used(out=10), effort='high'),
+                               said('s', 'm3', used(out=10), model='claude-sonnet-5-5', effort='medium'))
+        one = self.transcript('agent-a1', said('s', 'm4', used(out=10), effort='xhigh'), said('s', 'm5', used(out=10), at='2026-12-18T10:09:00.000Z'))
+        self.ok('cost', self.dir, 'transcript', '--file', main)
+        self.ok('cost', self.dir, 'transcript', '--file', one, '--name', 'Secret plan for the launch')
+        s = self.rec()['spent']
+        got = [{k: w[k] for k in ('kind', 'n', 'models', 'efforts', 'effortUnknown', 'calls', 'input', 'output', 'minutes')} for w in s['who']]
+        self.assertEqual(got, [
+            {'kind': 'main', 'n': 1, 'models': ['Opus 5.5', 'Sonnet 5.5'], 'efforts': ['high', 'medium'], 'effortUnknown': 0, 'calls': 3, 'input': 5, 'output': 30, 'minutes': None},
+            {'kind': 'helper', 'n': 1, 'models': ['Opus 5.5'], 'efforts': ['xhigh'], 'effortUnknown': 1, 'calls': 2, 'input': 0, 'output': 20, 'minutes': 9.0}])
+        self.assertNotIn('Secret plan', json.dumps(self.rec()), 'helpers are never named in the published record')
+        self.assertNotIn('agent-a1', json.dumps(self.rec()))
+        self.assertIn('Helper 1: Secret plan for the launch', self.ok('cost', self.dir, 'show'), 'only here, on this computer, can a label be told from the next')
+
+    def test_r11_what_wasnt_read_is_none_never_0(self):
+        path = self.transcript('agent-a1', said('s', 'm1', used(inp=5, out=10)))
+        self.ok('cost', self.dir, 'transcript', '--file', path)
+        self.ok('cost', self.dir, 'agent', '--id', 'a2', '--name', 'films', '--tokens', '1000')
+        s = self.rec()['spent']
+        self.assertEqual((s['agents'], s['unread'], s['unpriced']), (2, 1, 1))
+        a, b = s['who']
+        self.assertEqual((a['efforts'], a['effortUnknown'], a['thinking']), ([], 1, None))
+        self.assertIsNone(s['thinkingUsd'])
+        self.assertEqual({k: b[k] for k in ('models', 'efforts', 'calls', 'input', 'output', 'usd', 'minutes')},
+                         {'models': [], 'efforts': [], 'calls': None, 'input': None, 'output': None, 'usd': None, 'minutes': None})
+
+    def test_r11_a_model_with_no_price_leaves_its_tokens_and_no_dollars(self):
+        path = self.transcript('agent-a1', said('s', 'm1', used(inp=5, out=10), model='claude-someday-9'))
+        self.ok('cost', self.dir, 'transcript', '--file', path)
+        s = self.rec()['spent']
+        self.assertEqual((s['tokens']['output'], s['usd'], s['unpriced'], s['who'][0]['usd']), (10, None, 1, None))
+
+    def test_r11_an_older_costs_file_still_builds_and_what_it_cant_split_is_said(self):
+        """Written before the parts were kept: its price stays whole, as the rest, never spread over the parts."""
+        with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+            json.dump({'rounds': [{'round': 'r1', 'title': 'Round 1', 'started': '2026-12-18T09:00Z', 'agents': [
+                {'id': 'session-0123abcd', 'name': 'Main session', 'tokens': 30, 'model': 'Opus 5.5', 'effort': 'max', 'source': 'transcript',
+                 'usage': {'calls': 2, 'input': 10, 'write5m': 0, 'write1h': 10, 'read': 500, 'output': 10}, 'price': {'usd': 1.5, 'id': ['claude-opus-5-5'], 'asOf': '2026-12-18'}},
+                {'name': 'by hand', 'tokens': 7}]}]}, f)
+        s = self.rec()['spent']
+        self.assertEqual((s['usd'], s['rest'], s['tokens']['read']), (None, 1.5, 500))
+        self.assertEqual((s['who'][0]['efforts'], s['who'][0]['models'], s['who'][0]['parts']), (['max'], ['Opus 5.5'], None))
+        self.ok('cost', self.dir, 'show')
+
+    def test_r11_only_the_newest_round_lists_its_agents_and_a_long_list_is_cut_with_its_count(self):
+        many = [{'id': f'agent-{i:03d}', 'name': f'n{i}', 'tokens': i, 'minutes': 1} for i in range(55)]
+        with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+            json.dump({'rounds': [{'round': 'r0', 'title': 'Round 0', 'agents': many[:2]}, {'round': 'r1', 'title': 'Round 1', 'agents': many}]}, f)
+        old, new = self.rec(0), self.rec(1)
+        self.assertEqual((old['spent'], old['agentCount'], new['agentCount']), (None, 2, 55))
+        self.assertEqual((len(new['spent']['who']), new['spent']['more']), (40, 15))
+
+    def test_r11_the_example_shows_the_full_view(self):
+        with open(os.path.join(SKILL, 'example', 'costs.json'), encoding='utf-8') as f:
+            r = json.load(f)['rounds'][-1]
+        rec = H.round_record(r, True, detail=True)
+        s = rec['spent']
+        self.assertGreaterEqual(len(s['who']), 3)
+        self.assertTrue(all(s['usd'][k] > 0 and s['tokens'][k] > 0 for k in ('input', 'write', 'read', 'output')))
+        self.assertEqual((s['rest'], s['unread'], s['unpriced']), (0, 0, 0))
+        self.assertEqual(round(sum(s['usd'].values()) * 100), round(rec['listUsd'] * 100))
+        self.assertTrue(rec['thinking'] and rec['cache'] and s['thinkingUsd'])
+
     # --- the same agent logged twice counts once
     def test_k3_the_same_command_twice_counts_once(self):
         for _ in range(2):
