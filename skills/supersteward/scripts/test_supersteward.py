@@ -5298,10 +5298,14 @@ class RoundUpdate(Folder):
 
 
 class CheckPageOnly(unittest.TestCase):
-    """check_page.mjs --only: a name it doesn't know, or one that checked nothing, is a failure, never "All passed" (§D)."""
+    """check_page.mjs --only and --group: a name it doesn't know, or a run that checked nothing of its own, is a failure,
+    never "All passed" (§D); the groups share every pass, flow and UX size out, each once."""
     CHECK = os.path.join(HERE, 'check_page.mjs')
 
     def run_only(self, names, env=None):
+        return self.run_check(['--only', names], env)
+
+    def run_check(self, args, env=None):
         import subprocess
         node = shutil.which('node')
         if not node:
@@ -5315,7 +5319,7 @@ class CheckPageOnly(unittest.TestCase):
                     + json.dumps(data) + '</script></body></html>')
         e = {k: v for k, v in os.environ.items() if k != 'PLAYWRIGHT_PATH'}
         e.update(env or {})
-        r = subprocess.run([node, self.CHECK, d, '--out', os.path.join(d, 'shots'), '--only', names],
+        r = subprocess.run([node, self.CHECK, d, '--out', os.path.join(d, 'shots')] + args,
                            capture_output=True, text=True, timeout=600, env=e)
         return r.returncode, r.stdout + r.stderr
 
@@ -5361,6 +5365,59 @@ class CheckPageOnly(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertRegex(out, r'Unknown name in --only: doesnt-exist\s*$|Unknown name in --only: doesnt-exist\n')
 
+
+    def group_names(self, i, n):
+        import subprocess
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        r = subprocess.run([node, self.CHECK, 'no-folder', '--group', '%d/%d' % (i, n), '--names'],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r.stdout.split()
+
+    def test_g1_the_groups_share_out_every_name_once(self):
+        with open(self.CHECK, encoding='utf-8') as f:
+            src = f.read()
+        whole = self.group_names(1, 1)
+        self.assertEqual(len(whole), len(set(whole)))
+        # Every way a name is given: in a call, through said(), heading a list (passes, flows run in a loop), a UX size.
+        want = set(re.findall(r"\b(?:runFlow|dbFlow|flow|said)\('([a-z0-9-]+)'", src))
+        passes = re.search(r"const ALL_PASSES = \[(.*?)\n  \];", src, re.S).group(1)
+        want |= set(re.findall(r"\['([a-z-]+)',", passes))
+        want |= {'r3-receipt-kept', 'r3-quiet-sigs', 'r3-unread', 'send-legible-dark', 'send-shortcut-rest', 'r4-records',
+                 'ux-390-light', 'ux-390-dark', 'ux-1280-light', 'ux-1280-dark'}
+        self.assertEqual(sorted(want - set(whole)), [])
+        for n in (2, 3, 8, 40, 99):
+            shared = [x for i in range(1, n + 1) for x in self.group_names(i, n)]
+            self.assertEqual(sorted(shared), sorted(whole), '%d groups' % n)
+
+    def test_g2_a_bad_group_is_refused(self):
+        import subprocess
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        for args in (['--group'], ['--group', '0/6'], ['--group', '7/6'], ['--group', '2'], ['--group', '2/6/1'],
+                     ['--group', 'a/b'], ['--group', '1/100'], ['--group=2/6'],
+                     ['--group', '1/2', '--only', 'phone-light']):
+            r = subprocess.run([node, self.CHECK, 'no-folder'] + args, capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 2, '%s: %s' % (args, r.stdout + r.stderr))
+            self.assertIn('--group takes', r.stdout, args)
+
+    def test_g3_a_group_that_checked_nothing_fails(self):
+        pw = os.environ.get('PLAYWRIGHT_PATH')
+        if not pw:
+            self.skipTest('PLAYWRIGHT_PATH is not set')
+        with open(self.CHECK, encoding='utf-8') as f:
+            src = f.read()
+        # A group holding only flows that need a card, on a round with none: the checks every group makes still pass
+        # or fail, but nothing of the group's own was checked.
+        need_cards = set(re.findall(r"await dbFlow\('([a-z0-9-]+)'", src))
+        group = next((i for i in range(1, 100) if (lambda x: x and set(x) <= need_cards)(self.group_names(i, 99))), None)
+        self.assertIsNotNone(group, 'no group of 99 holds only flows that need a card')
+        code, out = self.run_check(['--group', '%d/99' % group], {'PLAYWRIGHT_PATH': pw})
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('--group %d/99 checked nothing' % group, out)
 
 
 class CallerRepository(unittest.TestCase):

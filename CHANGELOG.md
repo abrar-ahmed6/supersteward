@@ -13,6 +13,7 @@
 - **Time and cost, redrawn.** It answers, in order: what the round took (time, list price and tokens as large figures, each with its last rounds as columns), where it went (tokens and list price by part, as two bars joined by ribbons over one table: cache reads, cache writes, uncached input and output, with thinking inside the output), and who did it (a row per agent with its models, reasoning effort, calls, input, output, time and list price). The summary is one short line. Round by round is a table. Many agents fold; on a phone every row keeps its columns.
 - **`cost transcript` keeps each agent's models, efforts and price by part**, from the same calls, each message once. The effort is the one Claude Code records on the answer itself, never the word inside a tool's input. The parts and the agents add up to the list price shown, to the cent. Helpers stay unnamed: the page and its record call them Helper 1, Helper 2, and only `cost show`, on your computer, says which is which. Anything not read says Not recorded, and an older `costs.json` still builds, its price shown whole.
 - **Prices for Opus 5.6 and Sonnet 5.6**, and every price checked against Anthropic's page on 23 Dec 2026.
+- **The GitHub check runs in parallel.** The page suite runs as 8 groups on machines of their own (`check_page.mjs --group i/n` gives each pass, flow and UX size to one group), beside the Python tests and eval self-tests; the required `check` passes only when all of them succeeded, and a newer push to a pull request cancels the run it replaces.
 
 ## 0.7.0 (23 Dec 2026)
 

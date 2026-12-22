@@ -17,11 +17,12 @@ python3 -I evals/supersteward/test_evals.py        # eval harness self-tests wit
 
 python3 -I skills/supersteward/scripts/supersteward.py example DIR     # DIR: a new folder outside the repository
 python3 -I skills/supersteward/scripts/supersteward.py build DIR
-PLAYWRIGHT_PATH=<playwright/index.mjs> node skills/supersteward/scripts/check_page.mjs DIR --out OUT [--only flow,flow]
+PLAYWRIGHT_PATH=<playwright/index.mjs> node skills/supersteward/scripts/check_page.mjs DIR --out OUT [--only flow,flow | --group 2/8]
 ```
 
 - For a bug or a new behaviour, write the check first and see it fail for the right reason.
 - The whole page suite takes over a quarter of an hour and is sensitive to timing. Run the flows you touched with `--only`, then the whole suite once at the end, on a machine that isn't busy. Run a timing failure again when the load is low before you call it real.
+- On GitHub the page suite runs as 8 groups in parallel (`--group i/n`, `.github/workflows/check.yml`), and the required status `check` passes only when the tests and every group did. A flow runs in one group by its name, so it needs no list; it must still set up its own page.
 - After changing a transition or what a tap moves, run `--only x-faults`. It is opt-in, so the whole suite neither runs it nor waits for it. It films the page frame by frame and fails on a stutter, a hop after things settle, a flicker or a blank moment. It also fails, rather than passes, when too few frames could be judged. Run it on a quiet machine.
 - Say what ran, with counts, and what didn't.
 

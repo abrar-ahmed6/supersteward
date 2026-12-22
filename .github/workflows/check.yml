@@ -8,10 +8,16 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels the run it replaces. A run on main has a group of its own: never cancelled.
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  check:
+  tests:
+    name: Python tests and eval self-tests
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -32,18 +38,61 @@ jobs:
           python3 -I skills/supersteward/scripts/test_supersteward.py
       - name: Test the eval harness (fake runners only, no paid calls)
         run: python3 -I evals/supersteward/test_evals.py
+
+  # The page suite in groups, each on a machine of its own: check_page.mjs --group gives every pass, flow and UX size to
+  # one group by its name, so to change how many there are, change only this list.
+  page:
+    name: Page, group ${{ matrix.group }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install Playwright and Chromium
+        run: |
+          npm install --no-save --no-package-lock playwright@1.64.1
+          npx playwright install --with-deps chromium
       - name: Make the example and build its page
         run: |
           python3 -I skills/supersteward/scripts/supersteward.py doctor
           python3 -I skills/supersteward/scripts/supersteward.py example "$RUNNER_TEMP/example"
           python3 -I skills/supersteward/scripts/supersteward.py build "$RUNNER_TEMP/example"
-      - name: Test the page end to end
-        run: node skills/supersteward/scripts/check_page.mjs "$RUNNER_TEMP/example" --out "$RUNNER_TEMP/check"
+      - name: Test this group of the page end to end
+        run: node skills/supersteward/scripts/check_page.mjs "$RUNNER_TEMP/example" --out "$RUNNER_TEMP/check" --group "${{ matrix.group }}/${{ strategy.job-total }}"
       - name: Keep the screenshots
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: page-check
+          name: page-check-${{ matrix.group }}
           path: ${{ runner.temp }}/check
           retention-days: 14
           if-no-files-found: ignore
+          overwrite: true
+
+  # The one status main's ruleset requires, by this name. It always runs, and passes only when every job it needs
+  # succeeded: a failed, cancelled or skipped one fails it (a skipped required check would count as passed).
+  check:
+    name: check
+    needs: [tests, page]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job succeeded
+        env:
+          TESTS: ${{ needs.tests.result }}
+          PAGE: ${{ needs.page.result }}
+        run: |
+          echo "tests: $TESTS, page: $PAGE"
+          [ "$TESTS" = success ] && [ "$PAGE" = success ]
