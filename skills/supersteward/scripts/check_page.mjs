@@ -5309,6 +5309,16 @@ async function check() {
       await P.locator(sel(c)).screenshot({ path: join(out, 'v-edges-' + vp.width + '.png') }).catch(() => {});
     }
   });
+  // Two pictures, tall or wide, or two wordings, fill the card's row too: no empty column beside them.
+  await dbFlow('v-pair', FRESH_SEED, async ({ open, serve, at }) => {
+    const m = cards.find(x => x.options.length > 1 && x.options.every(o => o.type !== 'text')); if (!m) { expect(false, at('the example has a card that picks on pictures')); return; }
+    for (const [name, w, h] of [['tall', 390, 844], ['wide', 1600, 900]]) {
+      serve({ ...DATA, cards: DATA.cards.map(c => (c.key === m.key ? { ...c, options: c.options.slice(0, 2).map(o => ({ ...o, w, h })) } : c)) });
+      const P = await open('', { width: 1280, height: 900 }); await openCard(P, m);
+      const g = await P.evaluate(q => { const d = document.querySelector(q), B = d.querySelector('.dec-body').getBoundingClientRect(), t = [...d.querySelectorAll('.tile')].map(e => e.getBoundingClientRect()); return { n: t.length, end: +(Math.max(...t.map(r => r.right)) - B.right).toFixed(1), widths: t.map(r => Math.round(r.width)), rows: new Set(t.map(r => Math.round(r.top))).size }; }, sel(m));
+      expect(g.n === 2 && Math.abs(g.end) <= .6 && g.widths[0] === g.widths[1], at('two ' + name + ' pictures end on the card’s right edge, the same width (' + JSON.stringify(g) + ')'));
+    }
+  });
   // Work's two views behind one control (the owner, round 13): Tasks first, then Rounds and cost, one at a time; a tap or
   // an arrow key changes it, the choice holds when Work is drawn again, #rounds opens on the rounds, and a card's way to
   // its work always lands on Tasks. Finished work is one line until it is opened.
@@ -5346,20 +5356,22 @@ async function check() {
     const others = PROGRESS.work.filter(x => x.id !== wc.work), linked = { ...PROGRESS.work.find(x => x.id === wc.work), status: 'done', ended: now, updated: now }; delete linked.parent;
     const extra = [{ id: 'bad-done', title: 'Went in with failures', status: 'done', ended: now, updated: now, checks: { run: 5, passed: 3 }, findings: { found: 3, fixed: 0 } }, { id: 'no-date', title: 'No date kept', status: 'done', checks: { run: 1, passed: 1 } }];
     const P = await open(); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(350); await send(P, 2, { work: [...others, linked, ...extra] });
-    const row = id => P.evaluate(i => { const w = document.querySelector('#view-work .w[data-id="' + i + '"]'); return w && { folded: w.hasAttribute('data-folded'), seen: w.checkVisibility(), text: w.textContent.replace(/\s+/g, ' '), chips: [...w.querySelectorAll('.chip')].filter(c => c.checkVisibility()).map(c => (c.dataset.tone || '') + ':' + c.textContent.trim()), card: !!w.querySelector(':scope > .w-asks') }; }, id);
+    const row = id => P.evaluate(i => { const w = document.querySelector('#view-work .w[data-id="' + i + '"]'); return w && { folded: w.hasAttribute('data-folded'), seen: w.checkVisibility(), text: w.textContent.replace(/\s+/g, ' '), chips: [...w.querySelectorAll('.chip')].filter(c => c.checkVisibility()).map(c => (c.dataset.tone || '') + ':' + c.textContent.trim()), card: !!w.querySelector(':scope > .w-asks'), lead: w.parentElement.closest('.w')?.dataset.id || '', name: Math.round(w.querySelector('.w-title').getBoundingClientRect().width) }; }, id);
     const bad = await row('bad-done');
     expect(bad && bad.folded && bad.chips.join() === 'bad:2 of 5 checks failed,warn:3 findings to fix', at('finished work whose checks failed says so in red on its one line, with its findings to fix (' + JSON.stringify(bad) + ')'));
     await P.locator('#view-work .w[data-id="bad-done"]').screenshot({ path: join(out, 'v-folded.png') }).catch(() => {});
+    await P.setViewportSize({ width: 568, height: 900 }); await P.waitForTimeout(200); const slim = await row('bad-done'); await P.setViewportSize({ width: 1280, height: 900 }); await P.waitForTimeout(200);
+    expect(slim.name > 120, at('and keeps its name on a narrow window (' + slim.name + ' px)'));
     const none = await row('no-date'); expect(none && none.folded && !/19(69|70)/.test(none.text), at('a finished piece with no date says none, never one it made up (' + JSON.stringify(none) + ')'));
     const own = await row(linked.id); expect(own && !own.folded && own.card, at('a finished piece a card here belongs to stays open, its card in reach (' + JSON.stringify(own) + ')'));
     await send(P, 4, { work: [...others, { id: 'lead-done', title: 'Its lead', status: 'done', ended: now, updated: now }, { ...linked, parent: 'lead-done' }] });
-    const kid = await row(linked.id); expect(kid && kid.seen && kid.card, at('as a helper of finished work too (' + JSON.stringify(kid) + ')'));
+    const kid = await row(linked.id); expect(kid && kid.seen && kid.card && kid.lead === 'lead-done', at('as a helper of finished work too (' + JSON.stringify(kid) + ')'));
     const many = Array.from({ length: 30 }, (_, i) => ({ ...R[i % R.length], id: 'n' + i, title: 'Number ' + i })); await send(P, 6, { rounds: many, totals: { ...PROGRESS.totals, rounds: 42 } });
     await P.click('#seg-rounds'); await P.waitForTimeout(250); const tot = await P.locator('#view-work .tot').textContent();
     expect(/newest 30 rounds/.test(tot) && !/all 30/.test(tot), at('with more rounds than the record holds, the total says it covers the newest (' + JSON.stringify(tot) + ')'));
-    const more = '#view-work details[data-id="cost:rounds"] > summary'; await P.focus(more); await send(P, 8, { rounds: many, totals: { ...PROGRESS.totals, rounds: 42 }, work: [...others, linked, ...extra] });
-    const f = await P.evaluate(q => ({ same: document.activeElement === document.querySelector(q), on: document.activeElement?.textContent.trim().slice(0, 60) }), more);
-    expect(f.same, at('a newer record with more finished work leaves the keyboard on the control it was on (' + JSON.stringify(f) + ')'));
+    const more = '#view-work details[data-id="cost:rounds"] > summary'; await P.focus(more); await send(P, 8, { rounds: many.map((r, i) => (i === 29 ? { ...r, agents: Array.from({ length: 14 }, (_, k) => ({ ...((R.find(q => (q.agents || []).length) || {}).agents || [{}])[0], id: 'a' + k, name: 'Agent ' + k })), agentCount: 14 } : r)), totals: { ...PROGRESS.totals, rounds: 42 }, work: [...others, linked, ...extra] });
+    const f = await P.evaluate(q => ({ same: document.activeElement === document.querySelector(q), on: document.activeElement?.textContent.trim().slice(0, 60), drawn: !!document.querySelector('#view-work .w[data-id="bad-done"]') }), more);
+    expect(f.same && f.drawn, at('a newer record with more finished work leaves the keyboard on the control it was on (' + JSON.stringify(f) + ')'));
   }, null, { stub: { panes: true } });
   // Times. Every time the page shows is in the reviewer's own locale and time zone (here 12-hour, India, half an hour
   // off the hour) and carries its exact date, time and zone (`datetime`, and on hover); one that stands alone shows it

@@ -4,7 +4,7 @@
 
 - **Work has two views behind one control: Tasks, and Rounds and cost.** Tasks comes first. The rounds start with what they come to at list price, and for how many of them.
 - **Finished work is one line until you open it**: when it finished, where it went and how its checks stand. It used to fold after a week.
-- **Every part of a card shares one left and one right edge**: its text, a lone picture and its caption, Claude's suggestion, the choices and the notes.
+- **Every part of a card shares one left and one right edge**: its text, a lone picture and its caption, two pictures side by side, Claude's suggestion, the choices and the notes.
 - **Earlier rounds is gone from the end of Review.** The saved rounds stay in `rounds/index.md`.
 - **Said once.** What was checked names what ran, and the chip gives the result; a round with neither tokens nor a price says so in one place.
 - **"Nothing moved far from usual" needs something to compare.** With fewer than three rounds behind every figure, a round says there are too few.
