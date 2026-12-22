@@ -2587,13 +2587,20 @@ class Ran(Folder):
                     'Deploy without merging, then push', "Don't publish until Friday", 'Send the published page to main and push',
                     'Merge the merged branches', 'Publishing the page', 'Run the checks before the merge', 'Push notifications and the build',
                     'Push notification fix to main', 'Merge conflict-free branches', 'Push message copy live',
-                    'Without merging main, publish', 'Republish the page', 'Re-publish it for everyone', 'Remerge main'):
+                    'Without merging main, publish', 'Republish the page', 'Re-publish it for everyone', 'Remerge main',
+                    'Get this merged today', 'Have this merged now', 'Get that published tonight', 'Get this pushed live',
+                    'Have this pushed upstream', 'Get each merged once green', 'Automerge the PR when green', 'force_push main',
+                    'Forcepush main', 'Auto_merge it', 'Send the merged push to main', 'Enable push notifications, then merge',
+                    'Fix and push notifications', 'Fix, push notifications', 'Resolve and merge conflicts', 'Follow the publishing guide',
+                    'Start publishing guides', 'Fix merge conflict-free branches', 'Update the publishing guide and publish it'):
             with self.subTest(action=act):
                 p = self.linted(act)
                 self.assertTrue(any('card "list"' in e and act in e and 'own words in chat' in e and 'Take' in e for e in p.errors), repr((p.errors, p.warnings)))
         # Words that only name one: warned as before, never refused, so an honest round builds.
         for act in ('Deploy the merged build to the test server', 'Turn on push notifications for testers', 'Fix the merge conflicts on the branch',
-                    'Rebuild the page without publishing it', 'Test the published page on a phone', 'Send the draft to the publisher'):
+                    'Rebuild the page without publishing it', 'Test the published page on a phone', 'Send the draft to the publisher',
+                    'Enable push notifications for testers', 'Fix push notifications', 'Fix merge conflicts on the branch',
+                    'Resolve merge conflicts', 'Update the publishing guide', 'Update publishing guide'):
             with self.subTest(action=act):
                 p = self.linted(act)
                 self.assertFalse(p.errors, p.errors)

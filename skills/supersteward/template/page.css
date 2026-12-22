@@ -1164,6 +1164,7 @@ details.more{margin:8px 0 0}
   #what{height:36px;margin:0;padding:0 4px}
   .sendbar p > .acts{margin:0;flex-wrap:nowrap}
   .sendbar .grp{flex-wrap:nowrap}
+  .sendbar .grp + .grp{flex-basis:auto}
   .sendbar .grp > .act[data-tier="3"]:first-child{margin-left:0}
   .sendbar .inner > .send{align-self:center;margin-left:auto}
   .whatgoes{max-height:min(360px,calc(100vh - 84px))}
@@ -1178,4 +1179,15 @@ details.more{margin:8px 0 0}
 /* Where its words would push a control on to a second row (320 px; beside Retry and Show on a small phone), What goes
    shows its chevron alone, after the words it opens: its name is still heard, and shown on hover. */
 @media (max-height:480px) and (max-width:440px){#barmsg{flex-basis:64px}#what{width:36px;justify-content:center}#what > span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
-@media (max-height:480px) and (max-width:620px){.sendbar:has(.act + .act) #what{width:36px;justify-content:center}.sendbar:has(.act + .act) #what > span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
+@media (max-height:480px) and (max-width:620px){.sendbar:not([data-long]):has(.act + .act) #what{width:36px;justify-content:center}.sendbar:not([data-long]):has(.act + .act) #what > span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
+/* A change that didn't save beside a send cut short: Retry and Show leave the words a sliver to pile up in, so the words
+   take the first row whole and every button stands on the second. At 320 px that row holds them by their words alone,
+   closer together. */
+@media (max-height:480px){.sendbar:has(.grp + .grp) #barmsg{flex-basis:calc(100% - 24px)}}
+@media (max-height:480px) and (max-width:700px){.sendbar[data-long]:has(.act + .act) #barmsg{flex-basis:calc(100% - 24px)}}
+@media (max-height:480px) and (max-width:440px){
+  .sendbar:has(.act + .act) .inner{column-gap:4px}
+  .sendbar:has(.act + .act) :is(.acts,.grp){gap:4px}
+  .sendbar:has(.act + .act) :is(.act,.send) > .i{display:none}
+  .sendbar:has(.act + .act) :is(.act,.act[data-tier],.send){padding:0 8px}
+}

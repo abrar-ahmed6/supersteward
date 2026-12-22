@@ -572,6 +572,23 @@
   const gitSig = g => (g && typeof g === 'object' ? [g.branch, g.pushed, g.merged, g.pr && g.pr.state, g.changes && g.changes.files, g.head].map(v => String(v ?? '')).join('/') : '');
   const workSig = x => hash([x.status, x.title, x.note, x.summary, x.next, JSON.stringify(x.checks || null), x.checksStale === true ? 1 : 0, JSON.stringify(x.findings || null), x.reopened, x.reason, JSON.stringify(x.evidence || null), gitSig(x.git), ...(showOf(x) ? [showOf(x).options.map(o => o.hash).join()] : [])].map(v => String(v ?? '')).join('\u0001'));
   const words = new Map();           // this visit's word for each item ('c:<card>' or 'w:<work>'), kept once it's seen
+  // The work seen as this page opened, here or on another device (id: every signature it was seen with). The page draws
+  // the record it was built with before the live one arrives, so a piece seen since the build differs from what is drawn
+  // first: when a record brings a piece as they last saw it, it has nothing new. A piece looked at since, as a live
+  // record has it, is no longer judged by how it was then.
+  const opened = new Map();
+  const openedAs = w => { for (const [id, sig] of Object.entries(w)) opened.set(id, new Set([...(opened.get(id) || []), sig])); };
+  openedAs(seenHere.w);
+  const seenBefore = () => {
+    let any = false;
+    for (const x of workItems()) {
+      const sig = workSig(x), k = 'w:' + x.id;
+      if (!(opened.get(x.id) || new Set()).has(sig)) continue;
+      if (own(seenHere.w, x.id) !== sig) { seenHere.w[x.id] = sig; any = true; }
+      if (words.delete(k)) $$('[data-seen="' + CSS.escape(k) + '"]').forEach(m => m.remove());
+    }
+    if (any) keepSeen();
+  };
   let keepAt = 0;
   // Written a moment later (at once when the page goes away), joined with what another tab of this page kept meanwhile;
   // only the newest 400 of each kind.
@@ -608,6 +625,7 @@
     if (marksIn) return;
     marksIn = true;
     if (marksOk(got)) {
+      openedAs(toDict(got.w));
       marksRead = joinMarks(seenHere, got);
       Object.assign(seenHere.c, marksRead.c); Object.assign(seenHere.w, marksRead.w);
       if (firstLook) {
@@ -662,7 +680,7 @@
     const id = el.dataset.seenRow; if (!id) return;
     onScreen.unobserve(el); nearly.delete(el);
     if (id.startsWith('c:')) seenHere.c[id.slice(2)] = 1;
-    else { const x = workItems().find(w => 'w:' + w.id === id); if (x) seenHere.w[x.id] = workSig(x); }
+    else { const x = workItems().find(w => 'w:' + w.id === id); if (x) { seenHere.w[x.id] = workSig(x); if (progressLive) opened.delete(x.id); } }
     keepSeen();
   };
   const onScreen = typeof IntersectionObserver === 'function' ? new IntersectionObserver(es => {
@@ -2867,7 +2885,9 @@
         // then both ways on. Where some of what changed can't go yet (held, or cleared) it never offers all of it, and
         // where this page can't send, the reason takes the place of the ways on.
         const go = leftNow(rec), n = rec.changed, ready = rec.left.filter(([cid, e]) => nowIfChanged(cid, e) && go.includes((byId.get(cid) || {}).key)).length;
-        const cut = n ? (rec.done ? rec.done + ' of ' + rec.total + ' sent, then ' : 'Not sent yet, and ') + (n === 1 ? 'an answer' : n + ' answers') + ' changed.' : '';
+        // The count is of parts: said so unless each part is one answer, when the two are the same.
+        const each = Object.values(rec.f.rec.where), same = each.length === rec.total && new Set(each).size === rec.total;
+        const cut = n ? (rec.done ? rec.done + ' of ' + rec.total + (same ? '' : ' parts') + ' sent, then ' : 'Not sent yet, and ') + (n === 1 ? 'an answer' : n + ' answers') + ' changed.' : '';
         label = go.length ? 'Send as it is now' : SEND_TO;
         msg = !go.length && why ? [head, why].filter(Boolean).join(' ')
           : cut ? cut + (!go.length ? '' : ' ' + (!avail && leases ? firstSentence(off) : 'Send ' + (ready < n ? 'what’s ready' : n === 1 ? 'it as it is' : 'them as they are') + ' now, or don’t send ' + (rec.done ? 'the rest.' : 'it.')))
@@ -3154,6 +3174,7 @@
         const was = workItems();
         progressRec = v; progressLive = true;
         if (workHeard) noteWork(was);
+        safely(seenBefore);
         noteSigs(v); if (loaded) takeHeads(); safely(rerender);
       }
     }

@@ -8248,6 +8248,54 @@ async function check() {
     const b3 = await barText(P);
     expect(/^1 of \d sent, then 2 answers changed\. /.test(b3) && !/Send them/.test(b3) && /isn’t connected/.test(b3) && await sendOff(P), at('while this page can’t send, the bar says why instead of offering to send (' + JSON.stringify(b3) + ')'));
   });
+  // Parts and answers counted together: where a part holds several answers, the count says it is of parts, never
+  // "1 of 2 sent, then 2 answers changed" of a send of three answers.
+  await dbFlow('r11-bar-parts', FRESH_SEED, async ({ open, recs, at }) => {
+    const cs = cards.filter(pickable).slice(0, 3); if (cs.length < 3) return skipped.add('three pickable cards for a part with several answers');
+    const P = await open();
+    for (const [i, c] of cs.entries()) { await openCard(P, c); await pickIn(P, c, firstOf(c)); await P.fill(noteTa(c), 'word '.repeat(i ? 230 : 640) + 'END' + i); await P.waitForTimeout(80); } await P.waitForTimeout(1300);
+    await P.evaluate(() => { window.__failReply = 'rate_limited'; });
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2500); await idle(P);
+    await P.evaluate(() => { window.__failReply = false; });
+    const r = recs()[0]; if (!r || r.total !== 2 || r.done !== 1) return problems.push(at('three answers made no send of two parts cut after the first (' + JSON.stringify(r && [r.total, r.done]) + ')'));
+    for (const c of cs.slice(1)) { await openCard(P, c); await P.fill(noteTa(c), 'Changed since'); await P.waitForTimeout(1500); }
+    const b = await barText(P);
+    expect(b === '1 of 2 parts sent, then 2 answers changed. Send them as they are now, or don’t send the rest.', at('where a part holds several answers, the bar counts parts by name (' + JSON.stringify(b) + ')'));
+  });
+  // What the reviewer has seen stays seen when the live record is newer than the built page (every sync after a commit
+  // makes it so): the page draws the built record first, and once the live one is in, nothing they saw says Updated, on
+  // any tab, device or reload. Work that did change says it, and goes on saying it until it has been on screen.
+  await dbFlow('r11-seen-live', FRESH_SEED, async ({ open, put, doc, at }) => {
+    const live = WORK.filter(x => x.status !== 'done' && x.status !== 'dropped'); if (live.length < 2) return skipped.add('two unfinished pieces of work for marks and a live record');
+    const seq0 = PROGRESS.seq || 0, [one] = live, late = live[live.length - 1];
+    const rec = (n, more) => ({ ...PROGRESS, updated: new Date(Date.now() + n * 1000).toISOString(), seq: seq0 + n * 10, work: PROGRESS.work.map(x => (more[x.id] ? { ...x, ...more[x.id], git: { ...(x.git || {}), ...more[x.id].git } } : x)) });
+    const v1 = { [one.id]: { note: 'Changed in the live record' }, [late.id]: { git: { head: 'a'.repeat(40) } } };
+    put('progress', 'now', rec(1, v1));
+    const marked = P => P.evaluate(() => [...document.querySelectorAll('#view-work [data-seen]')].filter(m => /Updated|New/.test(m.textContent)).map(m => m.dataset.seen.slice(2)));
+    const load = async (P, tab) => { await P.evaluate(t => { location.hash = t; }, tab); await P.reload(); await P.waitForTimeout(2600); return marked(P); };
+    const lookAll = async P => { await P.evaluate(async () => { location.hash = '#work'; await new Promise(r => setTimeout(r, 400)); for (const w of document.querySelectorAll('#view-work .w')) { w.scrollIntoView({ block: 'center' }); await new Promise(r => setTimeout(r, 250)); } }); await P.waitForTimeout(2500); await P.evaluate(() => scrollTo(0, 0)); };
+    const A = await open(); await lookAll(A);
+    const r1 = await load(A, '#work'), r2 = await load(A, '#work'), r3 = await load(A, '#review'), r4 = await load(A, '#work');
+    expect(![r1, r2, r3, r4].flat().length, at('work already seen as the live record has it never says Updated again on a reload, on either tab (' + JSON.stringify([r1, r2, r3, r4]) + ')'));
+    // Another device that saw the same agrees, and takes what a third brings.
+    const B = await open(); await lookAll(B); const b1 = await load(B, '#work');
+    expect(!b1.length, at('nor on a second device (' + JSON.stringify(b1) + ')'));
+    await B.evaluate(() => { location.hash = '#review'; }); await B.waitForTimeout(300);     // else its own screen may hold the row, and sees it
+    // Real news: a new commit while the page was away, on the row furthest down, unseen until it is on screen.
+    put('progress', 'now', rec(2, { ...v1, [late.id]: { git: { head: 'b'.repeat(40) } } }));
+    await A.setViewportSize({ width: 390, height: 500 });
+    const n1 = await load(A, '#work'), n2 = await load(A, '#work');
+    expect(n1.join() === late.id && n2.join() === late.id, at('a commit since they looked still says Updated, on every visit until they have seen it (' + JSON.stringify([n1, n2]) + ')'));
+    await lookAll(A); const n3 = await load(A, '#work'), n4 = await load(B, '#work');
+    expect(!n3.length && !n4.length, at('once seen it no longer does, here or on the other device (' + JSON.stringify([n3, n4]) + ')'));
+    // While the page is open: a change nobody has looked at, then taken back, is as they last saw it.
+    const seq = n => rec(n, { ...v1, [late.id]: { git: { head: (n % 2 ? 'c' : 'b').repeat(40) } } });
+    const now = async r => { await A.evaluate(v => window.__write('progress', 'now', v), r); await A.waitForTimeout(700); return marked(A); };
+    const n5 = await now(seq(3)), n6 = await now(seq(4)), n7 = await now(seq(5));
+    expect(n5.join() === late.id && !n6.length && n7.join() === late.id, at('a live change says Updated, taken back before they looked it doesn’t, and changed again it does (' + JSON.stringify([n5, n6, n7]) + ')'));
+    await lookAll(A); const n8 = await now(seq(6)), n9 = await load(A, '#work');
+    expect(n8.join() === late.id && n9.join() === late.id, at('once they have looked at the change, going back is news too (' + JSON.stringify([n8, n9]) + ')'));
+  });
   // Copy hand-off starts where Clear all's button does (the owner, round 11), and what it opens with it.
   await dbFlow('r11-handoff-align', FRESH_SEED, async ({ open, at }) => {
     for (const w of [1280, 390, 320]) for (const scheme of w === 320 ? ['light'] : ['light', 'dark']) {
@@ -8300,11 +8348,21 @@ async function check() {
     await fillLong(P, cs); await P.evaluate(() => { window.__failReply = 'rate_limited'; });
     await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2500); await idle(P);
     await each('cut', 3);
+    // Cut short and a change on another card that didn't save: long words, Retry and Show too. The words take a row of
+    // their own where beside the buttons they would pile up, so the bar is as low as it can be with nothing cut.
+    const both = async state => { for (const [w, h] of [...SHORT, [320, 225]]) { const m = all[state + ' ' + w] = await at_(P, w, h); await shot(P, 'r11-bar-' + state + '-' + w + 'x' + h);
+      expect(!m.cut && !m.bad.length && !m.side && ['Retry', 'Show'].every(n => m.names.includes(n)) && m.row && m.lines <= 3 && m.inner <= m.lines * 18 + 4 + m.send + 10 && m.share <= (h < 300 ? 50 : 32), at(state + ' at ' + w + '×' + h + ': its words whole, the buttons on one row, the bar low (' + JSON.stringify(m) + ')')); } };
+    const breakSave = async note => { await P.setViewportSize({ width: 390, height: 844 }); await P.evaluate(() => { window.__failDraft = true; }); await openCard(P, other); await P.fill(noteTa(other), note); await P.waitForTimeout(2600); };
+    const mendSave = async () => { await P.setViewportSize({ width: 390, height: 844 }); await P.evaluate(() => { window.__failDraft = false; }); await P.click('#baracts [data-act="bar-retry"]'); await P.waitForTimeout(1500); };
+    await breakSave('Not saved yet'); await both('cut-unsaved'); await mendSave();
     await P.evaluate(() => { window.__failReply = false; window.__hangAfterReply = true; }); await P.setViewportSize({ width: 390, height: 844 });
     await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1800); await P.reload(); await P.waitForTimeout(1800);
     await each('unsure', 4);
     expect(/^1 of 2 parts sent\. Couldn’t confirm part 2: check Comments before trying again\.$/.test(all['unsure 568'].text) && all['unsure 568'].names.join() === 'What’s left,It’s there,Post it', at('a part that may have posted says so in full on a short screen, with It’s there beside Post it (' + JSON.stringify(all['unsure 568']) + ')'));
     const un = await at_(P, 320, 225); expect(!un.cut && !un.bad.length, at('and at 320×225 nothing of it is cut or off the screen (' + JSON.stringify(un) + ')'));
+    await breakSave('Not saved either'); await both('unsure-unsaved'); await mendSave();
+    // Then the answer still to go changed as well: the longest words the bar says.
+    await openCard(P, cs[1]); await P.fill(noteTa(cs[1]), 'Changed since'); await P.waitForTimeout(1500); await breakSave('Nor this'); await both('changed-unsaved'); await mendSave();
     // A tall screen keeps its bar: What goes under the words.
     const tall = await at_(P, 390, 844), under = await P.evaluate(() => document.getElementById('what').getBoundingClientRect().top >= document.getElementById('barmsg').getBoundingClientRect().bottom - 9);
     expect(under && !tall.row, at('upright, the bar is as before: What’s left under the words'));
