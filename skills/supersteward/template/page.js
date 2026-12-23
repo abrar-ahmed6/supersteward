@@ -1399,7 +1399,7 @@
     const s = get(c.key), t = statusOf(c, s);
     if (t === CHANGED || t === CONFLICT) return 'changed';
     if (kindOf(c, s) === 'later') return 'later';
-    return t === REPLIED ? 'settled' : t.startsWith('Sent') || t === 'Accepted in chat' ? 'sent' : t === 'Draft' || t === 'Not saved' || t === 'Saving…' ? 'draft' : recap(c) ? 'info' : 'open';
+    return t === REPLIED ? 'settled' : t.startsWith('Sent') || t === 'Accepted in chat' ? 'sent' : t === 'Draft' || t === 'Not saved' || t === 'Saving…' || t === ON_DEVICE ? 'draft' : recap(c) ? 'info' : 'open';
   };
   const card = c => {
     const s = get(c.key), k = esc(c.key), st = cardState(c), same = DATA.cards.filter(d => d.title === c.title && codeLinks(d.code));     // those with a Details to tell apart
@@ -1561,11 +1561,11 @@
     // The innermost thing that reaches over the edge, then what holds it, then what follows on, then what came before.
     const near = [...all.filter(u => u.r.top < top && !u.gone).reverse(), ...all.filter(u => u.r.top >= top), ...all.filter(u => u.r.top < top && u.gone).reverse()];
     // With the header gone, a group's heading or the row of states only stands over the task being read, and a new task
-    // lands between them: whatever else is on the screen comes first.
-    const nav = navEl.getBoundingClientRect(), late = u => (u.el.matches('.only, .group > h2, .group > .btn') ? 1 : u.r.top >= innerHeight || u.gone ? 2 : 0);
+    // lands between them: whatever else is on the screen comes first. One far above says less still than what comes next.
+    const nav = navEl.getBoundingClientRect(), late = u => (u.el.matches('.only, .group > h2, .group > .btn') ? (u.r.top < -innerHeight ? 3 : 1) : u.r.top >= innerHeight || u.gone ? 2 : 0);
     if (navEl.hasAttribute('data-stuck') || nav.bottom <= 0) near.sort((a, b) => late(a) - late(b));
     const list = near.slice(0, 40).map(u => ({ k: u.k, y: u.r.top })); if (!near.length || near[0].r.top >= top) return list;
-    const ws = linesIn(near[0].el), at = ws.findLast(e => { const r = e.getBoundingClientRect(); return r.top < top && r.bottom > top; }) || ws.find(e => e.getBoundingClientRect().top >= top), same = at && ws.filter(e => e.textContent === at.textContent);
+    const ws = linesIn(near[0].el).filter(e => !e.matches('.rdo > summary')), at = ws.findLast(e => { const r = e.getBoundingClientRect(); return r.top < top && r.bottom > top; }) || ws.find(e => e.getBoundingClientRect().top >= top), same = at && ws.filter(e => e.textContent === at.textContent);
     return at ? [{ ...list[0], words: at.textContent, nth: same.indexOf(at), wy: at.getBoundingClientRect().top }, ...list.slice(1)] : list;
   };
   // A step Back or Forward scrolls the page for itself before the address is heard to change: the place is taken first.
@@ -1594,11 +1594,18 @@
   // and Safari to where the page was up to a second before. So both places are kept for that load, and only for it.
   addEventListener('pagehide', () => {
     const view = document.body.dataset.view; places.set(view, placeIn(view));
-    try { sessionStorage.setItem(PLACES, JSON.stringify([...places].map(([v, l]) => [v, l.map(({ k, y }) => ({ k, y }))]))); } catch (e) {}
+    const rounds = [...detailsState].filter(([k]) => /^rounds?:/.test(k));      // opened or closed by hand: a place inside one is there again only if it is
+    try { sessionStorage.setItem(PLACES, JSON.stringify([...[...places].map(([v, l]) => [v, l.map(({ k, y }) => ({ k, y }))]), ['rounds', rounds]])); } catch (e) {}
   });
-  const comeAgain = () => {
+  // Read before the page is first drawn, so the rounds are drawn as they were left.
+  const keptPlaces = () => {
     let kept = null; try { kept = JSON.parse(sessionStorage.getItem(PLACES)); sessionStorage.removeItem(PLACES); } catch (e) {}
-    if (!Array.isArray(kept) || performance.getEntriesByType('navigation')[0]?.type === 'navigate') return;
+    if (!Array.isArray(kept) || performance.getEntriesByType('navigation')[0]?.type === 'navigate') return null;
+    const rounds = kept.find(e => e[0] === 'rounds')?.[1]; if (Array.isArray(rounds)) rounds.forEach(([k, open]) => detailsState.set(k, open === true));
+    return kept;
+  };
+  const comeAgain = kept => {
+    if (!kept) return;
     kept.forEach(([v, l]) => { if (views[v] && Array.isArray(l)) places.set(v, l); });
     const view = document.body.dataset.view; if (!places.has(view)) return;
     try { window.history.scrollRestoration = 'manual'; } catch (e) {}
@@ -2750,14 +2757,16 @@
   // answers saved at once, a card Claude changed, or a change that didn't save say so first.
   // A settled answer says who replied in plain words (the owner accepted "Claude replied" over "Settled" for 0.7).
   const CHANGED = 'Changed since you answered', CONFLICT = 'Two answers saved', REPLIED = AGENT + ' replied';
+  const ON_DEVICE = 'On this device';
   const statusOf = (c, s) => {
-    if (unsaved.has(c.key)) return 'Not saved';
+    const here = net === 'off' && onDevice;      // no internet: it waits on this device, as the bar says
+    if (unsaved.has(c.key)) return here ? ON_DEVICE : 'Not saved';
     if (s.conflict || headsSplit(c.key)) return CONFLICT;
     if (changedOf(c)) return CHANGED;
     const kind = kindOf(c, s); if (!kind) return '';
     const h = readyOf(c.key) ? null : headOf(c.id);
     if (h) return kind !== 'later' && settledOf(c, s, h) ? REPLIED : h.source === 'chat' ? 'Accepted in chat' : 'Sent to ' + sentTo(h) + ' ' + sentWhen(h.at);
-    if (pending(c.key)) return 'Saving…';
+    if (pending(c.key)) return here ? ON_DEVICE : 'Saving…';
     return kind === 'note' ? '' : 'Draft';
   };
   // An answer is a decision, apart from whether what it sets going ran. A card that says what Claude does once it is
@@ -5706,6 +5715,8 @@
     const empty = r => !r.current && M.every(m => m.f(r) === null) && !tasksOf(r) && !ref.inRound(r).length;
     const list = all.map((r, i) => [r, i]).filter(([r]) => !empty(r)), n = list.length > RECENT + 1 ? RECENT : list.length, old = list.slice(n), ol = xs => '<ol class="rds">' + xs.map(([r, i]) => row(r, i, i === list[0][1])).join('') + '</ol>';
     // One of them opened on this visit holds the line open; so does one the keyboard is on as a newer round pushes it there.
+    // One open on the screen as it is pushed there opens the line, though it was closed by hand before: it may be being read.
+    const stood = new Set($$('.cost > .rds > .rd:has(> .rdo[open])', views.work).map(e => e.dataset.r)); if (old.some(([r]) => stood.has(r.id))) detailsState.set('rounds:old', true);
     const on = document.activeElement?.closest?.('.rds > .rd')?.dataset.r; if (on && !detailsState.has('rounds:old') && old.some(([r]) => r.id === on)) detailsState.set('rounds:old', true);
     const oldOpen = detailsState.has('rounds:old') ? detailsState.get('rounds:old') : old.some(([r, i]) => detailsState.get('round:' + String(r.id || i)) === true), days = old.map(([r]) => when(r.started)).filter(Boolean);
     const span = days.length ? [...new Set([day(Math.min(...days)), day(Math.max(...days))])].join(' to ') : '';
@@ -6266,8 +6277,9 @@
   });
 
   // ---------- start ----------
+  const reloaded = keptPlaces();
   renderItems(); route(); renderLive();      // the first look's baseline waits for the page's marks (takeMarks)
-  comeAgain();
+  comeAgain(reloaded);
   asideUp = true; sayAside();
   setTimeout(() => { liveDone = true; safely(comeBack); }, 8000);
   marksLate = setTimeout(() => { if (!marksIn && !viewOnly) takeMarks(null); }, 8000);      // a db that never connects holds nothing up
@@ -6466,7 +6478,7 @@
   const netGone = () => {
     clearTimeout(netTimer); netGen++; netTries = 0; net = 'off';
     for (const key of cardKeys) if (unsaved.has(key) || pending(key)) setState(key, '');
-    keepOffline(); safely(renderBar);
+    keepOffline(); safely(renderBar); for (const key of cardKeys) safely(() => syncFold(key));
   };
   const lookBack = async () => {
     if (net !== 'off') return;

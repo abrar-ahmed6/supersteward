@@ -4786,6 +4786,43 @@ async function check() {
     await p.emulateMedia({ reducedMotion: 'reduce' }); await p.waitForTimeout(150); await open(moves, F); await next('ArrowRight', 700); const h = await film(); await p.emulateMedia({ reducedMotion: 'no-preference' }); await p.waitForTimeout(500); const h2 = await film();
     expect(h.paused && h.t === 0 && !h2.paused, at('a film Reduce Motion holds still stays held after a step, and plays once the setting is off (' + JSON.stringify([h, h2]) + ')'));
   });
+  // ----- the place kept among the rounds: between two parts, over a reload in an older one, and as a new round pushes one down -----
+  await flow('w-rounds-place', 'all', FRESH_SEED, async (p, at, serve) => {
+    const ago = m => new Date(Date.now() - m * 60e3).toISOString(), task = (id, round, more) => ({ id, title: 'Task ' + id, status: 'done', round, updated: ago(1), ended: ago(5), minutes: 42, summary: 'What it delivered. '.repeat(8), ...more });
+    const work = [task('now1', 'r7', { status: 'working', ended: undefined }), task('now2', 'r7', { status: 'working', ended: undefined }), ...[1, 2, 3, 4, 5, 6, 7].flatMap(i => [1, 2, 3].map(n => task('t' + i + n, 'r' + i)))];
+    const rounds = n => Array.from({ length: n }, (_, i) => costRound(i + 1, { agentCount: 3, spent: spent({ agents: 3 }) })), more = w => ({ work: w, totals: { work: w.length, rounds: 7 } });
+    const show = (w, n = 7) => openWeek(p, serve, 'place', rounds(n), null, 0, 0, more(w));
+    const wide = await p.evaluate(() => innerWidth) > 700, y = () => p.evaluate(() => scrollY), tab = async t => { await p.evaluate(t => document.querySelector('.tabs a[href="#' + t + '"]').click(), t); await p.waitForTimeout(120); };
+    // The gap between two parts at the top edge, the round's stuck heading over it: coming back, the part under it stands where it did.
+    await show(work); const spots = await p.evaluate(() => { const parts = [...document.querySelector('.rdo[open] > .rd-b').querySelectorAll(':scope > *')], out = []; parts.forEach((e, i) => { const n = parts[i + 1]; if (n && n.getBoundingClientRect().top - e.getBoundingClientRect().bottom > 6) out.push(i + 1); }); return out; }), moved = [];
+    const part = i => p.evaluate(i => document.querySelector('.rdo[open] > .rd-b').children[i].getBoundingClientRect().top, i);
+    for (const i of spots) for (const gap of [2, 8]) {
+      await p.evaluate(([i, gap]) => { const h = document.querySelector('.rdo[open] > summary'); scrollTo(0, 99999); const e = document.querySelector('.rdo[open] > .rd-b').children[i]; scrollBy(0, e.getBoundingClientRect().top - document.querySelector('.nav').getBoundingClientRect().bottom - gap); }, [i, gap]); await p.waitForTimeout(60);
+      const a = await part(i), y0 = await y(); await tab('review'); await tab('work'); const b = await part(i); if (Math.abs(a - b) > 2) moved.push([i, gap, Math.round(b - a), Math.round(y0)]);
+    }
+    expect(spots.length > 1 && !moved.length, at('left with the gap between two parts of a round at the top, Work opens there again (' + JSON.stringify([spots, moved]) + ')'));
+    // Loaded again in a round among the earlier ones: near the rounds, never up among the tasks.
+    await show(work); await p.locator('.rds-old > summary').click(); await p.waitForTimeout(250); await p.locator('.rd[data-r="r2"] > .rdo > summary').click(); await p.waitForTimeout(300);
+    await p.evaluate(() => { const e = document.querySelector('.rd[data-r="r2"] .rd-b'); scrollBy(0, e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2 - innerHeight / 2); }); await p.waitForTimeout(200); await p.reload(); await p.waitForTimeout(1500);
+    const again = await p.evaluate(() => { const r = document.querySelector('.rds-old').getBoundingClientRect(); return { fold: Math.round(r.top), foot: Math.round(r.bottom), H: innerHeight }; });
+    expect(again.fold < again.H && again.foot > 0, at('loaded again while reading an earlier round, the page opens at the earlier rounds (' + JSON.stringify(again) + ')'));
+    // A newer round pushes the one being read among the earlier ones: it stays in sight, though that line was closed by hand before.
+    await show(work); await p.locator('.rds-old > summary').click(); await p.waitForTimeout(250); await p.locator('.rds-old > summary').click(); await p.waitForTimeout(250); await p.locator('.rd[data-r="r5"] > .rdo > summary').click(); await p.waitForTimeout(300);
+    const live = (n, i) => p.evaluate(r => window.__write('progress', 'now', r), { ...PROGRESS, rounds: rounds(n), ...more(work), weekly: null, budgets: {}, updated: new Date(Date.now() + i * 1000).toISOString(), seq: (PROGRESS.seq || 0) + 1e6 + i });
+    const r5 = () => p.evaluate(() => { const e = document.querySelector('.rd[data-r="r5"]'); return { old: !!e.closest('.rds-old'), seen: e.checkVisibility(), top: Math.round(e.querySelector('.rd-b')?.getBoundingClientRect().top || 0) }; });
+    await p.evaluate(() => { const e = document.querySelector('.rd[data-r="r5"] .rd-b'); scrollBy(0, e.getBoundingClientRect().top - 140); }); await p.waitForTimeout(250); const q0 = await r5(); await live(8, 5000); await p.waitForTimeout(900); const q1 = await r5();
+    expect(!q0.old && q1.old && q1.seen, at('a round open on the screen stays open in sight as a newer one pushes it among the earlier ones (' + JSON.stringify([q0, q1]) + ')'));
+    await p.locator('.rds-old > summary').click(); await p.waitForTimeout(250); await live(8, 9000); await p.waitForTimeout(700); expect(!(await r5()).seen, at('and closed by hand after that, the line stays closed'));
+    // A row in What it did whose foot says more than its line holds: it wraps before the round's share, never under it.
+    const long = [task('gone', 'r7', { status: 'dropped', reason: 'No longer wanted.' }), task('noend', 'r7', { ended: undefined }), ...work.slice(2)], T = { list: ['gone', 'noend', 't71'].map(id => ({ id, usd: 4, tokens: 1000, about: false })), shared: { usd: 1, tokens: 100 } };
+    for (const w of wide ? [1280] : [320, 360, 390]) {
+      await p.setViewportSize({ width: w, height: 800 }); await openWeek(p, serve, 'rows', rounds(7).map((r, i) => (i === 6 ? { ...r, listUsd: 13, tasks: T } : r)), null, 0, 0, more(long));
+      const hit = await p.evaluate(() => [...document.querySelectorAll('.did .w-fold')].map(b => { const box = e => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); }, c = b.querySelector('.w-cost'), s = [...b.querySelectorAll('.w-sub > *')]; if (!c) return 0; const parts = [...c.querySelectorAll('*')].filter(e => !e.children.length || e.matches('svg')).map(e => (e.matches('svg') ? e.getBoundingClientRect() : box(e))).filter(r => r.width);
+        return Math.max(0, ...s.flatMap(e => { const a = box(e); return parts.map(q => (a.bottom > q.top + 1 && a.top < q.bottom - 1 ? Math.round(Math.min(a.right, q.right) - Math.max(a.left, q.left)) : 0)); })); }));
+      expect(hit.length >= 3 && hit.every(x => x <= 0), at(w + ' px: a finished row’s date never runs under its share of the round (' + JSON.stringify(hit) + ')'));
+      await p.screenshot({ path: join(out, 'w-rounds-place-' + w + '.png'), fullPage: false });
+    }
+  });
   // Each tab keeps the reader's place: what stood at the top of the screen, not a number of pixels.
   await flow('w-tabs', 'all', FRESH_SEED, async (p, at, serve) => {
     const ago = m => new Date(Date.now() - m * 60e3).toISOString(), cs = cards.slice(0, 6), piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(5), who: { kind: 'subagent', name: id }, note: 'Where ' + id + ' stands. '.repeat(6), ...more });
@@ -5542,7 +5579,7 @@ async function check() {
     await p.goBack(); await rest(); const l2 = await now();
     expect(!f.open && !f.step && !l.open && !l.step && l.tab === 'review' && l2.tab === 'work', at('Forward, or a reload while it is open, leaves no dead step (' + JSON.stringify([f, l, l2.tab]) + ')'));
     // On Work, and from there to a card: the tab stays, and the page moved to while it is open closes it.
-    const pic = p.locator('#view-work [data-act="open-work"]:visible, #view-work [data-act="open-decided"]:visible').first();
+    const pic = p.locator('#view-work [data-act="open-work"]:visible').first();
     if (await pic.count()) { await pic.scrollIntoViewIfNeeded(); await pic.click(); await rest(); const q = await now(); await p.goBack(); await rest(); const q2 = await now(); expect(q.open && q.step && !q2.open && q2.tab === 'work' && q2.y === q.y, at('on Work too, Back only closes it (' + JSON.stringify([q, q2]) + ')')); } else skipped.add('a picture on Work, for Back in full screen');
     await p.click('.tabs a[href="#review"]'); await rest(); await open(o1); await rest(); await p.evaluate(() => { location.hash = '#work'; }); await rest(); const g = await now(); await p.goBack(); await rest(); const g2 = await now();
     expect(!g.open && g.tab === 'work' && !g2.open && g2.tab === 'review' && !g2.step, at('gone to another tab from inside it, it closes, and one Back returns (' + JSON.stringify([g, g2]) + ')'));
@@ -5931,11 +5968,14 @@ async function check() {
     expect(a.kept.includes(c1.key), at('the answers are written to this device before it says they are kept'));
     await P.screenshot({ path: join(out, 'w-offline.png') });
     await P.emulateMedia({ colorScheme: 'dark' }); await P.waitForTimeout(200); await P.screenshot({ path: join(out, 'w-offline-dark.png') }); await P.emulateMedia({ colorScheme: 'light' });
+    await P.waitForTimeout(700); const row0 = await P.evaluate(s => document.querySelector(s + ' .fold')?.textContent.replace(/\s+/g, ' ') || '', sel(c1));
+    expect(!/Saving|Not saved/.test(row0), at('nor does the card itself say it is saving or not saved (' + JSON.stringify(row0) + ')'));
     await P.click('#send', { force: true }); await P.keyboard.press('Meta+Enter'); await P.keyboard.press('Control+Enter'); await P.waitForTimeout(800);
     expect(!posts() && (await state(P)).msg === OFF, at('held Send posts nothing, by tap or keys'));
     await pick(P, c2, 1);
     const b = await state(P);
     expect(b.msg === OFF && !b.states.length && b.kept.includes(c2.key), at('a pick made with no internet is kept on this device, and nothing else says it didn’t save (' + JSON.stringify([b.msg, b.states]) + ')'));
+    const row1 = await P.evaluate(s => document.querySelector(s + ' .fold')?.textContent.replace(/\s+/g, ' ') || '', sel(c2)); expect(/On this device/.test(row1) && !/Saving|Not saved/.test(row1), at('its card’s row says where it is, as the bar does (' + JSON.stringify(row1) + ')'));
     // Marks are never kept: the line says so.
     const mo = mc.options.find(o => o.type === 'image'); await openCard(P, mc); await P.click(`${tileSel(mc, mo)} [data-act="open"]`);
     await P.waitForFunction(() => { const i = document.querySelector('#viewer .frame img'); return !!i && i.complete && i.naturalWidth > 0; }, null, { timeout: 5000 }).catch(() => {});

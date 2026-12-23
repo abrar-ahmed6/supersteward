@@ -1546,6 +1546,7 @@ details.steps{margin:4px 0 0}
   .w-fold-l:has(> .w-cost){display:contents}
   .w-fold-l:has(> .w-cost) > .w-fold-x{grid-column:2/-1;grid-row:2;margin-top:2px}
   .w-fold-l > .w-cost ~ .w-fold-x > .w-sub{flex:1 0 100%;box-sizing:border-box;min-height:20px;padding-right:124px}
+  .w-fold-l > .w-cost ~ .w-fold-x > .w-sub > *{white-space:normal}
   .w-cost{grid-column:2/-1;grid-row:2;justify-self:end;margin-top:2px}
   .part-b{padding:0 12px 12px}
   .fold-p > summary{padding:8px 8px 8px 12px}
