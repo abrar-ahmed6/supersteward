@@ -3493,6 +3493,219 @@ async function check() {
     await openCost(p, serve, [costRound(1), costRound(2, { usageStart: 50, usageEnd: 50 })], 'lim4'); const z = await bar();
     expect(z && z.segs.join() === 'was 0 50' && z.key.join(' / ') === 'Before this round 50% / This round 0% / Left 50%', at('a round that used none says 0%, and draws nothing for it (' + JSON.stringify(z) + ')'));
   });
+  // ----- 0.11: a round's cost one part at a time, and figures that turn over when a live record changes them -----
+  const partRound = (i, tokens, usd, thinkingUsd, more) => costRound(i, { listUsd: Object.values(usd).reduce((a, b) => a + b, 0), spent: spent({ tokens, usd, thinkingUsd }), ...more });
+  const PART_ROUNDS = () => [costRound(1),
+    partRound(2, { read: 500000, write: 80000, input: 20000, output: 50000 }, { read: 1.2, write: 1.4, input: 0.2, output: 1.2 }, 0.4, { thinking: { tokens: 30000, output: 50000, agents: 3, missing: 0, calls: 0 } }),
+    partRound(3, { read: 900000, write: 40000, input: 20000, output: 40000 }, { read: 5.2, write: 3.2, input: 1.33, output: 3.42 }, 1.5, { current: true, answered: null, usageEnd: null, thinking: { tokens: 24000, output: 40000, agents: 3, missing: 0, calls: 0 } })];
+  await flow('z-parts', 'all', FRESH_SEED, async (p, at, serve) => {
+    const W = r => '.cost .rd[data-r="' + r + '"] .where', OUT = 'Output, $3.42, 26% of the price, 4% of the tokens';
+    const WHOLE = 'All parts, $13.15. Cache reads cost the most: 40% of the cost, from 90% of the tokens.';
+    // The panel's figure: the one line shown of those it holds, so its height never changes.
+    const readout = (q, r = 'r3') => q.evaluate(s => { const v = [...document.querySelectorAll(s + ' .wf > div')].filter(d => getComputedStyle(d).visibility === 'visible'); return v.length === 1 ? [...v[0].children].map(c => c.textContent).join('') : v.length + ' shown'; }, W(r));
+    const look = (q, r = 'r3') => q.evaluate(s => { const w = document.querySelector(s); return {
+      on: w.dataset.on || '', pressed: [...w.querySelectorAll('[aria-pressed=true]:is(.pk, .pk-row)')].map(b => b.dataset.p || b.closest('tr').dataset.p).join(),
+      bars: Object.fromEntries([...w.querySelectorAll('.pbar > span')].map(x => [x.parentElement.dataset.b + ':' + x.dataset.p, getComputedStyle(x).backgroundColor])),
+      rows: Object.fromEntries([...w.querySelectorAll('.t-parts tbody tr')].map(tr => [tr.dataset.p, getComputedStyle(tr.querySelector('td')).color + ' ' + getComputedStyle(tr, '::before').backgroundColor])),
+      key: Object.fromEntries([...w.querySelectorAll('.hues .pk')].map(b => [b.dataset.p, +getComputedStyle(b.querySelector('.sw')).opacity])) }; }, W(r));
+    const rounds = PART_ROUNDS();
+    await openCost(p, serve, rounds, 'parts');
+    const whole = await look(p);
+    expect(await readout(p) === WHOLE && !whole.on, at('whole, the panel’s figure is the round’s price and what cost the most (' + JSON.stringify(await readout(p)) + ')'));
+    // A tap on the key: that part's figure, and the same part standing out in the key, both bars and the table.
+    await p.tap(W('r3') + ' .hues .pk[data-p=output]'); await p.waitForTimeout(300);
+    const g = await look(p), said = await readout(p);
+    expect(said === OUT && g.on === 'output' && g.pressed.includes('output'), at('a tap on the key makes the panel’s figure that part (' + JSON.stringify([said, g.on, g.pressed]) + ')'));
+    expect(Object.entries(g.bars).every(([k, c]) => (k.endsWith(':output') ? c === whole.bars[k] : c !== whole.bars[k])), at('its piece of each bar stands out and the others step back (' + JSON.stringify(g.bars) + ')'));
+    expect(g.rows.output !== whole.rows.output && g.rows.read !== whole.rows.read && g.rows.read !== g.rows.output && g.rows.thinking === whole.rows.thinking, at('its row is lifted, the others quieten, and thinking, a part of it, stays as it was (' + JSON.stringify(g.rows) + ')'));
+    expect(g.key.output === 1 && g.key.read < 0.6 && g.key.write < 0.6, at('in the key the others’ colours step back (' + JSON.stringify(g.key) + ')'));
+    const contrast = () => p.evaluate(s => {
+      const cv = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      const px = c => { cv.clearRect(0, 0, 1, 1); cv.fillStyle = c; cv.fillRect(0, 0, 1, 1); const d = cv.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+      const over = (t, u) => u.slice(0, 3).map((v, i) => t[i] * t[3] + v * (1 - t[3]));
+      const lum = c => { const q = c.map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2]; };
+      // The picked row's fill is drawn behind it, not on it.
+      const ground = el => { const chain = []; for (let e = el; e; e = e.parentElement) { if (e.matches('tr[data-lit]')) chain.unshift(px(getComputedStyle(e, '::before').backgroundColor)); chain.unshift(px(getComputedStyle(e).backgroundColor)); } return chain.reduce((u, c) => over(c, u), [255, 255, 255]); };
+      const weak = [];
+      for (const el of document.querySelectorAll(s + ' :is(.wf > div p, .wf b, .hues .pk, .t-parts th b, .t-parts th small, .t-parts td .v, .wsw button)')) {
+        if (getComputedStyle(el).visibility !== 'visible' || !el.textContent.trim()) continue;
+        const under = ground(el), [x, y] = [lum(over(px(getComputedStyle(el).color), under)), lum(under)].sort((m, n) => n - m), r = (x + 0.05) / (y + 0.05);
+        if (r < 4.5) weak.push(el.textContent.slice(0, 14) + ' ' + r.toFixed(2));
+      }
+      return weak;
+    }, W('r3'));
+    for (const cs of ['light', 'dark']) {
+      await p.emulateMedia({ colorScheme: cs }); await p.waitForTimeout(300);
+      const weak = await contrast();
+      expect(!weak.length, at(cs + ': with a part picked, every word, stepped back or on the picked row, keeps 4.5:1 (' + JSON.stringify(weak.slice(0, 6)) + ')'));
+      await p.locator(W('r3')).screenshot({ path: join(out, 'z-parts-390-' + cs + '.png') });
+    }
+    await p.emulateMedia({ colorScheme: 'light' }); await p.waitForTimeout(200);
+    await p.tap(W('r3') + ' .hues .pk[data-p=output]'); await p.waitForTimeout(300);
+    const back = await look(p);
+    expect(await readout(p) === WHOLE && !back.on && !back.pressed && JSON.stringify(back.bars) === JSON.stringify(whole.bars) && JSON.stringify(back.rows) === JSON.stringify(whole.rows), at('a second tap returns to the whole (' + JSON.stringify(await readout(p)) + ')'));
+    await p.tap(W('r3') + ' .pbar[data-b=tokens] > [data-p=read]'); await p.waitForTimeout(200);
+    const bar = await readout(p);
+    await p.tap(W('r3') + ' .t-parts tr[data-p=write]', { position: { x: 250, y: 20 } }); await p.waitForTimeout(200);
+    const row = await readout(p);
+    await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+    expect(bar === 'Cache reads, $5.20, 40% of the price, 90% of the tokens' && row === 'Cache writes, $3.20, 24% of the price, 4% of the tokens' && await readout(p) === WHOLE,
+      at('a tap on a piece of a bar or on a table row picks that part, and Esc returns to the whole (' + JSON.stringify([bar, row, await readout(p)]) + ')'));
+    await p.tap(W('r3') + ' .t-parts tr[data-p=thinking]', { position: { x: 250, y: 16 } }); await p.waitForTimeout(200);
+    const th = await readout(p), tl = await look(p);
+    expect(th === 'Thinking, $1.50, 11% of the price, 2% of the tokens, counted in Output' && tl.bars['cost:output'] === whole.bars['cost:output'] && tl.bars['cost:read'] !== whole.bars['cost:read'], at('thinking says it is counted in output, whose piece of the bar holds it (' + JSON.stringify(th) + ')'));
+    await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+    // Touch targets: each key button and each row is 44 px for a thumb.
+    const small = await p.evaluate(s => [...document.querySelectorAll(s + ' :is(.hues .pk, .wsw button)')].filter(b => { b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; return [-21, 21].some(d => document.elementFromPoint(x, y + d)?.closest('button') !== b); }).map(b => b.textContent.trim())
+      .concat([...document.querySelectorAll(s + ' .t-parts tbody tr')].filter(tr => { tr.scrollIntoView({ block: 'center' }); const q = tr.getBoundingClientRect(), own = tr.querySelector('.pk-row'); return q.height < 43.5 || [-21, 21].some(d => document.elementFromPoint(q.left + 40, q.top + q.height / 2 + d) !== own); }).map(tr => tr.dataset.p + ' row')), W('r3'));
+    expect(!small.length, at('on touch, every part and round button takes a 44 px tap (' + JSON.stringify(small) + ')'));
+    // The round before, in the same panel: the part kept, nothing above or beside moving, one tap back.
+    const spots = () => p.evaluate(s => { const w = document.querySelector(s), y = e => Math.round(w.querySelector(e).getBoundingClientRect().top); return { sw: y('.wsw'), bars: y('.pbar[data-b=tokens]'), table: y('.t-parts'), at: Math.round(scrollY), hint: w.querySelector('.hint')?.textContent || '', buttons: [...w.querySelectorAll('.wsw button')].map(b => b.textContent.trim() + ':' + b.getAttribute('aria-pressed')).join() }; }, W('r3'));
+    await p.tap(W('r3') + ' .hues .pk[data-p=output]'); await p.locator(W('r3') + ' .wsw').scrollIntoViewIfNeeded(); await p.waitForTimeout(300);
+    const own = await spots();
+    expect(own.buttons === 'Round 2:false,Round 3:true', at('beside the figure, the round before and this one, this one shown (' + own.buttons + ')'));
+    await p.tap(W('r3') + ' .wsw button:first-child'); await p.waitForTimeout(400);
+    const was = await spots(), prior = await readout(p);
+    const cells = await p.evaluate(s => Object.fromEntries([...document.querySelectorAll(s + ' .t-parts tbody tr')].map(tr => [tr.dataset.p, tr.querySelector('[data-c=cost] .v').textContent])), W('r3'));
+    expect(prior === 'Round 2, Output, $1.20, 30% of the price, 8% of the tokens' && cells.output === '$1.20' && cells.read === '$1.20' && was.hint === '650k tokens' && was.buttons === 'Round 2:true,Round 3:false' && (await look(p)).on === 'output',
+      at('the round before shows in the same panel, said, with the part kept (' + JSON.stringify([prior, cells, was]) + ')'));
+    expect(was.sw === own.sw && was.bars === own.bars && was.table === own.table && was.at === own.at, at('its bars and figures change where they are; the page doesn’t move (' + JSON.stringify([own, was]) + ')'));
+    await p.locator(W('r3')).screenshot({ path: join(out, 'z-parts-before.png') });
+    // A newer record keeps the part and the round shown.
+    const later = PART_ROUNDS(); later[2] = partRound(3, { read: 900000, write: 40000, input: 20000, output: 40000 }, { read: 5.2, write: 3.2, input: 1.33, output: 3.6 }, 1.5, { current: true, answered: null, usageEnd: null, thinking: later[2].thinking });
+    await p.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, rounds: later, totals: { ...(PROGRESS.totals || {}), rounds: 3 }, weekly: null, budgets: {}, updated: new Date(Date.now() + 5000).toISOString(), seq: (PROGRESS.seq || 0) + 5000 }); await p.waitForTimeout(700);
+    expect(await readout(p) === 'Round 2, Output, $1.20, 30% of the price, 8% of the tokens', at('a newer record keeps the round shown and the part (' + JSON.stringify(await readout(p)) + ')'));
+    await p.tap(W('r3') + ' .wsw button:last-child'); await p.waitForTimeout(400);
+    expect(await readout(p) === 'Output, $3.60, 27% of the price, 4% of the tokens', at('one tap goes back, to the newest figures (' + JSON.stringify(await readout(p)) + ')'));
+    await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+    await p.tap('.cost .rd[data-r="r2"] > details > summary'); await p.waitForTimeout(500);
+    expect(await p.locator(W('r2') + ' .wsw').count() === 0 && await p.locator(W('r2') + ' .wf').count() === 1, at('a round whose round before has no parts recorded offers no other round'));
+    for (const w of [320, 390]) {
+      await p.setViewportSize({ width: w, height: 700 }); await p.tap(W('r3') + ' .hues .pk[data-p=write]'); await p.waitForTimeout(250);
+      expect(!(await sideways(p)) && /^Cache writes, \$3\.20/.test(await readout(p)), at(w + ' px: nothing goes sideways with a part picked'));
+      await p.locator(W('r3')).screenshot({ path: join(out, 'z-parts-' + w + '-picked.png') }); await p.keyboard.press('Escape');
+    }
+    await p.setViewportSize({ width: 390, height: 844 });
+    // With a mouse: pointing shows a part, leaving returns; a click keeps it, a second one returns though still pointed at.
+    await desk(at, async d => {
+      await openCost(d, serve, PART_ROUNDS(), 'parts-m');
+      const seg = W('r3') + ' .pbar[data-b=cost] > [data-p=output]';
+      await d.hover(seg); await d.waitForTimeout(250); const over = await readout(d);
+      await d.mouse.move(2, 2); await d.waitForTimeout(250); const left = await readout(d);
+      await d.hover(W('r3') + ' .t-parts tr[data-p=read] td[data-c=tokens]'); await d.waitForTimeout(200); const onRow = await readout(d);
+      await d.hover(W('r3') + ' .hues .pk[data-p=write]'); await d.waitForTimeout(200); const onKey = await readout(d);
+      expect(over === OUT && left === WHOLE && /^Cache reads, /.test(onRow) && /^Cache writes, /.test(onKey), at('pointing at a part anywhere shows it, and leaving returns to the whole (' + JSON.stringify([over, left, onRow, onKey]) + ')'));
+      await d.click(seg); await d.mouse.move(2, 2); await d.waitForTimeout(250); const kept = await readout(d);
+      await d.hover(W('r3') + ' .t-parts tr[data-p=read] td[data-c=tokens]'); await d.waitForTimeout(200); const peek = await readout(d);
+      await d.mouse.move(2, 2); await d.waitForTimeout(200); const again = await readout(d);
+      await d.click(seg); await d.waitForTimeout(250); const off = await readout(d);
+      await d.mouse.move((await d.locator(seg).boundingBox()).x + 3, (await d.locator(seg).boundingBox()).y + 4); await d.waitForTimeout(200); const still = await readout(d);
+      expect(kept === OUT && /^Cache reads/.test(peek) && again === OUT && off === WHOLE && still === WHOLE, at('a click keeps a part, pointing at another shows it for as long, and a second click returns (' + JSON.stringify([kept, peek, again, off, still]) + ')'));
+      await d.locator(W('r3')).screenshot({ path: join(out, 'z-parts-1100.png') });
+      // The keyboard: every part, at its key and its row, heard with its figures.
+      await d.locator(W('r3') + ' > details > summary').focus();
+      const seen = [], tabTo = async want => { for (let i = 0; i < 25; i++) { await d.keyboard.press('Tab'); const a = await d.evaluate(() => { const e = document.activeElement; return { at: e.matches('.pk') ? 'key:' + e.dataset.p : e.matches('.pk-row') ? 'row:' + e.closest('tr').dataset.p : '', name: e.getAttribute('aria-label') || '' }; }); if (a.at) seen.push(a); if (a.at === want) return a; } return null; };
+      const k = await tabTo('key:read'), sh = await readout(d);
+      expect(!!k && k.name === 'Cache reads, $5.20, 40% of the price, 90% of the tokens' && sh === k.name, at('a part reached by the keyboard shows, and is named with its figures (' + JSON.stringify([k, sh]) + ')'));
+      await tabTo('key:thinking'); await d.keyboard.press('Tab'); await d.waitForTimeout(150); const gone = await readout(d);
+      const r = await tabTo('row:output'), rowSays = await readout(d);
+      expect(['read', 'write', 'input', 'output', 'thinking'].every(k => seen.some(x => x.at === 'key:' + k)) && !!r && r.name === OUT && rowSays === OUT, at('every part is reached at its key, and at its row too (' + JSON.stringify([seen.map(x => x.at), gone, rowSays]) + ')'));
+      await d.keyboard.press('Enter'); await d.keyboard.press('Tab'); await d.keyboard.press('Tab'); await d.waitForTimeout(150);
+      const held = await readout(d), pressed = await d.locator(W('r3') + ' [aria-pressed=true].pk-row').count();
+      await d.keyboard.press('Escape'); await d.waitForTimeout(150);
+      expect(held === OUT && pressed === 1 && await readout(d) === WHOLE && !(await d.locator(W('r3') + ' [aria-pressed=true]:is(.pk, .pk-row)').count()), at('Enter keeps a part as the keyboard moves on, and Esc returns (' + JSON.stringify([held, pressed, await readout(d)]) + ')'));
+      await d.mouse.move(2, 2); await d.locator(W('r3') + ' .wsw button[data-before]').focus(); await d.keyboard.press('Enter'); await d.waitForTimeout(300);
+      const turned = await d.evaluate(() => [document.activeElement.matches('.wsw button[data-before][aria-pressed=true]'), document.querySelector('#say').textContent]);
+      expect(turned[0] && /^Round 2, All parts, \$4\.00/.test(turned[1]) && /^Round 2, All parts, /.test(await readout(d)), at('the keyboard shows the round before, keeps its place and hears it once (' + JSON.stringify(turned) + ')'));
+      await d.setViewportSize({ width: 800, height: 900 }); await d.waitForTimeout(300);
+      expect(await d.locator(W('r3') + ' .part-b').evaluate(e => e.style.minHeight) === '', at('a resized window drops the height held for another width'));
+    });
+    // Without a price by part, or read only in part: it says so, never a made-up figure.
+    const bare = PART_ROUNDS(); bare[2] = { ...bare[2], partial: 1 };
+    await openCost(p, serve, bare, 'parts-partial'); await p.tap(W('r3') + ' .hues .pk[data-p=output]'); await p.waitForTimeout(200);
+    const least = await readout(p);
+    bare[2] = { ...PART_ROUNDS()[2], listUsd: null, spent: spent({ tokens: { read: 900000, write: 40000, input: 20000, output: 40000 }, usd: null, thinkingUsd: null }) };
+    await openCost(p, serve, bare, 'parts-nousd'); await p.tap(W('r3') + ' .hues .pk[data-p=output]'); await p.waitForTimeout(200);
+    const nousd = await readout(p);
+    expect(/^Output, at least \$3\.42, /.test(least) && nousd === 'Output, 40k tokens, price not recorded, 4% of the tokens', at('a figure read in part says at least; a price not recorded says so (' + JSON.stringify([least, nousd]) + ')'));
+  });
+  const ago = d => new Date(Date.now() - d * 864e5).toISOString();
+  const rollRec = (o, seq) => {
+    const started = ago(1), R = costRound(2, { current: true, answered: null, usageStart: 40, usageEnd: null, started, published: new Date(Date.parse(started) + (o.prep || 60) * 60e3).toISOString(),
+      listUsd: o.usd ?? 10, tokens: o.tokens ?? 900000, tasks: { list: [{ id: 'rt', usd: o.cost ?? 1.2, tokens: 40000 }] } });
+    const work = [{ id: 'rt', title: 'A finished task', status: 'done', round: 'r2', ended: ago(0.5), updated: ago(0.5), who: { kind: 'main', name: 'main' } },
+      { id: 'rf', title: 'Films', status: 'working', updated: ago(0.1), who: { kind: 'main', name: 'main' }, progress: { done: o.done ?? 3, total: 5, of: 'films' } },
+      ...(o.more ? [{ id: 'rm', title: 'One more', status: 'working', updated: ago(0.1), who: { kind: 'main', name: 'main' } }] : [])];
+    return { ...PROGRESS, rounds: [costRound(1), R], work, totals: { work: work.length, rounds: 2 }, weekly: { percent: o.week ?? 46, at: ago(0.1), resetsAt: ago(-3) }, budgets: {}, updated: new Date(Date.now() + seq).toISOString(), seq: (PROGRESS.seq || 0) + seq };
+  };
+  await flow('z-roll', 'all', { ...FRESH_SEED, progress: { now: rollRec({}, 1000) } }, async (p, at, serve) => {
+    // Every turning digit added anywhere, from the page's first moment.
+    const spy = () => { window.__rl = []; new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.nodeType === 1 && n.classList.contains('rl')) window.__rl.push(n.closest('[data-fig]')?.dataset.fig || '?'); }))).observe(document, { subtree: true, childList: true }); };
+    // Writes a record and looks 80 ms on, while its digits turn.
+    const turn = (q, rec) => q.evaluate(async rec => {
+      window.__rl = []; window.__write('progress', 'now', rec); await new Promise(r => setTimeout(r, 80));
+      return Object.fromEntries([...document.querySelectorAll('[data-fig]')].filter(e => e.querySelector('.rl') && e.checkVisibility({ visibilityProperty: true })).map(e => { const d = [...e.querySelectorAll('.rl-d')];
+        return [e.dataset.fig, { text: e.textContent.replace(/\s+/g, ' '), in: d.map(x => x.textContent).join(''), out: d.map(x => x.dataset.o).join(''), dir: [...new Set(d.map(x => x.dataset.dir))].join(), still: !d.some(x => /\D/.test(x.textContent)), alt: getComputedStyle(d[0], '::before').content }]; }));
+    }, rec);
+    const texts = q => q.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-fig]')].filter(e => e.checkVisibility({ visibilityProperty: true })).map(e => [e.dataset.fig, e.textContent.replace(/\s+/g, ' ')])));
+    const left = q => q.evaluate(() => [document.querySelectorAll('.rl').length, window.__rl.length]);
+    await desk(at, async d => {
+      await d.addInitScript(spy); await d.setViewportSize({ width: 1100, height: 2600 });
+      serve({ ...DATA, progress: rollRec({ usd: 8, week: 30, tokens: 700000, done: 2 }, 0) });
+      await d.goto(base + '/?roll=1#work'); await d.waitForTimeout(1500);
+      const first = await texts(d);
+      expect(first.week === '46%' && first['tile:r2:list'] === '$10.00' && (await left(d)).join() === '0,0', at('the newer record a page finds as it opens shows at once, turning nothing (' + JSON.stringify([first, await left(d)]) + ')'));
+      const g = await turn(d, rollRec({ usd: 12, tokens: 850000, week: 52, cost: 1.45, done: 4, prep: 75, more: true }, 2000));
+      const want = { week: ['52%', '52', '46', 'up'], 'tile:r2:list': ['$12.00', '2', '0', 'up'], 'tile:r2:tokens': ['850k', '85', '90', 'down'], 'tile:r2:prep': ['1h 15m', '15', '', 'up'], 'cost:r2:rt': ['Cost $1.45', '45', '20', 'up'], 'prog:rf:done': ['4', '4', '3', 'up'], 'n-work': ['2', '2', '1', 'up'] };
+      const off = Object.entries(want).filter(([k, [text, i, o, dir]]) => !g[k] || g[k].text !== text || g[k].in !== i || g[k].out !== o || g[k].dir !== dir || !g[k].still);
+      expect(!off.length, at('a live change turns only the digits that changed, up for more and down for less, units still, the text final from the first frame (' + JSON.stringify(off.map(([k]) => [k, g[k] || 'not turned'])) + ')'));
+      expect(Object.values(g).every(x => / \/ ""$/.test(x.alt)), at('the old digit is drawn, never heard (' + JSON.stringify(Object.values(g).map(x => x.alt)) + ')'));
+      await d.waitForTimeout(700);
+      const done = await texts(d);
+      expect((await d.locator('.rl').count()) === 0 && done.week === '52%' && done['tile:r2:list'] === '$12.00', at('the turn ends and leaves plain text (' + JSON.stringify([done.week, done['tile:r2:list']]) + ')'));
+      // Nothing changed, a tab switched: nothing turns.
+      const same = await turn(d, rollRec({ usd: 12, tokens: 850000, week: 52, cost: 1.45, done: 4, prep: 75, more: true }, 3000));
+      await d.evaluate(() => { location.hash = '#review'; }); await d.waitForTimeout(500); await d.evaluate(() => { location.hash = '#work'; }); await d.waitForTimeout(500);
+      expect(!Object.keys(same).length && (await left(d)).join() === '0,0', at('a redraw that changes nothing and a tab switch turn nothing (' + JSON.stringify([Object.keys(same), await left(d)]) + ')'));
+      // A look at it half turned (the digits paused), in both looks.
+      for (const cs of ['light', 'dark']) {
+        await d.emulateMedia({ colorScheme: cs }); await turn(d, rollRec(cs === 'light' ? { usd: 17.52, week: 67, cost: 3.9 } : { usd: 12, tokens: 850000, week: 52, cost: 1.45, done: 4, prep: 75, more: true }, cs === 'light' ? 3200 : 3400));
+        await d.evaluate(() => document.getAnimations().filter(a => /^roll/.test(a.animationName)).forEach(a => { a.pause(); a.currentTime = 90; }));
+        await d.screenshot({ path: join(out, 'z-roll-' + cs + '.png'), clip: { x: 0, y: 0, width: 1100, height: 1150 } }); await d.waitForTimeout(700);
+      }
+      await d.emulateMedia({ colorScheme: 'light' });
+      // Width held: nothing beside a figure moves as it turns or after.
+      await turn(d, rollRec({ week: 12 }, 4000)); await d.waitForTimeout(700);
+      const wide = () => d.evaluate(() => [...document.querySelectorAll('#summary li')].map(l => Math.round(l.getBoundingClientRect().left) + '+' + Math.round(l.getBoundingClientRect().width)).join());
+      const w0 = await wide(); await turn(d, rollRec({ week: 9 }, 5000)); const w1 = await wide(); await d.waitForTimeout(700); const w2 = await wide();
+      expect(w0 === w1 && w1 === w2 && (await texts(d)).week === '9%', at('a figure that loses a digit keeps its width: nothing beside it moves (' + JSON.stringify([w0, w1, w2]) + ')'));
+      // Two changes close together go to the last one.
+      await turn(d, rollRec({ week: 20, usd: 13 }, 6000)); const q = await turn(d, rollRec({ week: 31, usd: 14 }, 7000));
+      await d.waitForTimeout(700); const last = await texts(d);
+      expect(q.week && q.week.in === '31' && q.week.out === '20' && last.week === '31%' && last['tile:r2:list'] === '$14.00' && (await d.locator('.rl').count()) === 0, at('quick changes go to the last value without queueing (' + JSON.stringify([q.week, last.week]) + ')'));
+      // The review count, from an answer saved on another device; the reviewer's own tap turns nothing.
+      await d.evaluate(() => { location.hash = '#review'; }); await d.waitForTimeout(400);
+      const need = () => d.locator('#n-review').textContent();
+      const open = cards.filter(c => c.mode === 'one' && c.options.length && !c.choices.length && !c.approval);
+      if (open.length >= 2) {
+        const n0 = +(await need()); await d.evaluate(() => { window.__rl = []; }); await pickIn(d, open[0], open[0].options[0]); await d.waitForTimeout(1500);
+        const tapped = [+(await need()), await left(d)];
+        await d.evaluate(([k, id, card, opt]) => { window.__rl = []; window.__write('answers', k, { round: id, card, picks: [opt], note: '', notes: {}, updatedAt: Date.now(), rev: 1, writes: { elsewhere: 1 } }); document.dispatchEvent(new Event('visibilitychange')); }, [open[1].key, DATA.round.id, open[1].id, open[1].options[0].id]);
+        await d.waitForTimeout(80);
+        const roll = await d.evaluate(() => ({ t: document.querySelector('#n-review').textContent, out: [...document.querySelectorAll('#n-review .rl-d')].map(x => x.dataset.o).join(), dir: document.querySelector('#n-review .rl-d')?.dataset.dir || '' }));
+        expect(tapped[0] === n0 - 1 && tapped[1].join() === '0,0' && roll.t === String(n0 - 2) && roll.out === String(n0 - 1) && roll.dir === 'down', at('a count changed elsewhere turns; one the reviewer tapped does not (' + JSON.stringify([n0, tapped, roll]) + ')'));
+      } else skipped.add('two one-pick cards for the review count');
+      // Off screen: nothing turns where nobody is looking.
+      await d.setViewportSize({ width: 1100, height: 420 }); await d.evaluate(() => { location.hash = '#work'; scrollTo(0, 0); }); await d.waitForTimeout(500);
+      const below = await d.evaluate(() => { const t = document.querySelector('[data-fig="tile:r2:list"]'); return !!t && t.getBoundingClientRect().top > innerHeight; });
+      const far = await turn(d, rollRec({ week: 33, usd: 15 }, 8000));
+      expect(below && !!far.week && !far['tile:r2:list'] && (await d.evaluate(() => document.querySelector('[data-fig="tile:r2:list"]').textContent)) === '$15.00', at('a figure off screen changes without turning (' + JSON.stringify([below, Object.keys(far)]) + ')'));
+      // Reduce Motion: at once.
+      await d.emulateMedia({ reducedMotion: 'reduce' }); await d.waitForTimeout(200);
+      const still = await turn(d, rollRec({ week: 77, usd: 16 }, 9000));
+      expect(!Object.keys(still).length && (await left(d)).join() === '0,0' && (await texts(d)).week === '77%', at('with Reduce Motion a change shows at once (' + JSON.stringify([Object.keys(still), (await texts(d)).week]) + ')'));
+    });
+  });
   // ----- 0.6 round 2: flows on the db and comments this check's server holds -----
   // They outlive reloads and are apart from each device's storage (?bare=1 takes that away); every device and tab of a
   // flow shares them; thread ids only go up; each post is logged with the send records the db held as it posted. A
