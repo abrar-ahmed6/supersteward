@@ -1487,7 +1487,8 @@ def stretches(x, key, since):
 def round_spans(r, items, current, now):
     """What a round's time is told from, for round_time and round_lanes alike, in whole minutes of the clock: its start,
     where its own time ends, its answers (None before them), and each piece with its stretches worked on and being checked,
-    cut to that time, and whether any of them went on past the publishing. None where the record can't say (round_time)."""
+    cut to that time, and whether any of them began before it (early) or went on past the publishing (past). None where the
+    record can't say (round_time)."""
     start, published, answered = (parse_time(r.get(k)) for k in ('started', 'published', 'answered'))
     end = published or (now if current and not answered else None)
     if not start or not end or r.get('startedFrom') == 'answers' or not (answered or current):
@@ -1497,10 +1498,11 @@ def round_spans(r, items, current, now):
     if z < a or (over is not None and over < z):
         return None
     clip = lambda spans: [(max(minute(s), a), min(minute(e) if e else z, z)) for s, e in spans]
+    early = lambda spans: any(minute(s) < a and (e is None or minute(e) > a) for s, e in spans)
     past = lambda spans: bool(published) and any((e is None or minute(e) > z) and (over is None or minute(s) < over) for s, e in spans)
     pieces = [(x, stretches(x, 'worked', x.get('resumed') or (None if isinstance(x.get('worked'), list) else x.get('started'))),
                stretches(x, 'checking', x.get('checkingSince'))) for x in items if isinstance(x, dict)]
-    return a, z, over, [(x, clip(w), clip(c), past(w + c)) for x, w, c in pieces]
+    return a, z, over, [(x, clip(w), clip(c), early(w + c), past(w + c)) for x, w, c in pieces]
 
 
 def within(spans, t):
@@ -1519,12 +1521,12 @@ def round_time(r, items, current, now):
     if not told:
         return None
     a, z, over, pieces = told
-    cuts = sorted({a, z} | {t for _, w, c, _ in pieces for s, e in w + c if s < e for t in (s, e)})
+    cuts = sorted({a, z} | {t for _, w, c, *_ in pieces for s, e in w + c if s < e for t in (s, e)})
     got = {'working': 0, 'checking': 0}
     for s, e in zip(cuts, cuts[1:]):
-        if any(within(w, s) and not within(c, s) for _, w, c, _ in pieces):
+        if any(within(w, s) and not within(c, s) for _, w, c, *_ in pieces):
             got['working'] += e - s
-        elif any(within(c, s) for _, _, c, _ in pieces):
+        elif any(within(c, s) for _, _, c, *_ in pieces):
             got['checking'] += e - s
     if not sum(got.values()):
         return None
@@ -1536,14 +1538,15 @@ def round_lanes(r, items, current, now, shown=None):
     start, working where it was worked on and checking where only its checks ran. In the order they began, a helper right
     after its parent. A task the page no longer lists (not in shown) is counted (more), not drawn, and so is one open in
     that time whose own times were never kept (untold). after says that work went on once the page was published, of a lane
-    and of the round: none of it is drawn, as the strip counts that time as the reviewer's. None with fewer than two to
-    draw: the strip says that already."""
+    and of the round: none of it is drawn, as the strip counts that time as the reviewer's. before says of a lane that its
+    first stretch began earlier than the round, whose start it is cut to. None with fewer than two to draw: the strip says
+    that already."""
     told = round_spans(r, items, current, now)
     if not told:
         return None
     a, z, _, pieces = told
     lanes, more, untold = {}, 0, 0
-    for x, w, c, after in pieces:
+    for x, w, c, before, after in pieces:
         # Finished, or waiting, with no stretch to say when it ran: before they were kept, or logged once it was done.
         if not (w or c) and (x.get('status') == 'done' or not isinstance(x.get('worked'), list)):
             on, off = parse_time(x.get('started')), parse_time(x.get('ended')) if x.get('status') in ('done', 'dropped') else None
@@ -1561,13 +1564,13 @@ def round_lanes(r, items, current, now, shown=None):
         if shown is not None and x.get('id') not in shown:
             more += 1
         else:
-            lanes[x.get('id')] = (min(v[0][0] for v in ran.values() if v), x.get('parent'), {'id': x.get('id'), **{k: v for k, v in ran.items() if v}, **({'after': True} if after else {})})
+            lanes[x.get('id')] = (min(v[0][0] for v in ran.values() if v), x.get('parent'), {'id': x.get('id'), **{k: v for k, v in ran.items() if v}, **({'before': True} if before else {}), **({'after': True} if after else {})})
     if len(lanes) < 2:
         return None
     # A helper goes by its parent's start, then its own; one whose parent has no lane here stands by itself.
     under = lambda i: lanes[i][1] if lanes[i][1] in lanes and lanes[i][1] != i else i
     order = sorted(lanes, key=lambda i: (lanes[under(i)][0], list(lanes).index(under(i)), under(i) != i, lanes[i][0]))
-    return {'list': [lanes[i][2] for i in order], 'more': more, 'untold': untold, 'after': any(p[3] for p in pieces)}
+    return {'list': [lanes[i][2] for i in order], 'more': more, 'untold': untold, 'after': any(p[-1] for p in pieces)}
 
 
 def round_tasks(r, items, shown=None):

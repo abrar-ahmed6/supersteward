@@ -5393,6 +5393,15 @@ class Costs(Folder):
         self.assertEqual(after(on, current=True, answered=None), (True, [False, False, True]), 'still going at the last update')
         self.assertEqual(after(on, current=True, answered=None, published=None, now='2026-12-18T10:50Z'), (False, [False, False, False]), 'nothing published, nothing after it')
 
+    def test_lanes_say_when_work_began_before_the_round_as_that_part_is_not_drawn(self):
+        """A task carried over from the round before is drawn from this one's start: its lane says there was more."""
+        r = {'published': '2026-12-18T11:00Z', 'answered': '2026-12-18T14:00Z'}
+        before = lambda *items, **more: [(x['id'], x['working'], x.get('before', False)) for x in self.told_lanes(*items, **{**r, **more})['list']]
+        self.assertEqual(before({'worked': [('08:00', '10:20')]}, {'worked': [('10:30', '11:00')]}), [('t0', [[0, 20]], True), ('t1', [[30, 60]], False)])
+        self.assertEqual(before({'worked': [('10:00', '10:20')]}, {'worked': [('08:00', '09:00'), ('10:30', '11:00')]}), [('t0', [[0, 20]], False), ('t1', [[30, 60]], False)],
+                         'begun with the round to the minute, or worked on and left before it: nothing drawn is cut')
+        self.assertEqual(before({'worked': [('10:00', '10:20')]}, {'status': 'working', 'started': '09:10'}, current=True, answered=None), [('t0', [[0, 20]], False), ('t1', [[0, 60]], True)], 'still going')
+
     def test_lanes_count_a_task_whose_times_were_never_kept(self):
         """One finished before stretches were kept was open in the round with no lane to show for it, so what ran side by
         side isn't known."""
