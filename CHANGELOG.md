@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.1 (23 Dec 2026)
+
+- **Who did it is compact again.** Each agent's share of the round's cost is a small bar and its figure under the price, in room the row already had, instead of a bar as wide as the page on a line of its own.
+- In Safari, the bars in Where it went could keep their Dark colours after a switch to Light. They follow at once now.
+- **Supersteward has an icon**: a stack of rounds, the top one ticked.
+
 ## 0.10.0 (23 Dec 2026)
 
 - **New icons.** Every icon is now [Phosphor](https://phosphoricons.com)'s, solid beside a name and bold where it acts, and none sits in a box of its own.

@@ -1,3 +1,5 @@
+<img src=".claude-plugin/icon.png" width="80" alt="">
+
 # Supersteward
 
 **One page between you and your AI agents.** A steward runs a house for its owner: keeps the work going, keeps the books, and brings the owner only the decisions that are theirs to make. Supersteward does that for you and your AI agents. They bring you decisions to make, show you what they're working on, and tell you what it's costing, all on one page that works on your phone and looks at home in Claude.
