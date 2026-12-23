@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **The README is short and shows a round on film**, with a picture each of Review, Work, and Rounds and cost. Everything it said in full is now [the guide](docs/guide.md), and it says how to keep the plugin up to date.
+
 ## 0.7.3 (23 Dec 2026)
 
 - **Work has two views behind one control: Tasks, and Rounds and cost.** Tasks comes first. The rounds start with what they come to at list price, and for how many of them.
