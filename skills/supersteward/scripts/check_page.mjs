@@ -4811,6 +4811,22 @@ async function check() {
     await p.evaluate(() => { const e = document.querySelector('.rd[data-r="r2"] .rd-b'); scrollBy(0, e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2 - innerHeight / 2); }); await p.waitForTimeout(200); await p.reload(); await p.waitForTimeout(1500);
     const again = await p.evaluate(() => { const r = document.querySelector('.rds-old').getBoundingClientRect(); return { fold: Math.round(r.top), foot: Math.round(r.bottom), H: innerHeight }; });
     expect(again.fold < again.H && again.foot > 0, at('loaded again while reading an earlier round, the page opens at the earlier rounds (' + JSON.stringify(again) + ')'));
+    // Loaded again once a newer round is out, as the page itself offers: the round being read stays open, at the same place.
+    const out8 = (n = 8) => serve({ ...DATA, progress: { ...PROGRESS, updated: new Date().toISOString(), rounds: rounds(n), weekly: null, budgets: {}, ...more(work), seq: (PROGRESS.seq || 0) + 9e6 } });
+    const opened = () => p.evaluate(() => [...document.querySelectorAll('.cost .rd:has(> .rdo[open])')].map(e => e.dataset.r).join()), into = r => p.evaluate(r => { const e = document.querySelector('.rd[data-r="' + r + '"] > .rdo > .rd-b').children[1]; scrollBy(0, e.getBoundingClientRect().top - document.querySelector('.nav').getBoundingClientRect().bottom - 30); return Math.round(e.getBoundingClientRect().top); }, r);
+    const at1 = r => p.evaluate(r => Math.round(document.querySelector('.rd[data-r="' + r + '"] > .rdo > .rd-b').children[1].getBoundingClientRect().top), r);
+    await show(work); const m0 = await into('r7'); await p.waitForTimeout(150); out8(); await p.reload(); await p.waitForTimeout(1500); const m1 = [await opened(), await at1('r7')];
+    expect(m1[0] === 'r8,r7' && Math.abs(m1[1] - m0) <= 2, at('loaded again with a newer round out, the round being read is still open and where it was (' + JSON.stringify([m0, m1]) + ')'));
+    // One only held open because it was on the screen folds at the next load, as ever: rounds never pile up open. So does one opened by hand and left.
+    await show(work); await into('r7'); await p.waitForTimeout(150); await p.evaluate(r => window.__write('progress', 'now', r), { ...PROGRESS, rounds: rounds(7), ...more(work), weekly: null, budgets: {}, updated: new Date().toISOString(), seq: (PROGRESS.seq || 0) + 1e6 }); await p.waitForTimeout(700);
+    await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(150); out8(); await p.reload(); await p.waitForTimeout(1200); const m2 = await opened();
+    await p.locator('.rd[data-r="r6"] > .rdo > summary').click(); await p.waitForTimeout(300); await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(100); await p.reload(); await p.waitForTimeout(1200); const m3 = await opened();
+    expect(m2 === 'r8' && m3 === 'r8', at('from the top, only the newest round is open after a load, one opened by hand included (' + JSON.stringify([m2, m3]) + ')'));
+    // What was kept can't be read: the page draws as if nothing was.
+    for (const bad of ['[null]', '[["round",[null,3]]]', '[["round",7]]', '[["work",[null]]]', '{']) {
+      await p.evaluate(b => addEventListener('pagehide', () => sessionStorage.setItem('supersteward.places', b)), bad); await p.reload(); await p.waitForTimeout(700);
+      expect(await p.evaluate(() => document.querySelectorAll('#view-work .w').length > 3), at('a kept place that can’t be read leaves the page whole (' + bad + ')'));
+    }
     // A newer round pushes the one being read among the earlier ones: it stays in sight, though that line was closed by hand before.
     await show(work); await p.locator('.rds-old > summary').click(); await p.waitForTimeout(250); await p.locator('.rds-old > summary').click(); await p.waitForTimeout(250); await p.locator('.rd[data-r="r5"] > .rdo > summary').click(); await p.waitForTimeout(300);
     const live = (n, i) => p.evaluate(r => window.__write('progress', 'now', r), { ...PROGRESS, rounds: rounds(n), ...more(work), weekly: null, budgets: {}, updated: new Date(Date.now() + i * 1000).toISOString(), seq: (PROGRESS.seq || 0) + 1e6 + i });
@@ -6269,6 +6285,10 @@ async function check() {
     await p.evaluate(() => { window.__watchHangs = false; window.__cachedReads = true; }); await press(); await run(1000); const g0 = await look();
     await p.evaluate(() => { window.__cachedReads = false; }); await write(rec(4000)); await run(1000); const g1 = await look(), foc = await p.evaluate(() => !!document.activeElement && document.activeElement.classList.contains('upd'));
     expect(/stopped/.test(g0.line) && /^Live, updated/.test(g1.line) && foc, at('a copy kept on this device is not the line coming back; the line itself is, and the focus goes to it (' + JSON.stringify([g0.line, g1.line, foc]) + ')'));
+    // Nor does it wait for ever on one: when the db holds the same record and says no more, it is asked, and the line is back.
+    await start(); await drop(true); await run(5000); await p.evaluate(() => { window.__watchFails = false; window.__cachedReads = true; }); await run(12e3); const i0 = await look();
+    await p.evaluate(() => { window.__cachedReads = false; }); await run(70e3); const i1 = await look();
+    expect(i0.line.startsWith(STOPPED) && /^Live, updated/.test(i1.line) && i1.on === 1 && i1.tries === i0.tries, at('a try answered only by this device’s copy asks the db, and says so once it answers (' + JSON.stringify([i0.line, i1.line, i1.on, i1.tries - i0.tries]) + ')'));
     // What trying can't mend is said at once, as before, and left to the reader.
     for (const code of ['not_granted', 'revoked', 'capability_disabled']) {
       await start(); await drop(true, code); const h0 = await look(); await run(400); const h1 = await look(); await show(false); await show(true); await run(300e3); const h2 = await look();

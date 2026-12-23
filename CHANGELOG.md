@@ -2,7 +2,7 @@
 
 ## 0.13.0 (24 Dec 2026)
 
-- **Each tab remembers your place**: go from Review to Work and back, or a step Back or Forward, and what you were reading is where you left it, whatever changed above it. After a reload too, with the rounds open as you left them.
+- **Each tab remembers your place**: go from Review to Work and back, or a step Back or Forward, and what you were reading is where you left it, whatever changed above it. After a reload too, with the round you were reading still open.
 - **A live update never moves what you are reading**: whatever arrives, grows, closes or changes state on Work, the words at the top of your screen stay where they are, and nothing changes under your finger.
 - **Back closes a full-screen picture** and leaves you where you were, instead of changing the tab under it.
 - **Flipping between options in full screen keeps the zoom and the spot**, or a film's moment, speed, and playing or paused.

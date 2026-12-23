@@ -4580,6 +4580,14 @@ class Costs(Folder):
         self.assertEqual((got['sentBack'], got['picked'], {k: m['src'] for k, m in got['options'].items()}), (False, True, {'b': 'media/list-2.png'}))
         saved('r3', '2026-12-14T09:00+00:00', two, {'kind': 'answer', 'picked': [{'id': 'b', 'label': 'B'}], 'optionNotes': {'a': {'label': 'A', 'note': 'Too red.'}}}, choices=[])
         self.assertIsNone(was(*now), 'a note on another option asks nothing of the one picked')
+        # Drawing on the one picked asks as a note does; drawn on another picture, or on none, it doesn't.
+        drew = lambda k, src: {'kind': 'answer', 'picked': [{'id': 'b', 'label': 'B'}], 'markup': {k: {'label': k, 'src': src, 'strokes': [[1, 2, 3, 4]]}}}
+        saved('r3', '2026-12-14T09:00+00:00', two, drew('b', v2['src']), choices=[])
+        got = was(*now)
+        self.assertEqual((got['picked'], {k: m.get('marks') for k, m in got['options'].items()}), (True, {'b': [[1, 2, 3, 4]]}))
+        for k, src in (('a', v1['src']), ('b', v1['src'])):
+            saved('r3', '2026-12-14T09:00+00:00', two, drew(k, src), choices=[])
+            self.assertIsNone(was(*now), (k, src))
         # Answered in the card's own words, about the picture: neither sent back nor picked, for the words may be No.
         own = [{'id': 'y', 'label': 'Yes, use it'}, {'id': 'n', 'label': 'No, not this'}]
         saved('r3', '2026-12-14T09:00+00:00', [v2], {'kind': 'answer', 'picked': [own[1]], 'note': 'Too loud.'}, choices=own)
@@ -4587,6 +4595,8 @@ class Costs(Folder):
         self.assertEqual((got['sentBack'], got['picked'], list(got['options'])), (False, False, ['shot']))
         saved('r3', '2026-12-14T09:00+00:00', [v2], {**yes, 'note': 'Tighter next time.'})
         self.assertEqual((was(v3)['sentBack'], was(v3)['picked']), (False, False), 'approved with a note: not a pick of a picture either')
+        saved('r3', '2026-12-14T09:00+00:00', [v2], {**yes, 'markup': {'shot': {'label': 'The list', 'src': v2['src'], 'strokes': [[1, 2, 3, 4]]}}})
+        self.assertEqual(was(v3)['options']['shot'].get('marks'), [[1, 2, 3, 4]], 'nor approved with a drawing')
         # The file changed or gone since: nothing, rather than a picture they never saw.
         saved('r3', '2026-12-14T09:00+00:00', [v2], no)
         shutil.copy(os.path.join(self.dir, 'media', 'list-1.png'), os.path.join(self.dir, 'media', 'list-2.png'))

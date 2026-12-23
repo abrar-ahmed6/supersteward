@@ -1630,7 +1630,7 @@ def marks_sent(a, o):
 
 def sent_back(d, rnd, costs, cfg, room):
     """What the reviewer last judged on each card of this round, when that answer asked for something: Needs changes, or a
-    pick with a note. {card: {'round': its title, 'sentBack': Needs changes, 'picked': a picture itself was picked,
+    pick with a note or a drawing on it. {card: {'round': its title, 'sentBack': Needs changes, 'picked': a picture itself was picked,
     'options': {the option now: the picture or film then, with the marks sent on it}}}, for the switch under a card's picture. The newest answer alone decides (Decide later, a note alone and one taken
     back say nothing): a card approved since, or whose file is gone or changed, shows as any other. It belongs to no answer
     and to no card's signature. room: how many files the artifact has left for them."""
@@ -1643,12 +1643,14 @@ def sent_back(d, rnd, costs, cfg, room):
                 continue
             now, a = asks.pop(row['id']), data['answers'][row['id']]
             notes, saved = a.get('optionNotes') if isinstance(a.get('optionNotes'), dict) else {}, a.get('card') if isinstance(a.get('card'), dict) else {}
-            whole = row['verdict'] == 'changes' or bool(str(a.get('note') or '').strip())
-            told = row['picks'] if whole else [i for i in row['picks'] if i in notes]
-            if row['cat'] == 'conflict' or not told:
-                continue
             opts = saved.get('options') or next((c.get('options') for c in data.get('cards') or [] if isinstance(c, dict) and c.get('id') == row['id']), None) or []
             opts = [o for o in opts if isinstance(o, dict) and isinstance(o.get('id'), str) and isinstance(o.get('src'), str)]
+            # A drawing asks as a note does: of the option it lies on, or of the picture an own choice was about.
+            drawn = {o['id'] for o in opts if marks_sent(a, o)}
+            whole = row['verdict'] == 'changes' or bool(str(a.get('note') or '').strip()) or bool(drawn and not any(o['id'] in row['picks'] for o in opts))
+            told = row['picks'] if whole else [i for i in row['picks'] if i in notes or i in drawn]
+            if row['cat'] == 'conflict' or not told:
+                continue
             judged = [o for o in opts if o['id'] in told] or [o for o in opts if row['picks'] and not any(q['id'] in row['picks'] for q in opts)]
             got = {}
             for o in judged:

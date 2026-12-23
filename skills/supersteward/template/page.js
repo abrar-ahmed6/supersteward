@@ -1561,9 +1561,11 @@
   const PLACES = 'supersteward.places', places = new Map();
   const landmarks = view => (view === 'work' ? [...unitsOf()].map(([k, u]) => [k, u.el]) : $$('#view-review > [id]').filter(shows).map(el => [el.id, el]));
   const linesIn = el => $$('p, li, h2, h3, h4, dt, dd, tr, figure, button, summary', el).filter(shows);
+  let roundAt = null;         // the open round being read when Work was last left, if any
   let past = null;            // where the stuck tabs end, for a reader scrolled past their own place: between the tabs the page is too short to tell
   const placeIn = view => {
     const top = topEdge(); past = views[view].parentElement.getBoundingClientRect().top < top ? top : null;
+    if (view === 'work') roundAt = (scrollY >= 1 && $$('.rdo[open]', views.work).find(d => { const q = d.getBoundingClientRect(); return q.bottom > top && q.top < innerHeight / 2; })?.dataset.id) || null;
     if (scrollY < 1) return [];
     // Passed: less than a line of it is in sight, or only the bare foot of a task.
     const passed = (el, r) => r.bottom <= top + 12 || (r.top < top && el.matches('.w') && !linesIn(el).some(e => e.getBoundingClientRect().bottom > top + 12));
@@ -1604,19 +1606,20 @@
   // and Safari to where the page was up to a second before. So both places are kept for that load, and only for it.
   addEventListener('pagehide', () => {
     const view = document.body.dataset.view; places.set(view, placeIn(view));
-    const rounds = [...detailsState].filter(([k]) => /^rounds?:/.test(k));      // opened or closed by hand: a place inside one is there again only if it is
-    try { sessionStorage.setItem(PLACES, JSON.stringify([...[...places].map(([v, l]) => [v, l.map(({ k, y }) => ({ k, y }))]), ['rounds', rounds]])); } catch (e) {}
+    // The round being read, which a newer one would close: a place inside it is there again only if it is open. The others
+    // start afresh, the newest open.
+    try { sessionStorage.setItem(PLACES, JSON.stringify([...[...places].map(([v, l]) => [v, l.map(({ k, y }) => ({ k, y }))]), ['round', roundAt]])); } catch (e) {}
   });
-  // Read before the page is first drawn, so the rounds are drawn as they were left.
+  // Read before the page is first drawn, so the round being read is drawn open.
   const keptPlaces = () => {
     let kept = null; try { kept = JSON.parse(sessionStorage.getItem(PLACES)); sessionStorage.removeItem(PLACES); } catch (e) {}
     if (!Array.isArray(kept) || performance.getEntriesByType('navigation')[0]?.type === 'navigate') return null;
-    const rounds = kept.find(e => e[0] === 'rounds')?.[1]; if (Array.isArray(rounds)) rounds.forEach(([k, open]) => detailsState.set(k, open === true));
+    kept = kept.filter(Array.isArray); const r = kept.find(e => e[0] === 'round')?.[1]; if (/^round:/.test(r)) { detailsState.set(r, true); roundAt = r; }
     return kept;
   };
   const comeAgain = kept => {
     if (!kept) return;
-    kept.forEach(([v, l]) => { if (views[v] && Array.isArray(l)) places.set(v, l); });
+    kept.forEach(([v, l]) => { if (views[v] && Array.isArray(l)) places.set(v, l.filter(q => q && typeof q.k === 'string' && isFinite(q.y))); });
     const view = document.body.dataset.view; if (!places.has(view)) return;
     try { window.history.scrollRestoration = 'manual'; } catch (e) {}
     arrive(view); if (typeof ResizeObserver !== 'function') return;
@@ -6265,10 +6268,13 @@
     if (!liveDown || liveOver || !onTab() || !online() || (liveTryAt && Date.now() - liveTryAt < LIVE_STUCK)) return;
     startProgressLive(false);
   };
-  const liveSoon = () => {
-    clearTimeout(liveTimer);
-    liveTimer = setTimeout(() => { if (!onTab() || !online()) return; liveTries++; tryLive(); }, 1000 * LIVE_WAITS[Math.min(liveTries, LIVE_WAITS.length - 1)] * (.85 + Math.random() * .3));
-  };
+  const liveNext = f => { clearTimeout(liveTimer); liveTimer = setTimeout(() => { if (!onTab() || !online()) return; liveTries++; f(); }, 1000 * LIVE_WAITS[Math.min(liveTries, LIVE_WAITS.length - 1)] * (.85 + Math.random() * .3)); };
+  const liveSoon = () => liveNext(tryLive);
+  // A new listener that has only this device's copy may hear no more when the db holds the same: the db is asked outright.
+  const liveSure = gen => liveNext(() => {
+    const mine = () => gen === liveGen && liveDown;
+    if (mine()) within(store.progressNow(), 8000).then(r => { if (!mine()) return; liveBack(); if (r) { applyProgress(r); workHeard = true; } }, () => { if (mine()) liveSure(gen); });
+  });
   const hushLive = () => {
     clearTimeout(liveHush);
     if (liveDown && !liveBroken) liveHush = setTimeout(() => { if (liveDown && !liveBroken && onTab()) sayStopped(); }, LIVE_HUSH);
@@ -6300,7 +6306,7 @@
       if (gen !== liveGen) return;
       if (!liveDone) setTimeout(() => { liveDone = true; safely(comeBack); });     // after this record is in
       if (!v) return liveLost(e);
-      if (liveDown && !copied) liveBack();
+      if (liveDown) { if (copied) liveSure(gen); else liveBack(); }
       applyProgress(v); workHeard = true;
     });
     if (gen === liveGen) liveStop = stop; else if (typeof stop === 'function') { try { stop(); } catch (e) {} }
