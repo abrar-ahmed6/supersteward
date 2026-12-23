@@ -81,7 +81,7 @@
    ],
    "resumed": "2026-12-04T10:50+00:00",
    "updated": "2026-12-04T10:55+00:00",
-   "summary": "Films of the three ways a new card can arrive, at real speed and at **¼×**. Each is -40% smaller than last round’s, the longest **-55%**.",
+   "summary": "Films of the three ways a new card can arrive, at real speed and at **¼×**. Each is 40% smaller than last round’s, the longest **55%** smaller.",
    "next": "Your pick, then the same film in **Dark**.",
    "code": [
     {
@@ -166,7 +166,7 @@
     ]
    ],
    "updated": "2026-12-04T11:10+00:00",
-   "summary": "Three header colours, as mock-ups in Light: warm sand, cool slate, and white with a coloured rule. Each is checked for contrast against the title and the chips, and slate is the closest call at 4.6:1. Dark isn’t checked yet; it waits for your pick, so only one set is drawn twice.",
+   "summary": "Three header colours, as mock-ups in Light: blue, green and violet. Each is checked for contrast against the title and the chips, and green is the closest call at 4.6:1. Dark isn’t checked yet; it waits for your pick, so only one set is drawn twice.",
    "next": "The colours you pick, in every screen.",
    "checks": {
     "run": 64,

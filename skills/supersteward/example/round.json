@@ -3,7 +3,7 @@
  "title": "Round 4",
  "update": {
   "done": "Mock-up films and stills of the list.",
-  "needs": "Your picks on five cards.",
+  "needs": "Your picks on six cards.",
   "next": "Film your picks on a phone build."
  },
  "cards": [
@@ -179,6 +179,20 @@
    "work": "empty-state"
   },
   {
+      "id": "sync-log",
+      "kind": "look",
+      "mode": "one",
+      "title": "Can you send me a log from a phone?",
+      "line": "Edit the same note on two phones at once, then send me the log from **Settings → Debug**.",
+      "textOnly": "A request for a log; there's nothing to look at.",
+      "choices": [
+        {"id": "will", "label": "I’ll send one"},
+        {"id": "cant", "label": "I can’t just now"}
+      ],
+      "noPick": "Only you can tell whether you have a phone to hand.",
+      "work": "sync-fix"
+    },
+    {
    "id": "heard",
    "kind": "look",
    "mode": "none",
