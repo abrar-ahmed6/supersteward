@@ -1104,6 +1104,7 @@ details.steps{margin:4px 0 0}
 .w-c > .md,.w-note > .md{font-size:14px;line-height:22px}
 .w-c > .md{margin-top:2px;color:var(--ink)}
 .w-sum > .w-c > .md{color:var(--ink-2)}
+.w-note > .w-c > .md{font-weight:500}
 /* What was checked, apart from the summary: its shield in what the record shows (green checked and passing, grey
    stale or nothing checked, red failed), its words in the ink. */
 .w-proof > .i{color:var(--tone-mark)}

@@ -23,6 +23,11 @@
 - **A question in What I heard from you can be answered**: Answer it takes you to its card, and the line then counts as answered. Each line says its state once, with one word everywhere.
 - **What I heard from you can be filtered**: in a long list the counts are switches. Tap Done, Later, Answered or For you to see only those, more than one if you like, and Show all to have everything back.
 - **A new icon and a new headline**: white glass on blue, and *Claude asks. You tap.*
+- **A task with a question is where you'd look for it**: under Needs you while it waits on your answer, also when it is finished or stuck. Once you have answered, it says *You answered*.
+- **Round figures read plainly**: changes in grey and in percent, colour only on what a task cost, *about* for an estimate, and plain names such as *Read again* for the billing words.
+- **A round opens shorter**: its figures and What it did; the rest opens with a tap.
+- **Where the time went adds up** to the Time to prepare shown above it.
+- **Easier on a phone**: the task switches wrap, small words are larger, and a jump lands under the round's heading.
 
 ## 0.14.0 (24 Dec 2026)
 

@@ -6315,7 +6315,7 @@ async function check() {
       await holds('words above that grew longer', words, 90, rec(but('r1', { note: 'A great deal more to say. '.repeat(30) })), async () => (await text(row('r1'))).includes('A great deal more'));
       await holds('the very words read grew longer, half of them past the top', words, 30, rec(but('r3', { note: work[4].note + ' And more came after it, some lines long.'.repeat(6) })), async () => (await text(words)).includes('And more came'));
       await holds('a longer summary over the words read, in the same task', words, 80, rec(but('r3', { summary: 'What r3 does, said at far greater length than it was. '.repeat(6) })), async () => (await text(row('r3'))).includes('far greater length'));
-      await holds('a round above that closed as a newer one began', '.rd[data-r="c1"] .rd-b > :nth-child(3)', 160, rec(work, [...rounds.map(r => ({ ...r, current: false })), costRound(4, { id: 'c4', current: true })]), () => q.evaluate(() => !!document.querySelector('.rd[data-r="c4"] > details[open]') && !document.querySelector('.rd[data-r="c3"] > details[open]')), null, async () => { await q.evaluate(() => { document.querySelector('.rd[data-r="c1"] > details').open = true; }); await q.waitForTimeout(300); });
+      await holds('a round above that closed as a newer one began', '.rd[data-r="c1"] .rd-b > :nth-child(3)', 160, rec(work, [...rounds.map(r => ({ ...r, current: false })), costRound(4, { id: 'c4', current: true })]), () => q.evaluate(() => !!document.querySelector('.rd[data-r="c4"] > details[open]') && !document.querySelector('.rd[data-r="c3"] > details[open]')), null, async () => { await q.evaluate(() => { document.querySelector('.rd[data-r="c1"] > details').open = true; document.querySelectorAll('.rd[data-r="c1"] details.fold-p').forEach(d => { d.open = true; }); }); await q.waitForTimeout(300); });
       await holds('the row of states that appears, and a stuck task in the header', words, 90, rec([...but('a', { status: 'stuck' }), piece('five', 'waiting'), piece('six', 'waiting')]), async () => await has('.only') && await has(row('six')), [work.filter(x => ['r1', 'r2', 'r3'].includes(x.id)).concat(piece('a', 'working'), piece('e', 'working')), []]);
       await holds('a task above that finished', words, 90, rec(but('r1', { status: 'done', round: 'c3', ended: ago(0) })), async () => !(await has('.group[data-group="working"] ' + row('r1').slice(11))));
       await holds('a task below that moved up over it', words, 90, rec(but('e', { status: 'waiting' })), () => has('.group[data-group="waiting"] .w[data-id="e"]'));
@@ -6331,7 +6331,7 @@ async function check() {
       expect(await has('.group[data-group="waiting"] .w[data-id="r3"]') && still(F1), at(say + 'when the task at the top is the one that moves, the next one stays (' + sum(F1) + ')'));
       // Details open, the focus in them and words selected.
       await start(); await q.click(row('r3') + ' > details.more > summary'); await q.waitForTimeout(500); const branch = row('r3') + ' > details.more dl'; const deep = await has(branch) ? branch : row('r3') + ' > details.more > :nth-child(2)';
-      await read(deep, 60); await q.evaluate(s => { const t = document.querySelector(s).firstChild, w = t.nodeType === 3 ? t : document.createTreeWalker(t, NodeFilter.SHOW_TEXT).nextNode(); getSelection().setBaseAndExtent(w, 0, w, 5); }, words);
+      await read(deep, 60); await q.evaluate(s => { const t = document.querySelector(s + ' .w-lbl').firstChild, w = t.nodeType === 3 ? t : document.createTreeWalker(t, NodeFilter.SHOW_TEXT).nextNode(); getSelection().setBaseAndExtent(w, 0, w, 5); }, words);
       const F2 = await film(deep, rec([piece('new', 'waiting'), ...but('r3', { summary: 'What r3 does, said at far greater length than it was. '.repeat(6) }).map(x => (x.id === 'r1' ? { ...x, status: 'review' } : x))])), kept = await q.evaluate(s => ({ open: document.querySelector(s + ' > details.more').open, on: document.activeElement.closest('.w')?.dataset.id, sel: getSelection().toString(), in: getSelection().anchorNode?.parentElement?.closest('.w')?.dataset.id }), row('r3'));
       expect(await has(row('new')) && still(F2) && kept.open && kept.on === 'r3' && kept.sel === 'Where' && kept.in === 'r3', at(say + 'with Details open, the focus and a selection, all of it stays (' + sum(F2) + ' ' + JSON.stringify(kept) + ')'));
       // One state shown alone: a match arrives above and the counts change; then the list gets too short to hold the place without help.
@@ -9039,7 +9039,7 @@ async function check() {
     await P.evaluate(x => window.__write('progress', 'now', x), { ...PROGRESS, updated: new Date(Date.now() + 2000).toISOString(), seq: (PROGRESS.seq || 0) + 2000, rounds: [{ ...had, ...f, id: 'was', title: 'Round 8', answered: '2026-12-01T14:00:00Z' }, { ...had, ...f, id: 'is', title: 'Round 9', answered: '2026-12-01T11:00:00Z' }] }); await P.waitForTimeout(500);
     const w = await P.evaluate(() => { const o = document.querySelector('.rd[data-r="is"] .rdo'); o.open = true; o.querySelectorAll('details').forEach(d => { d.open = true; }); const b = o.querySelector('[data-m=wait] .cmp'), m = b?.querySelector('.mv');
       return { wait: m ? m.dataset.d + ' ' + m.dataset.tone + ' ' + b.textContent.replace(/\s+/g, ' ').trim() : '', order: [...o.querySelectorAll('.part')].map(e => e.className.replace('part ', '')).join() }; });
-    expect(/^less good Down 75%, better for you\. .*Round 8: 4h/.test(w.wait), at('Waiting on you is compared with the round before, green when it is less (' + JSON.stringify(w.wait) + ')'));
+    expect(/^less neutral Down 75%\. .*Round 8: 4h/.test(w.wait), at('Waiting on you is compared with the round before, in grey (' + JSON.stringify(w.wait) + ')'));
     for (const [mode, vw] of [['no-preference', 390], ['reduce', 390], ['no-preference', 1280]]) {
       await P.emulateMedia({ reducedMotion: mode }); await P.setViewportSize({ width: vw, height: 844 }); await P.waitForTimeout(350);
       const t = await P.evaluate(async () => { const tabs = document.querySelector('.tabs'), as = [...tabs.querySelectorAll('a')], look = () => as.map(a => (a.getAttribute('aria-current') === 'page' ? 'on' : 'off') + ':' + getComputedStyle(a.querySelector('.ti .on')).opacity + getComputedStyle(a.querySelector('.ti .off')).opacity).join(); as[0].click(); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -9076,7 +9076,7 @@ async function check() {
     const P = await open(); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(350); await send(P, 2, { work: [...others, linked, ...extra] });
     const row = id => P.evaluate(i => { const w = document.querySelector('#view-work .w[data-id="' + i + '"]'); return w && { folded: w.hasAttribute('data-folded'), seen: w.checkVisibility(), text: w.textContent.replace(/\s+/g, ' '), chips: [...w.querySelectorAll('.chip')].filter(c => c.checkVisibility()).map(c => (c.dataset.tone || '') + ':' + c.textContent.trim()), card: !!w.querySelector(':is(:scope, :scope > .w-in) > .w-asks'), lead: w.parentElement.closest('.w')?.dataset.id || '', name: Math.round(w.querySelector('.w-title').getBoundingClientRect().width) }; }, id);
     const bad = await row('bad-done');
-    expect(bad && bad.folded && bad.chips.join() === 'bad:2 of 5 checks failed,warn:3 findings to fix', at('finished work whose checks failed says so in red on its one line, with its findings to fix (' + JSON.stringify(bad) + ')'));
+    expect(bad && bad.folded && bad.chips.join() === 'bad:2 of 5 checks failed,neutral:3 findings to fix', at('finished work whose checks failed says so in red on its one line, with its findings to fix (' + JSON.stringify(bad) + ')'));
     await P.locator('#view-work .w[data-id="bad-done"]').screenshot({ path: join(out, 'v-folded.png') }).catch(() => {});
     await P.setViewportSize({ width: 568, height: 900 }); await P.waitForTimeout(200); const slim = await row('bad-done'); await P.setViewportSize({ width: 1280, height: 900 }); await P.waitForTimeout(200);
     expect(slim.name > 120, at('and keeps its name on a narrow window (' + slim.name + ' px)'));
@@ -13748,13 +13748,15 @@ async function check() {
             // A task title is 15; the New or Updated word beside it is a scanned word, 13 (0.7's marks in 0.6's scale).
             // The three large figures and nothing else: the number and its cents 28, its unit 18; one with no figure is words, 13.
             const big = el.closest('.cost .tiles .tc-f .stat-v:not([data-none])');
-            const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.matches('.rd-c .v:not([data-none])') ? (innerWidth > 560 ? '18px' : '16px') : el.matches('.btn.end, .btn.end *, .w-cost .v, .w-cost .v *') || (el.closest(':is(.w-fold, .rt) .w-title') && !el.closest('.new')) ? '14px' : el.matches('.rd-n, .lead, .lead b, .part > details > summary > h3') ? '15px' : el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .w-c > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
+            // On a phone whole sentences are read at 15 (round 19); code in them stays 13.
+            const read = innerWidth <= 560 && !el.closest('code') && el.closest('.w-c > .md, .w-note > .md, .w-why, .wk-p, .wk-b, .lane-s, .note-line, .cost .gaps, .cost p.sub-l');
+            const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.matches('.rd-c .v:not([data-none])') ? (innerWidth > 560 ? '18px' : '16px') : read ? '15px' : el.matches('.btn.end, .btn.end *, .w-cost .v, .w-cost .v *') || (el.closest(':is(.w-fold, .rt) .w-title') && !el.closest('.new')) ? '14px' : el.matches('.rd-n, .lead, .lead b, .part > details > summary > h3') ? '15px' : el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .w-c > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
             if (fs !== want) out.bad[name(el)] = fs + ' (want ' + want + ')';
           }
           return { ...out, big: document.querySelectorAll('.cost .tiles .tc-f .stat-v:not([data-none])').length };
         });
         const ty = await sizes();
-        expect(ty.n > 20 && !Object.keys(ty.bad).length, at(`${tag}: Work's words are 18, or 16 on a phone (a closed round's figures), 15 (titles, what a round came to), 14 (a finished task's row and its price, Summary, Where it stands, Next, Close), 13 (the rest, a finished task's second line and share among them), and its ${ty.big} large figures 28 with units 18, nothing else (${ty.n} measured)` + (Object.keys(ty.bad).length ? ': ' + Object.entries(ty.bad).slice(0, 10).map(([k, v]) => k + ' ' + v).join(', ') : '')));
+        expect(ty.n > 20 && !Object.keys(ty.bad).length, at(`${tag}: Work's words are 18, or 16 on a phone (a closed round's figures), 15 (titles, what a round came to), 14 (a finished task's row and its price, Close; Summary, Where it stands and Next, which with every whole sentence are 15 on a phone), 13 (the rest, a finished task's second line and share among them), and its ${ty.big} large figures 28 with units 18, nothing else (${ty.n} measured)` + (Object.keys(ty.bad).length ? ': ' + Object.entries(ty.bad).slice(0, 10).map(([k, v]) => k + ' ' + v).join(', ') : '')));
         // Every part of a round is headed the same way (the owner, 23 Dec: one had another font).
         const heads = await p.evaluate(() => [...document.querySelectorAll('.cost .part > details > summary > h3')].map(h => getComputedStyle(h).fontSize + ' ' + getComputedStyle(h).fontWeight));
         expect(heads.length >= 3 && heads.every(h => h === '15px 600'), at(`${tag}: the headings of a round’s parts are all 15 at 600 (${heads.join(', ')})`));
@@ -13805,7 +13807,7 @@ async function check() {
             }
             // The floating surfaces, read whether shown or not: one radius.
             const fl = [['the bar', document.querySelector('.sendbar .inner')], ['What will be sent', document.querySelector('.whatgoes')], ['a message', document.getElementById('toast')]];
-            for (const [w, el] of fl) if (el && !(phone && w === 'the bar' && step(el, 'TopLeft') === 0)) out.float[w] = step(el, 'TopLeft');   // on a phone the bar is docked, edge to edge
+            for (const [w, el] of fl) if (el && !(w === 'the bar' && step(el, 'TopLeft') === 0)) out.float[w] = step(el, 'TopLeft');   // the bar is docked, edge to edge (round 19)
             // Nested pairs: an element and its nearest painted, rounded ancestor; a corner whose gap is less than the
             // outer radius (where the two curves meet the eye) is concentric.
             const painted = c => { const m = c.backgroundColor.match(/rgba?\(([^)]+)\)/), a = m ? (m[1].split(',')[3] === undefined ? 1 : parseFloat(m[1].split(',')[3])) : 0; return a > 0.01 || parseFloat(c.borderTopWidth) > 0 || /inset/.test(c.boxShadow); };
@@ -13828,7 +13830,7 @@ async function check() {
           expect(rc.n > 50 && !Object.keys(rc.off).length, at(t2 + `every corner is one of four, 3, 6, 8 or 12, or a dot’s; none a pill (${rc.n} corners)` + (Object.keys(rc.off).length ? ': ' + few(rc.off) : '')));
           expect(!Object.keys(rc.square).length && !Object.keys(rc.shape).length, at(t2 + 'nothing drawn as a box has a square corner, and every rounded one has the same curve' + (Object.keys(rc.square).length ? ': square ' + few(rc.square) : '') + (Object.keys(rc.shape).length ? ': another curve ' + few(rc.shape) : '')));
           const fv = Object.values(rc.float);
-          if (tab === 'review') expect(fv.length === (phone ? 2 : 3) && fv.every(v => v === 12), at(t2 + 'the bar, What will be sent and a message have a card’s corner, 12 (' + few(rc.float) + ')'));
+          if (tab === 'review') expect(fv.length === 2 && fv.every(v => v === 12), at(t2 + 'the bar is docked, square; What will be sent and a message have a card’s corner, 12 (' + few(rc.float) + ')'));
           // The note box's controls (the microphone, in the end of every note box) are named too, so a note box that loses
           // its concentric pair fails here.
           const need = tab === 'review' ? ['span.pill in nav.tabs', 'button.toast-act in', 'in div.field', ...(phone ? [] : ['span.key in'])] : ['span.pill in nav.tabs'];
