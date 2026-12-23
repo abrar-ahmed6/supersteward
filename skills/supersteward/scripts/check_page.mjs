@@ -2060,9 +2060,12 @@ async function check() {
       expect(await p.locator(`#view-work .w[data-id="${first.id}"]:not([data-folded]) .w-title`).count() === 1, at('finished work opens on request'));
     }
     const smallW = await p.evaluate(h => [...document.querySelectorAll('#view-work button, #view-work summary, #view-work .code a, #view-work a.chip')].filter(b => b.offsetParent).filter(b => {
-      const r = b.getBoundingClientRect(), a = getComputedStyle(b, '::after');
-      const grow = a.content && a.content !== 'none' && a.position === 'absolute' ? Math.max(0, -parseFloat(a.top) || 0) + Math.max(0, -parseFloat(a.bottom) || 0) : 0;
-      return r.height + grow < h; }).map(b => (b.textContent || '').trim().slice(0, 30)), minH);
+      const r = b.getBoundingClientRect(), a = getComputedStyle(b, '::after'), over = a.content && a.content !== 'none' && a.position === 'absolute';
+      const grow = over ? Math.max(0, -parseFloat(a.top) || 0) + Math.max(0, -parseFloat(a.bottom) || 0) : 0;
+      // A button that isn't positioned itself lays its ::after over the row that is: that is what a finger meets (send-targets taps it).
+      let at = b; while (over && getComputedStyle(at).position === 'static') at = at.parentElement;
+      const box = at.getBoundingClientRect();
+      return box.height + grow < h; }).map(b => (b.textContent || '').trim().slice(0, 30)), minH);
     expect(!smallW.length, at(`every control on Work is at least ${Math.ceil(minH)} px tall` + (smallW.length ? ': ' + smallW.slice(0, 5).join(', ') : '')));
     await layout(p, at, 'work', touch);
     const tinyW = await tinyText('#view-work *');
@@ -6549,6 +6552,16 @@ async function check() {
     expect(b.w > a.w * 2 && one.w === b.w, at('two quick taps zoom a picture in, and one tap leaves it as it is (' + JSON.stringify([a.w, b.w, one.w]) + ')'));
     expect(c.w === a.w && c.l === a.l && d.w === b.w, at('two more show it whole again, and two more zoom in again (' + JSON.stringify([a, c, d.w]) + ')'));
   });
+  // The arrows lie over the picture, which may be all white: their own backing has to carry them, at 3:1 or more.
+  await dbFlow('x-arrows', FRESH_SEED, async ({ open, at }) => {
+    if (!imgPair) return skipped.add('a picture with arrows over it');
+    const P = await open(); await openCard(P, imgPair[0]); await P.click(`${tileSel(...imgPair)} [data-act="open"]`); await P.waitForTimeout(400);
+    const c = await P.evaluate(() => [...document.querySelectorAll('#viewer .lb-nav')].filter(b => b.checkVisibility()).map(b => {
+      const cs = getComputedStyle(b), n = v => v.match(/[\d.]+/g).map(Number), bg = n(cs.backgroundColor), ink = n(cs.color), a = bg[3] ?? 1;
+      const lum = q => q.slice(0, 3).map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((t, v, i) => t + v * [.2126, .7152, .0722][i], 0);
+      return [255, 0].map(under => { const x = lum(bg.slice(0, 3).map(v => v * a + under * (1 - a))), y = lum(ink); return +((Math.max(x, y) + .05) / (Math.min(x, y) + .05)).toFixed(2); }); }));
+    expect(c.length === 2 && c.flat().every(v => v >= 3), at('the arrows stand out over a white picture and a black one (' + JSON.stringify(c) + ')'));
+  });
   await dbFlow('x-pinch', FRESH_SEED, async ({ open, at }) => {
     if (!imgPair) return skipped.add('a picture to pinch');
     if (!AX) return chromiumOnly.add('x-pinch (two-finger touch)');
@@ -6808,7 +6821,9 @@ async function check() {
   // warns about a sentence too wide for one line of a 360 px phone, and the page bears it out: a sentence it lets by
   // without a warning draws on one line there, and one well inside the line draws no warning.
   await dbFlow('v-header', FRESH_SEED, async ({ open, at }) => {
-    const P = await open(), asks = cards.filter(c => c.mode !== 'none').length, FIRST_DEC = 340;
+    const P = await open(), asks = cards.filter(c => c.mode !== 'none').length;
+    // The example's week is current since 0.11, so its chip shows, and three chips take a second row on a phone (24 px and the 20 between).
+    const FIRST_DEC = 340 + (await P.locator('#summary > li').count() > 2 ? 44 : 0);
     const h = await P.evaluate(() => ({ chips: [...document.querySelectorAll('#summary > li')].map(li => li.textContent.replace(/\s+/g, ' ').trim()),
       review: document.getElementById('n-review').textContent.trim(), work: document.getElementById('n-work').textContent.trim(),
       first: Math.round(document.querySelector('#view-review .dec')?.getBoundingClientRect().top + scrollY), head: Math.round(document.querySelector('.head').getBoundingClientRect().height) }));

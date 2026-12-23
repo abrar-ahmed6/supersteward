@@ -1344,9 +1344,10 @@ details.steps{margin:4px 0 0}
 .wf-r{margin-right:4px}
 .wf-r::after{content:" ·";content:" ·" / ""}
 .pk{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:0 8px;border:0;border-radius:var(--r-chip);background:none;color:inherit;font:inherit;font-variant-numeric:tabular-nums}
-.pk-row{display:inline;padding:0;border:0;border-radius:var(--r-chip);background:none;color:inherit;font:inherit;text-align:left}
+.pk-row{display:inline;padding:0;border:0;border-radius:var(--r-chip);background:none;color:inherit;font:inherit;text-align:left;position:relative}
+.pk-row::after{content:"";position:absolute;inset:-4px 0}
 @media (hover:hover){.pk:hover{background:var(--fill)}}
-@media (pointer:coarse){.where .pk{position:relative;min-height:32px}.where .pk::after{content:"";position:absolute;inset:-6px 0}.where .hues{row-gap:12px}.where .t-parts tbody tr{min-height:44px}.where .t-parts tr[data-p=thinking]{padding-top:8px}.where .pk-row::after{content:"";position:absolute;inset:0}}
+@media (pointer:coarse){.where .pk{position:relative;min-height:32px}.where .pk::after{content:"";position:absolute;inset:-6px 0}.where .hues{row-gap:12px}.where .t-parts tbody tr{min-height:44px}.where .t-parts tr[data-p=thinking]{padding-top:8px}.where .pk-row{position:static}.where .pk-row::after{inset:0}}
 /* The section's tables, one shape: a grid of columns, figures on their right edges in tabular figures. */
 .tb,.tb :is(thead,tbody){display:block;width:100%}
 .tb{margin:12px 0 0;border-spacing:0}
@@ -1569,7 +1570,7 @@ button.dr{transition:background-color .1s var(--ease)}
    its measure, 8 px clear above and below. */
 .lb-stage{container-type:size}
 @supports (height:1cqh){.frame video,.frame img{max-width:calc(100cqw - 32px);max-height:calc(100cqh - 16px)}.frame .ba{width:min(100cqw - 32px,(100cqh - 16px) * var(--ar))}}
-.lb-nav{position:absolute;top:50%;display:grid;place-items:center;width:44px;height:44px;border:0;border-radius:var(--r);background:rgba(255,255,255,.12);color:#fff;transform:translateY(-50%)}
+.lb-nav{position:absolute;top:50%;display:grid;place-items:center;width:44px;height:44px;border:0;border-radius:var(--r);background:rgba(0,0,0,.6);box-shadow:0 0 0 1px rgba(255,255,255,.3);color:#fff;transform:translateY(-50%)}      /* over the picture, white ones too */
 .lb-nav.prev{left:12px}.lb-nav.next{right:12px}
 .lb-vid{display:flex;align-items:center;gap:12px}
 .lb-vid input{flex:1;accent-color:#fff}
