@@ -80,6 +80,7 @@ KINDS = ('motion', 'look', 'text')
 REVERSIBLE = ('easy', 'hard')
 TEXT_MAX = 2000                    # characters in one text option: a wording to compare, not a document
 EVIDENCE_MAX = 80                  # characters in a card's evidence line, or in its "how"
+UNSURE_MOST, UNSURE_MAX = 3, 120   # how many doubts a card marks, and the characters in one's words and in its why
 # What never comes from the page (references/answers.md): an action that does it runs only on the reviewer's own words
 # in chat, whatever the page recorded. The build refuses a card whose action does it (acts_for_owner) and warns when an
 # action only names one; the answered digest always says it.
@@ -563,6 +564,8 @@ def lint_round(cfg, rnd, p):
         for o in c['options'] + c['choices']:
             lint_case(f'{where}: "means" of "{o["id"]}"', o.get('means'), p)
             lint_owner_only(where, f'"means" of "{o["id"]}",', o.get('means') or '', p)
+        for u in c.get('unsure') or []:
+            lint_case(f'{where}: the "why" of "unsure" words "{u["words"]}",', u['why'], p)
         for e in c['code']:
             lint_case(f'{where}: the label of code link "{e["path"]}"', e.get('label'), p)
 
@@ -764,6 +767,57 @@ def means_of(o, where, p):
     return {'means': m.strip()}
 
 
+# What would split words Claude marks, or be read as a mark and vanish, once the line is drawn (page.js: md, points).
+UNSURE_MARKS = re.compile(r'[*`\[\]]|~~|(?:^|[\s(])_|_(?=$|[\s.,;:!?)])|^(?:[-•>]|\d{1,4}[.)])\s')
+UNSURE_ENDS = re.compile(r'[.!?…;:]["”’)]*$|[.!?…;]["”’)]*\s|\d[.)]\s')
+UNSURE_LINK = re.compile(r'\[[^\]]*\]\([^)]*\)|https?://\S+')
+
+
+def unsure_of(c, opts, where, p):
+    """The exact words of a card Claude is unsure of, each with why ([{'words', 'why'}]), or [] when it marks none. The
+    page finds the words in the card's line, or in a wording, as it draws them, so words it couldn't find or would have to
+    cut in two are refused here, saying why."""
+    given = c.get('unsure')
+    if given is None:
+        return []
+    no = lambda why: p.error(f'{where}: "unsure" {why}')
+    if not isinstance(given, list) or not 1 <= len(given) <= UNSURE_MOST:
+        no(f'is a list of 1 to {UNSURE_MOST} doubts, like [{{"words": "two more days", "why": "An estimate: nobody has tried it"}}]; leave it out when there is none')
+        return []
+    line = str(c.get('line') or '')
+    texts = [line] + [o['text'] for o in opts if o['type'] == 'text']
+    out, spans = [], []
+    for u in given:
+        words = u.get('words') if isinstance(u, dict) and set(u) <= {'words', 'why'} else None
+        if not isinstance(words, str) or not words.strip() or '\n' in words or len(words.strip()) > UNSURE_MAX:
+            no(f'takes "words" (exact words from the card, on one line, at most {UNSURE_MAX} characters) and "why", nothing else')
+            continue
+        words, why = words.strip(), u.get('why')
+        if not isinstance(why, str) or not why.strip() or '\n' in why or len(why.strip()) > UNSURE_MAX:
+            no(f'"{words}" needs its "why": one plain line, at most {UNSURE_MAX} characters')
+            continue
+        n = sum(t.count(words) for t in texts)
+        if n != 1:
+            no(f'"{words}": ' + (f'they are there {n} times. Take in a word or two more, so it is clear which you mean' if n else
+                                 'they are not there. Give them exactly as they stand in the card\'s "line" or in a wording'))
+            continue
+        i = next(k for k, t in enumerate(texts) if words in t)
+        a = texts[i].index(words)
+        b = a + len(words)
+        if i == 0 and UNSURE_MARKS.search(words):
+            no(f'"{words}": give the words alone, with no Markdown marks in them (they may stand inside **bold** or `code`)')
+        elif i == 0 and UNSURE_ENDS.search(words):
+            no(f'"{words}": keep them inside one sentence or clause, without the mark that ends it')
+        elif i == 0 and any(m.start() < b and a < m.end() for m in UNSURE_LINK.finditer(line)):
+            no(f'"{words}": they are in a link, which already opens something; mark the words beside it')
+        elif any(k == i and x < b and a < y for k, x, y in spans):
+            no(f'"{words}": they overlap other words you marked; say both doubts in one "why"')
+        else:
+            spans.append((i, a, b))
+            out.append({'words': words, 'why': why.strip()})
+    return out if len(out) == len(given) else []
+
+
 def acts_for_owner(action):
     """Whether a card's action would merge, push or publish, rather than only name something merged, pushed or published."""
     return bool(OWNER_ONLY_ACTION.search(OWNER_ONLY_MENTION.sub(' ', action)))
@@ -907,6 +961,7 @@ def load_round(d, cfg, p, check_media=True):
                 action = None
             else:
                 action = action.strip()
+        unsure = unsure_of(c, opts, where, p)
         code = [x for x in (parse_code(e, where, p) for e in (c.get('code') or [])) if x] if isinstance(c.get('code') or [], list) else []
         if c.get('code') is not None and not isinstance(c.get('code'), list):
             p.error(f'{where}: "code" is a list, like ["src/list.js:42", {{"path": "src/Card.swift", "line": 12, "label": "The card"}}]')
@@ -917,6 +972,7 @@ def load_round(d, cfg, p, check_media=True):
                 'ref': str(c.get('ref') or c.get('branch') or '') or None,
                 **({'reversible': reversible} if reversible else {}), **({'evidence': evidence} if evidence else {}),
                 **({'approval': True} if approval else {}), **({'action': action} if action else {}),
+                **({'unsure': unsure} if unsure else {}),
                 **({'noPick': no_pick.strip()} if no_pick else {})}      # no part of the sig: it changes nothing asked
         card['sig'] = card_sig(card)
         cards.append(card)
@@ -1047,8 +1103,8 @@ def card_sig(c):
     """The decision a card asks, as a short fingerprint: the question (title and line, by their words), how many answers
     it takes, each option by id with its label, its kind and its content (a picture or film by its content's hash, so a
     renamed file is the same and a new film under the old name is not; a wording by its words), each choice, Claude's
-    pick, what the pick rests on, how easy it is to undo, what Claude does once it is answered and what each option leads to
-    (these two only when the card says: a card without them keeps the signature it had). Not the why, code links, the from line or the live line, and
+    pick, what the pick rests on, how easy it is to undo, what Claude does once it is answered, what each option leads to
+    and the words Claude is unsure of (these three only when the card says: a card without them keeps the signature it had). Not the why, code links, the from line or the live line, and
     not the order of options: new words there are no new decision. An answer keeps the fingerprint it was given against,
     so the page can say when the card changed after it."""
     ev = c.get('evidence')
@@ -1062,6 +1118,8 @@ def card_sig(c):
     leads = sorted([x['id'], plain(x['means'])] for x in c['options'] + c['choices'] if x.get('means'))
     if leads:
         body.append({'means': leads})
+    if c.get('unsure'):
+        body.append({'unsure': sorted([plain(u['words']), plain(u['why'])] for u in c['unsure'])})
     return hashlib.sha1(json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode('utf-8')).hexdigest()[:12]
 
 
@@ -1078,7 +1136,7 @@ def card_snapshot(c):
     """A built card as the reviewer's page shows it (references/answers.md, the card snapshot): its signature, question,
     mode, Claude's pick, the id of the piece of work it belongs to, each option (a wording with its full text, a picture
     or film by its file and content hash) and each choice, with what it leads to when it says, what the pick rests on,
-    how easy it is to undo and what Claude does once it is answered (when it says). Every answer
+    how easy it is to undo, what Claude does once it is answered and the words it is unsure of (when it says). Every answer
     the page sends carries this copy, and
     published.json keeps it for each signature published, so an answer keeps its meaning when Claude later relabels or
     removes an option. page.js builds the identical object from the same built card."""
@@ -1092,7 +1150,8 @@ def card_snapshot(c):
             'work': c.get('work') or '',
             'options': [opt(o) for o in c['options']], 'choices': [{'id': x['id'], 'label': x.get('label') or '', **to(x)} for x in c['choices']],
             'evidence': c.get('evidence') if c.get('evidence') is not None else None, 'reversible': c.get('reversible') or '',
-            **({'action': c['action']} if c.get('action') else {})}
+            **({'action': c['action']} if c.get('action') else {}),
+            **({'unsure': [{'words': u['words'], 'why': u['why']} for u in c['unsure']]} if c.get('unsure') else {})}
 
 
 def check_checks(ck, where, p):
@@ -2564,7 +2623,7 @@ V3_FIELDS = {'send': {'kind', 'v', 'round', 'id', 'to', 'n', 'by', 'at', 'total'
              'part': {'text', 'cards'},
              'entry': {'kind', 'rev', 'hash', 'sig', 'supersedes', 'resolves', 'state', 'card', 'markup', 'was'},
              'state': {'picks', 'verdict', 'note', 'notes', 'useNote', 'kept'},
-             'card': {'sig', 'title', 'line', 'mode', 'pick', 'work', 'options', 'choices', 'evidence', 'reversible', 'action'},
+             'card': {'sig', 'title', 'line', 'mode', 'pick', 'work', 'options', 'choices', 'evidence', 'reversible', 'action', 'unsure'},
              'option': {'id', 'label', 'type', 'text', 'src', 'hash', 'means'},
              'choice': {'id', 'label', 'means'},
              'was': {'sub', 'kind', 'state', 'card'}}
@@ -2763,9 +2822,12 @@ def read_card(x, sig=None):
         return None
     ev = x.get('evidence')
     ev = {'state': txt(ev.get('state')), 'how': txt(ev.get('how'))} if isinstance(ev, dict) else ev if isinstance(ev, str) else None
+    unsure = x.get('unsure')
+    unsure = [{'words': u['words'], 'why': u['why']} for u in unsure if isinstance(u, dict) and txt(u.get('words')) and txt(u.get('why'))] if isinstance(unsure, list) else []
     return {'sig': x['sig'] if isinstance(x.get('sig'), str) else (sig or ''), 'title': txt(x.get('title')), 'line': txt(x.get('line')),
             'mode': x['mode'], 'pick': txt(x.get('pick')), 'work': txt(x.get('work')), 'options': options, 'choices': choices, 'evidence': ev,
-            'reversible': txt(x.get('reversible')), **({'action': x['action']} if isinstance(x.get('action'), str) and x['action'] else {})}
+            'reversible': txt(x.get('reversible')), **({'action': x['action']} if isinstance(x.get('action'), str) and x['action'] else {}),
+            **({'unsure': unsure} if unsure else {})}
 
 
 def bare_card(cid):

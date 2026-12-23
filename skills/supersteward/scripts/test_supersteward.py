@@ -114,7 +114,7 @@ def ref_snapshot(c):
             'work': c.get('work') or '', 'options': [opt(o) for o in c['options']],
             'choices': [{'id': x['id'], 'label': x.get('label') or '', **to(x)} for x in c['choices']],
             'evidence': c.get('evidence'), 'reversible': c.get('reversible') or '',
-            **({'action': c['action']} if c.get('action') else {})}
+            **({'action': c['action']} if c.get('action') else {}), **({'unsure': c['unsure']} if c.get('unsure') else {})}
 
 
 # ---------------------------------------------------------------- a round, and records as the page writes them
@@ -2575,6 +2575,65 @@ class Means(Folder):
 
     def test_m5_a_send_that_holds_one_is_read_back(self):
         self.write_round([dict(self.CARD), *ROUND['cards'][1:]])
+        code, out = self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['x'])}))
+        self.assertEqual(code, 0, out)
+        self.assertIn('Picked: “X”', out)
+        self.assertNotIn('not what a page writes', out)
+
+
+class Unsure(Folder):
+    """The exact words of a card Claude is unsure of, each with why: part of what the reviewer answers."""
+    build_round = Cards.build_round
+    linted = Means.linted
+    LINE = '**The fix needs two more days.** It cuts `iPhone 12` time by -40%, as [the log](https://example.com/two) shows.'
+    U = [{'words': 'two more days', 'why': 'An estimate: nobody has tried it'}, {'words': 'iPhone 12', 'why': 'It may be the 13 too'}]
+    card = lambda self, unsure, **more: {**ROUND['cards'][0], 'line': self.LINE, 'unsure': unsure, **more}
+
+    def test_u1_it_builds_counts_in_the_signature_and_goes_with_the_card(self):
+        r, p = self.build_round([self.card(self.U)])
+        self.assertFalse(p.errors, p.errors)
+        c = r['cards'][0]
+        self.assertEqual(c['unsure'], self.U)
+        bare = self.build_round([dict(ROUND['cards'][0], line=self.LINE)])[0]['cards'][0]
+        self.assertNotIn('unsure', bare)
+        self.assertNotIn('unsure', H.card_snapshot(bare), 'a card without one is as before')
+        other = self.build_round([self.card([self.U[0], {'words': 'iPhone 12', 'why': 'Tried on one'}])])[0]['cards'][0]
+        turned = self.build_round([self.card(self.U[::-1])])[0]['cards'][0]
+        self.assertEqual(len({c['sig'], bare['sig'], other['sig']}), 3, 'the words and the why are part of the decision')
+        self.assertEqual(c['sig'], turned['sig'], 'their order is not')
+        self.assertEqual(H.card_snapshot(c), ref_snapshot(c))
+        self.assertEqual(H.snapshot_sig(H.read_card(H.card_snapshot(c))), c['sig'], 'the copy a send keeps gives its signature back')
+
+    def test_u2_a_wording_takes_one_too_as_written(self):
+        w = {'id': 'w', 'kind': 'text', 'title': 'What it says', 'noPick': 'It is yours to call',
+             'options': [{'id': 'a', 'label': 'Plain', 'text': 'No *notes* yet. Tap here'}, {'id': 'b', 'label': 'Warmer', 'text': 'Nothing here yet.'}]}
+        r, p = self.build_round([dict(w, unsure=[{'words': 'No *notes* yet.', 'why': 'It may read as an error'}])])
+        self.assertFalse(p.errors, p.errors)
+        r, p = self.build_round([dict(w, unsure=[{'words': 'yet.', 'why': 'It may read as an error'}])])
+        self.assertTrue(any('there 2 times' in e for e in p.errors), p.errors)
+
+    def test_u3_what_it_refuses_and_how_it_says_so(self):
+        u = lambda words, why='It may be more': [{'words': words, 'why': why}]
+        for bad, says in ((u('three days'), 'not there'), (u('two'), 'there 2 times'), (u('two more days', ''), '"why"'), (u('two more days', 'x' * 121), '"why"'),
+                          (u('two more days', 'One\ntwo'), '"why"'), (u('two more days', None), '"why"'), (u(''), '"words"'), (u(7), '"words"'), (u('needs two\nmore'), '"words"'),
+                          (self.U + u('needs') + u('cuts'), '1 to 3'), ([], '1 to 3'), ('two more days', '1 to 3'), (['two more days'], '"words"'),
+                          ([dict(self.U[0], sure=1)], '"words"'), (u('days.** It cuts'), 'Markdown'), (u('`iPhone'), 'Markdown'), (u('the log'), 'a link'), (u('example'), 'a link'),
+                          (u('time by -40%, as [the'), 'Markdown'), (self.U + u('more days'), 'overlap')):
+            with self.subTest(unsure=bad):
+                r, p = self.build_round([self.card(bad)])
+                self.assertTrue(any('card "a"' in e and '"unsure"' in e and says in e for e in p.errors), p.errors)
+                self.assertNotIn('unsure', r['cards'][0])
+        for line, words in (('It is slow. It fails', 'slow. It'), ('It is slow. It fails', 'slow.'), ('One; two; three', 'One; two'), ('_One word_ here', 'word_ here'), ('- Item one\n- Item two', '- Item one')):
+            with self.subTest(line=line, words=words):
+                p = self.build_round([dict(ROUND['cards'][0], line=line, unsure=u(words))])[1]
+                self.assertTrue(any('"unsure"' in e and ('one sentence' in e or 'Markdown' in e) for e in p.errors), p.errors)
+
+    def test_u4_the_why_starts_with_a_capital(self):
+        self.assertTrue(any('"unsure"' in e and 'capital' in e for e in self.linted(self.card([{'words': 'two more days', 'why': 'nobody tried it'}])).errors))
+        self.assertFalse(self.linted(self.card(self.U)).errors)
+
+    def test_u5_a_send_that_holds_one_is_read_back(self):
+        self.write_round([self.card(self.U), *ROUND['cards'][1:]])
         code, out = self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['x'])}))
         self.assertEqual(code, 0, out)
         self.assertIn('Picked: “X”', out)
