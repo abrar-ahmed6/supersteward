@@ -6020,7 +6020,11 @@ async function check() {
     // Each part has a device of its own on an empty db: what another part answered or sent never stands in it.
     const anew = async last => { await last.context().close(); db().colls.get('answers')?.clear(); db().posts.length = 0; db().ver++; };
     const pick = async (P, c, i = 0) => { await openCard(P, c); await pickIn(P, c, optsOf(c)[i]); await P.waitForTimeout(1500); };
-    const P = await open(); await pick(P, c1);
+    // The picture marked further down is looked at first: one never loaded can't be marked once there is no internet.
+    const P = await open(); await openCard(P, mc);
+    const shot = `${tileSel(mc, mc.options.find(o => o.type === 'image'))} .media img`; await P.locator(shot).scrollIntoViewIfNeeded();
+    await P.waitForFunction(s => { const i = document.querySelector(s); return i.complete && i.naturalWidth > 0; }, shot, { timeout: 8000 });
+    await pick(P, c1);
     expect((await state(P)).msg === '1 answer ready.', at('online, the bar says what is ready'));
     await offline(P, true);
     const a = await state(P);
