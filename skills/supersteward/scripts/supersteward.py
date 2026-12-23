@@ -3932,7 +3932,7 @@ def sets_going(card, e, shown=None):
 
 
 def ran_of(heads):
-    """{sub, part, rev, hash, ok, at, why} while Claude's record of the run is for exactly the card's latest answer;
+    """{sub, part, rev, hash, ok, at, why, changed} while Claude's record of the run is for exactly the card's latest answer;
     None otherwise (Recorded, not run), and never while two different answers stand."""
     top = latest_of(heads)
     if not top:
@@ -3941,7 +3941,7 @@ def ran_of(heads):
         r = e.get('ran')
         if isinstance(r, dict) and (r.get('rev'), r.get('hash')) == (e['rev'], e['hash']):
             return {'sub': s['id'], 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash'], 'ok': r['ok'], 'at': r['at'],
-                    **({'why': r['why']} if r.get('why') else {})}
+                    **{k: r[k] for k in ('why', 'changed') if r.get(k)}}
     return None
 
 
@@ -4026,7 +4026,7 @@ def archived_entry(e):
     r = e.get('ran')
     if isinstance(r, dict) and isinstance(r.get('ok'), bool) and isint(r.get('at')) and isint(r.get('rev')) and isinstance(r.get('hash'), str):
         x['ran'] = {'ok': r['ok'], 'at': r['at'], 'rev': r['rev'], 'hash': r['hash'],
-                    **({'why': r['why']} if not r['ok'] and isinstance(r.get('why'), str) and r['why'] else {})}
+                    **{k: r[k] for k in ('why', 'changed') if not r['ok'] and isinstance(r.get(k), str) and r[k]}}
     if x['card'] and 'markup' in e and x.get('kind') != 'withdrawn' and not markup_problem(e['markup'], x['card']):
         x['markup'] = whole(e['markup'])
     was = read_was(e.get('was'))
@@ -4663,8 +4663,8 @@ def cmd_lessons(a):
 
 
 def cmd_ran(a):
-    """Claude's record that what a card's latest answer set going (its action) ran, or didn't (--failed, with why), or
-    neither yet (--open). Only for that exact answer: a later answer is Recorded, not run again. The page shows it after
+    """Claude's record that what a card's latest answer set going (its action) ran, or didn't (--failed, with why, and
+    --changed, what it had already changed when it stopped partway), or neither yet (--open). Only for that exact answer: a later answer is Recorded, not run again. The page shows it after
     sync, beside the answer, never as the answer."""
     d = os.path.abspath(a.dir)
     p = Problems()
@@ -4700,13 +4700,16 @@ def cmd_ran(a):
     if not sets_going(card, e, shown):
         die(f'"{cid}"\'s answer ({full_words(e["card"], e["state"])}) sets nothing going: only an answer does (Approve, on a '
             'verdict card), never None of these, Decide later or Needs changes. Nothing was changed.')
-    why = a.failed
-    if why is not None:
-        why = why.strip()
-        bad = lesson_problem(why) if why else None
-        if not why or '\n' in why or len(why) > 200 or bad:
-            die('--failed "<why>" is one plain line of at most 200 characters'
-                + (f', with no {bad} in it' if bad else '') + '. Nothing was changed.')
+    def plain_line(name, text):
+        text = text.strip()
+        bad = lesson_problem(text) if text else None
+        if not text or '\n' in text or len(text) > 200 or bad:
+            die(f'{name} is one plain line of at most 200 characters' + (f'; this one holds {bad}' if bad else '') + '. Nothing was changed.')
+        return text
+    if a.changed is not None and a.failed is None:
+        die('--changed says what had already changed when a run stopped partway, so it goes only with --failed "<why>". Nothing was changed.')
+    why = None if a.failed is None else plain_line('--failed "<why>"', a.failed)
+    changed = None if a.changed is None else plain_line('--changed "<what had already changed>"', a.changed)
     same = [(s, x) for s, x in heads if x['hash'] == e['hash']]
     for s in data.get('submissions') or []:
         for x_sub, x in same:
@@ -4715,12 +4718,13 @@ def cmd_ran(a):
     if not a.open:
         rec = next(s for s in data['submissions'] if isinstance(s, dict) and s.get('id') == sub['id'])
         rec['cards'][cid]['ran'] = {'ok': why is None, 'at': int(dt.datetime.now().timestamp() * 1000), 'rev': e['rev'], 'hash': e['hash'],
-                                    **({'why': why} if why else {})}
+                                    **({'why': why} if why else {}), **({'changed': changed} if changed else {})}
     data['answered']['updatedAt'] = now_iso()
     save_round_file(path, data, was)
     said = 'not run yet (Recorded, not run)' if a.open else 'ran' if why is None else 'didn\'t run'
     print(f'Marked "{cid}" as {said}, for its answer in send {one_line(sub["id"])}. The page shows it once you sync: '
-          f'supersteward.py sync {a.dir}, then db_write "progress/now".')
+          f'supersteward.py sync {a.dir}, then db_write "progress/now".'
+          + (' If it stopped partway, run this again with --changed "<what had already changed>" too, or "not known".' if why and not changed else ''))
 
 
 def cmd_answered(a):
@@ -5105,14 +5109,15 @@ def cmd_answered(a):
               'reviewer, and ask in chat what they meant.')
     def actions(ids, why=False):
         return '; '.join(f'{one_line(view(cid, latest[cid][1])["title"] or cid)} [{cid}]: {one_line(latest[cid][1]["card"]["action"])}'
-                         + (f' ({one_line(going[cid].get("why") or "no reason given")})' if why else '') for cid in ids)
+                         + (f' ({one_line(going[cid].get("why") or "no reason given")}'
+                            + (f'; already changed: {one_line(going[cid]["changed"])}' if going[cid].get('changed') else '') + ')' if why else '') for cid in ids)
     owner_only = (' An action that merges, pushes or publishes never runs on the page\'s answer: ' + OWNER_ONLY_RUN
                   + ', so ask for them there first.')
     waiting_run = in_order(cid for cid, r in going.items() if not r)
     if waiting_run:
         print('Recorded, not run: ' + actions(waiting_run)
               + f'. Once you have run it, record that: supersteward.py ran {a.dir} --card <id> (--failed "<why>" when it '
-              'didn\'t run), then sync. The page shows Ran, or Didn\'t run with your reason.' + owner_only)
+              'didn\'t run, with --changed "<what had already changed>" when it stopped partway), then sync. The page shows Ran, or Didn\'t run with your reason.' + owner_only)
     failed_run = in_order(cid for cid, r in going.items() if r and not r['ok'])
     if failed_run:
         print('Didn\'t run: ' + actions(failed_run, why=True)
@@ -7242,6 +7247,7 @@ def main(argv=None):
     g = s.add_mutually_exclusive_group()
     g.add_argument('--failed', metavar='WHY', help='it did not run: why, in one plain line')
     g.add_argument('--open', action='store_true', help='take the mark back: not run yet')
+    s.add_argument('--changed', metavar='WHAT', help='with --failed: what it had already changed when it stopped, in one plain line')
     s.set_defaults(fn=cmd_ran)
     s = sub.add_parser('lessons', help='record why a round went as it did, apart from the reviewer’s words')
     s.add_argument('dir')

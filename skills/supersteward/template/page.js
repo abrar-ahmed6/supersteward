@@ -2784,7 +2784,7 @@
   // An answer is a decision, apart from whether what it sets going ran. A card that says what Claude does once it is
   // answered (action), answered so that it goes (a pick, or a note given as the answer; Approve on a verdict card) and
   // sent or accepted in chat, reads Recorded, not run until Claude records the run for that very answer (supersteward.py
-  // ran): then Ran 09:12, or Didn't run with Claude's reason. Never from silence, never by time; Claude's record of an
+  // ran): then Ran 09:12, or Didn't run with Claude's reason and, when Claude says so, what had already changed. Never from silence, never by time; Claude's record of an
   // earlier answer says nothing about this one.
   const ranFor = cid => { const m = progressRec.ran, x = isObj(m) ? own(m, cid) : null; return isObj(x) && typeof x.sub === 'string' && typeof x.hash === 'string' && Number.isInteger(x.rev) && typeof x.ok === 'boolean' && Number.isFinite(x.at) ? x : null; };
   const setsGoing = (c, s) => !!c.action && kindOf(c, s) === 'answer' && !s.verdict && (!c.approval || validPicks(c, s).join() === 'approve');
@@ -2792,7 +2792,7 @@
     const t = setsGoing(c, s) ? statusOf(c, s) : ''; if (!(t === REPLIED || t === 'Accepted in chat' || t.startsWith('Sent'))) return null;
     const h = headOf(c.id), x = ranFor(c.id);
     if (!h || !x || x.hash !== h.hash || !headsOf(c.id).some(y => settles(x, y))) return { word: 'Recorded, not run' };
-    return x.ok ? { word: 'Ran ' + sentWhen(x.at), ran: true } : { word: 'Didn’t run', why: typeof x.why === 'string' ? x.why : '' };
+    return x.ok ? { word: 'Ran ' + sentWhen(x.at), ran: true } : { word: 'Didn’t run', why: typeof x.why === 'string' ? x.why : '', part: typeof x.changed === 'string' ? x.changed : '' };
   };
   const syncFold = key => {
     const c = itemsById.get(key), el = document.getElementById('item-' + key); if (!c || !el) return;
@@ -2816,7 +2816,7 @@
     // clock; Ran and Didn't run in their tone, with Claude's reason.
     if (rl) {
       const done = run && (run.ran || run.why !== undefined);
-      const html = !run ? '' : '<span class="meta-i"' + (done ? ' data-tone="' + (run.ran ? 'good' : 'warn') + '"' : '') + '>' + ic(!done ? 'clock' : run.ran ? 'check' : 'x') + '<span><b>' + esc(run.word) + '</b>' + (run.why ? ': ' + esc(run.why) : '') + '</span></span>';
+      const html = !run ? '' : '<span class="meta-i"' + (done ? ' data-tone="' + (run.ran ? 'good' : 'warn') + '"' : '') + '>' + ic(!done ? 'clock' : run.ran ? 'check' : 'x') + '<span><b>' + esc(run.word) + '</b>' + (run.why ? ': ' + esc(run.why) : '') + (run.part ? '<span class="ran-part">Already changed: ' + esc(run.part) + '</span>' : '') + '</span></span>';
       rl.hidden = !html; if (rl.innerHTML !== html) rl.innerHTML = html;
     }
     if (sw) sw.textContent = (word ? ', ' + word : '') + (run ? ', ' + run.word : '');

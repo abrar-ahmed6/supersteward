@@ -3056,6 +3056,50 @@ class Ran(Folder):
                 self.assertNotEqual(code, 0, out)
                 self.assertEqual(self.saved_text(), before, 'nothing changed')
 
+    def test_a_run_that_stopped_partway_says_what_had_already_changed(self):
+        db, part = self.approve(), 'the first two files were moved.'
+        self.answered(db)
+        code, out = self.ran('--failed', 'The disk was full', '--changed', f'  {part} ')
+        self.assertEqual(code, 0, out)
+        x = self.progress()['ran']['list']
+        self.assertEqual((x['ok'], x['why'], x.get('changed')), (False, 'The disk was full', part), 'the record sync publishes carries it')
+        code, out = self.answered(db)
+        self.assertEqual(code, 0, out)
+        line = next(x for x in out.splitlines() if x.startswith("Didn't run"))
+        self.assertIn(f'The disk was full; already changed: {part}', line, 'answered lists it with the reason')
+        self.assertEqual(self.progress()['ran']['list'].get('changed'), part, 'reading the send again keeps it')
+        # Recorded again without it: nothing is carried over, and nothing is claimed.
+        self.ran('--failed', 'The disk was full')
+        self.assertNotIn('changed', self.progress()['ran']['list'])
+        code, out = self.answered(db)
+        self.assertNotIn('already changed', out, 'never guessed, and never said that nothing had')
+
+    def test_what_had_changed_goes_only_with_not_run_and_keeps_the_reasons_rules(self):
+        self.answered(self.approve())
+        for args in (('--changed', 'two files were moved'), ('--open', '--changed', 'two files were moved')):
+            with self.subTest(args=args):
+                before = self.saved_text()
+                code, out = self.ran(*args)
+                self.assertNotEqual(code, 0, out)
+                self.assertIn('--failed', out)
+                self.assertEqual(self.saved_text(), before, 'nothing changed')
+        for bad in ('', '  ', 'See /Users/someone/log.txt', 'line\nbreak', 'x' * 201):
+            with self.subTest(changed=bad):
+                before = self.saved_text()
+                code, out = self.ran('--failed', 'The disk was full', '--changed', bad)
+                self.assertNotEqual(code, 0, out)
+                self.assertIn('--changed', out)
+                self.assertNotIn('someone', out)
+                self.assertEqual(self.saved_text(), before, 'nothing changed')
+        # A saved file that says so of a run that went well, or not in words, is read without it.
+        self.ran()
+        for ok, value in ((True, 'two files'), (False, 7), (False, '')):
+            data = json.loads(self.saved_text())
+            data['submissions'][0]['cards']['list']['ran'].update(ok=ok, changed=value)
+            with open(self.saved_path, 'w', encoding='utf-8') as f:
+                json.dump(data, f)
+            self.assertNotIn('changed', self.progress()['ran']['list'], repr((ok, value)))
+
     def test_ran_never_replaces_a_save_made_while_it_ran(self):
         self.answered(self.approve())
         real = H.load_archive

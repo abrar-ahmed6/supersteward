@@ -9605,6 +9605,51 @@ async function check() {
       }
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
+  // ----- what was approved stopped partway: under Didn't run and its reason, what had already changed, in Claude's words -----
+  await dbFlow('w-partly', FRESH_SEED, async ({ open, serve, put, exportDb, at }) => {
+    const d = scratchCopy(), WHY = 'The disk was full after 2 of 6 files', PART = 'the first two files were moved, and <b>their old copies are gone.';
+    let data, id = 'deploy-partly'; while (cards.some(k => k.id === id)) id += '-v';
+    try {
+      try { data = rebuildIn(d, r => { r.cards.push({ id, kind: 'look', mode: 'verdict', title: 'The new list is ready for the test server', line: 'Try it, then approve it or say what needs to change.', textOnly: 'Try it in the preview build', action: 'Move the files to the test server' }); }); } catch (e) { return problems.push(at('a card with an action builds: ' + String(e.message))); }
+      const c = data.cards.find(k => k.id === id), step = (...a) => { const x = py(...a); if (!x.ok) problems.push(at('supersteward.py ' + a[0] + ' failed: ' + tailOf(x))); return x.ok; };
+      if (!step('published', d, '--no-cost')) return;
+      serve(data); const P = await open(); await openCard(P, c); await P.click(`${sel(c)} [data-act="choose"][data-choice="approve"]`); await P.waitForTimeout(1500);
+      await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);
+      if (!(await log(P)).sent.length) { await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1800); }
+      if (!step('answered', d, '--db', exportDb(d), '--no-cost')) return;
+      const see = async (...a) => { if (!step('ran', d, '--card', id, ...a) || !step('sync', d)) return null; put('progress', 'now', progNow(d)); await P.waitForTimeout(1500); await openCard(P, c); return look(); };
+      const look = () => P.evaluate(s => {
+        const el = document.querySelector(s), l = el.querySelector('.ran-line:not([hidden])'), k = l && l.querySelector('.ran-part'), w = l && l.querySelector('b'); if (!l) return null;
+        const rgb = v => (v.match(/[\d.]+/g) || []).map(Number), lum = ([r, g, b]) => [r, g, b].map(x => { x /= 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }).reduce((q, x, i) => q + x * [0.2126, 0.7152, 0.0722][i], 0);
+        let bg = null; for (let n = k; n && !bg; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c.length === 3 || c[3] > 0.99) bg = c; }
+        const L = k && [lum(rgb(getComputedStyle(k).color)), lum(bg || rgb(getComputedStyle(document.body).backgroundColor))].sort((x, y) => y - x), r = k && k.getBoundingClientRect(), box = el.getBoundingClientRect(), top = w.getBoundingClientRect();
+        return { line: l.textContent.trim(), part: k ? k.textContent : '', html: k ? k.children.length : 0, under: !!k && r.top >= top.bottom - 1 && Math.abs(r.left - top.left) < 1, inside: !!k && r.right <= box.right + .5, ratio: k ? +((L[0] + .05) / (L[1] + .05)).toFixed(2) : 0, wide: document.documentElement.scrollWidth > innerWidth };
+      }, sel(c));
+      const a = await see('--failed', WHY);
+      expect(a && a.line.includes(WHY) && !/already changed|nothing/i.test(a.line), at('without it the card claims nothing about what had changed (' + JSON.stringify(a && a.line) + ')'));
+      await P.locator(sel(c)).screenshot({ path: join(out, 'w-partly-none.png') }).catch(() => {});
+      const b = await see('--failed', WHY, '--changed', PART);
+      expect(b && b.line.includes(WHY) && b.part === 'Already changed: ' + PART && !b.html && b.under, at('a run that stopped partway says, under its reason and in Claude’s words, what had already changed (' + JSON.stringify(b) + ')'));
+      for (const [width, scheme] of [[390, 'light'], [320, 'light'], [320, 'dark'], [390, 'dark']]) {
+        await P.setViewportSize({ width, height: 844 }); await P.emulateMedia({ colorScheme: scheme }); await P.waitForTimeout(250); const x = await look();
+        expect(x && x.inside && x.under && !x.wide && x.ratio >= 4.5, at(`${width} px, ${scheme}: it fits the card and reads at 4.5:1 (` + JSON.stringify(x && [x.inside, x.under, x.wide, x.ratio]) + ')'));
+        await P.locator(sel(c)).screenshot({ path: join(out, `w-partly-${width}-${scheme}.png`) }).catch(() => {});
+      }
+      // A file's name with nowhere to break is read whole on a phone, in the reason and under it.
+      const NAME = 'IMG20261224ListHeaderCompactDarkFinalVersionForTheTestServerPreviewBuild2.png';
+      const g = await see('--failed', 'It stopped at ' + NAME, '--changed', NAME + ' was moved.');
+      for (const width of [390, 320]) {
+        await P.setViewportSize({ width, height: 844 }); await P.waitForTimeout(250);
+        const cut = await P.evaluate(s => { const l = document.querySelector(s + ' .ran-line:not([hidden])'), end = l.getBoundingClientRect().right, r = document.createRange(); r.selectNodeContents(l); return Math.round(Math.max(...[...r.getClientRects()].map(x => x.right)) - end); }, sel(c));
+        expect(g && g.part.includes(NAME) && cut <= 0, at(`${width} px: a long file name wraps inside the card (its words end ${cut} px past the line's edge)`));
+        await P.locator(sel(c)).screenshot({ path: join(out, `w-partly-long-${width}.png`) }).catch(() => {});
+      }
+      await P.emulateMedia({ colorScheme: 'light' }); await P.setViewportSize({ width: 390, height: 844 });
+      const e = await see(); expect(e && /^Ran /.test(e.line) && !e.part, at('once it ran, that is gone (' + JSON.stringify(e) + ')'));
+      const odd = progNow(d); odd.ran[id] = { ...odd.ran[id], changed: 'two files' }; odd.seq += 1000; put('progress', 'now', odd); await P.waitForTimeout(1500); await openCard(P, c); const f = await look();
+      expect(f && !f.part, at('a record that says so of a run that went well shows nothing of it (' + JSON.stringify(f) + ')'));
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
   // C6: after an option with a note was removed and the reviewer answered again, what goes, its hash and the card it
   // names agree.
   await dbFlow('r3-removed', FRESH_SEED, async ({ open, serve, recs, at }) => {

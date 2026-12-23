@@ -664,7 +664,7 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .suggest b{color:var(--ink);font-weight:600}
 :is(.claude,.said-back) .why{margin:2px 0 0 var(--gut);color:var(--ink-2);font-size:13px;line-height:18px}
 .said-back{margin-bottom:12px}
-.claude-meta{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
+.claude-meta{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px;overflow-wrap:anywhere}
 .dec-body > .claude-meta{margin-top:16px}
 .dec-body > .claude-meta + .ran-line{margin-top:8px}
 /* Each part an icon and its words; when the words wrap, the icon stays centred on their first line. */
@@ -672,6 +672,8 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .meta-i > .i{width:14px;height:18px}
 .meta-i[data-tone] > .i,.meta-i[data-tone] b{color:var(--tone)}
 .meta-i b{font-weight:500}
+/* Under why it didn't run, on a line of its own: what had already changed. */
+.ran-part{display:block;margin-top:4px;color:var(--ink-2)}
 /* After the options: None of these and Decide later, rows like theirs, each glyph in a key tile where a letter goes, all
    8 px apart (16 after pictures). */
 .verdicts{display:flex;flex-direction:column;align-items:stretch;gap:8px;margin:16px 0 0}
