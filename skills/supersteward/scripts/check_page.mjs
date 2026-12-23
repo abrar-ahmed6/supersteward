@@ -509,13 +509,14 @@ function measure({ tab, scale, radii, phone }) {
   // Lines a stretch of text takes: two boxes that don't overlap from top to bottom sit on different lines.
   const lines = rs => (rs.some(a => rs.some(b => b.top >= a.bottom - 0.5)) ? 2 : 1);
   const out = { icons: { n: 0, bad: [] }, numbers: [], split: [], spaced: [], sizes: {}, radii: {}, edges: {} };
-  // 1. A leading icon (the first element of its parent, with words after it) is centred on their first line.
+  // 1. A leading icon (the first element of its parent, with words after it) is centred on their first line. Half a
+  //    pixel exactly is within half a pixel: the browser's sums can land a hair over it.
   for (const svg of document.querySelectorAll('svg.i, svg.g')) {
     if (!inScope(svg) || !vis(svg) || svg.parentElement.firstElementChild !== svg) continue;
     const t = firstChar(svg.parentElement, svg); if (!t) continue;
     const r = svg.getBoundingClientRect(), d = (r.top + r.bottom) / 2 - (t.top + t.bottom) / 2;
     out.icons.n++;
-    if (Math.abs(d) > 0.5) out.icons.bad.push({ where: name(svg.parentElement), d: Math.round(d * 100) / 100 });
+    if (Math.abs(d) > 0.505) out.icons.bad.push({ where: name(svg.parentElement), d: Math.round(d * 100) / 100 });
   }
   // 2. Columns of numbers: one right edge, tabular figures, never on a chip, no space before %.
   const column = (where, els) => {
@@ -5631,7 +5632,9 @@ async function check() {
     const tid = await P.evaluate(() => { const w = [...document.querySelectorAll('.did .w[data-folded]')].find(x => x.checkVisibility()); return w && w.dataset.id; });
     if (tid) {
       const row = '.did .w[data-id="' + tid + '"] > .w-fold'; await P.evaluate(q => document.querySelector(q).scrollIntoView({ block: 'center' }), row); await P.waitForTimeout(200);
-      const a = await spot(row); await P.locator(row).tap(); await P.waitForTimeout(400); const b = await spot(row);
+      const slid = () => P.evaluate(() => { window.__slid = null; document.addEventListener('click', () => requestAnimationFrame(() => { const on = document.getAnimations().filter(x => x.animationName === 'slide-in').map(x => x.effect.target); window.__slid = on.map(e => e.className + (+getComputedStyle(e).opacity < .5 ? '' : ' shown')); }), { once: true, capture: true }); });
+      await slid(); const a = await spot(row); await P.locator(row).tap(); await P.waitForTimeout(400); const b = await spot(row), one = await P.evaluate(() => window.__slid);
+      expect(one.length === 1 && one[0] === 'w-in', at('only what the tap opened slides in, from its first frame; what was open around it stays as it was (' + JSON.stringify(one) + ')'));
       const chips = await P.evaluate(q => { const w = document.querySelector(q).closest('.w'), c = [...w.querySelectorAll('.chip.checks')].filter(e => e.checkVisibility()); return c.map(e => { const s = getComputedStyle(e); return (s.backgroundImage !== 'none' || s.backgroundColor !== 'rgba(0, 0, 0, 0)') + ' ' + !!e.querySelector('svg use[href^="#i-seal"], svg use[href="#i-clock"]') + ' ' + s.borderRadius; }); }, row);
       expect(Math.abs(a.top - b.top) <= 1 && b.on, at('an opened task’s row stays where the thumb is (' + JSON.stringify([a.top, b.top]) + ')')); expect(new Set(chips).size <= 1 && chips.every(c => /^true true/.test(c)), at('its checks look the same open or shut: a filled chip with its seal (' + JSON.stringify(chips) + ')'));
       const e2 = P.locator('.did .w[data-id="' + tid + '"] .btn.end'); await e2.scrollIntoViewIfNeeded(); await e2.tap(); await P.waitForTimeout(400); const c = await spot(row);

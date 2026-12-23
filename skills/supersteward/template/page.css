@@ -1338,8 +1338,8 @@ button.dr{transition:background-color .1s var(--ease)}
   @keyframes rib-in{from{opacity:0}}
   .enter .wbar > i{transform-origin:0 50%;animation:grow-x .32s var(--ease) .16s backwards}
   .enter .ring{animation:ring-in .32s var(--ease) .16s backwards}
-  /* What a tap opens slides in, once: never again when a newer record draws it afresh (the page marks the tap). */
-  [data-tapped] :is(.fold-p[open] > .part-b,.w[data-open] > .w-in,details.more[open] > .more-body,details.files[open] > .kids){animation:slide-in .18s var(--ease)}
+  /* What a tap opens slides in, once: never again when a newer record draws it afresh (the page marks what the tap opened). */
+  [data-tapped] > :is(.part-b,.w-in,.more-body,.kids){animation:slide-in .18s var(--ease)}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 /* High contrast (0.7). Forced colours (Windows) drop fills, tints and shadows, so what they drew gets a system-colour

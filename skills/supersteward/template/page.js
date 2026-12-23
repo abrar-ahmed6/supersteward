@@ -1641,9 +1641,10 @@
   // ---------- interactions ----------
   let doneOpen = false;
   const openWork = new Set();        // finished work the reviewer unfolded
-  // A tap plays what it opens (slide-in, page.css); the mark goes once that is over, so a redraw plays nothing again.
-  let tapped = 0;
-  document.addEventListener('click', () => { document.documentElement.dataset.tapped = ''; clearTimeout(tapped); tapped = setTimeout(() => { delete document.documentElement.dataset.tapped; }, 400); }, true);
+  // A tap plays what it opens (slide-in, page.css), and nothing that was open already: only that one is marked, before it
+  // shows, and only for as long as it plays, so a redraw plays nothing again.
+  const plays = e => { if (!e) return; e.dataset.tapped = ''; setTimeout(() => { delete e.dataset.tapped; }, 400); };
+  document.addEventListener('click', ev => { const d = ev.target.closest('summary')?.parentElement; if (d && !d.open) plays(d); }, true);
   document.addEventListener('click', ev => {
     const b = ev.target.closest('[data-act]'); if (!b) return;
     const tileEl = b.closest('.tile'), key = b.closest('[data-item]')?.dataset.item;
@@ -1697,7 +1698,7 @@
     if (act === 'done-toggle') { doneOpen = !doneOpen; return renderWork(); }
     if (act === 'round-close') return closeRound(b.closest('.rdo'), true);
     if (act === 'work-open' || act === 'work-close') {
-      const id = b.closest('.w').dataset.id; if (act === 'work-open') openWork.add(id); else openWork.delete(id); renderWork();
+      const id = b.closest('.w').dataset.id; if (act === 'work-open') openWork.add(id); else openWork.delete(id); renderWork(); if (act === 'work-open') plays(document.querySelector('.w[data-id="' + CSS.escape(id) + '"]'));
       const row = $('#view-work .w[data-id="' + CSS.escape(id) + '"] .w-fold'); if (row) { row.focus({ preventScroll: true }); if (act === 'work-close') underNav(row); }
       return;
     }
