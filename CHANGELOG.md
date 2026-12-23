@@ -16,7 +16,7 @@
 - **Clearer names**: *Not sent yet* for a saved answer, *What will be sent*, *Copy as text*. Who can read your saved answers is said there, beside what you send.
 - **The Send bar stands at the bottom edge**, solid, on a laptop as on a phone.
 - **One meaning for each colour**: blue is your pick, amber needs you, green is done, red is stuck or failed, and everything else is grey.
-- **On a phone whole sentences are larger.**
+- **Four text sizes on the whole page, the same on a phone and a laptop** (there were seven): one for the page's name and the big figures, one for headings, one for what you read or press, and one for labels and the line under a title, which is always smaller than its title. Whole sentences are larger on both.
 - **Films never start by themselves**: a film shows a still until you press Play on its corner, plays once, and stands on its last frame. In full screen it plays once too. A film's still is never an empty-looking frame.
 - **Full screen is clearer**: a solid background, tips that fit a picture or a film and a phone or a mouse, and on a phone the arrows sit below the picture. Zoomed in, Shift and an arrow move the picture. A film that won't start says so. Stepping a film by one frame has a mark of its own, and with the phone on its side the film gets the height.
 - **A picture that opens larger says so** with a small sign in its corner.

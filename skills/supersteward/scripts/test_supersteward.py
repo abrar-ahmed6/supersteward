@@ -7128,6 +7128,50 @@ class CallerRepository(unittest.TestCase):
         fixtures run git init, config and commit, so it runs with none of them."""
         self.assertEqual([k for k in os.environ if k.startswith('GIT_')], [])
 
+
+class TypeScale(unittest.TestCase):
+    """Four sizes of text, the same on a phone and a laptop (the owner, 24 Dec: too many texts of different sizes). A
+    size, or a line height for one, that isn't in the scale fails here, before anyone sees it."""
+    SCALE = {"28px": {"36px", "1"}, "18px": {"26px", "1"}, "15px": {"22px"}, "13px": {"18px", "22px", "1", "0"}}
+
+    @staticmethod
+    def css():
+        with open(os.path.join(HERE, "..", "template", "page.css"), encoding="utf-8") as f:
+            return f.read()
+
+    def rules(self):
+        css = re.sub(r"/\*.*?\*/", "", self.css(), flags=re.S)
+        for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+            d = dict(x.split(":", 1) for x in body.split(";") if ":" in x)
+            size, line = d.get("font-size", "").strip(), d.get("line-height", "").strip()
+            m = re.search(r"(\d+px)(?:/(\S+))?", d.get("font", ""))
+            if m:
+                size, line = m[1], m[2] or line
+            yield sel.strip().split("\n")[-1], size, line
+
+    def test_only_four_sizes(self):
+        spare = {".gap": "16px", ".tile[data-edit] .txt,.field textarea": "16px"}     # a space with no words in it; a field on a touch screen, where an iPhone zooms the page into anything smaller
+        found = [(sel, size) for sel, size, _ in self.rules() if size and size != "inherit" and size not in self.SCALE and spare.get(sel) != size]
+        self.assertEqual(found, [], "text sizes outside 28, 18, 15 and 13")
+        self.assertEqual({size for _, size, _ in self.rules() if size in self.SCALE}, set(self.SCALE))
+
+    def test_each_size_has_its_line(self):
+        found = [(sel, size, line) for sel, size, line in self.rules() if size in self.SCALE and line and line != "inherit" and line not in self.SCALE[size]]
+        self.assertEqual(found, [], "a line height that isn't its size's")
+
+    def test_a_phone_changes_no_size(self):
+        css = re.sub(r"/\*.*?\*/", "", self.css(), flags=re.S)
+        narrow = [m.start() for m in re.finditer(r"@media \(max-width:\d+px\)[^{]*\{", css)]
+        found = []
+        for at in narrow:
+            i = css.index("{", at) + 1; depth = 1; j = i
+            while depth:
+                depth += {"{": 1, "}": -1}.get(css[j], 0); j += 1
+            found += re.findall(r"([^{}]+)\{[^{}]*font-size:(\d+px)", css[i:j])
+        found = [(sel.strip(), size) for sel, size in found if sel.strip() != "#barmsg > .m1" and sel.strip() != "#barmsg"]     # on a very short screen the bar is one line
+        self.assertEqual(found, [], "a size of its own on a phone")
+
+
 if __name__ == '__main__':
     print('Checking ' + PATH)
     unittest.main(verbosity=2)

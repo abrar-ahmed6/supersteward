@@ -561,7 +561,7 @@ function measure({ tab, scale, radii, phone }) {
     if (!inScope(el) || el.closest('svg') || !vis(el)) continue;
     const cs = getComputedStyle(el), pseudo = ['::before', '::after'].map(ps => getComputedStyle(el, ps)).filter(x => x.content && x.content !== 'none' && x.content !== 'normal');
     const text = [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) || el.matches('textarea, input') || pseudo.some(x => x.content.replace(/["']/g, '').trim());
-    if (text && !scale.includes(cs.fontSize) && !(cs.fontSize === '12px' && el.closest('.w-fold, .rt'))) out.sizes[name(el)] = cs.fontSize;
+    if (text && !scale.includes(cs.fontSize) && !(cs.fontSize === '16px' && matchMedia('(pointer: coarse)').matches && el.matches('.field textarea, .tile[data-edit] .txt, .tile[data-edit] .txt *'))) out.sizes[name(el)] = cs.fontSize;
     for (const c of [cs, ...pseudo]) for (const k of ['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomLeftRadius', 'borderBottomRightRadius']) if (c[k] !== '50%' && !radii.includes(window.__nom(parseFloat(c[k])))) out.radii[name(el) + (c === cs ? '' : '::pseudo')] = c[k];
   }
   // 6. Per kind of row, where its words start, from the row's own left edge: one place each ('t' the first character,
@@ -844,7 +844,7 @@ async function check() {
   const evText = e => (!e ? '' : typeof e === 'string' ? plainMd(e) : EV[e.state] + (e.how ? ': ' + plainMd(e.how) : ''));
 
   // The page's scales (0.5.1): type sizes (12 only in a finished task's closed row, the owner, 24 Dec) and corner radii; every row's words on the 24 px gutter (a tile's on its 16).
-  const SCALE = ['13px', '14px', '15px', '16px', '18px', '28px', '30px'], RADII = [0, 3, 6, 8, 12], GUTTER = 24, TILE = 16;
+  const SCALE = ['13px', '15px', '18px', '28px'], RADII = [0, 3, 6, 8, 12], GUTTER = 24, TILE = 16;
   // Opens every finished or dropped piece on Work, each one line until then.
   const openDone = async p => { for (let n = 0; n < 40; n++) if (!await p.evaluate(() => { const b = document.querySelector('#view-work .w[data-folded] > .w-fold'); if (b) b.click(); return !!b; })) break; await p.waitForTimeout(150); };
   const layout = async (p, at, tab, phone, only) => {
@@ -1250,9 +1250,9 @@ async function check() {
     const minH = touch ? 43.5 : 27.5;
     const small = await p.evaluate(h => [...document.querySelectorAll('#view-review button, #view-review summary, .tabs a, #view-review .code a, #send')].filter(b => b.offsetParent && b.getBoundingClientRect().height < h).map(b => (b.textContent || b.getAttribute('aria-label') || '').trim().slice(0, 30)), minH);
     expect(!small.length, at(`every control on Review is at least ${Math.ceil(minH)} px tall` + (small.length ? ': ' + small.slice(0, 5).join(', ') : '')));
-    const tinyText = sc => p.evaluate(sc => { const bad = new Set(); for (const el of document.querySelectorAll(sc)) { if (!el.offsetParent || ![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue; if (parseFloat(getComputedStyle(el).fontSize) < (el.closest('.w-fold, .rt') ? 12 : 13)) bad.add(el.tagName.toLowerCase() + '.' + el.className); } return [...bad]; }, sc);
+    const tinyText = sc => p.evaluate(sc => { const bad = new Set(); for (const el of document.querySelectorAll(sc)) { if (!el.offsetParent || ![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue; if (parseFloat(getComputedStyle(el).fontSize) < 13) bad.add(el.tagName.toLowerCase() + '.' + el.className); } return [...bad]; }, sc);
     const tiny = await tinyText('body *');
-    expect(!tiny.length, at('no text under 13 px, or 12 in a finished task\'s row' + (tiny.length ? ': ' + tiny.slice(0, 5).join(', ') : '')));
+    expect(!tiny.length, at('no text under 13 px' + (tiny.length ? ': ' + tiny.slice(0, 5).join(', ') : '')));
     const unnamed = await p.evaluate(() => [...document.querySelectorAll('button, input, select, textarea')].filter(b => b.offsetParent && !(b.getAttribute('aria-label') || b.textContent.trim() || b.labels?.length || b.getAttribute('placeholder'))).length);
     expect(!unnamed, at('every visible control has a name'));
     // Contrast of what is drawn: each colour as the page resolves it (light or dark), see-through ones laid over the page.
@@ -2295,7 +2295,7 @@ async function check() {
       await p.evaluate(() => { location.hash = '#work'; }); await p.waitForTimeout(400);
       const eWork = await emptyOf('work'), wk = eWork ? eWork.head : '';
       expect(/^No tasks recorded yet$/.test(wk) && !!eWork.text && await p.locator('#view-work .w').count() === 0 && !(await sideways(p)), at('Work in an empty project says no tasks are recorded yet, and what comes next (' + JSON.stringify(eWork) + ')'));
-      const ruled = e => !!e && e.kids === 2 && e.tag === 'H2' && !!e.head && !!e.text && e.h === '16px 22px 600 true' && e.t === '15px 22px 400 true' && e.gap === 4 && e.top === 0 && e.acts === 0;
+      const ruled = e => !!e && e.kids === 2 && e.tag === 'H2' && !!e.head && !!e.text && e.h === '18px 26px 600 true' && e.t === '15px 22px 400 true' && e.gap === 4 && e.top === 0 && e.acts === 0;
       expect(ruled(eRev) && ruled(eWork), at('F62: empty states share one layout: a heading (16 px, 600), then what comes next 4 px under it (15 px), at the top of the tab, nothing to press (' + JSON.stringify([eRev, eWork]) + ')'));
       expect(((await p.locator('#n-review').textContent()) || '') === '' && ((await p.locator('#n-work').textContent()) || '') === '', at('an empty project counts nothing on its tabs'));
     } catch (e) { problems.push(at('stopped part-way: ' + String(e && e.message || e).split('\n').slice(0, 3).join(' / '))); await p.screenshot({ path: join(out, 'e3-empty-stopped.png') }).catch(() => {}); }
@@ -3498,7 +3498,7 @@ async function check() {
       const tile = document.querySelector(b + ' .tile'), bare = document.querySelectorAll(b + ' .tile')[1];
       return { rows: [...document.querySelectorAll(a + ' [data-act="choose"]')].map(row), tile: { says: of(tile.querySelector('[data-act="pick"]')), shown: tile.querySelector('.cap .leads')?.textContent || '', name: tile.querySelector('[data-act="pick"]').getAttribute('aria-label') }, bare: !!bare.querySelector('.leads') || !!by(bare.querySelector('[data-act="pick"]')) }; }, [sel(c), sel(w)]);
     const g = await look();
-    expect(g.rows[0].says === 'Ships today; the fix follows' && g.rows[1].says === LONG && g.rows.slice(0, 2).every(r => r.under && r.size === '15px' && r.hid === 'true')      /* a whole sentence, read on a phone */, at('a choice says where it leads under its name, heard as its description (' + JSON.stringify(g.rows) + ')'));
+    expect(g.rows[0].says === 'Ships today; the fix follows' && g.rows[1].says === LONG && g.rows.slice(0, 2).every(r => r.under && r.size === '13px' && r.hid === 'true')      /* smaller than the name it stands under */, at('a choice says where it leads under its name, heard as its description (' + JSON.stringify(g.rows) + ')'));
     expect(g.tile.says === 'Reads as a chat message' && g.tile.shown === g.tile.says && g.tile.name === 'Pick ' + (w.options[0].label || 'option 1') && !g.bare, at('an option says it under its label, never in its name, and one without says nothing (' + JSON.stringify([g.tile, g.bare]) + ')'));
     expect(!(await sideways(p)), at('a long one wraps at phone width'));
     await p.screenshot({ path: join(out, 'y-means.png'), fullPage: true });
@@ -3776,7 +3776,7 @@ async function check() {
       expect(o.rows.length === 5 && o.rows.every(r => r.pie !== null && Math.abs(r.pie - share[r.id]) < 0.2 && r.pieW >= 12 && r.pieW <= 20) && one(o.rows.map(r => r.pieX)), at(tag + 'each task’s share of the round is a small pie, filled as far, all in one line (' + JSON.stringify(o.rows.map(r => [r.id, r.pie, r.pieX])) + ')'));
       expect(o.rows.every(r => !/of the round|Cost/.test(r.eyes) && / of the round/.test(r.heard) && /\d%/.test(r.eyes)) && o.rows[0].eyes.replace(/\s/g, '') === '50%about$8.00' && /about \$8\.00/.test(o.rows[0].heard) && one(o.rows.map(r => r.end)), at(tag + 'beside it only the figure and the price, “about” for an estimate, the rest for a screen reader, the prices ending in one line (' + JSON.stringify(o.rows.map(r => [r.eyes, r.heard, r.end])) + ')'));
       const short = o.rows.filter(r => r.id !== 'two');
-      expect(o.rows.every(r => r.title === 14 && r.sub === 13) && short.every(r => r.h <= (w === 320 ? 116 /* its second line is 13 px */ : w < 560 ? 98 /* with an “about” price in the list its date and time take a line each, so every pie stands in one line */ : 60)), at(tag + 'a closed task is a compact row in smaller words (' + JSON.stringify(o.rows.map(r => [r.id, r.h, r.title, r.sub])) + ')'));
+      expect(o.rows.every(r => r.title === 15 && r.sub === 13) && short.every(r => r.h <= (w === 320 ? 120 /* its second line is 13 px */ : w < 560 ? 102 /* with an “about” price in the list its date and time take a line each, so every pie stands in one line */ : 64)), at(tag + 'a closed task is a compact row, its second line smaller (' + JSON.stringify(o.rows.map(r => [r.id, r.h, r.title, r.sub])) + ')'));
       expect(o.rows.filter(r => /one|two|three/.test(r.id)).every(r => r.icons >= 5) && o.rows[0].chip === '2,444 checks passed' && o.rows.find(r => r.id === 'three').chip === '3 of 12 checks failed', at(tag + 'its icons stay: its state, its share, its time, its checks and its arrow (' + JSON.stringify(o.rows.map(r => [r.icons, r.chip])) + ')'));
       expect(o.chips.length >= 3 && o.chips.every(c => (c.border ? 1 : 0) + c.spread === 1 && (!c.img || !c.border || c.origin === 'border-box')), at(tag + 'a chip with a meaning has one outline, not two (' + JSON.stringify(o.chips[0]) + ')'));
       const all = Object.values(S.tokens).reduce((a, b) => a + b, 0) - S.tokens.output;
@@ -3790,7 +3790,7 @@ async function check() {
     // Opened, a task is all it was.
     await p.locator('.did .w[data-id="one"] > .w-fold').click(); await p.waitForTimeout(400);
     const full = await p.evaluate(() => { const w = document.querySelector('.did .w[data-id="one"]'), s = e => e && parseFloat(getComputedStyle(e).fontSize); return { lbl: [...w.querySelectorAll('.w-in .w-lbl')].map(e => e.textContent).join(), md: s(w.querySelector('.w-in .w-sum .md')), details: !!w.querySelector('.w-in > details.more') }; });
-    expect(/Summary/.test(full.lbl) && /What was checked/.test(full.lbl) && full.md === 14 && full.details, at('opened, a task holds everything it did, in the size it had (' + JSON.stringify(full) + ')'));
+    expect(/Summary/.test(full.lbl) && /What was checked/.test(full.lbl) && full.md === 15 && full.details, at('opened, a task holds everything it did, in the size it had (' + JSON.stringify(full) + ')'));
     // An agent nobody could read: the total says at least, never a smaller sum as the whole.
     await show(p, [...rounds.slice(0, -1), costRound(N, { listUsd: 16, partial: 1, tasks: T, started: null, spent: spent({ unread: 1 }) })]);
     const some = await p.evaluate(() => { const s = document.querySelector('.rd[data-r="r8"] .t-sum tbody tr'); return s && s.textContent.replace(/\s+/g, ' '); });
@@ -10499,7 +10499,7 @@ async function check() {
         send: { h: Math.round(sr.height), rad: parseFloat(sc.borderTopLeftRadius) } }; });
     expect(lay.under && lay.bs.length >= 1 && lay.below && lay.tops.every(t => Math.abs(t - lay.tops[0]) <= 1) && Math.abs(lay.lead) <= 1, at('What’s left sits under the words and the actions in one row under it, the first one’s edge (or a quiet one’s icon) on the words’ edge (' + JSON.stringify({ under: lay.under, below: lay.below, tops: lay.tops, lead: lay.lead }) + ')'));
     const quiet = lay.bs.filter(x => x.tier === '3');
-    expect(quiet.length >= 1 && quiet.every(x => (x.bg === 'rgba(0, 0, 0, 0)' || x.bg === 'transparent') && !x.edge && x.col === lay.ink2 && /^#i-/.test(x.icon) && x.h === lay.send.h && x.rad === lay.send.rad && x.fs === 14) && !lay.filled.length,
+    expect(quiet.length >= 1 && quiet.every(x => (x.bg === 'rgba(0, 0, 0, 0)' || x.bg === 'transparent') && !x.edge && x.col === lay.ink2 && /^#i-/.test(x.icon) && x.h === lay.send.h && x.rad === lay.send.rad && x.fs === 15) && !lay.filled.length,
       at('a quiet action is its icon and words in the second ink, no fill or edge, in Send’s height and corner; Send is the only filled button (' + JSON.stringify(lay) + ')'));
     await P.locator('#sendbar .inner').screenshot({ path: join(out, 'r3-left-bar.png') }).catch(() => {});
     await P.click('#what'); await P.waitForTimeout(200);
@@ -11933,7 +11933,8 @@ async function check() {
       await P.evaluate(() => scrollTo(0, 900)); await P.waitForTimeout(300); await P.screenshot({ path: join(out, 'y19a-bar-' + tag + '.png') });
     }
   });
-  // On a phone whole sentences are read at 15 px, labels stay small, and the page ends just under its last button.
+  // On a phone whole sentences are read at 15 px, labels stay small, and the page ends just under its last button. The line
+  // right under a title is smaller than its title, a sentence or not (the owner, 24 Dec), so it is 13 as a label is.
   await dbFlow('y19a-phone', FRESH_SEED, async ({ open, at }) => {
     const P = await open(), c = cards.find(x => x.mode === 'one' && pickable(x) && !x.approval);
     const small = () => P.evaluate(() => {
@@ -11941,14 +11942,14 @@ async function check() {
       // A sentence: six words or more that end one, or a line of the card's own words. Not Details, a round's rows, or a chart.
       const seen = {}; for (const e of document.querySelectorAll('.view:not([hidden]) :is(p, div, small, span, li)')) {
         const t = [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim(), all = e.textContent.replace(/\s+/g, ' ').trim();
-        if (!t || !e.getClientRects().length || e.closest('.vh, .facts, .steps, .raw, .rows .w-fold-x, .stats .stat-l, table, summary, .to-work, .w-meta, .w-now, .w-asks')) continue;
+        if (!t || !e.getClientRects().length || e.closest('.vh, .facts, .steps, .raw, .rows .w-fold-x, .stats .stat-l, table, summary, .to-work, .w-meta, .w-now, .w-asks, .h-d, .leads, .fold-l, .rb-s, .wk-b, .sub-l, .tot')) continue;
         if (all.split(' ').length >= 6 && /[.!?]$/.test(all) && parseFloat(getComputedStyle(e).fontSize) < 15) seen[(e.className || e.parentElement.className) + ': ' + all.slice(0, 50)] = parseFloat(getComputedStyle(e).fontSize); }
       return seen; });
     for (const tab of ['review', 'work']) { await P.evaluate(t => { location.hash = '#' + t; }, tab); await P.waitForTimeout(500); const s = await small();
       expect(!Object.keys(s).length, at(tab + ': every whole sentence is at least 15 px (' + JSON.stringify(s).slice(0, 700) + ')')); }
     await P.evaluate(() => { location.hash = '#review'; }); await P.waitForTimeout(400);
     const sizes = await P.evaluate(() => Object.fromEntries(['.suggest', '.claude-meta', '.from', '.heard .h-d', '.leads', '.note-l', '.dec-pos'].map(q => [q, document.querySelector('#view-review ' + q)]).filter(x => x[1]).map(([q, e]) => [q, parseFloat(getComputedStyle(e).fontSize)])));
-    expect(Object.entries(sizes).every(([q, v]) => v === (q === '.note-l' || q === '.dec-pos' ? 13 : 15)) && Object.keys(sizes).length > 4, at('Claude’s words and theirs at 15 px, labels at 13 (' + JSON.stringify(sizes) + ')'));
+    expect(Object.entries(sizes).every(([q, v]) => v === (['.note-l', '.dec-pos', '.heard .h-d', '.leads'].includes(q) ? 13 : 15)) && Object.keys(sizes).length > 4, at('Claude’s words and theirs at 15 px, labels and the line under a title at 13 (' + JSON.stringify(sizes) + ')'));
     const foot = () => P.evaluate(() => { scrollTo({ top: 1e6, behavior: 'instant' }); const bar = document.querySelector('#sendbar'), end = Math.max(...[...document.querySelectorAll('#view-review :is(button, p, textarea)')].filter(e => e.getClientRects().length).map(e => e.getBoundingClientRect().bottom)); return Math.round((bar.hidden ? innerHeight : bar.getBoundingClientRect().top) - end); });
     await openCard(P, c); await pickIn(P, c, firstOf(c)); await P.waitForTimeout(1300); const f = await foot();
     expect(f >= 8 && f <= 40, at('the page ends just above the bar: ' + f + ' px under its last button'));
@@ -12196,6 +12197,27 @@ async function check() {
     db().colls.get('answers')?.clear(); db().ver++; const Q = await open(); await openCard(Q, mid); await pickIn(Q, mid, firstOf(mid)); await Q.waitForTimeout(1300); await Q.locator(SEND).click({ timeout: 3000 }); await Q.waitForTimeout(1900);
     await Q.evaluate(k => document.getElementById('item-' + k).scrollIntoView({ block: 'start' }), mid.key); await Q.waitForTimeout(400); const to = await next(Q);
     expect(to === below.key, at('from a card already answered it goes to the next one below (' + JSON.stringify([mid.key, to, below.key]) + ')'));
+  });
+  // Text sizes (the owner, 24 Dec: too many texts of different sizes, and a line under a title is always smaller than it):
+  // every word on either tab, folded and open, is one of four sizes, the same on a phone as on a laptop.
+  await dbFlow('y19t-type', FRESH_SEED, async ({ open, at }) => {
+    const seen = {}, read = P => P.evaluate(() => { const out = {}, nm = e => e.tagName.toLowerCase() + (typeof e.className === 'string' && e.className.trim() ? '.' + e.className.trim().split(/\s+/).slice(0, 2).join('.') : '') + (e.id && !/\d|--/.test(e.id) ? '#' + e.id : '');
+      const tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); for (let n; (n = tw.nextNode());) { const e = n.parentElement; if (!n.data.trim() || e.closest('script, style, template, svg, .vh') || !e.checkVisibility({ visibilityProperty: true })) continue; const c = getComputedStyle(e); (out[nm(e.parentElement) + ' > ' + nm(e)] ||= new Set()).add(parseFloat(c.fontSize)); }
+      const pairs = [['.heard .h-t', '.h-d'], ['.opt .l', '.leads'], ['.fold-t', '.fold-a'], ['.fold-t', '.fold-n'], ['.fold-t', '.fold-r'], ['.w-title', '.w-sub'], ['.w-title', '.w-fold-m'], ['.w-title', '.w-meta'], ['.w-title', '.up-after'], ['.rd-n', 'small'], ['.stat-l > b', 'small'], ['h3', '.sub-l'], ['h2.title', '.dec-pos'], ['h2.title', '.line'], ['.rb-a', '.rb-s'], ['.wk-p', '.wk-b'], ['.m1', '.m2'], ['.empty > h2', 'p'], ['.sec h2', '.tot'], ['.head h1', '.meta'], ['.cap .label', '.leads']];
+      const flat = {}; for (const [a, b] of pairs) for (const h of document.querySelectorAll(a)) { const box = h.closest('li, .dec, .part, .rdo, section, header, p, figure, .opt, .fold, .wk') || h.parentElement, sub = box.querySelector(b); if (!sub || sub === h || !h.checkVisibility() || !sub.checkVisibility()) continue; const x = parseFloat(getComputedStyle(h).fontSize), y = parseFloat(getComputedStyle(sub).fontSize); flat[a + ' / ' + b] = [x, y, x > y]; }
+      return { sizes: Object.fromEntries(Object.entries(out).map(([k, v]) => [k, [...v]])), flat }; });
+    for (const [tag, vp] of [['phone', { width: 390, height: 844 }], ['laptop', { width: 1280, height: 900 }]]) {
+      const P = await open('', tag === 'phone' ? null : vp), all = {}, under = {};
+      for (const tab of ['review', 'work']) { await P.evaluate(t => { location.hash = '#' + t; }, tab); await P.waitForTimeout(500);
+        for (const wide of [false, true]) { if (wide) { for (let i = 0; i < 2; i++) await P.evaluate(() => { document.querySelectorAll('.view:not([hidden]) details:not([open])').forEach(d => { d.open = true; }); document.querySelectorAll('.w-fold[aria-expanded=false]').forEach(b => { if (b.getClientRects().length) b.click(); }); }); await P.waitForTimeout(700); }
+          const r = await read(P); for (const [k, v] of Object.entries(r.sizes)) { all[k] ||= new Set(); v.forEach(x => all[k].add(x)); } Object.assign(under, r.flat); } }
+      const found = [...new Set(Object.values(all).flatMap(v => [...v]))].sort((a, b) => b - a), odd = Object.entries(all).filter(([, v]) => [...v].some(x => ![28, 18, 15, 13].includes(x)) ).map(([k, v]) => k + ' ' + [...v]);
+      const field = /textarea/; expect(Object.keys(all).length > 60 && !odd.filter(k => !(tag === 'phone' && field.test(k))).length, at(tag + ': every word is 28, 18, 15 or 13 px (' + found.join(', ') + '; ' + Object.keys(all).length + ' kinds)' + (odd.length ? ': ' + odd.slice(0, 8).join('; ') : '')));
+      const not = Object.entries(under).filter(([, v]) => !v[2]); expect(Object.keys(under).length >= 8 && !not.length, at(tag + ': a line under a title is smaller than the title (' + Object.keys(under).length + ' kinds of pair)' + (not.length ? ': ' + JSON.stringify(not) : '')));
+      seen[tag] = all; await P.context().close();
+    }
+    const two = Object.keys(seen.phone).filter(k => seen.laptop[k] && !/textarea/.test(k) && [...seen.phone[k]].sort().join() !== [...seen.laptop[k]].sort().join()).map(k => k + ' ' + [...seen.phone[k]] + ' and ' + [...seen.laptop[k]]);
+    expect(Object.keys(seen.phone).filter(k => seen.laptop[k]).length > 60 && !two.length, at('the same words are the same size on a phone and a laptop' + (two.length ? ': ' + two.slice(0, 8).join('; ') : '')));
   });
   await dbFlow('y19s-before', FRESH_SEED, async ({ open, put, at }) => {
     const c = cards.find(x => pickable(x) && x.work && (PROGRESS.work || []).some(w => w.id === x.work && w.note && w.status !== 'done')); if (!c) return skipped.add('a card whose task has a note');
@@ -12775,7 +12797,7 @@ async function check() {
         at(tag + ': it opens after a card’s rule, 24 px down (' + JSON.stringify({ pad: m.pad, decPad: m.decPad, rule: m.rule, decRule: m.decRule }) + ')'));
       // What it never touches is said once, under the button (the review of round 10), and read with the confirm.
       expect(m.said === 1 && m.cfWhy, at(tag + ': what Clear all never touches is said once, and read with its confirm (' + JSON.stringify({ said: m.said, cfWhy: m.cfWhy }) + ')'));
-      expect(m.q === '15px 22px' && m.cfR === 12 && m.bs.length === 3 && m.bs[0].fs === '15px' && m.bs[0].r === 12 && m.bs[0].h >= 44 && m.bs.slice(1).every(b => b.fs === '14px' && b.r === 8 && b.h === H),
+      expect(m.q === '15px 22px' && m.cfR === 12 && m.bs.length === 3 && m.bs[0].fs === '15px' && m.bs[0].r === 12 && m.bs[0].h >= 44 && m.bs.slice(1).every(b => b.fs === '15px' && b.r === 8 && b.h === H),
         at(tag + ': its words 15 px, its tile a card’s corner, its confirm’s buttons the page’s (14 px, an 8 px corner, ' + H + ' px tall), its confirm a card’s corner (' + JSON.stringify({ q: m.q, cfR: m.cfR, bs: m.bs }) + ')'));
       if (!touch) { await P.mouse.move(2, 2); await P.waitForTimeout(200); }
       await P.locator('#view-review .clear-all').screenshot({ path: join(out, `r10-clear-${w}-${scheme}.png`) }).catch(() => {});
@@ -13470,7 +13492,7 @@ async function check() {
         const rdl = await ev(() => { const rd = document.querySelector('.head > .meta > .rd'); if (!rd) return null; const c = getComputedStyle(rd), d = getComputedStyle(rd, '::before'), txt = rd.textContent;
           return { bg: c.backgroundColor, shadow: c.boxShadow, dot: d.content !== 'none' && d.content !== 'normal', col: c.color, ink: colour('var(--ink)'), fw: +c.fontWeight, size: c.fontSize, kids: rd.children.length, text: txt.trim(),
             loose: /[ \t\n]\d+\s*$/.test(txt), sans: c.fontFamily === getComputedStyle(document.body).fontFamily, nums: c.fontVariantNumeric }; });
-        expect(!!rdl && (rdl.bg === 'rgba(0, 0, 0, 0)' || rdl.bg === 'transparent') && rdl.shadow === 'none' && !rdl.dot && !!rdl.text && !rdl.loose && !rdl.kids && rdl.col === rdl.ink && rdl.fw >= 600 && rdl.sans && rdl.size === '14px' && /lining-nums/.test(rdl.nums),
+        expect(!!rdl && (rdl.bg === 'rgba(0, 0, 0, 0)' || rdl.bg === 'transparent') && rdl.shadow === 'none' && !rdl.dot && !!rdl.text && !rdl.loose && !rdl.kids && rdl.col === rdl.ink && rdl.fw >= 600 && rdl.sans && rdl.size === '13px' && /lining-nums/.test(rdl.nums),
           at('the round leads the line under the title in the page’s sans at 14 px: no fill, edge or dot, in the ink at 600, word and number in one weight, lining figures, its number kept with the word before it (' + JSON.stringify(rdl) + ')'));
         const longRd = await ev(() => { const rd = document.querySelector('.head > .meta > .rd'), was = rd.textContent, de = document.documentElement;
           const fit = t => { rd.textContent = t; const r = rd.getBoundingClientRect(); return { sw: de.scrollWidth, cw: de.clientWidth, right: Math.round(r.right) }; };
@@ -13930,8 +13952,8 @@ async function check() {
           at('above a long list, a switch for each kind with its count, in the word and the colour of its rows (' + JSON.stringify([r.sw, r.chips.length]) + ')'));
         else expect(!r.sw.length && r.chips.length === kinds.length && r.chips.every(c => /^\d+ \S/.test(c.t) && c.bg === c.tint && c.col === c.tone) && r.chips.reduce((n, c) => n + parseInt(c.t), 0) === want.length,
           at('above the rows, a chip for each kind with its count, on its colour’s tint (' + r.chips.map(c => c.t).join(', ') + '; ' + JSON.stringify(r.chips.find(c => c.bg !== c.tint || c.col !== c.tone) || '') + ')'));
-        const words = (await ev(() => innerWidth)) <= 560 ? 15 : 13;
-        expect(rs.every(x => x.ts === 14 && x.ds === words && x.under), at('the rows are compact: a 14 px topic, ' + words + ' px words running to the row’s end (' + JSON.stringify(rs.map(x => [x.ts, x.ds, x.under])) + ')'));
+        const words = 13;
+        expect(rs.every(x => x.ts === 15 && x.ds === words && x.under), at('the rows are compact: a 15 px topic, ' + words + ' px words running to the row’s end (' + JSON.stringify(rs.map(x => [x.ts, x.ds, x.under])) + ')'));
         expect(!r.buttons && rs.every(x => !x.btn), at('no row carries a button of its own: the card’s note is where to correct what Claude heard (' + r.buttons + ')'));
         await p.locator(sel(heardCard)).scrollIntoViewIfNeeded().catch(() => {}); await shot('heard', sel(heardCard));
       });
@@ -14108,18 +14130,18 @@ async function check() {
             if (el.closest('svg, .vh') || !vis(el) || ![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
             out.n++;
             const fs = getComputedStyle(el).fontSize;
-            // A task title is 15; the New or Updated word beside it is a scanned word, 13 (0.7's marks in 0.6's scale).
-            // The three large figures and nothing else: the number and its cents 28, its unit 18; one with no figure is words, 13.
-            const big = el.closest('.cost .tiles .tc-f .stat-v:not([data-none])');
-            // On a phone whole sentences are read at 15 (round 19); code in them stays 13.
-            const read = innerWidth <= 560 && !el.closest('code') && el.closest('.w-c > .md, .w-note > .md, .w-why, .wk-p, .wk-b, .lane-s, .note-line, .cost .gaps, .cost p.sub-l, .stat[data-m=lanes] > .stat-l > small');
-            const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.matches('.rd-c .v:not([data-none])') ? (innerWidth > 560 ? '18px' : '16px') : read ? '15px' : el.matches('.btn.end, .btn.end *, .w-cost .v, .w-cost .v *') || (el.closest(':is(.w-fold, .rt) .w-title') && !el.closest('.new')) ? '14px' : el.matches('.rd-n, .lead, .lead b, .part > details > summary > h3') ? '15px' : el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .w-c > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
+            // One scale on a phone and a laptop (the owner, 24 Dec). The three large figures and nothing else: the number and
+            // its cents 28, its unit 18; one with no figure is words, 13. The section's heading and a closed round's figures 18. Read or pressed 15: a title,
+            // a whole sentence, a price, a figure beside a title. The rest 13: a New mark and code beside those, too.
+            const big = el.closest('.cost .tiles .tc-f .stat-v:not([data-none])'), small = el.closest('code, .new') || el.matches('.w-cost .ab');
+            const read = !small && (el.matches('.btn.end, .btn.end *, .rd-n, .lead, .lead b, .part > details > summary > h3, .stat-l > b') || el.closest('.w-title, .w-cost:not([data-none]) .v, .w-c > .md, .w-note > .md, .w-why, .wk-p, .lane-s, .note-line, .cost .gaps') || el.closest('.cost .stat > .stat-v:not([data-none])'));
+            const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.closest('.sec h2') || el.matches('.rd-c .v:not([data-none])') ? '18px' : read ? '15px' : '13px';
             if (fs !== want) out.bad[name(el)] = fs + ' (want ' + want + ')';
           }
           return { ...out, big: document.querySelectorAll('.cost .tiles .tc-f .stat-v:not([data-none])').length };
         });
         const ty = await sizes();
-        expect(ty.n > 20 && !Object.keys(ty.bad).length, at(`${tag}: Work's words are 18, or 16 on a phone (a closed round's figures), 15 (titles, what a round came to), 14 (a finished task's row and its price, Close; Summary, Where it stands and Next, which with every whole sentence are 15 on a phone), 13 (the rest, a finished task's second line and share among them), and its ${ty.big} large figures 28 with units 18, nothing else (${ty.n} measured)` + (Object.keys(ty.bad).length ? ': ' + Object.entries(ty.bad).slice(0, 10).map(([k, v]) => k + ' ' + v).join(', ') : '')));
+        expect(ty.n > 20 && !Object.keys(ty.bad).length, at(`${tag}: Work's words are 18 (a section's heading, a closed round's figures), 15 (titles, prices, whole sentences) and 13 (the rest, a finished task's second line and share among them), and its ${ty.big} large figures 28 with units 18, nothing else (${ty.n} measured)` + (Object.keys(ty.bad).length ? ': ' + Object.entries(ty.bad).slice(0, 10).map(([k, v]) => k + ' ' + v).join(', ') : '')));
         // Every part of a round is headed the same way (the owner, 23 Dec: one had another font).
         const heads = await p.evaluate(() => [...document.querySelectorAll('.cost .part > details > summary > h3')].map(h => getComputedStyle(h).fontSize + ' ' + getComputedStyle(h).fontWeight));
         expect(heads.length >= 3 && heads.every(h => h === '15px 600'), at(`${tag}: the headings of a round’s parts are all 15 at 600 (${heads.join(', ')})`));
