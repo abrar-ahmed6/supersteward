@@ -4577,7 +4577,7 @@
     return '<div class="pk-top">' + gl(x.status === 'done' && unchecked ? 'unchecked' : STATUS[x.status] ? x.status : 'open') + '<p class="pk-t">' + esc(x.title) + '</p></div>'
       + (STATUS[x.status] ? '<p class="pk-st"><span class="st-lbl" data-tone="' + GROUP_TONE[x.status] + '">' + esc(STATUS[x.status]) + '</span></p>' : '')
       + nowLine(x) + (x.note ? peekRow('Where it stands', points(x.note)) : '') + (checks ? '<div class="w-chips">' + checks + '</div>' : '') + (x.next ? peekRow('Next', md(capital(x.next))) : '')
-      + '<a class="btn small pk-go" href="#work" data-act="to-work" data-id="' + esc(x.id) + '"><span>Open on Work</span>' + ic('next') + '</a>';
+      + '<div class="pk-foot"><a class="btn small pk-go" href="#work" data-act="to-work" data-id="' + esc(x.id) + '"><span>Open on Work</span>' + ic('next') + '</a></div>';
   };
   // Painted only when its words change: what the reviewer rests on or focuses is not replaced under them.
   const painted = new WeakMap();
@@ -4655,7 +4655,8 @@
   for (const e of ['hashchange', 'popstate', 'resize']) addEventListener(e, closeFloat);
   document.addEventListener('keydown', ev => {
     if (ev.key !== 'Escape' || !$('#viewer').hidden) return;
-    if (float) { muted = float.key; return closeFloat(); }
+    // Kept shut only under a resting pointer: one that was inside the panel has left the link already.
+    if (float) { muted = $('.pk-a > a', toWorkBox(float.key))?.matches(':hover') ? float.key : ''; return closeFloat(); }
     const box = peekOpen && toWorkBox(peekOpen), at = document.activeElement, inside = !!box && box.contains(at);
     if (!box || !(inside || !at || at === document.body)) return;
     const btn = $('.pk-btn', box); holdAt(btn, () => { peekOpen = ''; syncLinks(); });

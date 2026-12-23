@@ -2090,6 +2090,11 @@ def leaks_in(text, allow=(), secrets=None):
     return out
 
 
+def allowed_paths(d):
+    """The paths config.json lets the page show; none where there is no config."""
+    return load_config(d, Problems())['allowPaths'] if os.path.exists(os.path.join(d, 'config.json')) else []
+
+
 def check_leaks(d, data, cfg, p, secrets=None):
     """Every string that would go on the page, looked through before anything is written: whoever the page is shared with can
     read it. Says the file and line it came from and what kind of thing it is, never the value. The reviewer's own answers
@@ -6193,6 +6198,10 @@ def cmd_work(a):
         check_now({'step': a.step.strip()}, f'work "{a.id}"', p)
         if p.errors:
             die('; '.join(p.errors) + '. Nothing was changed.')
+        kinds = sorted({kind for kind, _ in leaks_in(a.step.strip(), allowed_paths(d))})
+        if kinds:
+            die(f'--step holds {" and ".join(kinds)}, and whoever the page is shared with could read it: write it without (a path: '
+                'from the repository\'s folder, or in config.json "allowPaths" if it is fine to show). Nothing was changed.')
     on_now = (x.get('phase'), x.get('step'))        # the step under way before this change
     if a.phase is not None and a.phase != x.get('phase'):
         for k in ('phase', 'step', 'since'):
@@ -6210,13 +6219,16 @@ def cmd_work(a):
     # What it just did: a step that ends joins its history, the newest last. The same step said again is still under
     # way, so its clock runs on. Finished or dropped work keeps none: its summary tells what came of it.
     if (x.get('phase'), x.get('step')) != on_now:
-        if on_now[0] in WORK_PHASES and on_now[1]:
+        # One the page may not show is left out, so replacing it is enough to put the record right.
+        if on_now[0] in WORK_PHASES and on_now[1] and not leaks_in(str(on_now[1]), allowed_paths(d)):
             if not isinstance(x.get('steps', []), list):
                 die(f'"steps" of {a.id} in work.json isn’t a list; put it right first. Nothing was changed.')
             x['steps'] = (x.get('steps', []) + [ended_step(*on_now, x.get('stepAt'))])[-STEPS_MAX:]
         x.pop('stepAt', None)
         if x.get('step'):
             x['stepAt'] = step_clock()
+    if a.clear_steps:
+        x.pop('steps', None)
     if status in ('done', 'dropped'):
         x.pop('steps', None)
         x.pop('stepAt', None)
@@ -6943,6 +6955,7 @@ def main(argv=None):
                    'reading, planning, editing, building, checking (Running checks) or reviewing; an empty value takes it off')
     s.add_argument('--step', help='the step it is on now: a file, a command (in `backticks`) or a few words; empty takes it off. '
                    f'A step that ends is kept in its history, the last {STEPS_MAX}')
+    s.add_argument('--clear-steps', action='store_true', help='take the history of ended steps off')
     s.add_argument('--progress-done', type=int, help='how many are done, from a real count (with --progress-total and --progress-of)')
     s.add_argument('--progress-total', type=int, help='how many there are in all')
     s.add_argument('--progress-of', help='what is counted, in a few words: "films", "steps"')

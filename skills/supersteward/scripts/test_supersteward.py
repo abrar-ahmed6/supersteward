@@ -3119,6 +3119,52 @@ class Work(Folder):
         self.assertEqual(self.work('update', '--id', 'w1', '--step', 'later')[0], 0)
         self.assertEqual(self.item()['steps'][-1], {'phase': 'editing', 'step': 'next'})
 
+    def test_steps_a_leaking_step_is_refused_before_it_is_written(self):
+        # Only sync used to refuse it, and by then replacing it moved it into the history, which refused every sync after.
+        home, key = '/Us' + 'ers/janedoe/notes.txt', 'sk-ant-' + 'api03-' + 'Ab9' * 12
+        for args in (('add', '--id', 'w1', '--title', 'Films', '--phase', 'reading', '--step', 'reading ' + home),
+                     ('add', '--id', 'w1', '--title', 'Films', '--phase', 'reading', '--step', 'use ' + key)):
+            code, out = self.work(*args)
+            self.assertNotEqual(code, 0, out)
+            self.assertNotIn('janedoe', out)
+            self.assertNotIn(key, out, 'the value itself is never printed')
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'Films', '--phase', 'reading', '--step', 'clean')[0], 0)
+        before = self.item()
+        self.assertNotEqual(self.work('update', '--id', 'w1', '--step', 'reading ' + home)[0], 0)
+        self.assertEqual(self.item(), before, 'nothing changed')
+        # A path the project allows is as fine here as at sync.
+        path = os.path.join(self.dir, 'config.json')
+        with open(path, encoding='utf-8') as f:
+            cfg = json.load(f)
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({**cfg, 'allowPaths': ['/ho' + 'me/node']}, f)
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', 'in /ho' + 'me/node/app')[0], 0)
+
+    def test_steps_a_record_already_holding_a_leak_recovers(self):
+        home = '/Us' + 'ers/janedoe/notes.txt'
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'Films', '--phase', 'reading', '--step', 'clean')[0], 0)
+        for args in (('--step', 'reading my notes'), ('--step', ''), ('--phase', 'editing'), ('--status', 'waiting')):
+            self.put(status='working', phase='reading', step='reading ' + home, steps=[])
+            self.assertEqual(self.work('update', '--id', 'w1', *args)[0], 0, args)
+            self.assertNotIn('janedoe', json.dumps(self.item()), args)
+            self.assertEqual(run('sync', self.dir)[0], 0, args)
+
+    def test_steps_clear_steps_empties_the_history(self):
+        # A value only a --secrets file names can't be told when the step is given: the history can still be taken off.
+        env = os.path.join(self.dir, 'x.env')
+        with open(env, 'w', encoding='utf-8') as f:
+            f.write('DB_PASS=horse-battery-7\n')
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'Films', '--phase', 'editing', '--step', 'try horse-battery-7')[0], 0)
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', 'clean')[0], 0)
+        self.assertNotEqual(run('sync', self.dir, '--secrets', env)[0], 0)
+        code, out = self.work('update', '--id', 'w1', '--clear-steps')
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.item().get('steps'), self.item()['step']), (None, 'clean'), 'the step under way stays')
+        self.assertEqual(run('sync', self.dir, '--secrets', env)[0], 0)
+        # With a new step in the same command, the one it ends goes too.
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', 'next', '--clear-steps')[0], 0)
+        self.assertNotIn('steps', self.item())
+
     def test_steps_go_into_the_record_and_are_checked(self):
         self.assertIn('steps', H.WORK_FIELDS)
         self.assertNotIn('stepAt', H.WORK_FIELDS, 'the page needs only what ended')

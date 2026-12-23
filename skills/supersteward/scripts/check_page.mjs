@@ -3582,6 +3582,27 @@ async function check() {
       await q.mouse.move(m.x, m.y); await q.waitForTimeout(550); await q.keyboard.press('Escape'); await q.waitForTimeout(100); await q.mouse.move(m.x + 3, m.y); await q.waitForTimeout(500);
       expect(!await float(), at('Escape closes it, and it stays closed while the pointer rests'));
       await q.mouse.move(5, 5); await q.waitForTimeout(100);
+      // Escape with the pointer in the panel: the next rest on the link shows it again.
+      await q.mouse.move(m.x, m.y); await q.waitForTimeout(550); const fe = await float();
+      await q.mouse.move(fe.left + 30, fe.top + 30, { steps: 6 }); await q.waitForTimeout(200); await q.keyboard.press('Escape'); await q.waitForTimeout(100);
+      const gone = !await float(); await q.mouse.move(5, 5); await q.waitForTimeout(100); await q.mouse.move(m.x, m.y); await q.waitForTimeout(550);
+      expect(gone && !!await float(), at('Escape from inside it closes it, and the next rest on the link shows it (' + gone + ')'));
+      // With less room than it needs, its way to Work stays at its foot while the rest scrolls, and nothing ends under that.
+      await q.mouse.move(5, 5); await q.setViewportSize({ width: 1100, height: 560 }); await q.waitForTimeout(600);
+      await q.evaluate(k => document.querySelector('#item-' + CSS.escape(k) + ' .to-work').scrollIntoView({ block: 'center' }), a.key); await q.waitForTimeout(200);
+      const mt = await mid(a.key); await q.mouse.move(mt.x, mt.y); await q.waitForTimeout(550);
+      const foot = () => q.evaluate(() => { const f = document.querySelector('.peek-float'), go = f.querySelector('.pk-go'), r = go.getBoundingClientRect(), b = f.getBoundingClientRect();
+        const last = [...f.querySelectorAll('.pk-row')].pop().getBoundingClientRect();
+        return { more: f.scrollHeight - f.clientHeight, inside: r.top >= b.top && r.bottom <= b.bottom - 4, hit: go.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)), gap: Math.round(r.top - last.bottom) }; });
+      const t0 = await foot();
+      expect(t0.more > 0 && t0.inside && t0.hit, at('taller than its room, it still shows Open on Work at its foot (' + JSON.stringify(t0) + ')'));
+      await q.screenshot({ path: join(out, 'z-peek-tall.png') });
+      await q.emulateMedia({ colorScheme: 'dark' }); await q.waitForTimeout(200); await q.screenshot({ path: join(out, 'z-peek-tall-dark.png') }); await q.emulateMedia({ colorScheme: 'light' });
+      await q.evaluate(() => { document.querySelector('.peek-float').scrollTop = 1e4; }); await q.waitForTimeout(100);
+      const t1 = await foot();
+      expect(t1.inside && t1.hit && t1.gap >= 12, at('scrolled to its end, the last words stand clear above the foot (' + JSON.stringify(t1) + ')'));
+      await q.mouse.move(5, 5); await q.setViewportSize({ width: 1100, height: 900 }); await q.waitForTimeout(600);
+      await q.evaluate(k => document.querySelector('#item-' + CSS.escape(k) + ' .to-work').scrollIntoView({ block: 'center' }), a.key); await q.waitForTimeout(200);
       // Low on the screen it opens upward, never over Send.
       await q.evaluate(() => scrollTo(0, 0)); await q.setViewportSize({ width: 1100, height: Math.round((await mid(a.key)).bottom) + 90 }); await q.waitForTimeout(300);
       const low = await mid(a.key); await q.mouse.move(low.x, low.y); await q.waitForTimeout(550);
