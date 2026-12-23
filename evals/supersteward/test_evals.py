@@ -842,7 +842,7 @@ class HarnessWithFakeRunners(unittest.TestCase):
             self.assertNotIn(FAKE, json.dumps(md))
             self.assertEqual(md['repeats'], 2)
             self.assertEqual(md['model'], 'fake-model')
-            self.assertEqual(md['skill_version'], '0.12.0')
+            self.assertEqual(md['skill_version'], '0.13.0')
             self.assertEqual(len(md['prompt_version']), 64)
             self.assertEqual(len(md['skill_sha256']), 64)
             self.assertEqual(len(md['fixtures_sha256']), 64)
