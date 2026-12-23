@@ -8,6 +8,14 @@
  },
  "cards": [
   {
+   "id": "heard",
+   "kind": "look",
+   "mode": "none",
+   "title": "What I heard from you",
+   "line": "From your last notes:\n- [done] **A calm list.** It settles with no bounce.\n- [done] **Dark.** Its own colours now, **not** inverted ones.\n- [kept] **The fonts.** As they were, as you asked.\n- [later] **The empty list.** It needs a picture; one is drawn for the next round.\n- [answer] **B** Fades and rises is my pick for how a card arrives: it’s the calmest.\n- [answer] **Search.** It stays in the toolbar: under the title there’s no room for it.\n- [ask:header] **The header.** Which of these colours is closest to what you meant?",
+   "textOnly": "A summary of your notes, for you to correct."
+  },
+  {
    "id": "enter",
    "kind": "motion",
    "mode": "one",
@@ -165,7 +173,7 @@
       "noPick": "Only you can tell whether you have a phone to hand.",
       "work": "sync-fix"
     },
-    {
+  {
    "id": "empty-words",
    "kind": "text",
    "mode": "one",
@@ -191,14 +199,6 @@
     "how": "Reasoned from the app’s other messages; not tried with users"
    },
    "work": "empty-state"
-  },
-  {
-   "id": "heard",
-   "kind": "look",
-   "mode": "none",
-   "title": "What I heard from you",
-   "line": "From your last notes:\n- [done] **A calm list.** It settles with no bounce.\n- [done] **Dark.** Its own colours now, **not** inverted ones.\n- [kept] **The fonts.** As they were, as you asked.\n- [later] **The empty list.** It needs a picture; one is drawn for the next round.\n- [answer] **B** Fades and rises is my pick for how a card arrives: it’s the calmest.\n- [answer] **Search.** It stays in the toolbar: under the title there’s no room for it.\n- [ask:header] **The header.** Which of these colours is closest to what you meant?",
-   "textOnly": "A summary of your notes, for you to correct."
   },
   {
    "id": "decided",

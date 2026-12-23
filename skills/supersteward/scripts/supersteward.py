@@ -168,6 +168,9 @@ ICONS = {
     'chev': 'm184.49 136.49l-80 80a12 12 0 0 1-17-17L159 128L87.51 56.49a12 12 0 1 1 17-17l80 80a12 12 0 0 1-.02 17',
     'down': 'm216.49 104.49l-80 80a12 12 0 0 1-17 0l-80-80a12 12 0 0 1 17-17L128 159l71.51-71.52a12 12 0 0 1 17 17Z',
     'prev': 'M168.49 199.51a12 12 0 0 1-17 17l-80-80a12 12 0 0 1 0-17l80-80a12 12 0 0 1 17 17L97 128Z',
+    # One frame back and forward: a filled arrow against a bar, so they are never taken for the arrows between options.
+    'stepback': 'M148 60.4v135.2a12 12 0 0 1-19.4 9.4L42.8 137.4a12 12 0 0 1 0-18.8L128.600 51a12 12 0 0 1 19.4 9.4Zm36-12.400a12 12 0 0 1 12 12v136a12 12 0 0 1-24 0V60a12 12 0 0 1 12-12Z',
+    'stepon': 'M108 60.4v135.2a12 12 0 0 0 19.4 9.4l85.800-67.600a12 12 0 0 0 0-18.8L127.400 51a12 12 0 0 0-19.4 9.4ZM72 48a12 12 0 0 0-12 12v136a12 12 0 0 0 24 0V60a12 12 0 0 0-12-12Z',
     'undo': 'M236 144a68.07 68.07 0 0 1-68 68H80a12 12 0 0 1 0-24h88a44 44 0 0 0 0-88H61l27.52 27.51a12 12 0 0 1-17 17l-48-48a12 12 0 0 1 0-17l48-48a12 12 0 1 1 17 17L61 76h107a68.08 68.08 0 0 1 68 68',
     'lock': 'M208 80h-32V56a48 48 0 0 0-96 0v24H48a16 16 0 0 0-16 16v112a16 16 0 0 0 16 16h160a16 16 0 0 0 16-16V96a16 16 0 0 0-16-16M96 56a32 32 0 0 1 64 0v24H96Z',
     'flask': 'M221.69 199.77L160 96.92V40h8a8 8 0 0 0 0-16H88a8 8 0 0 0 0 16h8v56.92L34.31 199.77A16 16 0 0 0 48 224h160a16 16 0 0 0 13.72-24.23Zm-90.08-42.91c-15.91-8.05-31.05-12.32-45.22-12.81l24.47-40.8a7.93 7.93 0 0 0 1.14-4.11V40h32v59.14a7.93 7.93 0 0 0 1.14 4.11L183.36 167c-11.96 2.34-29.07 1.34-51.75-10.14',
@@ -594,20 +597,26 @@ def lint_round(cfg, rnd, p):
 
 
 # A stuck task's note that asks the reviewer for something, its code and links aside.
-ASKS = re.compile(r'\?|\b(?:need|needs|needed)\b|\bsend (?:me|us)\b', re.I)
+ASKS = re.compile(r'\?|\b(?:need|needs|needed|please|you|your|yours)\b|\bsend (?:me|us)\b', re.I)
+
+
+def lint_stuck(work, p, cards=()):
+    """A warning, in build and in sync (a task often gets stuck between builds): a stuck task that asks the reviewer for
+    something with no card to answer it on."""
+    asked = {c.get('work') for c in cards if isinstance(c, dict) and c.get('mode') != 'none'}
+    for x in work.get('items') or []:
+        if isinstance(x, dict) and x.get('status') == 'stuck' and x.get('id') not in asked:
+            if ASKS.search(re.sub(r'`[^`]*`|https?://\S+', ' ', str(x.get('note') or ''))):
+                p.warn(f'work.json: "{x.get("id")}" is stuck and its note asks you for something, but no card of this round '
+                       f'belongs to it: add one with "work": "{x.get("id")}" so it can be answered')
 
 
 def lint_work(work, p, cards=()):
     """Work titles and code labels in sentence case too, as warnings: work.json changes while Claude works, and a
-    title's case should not stop the review page being built. Also a warning: a stuck task that asks the reviewer for
-    something with no card to answer it on."""
-    asked = {c.get('work') for c in cards if c.get('mode') != 'none'}
+    title's case should not stop the review page being built."""
+    lint_stuck(work, p, cards)
     for x in work.get('items') or []:
         if isinstance(x, dict):
-            note = re.sub(r'`[^`]*`|https?://\S+', ' ', str(x.get('note') or ''))
-            if x.get('status') == 'stuck' and x.get('id') not in asked and ASKS.search(note):
-                p.warn(f'work.json: "{x.get("id")}" is stuck and its note asks you for something, but no card of this round '
-                       f'belongs to it: add one with "work": "{x.get("id")}" so it can be answered')
             lint_case(f'work.json: "{x.get("id")}": the title', x.get('title'), p, warn=True)
             for e in x['code'] if isinstance(x.get('code'), list) else []:
                 if isinstance(e, dict):
@@ -2548,7 +2557,7 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
         'js': re.sub(r'^[ \t]*//[^\n]*\n', '', piece('page.js'), flags=re.M), 'sprite': sprite(),
         # A tab's icon, twice: an outline, and the solid one that takes its place while its tab shows.
         **{f'tab_{t}': icon(k + '-o', 'off') + icon(k, 'on') for t, k in (('review', 'inbox'), ('work', 'layers'))},
-        **{f'icon_{k}': icon(k) for k in ('send', 'x', 'prev', 'chev', 'down', 'play', 'check', 'note', 'pen', 'undo', 'sun', 'moon')},
+        **{f'icon_{k}': icon(k) for k in ('send', 'x', 'prev', 'chev', 'stepback', 'stepon', 'down', 'play', 'check', 'note', 'pen', 'undo', 'sun', 'moon')},
     }
     page = re.sub(r'\{\{(\w+)\}\}', lambda m: fills[m.group(1)], piece('page.html'))
 
@@ -6813,6 +6822,8 @@ def cmd_sync(a):
     raw = {'cards': raw} if isinstance(raw, list) else raw
     rnd = {'id': round_id(raw), 'title': str(raw.get('title') or raw.get('round') or round_id(raw))}     # half-written cards don't matter here
     costs, work = load_costs(d, p), load_work(d, p)
+    asks = raw.get('cards', raw.get('items'))
+    lint_stuck(work, p, asks if isinstance(asks, list) else ())
     p.stop_if_any('CANNOT SYNC')               # the work's warnings show here too, as in build
     read_saved(os.path.join(d, 'rounds', f'{rnd["id"]}-answered.json'))     # damaged: stop before anything is written
     started = cost_auto_start(d, rnd, costs)
@@ -7233,6 +7244,22 @@ def example_spacing(x0_right, tight=10):
     return example_screen(gap=24), example_screen(gap=tight, x0=x0_right)
 
 
+def example_dates(d, now):
+    """The sample's own times, moved together so its latest is 20 minutes ago: left as written, a sample made weeks later
+    would say it was just updated beside a task that has waited for nineteen days."""
+    when, names = re.compile(r'"(\d{4}-\d\d-\d\dT\d\d:\d\d\+00:00)"'), ['costs.json', 'work.json', 'rounds/r2-answered.json', 'rounds/r3-answered.json']
+    texts = {}
+    for name in names:
+        with open(os.path.join(d, name), encoding='utf-8') as f:
+            texts[name] = f.read()
+    # The week's reset is ahead of the rest, and set apart (cmd_example).
+    last = max(dt.datetime.fromisoformat(t) for t in when.findall(texts['work.json']))
+    by = now.replace(second=0, microsecond=0) - dt.timedelta(minutes=20) - last
+    for name, text in texts.items():
+        with open(os.path.join(d, name), 'w', encoding='utf-8') as f:
+            f.write(when.sub(lambda m: '"' + (dt.datetime.fromisoformat(m.group(1)) + by).strftime('%Y-%m-%dT%H:%M+00:00') + '"', text))
+
+
 def cmd_example(a):
     need_tools('ffmpeg', 'ffprobe')
     enc = ffmpeg_encoder()
@@ -7241,6 +7268,7 @@ def cmd_example(a):
     write_gitignore(a.dir)
     # This week's reading is of now, so the page shows whether the week lasts: one from a week gone by says nothing.
     path, now = os.path.join(a.dir, 'costs.json'), dt.datetime.now(dt.timezone.utc)
+    example_dates(a.dir, now)
     costs = read_json(path, 'costs.json')
     costs['weekly'].update(at=iso(now), resetsAt=iso(now.replace(minute=0) + dt.timedelta(days=2, hours=13)))
     write_json(path, costs)

@@ -361,6 +361,9 @@ code{padding:2px 4px;border-radius:var(--r-chip);background:var(--code-bg);font:
    right when the link is hovered (the design review, round 7). */
 .md a[target]::after{content:"";display:inline-block;width:12px;height:12px;margin-left:2px;vertical-align:-1px;background:var(--ink-3);-webkit-mask:var(--out) center/contain no-repeat;mask:var(--out) center/contain no-repeat;transition:transform .15s var(--ease)}
 svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transform .15s var(--ease)}
+/* A link inside a sentence takes a taller tap on a touch screen, half into the lines beside it so two links on lines that
+   follow never take each other's; nothing moves, as an inline box's padding makes no room. */
+@media (pointer:coarse){:is(.md,.wk-p) a:not(.btn){padding:10px 0}}
 @media (hover:hover){a[target]:hover > svg.i.out,.md a[target]:hover::after{transform:translate(1px,-1px)}}
 .md blockquote{padding-inline-start:12px;border-inline-start:3px solid var(--line);color:var(--ink-2)}
 
@@ -497,6 +500,7 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
    stands, a chevron. */
 .dec[data-folded]{padding:4px 0;border-top-color:transparent}
 .dec[data-folded]:first-child{padding-top:0}
+.dec[data-folded] + .dec:not([data-folded]){border-top-color:transparent}     /* the tile's own edge parts them: never two lines */
 /* The folded row is pressed to open, so it is a raised tile, flush with the column, in a trace of its state's hue (the
    owner, 23 Dec: Review was bland). */
 .dec[data-state=draft]{--wc:var(--info-mark)}.dec[data-state=settled]{--wc:var(--good-mark)}
@@ -532,7 +536,7 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .fold button > .chev{grid-column:4;grid-row:1;margin:-3px -4px -3px 0}
 /* A receipt takes at most 40% of the row, wrapping beyond it; on a phone it goes under the decision, which keeps the row. */
 @media (max-width:560px){
-  .fold button{grid-template-columns:var(--col) minmax(0,1fr) 12px}
+  .fold button{grid-template-columns:var(--col) minmax(0,1fr) 24px}
   .fold button > .fold-s{grid-column:2;grid-row:2;text-align:left;line-height:18px}
   .fold button > .chev{grid-column:3;grid-row:1}
 }
@@ -825,7 +829,7 @@ details.more{margin:8px 0 0}
 .send kbd{margin-left:2px;font:400 13px/18px var(--sans);color:inherit}
 .send kbd::before{content:attr(data-k)}
 @media (hover:none),(pointer:coarse){.send kbd{display:none}}
-@media (min-width:561px){.sendbar .inner > .send{align-self:flex-end}}
+@media (min-width:561px){.sendbar .inner > .send{align-self:center}}
 .send:hover,.send:active{background:var(--brand-hover)}
 /* With nothing to send and something left, the same button goes to the next question: outlined, never the clay. */
 .send[data-next]{background:var(--raised);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line-strong),0 1px 1px rgba(0,0,0,.05)}
@@ -869,6 +873,7 @@ details.more{margin:8px 0 0}
 .whatgoes{position:absolute;left:0;right:0;bottom:calc(100% + 8px);max-height:min(50vh,360px);overflow:auto;padding:12px 16px;background:var(--pop);border-radius:var(--r-tile);box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft)}
 .whatgoes ul{display:flex;flex-direction:column;gap:16px;margin:0;padding:0;list-style:none}
 /* Each answer read back: the decision small, what the reviewer said under it in the ink, and Change at the row's end. */
+@media (max-width:560px){.whatgoes{max-height:min(62vh,520px)}}
 .whatgoes li > a{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;color:var(--ink-2);font-size:13px;line-height:18px;text-decoration:none}
 .rb-t{min-width:0;overflow-wrap:anywhere}
 .rb-go{flex:none;font-weight:600;text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:3px}
@@ -879,7 +884,7 @@ details.more{margin:8px 0 0}
 .rb-s{color:var(--ink-2);font-size:13px;line-height:18px}
 .rb-s b{font-weight:500}
 .whatgoes li > .now{color:var(--ink)}
-.sendbar .whatgoes > p{display:block}     /* a line of words, not the bar's own two columns */
+.sendbar .whatgoes > p:not(.audience){display:block}     /* a line of words, not the bar's own two columns */
 .whatgoes > p{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
 .rb-open{margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;overflow-wrap:anywhere}
 .whatgoes > ul + *{margin-top:16px}
@@ -988,6 +993,9 @@ details.more{margin:8px 0 0}
 .w-cost[data-none]{color:var(--ink-3);font-size:13px;font-weight:400}
 .w-cost .ab{color:var(--ink-3);font-weight:400}
 .tshare{display:grid;grid-template-columns:16px 32px;column-gap:6px;align-items:center;color:var(--ink-2);font-size:13px;line-height:20px;font-weight:500}
+.tshare[data-said]{grid-template-columns:16px auto auto;column-gap:0;font-weight:400}
+.tshare[data-said] > .pie{margin-right:6px}
+.tshare[data-said] > :last-child{white-space:pre}
 .pie{fill:none;transform:rotate(-90deg);--wc:light-dark(#56679a,#9dabd6)}
 .pie circle:first-child{fill:color-mix(in srgb,var(--wc) 28%,transparent)}
 .pie .on{stroke:var(--wc);stroke-width:8}
@@ -1104,7 +1112,6 @@ details.steps{margin:4px 0 0}
 .w-c > .md,.w-note > .md{font-size:14px;line-height:22px}
 .w-c > .md{margin-top:2px;color:var(--ink)}
 .w-sum > .w-c > .md{color:var(--ink-2)}
-.w-note > .w-c > .md{font-weight:500}
 /* What was checked, apart from the summary: its shield in what the record shows (green checked and passing, grey
    stale or nothing checked, red failed), its words in the ink. */
 .w-proof > .i{color:var(--tone-mark)}
@@ -1359,7 +1366,7 @@ details.steps{margin:4px 0 0}
 .cols{display:block;margin-top:auto;padding-top:16px}
 .plot{position:relative;display:flex;gap:6px;height:56px;border-bottom:1px solid var(--line)}
 .bc{position:relative;flex:1 1 0;display:flex;flex-direction:column;justify-content:flex-end;align-items:center}
-.col{display:block;width:100%;max-width:32px;border-radius:var(--r-bar) var(--r-bar) 0 0;background:color-mix(in srgb,var(--wc) 34%,var(--page))}
+.col{display:block;width:100%;max-width:32px;border-radius:var(--r-bar) var(--r-bar) 0 0;background:color-mix(in srgb,var(--wc) 52%,var(--page))}
 .bc.now .col{background:linear-gradient(color-mix(in srgb,var(--wc) 78%,#fff),var(--wc))}
 .col.past{-webkit-mask:linear-gradient(transparent,#000 70%);mask:linear-gradient(transparent,#000 70%)}
 .cols:has(.col.past){padding-top:22px}
@@ -1368,7 +1375,7 @@ details.steps{margin:4px 0 0}
 .ns > span{flex:1 1 0}
 .ns .now{color:var(--ink);font-weight:600}
 .ul{position:absolute;left:0;right:0;border-top:1px dashed var(--ink-2)}
-@media (hover:hover){.bc:not(.now):hover .col{background:color-mix(in srgb,var(--wc) 60%,var(--page))}}
+@media (hover:hover){.bc:not(.now):hover .col{background:color-mix(in srgb,var(--wc) 74%,var(--page))}}
 .cost .keyline{margin-top:12px}
 .uk{display:inline-block;width:12px;margin-right:6px;border-top:1px dashed var(--ink-2);vertical-align:4px}
 /* Where it went. Its key comes first: a swatch and a name for each colour the bars draw. */
@@ -1389,7 +1396,8 @@ details.steps{margin:4px 0 0}
 .pbar > :is([data-p=write],[data-p=input]){--sheen:rgba(255,255,255,.07)}.pbar > [data-p=output]{--sheen:light-dark(rgba(255,255,255,.03),rgba(255,255,255,.18))}
 .pbar b{padding-left:8px;font-size:13px;line-height:18px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .pbar em{display:none;font-style:normal;font-weight:500}
-@container (min-width:136px){.pbar em{display:inline}}
+@container (min-width:136px){.pbar [data-p=read] em{display:inline}}
+@container (min-width:176px){.pbar em{display:inline}}      /* the longest name and its share, whole */
 @container (min-width:96px){.pbar [data-p=output] em{display:inline}}
 .pbar .in{position:absolute;left:0;bottom:0;height:5px;background:repeating-linear-gradient(135deg,var(--on-p) 0 2px,transparent 2px 4px);opacity:.6}
 .ribs{position:relative;height:44px}
@@ -1624,6 +1632,8 @@ details.steps{margin:4px 0 0}
   .w-fold-l > .w-cost ~ .w-fold-x > .w-sub > *{white-space:normal}
   .w-cost{grid-column:2/-1;grid-row:2;justify-self:end;margin-top:2px;grid-template-columns:auto minmax(64px,auto)}
   .w-cost .ab{display:block;line-height:16px}
+  /* Room for “about” beside its price: one line, so rows stand at one height. */
+  @media (min-width:375px){.w-cost .ab{display:inline}.w-fold-l > .w-cost:has(.ab) ~ .w-fold-x > .w-sub{padding-right:168px}}
   .part-b{padding:0 12px 12px}
   .fold-p > summary{padding:8px 8px 8px 12px}
   .w-in{padding-left:0;padding-right:0}
@@ -1725,6 +1735,14 @@ svg.marks .halo{stroke:#fff;stroke-width:6px;opacity:.85}
 @media (pointer:coarse){.lb-acts > .lb-nav{width:48px;height:48px}}
 .lb-hint{color:rgba(255,255,255,.5);font-size:13px;line-height:18px}
 @media (pointer:coarse){.lb-hint .keys{display:none}}
+/* A phone on its side: the film's controls and the buttons share one row and the tip gives its line, so the picture
+   has the height. */
+@media (max-height:480px) and (min-width:561px){
+  .lb-bottom{flex-flow:row wrap;align-items:center}
+  .lb-vid{flex:1 1 280px}
+  .lb-acts{flex:0 1 auto}
+  .lb-hint{display:none}
+}
 
 /* A little more motion (the owner, round 8), none of it with Reduce Motion: a button sinks to .97 while pressed (an
    option row, as wide as the card, only darkens); a picture lifts 1 px under the pointer, a pick's ring kept; Details
@@ -1795,7 +1813,7 @@ svg.marks .halo{stroke:#fff;stroke-width:6px;opacity:.85}
   .dec .line{font-size:15px;line-height:22px}
   /* Whole sentences are read at 15 px here; labels, figures and times stay small (the owner, round 19). An icon beside
      one stands as tall as its line. */
-  :is(.from,.claude-meta,.suggest,.leads,.unsure-why,.fold-a,.fold-r,.fold-n,.v-note,.card-st,.ed-msg,.tidy-msg,.rb-s,.rb-open,.w-why,.wk-p,.wk-b,.lane-s,.note-line),
+  :is(.from,.claude-meta,.suggest,.leads,.unsure-why,.fold-a,.fold-r,.fold-n,.v-note,.card-st,.ed-msg,.tidy-msg,.rb-s,.rb-open,.w-why,.wk-p,.wk-b,.lane-s,.note-line,#barmsg > .m2,.stat[data-m=lanes] small),
   :is(.claude,.said-back) .why,.heard .h-d,.whatgoes > p,.cost :is(.gaps,p.sub-l),.w-c > .md,.w-note > .md{font-size:15px;line-height:22px}
   :is(.from,.meta-i,.suggest,.unsure-why,.left-out) > .i{height:22px}
   .card-st > .g{margin-top:3px}

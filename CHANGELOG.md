@@ -2,19 +2,21 @@
 
 ## 0.15.0 (24 Dec 2026)
 
-- **One number for what is left**: the header, Review's tab, the browser's own tab and the Send bar all say the same count, and one you left for later still counts. After you send, the bar says *2 sent, 3 left.* and its button takes you to the **Next question**; at the end it says nothing else needs you.
+- **One number for what is left**: the header, Review's tab, the browser's own tab and the Send bar all say the same count, and one you left for later still counts. After you send, the bar says *2 sent, 3 left.* and its button takes you to the **Next question**; at the end it says Claude takes it from here.
 - **After a pick you see where it went**: the card folds just under the tabs with the next question in sight.
 - **Needs changes with no reason says so**, and Send asks once whether to add one.
-- **Editing a wording no longer picks it.** Pick it when you mean it; Escape gives back the answer from before, whole, and that can be undone, words too long to save included.
-- **Two versions of a wording are both kept** when two devices edit it, picked or not: the card shows both and you choose.
+- **Editing a wording no longer picks it.** Pick it when you mean it; Escape takes back what that field did and nothing else, and your words can be brought back, too long to save or not, whatever you picked since.
+- **Two versions of a wording are both kept** when two devices edit it, picked or not, one of them offline or closed too soon included: the card shows both and you choose. Your own earlier words are never set against your newer ones.
 - **The header never says more than the Send bar**: not ready or saved while something isn't, and a stuck task is never called nothing.
+- **A double tap is one answer**, never an answer and its taking back. A later tap still takes it back.
+- **A folded answer says the words you picked**, not only their short name, and a note says *Sent* once it went.
 - **Undo brings back everything it cleared**, a note given as your answer too. Messages leave with your next tap and never cover the next question.
 - **Clearer names**: *Not sent yet* for a saved answer, *What will be sent*, *Copy as text*. Who can read your saved answers is said there, beside what you send.
 - **The Send bar stands at the bottom edge**, solid, on a laptop as on a phone.
 - **One meaning for each colour**: blue is your pick, amber needs you, green is done, red is stuck or failed, and everything else is grey.
 - **On a phone whole sentences are larger.**
 - **Films never start by themselves**: a film shows a still until you press Play on its corner, plays once, and stands on its last frame. In full screen it plays once too. A film's still is never an empty-looking frame.
-- **Full screen is clearer**: a solid background, tips that fit a picture or a film and a phone or a mouse, and on a phone the arrows sit below the picture.
+- **Full screen is clearer**: a solid background, tips that fit a picture or a film and a phone or a mouse, and on a phone the arrows sit below the picture. Stepping a film by one frame has a mark of its own, and with the phone on its side the film gets the height.
 - **A picture that opens larger says so** with a small sign in its corner.
 - **One note box** on a card with a single picture.
 - **On a phone**, three pictures line up, before and after stand one under the other, and Details never breaks a name in the middle.
@@ -25,10 +27,12 @@
 - **A question in What I heard from you can be answered**: Answer it takes you to its card, and the line then counts as answered. Each line says its state once, with one word everywhere.
 - **What I heard from you can be filtered**: in a long list the counts are switches. Tap Done, Later, Answered or For you to see only those, more than one if you like, and Show all to have everything back.
 - **A new icon and a new line for the plugin**: white glass on blue, and *Claude asks. You tap.*
-- **A task with a question is where you'd look for it**: under Needs you while it waits on your answer, also when it is finished or stuck. Once you have answered, it says *You answered*.
+- **A task with a question is where you'd look for it**: under Needs you while it waits on your answer, also when it is finished or stuck. Once you have answered, it says *You answered*; a note alone is called a note, and the question stays open. The Work tab, the list and a card's link to its task agree at every moment.
 - **Round figures read plainly**: changes in grey and in percent, colour only on what a task cost, *about* for an estimate, and plain names such as *Read again* for the billing words.
 - **A round opens shorter**: its figures and What it did; the rest opens with a tap.
 - **Where the time went adds up** to the Time to prepare shown above it.
+- **The sample is always fresh**: its rounds end the moment you make it, not weeks ago.
+- **Claude is warned at every update**, not only when it builds the page, about a stuck task that asks you for something with nowhere to answer.
 - **Easier on a phone**: the task switches wrap, small words are larger, and a jump lands under the round's heading.
 
 ## 0.14.0 (24 Dec 2026)

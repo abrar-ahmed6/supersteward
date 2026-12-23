@@ -4428,7 +4428,7 @@ class SentenceCase(Folder):
             self.assertEqual(p.errors, [])
             return [w for w in p.warnings if 'asks you for something' in w]
         for note in ('Can you send me a log from a phone?', 'I need a log from a phone.', 'Send me the log from Settings.',
-                     'It needs your password.'):
+                     'It needs your password.', 'Waiting for your password.', 'Plug the phone in, please.'):
             self.assertEqual(len(warned(note)), 1, note)
             self.assertEqual(warned(note, [{'id': 'c', 'work': 'w1', 'mode': 'one'}]), [], note)
             self.assertEqual(len(warned(note, [{'id': 'c', 'work': 'w1', 'mode': 'none'}])), 1, note)
@@ -4754,6 +4754,30 @@ class Costs(Folder):
             self.assertNotIn('marks', back['list']['options']['shot'], str(odd))
         marks(two)
         self.assertIsNone(marks(None, rid='r2', opts=(v2,)), 'the newest answer’s alone: never an older round’s')
+
+    def test_y19s_the_example_is_as_fresh_as_the_day_it_is_made(self):
+        d = os.path.join(self.dir, 'ex')
+        run('example', d)
+        now, when = dt.datetime.now(dt.timezone.utc), re.compile(r'"(20\d\d-\d\d-\d\dT[^"]*)"')
+        with open(os.path.join(d, 'work.json'), encoding='utf-8') as f:
+            last = max(dt.datetime.fromisoformat(t) for t in when.findall(f.read()))
+        self.assertTrue(19 <= (now - last).total_seconds() / 60 <= 23, f'its latest work is 20 minutes old: {last}')
+        for name in ('costs.json', 'work.json', os.path.join('rounds', 'r2-answered.json'), os.path.join('rounds', 'r3-answered.json')):
+            with open(os.path.join(d, name), encoding='utf-8') as f, open(os.path.join(SKILL, 'example', name), encoding='utf-8') as g:
+                mine, given = json.load(f), json.load(g)
+            for k in ('weekly',):
+                mine.pop(k, None), given.pop(k, None)
+            a, b = when.findall(json.dumps(mine)), when.findall(json.dumps(given))
+            by = {dt.datetime.fromisoformat(x) - dt.datetime.fromisoformat(y) for x, y in zip(a, b)}
+            self.assertEqual((len(a), len(by)), (len(b), 1), f'{name}: every time moved by the same')
+            self.assertTrue(all(dt.datetime.fromisoformat(x) <= now for x in a), f'{name}: none is ahead of now')
+
+    def test_y19s_sync_warns_of_a_stuck_task_that_asks_too(self):
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'w1', 'title': 'Fix the sync bug', 'status': 'stuck', 'note': 'Waiting for your password.'}]}, f)
+        code, out = run('sync', self.dir)
+        self.assertEqual(code, 0, out)
+        self.assertIn('is stuck and its note asks you for something', out)
 
     def test_the_version_sent_back_is_published_and_no_part_of_the_question(self):
         d = os.path.join(self.dir, 'ex')
