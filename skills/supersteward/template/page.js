@@ -847,8 +847,7 @@
   const slideHtml = (k, pair) => {
     const v = cutOf(k), second = nameIn(pair[1], 1);
     return '<div class="ba" role="group" data-pair="' + esc(k) + '" data-kind="picture" aria-label="' + esc(bothNames(pair) + ', one over the other') + '" style="--ar:' + (pair[0].w / pair[0].h).toFixed(4) + ';--x:' + (100 - v) + '%">'
-      // Right to left, so each arrow key moves the line the way it points while the value counts how much of the second shows.
-      + '<input type="range" class="ba-range" data-act="ba-range" min="0" max="100" step="1" value="' + v + '" dir="rtl" aria-label="' + esc('How much of ' + second + ' shows') + '" aria-valuetext="' + v + '%">'
+      + '<input type="range" class="ba-range" data-act="ba-range" min="0" max="100" step="1" value="' + v + '" aria-label="' + esc('How much of ' + second + ' shows') + '" aria-valuetext="' + v + '%">'
       + pair.map((o, i) => '<img class="ba-' + 'ab'[i] + '" loading="lazy" decoding="async" draggable="false" src="' + esc(o.src) + '" alt="' + esc(o.label) + '">').join('')
       + '<span class="ba-line" aria-hidden="true"><span class="ba-grip">' + ic('prev') + ic('chev') + '</span></span>'
       + pair.map((o, i) => '<span class="ba-name ' + 'ab'[i] + '" aria-hidden="true">' + esc(nameIn(o, i)) + '</span>').join('')
@@ -882,12 +881,24 @@
   };
   const cutAt = (box, clientX) => { const r = box.getBoundingClientRect(); if (r.width) setCut(box.dataset.pair, (1 - (clientX - r.left) / r.width) * 100); };
   document.addEventListener('input', ev => { if (ev.target.matches?.('.ba-range')) setCut(ev.target.closest('.ba').dataset.pair, +ev.target.value); });
+  // The left and right arrows move the line the way they point, though the value counts the other way (how much of the
+  // second shows). The range's other keys are its own.
+  document.addEventListener('keydown', ev => {
+    if (!ev.target.matches?.('.ba-range') || (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    const k = ev.target.closest('.ba').dataset.pair; ev.preventDefault(); setCut(k, cutOf(k) + (ev.key === 'ArrowLeft' ? 1 : -1));
+  });
   // On the page, a mouse moves the line from where it goes down; a finger or pen once it has moved sideways, or with a
   // tap, so a swipe up or down stays a scroll (touch-action in page.css). Full screen, the viewer's stage does this.
+  // Work can be drawn again under a drag, so it holds the pair and finds its frame afresh.
   let baDrag = null;
+  const dragTo = (d, ev) => {
+    const box = $('.view .ba[data-pair="' + CSS.escape(d.k) + '"]'); if (!box) return;
+    if (!box.hasPointerCapture(ev.pointerId) && ev.type === 'pointermove') box.setPointerCapture(ev.pointerId);
+    cutAt(box, ev.clientX);
+  };
   document.addEventListener('pointerdown', ev => {
     const box = ev.target.closest?.('.view .ba'); if (!box || ev.button > 0 || ev.target.closest('button')) return;
-    baDrag = { box, id: ev.pointerId, x: ev.clientX, y: ev.clientY, on: false };
+    baDrag = { k: box.dataset.pair, id: ev.pointerId, x: ev.clientX, y: ev.clientY, on: false };
     if (ev.pointerType !== 'mouse') return;
     ev.preventDefault(); baDrag.on = true; box.setPointerCapture(ev.pointerId); cutAt(box, ev.clientX);
     $('.ba-range', box).focus({ preventScroll: true });
@@ -895,11 +906,11 @@
   document.addEventListener('pointermove', ev => {
     const d = baDrag; if (!d || ev.pointerId !== d.id) return;
     if (!d.on) { const dx = Math.abs(ev.clientX - d.x); if (dx < 6 || dx <= Math.abs(ev.clientY - d.y)) return; d.on = true; }
-    cutAt(d.box, ev.clientX);
+    dragTo(d, ev);
   });
   for (const e of ['pointerup', 'pointercancel']) document.addEventListener(e, ev => {
     const d = baDrag; if (!d || ev.pointerId !== d.id) return; baDrag = null;
-    if (!d.on && ev.type === 'pointerup' && Math.hypot(ev.clientX - d.x, ev.clientY - d.y) < 10) cutAt(d.box, ev.clientX);
+    if (!d.on && ev.type === 'pointerup' && Math.hypot(ev.clientX - d.x, ev.clientY - d.y) < 10) dragTo(d, ev);
   });
   // Turned on or off in place: nothing else is drawn again, and the switch keeps its place under the reader.
   const setView = (sw, on) => {
@@ -1090,7 +1101,7 @@
       // any pictures or films and their Add a note (the owner, round 4), before wordings, which are those rows.
       + (wordRows ? claudeHtml : '')
       + (pair ? baSwitch(pairKey(c), pair) : '')
-      + (c.options.length ? '<div class="opts' + (wordRows ? ' text' : '') + '"' + (sliding ? ' data-slider' : '') + (tilesPick ? groupAttrs(c) : '') + '>' + (tilesPick ? howMany(c) : '') + c.options.map(o => tile(c, o)).join('') + '</div>' : '')
+      + (c.options.length ? '<div class="opts' + (wordRows ? ' text' : pair ? ' two' : '') + '"' + (sliding ? ' data-slider' : '') + (tilesPick ? groupAttrs(c) : '') + '>' + (tilesPick ? howMany(c) : '') + c.options.map(o => tile(c, o)).join('') + '</div>' : '')
       + (wordRows ? '' : claudeHtml)
       + (c.choices.length ? '<div class="choices"' + (c.mode === 'none' ? '' : groupAttrs(c)) + '>' + (c.mode === 'none' ? '' : howMany(c)) + c.choices.map((x, i) => choiceBtn(c, x, s.picks.includes(x.id), i)).join('') + '</div>' : '')
       // None of these and Decide later, and under them what was chosen, when it goes, and Undo while the card is open.
@@ -3666,8 +3677,8 @@
     if (both) watchBa(frame);
     lbTitle.textContent = both ? bothNames(both) : (o.label || c.title);
     // What was decided, said on the picture it was about: the one picked, or the answer given to all of them.
-    const picked = both && list.find(q => (c.picks || []).includes(q.id));
-    const said = !c.showRound ? '' : both ? (picked ? ' · You picked ' + nameIn(picked, list.indexOf(picked)) : ' · You said: ' + c.said)
+    const picked = both ? both.map((q, i) => ((c.picks || []).includes(q.id) ? nameIn(q, i) : '')).filter(Boolean).join(' and ') : '';
+    const said = !c.showRound ? '' : both ? (picked ? ' · You picked ' + picked : ' · You said: ' + c.said)
       : c.picks.includes(o.id) ? ' · You picked this' : list.some(q => c.picks.includes(q.id)) ? ' · Not picked' : ' · You said: ' + c.said;
     lbCount.textContent = c.title + (list.length > 1 && !both ? ' · ' + (i + 1) + ' of ' + list.length : '') + said;
     $('.lb-nav.prev', lb).hidden = $('.lb-nav.next', lb).hidden = list.length < 2 || !!both;

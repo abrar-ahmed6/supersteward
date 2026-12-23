@@ -3585,6 +3585,15 @@ async function check() {
     await p.screenshot({ path: join(out, 'z-slider-full.png') });
     await p.locator('#viewer .frame .ba input').focus(); await p.keyboard.press('ArrowRight'); await p.waitForTimeout(150);
     expect((await view()).value === 39 && (await view()).slider, at('full screen, the arrows move the line rather than step on (' + JSON.stringify(await view()) + ')'));
+    const steps = []; for (const where of ['#viewer .frame .ba input', '#lb-close']) { await p.locator(where).focus(); for (const k of ['ArrowLeft', 'ArrowLeft', 'ArrowRight']) { await p.keyboard.press(k); await p.waitForTimeout(80); steps.push((await view()).value); } }
+    expect(steps.join() === '40,41,40,41,42,41', at('each arrow moves the line the way it points, wherever the focus is in the viewer (' + steps + ')'));
+    // Forced colours drop the fills: the part that is on must still look apart, on the page's switch and the viewer's.
+    if (ENGINE === 'chromium') {
+      await p.emulateMedia({ forcedColors: 'active' }); await p.waitForTimeout(250);
+      const fc = await p.evaluate(s => [s + ' .ba-sw', '#viewer .lb-cmp'].map(r => [...document.querySelectorAll(r + ' .seg button')].map(b => { const c = getComputedStyle(b); return c.backgroundColor + ' ' + c.color; })), card);
+      await p.screenshot({ path: join(out, 'z-slider-forced.png') }); await p.emulateMedia({ forcedColors: 'none' });
+      expect(fc.every(x => x.length === 2 && x[0] !== x[1]) && fc[0][1] === fc[1][1], at('in forced colours the switch still shows which part is on, the same in the viewer (' + JSON.stringify(fc) + ')'));
+    } else chromiumOnly.add('z-slider: the switch in forced colours');
     await p.click('#viewer [data-ba=""]'); await p.waitForTimeout(400);
     const v3 = await view();
     expect(!v3.slider && v3.one === 1 && v3.pick && v3.note && v3.mark && v3.arrows, at('one at a time brings back Pick, the note, Mark up and the arrows (' + JSON.stringify(v3) + ')'));
@@ -3646,6 +3655,57 @@ async function check() {
       await d.screenshot({ path: join(out, 'z-slider-desk.png') });
       await d.emulateMedia({ colorScheme: 'dark' }); await d.waitForTimeout(200); await d.screenshot({ path: join(out, 'z-slider-desk-dark.png') });
       await d.keyboard.press('ArrowRight'); expect(await val() === 37, at('after a click the arrows carry on from there (' + await val() + ')'));
+    });
+    // A live record drawn while the line is being dragged: the drag carries on, with a mouse and with a finger.
+    const news = (page, n) => page.evaluate(rec => window.__write('progress', 'now', rec), { ...data.progress, updated: new Date(Date.now() + n * 9000).toISOString(), seq: (PROGRESS.seq || 0) + n * 9000, work: work.map(x => (x.id === 'lone' ? { ...x, title: 'Piece lone, news ' + n } : x)) });
+    const midDrag = async (page, n, down, move, lift) => {
+      await page.goto(base + '/?ba=drag' + n + '#work'); await page.waitForTimeout(900); await page.click(row + ' [data-act="ba-view"][data-on="1"]'); await page.waitForTimeout(400);
+      await page.locator(row + ' .ba').evaluate(e => e.scrollIntoView({ block: 'center' })); await page.waitForTimeout(200);
+      const q = await page.locator(row + ' .ba').boundingBox(), y = q.y + q.height / 2, val = () => page.locator(row + ' .ba input').inputValue().then(Number);
+      await page.evaluate(r => { window.__was = document.querySelector(r + ' .ba'); }, row);
+      await down(q.x + q.width * 0.6, y); await move(q.x + q.width * 0.4, y); const before = await val();
+      await news(page, n); await page.waitForTimeout(600); const drawn = await page.evaluate(() => !window.__was.isConnected);
+      await move(q.x + q.width * 0.25, y); await move(q.x + q.width * 0.1, y); const after = await val(); await lift();
+      return { before, drawn, after };
+    };
+    await desk(at, async d => {
+      const m = await midDrag(d, 2, async (x, y) => { await d.mouse.move(x, y); await d.mouse.down(); }, (x, y) => d.mouse.move(x, y, { steps: 4 }), () => d.mouse.up());
+      expect(m.before === 60 && m.drawn && m.after === 90, at('a live record drawn during a mouse drag doesn’t end it (' + JSON.stringify(m) + ')'));
+      const q = await d.locator(row + ' .ba').boundingBox(); await d.mouse.move(q.x + q.width / 2, q.y + q.height / 2); const left = await d.locator(row + ' .ba input').inputValue();
+      expect(left === String(m.after), at('and letting go ends it (' + left + ')'));
+    });
+    if (cdp) {
+      const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts });
+      const m = await midDrag(p, 3, (x, y) => touch('touchStart', [{ x, y }]), async (x, y) => { await touch('touchMove', [{ x: x + 12, y }]); await p.sleep(16); await touch('touchMove', [{ x, y }]); await p.sleep(16); }, () => touch('touchEnd', []));
+      expect(Math.abs(m.before - 60) <= 1 && m.drawn && Math.abs(m.after - 90) <= 1, at('nor a finger’s (' + JSON.stringify(m) + ')'));
+    } else chromiumOnly.add('z-slider: a live record during a finger’s drag');
+    // Side by side is side by side at every width, whatever the stills' shape; three stills on a phone put the third
+    // centred under the first two.
+    const shaped = (n, size) => { const d = JSON.parse(JSON.stringify(data)), c = d.cards.find(x => x.key === pair.key), [a, b] = c.options; c.options = [a, b, { ...a, id: 'third', label: 'Third' }].slice(0, n).map(o => ({ ...o, ...size })); c.sig = 'ba-shape-' + n + size.w; return d; };
+    for (const [what, d2] of [['tall', shaped(2, { w: 390, h: 844 })], ['wide', shaped(2, { w: 1200, h: 500 })], ['three', shaped(3, { w: 390, h: 844 })]]) {
+      serve(d2);
+      for (const width of what === 'three' ? [320, 390] : [320, 390, 1100]) await desk(at, async d => {
+        await d.goto(base + '/?ba=' + what + width + '#review'); await d.waitForTimeout(900); await openCard(d, pair);
+        const tiles = () => d.evaluate(s => [...document.querySelectorAll(s + ' .tile')].map(t => { const r = t.getBoundingClientRect(); return [r.left, r.top, r.width].map(Math.round); }), card);
+        const [x, y, z] = await tiles(), side = await sideways(d);
+        if (z) return expect(x[1] === y[1] && z[1] > x[1] && Math.abs(z[0] + z[2] / 2 - (x[0] + y[0] + y[2]) / 2) <= 1 && !side, at(width + ' px: a third still is centred under the first two (' + JSON.stringify([x, y, z]) + ')'));
+        expect(x[1] === y[1] && Math.abs(x[2] - y[2]) <= 1 && y[0] >= x[0] + x[2] && !side, at(width + ' px, ' + what + ' stills: side by side puts the two level, in equal columns (' + JSON.stringify([x, y]) + ')'));
+        await d.locator(card + ' .ba-sw').evaluate(e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }); await d.waitForTimeout(150); await d.screenshot({ path: join(out, 'z-slider-side-' + what + '-' + width + '.png') });
+        await d.click(card + ' [data-act="ba-view"][data-on="1"]'); await d.waitForTimeout(400); const [u, v] = await tiles();
+        expect(u[0] === x[0] && v[0] === y[0] && u[2] === x[2] && u[1] === v[1] && !(await sideways(d)), at(width + ' px, ' + what + ' stills: on the slider their buttons keep those columns (' + JSON.stringify([u, v]) + ')'));
+      }, { viewport: { width, height: 844 }, hasTouch: width < 560 });
+    }
+    // A past decision that took both says both, and one that took one says that one.
+    const past = (id, picks) => ({ ...(PROGRESS.rounds || [])[0], id, title: 'Round ' + id, current: false, decided: { list: [{ id: pair.id, title: 'Which look?', outcome: picks.map(i => pair.options[i].label).join(', ') || 'None of these', picks: picks.map(i => pair.options[i].id) }], more: 0 } });
+    const rs = [past('two', [0, 1]), past('one', [1]), past('nil', [])];
+    serve({ ...data, shown: Object.fromEntries(rs.map(r => [r.id, { [pair.id]: { options: pair.options } }])), progress: { ...data.progress, rounds: rs, totals: { work: work.length, rounds: rs.length } } });
+    await desk(at, async d => {
+      await d.goto(base + '/?ba=4#work'); await d.waitForTimeout(900); const got = [];
+      for (const r of rs) {
+        const b = d.locator('.rd[data-r="' + r.id + '"] button.dr'); await b.evaluate(e => { for (let x = e; x; x = x.parentElement) if (x.matches('details')) x.open = true; }); await d.waitForTimeout(200);
+        await b.click(); await d.waitForTimeout(300); await d.click('#viewer [data-ba="1"]'); await d.waitForTimeout(200); got.push((await d.locator('#lb-where').textContent()).split(' · ').pop()); await d.click('#viewer [data-ba=""]'); await d.keyboard.press('Escape'); await d.waitForTimeout(200);
+      }
+      expect(got.join('|') === ['You picked ' + A + ' and ' + B, 'You picked ' + B, 'You said: None of these'].join('|'), at('with both pictures up, a past decision names every one that was picked (' + JSON.stringify(got) + ')'));
     });
     // A picture the artifact lost says so in the frame, and tries again there.
     const lost = JSON.parse(JSON.stringify(data)); lost.cards.find(c => c.key === pair.key).options[1].src = 'media/not-there.png';

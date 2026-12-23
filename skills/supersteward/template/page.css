@@ -509,9 +509,14 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
   .tile.wide,.tile.solo{grid-column:1/-1}
   .tile:not(.solo) .media{max-height:280px}
   .opts.text{grid-template-columns:minmax(0,1fr)}
-  /* Three options on a phone: the third sits centred under the first two, not left behind. */
-  .opts:not(.text):not([data-slider]) > .tile:last-child:nth-child(odd):not(.wide):not(.solo){grid-column:1/-1;justify-self:center;width:calc(50% - 6px)}
+  /* Three options on a phone: the third sits centred under the first two, not left behind. Counted among the tiles, as
+     the group's unseen words (Pick one) stand first in it. */
+  .opts:not(.text) > .tile:last-child:nth-child(odd of .tile):not(.wide):not(.solo){grid-column:1/-1;justify-self:center;width:calc(50% - 6px)}
 }
+/* A pair offered the switch stands in two equal columns whatever its shape and the screen's, so Side by side is just that;
+   on the slider the captions and buttons keep those columns. */
+.opts.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.opts.two > .tile{grid-column:auto}
 .media{position:relative;display:block;align-self:start;width:100%;padding:0;border:1px solid var(--line-soft);border-radius:var(--r-tile);background:var(--fill);box-shadow:0 1px 2px var(--cast),0 6px 14px -6px var(--cast);overflow:hidden;aspect-ratio:var(--ar);transition:box-shadow .15s var(--ease),border-color .15s var(--ease)}
 .tile.solo .media{aspect-ratio:var(--solo-ar,var(--ar));max-height:78vh}
 .media video,.media img{display:block;width:100%;height:100%;object-fit:contain}
@@ -574,10 +579,9 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .ba-name.b{right:6px}
 .ba-name.gone{opacity:0}
 .ba:has(.fail) :is(img,.ba-line,.ba-name){visibility:hidden}
-/* On the slider a card's tiles keep their captions and buttons, the first's on the left and the second's on the right
-   where there is room. */
-.opts[data-slider]{grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));margin-top:12px}
-.opts[data-slider] > .tile{grid-column:auto;grid-row:span 2;width:auto;justify-self:stretch}
+/* On the slider a card's tiles keep their captions and buttons, the first's on the left and the second's on the right. */
+.opts[data-slider]{margin-top:12px}
+.opts[data-slider] > .tile{grid-row:span 2}
 .opts[data-slider] .media{display:none}
 /* Claude's suggestion: its own quiet box, never picked for the reviewer: the pick, why in Claude's message type, and
    what it rests on. */
@@ -1418,7 +1422,7 @@ button.dr{transition:background-color .1s var(--ease)}
    an outline in CanvasText, so focus and selection never look alike. Increase contrast (Mac and others) strengthens the quieter inks to 7:1 and the hairlines. */
 @media (forced-colors:active){
   .btn,.send,.tabs .pill,.seg{border:1px solid ButtonText}
-  .seg button[aria-selected=true]{forced-color-adjust:none;background:Highlight;color:HighlightText}
+  .seg button[aria-pressed=true],.lb .seg button[aria-pressed=true]{forced-color-adjust:none;background:Highlight;color:HighlightText}
   .sendbar .inner,.whatgoes,.toast,.skip{border:1px solid CanvasText}
   .nav[data-stuck]::before{border-bottom:1px solid CanvasText}
   .md > ul.w-pts > li::before,.w-note > .md > ul.w-pts > li::before{forced-color-adjust:none;background:CanvasText}
