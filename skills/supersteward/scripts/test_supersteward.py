@@ -2992,18 +2992,45 @@ class Work(Folder):
             self.assertIn('before the work is finished', out)
         self.assertEqual(self.item()['expect'], 50.2)
 
-    def test_expect_goes_to_the_page_with_what_the_time_so_far_is_counted_from(self):
+    def shown_at(self, now, *waits):
+        t = lambda hm: H.parse_time(f'2026-12-{18 + int(hm[:2]) // 24}T{int(hm[:2]) % 24:02}:{hm[3:]}+00:00')
+        return H.work_links(self.item(), None, None, None, [(t(p), t(a) if a else None) for p, a in waits], t(now))
+
+    def test_expect_goes_to_the_page_with_the_time_so_far_at_that_update(self):
         at = lambda t: mock.patch.object(H, 'now_iso', lambda: f'2026-12-18T{t}+00:00')
-        shown = lambda: H.work_links(self.item(), None, None)
         with at('10:00'):
             self.assertEqual(self.work('add', '--id', 'w1', '--title', 'A fix', '--expect', '45')[0], 0)
-        self.assertEqual((shown()['expect'], shown()['onSince'], shown().get('active')), (45, '2026-12-18T10:00+00:00', None))
+        x = self.shown_at('10:25')
+        self.assertEqual((x['expect'], x['active'], 'onSince' in x), (45, 25, False))
         with at('10:20'):
             self.work('update', '--id', 'w1', '--status', 'waiting')
-        self.assertEqual(('onSince' in shown(), shown()['active']), (False, 20), 'waiting on the reviewer is not work')
+        self.assertEqual(self.shown_at('10:50')['active'], 20, 'waiting on the reviewer is not work')
         with at('11:00'):
             self.work('update', '--id', 'w1', '--status', 'working')
-        self.assertEqual((shown()['onSince'], shown()['active']), ('2026-12-18T11:00+00:00', 20))
+        self.assertEqual((self.shown_at('11:10')['active'], self.shown_at('10:59')['active']), (30, 20), 'and a clock set back adds nothing')
+
+    def test_a_planned_tasks_time_leaves_out_the_waits_it_was_only_left_open_in(self):
+        """A task still in progress as the page is published isn't known to have been worked on until the answers: that time
+        is the reviewer's wait, as in Where the time went, before the answers, after them and once it is finished."""
+        at = lambda t: mock.patch.object(H, 'now_iso', lambda: t + '+00:00')
+        with at('2026-12-18T10:00'):
+            self.work('add', '--id', 'w1', '--title', 'A fix', '--expect', '45')
+        self.assertEqual([self.shown_at(t, ('10:54', None))['active'] for t in ('10:30', '11:00', '23:00')], [30, 54, 54])
+        self.assertEqual(self.shown_at('30:10', ('10:54', '30:00'))['active'], 64, 'the answers came the next morning')
+        with at('2026-12-19T06:20'):
+            self.work('update', '--id', 'w1', '--status', 'done')
+        self.assertEqual(self.shown_at('31:00', ('10:54', '30:00'))['active'], 74)
+        # Ended before the answers: someone recorded it, so it was worked on while the page waited. So was one begun then.
+        self.assertEqual(self.shown_at('31:00', ('10:54', '30:30'))['active'], 1220)
+        self.assertEqual(self.shown_at('31:00', ('09:00', '30:00'))['active'], 1220)
+        # Without a plan, its time is told as it always was.
+        x = self.item(); del x['expect']
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [x]}, f)
+        self.assertEqual(self.shown_at('31:00', ('10:54', '30:00'))['active'], 1220)
+
+    def test_a_plan_that_cannot_be_true_is_left_out(self):
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'A fix', '--expect', '45')[0], 0)
         # A figure that can't be true, edited in by hand, is left out and named.
         for bad in (0, -5, '45', True):
             x = self.item(); x['expect'] = bad
@@ -4698,6 +4725,16 @@ class Costs(Folder):
         self.ok('cost', self.dir, 'published', '--at', '2026-12-18T11:00Z')
         self.ok('cost', self.dir, 'answered', '--at', '2026-12-18T12:00Z')
         self.assertEqual(self.rec()['time'], {'working': 30, 'checking': 20, 'waiting': 60, 'none': 70}, 'the round began at 9:00')
+
+    def test_time_so_far_of_a_planned_task_stops_where_the_wait_begins(self):
+        """Through the record itself: the same end for the task's own time as for the round's strip."""
+        with mock.patch.object(H, 'now_iso', lambda: '2026-12-18T10:00+00:00'):
+            self.ok('work', self.dir, 'add', '--id', 'a', '--no-github', '--title', 'A', '--expect', '45')
+        self.ok('cost', self.dir, 'published', '--at', '2026-12-18T10:50Z')
+        self.rec()
+        with open(os.path.join(self.dir, 'out', 'progress.json'), encoding='utf-8') as f:
+            rec = json.load(f)
+        self.assertEqual((rec['work'][0].get('active'), 'onSince' in rec['work'][0], rec['rounds'][-1]['time']['working']), (50, False, 50))
 
     def test_v81_a_helper_given_a_task_counts_there_whole_and_stays_there(self):
         self.tasks({'id': 'a', 'started': '2026-12-18T10:00Z', 'ended': '2026-12-18T10:30Z'}, {'id': 'b'})

@@ -4028,20 +4028,21 @@
   const tookOf = x => { const m = fig(x.minutes), on = fig(x.active), a = when(x.started), z = when(x.ended); return m ? ['Worked ', m] : on !== null ? (on >= 1 ? ['Took ', on] : null) : a && z && z - a >= 60e3 ? ['Took ', (z - a) / 60e3] : null; };
   const took = x => { const t = tookOf(x); return t ? t[0] + fmtMin(t[1]) : ''; };
   // The plan against what happened: how long a task was expected to take (given before it was finished) beside the time it
-  // was worked on, in words and as a bar over the plan's dashed outline. Under way it moves on with the clock from its
-  // stretches, where no time was logged. No plan, no time, or work that was dropped: nothing.
+  // was worked on, in words and as a bar over the plan's dashed outline. Under way it is what the record held at its last
+  // update: nothing after that says the work went on, so the clock never moves it past its plan. No plan, no time, or
+  // work that was dropped: nothing.
   const planHtml = (x, icon) => {
     const e = fig(x.expect); if (!e || x.status === 'dropped') return '';
     const heard = (m, w) => spoken(fmtMin(m), minWords(m)) + w, bar = at => '<span class="pl" aria-hidden="true" data-e="' + e + '" ' + at + '><i class="pl-e"></i><i class="pl-a"></i><i class="pl-o"></i></span>';
     const box = (words, at) => '<span class="w-pl"><span class="wl">' + (icon ? ic('timer') : '') + '<span class="wt">' + words + '</span></span>' + bar(at) + '</span>';
     if (x.status === 'done') { const t = tookOf(x); return t ? box(spoken('Took ' + fmtMin(t[1]) + ', expected ' + fmtMin(e), 'Took ' + minWords(t[1]) + ', expected ' + minWords(e)), 'data-m="' + t[1] + '"') : ''; }
-    const m = fig(x.minutes), had = fig(x.active) || 0, on = when(x.onSince), from = !m && on !== null && on <= Date.now() ? on - had * 60e3 : null, now = m || (from !== null ? (Date.now() - from) / 60e3 : had);
-    return from === null && !(now >= 1) ? '' : box((from !== null ? '<span data-since="' + from + '">' + heard(now, '') + '</span>' : heard(now, '')) + ' so far, expected ' + heard(e, ''), from !== null ? 'data-from="' + from + '"' : 'data-m="' + now + '"');
+    const m = fig(x.minutes), on = fig(x.active), now = m || on || 0, going = !m && on !== null && (x.status === 'working' || x.status === 'review');
+    return going || now >= 1 ? box(heard(now, '') + ' so far' + (going ? ' at the last update' : '') + ', expected ' + heard(e, ''), 'data-m="' + now + '"') : '';
   };
-  // Every plan's bar in one list is drawn to one scale, the longest time in it; those under way grow as the clock moves on.
+  // Every plan's bar in one list is drawn to one scale, the longest time in it.
   const fitPlans = () => {
-    const lists = new Map(), now = Date.now();
-    for (const el of $$('.pl', views.work)) { const k = el.closest('.did, .pane'), e = +el.dataset.e, m = el.dataset.from ? Math.max(0, now - el.dataset.from) / 60e3 : +el.dataset.m; lists.set(k, [...(lists.get(k) || []), [el, e, m]]); }
+    const lists = new Map();
+    for (const el of $$('.pl', views.work)) { const k = el.closest('.did, .pane'), e = +el.dataset.e, m = +el.dataset.m; lists.set(k, [...(lists.get(k) || []), [el, e, m]]); }
     lists.forEach(xs => { const top = Math.max(...xs.map(([, e, m]) => Math.max(e, m))), pc = v => (v / top * 100).toFixed(2) + '%'; xs.forEach(([el, e, m]) => { el.style.setProperty('--e', pc(e)); el.style.setProperty('--m', pc(m)); el.toggleAttribute('data-over', m > e); }); });
   };
   // What a task took of a round, in words; one told from when it was worked on says about. With a price for the round and
@@ -4357,7 +4358,8 @@
   };
   // Where a round's time went, from its start to the answers (supersteward.py's round_time, whole minutes that add up to
   // it): one strip, and a line for each part with its time and share. The words carry it; the strip shows it. A wait not
-  // over yet counts on to now. Days only from three on, so that the minutes still add up as shown.
+  // over yet counts on to now, and moves on with the clock (retime). Days only from three on, so that the minutes still
+  // add up as shown.
   const TIME_PARTS = [['working', 'Working'], ['checking', 'Being checked'], ['waiting', 'Waiting on you'], ['none', 'Nothing recorded']];
   const timeOf = R => {
     const T = R.time && typeof R.time === 'object' ? { ...R.time } : null, whole = v => Number.isInteger(v) && v >= 0, p1 = when(R.published), open = !!T && !whole(T.waiting); if (!T) return null;
@@ -4367,13 +4369,17 @@
     // Whole percents that add up to 100: the largest remainders take what rounding down leaves.
     list.forEach(x => { x.q = Math.floor(x.m / all * 100); }); const rest = 100 - sumOf(list.map(x => x.q));
     list.slice().sort((a, b) => b.m / all * 100 - b.q - (a.m / all * 100 - a.q)).slice(0, rest).forEach(x => { x.q++; });
-    return { list, all, sub: !open ? 'From its start to your answers' : p1 ? 'From its start until now' : 'From its start to the last update' };
+    return { list, all, on: open && !!p1, sub: !open ? 'From its start to your answers' : p1 ? 'From its start until now' : 'From its start to the last update' };
   };
-  const timeRow = (T, cmp) => {
-    const days = T.all >= 3 * 1440, words = (m, u) => [[days ? Math.floor(m / 1440) : 0, 'd', 'day'], [Math.floor((days ? m % 1440 : m) / 60), 'h', 'hour'], [m % 60, 'm', 'minute']].filter(([n]) => n).map(([n, s, w]) => (u ? plural(n, w) : n + s)).join(u ? ' ' : NB), say = m => spoken(words(m), words(m, true));
-    return statRow('time', 'timer', 'Where the time went', T.sub, say(T.all), '', false, '', '<div class="tw"><div class="tw-b" aria-hidden="true">' + T.list.map(x => '<i data-t="' + x.k + '" style="flex-grow:' + x.m + '"></i>').join('') + '</div><ul class="tw-k">'
-      + T.list.map(x => '<li data-t="' + x.k + '"><i aria-hidden="true"></i><span class="n">' + x.name + '</span><span class="v">' + say(x.m) + '</span><span class="s">' + (!x.q ? 'under 1%' : x.q === 100 && T.list.length > 1 ? 'over 99%' : x.q + '%') + '</span>' + (x.k === 'waiting' && cmp ? '<span class="cmp">' + cmp + '</span>' : '') + '</li>').join('') + '</ul></div>', true);
+  const timeSay = (T, m) => {
+    const days = T.all >= 3 * 1440, words = u => [[days ? Math.floor(m / 1440) : 0, 'd', 'day'], [Math.floor((days ? m % 1440 : m) / 60), 'h', 'hour'], [m % 60, 'm', 'minute']].filter(([n]) => n).map(([n, s, w]) => (u ? plural(n, w) : n + s)).join(u ? ' ' : NB);
+    return spoken(words(), words(true));
   };
+  const timeShare = (T, x) => (!x.q ? 'under 1%' : x.q === 100 && T.list.length > 1 ? 'over 99%' : x.q + '%');
+  const timeParts = (T, cmp) => '<div class="tw-b" aria-hidden="true">' + T.list.map(x => '<i data-t="' + x.k + '" style="flex-grow:' + x.m + '"></i>').join('') + '</div><ul class="tw-k">'
+    + T.list.map(x => '<li data-t="' + x.k + '"><i aria-hidden="true"></i><span class="n">' + x.name + '</span><span class="v">' + timeSay(T, x.m) + '</span><span class="s">' + timeShare(T, x) + '</span>' + (x.k === 'waiting' && cmp ? '<span class="cmp">' + cmp + '</span>' : '') + '</li>').join('') + '</ul>';
+  let timeNow = null;      // what the strip still counting on says now: its parts, and how its wait compares
+  const timeRow = (T, cmp) => statRow('time', 'timer', 'Where the time went', T.sub, timeSay(T, T.all), '', false, '', '<div class="tw"' + (T.on ? ' data-on' : '') + '>' + timeParts(T, cmp) + '</div>', true);
   const statRow = (key, icon, name, sub, value, tone, none, mark, under, html) => '<li class="stat" data-m="' + key + '">' + hi(icon) + '<div class="stat-l"><b>' + esc(name) + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>'
     + '<span class="stat-v"' + (tone ? ' data-tone="' + tone + '"' : '') + (none ? ' data-none' : '') + '>' + (mark || '') + (html ? value : esc(value)) + '</span>' + (under || '') + '</li>';
   // A big figure: its unit and its cents step back, so the number is what is read first.
@@ -4557,7 +4563,10 @@
         if (v === null && !R.current && !why) { gone.push(m.key === 'list' ? 'cost' : m.key === 'tokens' ? 'tokens' : 'time to prepare'); continue; }
         tiles[m.key] = tileOf(m, m.key === 'tokens' && cacheShare(R) !== null ? 'New tokens' : '', parts.map(x => '<span>' + x + '</span>').join(' '), svg, value, v === null);
       }
-      else if (m.key === 'wait' && time) rows.push(timeRow(time, cmp ? cmp.html : ''));      // the wait is one of its parts, told once
+      else if (m.key === 'wait' && time) {      // the wait is one of its parts, told once
+        rows.push(timeRow(time, cmp ? cmp.html : ''));
+        if (time.on) timeNow = () => [timeOf(R), (cmpOf(rounds, m, era) || { html: '' }).html];
+      }
       else rows.push(statRow(m.key, m.icon, m.name, (cmp ? parts.shift() : '') + parts.join(' · '), value, '', v === null, v !== null && m.key === 'cache' ? ring(v) : '', m.key === 'weekly' ? weekBar(R, pace) : ''));
     }
     const am = R.autoMode && typeof R.autoMode === 'object' ? AUTO[R.autoMode.server] : null, read = am && when(R.autoMode.at);
@@ -4823,7 +4832,17 @@
     }
     // How long a piece has been at its phase ("Running checks for 12m") moves on each minute the same way.
     for (const e of $$('[data-since]')) { const m = Math.max(0, Date.now() - +e.dataset.since) / 60e3, h = spoken(fmtMin(m), minWords(m)); if (e.innerHTML !== h) e.innerHTML = h; }
-    fitPlans();
+    // So does a round's wait on the reviewer, with its total and every share: "until now" is only true while it moves.
+    const el = timeNow && $('.tw[data-on]', views.work);
+    if (el) {
+      const [T, cmp] = timeNow(), all = timeSay(T, T.all), v = $('.stat-v', el.closest('.stat')), bars = $$('.tw-b > i', el), lines = $$('.tw-k > li', el), put = (e, h) => { if (e.innerHTML !== h) e.innerHTML = h; };
+      put(v, all);
+      if (bars.length !== T.list.length) el.innerHTML = timeParts(T, cmp);       // the wait's first minute brings its part in
+      else T.list.forEach((x, n) => {
+        bars[n].style.flexGrow = x.m; put($('.v', lines[n]), timeSay(T, x.m)); $('.s', lines[n]).textContent = timeShare(T, x);
+        if (x.k === 'waiting') { const c = $('.cmp', lines[n]); if (c && cmp) put(c, cmp); else if (c) c.remove(); else if (cmp) lines[n].insertAdjacentHTML('beforeend', '<span class="cmp">' + cmp + '</span>'); }
+      });
+    }
   };
   // When a time's words next change: whenShort's stop at the hour (a date from then on), whenLong's at a week.
   const nextWords = (ms, k) => {
@@ -4846,7 +4865,8 @@
     if (document.visibilityState !== 'visible') return;
     if (Date.now() < edgeAt) edgeAt = nextEdge();       // an edge passed while the page was hidden waits for its redraw
     const at = Math.min(edgeAt, ...$$('time[data-ago]').map(t => nextWords(Date.parse(t.getAttribute('datetime')), t.dataset.ago)),
-      ...$$('[data-since]').map(e => { const t = +e.dataset.since; return t + (Math.floor(Math.max(0, Date.now() - t) / 60e3) + 1) * 60e3; }));
+      ...$$('[data-since]').map(e => { const t = +e.dataset.since; return t + (Math.floor(Math.max(0, Date.now() - t) / 60e3) + 1) * 60e3; }),
+      ...($('.tw[data-on]') ? [(Math.floor(Date.now() / 60e3) + 1) * 60e3] : []));      // a round's wait, as the minute turns
     if (isFinite(at)) tickTimer = setTimeout(timeTick, Math.min(Math.max(at - Date.now(), 1000), 2 ** 31 - 1));
   };
   const timeTick = () => { safely(Date.now() >= edgeAt ? rerender : retime); schedule(); };

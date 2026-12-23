@@ -3581,6 +3581,27 @@ async function check() {
     expect(g.rows.map(r => r.t).join() === 'working,waiting' && g.parts.length === 2 && g.value === '2h', at('a part with no time isn’t listed (' + JSON.stringify(g.rows) + ')'));
     await openCost(p, serve, [costRound(1), R({ working: 60, checking: 0, waiting: null, none: 15 }, { current: true, started: hoursAgo(4.25), published: hoursAgo(3), answered: null })], 'on'); g = await see();
     expect(g.sub === 'From its start until now' && /^3h( 1m)?$/.test(g.rows[1].v) && g.rows[1].n === 'Waiting on you' && adds(g) && !g.wait, at('still waiting, it counts to now (' + JSON.stringify(g) + ')'));
+    // Left open, "until now" stays true: a phone coming back to the page, and the minute passing while it is looked at.
+    const strip = () => p.evaluate(() => { const row = document.querySelector('#view-work .rd .stat[data-m="time"]'); return { grow: [...row.querySelectorAll('.tw-b > i')].map(i => i.dataset.t + ' ' + i.style.flexGrow).join(), same: row.dataset.same === '1' && row.querySelector('.tw-k > li').dataset.same === '1' }; });
+    const still = { current: true, cache: null, started: hoursAgo(4.25), published: new Date(Math.floor(Date.now() / 60e3) * 60e3 - 3 * 36e5).toISOString(), answered: null };
+    // A new day draws Work again, so the same elements are asked for only within one.
+    const newDay = ms => new Date().toDateString() !== new Date(Date.now() + ms).toDateString();
+    const later = async ms => { await p.evaluate(n => { window.__jump(n); document.dispatchEvent(new Event('visibilitychange')); }, ms); await p.waitForTimeout(300); return see(); };
+    await openWeek(p, serve, 'on2', [costRound(1), R({ working: 60, checking: 0, waiting: null, none: 15 }, still)], null, 0, 0);
+    await p.evaluate(() => { const row = document.querySelector('#view-work .rd .stat[data-m="time"]'); row.dataset.same = '1'; row.querySelector('.tw-k > li').dataset.same = '1'; });
+    const g0 = await see(); g = await later(25 * 60e3); let q = await strip(); const near = (v, m) => mins(v) >= m && mins(v) <= m + 1;
+    expect(near(g0.rows[1].v, 180) && near(g.rows[1].v, 205) && near(g.value, 280) && adds(g) && g.rows[1].heard.startsWith('3 hours 2') && q.grow === 'working 60,waiting ' + mins(g.rows[1].v) + ',none 15' && (q.same || newDay(25 * 60e3)), at('the wait moves on with the clock, in place (' + JSON.stringify([g0.rows[1], g, q]) + ')'));
+    g = await later(8 * 36e5); q = await strip();
+    expect(near(g.rows[1].v, 685) && adds(g) && g.rows.reduce((n, r) => n + parseInt(r.s, 10), 0) === 100 && parseInt(g.rows[1].s, 10) === 90 && q.grow === 'working 60,waiting ' + mins(g.rows[1].v) + ',none 15', at('and after a night away, its shares with it (' + JSON.stringify([g, q]) + ')'));
+    // Its comparison with the round before (a wait of 9h 36m) comes once it runs longer, and moves with it.
+    const c1 = g.cmp; g = await later(12 * 36e5);
+    expect(!g0.cmp && /19%.*Round 1: 9h 36m/.test(c1) && /2\.4×.*Round 1: 9h 36m/.test(g.cmp), at('and its comparison with the round before (' + JSON.stringify([g0.cmp, c1, g.cmp]) + ')'));
+    const was = mins(g.rows[1].v); await p.evaluate(() => { const D = new Date(); window.__jump(60e3 - D.getSeconds() * 1e3 - D.getMilliseconds() - 1500); document.dispatchEvent(new Event('visibilitychange')); }); await p.waitForTimeout(300);
+    const before = mins((await see()).rows[1].v); await p.waitForTimeout(3000); g = await see();
+    expect(before >= was && mins(g.rows[1].v) === before + 1 && adds(g), at('looked at, it moves by itself as the minute turns (' + JSON.stringify([was, before, g.rows[1].v]) + ')'));
+    // Just published, it has no wait to list yet: the part comes in with its first minute.
+    await openWeek(p, serve, 'on3', [costRound(1), R({ working: 60, checking: 0, waiting: null, none: 15 }, { ...still, published: new Date().toISOString() })], null, 0, 0);
+    g = await later(5 * 60e3); expect(g.rows.map(r => r.t).join() === 'working,waiting,none' && near(g.rows[1].v, 5) && adds(g), at('a wait that has only begun joins the strip (' + JSON.stringify(g) + ')'));
     await openCost(p, serve, [costRound(1), R({ working: 60, checking: 0, waiting: null, none: 15 }, { current: true, published: null, answered: null })], 'pre'); g = await see();
     expect(g.sub === 'From its start to the last update' && g.value === '1h 15m' && g.rows.map(r => r.t).join() === 'working,none', at('before it is published nothing waits on the reviewer (' + JSON.stringify(g) + ')'));
     // No record, or one that can't be true: no strip, and the wait stands as it always did.
@@ -3591,7 +3612,7 @@ async function check() {
   await flow('z-plan', 'all', FRESH_SEED, async (p, at, serve) => {
     const ago = m => new Date(Date.now() - m * 60e3).toISOString(), piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, round: 'r2', updated: ago(1), ...(status === 'done' ? { ended: ago(5) } : {}), who: { kind: 'subagent', name: id }, ...more });
     const work = [piece('over', 'done', { minutes: 70, expect: 45 }), piece('under', 'done', { active: 30, expect: 60 }), piece('bare', 'done', { minutes: 20 }), piece('unknown', 'done', { expect: 30 }), piece('odd', 'done', { minutes: 20, expect: 0 }),
-      piece('live', 'working', { active: 5, onSince: ago(20), expect: 45 }), piece('held', 'waiting', { active: 12, expect: 30 }), piece('gone', 'dropped', { minutes: 40, expect: 20, reason: 'Too slow' })];
+      piece('live', 'working', { active: 25, expect: 45 }), piece('held', 'waiting', { active: 12, expect: 30 }), piece('gone', 'dropped', { minutes: 40, expect: 20, reason: 'Too slow' })];
     const rounds = [costRound(1), costRound(2)];
     await openWeek(p, serve, 'plan', rounds, null, 0, 0, { work, totals: { work: work.length, rounds: 2 } });
     const see = q => (q || p).evaluate(() => {
@@ -3602,20 +3623,20 @@ async function check() {
     let g = await see();
     expect(g.over && g.over.t === 'Took 1h 10m, expected 45m' && g.over.heard === 'Took 1 hour 10 minutes, expected 45 minutes' && !g.over.took && g.over.bar.over && g.over.bar.dash === 'dashed' && g.over.bar.hid === 'true', at('a finished task says how long it took beside its plan (' + JSON.stringify(g.over) + ')'));
     expect(g.over.bar && g.over.bar.real === 100 && Math.abs(g.over.bar.plan - 64) <= 1 && Math.abs(g.under.bar.real - 43) <= 1 && Math.abs(g.under.bar.plan - 86) <= 1 && !g.under.bar.over && g.under.t === 'Took 30m, expected 1h', at('every bar in a list is on one scale (' + JSON.stringify([g.over.bar, g.under.bar]) + ')'));
-    expect(g.live && g.live.t === '25m so far, expected 45m' && Math.abs(g.live.bar.real - 36) <= 1 && g.held.t === '12m so far, expected 30m', at('work under way says how far into its plan it is (' + JSON.stringify([g.live, g.held]) + ')'));
+    expect(g.live && g.live.t === '25m so far at the last update, expected 45m' && Math.abs(g.live.bar.real - 36) <= 1 && g.held.t === '12m so far, expected 30m', at('work under way says how far into its plan it is (' + JSON.stringify([g.live, g.held]) + ')'));
     expect(['bare', 'unknown', 'odd', 'gone'].every(k => g[k] && !g[k].t && !g[k].bar) && /Worked 20m/.test(g.bare.took) && /Worked 20m/.test(g.odd.took) && /Worked 40m/.test(g.gone.took), at('no plan, no time, or work that stopped: nothing about a plan (' + JSON.stringify([g.bare, g.unknown, g.odd, g.gone]) + ')'));
     const amber = await p.evaluate(() => { const o = document.querySelector('.did .pl-o'), t = document.createElement('i'); t.style.color = 'var(--warn-mark)'; document.querySelector('.did').append(t); const w = getComputedStyle(t).color; t.remove(); return [getComputedStyle(o).backgroundColor, w, getComputedStyle(o.closest('.w-pl').querySelector('.wt')).color, getComputedStyle(document.querySelector('.did .w-sub')).color]; });
     expect(amber[0] === amber[1] && amber[2] !== amber[1], at('past the plan is amber on the bar, and the words stay plain (' + JSON.stringify(amber) + ')'));
     await p.locator('#view-work .did').first().scrollIntoViewIfNeeded(); await p.screenshot({ path: join(out, 'z-plan.png'), fullPage: true });
     await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'z-plan-dark.png'), fullPage: true }); await p.emulateMedia({ colorScheme: 'light' });
     expect(!(await sideways(p)), at('it fits at phone width')); await p.setViewportSize({ width: 320, height: 700 }); await p.waitForTimeout(200); expect(!(await sideways(p)), at('and at 320 px')); await p.setViewportSize({ width: 390, height: 844 });
-    // The clock moves the time so far on, words and bar, with nothing drawn again.
-    await p.evaluate(() => { document.querySelector('#view-work').dataset.kept = ''; document.querySelector('.did .w-pl').dataset.same = '1'; window.__jump(30 * 60e3); document.dispatchEvent(new Event('visibilitychange')); }); await p.waitForTimeout(300); g = await see();
-    expect(g.live.t === '55m so far, expected 45m' && g.live.bar.over && await p.locator('.did [data-same]').count() === 1, at('the time so far moves on by itself, its bar with it (' + JSON.stringify(g.live) + ')'));
+    // Nothing says a task left in progress was still worked on after the last update: its time stands there, whatever the clock does.
+    await p.evaluate(() => { document.querySelector('.did .w-pl').dataset.same = '1'; window.__jump(12 * 36e5); document.dispatchEvent(new Event('visibilitychange')); }); await p.waitForTimeout(300); g = await see();
+    expect(g.live.t === '25m so far at the last update, expected 45m' && !g.live.bar.over && Math.abs(g.live.bar.real - 36) <= 1, at('left overnight, a task in progress never grows past its plan by itself (' + JSON.stringify(g.live) + ')'));
     // Behind Details, of a finished task opened in its round and of one under way.
     await p.locator('#view-work .did .w[data-id="over"] > .w-fold').click(); await p.waitForTimeout(400);
     const facts = await p.evaluate(() => Object.fromEntries(['over', 'live'].map(id => { const w = document.querySelector('#view-work .w[data-id="' + id + '"]'); w.querySelectorAll('details.more').forEach(d => { d.open = true; }); const li = [...w.querySelectorAll('.facts > li')].find(l => l.querySelector('.pl')); return [id, li ? li.querySelector('.k').textContent.trim() + ': ' + li.querySelector('.wt').textContent.replace(/\s+/g, ' ') : '']; })));
-    expect(/^Time: Took 1h 10m/.test(facts.over) && /^Time: 55m/.test(facts.live) && /expected 45m/.test(facts.live), at('Details says it too (' + JSON.stringify(facts) + ')'));
+    expect(/^Time: Took 1h 10m/.test(facts.over) && /^Time: 25m/.test(facts.live) && /expected 45m/.test(facts.live), at('Details says it too (' + JSON.stringify(facts) + ')'));
     await desk(at, async q => { await q.goto(base + '/#rounds'); await q.waitForTimeout(900); const d = await see(q); expect(d.over.t === 'Took 1h 10m, expected 45m' && !(await sideways(q)), at('and on a desktop')); await q.screenshot({ path: join(out, 'z-plan-desk.png'), fullPage: true }); });
   });
   // ----- 0.6 round 2: flows on the db and comments this check's server holds -----

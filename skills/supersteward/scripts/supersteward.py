@@ -1703,20 +1703,31 @@ def decision_stats(d):
     return st
 
 
-def work_links(x, root, repo, cache=None):
+def worked_minutes(spans, waits, now):
+    """How long these stretches come to, in minutes; one still open runs to now, the time of the record, as nothing after
+    it says the work went on. A task left open as the page was published isn't known to have been worked on until the
+    answers, so that wait (published, answered or None) isn't its time, as in round_time. One that ended before the
+    answers, or began while the page waited, was worked on then: its record says so."""
+    total = dt.timedelta()
+    for a, z in spans:
+        end = z or now
+        held = [(p, q or now) for p, q in waits if a <= p < end and (q <= end if q else not z)]
+        total += max(end - a, dt.timedelta()) - sum((max(q - p, dt.timedelta()) for p, q in held), dt.timedelta())
+    return round(max(total.total_seconds(), 0) / 60, 1)
+
+
+def work_links(x, root, repo, cache=None, waits=(), now=None):
     """A piece of work as the page shows it: its changed files and its own code links. A file links to the host only
     where the host has it: at the commit the remote holds for the branch (or the base, once merged), so a file added
     in commits not pushed yet shows without a link, as only on this computer."""
     # How long it was worked on, in minutes, where the record kept each stretch: never the time it waited or was closed.
     kept = [(parse_time(w[0]), parse_time(w[1])) for w in x['worked'] if isinstance(w, list) and len(w) == 2] if isinstance(x.get('worked'), list) else None
-    # What its time so far is counted from, for a piece still worked on that says how long it should take.
-    on = x.get('resumed') if kept is not None else x.get('started')
-    on = on if x.get('status') in NOW_STATUS and planned(x.get('expect')) and parse_time(on) else None
+    # Beside a plan, also the stretch it is in, up to this record, and none of the reviewer's waits (worked_minutes).
+    plan, on = planned(x.get('expect')), parse_time(x.get('resumed') if kept is not None else x.get('started')) if x.get('status') in NOW_STATUS else None
     x = {k: x[k] for k in WORK_FIELDS if k in x}
-    if on:
-        x['onSince'] = on
-    if kept is not None:
-        x['active'] = round(sum((z - a).total_seconds() / 60 for a, z in kept if a and z and z > a), 1)
+    if kept is not None or (plan and on):
+        spans = [(a, z) for a, z in kept or () if a and z and z > a]
+        x['active'] = worked_minutes(spans + ([(on, None)] if plan and on else []), waits if plan else (), now or dt.datetime.now().astimezone())
     if x.get('model'):
         x['model'] = friendly_model(x['model'])
     at_commit = checks_commit(x.get('checks'), x.get('git'))
@@ -1954,22 +1965,25 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
     held = {rid: asked_of(data.get('cards')) for rid, data in saved.items()}
     held[rnd['id']] = asked_of(rnd.get('cards'))
     logged = [x for x in work.get('items') or [] if isinstance(x, dict) and x.get('id')]
-    rounds = []
+    rounds, waits, at = [], [], (now or dt.datetime.now()).astimezone()
     kept = [r for r in costs.get('rounds') or [] if isinstance(r, dict)]
     for r in kept:
         current = r.get('round') in (rnd['id'], rnd['title'])
         rid = rnd['id'] if current else r.get('round')
+        p, q = parse_time(r.get('published')), parse_time(r.get('answered'))
+        if p and (q >= p if q else current and not r.get('answered')):
+            waits.append((p, q))
         rounds.append({**round_record(r, current, held.get(rid), sum(1 for x in logged if x.get('round') == rid) or None, detail=True, most=WHO_MAX if r is kept[-1] else WHO_OLD),
                        'decided': round_decided(saved[rid]) if rid in saved else None,
-                       'tasks': round_tasks(r, logged, {x['id'] for x in keep_work(logged)}), 'time': round_time(r, logged, current, now or dt.datetime.now())})
+                       'tasks': round_tasks(r, logged, {x['id'] for x in keep_work(logged)}), 'time': round_time(r, logged, current, at)})
     cache = {}
     shows = shows or {}
     # A figure that can't be true goes as none (load_work and load_costs say which).
-    items = [{**{k: v for k, v in work_links(x, root, repo, cache).items() if k not in WORK_FIGURES or WORK_FIGURES[k](v) is not None},
+    items = [{**{k: v for k, v in work_links(x, root, repo, cache, waits, at).items() if k not in WORK_FIGURES or WORK_FIGURES[k](v) is not None},
               **({'show': shows[x['id']]} if x['id'] in shows else {})} for x in keep_work(logged)]
     weekly = costs.get('weekly') if isinstance(costs.get('weekly'), dict) else None
     weekly = {**weekly, 'percent': share(weekly.get('percent'))} if weekly else None
-    updated = (now or dt.datetime.now()).astimezone().isoformat(timespec='seconds')
+    updated = at.isoformat(timespec='seconds')
     entries, settled, _, _, ran = answer_marks(d, rnd['id'], card_ids)
     # published: sigs say how the cards were published, so none of them means every card went, not that nobody knows.
     published = sigs is not None or read_published(d).get('round') == rnd['id']
