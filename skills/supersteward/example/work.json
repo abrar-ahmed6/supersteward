@@ -15,7 +15,17 @@
    "context": 38,
    "tokens": 182000,
    "minutes": 41,
+   "expect": 60,
    "note": "Recording the three options at real speed. The slide and the fade are filmed, and the spring is half done. Each film is trimmed to the moment the card lands, so all three run the same length. The films stay on this computer until the round is published.",
+   "phase": "editing",
+   "step": "The spring’s curve in `src/list/motion.ts`",
+   "since": "2026-12-04T10:41+00:00",
+   "steps": [
+    {"phase": "reading", "step": "How `CardList.tsx` adds a card now", "at": "2026-12-04T09:20+00:00", "for": 7},
+    {"phase": "planning", "step": "Three arrivals to film: slide, fade and spring", "at": "2026-12-04T09:27+00:00", "for": 9},
+    {"phase": "building", "step": "A phone build for each of the three", "at": "2026-12-04T09:36+00:00", "for": 24},
+    {"phase": "checking", "step": "Slide and fade filmed at real speed, then trimmed", "at": "2026-12-04T10:00+00:00", "for": 41}
+   ],
    "git": {
     "repo": "you/example-app",
     "host": "GitHub",
@@ -63,6 +73,13 @@
     }
    },
    "started": "2026-12-04T09:20+00:00",
+   "worked": [
+    [
+     "2026-12-04T09:20+00:00",
+     "2026-12-04T10:25+00:00"
+    ]
+   ],
+   "resumed": "2026-12-04T10:50+00:00",
    "updated": "2026-12-04T10:55+00:00",
    "summary": "Films of the three ways a new card can arrive, at real speed and at **¼×**. Each is -40% smaller than last round’s, the longest **-55%**.",
    "next": "Your pick, then the same film in **Dark**.",
@@ -78,6 +95,7 @@
    "id": "dark-header",
    "title": "Header colours in Dark",
    "status": "waiting",
+   "waitingSince": "2026-12-04T11:10+00:00",
    "round": "r4",
    "who": {
     "kind": "session",
@@ -152,6 +170,10 @@
    "evidence": {
     "state": "inferred",
     "how": "Contrast worked out from the colour values; not seen on a phone"
+   },
+   "show": {
+    "before": "media/header-blue.png",
+    "after": "media/header-violet.png"
    }
   },
   {
@@ -232,6 +254,26 @@
     "lastCommit": "2026-12-04T08:00+00:00"
    },
    "started": "2026-12-02T08:40+00:00",
+   "worked": [
+    [
+     "2026-12-02T08:40+00:00",
+     "2026-12-02T11:20+00:00"
+    ],
+    [
+     "2026-12-02T13:10+00:00",
+     "2026-12-02T16:20+00:00"
+    ]
+   ],
+   "checking": [
+    [
+     "2026-12-02T10:55+00:00",
+     "2026-12-02T11:20+00:00"
+    ],
+    [
+     "2026-12-02T15:30+00:00",
+     "2026-12-02T16:20+00:00"
+    ]
+   ],
    "updated": "2026-12-04T08:00+00:00",
    "summary": "Notes edited on two phones at once should both survive. The merge lives in `src/sync/merge.ts`.",
    "checks": {
@@ -316,6 +358,7 @@
     "lastCommit": "2026-12-04T10:20+00:00"
    },
    "started": "2026-12-04T09:40+00:00",
+   "checkingSince": "2026-12-04T10:05+00:00",
    "updated": "2026-12-04T10:20+00:00",
    "summary": "A picture and one line for the empty list, in Light and Dark.",
    "checks": {
@@ -387,6 +430,7 @@
    "model": "Opus 5.5",
    "effort": "high",
    "minutes": 22,
+   "expect": 30,
    "git": {
     "repo": "you/example-app",
     "host": "GitHub",
@@ -398,6 +442,12 @@
    "started": "2026-12-04T09:16+00:00",
    "updated": "2026-12-04T09:38+00:00",
    "ended": "2026-12-04T09:38+00:00",
+   "worked": [
+    [
+     "2026-12-04T09:16+00:00",
+     "2026-12-04T09:38+00:00"
+    ]
+   ],
    "summary": "The cards stand 12 points apart on every phone.",
    "checks": {
     "run": 18,
@@ -420,6 +470,7 @@
    "model": "Opus 5.5",
    "effort": "high",
    "minutes": 74,
+   "expect": 45,
    "git": {
     "repo": "you/example-app",
     "host": "GitHub",
@@ -431,6 +482,18 @@
    "started": "2026-12-02T09:00+00:00",
    "updated": "2026-12-02T10:30+00:00",
    "ended": "2026-12-02T10:30+00:00",
+   "worked": [
+    [
+     "2026-12-02T09:00+00:00",
+     "2026-12-02T10:30+00:00"
+    ]
+   ],
+   "checking": [
+    [
+     "2026-12-02T10:05+00:00",
+     "2026-12-02T10:30+00:00"
+    ]
+   ],
    "summary": "An edit made with no connection waits on the phone and goes when it is back.",
    "checks": {
     "run": 26,

@@ -67,6 +67,7 @@ WORK_STATUS = ('working', 'waiting', 'review', 'stuck', 'done', 'dropped')
 WORK_PHASES = ('reading', 'planning', 'editing', 'building', 'checking', 'reviewing')
 NOW_STATUS = ('working', 'review')
 STEP_MAX, PROGRESS_OF_MAX = 200, 40   # characters in the step it is on, and in what its progress counts
+STEPS_MAX = 6                         # ended steps a piece keeps, the newest
 WORK_MAX, ROUNDS_MAX = 60, 30     # what the live record holds at most (totals says how much there is)
 MONEY_NEAR = Decimal('0.8')       # Near budget from 80% of it, Over budget past it (as on the page)
 SOURCES = ('hand', 'notification', 'transcript', 'host')     # where a token figure was read
@@ -80,6 +81,7 @@ KINDS = ('motion', 'look', 'text')
 REVERSIBLE = ('easy', 'hard')
 TEXT_MAX = 2000                    # characters in one text option: a wording to compare, not a document
 EVIDENCE_MAX = 80                  # characters in a card's evidence line, or in its "how"
+UNSURE_MOST, UNSURE_MAX = 3, 120   # how many doubts a card marks, and the characters in one's words and in its why
 # What never comes from the page (references/answers.md): an action that does it runs only on the reviewer's own words
 # in chat, whatever the page recorded. The build refuses a card whose action does it (acts_for_owner) and warns when an
 # action only names one; the answered digest always says it.
@@ -525,6 +527,17 @@ def lint_line(where, text, p):
             first(i[t.end():] if t else i, 'the list item')
 
 
+def lint_owner_only(where, what, text, p):
+    """What a card says an answer sets going or leads to is never a merge, push or publish."""
+    if acts_for_owner(text):
+        p.error(f'{where}: its {what} "{text}" would merge, push or publish. An answer on the page never sets that going: '
+                f'{OWNER_ONLY_RUN}. Take it off the card, or name a step an answer can set going (like "Deploy to the '
+                'test server"), and ask for the merge, push or publish in chat')
+    elif OWNER_ONLY_ACTION.search(text):
+        p.warn(f'{where}: {what} "{text}" names a merge, push or publish. If it would do one, take it off: an answer on the '
+               f'page never sets that going, {OWNER_ONLY_RUN}')
+
+
 def lint_round(cfg, rnd, p):
     """Sentence case on what the page shows as a heading, a title, an option, a choice or a link, no action that
     merges, pushes or publishes, and a suggestion (or why there is none) on every card to pick from. Only build runs it: answered and sync read the same files, and neither may ever stop an
@@ -539,14 +552,7 @@ def lint_round(cfg, rnd, p):
     for c in rnd['cards']:
         where = f'card "{c["id"]}"'
         lint_case(f'{where}: the title', c['title'], p)
-        act = c.get('action') or ''
-        if acts_for_owner(act):
-            p.error(f'{where}: its "action" "{act}" would merge, push or publish. An answer on the page never sets that going: '
-                    f'{OWNER_ONLY_RUN}. Take "action" off the card, or name a step an answer can set going (like "Deploy to the '
-                    'test server"), and ask for the merge, push or publish in chat')
-        elif OWNER_ONLY_ACTION.search(act):
-            p.warn(f'{where}: "action" "{act}" names a merge, push or publish. If it would do one, take it off: an answer on the '
-                   f'page never sets that going, {OWNER_ONLY_RUN}')
+        lint_owner_only(where, '"action"', c.get('action') or '', p)
         lint_line(where, c['line'], p)
         # A card to pick from carries Claude's suggestion or says why it has none: never silently neither.
         if c['mode'] != 'none' and not c.get('approval') and not c.get('pick') and not c.get('noPick'):
@@ -556,6 +562,11 @@ def lint_round(cfg, rnd, p):
             lint_case(f'{where}: the label of option "{o["id"]}"', o.get('label'), p)
         for ch in c['choices']:
             lint_case(f'{where}: the label of choice "{ch["id"]}"', ch['label'], p)
+        for o in c['options'] + c['choices']:
+            lint_case(f'{where}: "means" of "{o["id"]}"', o.get('means'), p)
+            lint_owner_only(where, f'"means" of "{o["id"]}",', o.get('means') or '', p)
+        for u in c.get('unsure') or []:
+            lint_case(f'{where}: the "why" of "unsure" words "{u["words"]}",', u['why'], p)
         for e in c['code']:
             lint_case(f'{where}: the label of code link "{e["path"]}"', e.get('label'), p)
 
@@ -745,6 +756,69 @@ def parse_code(entry, where, p):
     return {k: v for k, v in {**e, 'path': path}.items() if v is not None}
 
 
+def means_of(o, where, p):
+    """What picking an option or choice leads to, as one short line under it ({'means': …}), or {} when it says nothing."""
+    m = o.get('means')
+    if m is None:
+        return {}
+    if not isinstance(m, str) or not m.strip() or '\n' in m or len(m.strip()) > EVIDENCE_MAX:
+        p.error(f'{where}: "means" of "{o["id"]}" is one short plain line, at most {EVIDENCE_MAX} characters: what picking it leads '
+                'to, like "Two more days; no note is lost"')
+        return {}
+    return {'means': m.strip()}
+
+
+# What would split words Claude marks, or be read as a mark and vanish, once the line is drawn (page.js: md, points).
+UNSURE_MARKS = re.compile(r'[*`\[\]]|~~|(?:^|[\s(])_|_(?=$|[\s.,;:!?)])|^(?:[-•>]|\d{1,4}[.)])\s')
+UNSURE_ENDS = re.compile(r'[.!?…;:]["”’)]*$|[.!?…;]["”’)]*\s|\d[.)]\s')
+UNSURE_LINK = re.compile(r'\[[^\]]*\]\([^)]*\)|https?://\S+')
+
+
+def unsure_of(c, opts, where, p):
+    """The exact words of a card Claude is unsure of, each with why ([{'words', 'why'}]), or [] when it marks none. The
+    page finds the words in the card's line, or in a wording, as it draws them, so words it couldn't find or would have to
+    cut in two are refused here, saying why."""
+    given = c.get('unsure')
+    if given is None:
+        return []
+    no = lambda why: p.error(f'{where}: "unsure" {why}')
+    if not isinstance(given, list) or not 1 <= len(given) <= UNSURE_MOST:
+        no(f'is a list of 1 to {UNSURE_MOST} doubts, like [{{"words": "two more days", "why": "An estimate: nobody has tried it"}}]; leave it out when there is none')
+        return []
+    line = str(c.get('line') or '')
+    texts = [line] + [o['text'] for o in opts if o['type'] == 'text']
+    out, spans = [], []
+    for u in given:
+        words = u.get('words') if isinstance(u, dict) and set(u) <= {'words', 'why'} else None
+        if not isinstance(words, str) or not words.strip() or '\n' in words or len(words.strip()) > UNSURE_MAX:
+            no(f'takes "words" (exact words from the card, on one line, at most {UNSURE_MAX} characters) and "why", nothing else')
+            continue
+        words, why = words.strip(), u.get('why')
+        if not isinstance(why, str) or not why.strip() or '\n' in why or len(why.strip()) > UNSURE_MAX:
+            no(f'"{words}" needs its "why": one plain line, at most {UNSURE_MAX} characters')
+            continue
+        n = sum(t.count(words) for t in texts)
+        if n != 1:
+            no(f'"{words}": ' + (f'they are there {n} times. Take in a word or two more, so it is clear which you mean' if n else
+                                 'they are not there. Give them exactly as they stand in the card\'s "line" or in a wording'))
+            continue
+        i = next(k for k, t in enumerate(texts) if words in t)
+        a = texts[i].index(words)
+        b = a + len(words)
+        if i == 0 and UNSURE_MARKS.search(words):
+            no(f'"{words}": give the words alone, with no Markdown marks in them (they may stand inside **bold** or `code`)')
+        elif i == 0 and UNSURE_ENDS.search(words):
+            no(f'"{words}": keep them inside one sentence or clause, without the mark that ends it')
+        elif i == 0 and any(m.start() < b and a < m.end() for m in UNSURE_LINK.finditer(line)):
+            no(f'"{words}": they are in a link, which already opens something; mark the words beside it')
+        elif any(k == i and x < b and a < y for k, x, y in spans):
+            no(f'"{words}": they overlap other words you marked; say both doubts in one "why"')
+        else:
+            spans.append((i, a, b))
+            out.append({'words': words, 'why': why.strip()})
+    return out if len(out) == len(given) else []
+
+
 def acts_for_owner(action):
     """Whether a card's action would merge, push or publish, rather than only name something merged, pushed or published."""
     return bool(OWNER_ONLY_ACTION.search(OWNER_ONLY_MENTION.sub(' ', action)))
@@ -811,14 +885,14 @@ def load_round(d, cfg, p, check_media=True):
                 elif len(text) > TEXT_MAX:
                     p.error(f'{where}: option "{o["id"]}" has {len(text)} characters of text; keep a wording under {TEXT_MAX} (a passage, not a document)')
                 else:
-                    opts.append({'id': o['id'], 'label': str(o.get('label') or ''), 'type': 'text', 'text': text.strip('\n')})
+                    opts.append({'id': o['id'], 'label': str(o.get('label') or ''), 'type': 'text', 'text': text.strip('\n'), **means_of(o, where, p)})
                 continue
             if o.get('text') is not None:
                 p.error(f'{where}: option "{o["id"]}" has "text"; words to compare go on a card of kind "text"')
                 continue
             m = media_for(d, o, kind, where, cfg, p, check_media)
             if m:
-                opts.append({'id': o['id'], 'label': str(o.get('label') or ''), **m})
+                opts.append({'id': o['id'], 'label': str(o.get('label') or ''), **m, **means_of(o, where, p)})
         sheet = os.path.join(d, 'out', 'sheets', cid + '.png')
         if check_media and os.path.isfile(sheet):     # a film made again after its sheet: the sheet shows the old one
             newer = [o['src'] for o in opts if o.get('type') == 'video' and os.path.getmtime(inside(d, o['src'])) > os.path.getmtime(sheet)]
@@ -834,7 +908,7 @@ def load_round(d, cfg, p, check_media=True):
                 p.error(f'{where}: choice id "{ch["id"]}" is used twice')
                 continue
             choice_ids.add(ch['id'])
-            choices.append({'id': ch['id'], 'label': str(ch['label'])})
+            choices.append({'id': ch['id'], 'label': str(ch['label']), **means_of(ch, where, p)})
         approval = mode == 'verdict'
         if approval:
             # Approve or Needs changes: the page gives both, and nothing is suggested, so the work is looked at before
@@ -848,6 +922,8 @@ def load_round(d, cfg, p, check_media=True):
             p.error(f'{where}: mode "none" has nothing to pick; remove its choices or use mode "one"')
         if mode != 'none' and not choices and not options:
             p.error(f'{where}: there is nothing to pick; add choices, or use mode "none" for a card that only takes a note')
+        if any(o.get('means') for o in opts) and (mode == 'none' or choices):
+            p.error(f'{where}: "means" says what picking something leads to: put it on what is picked here (' + ('nothing is' if mode == 'none' else 'the choices') + ')')
         pick = None if approval else c.get('pick', c.get('mine'))
         why = str(c.get('why', c.get('mineWhy')) or '').strip()
         if pick:
@@ -886,6 +962,7 @@ def load_round(d, cfg, p, check_media=True):
                 action = None
             else:
                 action = action.strip()
+        unsure = unsure_of(c, opts, where, p)
         code = [x for x in (parse_code(e, where, p) for e in (c.get('code') or [])) if x] if isinstance(c.get('code') or [], list) else []
         if c.get('code') is not None and not isinstance(c.get('code'), list):
             p.error(f'{where}: "code" is a list, like ["src/list.js:42", {{"path": "src/Card.swift", "line": 12, "label": "The card"}}]')
@@ -896,6 +973,7 @@ def load_round(d, cfg, p, check_media=True):
                 'ref': str(c.get('ref') or c.get('branch') or '') or None,
                 **({'reversible': reversible} if reversible else {}), **({'evidence': evidence} if evidence else {}),
                 **({'approval': True} if approval else {}), **({'action': action} if action else {}),
+                **({'unsure': unsure} if unsure else {}),
                 **({'noPick': no_pick.strip()} if no_pick else {})}      # no part of the sig: it changes nothing asked
         card['sig'] = card_sig(card)
         cards.append(card)
@@ -1026,8 +1104,8 @@ def card_sig(c):
     """The decision a card asks, as a short fingerprint: the question (title and line, by their words), how many answers
     it takes, each option by id with its label, its kind and its content (a picture or film by its content's hash, so a
     renamed file is the same and a new film under the old name is not; a wording by its words), each choice, Claude's
-    pick, what the pick rests on, how easy it is to undo and what Claude does once it is answered (only when the card says:
-    a card without one keeps the signature it had). Not the why, code links, the from line or the live line, and
+    pick, what the pick rests on, how easy it is to undo, what Claude does once it is answered, what each option leads to
+    and the words Claude is unsure of (these three only when the card says: a card without them keeps the signature it had). Not the why, code links, the from line or the live line, and
     not the order of options: new words there are no new decision. An answer keeps the fingerprint it was given against,
     so the page can say when the card changed after it."""
     ev = c.get('evidence')
@@ -1038,6 +1116,11 @@ def card_sig(c):
             [ev['state'], plain(ev.get('how'))] if isinstance(ev, dict) else plain(ev), c.get('reversible') or '']
     if c.get('action'):
         body.append(plain(c['action']))
+    leads = sorted([x['id'], plain(x['means'])] for x in c['options'] + c['choices'] if x.get('means'))
+    if leads:
+        body.append({'means': leads})
+    if c.get('unsure'):
+        body.append({'unsure': sorted([plain(u['words']), plain(u['why'])] for u in c['unsure'])})
     return hashlib.sha1(json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode('utf-8')).hexdigest()[:12]
 
 
@@ -1053,20 +1136,23 @@ def snapshot_sig(shot):
 def card_snapshot(c):
     """A built card as the reviewer's page shows it (references/answers.md, the card snapshot): its signature, question,
     mode, Claude's pick, the id of the piece of work it belongs to, each option (a wording with its full text, a picture
-    or film by its file and content hash), each choice, what the pick rests on, how easy it is to undo and what Claude
-    does once it is answered (when it says). Every answer
+    or film by its file and content hash) and each choice, with what it leads to when it says, what the pick rests on,
+    how easy it is to undo, what Claude does once it is answered and the words it is unsure of (when it says). Every answer
     the page sends carries this copy, and
     published.json keeps it for each signature published, so an answer keeps its meaning when Claude later relabels or
     removes an option. page.js builds the identical object from the same built card."""
+    to = lambda o: {'means': o['means']} if o.get('means') else {}
+
     def opt(o):
         if o.get('type') == 'text':
-            return {'id': o['id'], 'label': o.get('label') or '', 'type': 'text', 'text': o.get('text') or ''}
-        return {'id': o['id'], 'label': o.get('label') or '', 'type': o.get('type'), 'src': o.get('src') or '', 'hash': o.get('hash') or ''}
+            return {'id': o['id'], 'label': o.get('label') or '', 'type': 'text', 'text': o.get('text') or '', **to(o)}
+        return {'id': o['id'], 'label': o.get('label') or '', 'type': o.get('type'), 'src': o.get('src') or '', 'hash': o.get('hash') or '', **to(o)}
     return {'sig': c['sig'], 'title': c['title'], 'line': c.get('line') or '', 'mode': c['mode'], 'pick': c.get('pick') or '',
             'work': c.get('work') or '',
-            'options': [opt(o) for o in c['options']], 'choices': [{'id': x['id'], 'label': x.get('label') or ''} for x in c['choices']],
+            'options': [opt(o) for o in c['options']], 'choices': [{'id': x['id'], 'label': x.get('label') or '', **to(x)} for x in c['choices']],
             'evidence': c.get('evidence') if c.get('evidence') is not None else None, 'reversible': c.get('reversible') or '',
-            **({'action': c['action']} if c.get('action') else {})}
+            **({'action': c['action']} if c.get('action') else {}),
+            **({'unsure': [{'words': u['words'], 'why': u['why']} for u in c['unsure']]} if c.get('unsure') else {})}
 
 
 def check_checks(ck, where, p):
@@ -1092,6 +1178,30 @@ def check_checks(ck, where, p):
         p.error(f'{where}: checks "url" is an https:// address')
 
 
+def past_step(h):
+    """One ended step of a piece's history, held to the rules of the step under way."""
+    return (isinstance(h, dict) and h.get('phase') in WORK_PHASES and isinstance(h.get('step'), str) and bool(h['step'].strip())
+            and '\n' not in h['step'] and len(h['step']) <= STEP_MAX and (h.get('at') is None or bool(parse_time(h['at'])))
+            and (h.get('for') is None or figure(h['for']) is not None))
+
+
+def step_clock():
+    """Now, to the second: a step can take less than the minute other times are kept to."""
+    return dt.datetime.now().astimezone().isoformat(timespec='seconds')
+
+
+def ended_step(phase, step, began):
+    """A step that just ended, for the history: when it began and how many minutes it took, each only where the record
+    kept a start that can be true."""
+    h, t = {'phase': phase, 'step': step}, parse_time(began) if began else None
+    took = (parse_time(step_clock()) - t).total_seconds() / 60 if t else -1
+    if took >= 0:
+        h['at'] = began
+        if round(took, 2) > 0:
+            h['for'] = round(took, 2)
+    return h
+
+
 def check_now(x, where, p):
     """What a piece is doing now (a phase from WORK_PHASES, the step it is on, since when) and its progress: real counts
     of something named, never more done and failed than there are."""
@@ -1100,8 +1210,13 @@ def check_now(x, where, p):
     st = x.get('step')
     if st is not None and (not isinstance(st, str) or not st.strip() or '\n' in st or len(st) > STEP_MAX):
         p.error(f'{where}: "step" is one plain line of at most {STEP_MAX} characters')
-    if x.get('since') is not None and not parse_time(x.get('since')):
-        p.error(f'{where}: "since" is an ISO time, like 2026-12-04T07:40+00:00')
+    for k in ('since', 'waitingSince'):
+        if x.get(k) is not None and not parse_time(x.get(k)):
+            p.error(f'{where}: "{k}" is an ISO time, like 2026-12-04T07:40+00:00')
+    hist = x.get('steps')
+    if hist is not None and not (isinstance(hist, list) and len(hist) <= STEPS_MAX and all(past_step(h) for h in hist)):
+        p.error(f'{where}: "steps" is at most {STEPS_MAX} ended steps, each {{"phase": "editing", "step": "..."}} with "at" '
+                '(an ISO time) and "for" (minutes) when known')
     pr = x.get('progress')
     if pr is None:
         return
@@ -1175,8 +1290,13 @@ def share(v):
     return v if figure(v) is not None and v <= 100 else None
 
 
-# Work's figures, and which of them is a share.
-WORK_FIGURES = {'tokens': figure, 'minutes': figure, 'context': share}
+def planned(v):
+    """How long a piece of work is expected to take, in minutes: more than 0, else None. A plan of no time is no plan."""
+    return v if figure(v) else None
+
+
+# Work's figures, and which of them is a share or a plan.
+WORK_FIGURES = {'tokens': figure, 'minutes': figure, 'context': share, 'expect': planned}
 
 
 def figure_arg(kind, ok=figure):
@@ -1188,7 +1308,8 @@ def figure_arg(kind, ok=figure):
             v = None
         if ok(v) is None:
             most = ', and at most 100' if ok is share else ''
-            raise argparse.ArgumentTypeError(f'"{text}" is not a figure: give a number of 0 or more{most}, or leave it out when you couldn\'t read it')
+            raise argparse.ArgumentTypeError(f'"{text}" is not a plan: give the minutes it should take, more than 0, or leave it out' if ok is planned else
+                                             f'"{text}" is not a figure: give a number of 0 or more{most}, or leave it out when you couldn\'t read it')
         return v
     return parse
 
@@ -1199,7 +1320,7 @@ def unfigured(where, holder, keys, p, ok=figure):
     for k in keys:
         v = holder.get(k)
         if v is not None and ok(v) is None:
-            p.warn(f'{where}: {k} is {v!r}, which can\'t be a figure (not a number, infinite, below 0{", or above 100%" if ok is share else ""}): left out as not recorded')
+            p.warn(f'{where}: {k} is {v!r}, which can\'t be a figure (not a number, infinite, below 0{", or above 100%" if ok is share else ", or 0" if ok is planned else ""}): left out as not recorded')
 
 
 def not_finite(v, where):
@@ -1350,6 +1471,45 @@ def task_times(items, costs, r):
     return out
 
 
+def stretches(x, key, since):
+    """The stretches a piece's record kept under a key, and the one under way since the time given (its end None)."""
+    kept = [(parse_time(w[0]), parse_time(w[1])) for w in x[key] if isinstance(w, list) and len(w) == 2] if isinstance(x.get(key), list) else []
+    t = parse_time(since) if x.get('status') in NOW_STATUS else None
+    return [(a, z) for a, z in kept if a and z and z > a] + ([(t, None)] if t else [])
+
+
+def round_time(r, items, current, now):
+    """Where a round's time went, from its start to the answers, in whole minutes that add up to that span: working,
+    checking (only checks were going on), waiting (on the reviewer: published to answered) and none (no record covers it).
+    Every piece worked on in that time counts, whichever round it names, and the clock counts once: a minute with one piece
+    worked on and another checked is working. Once the page is published, it waits on the reviewer, whatever else goes on.
+    With no answers yet, the round under way is told up to then (waiting None: the page counts it on), or, not published,
+    up to now. None where the record can't say: a likely start, a time missing or out of order, or no stretch kept in
+    it. A piece finished before stretches were kept has none: it may have waited in between."""
+    start, published, answered = (parse_time(r.get(k)) for k in ('started', 'published', 'answered'))
+    end = published or (now if current and not answered else None)
+    if not start or not end or r.get('startedFrom') == 'answers' or not (answered or current):
+        return None
+    minute = lambda t: int(t.timestamp() // 60)
+    a, z, over = minute(start), minute(end), minute(answered) if answered else None
+    if z < a or (over is not None and over < z):
+        return None
+    clip = lambda spans: [(max(minute(s), a), min(minute(e) if e else z, z)) for s, e in spans]
+    pieces = [(clip(stretches(x, 'worked', x.get('resumed') or (None if isinstance(x.get('worked'), list) else x.get('started')))),
+               clip(stretches(x, 'checking', x.get('checkingSince')))) for x in items if isinstance(x, dict)]
+    cuts = sorted({a, z} | {t for w, c in pieces for s, e in w + c if s < e for t in (s, e)})
+    held = lambda spans, t: any(s <= t < e for s, e in spans)
+    got = {'working': 0, 'checking': 0}
+    for s, e in zip(cuts, cuts[1:]):
+        if any(held(w, s) and not held(c, s) for w, c in pieces):
+            got['working'] += e - s
+        elif any(held(c, s) for _, c in pieces):
+            got['checking'] += e - s
+    if not sum(got.values()):
+        return None
+    return {**got, 'waiting': over - z if over is not None else None, 'none': z - a - sum(got.values())}
+
+
 def round_tasks(r, items, shown=None):
     """What each piece of work took of a round's tokens and list price: an agent given to a piece (cost ... --work) counts
     there whole; any other, by the calls it made while exactly one piece was being worked on (about, as times are). The
@@ -1472,7 +1632,8 @@ def decided_media(d, costs, cfg, room=SHOWN_FILES):
             a = (data.get('answers') or {}).get(row['id'])
             shot = a.get('card') if isinstance(a, dict) and isinstance(a.get('card'), dict) else {}
             opts = [o for o in shot.get('options') or (cards.get(row['id']) or {}).get('options') or [] if isinstance(o, dict) and isinstance(o.get('id'), str)]
-            texts = [{'id': o['id'], 'text': index_safe(o['text'])} for o in opts if isinstance(o.get('text'), str) and o['id'] in row['picks']]
+            own = {p.get('id'): p['version'] for p in (a.get('picked') if isinstance(a, dict) else None) or [] if isinstance(p, dict) and isinstance(p.get('id'), str) and isinstance(p.get('version'), str)}
+            texts = [{'id': o['id'], 'text': index_safe(own.get(o['id']) or o['text'])} for o in opts if isinstance(o.get('text'), str) and o['id'] in row['picks']]
             media, lost = [], False
             for o in opts:
                 src = o.get('src')
@@ -1564,8 +1725,8 @@ def check_parents(items, p):
 
 
 WORK_FIELDS = ('id', 'title', 'status', 'round', 'who', 'model', 'effort', 'context', 'tokens', 'minutes', 'git', 'started',
-               'updated', 'ended', 'note', 'summary', 'next', 'reason', 'checks', 'findings', 'reopened', 'code', 'evidence',
-               'phase', 'step', 'since', 'progress', 'parent')
+               'expect', 'updated', 'ended', 'note', 'summary', 'next', 'reason', 'checks', 'findings', 'reopened', 'code', 'evidence',
+               'phase', 'step', 'since', 'steps', 'waitingSince', 'progress', 'parent')
 
 
 def decision_stats(d):
@@ -1631,15 +1792,31 @@ def decision_stats(d):
     return st
 
 
-def work_links(x, root, repo, cache=None):
+def worked_minutes(spans, waits, now):
+    """How long these stretches come to, in minutes; one still open runs to now, the time of the record, as nothing after
+    it says the work went on. A task left open as the page was published isn't known to have been worked on until the
+    answers, so that wait (published, answered or None) isn't its time, as in round_time. One that ended before the
+    answers, or began while the page waited, was worked on then: its record says so."""
+    total = dt.timedelta()
+    for a, z in spans:
+        end = z or now
+        held = [(p, q or now) for p, q in waits if a <= p < end and (q <= end if q else not z)]
+        total += max(end - a, dt.timedelta()) - sum((max(q - p, dt.timedelta()) for p, q in held), dt.timedelta())
+    return round(max(total.total_seconds(), 0) / 60, 1)
+
+
+def work_links(x, root, repo, cache=None, waits=(), now=None):
     """A piece of work as the page shows it: its changed files and its own code links. A file links to the host only
     where the host has it: at the commit the remote holds for the branch (or the base, once merged), so a file added
     in commits not pushed yet shows without a link, as only on this computer."""
     # How long it was worked on, in minutes, where the record kept each stretch: never the time it waited or was closed.
     kept = [(parse_time(w[0]), parse_time(w[1])) for w in x['worked'] if isinstance(w, list) and len(w) == 2] if isinstance(x.get('worked'), list) else None
+    # Beside a plan, also the stretch it is in, up to this record, and none of the reviewer's waits (worked_minutes).
+    plan, on = planned(x.get('expect')), parse_time(x.get('resumed') if kept is not None else x.get('started')) if x.get('status') in NOW_STATUS else None
     x = {k: x[k] for k in WORK_FIELDS if k in x}
-    if kept is not None:
-        x['active'] = round(sum((z - a).total_seconds() / 60 for a, z in kept if a and z and z > a), 1)
+    if kept is not None or (plan and on):
+        spans = [(a, z) for a, z in kept or () if a and z and z > a]
+        x['active'] = worked_minutes(spans + ([(on, None)] if plan and on else []), waits if plan else (), now or dt.datetime.now().astimezone())
     if x.get('model'):
         x['model'] = friendly_model(x['model'])
     at_commit = checks_commit(x.get('checks'), x.get('git'))
@@ -1748,7 +1925,7 @@ def left_for_later(d, costs, here=()):
 
 def card_history(d, current=None, costs=None):
     """What the reviewer said each time a card was asked before this round, by card id, oldest first: the round's
-    title, the outcome and their note (keys and home folders removed). The page shows it on a card asked again under
+    title, the outcome, their note and their version of a wording (keys and home folders removed). The page shows it on a card asked again under
     the same id; nothing in it is picked or sent for them. A card that only informed (`mode: "none"`, such as What I
     heard from you, which keeps its id every round) asked nothing, so it is never history: its notes stay in its saved
     round and are never shown as what was said before on another round's card."""
@@ -1772,8 +1949,10 @@ def card_history(d, current=None, costs=None):
             if not a:
                 continue
             note = a.get('note') if isinstance(a.get('note'), str) else ''
+            own = [index_safe(p['version']) for p in a.get('picked') or [] if isinstance(p, dict) and isinstance(p.get('version'), str)]
             out.setdefault(r['id'], []).append({'round': index_safe(sm['title'] or rid), 'outcome': index_safe(r['outcome']),
-                                                'note': index_safe(note.strip())})
+                                                'note': index_safe(note.strip()),
+                                                **({'versions': own} if own else {})})
     return out
 
 
@@ -1877,22 +2056,25 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
     held = {rid: asked_of(data.get('cards')) for rid, data in saved.items()}
     held[rnd['id']] = asked_of(rnd.get('cards'))
     logged = [x for x in work.get('items') or [] if isinstance(x, dict) and x.get('id')]
-    rounds = []
+    rounds, waits, at = [], [], (now or dt.datetime.now()).astimezone()
     kept = [r for r in costs.get('rounds') or [] if isinstance(r, dict)]
     for r in kept:
         current = r.get('round') in (rnd['id'], rnd['title'])
         rid = rnd['id'] if current else r.get('round')
+        p, q = parse_time(r.get('published')), parse_time(r.get('answered'))
+        if p and (q >= p if q else current and not r.get('answered')):
+            waits.append((p, q))
         rounds.append({**round_record(r, current, held.get(rid), sum(1 for x in logged if x.get('round') == rid) or None, detail=True, most=WHO_MAX if r is kept[-1] else WHO_OLD),
                        'decided': round_decided(saved[rid]) if rid in saved else None,
-                       'tasks': round_tasks(r, logged, {x['id'] for x in keep_work(logged)})})
+                       'tasks': round_tasks(r, logged, {x['id'] for x in keep_work(logged)}), 'time': round_time(r, logged, current, at)})
     cache = {}
     shows = shows or {}
     # A figure that can't be true goes as none (load_work and load_costs say which).
-    items = [{**{k: v for k, v in work_links(x, root, repo, cache).items() if k not in WORK_FIGURES or WORK_FIGURES[k](v) is not None},
+    items = [{**{k: v for k, v in work_links(x, root, repo, cache, waits, at).items() if k not in WORK_FIGURES or WORK_FIGURES[k](v) is not None},
               **({'show': shows[x['id']]} if x['id'] in shows else {})} for x in keep_work(logged)]
     weekly = costs.get('weekly') if isinstance(costs.get('weekly'), dict) else None
     weekly = {**weekly, 'percent': share(weekly.get('percent'))} if weekly else None
-    updated = (now or dt.datetime.now()).astimezone().isoformat(timespec='seconds')
+    updated = at.isoformat(timespec='seconds')
     entries, settled, _, _, ran = answer_marks(d, rnd['id'], card_ids)
     # published: sigs say how the cards were published, so none of them means every card went, not that nobody knows.
     published = sigs is not None or read_published(d).get('round') == rnd['id']
@@ -2032,6 +2214,11 @@ def leaks_in(text, allow=(), secrets=None):
                    if not any(a and (m.group() == a or m.group().startswith(a.rstrip('/') + '/')) for a in allow))
         out.update((f'the value of {name}', v) for name, v in (secrets or {}).items() if v in s)
     return out
+
+
+def allowed_paths(d):
+    """The paths config.json lets the page show; none where there is no config."""
+    return load_config(d, Problems())['allowPaths'] if os.path.exists(os.path.join(d, 'config.json')) else []
 
 
 def check_leaks(d, data, cfg, p, secrets=None):
@@ -2536,10 +2723,10 @@ V3_FIELDS = {'send': {'kind', 'v', 'round', 'id', 'to', 'n', 'by', 'at', 'total'
              'drop': {'kind', 'v', 'round', 'send', 'by', 'at'},
              'part': {'text', 'cards'},
              'entry': {'kind', 'rev', 'hash', 'sig', 'supersedes', 'resolves', 'state', 'card', 'markup', 'was'},
-             'state': {'picks', 'verdict', 'note', 'notes', 'useNote', 'kept'},
-             'card': {'sig', 'title', 'line', 'mode', 'pick', 'work', 'options', 'choices', 'evidence', 'reversible', 'action'},
-             'option': {'id', 'label', 'type', 'text', 'src', 'hash'},
-             'choice': {'id', 'label'},
+             'state': {'picks', 'verdict', 'note', 'notes', 'useNote', 'kept', 'versions'},
+             'card': {'sig', 'title', 'line', 'mode', 'pick', 'work', 'options', 'choices', 'evidence', 'reversible', 'action', 'unsure'},
+             'option': {'id', 'label', 'type', 'text', 'src', 'hash', 'means'},
+             'choice': {'id', 'label', 'means'},
              'was': {'sub', 'kind', 'state', 'card'}}
 V2_STATUS = ('pending', 'posted', 'dropped')          # send records of an earlier 0.6 build (v2): still read
 R1_STATUS = ('sending', 'sent', 'cut', 'failed')      # send records of the first 0.6 build: read as an older page's sends
@@ -2623,10 +2810,21 @@ def note_ok(s):
     return s.get('useNote') is True and t != '' and (s.get('useNoteFor') is None or s.get('useNoteFor') == text_hash(t))
 
 
+def versions_of(s):
+    """The reviewer's own versions of the wordings they picked, as {'versions': {option id: their words}}, or {} when there
+    are none: an answer without one reads, and hashes, exactly as it did before there were any. One they wrote and
+    then didn't pick is no part of the answer."""
+    picks = s.get('picks') if isinstance(s.get('picks'), list) else []
+    vs = s.get('versions') if isinstance(s.get('versions'), dict) else {}
+    out = {k: v.strip(JS_SPACE) for k, v in vs.items() if k in picks and isinstance(v, str) and v.strip(JS_SPACE)}
+    return {'versions': out} if out else {}
+
+
 def answer_of(s):
     """What an answer says, as page.js reads it too: its picks (each once, in order), None of these or Decide later, the
-    note and the notes on options (a film's moment alone is no note), whether the note is the answer, and the card it
-    answered (its signature; empty for answers from pages that never recorded it)."""
+    note and the notes on options (a film's moment alone is no note), whether the note is the answer, their own version
+    of a wording they picked, and the card it answered (its signature; empty for answers from pages that never recorded
+    it)."""
     s = s if isinstance(s, dict) else {}
     picks = s.get('picks') if isinstance(s.get('picks'), list) else []
     notes = s.get('notes') if isinstance(s.get('notes'), dict) else {}
@@ -2634,6 +2832,7 @@ def answer_of(s):
     return {'picks': sorted({x for x in picks if isinstance(x, str)}, key=js_order),
             'verdict': s['verdict'] if s.get('verdict') in ('none', 'later') else '', 'note': note_text(s.get('note')),
             'notes': {k: note_text(v) for k, v in notes.items() if isinstance(k, str) and note_text(v)}, 'useNote': note_ok(s),
+            **versions_of(s),
             'sig': seen['sig'] if isinstance(seen, dict) and isinstance(seen.get('sig'), str) else ''}
 
 
@@ -2663,7 +2862,7 @@ def loose_hash(s):
 
 def state_hash(st, sig):
     """The fingerprint of an answer as a send keeps it: its state, and the card signature beside it."""
-    return answer_hash({**{k: st.get(k) for k in ('picks', 'verdict', 'note', 'notes', 'useNote')}, 'seen': {'sig': sig}})
+    return answer_hash({**{k: st.get(k) for k in ('picks', 'verdict', 'note', 'notes', 'useNote', 'versions')}, 'seen': {'sig': sig}})
 
 
 def clean_state(st, use_note=None):
@@ -2677,7 +2876,7 @@ def clean_state(st, use_note=None):
             'verdict': st['verdict'] if st.get('verdict') in ('none', 'later') else '', 'note': note,
             'notes': {k: note_text(v) for k, v in notes.items() if isinstance(k, str) and note_text(v)},
             'useNote': (st.get('useNote') is True and bool(note)) if use_note is None else bool(use_note and note),
-            'kept': st.get('kept') is True}
+            'kept': st.get('kept') is True, **versions_of(st)}
 
 
 def whole(x):
@@ -2703,7 +2902,11 @@ def read_state(x):
         return None, 'its note is not words'
     if x.get('verdict') not in (None, '', 'none', 'later'):
         return None, 'its verdict is not None of these or Decide later'
-    return clean_state(x), ''
+    st = clean_state(x)
+    # The page writes a version only of a wording it picks, without spaces at its ends: anything else, it didn't write.
+    if 'versions' in x and x['versions'] != st.get('versions'):
+        return None, 'its versions are not their words for the wordings it picks'
+    return st, ''
 
 
 def read_card(x, sig=None):
@@ -2727,6 +2930,8 @@ def read_card(x, sig=None):
                 y.update(type='text', text=txt(o.get('text')))
             elif options and o.get('type') in ('image', 'video'):
                 y.update(type=o['type'], src=txt(o.get('src')), hash=txt(o.get('hash')))
+            if txt(o.get('means')):
+                y['means'] = o['means']
             out.append(y)
         return out
     options, choices = items(x.get('options'), True), items(x.get('choices'), False)
@@ -2734,9 +2939,12 @@ def read_card(x, sig=None):
         return None
     ev = x.get('evidence')
     ev = {'state': txt(ev.get('state')), 'how': txt(ev.get('how'))} if isinstance(ev, dict) else ev if isinstance(ev, str) else None
+    unsure = x.get('unsure')
+    unsure = [{'words': u['words'], 'why': u['why']} for u in unsure if isinstance(u, dict) and txt(u.get('words')) and txt(u.get('why'))] if isinstance(unsure, list) else []
     return {'sig': x['sig'] if isinstance(x.get('sig'), str) else (sig or ''), 'title': txt(x.get('title')), 'line': txt(x.get('line')),
             'mode': x['mode'], 'pick': txt(x.get('pick')), 'work': txt(x.get('work')), 'options': options, 'choices': choices, 'evidence': ev,
-            'reversible': txt(x.get('reversible')), **({'action': x['action']} if isinstance(x.get('action'), str) and x['action'] else {})}
+            'reversible': txt(x.get('reversible')), **({'action': x['action']} if isinstance(x.get('action'), str) and x['action'] else {}),
+            **({'unsure': unsure} if unsure else {})}
 
 
 def bare_card(cid):
@@ -2826,6 +3034,14 @@ def fit_problem(card, st):
     ids = {o['id'] for o in card['options']}
     if any(k not in ids for k in st['notes']):
         return 'it has a note on an option the card does not have'
+    wordings = {o['id'] for o in card['options'] if o.get('type') == 'text'} if not card['choices'] else set()
+    for k, words in st.get('versions', {}).items():
+        if k not in wordings:
+            return 'it has a version of something that is not one of its wordings'
+        if len(words) > TEXT_MAX:
+            return f'its version of {one_line(k)} is longer than {TEXT_MAX} characters'
+        if re.search('[\x00-\x08\x0b-\x1f\x7f-\x9f]', words):
+            return f'its version of {one_line(k)} holds a control character'
     return ''
 
 
@@ -2890,6 +3106,7 @@ def unsaid(cid, e, text):
     if st['note']:
         want.append(('its note', st['note']))
     want += [('a note on an option', t) for t in st['notes'].values()]
+    want += [('their version of a wording', t) for t in st.get('versions', {}).values()]
     return next((what for what, t in want if says(t) not in text), '')
 
 
@@ -3195,7 +3412,7 @@ def read_records(docs, rid, cards=(), published=None):
     page's lease, and records of a kind this version doesn't know, are left alone. A record that is damaged (a field
     written twice, a number no page could write: db_docs), or whose id the copy holds with two different bodies, is
     never read for any of its values; a damaged save of a draft keeps that draft from the chat (damaged)."""
-    out = {'drafts': {}, 'edits': {}, 'sends': {}, 'older': {}, 'rejected': [], 'mine': 0, 'damaged': set()}
+    out = {'drafts': {}, 'edits': {}, 'words': {}, 'sends': {}, 'older': {}, 'rejected': [], 'mine': 0, 'damaged': set()}
     sends, known, marks = {}, set(), {'try': {}, 'ok': {}, 'drop': {}}
     bodies, done = {}, set()
     for name, data, flat, *_ in docs:
@@ -3212,7 +3429,7 @@ def read_records(docs, rid, cards=(), published=None):
         if named and dround is None and '--' in rest.split('.')[0].replace('--send', '') and rest not in cards and not rest.startswith(('send.', 'lease.')):
             continue                                   # a longer round id's, as far as anyone can tell
         out['mine'] += 1
-        reads = kind in ('edit', *RECORD_KINDS) or kind is None and ('picks' in data or 'note' in data or 'notes' in data)
+        reads = kind in ('edit', 'words', *RECORD_KINDS) or kind is None and ('picks' in data or 'note' in data or 'notes' in data)
         if reads and not name.endswith('--lease.send'):
             if name in done:
                 continue                               # the same record twice in the copy is one record
@@ -3222,11 +3439,18 @@ def read_records(docs, rid, cards=(), published=None):
                 out['rejected'].append((name, why))
                 if kind == 'edit' and name.startswith(f'{rid}--edit.'):
                     out['damaged'].add(name[len(rid) + 7:].split('.')[0])
+                elif kind == 'words' and name.startswith(f'{rid}--words.'):
+                    out['damaged'].add(name[len(rid) + 8:].split('.')[0])
                 continue
         if kind == 'edit':
             edit = read_edit(name, data, rid)
             if edit:
                 out['edits'].setdefault(edit[0], []).append(edit[1])
+            continue
+        if kind == 'words':
+            save = read_edit(name, data, rid, 'words')
+            if save:
+                out['words'].setdefault(save[0], []).append({**save[1], 'state': data['state'] if isinstance(data.get('state'), dict) else {}})
             continue
         if name.endswith('--lease.send') or kind == 'lease' or (kind is not None and kind not in RECORD_KINDS):
             continue                                   # the page's lease while it posts, or a kind this version doesn't know
@@ -3330,13 +3554,13 @@ def saves_of(doc):
     return {k: n for k, n in w.items() if isinstance(k, str) and isint(n)} if isinstance(w, dict) else {}
 
 
-def read_edit(name, data, rid):
+def read_edit(name, data, rid, kind='edit'):
     """One save of a draft, as the page records it beside the draft (written once, before the draft is): (card, {by, n,
     writes}), or None. The page joins into a draft every save it doesn't hold; until it has, the draft isn't the whole
     of what the reviewer said."""
     cid, by, n, writes = data.get('card'), data.get('by'), data.get('n'), saves_of(data)
     if data.get('v') != 3 or data.get('round') != rid or not (isinstance(cid, str) and isinstance(by, str) and isint(n) and writes.get(by) == n) \
-            or name != f'{rid}--edit.{cid}.{by}.{n}':
+            or name != f'{rid}--{kind}.{cid}.{by}.{n}':
         return None
     return cid, {'by': by, 'n': n, 'writes': writes}
 
@@ -3346,6 +3570,29 @@ def missing_saves(doc, edits):
     holds = lambda w, e: w.get(e['by'], 0) >= e['n']
     mine = saves_of(doc or {})
     return [e for e in edits if not holds(mine, e) and not any(x is not e and holds(x['writes'], e) for x in edits)]
+
+
+def dropped_words(doc, words, card=None):
+    """Whether an older page saved this draft without the reviewer's own versions, which the newest of the card's words
+    records still hold: that page never showed them, so they weren't taken back. (One on a wording picked there since is no
+    loss: its own words are what they saw.) Nor did it keep a choice between two answers that differ only there. The page
+    puts them back when it is next opened; until then the draft isn't the whole of what they said. `card`: the card as
+    published, when known: one with no wordings to pick any more has no versions."""
+    if doc.get('versioned') is True or card and (card.get('choices') or not any(o.get('type') == 'text' for o in card.get('options') or [])):
+        return False
+    told = lambda g: {k for k, t in g['versions'].items() if isinstance(t, str) and t.strip()} if isinstance(g, dict) and isinstance(g.get('versions'), dict) else set()
+    picks = lambda g: {k for k in g['picks'] if isinstance(k, str)} if isinstance(g, dict) and isinstance(g.get('picks'), list) else set()
+    for e in words:
+        st = e['state']
+        if any(x is not e and x['writes'].get(e['by'], 0) >= e['n'] for x in words):
+            continue                                   # a later save took it in
+        if (picks(doc) & (picks(st) | picks(st.get('cleared'))) & told(st)) - told(doc):
+            return True
+        cf = st.get('conflict') if isinstance(st.get('conflict'), dict) else {}
+        groups = [g for g in [cf.get('picks'), *(cf['also'] if isinstance(cf.get('also'), list) else [])] if isinstance(g, dict)]
+        if groups and any(told(g) for g in [st, *groups]):
+            return True
+    return False
 
 
 def legacy_sent(doc, flat):
@@ -3404,14 +3651,22 @@ def first_words(t, n=12):
     return ' '.join(w[:n]) + ('…' if len(w) > n else '')
 
 
-def answer_words(card, st):
+def picked_words(card, st, say):
+    """What was picked, by its labels, each wording they edited with their words after it: “Plain”; “Warmer”, edited:
+    “…”. say: how their words are written (whole, or the first few)."""
+    vs = st.get('versions', {})
+    each = ['“' + one_line(pick_label(card, x)) + '”' + (', edited: ' + say(vs[x]) if x in vs else '') for x in st['picks']]
+    return ('; ' if vs else ', ').join(each)
+
+
+def answer_words(card, st, whole_version=False):
     """An answer in a few words, for "it was …", with the labels of the card it answered."""
     if st['verdict'] == 'none':
         return 'None of these'
     if st['verdict'] == 'later':
         return 'Decide later'
     if st['picks']:
-        return 'Picked ' + ', '.join('“' + one_line(pick_label(card, x)) + '”' for x in st['picks'])
+        return 'Picked ' + picked_words(card, st, lambda t: '“' + one_line(t if whole_version else first_words(t)) + '”')
     if st['note']:
         return ('Answered in a note' if st['useNote'] else 'a note') + ': “' + one_line(first_words(st['note'])) + '”'
     if st['notes']:
@@ -3420,8 +3675,8 @@ def answer_words(card, st):
 
 
 def full_words(card, st):
-    """The same with every note: two answers with one pick can differ only in what their notes ask for."""
-    out = [answer_words(card, st)]
+    """The same with every note, and their version of a wording whole: two answers with one pick can differ only there."""
+    out = [answer_words(card, st, True)]
     if st['note'] and (st['picks'] or st['verdict'] or len(st['note'].split()) > 12):
         out.append('with the note “' + one_line(st['note']) + '”')
     out += [f'on “{one_line(note_label(card, k))}”: “{one_line(t)}”' for k, t in st['notes'].items()]
@@ -3456,7 +3711,9 @@ def answer_lines(e, card, today=False):
         if st['verdict'] == 'none':
             lines.append('  None of these' + mine)
         elif st['picks']:
-            lines.append('  Picked: ' + ', '.join('“' + one_line(pick_label(card, x)) + '”' for x in st['picks']) + mine)
+            lines.append('  Picked: ' + picked_words(card, st, quoted) + mine)
+            if st.get('versions'):
+                lines.append('  Their own wording: use exactly these words.')
         elif st['useNote']:
             lines.append('  Answered in a note: ' + quoted(st['note']))
         if st['note'] and (st['verdict'] == 'none' or st['picks']):
@@ -3624,11 +3881,14 @@ def ran_of(heads):
     return None
 
 
-def picked_item(card, oid):
+def picked_item(card, oid, version=None):
+    """An option as a saved answer names it: a wording with its full text, and the reviewer's version of it beside that."""
     o = find_option(card, oid)
     x = {'id': oid, 'label': option_label(o) if o else oid}
     if o and o.get('type') == 'text':
         x['text'] = o['text']
+    if version:
+        x['version'] = version
     return x
 
 
@@ -3641,7 +3901,7 @@ def saved_answer(sub, e, card, also=()):
            'acceptedAt' if sub['source'] == 'chat' else 'sentAt': stamp(sub.get('at')), 'rev': e['rev'], 'hash': e['hash']}
     if e.get('part') is not None:
         out['part'] = e['part']
-    out['picked'] = [] if kind == 'withdrawn' or st['verdict'] else [picked_item(card, x) for x in st['picks']]
+    out['picked'] = [] if kind == 'withdrawn' or st['verdict'] else [picked_item(card, x, st.get('versions', {}).get(x)) for x in st['picks']]
     if st['verdict'] and kind != 'withdrawn':
         out['verdict'] = st['verdict']
     if st['note']:
@@ -3676,7 +3936,7 @@ def content_key(x):
     """What a saved answer says, by its words alone: to tell whether a summary from an older version still sums it up."""
     x = x if isinstance(x, dict) else {}
     notes = x.get('optionNotes') if isinstance(x.get('optionNotes'), dict) else {}
-    return (sorted(str(p.get('id')) for p in x.get('picked') or [] if isinstance(p, dict)),
+    return (sorted((str(p.get('id')), str(p.get('version') or '')) for p in x.get('picked') or [] if isinstance(p, dict)),
             x.get('verdict') if x.get('verdict') in ('none', 'later') else '', note_text(x.get('note')),
             sorted((str(k), note_text(v.get('note') if isinstance(v, dict) else v)) for k, v in notes.items()),
             x.get('withdrawn') is True)
@@ -3991,7 +4251,7 @@ def answer_marks(d, rid, card_ids=None):
         entries[cid] = []
         for s, e in sorted(items, key=lambda x: (x[0]['at'] or 0, x[0]['id'])):
             x = {'sub': s['id'], 'source': s['source'], **({'to': s['to']} if s.get('to') else {}), 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash'], 'kind': e['kind'], 'at': went_at(s, e),
-                 'supersedes': list(e['supersedes']), 'state': {k: e['state'][k] for k in ('picks', 'verdict', 'note', 'notes', 'useNote', 'kept')}}
+                 'supersedes': list(e['supersedes']), 'state': {k: e['state'][k] for k in ('picks', 'verdict', 'note', 'notes', 'useNote', 'kept', 'versions') if k in e['state']}}
             if e.get('resolves'):
                 x['resolves'] = list(e['resolves'])
             if e.get('card'):
@@ -4060,7 +4320,7 @@ def index_outcome(a):
         if a.get('verdict') == 'none':
             return 'None of these', 'answer'
         if picks:
-            labels = [str(p.get('label') or p.get('id') or '') for p in picks]
+            labels = [str(p.get('label') or p.get('id') or '') + (' (edited)' if p.get('version') else '') for p in picks]
             return 'Picked: ' + ', '.join(x for x in labels if x), 'answer'
         if a.get('useNote'):
             return 'Answered in a note', 'answer'
@@ -4508,6 +4768,9 @@ def cmd_answered(a):
         if missing_saves(doc, got['edits'].get(cid, [])) and news[cid][0] not in ('inconsistent', 'conflict'):
             news[cid] = ('joining', "another tab or device saved an edit this draft doesn't hold yet: ask them to open the page, which "
                                     'shows both, and choose')
+        elif dropped_words(doc, got['words'].get(cid, []), (pub_cards.get(cid) or {}).get(ps) if ps else None) and news[cid][0] not in ('inconsistent', 'conflict'):
+            news[cid] = ('joining', 'an older page saved it without their own words for the wording they picked: ask them to open the '
+                                    'page, which puts them back')
         if news[cid][0] == 'stop':
             die(f'published.json keeps no copy of card {cid} as published (signature {news[cid][1]}), so its saved answer can\'t be '
                 f'read as the reviewer saw it. Publish the page again and run supersteward.py published {a.dir}, then run this '
@@ -5976,7 +6239,11 @@ def cmd_work(a):
     elif x is None:
         die(f'no work called {a.id}; add it first: supersteward.py work {a.dir} add --id {a.id} --title "..."')
     status = a.status or x['status']
-    was = {k: x.get(k) for k in ('status', 'ended', 'updated')}     # before this change, for when it was worked on (below)
+    was = {k: x.get(k) for k in ('status', 'ended', 'updated', 'phase')}     # before this change, for when it was worked on (below)
+    if a.expect is not None and (status in ('done', 'dropped') or (a.action != 'add' and was['status'] in ('done', 'dropped'))):
+        die('--expect says how long it should take, before the work is finished: a plan made afterwards is no plan. Nothing was changed.')
+    if a.expect is not None and not planned(round(a.expect, 1)):
+        die('--expect is the minutes it should take, a tenth of a minute at least. Nothing was changed.')
     if a.parent:
         if a.parent == a.id:
             die('--parent is the piece of work that started this one, not itself. Nothing was changed.')
@@ -6026,6 +6293,8 @@ def cmd_work(a):
             spans.append([x.pop('resumed', None) or x.get('started'), now_iso()])
         else:
             x['resumed'] = now_iso()
+    elif a.action == 'add' and status not in NOW_STATUS:
+        x['worked'] = []                             # logged as waiting, say: not worked on until it is
     if status in ('done', 'dropped'):                # when it finished: kept through later edits, the page's "Finished".
         if a.action == 'add' or x.get('status') != status:  # Only a change of status is a finish: a record finished
             x['ended'] = now_iso()                    # before `ended` existed stays without it, never dated by an edit.
@@ -6135,6 +6404,11 @@ def cmd_work(a):
         check_now({'step': a.step.strip()}, f'work "{a.id}"', p)
         if p.errors:
             die('; '.join(p.errors) + '. Nothing was changed.')
+        kinds = sorted({kind for kind, _ in leaks_in(a.step.strip(), allowed_paths(d))})
+        if kinds:
+            die(f'--step holds {" and ".join(kinds)}, and whoever the page is shared with could read it: write it without (a path: '
+                'from the repository\'s folder, or in config.json "allowPaths" if it is fine to show). Nothing was changed.')
+    on_now = (x.get('phase'), x.get('step'))        # the step under way before this change
     if a.phase is not None and a.phase != x.get('phase'):
         for k in ('phase', 'step', 'since'):
             x.pop(k, None)
@@ -6148,6 +6422,35 @@ def cmd_work(a):
     if status not in NOW_STATUS:
         for k in ('phase', 'step', 'since'):
             x.pop(k, None)
+    # The stretches it was being checked, kept the same way, for where a round's time went (round_time): the status review
+    # or the phase checking. One already under way in a record that didn't keep since when stays unknown.
+    checked = lambda st, ph: st == 'review' or (st in NOW_STATUS and ph == 'checking')
+    before, after = a.action != 'add' and checked(was['status'], was['phase']), checked(status, x.get('phase'))
+    if after and not before:
+        x['checkingSince'] = now_iso()
+    elif before and not after and x.get('checkingSince'):
+        x.setdefault('checking', []).append([x.pop('checkingSince'), now_iso()])
+    # What it just did: a step that ends joins its history, the newest last. The same step said again is still under
+    # way, so its clock runs on. Finished or dropped work keeps none: its summary tells what came of it.
+    if (x.get('phase'), x.get('step')) != on_now:
+        # One the page may not show is left out, so replacing it is enough to put the record right.
+        if on_now[0] in WORK_PHASES and on_now[1] and not leaks_in(str(on_now[1]), allowed_paths(d)):
+            if not isinstance(x.get('steps', []), list):
+                die(f'"steps" of {a.id} in work.json isn’t a list; put it right first. Nothing was changed.')
+            x['steps'] = (x.get('steps', []) + [ended_step(*on_now, x.get('stepAt'))])[-STEPS_MAX:]
+        x.pop('stepAt', None)
+        if x.get('step'):
+            x['stepAt'] = step_clock()
+    if a.clear_steps:
+        x.pop('steps', None)
+    if status in ('done', 'dropped'):
+        x.pop('steps', None)
+        x.pop('stepAt', None)
+    # Since when it has waited on the reviewer: from the change that made it wait. A wait whose start was not kept has none.
+    if status != 'waiting':
+        x.pop('waitingSince', None)
+    elif a.action == 'add' or was['status'] != 'waiting':
+        x['waitingSince'] = now_iso()
     # How far it has got, from real counts only: what is counted, how many there are, how many are done (and failed).
     if a.clear_progress:
         x.pop('progress', None)
@@ -6180,6 +6483,8 @@ def cmd_work(a):
         x['tokens'] = a.tokens
     if a.minutes is not None:
         x['minutes'] = round(a.minutes, 1)
+    if a.expect is not None:
+        x['expect'] = round(a.expect, 1)
     g = dict(x.get('git') or {})
     for key, val in (('branch', a.branch), ('worktree', a.worktree), ('base', a.base)):
         if val:
@@ -6658,6 +6963,11 @@ def cmd_example(a):
     copy_files(EXAMPLE, a.dir, ['config.json', 'round.json', 'costs.json', 'work.json'])
     shutil.copytree(os.path.join(EXAMPLE, 'rounds'), os.path.join(a.dir, 'rounds'), dirs_exist_ok=True)   # two answered rounds, for the record's counts
     write_gitignore(a.dir)
+    # This week's reading is of now, so the page shows whether the week lasts: one from a week gone by says nothing.
+    path, now = os.path.join(a.dir, 'costs.json'), dt.datetime.now(dt.timezone.utc)
+    costs = read_json(path, 'costs.json')
+    costs['weekly'].update(at=iso(now), resetsAt=iso(now.replace(minute=0) + dt.timedelta(days=2, hours=13)))
+    write_json(path, costs)
     media = os.path.join(a.dir, 'media')
     os.makedirs(media, exist_ok=True)
     W, H, D = EX_W, EX_H, 2.4
@@ -6839,6 +7149,7 @@ def main(argv=None):
     s.add_argument('--context', type=figure_arg(float, share), help='how full its context window is, in percent (get_usage)')
     s.add_argument('--tokens', type=figure_arg(int), help='tokens so far (from its task notification)')
     s.add_argument('--minutes', type=figure_arg(float), help='minutes so far')
+    s.add_argument('--expect', type=figure_arg(float, planned), help='how many minutes it should take: give it when the work starts (refused once it is finished)')
     s.add_argument('--branch', help='its git branch')
     s.add_argument('--worktree', help='its folder (a git worktree): relative to the repository, or absolute; stored relative')
     s.add_argument('--base', help='the branch it merges into (default: the repository’s default branch)')
@@ -6864,7 +7175,9 @@ def main(argv=None):
     s.add_argument('--reopened', type=int, help='times it came back after the reviewer approved it')
     s.add_argument('--phase', choices=WORK_PHASES + ('',), help='what it is doing now, while working or being checked: '
                    'reading, planning, editing, building, checking (Running checks) or reviewing; an empty value takes it off')
-    s.add_argument('--step', help='the step it is on now: a file, a command (in `backticks`) or a few words; empty takes it off')
+    s.add_argument('--step', help='the step it is on now: a file, a command (in `backticks`) or a few words; empty takes it off. '
+                   f'A step that ends is kept in its history, the last {STEPS_MAX}')
+    s.add_argument('--clear-steps', action='store_true', help='take the history of ended steps off')
     s.add_argument('--progress-done', type=int, help='how many are done, from a real count (with --progress-total and --progress-of)')
     s.add_argument('--progress-total', type=int, help='how many there are in all')
     s.add_argument('--progress-of', help='what is counted, in a few words: "films", "steps"')

@@ -118,6 +118,28 @@ svg{flex:none}
 svg.g.anim{animation:g-sweep .24s var(--ease)}
 svg.g.anim:is([data-s=done],[data-s=settled],[data-s=picked],[data-s=box-on],[data-s=none-on],[data-s=later-on],[data-s=stuck]){animation:g-pop .16s var(--ease)}
 
+/* ---------- while you were away: what changed since the last look, flat and quiet above both tabs ---------- */
+.away{position:relative;margin:0 0 24px;padding:12px 16px;border-radius:var(--r-tile);background:light-dark(#f3f5f9,#2b2d32);box-shadow:0 0 0 1px var(--edge)}
+.aw-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;padding-right:36px}
+.aw-h h2{margin:0;font-size:15px;line-height:22px;font-weight:600}
+.aw-h h2:focus-visible{border-radius:var(--r-bar)}
+.aw-t{color:var(--ink-2);font-size:13px;line-height:22px;font-variant-numeric:tabular-nums}
+.icon.aw-x{position:absolute;top:6px;right:6px;display:grid;place-items:center;border:0;background:transparent;color:var(--ink-2);transition:background-color .1s var(--ease),color .1s var(--ease)}
+@media (hover:hover){.icon.aw-x:hover{background:var(--fill-2);color:var(--ink)}}
+.aw-n{display:flex;flex-wrap:wrap;gap:4px 16px;margin:4px 0 0;padding:0;list-style:none;color:var(--ink-2);font-size:13px;line-height:20px;font-variant-numeric:tabular-nums}
+.aw-n li{display:flex;align-items:center;gap:6px}
+.aw-n b{color:var(--ink);font-weight:600}
+.aw-n .i{color:var(--ink-3)}
+.aw-l{margin:8px -8px 0;padding:0;list-style:none}
+.aw-l.aw-more{margin-top:0}
+.away > .toggle{margin-left:-12px}
+.aw-l a{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);align-items:start;padding:6px 8px;border-radius:var(--r);color:var(--ink);font-size:14px;line-height:20px;text-decoration:none;overflow-wrap:anywhere}
+.aw-l a > .g{height:20px}
+.aw-l b{font-weight:600}
+.aw-w{display:inline-block;max-width:100%;color:var(--ink-2);font-size:13px}
+@media (hover:hover){.aw-l a:hover{background:var(--fill-2);text-decoration:none}}
+@media (pointer:coarse){.aw-l a{padding-block:12px}.icon.aw-x{top:0;right:0}.aw-h{padding-right:32px}}
+
 /* ---------- chips: an icon and a few words; a plain one on the page colour, edged by a hairline, one with a meaning on that
    meaning's own tint, its words in the same colour ---------- */
 .chip{position:relative;display:inline-flex;align-items:center;gap:4px;max-width:100%;height:24px;padding:0 8px;border:1px solid var(--line);border-radius:var(--r-chip);background:var(--page);color:var(--ink-2);font-size:13px;line-height:16px;font-weight:500;white-space:nowrap;text-decoration:none;font-variant-numeric:tabular-nums}
@@ -179,7 +201,7 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 .relive{position:relative;padding:0;border:0;background:none;color:var(--accent-ink);font-weight:500}
 .relive::after{content:"";position:absolute;inset:-8px -6px}
 .relive:hover{text-decoration:underline;text-underline-offset:2px}
-@media (pointer:coarse){.relive::after{inset:-13px -8px}}
+@media (pointer:coarse){.relive::after{inset:-14px -8px}}
 .head .sub{margin:8px 0 0;max-width:62ch;color:var(--ink-2);font-size:15px;line-height:22px;text-wrap:pretty}
 /* The round's update, in the subtitle's place: three sentences (Done, Needs you, Next), each after its word in the ink,
    on the subtitle's measure and type, 4 px apart, so where things stand reads before any card. Each is led by the mark
@@ -349,6 +371,16 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .ghost:hover,.ghost:active{background:var(--fill-2);color:var(--ink)}
 .icon{width:36px;height:36px;padding:0;border-radius:var(--r)}
 @media (pointer:coarse){.btn,.btn.small{min-height:44px}.icon{width:44px;height:44px}.tabs a{height:44px}}
+/* A Copy button's two faces lie one over the other, so its width is the wider's and never changes: the icon and word,
+   then the tick and Copied. */
+.cp-i,.cp-w{display:inline-grid;align-items:center;justify-items:center}
+.cp-w{justify-items:start}   /* the word stays beside its icon; the room Copied needs is left after it */
+.cp-i > *,.cp-w > *{grid-area:1/1}
+.cp-done::before{content:"Copied"}
+.cp-i > :last-child,.cp-w > :last-child{opacity:0}
+[data-copied] .cp-i > :first-child,[data-copied] .cp-w > :first-child{opacity:0}
+[data-copied] .cp-i > :last-child,[data-copied] .cp-w > :last-child{opacity:1}
+@media (prefers-reduced-motion:no-preference){[data-copied=""] .cp-i > :last-child{animation:g-pop .16s var(--ease)}}
 /* The buttons a card is answered with stand on it. */
 .btn[data-act=pick]{background:var(--face);box-shadow:var(--lift)}
 .btn[data-act=pick]:hover{background:var(--face-2);box-shadow:var(--lift-2)}
@@ -376,6 +408,20 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .opt[aria-pressed=true] > .key{background:var(--accent-ink);color:var(--page)}
 .opt[aria-pressed=true] > .key .g{color:var(--page);--g-on:var(--accent-ink)}
 .opt > .l{min-width:0;padding-top:1px;overflow-wrap:anywhere}
+/* Words Claude is unsure of: a dashed line under them in Not verified's amber, solid while their why is open. On touch the
+   line above and below lend them some reach, short of the next line's own middle. */
+.unsure{cursor:pointer;border-radius:var(--r-bar);text-decoration:underline dashed 1.5px var(--warn-mark);text-decoration-skip-ink:none;text-underline-offset:4px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.unsure[aria-expanded=true]{text-decoration-style:solid}
+@media (hover:hover){.unsure:hover{background:var(--warn-tint)}}
+@media (pointer:coarse){.unsure{margin:0 -4px;padding:8px 4px}}
+.unsure-why{display:flex;align-items:flex-start;gap:6px;margin:6px 0 0;color:var(--ink-2);font:13px/18px var(--sans);white-space:normal;overflow-wrap:anywhere}
+.unsure-why[hidden]{display:none}
+.unsure-why > .i{flex:none;width:14px;height:18px;color:var(--warn-mark)}
+.unsure-why b{color:var(--warn);font-weight:500}
+.heard > li > .unsure-why{grid-column:2/-1}
+/* What picking it leads to, a quieter line under its name; chosen, it takes a little of the row's own ink. */
+.leads{display:block;color:var(--ink-2);font-size:13px;line-height:18px;font-weight:400;text-wrap:pretty}
+.opt[aria-checked=true] .leads{color:color-mix(in srgb,var(--accent-ink) 82%,var(--ink-2))}
 @media (pointer:coarse){.btn.opt{--in:10px}.tile .cap:has(> .key){padding-left:10px}}
 /* Chosen: a tick and the word Selected at the row's end (0.7), so the fill is never the only sign. */
 .btn.opt .sel-w{flex:none;display:none;align-items:center;gap:4px;margin-left:auto;padding-left:8px;font-size:13px;line-height:22px;font-weight:500;white-space:nowrap}
@@ -391,7 +437,7 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .dec h2.title > .g{justify-self:center;width:20px;height:26px;stroke-width:1.2}
 .dec h2.title .tt{text-wrap:balance;overflow-wrap:anywhere}
 .dec h2.title:focus{outline:0}
-.dec h2.title:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+.dec h2.title:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:var(--r)}
 /* Fold: on an open card that has its answer, where its folded row's chevron sits, turned up. */
 .fold-up{position:absolute;top:-3px;right:-10px;display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:var(--r);background:transparent;color:var(--ink-3);transition:background-color .1s var(--ease),color .1s var(--ease)}
 /* What opens and closes shows it one way everywhere (the owner, 23 Dec: easy with one thumb): a chevron at the
@@ -399,11 +445,13 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 :is(.fold button,.w-fold,.rdo > summary,.fold-p > summary) > .chev,.fold-up .chev{box-sizing:border-box;width:28px;height:28px;padding:5px;color:var(--ink-2);transform:rotate(90deg);transition:transform .2s var(--ease),color .1s var(--ease)}
 :is(.w-fold[aria-expanded=true],.rdo[open] > summary,.fold-p[open] > summary) > .chev,.fold-up .chev{transform:rotate(-90deg)}
 @media (hover:hover){:is(.fold button,.w-fold,.rdo > summary,.fold-p > summary):hover > .chev,.fold-up:hover .chev{color:var(--ink)}}
-.btn.end{width:100%;height:40px;margin:16px 0 0;color:var(--ink-2);background:var(--fill-2)}
+.btn.end{width:100%;height:auto;min-height:40px;margin:16px 0 0;padding-block:8px;white-space:normal;text-wrap:balance;color:var(--ink-2);background:var(--fill-2)}
 .btn.end > .chev{width:14px;height:14px;transform:rotate(-90deg)}
 @media (hover:hover){.w[data-open] > .w-fold:hover{background:none}}
 @media (hover:hover){.btn.end:hover{background:var(--fill-3);color:var(--ink)}}
-@media (pointer:coarse){.btn.end{height:44px}}
+.btn.end > span{min-width:0;overflow-wrap:anywhere}      /* a round's title is anyone's words, of any length */
+.btn.end > .chev{flex:none}
+@media (pointer:coarse){.btn.end{min-height:44px}}
 :has(> .fold-up:not([hidden])) > :is(h2.title,.w-top){padding-right:24px}
 @media (pointer:coarse){.fold-up{top:-9px;right:-16px;width:44px;height:44px}:has(> .fold-up:not([hidden])) > :is(h2.title,.w-top){padding-right:32px}}
 /* On a card, 12 px in: where the chevron sits in the folded tile. */
@@ -427,6 +475,7 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 :is(.changed,.elsewhere,.conflict) > p{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);margin:0;color:var(--ink);font-size:15px;line-height:22px}
 :is(.changed,.elsewhere,.conflict) > p > .g{height:22px}
 :is(.changed,.elsewhere,.conflict) b{font-weight:600}
+.changed > .was-yours{display:block;margin:4px 0 0 var(--gut);overflow-wrap:anywhere;white-space:pre-wrap}
 .changed > .btn{margin:8px 0 0 var(--gut)}
 .conflict > .cfx{margin:12px 0 0 var(--gut)}
 .conflict > .cfx > p{margin:0;color:var(--ink);font-size:15px;line-height:22px;white-space:pre-line;overflow-wrap:anywhere}
@@ -449,7 +498,7 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
    it, so the card's top doesn't move. */
 .dec[data-glide]{position:relative;overflow:hidden;overflow:visible clip}
 .dec[data-glide] > .fold{position:absolute;left:0;right:0;z-index:1}
-:root[data-glide],:root[data-glide] body{overflow-anchor:none}
+:root[data-glide],:root[data-glide] body,:root[data-still],:root[data-still] body{overflow-anchor:none}
 .fold button{display:grid;grid-template-columns:var(--col) minmax(0,1fr) fit-content(40%) auto;column-gap:var(--gap);align-items:start;width:100%;min-height:48px;padding:12px;border:0;border-radius:var(--r-tile);background:linear-gradient(color-mix(in srgb,var(--wc) 5%,transparent),color-mix(in srgb,var(--wc) 9%,transparent)),var(--face);box-shadow:var(--lift);color:var(--ink);font-size:15px;line-height:22px;font-weight:400;text-align:left;transition:box-shadow .15s var(--ease)}
 @media (hover:hover){.fold button:hover{background:linear-gradient(color-mix(in srgb,var(--wc) 5%,transparent),color-mix(in srgb,var(--wc) 9%,transparent)),var(--face-2);box-shadow:var(--lift-2)}}
 .fold button > .g{height:22px}
@@ -496,9 +545,14 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
   .tile.wide,.tile.solo{grid-column:1/-1}
   .tile:not(.solo) .media{max-height:280px}
   .opts.text{grid-template-columns:minmax(0,1fr)}
-  /* Three options on a phone: the third sits centred under the first two, not left behind. */
-  .opts:not(.text) > .tile:last-child:nth-child(odd):not(.wide):not(.solo){grid-column:1/-1;justify-self:center;width:calc(50% - 6px)}
+  /* Three options on a phone: the third sits centred under the first two, not left behind. Counted among the tiles, as
+     the group's unseen words (Pick one) stand first in it. */
+  .opts:not(.text) > .tile:last-child:nth-child(odd of .tile):not(.wide):not(.solo){grid-column:1/-1;justify-self:center;width:calc(50% - 6px)}
 }
+/* A pair offered the switch stands in two equal columns whatever its shape and the screen's, so Side by side is just that;
+   on the slider the captions and buttons keep those columns. */
+.opts.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.opts.two > .tile{grid-column:auto}
 .media{position:relative;display:block;align-self:start;width:100%;padding:0;border:1px solid var(--line-soft);border-radius:var(--r-tile);background:var(--fill);box-shadow:0 1px 2px var(--cast),0 6px 14px -6px var(--cast);overflow:hidden;aspect-ratio:var(--ar);transition:box-shadow .15s var(--ease),border-color .15s var(--ease)}
 .tile.solo .media{aspect-ratio:var(--solo-ar,var(--ar));max-height:78vh}
 .media video,.media img{display:block;width:100%;height:100%;object-fit:contain}
@@ -509,13 +563,23 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 /* Couldn't load: the words, and Try again under them, in place of the still or film (the whole tile tries again; full
    screen, Try again is a button of its own). */
 .media:has(.fail) :is(img,video,.dur),.frame:has(.fail) :is(img,video){visibility:hidden}
-.media .fail,.frame .fail{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:12px;color:var(--ink-3);font-size:13px;line-height:18px;text-align:center}
+.media .fail,.frame .fail,.ba .fail{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:12px;color:var(--ink-3);font-size:13px;line-height:18px;text-align:center}
 .media .fail{position:absolute;inset:0}
+.ba .fail{position:absolute;z-index:2;inset:0;background:var(--page);cursor:default}
 .frame:has(.fail) :is(img,video){position:absolute}
 .frame .fail{color:rgba(255,255,255,.7)}
 .frame:focus{outline:none}
 @media (pointer:coarse){.lb-retry{min-height:44px}}
 .txt{position:relative;margin:0;padding:12px 40px 12px 16px;border:1px solid var(--line-soft);border-radius:var(--r-tile);background:var(--face);box-shadow:0 1px 2px var(--cast),0 6px 14px -6px var(--cast);font:16px/24px var(--serif);color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;transition:box-shadow .15s var(--ease),border-color .15s var(--ease)}
+/* The words that differ between two wordings, or that the reviewer changed: a quiet tint behind them, its corner a
+   meter's. It takes no room, so every word stays where it was. */
+.df{border-radius:var(--r-bar);background:var(--info-tint);box-decoration-break:clone;-webkit-box-decoration-break:clone}
+@media (forced-colors:active){.df{text-decoration:underline;text-underline-offset:3px}}
+/* A wording being edited: the field lies over its own words, which stay under it unseen and keep its size. */
+.tile[data-edit] .txt{background:light-dark(#f7f8fb,#1a1b1d);border-color:var(--line);box-shadow:inset 0 1px 3px var(--cast)}
+.tile[data-edit] .txt:has(> textarea:focus){border-color:var(--line-strong);box-shadow:0 0 0 2px var(--page),0 0 0 4px var(--accent)}
+.tile[data-edit] .wd{visibility:hidden}
+.txt textarea{position:absolute;inset:0;display:block;width:100%;height:100%!important;margin:0;padding:inherit;border:0;border-radius:inherit;outline:0;background:transparent;resize:none;overflow:hidden;font:inherit;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
 /* Picked: a gap in the page colour, then the accent ring, so it shows on any picture; the check sits on the picture's
    corner on a small solid chip, its corner concentric with the picture's (8 + 4 = 12). The others stay as they were. */
 .tile[data-picked] .media,.tile[data-picked] .txt{box-shadow:0 0 0 2px var(--page),0 0 0 4px var(--sel);border-color:transparent}
@@ -527,12 +591,52 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 /* A caption: the option's letter, then its whole label, wrapping beside the letter (its first line level with it).
    Claude's mark stays in Claude's box, so the options look alike (T7). */
 .cap{display:flex;align-items:center;gap:8px;min-width:0;min-height:20px;font-size:13px;line-height:18px;font-weight:500}
-.cap > .key{align-self:flex-start}
+/* Beside a letter the name keeps to the letter's own line, however far the line under it runs. */
+.cap:has(> .key){align-items:flex-start}
 .cap .label{min-width:0;padding:1px 0;overflow-wrap:anywhere}
+.cap > .key ~ .label{padding-top:3px}
+.yours{flex:none;height:20px;margin-left:auto;padding:0 6px;border-radius:var(--r-chip);background:var(--info-tint);color:var(--info);line-height:20px;white-space:nowrap}
+.cap > .key ~ .yours{margin-top:2px}
 .tile-foot{display:flex;flex-direction:column;gap:8px;min-width:0}
 .tile .row{display:flex;gap:8px}
 .tile .row [data-act=pick]{flex:1}
 .tile .row .note-btn.small{margin-left:-12px}
+/* Two stills of one size, compared: the switch, a small track like the tabs', and one frame both lie in, the second
+   over the first and cut off at the line. The frame has the stills' own shape, so nothing is cropped; a tall one is
+   held to what the screen can show at once. Sideways is the line's, up and down the page's. */
+.ba-sw{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:16px}
+.seg{display:inline-flex;gap:4px;padding:4px;border-radius:var(--r-tile);background:light-dark(#eceef2,#17181a);box-shadow:inset 0 1px 3px var(--cast),inset 0 0 0 1px var(--line-soft)}
+.seg button{height:28px;padding:0 12px;border:0;border-radius:var(--r);background:transparent;color:var(--ink-2);font-size:13px;line-height:18px;font-weight:600;white-space:nowrap}
+.seg button:hover{color:var(--ink)}
+.seg button[aria-pressed=true]{background:var(--face-2);box-shadow:var(--lift);color:var(--ink)}
+@media (pointer:coarse){.seg button{height:44px}}
+.ba{position:relative;width:min(100%,calc(var(--cap,78vh) * var(--ar)));aspect-ratio:var(--ar);margin:12px auto 0;overflow:hidden;border-radius:var(--r-tile);background:var(--fill);box-shadow:0 0 0 1px var(--line-soft),0 1px 2px var(--cast),0 6px 14px -6px var(--cast);touch-action:pan-y pinch-zoom;cursor:ew-resize;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;isolation:isolate}
+.w .ba{--cap:min(78vh,640px);margin-inline:0}
+@media (max-width:560px){.ba,.w .ba{--cap:88vh}}
+.ba img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;-webkit-user-drag:none}
+.ba img.ba-b{clip-path:inset(0 0 0 var(--x))}
+/* A real range, for the keyboard and a screen reader, unseen under the pictures: its ring shows on the frame. */
+.ba-range{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;pointer-events:none}
+.ba:has(.ba-range:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+/* The line and its handle, and the names, stand on pictures of any colour, so they keep their own black and white. They
+   stay their size full screen at any zoom (--z). */
+.ba-line{position:absolute;z-index:1;top:0;bottom:0;left:var(--x);width:calc(2px / var(--z,1));translate:-50% 0;background:#fff;box-shadow:0 0 calc(4px / var(--z,1)) rgba(0,0,0,.55)}
+.ba-grip{position:absolute;top:50%;left:50%;display:flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:var(--r);background:#fff;color:#111;box-shadow:0 0 0 1px rgba(0,0,0,.2),0 2px 6px rgba(0,0,0,.35);transform:translate(-50%,-50%) scale(calc(1 / var(--z,1)))}
+.ba-grip .i{width:12px;height:12px}
+.ba-name{position:absolute;z-index:1;top:6px;max-width:calc(50% - 10px);padding:2px 8px;border-radius:var(--r-chip);background:rgba(0,0,0,.65);color:#fff;font-size:13px;line-height:18px;font-weight:500;overflow-wrap:anywhere;pointer-events:none;transition:opacity .15s var(--ease)}
+.ba-name.a{left:6px}
+.ba-name.b{right:6px}
+.ba-name.gone{opacity:0}
+.ba:has(.fail) :is(img,.ba-line,.ba-name){visibility:hidden}
+/* On the slider a card's tiles keep their captions and buttons, the first's on the left and the second's on the right. */
+.opts[data-slider]{margin-top:12px}
+.opts[data-slider] > .tile{grid-row:span 2}
+.opts[data-slider] .media{display:none}
+.tile .row [data-act=edit-done]{flex:1;background:var(--face);box-shadow:var(--lift)}
+.tile .row [data-act=edit-done]:hover{background:var(--face-2);box-shadow:var(--lift-2)}
+.tile-foot > .ed-back{align-self:flex-start;margin-left:-8px;padding-left:8px}
+.ed-msg{margin:0;color:var(--warn);font-size:13px;line-height:18px}
+.ed-msg:empty{margin-top:-8px}
 /* Claude's suggestion: its own quiet box, never picked for the reviewer: the pick, why in Claude's message type, and
    what it rests on. */
 .claude,.said-back{margin:16px 0 0;padding:10px 12px;border-radius:var(--r-tile);background:linear-gradient(color-mix(in srgb,var(--wc) 4%,var(--page)),color-mix(in srgb,var(--wc) 10%,var(--page)));box-shadow:inset 0 1px 0 var(--lit),0 0 0 1px color-mix(in srgb,var(--wc) 22%,transparent)}
@@ -571,14 +675,14 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 
 /* ---------- Details: one disclosure everywhere: icon, label, what needs a look, a chevron last ---------- */
 details.more{margin:8px 0 0}
-.more summary,.files summary,.raw summary{display:flex;align-items:center;gap:4px;width:max-content;max-width:calc(100% + 8px);min-height:32px;margin-left:-8px;padding:0 8px;border-radius:var(--r);color:var(--ink-2);font-size:13px;line-height:18px;font-weight:500;list-style:none;cursor:pointer;transition:background-color .1s var(--ease),color .1s var(--ease)}
-.more summary:hover,.files summary:hover,.raw summary:hover{background:var(--fill);color:var(--ink)}
-.more summary::-webkit-details-marker,.files summary::-webkit-details-marker,.raw summary::-webkit-details-marker{display:none}
-.more summary > .i:first-child,.files summary > .i:first-child,.raw summary > .i:first-child{margin-right:4px;color:var(--ink-3)}
+.more summary,.files summary,.raw summary,.steps summary{display:flex;align-items:center;gap:4px;width:max-content;max-width:calc(100% + 8px);min-height:32px;margin-left:-8px;padding:0 8px;border-radius:var(--r);color:var(--ink-2);font-size:13px;line-height:18px;font-weight:500;list-style:none;cursor:pointer;transition:background-color .1s var(--ease),color .1s var(--ease)}
+.more summary:hover,.files summary:hover,.raw summary:hover,.steps summary:hover{background:var(--fill);color:var(--ink)}
+.more summary::-webkit-details-marker,.files summary::-webkit-details-marker,.raw summary::-webkit-details-marker,.steps summary::-webkit-details-marker{display:none}
+.more summary > .i:first-child,.files summary > .i:first-child,.raw summary > .i:first-child,.steps summary > .i:first-child{margin-right:4px;color:var(--ink-3)}
 .more summary .hint{margin-left:4px;color:var(--ink-3);font-weight:400}
-.more summary .chev,.files summary .chev,.raw summary .chev{width:12px;height:12px;color:var(--ink-3);transform:rotate(90deg);transition:transform .2s var(--ease)}
-.files[open] > summary .chev,.more[open] > summary .chev,.raw[open] > summary .chev{transform:rotate(-90deg)}
-@media (pointer:coarse){.files summary,.more summary,.raw summary{min-height:44px}}
+.more summary .chev,.files summary .chev,.raw summary .chev,.steps summary .chev{width:12px;height:12px;color:var(--ink-3);transform:rotate(90deg);transition:transform .2s var(--ease)}
+.files[open] > summary .chev,.more[open] > summary .chev,.raw[open] > summary .chev,.steps[open] > summary .chev{transform:rotate(-90deg)}
+@media (pointer:coarse){.files summary,.more summary,.raw summary,.steps summary{min-height:44px}}
 .more-body{padding:4px 0 0}
 .code{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0;padding:0;list-style:none}
 .code a,.code span.local{display:inline-flex;align-items:flex-start;gap:6px;max-width:100%;min-height:32px;padding:7px 12px 7px 8px;border-radius:var(--r);background:var(--fill-2);color:var(--ink-2);font:13px/18px var(--mono);text-decoration:none}
@@ -712,14 +816,26 @@ details.more{margin:8px 0 0}
 /* The last row keeps its reach above the screen's edge and clear of Send below it; What goes keeps a 44 px reach. */
 @media (pointer:coarse){.sendbar p > .acts{margin:8px 0 4px}.sendbar .act{height:44px}#what{height:44px;margin:-8px 0 -12px}}
 /* On a touch screen each card in What goes takes a tap 44 px tall on its title, over its own lines, never another's. */
-@media (pointer:coarse){.whatgoes a{position:relative}.whatgoes a::after{content:"";position:absolute;inset:-11px -8px;z-index:1}}
+@media (pointer:coarse){.whatgoes li > a{position:relative}.whatgoes li > a::after{content:"";position:absolute;inset:-14px -8px;z-index:1}}
 .whatgoes{position:absolute;left:0;right:0;bottom:calc(100% + 8px);max-height:min(50vh,360px);overflow:auto;padding:12px 16px;background:var(--pop);border-radius:var(--r-tile);box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft)}
-.whatgoes ul{display:flex;flex-direction:column;gap:12px;margin:0;padding:0;list-style:none}
-.whatgoes li{display:flex;flex-direction:column}
-.whatgoes a{align-self:start;color:var(--ink);font-size:15px;line-height:22px;font-weight:500;overflow-wrap:anywhere}
-.whatgoes li > span{color:var(--ink-2);font-size:13px;line-height:18px;overflow-wrap:anywhere;white-space:pre-line}
+.whatgoes ul{display:flex;flex-direction:column;gap:16px;margin:0;padding:0;list-style:none}
+/* Each answer read back: the decision small, what the reviewer said under it in the ink, and Change at the row's end. */
+.whatgoes li > a{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;color:var(--ink-2);font-size:13px;line-height:18px;text-decoration:none}
+.rb-t{min-width:0;overflow-wrap:anywhere}
+.rb-go{flex:none;font-weight:600;text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:3px}
+@media (hover:hover){.whatgoes li > a:hover,.rb-open a:hover{color:var(--ink)}}
+.whatgoes li > div{margin:2px 0 0;overflow-wrap:anywhere;white-space:pre-line}
+.rb-a{color:var(--ink);font-size:15px;line-height:22px}
+.rb-a b{font-weight:600}
+.rb-s{color:var(--ink-2);font-size:13px;line-height:18px}
+.rb-s b{font-weight:500}
 .whatgoes li > .now{color:var(--ink)}
 .whatgoes > p{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
+.rb-open{margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;overflow-wrap:anywhere}
+.whatgoes > ul + *{margin-top:16px}
+.rb-open a{color:inherit;text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:3px}
+/* On touch each name has a row of its own, 44 px tall: in running text a long one would break the line apart. */
+@media (pointer:coarse){.rb-open a{display:block;padding:13px 0}.rb-c{display:none}}
 /* Not sending the rest of a send cut short: a quiet link at the end of What's left, out of the bar's way (the owner,
    round 8): words in the second ink, underlined, no fill, 44 px to tap on a touch screen, kept at the panel's foot. */
 .whatgoes > p.drop-rest{position:sticky;bottom:-12px;margin:4px -16px -12px;padding:0 16px 4px;background:var(--pop)}     /* in view however long the list: no scrolling to find it */
@@ -731,7 +847,7 @@ details.more{margin:8px 0 0}
 .handoff{margin:8px 0 0}
 .clear-all[hidden] + .handoff{margin-top:24px}
 .btn.act{justify-content:flex-start;gap:10px;width:100%;height:48px;padding:0 16px;border-radius:var(--r-tile);background:var(--face);box-shadow:var(--lift);font-size:15px;line-height:20px;font-weight:600;transition:box-shadow .15s var(--ease),transform .1s var(--ease)}
-.btn.act > .i{width:18px;height:18px;color:var(--wc)}
+.btn.act :is(.i,.cp-i > .i){width:18px;height:18px;color:var(--wc)}
 .clear-all .act{--wc:light-dark(#a2553f,#d99a83)}
 .handoff .act{--wc:light-dark(#3a747b,#7fb4b9)}
 @media (hover:hover){.btn.act:not([aria-disabled=true]):hover{background:var(--face-2);box-shadow:var(--lift-2)}}
@@ -758,6 +874,26 @@ details.more{margin:8px 0 0}
    and where the work lives; chips only for what needs a look; Claude's words; Details ---------- */
 /* Work is one list: what isn't finished, then the rounds with what each did and cost, then what no round tells. */
 .pane + .pane{margin-top:40px}
+/* The tasks by state (0.11): a switch each, on one row that scrolls by itself where it doesn't fit; what is pressed is
+   ringed like any other choice. The 4 px of padding keep a focus ring whole. */
+.only{margin:0 0 24px}
+.only-r{display:flex;gap:8px;margin:-4px;padding:4px;overflow-x:auto;overscroll-behavior-x:contain;scroll-padding-inline:16px;scrollbar-width:none}
+.only-r::-webkit-scrollbar{display:none}
+.only-r .btn{flex:none;gap:6px;padding:0 10px 0 8px;background:var(--face);box-shadow:var(--lift)}
+.only-r .n{color:var(--ink-3);font-variant-numeric:tabular-nums}
+@media (hover:hover){.only-r .btn:hover{background:var(--face-2);box-shadow:var(--lift-2)}}
+.only-r .btn[aria-pressed=true]{background:linear-gradient(var(--sel-tint),var(--sel-tint)) var(--page);box-shadow:inset 0 0 0 1px var(--sel);color:var(--accent-ink)}
+.only-r .btn[aria-pressed=true] .n{color:inherit}
+@media (max-width:767px){.only-r{margin:-4px -16px;padding:4px 16px}}
+.only-say{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
+.only-say .btn{padding:0 8px}
+/* A task on its way to another group (page.js, moveWork): over the others, its new state on a label at its corner; one
+   that goes far off the screen fades where it stood. */
+#view-work{position:relative}
+.w-to{position:absolute;z-index:1;top:-12px;right:16px;pointer-events:none}
+.w[data-moving]{z-index:2}
+.w[data-moving]:is([data-folded],[data-open]){border-radius:var(--r);background-color:var(--page)}
+.leaving{position:absolute;pointer-events:none}
 .group{margin-top:32px}
 .group:first-child{margin-top:0}
 .group h2{display:grid;grid-template-columns:var(--col) auto auto;justify-content:start;align-items:center;column-gap:var(--gap);margin:0;padding-bottom:8px;font-size:13px;line-height:24px;font-weight:600;color:var(--ink)}
@@ -769,7 +905,7 @@ details.more{margin:8px 0 0}
 .rows > .w:first-child{border-top:0}
 /* A task that is open stands on the page as a card of its own, tinted by where it is; its helpers lie flat inside it. */
 .group{--wc:var(--neutral-mark)}
-.group[data-group=waiting]{--wc:var(--warn-mark)}.group[data-group=stuck]{--wc:var(--bad-mark)}.group[data-group=working]{--wc:var(--info-mark)}.group[data-group=review]{--wc:var(--merged-mark)}
+.group[data-group=waiting],.w[data-to=waiting]{--wc:var(--warn-mark)}.group[data-group=stuck],.w[data-to=stuck]{--wc:var(--bad-mark)}.group[data-group=working],.w[data-to=working]{--wc:var(--info-mark)}.group[data-group=review],.w[data-to=review]{--wc:var(--merged-mark)}.w[data-to=done]{--wc:var(--good-mark)}.w[data-to=dropped]{--wc:var(--neutral-mark)}
 :is(.group > .rows,.did-l) > .w:not([data-folded],[data-open]){margin:0 0 12px;padding:16px 16px 16px calc(var(--gut) + 16px);border:0;border-radius:var(--r-tile);background:linear-gradient(color-mix(in srgb,var(--wc) 2%,var(--page)),color-mix(in srgb,var(--wc) 6%,var(--page)));box-shadow:inset 0 1px 0 var(--lit),0 0 0 1px color-mix(in srgb,var(--wc) 20%,transparent),0 1px 1px var(--cast),0 8px 16px -8px var(--cast)}
 .group > .rows > .w:last-child{margin-bottom:0}
 @media (max-width:380px){:is(.group > .rows,.did-l) > .w:not([data-folded],[data-open]){padding-left:calc(var(--gut) + 12px);padding-right:12px}}
@@ -794,6 +930,21 @@ details.more{margin:8px 0 0}
 .w-sub > *{white-space:nowrap}
 .w-took{display:inline-flex;align-items:center;gap:4px}
 .w-took .i{width:14px;height:14px}
+/* The plan against what happened: the real time as a bar, the time it was expected to take as a dashed outline behind it.
+   What went past the plan is amber, never red: a plan is a guess, not a promise. */
+.w-pl{display:block;color:var(--ink-3);font-size:13px;line-height:18px;font-weight:400;font-variant-numeric:tabular-nums}
+.w-fold-l > .w-pl{grid-column:1/-1}
+.w-pl .wl{display:flex;align-items:flex-start;gap:4px}
+.w-pl .wl > .i{flex:none;width:14px;height:18px}
+.pl{position:relative;display:block;max-width:280px;height:12px;margin:4px 0 2px}
+.pl > i{position:absolute;box-sizing:border-box}
+.pl-e{inset:0 auto 0 0;width:var(--e);border:1px dashed var(--ink-3);border-radius:var(--r-bar)}
+.pl-a,.pl-o{top:3px;bottom:3px}
+.pl-a{left:0;width:min(var(--m),var(--e));min-width:3px;border-radius:var(--r-bar);background:var(--info-mark)}
+.pl-o{display:none;left:var(--e);width:calc(var(--m) - var(--e));min-width:3px;border-radius:0 var(--r-bar) var(--r-bar) 0;background:var(--warn-mark)}
+.pl[data-over] > .pl-a{border-radius:var(--r-bar) 0 0 var(--r-bar)}
+.pl[data-over] > .pl-o{display:block}
+.facts .w-pl{color:inherit;line-height:20px}
 .w-top{display:grid;grid-template-columns:var(--col) minmax(0,1fr) auto;column-gap:var(--gap);align-items:start;margin-left:calc(-1 * var(--gut))}
 .w-top > .g{height:22px}
 .w-title{margin:0;font-size:15px;line-height:22px;font-weight:600;overflow-wrap:anywhere}
@@ -817,6 +968,14 @@ details.more{margin:8px 0 0}
 .w-now{display:flex;align-items:flex-start;gap:6px;margin:4px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
 .w-now > .i{flex:none;width:14px;height:18px;color:var(--tone-mark)}
 .w-now > span{min-width:0;overflow-wrap:anywhere}
+/* The steps that ended, folded under it: one line each, the phase quiet, the step in the ink's second shade, how long it
+   took at the end of the line; the list stands on the now line's words. */
+details.steps{margin:4px 0 0}
+.step-l{margin:0;padding:0 0 4px 20px;list-style:none;color:var(--ink-2);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
+.step-l > li{display:flex;align-items:baseline;gap:12px;padding:4px 0}
+.step-l .s-x{flex:1;min-width:0;overflow-wrap:anywhere}
+.step-l .s-ph,.step-l .s-t{color:var(--ink-3)}
+.step-l .s-t{flex:none;white-space:nowrap}
 .w-prog{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
 .w-prog .bar{display:flex;flex:none;width:120px;height:6px;overflow:hidden;border-radius:var(--r-bar);background:var(--fill-3)}
 .w-prog .fill{background:var(--info-mark)}
@@ -839,6 +998,31 @@ details.more{margin:8px 0 0}
 @media (pointer:coarse){.btn.to{min-height:44px;padding-block:13px}}
 .w-asks{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}
 .dec-body > .to-work{margin:12px 0 0}
+/* A card's task, looked at in place: a button beside its link, and the panel in the card or, under a resting mouse, over
+   the page (below Send, which it never covers). Its words hang from one edge, the title's. */
+.pk-line{display:flex;align-items:center;gap:4px;margin:0}
+.pk-a{display:contents}
+.pk-btn{flex:none;width:32px;height:32px}
+.pk-btn > .chev{width:12px;height:12px;transform:rotate(90deg);transition:transform .2s var(--ease)}
+.pk-btn[aria-expanded=true] > .chev{transform:rotate(-90deg)}
+@media (pointer:coarse){.pk-btn{width:44px;height:44px}}
+.peek{margin:8px 0 0;padding:12px 16px;border-radius:var(--r-tile);background:var(--fill);box-shadow:inset 0 0 0 1px var(--line-soft);font-size:13px;line-height:18px}
+.peek[hidden]{display:none}
+.peek-float{position:absolute;z-index:18;margin:0;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line-soft);padding-bottom:0;background:var(--pop);box-shadow:var(--shadow)}
+.pk-top{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);align-items:start}
+.pk-top > .g{height:22px}
+.pk-t{margin:0;font-size:15px;line-height:22px;font-weight:600;overflow-wrap:anywhere}
+.peek > :not(.pk-top){margin-left:var(--gut)}
+.pk-st{margin-top:4px;margin-bottom:0}
+.peek > .w-now{margin-top:8px}
+.pk-item{margin-top:12px}
+.pk-item > .md{margin-top:2px;color:var(--ink);font-size:14px;line-height:22px;overflow-wrap:anywhere}
+.peek .w-lbl{color:var(--ink-2)}
+.peek .chip{height:auto;min-height:24px;white-space:normal}
+.peek > .pk-foot{margin-top:12px}
+/* Over the page the way to Work stays at the foot, and what scrolls under it fades out, so more is never cut off unseen. */
+.peek-float > .pk-foot{position:sticky;bottom:0;margin-inline:-16px;padding:0 16px 12px calc(16px + var(--gut));border-radius:var(--r-tile);background:var(--pop)}
+.peek-float > .pk-foot::before{content:"";position:absolute;inset:auto 0 100%;height:12px;background:linear-gradient(transparent,var(--pop));pointer-events:none}
 /* A task's own words as rows (the owner, round 4): its icon on the gutter, a small label, then Claude's words. Where it
    stands has its emphasis (the owner, round 5), its words in the ink at 500; its icon is a solid seal in its status's
    colour, the icon in the page's colour, and no rule (round 6: the rule and the icon as one element). Next is not an
@@ -1094,10 +1278,11 @@ details.more{margin:8px 0 0}
 .cost .keyline{margin-top:12px}
 .uk{display:inline-block;width:12px;margin-right:6px;border-top:1px dashed var(--ink-2);vertical-align:4px}
 /* Where it went. Its key comes first: a swatch and a name for each colour the bars draw. */
-.hues{display:flex;flex-wrap:wrap;gap:6px 16px;margin:16px 0 0;padding:0;list-style:none;color:var(--ink-2);font-size:13px;line-height:18px}
-.hues li{display:flex;align-items:center;gap:6px}
+.hues{display:flex;flex-wrap:wrap;gap:4px 0;margin:12px -8px 0;padding:0;list-style:none;color:var(--ink-2);font-size:13px;line-height:18px}
+.hues li{display:flex;align-items:center}
+.hues li[data-gone]{visibility:hidden}
 .hues .sw{margin:0}
-.hues + .flow{margin-top:14px}
+.hues + .flow{margin-top:9px}
 .flow{margin:16px 0 0}
 .flow-c{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0;color:var(--ink-2);font-size:13px;line-height:18px}
 .flow-c b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
@@ -1115,16 +1300,57 @@ details.more{margin:8px 0 0}
 .pbar .in{position:absolute;left:0;bottom:0;height:5px;background:repeating-linear-gradient(135deg,var(--on-p) 0 2px,transparent 2px 4px);opacity:.6}
 .ribs{position:relative;height:44px}
 .ribs.none{height:12px}
+.ribs.none.tall{height:44px}
 .rib{position:absolute;inset:0;background:var(--hue);opacity:var(--rib,.16);transition:opacity .15s var(--ease)}
-/* Pointing at a part, in a bar, a ribbon or its row, brings it forward in all of them. The others' fill fades, never their
-   words, which turn to the ink. */
+/* A figure turning to a new value (page.js): each changed digit slides out of its place as the new one slides in, up for
+   more and down for less, clipped to its own box. The old one is drawn, never read. */
+[data-fig]{font-variant-numeric:tabular-nums}
+.rl{display:inline-block;clip-path:inset(0 -.1em)}
+.rl-d{position:relative;display:inline-block}
+.rl-d::before{content:attr(data-o);content:attr(data-o) / "";position:absolute;left:0;right:0;top:-100%;text-align:center}
+.rl-d[data-dir=down]::before{top:100%}
+/* One part at a time (data-on, set by page.js): the panel's figure says it, it stands out in the key, both bars and the
+   table (data-lit), and the rest steps back. Fills fade; words turn to the third ink, which still reads. */
 @media (hover:hover){
   /* Only while pointed at: Safari left a part that always fades in its old colour when Light and Dark were switched. */
   .where:hover .pbar > span{transition:background-color .15s var(--ease),color .15s var(--ease)}
-  .where:has(:is(.flow,tbody) [data-p]:hover){--rib:.08}
-  .where:has([data-p=read]:hover) .pbar > span:not([data-p=read]),.where:has([data-p=write]:hover) .pbar > span:not([data-p=write]),.where:has([data-p=input]:hover) .pbar > span:not([data-p=input]),.where:has(:is([data-p=output],[data-p=thinking]):hover) .pbar > span:not([data-p=output]){background:color-mix(in srgb,var(--hue) 35%,var(--page));--on-p:var(--ink)}
-  .where:has([data-p=read]:hover) .rib[data-p=read],.where:has([data-p=write]:hover) .rib[data-p=write],.where:has([data-p=input]:hover) .rib[data-p=input],.where:has(:is([data-p=output],[data-p=thinking]):hover) .rib[data-p=output]{--rib:.45}
 }
+.where[data-on]{--rib:.08}
+.where[data-on] .pbar > span:not([data-lit]){background:color-mix(in srgb,var(--hue) 35%,var(--page));--on-p:var(--ink)}
+.where[data-on] .rib[data-lit]{--rib:.45}
+.where[data-on] .hues .pk:not([data-lit],[data-kin]){color:var(--ink-3)}
+.where[data-on] .hues .pk:not([data-lit],[data-kin]) .sw{opacity:.35}
+.where .hues .pk[data-lit]{background:var(--fill-2);color:var(--ink)}
+.where[data-on] .t-parts tbody tr:not([data-lit],[data-kin]) :is(b,.pk-row,td,td .v){color:var(--ink-3)}
+.where[data-on] .t-parts tbody tr:not([data-lit],[data-kin]) .sw{opacity:.35}
+.where .t-parts tbody tr[data-lit]::before{content:"";position:absolute;inset:0 -8px;z-index:-1;border-radius:var(--r);background:var(--fill-2)}
+.where .t-parts tbody tr[data-p=thinking][data-lit]::before{inset:-4px -8px 0}
+.where .t-parts tbody tr[data-lit] small{color:var(--ink-2)}      /* the third ink is under 4.5:1 on the fill */
+.where .t-parts tbody :is(tr[data-lit],tr[data-lit] + tr){border-top-color:transparent}
+.where .t-parts{isolation:isolate}
+.where .t-parts tbody tr{position:relative;cursor:pointer}
+.where :is(.pbar > span,.rib){cursor:pointer}
+.where[data-on=thinking] .pbar [data-p=output] > .in{opacity:1}
+/* The panel's figure: the whole or one part, a line or two, all laid on one another so the tallest sets the height and
+   picking never moves what is under it. The round before and this one sit beside it, or over it on a narrow screen; their
+   titles are anyone's words, so a long one is cut short and never takes the figure's room or the page's width. */
+.wtop{display:grid;gap:12px}
+.wsw{display:grid;grid-template-columns:repeat(2,minmax(0,max-content));justify-self:start;min-width:0;max-width:100%}      /* the same switch as .seg, its two names cut short where they are long */
+.wsw button{display:flex;align-items:center;gap:4px;min-width:0}
+.wsw button > span{overflow:hidden;text-overflow:ellipsis}
+.wsw .i{flex:none;width:14px;height:14px;color:var(--ink-3)}
+@media (min-width:620px){.wtop:has(.wsw){grid-template-columns:minmax(0,1fr) fit-content(50%);align-items:start}.wtop > .wsw{grid-column:2;grid-row:1}}
+.wf{display:grid;min-width:0}
+.wf > div{grid-area:1/1;align-self:start;visibility:hidden}
+.wf > [data-cur]{visibility:visible}
+.wf .lead{margin:0;overflow-wrap:anywhere}
+.wf-r{margin-right:4px}
+.wf-r::after{content:" ·";content:" ·" / ""}
+.pk{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:0 8px;border:0;border-radius:var(--r-chip);background:none;color:inherit;font:inherit;font-variant-numeric:tabular-nums}
+.pk-row{display:inline;padding:0;border:0;border-radius:var(--r-chip);background:none;color:inherit;font:inherit;text-align:left;position:relative}
+.pk-row::after{content:"";position:absolute;inset:-4px 0}
+@media (hover:hover){.pk:hover{background:var(--fill)}}
+@media (pointer:coarse){.where .pk{position:relative;min-height:32px}.where .pk::after{content:"";position:absolute;inset:-6px 0}.where .hues{row-gap:12px}.where .t-parts tbody tr{min-height:44px}.where .t-parts tr[data-p=thinking]{padding-top:8px}.where .pk-row{position:static}.where .pk-row::after{inset:0}}
 /* The section's tables, one shape: a grid of columns, figures on their right edges in tabular figures. */
 .tb,.tb :is(thead,tbody){display:block;width:100%}
 .tb{margin:12px 0 0;border-spacing:0}
@@ -1198,6 +1424,46 @@ button.dr{transition:background-color .1s var(--ease)}
 .stat:first-child{border-top:0}
 .ring{margin-right:6px;vertical-align:-3px;transform:rotate(-90deg);fill:none;stroke:var(--fill-3);stroke-width:3}
 .ring .on{stroke:var(--wc)}
+/* The week's limit: one bar the width of the row, what was used before in a paler ink than what this round added, and a
+   tick where the page warns. */
+.wk{grid-column:2/-1;margin-top:8px}
+.wk-t{position:relative;height:8px;border-radius:var(--r-bar);background:var(--fill-3);box-shadow:inset 0 1px 2px var(--cast)}
+.wk [data-s=was]{--wk:color-mix(in srgb,var(--wc) 42%,transparent)}
+.wk [data-s=now]{--wk:var(--wc)}
+.wk [data-s=since]{--wk:color-mix(in srgb,var(--wc) 70%,transparent)}
+.wk [data-s=left]{--wk:var(--fill-3)}
+/* Not used yet, only where the pace leads: hatched, never a fill. */
+.wk [data-s=pace]{--wk:repeating-linear-gradient(135deg,var(--wc) 0 1.5px,transparent 1.5px 4px)}
+.wk-t > i{position:absolute;top:0;bottom:0;background:var(--wk)}
+.wk-t > i:first-child{border-top-left-radius:var(--r-bar);border-bottom-left-radius:var(--r-bar)}
+.wk-t > i:last-of-type:not([data-s=was]){border-top-right-radius:var(--r-bar);border-bottom-right-radius:var(--r-bar)}
+.wk-t > i:not(:first-child):not([data-s=pace]){min-width:3px;box-shadow:-2px 0 0 var(--face)}
+.wk-t > u{position:absolute;top:-3px;bottom:-3px;width:1px;background:var(--ink-3)}
+.wk-k{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0 0;padding:0;list-style:none;color:var(--ink-2);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
+.wk-k li{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.wk-k i{width:10px;height:10px;border-radius:var(--r-bar);background:var(--wk);box-shadow:inset 0 0 0 .5px rgba(0,0,0,.18)}
+.wk-k b{font-weight:600;color:var(--ink)}
+.wk-p{margin:8px 0 0;color:var(--ink);font-size:13px;line-height:18px;font-weight:600;text-wrap:pretty}
+.wk-p[data-tone]{color:var(--tone)}
+.wk-b{margin:2px 0 0;color:var(--ink-3);font-size:13px;line-height:18px;text-wrap:pretty}
+.wk + .wk{margin-top:16px}
+/* Where a round's time went: a strip of its parts and a line for each, the time and the share in columns. Hues of their
+   own, none a status's; what no record covers is hatched. A part is never under 8 px, and takes a touch 44 px tall. */
+.tw{grid-column:2/-1;margin-top:8px}
+.tw [data-t=working]{--tw:light-dark(#56679a,#9dabd6)}.tw [data-t=checking]{--tw:light-dark(#3a747b,#6fa9af)}.tw [data-t=waiting]{--tw:light-dark(#b0957a,#8a745e)}
+.tw [data-t=none]{--tw:repeating-linear-gradient(135deg,var(--ink-3) 0 1.5px,transparent 1.5px 5px) var(--fill-2)}
+.tw-b{display:flex;gap:2px;height:12px}
+.tw-b > i{position:relative;flex:1 1 0;min-width:8px;border-radius:var(--r-bar);background:var(--tw);transition:opacity .15s var(--ease)}
+.tw-b > i::after{content:"";position:absolute;inset:-16px -1px;height:44px}
+.tw-k{margin:12px 0 0;padding:0;list-style:none;color:var(--ink-2);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
+.tw-k > li{display:grid;grid-template-columns:10px minmax(0,1fr) auto 64px;column-gap:8px;align-items:start;margin:0 -8px;padding:4px 8px;border-radius:var(--r-chip);transition:background-color .15s var(--ease)}
+.tw-k i{width:10px;height:10px;margin-top:4px;border-radius:var(--r-bar);background:var(--tw)}
+.tw-k .v{color:var(--ink);font-weight:600;text-align:right;white-space:nowrap}
+.tw-k .s{text-align:right;white-space:nowrap}
+.tw-k .cmp{grid-column:2/-1;margin-top:2px}
+/* Pointed at or tapped, a part brings its line forward, and a line its part. */
+.tw:has([data-t=working]:hover) .tw-b > :not([data-t=working]),.tw:has([data-t=checking]:hover) .tw-b > :not([data-t=checking]),.tw:has([data-t=waiting]:hover) .tw-b > :not([data-t=waiting]),.tw:has([data-t=none]:hover) .tw-b > :not([data-t=none]){opacity:.35}
+.tw:has([data-t=working]:hover) .tw-k > [data-t=working],.tw:has([data-t=checking]:hover) .tw-k > [data-t=checking],.tw:has([data-t=waiting]:hover) .tw-k > [data-t=waiting],.tw:has([data-t=none]:hover) .tw-k > [data-t=none]{background:var(--fill-2)}
 .stat-l b{display:block;font-size:13px;line-height:20px;font-weight:600}
 .stat-l small{display:block;color:var(--ink-3);font-size:13px;line-height:18px;text-wrap:pretty}
 .stat-v{color:var(--ink);font-size:13px;line-height:20px;font-weight:600;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -1246,7 +1512,7 @@ button.dr{transition:background-color .1s var(--ease)}
   .t-who th > .hi{top:12px}
 }
 @media (forced-colors:active){
-  .pbar > span,.rib,.sw{forced-color-adjust:none}
+  .pbar > span,.rib,.sw,.tw-b > i,.tw-k i,.wk-t > i,.wk-k i,.pl > i{forced-color-adjust:none}
   .col,.wbar > i{forced-color-adjust:none;background:GrayText}.bc.now .col,.wbar > i{background:CanvasText}.ring .on{stroke:CanvasText}
   .tiles,.rd-b > section,.wbar{border:1px solid CanvasText}
 }
@@ -1293,12 +1559,21 @@ button.dr{transition:background-color .1s var(--ease)}
 .frame svg.marks .halo{stroke:#fff;stroke-width:6px;opacity:.85}
 .frame:has(.fail) svg.marks{display:none}
 .lb-stage.marking{cursor:crosshair}
+/* The slider full screen: the same frame, as large as the stage leaves it, its drag the viewer's. */
+.frame .ba{width:min(100vw - 32px,(100vh - 224px) * var(--ar));margin:0;box-shadow:none;touch-action:none}
+.frame .ba img{max-width:none;max-height:none;border-radius:0}
+.frame:has(.fail) .ba{position:absolute;visibility:hidden}
+.lb .seg{background:rgba(255,255,255,.1);box-shadow:none}
+.lb .seg button{height:32px;color:rgba(255,255,255,.75)}
+.lb .seg button:hover{color:#fff}
+.lb .seg button[aria-pressed=true]{background:#fff;color:#111;box-shadow:none}
+@media (pointer:coarse){.lb .seg button{height:44px}}
 .frame video,.frame img{display:block;max-width:calc(100vw - 32px);max-height:calc(100vh - 224px);border-radius:var(--r-tile);user-select:none;-webkit-user-drag:none}
 /* The picture fits the room the viewer's controls leave it, however tall they grow (44 px on a phone): the stage is
    its measure, 8 px clear above and below. */
 .lb-stage{container-type:size}
-@supports (height:1cqh){.frame video,.frame img{max-width:calc(100cqw - 32px);max-height:calc(100cqh - 16px)}}
-.lb-nav{position:absolute;top:50%;display:grid;place-items:center;width:44px;height:44px;border:0;border-radius:var(--r);background:rgba(255,255,255,.12);color:#fff;transform:translateY(-50%)}
+@supports (height:1cqh){.frame video,.frame img{max-width:calc(100cqw - 32px);max-height:calc(100cqh - 16px)}.frame .ba{width:min(100cqw - 32px,(100cqh - 16px) * var(--ar))}}
+.lb-nav{position:absolute;top:50%;display:grid;place-items:center;width:44px;height:44px;border:0;border-radius:var(--r);background:rgba(0,0,0,.6);box-shadow:0 0 0 1px rgba(255,255,255,.3);color:#fff;transform:translateY(-50%)}      /* over the picture, white ones too */
 .lb-nav.prev{left:12px}.lb-nav.next{right:12px}
 .lb-vid{display:flex;align-items:center;gap:12px}
 .lb-vid input{flex:1;accent-color:#fff}
@@ -1338,8 +1613,13 @@ button.dr{transition:background-color .1s var(--ease)}
   @keyframes rib-in{from{opacity:0}}
   .enter .wbar > i{transform-origin:0 50%;animation:grow-x .32s var(--ease) .16s backwards}
   .enter .ring{animation:ring-in .32s var(--ease) .16s backwards}
+  .rl-d{animation:roll-up .4s var(--ease) both}
+  .rl-d[data-dir=down]{animation-name:roll-down}
+  @keyframes roll-up{from{transform:translateY(100%)}}
+  @keyframes roll-down{from{transform:translateY(-100%)}}
   /* What a tap opens slides in, once: never again when a newer record draws it afresh (the page marks what the tap opened). */
-  [data-tapped] > :is(.part-b,.w-in,.more-body,.kids){animation:slide-in .18s var(--ease)}
+  [data-tapped] > :is(.part-b,.w-in,.more-body,.kids,.step-l,.peek,.aw-more){animation:slide-in .18s var(--ease)}
+  .peek-float{animation:slide-in .18s var(--ease)}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 /* High contrast (0.7). Forced colours (Windows) drop fills, tints and shadows, so what they drew gets a system-colour
@@ -1348,12 +1628,14 @@ button.dr{transition:background-color .1s var(--ease)}
    an outline in CanvasText, so focus and selection never look alike. Increase contrast (Mac and others) strengthens the quieter inks to 7:1 and the hairlines. */
 @media (forced-colors:active){
   .btn,.send,.tabs .pill,.seg{border:1px solid ButtonText}
-  .seg button[aria-selected=true]{forced-color-adjust:none;background:Highlight;color:HighlightText}
-  .sendbar .inner,.whatgoes,.toast,.skip{border:1px solid CanvasText}
+  .seg button[aria-pressed=true],.lb .seg button[aria-pressed=true]{forced-color-adjust:none;background:Highlight;color:HighlightText}
+  .where .pk[data-lit],.where .t-parts tbody tr[data-lit]{outline:2px solid Highlight}
+  .sendbar .inner,.whatgoes,.toast,.skip,.peek{border:1px solid CanvasText}
+  .peek-float > .pk-foot::before{display:none}
   .nav[data-stuck]::before{border-bottom:1px solid CanvasText}
   .md > ul.w-pts > li::before,.w-note > .md > ul.w-pts > li::before{forced-color-adjust:none;background:CanvasText}
-  .btn[aria-checked=true],.btn.opt[aria-checked=true],.btn.opt[aria-pressed=true]{forced-color-adjust:none;background:Highlight;color:HighlightText;border-color:Highlight;box-shadow:none}
-  .btn[aria-checked=true] *,.btn.opt[aria-pressed=true] *{forced-color-adjust:none;color:HighlightText}
+  .btn[aria-checked=true],.btn.opt[aria-checked=true],.btn.opt[aria-pressed=true],.only-r .btn[aria-pressed=true]{forced-color-adjust:none;background:Highlight;color:HighlightText;border-color:Highlight;box-shadow:none}
+  .btn[aria-checked=true] *,.btn.opt[aria-pressed=true] *,.only-r .btn[aria-pressed=true] *{forced-color-adjust:none;color:HighlightText}
   .opt[aria-checked=true] > .key,.tile[data-picked] .cap .key{forced-color-adjust:none;background:HighlightText;color:Highlight}
   .tabs .pill{border:2px solid Highlight}
   .tile[data-picked] .media,.tile[data-picked] .txt{outline:3px solid Highlight;outline-offset:2px}

@@ -10,6 +10,7 @@ snapshot computed here by a second copy of each rule.
 """
 import contextlib
 import copy
+import datetime as dt
 import hashlib
 import importlib.util
 import io
@@ -79,10 +80,12 @@ def ref_hash(s):
     use = s.get('useNote') is True and note != '' and (s.get('useNoteFor') is None or s.get('useNoteFor') == ref_h(note))
     seen = s.get('seen')
     utf16 = lambda x: x.encode('utf-16-be', 'surrogatepass')
+    vs = s.get('versions') if isinstance(s.get('versions'), dict) else {}
+    vs = {k: v.strip(JS_TRIM) for k, v in vs.items() if k in picks and isinstance(v, str) and v.strip(JS_TRIM)}
     return ref_h(ref_canon({'picks': sorted({x for x in picks if isinstance(x, str)}, key=utf16),
                             'verdict': s['verdict'] if s.get('verdict') in ('none', 'later') else '', 'note': note,
                             'notes': {k: ref_note(x) for k, x in notes.items() if isinstance(k, str) and ref_note(x)},
-                            'useNote': use, 'sig': seen['sig'] if isinstance(seen, dict) and isinstance(seen.get('sig'), str) else ''}))
+                            'useNote': use, **({'versions': vs} if vs else {}), 'sig': seen['sig'] if isinstance(seen, dict) and isinstance(seen.get('sig'), str) else ''}))
 
 
 def ref_loose(s):
@@ -102,18 +105,21 @@ VECTORS = [
       'useNote': False, 'seen': {'sig': 'q'}}, '1vhru2o-1707gky'),
     ({'picks': ['10', '2', '1'], 'verdict': 'none', 'note': '\U0001F600 x\u0001', 'notes': {'2': 'At ١ s of ٢ s:', '10': 'b'},
       'useNote': False, 'seen': {'sig': 'z'}}, '16jm5ma-17n7bhw'),
+    ({'picks': ['warm', 'plain'], 'verdict': '', 'note': '', 'notes': {}, 'useNote': False,
+      'versions': {'warm': '  Nothing here.\nYet \u2028', 'plain': ' ', 'gone': 'Not picked'}, 'seen': {'sig': 'w1'}}, 'jnwwhw-1kip92m'),
 ]
 
 
 def ref_snapshot(c):
     """A built card as the reviewer's page shows it (contract §2): what every send entry keeps as its card."""
-    opt = lambda o: ({'id': o['id'], 'label': o.get('label') or '', 'type': 'text', 'text': o['text']} if o['type'] == 'text'
-                     else {'id': o['id'], 'label': o.get('label') or '', 'type': o['type'], 'src': o['src'], 'hash': o.get('hash') or ''})
+    to = lambda o: {'means': o['means']} if o.get('means') else {}
+    opt = lambda o: ({'id': o['id'], 'label': o.get('label') or '', 'type': 'text', 'text': o['text'], **to(o)} if o['type'] == 'text'
+                     else {'id': o['id'], 'label': o.get('label') or '', 'type': o['type'], 'src': o['src'], 'hash': o.get('hash') or '', **to(o)})
     return {'sig': c['sig'], 'title': c['title'], 'line': c.get('line') or '', 'mode': c['mode'], 'pick': c.get('pick') or '',
             'work': c.get('work') or '', 'options': [opt(o) for o in c['options']],
-            'choices': [{'id': x['id'], 'label': x.get('label') or ''} for x in c['choices']],
+            'choices': [{'id': x['id'], 'label': x.get('label') or '', **to(x)} for x in c['choices']],
             'evidence': c.get('evidence'), 'reversible': c.get('reversible') or '',
-            **({'action': c['action']} if c.get('action') else {})}
+            **({'action': c['action']} if c.get('action') else {}), **({'unsure': c['unsure']} if c.get('unsure') else {})}
 
 
 # ---------------------------------------------------------------- a round, and records as the page writes them
@@ -155,7 +161,7 @@ def words3(sid, i, entries, cids, rid='r1'):
         if st.get('verdict'):
             L.append('None of these' if st['verdict'] == 'none' else 'Decide later')
         elif st.get('picks'):
-            L.append('Picked: ' + ', '.join(f'“{label(x)}”' for x in st['picks']))
+            L.append('Picked: ' + ', '.join(f'“{label(x)}”' + (f', edited: “{st["versions"][x]}”' if x in (st.get('versions') or {}) else '') for x in st['picks']))
         L += [f'On “{label(k)}”: “{t}”' for k, t in st.get('notes', {}).items() if ref_note(t)]
         if ref_note(st.get('note')):
             L.append('Note: “' + ref_note(st['note']).replace('\n', '\n    ') + '”')
@@ -2061,6 +2067,163 @@ class Markup(Folder):
         self.assertIn('r1--send.s1 is inconsistent', out, 'a choice is not a still')
 
 
+class Versions(Folder):
+    """A wording the reviewer edited in place (`versions`): their words for a wording they picked, part of the answer and
+    held to what a page can write, as everything else in a record is (references/answers.md)."""
+    WORDS = {'id': 'w', 'kind': 'text', 'mode': 'one', 'title': 'Card W', 'noPick': 'It is yours to call', 'options': [
+        {'id': 'plain', 'label': 'Plain', 'text': 'No notes yet.'}, {'id': 'warm', 'label': 'Warmer', 'text': 'Nothing here yet.\nTap + to start.'}]}
+    MANY = {**WORDS, 'id': 'n', 'mode': 'many', 'title': 'Card N'}
+    PICS = {'id': 'm', 'kind': 'look', 'mode': 'one', 'title': 'Card M', 'noPick': 'It is yours to call',
+            'options': [{'id': 'one', 'label': 'One', 'media': 'media/one.png'}, {'id': 'two', 'label': 'Two', 'media': 'media/two.png'}]}
+    MINE = 'Nothing here for now.\nTap + to start.'
+
+    def setUp(self):
+        super().setUp()
+        self.write_round(ROUND['cards'] + [self.WORDS, self.MANY, self.PICS])
+
+    def edited(self, versions, picks=('warm',), cid='w', **more):
+        e = self.e3(cid, 'answer', picks, **more)
+        e['state']['versions'] = versions
+        return rehash(e)
+
+    def draft(self, versions, picks=('warm',), **more):
+        d = self.draft3('w', picks, **more)
+        d['data'].update(versions=versions, versioned=True)       # as the page writes it
+        d['data']['hash'] = ref_hash(d['data'])
+        return d
+
+    def test_v1_it_is_said_and_saved_beside_the_original(self):
+        e = self.edited({'warm': self.MINE}, note='Shorter if you can')
+        self.assertNotEqual(e['hash'], self.e3('w', 'answer', ['warm'], note='Shorter if you can')['hash'], 'other words are another answer')
+        code, out = self.answered(posted3('s1', {'w': e}))
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('inconsistent', out)
+        self.assertIn('  Picked: “Warmer”, edited: “Nothing here for now.\n    Tap + to start.”', out)
+        self.assertIn('Their own wording: use exactly these words.', out)
+        a = self.saved()['answers']['w']
+        self.assertEqual(a['picked'], [{'id': 'warm', 'label': 'Warmer', 'text': 'Nothing here yet.\nTap + to start.', 'version': self.MINE}])
+        self.assertEqual(self.sub('s1')['cards']['w']['state']['versions'], {'warm': self.MINE})
+        self.assertEqual(self.progress()['entries']['w'][0]['state']['versions'], {'warm': self.MINE}, 'the page gets it back')
+        # A copy of the db without that send, and a newer send: the saved round keeps the words.
+        code, out = self.answered(posted3('s2', {'a': self.e3('a', 'answer', ['x'])}, thread='t2', at=2000))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.saved()['answers']['w']['picked'][0]['version'], self.MINE)
+
+    def test_v2_an_answer_without_one_is_exactly_as_before(self):
+        code, out = self.answered(posted3('s1', {'w': self.e3('w', 'answer', ['warm'])}))
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('edited', out)
+        self.assertNotIn('version', self.saved()['answers']['w']['picked'][0])
+        self.assertNotIn('versions', self.sub('s1')['cards']['w']['state'])
+        self.assertNotIn('versions', self.progress()['entries']['w'][0]['state'])
+
+    def test_v3_several_picked_each_with_its_own_words(self):
+        code, out = self.answered(posted3('s1', {'n': self.edited({'warm': 'All quiet.'}, ['plain', 'warm'], 'n')}))
+        self.assertEqual(code, 0, out)
+        self.assertIn('  Picked: “Plain”; “Warmer”, edited: “All quiet.”', out)
+        self.assertEqual([p.get('version') for p in self.saved()['answers']['n']['picked']], [None, 'All quiet.'])
+
+    def test_v4_one_no_page_could_write_makes_the_send_inconsistent(self):
+        e = lambda v, picks=('warm',), cid='w': {'%s' % cid: self.edited(v, picks, cid)}
+        bad = {'not a record': e(['x']), 'nothing in it': e({}), 'no words': e({'warm': 7}), 'empty': e({'warm': ''}), 'only space': e({'warm': ' \n'}),
+               'space at its ends': e({'warm': ' All quiet.'}), 'too long': e({'warm': 'x' * 2001}), 'a control character': e({'warm': 'All\x07quiet'}),
+               'a carriage return': e({'warm': 'All\rquiet'}), 'not picked': e({'warm': 'All quiet.', 'plain': 'Quiet.'}), 'not on the card': e({'warm': 'All quiet.', 'gone': 'x'}),
+               'a picture': e({'one': 'All quiet.'}, ['one'], 'm'), 'a choice': e({'x': 'All quiet.'}, ['x'], 'a')}
+        for what, entries in bad.items():
+            with self.subTest(what):
+                self.forget()
+                code, out = self.answered(posted3('s1', entries), posted3('sc', {'c': self.e3('c', 'answer', note='Looks right')}, thread='tc'))
+                self.assertNotIn('Traceback', out)
+                self.assertIn('r1--send.s1 is inconsistent', out)
+                self.assertIn('version', out.split('r1--send.s1 is inconsistent')[1].split('\n')[0])
+                self.assertEqual(list(self.saved()['answers']), ['c'])
+        self.forget()
+        code, out = self.answered(posted3('s1', {'w': self.edited({'warm': 'x' * 1998 + '\t\U0001F600'})}))
+        self.assertNotIn('inconsistent', out, '2,000 characters, counted as the page counts them, and a tab, are fine')
+
+    def test_v5_its_words_have_to_be_in_the_comment_and_in_the_fingerprint(self):
+        s = posted3('s1', {'w': self.edited({'warm': self.MINE})})
+        s[0]['data']['parts'][0]['text'] = s[0]['data']['parts'][0]['text'].replace('for now', 'for ever')
+        code, out = self.answered(s)
+        self.assertIn('its comment does not say their version of a wording', out)
+        self.forget()
+        e = self.edited({'warm': self.MINE})
+        e['state']['versions'] = {'warm': 'Other words'}
+        code, out = self.answered(posted3('s1', {'w': e}))
+        self.assertIn('its hash is not the answer it holds', out)
+
+    def test_v6_two_versions_are_two_answers(self):
+        code, out = self.answered(posted3('s1', {'w': self.edited({'warm': 'One way.'})}), posted3('s2', {'w': self.edited({'warm': 'Another way.'})}, thread='t2', at=2000))
+        self.assertIn('Two different answers', out)
+        self.assertIn('One way.', out)
+        self.assertIn('Another way.', out)
+        self.assertEqual(self.saved()['answers']['w']['kind'], 'conflict')
+
+    def test_v7_a_draft_taken_in_chat_carries_it_and_leaves_unpicked_ones_behind(self):
+        self.publish()
+        code, out = self.answered(self.draft({'warm': self.MINE, 'plain': 'Never picked'}), args=('--use-drafts',))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.saved()['answers']['w']['picked'][0]['version'], self.MINE)
+        self.assertNotIn('Never picked', json.dumps(self.saved()))
+        self.forget()
+        code, out = self.answered(self.draft({'warm': 'x' * 2001}), self.draft3('a', ['x']), args=('--use-drafts',))
+        self.assertNotIn('w', self.saved()['answers'])
+        self.assertIn("doesn't fit the card as published", out)
+
+    def words(self, versions, picks=('warm',), n=1, by='v1', **more):
+        return {'id': f'r1--words.w.{by}.{n}', 'data': {'kind': 'words', 'v': 3, 'round': 'r1', 'card': 'w', 'by': by, 'n': n, 'writes': {by: n}, 'state': {'picks': list(picks), 'versions': versions, **more}, 'base': {}}}
+
+    def test_v7b_a_draft_an_older_page_saved_without_their_words_is_never_used(self):
+        self.publish()
+        old = self.draft3('w', ['warm'], note='From the old page')          # says nothing of versions, so it can't have taken them back
+        plain, warm = self.draft3('w', ['plain']), self.words({'warm': self.MINE})
+        other = {'picks': {'picks': ['warm'], 'versions': {'warm': 'Another way.'}}}
+        for why, docs, used in (('it lacks them', (old, warm), False),
+                                ('taken back before it', (old, warm, self.words({}, n=2)), True),
+                                ('taken back before it, the first landing late', (old, self.words({}, n=2), warm), True),
+                                ('picked there since, in the words shown there', (plain, self.words({'plain': 'Theirs'})), True),
+                                ('picked in both', (plain, self.words({'plain': 'Theirs'}, ['plain'])), False),
+                                ('its pick given back there', (old, self.words({'warm': self.MINE}, [], verdict='none', cleared={'picks': ['warm']})), False),
+                                ('two edits to choose between', (old, self.words({}, conflict=other)), False),
+                                ('a draft that knows of them', (self.draft({'warm': self.MINE}), self.words({'warm': 'Older words'})), True)):
+            with self.subTest(why):
+                self.forget()
+                code, out = self.answered(*docs, self.draft3('a', ['x']), args=('--use-drafts',))
+                self.assertEqual(code, 0, out)
+                self.assertEqual('w' in self.saved()['answers'], used, out)
+                if not used:
+                    self.assertIn('an older page', out)
+                    self.assertIn('open the page', out)
+
+    def test_v8_a_withdrawal_and_what_replaced_it_say_what_it_was(self):
+        s1 = posted3('s1', {'w': self.edited({'warm': self.MINE})})
+        was = {'sub': 's1', 'kind': 'answer', 'state': s1[0]['data']['entries']['w']['state'], 'card': self.snaps['w']}
+        code, out = self.answered(s1, posted3('s2', {'w': self.e3('w', 'withdrawn', rev=2, supersedes=['s1'], was=was)}, thread='t2', at=2000))
+        self.assertEqual(code, 0, out)
+        self.assertIn('it was: Picked “Warmer”, edited: “Nothing here for now. Tap + to start.”', out)
+        self.assertNotIn('picked', {k for k, v in self.saved()['answers']['w'].items() if v and k == 'picked'})
+
+    def test_v9_the_index_says_edited_never_the_words_and_a_card_asked_again_shows_them(self):
+        code, out = self.answered(posted3('s1', {'w': self.edited({'warm': 'Mail it to sam@/' + 'Users/someone/x now'})}))
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.dir, 'rounds', 'index.md'), encoding='utf-8') as f:
+            text = f.read()
+        self.assertIn('Picked: Warmer (edited)', text)
+        self.assertNotIn('Mail it', text)
+        again = H.card_history(self.dir, 'r2')['w'][0]
+        self.assertEqual(again['outcome'], 'Picked: Warmer (edited)')
+        self.assertEqual(len(again['versions']), 1)
+        self.assertTrue(again['versions'][0].startswith('Mail it'))
+        self.assertNotIn('someone', again['versions'][0], 'home folders are taken out, as from a note')
+        self.assertNotIn('versions', H.card_history(self.dir, 'r2').get('a', [{}])[0])
+
+    def test_v10_what_you_decided_shows_the_words_that_were_chosen(self):
+        code, out = self.answered(posted3('s1', {'w': self.edited({'warm': self.MINE})}))
+        self.assertEqual(code, 0, out)
+        shown, _ = H.decided_media(self.dir, {}, H.load_config(self.dir, H.Problems()))
+        self.assertEqual(shown['r1']['w']['texts'], [{'id': 'warm', 'text': self.MINE}])
+
+
 class Progress(Folder):
     def test_sync_writes_entries_settled_sigs_and_every_round_in_order(self):
         with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
@@ -2518,6 +2681,127 @@ class Cards(Folder):
         self.assertEqual(H.read_card(snap)['work'], 'list-films')
 
 
+class Means(Folder):
+    """What picking an option leads to (its "means"): one short line under it, part of what the reviewer answers."""
+    build_round = Cards.build_round
+    linted = lambda self, card: (lambda r, p: (H.lint_round(H.load_config(self.dir, H.Problems()), r, p), p)[1])(*self.build_round([card]))
+    CARD = dict(ROUND['cards'][0], choices=[{'id': 'x', 'label': 'X', 'means': 'Ships Friday; the fix follows'}, {'id': 'y', 'label': 'Y'}])
+
+    def test_m1_it_builds_counts_in_the_signature_and_goes_with_the_card(self):
+        r, p = self.build_round([dict(self.CARD)])
+        self.assertFalse(p.errors, p.errors)
+        c = r['cards'][0]
+        self.assertEqual(c['choices'], [{'id': 'x', 'label': 'X', 'means': 'Ships Friday; the fix follows'}, {'id': 'y', 'label': 'Y'}])
+        bare = self.build_round([dict(ROUND['cards'][0])])[0]['cards'][0]
+        self.assertEqual(bare['choices'], [{'id': 'x', 'label': 'X'}, {'id': 'y', 'label': 'Y'}], 'a card without one is as before')
+        self.assertNotEqual(c['sig'], bare['sig'], 'where a choice leads is part of the decision')
+        self.assertEqual(H.card_snapshot(c), ref_snapshot(c))
+        self.assertEqual(H.snapshot_sig(H.read_card(H.card_snapshot(c))), c['sig'], 'the copy a send keeps gives its signature back')
+        moved = self.build_round([dict(self.CARD, choices=[{'id': 'x', 'label': 'X'}, {'id': 'y', 'label': 'Y', 'means': 'Ships Friday; the fix follows'}])])[0]['cards'][0]
+        self.assertNotEqual(c['sig'], moved['sig'], 'the same line under another choice is another decision')
+
+    def test_m2_a_wording_takes_one_too(self):
+        card = {'id': 'w', 'kind': 'text', 'title': 'What it says', 'noPick': 'It is yours to call',
+                'options': [{'id': 'a', 'label': 'Plain', 'text': 'No notes yet.', 'means': 'Reads the same in every language'}, {'id': 'b', 'label': 'Warmer', 'text': 'Nothing here yet.'}]}
+        r, p = self.build_round([card])
+        self.assertFalse(p.errors, p.errors)
+        c = r['cards'][0]
+        self.assertEqual([o.get('means') for o in c['options']], ['Reads the same in every language', None])
+        self.assertEqual(H.card_snapshot(c), ref_snapshot(c))
+        self.assertEqual(H.snapshot_sig(H.read_card(H.card_snapshot(c))), c['sig'])
+
+    def test_m3_it_is_one_short_line(self):
+        for bad in ('', 'Ships Friday\nand announce', 'x' * 81, ['Ships'], 7):
+            for where in ('choices', 'options'):
+                with self.subTest(means=bad, where=where):
+                    card = dict(ROUND['cards'][0], choices=[{'id': 'x', 'label': 'X', 'means': bad}]) if where == 'choices' else \
+                        {'id': 'w', 'kind': 'text', 'title': 'T', 'noPick': 'Yours', 'options': [{'id': 'a', 'label': 'A', 'text': 'A', 'means': bad}]}
+                    r, p = self.build_round([card])
+                    self.assertTrue(any('"means"' in e and 'one short plain line' in e for e in p.errors), p.errors)
+
+        shown = {'options': [{'id': 'o', 'label': 'O', 'media': 'media/a.png', 'means': 'Ships Friday'}]}
+        for card in (dict(ROUND['cards'][0], **shown), dict(ROUND['cards'][2], **shown)):
+            r, p = self.build_round([card])
+            self.assertTrue(any('put it on what is picked' in e for e in p.errors), 'a picture that is only shown leads nowhere: ' + repr(p.errors))
+
+    def test_m4_it_never_promises_a_merge_push_or_publish_and_starts_with_a_capital(self):
+        card = lambda m: dict(ROUND['cards'][0], choices=[{'id': 'x', 'label': 'X', 'means': m}, {'id': 'y', 'label': 'Y'}])
+        p = self.linted(card('Merges the branch today'))
+        self.assertTrue(any('card "a"' in e and 'Merges the branch today' in e and 'own words in chat' in e for e in p.errors), (p.errors, p.warnings))
+        p = self.linted(card('Goes on the merged build'))
+        self.assertFalse(p.errors, p.errors)
+        self.assertTrue(any('"means"' in w for w in p.warnings), p.warnings)
+        self.assertTrue(any('"means"' in e or 'means' in e for e in self.linted(card('ships Friday')).errors), 'sentence case, as every line on the page')
+        p = self.linted(card('Ships Friday'))
+        self.assertFalse(p.errors or p.warnings, (p.errors, p.warnings))
+
+    def test_m5_a_send_that_holds_one_is_read_back(self):
+        self.write_round([dict(self.CARD), *ROUND['cards'][1:]])
+        code, out = self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['x'])}))
+        self.assertEqual(code, 0, out)
+        self.assertIn('Picked: “X”', out)
+        self.assertNotIn('not what a page writes', out)
+
+
+class Unsure(Folder):
+    """The exact words of a card Claude is unsure of, each with why: part of what the reviewer answers."""
+    build_round = Cards.build_round
+    linted = Means.linted
+    LINE = '**The fix needs two more days.** It cuts `iPhone 12` time by -40%, as [the log](https://example.com/two) shows.'
+    U = [{'words': 'two more days', 'why': 'An estimate: nobody has tried it'}, {'words': 'iPhone 12', 'why': 'It may be the 13 too'}]
+    card = lambda self, unsure, **more: {**ROUND['cards'][0], 'line': self.LINE, 'unsure': unsure, **more}
+
+    def test_u1_it_builds_counts_in_the_signature_and_goes_with_the_card(self):
+        r, p = self.build_round([self.card(self.U)])
+        self.assertFalse(p.errors, p.errors)
+        c = r['cards'][0]
+        self.assertEqual(c['unsure'], self.U)
+        bare = self.build_round([dict(ROUND['cards'][0], line=self.LINE)])[0]['cards'][0]
+        self.assertNotIn('unsure', bare)
+        self.assertNotIn('unsure', H.card_snapshot(bare), 'a card without one is as before')
+        other = self.build_round([self.card([self.U[0], {'words': 'iPhone 12', 'why': 'Tried on one'}])])[0]['cards'][0]
+        turned = self.build_round([self.card(self.U[::-1])])[0]['cards'][0]
+        self.assertEqual(len({c['sig'], bare['sig'], other['sig']}), 3, 'the words and the why are part of the decision')
+        self.assertEqual(c['sig'], turned['sig'], 'their order is not')
+        self.assertEqual(H.card_snapshot(c), ref_snapshot(c))
+        self.assertEqual(H.snapshot_sig(H.read_card(H.card_snapshot(c))), c['sig'], 'the copy a send keeps gives its signature back')
+
+    def test_u2_a_wording_takes_one_too_as_written(self):
+        w = {'id': 'w', 'kind': 'text', 'title': 'What it says', 'noPick': 'It is yours to call',
+             'options': [{'id': 'a', 'label': 'Plain', 'text': 'No *notes* yet. Tap here'}, {'id': 'b', 'label': 'Warmer', 'text': 'Nothing here yet.'}]}
+        r, p = self.build_round([dict(w, unsure=[{'words': 'No *notes* yet.', 'why': 'It may read as an error'}])])
+        self.assertFalse(p.errors, p.errors)
+        r, p = self.build_round([dict(w, unsure=[{'words': 'yet.', 'why': 'It may read as an error'}])])
+        self.assertTrue(any('there 2 times' in e for e in p.errors), p.errors)
+
+    def test_u3_what_it_refuses_and_how_it_says_so(self):
+        u = lambda words, why='It may be more': [{'words': words, 'why': why}]
+        for bad, says in ((u('three days'), 'not there'), (u('two'), 'there 2 times'), (u('two more days', ''), '"why"'), (u('two more days', 'x' * 121), '"why"'),
+                          (u('two more days', 'One\ntwo'), '"why"'), (u('two more days', None), '"why"'), (u(''), '"words"'), (u(7), '"words"'), (u('needs two\nmore'), '"words"'),
+                          (self.U + u('needs') + u('cuts'), '1 to 3'), ([], '1 to 3'), ('two more days', '1 to 3'), (['two more days'], '"words"'),
+                          ([dict(self.U[0], sure=1)], '"words"'), (u('days.** It cuts'), 'Markdown'), (u('`iPhone'), 'Markdown'), (u('the log'), 'a link'), (u('example'), 'a link'),
+                          (u('time by -40%, as [the'), 'Markdown'), (self.U + u('more days'), 'overlap')):
+            with self.subTest(unsure=bad):
+                r, p = self.build_round([self.card(bad)])
+                self.assertTrue(any('card "a"' in e and '"unsure"' in e and says in e for e in p.errors), p.errors)
+                self.assertNotIn('unsure', r['cards'][0])
+        for line, words in (('It is slow. It fails', 'slow. It'), ('It is slow. It fails', 'slow.'), ('One; two; three', 'One; two'), ('_One word_ here', 'word_ here'), ('- Item one\n- Item two', '- Item one')):
+            with self.subTest(line=line, words=words):
+                p = self.build_round([dict(ROUND['cards'][0], line=line, unsure=u(words))])[1]
+                self.assertTrue(any('"unsure"' in e and ('one sentence' in e or 'Markdown' in e) for e in p.errors), p.errors)
+
+    def test_u4_the_why_starts_with_a_capital(self):
+        self.assertTrue(any('"unsure"' in e and 'capital' in e for e in self.linted(self.card([{'words': 'two more days', 'why': 'nobody tried it'}])).errors))
+        self.assertFalse(self.linted(self.card(self.U)).errors)
+
+    def test_u5_a_send_that_holds_one_is_read_back(self):
+        self.write_round([self.card(self.U), *ROUND['cards'][1:]])
+        code, out = self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['x'])}))
+        self.assertEqual(code, 0, out)
+        self.assertIn('Picked: “X”', out)
+        self.assertNotIn('not what a page writes', out)
+
+
 class Verdict(Folder):
     """A verdict card (mode "verdict"): finished work to approve or send back, one tap each (references/cards.md)."""
     build_round = Cards.build_round
@@ -2877,6 +3161,135 @@ class Work(Folder):
         with open(os.path.join(self.dir, 'work.json'), encoding='utf-8') as f:
             self.assertTrue([y for y in json.load(f)['items'] if y['id'] == 'w2'][0].get('ended'), 'added as done: finished now')
 
+    def test_waiting_since_is_when_it_began_to_wait(self):
+        # How long a piece has waited on the reviewer: from the change that made it wait, kept through later edits, gone
+        # once it no longer waits, and never guessed for a record that didn't keep it.
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'Films')[0], 0)
+        self.assertNotIn('waitingSince', self.item())
+        self.assertEqual(self.work('update', '--id', 'w1', '--status', 'waiting')[0], 0)
+        self.assertTrue(H.parse_time(self.item().get('waitingSince')), self.item())
+        x = self.item(); x['waitingSince'] = '2026-12-01T10:00:00+00:00'
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [x]}, f)
+        self.assertEqual(self.work('update', '--id', 'w1', '--status', 'waiting', '--note', 'Two answers to go')[0], 0)
+        self.assertEqual(self.item()['waitingSince'], '2026-12-01T10:00:00+00:00', 'still the same wait')
+        self.assertEqual(self.work('update', '--id', 'w1', '--status', 'working')[0], 0)
+        self.assertNotIn('waitingSince', self.item())
+        self.assertEqual(self.work('update', '--id', 'w1', '--status', 'waiting')[0], 0)
+        self.assertNotEqual(self.item()['waitingSince'], '2026-12-01T10:00:00+00:00', 'waiting again is a new wait')
+        x = self.item(); del x['waitingSince']
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [x]}, f)
+        self.assertEqual(self.work('update', '--id', 'w1', '--note', 'Still waiting')[0], 0)
+        self.assertNotIn('waitingSince', self.item(), 'a wait whose start was never kept stays without one')
+        self.assertIn('waitingSince', H.WORK_FIELDS, 'it goes into the live record')
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'w1', 'title': 'Films', 'status': 'waiting', 'waitingSince': 'yesterday'}]}, f)
+        p = H.Problems(); H.load_work(self.dir, p)
+        self.assertTrue(any('waitingSince' in e for e in p.errors), p.errors)
+
+    def test_expect_is_a_plan_made_before_the_work_is_finished(self):
+        """How long a task was expected to take, in minutes: given while it is unfinished, kept through later edits and its
+        finish, and never made up afterwards."""
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'A fix', '--expect', '45')[0], 0)
+        self.assertEqual(self.item()['expect'], 45)
+        self.assertEqual(self.work('update', '--id', 'w1', '--expect', '50.25')[0], 0)
+        self.assertEqual(self.item()['expect'], 50.2, 'kept to a tenth, as minutes are')
+        for bad in ('0', '-5', 'nan', 'inf', 'soon', '0.01'):
+            with self.subTest(expect=bad):
+                code, out = self.work('update', '--id', 'w1', '--expect', bad)
+                self.assertNotEqual(code, 0, out)
+                self.assertEqual(self.item()['expect'], 50.2, 'nothing changed')
+        code, out = self.work('update', '--id', 'w1', '--status', 'done', '--expect', '60')
+        self.assertNotEqual(code, 0, 'a plan made as it finishes is no plan: ' + out)
+        self.assertIn('Nothing was changed', out)
+        self.assertEqual((self.item()['status'], self.item()['expect']), ('working', 50.2))
+        self.assertEqual(self.work('update', '--id', 'w1', '--status', 'done')[0], 0)
+        self.assertEqual(self.item()['expect'], 50.2, 'the plan stays with the finished work')
+        for args in (('update', '--id', 'w1', '--expect', '60'), ('add', '--id', 'w2', '--title', 'B', '--status', 'done', '--expect', '10'),
+                     ('update', '--id', 'w1', '--status', 'dropped', '--reason', 'Too slow', '--expect', '60')):
+            code, out = self.work(*args)
+            self.assertNotEqual(code, 0, out)
+            self.assertIn('before the work is finished', out)
+        self.assertEqual(self.item()['expect'], 50.2)
+
+    def shown_at(self, now, *waits):
+        t = lambda hm: H.parse_time(f'2026-12-{18 + int(hm[:2]) // 24}T{int(hm[:2]) % 24:02}:{hm[3:]}+00:00')
+        return H.work_links(self.item(), None, None, None, [(t(p), t(a) if a else None) for p, a in waits], t(now))
+
+    def test_expect_goes_to_the_page_with_the_time_so_far_at_that_update(self):
+        at = lambda t: mock.patch.object(H, 'now_iso', lambda: f'2026-12-18T{t}+00:00')
+        with at('10:00'):
+            self.assertEqual(self.work('add', '--id', 'w1', '--title', 'A fix', '--expect', '45')[0], 0)
+        x = self.shown_at('10:25')
+        self.assertEqual((x['expect'], x['active'], 'onSince' in x), (45, 25, False))
+        with at('10:20'):
+            self.work('update', '--id', 'w1', '--status', 'waiting')
+        self.assertEqual(self.shown_at('10:50')['active'], 20, 'waiting on the reviewer is not work')
+        with at('11:00'):
+            self.work('update', '--id', 'w1', '--status', 'working')
+        self.assertEqual((self.shown_at('11:10')['active'], self.shown_at('10:59')['active']), (30, 20), 'and a clock set back adds nothing')
+
+    def test_a_planned_tasks_time_leaves_out_the_waits_it_was_only_left_open_in(self):
+        """A task still in progress as the page is published isn't known to have been worked on until the answers: that time
+        is the reviewer's wait, as in Where the time went, before the answers, after them and once it is finished."""
+        at = lambda t: mock.patch.object(H, 'now_iso', lambda: t + '+00:00')
+        with at('2026-12-18T10:00'):
+            self.work('add', '--id', 'w1', '--title', 'A fix', '--expect', '45')
+        self.assertEqual([self.shown_at(t, ('10:54', None))['active'] for t in ('10:30', '11:00', '23:00')], [30, 54, 54])
+        self.assertEqual(self.shown_at('30:10', ('10:54', '30:00'))['active'], 64, 'the answers came the next morning')
+        with at('2026-12-19T06:20'):
+            self.work('update', '--id', 'w1', '--status', 'done')
+        self.assertEqual(self.shown_at('31:00', ('10:54', '30:00'))['active'], 74)
+        # Ended before the answers: someone recorded it, so it was worked on while the page waited. So was one begun then.
+        self.assertEqual(self.shown_at('31:00', ('10:54', '30:30'))['active'], 1220)
+        self.assertEqual(self.shown_at('31:00', ('09:00', '30:00'))['active'], 1220)
+        # Without a plan, its time is told as it always was.
+        x = self.item(); del x['expect']
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [x]}, f)
+        self.assertEqual(self.shown_at('31:00', ('10:54', '30:00'))['active'], 1220)
+
+    def test_a_plan_that_cannot_be_true_is_left_out(self):
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'A fix', '--expect', '45')[0], 0)
+        # A figure that can't be true, edited in by hand, is left out and named.
+        for bad in (0, -5, '45', True):
+            x = self.item(); x['expect'] = bad
+            with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+                json.dump({'items': [x]}, f)
+            p = H.Problems(); H.load_work(self.dir, p)
+            self.assertTrue(any('expect' in w for w in p.warnings), (bad, p.warnings))
+            self.assertIsNone(H.WORK_FIGURES['expect'](bad))
+
+    def test_when_it_was_being_checked_is_kept_as_when_it_was_worked_on_is(self):
+        """Being checked is the status review or the phase checking: each stretch from the change that began it to the one that
+        ended it. An older record that was already being checked doesn't say since when, so it says nothing."""
+        at = lambda t: mock.patch.object(H, 'now_iso', lambda: f'2026-12-18T{t}+00:00')
+        for t, *args in (('10:00', 'add', '--title', 'A'), ('10:10', 'update', '--phase', 'checking'), ('10:15', 'update', '--step', '`npm test`'),
+                         ('10:20', 'update', '--phase', 'editing'), ('10:30', 'update', '--status', 'review'), ('10:35', 'update', '--phase', 'checking'),
+                         ('10:40', 'update', '--status', 'waiting'), ('11:00', 'update', '--status', 'review'), ('11:10', 'update', '--status', 'done')):
+            with at(t):
+                code, out = self.work(args[0], '--id', 'w1', '--no-github', *args[1:])
+                self.assertEqual(code, 0, out)
+        x = self.item()
+        clock = lambda spans: [(a[11:16], z[11:16]) for a, z in spans]
+        self.assertEqual(clock(x['checking']), [('10:10', '10:20'), ('10:30', '10:40'), ('11:00', '11:10')])
+        self.assertEqual(clock(x['worked']), [('10:00', '10:40'), ('11:00', '11:10')])
+        self.assertNotIn('checkingSince', x)
+        self.assertFalse({'checking', 'checkingSince', 'worked'} & set(H.work_links(x, None, None)), 'the page gets what they come to, by round')
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'w1', 'title': 'Old', 'status': 'review', 'started': '2026-12-18T09:00+00:00'}]}, f)
+        self.assertEqual(self.work('update', '--id', 'w1', '--status', 'done')[0], 0)
+        self.assertNotIn('checking', self.item())
+
+    def test_work_logged_as_waiting_was_not_worked_on_until_it_is(self):
+        at = lambda t: mock.patch.object(H, 'now_iso', lambda: f'2026-12-18T{t}+00:00')
+        for t, *args in (('10:00', 'add', '--title', 'A', '--status', 'waiting'), ('12:00', 'update', '--note', 'Still waiting'),
+                         ('13:00', 'update', '--status', 'working'), ('13:30', 'update', '--status', 'done')):
+            with at(t):
+                self.assertEqual(self.work(args[0], '--id', 'w1', '--no-github', *args[1:])[0], 0)
+        self.assertEqual([(a[11:16], z[11:16]) for a, z in self.item()['worked']], [('13:00', '13:30')])
+
     def test_now_what_it_is_doing_and_real_progress(self):
         # What a piece is doing now, in one of a few stable words, with the step it is on and since when; and progress
         # only from real counts, with what they count. Nothing is guessed: a count past its total, or one with nothing
@@ -2940,6 +3353,167 @@ class Work(Folder):
             p = H.Problems()
             H.load_work(self.dir, p)
             self.assertTrue(p.errors, f'{bad} is refused at build')
+
+    def put(self, **more):
+        # Set fields on the one piece by hand: an older record, or a step that began at a time the test picks.
+        x = self.item(); x.update(more)
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [x]}, f)
+
+    def ago(self, minutes):
+        return (dt.datetime.now().astimezone() - dt.timedelta(minutes=minutes)).isoformat(timespec='seconds')
+
+    def steps(self):
+        return [(s['phase'], s['step']) for s in self.item().get('steps', [])]
+
+    def test_steps_keeps_the_ones_that_ended_newest_last(self):
+        # What an agent just did: each step that ends is kept with its phase, when it began and how long it took.
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'Films', '--phase', 'reading', '--step', 'the list code')[0], 0)
+        self.assertNotIn('steps', self.item(), 'the step under way is not history yet')
+        self.put(stepAt=self.ago(12))
+        began = self.item()['stepAt']
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', 'how a card is added')[0], 0)
+        done = self.item()['steps']
+        self.assertEqual(len(done), 1, done)
+        self.assertEqual((done[0]['phase'], done[0]['step'], done[0]['at']), ('reading', 'the list code', began))
+        self.assertAlmostEqual(done[0]['for'], 12, delta=0.2)
+        self.assertRegex(self.item()['stepAt'], r'T\d\d:\d\d:\d\d', 'kept to the second, so a short step has its length')
+        self.put(stepAt=self.ago(0.5))
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', 'a short one')[0], 0)
+        self.assertAlmostEqual(self.item()['steps'][-1]['for'], 0.5, delta=0.2)
+        self.put(steps=done, step='how a card is added')
+        # The same step said again is the same step: nothing is pushed, and its clock keeps running.
+        began = self.item()['stepAt']
+        self.put(stepAt=self.ago(5))
+        began = self.item()['stepAt']
+        for args in (('--step', 'how a card is added'), ('--phase', 'reading', '--step', 'how a card is added'), ('--note', 'Going well')):
+            self.assertEqual(self.work('update', '--id', 'w1', *args)[0], 0, args)
+        self.assertEqual((self.steps(), self.item()['stepAt']), ([('reading', 'the list code')], began))
+        # A new phase ends the step, and so does taking the step or the phase off.
+        self.assertEqual(self.work('update', '--id', 'w1', '--phase', 'editing', '--step', 'src/list.ts')[0], 0)
+        self.assertEqual(self.steps()[-1], ('reading', 'how a card is added'))
+        self.assertAlmostEqual(self.item()['steps'][-1]['for'], 5, delta=0.5)
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', '')[0], 0)
+        self.assertEqual(self.steps()[-1], ('editing', 'src/list.ts'))
+        self.assertNotIn('stepAt', self.item())
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', 'tests')[0], 0)
+        self.assertEqual(self.work('update', '--id', 'w1', '--phase', '')[0], 0)
+        self.assertEqual(self.steps()[-1], ('editing', 'tests'))
+
+    def test_steps_at_most_six_newest_kept(self):
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'Films', '--phase', 'editing', '--step', 'step 0')[0], 0)
+        for i in range(1, 10):
+            self.assertEqual(self.work('update', '--id', 'w1', '--step', f'step {i}')[0], 0)
+        self.assertEqual([s for _, s in self.steps()], [f'step {i}' for i in range(3, 9)])
+        self.assertEqual(H.STEPS_MAX, 6)
+
+    def test_steps_stay_while_it_waits_and_go_when_it_is_over(self):
+        # Waiting or stuck is when what it just did matters most: kept. Finished or dropped work tells what came of it.
+        for over, more in (('done', ()), ('dropped', ('--reason', 'Too slow'))):
+            self.assertEqual(self.work('add', '--id', over, '--title', 'Films', '--phase', 'editing', '--step', 'one')[0], 0)
+        def x(i):
+            with open(os.path.join(self.dir, 'work.json'), encoding='utf-8') as f:
+                return next(y for y in json.load(f)['items'] if y['id'] == i)
+        for i in ('done', 'dropped'):
+            self.assertEqual(self.work('update', '--id', i, '--step', 'two')[0], 0)
+        self.assertEqual(self.work('update', '--id', 'done', '--status', 'waiting')[0], 0)
+        self.assertEqual([s['step'] for s in x('done')['steps']], ['one', 'two'], 'the step under way ends when it waits')
+        self.assertNotIn('stepAt', x('done'))
+        self.assertEqual(self.work('update', '--id', 'done', '--status', 'stuck')[0], 0)
+        self.assertEqual(len(x('done')['steps']), 2)
+        self.assertEqual(self.work('update', '--id', 'done', '--status', 'done')[0], 0)
+        self.assertNotIn('steps', x('done'))
+        self.assertEqual(self.work('update', '--id', 'dropped', '--status', 'dropped', '--reason', 'Too slow')[0], 0)
+        self.assertNotIn('steps', x('dropped'))
+        self.assertNotIn('stepAt', x('dropped'))
+
+    def test_steps_never_guess_a_time(self):
+        # A step from an older record kept no start: it is history with no time. A start in the future can't be true.
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'Films', '--phase', 'editing', '--step', 'old')[0], 0)
+        x = self.item(); x.pop('stepAt')
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [x]}, f)
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', 'old')[0], 0)
+        self.assertNotIn('stepAt', self.item(), 'saying it again does not make it begin now')
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', 'next')[0], 0)
+        self.assertEqual(self.item()['steps'], [{'phase': 'editing', 'step': 'old'}])
+        self.put(stepAt=(dt.datetime.now().astimezone() + dt.timedelta(hours=2)).isoformat(timespec='seconds'))
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', 'later')[0], 0)
+        self.assertEqual(self.item()['steps'][-1], {'phase': 'editing', 'step': 'next'})
+
+    def test_steps_a_leaking_step_is_refused_before_it_is_written(self):
+        # Only sync used to refuse it, and by then replacing it moved it into the history, which refused every sync after.
+        home, key = '/Us' + 'ers/janedoe/notes.txt', 'sk-ant-' + 'api03-' + 'Ab9' * 12
+        for args in (('add', '--id', 'w1', '--title', 'Films', '--phase', 'reading', '--step', 'reading ' + home),
+                     ('add', '--id', 'w1', '--title', 'Films', '--phase', 'reading', '--step', 'use ' + key)):
+            code, out = self.work(*args)
+            self.assertNotEqual(code, 0, out)
+            self.assertNotIn('janedoe', out)
+            self.assertNotIn(key, out, 'the value itself is never printed')
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'Films', '--phase', 'reading', '--step', 'clean')[0], 0)
+        before = self.item()
+        self.assertNotEqual(self.work('update', '--id', 'w1', '--step', 'reading ' + home)[0], 0)
+        self.assertEqual(self.item(), before, 'nothing changed')
+        # A path the project allows is as fine here as at sync.
+        path = os.path.join(self.dir, 'config.json')
+        with open(path, encoding='utf-8') as f:
+            cfg = json.load(f)
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({**cfg, 'allowPaths': ['/ho' + 'me/node']}, f)
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', 'in /ho' + 'me/node/app')[0], 0)
+
+    def test_steps_a_record_already_holding_a_leak_recovers(self):
+        home = '/Us' + 'ers/janedoe/notes.txt'
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'Films', '--phase', 'reading', '--step', 'clean')[0], 0)
+        for args in (('--step', 'reading my notes'), ('--step', ''), ('--phase', 'editing'), ('--status', 'waiting')):
+            self.put(status='working', phase='reading', step='reading ' + home, steps=[])
+            self.assertEqual(self.work('update', '--id', 'w1', *args)[0], 0, args)
+            self.assertNotIn('janedoe', json.dumps(self.item()), args)
+            self.assertEqual(run('sync', self.dir)[0], 0, args)
+
+    def test_steps_clear_steps_empties_the_history(self):
+        # A value only a --secrets file names can't be told when the step is given: the history can still be taken off.
+        env = os.path.join(self.dir, 'x.env')
+        with open(env, 'w', encoding='utf-8') as f:
+            f.write('DB_PASS=horse-battery-7\n')
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'Films', '--phase', 'editing', '--step', 'try horse-battery-7')[0], 0)
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', 'clean')[0], 0)
+        self.assertNotEqual(run('sync', self.dir, '--secrets', env)[0], 0)
+        code, out = self.work('update', '--id', 'w1', '--clear-steps')
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.item().get('steps'), self.item()['step']), (None, 'clean'), 'the step under way stays')
+        self.assertEqual(run('sync', self.dir, '--secrets', env)[0], 0)
+        # With a new step in the same command, the one it ends goes too.
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', 'next', '--clear-steps')[0], 0)
+        self.assertNotIn('steps', self.item())
+
+    def test_steps_go_into_the_record_and_are_checked(self):
+        self.assertIn('steps', H.WORK_FIELDS)
+        self.assertNotIn('stepAt', H.WORK_FIELDS, 'the page needs only what ended')
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'Films', '--phase', 'editing', '--step', '`src/a.ts`')[0], 0)
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', 'two')[0], 0)
+        rec = self.progress()
+        self.assertEqual(rec['work'][0]['steps'][0]['step'], '`src/a.ts`')
+        # A step in the history is held to the same rules as the step under way: a home folder is never published.
+        self.put(steps=[{'phase': 'editing', 'step': 'read ' + '/Users/' + 'jane/notes.txt'}])
+        code, out = run('sync', self.dir)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('CANNOT SYNC', out)
+        good = {'phase': 'editing', 'step': 'a', 'at': '2026-12-01T10:00:00+00:00', 'for': 3}
+        for bad in ('a', [1], [{'phase': 'dancing', 'step': 'a'}], [{'phase': 'editing', 'step': ''}],
+                    [{'phase': 'editing', 'step': 'a\nb'}], [{'phase': 'editing', 'step': 'x' * (H.STEP_MAX + 1)}],
+                    [{**good, 'at': 'yesterday'}], [{**good, 'for': -1}], [{**good, 'for': True}], [good] * 7):
+            self.put(steps=bad)
+            p = H.Problems(); H.load_work(self.dir, p)
+            self.assertTrue(any('steps' in e for e in p.errors), (bad, p.errors))
+        self.put(steps=[good] * 6)
+        p = H.Problems(); H.load_work(self.dir, p)
+        self.assertFalse(p.errors, p.errors)
+        # A record that isn't a list is never silently replaced.
+        self.put(steps='abc', phase='editing', step='now')
+        code, out = self.work('update', '--id', 'w1', '--step', 'other')
+        self.assertNotEqual(code, 0, out)
+        self.assertEqual(self.item()['steps'], 'abc')
 
     def test_helpers_sit_under_the_piece_that_started_them(self):
         # A helper names the piece that started it (--parent): one that is logged, not itself, one level deep. Anything
@@ -4477,6 +5051,72 @@ class Costs(Folder):
         with open(os.path.join(self.dir, 'out', 'progress.json'), encoding='utf-8') as f:
             x, = json.load(f)['work']
         self.assertEqual((x['active'], 'worked' in x), (40, False), 'the page says how long it was worked on, not how long it was open')
+
+    # --- where a round's time went: only from the stretches its record kept, to the minute, adding up to its span
+    def spans(self, *items, now='2026-12-18T15:00Z', current=False, **r):
+        r = {'started': '2026-12-18T10:00Z', 'published': '2026-12-18T12:00Z', 'answered': '2026-12-18T14:30Z', **r}
+        t = lambda hm: f'2026-12-18T{hm}Z'
+        items = [{'id': f't{i}', 'status': 'done', **{k: [[t(a), t(z)] for a, z in v] if isinstance(v, list) else t(v) if ':' in str(v) else v for k, v in x.items()}} for i, x in enumerate(items)]
+        return H.round_time({k: v for k, v in r.items() if v is not None}, items, current, H.parse_time(now))
+
+    def test_time_adds_up_to_the_rounds_span_and_says_what_no_record_covers(self):
+        got = self.spans({'worked': [('10:00', '11:00')], 'checking': [('10:40', '11:00')]}, {'worked': [('11:30', '11:45')]})
+        self.assertEqual(got, {'working': 55, 'checking': 20, 'waiting': 150, 'none': 45})
+        self.assertEqual(sum(got.values()), 270, 'from its start to the answers, to the minute')
+        self.assertEqual(sum(self.spans({'worked': [('10:00', '10:07')]}, started='2026-12-18T10:00:40Z', published='2026-12-18T12:00:20Z', answered='2026-12-18T14:30:59Z').values()), 270)
+
+    def test_time_counts_a_minute_once_and_working_before_being_checked(self):
+        """Two tasks at once are one stretch of the clock; one checked while another is being worked on counts as working,
+        so Being checked is the time only checks were going on."""
+        self.assertEqual(self.spans({'worked': [('10:00', '11:00')]}, {'worked': [('10:30', '11:30')]})['working'], 90)
+        got = self.spans({'worked': [('10:00', '11:00')], 'checking': [('10:00', '11:00')]}, {'worked': [('10:30', '11:30')]})
+        self.assertEqual((got['working'], got['checking']), (60, 30))
+        got = self.spans({'worked': [('10:00', '11:00')], 'checking': [('10:00', '11:00')]}, {'worked': [('10:30', '11:30')], 'checking': [('10:30', '11:30')]})
+        self.assertEqual((got['working'], got['checking']), (0, 90))
+
+    def test_time_after_it_was_published_is_waiting_on_the_reviewer_whatever_else_went_on(self):
+        got = self.spans({'worked': [('09:00', '10:30'), ('11:50', '14:00')]})
+        self.assertEqual(got, {'working': 40, 'checking': 0, 'waiting': 150, 'none': 80}, 'and only the round’s own time counts')
+
+    def test_time_of_work_still_going_runs_to_the_page_or_now(self):
+        on = {'status': 'working', 'started': '10:30'}
+        self.assertEqual(self.spans(on)['working'], 90)
+        self.assertEqual(self.spans({**on, 'status': 'review', 'checkingSince': '11:30'}), {'working': 60, 'checking': 30, 'waiting': 150, 'none': 30})
+        self.assertEqual(self.spans({**on, 'worked': [('10:00', '10:10')], 'resumed': '11:00'})['working'], 70)
+        self.assertEqual(self.spans(on, current=True, answered=None), {'working': 90, 'checking': 0, 'waiting': None, 'none': 30}, 'still waiting: the page counts on from there')
+        self.assertEqual(self.spans(on, current=True, answered=None, published=None, now='2026-12-18T11:00Z'), {'working': 30, 'checking': 0, 'waiting': None, 'none': 30})
+
+    def test_time_is_not_told_without_a_real_record_of_it(self):
+        work = {'worked': [('10:00', '11:00')]}
+        self.assertIsNotNone(self.spans(work))
+        self.assertIsNone(self.spans(work, startedFrom='answers'), 'a likely start is no start to count from')
+        self.assertIsNone(self.spans({'started': '10:00', 'ended': '11:00'}), 'finished, with no stretch kept: it may have waited in between')
+        self.assertIsNone(self.spans({'status': 'waiting', 'started': '10:00', 'updated': '11:00'}))
+        self.assertIsNone(self.spans({'worked': [('08:00', '09:00')]}), 'none of it in this round')
+        for gone in ({'started': None}, {'published': None}, {'answered': None}, {'published': '2026-12-18T09:00Z'}, {'answered': '2026-12-18T11:00Z'}):
+            self.assertIsNone(self.spans(work, **gone), gone)
+        for odd in ([('11:00', '10:00')], ):
+            self.assertIsNone(self.spans({'worked': odd}))
+        self.assertIsNone(self.spans({'worked': 'yesterday', 'checking': [['x']]} | {'checking': 3}))
+
+    def test_time_reaches_the_live_record_by_round(self):
+        at = lambda t: mock.patch.object(H, 'now_iso', lambda: f'2026-12-18T{t}+00:00')
+        for t, *args in (('10:00', 'add', '--title', 'A'), ('10:30', 'update', '--status', 'review'), ('10:50', 'update', '--status', 'done')):
+            with at(t):
+                self.ok('work', self.dir, args[0], '--id', 'a', '--no-github', *args[1:])
+        self.ok('cost', self.dir, 'published', '--at', '2026-12-18T11:00Z')
+        self.ok('cost', self.dir, 'answered', '--at', '2026-12-18T12:00Z')
+        self.assertEqual(self.rec()['time'], {'working': 30, 'checking': 20, 'waiting': 60, 'none': 70}, 'the round began at 9:00')
+
+    def test_time_so_far_of_a_planned_task_stops_where_the_wait_begins(self):
+        """Through the record itself: the same end for the task's own time as for the round's strip."""
+        with mock.patch.object(H, 'now_iso', lambda: '2026-12-18T10:00+00:00'):
+            self.ok('work', self.dir, 'add', '--id', 'a', '--no-github', '--title', 'A', '--expect', '45')
+        self.ok('cost', self.dir, 'published', '--at', '2026-12-18T10:50Z')
+        self.rec()
+        with open(os.path.join(self.dir, 'out', 'progress.json'), encoding='utf-8') as f:
+            rec = json.load(f)
+        self.assertEqual((rec['work'][0].get('active'), 'onSince' in rec['work'][0], rec['rounds'][-1]['time']['working']), (50, False, 50))
 
     def test_v81_a_helper_given_a_task_counts_there_whole_and_stays_there(self):
         self.tasks({'id': 'a', 'started': '2026-12-18T10:00Z', 'ended': '2026-12-18T10:30Z'}, {'id': 'b'})
