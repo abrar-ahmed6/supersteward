@@ -4425,7 +4425,7 @@
   // The effort a model ran at: a small meter beside its word, a step per level; Max and Ultra have a colour of their own.
   const EFF = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' }, EFF_KEYS = Object.keys(EFF);
   const effMeter = e => '<span class="eff" data-e="' + e + '" aria-hidden="true">' + EFF_KEYS.map((k, i) => '<i' + (i <= EFF_KEYS.indexOf(e) ? ' class="on"' : '') + '></i>').join('') + '</span>';
-  const effHtml = (es, tail) => '<span class="effs">' + es.map((e, i) => '<span class="ef">' + effMeter(e) + esc(i ? EFF[e].toLowerCase() : EFF[e]) + '</span>').join(' <span class="ef-and">and</span> ') + ' effort' + (tail || '') + '</span>';
+  const effHtml = (es, tail) => '<span class="effs">' + es.map((e, i) => '<span class="ef">' + effMeter(e) + esc(i ? EFF[e].toLowerCase() : EFF[e]) + '</span>').join(' <span class="ef-and">and</span> ') + (tail === undefined ? ' effort' : '<span class="vh"> effort</span>' + tail) + '</span>';
   const lvHtml = lv => (lv ? '<span class="lv" data-l="' + lv[0] + '">' + ICON.up + esc(lv[1]) + '</span>' : '');
 
   // ---------- work: who is on what, where it stands, and what it took ----------
@@ -5262,12 +5262,12 @@
     const n = list.length > WHO_SHOWN + 1 ? WHO_SHOWN : list.length, hid = list.slice(n), hidUsd = hid.map(w => fig(w.usd));
     const agents = fig(S.agents) || list.length, T = partsOf(S.tokens), short = num(S.unread) > 0 || num(R.partial) > 0 || num(R.listMissing) > 0;
     // Its time is the round's own: agents work side by side, so theirs don't add up. Not said where it can't be so.
-    const time = prep !== null && !list.some(w => fig(w.minutes) > prep) ? { html: '<span class="v" title="How long the round took to prepare">' + esc(fmtMin(prep)) + '</span>' } : null;
+    const time = prep === null ? null : !list.some(w => fig(w.minutes) > prep) ? { html: '<span class="v">' + esc(fmtMin(prep)) + '</span>', unit: 'to prepare' } : { html: '<span class="v" data-none>' + spoken('–', 'Not added up') + '</span>' };
     const total = agents < 2 ? '' : tableOf('t-who t-sum', 'All agents together', heads, [{ name: '<b>Total</b> <small>' + esc(plural(agents, 'agent') + (short ? ' · ' + SHORT : '')) + '</small>', calls: calls !== null ? String(calls) : null,
       input: T ? fmtTok(sumOf(T) - T[3]) : null, output: T ? fmtTok(T[3]) : null, time, cost: all > 0 ? money(all) : null }]);
     return partOf('whodid', R, 'bot', 'Who did it', plural(agents, 'agent'), tableOf('t-who', 'What each agent took', heads, list.slice(0, n).map(row))
       + (hid.length ? details('cost:agents-' + hash(R.id), tableOf('t-who', 'What the other agents took', heads, hid.map(row)), { label: plural(hid.length, 'more agent'), icon: 'bot', hint: hidUsd.every(v => v !== null) ? esc(money(sumOf(hidUsd))) : '' }) : '')
-      + (more ? '<p class="gaps">' + (more === 1 ? 'Another agent isn’t listed; the total counts it.' : 'Another ' + more + ' agents aren’t listed; the total counts them.') + '</p>' : '') + total);
+      + (more ? '<p class="gaps">' + (more === 1 ? '1 other isn’t in the record; the total counts it.' : more + ' others aren’t in the record; the total counts them.') + '</p>' : '') + total);
   };
   const TILES = ['prep', 'list', 'tokens'];
   // How a figure compares with the round before it (the owner, rounds 14 and 23 Dec): a small box with its direction and by
@@ -5283,7 +5283,7 @@
     if (run && (m.pts || same || !up)) return null;         // a share can still go either way
     const by = m.pts ? plural(Math.round(Math.abs(d)), 'point') : q >= 1.95 ? (q >= 9.95 ? 'Over 10' : Math.round(q * 10) / 10) + '×' : Math.round(Math.abs(q - 1) * 100) + '%';
     const good = (m.better === 'more') === up, base = (useB ? rName(B) + ': ' : 'Usual: ') + m.fmt(b);
-    return { up, q, html: '<span class="mv" data-d="' + (same ? 'same' : up ? 'more' : 'less') + '" data-tone="' + (same ? 'neutral' : good ? 'good' : 'bad') + '">' + (same ? 'About the same' : ICON.up + '<span class="vh">' + (up ? 'Up' : 'Down') + (/^\d.*×$/.test(by) ? ' to ' : ' ') + '</span>' + by + '<span class="vh">, ' + (good ? 'better' : 'worse') + ' for you.</span>') + '</span> <span class="mv-b">' + esc(base) + '</span>', same, useB };
+    return { html: '<span class="mv" data-d="' + (same ? 'same' : up ? 'more' : 'less') + '" data-tone="' + (same ? 'neutral' : good ? 'good' : 'bad') + '">' + (same ? 'About the same' : ICON.up + '<span class="vh">' + (up ? 'Up' : 'Down') + (/^\d.*×$/.test(by) ? ' to ' : ' ') + '</span>' + by + '<span class="vh">, ' + (good ? 'better' : 'worse') + ' for you.</span>') + '</span> <span class="mv-b">' + esc(base) + '</span>', same, useB };
   };
   // What a round did: its tasks, each with what it cost, dearest first; a finished one opens in place, one still going is a
   // short row that goes to it above, so nothing is told twice and the prices still add up to the round's. What can't be
@@ -5302,16 +5302,23 @@
     const n = rows.length > TASKS_SHOWN + 1 ? TASKS_SHOWN : rows.length, ol = xs => '<ol class="rows did-l">' + xs.join('') + '</ol>';
     const about = T && T.list.some(t => t && t.about);
     // What the figures are comes before them, not after (the owner, 23 Dec: "about $13.32, what is that?").
-    const say = T ? 'At API list price, not your bill.' + (about ? ' ~ is an estimate.' : '')
+    const say = T ? (about ? '~ is an estimate.' : '')
       : 'What each task cost wasn’t recorded' + (all !== null ? ', only the whole round’s ' + money(all) : '') + '.';
-    return partOf('did', R, 'layers', 'What it did', list.length ? plural(list.length, 'task') : '', '<p class="sub-l">' + esc(say) + '</p>'
+    return partOf('did', R, 'layers', 'What it did', list.length ? plural(list.length, 'task') : '', (say ? '<p class="sub-l">' + esc(say) + '</p>' : '')
       + ol([first ? shared : '', ...rows.slice(0, n), !first && n === rows.length ? shared : ''])
       + (n < rows.length ? details('cost:tasks-' + hash(R.id), ol(rows.slice(n)), { label: plural(rows.length - n, 'more task'), icon: 'layers' }) + (first ? '' : ol([shared])) : ''));
   };
   // One round's own section, open: what it took beside the rounds before it, where it went, who did it, then its limits
   // and waiting. It speaks for itself alone: a figure another round lacks is said in that round's section.
+  // What one task came to, on average; beside the round before where the two say opposite things: a dearer round of cheaper tasks.
+  const eachOf = (R, B, ref) => {
+    const one = r => { const n = ref.inRound(r).length, usd = fig(r.listUsd); return n && usd > 0 && !(num(r.partial) > 0 || num(r.listMissing) > 0) ? { n, usd, each: usd / n } : null; }, a = one(R), b = a && B ? one(B) : null;
+    if (!a) return '';
+    const turn = b && (a.usd > b.usd) !== (a.each > b.each);
+    return a.n < 2 && !turn ? '' : money(a.each) + ' a task' + (R.current && !when(R.answered) ? ' so far' : '') + (turn ? ', ' + money(b.each) + ' in ' + rName(B) : '');
+  };
   const roundBody = (rounds, M, now, ref, b, pace) => {
-    const time = timeOf(rounds[0]), R = rounds[0], era = sinceBreak(rounds).length, rows = [], tiles = {}, gone = [], where = whereHtml(R, rounds[1]), who = whoHtml(R, R.startedGuessed === true ? null : M.find(m => m.key === 'prep').f(R));
+    const time = timeOf(rounds[0]), R = rounds[0], era = sinceBreak(rounds).length, rows = [], tiles = {}, gone = [], where = whereHtml(R, rounds[1]), who = whoHtml(R, M.find(m => m.key === 'prep').f(R));
     let green = false, red = false, past = false;
     for (const m of M) {
       const vals = rounds.map(m.f), tile = TILES.includes(m.key), v = vals[0], why = m.why ? m.why(R) : '';
@@ -5322,7 +5329,7 @@
       const lv = m.unmarked || guessed || v === null || !(m.budget > 0) ? null : level(v, 0, m.budget), cmp = v === null ? null : cmpOf(rounds, m, era), line = tile && usual > 0;
       if (cmp && !cmp.same) /data-tone="good"/.test(cmp.html) ? green = true : red = true;
       const parts = [cmp ? '<span class="cmp">' + cmp.html + '</span>' : '', m.budget && v !== null ? [lvHtml(lv), esc('Budget ' + m.fmt(m.budget))].filter(Boolean).join(' · ') : '', usual && v !== null && (!cmp || cmp.useB) ? (line && !m.budget && vals.filter(q => q !== null).length > 2 ? '<i class="uk" aria-hidden="true"></i>' : '') + esc('Usual ' + m.fmt(usual)) : '',
-        v !== null ? esc(m.note(R)) : '', m.about && v !== null ? esc(m.about) : '', ...(m.key === 'cache' ? cacheWords(R, now) : []), why ? esc(why[0].toUpperCase() + why.slice(1) + '.') : ''].filter(Boolean);
+        v !== null ? esc(m.note(R)) : '', m.key === 'list' ? esc(eachOf(R, R.break ? null : rounds[1], ref)) : '', m.about && v !== null ? esc(m.about) : '', ...(m.key === 'cache' ? cacheWords(R, now) : []), why ? esc(why[0].toUpperCase() + why.slice(1) + '.') : ''].filter(Boolean);
       const value = v !== null ? m.fmt(v) : wordOf(m, R);
       // Its own comparison first, then what the figure holds, a line each. With cache reads known, the figure is the new tokens.
       if (tile) {
@@ -5339,10 +5346,8 @@
     }
     const am = R.autoMode && typeof R.autoMode === 'object' ? AUTO[R.autoMode.server] : null, read = am && when(R.autoMode.at);
     if (am) rows.push(statRow('auto', 'shield', 'Auto mode server', esc(am[2]) + (read ? ' · ' + stamp(read, 'Read ', sentWhen(read)) : ''), am[0], am[1]));
-    // The round in a line, its figures the loudest: how many tasks, for how much, and what one came to.
-    const n = ref.inRound(R).length, usd = fig(R.listUsd), sum = n && usd > 0 ? '<p class="lead"><b>' + plural(n, 'task') + '</b> for <b>' + (num(R.partial) > 0 || num(R.listMissing) > 0 ? 'at least ' : '') + esc(money(usd)) + '</b>' + (n > 1 && !(num(R.partial) > 0 || num(R.listMissing) > 0) ? ', <b>' + esc(money(usd / n)) + '</b> each on average' : '') + (R.current && !when(R.answered) ? ' so far' : '') + '.</p>' : '';
     const key = [red || green ? [green ? 'green is better' : '', red ? 'red is worse' : ''].filter(Boolean).join(', ') : '', past ? 'a faded bar runs past the top' : '', R.break ? 'earlier rounds aren’t compared (' + String(R.break).replace(/[.\s]+$/, '') + ')' : ''].filter(Boolean).map(x => capital(x) + '.').join(' ');
-    return sum + (Object.keys(tiles).length ? '<ul class="tiles">' + TILES.map(k => tiles[k] || '').join('') + '</ul>' : '') + (gone.length ? '<p class="gaps keyline">' + esc(capital(andList(gone)) + (gone.length > 1 ? ' weren’t' : gone[0] === 'tokens' ? ' weren’t' : ' wasn’t') + ' recorded in this round.') + '</p>' : '') + (key ? '<p class="gaps keyline">' + esc(key) + '</p>' : '') + didHtml(R, ref, b) + where + who
+    return (Object.keys(tiles).length ? '<ul class="tiles">' + TILES.map(k => tiles[k] || '').join('') + '</ul>' : '') + (gone.length ? '<p class="gaps keyline">' + esc(capital(andList(gone)) + (gone.length > 1 ? ' weren’t' : gone[0] === 'tokens' ? ' weren’t' : ' wasn’t') + ' recorded in this round.') + '</p>' : '') + (key ? '<p class="gaps keyline">' + esc(key) + '</p>' : '') + didHtml(R, ref, b) + where + who
       + (rows.length ? partOf('also', R, 'gauge', 'Limits and waiting', '', '<ul class="stats">' + rows.join('') + '</ul>') : '')
       + closeBar('round-close', 'rd-' + hash(R.id), 'Close ' + rName(R));
   };
@@ -5355,20 +5360,23 @@
   };
   // The rounds, under the unfinished tasks: a section each, newest first. Only the newest is open; the ones before it close
   // by themselves when a newer one comes, and past the newest few they stand behind one line (the owner, 24 Dec), so Work
-  // never grows with every round. Closed, a round is its name and three figures, in columns named once over the list.
+  // never grows with every round. Closed, a round is its name and three figures, in columns.
   const RECENT = 3;
   const costHtml = (rec, ref) => {
     const kept = (rec.rounds || []).filter(r => r && typeof r === 'object');
     if (!kept.length) return '';
     const all = kept.slice().reverse(), M = roundMeasures(rec.budgets || {}), now = Date.now(), by = k => M.find(m => m.key === k), total = totalOf('rounds', kept.length);
     const fresh = kept.every(r => fig(r.tokens) === null || cacheShare(r) !== null);
-    const COLS = [['prep', 'timer', 'Time', 'to prepare'], ['tokens', 'coins', fresh ? 'New tokens' : 'Tokens', fresh ? 'new tokens' : 'tokens'], ['list', 'tag', 'Cost', 'at list price']];
+    const COLS = [['prep', 'timer', 'Time to prepare', ' to prepare'], ['tokens', 'coins', fresh ? 'New tokens' : 'Tokens', fresh ? ' new' : '', 'tokens'], ['list', 'tag', 'Cost', ' at list price']];
     const row = (r, i, newest) => {
       const id = 'round:' + String(r.id || i), open = detailsState.has(id) ? detailsState.get(id) : newest, t = when(r.started), n = fig(r.agentCount);
-      const did = ref.inRound(r).length, sub = [t ? stamp(t, '', day(t)) : '', did ? plural(did, 'task') : '', n ? plural(n, 'agent') : '', num(r.partial) > 0 ? 'Partly recorded' : ''].filter(Boolean).join(' · ');
+      const did = ref.inRound(r).length, sub = [t ? stamp(t, '', day(t)) : '', did ? plural(did, 'task').replace(' ', '\u00a0') : '', n ? plural(n, 'agent').replace(' ', '\u00a0') : '', num(r.partial) > 0 ? 'Partly recorded' : ''].filter(Boolean).join(' · ');
       // A figure nobody recorded is a dash, heard in words; the open round says it in words to everyone.
-      const cell = ([k, icon, head, u]) => { const m = by(k), v = m.f(r), none = v === null ? wordOf(m, r) : ''; return '<span class="rd-c" data-c="' + k + '" title="' + esc(none ? head + ': ' + none.toLowerCase() : m.fmt(v) + ' ' + u) + '">' + ic(icon)
-        + '<span class="v"' + (none ? ' data-none>' + (none === 'Not yet' ? none : spoken('–', none)) : figOf('head:' + r.id + ':' + k, v) + '>' + esc(m.fmt(v))) + '</span><span class="vh"> ' + esc(u) + '</span></span>'; };
+      const cell = ([k, icon, head, heard, unit]) => {
+        const m = by(k), v = m.f(r), none = v === null ? wordOf(m, r) : '', gone = head + ': ' + none.toLowerCase();
+        return '<span class="rd-c" data-c="' + k + '" title="' + esc(none ? gone : m.fmt(v) + heard + (unit ? ' ' + unit : '')) + '">' + ic(icon) + '<span>'
+          + (none ? '<span class="v" data-none>' + spoken(none === 'Not yet' ? none : '–', gone) + '</span>' : '<span class="v"' + figOf('head:' + r.id + ':' + k, v) + '>' + esc(m.fmt(v)) + '</span>' + (heard ? '<span class="vh">' + heard + '</span>' : '') + (unit ? ' <span class="u">' + unit + '</span>' : '')) + '</span></span>';
+      };
       return '<li class="rd" id="rd-' + hash(r.id) + '" data-r="' + esc(r.id || '') + '"><details class="rdo" data-id="' + esc(id) + '" data-was="' + (open ? 'open' : 'closed') + '"' + (open ? ' open' : '') + '><summary><span class="rd-t" data-c="name"><b class="rd-n">' + esc(rName(r)) + '</b> <small>' + sub + '</small></span>'
         + COLS.map(cell).join('') + ICON.chev + '</summary><div class="rd-b">' + roundBody(all.slice(i, i + 6), M, now, ref, rec.budgets || {}, i === 0 ? paceOf() : null) + '</div></details></li>';
     };
@@ -5380,7 +5388,7 @@
     const oldOpen = detailsState.has('rounds:old') ? detailsState.get('rounds:old') : old.some(([r, i]) => detailsState.get('round:' + String(r.id || i)) === true), days = old.map(([r]) => when(r.started)).filter(Boolean);
     const span = days.length ? [...new Set([day(Math.min(...days)), day(Math.max(...days))])].join(' to ') : '';
     return '<section class="sec cost" data-k="cost" aria-labelledby="h-cost"><h2 id="h-cost">' + ic('layers') + '<span>Rounds</span></h2>'
-      + (kept.length > 1 ? '<div class="rds-h"><p class="tot">' + totalLine(kept, by('list'), total) + '</p>' + COLS.map(([k, , head]) => '<span data-c="' + k + '" aria-hidden="true">' + head + '</span>').join('') + '</div>' : '')
+      + (kept.length > 1 ? '<p class="tot">' + totalLine(kept, by('list'), total) + '</p>' : '')
       + ol(list.slice(0, n))
       + (old.length ? '<details class="rds-old" data-id="rounds:old"' + (oldOpen ? ' open' : '') + '><summary><span>' + plural(old.length, 'earlier round') + '</span>' + (span ? ' <small>' + esc(span) + '</small>' : '') + ICON.chev + '</summary>' + ol(old) + '</details>' : '')
       + (total > kept.length ? '<p class="note-line">Showing ' + kept.length + ' of ' + total + ' rounds.</p>' : '')

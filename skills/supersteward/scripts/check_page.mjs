@@ -2408,7 +2408,7 @@ async function check() {
       return r ? { text: txt(r), value: txt(r.querySelector('.stat-v')), tone: r.querySelector('.stat-v')?.dataset.tone || '', spark: sp ? sp.getAttribute('aria-label') : '',
         bars: r.querySelectorAll('.cols .col').length, now: r.querySelectorAll('.cols .now > .col').length } : null;
     };
-    const cells = tr => Object.fromEntries([...tr.querySelectorAll('[data-c]')].map(td => { const q = td.cloneNode(true); q.querySelectorAll('.u, .share, .rd-c > .vh').forEach(u => u.remove()); return [td.dataset.c, txt(q)]; }));
+    const cells = tr => Object.fromEntries([...tr.querySelectorAll('[data-c]')].map(td => { const q = td.cloneNode(true); q.querySelectorAll('.u, .share, .rd-c > span > .vh').forEach(u => u.remove()); return [td.dataset.c, txt(q)]; }));
     const wide = b => [...(s ? s.querySelectorAll('.flow [data-b="' + b + '"] > [data-p]') : [])].map(x => [x.dataset.p, x.getBoundingClientRect().width]);
     return { on: !!whole, head: txt(whole && whole.querySelector('h2')), afterWork: !!whole && !whole.nextElementSibling?.matches('.group'), open: [...(whole ? whole.querySelectorAll('.rd > details') : [])].map(d => d.open),
       prep: row('prep'), usd: row('usd'), wait: row('wait'), tokens: row('tokens'), weekly: row('weekly'), list: row('list'), think: row('think'), cache: row('cache'), auto: row('auto'),
@@ -2448,7 +2448,7 @@ async function check() {
     expect(!!c.weekly && c.weekly.value === 'Not yet' && !/Round \d/.test(c.weekly.text), at('the weekly limit: not yet for a round still going, and nothing about another round (' + JSON.stringify(c.weekly) + ')'));
     expect(!!c.prep && c.prep.value === '2h 24m' && !!c.list && c.list.value === '$10.00' && /not your bill/.test(c.list.text), at('time to prepare and the list price, with what the list price is (' + JSON.stringify([c.prep, c.list]) + ')'));
     expect(!c.values.some(v => /^(0|0%|0m|\$0\.00)$/.test(v)), at('no missing figure shows as 0 (' + JSON.stringify(c.values) + ')'));
-    expect(c.rounds.length === 5 && /^Round 5\b/.test(c.rounds[0].name) && /^Round 1\b/.test(c.rounds[4].name) && c.rounds[3].tokens === '–Not recorded' && c.rounds[0].prep === '2h 24m' && c.rounds[4].list === '$2.00',
+    expect(c.rounds.length === 5 && /^Round 5\b/.test(c.rounds[0].name) && /^Round 1\b/.test(c.rounds[4].name) && c.rounds[3].tokens === '–Tokens: not recorded' && c.rounds[0].prep === '2h 24m' && c.rounds[4].list === '$2.00',
       at('each round’s heading gives its time, tokens and price, newest first; one without its tokens says so, never 0 (' + JSON.stringify(c.rounds) + ')'));
     expect(!(await sideways(p)), at('Time and cost fits at phone width'));
     await p.evaluate(() => document.querySelector('#view-work section[data-k="cost"]')?.scrollIntoView());
@@ -2567,7 +2567,7 @@ async function check() {
     const crowd = [spent().who[0], ...Array.from({ length: 9 }, (_, i) => ({ ...spent().who[1], n: i + 1, usd: 0.2 }))];
     c = await openCost(p, serve, rounds({ who: crowd, agents: 14, more: 4 }), 'crowd');
     const shut = c.who.filter(x => x.folded).length;
-    expect(c.who.length === 10 && shut >= 5 && /Another 4 agents aren’t listed; the total counts them/.test(c.whoText) && /14 agents/.test(c.whoText), at('many helpers: the rest fold, and any the record left out are counted (' + JSON.stringify([shut, c.whoText.slice(-160)]) + ')'));
+    expect(c.who.length === 10 && shut >= 5 && /4 others aren’t in the record; the total counts them/.test(c.whoText) && /14 agents/.test(c.whoText), at('many helpers: the rest fold, and any the record left out are counted (' + JSON.stringify([shut, c.whoText.slice(-160)]) + ')'));
     // Some agents not read: at least, and the ribbons between the bars go, as the two bars no longer hold the same agents.
     const gap = { ...spent().who[2], models: [], efforts: [], effortUnknown: 0, calls: null, input: null, output: null, thinking: null, usd: null, parts: null, minutes: null };
     c = await openCost(p, serve, rounds({ unread: 1, unpriced: 1, who: [spent().who[0], spent().who[1], gap] }), 'unread');
@@ -3705,7 +3705,7 @@ async function check() {
         const R = e => e.getBoundingClientRect(), text = e => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); };
         const rows = [...document.querySelectorAll('.rdo > summary')].map(s => { const q = R(s), n = R(s.querySelector('.rd-t'));
           return { id: s.closest('.rd').dataset.r, bars: s.querySelectorAll('.wbar').length, h: Math.round(q.height), name: n.top + n.height / 2, nb: n.bottom, chev: R(s.querySelector('.chev')).top + R(s.querySelector('.chev')).height / 2, cells: [...s.querySelectorAll('.rd-c')].map(c => { const v = c.querySelector('.v'), i = c.querySelector('svg'), t = text(v.querySelector('[aria-hidden]') || v);
-            return { k: c.dataset.c, icon: i ? Math.round(R(i).left - q.left) : null, start: Math.round(t.left - q.left), mid: t.top + t.height / 2, im: i ? R(i).top + R(i).height / 2 : null, size: parseFloat(getComputedStyle(v).fontSize), said: [...v.childNodes].map(x => x.textContent).join('|'), none: v.hasAttribute('data-none'), cut: c.scrollWidth > c.clientWidth + 1 }; }) }; });
+            return { k: c.dataset.c, icon: i ? Math.round(R(i).left - q.left) : null, start: Math.round(t.left - q.left), mid: t.top + t.height / 2, im: i ? R(i).top + R(i).height / 2 : null, size: parseFloat(getComputedStyle(v).fontSize), said: [...v.childNodes].map(x => x.textContent).join('|'), eyes: (c.querySelector('.u')?.checkVisibility() ? c.querySelector('.u').textContent : ''), all: c.textContent.replace(/\s+/g, ' ').trim(), none: v.hasAttribute('data-none'), cut: c.scrollWidth > c.clientWidth + 1 }; }) }; });
         return { rows, side: document.documentElement.scrollWidth > innerWidth };
       });
       const col = k => g.rows.map(r => r.cells.find(c => c.k === k)).filter(Boolean), one = xs => new Set(xs.filter(x => x !== null)).size === 1, near = xs => Math.max(...xs) - Math.min(...xs) <= 1.5, tag = w + ' px, ' + cs + ': ';
@@ -3713,7 +3713,8 @@ async function check() {
       expect(['prep', 'tokens', 'list'].every(k => col(k).every(c => c.icon !== null) && one(col(k).map(c => c.icon)) && Math.max(...col(k).map(c => c.start)) - Math.min(...col(k).map(c => c.start)) <= 2 && col(k).every(c => c.start - c.icon < 32)), at(tag + 'each column’s icons stand in one line, and its figures begin in one, right after them (' + JSON.stringify(['prep', 'tokens', 'list'].map(k => col(k).map(c => c.icon + '-' + c.start))) + ')'));
       expect(g.rows.every(r => near(r.cells.flatMap(c => [c.mid, ...(c.im === null ? [] : [c.im])])) && (w < 560 ? r.cells[0].mid > r.nb : Math.abs(r.cells[0].mid - r.name) <= 1.5 && Math.abs(r.chev - r.name) <= 1.5)) && (w === 320 || one(g.rows.map(r => r.h))), at(tag + 'a row’s figures share one middle line' + (w < 560 ? ', under its name' : ', the name’s own') + (w === 320 ? '' : ', and every row is as tall') + ' (' + JSON.stringify(g.rows.slice(0, 3).map(r => [r.h, r.name, r.chev, r.cells.map(c => [c.mid, c.im])])) + ')'));
       expect(g.rows.every(r => r.cells.every(c => c.none || c.size >= 16)) && !g.rows.some(r => r.cells.some(c => c.cut)), at(tag + 'the figures are larger than the words, and none is cut'));
-      expect(g.rows.find(r => r.id === 'r6').cells.every(c => c.none && c.said === '–|Not recorded'), at(tag + 'a figure nobody recorded is a dash, heard as Not recorded, never 0 (' + JSON.stringify(g.rows.find(r => r.id === 'r6').cells.map(c => c.said)) + ')'));
+      expect(col('tokens').every(c => c.none || c.eyes === (w === 320 ? '' : 'tokens')) && col('tokens').filter(c => !c.none).every(c => /\d[kM] (new )?tokens$/.test(c.all)), at(tag + 'a token count says what it counts, with nothing over the list to name it (' + JSON.stringify(col('tokens').slice(0, 2)) + ')'));
+      expect(g.rows.find(r => r.id === 'r6').cells.map(c => c.none && c.all).join() === '–Time to prepare: not recorded,–Tokens: not recorded,–Cost: not recorded', at(tag + 'a figure nobody recorded is a dash, heard as what wasn’t recorded, never 0 (' + JSON.stringify(g.rows.find(r => r.id === 'r6').cells.map(c => c.said)) + ')'));
       if (w !== 320) await p.locator('.cost').screenshot({ path: join(out, 'z-calm-' + w + '-' + cs + '.png') }).catch(() => {});
       // ---- open ----
       await show(p, rounds);
@@ -3723,9 +3724,10 @@ async function check() {
         const rows = [...rd.querySelectorAll('.did-l > li')].map(li => { const b = li.firstElementChild, c = li.querySelector('.w-cost'), pie = li.querySelector('.pie'), on = pie?.querySelector('.on'), q = R(b);
           return { id: li.dataset.id || li.querySelector('[data-id]')?.dataset.id || 'shared', h: Math.round(q.height), title: parseFloat(getComputedStyle(li.querySelector('.w-title')).fontSize), sub: parseFloat(getComputedStyle(li.querySelector('.w-sub')).fontSize), pie: on ? parseFloat(on.getAttribute('stroke-dasharray')) : null, pieW: pie ? R(pie).width : 0, pieX: pie ? Math.round(R(pie).left) : null, end: c ? Math.round(R(c.querySelector('.v')).right) : null, eyes: c ? eyes(c) : '', heard: c ? c.textContent.replace(/\s+/g, ' ').trim() : '', icons: b.querySelectorAll('svg').length, chip: li.querySelector('.chip.checks')?.textContent.trim() || '' }; });
         const who = [...rd.querySelectorAll('.whodid .t-who tbody tr')], sum = rd.querySelector('.whodid .t-sum tbody tr'), cells = tr => Object.fromEntries([...tr.querySelectorAll('[data-c]')].map(td => [td.dataset.c, (td.querySelector('.v') || td.querySelector('b')).textContent.replace(/\s+/g, ' ').trim()])), ends = tr => [...tr.querySelectorAll('td')].map(td => Math.round(R(td).right)).join();
-        return { decided: rd.querySelectorAll('.decided').length, word: /What you decided|Which look\?/.test(document.querySelector('#view-work').textContent), says: rd.querySelectorAll('.rd-b > .say').length, rows, chips: [...document.querySelectorAll('#view-work .chip[data-tone]')].filter(e => e.checkVisibility()).map(rings), sum: sum && cells(sum), last: sum && who[who.length - 1] === sum, ends: sum && [ends(who[0]), ends(sum)], side: document.documentElement.scrollWidth > innerWidth };
+        return { decided: rd.querySelectorAll('.decided').length, word: /What you decided|Which look\?/.test(document.querySelector('#view-work').textContent), says: rd.querySelectorAll('.rd-b > :is(.say,.lead)').length, each: rd.querySelector('.tile-c[data-m=list] .tc-s').textContent, bill: (rd.textContent.match(/not your bill/g) || []).length, rows, chips: [...document.querySelectorAll('#view-work .chip[data-tone]')].filter(e => e.checkVisibility()).map(rings), sum: sum && cells(sum), last: sum && who[who.length - 1] === sum, ends: sum && [ends(who[0]), ends(sum)], side: document.documentElement.scrollWidth > innerWidth };
       });
       expect(!o.decided && !o.word && !o.says && !o.side, at(tag + 'an open round has no list of what was decided, and no sentence saying again what its figures show (' + JSON.stringify([o.decided, o.word, o.says]) + ')'));
+      expect(/\$4\.00 a task/.test(o.each) && !/ in Round/.test(o.each) && o.bill === 1, at(tag + 'its cost says what a task came to, and once that it is no bill (' + JSON.stringify([o.each, o.bill]) + ')'));
       const share = { one: 50, two: 25, three: 0.6, late: 12.5, shared: 11.9 };
       expect(o.rows.length === 5 && o.rows.every(r => r.pie !== null && Math.abs(r.pie - share[r.id]) < 0.2 && r.pieW >= 12 && r.pieW <= 20) && one(o.rows.map(r => r.pieX)), at(tag + 'each task’s share of the round is a small pie, filled as far, all in one line (' + JSON.stringify(o.rows.map(r => [r.id, r.pie, r.pieX])) + ')'));
       expect(o.rows.every(r => !/of the round|Cost/.test(r.eyes) && / of the round/.test(r.heard) && /\d%/.test(r.eyes)) && o.rows[0].eyes.replace(/ /g, '') === '50%~$8.00' && /About \$8\.00/.test(o.rows[0].heard) && one(o.rows.map(r => r.end)), at(tag + 'beside it only the figure and the price, ~ for an estimate, the rest for a screen reader, the prices ending in one line (' + JSON.stringify(o.rows.map(r => [r.eyes, r.heard, r.end])) + ')'));
@@ -3737,6 +3739,10 @@ async function check() {
       expect(!!o.sum && o.last && o.sum.name === 'Total' && o.sum.calls === '232' && o.sum.input === (Math.round(all / 1e5) / 10) + 'M' && o.sum.output === '77k' && o.sum.cost === '$16.00' && o.sum.time === '2h 24m' && o.ends[0] === o.ends[1], at(tag + 'who did it ends with a total, in the same columns (' + JSON.stringify([o.sum, o.last, o.ends]) + ')'));
       if (w !== 320) await p.locator('.rd[data-r="r8"]').screenshot({ path: join(out, 'z-calm-open-' + w + '-' + cs + '.png') }).catch(() => {});
     }
+    // A dearer round of cheaper tasks says so: red alone would tell half of it.
+    const pair = async (a, b) => { const w2 = [task('p0', 'r1'), ...Array.from({ length: 3 }, (_, i) => task('q' + i, 'r2'))]; await openWeek(p, serve, 'each', [costRound(1, { listUsd: a }), costRound(2, { listUsd: b })], null, 0, 0, { work: w2, totals: { work: 4, rounds: 2 } }); return p.evaluate(() => document.querySelector('.rd[data-r="r2"] .tile-c[data-m=list] .tc-s').textContent.replace(/\s+/g, ' ')); };
+    const turned = await pair(9, 15), same = await pair(9, 30); expect(/\$5\.00 a task, \$9\.00 in Round 1/.test(turned) && /\$10\.00 a task(?!,)/.test(same), at('a dearer round of cheaper tasks says so (' + JSON.stringify([turned, same]) + ')'));
+    await p.setViewportSize({ width: 1280, height: 900 }); await show(p, rounds);
     // Opened, a task is all it was.
     await p.locator('.did .w[data-id="one"] > .w-fold').click(); await p.waitForTimeout(400);
     const full = await p.evaluate(() => { const w = document.querySelector('.did .w[data-id="one"]'), s = e => e && parseFloat(getComputedStyle(e).fontSize); return { lbl: [...w.querySelectorAll('.w-in .w-lbl')].map(e => e.textContent).join(), md: s(w.querySelector('.w-in .w-sum .md')), details: !!w.querySelector('.w-in > details.more') }; });
@@ -11763,7 +11769,7 @@ async function check() {
             // A task title is 15; the New or Updated word beside it is a scanned word, 13 (0.7's marks in 0.6's scale).
             // The three large figures and nothing else: the number and its cents 28, its unit 18; one with no figure is words, 13.
             const big = el.closest('.cost .tiles .tc-f .stat-v:not([data-none])');
-            const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.matches('.rd-c > .v:not([data-none])') ? (innerWidth > 560 ? '18px' : '16px') : el.matches('.btn.end, .btn.end *, .w-cost .v, .w-cost .v *') || (el.closest(':is(.w-fold, .rt) .w-title') && !el.closest('.new')) ? '14px' : el.closest('.w-fold-x, .tshare, .w-cost[data-none]') ? '12px' : el.matches('.rd-n, .lead, .lead b, .part > details > summary > h3') ? '15px' : el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
+            const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.matches('.rd-c .v:not([data-none])') ? (innerWidth > 560 ? '18px' : '16px') : el.matches('.btn.end, .btn.end *, .w-cost .v, .w-cost .v *') || (el.closest(':is(.w-fold, .rt) .w-title') && !el.closest('.new')) ? '14px' : el.closest('.w-fold-x, .tshare, .w-cost[data-none]') ? '12px' : el.matches('.rd-n, .lead, .lead b, .part > details > summary > h3') ? '15px' : el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
             if (fs !== want) out.bad[name(el)] = fs + ' (want ' + want + ')';
           }
           return { ...out, big: document.querySelectorAll('.cost .tiles .tc-f .stat-v:not([data-none])').length };
@@ -11775,7 +11781,7 @@ async function check() {
         expect(heads.length >= 3 && heads.every(h => h === '15px 600'), at(`${tag}: the headings of a round’s parts are all 15 at 600 (${heads.join(', ')})`));
         // The exception is as narrow as it says: any other size in the section, the figures' own included, is caught.
         const missed = [];
-        for (const css of ['.tc-f .stat-v{font-size:24px!important}', '.tc-f .stat-v i:not(.c){font-size:16px!important}', '.tc-f .stat-v i.c{font-size:18px!important}', '.rd-c > .v{font-size:15px!important}', '.w-fold-x .w-sub{font-size:13px!important}', '.cost h3{font-size:14px!important}', '.did .w-cost .v{font-size:13px!important}',
+        for (const css of ['.tc-f .stat-v{font-size:24px!important}', '.tc-f .stat-v i:not(.c){font-size:16px!important}', '.tc-f .stat-v i.c{font-size:18px!important}', '.rd-c .v{font-size:15px!important}', '.w-fold-x .w-sub{font-size:13px!important}', '.cost h3{font-size:14px!important}', '.did .w-cost .v{font-size:13px!important}',
           '.cost .sub-l{font-size:14px!important}', '.tc-l{font-size:14px!important}', '.tc-s{font-size:14px!important}', '.flow-c b{font-size:28px!important}', '.pbar b{font-size:18px!important}', '.tb td .v{font-size:14px!important}', '.stat > .stat-v{font-size:28px!important}']) {
           const tag2 = await p.addStyleTag({ content: css }), r = await sizes(); await tag2.evaluate(x => x.remove());
           if (!Object.keys(r.bad).length) missed.push(css);
