@@ -1020,7 +1020,7 @@ details.more{margin:8px 0 0}
 .rd-b > section{margin-top:12px;padding:16px;border-radius:var(--r);background:linear-gradient(color-mix(in srgb,var(--wc) 7%,var(--page)),color-mix(in srgb,var(--wc) 2%,var(--page)) 72px)}
 /* Each part's own quiet hue, on its well and the top of its panel, with no edge of its own (Fable: boxes in boxes); none is a status's or a token part's. */
 .rd-b > .did{--wc:light-dark(#56679a,#9dabd6)}.rd-b > .decided{--wc:light-dark(#3a747b,#7fb4b9)}.rd-b > .where{--wc:light-dark(#7a5a86,#bfa3c9)}.rd-b > .whodid{--wc:light-dark(#8a5a48,#d0a593)}.rd-b > .also{--wc:light-dark(#5d6776,#a9b3c2)}
-.lead{margin:0 0 4px;color:var(--ink-2);font-size:16px;line-height:24px;text-wrap:pretty}
+.lead{margin:0 0 4px;color:var(--ink-2);font-size:15px;line-height:22px;text-wrap:pretty}
 .rd-b > .vs{color:var(--ink-2)}
 .vs b{color:var(--ink);font-weight:600}
 .lead b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
@@ -1141,9 +1141,9 @@ details.more{margin:8px 0 0}
 /* An outcome is said, not pressed: a flat chip, never raised like a button. */
 .da{justify-self:end;padding:0 8px;border-radius:var(--r-chip);background:color-mix(in srgb,var(--wc) 11%,var(--page));color:var(--ink);font-weight:600;text-wrap:balance}
 /* One that was about a picture is pressed to see it: raised, the picture small in it. */
-.da-b{justify-self:end;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;max-width:100%;min-height:44px;margin:-2px 0;padding:4px 10px 4px 4px;border:0;border-radius:var(--r);background:var(--face);box-shadow:var(--lift);color:var(--ink);font-size:13px;line-height:18px;font-weight:600;text-align:left;transition:box-shadow .15s var(--ease)}
+.da-b{justify-self:end;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;max-width:100%;min-height:44px;margin:-2px 0;padding:4px 12px 4px 4px;border:0;border-radius:var(--r-tile);background:var(--face);box-shadow:var(--lift);color:var(--ink);font-size:13px;line-height:18px;font-weight:600;text-align:left;transition:box-shadow .15s var(--ease)}
 @media (hover:hover){.da-b:hover{background:var(--face-2);box-shadow:var(--lift-2)}}
-.da-p{position:relative;display:grid;place-items:center;width:56px;height:36px;overflow:hidden;border-radius:var(--r-chip);background:var(--fill-2)}
+.da-p{position:relative;display:grid;place-items:center;width:56px;height:36px;overflow:hidden;border-radius:var(--r);background:var(--fill-2)}
 .da-p img{width:100%;height:100%;object-fit:cover;object-position:top}
 .da-p::after{content:"";position:absolute;inset:0;border-radius:inherit;background:light-dark(transparent,rgba(20,20,20,.28));box-shadow:inset 0 0 0 1px var(--edge)}
 .da-p .i{position:absolute;width:14px;height:14px;padding:3px;box-sizing:content-box;border-radius:var(--r-full);background:rgba(0,0,0,.6);color:#fff}
