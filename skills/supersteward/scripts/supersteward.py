@@ -83,6 +83,7 @@ KINDS = ('motion', 'look', 'text')
 REVERSIBLE = ('easy', 'hard')
 TEXT_MAX = 2000                    # characters in one text option: a wording to compare, not a document
 EVIDENCE_MAX = 80                  # characters in a card's evidence line, or in its "how"
+WHERE_MAX = 40                     # characters in its "where"
 UNSURE_MOST, UNSURE_MAX = 3, 120   # how many doubts a card marks, and the characters in one's words and in its why
 # What never comes from the page (references/answers.md): an action that does it runs only on the reviewer's own words
 # in chat, whatever the page recorded. The build refuses a card whose action does it (acts_for_owner) and warns when an
@@ -432,6 +433,20 @@ def poster_for(src, at=0.25):
     return poster
 
 
+def flat_frame(path, at=None):
+    """Whether a film's frame at `at` seconds (or a picture) is almost one flat colour, which as a film's still would look
+    like an empty box: fewer than 1 in 250 of its points, the frame made 96 by 96, stand apart from its middle colour."""
+    seek = [] if at is None else ['-ss', f'{at:.3f}']
+    out = subprocess.run(['ffmpeg', '-loglevel', 'error', *seek, '-i', path, '-frames:v', '1', '-vf', 'scale=96:96:flags=area',
+                          '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], capture_output=True)
+    px = out.stdout
+    if out.returncode or len(px) != 96 * 96 * 3:
+        raise RuntimeError(out.stderr.decode('utf-8', 'replace').strip() or f'no frame at {at} s')
+    mid = [sorted(px[c::3])[len(px) // 6] for c in range(3)]
+    apart = sum(1 for i in range(0, len(px), 3) if any(abs(px[i + c] - mid[c]) > 10 for c in range(3)))
+    return apart < 96 * 96 // 250
+
+
 # ---------------------------------------------------------------- config, round, plan, costs, sources
 
 # Sentence case, as in Claude's own interface ("Add files or photos", "Permission mode"): what a reviewer reads as a
@@ -477,13 +492,14 @@ def lint_case(what, text, p, warn=False):
 
 
 HEARD = ('done', 'kept', 'later', 'answer', 'ask')   # what became of each note in a "What I heard from you" list
-STATUS_TAG = re.compile(r'^\[([A-Za-z-]+)\]\s+')
+STATUS_TAG = re.compile(r'^\[([A-Za-z-]+)(?::([^\]\s]*))?\]\s+')     # "[ask:<card id>]" names the card that answers it
 
 
-def lint_line(where, text, p):
+def lint_line(where, text, p, cards=()):
     """A card's line reads like the rest of the page: each list item and each paragraph starts with a capital, past any
     bold or italics (a start in `code` is left alone). A status list ("What I heard from you": `- [done] **Topic.** …`)
-    takes a known tag on every item, which the page shows as the row's icon, colour and word."""
+    takes a known tag on every item, which the page shows as the row's icon, colour and word; "[ask:<card id>]" names a
+    card of the round (cards), which the row leads to."""
     lists, cur, start = [], None, True
     def first(t, what):
         t = t.strip()
@@ -523,8 +539,12 @@ def lint_line(where, text, p):
                     p.error(f'{where}: "{i}" needs its topic in bold first, like "- [done] **The rail.** Back to the plain list."')
                 if not t:
                     p.error(f'{where}: a list that says what became of each note needs a tag on every item; "{i}" has none ([done], [kept], [later], [answer] or [ask])')
-                elif t.group(1) not in HEARD:
-                    p.error(f'{where}: "[{t.group(1)}]" is not a tag the page knows; use done, kept, later, answer or ask')
+                elif t.group(1) not in HEARD or (t.group(2) is not None and t.group(1) != 'ask'):
+                    p.error(f'{where}: "{t.group(0).strip()}" is not a tag the page knows; use done, kept, later, answer, ask or ask:<card id>')
+                elif t.group(1) == 'ask' and t.group(2) is None:
+                    p.warn(f'{where}: "{i}" asks something with no card to answer it on: give it a card of its own and write [ask:<card id>]')
+                elif t.group(1) == 'ask' and t.group(2) not in cards:
+                    p.error(f'{where}: "{t.group(0).strip()}" names no card of this round; write the id of the card that asks it')
         for i, t in zip(items, tags):
             first(i[t.end():] if t else i, 'the list item')
 
@@ -555,7 +575,7 @@ def lint_round(cfg, rnd, p):
         where = f'card "{c["id"]}"'
         lint_case(f'{where}: the title', c['title'], p)
         lint_owner_only(where, '"action"', c.get('action') or '', p)
-        lint_line(where, c['line'], p)
+        lint_line(where, c['line'], p, {x['id'] for x in rnd['cards']})
         # A card to pick from carries Claude's suggestion or says why it has none: never silently neither.
         if c['mode'] != 'none' and not c.get('approval') and not c.get('pick') and not c.get('noPick'):
             p.error(f'{where}: it has no suggestion of yours. Add "pick" and "why", or say in "noPick" why you suggest nothing, like '
@@ -690,6 +710,17 @@ def media_for(d, item, kind, where, cfg, p, check=True):
         at = item.get('posterAt', 0.25)
         try:
             at = min(max(float(at), 0.0), max(info['duration'] - 0.05, 0.0))
+            if flat_frame(path, at):
+                if 'posterAt' in item:          # the author's moment wins
+                    p.warn(f'{where}: the still of {src} at posterAt {at:g} s is almost one flat colour, so the film looks like an '
+                           'empty box until it plays. Pick a moment that shows something')
+                else:
+                    later = (info['duration'] * i / 10 for i in range(1, 10))
+                    found = next((t for t in later if t > at and not flat_frame(path, t)), None)
+                    if found is None:
+                        p.warn(f'{where}: every frame tried of {src} is almost one flat colour, so its still looks like an empty box')
+                    else:
+                        at = found
             poster = poster_for(path, at)
         except (TypeError, ValueError):
             p.error(f'{where}: posterAt must be a number of seconds')
@@ -1072,9 +1103,9 @@ def parse_evidence(ev, where, p):
     if not isinstance(ev, dict):
         p.error(f'{where}: "evidence" is {{"state": "verified" | "inferred" | "unverified", "how": "<a few words>"}}')
         return None
-    extra = sorted(set(ev) - {'state', 'how'})
+    extra = sorted(set(ev) - {'state', 'how', 'where'})
     if extra:
-        p.error(f'{where}: "evidence" has only "state" and "how", not {", ".join(extra)}')
+        p.error(f'{where}: "evidence" has only "state", "how" and "where", not {", ".join(extra)}')
         return None
     state, how = ev.get('state'), ev.get('how', '')
     if state not in EVIDENCE_STATES:
@@ -1093,7 +1124,14 @@ def parse_evidence(ev, where, p):
     if how and score(how):
         p.error(f'{where}: evidence "how" says what you did in words, never a score or a percentage')
         return None
-    return {'state': state, 'how': how}
+    place = ev.get('where')
+    if place is None:
+        return {'state': state, 'how': how}
+    if state != 'verified' or not isinstance(place, str) or not place.strip() or '\n' in place or len(place.strip()) > WHERE_MAX or score(place):
+        p.error(f'{where}: evidence "where" is for verified, when it wasn\'t everywhere: one plain line of at most {WHERE_MAX} '
+                'characters, like "in Chrome only"')
+        return None
+    return {'state': state, 'how': how, 'where': place.strip()}
 
 
 def plain(t):
@@ -3062,7 +3100,8 @@ def read_card(x, sig=None):
     if options is None or choices is None:
         return None
     ev = x.get('evidence')
-    ev = {'state': txt(ev.get('state')), 'how': txt(ev.get('how'))} if isinstance(ev, dict) else ev if isinstance(ev, str) else None
+    ev = ({'state': txt(ev.get('state')), 'how': txt(ev.get('how')), **({'where': ev['where']} if txt(ev.get('where')) else {})}
+          if isinstance(ev, dict) else ev if isinstance(ev, str) else None)
     unsure = x.get('unsure')
     unsure = [{'words': u['words'], 'why': u['why']} for u in unsure if isinstance(u, dict) and txt(u.get('words')) and txt(u.get('why'))] if isinstance(unsure, list) else []
     return {'sig': x['sig'] if isinstance(x.get('sig'), str) else (sig or ''), 'title': txt(x.get('title')), 'line': txt(x.get('line')),
@@ -6558,7 +6597,8 @@ def cmd_work(a):
         state = a.evidence or old['state']
         how = a.evidence_how if a.evidence_how is not None else (old.get('how', '') if state == old.get('state') else '')
         p = Problems()
-        ev = parse_evidence({'state': state, 'how': how}, f'work "{a.id}"', p)
+        kept = {'where': old['where']} if a.evidence_how is None and state == old.get('state') and old.get('where') else {}
+        ev = parse_evidence({'state': state, 'how': how, **kept}, f'work "{a.id}"', p)
         if p.errors:
             die('; '.join(p.errors) + '. Nothing was changed.')
     if ck is not None:
