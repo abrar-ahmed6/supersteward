@@ -560,7 +560,7 @@
     return '<details class="more" data-id="' + esc(id) + '" data-was="' + (open ? 'open' : 'closed') + '"' + (open ? ' open' : '') + '><summary>' + ic(o.icon || 'code') + '<span>' + (o.label || 'Details') + whose(o.whose) + '</span>'
       + (o.hint ? '<span class="hint">' + esc(o.hint) + '</span>' : '') + ICON.chev + '</summary><div class="more-body">' + inner + '</div></details>';
   };
-  // A file list the reviewer opened stays open when Work redraws (each minute, or when a newer record arrives).
+  // A file list or a steps fold the reviewer opened stays open when Work redraws (each minute, or when a newer record arrives).
   const openFiles = new Set(), openRaw = new Set();     // and a raw record (Work's Details), by its piece
   document.addEventListener('toggle', ev => {
     const d = ev.target;
@@ -570,7 +570,7 @@
       device.set('supersteward.details.' + tabOf(d.dataset.id), d.open ? 'open' : 'closed');
     } else if (d.matches?.('details.rdo')) { if (d.open !== (d.dataset.was === 'open')) { d.dataset.was = d.open ? 'open' : 'closed'; detailsState.set(d.dataset.id, d.open); if (d.open) playIn(d); }   // a round: for this visit only
     } else if (d.matches?.('details.fold-p')) { d.dataset.was = d.open ? 'open' : 'closed'; detailsState.set(d.dataset.id, d.open);
-    } else if (d.matches?.('details.files[data-id], details.raw[data-id]')) { const s = d.classList.contains('raw') ? openRaw : openFiles; if (d.open) s.add(d.dataset.id); else s.delete(d.dataset.id); }
+    } else if (d.matches?.('details.files[data-id], details.raw[data-id], details.steps[data-id]')) { const s = d.classList.contains('raw') ? openRaw : openFiles; if (d.open) s.add(d.dataset.id); else s.delete(d.dataset.id); }
   }, true);
 
   // ---------- new since you looked, on any of the reviewer's devices ----------
@@ -1055,7 +1055,7 @@
       // How easy it is to undo and what the pick rests on come before the options, so they inform the choice (T6).
       + metaHtml
       // The piece of work it belongs to, where it stands and a way to its row on Work (syncLinks), kept up as the work moves.
-      + (c.work ? '<p class="to-work" hidden></p>' : '')
+      + (c.work ? '<div class="to-work" hidden></div>' : '')
       // Whether what the answer set going ran, has not run yet, or why it didn't: Claude's record, apart from the answer (runOf).
       + (c.action ? '<p class="claude-meta ran-line" hidden></p>' : '')
       // Claude's suggestion, a quiet box never picked for the reviewer, sits right before the rows they pick from: after
@@ -1761,7 +1761,8 @@
     if (act === 'goto') { ev.preventDefault(); return goTo(b.dataset.key); }
     if (act === 'unsure') return toggleUnsure(b);
     if (act === 'to-card') { ev.preventDefault(); toTab('review'); return goTo(b.dataset.key); }
-    if (act === 'to-work') { ev.preventDefault(); return toWork(b.dataset.id); }
+    if (act === 'peek') return togglePeek(key, b);
+    if (act === 'to-work') { ev.preventDefault(); closeFloat(); return toWork(b.dataset.id); }
     if (act === 'done-toggle') { doneOpen = !doneOpen; return renderWork(); }
     if (act === 'round-close') return closeRound(b.closest('.rdo'), true);
     if (act === 'work-open' || act === 'work-close') {
@@ -4069,6 +4070,20 @@
     const step = typeof x.step === 'string' && x.step.trim() ? ' · ' + mdLine(x.step.trim()) : '';
     return sinceLine('gauge', 'info', PHASE[x.phase], t !== null && Date.now() >= t ? t : null, step);
   };
+  // What it just did: the steps that ended, in a fold under the line on what it does now, the latest first. Real records
+  // only: how long each took where that is kept, else when it began, else neither. Finished work has its summary.
+  const stepsFold = (x, title) => {
+    if (x.status === 'done' || x.status === 'dropped' || !Array.isArray(x.steps)) return '';
+    const list = x.steps.filter(s => s && Object.hasOwn(PHASE, s.phase) && typeof s.step === 'string' && s.step.trim()).reverse(), n = list.length;
+    if (!n) return '';
+    const id = 's:' + x.id;
+    return '<details class="steps" data-id="' + esc(id) + '"' + (openFiles.has(id) ? ' open' : '') + '><summary>' + ic('list-checks') + '<span>' + (n === 1 ? 'Last step' : 'Last ' + n + ' steps') + whose('of ' + title) + '</span>' + ICON.chev + '</summary><ol class="step-l">'
+      + list.map(s => {
+        const m = fig(s.for), t = when(s.at);
+        const took = m > 0 ? spoken(fmtMin(m), minWords(m)) : t !== null && t <= Date.now() ? stamp(t, 'Began ', whenShort, 'st:' + x.id) : '';
+        return '<li><span class="s-x"><span class="s-ph">' + PHASE[s.phase] + '</span> · ' + mdLine(s.step.trim()) + '</span>' + (took ? '<span class="s-t">' + took + '</span>' : '') + '</li>';
+      }).join('') + '</ol></details>';
+  };
   // How far it has got, from the record's real counts only, with what they count: a still bar, done and failed apart,
   // heard as a progress bar with its values. Counts that can't be true (more done than there are) are no counts.
   const progressOf = x => {
@@ -4273,7 +4288,7 @@
     return '<li class="w" id="w-' + h + '" data-id="' + esc(x.id) + '" data-status="' + esc(x.status) + '"' + (reopen ? ' data-open' : '') + '>'
       + (reopen ? head() + '<div class="w-in">' : '<div class="w-top">' + glyph + '<p class="w-title" id="wt-' + h + '">' + heard + esc(x.title) + mark + '</p>' + (upd ? '<span class="w-age">' + stamp(upd, '', whenShort, 'w:' + x.id, 'Updated ') + '</span>' : '') + '</div>')
       + (meta.length ? '<p class="w-meta">' + meta.join('') + '</p>' : '') + spent
-      + nowLine(x) + progBar(x, title)
+      + nowLine(x) + stepsFold(x, title) + progBar(x, title)
       + (chipRow.length ? '<div class="w-chips">' + chipRow.join('') + '</div>' : '')
       + (team.length ? rollUp(team) : '')
       + asksHtml
@@ -4713,7 +4728,100 @@
     return '<a class="btn small to" href="#work" data-act="to-work" data-id="' + esc(x.id) + '">' + gl(STATUS[x.status] ? x.status : 'open') + '<span>' + (x.status === 'waiting' || x.status === 'stuck' ? 'Unblocks ' : 'Part of ')
       + '<b>' + esc(x.title) + '</b>' + (STATUS[x.status] ? ' · ' + esc(STATUS[x.status]) : '') + '</span></a>';
   };
-  const syncLinks = () => DATA.cards.forEach(c => { const el = c.work ? $('#item-' + CSS.escape(c.key) + ' .to-work') : null; if (!el) return; const h = workLink(c); paint(el, h); el.hidden = !h; });
+  // The task looked at without leaving the card: its state, what it does now or how long it has waited, where it stands,
+  // its checks, what is next, and a way to its row. From the live record, so it moves as Work does.
+  const peekRow = (label, html) => '<div class="pk-row"><p class="w-lbl">' + label + '</p><div class="md">' + html + '</div></div>';
+  const peekHtml = x => {
+    const ck = x.checks && typeof x.checks === 'object' && num(x.checks.run) ? x.checks : null, unchecked = !ck && (x.status === 'review' || x.status === 'done');
+    const checks = ck ? checksChip(ck, x.checksStale === true) : unchecked ? chip(gl('unchecked'), 'Not checked', 'warn', 'unchecked') : '';
+    return '<div class="pk-top">' + gl(x.status === 'done' && unchecked ? 'unchecked' : STATUS[x.status] ? x.status : 'open') + '<p class="pk-t">' + esc(x.title) + '</p></div>'
+      + (STATUS[x.status] ? '<p class="pk-st"><span class="st-lbl" data-tone="' + GROUP_TONE[x.status] + '">' + esc(STATUS[x.status]) + '</span></p>' : '')
+      + nowLine(x) + (x.note ? peekRow('Where it stands', points(x.note)) : '') + (checks ? '<div class="w-chips">' + checks + '</div>' : '') + (x.next ? peekRow('Next', md(capital(x.next))) : '')
+      + '<div class="pk-foot"><a class="btn small pk-go" href="#work" data-act="to-work" data-id="' + esc(x.id) + '"><span>Open on Work</span>' + ic('next') + '</a></div>';
+  };
+  // Painted only when its words change: what the reviewer rests on or focuses is not replaced under them.
+  const painted = new WeakMap();
+  const repaint = (el, html) => { if (painted.get(el) === html) return; paint(el, html); painted.set(el, html); };
+  // What was tapped or rested on stays where it is while a panel above it folds away.
+  const holdAt = (el, fn) => { const y = el.getBoundingClientRect().top; fn(); const d = el.getBoundingClientRect().top - y; if (Math.abs(d) > 0.5) scrollBy({ top: d, behavior: 'instant' }); };
+  let peekOpen = '';        // the card whose panel is open in its flow: one at a time
+  const toWorkBox = key => $('#item-' + CSS.escape(key) + ' .to-work');
+  const syncLinks = () => {
+    for (const c of DATA.cards) {
+      const box = c.work ? toWorkBox(c.key) : null; if (!box) continue;
+      const x = workItems().find(w => w.id === c.work);
+      box.hidden = !x;
+      if (!x) { if (peekOpen === c.key) peekOpen = ''; box.textContent = ''; continue; }
+      if (!box.firstChild) box.innerHTML = '<p class="pk-line"><span class="pk-a"></span><button type="button" class="btn ghost icon pk-btn" data-act="peek" aria-controls="pk-' + esc(c.key) + '">' + ICON.chev + '</button></p><div class="peek" id="pk-' + esc(c.key) + '" role="group" hidden></div>';
+      const btn = $('.pk-btn', box), panel = $('.peek', box), about = 'About ' + x.title, open = peekOpen === c.key;
+      repaint($('.pk-a', box), workLink(c));
+      btn.setAttribute('aria-expanded', open); btn.setAttribute('aria-label', about); btn.title = about; panel.setAttribute('aria-label', about);
+      repaint(panel, open ? peekHtml(x) : ''); panel.hidden = !open;
+    }
+    syncFloat();
+  };
+  const syncPeek = () => { if (peekOpen || float) syncLinks(); };
+  const togglePeek = (key, btn) => {
+    closeFloat();
+    holdAt(btn, () => { peekOpen = peekOpen === key ? '' : key; syncLinks(); });
+    if (peekOpen) plays(toWorkBox(key));
+  };
+  // With a mouse, resting on the link shows the same panel over the page. The button is the way for a keyboard or a
+  // finger, so this one is for the eyes and the pointer only.
+  let float = null, floatDue = 0, floatGone = 0, muted = '';
+  const cardLink = t => t.closest?.('.dec-body > .to-work .pk-a > a') || null;
+  const linkKey = a => a.closest('[data-item]').dataset.item;
+  const closeFloat = () => { clearTimeout(floatDue); clearTimeout(floatGone); if (float) { float.box.remove(); float = null; } };
+  // Below the link, or above where there is more room, inside the window and clear of the tabs and Send.
+  const placeFloat = a => {
+    const box = float.box, r = a.getBoundingClientRect(), wide = document.documentElement.clientWidth, w = Math.min(360, wide - 32);
+    box.style.width = w + 'px'; box.style.maxHeight = '';
+    const top = navEl ? Math.max(8, navEl.getBoundingClientRect().bottom + 8) : 8, send = !bar.hidden && $('.inner', bar), low = (send ? send.getBoundingClientRect().top : innerHeight) - 8;
+    const h = box.offsetHeight, under = low - r.bottom - 4, over = r.top - 4 - top, down = h <= under || under >= over, room = Math.max(96, down ? under : over);
+    box.style.maxHeight = room + 'px';
+    box.style.left = Math.max(16, Math.min(r.left, wide - 16 - w)) + scrollX + 'px';
+    box.style.top = (down ? r.bottom + 4 : r.top - 4 - Math.min(h, room)) + scrollY + 'px';
+  };
+  const syncFloat = () => {
+    if (!float) return;
+    const c = itemsById.get(float.key), x = c && workItems().find(w => w.id === c.work), a = $('.pk-a > a', toWorkBox(float.key) || undefined);
+    if (!x || !a || !a.getClientRects().length) return closeFloat();
+    repaint(float.box, peekHtml(x)); $$('a, button', float.box).forEach(e => { e.tabIndex = -1; });
+    placeFloat(a);
+  };
+  const openFloat = key => {
+    closeFloat();
+    const at = toWorkBox(key); if (!at || peekOpen === key || !at.getClientRects().length) return;
+    if (peekOpen) holdAt(at, () => { peekOpen = ''; syncLinks(); });
+    const box = document.createElement('div'); box.className = 'peek peek-float'; box.setAttribute('aria-hidden', 'true'); document.body.appendChild(box);
+    float = { key, box }; syncFloat();
+  };
+  document.addEventListener('pointerover', ev => {
+    if (ev.pointerType !== 'mouse') return;
+    const a = cardLink(ev.target), key = a && linkKey(a);
+    if (float && (float.key === key || float.box.contains(ev.target))) clearTimeout(floatGone);
+    if (!a || a.contains(ev.relatedTarget) || muted === key || float?.key === key) return;
+    clearTimeout(floatDue); floatDue = setTimeout(() => openFloat(key), 300);
+  });
+  // Leaving both closes it, after a moment in which the pointer can cross from one to the other.
+  document.addEventListener('pointerout', ev => {
+    if (ev.pointerType !== 'mouse') return;
+    const a = cardLink(ev.target), from = a || (float?.box.contains(ev.target) ? float.box : null);
+    if (!from || from.contains(ev.relatedTarget)) return;
+    if (a) { clearTimeout(floatDue); muted = ''; }
+    if (float) { clearTimeout(floatGone); floatGone = setTimeout(closeFloat, 200); }
+  });
+  document.addEventListener('pointerdown', ev => { if (!float?.box.contains(ev.target)) closeFloat(); }, true);
+  for (const e of ['hashchange', 'popstate', 'resize']) addEventListener(e, closeFloat);
+  document.addEventListener('keydown', ev => {
+    if (ev.key !== 'Escape' || !$('#viewer').hidden) return;
+    // Kept shut only under a resting pointer: one that was inside the panel has left the link already.
+    if (float) { muted = $('.pk-a > a', toWorkBox(float.key))?.matches(':hover') ? float.key : ''; return closeFloat(); }
+    const box = peekOpen && toWorkBox(peekOpen), at = document.activeElement, inside = !!box && box.contains(at);
+    if (!box || !(inside || !at || at === document.body)) return;
+    const btn = $('.pk-btn', box); holdAt(btn, () => { peekOpen = ''; syncLinks(); });
+    if (inside) btn.focus({ preventScroll: true });
+  });
   // From a card to its row on Work, or from a row to a card on Review: the tab changes as its own tab would (a step Back
   // undoes), then the row or card comes into view with its title focused; a folded row or card opens first, and so does
   // a finished one Work leaves out while older work is folded away, and a helper's folded parent.
@@ -4866,6 +4974,7 @@
     $('#n-review').textContent = open || '';
     const active = items.filter(x => x.status !== 'done' && x.status !== 'dropped').length; $('#n-work').textContent = active || '';
     fillStrip();                                    // after the tabs' counts, which set the room it has
+    safely(syncPeek);                               // an open task follows the answers too
   };
   // The live record (supersteward.py sync puts it in db "progress", document "now"); the copy built into the page until then.
   // When the record was last brought up to date: on the header's line, under the title, on every screen.

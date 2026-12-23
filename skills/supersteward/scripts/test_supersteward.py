@@ -10,6 +10,7 @@ snapshot computed here by a second copy of each rule.
 """
 import contextlib
 import copy
+import datetime as dt
 import hashlib
 import importlib.util
 import io
@@ -3191,6 +3192,167 @@ class Work(Folder):
             p = H.Problems()
             H.load_work(self.dir, p)
             self.assertTrue(p.errors, f'{bad} is refused at build')
+
+    def put(self, **more):
+        # Set fields on the one piece by hand: an older record, or a step that began at a time the test picks.
+        x = self.item(); x.update(more)
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [x]}, f)
+
+    def ago(self, minutes):
+        return (dt.datetime.now().astimezone() - dt.timedelta(minutes=minutes)).isoformat(timespec='seconds')
+
+    def steps(self):
+        return [(s['phase'], s['step']) for s in self.item().get('steps', [])]
+
+    def test_steps_keeps_the_ones_that_ended_newest_last(self):
+        # What an agent just did: each step that ends is kept with its phase, when it began and how long it took.
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'Films', '--phase', 'reading', '--step', 'the list code')[0], 0)
+        self.assertNotIn('steps', self.item(), 'the step under way is not history yet')
+        self.put(stepAt=self.ago(12))
+        began = self.item()['stepAt']
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', 'how a card is added')[0], 0)
+        done = self.item()['steps']
+        self.assertEqual(len(done), 1, done)
+        self.assertEqual((done[0]['phase'], done[0]['step'], done[0]['at']), ('reading', 'the list code', began))
+        self.assertAlmostEqual(done[0]['for'], 12, delta=0.2)
+        self.assertRegex(self.item()['stepAt'], r'T\d\d:\d\d:\d\d', 'kept to the second, so a short step has its length')
+        self.put(stepAt=self.ago(0.5))
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', 'a short one')[0], 0)
+        self.assertAlmostEqual(self.item()['steps'][-1]['for'], 0.5, delta=0.2)
+        self.put(steps=done, step='how a card is added')
+        # The same step said again is the same step: nothing is pushed, and its clock keeps running.
+        began = self.item()['stepAt']
+        self.put(stepAt=self.ago(5))
+        began = self.item()['stepAt']
+        for args in (('--step', 'how a card is added'), ('--phase', 'reading', '--step', 'how a card is added'), ('--note', 'Going well')):
+            self.assertEqual(self.work('update', '--id', 'w1', *args)[0], 0, args)
+        self.assertEqual((self.steps(), self.item()['stepAt']), ([('reading', 'the list code')], began))
+        # A new phase ends the step, and so does taking the step or the phase off.
+        self.assertEqual(self.work('update', '--id', 'w1', '--phase', 'editing', '--step', 'src/list.ts')[0], 0)
+        self.assertEqual(self.steps()[-1], ('reading', 'how a card is added'))
+        self.assertAlmostEqual(self.item()['steps'][-1]['for'], 5, delta=0.5)
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', '')[0], 0)
+        self.assertEqual(self.steps()[-1], ('editing', 'src/list.ts'))
+        self.assertNotIn('stepAt', self.item())
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', 'tests')[0], 0)
+        self.assertEqual(self.work('update', '--id', 'w1', '--phase', '')[0], 0)
+        self.assertEqual(self.steps()[-1], ('editing', 'tests'))
+
+    def test_steps_at_most_six_newest_kept(self):
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'Films', '--phase', 'editing', '--step', 'step 0')[0], 0)
+        for i in range(1, 10):
+            self.assertEqual(self.work('update', '--id', 'w1', '--step', f'step {i}')[0], 0)
+        self.assertEqual([s for _, s in self.steps()], [f'step {i}' for i in range(3, 9)])
+        self.assertEqual(H.STEPS_MAX, 6)
+
+    def test_steps_stay_while_it_waits_and_go_when_it_is_over(self):
+        # Waiting or stuck is when what it just did matters most: kept. Finished or dropped work tells what came of it.
+        for over, more in (('done', ()), ('dropped', ('--reason', 'Too slow'))):
+            self.assertEqual(self.work('add', '--id', over, '--title', 'Films', '--phase', 'editing', '--step', 'one')[0], 0)
+        def x(i):
+            with open(os.path.join(self.dir, 'work.json'), encoding='utf-8') as f:
+                return next(y for y in json.load(f)['items'] if y['id'] == i)
+        for i in ('done', 'dropped'):
+            self.assertEqual(self.work('update', '--id', i, '--step', 'two')[0], 0)
+        self.assertEqual(self.work('update', '--id', 'done', '--status', 'waiting')[0], 0)
+        self.assertEqual([s['step'] for s in x('done')['steps']], ['one', 'two'], 'the step under way ends when it waits')
+        self.assertNotIn('stepAt', x('done'))
+        self.assertEqual(self.work('update', '--id', 'done', '--status', 'stuck')[0], 0)
+        self.assertEqual(len(x('done')['steps']), 2)
+        self.assertEqual(self.work('update', '--id', 'done', '--status', 'done')[0], 0)
+        self.assertNotIn('steps', x('done'))
+        self.assertEqual(self.work('update', '--id', 'dropped', '--status', 'dropped', '--reason', 'Too slow')[0], 0)
+        self.assertNotIn('steps', x('dropped'))
+        self.assertNotIn('stepAt', x('dropped'))
+
+    def test_steps_never_guess_a_time(self):
+        # A step from an older record kept no start: it is history with no time. A start in the future can't be true.
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'Films', '--phase', 'editing', '--step', 'old')[0], 0)
+        x = self.item(); x.pop('stepAt')
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [x]}, f)
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', 'old')[0], 0)
+        self.assertNotIn('stepAt', self.item(), 'saying it again does not make it begin now')
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', 'next')[0], 0)
+        self.assertEqual(self.item()['steps'], [{'phase': 'editing', 'step': 'old'}])
+        self.put(stepAt=(dt.datetime.now().astimezone() + dt.timedelta(hours=2)).isoformat(timespec='seconds'))
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', 'later')[0], 0)
+        self.assertEqual(self.item()['steps'][-1], {'phase': 'editing', 'step': 'next'})
+
+    def test_steps_a_leaking_step_is_refused_before_it_is_written(self):
+        # Only sync used to refuse it, and by then replacing it moved it into the history, which refused every sync after.
+        home, key = '/Us' + 'ers/janedoe/notes.txt', 'sk-ant-' + 'api03-' + 'Ab9' * 12
+        for args in (('add', '--id', 'w1', '--title', 'Films', '--phase', 'reading', '--step', 'reading ' + home),
+                     ('add', '--id', 'w1', '--title', 'Films', '--phase', 'reading', '--step', 'use ' + key)):
+            code, out = self.work(*args)
+            self.assertNotEqual(code, 0, out)
+            self.assertNotIn('janedoe', out)
+            self.assertNotIn(key, out, 'the value itself is never printed')
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'Films', '--phase', 'reading', '--step', 'clean')[0], 0)
+        before = self.item()
+        self.assertNotEqual(self.work('update', '--id', 'w1', '--step', 'reading ' + home)[0], 0)
+        self.assertEqual(self.item(), before, 'nothing changed')
+        # A path the project allows is as fine here as at sync.
+        path = os.path.join(self.dir, 'config.json')
+        with open(path, encoding='utf-8') as f:
+            cfg = json.load(f)
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({**cfg, 'allowPaths': ['/ho' + 'me/node']}, f)
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', 'in /ho' + 'me/node/app')[0], 0)
+
+    def test_steps_a_record_already_holding_a_leak_recovers(self):
+        home = '/Us' + 'ers/janedoe/notes.txt'
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'Films', '--phase', 'reading', '--step', 'clean')[0], 0)
+        for args in (('--step', 'reading my notes'), ('--step', ''), ('--phase', 'editing'), ('--status', 'waiting')):
+            self.put(status='working', phase='reading', step='reading ' + home, steps=[])
+            self.assertEqual(self.work('update', '--id', 'w1', *args)[0], 0, args)
+            self.assertNotIn('janedoe', json.dumps(self.item()), args)
+            self.assertEqual(run('sync', self.dir)[0], 0, args)
+
+    def test_steps_clear_steps_empties_the_history(self):
+        # A value only a --secrets file names can't be told when the step is given: the history can still be taken off.
+        env = os.path.join(self.dir, 'x.env')
+        with open(env, 'w', encoding='utf-8') as f:
+            f.write('DB_PASS=horse-battery-7\n')
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'Films', '--phase', 'editing', '--step', 'try horse-battery-7')[0], 0)
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', 'clean')[0], 0)
+        self.assertNotEqual(run('sync', self.dir, '--secrets', env)[0], 0)
+        code, out = self.work('update', '--id', 'w1', '--clear-steps')
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.item().get('steps'), self.item()['step']), (None, 'clean'), 'the step under way stays')
+        self.assertEqual(run('sync', self.dir, '--secrets', env)[0], 0)
+        # With a new step in the same command, the one it ends goes too.
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', 'next', '--clear-steps')[0], 0)
+        self.assertNotIn('steps', self.item())
+
+    def test_steps_go_into_the_record_and_are_checked(self):
+        self.assertIn('steps', H.WORK_FIELDS)
+        self.assertNotIn('stepAt', H.WORK_FIELDS, 'the page needs only what ended')
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'Films', '--phase', 'editing', '--step', '`src/a.ts`')[0], 0)
+        self.assertEqual(self.work('update', '--id', 'w1', '--step', 'two')[0], 0)
+        rec = self.progress()
+        self.assertEqual(rec['work'][0]['steps'][0]['step'], '`src/a.ts`')
+        # A step in the history is held to the same rules as the step under way: a home folder is never published.
+        self.put(steps=[{'phase': 'editing', 'step': 'read ' + '/Users/' + 'jane/notes.txt'}])
+        code, out = run('sync', self.dir)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('CANNOT SYNC', out)
+        good = {'phase': 'editing', 'step': 'a', 'at': '2026-12-01T10:00:00+00:00', 'for': 3}
+        for bad in ('a', [1], [{'phase': 'dancing', 'step': 'a'}], [{'phase': 'editing', 'step': ''}],
+                    [{'phase': 'editing', 'step': 'a\nb'}], [{'phase': 'editing', 'step': 'x' * (H.STEP_MAX + 1)}],
+                    [{**good, 'at': 'yesterday'}], [{**good, 'for': -1}], [{**good, 'for': True}], [good] * 7):
+            self.put(steps=bad)
+            p = H.Problems(); H.load_work(self.dir, p)
+            self.assertTrue(any('steps' in e for e in p.errors), (bad, p.errors))
+        self.put(steps=[good] * 6)
+        p = H.Problems(); H.load_work(self.dir, p)
+        self.assertFalse(p.errors, p.errors)
+        # A record that isn't a list is never silently replaced.
+        self.put(steps='abc', phase='editing', step='now')
+        code, out = self.work('update', '--id', 'w1', '--step', 'other')
+        self.assertNotEqual(code, 0, out)
+        self.assertEqual(self.item()['steps'], 'abc')
 
     def test_helpers_sit_under_the_piece_that_started_them(self):
         # A helper names the piece that started it (--parent): one that is logged, not itself, one level deep. Anything

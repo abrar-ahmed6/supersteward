@@ -5,6 +5,13 @@
 - **A choice can say what it leads to**, in one line under its name (`means` on an option or a choice). It is part of what you answer, so a change to it opens the card again.
 - **Work that needs you says for how long**: "Waiting on you for 3h 12m", counted from when it began to wait.
 - **The weekly limit is one bar**: what was used before the round, what the round added and what is left, with a tick at 75% and 90%, where the page starts to warn.
+- **The weekly bar says whether the week will last**: at the pace since it began, how much is used when it resets, or the day it runs out.
+- **Where a round's time went**: working, being checked, waiting on you and the rest, as parts of one bar that add up to the round.
+- **How long a task took stands beside its plan** (`--expect`), with what went past it in amber.
+- **Claude marks the words it is unsure of** (`unsure` on a card, at most three): a dashed amber line under them, and a tap opens why, right under the paragraph. It is part of what you answer, so a change to it opens the card again.
+- **What goes reads your answers back**: each one in a plain sentence with your note whole, marks counted, what it replaces, and Change beside it; what is held or not answered yet is named at the end.
+- **Look at a card's task without leaving Review**: a button beside its link shows where it stands, what it is doing or how long it has waited, its checks and next step; with a mouse, resting on the link shows the same.
+- **See what an agent just did**: each task keeps its last six steps, in a fold under what it is doing now, with how long each took where that is known. A step that holds a key or a home folder is refused when it is given, and `work --clear-steps` takes the history off.
 - The focus ring around a card has the page's corner, and the clock that moves the times on is guarded like every other redraw.
 
 ## 0.10.1 (23 Dec 2026)
