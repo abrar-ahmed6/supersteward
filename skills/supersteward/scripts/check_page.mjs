@@ -1578,7 +1578,7 @@ async function check() {
         expect(!short.length && whatLines.length === inMsg.length, at('S10: What will be sent read back all that the message carried for each card (' + whatLines.length + ' cards' + (short.length ? ': ' + JSON.stringify(short) : '') + ')')); }
       // S7, C5: Sent means posted to Comments, at its time; the page never says Claude has the answers.
       const after = await barText(p);
-      expect(await sendOff(p) && WENT.test(after) && !/Claude has your answers|has been sent/.test(await p.evaluate(() => document.body.innerText)), at('S7: after sending, the bar says how many went and how many are left, and never that Claude has the answers (' + after + ')'));
+      expect(!/^Send/.test(await sendLabel(p)) && WENT.test(after) && !/Claude has your answers|has been sent/.test(await p.evaluate(() => document.body.innerText)), at('S7: after sending, the bar says how many went and how many are left, and never that Claude has the answers (' + after + ')'));
       // Long answers: split into parts of at most 4 KiB, the first sent to Claude, the rest as replies in its thread.
       // Enough words across the cards (or inside the one card) to need more than one comment; a C1 control in them.
       const longCards = cards.slice(0, 3), words = Math.ceil(520 / longCards.length);
@@ -3360,7 +3360,7 @@ async function check() {
     if (c2) expect(/^1 answer ready\. 1 decision left for later\./.test(b2), at('the bar names answers and decisions left for later apart (' + b2 + ')'));
     await p.locator(SEND).click({ timeout: 3000 }); await p.waitForTimeout(800);
     const L = await log(p), b3 = await barText(p);
-    expect(L.sent.length === 1 && WENT.test(b3) && await sendOff(p) && !/Claude has your answers/.test(await p.evaluate(() => document.body.innerText)), at('S7: after sending, the bar says how many went and how many are left; nothing says Claude has the answers (' + b3 + ')'));
+    expect(L.sent.length === 1 && WENT.test(b3) && (await sendLabel(p)) === 'Next question' && !/Claude has your answers/.test(await p.evaluate(() => document.body.innerText)), at('S7: after sending, the bar says how many went and how many are left; nothing says Claude has the answers (' + b3 + ')'));
     const sub1 = subOf(L.sent[0]);
     const heard = () => p.evaluate(() => { const s = document.getElementById('barsay'); return s && s.getAttribute('role') === 'status' && !s.closest('[hidden]') ? s.textContent.trim() : null; });
     const h3 = await heard();
@@ -6797,7 +6797,7 @@ async function check() {
     expect(goes.split(KEPT).length === 2 && room === 1, at('What will be sent, where the marks are counted, says it once, on a line of its own (' + JSON.stringify([goes, room]) + ')'));
     await P.evaluate(() => { window.__lostSend = true; }); await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2500); const b0 = await barText(P), l5 = await leave();
     await P.evaluate(() => { window.__lostSend = false; }); await P.click('#baracts [data-act="bar-there"]'); await P.waitForTimeout(1800); const b1 = await barText(P), l6 = await leave();
-    expect(/Couldn’t confirm/.test(b0) && l5 === 'beforeunload|stayed' && /^Sent to/.test(b1) && l6 === '|went', at('a send not known to have arrived still asks, and one that has doesn’t (' + JSON.stringify([b0, l5, b1, l6]) + ')'));
+    expect(/Couldn’t confirm/.test(b0) && l5 === 'beforeunload|stayed' && WENT.test(b1) && l6 === '|went', at('a send not known to have arrived still asks, and one that has doesn’t (' + JSON.stringify([b0, l5, b1, l6]) + ')'));
     // The page's own Reload asks in the page, in the bar's own words, and never through the browser.
     const NEWER = 'Claude has started a newer round. Reload the page to see it.', newer = n => put('progress', 'now', { ...PROGRESS, round: 'r-next', order: [DATA.round.id, 'r-next'], rounds: [], work: [], updated: new Date(Date.now() + n).toISOString(), seq: (PROGRESS.seq || 0) + n });
     const STUCK = ' They can’t be sent from this page now, so take a screenshot first if you need them.';
@@ -7652,7 +7652,7 @@ async function check() {
     const t = ((await B.locator('#toast').textContent()) || '').trim(), r1 = recs().find(r => r.id === sub);
     const C = await open('bare=1'), bC = await barText(C), folds = [];
     for (const c of cs) folds.push(await foldWord(C, c));
-    expect(dropB > 0 && dropStill > 0 && !!r1a && r1a.complete && !!r1 && r1.complete && !r1.drop && !/won’t be sent/.test(t) && /^Sent /.test(bC) && all(folds, f => /^Sent /.test(f)),
+    expect(dropB > 0 && dropStill > 0 && !!r1a && r1a.complete && !!r1 && r1.complete && !r1.drop && !/won’t be sent/.test(t) && WENT.test(bC) && all(folds, f => /^Sent /.test(f)),
       at('C1: Drop pressed on a view from before another tab finished the send drops nothing that went; a new device says both answers were sent (' + JSON.stringify({ stale: dropStill, toast: t, done: r1 && r1.done, drop: r1 && r1.drop, bar: bC, folds }) + ')'));
   });
   // C2: a part Comments took while its record couldn't be saved, then a refresh and a reload before the retry: this

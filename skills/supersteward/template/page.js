@@ -3621,7 +3621,7 @@
   // not: so the page also says how long marks are kept (keptLine), in Mark up once there is one, and in What will be sent.
   // Where Claude has moved on, Send is held (that is when Reload is offered), so nothing says then that they can be sent.
   const movedOn = () => (newerRound ? AGENT + ' has started a newer round' : roundChanged ? AGENT + ' changed this round' : '');
-  const keptLine = () => 'Your marks are kept only until you reload' + (movedOn() ? '.' : ' or send.');
+  const keptLine = () => 'Marks are kept only until you reload' + (movedOn() ? '.' : ' or send.');
   const marksLeft = () => [...drawn].flatMap(([key, m]) => [...m].filter(([, xs]) => xs.length).map(([opt, xs]) => ({ c: itemsById.get(key), opt, n: xs.length })));
   const askLeave = ev => { if (marksLeft().length) { ev.preventDefault(); ev.returnValue = true; } };      // returnValue: older browsers ask by it
   addEventListener('beforeunload', askLeave);
