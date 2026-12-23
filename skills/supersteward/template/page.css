@@ -901,7 +901,15 @@ details.more{margin:8px 0 0}
 .cost{
   --p-read:light-dark(#8390a5,#7f8da3);--p-write:light-dark(#5d4c95,#9553a4);--p-input:light-dark(#844b17,#a35c42);--p-output:light-dark(#af537f,#dd7b9b);
   --p-rest:var(--ink-3);--on-p:light-dark(#fff,#111);
+  /* Light falls from above on everything raised here: a hairline, a light along the top, a soft shadow in the page's navy. */
+  --wc:light-dark(#5d6776,#a9b3c2);--lit:light-dark(rgba(255,255,255,.85),rgba(255,255,255,.09));--cast:light-dark(rgba(23,43,77,.12),rgba(0,0,0,.45));
 }
+/* The three figures' own quiet hues, none of them a part's or a status's. */
+.cost [data-m=prep]{--wc:light-dark(#3a747b,#7fb4b9)}.cost [data-m=list]{--wc:light-dark(#7d6650,#c4a98c)}.cost [data-m=tokens]{--wc:light-dark(#56679a,#9dabd6)}
+.well{display:grid;place-items:center;flex:none;width:24px;height:24px;border-radius:var(--r-chip);color:var(--wc);
+  background:linear-gradient(color-mix(in srgb,var(--wc) 7%,var(--page)),color-mix(in srgb,var(--wc) 17%,var(--page)));
+  box-shadow:inset 0 1px 0 var(--lit),0 0 0 1px color-mix(in srgb,var(--wc) 20%,transparent),0 1px 2px var(--cast)}
+.well .i{width:14px;height:14px;color:inherit}
 .cost [data-p=read]{--hue:var(--p-read);--on-p:#111}.cost [data-p=write]{--hue:var(--p-write);--on-p:#fff}.cost [data-p=input]{--hue:var(--p-input);--on-p:#fff}.cost :is([data-p=output],[data-p=thinking]){--hue:var(--p-output);--on-p:light-dark(#fff,#111)}.cost [data-p=rest]{--hue:var(--p-rest)}
 .sec{margin-top:32px}
 .sec:first-child{margin-top:0}
@@ -911,7 +919,7 @@ details.more{margin:8px 0 0}
 /* The rounds, a section each: closed, their headings line up in columns (name, time, tokens, price, a chevron); open, a
    round's own time and cost sit under its heading, on the heading's edge, and the heading's figures step out: the round
    says them larger, just below. */
-.rdo > summary{display:grid;grid-template-columns:minmax(0,1fr) 88px 136px 88px 16px;column-gap:16px;align-items:start}
+.rdo > summary{position:relative;isolation:isolate;display:grid;grid-template-columns:minmax(0,1fr) 88px 144px 88px 16px;column-gap:16px;align-items:start}
 .rds{margin:0;padding:0;list-style:none}
 .rd + .rd,.cost > details.more .rd{border-top:1px solid var(--line-soft)}
 .rdo[open] > summary > .rd-c{visibility:hidden}
@@ -923,6 +931,11 @@ details.more{margin:8px 0 0}
 .rd-c{color:var(--ink-2);font-size:13px;line-height:22px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .rd-c[data-c=list]{color:var(--ink);font-weight:600}
 .rd-c[data-c=both]{grid-column:span 2}
+.rd-c > .i{width:13px;height:13px;margin-right:6px;color:var(--ink-3);vertical-align:-2px}
+.rd-c > .wbar > span{margin-left:auto}
+/* Pointing at a round: a soft ground under its heading. */
+.rdo > summary::before{content:"";position:absolute;z-index:-1;inset:0 -12px;border-radius:var(--r);background:var(--fill);opacity:0;transition:opacity .15s var(--ease)}
+@media (hover:hover){.rdo > summary:hover::before{opacity:1}}
 .cost > .tot{margin:0 0 8px;color:var(--ink-2)}
 .tot b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 .rd-c .v[data-none]{color:var(--ink-3);font-weight:400}
@@ -933,25 +946,29 @@ details.more{margin:8px 0 0}
 .rd-b > section{margin-top:32px}
 .cost .say{margin:0;color:var(--ink);font-size:14px;line-height:20px;text-wrap:pretty}
 .cost .vs{margin-top:4px;color:var(--ink-2)}
-.cost h3{margin:0;font-size:13px;line-height:20px;font-weight:600}
-.cost .sub-l{margin:2px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;text-wrap:pretty}
+.mv{display:inline-block;margin-right:4px;color:var(--ink-3)}
+.mv .i{vertical-align:0}
+.mv[data-d=less]{transform:rotate(180deg);margin:0 4px 0 0}
+.cost h3{display:flex;align-items:center;gap:8px;margin:0;font-size:13px;line-height:20px;font-weight:600}
+.cost .sub-l{margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;text-wrap:pretty}
 .cost .gaps{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px;text-wrap:pretty}
-.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:16px 0 0;padding:0;list-style:none}
-.tile-c{padding:0 16px;border-left:1px solid var(--line-soft)}
-.tile-c:first-child{padding-left:0;border-left:0}
-.tile-c:last-child{padding-right:0}
-.tc-l{display:flex;align-items:center;gap:6px;margin:0;color:var(--ink-2);font-size:13px;line-height:18px}
-.tc-l .i{width:14px;height:14px;color:var(--ink-3)}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0 0;padding:0;list-style:none}
+.tile-c{padding:12px;border-radius:var(--r-tile);
+  background:linear-gradient(color-mix(in srgb,var(--wc) 3%,var(--page)),color-mix(in srgb,var(--wc) 10%,var(--page)));
+  box-shadow:inset 0 1px 0 var(--lit),0 0 0 1px color-mix(in srgb,var(--wc) 18%,transparent),0 1px 1px var(--cast),0 8px 16px -8px var(--cast)}
+.tc-l{display:flex;align-items:center;gap:8px;margin:0;color:var(--ink-2);font-size:13px;line-height:18px}
 .tc-f{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;min-height:36px;margin:8px 0 0}
 .tc-f .stat-v{font-size:28px;line-height:36px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:normal;text-align:left}
 .tc-f .stat-v i{margin-left:1px;line-height:1;color:var(--ink-2);font-size:18px;font-style:normal;letter-spacing:0}
-.tc-f .stat-v i.c{margin-left:0;color:var(--ink-3);font-size:28px;letter-spacing:-.02em}
+.tc-f .stat-v i.c{margin-left:0;color:var(--ink-2);font-size:28px;letter-spacing:-.02em}
 .tc-f .stat-v[data-none]{font-size:13px;letter-spacing:0}
-.tc-s{margin:4px 0 0;color:var(--ink-3);font-size:13px;line-height:18px;text-wrap:pretty}
+.tc-s{margin:4px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;text-wrap:pretty}
 .tc-s > span{display:block}
 .tc-s .lv{margin-left:0;color:var(--ink)}
-.cols{margin-bottom:5px;fill:var(--line-strong)}
-.cols .now{fill:var(--ink)}
+.cols{margin-bottom:5px;overflow:visible;fill:color-mix(in srgb,var(--wc) 34%,var(--page))}
+.cols .now{fill:var(--wc)}
+.cols line{stroke:var(--ink-2);stroke-width:1;stroke-dasharray:2 2}
+.uk{display:inline-block;width:12px;margin-right:6px;border-top:1px dashed var(--ink-2);vertical-align:4px}
 /* Where it went. Its key comes first: a swatch and a name for each colour the bars draw. */
 .hues{display:flex;flex-wrap:wrap;gap:6px 16px;margin:16px 0 0;padding:0;list-style:none;color:var(--ink-2);font-size:13px;line-height:18px}
 .hues li{display:flex;align-items:center;gap:6px}
@@ -962,10 +979,11 @@ details.more{margin:8px 0 0}
 .flow-c b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 .flow-c .al{color:var(--ink-3);font-weight:400}
 .pbar + .flow-c{margin-top:6px}
-.pbar{display:flex;gap:2px;height:28px;margin-top:6px}
+.pbar{display:flex;gap:2px;height:28px;margin-top:6px;filter:drop-shadow(0 1px 1px var(--cast))}
 .ribs + .pbar{margin-top:0}
-.pbar > span{container-type:inline-size;position:relative;flex:0 0 0;display:flex;align-items:center;overflow:visible;background:var(--hue);color:var(--on-p);transition:background-color .15s var(--ease),color .15s var(--ease)}
+.pbar > span{container-type:inline-size;position:relative;flex:0 0 0;display:flex;align-items:center;overflow:visible;background:linear-gradient(var(--sheen,rgba(255,255,255,.18)),transparent 60%) var(--hue);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(0,0,0,.14);color:var(--on-p);transition:background-color .15s var(--ease),color .15s var(--ease)}
 .pbar > span:first-child{border-radius:var(--r-chip) 0 0 var(--r-chip)}.pbar > span:last-child{border-radius:0 var(--r-chip) var(--r-chip) 0}
+.pbar > :is([data-p=write],[data-p=input]){--sheen:rgba(255,255,255,.07)}.pbar > [data-p=output]{--sheen:light-dark(rgba(255,255,255,.03),rgba(255,255,255,.18))}
 .pbar b{padding-left:8px;font-size:13px;line-height:18px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .pbar em{display:none;font-style:normal;font-weight:500}
 @container (min-width:136px){.pbar em{display:inline}}
@@ -1000,29 +1018,35 @@ details.more{margin:8px 0 0}
 .t-parts tbody th{display:grid;grid-template-columns:10px minmax(0,1fr);column-gap:8px}
 .t-parts .pn{display:flex;flex-wrap:wrap;column-gap:8px}
 .t-parts th small{line-height:20px}
-.sw{width:10px;height:10px;margin-top:5px;border-radius:var(--r-full);background:var(--hue)}
+.sw{width:10px;height:10px;margin-top:5px;border-radius:var(--r-full);background:linear-gradient(rgba(255,255,255,.3),transparent) var(--hue);box-shadow:inset 0 0 0 .5px rgba(0,0,0,.18)}
 .t-parts tr[data-p=thinking]{padding-top:0;border-top:0}
 .t-parts tr[data-p=thinking] th{padding-left:18px}
 .t-parts tr[data-p=thinking] :is(b,td){color:var(--ink-2);font-weight:400}
 .sw[data-p=thinking]{background:repeating-linear-gradient(135deg,var(--hue) 0 2px,transparent 2px 4px)}
 .t-who tr{grid-template-columns:minmax(0,1fr) 40px 52px 52px 80px 72px}
 .wbar{display:block;margin-top:8px}
-.wbar > span{display:flex;gap:1px;height:4px;min-width:4px;overflow:hidden;border-radius:var(--r-full)}
-.wbar i{flex:0 0 0;background:var(--hue)}
+.wbar{height:6px;border-radius:var(--r-full);background:var(--fill-2);box-shadow:inset 0 1px 1px var(--cast)}
+.wbar > span{display:flex;gap:1px;height:6px;min-width:6px;overflow:hidden;border-radius:var(--r-full)}
+.wbar i{flex:0 0 0;background:linear-gradient(rgba(255,255,255,.28),transparent 60%) var(--hue)}
+.t-who tbody th{position:relative;padding-left:32px}
+.t-who th > .well{position:absolute;left:0;top:0}
 .cost > details.more{margin-top:24px}
 .whodid > details.more{margin-top:4px}
 /* What was decided in a round: the decision, then what was chosen; under it on a narrow page. */
 .dl{margin:4px 0 0;padding:0;list-style:none}
-.dl li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:16px;padding:8px 0;border-top:1px solid var(--line-soft);font-size:13px;line-height:20px;overflow-wrap:anywhere}
+.dl li{display:grid;grid-template-columns:24px minmax(0,1fr) minmax(0,1fr);column-gap:8px;align-items:start;padding:8px 0;border-top:1px solid var(--line-soft);font-size:13px;line-height:20px;overflow-wrap:anywhere}
 .decided > .dl > li:first-child{border-top:0}
 .dq{color:var(--ink-2)}
-.da{color:var(--ink);font-weight:600}
+.dl .i{justify-self:center;width:14px;height:20px;color:var(--ink-3)}
+/* An outcome is said, not pressed: a flat chip, never raised like a button. */
+.da{justify-self:end;padding:0 8px;border-radius:var(--r-chip);background:color-mix(in srgb,var(--wc) 11%,var(--page));color:var(--ink);font-weight:600;text-wrap:balance}
 .decided > details.more{margin-top:4px}
 /* What else was read: each its icon, its name and a line under it, its value on the right. */
-.stats{margin:4px 0 0;padding:0;list-style:none}
-.stat{display:grid;grid-template-columns:var(--col) minmax(0,1fr) auto;column-gap:var(--gap);align-items:start;padding:10px 0;border-top:1px solid var(--line-soft)}
+.stats{margin:8px 0 0;padding:0;list-style:none}
+.stat{display:grid;grid-template-columns:24px minmax(0,1fr) auto;column-gap:var(--gap);align-items:start;padding:10px 0;border-top:1px solid var(--line-soft)}
 .stat:first-child{border-top:0}
-.stat > .i{height:20px;color:var(--ink-3)}
+.ring{margin-right:6px;vertical-align:-3px;transform:rotate(-90deg);fill:none;stroke:var(--fill-3);stroke-width:3}
+.ring .on{stroke:var(--wc)}
 .stat-l b{display:block;font-size:13px;line-height:20px;font-weight:600}
 .stat-l small{display:block;color:var(--ink-3);font-size:13px;line-height:18px;text-wrap:pretty}
 .stat-v{color:var(--ink);font-size:13px;line-height:20px;font-weight:600;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -1038,10 +1062,10 @@ details.more{margin:8px 0 0}
   .rd-c:is([data-c=tokens],[data-c=both]){grid-column:2/4}
   .rd-c[data-c=prep] .u{position:static;width:auto;height:auto;clip:auto}
   .rdo[open] > summary > .rd-c:not([data-c=list]){display:none}
-  .dl li{grid-template-columns:minmax(0,1fr)}
-  .tiles{grid-template-columns:minmax(0,1fr)}
-  .tile-c,.tile-c:first-child,.tile-c:last-child{padding:12px 0;border-left:0;border-top:1px solid var(--line-soft)}
-  .tile-c:first-child{padding-top:0;border-top:0}
+  .dl li{grid-template-columns:24px minmax(0,1fr);row-gap:4px}
+  .da{grid-column:2;justify-self:start}
+  .rd-c > .wbar{display:none}
+  .tiles{grid-template-columns:minmax(0,1fr);gap:8px}
   .tc-f{margin-top:2px}
   .pbar b.wide{display:none}
   .t-parts tr{grid-template-columns:minmax(0,1fr) 64px 72px}
@@ -1059,7 +1083,8 @@ details.more{margin:8px 0 0}
 }
 @media (forced-colors:active){
   .pbar > span,.rib,.sw,.wbar i{forced-color-adjust:none}
-  .cols{fill:GrayText}.cols .now{fill:CanvasText}
+  .cols{fill:GrayText}.cols .now{fill:CanvasText}.cols line,.ring .on{stroke:CanvasText}
+  .tile-c,.well,.da,.wbar{border:1px solid CanvasText}
 }
 
 /* ---------- toast: floating, so a soft shadow and a faint inner edge instead of a border. Undo is its whole right end,
@@ -1135,6 +1160,22 @@ details.more{margin:8px 0 0}
     .tile[data-picked] .media:hover{box-shadow:0 0 0 2px var(--page),0 0 0 4px var(--sel),0 6px 16px -8px rgba(0,0,0,.25)}
   }
   @keyframes slide-in{from{opacity:0;transform:translateY(-4px)}}
+  /* A round opening: its figures rise, the columns and bars grow from their base, the ribbons and rings fade in. Once each. */
+  @keyframes rise{from{opacity:0;transform:translateY(6px)}}
+  @keyframes grow-y{from{transform:scaleY(.1)}}
+  @keyframes grow-x{from{transform:scaleX(.1)}}
+  @keyframes ring-in{from{opacity:0;transform:rotate(-180deg)}}
+  .enter .tile-c{animation:rise .28s var(--ease) backwards}
+  .enter .tile-c:nth-child(2){animation-delay:40ms}.enter .tile-c:nth-child(3){animation-delay:80ms}
+  .enter .cols rect{transform-box:fill-box;transform-origin:50% 100%;animation:grow-y .32s var(--ease) .1s backwards}
+  .enter .cols line{animation:pane-in .2s var(--ease) .3s backwards}
+  .enter .pbar > span{animation:rise .28s var(--ease) .12s backwards}
+  .enter .rib{animation:rib-in .3s var(--ease) .24s backwards}
+  @keyframes rib-in{from{opacity:0}}
+  .enter .wbar > span{transform-origin:0 50%;animation:grow-x .32s var(--ease) .16s backwards}
+  .enter .ring{animation:ring-in .32s var(--ease) .16s backwards}
+  .rdo > summary > .chev{transition:transform .16s var(--ease)}
+  @media (hover:hover){.rdo:not([open]) > summary:hover > .chev{transform:translateX(2px)}}
   details.more[open] > .more-body,details.files[open] > .kids{animation:slide-in .18s var(--ease)}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}

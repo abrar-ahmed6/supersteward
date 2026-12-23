@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.5 (23 Dec 2026)
+
+- **Rounds and cost has depth.** The three figures are raised tiles in quiet colours, every heading, row and agent has its icon in a small well, and the bars catch a little light.
+- **More small charts, only from recorded figures**: the usual as a dashed line across the columns, a ring for the prompt cache and the weekly limit, and a small bar under each closed round's price beside the dearest round's.
+- **A round's figures play in once when you open it**, in under a second. Nothing loops, a newer record doesn't play it again, and Reduce Motion turns it off.
+
 ## 0.7.4 (23 Dec 2026)
 
 - **Each round on Work shows what you decided in it**: every decision and your answer, five at a time, never a note's words.

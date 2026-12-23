@@ -541,7 +541,7 @@
       if (d.open === (d.dataset.was === 'open')) return;     // as drawn: not the reviewer's doing
       d.dataset.was = d.open ? 'open' : 'closed'; detailsState.set(d.dataset.id, d.open);
       device.set('supersteward.details.' + tabOf(d.dataset.id), d.open ? 'open' : 'closed');
-    } else if (d.matches?.('details.rdo')) { if (d.open !== (d.dataset.was === 'open')) { d.dataset.was = d.open ? 'open' : 'closed'; detailsState.set(d.dataset.id, d.open); }   // a round: for this visit only
+    } else if (d.matches?.('details.rdo')) { if (d.open !== (d.dataset.was === 'open')) { d.dataset.was = d.open ? 'open' : 'closed'; detailsState.set(d.dataset.id, d.open); if (d.open) playIn(d); }   // a round: for this visit only
     } else if (d.matches?.('details.files[data-id], details.raw[data-id]')) { const s = d.classList.contains('raw') ? openRaw : openFiles; if (d.open) s.add(d.dataset.id); else s.delete(d.dataset.id); }
   }, true);
 
@@ -1049,7 +1049,7 @@
     $$('.tabs a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + view ? 'page' : 'false'));
     document.body.dataset.view = view;
     if (name === 'rounds') pane = 'rounds';
-    if (view === 'work') renderWork();
+    if (view === 'work') { renderWork(); firstRounds(); }
     bar.dataset.away = view === 'review' ? '' : '1'; renderBar();
     placePill(!!was && was !== view); bandEdges();
     // The new tab's content fades in from 8 px toward where the reviewer is going (the tabs' order); the tab left goes
@@ -4086,10 +4086,12 @@
   // says Not recorded, Not yet (a round still going) or why it has none.
   // The last rounds as columns from zero, oldest to newest, the newest in full ink. Only with three rounds or more that have
   // a figure; a round without one leaves its place empty: a mark there would read as 0.
-  const cols = vals => {
+  // The usual, where there is one, is a dashed line across them at its own height.
+  const cols = (vals, usual) => {
     const ys = vals.filter(v => v !== null); if (ys.length < 3) return '';
-    const W = 7, G = 3, H = 32, hi = Math.max(...ys) || 1, none = vals.length - ys.length, w = vals.length * (W + G) - G;
+    const W = 7, G = 3, H = 32, hi = Math.max(...ys, usual || 0) || 1, none = vals.length - ys.length, w = vals.length * (W + G) - G;
     return '<svg class="cols" viewBox="0 0 ' + w + ' ' + H + '" width="' + w + '" height="' + H + '" role="img" aria-label="The last ' + vals.length + ' rounds' + (none ? ', ' + none + ' without a figure' : '') + '">'
+      + (usual > 0 ? '<line x1="0" x2="' + w + '" y1="' + (H - H * usual / hi).toFixed(1) + '" y2="' + (H - H * usual / hi).toFixed(1) + '"/>' : '')
       + vals.map((v, i) => { if (v === null) return ''; const h = Math.max(1.5, H * v / hi); return '<rect' + (i === vals.length - 1 ? ' class="now"' : '') + ' x="' + i * (W + G) + '" y="' + (H - h).toFixed(1) + '" width="' + W + '" height="' + h.toFixed(1) + '" rx="' + Math.min(2, h / 2) + '"/>'; }).join('') + '</svg>';
   };
   const money = v => '$' + v.toFixed(2);
@@ -4172,11 +4174,15 @@
   // makes its own classifier requests, billed as token usage.
   const AUTO = { enabled: ['Enabled', '', 'The server’s checks decide this session’s actions: no classifier requests of its own'],
     disabled: ['Disabled', 'warn', 'The session makes its own classifier requests, billed as token usage'], off: ['Off', '', 'The session isn’t in auto mode'] };
-  const statRow = (key, icon, name, sub, value, tone, none) => '<li class="stat" data-m="' + key + '">' + ic(icon) + '<div class="stat-l"><b>' + esc(name) + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>'
-    + '<span class="stat-v"' + (tone ? ' data-tone="' + tone + '"' : '') + (none ? ' data-none' : '') + '>' + esc(value) + '</span></li>';
+  // An icon in a small raised well: beside a heading, a figure, a row or an agent.
+  const well = n => '<span class="well" aria-hidden="true">' + ic(n) + '</span>';
+  // A share of a whole as a small ring, beside the figure that says it.
+  const ring = q => '<svg class="ring" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><circle class="on" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="' + Math.max(0, Math.min(100, q)).toFixed(1) + ' 100"/></svg>';
+  const statRow = (key, icon, name, sub, value, tone, none, mark) => '<li class="stat" data-m="' + key + '">' + well(icon) + '<div class="stat-l"><b>' + esc(name) + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>'
+    + '<span class="stat-v"' + (tone ? ' data-tone="' + tone + '"' : '') + (none ? ' data-none' : '') + '>' + (mark || '') + esc(value) + '</span></li>';
   // A big figure: its unit and its cents step back, so the number is what is read first.
   const bigFig = v => esc(v).replace(/(\d)([a-zA-Z]+)/g, '$1<i>$2</i>').replace(/(\.\d\d)$/, '<i class="c">$1</i>');
-  const tileOf = (m, name, sub, chart, value, none) => '<li class="tile-c" data-m="' + m.key + '"><p class="tc-l">' + ic(m.icon) + '<span>' + esc(name || m.name) + '</span></p>'
+  const tileOf = (m, name, sub, chart, value, none) => '<li class="tile-c" data-m="' + m.key + '"><p class="tc-l">' + well(m.icon) + '<span>' + esc(name || m.name) + '</span></p>'
     + '<p class="tc-f"><span class="stat-v"' + (none ? ' data-none' : '') + '>' + (none ? esc(value) : bigFig(value)) + '</span>' + chart + '</p>' + (sub ? '<p class="tc-s">' + sub + '</p>' : '') + '</li>';
   // A table whose columns stay aligned at any width: a grid (on a phone, a row's name and its last figure on one line, the
   // other figures under it, each over its name). Its roles are said outright, as a table laid out as a grid loses them.
@@ -4233,7 +4239,7 @@
     const rows = PARTS.map(([k, n, d], i) => ({ attr: ' data-p="' + k + '"', name: name(k, n, d), tokens: T ? fmtTok(T[i]) : null, cost: U ? priceOf(U[i], T ? T[i] : 0) : null }));
     rows.push({ attr: ' data-p="thinking"', name: name('thinking', 'Thinking', tk !== null && fig(th.output) ? pctOf(tk, th.output) + ' of the output' : 'Part of the output'), tokens: tk !== null ? fmtTok(tk) : null, cost: tu !== null ? priceOf(tu, tk) : null });
     if (rest) rows.push({ attr: ' data-p="rest"', name: name('rest', 'Not split', 'Priced before the parts were kept'), tokens: plainV('In the parts above'), cost: money(rest) });
-    return '<section class="where" aria-labelledby="h-where-' + hash(R.id) + '"><h3 id="h-where-' + hash(R.id) + '">Where it went</h3>' + (lead ? '<p class="sub-l">' + lead + '</p>' : '') + key + flow
+    return '<section class="where" aria-labelledby="h-where-' + hash(R.id) + '"><h3 id="h-where-' + hash(R.id) + '">' + well('scan') + 'Where it went</h3>' + (lead ? '<p class="sub-l">' + lead + '</p>' : '') + key + flow
       + tableOf('t-parts', 'Tokens and list price by part', [['name', 'Part'], ['tokens', 'Tokens'], ['cost', 'List price']], rows) + (gaps.length ? '<p class="gaps">' + esc(gaps.join(' · ')) + '</p>' : '') + '</section>';
   };
   // Who did it. Agents go by a neutral label (the record holds no names), each with its models and the effort its calls ran
@@ -4243,14 +4249,14 @@
   const whoHtml = R => {
     const S = R.spent && typeof R.spent === 'object' ? R.spent : null, list = (S && Array.isArray(S.who) ? S.who : []).filter(w => w && typeof w === 'object' && (w.kind === 'main' || w.kind === 'helper'));
     // The live record had no room for this round's agents: their number and calls stay.
-    if (!list.length) return S && fig(S.more) > 0 ? '<section class="whodid"><h3>Who did it</h3><p class="sub-l">' + plural(fig(S.more), 'agent') + (fig(S.calls) !== null ? ' made ' + (num(S.unread) > 0 || num(R.partial) > 0 ? 'at least ' : '') + plural(fig(S.calls), 'call') : '') + '. Only later rounds list each agent.</p></section>' : '';
+    if (!list.length) return S && fig(S.more) > 0 ? '<section class="whodid"><h3>' + well('bot') + 'Who did it</h3><p class="sub-l">' + plural(fig(S.more), 'agent') + (fig(S.calls) !== null ? ' made ' + (num(S.unread) > 0 || num(R.partial) > 0 ? 'at least ' : '') + plural(fig(S.calls), 'call') : '') + '. Only later rounds list each agent.</p></section>' : '';
     const dear = Math.max(...list.map(w => fig(w.usd) || 0)), calls = fig(S.calls), more = fig(S.more) || 0;
     const row = w => {
       const label = w.kind === 'main' ? 'Main session' + (w.n > 1 ? ' ' + w.n : '') : 'Helper ' + (num(w.n) || ''), models = (Array.isArray(w.models) ? w.models : []).filter(m => typeof m === 'string' && m), effs = (Array.isArray(w.efforts) ? w.efforts : []).filter(e => Object.hasOwn(EFF, e)).map(e => EFF[e]);
       const eff = effs.length ? andList(effs.map((e, i) => (i ? e.toLowerCase() : e))) + ' effort' + (num(w.effortUnknown) > 0 ? ' (' + plural(w.effortUnknown, 'call') + ' not recorded)' : '') : 'Effort not recorded';
       const v = partsOf(w.parts), usd = fig(w.usd), min = fig(w.minutes), n = (x, f) => (fig(x) !== null ? f(x) : null);
       const bar = v && usd > 0 && dear > 0 ? '<span class="wbar" aria-hidden="true"><span style="width:' + (usd / dear * 100).toFixed(2) + '%">' + PARTS.map(([k], i) => (v[i] > 0 ? '<i data-p="' + k + '" style="flex-grow:' + (v[i] / sumOf(v) * 1000).toFixed(2) + '"></i>' : '')).join('') + '</span></span>' : '';
-      const o = { name: '<b>' + esc(label) + '</b> <small>' + esc((models.length ? andList(models) : 'Model not recorded') + ' · ' + eff) + '</small>' + bar, calls: n(w.calls, String), input: n(w.input, fmtTok), output: n(w.output, fmtTok),
+      const o = { name: well(w.kind === 'main' ? 'terminal' : 'bot') + '<b>' + esc(label) + '</b> <small>' + esc((models.length ? andList(models) : 'Model not recorded') + ' · ' + eff) + '</small>' + bar, calls: n(w.calls, String), input: n(w.input, fmtTok), output: n(w.output, fmtTok),
         time: min !== null ? fmtMin(min) : w.session === true ? plainV('Whole round') : null, cost: usd === null ? null : priceOf(usd, fig(w.output)) };
       // No transcript read: its calls and tokens are one gap, said once.
       if (o.calls === null && o.input === null && o.output === null) Object.assign(o, { calls: { html: NOREC, span: 3, unit: 'Calls, input and output' }, input: SKIP, output: SKIP });
@@ -4258,7 +4264,7 @@
     };
     const heads = [['name', 'Agent'], ['calls', 'Calls'], ['input', 'Input'], ['output', 'Output'], ['time', 'Time'], ['cost', 'List price']];
     const n = list.length > WHO_SHOWN + 1 ? WHO_SHOWN : list.length, hid = list.slice(n), hidUsd = hid.map(w => fig(w.usd));
-    return '<section class="whodid" aria-labelledby="h-who-' + hash(R.id) + '"><h3 id="h-who-' + hash(R.id) + '">Who did it</h3><p class="sub-l">' + esc(plural(fig(S.agents) || list.length, 'agent') + (calls !== null ? ' made ' + (num(S.unread) > 0 || num(R.partial) > 0 ? 'at least ' : '') + plural(calls, 'call') : '') + '.' + (dear > 0 && list.some(w => partsOf(w.parts)) ? ' Each bar is that agent’s list price, in the same colours.' : '')) + '</p>'
+    return '<section class="whodid" aria-labelledby="h-who-' + hash(R.id) + '"><h3 id="h-who-' + hash(R.id) + '">' + well('bot') + 'Who did it</h3><p class="sub-l">' + esc(plural(fig(S.agents) || list.length, 'agent') + (calls !== null ? ' made ' + (num(S.unread) > 0 || num(R.partial) > 0 ? 'at least ' : '') + plural(calls, 'call') : '') + '.' + (dear > 0 && list.some(w => partsOf(w.parts)) ? ' Each bar is that agent’s list price, in the same colours.' : '')) + '</p>'
       + tableOf('t-who', 'What each agent took', heads, list.slice(0, n).map(row))
       + (hid.length ? details('cost:agents-' + hash(R.id), tableOf('t-who', 'What the other agents took', heads, hid.map(row)), { label: plural(hid.length, 'more agent'), icon: 'bot', hint: hidUsd.every(v => v !== null) ? esc(money(sumOf(hidUsd))) : '' }) : '')
       + (more ? '<p class="gaps">' + (more === 1 ? '1 more agent isn’t' : more + ' more agents aren’t') + ' listed; the figures above count ' + (more === 1 ? 'it' : 'them') + '.</p>' : '') + '</section>';
@@ -4283,17 +4289,18 @@
       else out.same.push([name, out.more.push('')]);
     }
     // Figures about the same are said together, where the first of them stands.
-    const says = out.more.slice(); if (out.same.length) { says[out.same[0][1] - 1] = 'about the same ' + andList(out.same.map(x => x[0])); }
+    // Each opens with its direction, a small mark in the quiet ink: more isn't bad in itself.
+    const says = out.more.map(x => (x ? '<span class="mv"' + (/ less | fewer /.test(x) ? ' data-d="less"' : '') + '>' + ICON.up + '</span>' + esc(x) : '')); if (out.same.length) { says[out.same[0][1] - 1] = esc('about the same ' + andList(out.same.map(x => x[0]))); }
     const list = says.filter(Boolean); if (!list.length) return '';
-    return '<p class="say vs">' + esc((R.current ? 'So far, compared' : 'Compared') + ' with ' + rName(B) + ': ' + andList(list) + '.') + '</p>';
+    return '<p class="say vs">' + esc((R.current ? 'So far, compared' : 'Compared') + ' with ' + rName(B) + ': ') + andList(list) + '.' + '</p>';
   };
   // What the reviewer decided in a round, as Claude read it back: each decision and its outcome, never a note's words.
   const DECIDED_SHOWN = 5;
   const decidedHtml = R => {
     const D = R.decided && typeof R.decided === 'object' ? R.decided : null, list = (D && Array.isArray(D.list) ? D.list : []).filter(x => x && typeof x.title === 'string' && typeof x.outcome === 'string'), more = D ? fig(D.more) || 0 : 0;
     if (!list.length && !more) return '';
-    const id = 'h-dec-' + hash(R.id), n = list.length > DECIDED_SHOWN + 1 ? DECIDED_SHOWN : list.length, ul = xs => (xs.length ? '<ul class="dl">' + xs.map(x => '<li><span class="dq">' + esc(x.title) + '</span><span class="da">' + esc(x.outcome) + '</span></li>').join('') + '</ul>' : '');
-    return '<section class="decided" aria-labelledby="' + id + '"><h3 id="' + id + '">What you decided</h3>' + ul(list.slice(0, n))
+    const id = 'h-dec-' + hash(R.id), n = list.length > DECIDED_SHOWN + 1 ? DECIDED_SHOWN : list.length, ul = xs => (xs.length ? '<ul class="dl">' + xs.map(x => '<li>' + ic('check') + '<span class="dq">' + esc(x.title) + '</span><span class="da">' + esc(x.outcome) + '</span></li>').join('') + '</ul>' : '');
+    return '<section class="decided" aria-labelledby="' + id + '"><h3 id="' + id + '">' + well('list-checks') + 'What you decided</h3>' + ul(list.slice(0, n))
       + (n < list.length ? details('cost:decided-' + hash(R.id), ul(list.slice(n)), { label: plural(list.length - n, 'more decision'), icon: 'inbox' }) : '')
       + (more ? '<p class="gaps">' + (list.length ? plural(more, 'more decision') : plural(more, 'decision')) + (more === 1 ? ' isn’t' : ' aren’t') + ' listed here.</p>' : '') + '</section>';
   };
@@ -4307,17 +4314,18 @@
       // A likely start (sync took it from the last answers) is shown, never weighed against the usual or a budget.
       const weighed = vals.map((x, i) => (m.guess && m.guess(rounds[i]) ? null : x)), guessed = weighed[0] === null && v !== null;
       const usual = m.unmarked && m.key !== 'list' ? 0 : median(weighed.slice(0, era)), lv = m.unmarked || guessed || v === null ? null : level(v, usual, m.budget);
-      const parts = [lvHtml(lv), guessed ? '' : usual && v !== null && !m.budget ? esc('Usual ' + m.fmt(usual)) : m.budget && v !== null ? esc('Budget ' + m.fmt(m.budget)) : '', v !== null ? esc(m.note(R)) : '', m.about && v !== null ? esc(m.about) : '',
+      const line = tile && usual > 0 && !guessed && v !== null && !m.budget && vals.filter(x => x !== null).length >= 3;
+      const parts = [lvHtml(lv), guessed ? '' : usual && v !== null && !m.budget ? (line ? '<i class="uk" aria-hidden="true"></i>' : '') + esc('Usual ' + m.fmt(usual)) : m.budget && v !== null ? esc('Budget ' + m.fmt(m.budget)) : '', v !== null ? esc(m.note(R)) : '', m.about && v !== null ? esc(m.about) : '',
         ...(m.key === 'cache' ? cacheWords(R, now) : []), why ? esc(why[0].toUpperCase() + why.slice(1) + '.') : ''].filter(Boolean);
       const value = v !== null ? m.fmt(v) : wordOf(m, R);
       // Its own comparison first, then what the figure holds, a line each. With cache reads known, the figure is the new tokens.
-      if (tile) { const cmp = lv && parts.length > 1 ? [parts[0] + ' · ' + parts[1], ...parts.slice(2)] : parts; tiles[m.key] = tileOf(m, m.key === 'tokens' && cacheShare(R) !== null ? 'New tokens' : '', cmp.map(x => '<span>' + x + '</span>').join(' '), cols(vals.slice().reverse()), value, v === null); }
-      else rows.push(statRow(m.key, m.icon, m.name, parts.join(' · '), value, '', v === null));
+      if (tile) { const cmp = lv && parts.length > 1 ? [parts[0] + ' · ' + parts[1], ...parts.slice(2)] : parts; tiles[m.key] = tileOf(m, m.key === 'tokens' && cacheShare(R) !== null ? 'New tokens' : '', cmp.map(x => '<span>' + x + '</span>').join(' '), cols(vals.slice().reverse(), line ? usual : 0), value, v === null); }
+      else rows.push(statRow(m.key, m.icon, m.name, parts.join(' · '), value, '', v === null, v !== null && ['cache', 'weekly'].includes(m.key) ? ring(v) : ''));
     }
     const am = R.autoMode && typeof R.autoMode === 'object' ? AUTO[R.autoMode.server] : null, read = am && when(R.autoMode.at);
     if (am) rows.push(statRow('auto', 'shield', 'Auto mode server', esc(am[2]) + (read ? ' · ' + stamp(read, 'Read ', sentWhen(read)) : ''), am[0], am[1]));
     return '<p class="say">' + esc(whatMoved(rounds, M)) + '</p>' + vsBefore(R, rounds[1], M) + '<ul class="tiles">' + TILES.map(k => tiles[k]).join('') + '</ul>' + decidedHtml(R) + where + who
-      + (rows.length ? '<section class="also" aria-labelledby="h-also-' + hash(R.id) + '"><h3 id="h-also-' + hash(R.id) + '">Limits and waiting</h3><ul class="stats">' + rows.join('') + '</ul></section>' : '');
+      + (rows.length ? '<section class="also" aria-labelledby="h-also-' + hash(R.id) + '"><h3 id="h-also-' + hash(R.id) + '">' + well('clock') + 'Limits and waiting</h3><ul class="stats">' + rows.join('') + '</ul></section>' : '');
   };
   const wordOf = (m, r) => (m.why && m.why(r) ? 'No figure' : r.current && !m.done(r) ? 'Not yet' : 'Not recorded');
   // The rounds, in Work's second view: a section each, newest first and open, its time, tokens and price in its heading, so the
@@ -4334,10 +4342,18 @@
     if (!kept.length) return '';
     const all = kept.slice().reverse(), M = roundMeasures(rec.budgets || {}), now = Date.now(), by = k => M.find(m => m.key === k), total = totalOf('rounds', kept.length);
     const COLS = [['prep', 'to prepare'], ['tokens', kept.every(r => fig(r.tokens) === null || cacheShare(r) !== null) ? 'new tokens' : 'tokens'], ['list', 'at list price']];
+    // Under a closed round's price, a small bar: that price beside the dearest round's, in the colours of its parts.
+    const dearest = Math.max(0, ...all.map(r => by('list').f(r) || 0));
+    const mini = r => {
+      const v = by('list').f(r), U = r.spent && typeof r.spent === 'object' ? partsOf(r.spent.usd) : null, rest = U ? fig(r.spent.rest) || 0 : 0; if (!(v > 0) || !(dearest > 0)) return '';
+      const xs = U && sumOf(U) + rest > 0 ? [...PARTS.map(([k], i) => [k, U[i]]), ['rest', rest]] : [['rest', 1]];
+      return '<span class="wbar" aria-hidden="true"><span style="width:' + (v / dearest * 100).toFixed(2) + '%">' + xs.map(([k, x]) => (x > 0 ? '<i data-p="' + k + '" style="flex-grow:' + (x / sumOf(xs.map(y => y[1])) * 1000).toFixed(2) + '"></i>' : '')).join('') + '</span></span>';
+    };
+    const MARK = { prep: 'clock', tokens: 'coins' };
     const row = (r, i) => {
       const id = 'round:' + String(r.id || i), open = detailsState.has(id) ? detailsState.get(id) : i === 0, t = when(r.started), n = fig(r.agentCount);
       const sub = [t ? stamp(t, '', day(t)) : '', n ? plural(n, 'agent') : '', num(r.partial) > 0 ? SHORT : ''].filter(Boolean).join(' · ');
-      const cell = ([k, u]) => { const m = by(k), v = m.f(r); return '<span class="rd-c" data-c="' + k + '"><span class="v"' + (v === null ? ' data-none' : '') + '>' + esc(v !== null ? m.fmt(v) : wordOf(m, r)) + '</span><span class="u"> ' + (v === null && k === 'tokens' ? '' : esc(u)) + '</span></span>'; };
+      const cell = ([k, u]) => { const m = by(k), v = m.f(r); return '<span class="rd-c" data-c="' + k + '">' + (v !== null && MARK[k] ? ic(MARK[k]) : '') + '<span class="v"' + (v === null ? ' data-none' : '') + '>' + esc(v !== null ? m.fmt(v) : wordOf(m, r)) + '</span><span class="u"> ' + (v === null && k === 'tokens' ? '' : esc(u)) + '</span>' + (k === 'list' ? mini(r) : '') + '</span>'; };
       // Neither recorded: said once, across both.
       const bare = !r.current && by('tokens').f(r) === null && by('list').f(r) === null && wordOf(by('tokens'), r) === wordOf(by('list'), r);
       return '<li class="rd" data-r="' + esc(r.id || '') + '"><details class="rdo" data-id="' + esc(id) + '" data-was="' + (open ? 'open' : 'closed') + '"' + (open ? ' open' : '') + '><summary><span class="rd-t" data-c="name"><b class="rd-n">' + esc(rName(r)) + '</b> <small>' + sub + '</small></span>'
@@ -4401,11 +4417,16 @@
     return '<div class="seg" role="tablist" aria-label="Work">' + PANES.map(([k, n]) => '<button type="button" role="tab" id="seg-' + k + '" data-act="pane" data-pane="' + k + '" aria-controls="pane-' + k + '" aria-selected="' + (pane === k) + '" tabindex="' + (pane === k ? 0 : -1) + '">' + n + '</button>').join('') + '</div>'
       + PANES.map(([k]) => '<div class="pane" id="pane-' + k + '" role="tabpanel" aria-labelledby="seg-' + k + '"' + (pane === k ? '' : ' hidden') + '>' + body[k] + '</div>').join('');
   };
+  // A round's figures play in once: when the reviewer opens it, or first shows the rounds. Never when Work redraws.
+  const playIn = d => { if (!d || reduce.matches) return; d.classList.add('enter'); setTimeout(() => d.classList.remove('enter'), 800); };
+  let roundsSeen = false;
+  const firstRounds = () => { if (roundsSeen || pane !== 'rounds' || document.body.dataset.view !== 'work') return; const d = $('.rdo[open]', views.work); if (d) { roundsSeen = true; playIn(d); } };
   const showPane = k => {
     if (!PANES.some(([x]) => x === k)) return;
     const was = pane; pane = k;
     $$('.seg [role=tab]', views.work).forEach(b => { const on = b.dataset.pane === k; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; });
     PANES.forEach(([x]) => { const el = $('#pane-' + x, views.work); if (!el) return; el.hidden = x !== k; el.classList.toggle('fade', x === k && was !== k && !reduce.matches); });
+    firstRounds();
   };
   views.work.addEventListener('keydown', ev => {
     const b = ev.target.closest('.seg [role=tab]'); if (!b || ev.altKey || ev.ctrlKey || ev.metaKey) return;

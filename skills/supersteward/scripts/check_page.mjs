@@ -5314,6 +5314,61 @@ async function check() {
     expect(m.rows.length === 12 && /7 more decisions/.test(m.more) && !m.wide, at('a long list shows five, the rest a tap away, nothing cut (' + JSON.stringify([m.rows.length, m.more, m.wide]) + ')'));
     expect(/3 more decisions aren’t listed/.test(await P.locator('#view-work .rd[data-r="is"] .decided').textContent()), at('and says when the record held more'));
   }, null, { stub: { panes: true } });
+  // Rounds and cost, drawn with depth (the owner, 23 Dec): raised figures, an icon in a small well for every heading, figure and
+  // agent, small charts only from recorded figures, and motion that plays once when a round opens, never when Work redraws.
+  await dbFlow('v-depth', FRESH_SEED, async ({ open, at }) => {
+    const R = PROGRESS.rounds || []; if (R.length < 3) { expect(false, at('the example has three rounds or more')); return; }
+    const P = await open('', { width: 1280, height: 900 }); await P.emulateMedia({ reducedMotion: 'no-preference' });
+    const send = (n, rounds) => P.evaluate(x => window.__write('progress', 'now', x), { ...PROGRESS, updated: new Date(Date.now() + n * 1000).toISOString(), seq: (PROGRESS.seq || 0) + n * 1000, rounds }).then(() => P.waitForTimeout(500));
+    await P.evaluate(() => { location.hash = '#rounds'; }); await P.waitForTimeout(900);
+    for (const cs of ['light', 'dark']) {
+      await P.emulateMedia({ colorScheme: cs }); await P.waitForTimeout(250);
+      const m = await P.evaluate(() => {
+        const cv = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        const px = c => { cv.clearRect(0, 0, 1, 1); cv.fillStyle = c; cv.fillRect(0, 0, 1, 1); const d = cv.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+        const over = (t, u) => u.slice(0, 3).map((v, i) => t[i] * t[3] + v * (1 - t[3]));
+        const lum = c => { const q = c.map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2]; };
+        const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+        const page = px(getComputedStyle(document.body).backgroundColor), o = document.querySelector('.cost .rdo[open]'), weak = [];
+        // Every colour a gradient passes through, laid over the element's own fill and the page.
+        const grounds = el => { const c = getComputedStyle(el), base = over(px(c.backgroundColor), page), stops = c.backgroundImage.match(/(?:rgba?|color|oklch|oklab)\([^()]*\)/g) || []; return stops.length ? stops.map(x => over(px(x), base)) : [base]; };
+        const read = (t, el) => { for (const g of grounds(el)) { const r = ratio(over(px(getComputedStyle(t).color), g), g); if (r < 4.5) weak.push((t.className || t.tagName) + ' ' + t.textContent.slice(0, 16) + ' ' + r.toFixed(2)); } };
+        const tiles = [...o.querySelectorAll('.tile-c')], raised = el => { const c = getComputedStyle(el); return /gradient/.test(c.backgroundImage) && c.boxShadow !== 'none'; };
+        tiles.forEach(t => t.querySelectorAll('.tc-l span, .stat-v, .stat-v i, .tc-s > span').forEach(x => { if (x.textContent.trim()) read(x, t); }));
+        o.querySelectorAll('.pbar > span > b').forEach(b => { if (b.getClientRects().length) read(b, b.parentElement); });
+        o.querySelectorAll('.da').forEach(b => read(b, b));
+        const icons = [...document.querySelectorAll('.cost .well')].map(w => { const g = grounds(w), c = px(getComputedStyle(w.querySelector('svg')).color); return Math.min(...g.map(x => ratio(over(c, x), x))); });
+        const bare = s => [...o.querySelectorAll(s)].filter(x => !x.querySelector('.well svg use')).length;
+        return { weak, tiles: tiles.length, raised: tiles.filter(raised).length, icon: Math.min(...icons), wells: icons.length, bare: [bare('.tile-c'), bare('.rd-b > section > h3'), bare('.stat'), bare('.t-who tbody th')] };
+      });
+      expect(m.tiles === 3 && m.raised === 3 && !m.bare.some(Boolean) && m.wells > 8, at(cs + ': the three figures are raised, and every figure, heading, row and agent has its icon in a well (' + JSON.stringify(m) + ')'));
+      expect(!m.weak.length && m.icon >= 3, at(cs + ': on every step of a gradient words keep 4.5:1 and icons 3:1 (' + JSON.stringify([m.weak.slice(0, 6), m.icon]) + ')'));
+    }
+    // A closed round's bar is its price beside the dearest round's; a round with no price has none.
+    const base = { ...R[0], current: false, decided: null, partial: 0, break: null };
+    await send(2, [{ ...base, id: 'a', listUsd: 5 }, { ...base, id: 'b', listUsd: null, spent: null }, { ...base, id: 'c', listUsd: 20 }, { ...base, id: 'd', listUsd: 10 }, { ...base, id: 'e', listUsd: 8 }]);
+    const w = await P.evaluate(() => Object.fromEntries([...document.querySelectorAll('.cost .rd')].map(r => { const b = r.querySelector('summary .wbar'), f = b && b.firstElementChild; return [r.dataset.r, b ? Math.round(f.getBoundingClientRect().width / b.getBoundingClientRect().width * 100) : null]; })));
+    expect(w.c === 100 && w.d === 50 && w.a === 25 && w.b === null, at('each round’s small bar is as long as its price beside the dearest one’s, and one with no price has none (' + JSON.stringify(w) + ')'));
+    const g = await P.evaluate(() => { const s = document.querySelector('.cost .rdo[open] .stat[data-m=cache]'), r = s && s.querySelector('.ring .on'), l = document.querySelector('.cost .rdo[open] .tile-c[data-m=list]'), y = l.querySelector('.cols line'), now = [...l.querySelectorAll('.cols rect')]; return { ring: r && parseFloat(r.getAttribute('stroke-dasharray')), said: s && parseFloat(s.querySelector('.stat-v').textContent), line: y && +y.getAttribute('y1'), key: !!l.querySelector('.uk') && /Usual/.test(l.querySelector('.uk').parentElement.textContent), n: now.length }; });
+    expect(g.ring !== null && Math.abs(g.ring - g.said) <= 0.5, at('the cache’s ring is filled as far as its figure says (' + JSON.stringify(g) + ')'));
+    expect(g.line !== null && Math.abs(g.line - (32 - 32 * 9 / 20)) < 0.1 && g.key, at('the usual is a line across the columns, at its own height, and named (' + JSON.stringify(g) + ')'));
+    // Motion: once, when the reviewer opens a round; only what is cheap to draw; none when Work redraws, none with Reduce Motion.
+    const opened = id => P.evaluate(async i => {
+      const d = document.querySelector('.cost .rd[data-r="' + i + '"] details.rdo'); if (d.open) d.querySelector('summary').click(); await new Promise(r => setTimeout(r, 60)); d.querySelector('summary').click(); await new Promise(r => setTimeout(r, 60));
+      const a = d.getAnimations({ subtree: true }).filter(x => x.animationName); const props = new Set(a.flatMap(x => x.effect.getKeyframes().flatMap(Object.keys)).filter(k => !['offset', 'easing', 'composite', 'computedOffset'].includes(k)));
+      return { n: a.length, props: [...props].sort(), end: Math.max(0, ...a.map(x => x.effect.getComputedTiming().endTime)), loops: a.some(x => x.effect.getComputedTiming().iterations !== 1) };
+    }, id);
+    const go = await opened('c');
+    expect(go.n > 5 && go.props.every(k => k === 'opacity' || k === 'transform') && go.end <= 700 && !go.loops, at('opening a round plays its figures in once, by moving and fading alone, within 0.7 s (' + JSON.stringify(go) + ')'));
+    await P.waitForTimeout(1000);
+    await P.evaluate(() => { window.__anims = 0; document.querySelector('#view-work').addEventListener('animationstart', () => window.__anims++, true); });
+    await send(4, [{ ...base, id: 'a', listUsd: 6 }, { ...base, id: 'b', listUsd: null, spent: null }, { ...base, id: 'c', listUsd: 20 }, { ...base, id: 'd', listUsd: 10 }, { ...base, id: 'e', listUsd: 8 }]);
+    const again = await P.evaluate(() => [window.__anims, document.querySelectorAll('.cost .rdo[open]').length]);
+    expect(again[0] === 0 && again[1] >= 1, at('a newer record redraws an open round without playing it again (' + again + ')'));
+    await P.emulateMedia({ reducedMotion: 'reduce' }); const still = await opened('d');
+    expect(still.n === 0, at('with Reduce Motion a round opens at once (' + JSON.stringify(still) + ')'));
+    for (const width of [390, 320]) { await P.setViewportSize({ width, height: 844 }); await P.waitForTimeout(150); expect(!(await sideways(P)), at('nothing goes sideways at ' + width + ' px')); }
+  }, null, { stub: { panes: true } });
   // One left and one right edge to a card (the owner, round 13): its text, a lone picture and its caption, Claude's
   // suggestion, the choices, the notes and Use my note all start on the title's words and end at the column's edge.
   await dbFlow('v-edges', FRESH_SEED, async ({ open, at }) => {
