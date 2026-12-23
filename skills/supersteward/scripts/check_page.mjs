@@ -13127,8 +13127,9 @@ async function check() {
             return { key, pics, picks, answers, claude: i('claude'), opts: i('opts'), sz: [fs(cl.querySelector('.suggest')), fs(cl.querySelector('.why'))], pad: [parseFloat(cs.paddingTop), parseFloat(cs.paddingBottom)] };
           }, c.key));
         }
-        const bad = out.filter(o => o.missing || (o.picks && o.claude > o.opts) || !o.answers || o.sz.some(x => x !== 13) || o.pad.some(x => x > 10));
-        expect(!bad.length, at(`Claude suggests sits right above the answers, above the pictures where they are picked, compact, its words 13 px (${out.length} cards` + (bad.length ? '; off: ' + JSON.stringify(bad[0]) : '') + ')'));
+        const read = (await ev(() => innerWidth)) <= 560 ? 15 : 13;      // whole sentences are 15 px on a phone (round 19)
+        const bad = out.filter(o => o.missing || (o.picks && o.claude > o.opts) || !o.answers || o.sz.some(x => x !== read) || o.pad.some(x => x > 10));
+        expect(!bad.length, at(`Claude suggests sits right above the answers, above the pictures where they are picked, compact, its words ${read} px (${out.length} cards` + (bad.length ? '; off: ' + JSON.stringify(bad[0]) : '') + ')'));
         const t = await ev(() => [...document.querySelectorAll('#view-review .dec-body')].filter(vis).map(b => { const h = b.querySelector(':scope > h2.title .tt'), l = b.querySelector(':scope > .line'); return h && l && vis(l) ? [parseFloat(getComputedStyle(h).fontSize), parseFloat(getComputedStyle(l).fontSize)] : null; }).filter(Boolean));
         expect(t.length > 0 && t.every(([h, l]) => l < h), at(`the line under each card’s title is smaller than the title (${t.length} cards: ${[...new Set(t.map(x => x.join('/')))].join(', ')})`));
         const look = sugg.find(c => c.options.some(o => o.type !== 'text'));
@@ -13176,7 +13177,8 @@ async function check() {
           at('above a long list, a switch for each kind with its count, in the word and the colour of its rows (' + JSON.stringify([r.sw, r.chips.length]) + ')'));
         else expect(!r.sw.length && r.chips.length === kinds.length && r.chips.every(c => /^\d+ \S/.test(c.t) && c.bg === c.tint && c.col === c.tone) && r.chips.reduce((n, c) => n + parseInt(c.t), 0) === want.length,
           at('above the rows, a chip for each kind with its count, on its colour’s tint (' + r.chips.map(c => c.t).join(', ') + '; ' + JSON.stringify(r.chips.find(c => c.bg !== c.tint || c.col !== c.tone) || '') + ')'));
-        expect(rs.every(x => x.ts === 14 && x.ds === 13 && x.under), at('the rows are compact: a 14 px topic, 13 px words running to the row’s end (' + JSON.stringify(rs.map(x => [x.ts, x.ds, x.under])) + ')'));
+        const words = (await ev(() => innerWidth)) <= 560 ? 15 : 13;
+        expect(rs.every(x => x.ts === 14 && x.ds === words && x.under), at('the rows are compact: a 14 px topic, ' + words + ' px words running to the row’s end (' + JSON.stringify(rs.map(x => [x.ts, x.ds, x.under])) + ')'));
         expect(!r.buttons && rs.every(x => !x.btn), at('no row carries a button of its own: the card’s note is where to correct what Claude heard (' + r.buttons + ')'));
         await p.locator(sel(heardCard)).scrollIntoViewIfNeeded().catch(() => {}); await shot('heard', sel(heardCard));
       });
