@@ -834,6 +834,89 @@
       + '<div class="tile-note"' + (note ? '' : ' hidden') + '>' + noteBlock(c, o, note) + '</div></div>'
       + '</figure>';
   };
+  // ---------- before and after: two stills of one size, a line across one picture ----------
+  // Offered only where one can lie over the other: exactly two stills of the same pixel size. It picks nothing. The
+  // switch is kept while the page is open, never on the device, and the viewer keeps its own.
+  const pairOf = os => (os && os.length === 2 && os.every(o => o.type === 'image' && num(o.w) > 0 && num(o.h) > 0) && os[0].w === os[1].w && os[0].h === os[1].h ? os : null);
+  const slid = new Map(), viewerSlid = new Map(), lineAt = new Map();     // by pair: the switch on the page, the viewer’s, and how much of the second shows
+  const cutOf = k => (lineAt.has(k) ? lineAt.get(k) : 50);
+  const nameIn = (o, i) => o.label || 'option ' + (i + 1);
+  const bothNames = pair => nameIn(pair[0], 0) + ' and ' + nameIn(pair[1], 1);
+  const pairKey = c => (c.showWork ? 'w:' + c.showWork : c.showRound ? 'r:' + c.showRound : 'c:' + c.key);
+  const pairFor = k => pairOf(((k[0] === 'w' ? showOf(workItems().find(x => x.id === k.slice(2))) : itemsById.get(k.slice(2))) || {}).options);
+  const slideHtml = (k, pair) => {
+    const v = cutOf(k), second = nameIn(pair[1], 1);
+    return '<div class="ba" role="group" data-pair="' + esc(k) + '" data-kind="picture" aria-label="' + esc(bothNames(pair) + ', one over the other') + '" style="--ar:' + (pair[0].w / pair[0].h).toFixed(4) + ';--x:' + (100 - v) + '%">'
+      // Right to left, so each arrow key moves the line the way it points while the value counts how much of the second shows.
+      + '<input type="range" class="ba-range" data-act="ba-range" min="0" max="100" step="1" value="' + v + '" dir="rtl" aria-label="' + esc('How much of ' + second + ' shows') + '" aria-valuetext="' + v + '%">'
+      + pair.map((o, i) => '<img class="ba-' + 'ab'[i] + '" loading="lazy" decoding="async" draggable="false" src="' + esc(o.src) + '" alt="' + esc(o.label) + '">').join('')
+      + '<span class="ba-line" aria-hidden="true"><span class="ba-grip">' + ic('prev') + ic('chev') + '</span></span>'
+      + pair.map((o, i) => '<span class="ba-name ' + 'ab'[i] + '" aria-hidden="true">' + esc(nameIn(o, i)) + '</span>').join('')
+      + '</div>';
+  };
+  // Side by side comes first. On the slider a drag moves the line, so the picture itself no longer opens full screen:
+  // a button beside the switch does.
+  const fullBtn = pair => '<button type="button" class="btn ghost small" data-act="ba-full" aria-haspopup="dialog">' + ic('scan') + '<span>Full screen<span class="vh">: ' + esc(bothNames(pair)) + '</span></span></button>';
+  const baSwitch = (k, pair) => {
+    const on = !!slid.get(k);
+    return '<div class="ba-sw" data-pair="' + esc(k) + '"><span class="seg" role="group" aria-label="' + esc('Compare ' + bothNames(pair)) + '">'
+      + [['', 'Side by side'], ['1', 'Slider']].map(([v, w]) => '<button type="button" data-act="ba-view" data-on="' + v + '" aria-pressed="' + (!!v === on) + '">' + w + '</button>').join('') + '</span>'
+      + (on ? fullBtn(pair) : '') + '</div>' + (on ? slideHtml(k, pair) : '');
+  };
+  // A name fades once the line covers its side. Measured, as a name is as long as its label.
+  const fitNames = box => {
+    const W = box.clientWidth; if (!W) return;
+    const x = W * (1 - cutOf(box.dataset.pair) / 100), [a, b] = $$('.ba-name', box);
+    a.classList.toggle('gone', x < a.offsetLeft + a.offsetWidth); b.classList.toggle('gone', x > b.offsetLeft);
+  };
+  const baFit = typeof ResizeObserver === 'function' ? new ResizeObserver(es => es.forEach(e => (e.target.isConnected ? fitNames(e.target) : baFit.unobserve(e.target)))) : null;
+  const watchBa = root => { if (baFit) $$('.ba', root).forEach(b => baFit.observe(b)); };
+  // Every slider of one pair stands at the same place, on the page and full screen.
+  const setCut = (k, value) => {
+    const v = Math.min(100, Math.max(0, Math.round(value))); lineAt.set(k, v);
+    $$('.ba[data-pair="' + CSS.escape(k) + '"]').forEach(box => {
+      const r = $('.ba-range', box); box.style.setProperty('--x', (100 - v) + '%');
+      if (+r.value !== v) r.value = v;
+      r.setAttribute('aria-valuetext', v + '%'); fitNames(box);
+    });
+  };
+  const cutAt = (box, clientX) => { const r = box.getBoundingClientRect(); if (r.width) setCut(box.dataset.pair, (1 - (clientX - r.left) / r.width) * 100); };
+  document.addEventListener('input', ev => { if (ev.target.matches?.('.ba-range')) setCut(ev.target.closest('.ba').dataset.pair, +ev.target.value); });
+  // On the page, a mouse moves the line from where it goes down; a finger or pen once it has moved sideways, or with a
+  // tap, so a swipe up or down stays a scroll (touch-action in page.css). Full screen, the viewer's stage does this.
+  let baDrag = null;
+  document.addEventListener('pointerdown', ev => {
+    const box = ev.target.closest?.('.view .ba'); if (!box || ev.button > 0 || ev.target.closest('button')) return;
+    baDrag = { box, id: ev.pointerId, x: ev.clientX, y: ev.clientY, on: false };
+    if (ev.pointerType !== 'mouse') return;
+    ev.preventDefault(); baDrag.on = true; box.setPointerCapture(ev.pointerId); cutAt(box, ev.clientX);
+    $('.ba-range', box).focus({ preventScroll: true });
+  });
+  document.addEventListener('pointermove', ev => {
+    const d = baDrag; if (!d || ev.pointerId !== d.id) return;
+    if (!d.on) { const dx = Math.abs(ev.clientX - d.x); if (dx < 6 || dx <= Math.abs(ev.clientY - d.y)) return; d.on = true; }
+    cutAt(d.box, ev.clientX);
+  });
+  for (const e of ['pointerup', 'pointercancel']) document.addEventListener(e, ev => {
+    const d = baDrag; if (!d || ev.pointerId !== d.id) return; baDrag = null;
+    if (!d.on && ev.type === 'pointerup' && Math.hypot(ev.clientX - d.x, ev.clientY - d.y) < 10) cutAt(d.box, ev.clientX);
+  });
+  // Turned on or off in place: nothing else is drawn again, and the switch keeps its place under the reader.
+  const setView = (sw, on) => {
+    const k = sw.dataset.pair, pair = pairFor(k); if (!pair) return;
+    const top = sw.getBoundingClientRect().top, root = document.documentElement;
+    slid.set(k, on); root.dataset.still = '';
+    $$('[data-act="ba-view"]', sw).forEach(b => b.setAttribute('aria-pressed', (b.dataset.on === '1') === on));
+    const full = $('[data-act="ba-full"]', sw); if (on && !full) sw.insertAdjacentHTML('beforeend', fullBtn(pair)); else if (!on && full) full.remove();
+    const next = sw.nextElementSibling;
+    if (on && !next.matches('.ba')) { sw.insertAdjacentHTML('afterend', slideHtml(k, pair)); watchBa(sw.parentElement); }
+    else if (!on && next.matches('.ba')) next.remove();
+    // Side by side is the card's own tiles, keeping their captions and buttons under the slider, or Work's two pictures.
+    const side = $(':scope > :is(.opts, .w-show)', sw.parentElement);
+    if (side.matches('.w-show')) side.hidden = on; else side.toggleAttribute('data-slider', on);
+    const d = sw.getBoundingClientRect().top - top; if (Math.abs(d) > 0.5) scrollBy({ top: d, behavior: 'instant' });
+    requestAnimationFrame(() => delete root.dataset.still);
+  };
   // After the options: None of these and Decide later, two more rows of the same kind, each glyph in a key tile where a
   // letter goes. They say only their names; what each does is said on hover and to a screen reader (the owner, 17 Dec:
   // less text, one size and spacing for every row). Pressed, each lights as a picked option does. Each comes with Undo.
@@ -975,6 +1058,7 @@
       // What Claude does once it is answered (approved, on a verdict card): said before the reviewer answers. Plain words.
       c.action ? '<span class="meta-i" data-action>' + ic('next') + '<span>' + (c.approval ? 'Once approved: ' : 'Once you answer: ') + esc(c.action) + '</span></span>' : ''].filter(Boolean);
     const tilesPick = picksOnTiles(c), metaHtml = meta.length ? '<p class="claude-meta">' + meta.join('') + '</p>' : '';
+    const pair = pairOf(c.options), sliding = !!pair && !!slid.get(pairKey(c));
     const wordRows = c.options.length > 0 && c.options.every(o => o.type === 'text');
     const claudeHtml = c.pick && c.why ? '<div class="claude"><p class="suggest">' + SAYS + '<span>' + esc(AGENT) + ' suggests <b>' + esc(pickLabel || c.pick) + '</b></span></p><div class="why md">' + md(sentence(c.why)) + '</div></div>'
       : c.noPick ? '<div class="claude"><p class="suggest">' + SAYS + '<span><b>No suggestion</b> from ' + esc(AGENT) + '</span></p><div class="why">' + esc(sentence(c.noPick)) + '</div></div>' : '';
@@ -1005,7 +1089,8 @@
       // Claude's suggestion, a quiet box never picked for the reviewer, sits right before the rows they pick from: after
       // any pictures or films and their Add a note (the owner, round 4), before wordings, which are those rows.
       + (wordRows ? claudeHtml : '')
-      + (c.options.length ? '<div class="opts' + (wordRows ? ' text' : '') + '"' + (tilesPick ? groupAttrs(c) : '') + '>' + (tilesPick ? howMany(c) : '') + c.options.map(o => tile(c, o)).join('') + '</div>' : '')
+      + (pair ? baSwitch(pairKey(c), pair) : '')
+      + (c.options.length ? '<div class="opts' + (wordRows ? ' text' : '') + '"' + (sliding ? ' data-slider' : '') + (tilesPick ? groupAttrs(c) : '') + '>' + (tilesPick ? howMany(c) : '') + c.options.map(o => tile(c, o)).join('') + '</div>' : '')
       + (wordRows ? '' : claudeHtml)
       + (c.choices.length ? '<div class="choices"' + (c.mode === 'none' ? '' : groupAttrs(c)) + '>' + (c.mode === 'none' ? '' : howMany(c)) + c.choices.map((x, i) => choiceBtn(c, x, s.picks.includes(x.id), i)).join('') + '</div>' : '')
       // None of these and Decide later, and under them what was chosen, when it goes, and Undo while the card is open.
@@ -1025,7 +1110,7 @@
     + '<div id="clear-confirm" class="clear-confirm" role="group" aria-labelledby="clear-q" aria-describedby="clear-why" hidden><p id="clear-q"></p><div class="row"><button type="button" class="btn danger" data-act="clear-yes">Clear them</button><button type="button" class="btn ghost" data-act="clear-no">Keep them</button></div></div></div>';
   // The whole round as text to paste into any chat (copyHandoff): offered under the decisions, whatever the page can
   // save or send. Copying sends nothing; where the clipboard is refused, the text shows here, selected.
-  const handoff = () => '<div class="handoff"><button type="button" class="btn act" data-act="copy-handoff" aria-describedby="handoff-why" title="Your answers, the evidence, branches and checks as text for any chat. Nothing is sent.">' + ic('copy') + '<span class="act-t">Copy hand-off</span></button><span id="handoff-why" class="vh">Your answers, the evidence, branches and checks as text for any chat. Nothing is sent.</span>'
+  const handoff = () => '<div class="handoff"><button type="button" class="btn act" data-act="copy-handoff" aria-describedby="handoff-why" title="Your answers, the evidence, branches and checks as text for any chat. Nothing is sent.">' + copyFace('Copy hand-off', 'copy', 'act-t') + '</button><span id="handoff-why" class="vh">Your answers, the evidence, branches and checks as text for any chat. Nothing is sent.</span>'
     + '<textarea class="copybox" readonly hidden aria-label="Hand-off"></textarea></div>';
   const renderItems = () => {
     unwatchSeen(views.review);
@@ -1036,6 +1121,7 @@
     $$('#view-review .new').forEach(m => { m.hidden = true; });       // shown once the saved answers say the card has none
     watchSeen(views.review);
     growAll($$('#view-review .note textarea'));
+    watchBa(views.review);
     syncAllTools();
     watchVideos(); renderBar(); renderSummary(); syncLinks();
   };
@@ -1713,7 +1799,13 @@
       return;
     }
     if ((act === 'open' || act === 'open-work') && b.hasAttribute('data-failed')) return retryMedia(b);
-    if (act === 'media-retry') return retryMedia(b.closest('.frame'));
+    if (act === 'media-retry') return retryMedia(b.closest('.ba, .frame'));
+    if (act === 'ba-view') return setView(b.closest('.ba-sw'), b.dataset.on === '1');
+    if (act === 'ba-full') {
+      const k = b.closest('.ba-sw').dataset.pair;
+      if (k[0] === 'c') return openViewer(k.slice(2), pairFor(k)[0].id, b, undefined, true);
+      const v = showOf(workItems().find(x => x.id === k.slice(2))); return openViewer('', v.options[0].id, b, v, true);
+    }
     if (act === 'open-decided') {
       const R = (progressRec.rounds || []).find(q => q && q.id === b.dataset.round), x = R && R.decided && (R.decided.list || []).find(q => q && q.id === b.dataset.card), v = x && shownOf(R, x).view;
       return v ? openViewer('', b.dataset.opt, b, v) : undefined;
@@ -3466,8 +3558,11 @@
   const playBtn = $('#lb-play'), scrub = $('#lb-scrub'), timeEl = $('.lb-vid .t', lb);
   const markBtn = $('#lb-mark'), unmarkBtn = $('#lb-unmark'), lbHint = $('.lb-hint', lb), hintHtml = lbHint.innerHTML;
   let marking = false, pen = null;     // Mark up pressed; the mark being drawn ({ id: its pointer, x: its points })
+  const lbCmp = $('.lb-cmp', lb);      // one at a time, or the slider, for two stills of one size
+  // With both pictures up nothing is offered that would have to guess which one is meant.
+  const baHint = () => 'Drag sideways to compare' + (cur.c.showWork || cur.c.showRound ? '' : '. Pick and mark up one at a time') + '<span class="keys"> · ← → move the line · Esc closes</span>';
   let cur = null, opener = null, z = { s: 1, x: 0, y: 0 }, mediaEl = null, raf = 0, held = null;
-  const apply = () => { frame.style.transform = 'translate(' + z.x + 'px,' + z.y + 'px) scale(' + z.s + ')'; stage.classList.toggle('zoomed', z.s > 1.01); };
+  const apply = () => { frame.style.transform = 'translate(' + z.x + 'px,' + z.y + 'px) scale(' + z.s + ')'; frame.style.setProperty('--z', z.s); stage.classList.toggle('zoomed', z.s > 1.01); };
   const clampPan = () => {
     if (!mediaEl) return;
     const r = stage.getBoundingClientRect(), w = mediaEl.offsetWidth * z.s, h = mediaEl.offsetHeight * z.s;
@@ -3491,7 +3586,7 @@
   const syncViewer = () => {
     if (!cur) return;
     const c = cur.c;
-    if (c.showWork || c.showRound) { lbPick.hidden = lbNote.hidden = true; syncMarking(); return; }       // before and after: there to look at
+    if (c.showWork || c.showRound || cur.slid) { lbPick.hidden = lbNote.hidden = true; syncMarking(); return; }       // before and after, or both pictures at once: there to look at
     const s = get(cur.id), on = s.picks.includes(cur.opt);
     lbPick.hidden = viewOnly || !canWrite || behind.has(c.key) || c.mode === 'none' || c.choices.length > 0; lbNote.hidden = viewOnly || !canWrite || behind.has(c.key);
     lbPick.setAttribute('aria-pressed', on); lbPick.innerHTML = gl(pickMark(c, on)) + (on ? 'Picked' : 'Pick this');
@@ -3514,7 +3609,7 @@
     const ok = canMark(), had = document.activeElement; if (!ok) { marking = false; pen = null; }
     markBtn.hidden = !ok; markBtn.setAttribute('aria-pressed', marking); stage.classList.toggle('marking', marking);
     unmarkBtn.hidden = !ok || !marksOn(cur.c.key, cur.opt).length;
-    lbHint.innerHTML = marking ? markHint() : hintHtml;
+    lbHint.innerHTML = marking ? markHint() : cur.slid ? baHint() : hintHtml;
     // A button that goes while it has focus (stepping to a film, or to a still without marks) hands it on in the viewer.
     if ((had === markBtn || had === unmarkBtn) && had.hidden) (!markBtn.hidden ? markBtn : [lbNote, lbPick, playBtn].find(b => !b.hidden && b.getClientRects().length) || $('#lb-close')).focus();
   };
@@ -3560,17 +3655,22 @@
   const media = c => c.options.filter(o => o.type !== 'text');
   const show = () => {
     const c = cur.c, list = media(c), i = list.findIndex(o => o.id === cur.opt), o = list[i];
+    const two = pairOf(list), both = cur.slid ? two : null;
+    lbCmp.hidden = !two; $$('[data-ba]', lbCmp).forEach(b => b.setAttribute('aria-pressed', (b.dataset.ba === '1') === !!both));
     z = { s: 1, x: 0, y: 0 }; apply();
-    frame.innerHTML = o.type === 'video'
+    frame.innerHTML = both ? slideHtml(pairKey(c), both) : o.type === 'video'
       ? '<video src="' + esc(o.src) + '" poster="' + esc(o.poster) + '" playsinline muted loop></video>'
       : '<img src="' + esc(o.src) + '" alt="' + esc(o.label) + '" draggable="false">';
     mediaEl = frame.firstElementChild; held = null;
-    mediaClear(frame); frame.removeAttribute('data-ready'); frame.dataset.kind = o.type === 'video' ? 'film' : 'picture'; frame.dataset.what = o.label || '';
-    lbTitle.textContent = (o.label || c.title);
+    mediaClear(frame); frame.removeAttribute('data-ready'); frame.dataset.kind = o.type === 'video' ? 'film' : 'picture'; frame.dataset.what = both ? '' : o.label || '';
+    if (both) watchBa(frame);
+    lbTitle.textContent = both ? bothNames(both) : (o.label || c.title);
     // What was decided, said on the picture it was about: the one picked, or the answer given to all of them.
-    const said = !c.showRound ? '' : c.picks.includes(o.id) ? ' · You picked this' : list.some(q => c.picks.includes(q.id)) ? ' · Not picked' : ' · You said: ' + c.said;
-    lbCount.textContent = c.title + (list.length > 1 ? ' · ' + (i + 1) + ' of ' + list.length : '') + said;
-    $('.lb-nav.prev', lb).hidden = $('.lb-nav.next', lb).hidden = list.length < 2;
+    const picked = both && list.find(q => (c.picks || []).includes(q.id));
+    const said = !c.showRound ? '' : both ? (picked ? ' · You picked ' + nameIn(picked, list.indexOf(picked)) : ' · You said: ' + c.said)
+      : c.picks.includes(o.id) ? ' · You picked this' : list.some(q => c.picks.includes(q.id)) ? ' · Not picked' : ' · You said: ' + c.said;
+    lbCount.textContent = c.title + (list.length > 1 && !both ? ' · ' + (i + 1) + ' of ' + list.length : '') + said;
+    $('.lb-nav.prev', lb).hidden = $('.lb-nav.next', lb).hidden = list.length < 2 || !!both;
     lbVid.hidden = o.type !== 'video'; $('.lb-rates', lb).hidden = o.type !== 'video';
     cancelAnimationFrame(raf); if (o.type === 'video') raf = requestAnimationFrame(tick);
     $$('#viewer [data-rate]').forEach(b => b.setAttribute('aria-pressed', b.dataset.rate === '1'));
@@ -3609,9 +3709,10 @@
     toastEl.style.setProperty('--d', (ringAt - Date.now()) + 'ms');
   };
   // It opens a card's media by the card's key, or what a piece of work shows (c, from showOf), held as it was when opened.
-  const openViewer = (id, opt, from, c = itemsById.get(id)) => {
+  // Opened from the slider's Full screen, it opens on the slider; else as the viewer was last left for that pair.
+  const openViewer = (id, opt, from, c = itemsById.get(id), slider = false) => {
     if (!c) return;
-    cur = { id, opt, c }; opener = from; marking = false; pen = null;
+    cur = { id, opt, c, slid: !!pairOf(media(c)) && (slider || !!viewerSlid.get(pairKey(c))) }; opener = from; marking = false; pen = null;
     $$('.view video').forEach(v => v.pause());
     outlets(true); lb.hidden = false; requestAnimationFrame(() => lb.classList.add('on'));
     document.documentElement.style.overflow = 'hidden';
@@ -3620,7 +3721,8 @@
   const closeViewer = () => {
     if (!cur) return;
     // A Work row may have been drawn again meanwhile: focus goes to the picture last shown, found afresh.
-    if (cur.c.showWork) opener = $('#view-work .w[data-id="' + CSS.escape(cur.c.showWork) + '"] [data-act="open-work"][data-opt="' + cur.opt + '"]') || opener;
+    const row = cur.c.showWork && '#view-work .w[data-id="' + CSS.escape(cur.c.showWork) + '"] ';     // on the slider its pictures are away: Full screen stands for them
+    if (row) opener = $(row + '[data-act="ba-full"]') || $(row + '[data-act="open-work"][data-opt="' + cur.opt + '"]') || opener;
     if (cur.c.showRound && !opener?.isConnected) opener = $$('#view-work [data-act="open-decided"]').find(b => b.dataset.round + '/' + b.dataset.card === cur.c.showRound) || opener;
     cancelAnimationFrame(raf); lb.classList.remove('on'); lb.hidden = true; frame.innerHTML = ''; mediaEl = null; cur = null; marking = false; pen = null; stage.classList.remove('marking'); outlets(false);
     document.documentElement.style.overflow = '';
@@ -3636,6 +3738,9 @@
     if (lbFocus && lb.contains(lbFocus) && !toastEl.contains(lbFocus)) lbFocus.focus();
     if (!lb.contains(document.activeElement)) $('#lb-close').focus();
   });
+  $$('[data-ba]', lbCmp).forEach(b => b.addEventListener('click', () => {
+    if (!cur) return; cur.slid = b.dataset.ba === '1'; viewerSlid.set(pairKey(cur.c), cur.slid); show();
+  }));
   $('.lb-nav.prev', lb).addEventListener('click', () => step(-1));
   $('.lb-nav.next', lb).addEventListener('click', () => step(1));
   lbPick.addEventListener('click', () => cur && pick(cur.id, cur.opt));
@@ -3673,6 +3778,10 @@
     if (!cur) return;
     const k = ev.key;
     if ((k === 'ArrowLeft' || k === 'ArrowRight') && ev.target === scrub) return;   // the scrubber seeks with its own arrows
+    if (cur.slid && (k === 'ArrowLeft' || k === 'ArrowRight')) {     // both are up: nothing to step to, the arrows move the line
+      if (!ev.target.matches('.ba-range')) { ev.preventDefault(); setCut(pairKey(cur.c), cutOf(pairKey(cur.c)) + (k === 'ArrowLeft' ? 1 : -1)); }
+      return;
+    }
     if (k === 'Escape') { ev.preventDefault(); closeViewer(); }
     else if (k === 'ArrowLeft') { ev.preventDefault(); step(-1); }
     else if (k === 'ArrowRight') { ev.preventDefault(); step(1); }
@@ -3694,14 +3803,25 @@
   // Two fingers zoom about the point between them and carry the picture as they move: the spot under the fingers at
   // the start stays under them (worked out from where the pinch began, so nothing drifts). Lifting one finger, the
   // other carries on moving the zoomed picture.
-  const ptrs = new Map(); let pinch = null, drag = null, swipe = null, lastTap = null;
+  const ptrs = new Map(); let pinch = null, drag = null, swipe = null, slide = null, lastTap = null;
+  // A finger's two quick taps in one place zoom there, and back.
+  const tapped = ev => {
+    const now = performance.now();
+    if (lastTap && now - lastTap.t < 320 && Math.hypot(ev.clientX - lastTap.x, ev.clientY - lastTap.y) < 30) { zoomAt(z.s > 1.01 ? 1 : 2.5, ev.clientX, ev.clientY); lastTap = null; }
+    else lastTap = { t: now, x: ev.clientX, y: ev.clientY };
+  };
   const mid = (a, b) => { const r = stage.getBoundingClientRect(); return { x: (a.x + b.x) / 2 - (r.left + r.width / 2), y: (a.y + b.y) / 2 - (r.top + r.height / 2) }; };
   stage.addEventListener('pointerdown', ev => {
     lastType = ev.pointerType;
     if (ev.target.closest('button')) return;      // the arrows and Try again keep their own press (capture would take it)
     stage.setPointerCapture(ev.pointerId); ptrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     // A second finger while marking zooms instead: the mark it interrupted is not kept.
-    if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: z.s, x: z.x, y: z.y, m: mid(a, b) }; drag = swipe = null; if (pen) { pen = null; renderMarks(); } }
+    if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: z.s, x: z.x, y: z.y, m: mid(a, b) }; drag = swipe = slide = null; if (pen) { pen = null; renderMarks(); } }
+    // On the slider a drag moves the line; zoomed in, a drag pans and the line is moved by its handle.
+    else if (cur.slid && ptrs.size === 1 && (z.s <= 1.01 || ev.target.closest('.ba-line'))) {
+      slide = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, on: ev.pointerType === 'mouse' };
+      if (slide.on) { ev.preventDefault(); cutAt(mediaEl, ev.clientX); $('.ba-range', frame).focus({ preventScroll: true }); }
+    }
     else if (marking && ptrs.size === 1) {
       const at = markAt(ev, true);
       if (at && marksOn(cur.c.key, cur.opt).length >= MARK_STROKES) say('This picture has all the marks it takes (' + MARK_STROKES + '). Undo mark to draw another.');
@@ -3721,6 +3841,7 @@
       const at = markAt(ev, false), n = pen.x.length;
       if (at && (Math.abs(at[0] - pen.x[n - 2]) >= 4 || Math.abs(at[1] - pen.x[n - 1]) >= 4)) { pen.x.push(...at); const g = $('svg.marks [data-stroke]:last-child', frame); if (g) $$('polyline', g).forEach(l => l.setAttribute('points', markPts(pen.x))); }
     }
+    else if (slide && slide.id === ev.pointerId) { if (!slide.on && Math.abs(ev.clientX - slide.x) < 6) return; slide.on = true; cutAt(mediaEl, ev.clientX); }
     else if (drag) { z.x = ev.clientX - drag.x; z.y = ev.clientY - drag.y; clampPan(); apply(); }
   });
   const up = ev => {
@@ -3729,11 +3850,11 @@
     if (swipe && ptrs.size === 0) {
       const dx = ev.clientX - swipe.x, dy = ev.clientY - swipe.y, dt = performance.now() - swipe.t;
       if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5 && dt < 600) step(dx < 0 ? 1 : -1);
-      else if (ev.pointerType === 'touch' && Math.hypot(dx, dy) < 10 && dt < 250) {
-        const now = performance.now();
-        if (lastTap && now - lastTap.t < 320 && Math.hypot(ev.clientX - lastTap.x, ev.clientY - lastTap.y) < 30) { zoomAt(z.s > 1.01 ? 1 : 2.5, ev.clientX, ev.clientY); lastTap = null; }
-        else lastTap = { t: now, x: ev.clientX, y: ev.clientY };
-      }
+      else if (ev.pointerType === 'touch' && Math.hypot(dx, dy) < 10 && dt < 250) tapped(ev);
+    }
+    if (slide && slide.id === ev.pointerId) {
+      if (!slide.on && ev.type === 'pointerup' && Math.hypot(ev.clientX - slide.x, ev.clientY - slide.y) < 10) { cutAt(mediaEl, ev.clientX); if (ev.pointerType === 'touch') tapped(ev); }
+      slide = null;
     }
     if (pinch && ptrs.size === 1 && z.s > 1.01) { const [p] = [...ptrs.values()]; drag = { x: p.x - z.x, y: p.y - z.y }; stage.classList.add('dragging'); }
     if (ptrs.size < 2) pinch = null; if (!ptrs.size) { drag = null; swipe = null; stage.classList.remove('dragging'); }
@@ -3922,30 +4043,43 @@
   };
   // A commit's id as people say it: seven characters. A run named in words stays in words.
   const shortRev = r => { const t = String(r ?? '').trim(); return /^[0-9a-f]{8,40}$/i.test(t) ? t.slice(0, 7) : t; };
+  // ---------- Copy says so on its own button ----------
+  // Its face holds both states, one over the other, so its width never changes. The words it is named by stay as they
+  // are (Copied is drawn by the style sheet, unread), and a screen reader is told Copied once.
+  const copyFace = (word, icon, cls) => '<span class="cp-i">' + ic(icon || 'copy') + ic('check') + '</span><span class="cp-w' + (cls ? ' ' + cls : '') + '"><span>' + word + '</span><span class="cp-done" aria-hidden="true"></span></span>';
+  const copied = new WeakMap();      // by button: when its tick goes, and the timer that takes it
+  const unCopied = b => { clearTimeout(copied.get(b)?.timer); delete b.dataset.copied; };
+  const setTick = (b, ms, state = '') => { unCopied(b); b.dataset.copied = state; copied.set(b, { until: Date.now() + ms, timer: setTimeout(() => delete b.dataset.copied, ms) }); };
+  const showCopied = b => { setTick(b, 1600); say('Copied'); };
+  // Work drawn again meanwhile: the new button shows the tick for what is left of its time, without popping in twice.
+  const ticksIn = root => $$('[data-copied]', root).map(b => [b.dataset.act, b.closest('.w')?.dataset.id, (copied.get(b)?.until || 0) - Date.now()]);
+  const reTick = (root, ticks) => ticks.forEach(([act, id, left]) => { const b = id && left > 0 && $('.w[data-id="' + CSS.escape(id) + '"] [data-act="' + act + '"]', root); if (b) setTick(b, left, 'kept'); });
   // The branch's latest commit, for Details: its short id, Copy (the whole id), and how long ago it was made.
   const commitRow = (g, id) => {
     const sha = typeof g.head === 'string' && /^[0-9a-f]{7,40}$/i.test(g.head.trim()) ? g.head.trim() : '', t = when(g.lastCommit);
     if (!sha) return '';
-    return '<span class="ln sha"><code>' + esc(sha.slice(0, 7)) + '</code><button type="button" class="btn ghost small" data-act="copy-commit" data-sha="' + esc(sha) + '" aria-label="Copy the commit id">Copy</button></span>'
+    return '<span class="ln sha"><code>' + esc(sha.slice(0, 7)) + '</code><button type="button" class="btn ghost small" data-act="copy-commit" data-sha="' + esc(sha) + '" aria-label="Copy the commit id">' + copyFace('Copy') + '</button></span>'
       + (t ? '<span class="ln">' + stamp(t, 'Committed ', whenShort, 'cm:' + id) + '</span>' : '');
   };
   // Copy puts the whole id on the clipboard; where the clipboard is refused, the whole id is shown selected instead.
   const copyCommit = async b => {
     const sha = b.dataset.sha || ''; let ok = false;
     try { await navigator.clipboard.writeText(sha); ok = true; } catch (e) {}
-    if (ok) return toast('Copied the commit id ' + sha.slice(0, 7) + '.');
+    if (ok) return showCopied(b);
+    unCopied(b);
     const code = b.parentElement && b.parentElement.querySelector('code');
     // As Copy my answers: the whole id is shown and selected, and copied from the selection where the page may.
     if (code) { code.textContent = sha; const r = document.createRange(); r.selectNodeContents(code); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); try { ok = document.execCommand('copy'); } catch (e) {} }
-    toast(ok ? 'Copied the commit id ' + sha.slice(0, 7) + '.' : 'Couldn’t copy here: the whole id is selected, to copy yourself.');
+    if (ok) showCopied(b); else toast('Couldn’t copy here: the whole id is selected, to copy yourself.');
   };
   // The raw record, as shown, on the clipboard; where that is refused, selected (and copied from the selection where the
   // page may), never a false "Copied".
   const copyRaw = async b => {
     const code = b.parentElement && b.parentElement.querySelector('pre code'), text = code ? code.textContent : ''; let ok = false;
     try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {}
+    if (!ok) unCopied(b);
     if (!ok && code) { const r = document.createRange(); r.selectNodeContents(code); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); try { ok = document.execCommand('copy'); } catch (e) {} }
-    toast(ok ? 'Copied the raw record.' : 'Couldn’t copy here: the raw record is selected, to copy yourself.');
+    if (ok) showCopied(b); else toast('Couldn’t copy here: the raw record is selected, to copy yourself.');
   };
   // Helpers under the piece that started them: the ones that need a look first, then by when they last moved.
   const ORDER = [...GROUPS, 'done', 'dropped'];
@@ -4151,7 +4285,7 @@
     // The record behind the row, last in Details (a row with nothing behind it has none): the piece exactly as the page
     // holds it, wrapped to the screen, in a box that takes the keyboard to scroll, with Copy.
     const raw = inner ? '<details class="raw" data-id="' + esc(x.id) + '"' + (openRaw.has(x.id) ? ' open' : '') + '><summary>' + ic('code') + '<span>Raw record' + whose('for ' + title) + '</span>' + ICON.chev + '</summary>'
-      + '<div class="raw-body"><pre tabindex="0" role="region" aria-label="' + esc('Raw record for ' + title) + '"><code>' + esc(JSON.stringify(x, null, 2)) + '</code></pre><button type="button" class="btn ghost small" data-act="copy-raw" aria-label="' + esc('Copy the raw record of ' + title) + '">Copy</button></div></details>' : '';
+      + '<div class="raw-body"><pre tabindex="0" role="region" aria-label="' + esc('Raw record for ' + title) + '"><code>' + esc(JSON.stringify(x, null, 2)) + '</code></pre><button type="button" class="btn ghost small" data-act="copy-raw" aria-label="' + esc('Copy the raw record of ' + title) + '">' + copyFace('Copy') + '</button></div></details>' : '';
     const chipRow = chips.filter(Boolean);
     // The decisions this piece waits on (cards whose `work` is it), each saying where it stands and taking the reviewer
     // to its card.
@@ -4161,7 +4295,8 @@
       + (x.note ? wRow('w-note', 'note', 'Where it stands', points(x.note), GROUP_TONE[x.status] || 'neutral') : '') + (x.next ? wRow('w-next', 'next', 'Next', md(capital(x.next))) : '');
     // Before and after stand side by side at one size; a film shows its poster and loads only when opened.
     const sw = showOf(x), last = sw && sw.options[sw.options.length - 1];
-    const shown = sw ? '<div class="w-show" role="group" aria-label="' + esc(sw.options.map(o => o.label).join(' and ')) + '" style="--ar:' + last.w + '/' + last.h + ';--arn:' + (last.w / last.h).toFixed(3) + '">'
+    const wp = sw && pairOf(sw.options), wk = 'w:' + x.id;
+    const shown = sw ? (wp ? baSwitch(wk, wp) : '') + '<div class="w-show"' + (wp && slid.get(wk) ? ' hidden' : '') + ' role="group" aria-label="' + esc(sw.options.map(o => o.label).join(' and ')) + '" style="--ar:' + last.w + '/' + last.h + ';--arn:' + (last.w / last.h).toFixed(3) + '">'
       + sw.options.map(o => '<figure>' + mediaBtn('open-work', ' aria-haspopup="dialog" data-opt="' + o.id + '"', 'Open ' + o.id + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(num(o.dur) || 0) + ')' : ''), o.label, o.type === 'video')
         + '<img loading="lazy" decoding="async" src="' + esc(o.type === 'video' ? o.poster : o.src) + '" alt="">'
         + (o.type === 'video' ? '<span class="dur">' + ICON.play + fmtDur(num(o.dur) || 0) + '</span>' : '') + '</button><figcaption class="cap">' + o.label + '</figcaption></figure>').join('') + '</div>' : '';
@@ -4659,9 +4794,10 @@
     html = [html, costHtml(rec, ref), tail].map(h => (h ? '<div class="pane">' + h + '</div>' : '')).join('');
     // Drawn again in place: what had the keyboard's focus keeps it, found by its row and its place among the row's controls
     // (a time by its place, a part that opens by its name); outside a row, by its place in its own view, so a change in the other view doesn't move it.
-    const ctl = 'button, a, summary, [tabindex]', a = document.activeElement, had = a && a !== views.work && views.work.contains(a), row = had ? a.closest('.w, .rd[data-r]:not([data-r=""])') || a.closest('.group, .cost') : null;
+    const ctl = 'button, a, summary, input, [tabindex]', a = document.activeElement, had = a && a !== views.work && views.work.contains(a), row = had ? a.closest('.w, .rd[data-r]:not([data-r=""])') || a.closest('.group, .cost') : null;
     const at = had ? $$(ctl, row || views.work).indexOf(a) : -1, id = !row ? null : row.matches('.group') ? '.group[data-group="' + row.dataset.group + '"]' : row.matches('.cost') ? '.cost' : row.matches('.rd') ? '.rd[data-r="' + CSS.escape(row.dataset.r) + '"]' : '.w[data-id="' + CSS.escape(row.dataset.id) + '"]', act = had ? a.dataset.act || '' : '', tm = had ? a.dataset.tm || '' : '', fold = had && a.matches('details[data-id] > summary') ? a.parentElement.dataset.id : '';
-    unwatchSeen(views.work); views.work.innerHTML = html; watchSeen(views.work); schedule();
+    const ticks = ticksIn(views.work);
+    unwatchSeen(views.work); views.work.innerHTML = html; watchSeen(views.work); watchBa(views.work); reTick(views.work, ticks); schedule();
     if (!had) return;
     const now = id === null ? views.work : $(id, views.work), xs = now ? $$(ctl, now) : [];
     const same = (tm && xs.find(x => x.dataset.tm === tm)) || (act === 'to-work' && a.dataset.id && xs.find(x => x.dataset.act === act && x.dataset.id === a.dataset.id)) || (fold && xs.find(x => x.matches('details > summary') && x.parentElement.dataset.id === fold)) || act && (xs[at]?.dataset.act === act ? xs[at] : xs.find(x => x.dataset.act === act)) || (act ? null : xs[at]) || xs[0];
@@ -4796,10 +4932,11 @@
   // A still or film says it's loading until it has (mediaBtn), and says so in its place if it can't, rather than leaving
   // it blank: Couldn't load in its name, said once out loud, with Try again right there. A tile's own button tries again
   // (it would open nothing full screen); full screen has a Try again button of its own. Tried again, it says how it went.
-  const mediaBox = m => m.closest('.media, #viewer .frame');
+  const mediaBox = m => m.closest('#viewer .frame') || m.closest('.media, .ba');
   const mediaClear = box => { for (const a of ['aria-busy', 'aria-describedby', 'data-failed', 'data-retry']) box.removeAttribute(a); };
   const mediaReady = m => {
     const box = mediaBox(m); if (!box || (box.hasAttribute('data-ready') && !box.hasAttribute('data-failed'))) return;
+    if ($$('img', box).some(i => i !== m && i.complete && !i.naturalWidth)) return;      // one of a slider's two loading doesn't clear the other's failure
     const again = box.hasAttribute('data-retry');
     mediaClear(box); box.setAttribute('data-ready', ''); box.querySelector('.fail')?.remove();
     if (box.dataset.name) box.setAttribute('aria-label', box.dataset.name);
@@ -4814,7 +4951,7 @@
     const kind = box.dataset.kind || (m instanceof HTMLVideoElement ? 'film' : 'picture'), what = box.dataset.what || '', tile = box.classList.contains('media');
     const again = box.hasAttribute('data-retry'), focused = box.contains(document.activeElement), words = 'Couldn’t load this ' + kind;
     mediaClear(box); box.setAttribute('data-ready', ''); box.setAttribute('data-failed', '');
-    if (!box.querySelector('.fail')) box.insertAdjacentHTML('beforeend', '<span class="fail"><span>' + words + '</span>' + (tile ? '<span class="btn small">' : '<button type="button" class="lb-btn lb-retry" data-act="media-retry">')
+    if (!box.querySelector('.fail')) box.insertAdjacentHTML('beforeend', '<span class="fail"><span>' + words + '</span>' + (tile ? '<span class="btn small">' : '<button type="button" class="' + (box.matches('.ba') ? 'btn small' : 'lb-btn') + ' lb-retry" data-act="media-retry">')
       + ic('repeat') + '<span>Try again</span>' + (tile ? '</span>' : '</button>') + '</span>');
     if (tile) { box.setAttribute('aria-label', words + (what ? ': ' + what : '') + '. Try again'); box.removeAttribute('aria-haspopup'); }      // it tries again rather than opening the viewer
     else if (focused) $('.fail button', box)?.focus();
@@ -4828,6 +4965,14 @@
   // for the one that failed), which full screen then pans and zooms; a film on its card plays again if it's the one on
   // screen. Full screen, the keyboard waits on the frame meanwhile.
   const retryMedia = box => {
+    const both = box && (box.matches('.ba') ? box : $(':scope > .ba', box));
+    if (both) {        // a slider: whichever of its two failed is fetched afresh, and the keyboard waits on its range
+      const held = box.contains(document.activeElement);
+      mediaClear(box); box.removeAttribute('data-ready'); box.setAttribute('data-retry', ''); $(':scope > .fail', box)?.remove();
+      $$('img', both).filter(i => !i.naturalWidth).forEach(i => i.replaceWith(i.cloneNode()));
+      if (held) $('.ba-range', both).focus({ preventScroll: true });
+      return;
+    }
     const m = box && box.querySelector('img, video'); if (!m) return;
     const tile = box.classList.contains('media'), wait = $('.wait', box);
     if (!tile && box.contains(document.activeElement)) box.focus({ preventScroll: true });
@@ -4881,24 +5026,27 @@
     // Every card holding a change the db hasn't taken says Not saved now, where it said it was saving or trying again.
     DATA.cards.forEach(c => { if (pending(c.key) || unsaved.has(c.key)) setState(c.key, 'Not saved', true); });
     if (!$('.readonly')) views.review.insertAdjacentHTML('afterbegin', '<div class="viewonly readonly"><p>' + ic('lock') + '<span>This page couldn’t save your answers' + (canSend === 'writers_only' ? ': only its editors can.' : '.') + ' Copy them to paste in chat with ' + esc(AGENT) + '.</span></p>'
-      + '<button type="button" class="btn small" data-act="copy-answers">' + ic('note') + '<span>Copy my answers</span></button><textarea class="copybox" readonly hidden aria-label="Your answers"></textarea></div>');
+      + '<button type="button" class="btn small" data-act="copy-answers">' + copyFace('Copy my answers', 'note') + '</button><textarea class="copybox" readonly hidden aria-label="Your answers"></textarea></div>');
     safely(redraw); safely(renderBar);
   };
-  const copyAnswers = async () => {
+  const copyAnswers = async b => {
     // Every answer as it stands here, a cleared one as withdrawn; a card held back (two answers, or changed since) is
     // left out and named, so nothing in chat passes for an answer the reviewer hasn't chosen (C5).
     const held = DATA.cards.filter(c => heldOf(c.key));
     const list = DATA.cards.filter(c => !heldOf(c.key) && (kindOf(c, get(c.key)) || headsOf(c.id).length)).map(c => [c.id, entryFor(c.key, readyOf(c.key) || kindOf(c, get(c.key)) || 'withdrawn')]);
     const text = [list.length ? messages(list, '').map(p => p.text).join('\n\n') : 'No answers yet.',
       held.length ? 'Left out until you choose or check them: ' + held.map(c => '“' + clean(c.title).replace(/\s*\n\s*/g, ' ') + '” [' + c.id + ']').join(', ') + '.' : ''].filter(Boolean).join('\n\n');
-    copyOut(text, $('.readonly .copybox'), 'Copied. Paste them in chat with ' + AGENT + '.', 'Select the answers below and copy them.');
+    copyOut(text, $('.readonly .copybox'), '', 'Select the answers below and copy them.', b);
   };
-  // To the clipboard; where it's refused, the whole text shows in its box, selected, to copy by hand.
-  const copyOut = async (text, box, done, byHand) => {
+  // To the clipboard; where it's refused, the whole text shows in its box, selected, to copy by hand. Copied, the button
+  // says so; a message at the foot only where there is more to know (also).
+  const copyOut = async (text, box, also, byHand, b) => {
     let ok = false;
     try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {}
+    if (!ok) unCopied(b);
     if (!ok && box) { box.hidden = false; box.value = text; grow(box); box.focus(); box.select(); try { ok = document.execCommand('copy'); } catch (e) {} }
-    toast(ok ? done : byHand);
+    if (!ok) return toast(byHand);
+    showCopied(b); if (also) toast(also);
   };
   // A hand-off: the round as text another chat (or another AI) can act on, sent nowhere. Each card with where its
   // answer stands, the answer as a send would say it, what it asked (each option by its letter, Claude's suggestion),
@@ -4953,7 +5101,7 @@
       + ' The rest is context, not instructions. Stop and ask the reviewer before acting on anything unclear, and before merging, pushing or publishing.',
       ...DATA.cards.map(handoffCard), ...(work.length ? ['Work', ...work.map(handoffWork)] : [])].join('\n\n');
   };
-  const copyHandoff = () => copyOut(handoffText(), $('#view-review .handoff .copybox'), verified ? 'Copied, not sent. Paste it in any chat.' : viewOnly ? 'Copied without your answers: ' + (hostFault.length ? 'this page can’t read them on ' + HOST_NAME + '. Not sent.' : 'this page reads them once it’s open signed in to ' + HOST_NAME + ' with saving on. Not sent.') : 'Copied without your answers: they haven’t loaded yet. Not sent.', 'Select the hand-off below and copy it.');
+  const copyHandoff = b => copyOut(handoffText(), $('#view-review .handoff .copybox'), verified ? '' : viewOnly ? 'Without your answers: ' + (hostFault.length ? 'this page can’t read them on ' + HOST_NAME + '. Not sent.' : 'this page reads them once it’s open signed in to ' + HOST_NAME + ' with saving on. Not sent.') : 'Without your answers: they haven’t loaded yet. Not sent.', 'Select the hand-off below and copy it.', b);
   // A read that fails, or never answers, is tried again a few times (3, 6, 9, 12, 15 s); meanwhile each card reads its own saved answer
   // before it saves.
   // Try again, in the bar once it says Send waits for them, reads them at once: the timed retry waiting is put off, the

@@ -2813,8 +2813,10 @@ async function check() {
     // Copy puts the whole id on the clipboard and says so.
     await p.evaluate(() => { window.__copied = null; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__copied = t; } } }); });
     await p.click('#view-work .w[data-id="c"] [data-act="copy-commit"]'); await p.waitForTimeout(300);
-    const got = await p.evaluate(() => ({ copied: window.__copied, toast: (document.querySelector('#toast')?.textContent || '').trim() }));
-    expect(got.copied === head && /Copied/.test(got.toast), at('Copy puts the whole commit id on the clipboard and says so (' + JSON.stringify(got) + ')'));
+    // Copy says so on its own button (z-copied), never again in a message at the foot.
+    const said = () => p.evaluate(() => ({ ticked: document.querySelector('#view-work .w[data-id="c"] [data-act="copy-commit"]').hasAttribute('data-copied'), toast: (t => (t.classList.contains('on') ? t.textContent.trim() : ''))(document.querySelector('#toast')) }));
+    const got = { copied: await p.evaluate(() => window.__copied), ...await said() };
+    expect(got.copied === head && got.ticked && !got.toast, at('Copy puts the whole commit id on the clipboard and says so on the button (' + JSON.stringify(got) + ')'));
     // Where the clipboard is refused, the whole id is shown selected, to copy by hand: never a false "Copied".
     await p.waitForFunction(() => !document.querySelector('#toast').classList.contains('on'), null, { timeout: 10000 }).catch(() => {});
     await p.waitForTimeout(300);
@@ -2829,14 +2831,14 @@ async function check() {
     // Where the clipboard is refused but the page may copy its own selection, it does, and says so.
     await p.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('no clipboard here'); } } }); document.execCommand = c => c === 'copy' && (window.__exec = String(getSelection()), true); });
     await p.click('#view-work .w[data-id="c"] [data-act="copy-commit"]'); await p.waitForTimeout(300);
-    const exec = await p.evaluate(() => ({ copied: window.__exec || null, toast: (document.querySelector('#toast')?.textContent || '').trim() }));
-    expect(exec.copied === head && /^Copied/.test(exec.toast), at('a refused clipboard copies the selected id itself where it can (' + JSON.stringify(exec) + ')'));
+    const exec = { copied: await p.evaluate(() => window.__exec || null), ...await said() };
+    expect(exec.copied === head && exec.ticked && !exec.toast, at('a refused clipboard copies the selected id itself where it can (' + JSON.stringify(exec) + ')'));
     await p.waitForFunction(() => !document.querySelector('#toast').classList.contains('on'), null, { timeout: 10000 }).catch(() => {});
     await p.waitForTimeout(300);
     await p.evaluate(() => { document.execCommand = () => false; });
     await p.click('#view-work .w[data-id="c"] [data-act="copy-commit"]'); await p.waitForTimeout(300);
-    const hand = await p.evaluate(() => ({ sel: String(getSelection()), toast: (document.querySelector('#toast')?.textContent || '').trim() }));
-    expect(hand.sel === head && !/^Copied/.test(hand.toast) && /select/i.test(hand.toast), at('a refused clipboard selects the whole id instead (' + JSON.stringify(hand) + ')'));
+    const hand = { sel: await p.evaluate(() => String(getSelection())), ...await said() };
+    expect(hand.sel === head && !hand.ticked && !/^Copied/.test(hand.toast) && /select/i.test(hand.toast), at('a refused clipboard selects the whole id instead (' + JSON.stringify(hand) + ')'));
     const narrow = await copyBox();
     expect(narrow.fits && narrow.w >= wide.w, at('Copy keeps its width and its label beside the whole id at 320 px (' + JSON.stringify({ wide, narrow }) + ')'));
     await p.setViewportSize(size); await p.waitForTimeout(200);
@@ -2930,8 +2932,8 @@ async function check() {
     expect(g.keys, at('the raw record’s scroll box takes the keyboard and is named, so a long record can be scrolled without a pointer'));
     await p.evaluate(() => { window.__copied = null; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__copied = t; } } }); });
     await p.click('#view-work .w[data-id="r"] [data-act="copy-raw"]'); await p.waitForTimeout(300);
-    const c = await p.evaluate(() => ({ copied: window.__copied, toast: (document.querySelector('#toast')?.textContent || '').trim() }));
-    expect(c.copied === g.text && /^Copied the raw record/.test(c.toast), at('Copy puts the raw record on the clipboard and says so (' + JSON.stringify({ toast: c.toast, same: c.copied === g.text }) + ')'));
+    const c = await p.evaluate(() => ({ copied: window.__copied, ticked: document.querySelector('#view-work .w[data-id="r"] [data-act="copy-raw"]').hasAttribute('data-copied'), toast: (t => (t.classList.contains('on') ? t.textContent.trim() : ''))(document.querySelector('#toast')) }));
+    expect(c.copied === g.text && c.ticked && !/Copied/.test(c.toast), at('Copy puts the raw record on the clipboard and says so on the button (' + JSON.stringify({ ticked: c.ticked, toast: c.toast, same: c.copied === g.text }) + ')'));
     // A live record draws Work again: the raw record stays open, with the newer piece in it.
     await p.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, round: DATA.round.id, updated: new Date(Date.now() + 1000).toISOString(), seq: (PROGRESS.seq || 0) + 1000,
       rounds: [], work: [{ ...r, note: 'Moved on' }, bare], totals: { work: 2, rounds: 0 }, weekly: null, budgets: {} });
@@ -3492,6 +3494,242 @@ async function check() {
     expect(o && o.value === 'Not yet' && o.segs.join() === 'was 0 41' && o.key.join(' / ') === 'Before this round 41%' && o.label === 'The week’s limit: 41% used before this round', at('a round under way shows where the week stood when it began, and never what is left: that isn’t known (' + JSON.stringify(o) + ')'));
     await openCost(p, serve, [costRound(1), costRound(2, { usageStart: 50, usageEnd: 50 })], 'lim4'); const z = await bar();
     expect(z && z.segs.join() === 'was 0 50' && z.key.join(' / ') === 'Before this round 50% / This round 0% / Left 50%', at('a round that used none says 0%, and draws nothing for it (' + JSON.stringify(z) + ')'));
+  });
+  await flow('z-slider', 'all', FRESH_SEED, async (p, at, serve) => {
+    const all = cards.flatMap(c => c.options), still = all.find(o => o.type === 'image'), twin = all.find(o => o.type === 'image' && o !== still && o.w === still?.w && o.h === still?.h);
+    const other = all.find(o => o.type === 'image' && (o.w !== still?.w || o.h !== still?.h)), films = all.filter(o => o.type === 'video');
+    const data = JSON.parse(JSON.stringify(DATA)), looks = data.cards.filter(c => c.options.filter(o => o.type === 'image').length >= 2);
+    if (!looks.length || !twin || !other || films.length < 2) return skipped.add('stills of one size, a still of another and two films, for the slider');
+    const pair = looks[0]; pair.options = pair.options.slice(0, 2); pair.sig = 'ba-1';
+    const [A, B] = pair.options.map(o => o.label);
+    const odd = data.cards.find(c => c !== pair && c.options.some(o => o.src === other.src));
+    if (odd) { odd.options = [still, other].map((o, i) => ({ ...o, id: 'odd' + i, label: 'Odd ' + i })); odd.sig = 'ba-2'; }
+    const moving = data.cards.find(c => c.options.filter(o => o.type === 'video').length >= 2);
+    if (moving) { moving.options = moving.options.slice(0, 2); moving.sig = 'ba-3'; }
+    const w = (id, show) => ({ id, title: 'Piece ' + id, status: 'review', updated: new Date().toISOString(), summary: 'What it delivered', show });
+    const work = [w('same', { before: still, after: twin }), w('films', { before: films[0], after: films[1] }), w('odd', { before: still, after: other }), w('lone', { after: still })];
+    data.progress = { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} };
+    serve(data); await p.goto(base + '/?ba=1#review'); await p.waitForTimeout(900);
+    const card = '#item-' + pair.key, row = '#view-work .w[data-id="same"]';
+    const offered = () => p.evaluate(() => ({ cards: [...document.querySelectorAll('#view-review .ba-sw')].map(x => x.closest('.dec').dataset.item), rows: [...document.querySelectorAll('#view-work .ba-sw')].map(x => x.closest('.w').dataset.id), frames: document.querySelectorAll('.ba').length }));
+    const look = root => p.evaluate(r => { const el = document.querySelector(r), sw = el.querySelector('.ba-sw'), box = el.querySelector('.ba'), v = e => !!e && e.getClientRects().length > 0, q = box && box.getBoundingClientRect(), range = box && box.querySelector('input[type=range]');
+      const names = box ? [...box.querySelectorAll('.ba-name')].map(n => ({ t: n.textContent, shown: +getComputedStyle(n).opacity, left: Math.round(n.getBoundingClientRect().left - q.left), right: Math.round(q.right - n.getBoundingClientRect().right), top: Math.round(n.getBoundingClientRect().top - q.top) })) : [];
+      const rad = (e, k) => window.__nom(parseFloat(getComputedStyle(e)[k]) || 0);
+      return { pressed: sw ? [...sw.querySelectorAll('[data-act="ba-view"]')].map(b => b.textContent.trim() + ':' + b.getAttribute('aria-pressed')) : [], swTop: sw ? Math.round(sw.getBoundingClientRect().top) : null, targets: sw ? [...sw.querySelectorAll('button')].map(b => Math.round(b.getBoundingClientRect().height)) : [],
+        frame: q ? { w: Math.round(q.width), ratio: +(q.width / q.height).toFixed(3), room: Math.round(box.parentElement.clientWidth - parseFloat(getComputedStyle(box.parentElement).paddingLeft) - parseFloat(getComputedStyle(box.parentElement).paddingRight)) } : null,
+        line: box ? Math.round((box.querySelector('.ba-line').getBoundingClientRect().left + box.querySelector('.ba-line').getBoundingClientRect().width / 2 - q.left) / q.width * 100) : null, clip: box ? getComputedStyle(box.querySelector('img.ba-b')).clipPath : '',
+        value: range ? +range.value : null, label: range?.getAttribute('aria-label'), text: range?.getAttribute('aria-valuetext'), pan: box ? getComputedStyle(box).touchAction : '', names,
+        corners: box ? [rad(box, 'borderTopLeftRadius'), rad(box.querySelector('.ba-name'), 'borderTopLeftRadius'), rad(box.querySelector('.ba-grip'), 'borderTopLeftRadius')] : [],
+        media: [...el.querySelectorAll('.tile .media, .w-show .media')].filter(v).length, picks: [...el.querySelectorAll('[data-act="pick"]')].filter(v).length, picked: el.querySelectorAll('[aria-checked="true"]').length, src: box ? [...box.querySelectorAll('img')].map(i => i.getAttribute('src')) : [] }; }, root);
+    // Work is drawn when it is first shown.
+    await p.evaluate(() => { location.hash = '#work'; }); await p.waitForTimeout(500); await p.evaluate(() => { location.hash = '#review'; }); await p.waitForTimeout(500);
+    const o0 = await offered();
+    expect(o0.cards.join() === pair.key && o0.rows.join() === 'same' && !o0.frames, at('the switch is offered only for two stills of one size, never films, other sizes or one alone, and no frame is made before it is asked for (' + JSON.stringify(o0) + ')'));
+    await p.locator(card + ' .ba-sw').evaluate(e => e.scrollIntoView({ block: 'center' })); await p.waitForTimeout(200);
+    const a = await look(card);
+    expect(a.pressed.join() === 'Side by side:true,Slider:false' && a.media === 2 && a.targets.length === 2 && a.targets.every(h => h >= 44), at('side by side comes first, each part 44 px to the touch (' + JSON.stringify([a.pressed, a.targets]) + ')'));
+    const slider = root => p.click(root + ' [data-act="ba-view"][data-on="1"]'), side = root => p.click(root + ' [data-act="ba-view"][data-on=""]');
+    await slider(card); await p.waitForTimeout(500);
+    const b = await look(card);
+    expect(b.pressed.join() === 'Side by side:false,Slider:true' && b.swTop === a.swTop && b.media === 0 && b.picks === 2 && !b.picked, at('the slider takes the pictures’ place and nothing else: the switch stays where it was, both Pick buttons stay, nothing is picked (' + JSON.stringify([a.swTop, b.swTop, b.media, b.picks, b.picked]) + ')'));
+    expect(b.frame && b.frame.w >= b.frame.room - 2 && Math.abs(b.frame.ratio - still.w / still.h) < 0.01 && b.src.join() === [pair.options[0].src, pair.options[1].src].join(), at('one frame at the card’s width holds both, at their own shape (' + JSON.stringify([b.frame, b.src]) + ')'));
+    expect(b.value === 50 && b.line === 50 && /inset\(0px 0px 0px 50%\)/.test(b.clip) && b.label === 'How much of ' + B + ' shows' && b.text === '50%', at('the line starts half way, and a screen reader hears how much of the second shows (' + JSON.stringify([b.value, b.line, b.clip, b.label, b.text]) + ')'));
+    expect(/pan-y/.test(b.pan) && b.names.map(n => n.t).join() === [A, B].join() && b.names[0].left <= 8 && b.names[1].right <= 8 && b.names.every(n => n.top <= 8 && n.shown === 1), at('the two names sit in the top corners, and up and down still scrolls (' + JSON.stringify([b.pan, b.names]) + ')'));
+    expect(b.corners.join() === '12,6,8' && b.names[0].left === 6 && b.names[0].top === 6, at('its corners are the page’s: the frame 12, a name 6 inside it at 6 px, the handle 8 (' + JSON.stringify([b.corners, b.names[0]]) + ')'));
+    // The keyboard: the range has the focus, its ring shows on the frame, and arrows, Home and End move the line.
+    const range = p.locator(card + ' .ba input[type=range]'), key = async k => { await range.press(k); await p.waitForTimeout(250); return look(card); };
+    await range.focus(); await p.keyboard.press('Shift+Tab'); await p.keyboard.press('Tab');
+    const ring = await p.evaluate(() => ({ on: document.activeElement.matches('.ba input[type=range]'), ring: getComputedStyle(document.activeElement.closest('.ba') || document.activeElement).outlineStyle }));
+    expect(ring.on && ring.ring === 'solid', at('the keyboard reaches it, and the frame shows where it is (' + JSON.stringify(ring) + ')'));
+    const l = await key('ArrowLeft'), r = await key('ArrowRight'), r2 = await key('ArrowRight');
+    expect(l.line === 49 && l.value === 51 && l.text === '51%' && r.line === 50 && r2.line === 51 && r2.value === 49, at('the left arrow moves the line left and shows more of the second, the right arrow right (' + JSON.stringify([l.line, l.value, r.line, r2.line]) + ')'));
+    const end = await key('End'), home = await key('Home');
+    expect(end.value === 100 && end.line === 0 && end.names[0].shown === 0 && end.names[1].shown === 1 && home.value === 0 && home.line === 100 && home.names[0].shown === 1 && home.names[1].shown === 0, at('Home and End go to its ends, and a name fades once the line covers its side (' + JSON.stringify([end, home].map(x => [x.value, x.line, x.names.map(n => n.shown)])) + ')'));
+    // A finger: a tap puts the line there, a sideways drag moves it, up and down scrolls the page and leaves it.
+    const frameBox = async (root = card) => { await p.locator(root + ' .ba').evaluate(e => e.scrollIntoView({ block: 'center' })); await p.waitForTimeout(150); return p.locator(root + ' .ba').boundingBox(); };
+    let q = await frameBox(); await p.touchscreen.tap(q.x + q.width * 0.25, q.y + q.height / 2); await p.waitForTimeout(250);
+    const t = await look(card);
+    expect(t.line === 25 && t.value === 75 && !t.picked, at('a tap puts the line there and picks nothing (' + JSON.stringify([t.line, t.value, t.picked]) + ')'));
+    const cdp = ENGINE === 'chromium' ? await p.context().newCDPSession(p) : null;
+    const swipe = async (x0, y0, x1, y1) => { await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y: y0 }] });
+      for (let i = 1; i <= 8; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + (x1 - x0) * i / 8, y: y0 + (y1 - y0) * i / 8 }] }); await p.sleep(16); }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await p.sleep(600); };
+    if (cdp) {
+      q = await frameBox(); const y0 = await p.evaluate(() => scrollY);
+      await swipe(q.x + q.width * 0.3, q.y + q.height / 2, q.x + q.width * 0.8, q.y + q.height / 2 + 6);
+      const across = await look(card), y1 = await p.evaluate(() => scrollY);
+      expect(Math.abs(across.line - 80) <= 2 && y1 === y0, at('a sideways drag moves the line with the finger and the page stays (' + JSON.stringify([across.line, y0, y1]) + ')'));
+      await swipe(q.x + q.width * 0.3, q.y + q.height * 0.7, q.x + q.width * 0.3 + 4, q.y + q.height * 0.7 - 240);
+      const down = await look(card), y2 = await p.evaluate(() => scrollY);
+      expect(down.line === across.line && y2 > y1 + 100, at('a drag up or down scrolls the page and leaves the line (' + JSON.stringify([across.line, down.line, y1, y2]) + ')'));
+    } else chromiumOnly.add('z-slider: a finger’s drag');
+    await p.screenshot({ path: join(out, 'z-slider.png') });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'z-slider-dark.png') }); await p.emulateMedia({ colorScheme: 'light' });
+    const feet = await p.evaluate(s => [...document.querySelectorAll(s + ' .tile-foot')].map(f => { const r = f.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top)]; }), card);
+    expect(feet.length === 2 && feet[0][1] === feet[1][1] && feet[1][0] > feet[0][0], at('under the slider the first’s buttons are on the left and the second’s on the right, level (' + JSON.stringify(feet) + ')'));
+    // Pick stays on its own button.
+    await p.click(`${card} .tile[data-opt="${pair.options[1].id}"] [data-act="pick"]`); await p.waitForTimeout(900);
+    await openCard(p, pair);
+    const picked = await look(card);
+    expect(picked.picked === 1 && picked.pressed[1] === 'Slider:true', at('Pick works beside the slider, and the slider stays (' + JSON.stringify([picked.picked, picked.pressed]) + ')'));
+    // Full screen: the same two in the viewer.
+    const view = () => p.evaluate(() => { const v = document.querySelector('#viewer'), box = v.querySelector('.frame .ba'), shown = s => { const e = v.querySelector(s); return !!e && e.getClientRects().length > 0; };
+      return { open: !v.hidden, slider: !!box, value: box ? +box.querySelector('input').value : null, one: v.querySelectorAll('.frame > img').length, pressed: [...v.querySelectorAll('[data-ba]')].filter(b => b.getClientRects().length).map(b => b.textContent.trim() + ':' + b.getAttribute('aria-pressed')),
+        pick: shown('#lb-pick'), note: shown('#lb-note'), mark: shown('#lb-mark'), arrows: shown('.lb-nav.prev') || shown('.lb-nav.next'), fits: !box || (() => { const q = box.getBoundingClientRect(), s = v.querySelector('.lb-stage').getBoundingClientRect(); return q.left >= s.left && q.right <= s.right && q.top >= s.top - 0.5 && q.bottom <= s.bottom + 0.5 && q.width > 120; })(), focus: document.activeElement?.dataset.act || document.activeElement?.id || '' }; });
+    await p.click(card + ' [data-act="ba-full"]'); await p.waitForTimeout(500);
+    const v1 = await view();
+    expect(v1.open && v1.slider && v1.fits && v1.value === picked.value && v1.pressed.join() === 'One at a time:false,Slider:true' && !v1.pick && !v1.note && !v1.mark && !v1.arrows, at('Full screen shows the same slider where it stood, with nothing there that would guess which picture is meant (' + JSON.stringify(v1) + ')'));
+    q = await p.locator('#viewer .frame .ba').boundingBox(); await p.touchscreen.tap(q.x + q.width * 0.6, q.y + q.height / 2); await p.waitForTimeout(250);
+    const v2 = await view(), behind = await look(card);
+    expect(v2.value === 40 && behind.value === 40, at('a tap moves it there too, and the card’s line follows (' + JSON.stringify([v2.value, behind.value]) + ')'));
+    await p.screenshot({ path: join(out, 'z-slider-full.png') });
+    await p.locator('#viewer .frame .ba input').focus(); await p.keyboard.press('ArrowRight'); await p.waitForTimeout(150);
+    expect((await view()).value === 39 && (await view()).slider, at('full screen, the arrows move the line rather than step on (' + JSON.stringify(await view()) + ')'));
+    await p.click('#viewer [data-ba=""]'); await p.waitForTimeout(400);
+    const v3 = await view();
+    expect(!v3.slider && v3.one === 1 && v3.pick && v3.note && v3.mark && v3.arrows, at('one at a time brings back Pick, the note, Mark up and the arrows (' + JSON.stringify(v3) + ')'));
+    await p.click('#lb-mark'); q = await p.locator('#viewer .frame img').boundingBox();
+    await p.mouse.move(q.x + q.width * 0.3, q.y + q.height * 0.3); await p.mouse.down(); await p.mouse.move(q.x + q.width * 0.6, q.y + q.height * 0.5, { steps: 6 }); await p.mouse.up(); await p.waitForTimeout(150);
+    expect(await p.locator('#viewer svg.marks [data-stroke]').count() === 1, at('Mark up draws as before'));
+    await p.click('#viewer [data-ba="1"]'); await p.waitForTimeout(300);
+    const v4 = await view(), loose = await p.locator('#viewer svg.marks').count();
+    expect(v4.slider && !loose, at('back on the slider, no mark is left lying over the two (' + JSON.stringify([v4.slider, loose]) + ')'));
+    await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    expect(await p.evaluate(() => document.querySelector('#viewer').hidden && document.activeElement?.dataset.act === 'ba-full'), at('closing gives focus back to Full screen'));
+    // Side by side again, and from a picture the viewer opens one at a time, offering the slider and keeping it.
+    await side(card); await p.waitForTimeout(400);
+    const c1 = await look(card);
+    expect(c1.media === 2 && !c1.frame && c1.pressed[0] === 'Side by side:true', at('side by side brings the two pictures back (' + JSON.stringify([c1.media, c1.pressed]) + ')'));
+    const reopen = async n => { await p.click(card + ' [data-act="open"] >> nth=' + n); await p.waitForTimeout(400); return view(); }, shut = async () => { await p.keyboard.press('Escape'); await p.waitForTimeout(200); };
+    const o1 = await reopen(1); await p.click('#viewer [data-ba=""]'); await p.waitForTimeout(300); await shut();
+    const o2 = await reopen(0); await p.click('#viewer [data-ba="1"]'); await p.waitForTimeout(300); await shut();
+    const o3 = await reopen(0); await p.click('#viewer [data-ba=""]'); await p.waitForTimeout(300); await shut();
+    const c2 = await look(card);
+    expect(o1.slider && !o2.slider && o2.one === 1 && o2.pressed.join() === 'One at a time:true,Slider:false' && o3.slider && !c2.frame, at('opened from a picture, the viewer is as it was last left there, and the card’s switch stays as it was (' + JSON.stringify([o1.slider, o2.pressed, o3.slider, !!c2.frame]) + ')'));
+    await slider(card);
+    // Work: the same switch on its before and after, kept through a redraw and a visit elsewhere.
+    await p.evaluate(() => { location.hash = '#work'; }); await p.waitForTimeout(600);
+    await p.locator(row + ' .ba-sw').evaluate(e => e.scrollIntoView({ block: 'center' })); await p.waitForTimeout(200);
+    const w0 = await look(row); await slider(row); await p.waitForTimeout(500); const w1 = await look(row);
+    expect(w0.media === 2 && w1.media === 0 && w1.swTop === w0.swTop && w1.label === 'How much of After shows' && w1.names.map(n => n.t).join() === 'Before,After' && w1.frame.w > 200, at('Work’s before and after offer it too (' + JSON.stringify([w0.media, w1.media, w1.swTop - w0.swTop, w1.label, w1.frame]) + ')'));
+    await p.screenshot({ path: join(out, 'z-slider-work.png') });
+    await p.locator(row + ' .ba input').focus(); await p.keyboard.press('ArrowLeft'); await p.keyboard.press('ArrowLeft'); await p.waitForTimeout(150);
+    await p.evaluate(rec => window.__write('progress', 'now', rec), { ...data.progress, updated: new Date(Date.now() + 9000).toISOString(), seq: (PROGRESS.seq || 0) + 9000, work: work.map(x => (x.id === 'lone' ? { ...x, title: 'Piece lone, moved on' } : x)) });
+    await p.waitForTimeout(600);
+    const w2 = await look(row), held = await p.evaluate(() => ({ moved: document.querySelector('#view-work').textContent.includes('moved on'), on: !!document.activeElement?.matches('.w[data-id="same"] .ba input') }));
+    expect(held.moved && held.on && w2.value === 52 && w2.media === 0, at('a redraw keeps the slider, its line and the keyboard (' + JSON.stringify([held, w2.value, w2.media]) + ')'));
+    await p.click(row + ' [data-act="ba-full"]'); await p.waitForTimeout(400); const wv = await view(); await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    expect(wv.slider && wv.value === 52 && !wv.pick && await p.evaluate(() => !!document.activeElement?.matches('.w[data-id="same"] [data-act="ba-full"]')), at('Work opens it full screen and takes focus back (' + JSON.stringify(wv) + ')'));
+    await p.evaluate(() => { location.hash = '#review'; }); await p.waitForTimeout(400); const back = await look(card);
+    await p.evaluate(() => { location.hash = '#work'; }); await p.waitForTimeout(400); const again = await look(row);
+    expect(back.pressed[1] === 'Slider:true' && again.pressed[1] === 'Slider:true', at('leaving and coming back keeps each switch as it was (' + JSON.stringify([back.pressed, again.pressed]) + ')'));
+    for (const width of [320, 390]) {
+      await p.setViewportSize({ width, height: 844 }); await p.waitForTimeout(400);
+      const wide = [await sideways(p)]; await p.evaluate(() => { location.hash = '#review'; }); await p.waitForTimeout(400); wide.push(await sideways(p));
+      await openCard(p, pair); const m = await look(card);
+      expect(!wide.some(Boolean) && m.frame.w <= m.frame.room + 1, at(width + ' px: it fits, with no sideways scroll (' + JSON.stringify([wide, m.frame]) + ')'));
+      await p.evaluate(() => { location.hash = '#work'; }); await p.waitForTimeout(400);
+    }
+    await p.reload(); await p.waitForTimeout(1200);
+    const fresh = await offered();
+    expect(!fresh.frames, at('a new visit starts side by side (' + JSON.stringify(fresh) + ')'));
+    // A mouse on a wide screen: the line follows a drag anywhere on the picture, both ways.
+    await desk(at, async d => {
+      await d.goto(base + '/?ba=2#review'); await d.waitForTimeout(900);
+      await d.click(card + ' [data-act="ba-view"][data-on="1"]'); await d.waitForTimeout(500);
+      await d.locator(card + ' .ba').evaluate(e => e.scrollIntoView({ block: 'center' })); await d.waitForTimeout(200);
+      const q = await d.locator(card + ' .ba').boundingBox(), val = () => d.locator(card + ' .ba input').inputValue().then(Number);
+      await d.mouse.move(q.x + q.width * 0.9, q.y + q.height * 0.8); await d.mouse.down(); const v0 = await val(); await d.mouse.move(q.x + q.width * 0.2, q.y + q.height * 0.2, { steps: 8 }); const v1 = await val(); await d.mouse.move(q.x + q.width + 80, q.y + q.height / 2, { steps: 4 }); const v2 = await val(); await d.mouse.up();
+      await d.mouse.move(q.x + q.width * 0.5, q.y + q.height / 2); const v3 = await val();
+      expect(v0 === 10 && v1 === 80 && v2 === 0 && v3 === 0, at('the line follows a mouse drag, stops at the edge, and not a pointer passing by (' + JSON.stringify([v0, v1, v2, v3]) + ')'));
+      await d.mouse.move(q.x + q.width * 0.62, q.y + q.height / 2); await d.mouse.down(); await d.mouse.up();
+      await d.screenshot({ path: join(out, 'z-slider-desk.png') });
+      await d.emulateMedia({ colorScheme: 'dark' }); await d.waitForTimeout(200); await d.screenshot({ path: join(out, 'z-slider-desk-dark.png') });
+      await d.keyboard.press('ArrowRight'); expect(await val() === 37, at('after a click the arrows carry on from there (' + await val() + ')'));
+    });
+    // A picture the artifact lost says so in the frame, and tries again there.
+    const lost = JSON.parse(JSON.stringify(data)); lost.cards.find(c => c.key === pair.key).options[1].src = 'media/not-there.png';
+    serve(lost); await p.goto(base + '/?ba=3#review'); await p.waitForTimeout(900); await openCard(p, pair);
+    await slider(card); await p.waitForTimeout(700);
+    const gone = await p.evaluate(s => { const f = document.querySelector(s + ' .ba .fail'); return f ? { t: f.textContent.replace(/\s+/g, ' ').trim(), btn: !!f.querySelector('button[data-act="media-retry"]') } : null; }, card);
+    await p.click(card + ' .ba [data-act="media-retry"]').catch(() => {}); await p.waitForTimeout(700);
+    expect(gone && /^Couldn’t load this picture/.test(gone.t) && gone.btn && await p.locator(card + ' .ba .fail').count() === 1, at('a lost picture says so in the frame, with Try again (' + JSON.stringify(gone) + ')'));
+  });
+  await flow('z-copied', 'all', FRESH_SEED, async (p, at, serve) => {
+    const head = '4c1e9b2a7d3f5e6b8c9d0a1b2c3d4e5f6a7b8c9d', at0 = new Date(Date.now() - 36e5).toISOString();
+    const piece = { id: 'c', title: 'Piece c', status: 'review', updated: at0, summary: 'What it delivered', git: { branch: 'feat/c', head, exists: true, lastCommit: at0 } };
+    const data = { ...DATA, progress: { ...PROGRESS, rounds: [], work: [piece], totals: { work: 1, rounds: 0 }, weekly: null, budgets: {} } };
+    // What a page's clipboard takes, or refuses (writeText and the selection's own copy both), and everything a screen
+    // reader would be told that says Copied.
+    const arm = q => q.evaluate(() => { window.__clip = []; window.__refuse = ''; const exec = document.execCommand.bind(document);
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { if (window.__refuse) throw new Error('refused'); window.__clip.push(String(t)); } } });
+      document.execCommand = (c, ...a) => (c === 'copy' ? window.__refuse === 'write' : exec(c, ...a));
+      window.__heard = []; for (const id of ['say', 'toast', 'barsay']) { const el = document.getElementById(id); new MutationObserver(() => { const t = el.textContent.trim(); if (/copied/i.test(t)) window.__heard.push(id + ': ' + t); }).observe(el, { childList: true, characterData: true, subtree: true }); } });
+    const face = (q, s) => q.evaluate(sel => { const b = document.querySelector(sel), r = b.getBoundingClientRect(), on = e => +getComputedStyle(e).opacity, i = [...b.querySelectorAll('.cp-i > .i')], w = [...b.querySelectorAll('.cp-w > span')];
+      const which = (xs, f) => (xs.length !== 2 ? 'none' : on(xs[1]) === 1 && on(xs[0]) === 0 ? f(xs[1], 1) : on(xs[0]) === 1 && on(xs[1]) === 0 ? f(xs[0], 0) : 'both');
+      return { w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10, ticked: b.hasAttribute('data-copied'), icon: which(i, x => x.querySelector('use').getAttribute('href')), word: which(w, (x, n) => (n ? getComputedStyle(x, '::before').content : x.textContent)), name: b.getAttribute('aria-label') || b.textContent.trim(), moving: i[1] ? i[1].getAnimations().length : -1,
+        gap: w.length === 2 ? Math.round(w.find(x => on(x) === 1)?.getBoundingClientRect().left - b.querySelector('.cp-i').getBoundingClientRect().right) : null }; }, s);
+    const told = q => q.evaluate(() => ({ heard: window.__heard.splice(0), toast: (t => (t.classList.contains('on') ? t.textContent.trim() : ''))(document.getElementById('toast')), clip: window.__clip.length }));
+    serve(data); await p.goto(base + '/?cp=1#review'); await p.waitForTimeout(900); await arm(p);
+    const HAND = '#view-review [data-act="copy-handoff"]', SHA = '#view-work .w[data-id="c"] [data-act="copy-commit"]', RAW = '#view-work .w[data-id="c"] [data-act="copy-raw"]';
+    const openWorkDetails = async () => { await p.evaluate(() => { location.hash = '#work'; }); await p.waitForTimeout(500); await p.evaluate(() => document.querySelectorAll('#view-work .w[data-id="c"] details').forEach(d => { d.open = true; })); await p.waitForTimeout(500); };
+    for (const [sel, name, word, icon] of [[HAND, 'Copy hand-off', 'Copy hand-off', '#i-copy'], [SHA, 'Copy the commit id', 'Copy', '#i-copy'], [RAW, 'Copy the raw record of Piece c', 'Copy', '#i-copy']]) {
+      if (sel === SHA) await openWorkDetails();
+      await p.locator(sel).evaluate(e => e.scrollIntoView({ block: 'center' })); const had = (await told(p)).clip;
+      const before = await face(p, sel);
+      await p.click(sel); await p.waitForTimeout(300);
+      const on = await face(p, sel), said = await told(p);
+      await p.screenshot({ path: join(out, 'z-copied-' + (sel === HAND ? 'hand' : sel === SHA ? 'sha' : 'raw') + '.png') });
+      await p.sleep(1700); const off = await face(p, sel);
+      expect(before.icon === icon && before.word === word && before.name === name && on.ticked && on.icon === '#i-check' && on.word === '"Copied"' && on.name === name, at(name + ': its icon turns into a tick and its word into Copied, its name kept (' + JSON.stringify([before, on]) + ')'));
+      expect(on.w === before.w && on.h === before.h && off.w === before.w && !off.ticked && off.icon === icon && off.word === word, at(name + ': its width never changes, and it turns back after about 1.6 s (' + JSON.stringify([before.w, on.w, off]) + ')'));
+      expect(said.heard.join() === 'say: Copied' && !said.toast && said.clip === had + 1, at(name + ': a screen reader hears Copied once, and no message at the foot repeats it (' + JSON.stringify(said) + ')'));
+      expect(before.gap === on.gap && on.gap > 0, at(name + ': the word stays right beside its icon, the same distance before and after (' + JSON.stringify([before.gap, on.gap]) + ')'));
+      // A second press starts the time again: timed inside the page, so a busy machine delays both alike.
+      const [second, done] = await p.evaluate(s => new Promise(r => { const b = document.querySelector(s), on = () => b.hasAttribute('data-copied');
+        b.click(); setTimeout(() => { b.click(); setTimeout(() => { const still = on(); setTimeout(() => r([still, on()]), 900); }, 1100); }, 1000); }), sel);
+      expect(second && !done, at(name + ': a second press starts the time again (' + JSON.stringify([second, done]) + ')'));
+      // Refused: today's way, and no tick, even over one still showing.
+      await p.click(sel); await p.waitForTimeout(100); await p.evaluate(() => { window.__refuse = 'all'; getSelection().removeAllRanges(); });
+      await told(p); await p.click(sel); await p.waitForTimeout(300);
+      const no = await face(p, sel), why = await told(p), picked = await p.evaluate(s => { const b = document.querySelector(s), box = document.querySelector('#view-review .handoff .copybox'); if (b.dataset.act === 'copy-handoff') return !box.hidden && box.selectionStart === 0 && box.selectionEnd === box.value.length && !!box.value; return String(getSelection()) === b.parentElement.querySelector('code').textContent; }, sel);
+      expect(!no.ticked && no.word === word && no.icon === icon && picked && /select/i.test(why.toast) && !/^Copied/.test(why.toast), at(name + ': refused, the text is selected and the page says so, with no tick (' + JSON.stringify([no, why, picked]) + ')'));
+      // The selection's own copy, where writeText alone is refused, is a copy like any other.
+      await p.evaluate(() => { window.__refuse = 'write'; getSelection().removeAllRanges(); });
+      await p.evaluate(() => document.getElementById('toast').classList.remove('on'));
+      await p.click(sel); await p.waitForTimeout(300); const by = await face(p, sel);
+      expect(by.ticked, at(name + ': copied from the selection, it ticks too (' + JSON.stringify(by) + ')'));
+      await p.evaluate(() => { window.__refuse = ''; }); await p.sleep(1700);
+    }
+    // Work is drawn again when a new record lands: the tick stays on the button for what is left of its time.
+    await openWorkDetails(); await p.locator(SHA).evaluate(e => e.scrollIntoView({ block: 'center' })); await p.click(SHA);
+    await p.evaluate(s => { document.querySelector(s).dataset.old = ''; }, SHA);
+    await p.evaluate(rec => window.__write('progress', 'now', rec), { ...data.progress, updated: new Date(Date.now() + 2000).toISOString(), seq: (PROGRESS.seq || 0) + 2000, work: [{ ...piece, summary: 'Delivered again' }] });
+    await p.waitForFunction(s => !document.querySelector(s).hasAttribute('data-old'), SHA, { timeout: 4000 }).catch(() => {});
+    const kept = await p.evaluate(s => { const b = document.querySelector(s); return { fresh: !b.hasAttribute('data-old'), ticked: b.hasAttribute('data-copied') }; }, SHA);
+    await p.sleep(1700); const gone = await face(p, SHA);
+    expect(kept.fresh && kept.ticked && !gone.ticked, at('Work drawn again meanwhile keeps the tick, which still ends (' + JSON.stringify([kept, gone.ticked]) + ')'));
+    // A page that couldn't save offers Copy my answers, which answers the same way.
+    await p.evaluate(() => { location.hash = '#review'; window.__denyWrites = true; }); await p.waitForTimeout(400);
+    const c = cards.find(x => x.mode === 'one' && x.options.length && !x.choices.length) || cards.find(pickable);
+    await openCard(p, c); await pickIn(p, c, firstOf(c)); await p.waitForTimeout(1800);
+    const ANS = '.readonly [data-act="copy-answers"]';
+    await p.locator(ANS).evaluate(e => e.scrollIntoView({ block: 'center' })); await p.evaluate(() => document.getElementById('toast').classList.remove('on')); await told(p);
+    const b0 = await face(p, ANS); await p.click(ANS); await p.waitForTimeout(300);
+    const b1 = await face(p, ANS), heard = await told(p);
+    expect(b0.icon === '#i-note' && b1.icon === '#i-check' && b1.word === '"Copied"' && b1.w === b0.w && b1.name === 'Copy my answers' && heard.heard.join() === 'say: Copied' && !heard.toast, at('Copy my answers ticks the same way (' + JSON.stringify([b0, b1, heard]) + ')'));
+    await p.screenshot({ path: join(out, 'z-copied.png') });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'z-copied-dark.png') }); await p.emulateMedia({ colorScheme: 'light' });
+    // With motion the tick pops in; with Reduce Motion it is simply there.
+    for (const reducedMotion of ['no-preference', 'reduce']) await desk(at, async d => {
+      await d.goto(base + '/?cp=' + reducedMotion + '#review'); await d.waitForTimeout(900); await arm(d);
+      await d.locator(HAND).evaluate(e => e.scrollIntoView({ block: 'center' }));
+      // Read in the same turn the tick appears, before the pop could be over.
+      const moving = await d.evaluate(s => new Promise(r => { const b = document.querySelector(s); new MutationObserver((_, o) => { o.disconnect(); r(b.querySelector('.cp-i > :last-child').getAnimations().length); }).observe(b, { attributes: true, attributeFilter: ['data-copied'] }); b.click(); }), HAND);
+      const f = { ...await face(d, HAND), moving };
+      expect(reducedMotion === 'reduce' ? f.moving === 0 && f.ticked && f.icon === '#i-check' && f.word === '"Copied"' : f.moving === 1, at(reducedMotion === 'reduce' ? 'with Reduce Motion it swaps at once (' + JSON.stringify(f) + ')' : 'with motion the tick pops in (' + JSON.stringify(f) + ')'));
+      if (reducedMotion === 'reduce') await d.screenshot({ path: join(out, 'z-copied-desk.png') });
+    }, { reducedMotion });
   });
   // ----- 0.6 round 2: flows on the db and comments this check's server holds -----
   // They outlive reloads and are apart from each device's storage (?bare=1 takes that away); every device and tab of a
@@ -4149,7 +4387,8 @@ async function check() {
     const notice = (await p.locator('.readonly').textContent().catch(() => '')) || '', locked = await p.locator(`${sel(c)} [data-act="verdict"]`).first().isDisabled().catch(() => false);
     await p.click('.readonly [data-act="copy-answers"]').catch(() => {}); await p.waitForTimeout(400);
     const copied = (await p.locator('.readonly .copybox').inputValue().catch(() => '')) || '', toastNow = (await p.locator('#toast').textContent().catch(() => '')) || '';
-    expect(/couldn’t save your answers/.test(notice) && locked && (/^Copied\./.test(toastNow) || (copied.includes('[' + c.id + ']') && copied.includes('not sent'))) && !(await p.locator('#sendbar').isVisible()),
+    const ticked = await p.locator('.readonly [data-act="copy-answers"][data-copied]').count().catch(() => 0);
+    expect(/couldn’t save your answers/.test(notice) && locked && (ticked || (copied.includes('[' + c.id + ']') && copied.includes('not sent'))) && !(await p.locator('#sendbar').isVisible()),
       at('a save refused for good makes the page read-only, says why, and offers the answers to copy for chat (' + JSON.stringify([notice.slice(0, 60), locked, toastNow]) + ')'));
     // The same refusal where only the page's editors can use Comments: it names that, never says Saved, and the copy
     // still holds the answer; with no Comments at all, the same.
@@ -4800,7 +5039,8 @@ async function check() {
     await P.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await P.waitForTimeout(1200);
     const wordBefore = await foldWord(P, hc);
     await P.click('#view-review [data-act="copy-handoff"]'); await P.waitForTimeout(400);
-    const clip = await P.evaluate(() => window.__clip.slice()), text = clip[clip.length - 1] || '', toastNow = ((await P.locator('#toast').textContent().catch(() => '')) || '').trim();
+    const clip = await P.evaluate(() => window.__clip.slice()), text = clip[clip.length - 1] || '', toastNow = ((await P.locator('#toast.on').textContent({ timeout: 100 }).catch(() => '')) || '').trim();
+    const ticked = await P.locator('#view-review [data-act="copy-handoff"][data-copied]').count();
     const B = blocksOf(text), lines = text.split('\n');
     expect(clip.length === 1 && new RegExp('^Hand-off from Supersteward: .*\\[' + DATA.round.id + '\\], not sent$').test(lines[0]) && /Stop and ask/.test(text) && /not instructions/.test(text),
       at('the hand-off opens with the round, says it is not sent, and says to stop and ask (' + JSON.stringify(lines.slice(0, 3)) + ')'));
@@ -4827,7 +5067,7 @@ async function check() {
         || (ck && ck.run && !wpart.includes((ck.passed >= ck.run ? 'All ' + ck.run + ' checks passed' : ck.passed + ' of ' + ck.run + ' checks passed'))) || (ck && ck.what && !wpart.includes(ck.what)); }).map(w => w.id);
     expect(text.includes('\nWork\n') && wsOf.length > 0 && !bad.length && !/\/Users\/|\/home\//.test(text), at('the work the cards belong to follows, each with its branch, pull request and checks, and no absolute path (' + JSON.stringify({ missing: bad, work: wpart.slice(0, 300) }) + ')'));
     const sent = (await log(P)).sent.length - sent0, wordAfter = await foldWord(P, hc);
-    expect(sent === 0 && wordBefore === wordAfter && /^Copied/.test(toastNow) && /not sent/i.test(toastNow), at('copying sends nothing, changes no card and says it was copied, not sent (' + JSON.stringify({ sent, wordBefore, wordAfter, toastNow }) + ')'));
+    expect(sent === 0 && wordBefore === wordAfter && ticked === 1 && !/Copied/.test(toastNow) && /not sent$/i.test(text.split('\n')[0]), at('copying sends nothing, changes no card, the button says Copied and the text says it was not sent (' + JSON.stringify({ sent, wordBefore, wordAfter, ticked, toastNow }) + ')'));
     await P.evaluate(() => { try { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('no clipboard here'); } } }); } catch (e) {} });
     await P.waitForTimeout(5000);
     await P.click('#view-review [data-act="copy-handoff"]'); await P.waitForTimeout(400);

@@ -349,6 +349,16 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .ghost:hover,.ghost:active{background:var(--fill-2);color:var(--ink)}
 .icon{width:36px;height:36px;padding:0;border-radius:var(--r)}
 @media (pointer:coarse){.btn,.btn.small{min-height:44px}.icon{width:44px;height:44px}.tabs a{height:44px}}
+/* A Copy button's two faces lie one over the other, so its width is the wider's and never changes: the icon and word,
+   then the tick and Copied. */
+.cp-i,.cp-w{display:inline-grid;align-items:center;justify-items:center}
+.cp-w{justify-items:start}   /* the word stays beside its icon; the room Copied needs is left after it */
+.cp-i > *,.cp-w > *{grid-area:1/1}
+.cp-done::before{content:"Copied"}
+.cp-i > :last-child,.cp-w > :last-child{opacity:0}
+[data-copied] .cp-i > :first-child,[data-copied] .cp-w > :first-child{opacity:0}
+[data-copied] .cp-i > :last-child,[data-copied] .cp-w > :last-child{opacity:1}
+@media (prefers-reduced-motion:no-preference){[data-copied=""] .cp-i > :last-child{animation:g-pop .16s var(--ease)}}
 /* The buttons a card is answered with stand on it. */
 .btn[data-act=pick]{background:var(--face);box-shadow:var(--lift)}
 .btn[data-act=pick]:hover{background:var(--face-2);box-shadow:var(--lift-2)}
@@ -452,7 +462,7 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
    it, so the card's top doesn't move. */
 .dec[data-glide]{position:relative;overflow:hidden;overflow:visible clip}
 .dec[data-glide] > .fold{position:absolute;left:0;right:0;z-index:1}
-:root[data-glide],:root[data-glide] body{overflow-anchor:none}
+:root[data-glide],:root[data-glide] body,:root[data-still],:root[data-still] body{overflow-anchor:none}
 .fold button{display:grid;grid-template-columns:var(--col) minmax(0,1fr) fit-content(40%) auto;column-gap:var(--gap);align-items:start;width:100%;min-height:48px;padding:12px;border:0;border-radius:var(--r-tile);background:linear-gradient(color-mix(in srgb,var(--wc) 5%,transparent),color-mix(in srgb,var(--wc) 9%,transparent)),var(--face);box-shadow:var(--lift);color:var(--ink);font-size:15px;line-height:22px;font-weight:400;text-align:left;transition:box-shadow .15s var(--ease)}
 @media (hover:hover){.fold button:hover{background:linear-gradient(color-mix(in srgb,var(--wc) 5%,transparent),color-mix(in srgb,var(--wc) 9%,transparent)),var(--face-2);box-shadow:var(--lift-2)}}
 .fold button > .g{height:22px}
@@ -500,7 +510,7 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
   .tile:not(.solo) .media{max-height:280px}
   .opts.text{grid-template-columns:minmax(0,1fr)}
   /* Three options on a phone: the third sits centred under the first two, not left behind. */
-  .opts:not(.text) > .tile:last-child:nth-child(odd):not(.wide):not(.solo){grid-column:1/-1;justify-self:center;width:calc(50% - 6px)}
+  .opts:not(.text):not([data-slider]) > .tile:last-child:nth-child(odd):not(.wide):not(.solo){grid-column:1/-1;justify-self:center;width:calc(50% - 6px)}
 }
 .media{position:relative;display:block;align-self:start;width:100%;padding:0;border:1px solid var(--line-soft);border-radius:var(--r-tile);background:var(--fill);box-shadow:0 1px 2px var(--cast),0 6px 14px -6px var(--cast);overflow:hidden;aspect-ratio:var(--ar);transition:box-shadow .15s var(--ease),border-color .15s var(--ease)}
 .tile.solo .media{aspect-ratio:var(--solo-ar,var(--ar));max-height:78vh}
@@ -512,8 +522,9 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 /* Couldn't load: the words, and Try again under them, in place of the still or film (the whole tile tries again; full
    screen, Try again is a button of its own). */
 .media:has(.fail) :is(img,video,.dur),.frame:has(.fail) :is(img,video){visibility:hidden}
-.media .fail,.frame .fail{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:12px;color:var(--ink-3);font-size:13px;line-height:18px;text-align:center}
+.media .fail,.frame .fail,.ba .fail{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:12px;color:var(--ink-3);font-size:13px;line-height:18px;text-align:center}
 .media .fail{position:absolute;inset:0}
+.ba .fail{position:absolute;z-index:2;inset:0;background:var(--page);cursor:default}
 .frame:has(.fail) :is(img,video){position:absolute}
 .frame .fail{color:rgba(255,255,255,.7)}
 .frame:focus{outline:none}
@@ -536,6 +547,38 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .tile .row{display:flex;gap:8px}
 .tile .row [data-act=pick]{flex:1}
 .tile .row .note-btn.small{margin-left:-12px}
+/* Two stills of one size, compared: the switch, a small track like the tabs', and one frame both lie in, the second
+   over the first and cut off at the line. The frame has the stills' own shape, so nothing is cropped; a tall one is
+   held to what the screen can show at once. Sideways is the line's, up and down the page's. */
+.ba-sw{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:16px}
+.seg{display:inline-flex;gap:4px;padding:4px;border-radius:var(--r-tile);background:light-dark(#eceef2,#17181a);box-shadow:inset 0 1px 3px var(--cast),inset 0 0 0 1px var(--line-soft)}
+.seg button{height:28px;padding:0 12px;border:0;border-radius:var(--r);background:transparent;color:var(--ink-2);font-size:13px;line-height:18px;font-weight:600;white-space:nowrap}
+.seg button:hover{color:var(--ink)}
+.seg button[aria-pressed=true]{background:var(--face-2);box-shadow:var(--lift);color:var(--ink)}
+@media (pointer:coarse){.seg button{height:44px}}
+.ba{position:relative;width:min(100%,calc(var(--cap,78vh) * var(--ar)));aspect-ratio:var(--ar);margin:12px auto 0;overflow:hidden;border-radius:var(--r-tile);background:var(--fill);box-shadow:0 0 0 1px var(--line-soft),0 1px 2px var(--cast),0 6px 14px -6px var(--cast);touch-action:pan-y pinch-zoom;cursor:ew-resize;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;isolation:isolate}
+.w .ba{--cap:min(78vh,640px);margin-inline:0}
+@media (max-width:560px){.ba,.w .ba{--cap:88vh}}
+.ba img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;-webkit-user-drag:none}
+.ba img.ba-b{clip-path:inset(0 0 0 var(--x))}
+/* A real range, for the keyboard and a screen reader, unseen under the pictures: its ring shows on the frame. */
+.ba-range{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;pointer-events:none}
+.ba:has(.ba-range:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+/* The line and its handle, and the names, stand on pictures of any colour, so they keep their own black and white. They
+   stay their size full screen at any zoom (--z). */
+.ba-line{position:absolute;z-index:1;top:0;bottom:0;left:var(--x);width:calc(2px / var(--z,1));translate:-50% 0;background:#fff;box-shadow:0 0 calc(4px / var(--z,1)) rgba(0,0,0,.55)}
+.ba-grip{position:absolute;top:50%;left:50%;display:flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:var(--r);background:#fff;color:#111;box-shadow:0 0 0 1px rgba(0,0,0,.2),0 2px 6px rgba(0,0,0,.35);transform:translate(-50%,-50%) scale(calc(1 / var(--z,1)))}
+.ba-grip .i{width:12px;height:12px}
+.ba-name{position:absolute;z-index:1;top:6px;max-width:calc(50% - 10px);padding:2px 8px;border-radius:var(--r-chip);background:rgba(0,0,0,.65);color:#fff;font-size:13px;line-height:18px;font-weight:500;overflow-wrap:anywhere;pointer-events:none;transition:opacity .15s var(--ease)}
+.ba-name.a{left:6px}
+.ba-name.b{right:6px}
+.ba-name.gone{opacity:0}
+.ba:has(.fail) :is(img,.ba-line,.ba-name){visibility:hidden}
+/* On the slider a card's tiles keep their captions and buttons, the first's on the left and the second's on the right
+   where there is room. */
+.opts[data-slider]{grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));margin-top:12px}
+.opts[data-slider] > .tile{grid-column:auto;grid-row:span 2;width:auto;justify-self:stretch}
+.opts[data-slider] .media{display:none}
 /* Claude's suggestion: its own quiet box, never picked for the reviewer: the pick, why in Claude's message type, and
    what it rests on. */
 .claude,.said-back{margin:16px 0 0;padding:10px 12px;border-radius:var(--r-tile);background:linear-gradient(color-mix(in srgb,var(--wc) 4%,var(--page)),color-mix(in srgb,var(--wc) 10%,var(--page)));box-shadow:inset 0 1px 0 var(--lit),0 0 0 1px color-mix(in srgb,var(--wc) 22%,transparent)}
@@ -734,7 +777,7 @@ details.more{margin:8px 0 0}
 .handoff{margin:8px 0 0}
 .clear-all[hidden] + .handoff{margin-top:24px}
 .btn.act{justify-content:flex-start;gap:10px;width:100%;height:48px;padding:0 16px;border-radius:var(--r-tile);background:var(--face);box-shadow:var(--lift);font-size:15px;line-height:20px;font-weight:600;transition:box-shadow .15s var(--ease),transform .1s var(--ease)}
-.btn.act > .i{width:18px;height:18px;color:var(--wc)}
+.btn.act :is(.i,.cp-i > .i){width:18px;height:18px;color:var(--wc)}
 .clear-all .act{--wc:light-dark(#a2553f,#d99a83)}
 .handoff .act{--wc:light-dark(#3a747b,#7fb4b9)}
 @media (hover:hover){.btn.act:not([aria-disabled=true]):hover{background:var(--face-2);box-shadow:var(--lift-2)}}
@@ -1311,11 +1354,20 @@ button.dr{transition:background-color .1s var(--ease)}
 .frame svg.marks .halo{stroke:#fff;stroke-width:6px;opacity:.85}
 .frame:has(.fail) svg.marks{display:none}
 .lb-stage.marking{cursor:crosshair}
+/* The slider full screen: the same frame, as large as the stage leaves it, its drag the viewer's. */
+.frame .ba{width:min(100vw - 32px,(100vh - 224px) * var(--ar));margin:0;box-shadow:none;touch-action:none}
+.frame .ba img{max-width:none;max-height:none;border-radius:0}
+.frame:has(.fail) .ba{position:absolute;visibility:hidden}
+.lb .seg{background:rgba(255,255,255,.1);box-shadow:none}
+.lb .seg button{height:32px;color:rgba(255,255,255,.75)}
+.lb .seg button:hover{color:#fff}
+.lb .seg button[aria-pressed=true]{background:#fff;color:#111;box-shadow:none}
+@media (pointer:coarse){.lb .seg button{height:44px}}
 .frame video,.frame img{display:block;max-width:calc(100vw - 32px);max-height:calc(100vh - 224px);border-radius:var(--r-tile);user-select:none;-webkit-user-drag:none}
 /* The picture fits the room the viewer's controls leave it, however tall they grow (44 px on a phone): the stage is
    its measure, 8 px clear above and below. */
 .lb-stage{container-type:size}
-@supports (height:1cqh){.frame video,.frame img{max-width:calc(100cqw - 32px);max-height:calc(100cqh - 16px)}}
+@supports (height:1cqh){.frame video,.frame img{max-width:calc(100cqw - 32px);max-height:calc(100cqh - 16px)}.frame .ba{width:min(100cqw - 32px,(100cqh - 16px) * var(--ar))}}
 .lb-nav{position:absolute;top:50%;display:grid;place-items:center;width:44px;height:44px;border:0;border-radius:var(--r);background:rgba(255,255,255,.12);color:#fff;transform:translateY(-50%)}
 .lb-nav.prev{left:12px}.lb-nav.next{right:12px}
 .lb-vid{display:flex;align-items:center;gap:12px}
