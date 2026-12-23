@@ -3540,7 +3540,7 @@ async function check() {
   });
   // A task that changes state on screen: its word and glyph first, where it stands, then a glide to its new place.
   await flow('z-glide', 'all', FRESH_SEED, async (p, at, serve) => {
-    const ago = m => new Date(Date.now() - m * 60e3).toISOString(), piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(5), who: { kind: 'subagent', name: id }, note: 'Where ' + id + ' stands', model: 'claude-opus-5-5', effort: 'high', git: { branch: 'try/' + id }, ...more });
+    const T0 = Date.now(), ago = m => new Date(T0 - m * 60e3).toISOString(), piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(5), who: { kind: 'subagent', name: id }, note: 'Where ' + id + ' stands', model: 'claude-opus-5-5', effort: 'high', git: { branch: 'try/' + id }, ...more });
     const work = [piece('a', 'waiting'), piece('b', 'waiting'), piece('c', 'working'), piece('d', 'working'), piece('e', 'review', { checks: { run: 1, passed: 1 } })], as = (m, w = work) => w.map(x => (m[x.id] ? { ...x, status: m[x.id] } : x));
     let n = 0; const rec = w => ({ ...PROGRESS, rounds: [], work: w, totals: { work: w.length, rounds: 0 }, weekly: null, budgets: {}, updated: new Date(Date.now() + ++n * 1000).toISOString(), seq: (PROGRESS.seq || 0) + n * 1000 });
     const start = async (w, vp, q) => { serve({ ...DATA, progress: rec(w) }); await q.setViewportSize(vp); await q.goto(base + '/?g=' + ++n + '#work'); await q.waitForTimeout(1600); };
@@ -3586,6 +3586,17 @@ async function check() {
     await start(work, tall, p); await p.mouse.move(200, 20); await p.mouse.down(); const F5 = await film(p, as({ b: 'review' }), 900); await p.mouse.up(); await p.waitForTimeout(1500);
     const waited = read(F5, 'b'), after = await p.evaluate(() => document.querySelector('#view-work .w[data-id="b"]').closest('.group').dataset.group);
     expect(!waited.word && !waited.go && after === 'review', at('with a pointer down nothing moves until it is let go (' + JSON.stringify([waited, after]) + ')'));
+    // A record that only changes words draws the row again under the scrolling finger: the lift is still heard.
+    if (AX) {
+      const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), q = await phone.newPage(); q.on('pageerror', e => problems.push(at('page error: ' + e.message)));
+      const many = [...work, ...[1, 2, 3, 4, 5, 6].map(i => piece('r' + i, 'review'))]; await start(many, { width: 390, height: 844 }, q);
+      const cdp = await phone.newCDPSession(q), touch = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: y ? [{ x: 180, y }] : [] }), says = many.map(x => (x.id === 'c' ? { ...x, note: 'New words' } : x));
+      const under = await q.evaluate(() => { window.__row = document.elementFromPoint(180, 650).closest('.w'); return window.__row?.dataset.id; }); await touch('touchStart', 650); for (let y = 640; y > 400; y -= 20) { await touch('touchMove', y); await q.waitForTimeout(16); }
+      await q.evaluate(r => window.__write('progress', 'now', r), rec(says)); await q.waitForTimeout(300); const cut = await q.evaluate(() => !window.__row.isConnected); await touch('touchMove', 380); await touch('touchEnd'); await q.waitForTimeout(500);
+      await q.evaluate(r => window.__write('progress', 'now', r), rec(as({ c: 'waiting' }, says))); await q.waitForTimeout(3000);
+      const where = await q.evaluate(() => document.querySelector('#view-work .w[data-id="c"]').closest('.group').dataset.group); await phone.close();
+      expect(under && cut && where === 'waiting', at('a finger whose row was drawn again under it is heard to lift, and the next change moves (' + JSON.stringify([under, cut, where]) + ')'));
+    }
     // Off screen it is placed, and what is read keeps its place on the screen.
     await start([...work, ...[1, 2, 3, 4, 5, 6].map(i => piece('r' + i, 'review'))], { width: 390, height: 700 }, p); await p.evaluate(() => { document.querySelector('#view-work .w[data-id="r4"]').scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400);
     const F6 = await film(p, [...as({ a: 'done' }), ...[1, 2, 3, 4, 5, 6].map(i => piece('r' + i, 'review'))]), far = F6.map(f => f.rows.r4[0]);
@@ -3728,6 +3739,37 @@ async function check() {
       expect(Math.abs(t1 - t0) <= 1 && s3.length === 1, at('what they were reading keeps its place, and it is said once (' + JSON.stringify([t0, t1, s3]) + ')'));
       await B.click('#toast .toast-act'); await B.waitForTimeout(900); expect(await B.evaluate(() => document.getElementById('away').contains(document.activeElement) && document.querySelector('#away h2').getBoundingClientRect().top >= 0), at('and Show takes them up to it'));
       await B.setViewportSize({ width: 320, height: 700 }); await B.waitForTimeout(200); expect(!(await sideways(B)), at('it fits at 320 px')); await B.screenshot({ path: join(out, 'z-away-320.png') });
+      // Left open, it keeps up with its tasks: a line never asks for what is over, and no other task joins it.
+      const C = await open('clock=1&skew=' + 20 * HR), w3 = put_(w2, { n: { status: 'done' }, c: { status: 'dropped', note: 'More to say' } }); await C.waitForTimeout(1200);
+      const away = async (P, n, w, ms) => { await show(P, false); put('progress', 'now', rec(n, w)); await P.waitForTimeout(700); await P.evaluate(ms => window.__jump(ms), ms); await show(P, true); await P.waitForTimeout(1500); };
+      await away(C, 6, put_(w3, { n: { status: 'waiting' }, h: { status: 'waiting' } }), 45 * 60e3); const g4 = await panel(C);
+      await C.focus('#away a[data-id="n"]'); put('progress', 'now', rec(7, put_(w3, { n: { status: 'dropped' }, h: { status: 'stuck', note: 'Changed while they looked' }, b: { status: 'working' } }))); await C.waitForTimeout(1500);
+      await C.evaluate(() => scrollTo(0, 0)); await C.screenshot({ path: join(out, 'z-away-fresh.png') });
+      const g5 = await panel(C), on = await C.evaluate(() => document.activeElement.dataset.id), gs = await C.evaluate(() => [...document.querySelectorAll('#away .aw-l a')].map(a => a.dataset.id + ' ' + a.querySelector('.g').dataset.s).join());
+      expect(g4 && g4.lines.length === 2 && g4.counts.join() === 'waiting 2 need you' && g5 && [...g5.lines].sort().join(' / ') === 'h: Updated / n: Dropped' && g5.counts.join(' / ') === 'dropped 1 dropped / updated 1 updated' && on === 'n' && /n dropped/.test(gs) && /h stuck/.test(gs), at('left open, its lines and counts keep up with the tasks, and the focus stays (' + JSON.stringify([g4, g5, on, gs]) + ')'));
+      put('progress', 'now', rec(8, put_(w3, { h: { status: 'stuck', note: 'Changed while they looked' }, b: { status: 'working' } }).filter(x => x.id !== 'n'))); await C.waitForTimeout(1200); const g6 = await panel(C), put6 = await C.evaluate(() => document.activeElement.matches('.tabs a'));
+      expect(g6 && g6.lines.join() === 'h: Updated' && g6.counts.join() === 'updated 1 updated' && put6, at('a task gone from the record leaves it, and the focus keeps a place (' + JSON.stringify([g6, put6]) + ')'));
+      await show(C, false); await C.evaluate(() => window.__jump(5 * 3600e3)); await show(C, true); await C.waitForTimeout(1500);
+      expect(!(await panel(C)), at('come back to later with nothing new, the old panel is gone (' + JSON.stringify(await panel(C)) + ')'));
+    });
+    // Claude started a newer round while they were away: this page can't show it, so the news waits for the one that can.
+    await dbFlow('z-away-round', { ...FRESH_SEED, progress: { now: rec(1, w0) } }, async ({ open, serve, at, doc, put }) => {
+      const show = (P, v) => P.evaluate(v => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (v ? 'visible' : 'hidden') }); document.dispatchEvent(new Event('visibilitychange')); }, v);
+      const panel = P => P.evaluate(() => { const e = document.getElementById('away'); return e && !e.hidden && e.getClientRects().length ? [...e.querySelectorAll('.aw-n li')].map(l => l.textContent.trim()).join(' / ') : ''; }), bar = P => P.evaluate(() => document.getElementById('barmsg').textContent);
+      const next = (n, m) => ({ ...rec(n, put_(w0, m)), round: 'r-next', order: [DATA.round.id, 'r-next'] }), HR = 3600e3;
+      const reload = async (P, skew, r) => { serve({ ...DATA, round: { ...DATA.round, id: 'r-next' }, progress: r }); await P.evaluate(s => history.replaceState(null, '', '/?clock=1&skew=' + s + '#review'), skew); await P.click('[data-act="bar-reload"]'); await P.waitForTimeout(2500); };
+      const A = await open('clock=1'); await A.waitForTimeout(2500); const left = doc('seen', 'marks').a;
+      await show(A, false); const r = next(2, { a: { status: 'done' }, b: { status: 'waiting' } }); put('progress', 'now', r); await A.waitForTimeout(600); await A.evaluate(ms => window.__jump(ms), 3 * HR); await show(A, true); await A.waitForTimeout(2500);
+      const b = await bar(A), p0 = await panel(A); await show(A, false); await show(A, true); await A.waitForTimeout(2000); const kept = doc('seen', 'marks').a;
+      expect(/newer round/.test(b) && !p0 && kept.at - left.at < 60e3 && kept.w.b === left.w.b, at('a page behind Claude’s round doesn’t count as a look (' + JSON.stringify([b, p0, kept.at - left.at]) + ')'));
+      await reload(A, 3 * HR + 5000, r); const p1 = await panel(A);
+      expect(p1 === '1 needs you / 1 done', at('and Reload at once tells what changed while they were away (' + p1 + ')'));
+      await A.waitForTimeout(2500); await A.goto('about:blank'); await A.goto(base + '/?clock=1&skew=' + 5 * HR + '#review'); await A.waitForTimeout(2000);
+      expect(!(await panel(A)), at('once'));
+      // One that starts under their eyes is no absence: a reload at once says nothing.
+      serve(null); put('progress', 'now', rec(3, w0)); const B = await open('clock=1&skew=' + 9 * HR); await B.waitForTimeout(2500); await B.click('[data-act="away-close"]', { timeout: 500 }).catch(() => {});
+      await B.evaluate(() => window.__jump(10 * 60e3)); const r2 = next(4, { a: { status: 'stuck' } }); put('progress', 'now', r2); await B.waitForTimeout(2000); const b2 = await bar(B); await reload(B, 9 * HR + 10 * 60e3 + 5000, r2);
+      expect(/newer round/.test(b2) && !(await panel(B)), at('a round that starts while they look is not told as an absence (' + JSON.stringify([b2, await panel(B)]) + ')'));
     });
   }
   const oneOf = () => cards.find(c => c.mode === 'one' && pickable(c) && (c.choices.length || c.options.length) >= 2);

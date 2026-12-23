@@ -732,10 +732,11 @@
   // with the marks above: when it was, and each piece of work as it stood (its signature, its state, whether its checks
   // failed). It moves on with every record that comes while they look, so what changed under their eyes is never told,
   // and stops as the page is hidden or closed. News counts as told once the panel's heading has been on screen, or it was
-  // closed: until then those pieces stay as they were last looked at, and are told again.
+  // closed: until then those pieces stay as they were last looked at, and are told again. Once Claude has started a newer
+  // round, this page can't show what changed: it stops looking, and leaves the news to the page that can.
   const AWAY = 30 * 60e3, AWAY_OPEN = 60e3;      // an open tab: half an hour; the page opened again: a minute, so a reload is no absence
   const awayEl = $('#away'), untold = new Set();
-  let looking = false, owed = true, back = false, marksDone = false, liveDone = false, leftAt = 0, cameAt = 0, touched = false, awayOpen = false, awayIO = null;
+  let looking = false, owed = true, back = false, marksDone = false, liveDone = false, leftAt = 0, cameAt = 0, touched = false, awayOpen = false, awayIO = null, awayFrom = null;
   ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(t => addEventListener(t, () => { touched = true; }, { capture: true, passive: true }));
   const failing = x => { const c = x.checks; return !!c && typeof c === 'object' && num(c.run) > 0 && (num(c.passed) || 0) < c.run; };
   const lookAs = x => [workSig(x), x.status, failing(x) ? 'failing' : ''].join(' ');
@@ -754,6 +755,13 @@
     seenHere.a = { at: untold.size ? had.at : Date.now(), w };
     if (!same) keepSeen();
   };
+  // The panel was seen, or closed. On a page that has stopped looking only its own pieces count as told, and the time stays.
+  const awayTold = () => {
+    const ids = [...untold]; untold.clear(); if (looking) return look();
+    if (!ids.length || !seenHere.a) return;
+    const w = { ...toDict(seenHere.a.w) }; for (const x of workItems()) if (ids.includes(x.id)) w[x.id] = lookAs(x);
+    seenHere.a = { at: seenHere.a.at, w }; keepSeen();
+  };
   // Leaving, only when that was is written, beside the marks as they are kept (writeSeen has the rest when it is due).
   const leaveLook = () => {
     if (!looking) return; look(); looking = false; leftAt = Date.now();
@@ -762,47 +770,71 @@
     pushMarks();
   };
   // What happened to one piece since the last look, in the page's words; null for nothing, or what they have seen since.
-  const newsOf = (x, a) => {
-    const was = own(a.w, x.id), old = opened.get(x.id), isNew = was === undefined && !old, s = STATUS[x.status];
+  const newsOf = (x, a, old = opened.get(x.id)) => {
+    const was = own(a.w, x.id), isNew = was === undefined && !old, s = STATUS[x.status];
     if (was === lookAs(x) || (old && old.has(workSig(x)))) return null;
     const moved = !!s && (isNew || (was !== undefined && was.split(' ')[1] !== x.status)), broke = failing(x) && !/ failing$/.test(was || ''), over = x.status === 'done' || x.status === 'dropped';
     const what = [isNew ? 'New' : '', !moved ? '' : isNew ? s.toLowerCase() : over ? s : 'Now ' + s[0].toLowerCase() + s.slice(1), broke ? 'checks failed' : moved && x.status === 'done' && noChecks(x) ? 'not checked' : ''].filter(Boolean).join(', ');
     return { x, k: moved ? x.status : 'updated', what: capital(what || 'Updated'), rank: (x.status === 'waiting' ? 0 : x.status === 'stuck' ? 1 : broke ? 2 : moved ? 3 + ['done', 'review', 'working', 'dropped'].indexOf(x.status) : 9) + (moved ? 0 : .5) };
   };
-  const awayRow = n => '<li><a href="#work" data-act="to-work" data-id="' + esc(n.x.id) + '">' + gl(rowState(n.x)) + '<span><b>' + esc(n.x.title || n.x.id) + '</b>\u2002<span class="aw-w">' + esc(n.what) + '</span></span></a></li>';
-  const drawAway = (news, at) => {
-    const n = k => news.filter(v => v.k === k).length, parts = [...ORDER, 'updated'].filter(n).map(k => ({ k, html: '<b>' + n(k) + '</b> ', word: k === 'updated' ? 'updated' : k === 'waiting' ? (n(k) === 1 ? 'needs you' : 'need you') : STATUS[k].toLowerCase() }));
+  const awayLine = n => gl(rowState(n.x)) + '<span><b>' + esc(n.x.title || n.x.id) + '</b>\u2002<span class="aw-w">' + esc(n.what) + '</span></span>';
+  const awayRow = n => '<li><a href="#work" data-act="to-work" data-id="' + esc(n.x.id) + '">' + awayLine(n) + '</a></li>';
+  const awayParts = news => { const n = k => news.filter(v => v.k === k).length; return [...ORDER, 'updated'].filter(n).map(k => ({ k, n: n(k), word: k === 'updated' ? 'updated' : k === 'waiting' ? (n(k) === 1 ? 'needs you' : 'need you') : STATUS[k].toLowerCase() })); };
+  const awayCounts = parts => parts.map(p => '<li data-k="' + p.k + '">' + (p.k === 'updated' ? ic('pen') : gl(p.k)) + '<span><b>' + p.n + '</b> ' + p.word + '</span></li>').join('');
+  const drawAway = (news, a) => {
+    const parts = awayParts(news), at = a.at;
+    awayFrom = { a, old: new Map(news.map(v => [v.x.id, new Set(opened.get(v.x.id))])), had: new Set(opened.keys()) };
     news.sort((p, q) => p.rank - q.rank || (when(q.x.updated) || 0) - (when(p.x.updated) || 0));
     const rest = news.length - 5, since = at ? 'since ' + sentWhen(at) : '';
     awayOpen = false; untold.clear(); news.forEach(v => untold.add(v.x.id));
     awayEl.innerHTML = '<div class="aw-h"><h2 id="h-away" tabindex="-1">While you were away</h2>' + (since ? '<span class="aw-t">' + timed(since, at) + '</span>' : '') + '<button type="button" class="icon aw-x" data-act="away-close" aria-label="Close what changed while you were away" title="Close">' + ic('x') + '</button></div>'
-      + '<ul class="aw-n">' + parts.map(p => '<li data-k="' + p.k + '">' + (p.k === 'updated' ? ic('pen') : gl(p.k)) + '<span>' + p.html + p.word + '</span></li>').join('') + '</ul>'
+      + '<ul class="aw-n">' + awayCounts(parts) + '</ul>'
       + '<ul class="aw-l">' + news.slice(0, 5).map(awayRow).join('') + '</ul>'
       + (rest > 0 ? '<ul class="aw-l aw-more" id="aw-more" hidden>' + news.slice(5).map(awayRow).join('') + '</ul><button type="button" class="btn ghost small toggle" data-act="away-more" aria-expanded="false" aria-controls="aw-more">' + ic('down') + '<span>And ' + rest + ' more</span></button>' : '');
-    return 'While you were away' + (since ? ', ' + since : '') + ': ' + parts.map(p => n(p.k) + ' ' + p.word).join(', ') + '.';
+    return 'While you were away' + (since ? ', ' + since : '') + ': ' + parts.map(p => p.n + ' ' + p.word).join(', ') + '.';
   };
   // It pushes the page down only as the reviewer arrives, before they have touched anything. Later, or with the page
   // scrolled past its place, what they are reading stays where it is and a message offers to show it.
-  const showAway = (news, at) => {
+  const showAway = (news, a) => {
     const view = views[document.body.dataset.view], y0 = view.getBoundingClientRect().top, under = navEl.getBoundingClientRect().bottom;
-    const arriving = !touched && y0 >= under && performance.now() - cameAt < 3000, words = drawAway(news, at);
+    const arriving = !touched && y0 >= under && performance.now() - cameAt < 3000, words = drawAway(news, a);
     clearTimeout(workNewsAt); workNewsAt = 0; workBefore = null;      // the same news, not said twice
     awayEl.hidden = false;
     if (!arriving) scrollBy({ top: view.getBoundingClientRect().top - y0, behavior: 'instant' });
-    const h = $('#h-away'), r = h.getBoundingClientRect(), told = () => { awayIO?.disconnect(); if (!untold.size) return; untold.clear(); if (looking) look(); };
+    const h = $('#h-away'), r = h.getBoundingClientRect();
     if (r.top >= under - 1 && r.bottom <= innerHeight) say(words);
     else toast(words, () => { h.scrollIntoView({ block: 'center', behavior: reduce.matches ? 'auto' : 'smooth' }); h.focus({ preventScroll: true }); }, 'Show');
-    awayIO?.disconnect(); if (!('IntersectionObserver' in window)) return told();
-    awayIO = new IntersectionObserver(es => { if (document.visibilityState === 'visible' && es.some(e => e.isIntersecting)) told(); }, { threshold: 1 }); awayIO.observe(h);
+    awayIO?.disconnect(); if (!('IntersectionObserver' in window)) return awayTold();
+    awayIO = new IntersectionObserver(es => { if (document.visibilityState === 'visible' && es.some(e => e.isIntersecting)) { awayIO.disconnect(); awayTold(); } }, { threshold: 1 }); awayIO.observe(h);
   };
-  const closeAway = () => { awayIO?.disconnect(); awayEl.hidden = true; awayEl.innerHTML = ''; untold.clear(); look(); $('.tabs a[aria-current="page"]')?.focus({ preventScroll: true }); };
+  const awayTab = () => $('.tabs a[aria-current="page"]')?.focus({ preventScroll: true });
+  const emptyAway = () => { awayIO?.disconnect(); awayFrom = null; awayEl.hidden = true; awayEl.innerHTML = ''; };
+  const closeAway = () => { emptyAway(); awayTold(); awayTab(); };
+  // Taken away by the page, not by the reviewer: what they read stays where it is, and the focus keeps a place.
+  const dropAway = () => {
+    if (awayEl.hidden) return;
+    const view = views[document.body.dataset.view], y0 = view.getBoundingClientRect().top, on = awayEl.contains(document.activeElement);
+    emptyAway(); scrollBy({ top: view.getBoundingClientRect().top - y0, behavior: 'instant' }); if (on) awayTab();
+  };
+  // While it is open its lines and counts keep up with their tasks, each where it stands; no other task joins them, as
+  // that one changed under their eyes. One back as it was says Updated; one gone from the record goes.
+  const freshAway = () => {
+    if (!awayFrom) return;
+    const { a, old, had } = awayFrom, by = new Map(workItems().map(x => [x.id, x])), view = views[document.body.dataset.view], y0 = view.getBoundingClientRect().top, off = awayEl.getBoundingClientRect().bottom <= navEl.getBoundingClientRect().bottom;
+    const news = [...old].filter(([id]) => by.has(id)).map(([id, sigs]) => newsOf(by.get(id), a, had.has(id) ? sigs : null) || { x: by.get(id), k: 'updated', what: 'Updated' });
+    for (const id of old.keys()) if (!by.has(id)) { old.delete(id); untold.delete(id); const li = $('.aw-l a[data-id="' + CSS.escape(id) + '"]', awayEl)?.parentElement; if (li?.contains(document.activeElement)) awayTab(); li?.remove(); }
+    if (!news.length) return dropAway();
+    const m = $('#aw-more'), b = m && $('[data-act="away-more"]', awayEl); if (b && !m.children.length) { m.remove(); b.remove(); } else if (b && !awayOpen) $('span', b).textContent = 'And ' + m.children.length + ' more';
+    news.forEach(n => paint($('.aw-l a[data-id="' + CSS.escape(n.x.id) + '"]', awayEl), awayLine(n))); paint($('.aw-n', awayEl), awayCounts(awayParts(news)));
+    if (off) scrollBy({ top: view.getBoundingClientRect().top - y0, behavior: 'instant' });
+  };
   const moreAway = b => { awayOpen = !awayOpen; const m = $('#aw-more'); if (awayOpen) plays(awayEl); m.hidden = !awayOpen; b.setAttribute('aria-expanded', awayOpen); $('svg', b).classList.toggle('flip', awayOpen); $('span', b).textContent = awayOpen ? 'Show fewer' : 'And ' + m.children.length + ' more'; };
   // Once the marks and the first live record are in (or have had their time), and the page is in front.
   const comeBack = () => {
-    if (!owed || document.visibilityState !== 'visible' || !marksDone || !liveDone) return;
+    if (!owed || newerRound || document.visibilityState !== 'visible' || !marksDone || !liveDone) return;
     const a = seenHere.a, news = a && Date.now() - a.at >= (back ? AWAY : AWAY_OPEN) ? workItems().map(x => newsOf(x, a)).filter(Boolean) : [];
     owed = false; looking = true;
-    if (news.length) showAway(news, a.at);
+    if (news.length) showAway(news, a); else if (back) dropAway();
     look();
   };
   // Back to an open tab. After half an hour the page's marks and Claude's record are read afresh first: another device
@@ -811,6 +843,7 @@
     if (owed) { cameAt = performance.now(); return comeBack(); }
     if (looking) return;
     if (Date.now() - leftAt < AWAY) { looking = true; return look(); }
+    if (!untold.size) dropAway();       // told before this absence
     back = owed = true; touched = false; cameAt = performance.now();
     seenHere.a = joinLook(seenHere.a, keptRead(SEEN, seenOk, 'seen')?.a);      // another tab of this page may have been looked at
     const read = f => within(Promise.resolve().then(f), 5000).catch(() => null);
@@ -3317,13 +3350,13 @@
     if (isObj(v) && (Array.isArray(v.work) || Array.isArray(v.rounds) || isObj(v.sigs) || isObj(v.entries))) {
       if (!Array.isArray(v.work)) v.work = [];
       if (!Array.isArray(v.rounds)) v.rounds = [];
-      if (v.round && ROUND.id && v.round !== ROUND.id) { if (!newerRound && roundNewer(v)) { newerRound = v.round; safely(renderBar); } }
+      if (v.round && ROUND.id && v.round !== ROUND.id) { if (!newerRound && roundNewer(v)) { safely(leaveLook); owed = true; newerRound = v.round; safely(renderBar); } }
       else if (newerThan(v, progressRec)) {
         const was = workItems();
         progressRec = v; progressLive = true;
         if (workHeard) noteWork(was);
         safely(seenBefore);
-        noteSigs(v); if (loaded) takeHeads(); safely(() => rerender(true));
+        noteSigs(v); if (loaded) takeHeads(); safely(() => rerender(true)); safely(freshAway);
         if (looking && document.visibilityState === 'visible') safely(look);
       }
     }
@@ -4820,6 +4853,8 @@
   let moveAt = 0, moving = [], handDown = false, handUp = -1e9, keyAt = -1e9;
   const hand = ev => { handDown = ev.type === 'pointerdown' || ev.type === 'touchstart' || (ev.type.startsWith('touch') && ev.touches.length > 0); if (!handDown) handUp = performance.now(); };
   ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'touchcancel'].forEach(t => addEventListener(t, hand, { capture: true, passive: true }));
+  // A record may draw the row under a finger again, and a touch reports only to what it began on, still there or not: ask that too.
+  addEventListener('touchstart', ev => ['touchend', 'touchcancel'].forEach(t => ev.target.addEventListener(t, hand, { passive: true })), { capture: true, passive: true });
   addEventListener('pointercancel', ev => { if (ev.pointerType !== 'touch') hand(ev); }, true);     // a finger that scrolls is still down: its touchend says when it lifts
   addEventListener('pointermove', ev => { if (handDown && ev.pointerType === 'mouse' && !ev.buttons) hand(ev); }, { capture: true, passive: true });      // let go outside the window
   addEventListener('keydown', () => { keyAt = performance.now(); }, true);
