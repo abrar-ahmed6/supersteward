@@ -2028,7 +2028,7 @@
   // what this visit last read or wrote.
   // Every save the record holds is one this answer was made after: this person's own earlier words, not another's, so
   // there is nothing to join (a save that landed though its reply was lost, or while the page was closed).
-  const cameFrom = (key, t, b) => { const w = Object.entries(t.writes || {}), a = own(after, key) || {}, had = (b && b.writes) || {}, uncounted = !!b && (t.rev || 0) > (b.rev || 0) && w.every(([id, n]) => n <= (own(had, id) || 0));
+  const cameFrom = (key, t, b, a = own(after, key) || {}) => { const w = Object.entries(t.writes || {}), had = (b && b.writes) || {}, uncounted = !!b && (t.rev || 0) > (b.rev || 0) && w.every(([id, n]) => n <= (own(had, id) || 0));
     return !t[FOREIGN] && !uncounted && w.length > 0 && w.every(([id, n]) => n <= Math.max(own(a, id) || 0, own(had, id) || 0)); };
   const joinRead = (key, read) => {
     const older = stale(key, read), theirs = older ? base[key] : read, lost = !older && replaced(key, theirs);
@@ -2303,7 +2303,8 @@
       if (!cardKeys.has(key) || !x.state || typeof x.state !== 'object') continue;
       const mine = docState(x.state), was = x.base ? docState(x.base) : blank(), theirs = get(key);
       for (const [by, n] of savesOf(x)) cameAfter(key, by, n);
-      const r = merge3(key, has(base, key) && bodySig(theirs) === bodySig(base[key]) && cameFrom(key, base[key], x.base ? docState(x.base) : null) ? theirs : was, mine, theirs);
+      // What it was written after is what that visit knew (x.after), never what this visit has saved since.
+      const r = merge3(key, has(base, key) && bodySig(theirs) === bodySig(base[key]) && cameFrom(key, base[key], x.base ? docState(x.base) : null, Object.fromEntries(savesOf(x))) ? theirs : was, mine, theirs);
       if (bodySig(r.state) === bodySig(theirs)) { if (!counts(key, has(base, key) ? base[key].writes : null)) flush(key); continue; }
       state[key] = r.state; showCard(key); flush(key);
     }

@@ -4705,14 +4705,14 @@ async function check() {
   await flow('y19c-viewer', 'all', FRESH_SEED, async (p, at, serve) => {
     const film = cards.find(x => x.options.filter(o => o.type === 'video').length >= 2), still = cards.find(x => x.options.filter(o => o.type === 'image').length >= 3); if (!film || !still) return skipped.add('films and stills for the viewer');
     const rest = (ms = 450) => p.waitForTimeout(ms), open = async (q, c) => { await openCard(q, c); await q.locator(tileSel(c, c.options[0]) + ' .media').click({ position: { x: 60, y: 60 } }); await q.waitForTimeout(600); };
-    const look = q => q.evaluate(() => { const lb = document.querySelector('#viewer'), r = e => e.getBoundingClientRect(), pic = r(lb.querySelector('.frame img, .frame video')), n = [...lb.querySelectorAll('.lb-nav')].map(r), pick = r(lb.querySelector('#lb-pick')), hint = lb.querySelector('.lb-hint');
+    const look = q => q.evaluate(() => { const lb = document.querySelector('#viewer'), r = e => e.getBoundingClientRect(), pic = r(lb.querySelector('.frame img, .frame video')), n = [...lb.querySelectorAll('.lb-nav')].map(r), pick = r(lb.querySelector('#lb-pick')), hint = lb.querySelector('.lb-hint'), tip = r(hint);
       const seen = [...hint.querySelectorAll('*'), hint].filter(e => !e.children.length && e.getClientRects().length).map(e => e.textContent).join('');
-      return { bg: getComputedStyle(lb).backgroundColor, hint: hint.innerText.replace(/\s+/g, ' ').trim(), below: n.every(b => b.top >= pic.bottom - 1), row: n.every(b => Math.abs((b.top + b.height / 2) - (pick.top + pick.height / 2)) <= 4), apart: n.every(b => b.right <= pick.left || b.left >= pick.right), big: n.every(b => b.width >= 44 && b.height >= 44), side: n.every(b => b.top < pic.bottom && b.bottom > pic.top), inert: [document.querySelector('.wrap').inert, document.querySelector('#sendbar').inert, !!document.querySelector('.skip')?.inert], wide: document.documentElement.scrollWidth > innerWidth + 1 }; });
+      return { bg: getComputedStyle(lb).backgroundColor, hint: hint.innerText.replace(/\s+/g, ' ').trim(), below: n.every(b => b.top >= pic.bottom - 1), row: n.every(b => b.top >= pick.bottom && Math.abs((b.top + b.height / 2) - (tip.top + tip.height / 2)) <= 4), apart: n.every(b => b.right <= tip.left || b.left >= tip.right), big: n.every(b => b.width >= 44 && b.height >= 44), side: n.every(b => b.top < pic.bottom && b.bottom > pic.top), inert: [document.querySelector('.wrap').inert, document.querySelector('#sendbar').inert, !!document.querySelector('.skip')?.inert], wide: document.documentElement.scrollWidth > innerWidth + 1 }; });
     const solid = bg => /^rgb\(/.test(bg);
     await open(p, still); const s = await look(p);
     expect(solid(s.bg), at('the viewer’s background is solid (' + s.bg + ')'));
     expect(s.hint === 'Pinch or double-tap to zoom', at('on touch a still says how to zoom, and nothing of scroll, double-click or keys (' + JSON.stringify(s.hint) + ')'));
-    expect(s.below && s.row && s.apart && s.big && !s.wide, at('on a phone the arrows stand below the picture, in the row with its buttons (' + JSON.stringify(s) + ')'));
+    expect(s.below && s.row && s.apart && s.big && !s.wide, at('on a phone the arrows stand below the picture, at the ends of the tip’s line under its buttons (' + JSON.stringify(s) + ')'));
     expect(s.inert.every(Boolean), at('the page behind is inert (' + s.inert + ')'));
     await p.screenshot({ path: join(out, 'y19c-viewer-phone.png') });
     for (const w of [320, 560]) { await p.setViewportSize({ width: w, height: 700 }); await rest(); const x = await look(p); expect(x.below && x.row && x.apart && !x.wide, at(w + ' px: the arrows keep their row (' + JSON.stringify(x) + ')')); }
@@ -12677,7 +12677,7 @@ async function check() {
       const touch = w < 700, P = await open('', touch ? null : { width: w, height: h });
       if (touch) { await P.setViewportSize({ width: w, height: h }); }
       await P.emulateMedia({ colorScheme: scheme }); await P.waitForTimeout(250);
-      const nb = P.locator('#view-review > .dec:not([data-folded]) > .dec-body > .note').first();
+      const nb = P.locator('#view-review > .dec:not([data-folded]) > .dec-body > .note:visible').first();
       await nb.scrollIntoViewIfNeeded(); await P.waitForTimeout(150);
       await P.locator('#view-review > .dec:not([data-folded])').first().screenshot({ path: join(out, `r10-card-${w}-${scheme}.png`) }).catch(() => {});
       await nb.screenshot({ path: join(out, `r10-note-${w}-${scheme}.png`) }).catch(() => {});

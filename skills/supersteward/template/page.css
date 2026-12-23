@@ -1742,10 +1742,12 @@ svg.marks .halo{stroke:#fff;stroke-width:6px;opacity:.85}
   .lb-acts{display:contents}
   .lb-acts > .lb-row{grid-column:1/-1;order:1}
   .lb-acts > .lb-row > .lb-btn{flex:1 1 auto;justify-content:center;padding-inline:8px}
-  .lb-acts > .lb-nav.prev{order:2}
-  .lb-hint{order:3;align-self:center;text-align:center}
-  .lb-acts > .lb-nav.next{order:4}
+  .lb-acts > .lb-nav.prev{grid-column:1;order:2}
+  .lb-hint{grid-column:2;order:3;align-self:center;text-align:center}
+  .lb-acts > .lb-nav.next{grid-column:3;order:4}
   .lb-bottom:has(.lb-nav[hidden]) > .lb-hint{grid-column:1/-1}
+  /* Marking up, its longer words have a line of their own, so the first mark never moves the picture under the finger. */
+  .lb-stage.marking ~ .lb-bottom > .lb-hint{grid-column:1/-1;order:5}
 }
 /* A phone on its side: the film's controls and the buttons share one row and the tip gives its line, so the picture
    has the height. */
