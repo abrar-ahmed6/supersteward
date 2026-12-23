@@ -5909,6 +5909,110 @@ async function check() {
     const copied = await p.evaluate(() => window.__copied);
     expect(copied.includes('what failed: ' + WHY), at('the hand-off text says what failed (' + JSON.stringify((copied.match(/Checks:[^\n]*/) || [''])[0]) + ')'));
   });
+  // ----- no internet: the bar says where the answers are before a tap, Send is held, nothing is lost or sent by itself -----
+  await dbFlow('w-offline', FRESH_SEED, async ({ open, db, doc, at }) => {
+    const c1 = cards.find(k => k.choices.length === 2 && pickable(k)), c2 = cards.find(k => k !== c1 && k.mode === 'one' && k.choices.length >= 2 && !k.approval), mc = cards.find(k => pickable(k) && !k.choices.length && k.options.filter(o => o.type === 'image').length >= 2);
+    if (!c1 || !c2 || !mc) return skipped.add('two cards with choices and a card of stills for no internet');
+    const OFF = 'No internet. Your answers are kept on this device.', MARKS = 'No internet. Your answers are kept on this device, but your marks aren’t: keep this page open.';
+    const state = P => P.evaluate(() => { let kept = ''; try { kept = Object.keys(localStorage).filter(k => k.startsWith('supersteward.pending.')).map(k => localStorage.getItem(k)).join(''); } catch (e) {}
+      return { msg: document.querySelector('#barmsg').textContent, off: document.querySelector('#send').getAttribute('aria-disabled') === 'true', why: document.querySelector('#sendwhy').textContent, say: document.querySelector('#barsay').textContent, acts: document.querySelectorAll('#baracts button').length,
+        states: [...document.querySelectorAll('.note .state, .card-st')].map(x => x.textContent.trim()).filter(x => x && x !== 'Saved'), kept }; });
+    const offline = async (P, on) => { await P.context().setOffline(on); await P.waitForTimeout(500); };
+    const comes = (P, start, ms = 20000) => P.waitForFunction(s => document.querySelector('#barmsg').textContent.startsWith(s), start, { timeout: ms }).then(() => true, () => false);
+    const posts = () => db().posts.length;
+    // Each part has a device of its own on an empty db: what another part answered or sent never stands in it.
+    const anew = async last => { await last.context().close(); db().colls.get('answers')?.clear(); db().posts.length = 0; db().ver++; };
+    const pick = async (P, c, i = 0) => { await openCard(P, c); await pickIn(P, c, optsOf(c)[i]); await P.waitForTimeout(1500); };
+    const P = await open(); await pick(P, c1);
+    expect((await state(P)).msg === '1 answer ready.', at('online, the bar says what is ready'));
+    await offline(P, true);
+    const a = await state(P);
+    expect(a.msg === OFF && a.off && a.why === OFF && a.say === OFF && !a.acts, at('with no internet the bar says where the answers are before a tap, Send is held and says why (' + JSON.stringify([a.msg, a.off, a.why, a.say, a.acts]) + ')'));
+    expect(a.kept.includes(c1.key), at('the answers are written to this device before it says they are kept'));
+    await P.screenshot({ path: join(out, 'w-offline.png') });
+    await P.emulateMedia({ colorScheme: 'dark' }); await P.waitForTimeout(200); await P.screenshot({ path: join(out, 'w-offline-dark.png') }); await P.emulateMedia({ colorScheme: 'light' });
+    await P.click('#send', { force: true }); await P.keyboard.press('Meta+Enter'); await P.keyboard.press('Control+Enter'); await P.waitForTimeout(800);
+    expect(!posts() && (await state(P)).msg === OFF, at('held Send posts nothing, by tap or keys'));
+    await pick(P, c2, 1);
+    const b = await state(P);
+    expect(b.msg === OFF && !b.states.length && b.kept.includes(c2.key), at('a pick made with no internet is kept on this device, and nothing else says it didn’t save (' + JSON.stringify([b.msg, b.states]) + ')'));
+    // Marks are never kept: the line says so.
+    const mo = mc.options.find(o => o.type === 'image'); await openCard(P, mc); await P.click(`${tileSel(mc, mo)} [data-act="open"]`);
+    await P.waitForFunction(() => { const i = document.querySelector('#viewer .frame img'); return !!i && i.complete && i.naturalWidth > 0; }, null, { timeout: 5000 }).catch(() => {});
+    await P.waitForTimeout(400); await P.click('#lb-mark'); await P.waitForTimeout(150);
+    const r = await P.evaluate(() => { const q = document.querySelector('#viewer .frame img').getBoundingClientRect(); return { x: q.left, y: q.top, w: q.width, h: q.height }; });
+    await P.mouse.move(r.x + r.w * 0.3, r.y + r.h * 0.3); await P.mouse.down(); for (let k = 1; k <= 6; k++) await P.mouse.move(r.x + r.w * (0.3 + k * 0.05), r.y + r.h * (0.3 + k * 0.03)); await P.mouse.up(); await P.waitForTimeout(150);
+    await P.click('#lb-close'); await P.waitForTimeout(300);
+    const m = await state(P);
+    expect(m.msg === MARKS && m.off, at('with marks drawn the line says they are not kept (' + JSON.stringify(m.msg) + ')'));
+    await P.setViewportSize({ width: 320, height: 640 }); await P.waitForTimeout(250);
+    expect(!(await sideways(P)) && await P.evaluate(() => { const x = document.querySelector('#barmsg'); return x.scrollWidth <= x.clientWidth + 1; }), at('the line is whole at 320 px'));
+    await P.screenshot({ path: join(out, 'w-offline-320.png') }); await P.setViewportSize({ width: 390, height: 844 }); await P.waitForTimeout(250);
+    // The browser says there is a network again, but the page's store doesn't answer: it isn't back yet.
+    await P.evaluate(() => { window.__failQuery = true; }); await offline(P, false); await P.waitForTimeout(900);
+    const n = await state(P);
+    expect(n.msg === MARKS && n.off && !doc('answers', c2.key), at('a browser that says online proves nothing: until the store answers, it isn’t back and Send stays held (' + JSON.stringify(n.msg) + ')'));
+    await P.evaluate(() => { window.__failQuery = false; });
+    const back = await comes(P, 'Back online');
+    const d = await state(P);
+    expect(back && d.msg === 'Back online. Ready to send.' && !d.off && d.say === d.msg, at('once the store answers it says it is back and ready, and Send works (' + JSON.stringify([d.msg, d.off, d.say]) + ')'));
+    expect(!!doc('answers', c2.key) && !posts(), at('what waited is saved, and nothing is sent by itself (' + JSON.stringify([!!doc('answers', c2.key), posts()]) + ')'));
+    await P.waitForTimeout(400); await P.screenshot({ path: join(out, 'w-offline-back.png') });   // once Send has taken its colour
+    await P.waitForTimeout(6000);
+    const e = await state(P);
+    expect(e.msg === '2 answers ready.' && !e.off && !posts(), at('a few seconds later the line is the usual one again, and still nothing was sent (' + JSON.stringify(e.msg) + ')'));
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);
+    expect(posts() === 1, at('then Send sends, once (' + posts() + ')'));
+    // A change that didn't save, or a send that didn't go: offline, only one message.
+    await anew(P); const Q = await open(); await Q.evaluate(() => { window.__failWrites = true; }); await pick(Q, c1, 1); await Q.waitForTimeout(800);
+    const f0 = await state(Q); await offline(Q, true); const f = await state(Q);
+    expect(/hasn’t saved/.test(f0.msg) && f0.acts === 2 && f0.states.length && f.msg === OFF && !f.acts && !f.states.length, at('a change that didn’t save gives way to the one line about the internet (' + JSON.stringify([f0.msg, f.msg, f.acts, f.states]) + ')'));
+    await Q.evaluate(() => { window.__failWrites = false; }); await offline(Q, false);
+    expect(await comes(Q, 'Back online') && !(await state(Q)).states.length, at('back online, it saves and says so once'));
+    await anew(Q); const S = await open(); await S.evaluate(() => { window.__failSend = true; }); await pick(S, c1, 0); await S.locator(SEND).click({ timeout: 3000 }); await S.waitForTimeout(1500);
+    const g0 = await state(S); await offline(S, true); const g = await state(S);
+    expect(/didn’t send/.test(g0.msg) && g.msg === OFF, at('so does a send that didn’t go (' + JSON.stringify([g0.msg, g.msg]) + ')'));
+    // A device that keeps nothing: it never says kept, and says nothing is lost only while nothing waits.
+    await anew(S); const B = await open('bare=1'); await pick(B, c1, 0); await offline(B, true);
+    const h = await state(B);
+    expect(h.msg === 'No internet. Send waits until you’re back online.' && h.off, at('with no device storage and everything saved, it claims nothing is kept (' + JSON.stringify(h.msg) + ')'));
+    await pick(B, c2, 0); const i = await state(B);
+    expect(i.msg === 'No internet. Keep this page open: your answers aren’t saved yet.' && i.off, at('with no device storage and an answer waiting, it says to keep the page open (' + JSON.stringify(i.msg) + ')'));
+    // Kept means kept: an answer made with no internet, whose save is then refused, comes back after a reload.
+    await anew(B); const K = await open(); await offline(K, true); await pick(K, c2, 1);
+    await K.evaluate(() => { window.__failWrites = true; }); await offline(K, false); await comes(K, 'One change');
+    const before = doc('answers', c2.key);
+    await K.reload(); await K.waitForTimeout(2500);
+    expect(!before && !!doc('answers', c2.key) && doc('answers', c2.key).picks.join() === optsOf(c2)[1].id, at('an answer kept on this device comes back after a reload and saves (' + JSON.stringify([!!before, doc('answers', c2.key) && doc('answers', c2.key).picks]) + ')'));
+    // Opened while the browser already says there's no network.
+    await anew(K); const O = await open('', null, {}, p => p.addInitScript(() => { window.__on = false; Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => window.__on }); }));
+    const j = await state(O);
+    expect(j.msg === 'No internet. Send waits until you’re back online.' && j.off, at('opened with no network and nothing answered, it says so and claims nothing is kept (' + JSON.stringify(j.msg) + ')'));
+    await O.evaluate(() => { window.__on = true; dispatchEvent(new Event('online')); });
+    expect(await comes(O, 'Back online') && (await state(O)).msg === 'Back online.', at('back with nothing to send, it says only that it is back'));
+    // Opened with no network on a store that holds answers this page hasn't read: it can't say they are on this device.
+    const UNREAD = 'No internet. Your saved answers haven’t loaded yet.';
+    await anew(O); const A1 = await open(); await pick(A1, c1, 0); await A1.context().close();
+    const U = await open('', null, {}, p => p.addInitScript(() => { window.__failQuery = true; Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false }); }));
+    await U.waitForTimeout(9000);
+    const u0 = await state(U);
+    expect(u0.msg === UNREAD && u0.off && !u0.kept, at('before the saved answers have loaded, it says that and never that they are kept (' + JSON.stringify([u0.msg, u0.kept]) + ')'));
+    await pick(U, c2, 1); const u1 = await state(U);
+    await U.screenshot({ path: join(out, 'w-offline-unread.png') });
+    expect(u1.msg === UNREAD + ' New answers are kept on this device.' && u1.kept.includes(c2.key), at('a new answer is said to be kept only once it is written (' + JSON.stringify(u1.msg) + ')'));
+    // Send, tapped as soon as the bar says it is back, is confirmed at once.
+    await anew(U); const T = await open(); await pick(T, c1, 0); await offline(T, true); await offline(T, false);
+    expect(await comes(T, 'Back online'), at('back online before the tap'));
+    await T.locator(SEND).click({ timeout: 3000 });
+    const seen = []; for (let k = 0; k < 25; k++) { seen.push((await state(T)).msg); await T.waitForTimeout(100); }
+    expect(posts() === 1 && !seen.some(s => s.startsWith('Back online')) && seen.some(s => s.startsWith('Sent to Claude')), at('a send tapped right after coming back says it went, not Back online (' + JSON.stringify([...new Set(seen)]) + ')'));
+    // A warning that has taken its place never fades with it.
+    await anew(T); const W = await open(); await W.evaluate(() => { window.__failWrites = true; }); await pick(W, c1, 1); await offline(W, true);
+    await W.evaluate(() => { window.__faded = []; new MutationObserver(() => { const b = document.querySelector('.sendbar'); if (b.hasAttribute('data-fade')) window.__faded.push(document.querySelector('#barmsg').textContent); }).observe(document.querySelector('.sendbar'), { attributes: true, attributeFilter: ['data-fade'] }); });
+    await offline(W, false); await comes(W, 'One change'); await W.waitForTimeout(6000);
+    const w = await W.evaluate(() => ({ faded: window.__faded, msg: document.querySelector('#barmsg').textContent }));
+    expect(/hasn’t saved/.test(w.msg) && !w.faded.length, at('back online with a change that still won’t save, its warning holds steady (' + JSON.stringify(w) + ')'));
+  });
   // B1, B11: a send records the revision and hash of what was saved; a save that lands late never confirms a newer edit;
   // a read that fails before a save leaves the change unsaved.
   await dbFlow('p1-revisions', FRESH_SEED, async ({ open, doc, at }) => {

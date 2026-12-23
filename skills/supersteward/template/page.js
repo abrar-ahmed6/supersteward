@@ -386,6 +386,11 @@
   let ready = false;
   // Signed out (no db for this viewer): the page is for reading only, and says how to answer (A1).
   let viewOnly = false;
+  // No network, as the browser says it (onLine false, the offline event): '' | 'off' | 'found' (the store answers again
+  // and what waited is saving) | 'back' (said for a few seconds). onDevice: the answers' last write to this device went
+  // through. See "no internet", below.
+  let net = '', onDevice = false, backAt = 0;
+  const offline = () => net === 'off' || net === 'found';
   // Cards Claude changed (or took away) in a round published since this page was opened: this page shows them as they
   // were, so it takes no more answers on them; what was already typed still saves, for the card as it was shown.
   const behind = new Set();
@@ -2001,6 +2006,7 @@
   // its edge's colour alone. When no note's words are what didn't save (a pick, a verdict or Use my note), the card says
   // it once, on a line of its own under its notes, with the same glyph and colour, and describes no note.
   const setState = (key, text, bad) => {
+    if (net === 'off') { text = ''; bad = false; }      // no internet: the bar says it once, for every card
     const was = has(base, key) ? base[key] : blank(), s = get(key), words = (st, o) => (o ? own(st.notes || {}, o) || '' : st.note || '');
     const boxes = $$('.note[data-item="' + CSS.escape(key) + '"]'), offs = boxes.map(box => !!bad && words(s, box.dataset.opt) !== words(was, box.dataset.opt));
     const line = $('#item-' + CSS.escape(key) + ' > .dec-body > .card-st'), whole = bad && !offs.some(Boolean) ? text : '';
@@ -2026,6 +2032,7 @@
     else { s.rev = Math.max(s.rev || 0, has(base, key) ? base[key].rev || 0 : 0) + 1; s.updatedAt = Date.now(); }
     if (linked || !loaded) setState(key, 'Saving…'); else setState(key, 'Not saved: open this page signed in to ' + HOST_NAME + ' to keep your answers.', true);
     clearTimeout(timers[key]); timers[key] = setTimeout(() => { timers[key] = 0; flush(key); }, 700);
+    if (offline()) keepOffline();
     safely(renderBar); safely(renderSummary); safely(() => syncFold(key));
   };
   // A save that fails: the card says so and stays open, the bar says so with Retry, and it is tried again, waiting longer
@@ -2033,6 +2040,7 @@
   // read-only, and offers to copy the answers.
   const DENIED = ['permission_denied', 'forbidden', 'not_granted', 'unauthenticated'], tries = dict();
   const failed = (key, e, rev) => {
+    if (net === 'off' && !DENIED.includes(e && e.code)) return;      // no failure to say: it waits, kept on this device
     failedAt[key] = Math.max(own(failedAt, key) || 0, rev || get(key).rev || 0);
     unsaved.add(key);
     if (DENIED.includes(e && e.code)) return refuse(e);
@@ -2061,6 +2069,7 @@
   const flush = async key => {
     if (!linked) { if (loaded) setState(key, 'Not saved: open this page signed in to ' + HOST_NAME + ' to keep your answers.', true); else setState(key, 'Saving once your saved answers load…'); return; }
     if (!canWrite) return;
+    if (net === 'off') return;      // nothing to try with no network: it is saved once the store answers
     if (writing[key]) { again[key] = true; return; }
     writing[key] = true; clearTimeout(retry[key]); retry[key] = 0; clearTimeout(checks[key]);
     try {
@@ -2073,6 +2082,7 @@
       catch (e) {
         again[key] = false;
         if (DENIED.includes(e && e.code)) { unsaved.add(key); refuse(e); return; }
+        if (net === 'off') return;
         unsaved.add(key); setState(key, 'Not saved yet. Trying again…', true); safely(() => showAnswer(key)); safely(renderBar);
         retry[key] = setTimeout(() => flush(key), 3000); return;
       }
@@ -2127,24 +2137,30 @@
     if (Object.keys(bad).length) { if (setAside(STASH.slice(13), 'unsaved', bad)) writeStash(v); else stashHeld = bad; }
     return v;
   };
-  const writeStash = v => { const all = { ...stashHeld, ...v }; if (Object.keys(all).length) device.set(STASH, JSON.stringify(all)); else if (device.get(STASH)) device.drop(STASH); };
-  const stash = () => {
+  // True when the write went through, false when the device refused it, null when there was nothing to write.
+  const writeStash = v => { const all = { ...stashHeld, ...v }; if (Object.keys(all).length) return device.set(STASH, JSON.stringify(all)) !== null; if (device.get(STASH)) device.drop(STASH); return null; };
+  // `all`, with no network: the answers the db holds are written too, each with that copy as its base, so joining them
+  // later changes nothing that is newer.
+  const holdsAnswer = s => !!(s.picks.length || s.verdict || s.note.trim() || Object.keys(s.notes).length || Object.keys(s.versions).length);
+  const stash = all => {
     const v = readStash();
     for (const [id, x] of Object.entries(v)) if (!x || x.by === ME) delete v[id];
     for (const key of cardKeys) {
       const open = pending(key) && (timers[key] || writing[key] || retry[key] || unsaved.has(key) || (get(key).rev || 0) > (has(base, key) ? base[key].rev || 0 : 0));
-      if (!open && !unchecked.has(key) && counts(key, has(base, key) ? base[key].writes : null)) continue;
+      if (!open && !unchecked.has(key) && counts(key, has(base, key) ? base[key].writes : null) && !(all && has(base, key) && holdsAnswer(get(key)))) continue;
       const from = !pending(key) && unchecked.has(key) && priorOf[key] ? priorOf[key] : has(base, key) ? base[key] : null;
       v[key + '|' + ME] = { key, by: ME, state: bodyOf(key, get(key)), base: from ? bodyOf(key, from) : null, after: { ...(own(after, key) || {}) } };
     }
-    writeStash(v);
+    return writeStash(v);
   };
+  // "Kept on this device" only of answers this device took: with nothing to write, nothing is claimed.
+  const keepOffline = () => { onDevice = stash(true) === true; };
   // What this device kept came after the saves it names: their edit records are not joined over it. They count as taken
   // in only once its words are joined here (unstash): until then no save of this visit may say it holds them.
   const keptAfter = dict(), savesOf = x => (x && x.after && typeof x.after === 'object' ? Object.entries(x.after).filter(([, n]) => Number.isInteger(n) && n > 0) : []);
   for (const x of Object.values(readStash())) if (x && cardKeys.has(x.key)) for (const [id, n] of savesOf(x)) { const a = (keptAfter[x.key] ||= dict()); a[id] = Math.max(n, a[id] || 0); }
   const dropStash = key => { const v = readStash(), id = key + '|' + ME; if (!has(v, id)) return; delete v[id]; writeStash(v); };
-  const saveNow = () => { stash(); for (const key of cardKeys) if (timers[key]) { clearTimeout(timers[key]); timers[key] = 0; flush(key); } };
+  const saveNow = () => { stash(offline()); for (const key of cardKeys) if (timers[key]) { clearTimeout(timers[key]); timers[key] = 0; flush(key); } };
   // On the next visit here, what didn't save is joined with what the db holds now, from the copy it was made from, and
   // kept as this visit's own until it saves.
   const unstash = () => {
@@ -2200,6 +2216,7 @@
     const figs = first ? null : figsNow();      // answers from elsewhere change the counts
     r.changed.forEach(showCard);
     if (!unstashed) { unstashed = true; unstash(); }
+    if (offline()) keepOffline();      // what has only now loaded is kept on this device too
     renderBar(); renderSummary(); syncViewer();
     if (figs) safely(() => turnFigures(figs));
     r.met.forEach(k => arrivedSay(k, { met: true })); r.arrived.forEach(k => arrivedSay(k, { arrived: true }));
@@ -3615,6 +3632,20 @@
   const firstSentence = t => (t.match(/^.*?[.!?…](?=\s|$)/) || [t])[0];
   const alsoOff = (msg, off) => (off ? firstSentence(msg) + ' ' + firstSentence(off) : msg);
   const announce = msg => { barSay.textContent = msg; clearTimeout(sayTimer); sayTimer = setTimeout(() => { barSay.textContent = ''; }, 10000); };
+  // Offline: "kept" only when the write to this device went through; marks are never kept, and the line says so.
+  const offlineLine = () => {
+    const marks = [...drawn.values()].some(m => [...m.values()].some(xs => xs.length));
+    // Before the saved answers have been read, nothing is said of them: only of what was answered here since.
+    if (!verified) {
+      const more = ![...cardKeys].some(pending) ? (marks ? ' Keep this page open: your marks aren’t saved.' : '')
+        : onDevice ? ' New answers are kept on this device' + (marks ? ', but your marks aren’t: keep this page open.' : '.')
+          : ' Keep this page open: your new answers' + (marks ? ' and marks' : '') + ' aren’t saved yet.';
+      return 'No internet. Your saved answers haven’t loaded yet.' + more;
+    }
+    if (onDevice) return 'No internet. Your answers are kept on this device' + (marks ? ', but your marks aren’t: keep this page open.' : '.');
+    if ([...cardKeys].some(pending)) return 'No internet. Keep this page open: your answers' + (marks ? ' and marks' : '') + ' aren’t saved yet.';
+    return marks ? 'No internet. Keep this page open: your marks aren’t saved.' : 'No internet. Send waits until you’re back online.';
+  };
   // The bar says only what it knows (C5, S2, S7). Send stays in the Tab order when it can't send, with its reason beside
   // it (E16, E17). What Send did, and a change that didn't save, is also said to screen readers from a status outside
   // the bar (WCAG 4.1.3), kept long enough to be heard; the counts as you answer are not.
@@ -3626,7 +3657,7 @@
     const why = nConf && nChg ? held.length + ' cards wait for you to choose or check them.' : [nConf ? (nConf === 1 ? 'One card has' : nConf + ' cards have') + ' two different answers: choose one before it goes.' : '',
       nChg ? (nChg === 1 ? 'One card' : nChg + ' cards') + ' changed since you answered: check ' + (nChg === 1 ? 'it before it goes.' : 'them before they go.') : ''].filter(Boolean).join(' ');
     const off = avail ? '' : canSend === 'available' ? WHY_OFF.no_lease : WHY_OFF[canSend] || WHY_OFF.off;
-    let g = 'open', msg = '', can = false, show = true, acts = [], what = '', loud = true, label = SEND_TO, one = false, cut = 0;
+    let g = 'open', msg = '', can = false, show = true, acts = [], what = '', loud = true, label = SEND_TO, one = false, cut = 0, plain = false;
     if (viewOnly || !canWrite) show = false;           // the notice at the top says why; no second line here
     // Reload, beside the words, does what they say.
     else if (newerRound) { g = 'waiting'; msg = AGENT + ' has started a newer round. Reload the page to see it.'; acts.push(['bar-reload', 'Reload']); }
@@ -3677,10 +3708,11 @@
     else if (sendError) { g = 'waiting'; msg = alsoOff(sendError, n && off); can = avail && n > 0; what = n ? 'What goes' : ''; }
     else if (stopped) { g = 'waiting'; msg = alsoOff(stopped.why, n && off); can = avail && n > 0; what = n ? 'What goes' : ''; }
     else if (unsaved.size) { g = 'waiting'; msg = alsoOff(unsaved.size === 1 ? 'One change hasn’t saved.' : unsaved.size + ' changes haven’t saved.', n && off); can = avail && n > 0; what = n ? 'What goes' : ''; }
-    else if (n) { g = 'draft'; msg = avail ? [ready_, why].filter(Boolean).join(' ') : off; can = avail; what = 'What goes'; loud = false; }
+    else if (n) { g = 'draft'; msg = avail ? [ready_, why].filter(Boolean).join(' ') : off; can = avail; what = 'What goes'; loud = false; plain = avail && !why; }
     else if (why) { g = 'waiting'; msg = why; loud = false; }
     else {
       const lp = lastPosted();
+      plain = !lp || lp.t <= backAt;      // a send confirmed since the return is the newer news
       // One sentence holding a date, which may have full stops of its own ("17. Dez."): never split (one).
       if (lp) { const rep = repliedTo(lp.f); g = rep ? 'settled' : 'sent'; one = true; msg = rep ? sentTo(lp.f.rec) + ' replied to your ' + sentWhen(lp.t) + ' send.' : 'Sent to ' + sentTo(lp.f.rec) + ' ' + sentWhen(lp.t) + '.'; }
       else if (DATA.cards.some(c => headsOf(c.id).length)) { msg = 'Nothing new to send.'; loud = false; }
@@ -3689,6 +3721,15 @@
     if (lagging && show) { const first = one ? msg : (msg.match(rec && rec.unsure ? /[^.!?…]+[.!?…]$/ : /^.*?[.!?…](?=\s|$)/) || [msg])[0].trim(); msg = first + ' This page couldn’t record the send yet: keep it open.'; cut = first.length; }      // one thing more, never a pile (D2)
     // Show and Retry stay whatever else the bar says, while a change hasn't saved (P2).
     if (unsaved.size && show && !sending) acts.push(['bar-show', 'Show'], ['bar-retry', 'Retry']);
+    // No internet: one line says where the answers are, Send is held, and every other message waits until it is over.
+    if (offline() && show && !sending) { g = 'waiting'; msg = offlineLine(); can = false; acts = []; one = false; cut = 0; loud = true; }
+    // "Back online" stands only in place of the plain ready or last-sent line. Anything else ends it for good, so it never
+    // hides what Send just did and no warning fades with it.
+    else if (net === 'back') {
+      if (plain && show && !lagging && !unsaved.size) { msg = 'Back online.' + (can ? ' Ready to send.' : ''); one = false; loud = true; }
+      else { net = ''; clearTimeout(netTimer); }
+    }
+    if (net !== 'back') delete bar.dataset.fade;
     // Said once each time the words change, never again because the page drew the bar again (a live record arriving).
     if (loud && msg && msg !== barShown) announce(msg);
     barShown = msg;
@@ -3702,7 +3743,7 @@
     if (barMsg.textContent !== msg) { const m = cut ? [msg, msg.slice(0, cut), ' ', msg.slice(cut + 1)] : one ? null : /^(.*?[.!?…])(\s+)(\S[\s\S]*)$/.exec(msg); barMsg.innerHTML = '<span class="m1">' + esc(m ? m[1] : msg) + '</span>' + (m ? '<span class="m2">' + esc(m[2] + m[3]) + '</span>' : ''); }
     // Long words take the bar's whole width on a narrow phone, Send under them (see .sendbar[data-long]).
     if (bar.hasAttribute('data-long') !== msg.length > 60) bar.toggleAttribute('data-long', msg.length > 60);
-    const offWhy = clearing && !sending ? msg : off;
+    const offWhy = (clearing || offline()) && !sending ? msg : off;
     if (sendWhy.textContent !== offWhy) sendWhy.textContent = offWhy;      // why Send can't send, read with Send (E16)
     sendBtn.hidden = !show; sendBtn.removeAttribute('disabled');
     sendBtn.setAttribute('aria-disabled', String(!can || !!sending || clearing));
@@ -3809,7 +3850,7 @@
     if (!rec || !leases || sending) dropAsk = false;
     const left = rec ? rec.total - rec.done : 0, it = left === 1 ? 'it' : 'them';
     if (rec) html = whatItems(rec.left.map(([cid, e]) => [cid, e, nowOf(cid, e)])) + '<p>' + left + ' of ' + plural(rec.total, 'part') + ' still to go.</p>'
-      + (!leases || sending ? '' : dropAsk ? '<div class="drop-ask" role="group" aria-labelledby="drop-q"><p id="drop-q">' + (rec.done ? 'Don’t send the rest?' : 'Don’t send it?') + ' ' + plural(left, 'part') + ' won’t go to ' + esc(AGENT) + '.</p>'
+      + (!leases || sending || offline() ? '' : dropAsk ? '<div class="drop-ask" role="group" aria-labelledby="drop-q"><p id="drop-q">' + (rec.done ? 'Don’t send the rest?' : 'Don’t send it?') + ' ' + plural(left, 'part') + ' won’t go to ' + esc(AGENT) + '.</p>'
           + '<div class="row"><button type="button" class="btn danger" data-act="drop-yes">Don’t send ' + it + '</button><button type="button" class="btn ghost" data-act="drop-no">Keep ' + it + '</button></div></div>'
         : '<p class="drop-rest"><button type="button" data-act="drop-rest">' + (rec.done ? 'Don’t send the rest' : 'Don’t send it') + '</button></p>');
     else {
@@ -4307,6 +4348,7 @@
     if (!pen || !cur) { pen = null; return; }
     const key = cur.c.key, m = drawn.get(key) || drawn.set(key, new Map()).get(key), xs = m.get(cur.opt) || [];
     m.set(cur.opt, [...xs, thin(pen.x)]); pen = null; renderMarks();
+    if (offline()) renderBar();
     say(plural(xs.length + 1, 'mark') + ' on this picture.');
   };
   markBtn.addEventListener('click', () => {
@@ -4318,6 +4360,7 @@
   unmarkBtn.addEventListener('click', () => {
     if (!cur) return; const m = drawn.get(cur.c.key), xs = m && m.get(cur.opt); if (!xs || !xs.length) return;
     m.set(cur.opt, xs.slice(0, -1)); renderMarks();
+    if (offline()) renderBar();
     say(xs.length > 1 ? plural(xs.length - 1, 'mark') + ' left on this picture.' : 'No marks left on this picture.');
   });
   const media = c => c.options.filter(o => o.type !== 'text');
@@ -6415,6 +6458,47 @@
     within(loadAnswers(), 8000).then(r => { afterLoad(r, !settledOnce); settledOnce = true; }, () => { if (!verified) { slowLoad = true; retryLoad(1); } })
       .finally(() => { loadNow = false; safely(renderBar); });
   };
+  // ---------- no internet ----------
+  // The browser's own word that there is no network holds Send before a tap, and every answer is kept on this device. It is
+  // over only when the page's store answers a real read (onLine true proves nothing): what waited is then saved, the bar
+  // says so for a few seconds, and nothing is ever sent by itself.
+  let netGen = 0, netTries = 0, netTimer = 0;
+  const netGone = () => {
+    clearTimeout(netTimer); netGen++; netTries = 0; net = 'off';
+    for (const key of cardKeys) if (unsaved.has(key) || pending(key)) setState(key, '');
+    keepOffline(); safely(renderBar);
+  };
+  const lookBack = async () => {
+    if (net !== 'off') return;
+    clearTimeout(netTimer);
+    const gen = netGen, tick = ++clock; let docs = null;
+    try { docs = await within(store.roundAnswers(ROUND.id, true), 8000); }
+    catch (e) {
+      if (gen !== netGen || net !== 'off') return;
+      // Refused is an answer too: the store is there, and the save that follows says why it can't.
+      if (!DENIED.includes(e && e.code)) { netTimer = setTimeout(lookBack, Math.min(30000, 3000 * 2 ** netTries++)); return; }
+    }
+    if (gen !== netGen || net !== 'off') return;
+    net = 'found';
+    if (docs && linked && ready) { safely(() => afterLoad(joinDocs(docs, tick), !settledOnce)); settledOnce = true; }
+    const waiting = [...cardKeys].filter(k => pending(k) || unsaved.has(k) || unchecked.has(k));
+    for (const k of waiting) { clearTimeout(retry[k]); retry[k] = 0; flush(k); }
+    for (let n = 0; n < 60 && gen === netGen && waiting.some(k => writing[k] || timers[k] || (pending(k) && !has(failedAt, k))); n++) await wait(100);
+    if (gen !== netGen) return;
+    stash(); net = 'back'; backAt = Date.now(); checkSend(); renderBar();      // stash(): what the db now holds leaves this device again
+    netTimer = setTimeout(fadeBack, 4000);
+  };
+  // "Back online" fades after a few seconds, and the bar says what it always says.
+  const fadeBack = () => {
+    if (net !== 'back') return;      // something else is on the bar by now
+    const done = () => { net = ''; renderBar(); };
+    if (reduce.matches) return done();
+    bar.dataset.fade = ''; netTimer = setTimeout(done, 400);
+  };
+  addEventListener('offline', netGone);
+  addEventListener('online', () => { netTries = 0; lookBack(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && navigator.onLine !== false) lookBack(); });
+  if (navigator.onLine === false) netGone();
   store.connect().then(async ok => {
     // Signed out: read-only, also when that is learned after the fields opened for writing (A1).
     if (!ok) { loaded = true; viewOnly = true; clearTimeout(loadTimer); showViewOnly(); if (ready) redraw(); else openEditing(); renderBar(); syncAllTools(); baseline(); marksDone = liveDone = true; safely(comeBack); return; }

@@ -787,6 +787,8 @@ details.more{margin:8px 0 0}
 /* The message's first sentence is its headline, in the ink; the rest is on a line of its own under it (the owner, round 6). */
 #barmsg > .m1{color:var(--ink);font-weight:600}
 #barmsg > .m2{display:block;margin-top:2px}
+#barmsg{transition:opacity .4s var(--ease)}
+.sendbar[data-fade] #barmsg{opacity:0}
 .send{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:0 16px 0 12px;border:0;border-radius:var(--r);background:var(--brand);color:#fff;font-size:14px;line-height:20px;font-weight:500;white-space:nowrap;transition:background-color .1s var(--ease)}
 /* Its shortcut, where there is a keyboard (none on a touch screen): in its words' colour, at the regular weight and
    the scan size. Screen readers hear it from aria-keyshortcuts. */
