@@ -404,6 +404,10 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 /* Whether what the answer set going ran: Claude's record, under the answer, in words; a tone only beside them. */
 .fold-n{display:block;color:var(--ink-3);font-size:13px;line-height:18px}
 .fold-n:empty{display:none}
+/* Claude's reply, in its words, under the answer it replies to. */
+.fold-r{display:block;margin-top:2px;color:var(--ink-2);font-size:13px;line-height:18px;overflow-wrap:anywhere}
+.fold-r:empty{display:none}
+.fold-r b{color:var(--ink);font-weight:600}
 .fold-n[data-run=ran]{color:var(--good)}
 .fold-n[data-run=failed]{color:var(--warn)}
 .fold-s{color:var(--ink-3);font-size:13px;line-height:22px;font-weight:500;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
@@ -412,7 +416,7 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 .dec[data-state=changed] .fold-s,.dec[data-alert] .fold-s{color:var(--warn)}
 .dec[data-state=sent] .fold-s{color:var(--merged)}
 .dec[data-state=settled] .fold-s{color:var(--good)}
-.fold button > .chev{width:12px;height:22px;stroke-width:3;color:var(--ink-3)}
+.fold button > .chev{grid-column:4;grid-row:1;width:12px;height:22px;stroke-width:3;color:var(--ink-3)}
 /* Copy hand-off, under the decisions: a quiet button and one line saying what it copies, on the cards' words, as Clear
    all is (the owner, round 11). */
 .handoff{margin:32px 0 0 var(--gut)}
@@ -478,11 +482,12 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 .tile .row .note-btn.small{margin-left:-12px}
 /* Claude's suggestion: its own quiet box, never picked for the reviewer: the pick, why in Claude's message type, and
    what it rests on. */
-.claude{margin:16px 0 0;padding:8px 12px;border-radius:var(--r-tile);background:var(--fill)}
+.claude,.said-back{margin:16px 0 0;padding:8px 12px;border-radius:var(--r-tile);background:var(--fill)}
 .suggest{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);margin:0;color:var(--ink-2);font-size:13px;line-height:18px;overflow-wrap:anywhere}
 .suggest > .i{height:18px;color:var(--clay)}
 .suggest b{color:var(--ink);font-weight:600}
-.claude .why{margin:2px 0 0 var(--gut);color:var(--ink-2);font-size:13px;line-height:18px}
+:is(.claude,.said-back) .why{margin:2px 0 0 var(--gut);color:var(--ink-2);font-size:13px;line-height:18px}
+.said-back{margin-bottom:12px}
 .claude-meta{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
 .dec-body > .claude-meta{margin-top:16px}
 .dec-body > .claude-meta + .ran-line{margin-top:8px}
@@ -530,6 +535,9 @@ details.more{margin:8px 0 0}
 .code span.local{background:transparent;box-shadow:inset 0 0 0 1px var(--line-soft)}
 .code em{flex:0 1 auto;min-width:0;font:13px/18px var(--sans);font-style:normal;color:var(--ink-3);overflow-wrap:anywhere}
 @media (pointer:coarse){.code a,.code span.local{min-height:44px;padding-top:13px;padding-bottom:13px}}
+
+/* What I heard from you: its note waits behind a quiet button, its icon on the words' edge. */
+.note-add{margin:12px 0 0 -8px}
 
 /* ---------- a note: a small composer ---------- */
 .note{margin-top:16px}
