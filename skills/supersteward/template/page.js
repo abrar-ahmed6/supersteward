@@ -4374,7 +4374,7 @@
       + tableOf('t-parts', 'Tokens and cost by part', [['name', 'Part'], ['tokens', 'Tokens', 'coins'], ['cost', 'Cost', 'tag']], rows) + (gaps.length ? '<p class="gaps">' + esc(gaps.join(' · ')) + '</p>' : ''));
   };
   // Who did it. Agents go by a neutral label (the record holds no names), each with its models and the effort its calls ran
-  // at, and one bar: its share of what the whole round cost, the track being all of it, with the share in figures.
+  // at. Under each price, in room the row has anyway, its share of what the whole round cost: a small bar and the figure.
   const WHO_SHOWN = 5;
   const whoHtml = R => {
     const S = R.spent && typeof R.spent === 'object' ? R.spent : null, list = (S && Array.isArray(S.who) ? S.who : []).filter(w => w && typeof w === 'object' && (w.kind === 'main' || w.kind === 'helper'));
@@ -4386,16 +4386,16 @@
       const eff = effs.length ? effHtml(effs, num(w.effortUnknown) > 0 ? ' (' + plural(w.effortUnknown, 'call') + ' not recorded)' : '') : 'Effort not recorded';
       const mk = [...new Set(models.map(markOf))], own = mk.length === 1 && mk[0] ? mk[0] : '';     // agents on two makers' models keep the neutral icon
       const usd = fig(w.usd), min = fig(w.minutes), n = (x, f) => (fig(x) !== null ? f(x) : null);
-      const bar = usd > 0 && all > 0 ? '<span class="share"><span class="wbar" aria-hidden="true"><i style="width:' + (usd / all * 100).toFixed(2) + '%"></i></span><span class="pc">' + pctOf(usd, all) + '<span class="vh"> of the round’s cost</span></span></span>' : '';
-      const o = { name: hi(own || (w.kind === 'main' ? 'terminal' : 'bot'), own) + '<b>' + esc(label) + '</b> <small>' + esc(models.length ? andList(models) : 'Model not recorded') + ' · ' + eff + '</small>' + bar, calls: n(w.calls, String), input: n(w.input, fmtTok), output: n(w.output, fmtTok),
-        time: min !== null ? fmtMin(min) : w.session === true ? plainV('Whole round') : null, cost: usd === null ? null : priceOf(usd, fig(w.output)) };
+      const share = usd > 0 && all > 0 ? '<span class="share"><span class="wbar" aria-hidden="true"><i style="width:' + (usd / all * 100).toFixed(2) + '%"></i></span><span class="pc">' + pctOf(usd, all).replace('under ', '&lt;') + '<span class="vh"> of the round’s cost</span></span></span>' : '';
+      const o = { name: hi(own || (w.kind === 'main' ? 'terminal' : 'bot'), own) + '<b>' + esc(label) + '</b> <small>' + esc(models.length ? andList(models) : 'Model not recorded') + ' · ' + eff + '</small>', calls: n(w.calls, String), input: n(w.input, fmtTok), output: n(w.output, fmtTok),
+        time: min !== null ? fmtMin(min) : w.session === true ? plainV('Whole round') : null, cost: usd === null ? null : { html: '<span class="v">' + esc(priceOf(usd, fig(w.output))) + '</span>' + share } };
       // No transcript read: its calls and tokens are one gap, said once.
       if (o.calls === null && o.input === null && o.output === null) Object.assign(o, { calls: { html: NOREC, span: 3, unit: 'Calls, input and output' }, input: SKIP, output: SKIP });
       return o;
     };
     const heads = [['name', 'Agent'], ['calls', 'Calls', 'calls'], ['input', 'Input', 'arrow-in'], ['output', 'Output', 'arrow-out'], ['time', 'Time', 'timer'], ['cost', 'Cost', 'tag']];
     const n = list.length > WHO_SHOWN + 1 ? WHO_SHOWN : list.length, hid = list.slice(n), hidUsd = hid.map(w => fig(w.usd));
-    return partOf('whodid', R, 'bot', 'Who did it', plural(fig(S.agents) || list.length, 'agent'), '<p class="sub-l">' + esc(plural(fig(S.agents) || list.length, 'agent') + (calls !== null ? ' made ' + (num(S.unread) > 0 || num(R.partial) > 0 ? 'at least ' : '') + plural(calls, 'call') : '') + '.' + (known > 0 ? ' Each bar is that agent’s share of what the round cost.' : '')) + '</p>'
+    return partOf('whodid', R, 'bot', 'Who did it', plural(fig(S.agents) || list.length, 'agent'), '<p class="sub-l">' + esc(plural(fig(S.agents) || list.length, 'agent') + (calls !== null ? ' made ' + (num(S.unread) > 0 || num(R.partial) > 0 ? 'at least ' : '') + plural(calls, 'call') : '') + '.' + (known > 0 ? ' Under each price is its share of the round’s cost.' : '')) + '</p>'
       + tableOf('t-who', 'What each agent took', heads, list.slice(0, n).map(row))
       + (hid.length ? details('cost:agents-' + hash(R.id), tableOf('t-who', 'What the other agents took', heads, hid.map(row)), { label: plural(hid.length, 'more agent'), icon: 'bot', hint: hidUsd.every(v => v !== null) ? esc(money(sumOf(hidUsd))) : '' }) : '')
       + (more ? '<p class="gaps">' + (more === 1 ? '1 more agent isn’t' : more + ' more agents aren’t') + ' listed; the figures above count ' + (more === 1 ? 'it' : 'them') + '.</p>' : ''));
