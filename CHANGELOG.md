@@ -6,6 +6,7 @@
 - **A choice can say what it leads to**, in one line under its name (`means` on an option or a choice). It is part of what you answer, so a change to it opens the card again.
 - **Work that needs you says for how long**: "Waiting on you for 3h 12m", counted from when it began to wait.
 - **The weekly limit is one bar**: what was used before the round, what the round added and what is left, with a tick at 75% and 90%, where the page starts to warn.
+- The ring around a card reached by a key has the page's corner, and the clock that moves the times on is guarded like every other redraw.
 
 ## 0.10.0 (23 Dec 2026)
 

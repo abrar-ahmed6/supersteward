@@ -4811,7 +4811,7 @@
       ...$$('[data-since]').map(e => { const t = +e.dataset.since; return t + (Math.floor(Math.max(0, Date.now() - t) / 60e3) + 1) * 60e3; }));
     if (isFinite(at)) tickTimer = setTimeout(timeTick, Math.min(Math.max(at - Date.now(), 1000), 2 ** 31 - 1));
   };
-  const timeTick = () => { if (Date.now() >= edgeAt) rerender(); else retime(); schedule(); };
+  const timeTick = () => { safely(Date.now() >= edgeAt ? rerender : retime); schedule(); };
   // Coming back, Review's lines are brought up to date as before (the bar, the header's chips, folded rows); Work's
   // rows only have their times moved on, unless a moment passed meanwhile changes more.
   document.addEventListener('visibilitychange', () => {

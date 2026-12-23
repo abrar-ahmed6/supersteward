@@ -3451,8 +3451,8 @@ async function check() {
       expect(walk.join() === '0,1,2,1', at('J and K go to the next and the previous card, and stop at the first (' + walk + ')'));
       for (let i = 0; i < cards0.length + 1; i++) await p.keyboard.press('j');
       expect(cards0.indexOf((await focus()).card) === cards0.length - 1, at('J stops at the last card'));
-      const ring = await p.evaluate(() => { const c = getComputedStyle(document.activeElement); return c.outlineStyle + ' ' + c.outlineWidth; });
-      expect(ring === 'solid 2px', at('the card reached by a key shows the focus (' + ring + ')'));
+      const ring = await p.evaluate(() => { const c = getComputedStyle(document.activeElement); return c.outlineStyle + ' ' + c.outlineWidth + (c.borderTopLeftRadius === getComputedStyle(document.documentElement).getPropertyValue('--r').trim() ? ', a control’s corner' : ', corner ' + c.borderTopLeftRadius); });
+      expect(ring === 'solid 2px, a control’s corner', at('the card reached by a key shows the focus, with a control’s corner (' + ring + ')'));
       // Letters pick, as a press of the button does: B, then A lets B go, A again clears it; on a many-pick card each toggles.
       const go = c => p.focus(`${sel(c)} h2.title`);
       const ids = c => (c.choices.length ? c.choices : c.options).map(x => x.id);
@@ -8851,6 +8851,7 @@ async function check() {
         await p.waitForTimeout(400);
         const LOC = ['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString'];
         await p.evaluate(L => { window.__tls = L.map(k => Date.prototype[k]); L.forEach(k => { Date.prototype[k] = function () { throw new Error('a redraw that breaks'); }; }); }, LOC);
+        await p.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); });      // and the clock that moves the times on ticks meanwhile
         await p.click('#toast .toast-act'); await p.waitForTimeout(1200);
         await p.evaluate(L => { L.forEach((k, i) => { Date.prototype[k] = window.__tls[i]; }); }, LOC);
         const w = await lastWrite(p, 'answers', oneCard.key);
