@@ -103,7 +103,7 @@ OWNER_ONLY_RUN = 'only the reviewer\'s own words in chat do, whatever the page r
 # What a pick (or a piece of work) rests on, in three states, each shown with a glyph and its word, never colour alone:
 # verified (seen: run, measured or filmed), inferred (reasoned from code, docs or data, not run) or unverified.
 EVIDENCE_STATES = ('verified', 'inferred', 'unverified')
-CHECKS_TEXT = {'what': 120, 'where': 120, 'skipped': 120, 'rev': 40}    # a check run's plain fields, and their length
+CHECKS_TEXT = {'what': 120, 'where': 120, 'skipped': 120, 'rev': 40, 'why': 140}    # a check run's plain fields, and their length
 # A score or a percentage in an evidence line, in any spelling: %, ％ (read as %), percent, per cent, percentile, 8/10 or
 # ４/５, "out of", a score, or confidence given as a number. A count of what was done ("9 of 10 runs passed") is fine.
 EVIDENCE_SCORE = re.compile(r'%|\bper[\s-]*cent|\d\s*/\s*(?:5|10|100)\b|\bout of \d|\bscore|\bconfiden(?:ce|t)\b\W*(?:(?:of|is|at|level|score)\W+)?\.?\d', re.I)
@@ -1156,7 +1156,7 @@ def card_snapshot(c):
 
 def check_checks(ck, where, p):
     """A piece of work's checks: how many ran and passed, from a real run, and in plain words what ran, where, at which
-    revision and when, what it didn't cover, and a link to the evidence."""
+    revision and when, what it didn't cover, why a check failed, and a link to the evidence."""
     if ck is None:
         return
     if not isinstance(ck, dict):
@@ -1167,6 +1167,8 @@ def check_checks(ck, where, p):
         p.error(f'{where}: checks need "run" and "passed" as whole numbers, with passed no more than run')
     elif not (ck.get('what') and ck.get('where')):
         p.warn(f'{where}: checks say how many ran but not what ran and where; add "what" and "where" so the count means something')
+    if ck.get('why') is not None and isinstance(run, int) and isinstance(passed, int) and passed >= run:
+        p.error(f'{where}: checks "why" says why a check failed, and nothing failed: leave it out')
     for k, most in CHECKS_TEXT.items():
         v = ck.get(k)
         if v is not None and (not isinstance(v, str) or not v.strip() or '\n' in v or len(v) > most):
@@ -6306,7 +6308,7 @@ def cmd_work(a):
     # Quality, from real runs only: checks run and passed, review findings found and fixed, times reopened after approval.
     # Beside the count, in plain words: what ran, where, at which revision and when, what it didn't cover, and a link.
     # A new run (--checks-run) is one whole set, given in one command: nothing of the last run carries over (B13).
-    words = {k: getattr(a, 'checks_' + k) for k in ('what', 'where', 'rev', 'at', 'skipped', 'url')}
+    words = {k: getattr(a, 'checks_' + k) for k in ('what', 'where', 'rev', 'at', 'skipped', 'url', 'why')}
     if a.checks_passed is not None and a.checks_run is None:
         die('--checks-passed belongs to a run: give it with --checks-run (how many ran), --checks-what and --checks-where. '
             'Nothing was changed.')
@@ -7151,6 +7153,7 @@ def main(argv=None):
     s.add_argument('--after', help='a film or still of how it is now, in media/; an empty value takes both off')
     s.add_argument('--checks-run', type=int, help='checks or tests run, from a real run')
     s.add_argument('--checks-passed', type=int, help='of those, how many passed')
+    s.add_argument('--checks-why', help='with a failed check: one plain line saying what failed (e.g. "search loses its place when you go back"), at most 140 characters')
     s.add_argument('--checks-what', help='what ran, in plain words (e.g. "Unit tests for the merge")')
     s.add_argument('--checks-where', help='where it ran (e.g. "iPhone 17 Simulator", "Chromium at phone width")')
     s.add_argument('--checks-rev', help='the revision the run covered: a commit, or HEAD for the commit in the work'"'"'s folder (--worktree), refused unless it is the branch'"'"'s latest and the folder is clean')

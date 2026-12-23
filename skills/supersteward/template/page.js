@@ -4936,6 +4936,7 @@
     // Green only when the checks passed and the evidence holds too: evidence with no checks run is Not checked, amber,
     // as the row's chip and glyph say.
     if (ev) { lines.push(esc(ev[1]) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : '')); if (tone !== 'bad') tone = ev[2] === 'good' && tone === 'good' ? 'good' : 'warn'; }
+    const why = failedLine(x); if (why) lines.splice(1, 0, why);      // right after the result
     if (!lines.length) lines.push(esc('Nothing checked or verified yet: the summary is ' + AGENT + '’s own account.'));
     return '<div class="w-row w-proof" data-tone="' + tone + '">' + ic('shield') + '<div class="w-c"><p class="w-lbl">What was checked</p><div class="md">'
       + (lines.length > 1 ? '<ul class="w-pts">' + lines.map(l => '<li>' + l + '</li>').join('') + '</ul>' : '<p>' + lines[0] + '</p>') + '</div></div></div>';
@@ -4983,6 +4984,9 @@
     const over = x.status === 'done' || x.status === 'dropped', about = got.some(g => g.t.about) ? 'About ' : '';
     return '<p class="w-meta w-spent"><span>' + ic('tag') + '<span>Cost <b' + figOf('spent:' + x.id, usd.length ? sumOf(usd) : sumOf(toks)) + '>' + esc(about.toLowerCase() + (usd.length ? priceOf(sumOf(usd), sumOf(toks)) : fmtTok(sumOf(toks)) + ' tokens')) + '</b>' + (over ? '' : ' so far') + (got.length > 1 ? ' over ' + got.length + ' rounds' : ' in ' + esc(rName(got[0].R))) + '</span></span></p>';
   };
+  // Why a check failed, in the one line the record gives, only beside a run with a failure. No line, nothing more.
+  const failedWhy = ck => (ck && typeof ck === 'object' && num(ck.run) && (num(ck.passed) || 0) < ck.run && typeof ck.why === 'string' ? ck.why.trim() : '');
+  const failedLine = x => { const w = failedWhy(x.checks); return w ? '<span class="w-why">What failed: ' + esc(/[.!?…]$/.test(w) ? w : w + '.') + '</span>' : ''; };
   // How a task's checks stand, one chip wherever it shows (a folded row, an open task, its Details): a seal and the count in
   // words, on its own tint. short: as a row says it.
   const checksChip = (ck, stale, short) => {
@@ -5020,7 +5024,7 @@
     // thumb). A piece a card on Review belongs to stays open.
     const head = () => {
       const fd = x.findings && typeof x.findings === 'object' ? x.findings : null, open = fd && num(fd.found) ? fd.found - (num(fd.fixed) || 0) : 0, plan = planHtml(x, true), t = plan ? '' : took(x);
-      const marks = (ck && num(ck.run) ? checksChip(ck, x.checksStale === true, true) : notChecked) + (open > 0 ? chip(ic('scan'), plural(open, 'finding') + ' to fix', 'warn', 'findings') : '');
+      const marks = (ck && num(ck.run) ? checksChip(ck, x.checksStale === true, true) + (reopen && x.status === 'done' ? '' : failedLine(x)) : notChecked) + (open > 0 ? chip(ic('scan'), plural(open, 'finding') + ' to fix', 'warn', 'findings') : '');
       const brief = [ref.sift && !R ? ref.home(x) : '', x.status === 'dropped' && x.reason ? plainOf(mdLine(x.reason)) : '', plainOf(placeOf(g)), team.length ? plural(team.length, 'helper') : '', lead ? 'Helper of ' + lead.title : ''].filter(Boolean);
       return '<button type="button" class="w-fold" data-act="' + (reopen ? 'work-close' : 'work-open') + '" aria-expanded="' + reopen + '" aria-controls="w-' + h + '">' + glyph
         + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title" id="wt-' + h + '">' + heard + esc(x.title) + '</span>' + mark + '</span>' + (R ? costCell(ref.costIn(x.id, R), R) : '')
@@ -5035,7 +5039,7 @@
     const fixed = fd ? num(fd.fixed) || 0 : 0, open = fd && num(fd.found) ? fd.found - fixed : 0;
     // An opened finished task's heading says these already.
     if (!reopen) {
-      if (ck && num(ck.run)) chips.push(checksChip(ck, stale));
+      if (ck && num(ck.run)) chips.push(checksChip(ck, stale) + (x.status === 'review' || x.status === 'done' ? '' : failedLine(x)));      // else What was checked says why
       if (fd && num(fd.found)) chips.push(open > 0 ? chip(ic('scan'), plural(open, 'finding') + ' to fix', 'warn', 'findings') : chip(ic('scan'), plural(fd.found, 'finding') + ' fixed', 'good', 'findings'));
       chips.push(notChecked);
     }
@@ -5642,7 +5646,7 @@
     const checks = ck ? checksChip(ck, x.checksStale === true) + leftOutHtml(x) : unchecked ? chip(gl('unchecked'), 'Not checked', 'warn', 'unchecked') : '';
     return '<div class="pk-top">' + gl(x.status === 'done' && unchecked ? 'unchecked' : STATUS[x.status] ? x.status : 'open') + '<p class="pk-t">' + esc(x.title) + '</p></div>'
       + (STATUS[x.status] ? '<p class="pk-st"><span class="st-lbl" data-tone="' + GROUP_TONE[x.status] + '">' + esc(STATUS[x.status]) + '</span></p>' : '')
-      + nowLine(x) + (x.note ? peekRow('Where it stands', points(x.note)) : '') + (checks ? '<div class="w-chips">' + checks + '</div>' : '') + (x.next ? peekRow('Next', md(capital(x.next))) : '')
+      + nowLine(x) + (x.note ? peekRow('Where it stands', points(x.note)) : '') + (checks ? '<div class="w-chips">' + checks + failedLine(x) + '</div>' : '') + (x.next ? peekRow('Next', md(capital(x.next))) : '')
       + '<div class="pk-foot"><a class="btn small pk-go" href="#work" data-act="to-work" data-id="' + esc(x.id) + '"><span>Open on Work</span>' + ic('next') + '</a></div>';
   };
   // Painted only when its words change: what the reviewer rests on or focuses is not replaced under them.
@@ -6325,7 +6329,7 @@
     if (ch && num(ch.files)) L.push('Changes: ' + plural(ch.files, 'file') + ' +' + (num(ch.added) || 0) + ' −' + (num(ch.removed) || 0) + (https(ch.url) ? ' ' + ch.url : ''));
     if (ck && num(ck.run)) {
       const passed = num(ck.passed) || 0;
-      L.push('Checks: ' + [passed >= ck.run ? 'All ' + ck.run + ' checks passed' : passed + ' of ' + ck.run + ' checks passed', ck.what && 'what ran: ' + flat(ck.what), ck.where && 'where: ' + flat(ck.where),
+      L.push('Checks: ' + [passed >= ck.run ? 'All ' + ck.run + ' checks passed' : passed + ' of ' + ck.run + ' checks passed', ck.what && 'what ran: ' + flat(ck.what), ck.where && 'where: ' + flat(ck.where), failedWhy(ck) && 'what failed: ' + flat(ck.why),
         x.checksStale === true ? 'checked at ' + String(ck.rev || 'an earlier revision') + '; branch has moved on' : ck.rev && 'revision ' + ck.rev, ck.skipped && 'not covered: ' + flat(ck.skipped)].filter(t => typeof t === 'string' && t).join('; ')
         + (https(ck.url) ? ' ' + ck.url : ''));
     } else if (x.status === 'review' || x.status === 'done') L.push('Not checked: no run of checks recorded');

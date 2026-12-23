@@ -5707,6 +5707,52 @@ async function check() {
         at('an adapter whose calls return plain values saves, replaces its edit records, sends and loads again (' + JSON.stringify({ st, removed, bar, note: dd && dd.note, fw3 }) + ')'));
     }
   }, strip(DATA), { stub: { host: { name: 'Codex', agent: 'Codex', channel: 'the Codex thread' } } });
+  // Why a check failed, in the reviewer's words: under the red chip, or in What was checked where the row has one; once in
+  // each place. A failed run without the line looks as before.
+  await flow('w-why-failed', 'all', FRESH_SEED, async (p, at, serve) => {
+    const c = cards.find(x => pickable(x) && !x.approval);
+    if (!c) return skipped.add('a card to look at what failed');
+    const WHY = 'search loses its place when you go back', SAID = 'What failed: ' + WHY + '.';
+    const piece = (id, status, passed, why, more) => ({ id, title: 'Piece ' + id, status, updated: new Date().toISOString(), summary: 'What it delivered',
+      checks: { run: 12, passed, what: 'Unit tests', where: 'Node 22', skipped: 'a real phone', ...(why ? { why } : {}) }, ...more });
+    const work = [piece('rev', 'review', 11, WHY), piece('stk', 'stuck', 9, WHY + '.'), piece('bare', 'stuck', 9, ''), piece('ok', 'working', 12, 'not so: nothing failed'),
+      piece('end', 'done', 11, WHY, { ended: new Date().toISOString() }), piece('gone', 'dropped', 11, WHY, { ended: new Date().toISOString(), reason: 'Not needed' })];
+    const data = { ...DATA, cards: DATA.cards.map(x => ({ ...x, work: x.key === c.key ? 'stk' : '' })),
+      progress: { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } };
+    serve(data); await p.goto(base + '/?why=1#work'); await p.waitForTimeout(900);
+    const look = () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id]')].map(r => {
+      const txt = n => { if (!n) return ''; const d = n.cloneNode(true); d.querySelectorAll('.vh').forEach(v => v.remove()); return d.textContent.replace(/\s+/g, ' ').trim(); };
+      const own = s => r.querySelector(':is(:scope, :scope > .w-in, :scope > .w-fold .w-fold-x)' + s), proof = own(' > .w-body > .w-proof');
+      const under = own(' > .w-chips > .w-why') || r.querySelector(':scope > .w-fold .w-fold-x > .w-why'), chip = under?.parentElement.querySelector(':scope > .chip.checks'), all = txt(r);
+      const gap = under && chip ? under.getBoundingClientRect().top - chip.getBoundingClientRect().bottom : -9;
+      return [r.dataset.id, { under: txt(under), below: gap >= -1, next: gap >= -1 && gap < 12,
+        proof: proof ? [...proof.querySelectorAll('.md li, .md > p')].map(txt) : [], times: all.split('What failed').length - 1,
+        tone: under ? getComputedStyle(under).color : '', ink: (() => { const i = document.createElement('i'); i.style.color = 'var(--ink-2)'; document.body.append(i); const v = getComputedStyle(i).color; i.remove(); return v; })() }]; })));
+    const g = await look();
+    expect(g.stk && g.stk.under === SAID && g.stk.below && g.stk.next && g.stk.times === 1 && g.stk.tone === g.stk.ink, at('a failed run says what failed, plainly, under its red chip (' + JSON.stringify(g.stk) + ')'));
+    expect(g.rev && g.rev.proof[1] === SAID && /^Unit tests/.test(g.rev.proof[0]) && g.rev.times === 1, at('with a What was checked row, it says it there, right after the result, and once (' + JSON.stringify(g.rev) + ')'));
+    expect(g.bare && !g.bare.times && g.ok && !g.ok.times, at('a failed run without the line, or a line on a run where nothing failed, shows nothing more (' + JSON.stringify([g.bare, g.ok]) + ')'));
+    expect(g.end && g.end.under === SAID && g.end.below && g.end.times === 1, at('a finished task says it on its one row, under the chip (' + JSON.stringify(g.end) + ')'));
+    await layout(p, at, 'work', true);
+    expect(!(await sideways(p)), at('it fits at phone width'));
+    await p.screenshot({ path: join(out, 'w-why-failed.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'w-why-failed-dark.png'), fullPage: true }); await p.emulateMedia({ colorScheme: 'light' });
+    await p.click('#view-work .w[data-id="end"] .w-fold'); await p.waitForTimeout(500);
+    const o = await look();
+    expect(o.end && o.end.proof[1] === SAID && !o.end.under && o.end.times === 1, at('opened, What was checked says it and the row’s heading hands it over, never twice (' + JSON.stringify(o.end) + ')'));
+    await p.click('#view-work .w[data-id="gone"] .w-fold'); await p.waitForTimeout(500);
+    const d = (await look()).gone;
+    expect(d && d.under === SAID && d.times === 1 && !d.proof.length, at('a dropped task, opened, still says it under its chip, as no What was checked row does (' + JSON.stringify(d) + ')'));
+    await p.goto(base + '/?why=2#review'); await p.waitForTimeout(900);
+    await openCard(p, c); await p.tap(`${sel(c)} [data-act="peek"]`); await p.waitForTimeout(400);
+    const pk = await p.locator(`${sel(c)} .peek`).evaluate(n => { const why = n.querySelector('.w-why'), chip = n.querySelector('.chip.checks'), top = e => e.getBoundingClientRect(); return { said: why?.textContent || '', under: !!why && !!chip && top(why).top >= top(chip).bottom - 1 && top(why).top - top(chip).bottom < 12 }; });
+    expect(pk.said === SAID && pk.under, at('the card’s look at its task says it right under the chip (' + JSON.stringify(pk) + ')'));
+    // The hand-off text carries it beside the counts.
+    await p.evaluate(() => { window.__copied = ''; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__copied = t; } } }); });
+    await p.click('#view-review [data-act="copy-handoff"]'); await p.waitForTimeout(300);
+    const copied = await p.evaluate(() => window.__copied);
+    expect(copied.includes('what failed: ' + WHY), at('the hand-off text says what failed (' + JSON.stringify((copied.match(/Checks:[^\n]*/) || [''])[0]) + ')'));
+  });
   // B1, B11: a send records the revision and hash of what was saved; a save that lands late never confirms a newer edit;
   // a read that fails before a save leaves the change unsaved.
   await dbFlow('p1-revisions', FRESH_SEED, async ({ open, doc, at }) => {

@@ -3561,6 +3561,47 @@ class Work(Folder):
         self.assertEqual(code, 0, out)
         self.assertEqual((self.item()['evidence'], self.item()['checks']['passed']), ({'state': 'unverified', 'how': 'The new run failed'}, 0))
 
+    def test_why_a_run_failed_is_one_line_kept_only_with_a_failed_run(self):
+        ran = lambda passed, *more: self.work('update', '--id', 'w1', '--checks-run', '3', '--checks-passed', str(passed),
+                                              '--checks-what', 'Unit tests', '--checks-where', 'Node 22', *more)
+        why = 'Search loses its place when you go back'
+        code, out = self.work('add', '--id', 'w1', '--title', 'A fix', '--checks-run', '3', '--checks-passed', '2',
+                              '--checks-what', 'Unit tests', '--checks-where', 'Node 22', '--checks-why', why)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.item()['checks']['why'], why)
+        for bad in ('x' * 141, 'one\ntwo'):
+            before = self.item()
+            code, out = self.work('update', '--id', 'w1', '--checks-why', bad)
+            self.assertNotEqual(code, 0, 'one plain line of at most 140 characters: ' + out)
+            self.assertEqual(self.item(), before)
+        code, out = self.work('update', '--id', 'w1', '--checks-why', 'x' * 140)
+        self.assertEqual(code, 0, 'the run already recorded can be given its why alone: ' + out)
+        code, out = self.work('update', '--id', 'w1', '--checks-why', '')
+        self.assertNotIn('why', self.item()['checks'], out)
+        ran(2, '--checks-why', why)
+        code, out = ran(1)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('why', self.item()['checks'], 'a new run without it says nothing of the last one')
+        for tried in (ran(3, '--checks-why', why), (ran(3), self.work('update', '--id', 'w1', '--checks-why', why))[1]):
+            self.assertNotEqual(tried[0], 0, 'nothing failed, so there is nothing to say why: ' + tried[1])
+            self.assertIn('nothing failed', tried[1])
+        self.assertNotIn('why', self.item()['checks'])
+        ran(1, '--checks-why', why)
+        code, out = run('sync', self.dir)
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.dir, 'out', 'progress.json'), encoding='utf-8') as f:
+            self.assertEqual(json.load(f)['work'][0]['checks']['why'], why, 'the live record carries it')
+        ran(1, '--checks-why', 'The path /Users/someone/app is read wrongly')
+        code, out = run('sync', self.dir)
+        self.assertNotEqual(code, 0, 'the leak check reads it like other text: ' + out)
+        self.assertIn('CANNOT SYNC', out)
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'w1', 'title': 'A fix', 'status': 'working',
+                                  'checks': {'run': 3, 'passed': 3, 'what': 'Unit tests', 'where': 'Node 22', 'why': why}}]}, f)
+        p = H.Problems()
+        H.load_work(self.dir, p)
+        self.assertTrue(any('nothing failed' in e for e in p.errors), 'one written by hand is refused at build: ' + repr(p.errors))
+
     def test_p3_a_recorded_run_keeps_what_ran_and_where(self):
         code, out = self.work('add', '--id', 'w1', '--title', 'A fix', '--checks-run', '3', '--checks-passed', '3',
                               '--checks-what', 'Unit tests', '--checks-where', 'Node 22', '--checks-url', 'https://example.com/r')

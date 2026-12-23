@@ -279,6 +279,7 @@
    "checks": {
     "run": 212,
     "passed": 209,
+    "why": "a note edited on two phones at once keeps only one of the edits",
     "what": "Unit tests for the sync merge and queue",
     "where": "this Mac",
     "rev": "9f3e2a1",
