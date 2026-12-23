@@ -13145,9 +13145,9 @@ async function check() {
         if (!po.minus) skipped.add('a negative figure in Claude’s words');
         expect(!po.figs.length, at('figures in rows line up: tabular digits (' + [...new Set(po.figs)].join(', ') + ')'));
         if (phone) {
-          const fr = await ev(() => { const c = getComputedStyle(document.querySelector('#sendbar .inner')), f = c.backdropFilter || c.webkitBackdropFilter || ''; return { f, bg: c.backgroundColor }; });
-          const alpha = (/rgba?\([^)]*,\s*([\d.]+)\)$/.exec(fr.bg) || [0, 1])[1], srgb = /color\(srgb [\d.]+ [\d.]+ [\d.]+ \/ ([\d.]+)\)/.exec(fr.bg);
-          expect(/blur\(/.test(fr.f) && +(srgb ? srgb[1] : alpha) < 1, at('on a phone the bar is frosted: blurred, the page faintly through it (' + JSON.stringify(fr) + ')'));
+          // Round 19: solid, so nothing under it shows through its words.
+          const fr = await ev(() => { const c = getComputedStyle(document.querySelector('#sendbar')); return { bg: c.backgroundColor, f: c.backdropFilter || c.webkitBackdropFilter || 'none', page: getComputedStyle(document.body).backgroundColor }; });
+          expect(/^rgb\(/.test(fr.bg) && fr.f === 'none', at('on a phone the bar is solid: nothing on the page shows through it (' + JSON.stringify(fr) + ')'));
         }
         await p.evaluate(() => { location.hash = '#review'; }); await p.waitForTimeout(300);
       });
@@ -13658,7 +13658,7 @@ async function check() {
         // icon and its status's colour one element; round 7, the owner's band: its icon and label on one solid strip in its
         // status's colour, icon and label in the page's colour at 4.5:1 or more, Light and Dark, its words under it from
         // the band's edge. Next prominent, not an afterthought: a tile, not grey (round 6), lifted and not as white as the
-        // card (round 7): a faint tint, a shadow all round its edge and under it; its arrow in the accent, "Next" in the
+        // card (round 7): a faint tint, a shadow all round its edge and under it; its arrow grey (round 19), "Next" in the
         // ink at 600 and its words in the ink.
         const sn = await ev(() => {
           const page = getComputedStyle(document.body).backgroundColor;
@@ -13673,8 +13673,8 @@ async function check() {
         // Round 19: plain small text, like Summary beside it; no filled label, in any state.
         expect(sn.ns.length > 0 && sn.ns.every(n => n.rule === 0 && !n.filled && ['Where it stands', 'Why it stopped'].includes(n.label) && n.col === sn.ink && n.fw >= 500),
           at('Where it stands: plain small text, no filled label; its words in the ink at 500 (' + JSON.stringify(sn.ns.slice(0, 2)) + ')'));
-        expect(sn.xs.length > 0 && sn.xs.every(n => n.bg !== n.behind && n.topRatio >= 1.06 && n.footRatio >= 1.1 && n.bg !== sn.fill && n.bg !== sn.raised && /gradient/.test(n.img) && n.ring && n.under && n.rad >= 8 && n.pad >= 8 && n.lc === sn.ink && n.lw >= 600 && n.ic === sn.accent && n.col === sn.ink),
-          at('Next stands out: a lifted tile on a faint tint, not the card’s white and not grey, lit along its top, a shadow all round its edge and under it, its arrow in the accent, “Next” in the ink at 600, its words in the ink (' + JSON.stringify(sn.xs.slice(0, 2)) + ')'));
+        expect(sn.xs.length > 0 && sn.xs.every(n => n.bg !== n.behind && n.topRatio >= 1.06 && n.footRatio >= 1.1 && n.bg !== sn.fill && n.bg !== sn.raised && /gradient/.test(n.img) && n.ring && n.under && n.rad >= 8 && n.pad >= 8 && n.lc === sn.ink && n.lw >= 600 && n.ic !== sn.accent && n.col === sn.ink),
+          at('Next stands out: a lifted tile on a faint tint, not the card’s white and not grey, lit along its top, a shadow all round its edge and under it, its arrow grey (blue is only for what they picked), “Next” in the ink at 600, its words in the ink (' + JSON.stringify(sn.xs.slice(0, 2)) + ')'));
         expect(wd.bodies.length > 0 && !flat.length, at(`a task’s own words are rows, each with its icon and label (${wd.bodies.length} tasks: ` + [...new Set(wd.bodies.flatMap(b => b.map(r => r.lbl)))].join(', ') + (flat.length ? '; off: ' + JSON.stringify(flat[0]) : '') + ')'));
         const unevenChips = wd.chipRows.filter(r => r.pads.some(([l, rr]) => l !== rr) || r.gaps.some(g => Math.abs(g - 8) > 0.5));
         expect(wd.chipRows.length > 0 && !unevenChips.length, at(`chips have the same space either side of their words, and 8 px between them (${wd.chipRows.length} rows` + (unevenChips.length ? '; off: ' + JSON.stringify(unevenChips[0]) : '') + ')'));
