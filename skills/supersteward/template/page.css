@@ -970,8 +970,8 @@ details.steps{margin:4px 0 0}
 .peek > :not(.pk-top){margin-left:var(--gut)}
 .pk-st{margin-top:4px;margin-bottom:0}
 .peek > .w-now{margin-top:8px}
-.pk-row{margin-top:12px}
-.pk-row > .md{margin-top:2px;color:var(--ink);font-size:14px;line-height:22px;overflow-wrap:anywhere}
+.pk-item{margin-top:12px}
+.pk-item > .md{margin-top:2px;color:var(--ink);font-size:14px;line-height:22px;overflow-wrap:anywhere}
 .peek .w-lbl{color:var(--ink-2)}
 .peek .chip{height:auto;min-height:24px;white-space:normal}
 .peek > .pk-foot{margin-top:12px}

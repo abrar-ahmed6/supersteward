@@ -3820,7 +3820,7 @@ async function check() {
       await q.evaluate(k => document.querySelector('#item-' + CSS.escape(k) + ' .to-work').scrollIntoView({ block: 'center' }), a.key); await q.waitForTimeout(200);
       const mt = await mid(a.key); await q.mouse.move(mt.x, mt.y); await q.waitForTimeout(550);
       const foot = () => q.evaluate(() => { const f = document.querySelector('.peek-float'), go = f.querySelector('.pk-go'), r = go.getBoundingClientRect(), b = f.getBoundingClientRect();
-        const last = [...f.querySelectorAll('.pk-row')].pop().getBoundingClientRect();
+        const last = [...f.querySelectorAll('.pk-item')].pop().getBoundingClientRect();
         return { more: f.scrollHeight - f.clientHeight, inside: r.top >= b.top && r.bottom <= b.bottom - 4, hit: go.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)), gap: Math.round(r.top - last.bottom) }; });
       const t0 = await foot();
       expect(t0.more > 0 && t0.inside && t0.hit, at('taller than its room, it still shows Open on Work at its foot (' + JSON.stringify(t0) + ')'));
@@ -4324,6 +4324,8 @@ async function check() {
       at('the round before shows in the same panel, said, with the part kept (' + JSON.stringify([prior, cells, was]) + ')'));
     expect(was.sw === own.sw && was.bars === own.bars && was.table === own.table && was.at === own.at, at('its bars and figures change where they are; the page doesn’t move (' + JSON.stringify([own, was]) + ')'));
     await p.locator(W('r3')).screenshot({ path: join(out, 'z-parts-before.png') });
+    const level = await p.evaluate(s => [...document.querySelectorAll(s + ' .t-parts tbody tr')].map(r => { const y = e => { const g = document.createRange(); g.selectNodeContents(e); return g.getClientRects()[0].top; }; return Math.round(Math.abs(y(r.querySelector('.pn b')) - y(r.querySelector('td .v') || r.querySelector('td')))); }), W('r3'));
+    expect(level.length >= 4 && level.every(d => d <= 3), at('each part’s name stands level with its figures (' + JSON.stringify(level) + ')'));
     // A newer record keeps the part and the round shown.
     const later = PART_ROUNDS(); later[2] = partRound(3, { read: 900000, write: 40000, input: 20000, output: 40000 }, { read: 5.2, write: 3.2, input: 1.33, output: 3.6 }, 1.5, { current: true, answered: null, usageEnd: null, thinking: later[2].thinking });
     await p.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, rounds: later, totals: { ...(PROGRESS.totals || {}), rounds: 3 }, weekly: null, budgets: {}, updated: new Date(Date.now() + 5000).toISOString(), seq: (PROGRESS.seq || 0) + 5000 }); await p.waitForTimeout(700);

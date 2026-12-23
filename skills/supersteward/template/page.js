@@ -5273,7 +5273,7 @@
   };
   // The task looked at without leaving the card: its state, what it does now or how long it has waited, where it stands,
   // its checks, what is next, and a way to its row. From the live record, so it moves as Work does.
-  const peekRow = (label, html) => '<div class="pk-row"><p class="w-lbl">' + label + '</p><div class="md">' + html + '</div></div>';
+  const peekRow = (label, html) => '<div class="pk-item"><p class="w-lbl">' + label + '</p><div class="md">' + html + '</div></div>';
   const peekHtml = x => {
     const ck = x.checks && typeof x.checks === 'object' && num(x.checks.run) ? x.checks : null, unchecked = !ck && (x.status === 'review' || x.status === 'done');
     const checks = ck ? checksChip(ck, x.checksStale === true) : unchecked ? chip(gl('unchecked'), 'Not checked', 'warn', 'unchecked') : '';
