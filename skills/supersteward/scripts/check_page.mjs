@@ -693,7 +693,7 @@ async function check() {
   const imgPair = cards.flatMap(c => c.options.filter(o => o.type === 'image').map(o => [c, o]))[0];
   const tidyCard = cards[0];
   const dictCard = cards.find(c => c !== tidyCard && c !== noneCard && c !== shortCardForSeed) || null;      // a card with no saved note; a one-card round has none
-  const optCard = cards.find(c => c !== tidyCard && c !== dictCard && c.options.length && c !== textCard) || null;
+  const optCard = cards.find(c => c !== tidyCard && c !== dictCard && c.options.length > 1 && c !== textCard) || null;      // one picture alone has no note of its own
   const pickable = c => c.mode !== 'none' && (c.options.length > 0 || c.choices.length > 0);
   // The levels the page should mark, worked out here the same way: High past 1.3x the usual (the median of three or
   // more), Far above past 2x; with a budget, Near budget from 80% and Over budget past it.
@@ -1180,8 +1180,8 @@ async function check() {
         // T6: how easy it is to undo, and what the pick rests on, show before the options, so they inform the choice.
         if (c.reversible || c.evidence) expect(order.meta >= 0 && order.meta < order.picks, at(`card ${c.id}: how easy it is to undo and what the pick rests on come before the options (T6)`));
       }
-      // How easy it is to change later and what the pick rests on: one line under Claude's pick, each an icon and its words.
-      const grey = [{ easy: 'Easy to change later', hard: 'Hard to undo' }[c.reversible], evText(c.evidence)].filter(Boolean).join(' · ');
+      // Hard to undo, when it is, and what the pick rests on: one line under Claude's pick, each an icon and its words.
+      const grey = [{ hard: 'Hard to undo' }[c.reversible], evText(c.evidence)].filter(Boolean).join(' · ');      // easy to undo goes unsaid
       const shownGrey = await p.locator(`${sel(c)} .claude-meta`).count() ? await p.locator(`${sel(c)} .claude-meta`).evaluate(m => { const items = [...m.querySelectorAll(':scope > .meta-i')]; return items.every(i => i.querySelector(':scope > svg.i[aria-hidden="true"]')) && items.length === m.children.length ? items.map(i => i.textContent.trim()).join(' · ') : '(an item without its icon)'; }) : '';
       expect(grey ? shownGrey === grey && !/%|\d+\s*\/\s*10/.test(shownGrey) : !shownGrey, at(`card ${c.id}: ${grey ? 'one grey line under Claude’s pick, each part an icon and its words: “' + grey + '”' : 'no grey line without reversible or evidence'}`));
       if (c.evidence && typeof c.evidence === 'object') {
@@ -3196,26 +3196,27 @@ async function check() {
     await openCard(p, first); await p.click(`${sel(first)} [data-act="open"] >> nth=0`); await p.waitForTimeout(300);
     expect(await p.evaluate(() => !document.querySelector('#viewer').hidden && !document.querySelector('#lb-note').hidden), at('a card’s film still opens with its note'));
   });
-  // Before and after on a narrow screen: each keeps a size that can be seen, the two side by side at one size; when
-  // they are wider than the row they scroll sideways inside it (no scrollbar shown, the page itself never moves
+  // Before and after on a phone: two stills stand one under the other. Films (and everything on a wider screen) keep a
+  // size that can be seen, the two side by side at one size; when they are wider than the row they scroll sideways inside it (no scrollbar shown, the page itself never moves
   // sideways, a swipe never carries on to the page), the second peeking in, and the keyboard brings each whole into view.
   await flow('x-show-narrow', 'all', FRESH_SEED, async (p, at, serve) => {
     const film = cards.flatMap(c => c.options).find(o => o.type === 'video'), still = cards.flatMap(c => c.options).find(o => o.type === 'image');
     if (!film || !still) { skipped.add('film and still for before and after'); return; }
-    const wide = { ...still, w: 1600, h: 900 };
+    const wide = { ...film, w: 1600, h: 900 }, stills = { ...still, w: 1600, h: 900 };
     const w = (id, show) => ({ id, title: 'Piece ' + id, status: 'review', updated: new Date().toISOString(), summary: 'What it delivered', show });
-    serve({ ...DATA, progress: { ...PROGRESS, work: [w('tall', { before: film, after: film }), w('wide', { before: wide, after: wide })], rounds: [] } });
+    serve({ ...DATA, progress: { ...PROGRESS, work: [w('tall', { before: film, after: film }), w('wide', { before: wide, after: wide }), w('stills', { before: stills, after: stills })], rounds: [] } });
     for (const width of [320, 390, 1280]) {
       await p.setViewportSize({ width, height: 800 }); await p.goto(base + '/?narrow=' + width + '#work'); await p.waitForTimeout(900);
-      const m = await p.evaluate(() => Object.fromEntries(['tall', 'wide'].map(id => {
+      const m = await p.evaluate(() => Object.fromEntries(['tall', 'wide', 'stills'].map(id => {
         const s = document.querySelector('#view-work .w[data-id="' + id + '"] .w-show'); if (!s) return [id, null];
         const cs = getComputedStyle(s), sr = s.getBoundingClientRect(), fs = [...s.querySelectorAll('figure')].map(f => f.getBoundingClientRect()), gap = parseFloat(cs.columnGap) || 0;
         return [id, { w: fs.map(f => Math.round(f.width)), top: fs.map(f => Math.round(f.top)), natural: Math.round(240 * parseFloat(cs.getPropertyValue('--arn'))), box: Math.round(s.clientWidth),
           over: fs.reduce((a, f) => a + f.width, 0) + gap > s.clientWidth + 1, scrolls: s.scrollWidth > s.clientWidth + 1, ox: cs.overflowX, osb: cs.overscrollBehaviorX, bar: cs.scrollbarWidth,
           peek: fs[1] ? Math.round(sr.right - fs[1].left) : 0, inRow: sr.right <= s.closest('.w').getBoundingClientRect().right + 0.5 && sr.left >= s.closest('.w').getBoundingClientRect().left - 0.5 }];
       })));
-      for (const id of ['tall', 'wide']) {
+      for (const id of ['tall', 'wide', 'stills']) {
         const x = m[id]; if (!expect(!!x, at(width + ' px: ' + id + ' shows before and after'))) continue;
+        if (id === 'stills' && width <= 560) { expect(x.w.length === 2 && x.w[0] === x.w[1] && x.top[1] > x.top[0] && x.w[0] >= x.box - 12 && !x.scrolls && x.inRow, at(width + ' px: two stills stand one under the other, each at full width (' + JSON.stringify(x) + ')')); continue; }
         const floor = Math.min(x.natural, 160);
         expect(x.w.length === 2 && x.w[0] === x.w[1] && x.top[0] === x.top[1] && x.w[0] >= floor, at(width + ' px: ' + id + '’s before and after stand side by side at one size, each at least ' + floor + ' px wide (' + JSON.stringify(x) + ')'));
         if (x.over) expect(x.scrolls && /auto|scroll/.test(x.ox) && x.osb === 'contain' && x.bar === 'none' && x.peek >= 40 && x.inRow,
@@ -4208,8 +4209,8 @@ async function check() {
       const m = await midDrag(p, 3, (x, y) => touch('touchStart', [{ x, y }]), async (x, y) => { await touch('touchMove', [{ x: x + 12, y }]); await p.sleep(16); await touch('touchMove', [{ x, y }]); await p.sleep(16); }, () => touch('touchEnd', []));
       expect(Math.abs(m.before - 60) <= 1 && !m.early && Math.abs(m.after - 90) <= 1 && m.drawn && m.kept, at('nor a finger’s (' + JSON.stringify(m) + ')'));
     } else chromiumOnly.add('z-slider: a live record during a finger’s drag');
-    // Side by side is side by side at every width, whatever the stills' shape; three stills on a phone put the third
-    // centred under the first two.
+    // Side by side is two equal columns on a wide screen and one under the other on a phone, whatever the stills' shape;
+    // three stills on a phone put the third under the first, at its width.
     const shaped = (n, size) => { const d = JSON.parse(JSON.stringify(data)), c = d.cards.find(x => x.key === pair.key), [a, b] = c.options; c.options = [a, b, { ...a, id: 'third', label: 'Third' }].slice(0, n).map(o => ({ ...o, ...size })); c.sig = 'ba-shape-' + n + size.w; return d; };
     for (const [what, d2] of [['tall', shaped(2, { w: 390, h: 844 })], ['wide', shaped(2, { w: 1200, h: 500 })], ['three', shaped(3, { w: 390, h: 844 })]]) {
       serve(d2);
@@ -4217,11 +4218,12 @@ async function check() {
         await d.goto(base + '/?ba=' + what + width + '#review'); await d.waitForTimeout(900); await openCard(d, pair);
         const tiles = () => d.evaluate(s => [...document.querySelectorAll(s + ' .tile')].map(t => { const r = t.getBoundingClientRect(); return [r.left, r.top, r.width].map(Math.round); }), card);
         const [x, y, z] = await tiles(), side = await sideways(d);
-        if (z) return expect(x[1] === y[1] && z[1] > x[1] && Math.abs(z[0] + z[2] / 2 - (x[0] + y[0] + y[2]) / 2) <= 1 && !side, at(width + ' px: a third still is centred under the first two (' + JSON.stringify([x, y, z]) + ')'));
-        expect(x[1] === y[1] && Math.abs(x[2] - y[2]) <= 1 && y[0] >= x[0] + x[2] && !side, at(width + ' px, ' + what + ' stills: side by side puts the two level, in equal columns (' + JSON.stringify([x, y]) + ')'));
+        if (z) return expect(x[1] === y[1] && z[1] > x[1] && Math.abs(z[0] - x[0]) <= 1 && Math.abs(z[2] - x[2]) <= 1 && !side, at(width + ' px: a third still stands under the first, at its width (' + JSON.stringify([x, y, z]) + ')'));
+        const phone = width <= 560;
+        expect(Math.abs(x[2] - y[2]) <= 1 && !side && (phone ? x[0] === y[0] && y[1] > x[1] : x[1] === y[1] && y[0] >= x[0] + x[2]), at(width + ' px, ' + what + ' stills: side by side puts the two ' + (phone ? 'one under the other, each at full width' : 'level, in equal columns') + ' (' + JSON.stringify([x, y]) + ')'));
         await d.locator(card + ' .ba-sw').evaluate(e => { e.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }); await d.waitForTimeout(150); await d.screenshot({ path: join(out, 'z-slider-side-' + what + '-' + width + '.png') });
         await d.click(card + ' [data-act="ba-view"][data-on="1"]'); await d.waitForTimeout(400); const [u, v] = await tiles();
-        expect(u[0] === x[0] && v[0] === y[0] && u[2] === x[2] && u[1] === v[1] && !(await sideways(d)), at(width + ' px, ' + what + ' stills: on the slider their buttons keep those columns (' + JSON.stringify([u, v]) + ')'));
+        expect(u[1] === v[1] && Math.abs(u[2] - v[2]) <= 1 && v[0] >= u[0] + u[2] && (phone || (u[0] === x[0] && v[0] === y[0] && u[2] === x[2])) && !(await sideways(d)), at(width + ' px, ' + what + ' stills: on the slider their buttons stand in two equal columns (' + JSON.stringify([u, v]) + ')'));
       }, { viewport: { width, height: 844 }, hasTouch: width < 560 });
     }
     // A picture the artifact lost says so in the frame, and tries again there.
@@ -4258,7 +4260,7 @@ async function check() {
       const on = await face(p, sel), said = await told(p);
       await p.screenshot({ path: join(out, 'z-copied-' + (sel === HAND ? 'hand' : sel === SHA ? 'sha' : 'raw') + '.png') });
       await p.sleep(1700); const off = await face(p, sel);
-      expect(before.icon === icon && before.word === word && before.name === name && on.ticked && on.icon === '#i-check' && on.word === '"Copied"' && on.name === name, at(name + ': its icon turns into a tick and its word into Copied, its name kept (' + JSON.stringify([before, on]) + ')'));
+      expect(before.icon === icon && before.word === word && before.name === name && on.ticked && on.icon === '#i-check' && on.word === '"Copied"' && on.name === 'Copied' && off.name === name, at(name + ': its icon turns into a tick and its word into Copied, and it is named so while it shows it (' + JSON.stringify([before, on]) + ')'));
       expect(on.w === before.w && on.h === before.h && off.w === before.w && !off.ticked && off.icon === icon && off.word === word, at(name + ': its width never changes, and it turns back after about 1.6 s (' + JSON.stringify([before.w, on.w, off]) + ')'));
       expect(said.heard.join() === 'say: Copied' && !said.toast && said.clip === had + 1, at(name + ': a screen reader hears Copied once, and no message at the foot repeats it (' + JSON.stringify(said) + ')'));
       expect(before.gap === on.gap && on.gap > 0, at(name + ': the word stays right beside its icon, the same distance before and after (' + JSON.stringify([before.gap, on.gap]) + ')'));
@@ -4294,7 +4296,7 @@ async function check() {
     await p.locator(ANS).evaluate(e => e.scrollIntoView({ block: 'center' })); await p.evaluate(() => document.getElementById('toast').classList.remove('on')); await told(p);
     const b0 = await face(p, ANS); await p.click(ANS); await p.waitForTimeout(300);
     const b1 = await face(p, ANS), heard = await told(p);
-    expect(b0.icon === '#i-note' && b1.icon === '#i-check' && b1.word === '"Copied"' && b1.w === b0.w && b1.name === 'Copy my answers' && heard.heard.join() === 'say: Copied' && !heard.toast, at('Copy my answers ticks the same way (' + JSON.stringify([b0, b1, heard]) + ')'));
+    expect(b0.icon === '#i-note' && b1.icon === '#i-check' && b1.word === '"Copied"' && b1.w === b0.w && b1.name === 'Copied' && heard.heard.join() === 'say: Copied' && !heard.toast, at('Copy my answers ticks the same way (' + JSON.stringify([b0, b1, heard]) + ')'));
     await p.screenshot({ path: join(out, 'z-copied.png') });
     await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'z-copied-dark.png') }); await p.emulateMedia({ colorScheme: 'light' });
     // With motion the tick pops in; with Reduce Motion it is simply there.
@@ -4627,7 +4629,7 @@ async function check() {
         chips: [...b.querySelectorAll('.h-sum > li')].filter(vis).map(t).join(' / '), says: [...b.querySelectorAll('.only-say')].filter(vis).map(t).join(), group: b.querySelector('[role="group"]')?.getAttribute('aria-label') || '', focus: a?.dataset?.k || a?.dataset?.act || a?.tagName, y: sw[0] ? Math.round(sw[0].getBoundingClientRect().top) : 0 }; });
     const tap = async k => { const b = p.locator(`#view-review [data-act="heard"][data-k="${k}"]`); if (!await b.count()) return problems.push(at('no switch for ' + k)); await b.click(); await p.waitForTimeout(150); }, said = () => p.locator('#say').textContent();
     await open(kinds); const g0 = await look();
-    expect(g0.sw.join(' / ') === 'Done 6 / Later 1 / Answered 2 / Asking you 1' && !g0.chips && g0.group === 'Show only' && g0.rows === kinds.join(' ') && !g0.says, at('What I heard from you has a switch for each kind, in the words of its rows, with its count, none on (' + JSON.stringify(g0) + ')'));
+    expect(g0.sw.join(' / ') === 'Done 6 / Later 1 / Answered 2 / For you 1' && !g0.chips && g0.group === 'Show only' && g0.rows === kinds.join(' ') && !g0.says, at('What I heard from you has a switch for each kind, in the words of its rows, with its count, none on (' + JSON.stringify(g0) + ')'));
     expect(['done', 'later', 'answer', 'ask'].every((k, i) => g0.rowMarks.includes(k + ' ' + g0.marks.split(',')[i])), at('each switch wears the mark of its rows (' + JSON.stringify([g0.marks, g0.rowMarks]) + ')'));
     if (!g0.sw.length) return;
     await tap('answer'); const g1 = await look(), s1 = await said();
@@ -4642,11 +4644,11 @@ async function check() {
     // By keyboard, on a narrow phone: every switch in sight, a thumb tall, nothing sideways; gone on the next visit.
     await p.setViewportSize({ width: 320, height: 700 }); await p.waitForTimeout(200); const last = p.locator('#view-review [data-act="heard"]').last(); await last.focus(); await p.keyboard.press('Space'); await p.waitForTimeout(200);
     const fit = await p.evaluate(() => [...document.querySelectorAll('[data-act="heard"]')].map(b => { const r = b.getBoundingClientRect(); return [Math.round(r.height), r.left >= 0 && r.right <= innerWidth]; })), g5 = await look();
-    expect(!(await sideways(p)) && fit.every(([h, inside]) => h >= 44 && inside) && g5.sw[3] === 'Asking you 1 on' && g5.rows === 'ask' && g5.focus === 'ask', at('at 320 px every switch is in sight and 44 px tall, and Space presses it (' + JSON.stringify([fit, g5]) + ')'));
+    expect(!(await sideways(p)) && fit.every(([h, inside]) => h >= 44 && inside) && g5.sw[3] === 'For you 1 on' && g5.rows === 'ask' && g5.focus === 'ask', at('at 320 px every switch is in sight and 44 px tall, and Space presses it (' + JSON.stringify([fit, g5]) + ')'));
     await p.screenshot({ path: join(out, 'z-heard-filter-320.png') }); await p.setViewportSize({ width: 390, height: 844 });
     await p.reload(); await p.waitForTimeout(700); expect(!(await look()).sw.some(x => / on$/.test(x)), at('it isn’t kept past the visit'));
     await open(kinds.slice(0, 5)); const few = await look(); await open(Array(8).fill('done')); const one = await look();
-    expect(!few.sw.length && few.chips === '3 done / 1 for later / 1 answered' && !one.sw.length && one.chips === '8 done', at('five notes, or all of one kind, keep plain counts: there is nothing to filter (' + JSON.stringify([few, one]) + ')'));
+    expect(!few.sw.length && few.chips === '3 done / 1 later / 1 answered' && !one.sw.length && one.chips === '8 done', at('five notes, or all of one kind, keep plain counts: there is nothing to filter (' + JSON.stringify([few, one]) + ')'));
   });
   // Films never start by themselves (the owner, round 19): a still poster, a button on its badge, one at a time, once.
   await flow('y19c-films', 'all', FRESH_SEED, async (p, at, serve) => {
@@ -5027,7 +5029,7 @@ async function check() {
     await p.click('#lb-play'); await p.waitForTimeout(200); const m3 = await film(); await p.focus('#lb-close'); await next('ArrowLeft', 500); const m4 = await film();
     expect(m4.name === F.label && !m4.paused && m4.rate === 0.5 && m4.t >= m3.t && m4.t < m3.t + 0.7 && m4.play === 'Pause', at('a playing one plays on from there (' + JSON.stringify([m3, m4]) + ')'));
     await p.evaluate(() => { const v = document.querySelector('#viewer .frame video'); Object.defineProperty(v, 'currentTime', { get: () => v.duration - 0.005 }); }); await next('ArrowRight', 700); const m6 = await film(); await next('ArrowLeft', 500);
-    expect(m6.name === G.label && !m6.paused, at('stepped at the very end of its loop, the next one of the same length plays on (' + JSON.stringify(m6) + ')'));
+    expect(m6.name === G.label && m6.paused && near(m6.t, m6.d, 0.05) && m6.play === 'Play', at('stepped at the very end, the next one of the same length plays out and stands on its last frame (' + JSON.stringify(m6) + ')'));
     // A film slow to load: the old one stands for a second and a half, then the new one's own still, at full size and
     // called Loading until it plays, from the same moment. Stepped past meanwhile, the moment is not lost.
     const slowly = () => p.evaluate(() => { const v = document.querySelector('#viewer .frame video'), r = v.getBoundingClientRect(); return { name: document.querySelector('#lb-name').textContent, still: getComputedStyle(v).backgroundImage, size: [r.width, r.height].map(Math.round), says: document.querySelector('#lb-where').textContent }; });
@@ -5664,8 +5666,8 @@ async function check() {
     const ring = () => p.evaluate(t => { const e = document.querySelector(t); return [e.hasAttribute('data-picked'), getComputedStyle(e.querySelector('.media')).boxShadow.includes('4px')]; }, M);
     await p.click(M + ' [data-act="pick"]'); await p.mouse.move(2, 2); await rest(); const r1 = { ...(await see(M)), ring: await ring() }; await p.click(sw(M, '1')); await p.mouse.move(2, 2); await rest(); const r2 = { ...(await see(M)), ring: await ring() }; await p.click(sw(M, '')); await p.mouse.move(2, 2); await rest(); const r3 = { ...(await see(M)), ring: await ring() };
     expect(r1.src === m.options[1].src && r1.words.startsWith('Now:true') && r1.ring.join() === 'true,true' && r2.src === m.options[2].src && r2.ring.join() === 'true,false' && r3.ring.join() === 'true,true', at('Pick while the earlier one shows brings the new one back as it picks it, and the outline is never around the earlier one (' + JSON.stringify([r1, r2, r3].map(k => [k.src, k.words, k.ring])) + ')'));
-    const V = tileSel(film, F); await openCard(p, film); await p.locator(V).evaluate(e => scrollTo(0, e.getBoundingClientRect().top + scrollY - 160)); await rest(700); const v0 = await see(V); await p.click(sw(V, '1')); await rest(500); const v1 = await see(V); await p.click(V + ' [data-act="open"]'); await rest(600); const v2 = await lb(), going = await p.evaluate(() => !document.querySelector('#viewer .frame video').paused); await p.click('#lb-close'); await rest(); await p.click(sw(V, '')); await rest(500); const v3 = await see(V);
-    expect(v0.tag === 'VIDEO' && v0.playing && v1.tag === 'IMG' && v1.src === G.poster && !v1.playing && v1.dur !== '' && v2.src === G.src && going && !v2.cmp && v3.tag === 'VIDEO' && v3.playing, at('an earlier film rests on its poster until it is opened, and the new one stops meanwhile (' + JSON.stringify([v0.tag, v1, v2, v3.playing]) + ')'));
+    const V = tileSel(film, F); await openCard(p, film); await p.locator(V).evaluate(e => scrollTo(0, e.getBoundingClientRect().top + scrollY - 160)); await rest(700); await p.click(V + ' .dur-b'); await rest(500); const v0 = await see(V); await p.click(sw(V, '1')); await rest(500); const v1 = await see(V); await p.click(V + ' [data-act="open"]'); await rest(600); const v2 = await lb(), going = await p.evaluate(() => !document.querySelector('#viewer .frame video').paused); await p.click('#lb-close'); await rest(); await p.click(sw(V, '')); await rest(500); const v3 = await see(V);
+    expect(v0.tag === 'VIDEO' && v0.playing && v1.tag === 'IMG' && v1.src === G.poster && !v1.playing && v1.dur !== '' && v2.src === G.src && going && !v2.cmp && v3.tag === 'VIDEO' && !v3.playing, at('an earlier film rests on its poster until it is opened, and the new one stops meanwhile (' + JSON.stringify([v0.tag, v1, v2, v3.playing]) + ')'));
     await openCard(p, c); await p.click(sw(T, '1')); await rest(700); const q = await see(T); expect(q.src === o.src && q.words.startsWith('Now:true') && /earlier picture/.test(await p.locator('#toast').textContent()), at('one that can’t load leaves the new one there and says so (' + JSON.stringify(q.words) + ')'));
     // Answered in words of the card's own, it is not called picked: the words may have been No. An answer brings Now back.
     z.was = { round: 'Round 3', sentBack: false, picked: false, options: { [o.id]: old } }; serve(data); await p.goto(base + '/?sb=5#review'); await p.waitForTimeout(900); await openCard(p, c); await p.click(sw(T, '1')); await rest(); const y1 = await see(T); await p.click(`${sel(c)} [data-act="choose"][data-choice="${x.id}"]`); await rest(200); const y2 = await see(T);
@@ -12758,27 +12760,26 @@ async function check() {
       });
 
       // 6. The note box: the mic in its end (the same gap above, below and at the end), concentric
-      // with the box; Improve on every note box, dimmed until there are a few words; a focus ring 2 px out.
+      // with the box; Improve once there are a few words; a focus ring 2 px out.
       await part('note box', async () => {
         const nb = await ev(() => [...document.querySelectorAll('#view-review .dec-body > .note > .field')].filter(vis).map(f => {
           const mic = f.querySelector('[data-act="mic"]'), t = f.querySelector('[data-act="tidy"]'), fr = f.getBoundingClientRect(), mr = mic && vis(mic) ? mic.getBoundingClientRect() : null;
-          return { mic: !!mr, top: mr ? mr.top - fr.top : 0, bottom: mr ? fr.bottom - mr.bottom : 0, right: mr ? fr.right - mr.right : 0, rf: rad(f, 'BottomRight'), rm: mr ? rad(mic, 'BottomRight') : 0, circle: mr ? rad(mic, 'TopLeft') >= mr.width / 2 - 0.5 : false, ri: t && vis(t) ? rad(t, 'TopLeft') : 0, improve: !!t && vis(t), one: !f.querySelector('textarea').value.includes('\n') };
+          return { mic: !!mr, top: mr ? mr.top - fr.top : 0, bottom: mr ? fr.bottom - mr.bottom : 0, right: mr ? fr.right - mr.right : 0, rf: rad(f, 'BottomRight'), rm: mr ? rad(mic, 'BottomRight') : 0, circle: mr ? rad(mic, 'TopLeft') >= mr.width / 2 - 0.5 : false, improve: !!t && vis(t), one: !f.querySelector('textarea').value.includes('\n') };
         }));
         const one = nb.filter(x => x.mic && x.one);
         expect(one.length > 0 && one.every(x => Math.abs(x.top - x.bottom) <= 0.5 && Math.abs(x.right - x.bottom) <= 0.5), at(`the mic sits in the note box’s end: the same gap above, below and at the end (${one.length} boxes; ` + (one[0] ? one[0].top.toFixed(1) + '/' + one[0].bottom.toFixed(1) + '/' + one[0].right.toFixed(1) : '') + ')'));
         // Round 10 (the owner: concentric, as Apple recommends): the box has a card's corner (12), never a capsule, and the
         // mic is a control (8) inside it, 4 px in: 8 + 4 = 12. Improve has the same corner.
-        expect(one.length > 0 && one.every(x => x.rf === 12 && !x.circle && x.rm === 8 && Math.abs(x.rm - (x.rf - x.bottom)) <= 0.5 && x.ri === 8), at('the note box has a card’s corner (12), and the mic and Improve a control’s (8), 4 px in, so the two are concentric (' + (one[0] ? one[0].rf + ' − ' + one[0].bottom.toFixed(1) + ' vs ' + one[0].rm + ', Improve ' + one[0].ri : 'none') + ')'));
-        expect(nb.length > 0 && nb.every(x => x.improve), at(`Improve is there on every note box, not only after three words (${nb.filter(x => x.improve).length} of ${nb.length})`));
+        expect(one.length > 0 && one.every(x => x.rf === 12 && !x.circle && x.rm === 8 && Math.abs(x.rm - (x.rf - x.bottom)) <= 0.5), at('the note box has a card’s corner (12), and the mic a control’s (8), 4 px in, so the two are concentric (' + (one[0] ? one[0].rf + ' − ' + one[0].bottom.toFixed(1) + ' vs ' + one[0].rm : 'none') + ')'));
+        expect(nb.length > 0 && !nb.some(x => x.improve), at(`Improve waits for words on every note box (${nb.filter(x => x.improve).length} of ${nb.length} show it empty)`));
         const c0 = await p.locator('#view-review > .dec:not([data-folded]) > .dec-body > .note textarea').first().evaluate(t => t.closest('.dec').dataset.item);
         const box = `#item-${c0} > .dec-body > .note`, imp = p.locator(`${box} [data-act="tidy"]`), ta = p.locator(`${box} textarea`);
         await ta.scrollIntoViewIfNeeded(); await ta.fill(''); await p.waitForTimeout(150);
-        const off = { vis: await imp.isVisible(), dis: await imp.getAttribute('aria-disabled'), tip: await imp.getAttribute('title') };
-        await imp.evaluate(b => b.click()); await p.waitForTimeout(150);      // aria-disabled: a click still reaches it and says why
-        const why = ((await p.locator(`${box} .why`).textContent()) || '').trim();
-        expect(off.vis && off.dis === 'true' && off.tip === 'Write a few words first.' && why === 'Write a few words first.', at('with fewer than three words Improve is dimmed and says “Write a few words first.” on hover and on a tap (' + JSON.stringify(off) + ', ' + JSON.stringify(why) + ')'));
+        const off = await imp.isVisible(); await ta.fill('Two words'); await p.waitForTimeout(150); const two = await imp.isVisible();
+        expect(!off && !two, at('with fewer than three words there is no Improve (' + JSON.stringify([off, two]) + ')'));
         await ta.fill('A note long enough'); await p.waitForTimeout(150);
-        expect(await imp.isVisible() && (await imp.getAttribute('aria-disabled')) !== 'true' && !(await imp.getAttribute('title')) && !((await p.locator(`${box} .why`).textContent()) || '').trim(), at('with three words it is on, and the reason goes'));
+        const on = await ev(s => { const b = document.querySelector(s); return b && { op: +getComputedStyle(b).opacity, r: rad(b, 'TopLeft'), dis: b.getAttribute('aria-disabled') }; }, `${box} [data-act="tidy"]`);
+        expect(await imp.isVisible() && !!on && on.op === 1 && on.r === 8 && on.dis !== 'true' && !((await p.locator(`${box} .why`).textContent()) || '').trim(), at('with three words it shows at full strength, its corner a control’s (8) (' + JSON.stringify(on) + ')'));
         await ta.focus(); await p.waitForTimeout(200);
         const ring = await p.locator(`${box} .field`).evaluate(f => { const c = getComputedStyle(f), i = document.createElement('i'); i.style.color = 'var(--accent)'; document.body.append(i); const a = getComputedStyle(i).color; i.style.color = 'var(--page)'; const pg = getComputedStyle(i).color; i.remove(); return { shadow: c.boxShadow, a, pg, t: c.transitionDuration, prop: c.transitionProperty }; });
         const parts = ring.shadow.split(/,(?![^(]*\))/).map(x => x.trim()), spread = x => { const px = x.match(/(-?[\d.]+)px/g) || []; return px.length >= 4 ? parseFloat(px[3]) : NaN; };
@@ -13117,13 +13118,13 @@ async function check() {
           out.push(await ev(key => {
             const b = document.querySelector('#item-' + CSS.escape(key) + ' > .dec-body'), kids = [...b.children], i = cls => kids.findIndex(k => k.classList.contains(cls));
             const cl = b.querySelector(':scope > .claude'); if (!cl || !vis(cl)) return { key, missing: true };
-            const opts = b.querySelector(':scope > .opts'), pics = !!opts && !opts.classList.contains('text'), fs = el => (el ? parseFloat(getComputedStyle(el).fontSize) : 0), cs = getComputedStyle(cl);
-            const rows = opts && !pics ? i('opts') : b.querySelector(':scope > .choices') ? i('choices') : i('verdicts');
-            return { key, pics, claude: i('claude'), opts: i('opts'), rows, sz: [fs(cl.querySelector('.suggest')), fs(cl.querySelector('.why'))], pad: [parseFloat(cs.paddingTop), parseFloat(cs.paddingBottom)] };
+            const opts = b.querySelector(':scope > .opts'), pics = !!opts && !opts.classList.contains('text'), picks = !!opts?.querySelector('[data-act="pick"]'), fs = el => (el ? parseFloat(getComputedStyle(el).fontSize) : 0), cs = getComputedStyle(cl);
+            const next = cl.nextElementSibling, answers = !!next && next.matches('.opts, .ba-sw, .choices, .verdicts');
+            return { key, pics, picks, answers, claude: i('claude'), opts: i('opts'), sz: [fs(cl.querySelector('.suggest')), fs(cl.querySelector('.why'))], pad: [parseFloat(cs.paddingTop), parseFloat(cs.paddingBottom)] };
           }, c.key));
         }
-        const bad = out.filter(o => o.missing || (o.pics && o.claude < o.opts) || o.rows < 0 || o.claude !== o.rows - 1 || o.sz.some(x => x !== 13) || o.pad.some(x => x > 10));
-        expect(!bad.length, at(`Claude suggests sits after the pictures and their Add a note, right before the rows to pick from, compact, its words 13 px (${out.length} cards` + (bad.length ? '; off: ' + JSON.stringify(bad[0]) : '') + ')'));
+        const bad = out.filter(o => o.missing || (o.picks && o.claude > o.opts) || !o.answers || o.sz.some(x => x !== 13) || o.pad.some(x => x > 10));
+        expect(!bad.length, at(`Claude suggests sits right above the answers, above the pictures where they are picked, compact, its words 13 px (${out.length} cards` + (bad.length ? '; off: ' + JSON.stringify(bad[0]) : '') + ')'));
         const t = await ev(() => [...document.querySelectorAll('#view-review .dec-body')].filter(vis).map(b => { const h = b.querySelector(':scope > h2.title .tt'), l = b.querySelector(':scope > .line'); return h && l && vis(l) ? [parseFloat(getComputedStyle(h).fontSize), parseFloat(getComputedStyle(l).fontSize)] : null; }).filter(Boolean));
         expect(t.length > 0 && t.every(([h, l]) => l < h), at(`the line under each card’s title is smaller than the title (${t.length} cards: ${[...new Set(t.map(x => x.join('/')))].join(', ')})`));
         const look = sugg.find(c => c.options.some(o => o.type !== 'text'));
@@ -13134,11 +13135,11 @@ async function check() {
       // it as an icon and a word in its colour (done, kept, later, answered, asking you), a bold topic in the ink and its
       // words. Counts on chips above; no rule between rows. Round 6: the word is a chip like those above, the rows are
       // smaller, and no row has a button of its own (Not quite wasn't clear; the card's note is where to correct).
-      const heardCard = cards.find(c => /^\s*[-*•]\s+\[(done|kept|later|answer|ask)\]\s/m.test(c.line || ''));
+      const heardCard = cards.find(c => /^\s*[-*•]\s+\[(done|kept|later|answer|ask)(:[\w-]+)?\]\s/m.test(c.line || ''));
       if (!heardCard) skipped.add('card that says what became of each note');
       else await part('what I heard', async () => {
         await p.locator(`${sel(heardCard)} > .fold button`).click({ timeout: 1500 }).catch(() => {});
-        const want = [...heardCard.line.matchAll(/^\s*[-*•]\s+\[(\w+)\]/gm)].map(m => m[1]);
+        const want = [...heardCard.line.matchAll(/^\s*[-*•]\s+\[(\w+)(?::[\w-]+)?\]/gm)].map(m => m[1]);
         const r = await ev(key => {
           const b = document.querySelector('#item-' + CSS.escape(key) + ' > .dec-body > .line');
           if (!b) return null;
@@ -13154,14 +13155,15 @@ async function check() {
                 text: d ? d.textContent.trim() : '', caps: cap(t ? t.textContent.trim() : '') && cap(d ? d.textContent.trim() : ''), btn: !!btn,
                 tn: li.dataset.tone, look: s ? (c => ['height', 'borderRadius', 'paddingLeft', 'paddingRight', 'fontSize', 'fontWeight', 'lineHeight', 'backgroundColor', 'color'].map(k => c[k]).join(' '))(getComputedStyle(s)) : '',
                 ts: t ? parseFloat(getComputedStyle(t).fontSize) : 0, ds: d ? parseFloat(getComputedStyle(d).fontSize) : 0,
-                under: !d || !s || (r => (q => Math.abs(r.right - q.right) < 1 && r.top >= q.bottom - 1)(s.getBoundingClientRect()))(d.getBoundingClientRect()),
+                unseen: !!s && s.getBoundingClientRect().width <= 1.5,      // said to a screen reader, not on the line again
+                under: !d || Math.abs(d.getBoundingClientRect().right - li.getBoundingClientRect().right) < 1,
                 edges: [cs.borderTopWidth, cs.borderBottomWidth].map(parseFloat) }; }) };
         }, heardCard.key);
         if (!r) return problems.push(at('What I heard from you: its card has no line'));
         const kinds = [...new Set(want)], rs = r.rows;
         expect(rs.length === want.length && rs.every((x, i) => x.h === want[i]) && !r.raw, at(`What I heard from you shows each note as a row, its tag read, never printed (${rs.length} of ${want.length} rows)`));
-        expect(rs.length > 0 && rs.every(x => x.icon && x.ic === x.mark && x.word && x.sc === x.tone && x.topic && x.tw >= 600 && x.tc === r.ink && x.text && x.caps && x.edges.every(e => e === 0)),
-          at('each note: an icon and a word in the colour of what became of it, a bold topic in the ink, its words, each starting with a capital, and no rule between rows (' + JSON.stringify(rs.slice(0, 2)) + ')'));
+        expect(rs.length > 0 && rs.every(x => x.icon && x.ic === x.mark && x.word && x.unseen && x.topic && x.tw >= 600 && x.tc === r.ink && x.text && x.caps && x.edges.every(e => e === 0)),
+          at('each note: an icon in the colour of what became of it, its word there for a screen reader only, a bold topic in the ink, its words, each starting with a capital, and no rule between rows (' + JSON.stringify(rs.slice(0, 2)) + ')'));
         const toneOf = k => (rs.find(x => x.h === k) || {}).tone;
         expect(!kinds.includes('done') || !kinds.includes('kept') || toneOf('done') !== toneOf('kept'), at('done and kept are told apart by colour'));
         // Six rows or more, of more than one kind: the counts are switches (flow z-heard-filter), in the words and marks of
@@ -13170,9 +13172,7 @@ async function check() {
           at('above a long list, a switch for each kind with its count, in the word and the colour of its rows (' + JSON.stringify([r.sw, r.chips.length]) + ')'));
         else expect(!r.sw.length && r.chips.length === kinds.length && r.chips.every(c => /^\d+ \S/.test(c.t) && c.bg === c.tint && c.col === c.tone) && r.chips.reduce((n, c) => n + parseInt(c.t), 0) === want.length,
           at('above the rows, a chip for each kind with its count, on its colour’s tint (' + r.chips.map(c => c.t).join(', ') + '; ' + JSON.stringify(r.chips.find(c => c.bg !== c.tint || c.col !== c.tone) || '') + ')'));
-        const unlike = !r.chips.length ? [] : rs.filter(x => { const c = r.chips.find(c => c.tn === x.tn); return !c || c.look !== x.look; });
-        expect(!unlike.length, at('each row’s word is a chip that looks exactly like the count chip of its kind above (' + JSON.stringify(unlike.slice(0, 1).map(x => [x.h, x.look, (r.chips.find(c => c.tn === x.tn) || {}).look])) + ')'));
-        expect(rs.every(x => x.ts === 14 && x.ds === 13 && x.under), at('the rows are compact: a 14 px topic, 13 px words running under the chip to the row’s end (' + JSON.stringify(rs.map(x => [x.ts, x.ds, x.under])) + ')'));
+        expect(rs.every(x => x.ts === 14 && x.ds === 13 && x.under), at('the rows are compact: a 14 px topic, 13 px words running to the row’s end (' + JSON.stringify(rs.map(x => [x.ts, x.ds, x.under])) + ')'));
         expect(!r.buttons && rs.every(x => !x.btn), at('no row carries a button of its own: the card’s note is where to correct what Claude heard (' + r.buttons + ')'));
         await p.locator(sel(heardCard)).scrollIntoViewIfNeeded().catch(() => {}); await shot('heard', sel(heardCard));
       });

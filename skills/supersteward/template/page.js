@@ -4594,7 +4594,9 @@
       if (!keep) { if (reduce.matches) held = v; else v.play().catch(() => {}); }
     }
     if (keep) settleIn(keep);
-    pen = null; syncViewer(); renderMarks();
+    pen = null; syncViewer();
+    if (keep) placeAt(keep.place);      // the buttons under the picture have changed its size: the spot again, in the room it now has
+    renderMarks();
   };
   // A film in the viewer plays as it opens, unless Reduce Motion is on, and follows the setting as it changes: turned
   // on, a playing film stops; turned off, a film the setting stopped or kept from starting plays, unless the reviewer
@@ -4696,7 +4698,12 @@
     }
     grow(ta); (own_ ? t : box).scrollIntoView({ block: 'center', behavior: reduce.matches ? 'auto' : 'smooth' }); ta.focus({ preventScroll: true });
   });
-  playBtn.addEventListener('click', () => { held = null; if (mediaEl?.tagName === 'VIDEO') mediaEl.paused ? mediaEl.play().catch(() => {}) : mediaEl.pause(); });
+  playBtn.addEventListener('click', () => {
+    held = null; const v = mediaEl; if (v?.tagName !== 'VIDEO') return;
+    if (!v.paused) return v.pause();
+    if (v.duration - v.currentTime < 0.05) v.currentTime = 0;      // standing on its last frame, Play starts it over
+    v.play().catch(() => {});
+  });
   scrub.addEventListener('input', () => { held = null; if (mediaEl?.tagName === 'VIDEO' && mediaEl.duration) { mediaEl.pause(); mediaEl.currentTime = scrub.value / 1000 * mediaEl.duration; sayWhere(null); } });
   lb.addEventListener('click', ev => {
     const st = ev.target.closest('[data-step]'); if (st) return frameStep(+st.dataset.step);

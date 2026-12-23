@@ -564,7 +564,7 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .opts.two > .tile{grid-column:auto}
 /* On a phone two stills compared stand one under the other, each at full width; on the slider their captions and buttons
    keep two columns under it. */
-@media (max-width:560px){.opts.two:not([data-slider]){grid-template-columns:minmax(0,1fr)}.opts.two:not([data-slider]) > .tile .media{max-height:none}}
+@media (max-width:560px){.opts.two:not([data-slider],:has(video)){grid-template-columns:minmax(0,1fr)}.opts.two:not([data-slider],:has(video)) > .tile .media{max-height:none}}
 .media{position:relative;display:block;align-self:start;width:100%;padding:0;border:1px solid var(--line-soft);border-radius:var(--r-tile);background:var(--fill);box-shadow:0 1px 2px var(--cast),0 6px 14px -6px var(--cast);overflow:hidden;aspect-ratio:var(--ar);transition:box-shadow .15s var(--ease),border-color .15s var(--ease)}
 .tile.solo .media{aspect-ratio:var(--solo-ar,var(--ar));max-height:78vh}
 .media video,.media img{display:block;width:100%;height:100%;object-fit:contain}
@@ -1148,14 +1148,14 @@ details.steps{margin:4px 0 0}
 .w-next{padding:10px 12px;border-radius:var(--r-tile);background:var(--next-bg);box-shadow:var(--shadow-next)}
 .w-next > .i{color:var(--accent-ink)}
 .w-next .w-lbl{color:var(--ink);font-weight:600}
-/* Before and after side by side at one size. On a narrow screen each keeps a size that can be seen (up to 200 px, and
+/* Before and after side by side at one size; two stills stand one under the other on a phone. Films on a narrow screen keep a size that can be seen (up to 200 px, and
    under three quarters of the row so the other peeks in) and the pair scrolls sideways inside its row: no scrollbar
    shown, a swipe that reaches the end stays here rather than moving the page, and 4 px of room keep a focus ring whole. */
 .w-show{display:grid;grid-template-columns:repeat(2,minmax(min(calc(240px*var(--arn)),72%,200px),calc(240px*var(--arn))));gap:12px;margin:8px 0 -4px -4px;padding:4px;
   overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;scroll-padding-inline:4px;scrollbar-width:none}
 .w-show::-webkit-scrollbar{display:none}
 .w-show figure{margin:0;scroll-snap-align:start}
-@media (max-width:560px){.w-show{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:560px){.w-show:not(:has(.dur)){grid-template-columns:minmax(0,1fr)}}
 .w-show .cap{margin-top:4px;color:var(--ink-2)}
 .w > .more{margin:8px 0 0}
 .w-time{display:flex;align-items:center;gap:8px;min-height:32px;margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;font-weight:500}
