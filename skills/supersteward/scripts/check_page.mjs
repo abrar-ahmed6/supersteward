@@ -5384,10 +5384,12 @@ async function check() {
     const R = PROGRESS.rounds || []; if (!R.length) { expect(false, at('the example has a round')); return; }
     const P = await open(), base = { ...R[0], decided: null, partial: 0, listMissing: 0, tokensMissing: 0, break: null, current: false, startedGuessed: false, tasks: null };
     await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(300);
-    const go = async (n, usd) => { await P.evaluate(x => window.__write('progress', 'now', x), { ...PROGRESS, updated: new Date(Date.now() + n * 1000).toISOString(), seq: (PROGRESS.seq || 0) + n * 1000, rounds: usd.map((v, i) => ({ ...base, id: 'u' + i, title: 'Round ' + (i + 1), listUsd: v })) }); await P.waitForTimeout(500);
+    const go = async (n, usd) => { await P.evaluate(x => window.__write('progress', 'now', x), { ...PROGRESS, updated: new Date(Date.now() + n * 1000).toISOString(), seq: (PROGRESS.seq || 0) + n * 1000, rounds: usd.map((v, i) => ({ ...base, id: 'u' + i, title: 'Round ' + (i + 1), listUsd: Array.isArray(v) ? v[0] : v, ...(Array.isArray(v) ? v[1] : {}) })) }); await P.waitForTimeout(500);
       return P.evaluate(() => { const t = document.querySelector('.rdo[open] .tile-c[data-m=list]'); return { text: t.querySelector('.tc-s').textContent, line: !!t.querySelector('.cols line'), cols: t.querySelectorAll('.cols .col').length, cut: t.querySelectorAll('.cols .cut').length, hover: [...t.querySelectorAll('.cols title')].map(x => x.textContent) }; }); };
     const a = await go(2, [45, 10, 43]); expect(!/Usual/.test(a.text) && !a.line && a.cols === 3, at('two rounds before it make no usual (' + JSON.stringify(a) + ')'));
     const b = await go(4, [45, 10, 20, 43]); expect(/Usual \$20\.00/.test(b.text) && b.line && b.hover.join() === 'Round 1: $45.00,Round 2: $10.00,Round 3: $20.00,Round 4: $43.00', at('three do, this round left out; each bar says its round and figure (' + JSON.stringify(b) + ')'));
+    // Only whole figures make a usual, and one that is only part of a round is never said to be under it.
+    const parts = await go(5, [[10, { partial: 1 }], [11, { partial: 1 }], [12, { partial: 1 }], 50]); expect(!/Usual/.test(parts.text), at('rounds only partly recorded make no usual (' + JSON.stringify(parts.text) + ')'));
     const c = await go(6, [900, 10, 20, 12]); expect(c.cut === 1, at('one round far past the rest is drawn cut, so the others can be read (' + JSON.stringify(c) + ')'));
   });
   // What was decided on a picture opens it full screen, on the page; and all a round holds is inside its one edge.
@@ -5396,6 +5398,11 @@ async function check() {
     if (!R.length || !c || !w) { expect(false, at('the example has a round, a card on pictures and one on wordings')); return; }
     const pick = c.options[1], word = w.options.find(o => o.type === 'text');
     const rounds = [{ ...R[0], id: 'old', title: 'Round 1', current: false, decided: { list: [{ id: c.id, title: 'Which look?', outcome: pick.label, picks: [pick.id] }, { id: w.id, title: 'Which words?', outcome: word.label, picks: [word.id] }, { id: 'none', title: 'Neither?', outcome: 'None of these', picks: [] }], more: 0 } }];
+    // A round still on the page, its card changed since the answer: the words alone, never the new picture as the one picked.
+    serve({ ...DATA, shown: {}, progress: { ...PROGRESS, rounds: [{ ...rounds[0], id: DATA.round.id }] } });
+    const Q = await open(); await Q.evaluate(() => { location.hash = '#work'; }); await Q.waitForTimeout(400);
+    const bare = await Q.evaluate(() => { document.querySelector('.rdo').open = true; return [document.querySelectorAll('.da-b').length, document.querySelectorAll('.whatdec .dt, .dt').length, document.querySelectorAll('.da').length]; });
+    expect(bare.join() === '0,0,3', at('a picture that isn’t the one answered on is never shown as picked: the words are (' + bare + ')'));
     serve({ ...DATA, shown: { old: { [c.id]: { options: c.options }, [w.id]: { texts: [{ id: word.id, text: word.text }] } } }, progress: { ...PROGRESS, rounds } });
     for (const [vw, vh] of [[1280, 900], [390, 844]]) {
       const P = await open('', { width: vw, height: vh }); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(500);
@@ -8661,7 +8668,7 @@ async function check() {
   }
   // ---------- round 10 (the owner's round 9 note, and the independent review of round 9) ----------
   // Clear all my answers lines up with the cards above it (the owner: "isn't aligned with the above page elements"): its
-  // button, its words and its confirm start on the cards' words (the gutter); the confirm is as wide as a card's note
+  // tile and its confirm are as wide as the cards; its words start after its mark, as a card's do after its
   // box; it opens after the same rule and 32 px as a card; its words are 13 (scanned) and 15 (the question); its buttons
   // are the page's buttons (14 px, a control's corner, 36 px tall, 44 on touch) and its confirm a card's corner (12). At
   // 1280 Light, 390 Dark and 320 Light, with screenshots of it and of a card's note box.
@@ -8687,20 +8694,20 @@ async function check() {
         const dec = decs.find(d => !d.hasAttribute('data-folded') && vis(d.querySelector('.dec-body > .note'))), body = dec.querySelector('.dec-body');
         const gut = R(body).left + parseFloat(cs(body).paddingLeft), note = R(dec.querySelector('.dec-body > .note'));
         const rule = el => cs(el).borderTopWidth + ' ' + cs(el).borderTopColor;
-        return { gut: Math.round(gut * 10) / 10, note: [note.left, note.right].map(x => Math.round(x * 10) / 10), btn: Math.round(R(btn).left * 10) / 10, why: Math.round(R(why).left * 10) / 10,
+        return { col: [Math.min(...decs.map(d => R(d).left)), Math.max(...decs.map(d => R(d).right))].map(x => Math.round(x * 10) / 10), gut: Math.round(gut * 10) / 10, note: [note.left, note.right].map(x => Math.round(x * 10) / 10), btn: Math.round(R(btn).left * 10) / 10, why: Math.round(R(why).left * 10) / 10,
           cf: [R(cf).left, R(cf).right].map(x => Math.round(x * 10) / 10), pad: cs(box).paddingTop, decPad: open_.length ? cs(open_[0]).paddingTop : '', rule: rule(box), decRule: rule(decs[decs.length - 1]),
-          whyFs: cs(why).fontSize, q: cs(q).fontSize + ' ' + cs(q).lineHeight, cfR: cs(cf).borderTopLeftRadius, said: (box.textContent.match(/stay as they are/g) || []).length, cfWhy: (cf.getAttribute('aria-describedby') || '').split(' ').includes('clear-why'),
+          whyFs: cs(why).fontSize, q: cs(q).fontSize + ' ' + cs(q).lineHeight, cfR: cs(cf).borderTopLeftRadius, said: (box.textContent.match(/sent, or started to send, stays/g) || []).length, cfWhy: (cf.getAttribute('aria-describedby') || '').split(' ').includes('clear-why'),
           bs: [...box.querySelectorAll('button')].filter(vis).map(b => ({ t: b.textContent.trim(), fs: cs(b).fontSize, r: cs(b).borderTopLeftRadius, h: Math.round(R(b).height) })) };
       });
       const tag = w + ' px ' + scheme, H = touch ? 44 : 36;
-      expect(Math.abs(m.btn - m.gut) <= 0.5 && Math.abs(m.why - m.gut) <= 0.5 && Math.abs(m.cf[0] - m.gut) <= 0.5 && Math.abs(m.note[0] - m.gut) <= 0.5 && Math.abs(m.cf[1] - m.note[1]) <= 1,
-        at(tag + ': Clear all, its words and its confirm start on the cards’ words, and the confirm is as wide as a card’s note box (' + JSON.stringify({ gut: m.gut, btn: m.btn, why: m.why, cf: m.cf, note: m.note }) + ')'));
-      expect(m.pad === m.decPad && m.pad === '32px' && m.rule === m.decRule,
-        at(tag + ': it opens after the same rule and space as a card (' + JSON.stringify({ pad: m.pad, decPad: m.decPad, rule: m.rule, decRule: m.decRule }) + ')'));
+      expect(Math.abs(m.btn - m.col[0]) <= 0.5 && Math.abs(m.why - m.btn - 56) <= 0.5 && Math.abs(m.cf[0] - m.col[0]) <= 0.5 && Math.abs(m.cf[1] - m.col[1]) <= 1,
+        at(tag + ': Clear all is a tile as wide as the cards, its words after its mark, and its confirm as wide (' + JSON.stringify({ col: m.col, btn: m.btn, why: m.why, cf: m.cf, note: m.note }) + ')'));
+      expect(m.pad === '24px' && m.rule === m.decRule,
+        at(tag + ': it opens after a card’s rule, 24 px down (' + JSON.stringify({ pad: m.pad, decPad: m.decPad, rule: m.rule, decRule: m.decRule }) + ')'));
       // What it never touches is said once, under the button (the review of round 10), and read with the confirm.
       expect(m.said === 1 && m.cfWhy, at(tag + ': what Clear all never touches is said once, and read with its confirm (' + JSON.stringify({ said: m.said, cfWhy: m.cfWhy }) + ')'));
-      expect(m.whyFs === '13px' && m.q === '15px 22px' && m.cfR === '12px' && m.bs.length === 3 && m.bs.every(b => b.fs === '14px' && b.r === '8px' && b.h === H),
-        at(tag + ': its words 13 and 15 px, its buttons the page’s (14 px, an 8 px corner, ' + H + ' px tall), its confirm a card’s corner (' + JSON.stringify({ whyFs: m.whyFs, q: m.q, cfR: m.cfR, bs: m.bs }) + ')'));
+      expect(m.whyFs === '13px' && m.q === '15px 22px' && m.cfR === '12px' && m.bs.length === 3 && m.bs[0].fs === '15px' && m.bs[0].r === '12px' && m.bs[0].h >= 44 && m.bs.slice(1).every(b => b.fs === '14px' && b.r === '8px' && b.h === H),
+        at(tag + ': its words 13 and 15 px, its tile a card’s corner, its confirm’s buttons the page’s (14 px, an 8 px corner, ' + H + ' px tall), its confirm a card’s corner (' + JSON.stringify({ whyFs: m.whyFs, q: m.q, cfR: m.cfR, bs: m.bs }) + ')'));
       if (!touch) { await P.mouse.move(2, 2); await P.waitForTimeout(200); }
       await P.locator('#view-review .clear-all').screenshot({ path: join(out, `r10-clear-${w}-${scheme}.png`) }).catch(() => {});
       await P.screenshot({ path: join(out, `r10-clear-page-${w}-${scheme}.png`) }).catch(() => {});

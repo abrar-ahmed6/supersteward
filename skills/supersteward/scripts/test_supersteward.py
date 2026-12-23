@@ -3836,21 +3836,25 @@ class Costs(Folder):
             json.dump(saved, f)
         costs = {'rounds': [{'round': 'r0', 'title': 'Round 0', 'agents': []}]}
         cfg = H.load_config(self.dir, H.Problems())
-        shown, gone = H.decided_media(self.dir, costs, cfg, 'r1')
+        shown, gone = H.decided_media(self.dir, costs, cfg)
         self.assertEqual(([o['src'] for o in shown['r0']['look']['options']], gone), (['media/old-red.png', 'media/old-blue.png'], 0))
         self.assertEqual(shown['r0']['words'], {'texts': [{'id': 'w1', 'text': 'Nothing here yet.'}]}, 'only the wording picked')
-        self.assertEqual(H.decided_media(self.dir, costs, cfg, 'r0'), ({}, 0), "the page's own round has its cards there")
-        most, H.SHOWN_FILES = H.SHOWN_FILES, 1
-        try:
-            self.assertEqual((H.decided_media(self.dir, costs, cfg, 'r1')[0]['r0'].get('look'), H.decided_media(self.dir, costs, cfg, 'r1')[1]), (None, 1), 'past the most it carries: words only, and counted')
-        finally:
-            H.SHOWN_FILES = most
+        few, gone = H.decided_media(self.dir, costs, cfg, room=1)
+        self.assertEqual((few['r0'].get('look'), gone), (None, 1), 'past the room the page has left: words only, and counted, never a build that fails')
         blue = os.path.join(media, 'old-blue.png')
         shutil.copy(os.path.join(media, 'old-red.png'), blue)
-        shown, gone = H.decided_media(self.dir, costs, cfg, 'r1')
+        shown, gone = H.decided_media(self.dir, costs, cfg)
         self.assertEqual((shown['r0'].get('look'), gone), (None, 1), 'another file under the same name is never shown')
         os.remove(blue)
-        self.assertEqual(H.decided_media(self.dir, costs, cfg, 'r1')[1], 1)
+        self.assertEqual(H.decided_media(self.dir, costs, cfg)[1], 1)
+
+    def test_r21_an_earlier_films_still_is_the_one_its_card_showed(self):
+        film = os.path.join(self.dir, 'a.mp4')
+        self.assertEqual(H.poster_seen(film), {})
+        open(os.path.join(self.dir, 'a.poster-1200.jpg'), 'w').close()
+        self.assertEqual(H.poster_seen(film), {'posterAt': 1.2})
+        open(os.path.join(self.dir, 'a.poster-300.jpg'), 'w').close()
+        self.assertEqual(H.poster_seen(film), {}, 'two stills: which one it was is not known')
 
     def test_r21_ultra_is_an_effort(self):
         self.ok('cost', self.dir, 'agent', '--name', 'x', '--tokens', '5', '--effort', 'ultra')

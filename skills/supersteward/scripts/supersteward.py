@@ -29,6 +29,7 @@ import bisect
 import datetime as dt
 from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP
 import errno
+import glob
 import hashlib
 import html
 import json
@@ -1442,16 +1443,23 @@ def round_decided(data):
 SHOWN_FILES = 160       # pictures and films of earlier decisions the page carries, the newest rounds' first (ARTIFACT_MAX_FILES caps the whole)
 
 
-def decided_media(d, costs, cfg, here):
-    """What the reviewer was looking at for each decision of the earlier rounds, for What you decided on Work: {round: {card:
+def poster_seen(path):
+    """The moment a film's still was taken at when its card was built, from the one still kept beside it; the record doesn't
+    hold it. More than one, or none, and the default stands."""
+    stem = os.path.splitext(path)[0]
+    at = [m for m in (re.match(r'.*\.poster-(\d+)\.jpg$', f) for f in glob.glob(glob.escape(stem) + '.poster-*.jpg')) if m]
+    return {'posterAt': int(at[0].group(1)) / 1000} if len(at) == 1 and not os.path.exists(stem + '.poster.jpg') else {}
+
+
+def decided_media(d, costs, cfg, room=SHOWN_FILES):
+    """What the reviewer was looking at for each decision read back, for What you decided on Work: {round: {card:
     {'options': [...], 'texts': [...]}}}, options as a card holds them. The page carries it, not the live record, which has no
     room. A picture shows only while the folder still holds the very file the answer was given on (its hash, kept with the
     answer): another one would say the reviewer chose something they never saw. Returns it with how many decisions had
-    pictures that can't be shown. The round on the page (here) is left out: its cards are there."""
+    pictures that can't be shown. The round on the page is here too: its cards may have changed since the answer. room: how
+    many files the artifact has left for them."""
     out, files, gone = {}, set(), 0
     for rid, data in reversed(archived_rounds(d, costs)):
-        if rid == here:
-            continue
         cards = {c['id']: c for c in data.get('cards') or [] if isinstance(c, dict) and isinstance(c.get('id'), str)}
         for row in (round_decided(data) or {'list': []})['list']:
             a = (data.get('answers') or {}).get(row['id'])
@@ -1465,13 +1473,13 @@ def decided_media(d, costs, cfg, here):
                     continue
                 path, q = inside(d, src), Problems()
                 same = path and os.path.isfile(path) and isinstance(o.get('hash'), str) and sha1(path)[:12] == o['hash']
-                m = media_for(d, {'id': o['id'], 'media': src}, None, 'an earlier decision', cfg, q) if same else None
+                m = media_for(d, {'id': o['id'], 'media': src, **poster_seen(path)}, None, 'an earlier decision', cfg, q) if same else None
                 if not m or q.errors:
                     lost = True
                     break
                 media.append({**m, 'id': o['id'], 'label': index_safe(str(o.get('label') or ''))})
             need = {m[k] for m in media for k in ('src', 'poster') if m.get(k)}
-            if lost or len(files | need) > SHOWN_FILES:
+            if lost or len(files | need) > min(SHOWN_FILES, room):
                 gone += 1
                 media = []
             else:
@@ -2104,11 +2112,13 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
     at = at or dt.datetime.now().astimezone()
 
     # What the artifact must hold, checked against its 512-file cap before anything is written.
+    own = [o for c in rnd['cards'] for o in c['options']] + [m for s in shows.values() for m in s.values()]
     refs = {}
-    shown, unshown = decided_media(d, costs, cfg, rnd['id'])
+    # Earlier decisions take only the room this page's own films and pictures leave.
+    shown, unshown = decided_media(d, costs, cfg, ARTIFACT_MAX_FILES - 1 - len({o[k] for o in own for k in ('src', 'poster') if o.get(k)}))
     if unshown and into is None:
-        print(f'What you decided shows words only for {unshown} earlier decision{"" if unshown == 1 else "s"}: the pictures changed, are gone, or are past the {SHOWN_FILES} the page carries.')
-    for o in [o for c in rnd['cards'] for o in c['options']] + [m for s in shows.values() for m in s.values()] + [m for r in shown.values() for c in r.values() for m in c.get('options') or []]:
+        print(f'What you decided shows words only for {unshown} earlier decision{"" if unshown == 1 else "s"}: the pictures changed, are gone, or are past what the page has room for.')
+    for o in own + [m for r in shown.values() for c in r.values() for m in c.get('options') or []]:
         for key in ('src', 'poster'):
             if o.get(key):
                 refs[o[key]] = os.path.join(d, o[key])

@@ -4201,7 +4201,7 @@
       // Thinking (from the same transcripts), beside the cost: shown, never marked; more of it isn't worse in itself.
       { key: 'think', name: 'Thinking', icon: 'sparkle', f: r => { const t = thinkOf(r); return t ? fig(t.tokens) : null; }, fmt: fmtTok, budget: 0, unmarked: true, about: 'Hidden reasoning, counted in the output tokens', note: thinkNote, done: r => !r.current },
       // The prompt cache (from the transcripts the costs read): its share is shown, never marked.
-      { key: 'cache', better: 'more', pts: true, name: 'Prompt cache', icon: 'layers', f: cacheShare, fmt: v => Math.round(v) + '%', budget: 0, unmarked: true, note: () => '', done: () => true },
+      { key: 'cache', better: 'more', pts: true, name: 'Prompt cache', icon: 'layers', f: cacheShare, fmt: v => Math.round(v) + '%', budget: 0, unmarked: true, note: () => '', done: r => !r.current },
     ];
   };
   // After a break (Claude changed models, say) older rounds say nothing about the usual: only those since are compared.
@@ -4209,7 +4209,12 @@
   const rName = r => String(r.title || r.id || 'A round');
   // The usual is the median of the rounds before this one, three or more of them with a figure: with the round itself among
   // them, it was often its own usual (the owner, 23 Dec). A likely start is never weighed.
-  const usualOf = (rounds, m) => median(rounds.slice(1).map(r => (m.guess && m.guess(r) ? null : m.f(r))));
+  // Nor is a figure that is only part of what the round took, or, for tokens, one counted the other way (with cache reads
+  // told apart, or not): a usual made of those would call a whole round dear, or cheap, for nothing.
+  const PARTIAL = { tokens: 'tokensMissing', list: 'listMissing', cache: '' };
+  const wholeOf = (m, r) => m.f(r) !== null && !(m.guess && m.guess(r)) && !(Object.hasOwn(PARTIAL, m.key) && (num(r.partial) > 0 || num(r[PARTIAL[m.key]]) > 0));
+  const alike = (m, p, q) => m.key !== 'tokens' || (cacheShare(p) !== null) === (cacheShare(q) !== null);
+  const usualOf = (rounds, m) => median(rounds.slice(1).map(r => (wholeOf(m, r) && alike(m, r, rounds[0]) ? m.f(r) : null)));
   // What moved: the newest round against the usual, in one plain sentence. A figure still running counts only once it's
   // above usual: it can only grow. With fewer than three rounds before it, it says so.
   const MOVED = Math.log(1.15);              // within 15% of usual hasn't moved
@@ -4223,6 +4228,7 @@
         const v = m.guess && m.guess(R) ? null : m.f(R), usual = usualOf(rounds, m);
         if (v === null || !usual) continue;
         compared++; const r = v / usual;
+        if (r < 1 && !wholeOf(m, R)) { compared--; continue; }          // at least this much: it says nothing when it is under
         if (r < 1 && !m.done(R)) { underWay = true; continue; }
         if (Math.abs(Math.log(r)) >= MOVED) top.push({ m, r });
       }
@@ -4348,15 +4354,13 @@
   // how much, green where the change is good for the reviewer and red where it isn't, then what it is compared with. Less
   // time, fewer tokens and a lower price are good; a larger share read from the cache is good. Only figures both rounds
   // recorded whole are compared, never a guessed start; where the round before can't be, the usual is, and it is named.
-  // Within a tenth is about the same. A figure still running can only grow, so it is said only once it is already more.
+  // Within a tenth is about the same. A figure still running can only grow, so it is said only once it is already more; a share, not at all.
   const cmpOf = (rounds, m, era) => {
-    const R = rounds[0], B = rounds[1], a = m.f(R), cached = r => cacheShare(r) !== null; if (a === null || !m.better || (m.guess && m.guess(R))) return null;
-    const whole = r => m.f(r) !== null && !(m.guess && m.guess(r)) && (m.key === 'prep' || !(num(r.partial) > 0 || num(m.key === 'list' ? r.listMissing : m.key === 'tokens' ? r.tokensMissing : 0) > 0));
-    if (!whole(R)) return null;
-    const useB = B && !R.break && whole(B) && (m.pts || m.f(B) > 0) && !(m.key === 'tokens' && cached(R) !== cached(B)), b = useB ? m.f(B) : m.pts ? 0 : usualOf(rounds.slice(0, era), m);
+    const R = rounds[0], B = rounds[1], a = m.f(R); if (!m.better || !wholeOf(m, R)) return null;
+    const useB = B && !R.break && wholeOf(m, B) && (m.pts || m.f(B) > 0) && alike(m, R, B), b = useB ? m.f(B) : m.pts ? 0 : usualOf(rounds.slice(0, era), m);
     if (!(b > 0) && !useB) return null;
     const run = !m.done(R), d = a - b, q = b > 0 ? a / b : 1, same = m.pts ? Math.abs(d) < 2 : q >= .9 && q <= 1.1, up = d > 0;
-    if (run && (same || !up)) return null;
+    if (run && (m.pts || same || !up)) return null;         // a share can still go either way
     const by = m.pts ? plural(Math.round(Math.abs(d)), 'point') : q >= 1.95 ? (q >= 9.95 ? 'Over 10' : Math.round(q * 10) / 10) + '×' : Math.round(Math.abs(q - 1) * 100) + '%';
     const good = (m.better === 'more') === up, base = (useB ? rName(B) + ': ' : 'Usual: ') + m.fmt(b);
     return { up, q, html: '<span class="mv" data-d="' + (same ? 'same' : up ? 'more' : 'less') + '" data-tone="' + (same ? 'neutral' : good ? 'good' : 'bad') + '">' + (same ? 'About the same' : ICON.up + '<span class="vh">' + (up ? 'Up' : 'Down') + (/^\d.*×$/.test(by) ? ' to ' : ' ') + '</span>' + by + '<span class="vh">, ' + (good ? 'better' : 'worse') + ' for you.</span>') + '</span> <span class="mv-b">' + esc(base) + '</span>', same, useB };
@@ -4364,12 +4368,13 @@
   // What the reviewer decided in a round, as Claude read it back: each decision and its outcome, never a note's words.
   // Under it, what the answer was about: a decision on pictures or films is a button with the one picked (or the first one
   // judged), which opens them full screen, on the page; one on wordings shows the wording picked. The pictures come from the
-  // round's cards while it is on the page, else from the page's own copy (supersteward.py's decided_media).
+  // page's own copy (supersteward.py's decided_media), checked to be the very files answered on; never from the round's
+  // cards, which may have changed since.
   const DECIDED_SHOWN = 5;
   const shownOf = (R, x) => {
-    const c = R.id === ROUND.id ? DATA.cards.find(q => q.id === x.id) : null, k = c ? null : ((DATA.shown || {})[R.id] || {})[x.id], picks = Array.isArray(x.picks) ? x.picks : [];
-    const options = (c ? c.options : (k && k.options) || []).filter(o => (o.type === 'image' || o.type === 'video') && typeof o.src === 'string' && num(o.w) > 0 && num(o.h) > 0);
-    const texts = (c ? c.options.filter(o => o.type === 'text' && picks.includes(o.id)) : (k && k.texts) || []).map(o => String(o.text || '')).filter(Boolean);
+    const k = ((DATA.shown || {})[R.id] || {})[x.id], picks = Array.isArray(x.picks) ? x.picks : [];
+    const options = ((k && k.options) || []).filter(o => (o.type === 'image' || o.type === 'video') && typeof o.src === 'string' && num(o.w) > 0 && num(o.h) > 0);
+    const texts = ((k && k.texts) || []).map(o => String(o.text || '')).filter(Boolean);
     return { texts, view: options.length ? { showRound: R.id + '/' + x.id, title: x.title, options, said: x.outcome, picks } : null };
   };
   const decidedHtml = R => {
@@ -4435,7 +4440,7 @@
     const am = R.autoMode && typeof R.autoMode === 'object' ? AUTO[R.autoMode.server] : null, read = am && when(R.autoMode.at);
     if (am) rows.push(statRow('auto', 'shield', 'Auto mode server', esc(am[2]) + (read ? ' · ' + stamp(read, 'Read ', sentWhen(read)) : ''), am[0], am[1]));
     // The round in a line, its figures the loudest: how many tasks, for how much, and what one came to.
-    const n = ref.inRound(R).length, usd = fig(R.listUsd), sum = n && usd > 0 ? '<p class="lead"><b>' + plural(n, 'task') + '</b> for <b>' + (num(R.partial) > 0 || num(R.listMissing) > 0 ? 'at least ' : '') + esc(money(usd)) + '</b> at list price' + (n > 1 ? ', <b>' + esc(money(usd / n)) + '</b> each on average' : '') + (R.current && !when(R.answered) ? ' so far' : '') + '.</p>' : '';
+    const n = ref.inRound(R).length, usd = fig(R.listUsd), sum = n && usd > 0 ? '<p class="lead"><b>' + plural(n, 'task') + '</b> for <b>' + (num(R.partial) > 0 || num(R.listMissing) > 0 ? 'at least ' : '') + esc(money(usd)) + '</b> at list price' + (n > 1 && !(num(R.partial) > 0 || num(R.listMissing) > 0) ? ', <b>' + esc(money(usd / n)) + '</b> each on average' : '') + (R.current && !when(R.answered) ? ' so far' : '') + '.</p>' : '';
     const key = [red && green ? 'Green is better for you, red is worse.' : red ? 'Red is worse for you.' : green ? 'Green is better for you.' : '', chart ? 'Bars: the last ' + rounds.length + ' rounds' + (cutAny ? '; a cut one runs off the scale' : '') + '.' : ''].filter(Boolean).join(' ');
     // The price beside the round before it, in words, with how many tasks each bought: 4 times the price for 7 tasks is no waste.
     const nB = rounds[1] ? ref.inRound(rounds[1]).length : 0, vs = !price || !price.useB || price.same ? '' : '<p class="say vs">Its price is <b>' + (price.up && price.q >= 1.95 ? (price.q >= 9.95 ? 'over 10' : Math.round(price.q * 10) / 10) + ' times' : Math.round(Math.abs(price.q - 1) * 100) + '% ' + (price.up ? 'above' : 'below')) + '</b> ' + esc(rName(rounds[1])) + '’s' + (n && nB ? ', for ' + plural(n, 'task') + ' against ' + nB : '') + '.</p>';
