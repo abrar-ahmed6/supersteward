@@ -158,7 +158,7 @@ a.chip:hover{background:var(--fill);color:var(--ink);text-decoration:none}
 [data-tone=info]{--tone:var(--info);--tone-mark:var(--info-mark);--tone-tint:var(--info-tint)}
 [data-tone=merged]{--tone:var(--merged);--tone-mark:var(--merged-mark);--tone-tint:var(--merged-tint)}
 [data-tone=neutral]{--tone:var(--neutral);--tone-mark:var(--neutral-mark);--tone-tint:var(--neutral-tint)}
-.chip[data-tone]{border-color:transparent;background:linear-gradient(color-mix(in srgb,var(--tone-mark) 9%,var(--page)),color-mix(in srgb,var(--tone-mark) 17%,var(--page)));box-shadow:inset 0 1px 0 var(--lit),0 0 0 1px color-mix(in srgb,var(--tone-mark) 24%,transparent),0 1px 2px var(--cast);color:var(--tone);font-weight:600}
+.chip[data-tone]{border-color:color-mix(in srgb,var(--tone-mark) 24%,transparent);background:linear-gradient(color-mix(in srgb,var(--tone-mark) 9%,var(--page)),color-mix(in srgb,var(--tone-mark) 17%,var(--page))) border-box;box-shadow:0 1px 2px var(--cast);color:var(--tone);font-weight:600}
 .chip[data-tone] .num{color:inherit}
 .chip[data-tone] > svg:first-child,.summary li[data-tone] svg:first-child{color:var(--tone-mark)}
 .chip .num{color:var(--ink);font-weight:600}
@@ -442,9 +442,9 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .fold-up{position:absolute;top:-3px;right:-10px;display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:var(--r);background:transparent;color:var(--ink-3);transition:background-color .1s var(--ease),color .1s var(--ease)}
 /* What opens and closes shows it one way everywhere (the owner, 23 Dec: easy with one thumb): a chevron at the
    end of a row that is the button from edge to edge, pointing down while shut and up while open. */
-:is(.fold button,.w-fold,.rdo > summary,.fold-p > summary) > .chev,.fold-up .chev{box-sizing:border-box;width:28px;height:28px;padding:5px;color:var(--ink-2);transform:rotate(90deg);transition:transform .2s var(--ease),color .1s var(--ease)}
-:is(.w-fold[aria-expanded=true],.rdo[open] > summary,.fold-p[open] > summary) > .chev,.fold-up .chev{transform:rotate(-90deg)}
-@media (hover:hover){:is(.fold button,.w-fold,.rdo > summary,.fold-p > summary):hover > .chev,.fold-up:hover .chev{color:var(--ink)}}
+:is(.fold button,.w-fold,.rdo > summary,.fold-p > summary,.rds-old > summary) > .chev,.fold-up .chev{box-sizing:border-box;width:28px;height:28px;padding:5px;color:var(--ink-2);transform:rotate(90deg);transition:transform .2s var(--ease),color .1s var(--ease)}
+:is(.w-fold[aria-expanded=true],.rdo[open] > summary,.fold-p[open] > summary,.rds-old[open] > summary) > .chev,.fold-up .chev{transform:rotate(-90deg)}
+@media (hover:hover){:is(.fold button,.w-fold,.rdo > summary,.fold-p > summary,.rds-old > summary):hover > .chev,.fold-up:hover .chev{color:var(--ink)}}
 .btn.end{width:100%;height:auto;min-height:40px;margin:16px 0 0;padding-block:8px;white-space:normal;text-wrap:balance;color:var(--ink-2);background:var(--fill-2)}
 .btn.end > .chev{width:14px;height:14px;transform:rotate(-90deg)}
 @media (hover:hover){.w[data-open] > .w-fold:hover{background:none}}
@@ -911,29 +911,36 @@ details.more{margin:8px 0 0}
 @media (max-width:380px){:is(.group > .rows,.did-l) > .w:not([data-folded],[data-open]){padding-left:calc(var(--gut) + 12px);padding-right:12px}}
 .w-spent{color:var(--ink-2)}
 .w-spent b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
-/* What a round did: a flat list under its figures. A row's cost stands at its end over its share of the round. */
+/* What a round did: a flat list of short rows, two lines each: the title with its share and its price, in columns that line
+   up from row to row, then when, how long and how its checks stand, smaller. */
 .did-l{margin:8px 0 0;padding:0;list-style:none}
 .did-l + .more{margin-top:0}
 .rt + .rt,.rt + .w:is([data-folded],[data-open]),.w:is([data-folded],[data-open]) + .rt{border-top:1px solid var(--line-soft)}
-.rt{padding:4px 0}
-.rt > :is(a,div){display:grid;grid-template-columns:var(--col) minmax(0,1fr) 28px;column-gap:var(--gap);align-items:start;width:calc(100% + 16px);min-height:44px;margin:0 -8px;padding:8px;border-radius:var(--r);color:var(--ink);font-size:15px;line-height:22px;transition:background-color .1s var(--ease)}
+.rt > :is(a,div){display:grid;grid-template-columns:var(--col) minmax(0,1fr) 28px;column-gap:var(--gap);align-items:start;width:calc(100% + 16px);min-height:44px;margin:0 -8px;padding:8px;border-radius:var(--r);color:var(--ink);font-size:14px;line-height:20px;transition:background-color .1s var(--ease)}
 .rt > a:hover{background:var(--fill);text-decoration:none}
-.rt > * > :is(.g,.i:first-child){height:22px}
+.rt > * > :is(.g,.i:first-child){height:20px}
 .rt > div > .i{color:var(--ink-3)}
-.rt .w-title{font-weight:500}
-.rt .chev{justify-self:center;width:14px;height:22px;color:var(--ink-3)}
-.w-cost{display:grid;justify-items:end;gap:2px;align-self:start;grid-column:2;grid-row:1/3;color:var(--ink);font-size:15px;line-height:22px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
-.w-cost[data-none]{color:var(--ink-3);font-size:13px;font-weight:400}
-.w-cost small{color:var(--ink-3);font-size:13px;font-weight:400}
-.tshare{color:var(--ink-3);font-size:13px;line-height:18px;font-weight:500}
-.w-sub{grid-column:1;display:flex;flex-wrap:wrap;gap:0 12px;color:var(--ink-3);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
+.rt .w-title{font-size:14px;line-height:20px;font-weight:500}
+.rt .chev{justify-self:center;width:14px;height:20px;color:var(--ink-3)}
+.w-cost{display:grid;grid-template-columns:auto minmax(64px,auto);column-gap:8px;align-items:center;align-self:start;color:var(--ink);font-size:14px;line-height:20px;font-weight:600;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.w-cost > .v:only-child{grid-column:1/-1}
+.w-cost[data-none]{color:var(--ink-3);font-size:12px;font-weight:400}
+.w-cost .v > span[aria-hidden]{margin-right:1px;color:var(--ink-3);font-weight:400}
+.tshare{display:grid;grid-template-columns:16px 28px;column-gap:6px;align-items:center;color:var(--ink-2);font-size:12px;line-height:20px;font-weight:500}
+.pie{fill:none;transform:rotate(-90deg);--wc:light-dark(#56679a,#9dabd6)}
+.pie circle:first-child{fill:color-mix(in srgb,var(--wc) 28%,transparent)}
+.pie .on{stroke:var(--wc);stroke-width:8}
+.w-sub{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;color:var(--ink-3);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums}
 .w-sub > *{white-space:nowrap}
 .w-took{display:inline-flex;align-items:center;gap:4px}
-.w-took .i{width:14px;height:14px}
+.w-took .i{width:13px;height:13px}
 /* The plan against what happened: the real time as a bar, the time it was expected to take as a dashed outline behind it.
    What went past the plan is amber, never red: a plan is a guess, not a promise. */
 .w-pl{display:block;color:var(--ink-3);font-size:13px;line-height:18px;font-weight:400;font-variant-numeric:tabular-nums}
-.w-fold-l > .w-pl{grid-column:1/-1}
+/* In a row it is one line with the rest: its words, then its bar, short. */
+.w-fold-x > .w-pl{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;font-size:12px}
+.w-fold-x > .w-pl .wl > .i{width:13px}
+.w-fold-x > .w-pl > .pl{width:72px;margin:0}
 .w-pl .wl{display:flex;align-items:flex-start;gap:4px}
 .w-pl .wl > .i{flex:none;width:14px;height:18px}
 .pl{position:relative;display:block;max-width:280px;height:12px;margin:4px 0 2px}
@@ -1087,15 +1094,18 @@ details.steps{margin:4px 0 0}
 /* What closes a block sits in its foot 4 px from the edge, so its corner (8) and the block's (12) share a centre. */
 .w-in{padding:4px 4px 0 var(--gut)}
 .w-in > .btn.end{width:calc(100% + var(--gut) + 12px);margin-inline:calc(-4px - var(--gut)) -8px}
-.w-fold{display:grid;grid-template-columns:var(--col) minmax(0,1fr) auto;column-gap:var(--gap);align-items:start;width:calc(100% + 16px);min-height:44px;margin:0 -8px;padding:8px;border:0;border-radius:var(--r);background:transparent;color:var(--ink);font-size:15px;line-height:22px;text-align:left;transition:background-color .1s var(--ease)}
+.w-fold{display:grid;grid-template-columns:var(--col) minmax(0,1fr) auto;column-gap:var(--gap);align-items:start;width:calc(100% + 16px);min-height:44px;margin:0 -8px;padding:8px;border:0;border-radius:var(--r);background:transparent;color:var(--ink);font-size:14px;line-height:20px;text-align:left;transition:background-color .1s var(--ease)}
 .w-fold:hover{background:var(--fill)}
-.w-fold > .g{height:22px}
+.w-fold > .g{height:20px}
 .w-fold-l{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:2px 12px;min-width:0}
-.w-fold-m{color:var(--ink-3);font-size:13px;line-height:18px;overflow-wrap:anywhere}
-.w-fold-x{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:4px 0 2px}
+.w-fold-m{color:var(--ink-3);font-size:12px;line-height:18px;overflow-wrap:anywhere}
+.w-fold-x{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-height:20px}
+.w-fold-x .chip{height:20px;padding:0 6px;font-size:12px;line-height:16px}
+.w-fold-x .chip > svg{width:13px;height:13px}
+.w-fold-x .chip > .i.tri{width:9px;height:9px}
 .w-fold-t{flex:1;display:flex;align-items:baseline;min-width:0}
-.w-fold .w-title{flex:initial;min-width:0;font-weight:600}
-.w-fold > .chev{margin:-3px 0}
+.w-fold .w-title{flex:initial;min-width:0;font-size:14px;line-height:20px;font-weight:600}
+.w-fold > .chev{margin:-4px 0}
 @media (max-width:560px){.w-fold-l:not(:has(> .w-cost)){grid-template-columns:minmax(0,1fr)}}
 /* Details: property rows, as Linear's: a label column with its icon, then the value; no rules between them. */
 .facts{margin:8px 0 0;padding:6px 16px;border-radius:var(--r-tile);background:var(--page);box-shadow:0 0 0 1px var(--edge);list-style:none}
@@ -1192,13 +1202,22 @@ details.steps{margin:4px 0 0}
 .sec h2.vh{font-size:13px;font-weight:600}
 .sec h2:not(.vh){display:grid;grid-template-columns:var(--col) auto;justify-content:start;align-items:center;column-gap:var(--gap);margin:0;padding-bottom:8px;font-size:13px;line-height:24px;font-weight:600;color:var(--ink)}
 .sec h2 > .i{color:var(--ink-3)}
-/* The rounds, a section each: closed, their headings line up in columns (name, time, tokens, price, a chevron); open, a
-   round's own time and cost sit under its heading, on the heading's edge, and the heading's figures step out: the round
-   says them larger, just below. */
-.rdo > summary{position:relative;isolation:isolate;display:grid;grid-template-columns:minmax(0,1fr) 88px 144px 88px auto;column-gap:16px;align-items:start}
+/* The rounds, a section each: closed, a round is its name and three figures, in columns; each column's icons stand in one
+   line and its figures begin in one, all on the row's middle. Open, the heading's figures step out: the round says them
+   larger, just below. */
+.rdo > summary{position:relative;isolation:isolate;display:grid;grid-template-columns:minmax(0,1fr) 104px 124px 104px 24px;column-gap:16px;align-items:center}
+.tot{margin:0 0 8px;color:var(--ink-2);font-size:13px;line-height:18px}
 .rds{margin:0;padding:0;list-style:none}
 .rd + .rd{margin-top:8px}
 .rdo[open] > summary > .rd-c{visibility:hidden}
+/* The rounds before the newest few, behind one line. */
+.rds-old{margin-top:8px}
+.rds-old > summary{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;border-radius:var(--r-tile);color:var(--ink-2);font-size:13px;line-height:18px;font-weight:600;cursor:pointer;list-style:none}
+.rds-old > summary::-webkit-details-marker{display:none}
+.rds-old > summary small{color:var(--ink-3);font-size:13px;font-weight:400}
+.rds-old > summary > .chev{margin:0 -4px 0 auto}
+@media (hover:hover){.rds-old > summary:hover{background:var(--fill);color:var(--ink)}}
+.rds-old > .rds{margin-top:8px}
 /* Open, a round is one block (the owner, 23 Dec): an edge runs from its heading round everything it holds, on a ground of
    its own, and each part of it is a panel, so where the round ends and where each part does is seen, not read. */
 .rdo[open]{--ring:light-dark(#c9ced7,#55575b);border-radius:var(--r-tile);background:light-dark(#f1f3f7,#18191b);box-shadow:0 0 0 1px var(--ring),0 1px 2px var(--cast),0 12px 24px -12px var(--cast)}
@@ -1208,15 +1227,15 @@ details.steps{margin:4px 0 0}
 .rd-n{display:block;color:var(--ink);font-size:15px;line-height:22px;font-weight:600;overflow-wrap:anywhere}
 .rd-t{min-width:0}
 .rd-t small{display:block;color:var(--ink-3);font-size:13px;line-height:18px}
-.rd-c{color:var(--ink-2);font-size:13px;line-height:22px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-.rd-c[data-c=list]{color:var(--ink);font-weight:600}
-.rd-c[data-c=both]{grid-column:span 2}
-.rd-c > .i{width:13px;height:13px;margin-right:6px;color:var(--ink-3);vertical-align:-2px}
-@media (hover:hover){.rdo > summary:hover{background:var(--face-2);box-shadow:var(--lift-2)}}
-.cost > .say.tot{margin:0 0 12px;color:var(--ink-2)}
-.tot b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+/* The cell's own size is its figure's: two sizes on one line make it taller in some fonts, and the icon leaves its middle. */
+.rd-c{display:grid;grid-template-columns:16px minmax(0,1fr);column-gap:8px;align-items:center;min-width:0;color:var(--ink);font-size:18px;line-height:24px;white-space:nowrap}
+.rd-c:has([data-none]){font-size:13px}
+.rd-c > .i{width:16px;height:16px;color:var(--ink-3)}
+.rd-c .v{font-weight:600;font-variant-numeric:tabular-nums}
+.rd-c .u{color:var(--ink-3);font-size:13px;line-height:0}
 .rd-c .v[data-none]{color:var(--ink-3);font-weight:400}
-.rd-c:not([data-c=tokens]) .u{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@media (hover:hover){.rdo > summary:hover{background:var(--face-2);box-shadow:var(--lift-2)}}
+.tot b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 /* While a round is read its heading stays under the tabs, on one line, so closing it is one tap from anywhere in it. */
 @media (min-height:481px){.rdo[open] > summary{position:sticky;top:calc(env(safe-area-inset-top,0px) + var(--nav-h));z-index:3}
 .rdo[open] > summary::before{content:"";position:absolute;z-index:-1;inset:-1px -1px 50%;background:var(--page)}
@@ -1224,7 +1243,8 @@ details.steps{margin:4px 0 0}
 .rd-b :is(.w,.part,button,a,summary){scroll-margin-top:56px}
 .rd-b{--in:12px;padding:16px var(--in) 4px}
 .rd-b > .btn.end{width:calc(100% + 2*(var(--in) - 4px));margin-inline:calc(4px - var(--in))}
-.rd-b > :is(.lead,.say,.keyline){margin-inline:4px}
+.rd-b > .tiles:first-child{margin-top:0}
+.rd-b > .keyline{margin-inline:4px}
 .rd:has(> .rdo[open]) + .rd,.rd + .rd:has(> .rdo[open]){margin-top:16px}
 .rd-b > section{margin-top:12px;border-radius:var(--r-tile);background:var(--panel);box-shadow:0 0 0 1px var(--edge),0 1px 2px var(--cast)}
 .fold-p > summary{display:flex;align-items:center;gap:8px;min-height:48px;padding:8px 10px 8px 16px;border-radius:var(--r-tile);cursor:pointer;list-style:none}
@@ -1234,12 +1254,9 @@ details.steps{margin:4px 0 0}
 @media (hover:hover){.fold-p > summary:hover{background:var(--fill)}}
 .part-b{padding:0 16px 16px}
 /* Each part's own quiet hue, on its icon; none is a status's or a token part's. */
-.rd-b > .did{--wc:light-dark(#56679a,#9dabd6)}.rd-b > .decided{--wc:light-dark(#3a747b,#7fb4b9)}.rd-b > .where{--wc:light-dark(#7a5a86,#bfa3c9)}.rd-b > .whodid{--wc:light-dark(#8a5a48,#d0a593)}.rd-b > .also{--wc:light-dark(#5d6776,#a9b3c2)}
+.rd-b > .did{--wc:light-dark(#56679a,#9dabd6)}.rd-b > .where{--wc:light-dark(#7a5a86,#bfa3c9)}.rd-b > .whodid{--wc:light-dark(#8a5a48,#d0a593)}.rd-b > .also{--wc:light-dark(#5d6776,#a9b3c2)}
 .lead{margin-block:0 4px;color:var(--ink-2);font-size:15px;line-height:22px;text-wrap:pretty}
-.rd-b > .vs{color:var(--ink-2)}
-.vs b{color:var(--ink);font-weight:600}
 .lead b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
-.cost .say{margin-block:0;color:var(--ink);font-size:14px;line-height:20px;text-wrap:pretty}
 /* How a figure moved: a small box, its direction and by how much, green or red by whether that is good for the reviewer. */
 .cmp{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px}
 .mv{display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border-radius:var(--r-chip);background:var(--tone-tint);color:var(--tone);font-size:13px;line-height:18px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -1391,7 +1408,6 @@ details.steps{margin:4px 0 0}
 /* One bar over a whole: the track is all of it, the fill this one's part, its share in figures beside it. */
 .wbar{display:block;margin-top:8px;height:8px;border-radius:var(--r-bar);background:var(--fill-3);box-shadow:inset 0 1px 2px var(--cast)}
 .wbar > i{display:block;height:100%;min-width:4px;border-radius:inherit;background:linear-gradient(color-mix(in srgb,var(--wc) 72%,#fff),var(--wc))}
-.rd-c > .wbar{height:6px;margin-top:6px;--wc:light-dark(#56679a,#9dabd6)}
 /* Under an agent's price: the same short track in every row, so they compare, and the figure on the price's own edge. */
 .share{display:grid;grid-template-columns:40px 36px;column-gap:4px;justify-content:end;align-items:center;--wc:light-dark(#56679a,#9dabd6)}
 .share > .wbar{height:6px;margin:0}
@@ -1401,22 +1417,15 @@ details.steps{margin:4px 0 0}
 .t-who tbody th{padding-left:32px}
 .t-who th > .hi{position:absolute;left:0;top:10px}
 .t-who th > .hi .i{width:20px;height:20px}
+/* All of them together: the last row, under a firmer line, its figures as plain to read as a price. */
+.t-sum{margin-top:0;border-top:1px solid var(--line)}
+.t-sum thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.t-sum tbody tr{border-top:0}
+.t-sum tbody th{padding-left:0}
+.t-sum td{color:var(--ink);font-weight:600}
+.t-sum [data-c=time] .u{display:block;color:var(--ink-3);font-weight:400;line-height:18px}
+.part-b > .more + .t-sum,.gaps + .t-sum{margin-top:8px}
 .cost > details.more{margin-top:24px}
-/* What was decided in a round: every answer one shape, what was asked over what was chosen; one about a picture is a button
-   from edge to edge, the picture at its end. */
-.dl{margin:0;padding:0;list-style:none}
-.dl li{border-top:1px solid var(--line-soft)}
-.part-b > .dl > li:first-child{border-top:0}
-.dr{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:16px;align-items:center;width:calc(100% + 16px);min-height:56px;margin:0 -8px;padding:10px 8px;border:0;border-radius:var(--r);background:none;color:var(--ink);font-size:13px;line-height:18px;text-align:left;overflow-wrap:anywhere}
-button.dr{transition:background-color .1s var(--ease)}
-@media (hover:hover){button.dr:hover{background:var(--fill)}}
-.dw{display:grid;gap:2px}
-.dq,.dt{color:var(--ink-2)}
-.da{color:var(--ink);font-size:14px;line-height:20px;font-weight:600;text-wrap:pretty}
-.da-p{position:relative;display:grid;place-items:center;width:72px;height:48px;overflow:hidden;border-radius:var(--r);background:var(--fill-2)}
-.da-p img{width:100%;height:100%;object-fit:cover;object-position:top}
-.da-p::after{content:"";position:absolute;inset:0;border-radius:inherit;background:light-dark(transparent,rgba(20,20,20,.28));box-shadow:inset 0 0 0 1px var(--edge)}
-.da-p .i{position:absolute;right:4px;bottom:4px;z-index:1;box-sizing:border-box;width:20px;height:20px;padding:4px;border-radius:var(--r-chip);background:rgba(0,0,0,.6);color:#fff}
 .part-b > details.more{margin-top:4px}
 /* What else was read: each its icon, its name and a line under it, its value on the right. */
 .stats{margin:0;padding:0;list-style:none}
@@ -1470,17 +1479,13 @@ button.dr{transition:background-color .1s var(--ease)}
 .stat-v[data-tone]{color:var(--tone)}
 .stat-v[data-none]{color:var(--ink-3);font-weight:400}
 @media (max-width:560px){
-  /* A round's heading: its name and price on one line, what else it took under them, in words. */
-  .rdo > summary{grid-template-columns:auto minmax(0,1fr) auto auto;column-gap:12px;padding-right:8px}
-  .rd-t{grid-column:1/3;grid-row:1}
-  .rd-c[data-c=list]{grid-column:3;grid-row:1}
-  .rdo > summary > .chev{grid-column:4;grid-row:1}
-  .rd-c:not([data-c=list]){grid-row:2;line-height:18px;text-align:left;white-space:normal}
-  .rd-c:is([data-c=tokens],[data-c=both]){grid-column:2/-1}
-  .rd-c[data-c=prep] .u{position:static;width:auto;height:auto;clip:auto}
+  /* A closed round: its name and what it held on one line, its three figures even under it. */
+  .rdo > summary{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) minmax(0,1fr);gap:4px 8px}
+  .rd-t{grid-column:1/4;grid-row:1;display:flex;flex-wrap:wrap;align-items:baseline;column-gap:8px;padding-right:32px}
+  .rdo > summary > .chev{grid-column:3;grid-row:1;justify-self:end;margin-right:-4px}
+  .rd-c{grid-row:2;column-gap:6px;font-size:16px}
   .rdo[open] > summary > .rd-c{display:none}
-  .rdo[open] .rd-t{grid-column:1/4;display:flex;flex-wrap:wrap;align-items:baseline;column-gap:8px}
-  .rd-c > .wbar{display:none}
+  .w-fold-t{display:block}
   .tiles{grid-auto-flow:row;grid-auto-columns:auto}
   .tile-c{display:grid;grid-template-columns:minmax(0,1fr) 152px;column-gap:16px;padding:12px 16px}
   .tile-c + .tile-c{border-left:0;border-top:1px solid var(--line-soft)}
@@ -1490,9 +1495,11 @@ button.dr{transition:background-color .1s var(--ease)}
   .plot,.ns{gap:4px}
   .rd-b{--in:8px;padding:12px var(--in) 4px}
   .tb thead th > .i{display:none}
-  /* A task's title has the whole row; its price and its bar are a line of their own under it. */
-  .did .w-fold-l:has(> .w-cost){grid-template-columns:minmax(0,1fr)}
-  .did .w-cost{grid-column:1;grid-row:auto;display:flex;align-items:baseline;gap:8px}
+  /* A task's title has the first line; under it, when and how long, with its share and its price at the row's end. */
+  .w-fold-l:has(> .w-cost){display:contents}
+  .w-fold-l:has(> .w-cost) > .w-fold-x{grid-column:2/-1;grid-row:2;margin-top:2px}
+  .w-fold-l > .w-cost ~ .w-fold-x > .w-sub{flex:1 0 100%;box-sizing:border-box;min-height:20px;padding-right:124px}
+  .w-cost{grid-column:2/-1;grid-row:2;justify-self:end;margin-top:2px}
   .part-b{padding:0 12px 12px}
   .fold-p > summary{padding:8px 8px 8px 12px}
   .w-in{padding-left:0;padding-right:0}
@@ -1511,6 +1518,8 @@ button.dr{transition:background-color .1s var(--ease)}
   .t-who .u{display:block;color:var(--ink-3);font-weight:400;line-height:18px}
   .t-who th > .hi{top:12px}
 }
+@media (max-width:374px){.rd-c .u{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.rdo > summary{grid-template-columns:minmax(0,1.05fr) minmax(0,.9fr) minmax(0,1.1fr)}}
+@media (min-width:561px) and (max-width:680px){.rd-c .u{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.rdo > summary{grid-template-columns:minmax(0,1fr) 92px 76px 88px 24px;column-gap:12px}}
 @media (forced-colors:active){
   .pbar > span,.rib,.sw,.tw-b > i,.tw-k i,.wk-t > i,.wk-k i,.pl > i{forced-color-adjust:none}
   .col,.wbar > i{forced-color-adjust:none;background:GrayText}.bc.now .col,.wbar > i{background:CanvasText}.ring .on{stroke:CanvasText}

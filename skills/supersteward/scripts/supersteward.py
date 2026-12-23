@@ -151,7 +151,6 @@ ICONS = {
     'dollar': 'M152 116h-12V60h4a28 28 0 0 1 28 28a12 12 0 0 0 24 0a52.06 52.06 0 0 0-52-52h-4V24a12 12 0 0 0-24 0v12h-4a52 52 0 0 0 0 104h4v56h-12a28 28 0 0 1-28-28a12 12 0 0 0-24 0a52.06 52.06 0 0 0 52 52h12v12a12 12 0 0 0 24 0v-12h12a52 52 0 0 0 0-104m-40 0a28 28 0 0 1 0-56h4v56Zm40 80h-12v-56h12a28 28 0 0 1 0 56',
     'seal': 'M225.86 102.82c-3.77-3.94-7.67-8-9.14-11.57c-1.36-3.27-1.44-8.69-1.52-13.94c-.15-9.76-.31-20.82-8-28.51s-18.75-7.85-28.51-8c-5.25-.08-10.67-.16-13.94-1.52c-3.56-1.47-7.63-5.37-11.57-9.14C146.28 23.51 138.44 16 128 16s-18.27 7.51-25.18 14.14c-3.94 3.77-8 7.67-11.57 9.14c-3.25 1.36-8.69 1.44-13.94 1.52c-9.76.15-20.82.31-28.51 8s-7.8 18.75-8 28.51c-.08 5.25-.16 10.67-1.52 13.94c-1.47 3.56-5.37 7.63-9.14 11.57C23.51 109.72 16 117.56 16 128s7.51 18.27 14.14 25.18c3.77 3.94 7.67 8 9.14 11.57c1.36 3.27 1.44 8.69 1.52 13.94c.15 9.76.31 20.82 8 28.51s18.75 7.85 28.51 8c5.25.08 10.67.16 13.94 1.52c3.56 1.47 7.63 5.37 11.57 9.14c6.9 6.63 14.74 14.14 25.18 14.14s18.27-7.51 25.18-14.14c3.94-3.77 8-7.67 11.57-9.14c3.27-1.36 8.69-1.44 13.94-1.52c9.76-.15 20.82-.31 28.51-8s7.85-18.75 8-28.51c.08-5.25.16-10.67 1.52-13.94c1.47-3.56 5.37-7.63 9.14-11.57c6.63-6.9 14.14-14.74 14.14-25.18s-7.51-18.27-14.14-25.18m-52.2 6.84l-56 56a8 8 0 0 1-11.32 0l-24-24a8 8 0 0 1 11.32-11.32L112 148.69l50.34-50.35a8 8 0 0 1 11.32 11.32',
     'seal-x': 'M225.86 102.82c-3.77-3.94-7.67-8-9.14-11.57c-1.36-3.27-1.44-8.69-1.52-13.94c-.15-9.76-.31-20.82-8-28.51s-18.75-7.85-28.51-8c-5.25-.08-10.67-.16-13.94-1.52c-3.56-1.47-7.63-5.37-11.57-9.14C146.28 23.51 138.44 16 128 16s-18.27 7.51-25.18 14.14c-3.94 3.77-8 7.67-11.57 9.14c-3.25 1.36-8.69 1.44-13.94 1.52c-9.76.15-20.82.31-28.51 8s-7.8 18.75-8 28.51c-.08 5.25-.16 10.67-1.52 13.94c-1.47 3.56-5.37 7.63-9.14 11.57C23.51 109.72 16 117.56 16 128s7.51 18.27 14.14 25.18c3.77 3.94 7.67 8 9.14 11.57c1.36 3.27 1.44 8.69 1.52 13.94c.15 9.76.31 20.82 8 28.51s18.75 7.85 28.51 8c5.25.08 10.67.16 13.94 1.52c3.56 1.47 7.63 5.37 11.57 9.14c6.9 6.63 14.74 14.14 25.18 14.14s18.27-7.51 25.18-14.14c3.94-3.77 8-7.67 11.57-9.14c3.27-1.36 8.69-1.44 13.94-1.52c9.76-.15 20.82-.31 28.51-8s7.85-18.75 8-28.51c.08-5.25.16-10.67 1.52-13.94c1.47-3.56 5.37-7.63 9.14-11.57c6.63-6.9 14.14-14.74 14.14-25.18s-7.51-18.27-14.14-25.18M120 80a8 8 0 0 1 16 0v56a8 8 0 0 1-16 0Zm8 104a12 12 0 1 1 12-12a12 12 0 0 1-12 12',
-    'decided': 'M64 64a48 48 0 0 1 96 0a8 8 0 0 1-16 0a32 32 0 0 0-64 0a8 8 0 0 1-16 0m143.23 56c-8.61.4-15.23 7.82-15.23 16.43v7.28a8.17 8.17 0 0 1-7.47 8.25a8 8 0 0 1-8.53-8v-23.51c0-8.61-6.62-16-15.23-16.43A16 16 0 0 0 144 120v15.73a8.17 8.17 0 0 1-7.47 8.25a8 8 0 0 1-8.53-8V64.45c0-8.61-6.62-16-15.23-16.43A16 16 0 0 0 96 64v119.74a8.19 8.19 0 0 1-6.72 8.16h-.12a6.09 6.09 0 0 1-6-3.09l-21-36.44c-4.3-7.46-13.74-10.57-21.4-6.62A16 16 0 0 0 34.15 168l30.95 60.05A8 8 0 0 0 72 232h136a8 8 0 0 0 7.16-4.42c.36-.72 8.84-15.06 8.84-40.65V136a16 16 0 0 0-16.77-16',
     'memory': 'M232 56H24A16 16 0 0 0 8 72v128a8 8 0 0 0 16 0v-16h16v16a8 8 0 0 0 16 0v-16h16v16a8 8 0 0 0 16 0v-16h16v16a8 8 0 0 0 16 0v-16h16v16a8 8 0 0 0 16 0v-16h16v16a8 8 0 0 0 16 0v-16h16v16a8 8 0 0 0 16 0v-16h16v16a8 8 0 0 0 16 0V72a16 16 0 0 0-16-16m-24 40v48h-64V96Zm-96 0v48H48V96Z',
     'file': 'm213.66 82.34l-56-56A8 8 0 0 0 152 24H56a16 16 0 0 0-16 16v176a16 16 0 0 0 16 16h144a16 16 0 0 0 16-16V88a8 8 0 0 0-2.34-5.66M160 176H96a8 8 0 0 1 0-16h64a8 8 0 0 1 0 16m0-32H96a8 8 0 0 1 0-16h64a8 8 0 0 1 0 16m-8-56V44l44 44Z',
     'code': 'M71.68 97.22L34.74 128l36.94 30.78a12 12 0 1 1-15.36 18.44l-48-40a12 12 0 0 1 0-18.44l48-40a12 12 0 0 1 15.36 18.44m176 21.56l-48-40a12 12 0 1 0-15.36 18.44L221.26 128l-36.94 30.78a12 12 0 1 0 15.36 18.44l48-40a12 12 0 0 0 0-18.44M164.1 28.72a12 12 0 0 0-15.38 7.18l-64 176a12 12 0 0 0 7.18 15.37a11.8 11.8 0 0 0 4.1.73a12 12 0 0 0 11.28-7.9l64-176a12 12 0 0 0-7.18-15.38',
@@ -1595,68 +1594,6 @@ def asked_of(cards):
     return sum(1 for c in cards if isinstance(c, dict) and c.get('mode', 'one') != 'none') if isinstance(cards, list) else None
 
 
-DECIDED_MAX = 24        # decisions a round lists in the live record; the rest are counted
-
-
-def round_decided(data):
-    """What the reviewer decided in one saved round, for Work: each decision's title as it was asked and its outcome, in the
-    cards' order, Decide later among them. Never a note's words; a card that only informed, a note that isn't an answer, a
-    withdrawn answer and two different answers are no decision. Keys and home folders are removed. None when nothing was."""
-    rows = [{'id': r['id'], 'title': index_safe(r['title']), 'outcome': index_safe(re.sub(r'^Picked: (?=.)', '', r['outcome'])), 'picks': r['picks']}
-            for r in round_summary(data)['rows'] if r['cat'] in ('answer', 'later') and not r['informs']]
-    return {'list': rows[:DECIDED_MAX], 'more': max(0, len(rows) - DECIDED_MAX)} if rows else None
-
-
-SHOWN_FILES = 160       # pictures and films of earlier decisions the page carries, the newest rounds' first (ARTIFACT_MAX_FILES caps the whole)
-
-
-def poster_seen(path):
-    """The moment a film's still was taken at when its card was built, from the one still kept beside it; the record doesn't
-    hold it. More than one, or none, and the default stands."""
-    stem = os.path.splitext(path)[0]
-    at = [m for m in (re.match(r'.*\.poster-(\d+)\.jpg$', f) for f in glob.glob(glob.escape(stem) + '.poster-*.jpg')) if m]
-    return {'posterAt': int(at[0].group(1)) / 1000} if len(at) == 1 and not os.path.exists(stem + '.poster.jpg') else {}
-
-
-def decided_media(d, costs, cfg, room=SHOWN_FILES):
-    """What the reviewer was looking at for each decision read back, for What you decided on Work: {round: {card:
-    {'options': [...], 'texts': [...]}}}, options as a card holds them. The page carries it, not the live record, which has no
-    room. A picture shows only while the folder still holds the very file the answer was given on (its hash, kept with the
-    answer): another one would say the reviewer chose something they never saw. Returns it with how many decisions had
-    pictures that can't be shown. The round on the page is here too: its cards may have changed since the answer. room: how
-    many files the artifact has left for them."""
-    out, files, gone = {}, set(), 0
-    for rid, data in reversed(archived_rounds(d, costs)):
-        cards = {c['id']: c for c in data.get('cards') or [] if isinstance(c, dict) and isinstance(c.get('id'), str)}
-        for row in (round_decided(data) or {'list': []})['list']:
-            a = (data.get('answers') or {}).get(row['id'])
-            shot = a.get('card') if isinstance(a, dict) and isinstance(a.get('card'), dict) else {}
-            opts = [o for o in shot.get('options') or (cards.get(row['id']) or {}).get('options') or [] if isinstance(o, dict) and isinstance(o.get('id'), str)]
-            own = {p.get('id'): p['version'] for p in (a.get('picked') if isinstance(a, dict) else None) or [] if isinstance(p, dict) and isinstance(p.get('id'), str) and isinstance(p.get('version'), str)}
-            texts = [{'id': o['id'], 'text': index_safe(own.get(o['id']) or o['text'])} for o in opts if isinstance(o.get('text'), str) and o['id'] in row['picks']]
-            media, lost = [], False
-            for o in opts:
-                src = o.get('src')
-                if not isinstance(src, str):
-                    continue
-                path, q = inside(d, src), Problems()
-                same = path and os.path.isfile(path) and isinstance(o.get('hash'), str) and sha1(path)[:12] == o['hash']
-                m = media_for(d, {'id': o['id'], 'media': src, **poster_seen(path)}, None, 'an earlier decision', cfg, q) if same else None
-                if not m or q.errors:
-                    lost = True
-                    break
-                media.append({**m, 'id': o['id'], 'label': index_safe(str(o.get('label') or ''))})
-            need = {m[k] for m in media for k in ('src', 'poster') if m.get(k)}
-            if lost or len(files | need) > min(SHOWN_FILES, room):
-                gone += 1
-                media = []
-            else:
-                files |= need
-            if media or texts:
-                out.setdefault(rid, {})[row['id']] = {**({'options': media} if media else {}), **({'texts': texts} if texts else {})}
-    return out, gone
-
-
 def round_record(r, current, asked=None, pieces=None, detail=False, most=None):
     """One costs.json round, as the page draws it, with how much it held (decisions asked, pieces of work), so a big round
     is seen as a big one. Its agents are counted, and with detail listed (the newest round's more than an
@@ -2027,20 +1964,18 @@ def keep_work(items):
 
 def fit_agents(rec):
     """The record, with room left in the one db document that holds it: while it is near the db's limit, the oldest round
-    that still lists its agents gives up the list; once none but the newest does, the oldest round's decisions go the same
-    way. Their number, and every figure of the round, stay."""
+    that still lists its agents gives up the list. Their number, and every figure of the round, stay."""
     size = lambda x: len(json.dumps(x, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
     over = size(rec) - DB_DOC_MAX * 0.75
-    for part, key in (('spent', 'who'), ('decided', 'list')):
-        for r in rec['rounds'][:-1]:
-            if over <= 0:
-                return rec
-            held = r.get(part)
-            if held and held[key]:
-                before = size(held)
-                held['more'] += len(held[key])
-                held[key] = []
-                over -= before - size(held)
+    for r in rec['rounds'][:-1]:
+        if over <= 0:
+            return rec
+        held = r.get('spent')
+        if held and held['who']:
+            before = size(held)
+            held['more'] += len(held['who'])
+            held['who'] = []
+            over -= before - size(held)
     return rec
 
 
@@ -2065,7 +2000,6 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
         if p and (q >= p if q else current and not r.get('answered')):
             waits.append((p, q))
         rounds.append({**round_record(r, current, held.get(rid), sum(1 for x in logged if x.get('round') == rid) or None, detail=True, most=WHO_MAX if r is kept[-1] else WHO_OLD),
-                       'decided': round_decided(saved[rid]) if rid in saved else None,
                        'tasks': round_tasks(r, logged, {x['id'] for x in keep_work(logged)}), 'time': round_time(r, logged, current, at)})
     cache = {}
     shows = shows or {}
@@ -2308,11 +2242,7 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
     # What the artifact must hold, checked against its 512-file cap before anything is written.
     own = [o for c in rnd['cards'] for o in c['options']] + [m for s in shows.values() for m in s.values()]
     refs = {}
-    # Earlier decisions take only the room this page's own films and pictures leave.
-    shown, unshown = decided_media(d, costs, cfg, ARTIFACT_MAX_FILES - 1 - len({o[k] for o in own for k in ('src', 'poster') if o.get(k)}))
-    if unshown and into is None:
-        print(f'What you decided shows words only for {unshown} earlier decision{"" if unshown == 1 else "s"}: the pictures changed, are gone, or are past what the page has room for.')
-    for o in own + [m for r in shown.values() for c in r.values() for m in c.get('options') or []]:
+    for o in own:
         for key in ('src', 'poster'):
             if o.get(key):
                 refs[o[key]] = os.path.join(d, o[key])
@@ -2337,7 +2267,7 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
         pushed = (True if merged else bool(wg.get('pushed'))) if wg.get('branch') and not c.get('ref') else None
         cards.append({**{k: v for k, v in c.items() if k != 'ref'}, **({'earlier': said[c['id']]} if said.get(c['id']) and c.get('mode', 'one') != 'none' else {}),
                       'code': [resolve_code(e, root, repo, e.get('ref') or ref, None if e.get('ref') else pushed, link_cache) for e in c.get('code') or []]})
-    data = {'round': {'id': rnd['id'], 'title': rnd['title']}, 'agent': cfg['agent'], 'cards': cards, 'progress': progress, 'shown': shown}
+    data = {'round': {'id': rnd['id'], 'title': rnd['title']}, 'agent': cfg['agent'], 'cards': cards, 'progress': progress}
     check_leaks(d, {**data, 'title': cfg['title'], 'subtitle': rnd['subtitle'], 'update': rnd.get('update'), 'links': cfg['links']}, cfg, p,
                 secret_values(secrets) if secrets else None)
     refuse_not_finite(data, 'the page data', p)
@@ -4393,9 +4323,7 @@ def round_summary(data):
         if repl:
             states.append('supersedes send ' + ', '.join(one_line(x) for x in repl))
             counts['supersedes'] += 1
-        rows.append({'id': cid, 'title': card_title, 'outcome': outcome, 'cat': cat, 'work': work, 'states': states, 'verdict': verdict,
-                     'picks': [i for i in ids if isinstance(i, str)] if cat == 'answer' else [],
-                     'informs': (shot.get('mode') or saved.get('mode')) == 'none'})
+        rows.append({'id': cid, 'title': card_title, 'outcome': outcome, 'cat': cat, 'work': work, 'states': states, 'verdict': verdict})
     return {'title': one_line(data.get('title') or ''), 'rows': rows, 'counts': counts}
 
 
@@ -7010,14 +6938,6 @@ def cmd_example(a):
         except RuntimeError as e:
             die(f'could not make {name}.png: {e}')
         print(f'wrote {show(out)}')
-    # Round 3's decision on pictures holds the very files it was given on, so What you decided can open them.
-    path = os.path.join(a.dir, 'rounds', 'r3-answered.json')
-    with open(path, encoding='utf-8') as f:
-        saved = json.load(f)
-    for o in (o for c in saved['cards'] for o in c.get('options') or []):
-        if o.get('src'):
-            o['hash'] = sha1(os.path.join(a.dir, o['src']))[:12]
-    write_json(path, saved)
     print(f'\nExample ready. Its films and pictures are mock-ups drawn here, not captures of an app. Build it with: supersteward.py build {a.dir}')
 
 

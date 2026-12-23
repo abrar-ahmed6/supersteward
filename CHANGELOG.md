@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.0 (24 Dec 2026)
+
+- **Older rounds fold away by themselves**: the newest is open, the two before it are a line each, and the rest wait behind one line. Any of them opens and closes with a tap.
+- **A closed round is easier to scan**: its time, new tokens and cost are larger, line up in columns and name themselves, and the bar under the cost is gone. A missing figure is heard as what it is.
+- **Rounds say less**: no sentence repeats what the figures show, and What you decided has left Work. The cost says what one task came to, so a dearer round of cheaper tasks isn't only red. A card that comes back on Review still shows your earlier answer.
+- **What it did is compact**: each finished task is a row of two short lines, with its share of the round as a small pie. Opened, a task is all it was.
+- **Who did it ends with a total** of the calls, tokens, time to prepare and cost.
+- **A chip has one outline**, not two.
+
 ## 0.11.0 (24 Dec 2026)
 
 - **A choice can say what it leads to**, in one line under its name (`means` on an option or a choice). It is part of what you answer, so a change to it opens the card again.
