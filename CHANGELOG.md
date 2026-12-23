@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.6 (23 Dec 2026)
+
+- **Claude's reply is on the card.** An answer marked Claude replied shows what Claude replied, on its row and at the top of the opened card (`answered --replies`). Before, the words were only in Comments.
+- **Every card to pick from has Claude's suggestion, or says why it has none** (`noPick`). The build refuses a card with neither.
+- **What I heard from you stays out of the way.** Its note waits behind a button, its mark no longer looks like an open question, and once every decision was sent it folds to one line, such as "4 done, 1 kept".
+- **"Needs you: Nothing on this page"** has a plain check, not the amber mark.
+
 ## 0.7.5 (23 Dec 2026)
 
 - **Rounds and cost has depth.** The three figures are raised tiles in quiet colours, every heading, row and agent has its icon in a small well, and the bars catch a little light.

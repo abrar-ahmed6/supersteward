@@ -705,7 +705,8 @@ async function check() {
   const bytes = t => Buffer.byteLength(t, 'utf8');
   const folded = (p, c) => p.locator(`${sel(c)}[data-folded]`).count().then(n => n === 1);
   // An answered card folds to one row; tapping the row opens it again.
-  const openCard = async (p, c) => { const row = p.locator(`${sel(c)} > .fold button`); if (await row.isVisible().catch(() => false)) { await row.click(); await p.waitForTimeout(60); } };
+  const openCard = async (p, c) => { const row = p.locator(`${sel(c)} > .fold button`); if (await row.isVisible().catch(() => false)) { await row.click(); await p.waitForTimeout(60); }
+    { const add = p.locator(`${sel(c)} [data-act="add-note"]`); if (await add.isVisible().catch(() => false)) await add.click(); } };
   const fillNote = async (p, c, text) => { await openCard(p, c); await p.fill(noteTa(c), text); };
   // The Send bar (0.6): its words say what it knows; Send stays focusable when it can't send, with the reason beside it.
   const SEND = '#send:not([aria-disabled="true"])';
@@ -1043,6 +1044,7 @@ async function check() {
       if (noteCardForSeed) {
         const box = noteTa(noteCardForSeed);
         await p.waitForFunction(s => !document.querySelector(s).readOnly, box, { timeout: 5000 });
+        await openCard(p, noteCardForSeed);
         await p.click(box); await p.keyboard.type('new words'); await p.waitForTimeout(1500);
         const reads = (await log(p)).docReads.filter(x => x === 'answers/' + noteCardForSeed.key).length;
         const shown = await p.inputValue(box);
@@ -1065,6 +1067,7 @@ async function check() {
       if (noteCardForSeed) {
         const box = noteTa(noteCardForSeed);
         await p.waitForFunction(s => !document.querySelector(s).readOnly, box, { timeout: 12000 });
+        await openCard(p, noteCardForSeed);
         if (shortCardForSeed) await p.fill(noteTa(shortCardForSeed), 'looks good now');
         const openOpt = optCard && optCard.options[0];
         if (openOpt) await p.click(`${tileSel(optCard, openOpt)} [data-act="note-toggle"]`);
@@ -4141,6 +4144,50 @@ async function check() {
       try { rebuildIn(d, round => { const k = round.cards.find(x => x.id === c1.id); (k.choices && k.choices.length ? k.choices : k.options).find(o => o.id === x2.id).label = 'Renamed after sending'; }); } catch (e) { return problems.push(at(String(e.message))); }
       r = py('answered', d, '--db', exportDb(), '--no-cost');
       expect(r.ok && r.out.includes('“' + (x2.label || x2.id) + '”') && !/Picked:? “Renamed after sending”/.test(r.out), at('round trip: an option renamed after it was sent keeps the words it had in Claude’s digest (' + (r.ok ? 'ok' : tail(r)) + ')'));
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+  // The owner (after round 14): a row said Claude replied and showed no reply; a card came with no suggestion and no
+  // word why; and the note box of What I heard from you sat open above the folded decisions. The reply's words show on
+  // the row and in the opened card, a missing suggestion says why, and the recap's note waits behind a button.
+  await dbFlow('v-replies', FRESH_SEED, async ({ open, put, at, exportDb, serve }) => {
+    const picks = cards.filter(pickable), c1 = oneOf(), c2 = picks.find(c => c !== c1), rc = cards.find(c => c.mode === 'none' && /^- \[(done|kept|later|answer|ask)\]/m.test(c.line || ''));
+    if (!c1 || !c2 || !rc) return skipped.add('two pickable cards and a What I heard from you card');
+    const words = 'Kept as you picked it. It ships with the next small update.', why = 'It is a matter of taste, so I left it to you.';
+    const look = (P, c) => P.evaluate(s => {
+      const el = document.querySelector(s), vis = x => !!x && x.getClientRects().length > 0, t = x => (vis(x) ? x.textContent.trim().replace(/\s+/g, ' ') : null), g = el.querySelector('.fold .g');
+      return { folded: el.hasAttribute('data-folded'), row: t(el.querySelector('.fold-r')), said: t(el.querySelector('.dec-body .said-back')), answer: t(el.querySelector('.fold-a')), word: t(el.querySelector('.fold-s')),
+        glyph: vis(g) ? g.dataset.s : null, head: el.querySelector('.dec-body > h2.title > .g').dataset.s, field: vis(el.querySelector('.dec-body > .note textarea')), add: t(el.querySelector('[data-act="add-note"]')), arrow: vis(el.querySelector('.fold .chev')) ? Math.round(el.querySelector('.fold .chev').getBoundingClientRect().right) : null,
+        over: document.documentElement.scrollWidth > document.documentElement.clientWidth };
+    }, sel(c));
+    const d = scratchCopy();
+    try {
+      serve(rebuildIn(d, r => { const k = r.cards.find(x => x.id === c2.id); for (const f of ['pick', 'why', 'mine', 'mineWhy']) delete k[f]; k.noPick = why; }));
+      const P = await open('', { width: 1280, height: 900 });
+      const none = await P.evaluate(s => (document.querySelector(s + ' .claude') || { innerText: '' }).innerText.replace(/\s+/g, ' ').trim(), sel(c2));
+      expect(/no suggestion/i.test(none) && none.includes(why), at('a card with no suggestion says so and why, where the suggestion goes (' + JSON.stringify(none) + ')'));
+      const r0 = await look(P, rc);
+      expect(!r0.field && !!r0.add && r0.head === 'info', at('What I heard from you keeps its note behind a button, and its mark never says it waits for an answer (' + JSON.stringify(r0) + ')'));
+      await P.locator(sel(c2)).screenshot({ path: join(out, 'v-replies-no-suggestion.png') }); await P.locator(sel(rc)).screenshot({ path: join(out, 'v-replies-recap.png') });
+      await P.click(`${sel(rc)} [data-act="add-note"]`); await P.waitForTimeout(150);
+      const r1 = await look(P, rc), inIt = await P.evaluate(s => document.activeElement === document.querySelector(s + ' .dec-body > .note textarea'), sel(rc));
+      expect(r1.field && !r1.add && inIt, at('its button opens the note and puts the cursor in it (' + JSON.stringify([r1, inIt]) + ')'));
+      for (const c of picks) { await openCard(P, c); await pickIn(P, c, firstOf(c)); await P.waitForTimeout(150); }
+      await P.waitForTimeout(1300); await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);
+      const f = join(d, 'replies.json'), sub = subOf((await log(P)).sent[0]); writeFileSync(f, JSON.stringify({ [c1.id]: words }));
+      const a = py('answered', d, '--db', exportDb(d), '--send', sub, '--status', 'replied', '--replies', f, '--no-cost'), y = py('sync', d);
+      expect(a.ok && y.ok, at('answered takes the reply’s words, and sync passes them on (' + tailOf(a) + ')')); if (!a.ok || !y.ok) return;
+      put('progress', 'now', progNow(d));
+      for (const [tag, vp] of [['desktop', { width: 1280, height: 900 }], ['phone', { width: 390, height: 844 }], ['small phone', { width: 320, height: 700 }]]) {
+        const Q = await open('', vp), a1 = await look(Q, c1), a2 = await look(Q, c2), h = await look(Q, rc);
+        expect(a1.folded && a1.word === 'Claude replied' && a1.row === 'Claude: ' + words && !a1.over, at(tag + ': the folded row holds Claude’s reply (' + JSON.stringify(a1) + ')'));
+        expect(a2.folded && a2.word === 'Claude replied' && /in Comments/.test(a2.row || ''), at(tag + ': a reply whose words weren’t recorded says where it is (' + JSON.stringify(a2) + ')'));
+        expect(h.folded && h.answer === '2 done, 1 kept, 1 for later, 2 answered, 1 for you' && h.glyph === 'info' && !h.word && !h.row && h.arrow === a1.arrow, at(tag + ': every decision sent, What I heard from you folds to one line with its counts (' + JSON.stringify(h) + ')'));
+        for (const cs of ['light', 'dark']) { await Q.emulateMedia({ colorScheme: cs }); await Q.waitForTimeout(250); await Q.screenshot({ path: join(out, 'v-replies-' + tag.replace(' ', '-') + '-' + cs + '.png') }); }
+        await openCard(Q, c1); await Q.waitForTimeout(300);
+        await Q.screenshot({ path: join(out, 'v-replies-' + tag.replace(' ', '-') + '-open.png') });
+        const o = await look(Q, c1);
+        expect(!o.folded && (o.said || '').includes(words) && !o.over, at(tag + ': opened, the card holds the reply too (' + JSON.stringify(o) + ')'));
+      }
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
   // ----- 0.6 round 3: each class of bug, not only its example (Codex's review of round 2, 13 Dec) -----

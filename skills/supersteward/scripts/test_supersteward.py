@@ -124,7 +124,7 @@ ROUND = {
         {'id': 'a', 'kind': 'look', 'mode': 'one', 'title': 'Card A', 'textOnly': 'nothing to see',
          'choices': [{'id': 'x', 'label': 'X'}, {'id': 'y', 'label': 'Y'}], 'pick': 'x', 'why': 'it is calm.'},
         {'id': 'b', 'kind': 'look', 'mode': 'one', 'title': 'Card B', 'textOnly': 'nothing to see',
-         'choices': [{'id': 'p', 'label': 'P'}, {'id': 'q', 'label': 'Q'}]},
+         'choices': [{'id': 'p', 'label': 'P'}, {'id': 'q', 'label': 'Q'}], 'noPick': 'It is yours to call'},
         {'id': 'c', 'kind': 'look', 'mode': 'none', 'title': 'Card C', 'textOnly': 'a summary'},
     ],
 }
@@ -505,6 +505,34 @@ class Records(Folder):
         self.assertEqual(code, 0, out)
         self.assertEqual(set(self.saved()['answers']), {'a', 'b'}, 'what was confirmed stays confirmed')
         self.assertEqual(self.sub('s1')['status'], 'posted')
+
+    def test_a_replys_words_go_with_its_mark_and_stay_when_it_is_resolved(self):
+        doc = [send3('s1', {'a': self.e3('a', 'answer', ['x']), 'b': self.e3('b', 'answer', ['p'])}), try3('s1', 0), ok3('s1', 0)]
+        f = os.path.join(self.dir, 'replies.json')
+
+        def reply(x, status='replied', words=True):
+            with open(f, 'w', encoding='utf-8') as h:
+                json.dump(x, h)
+            return self.answered(*doc, args=('--send', 's1', '--status', status, *(('--replies', f) if words else ())))
+        self.answered(*doc)
+        before = self.saved()
+        home = '/Users/' + 'someone/notes'
+        for bad, word in (({'zz': 'Hello'}, "doesn't hold"), ({'a': ''}, 'must be'), ([], 'must be'), ({'a': 'x' * 401}, '401 characters'), ({'a': 'See ' + home}, 'home folder')):
+            with self.subTest(bad=word):
+                code, out = reply(bad)
+                self.assertNotEqual(code, 0, out)
+                self.assertIn(word, out)
+                self.assertEqual(self.saved(), before, 'nothing changed')
+        code, out = reply({'a': 'Kept.'}, 'open')
+        self.assertNotEqual(code, 0, out)
+        code, out = reply({'a': ' Kept as it is.\n It ships soon. '})
+        self.assertEqual(code, 0, out)
+        self.assertIn('no words of yours for b:', out)
+        got = self.progress()['settled']
+        self.assertEqual((got['a']['reply'], 'reply' in got['b']), ('Kept as it is. It ships soon.', False))
+        code, out = reply({}, 'resolved', words=False)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.progress()['settled']['a']['reply'], 'Kept as it is. It ships soon.', 'resolving keeps the words')
 
     def test_v3_two_tabs_posting_one_part_are_read_once(self):
         docs = [send3('s1', {'a': self.e3('a', 'answer', ['x'])}), try3('s1', 0, 'vB'), try3('s1', 0, 'vA'),
@@ -2289,7 +2317,7 @@ class Ids(Folder):
             {'id': 'constructor', 'kind': 'look', 'mode': 'one', 'title': 'Card K', 'textOnly': 'nothing to see',
              'choices': [{'id': 'toString', 'label': 'To string'}, {'id': 'valueOf', 'label': 'Value of'}], 'pick': 'toString', 'why': 'it reads.'},
             {'id': 'hasOwnProperty', 'kind': 'look', 'mode': 'none', 'title': 'Card H', 'textOnly': 'a summary'},
-            {'id': 'valueOf', 'kind': 'text', 'mode': 'one', 'title': 'Card V',
+            {'id': 'valueOf', 'noPick': 'It is yours to call', 'kind': 'text', 'mode': 'one', 'title': 'Card V',
              'options': [{'id': 'constructor', 'label': 'A', 'text': 'One'}, {'id': 'toString', 'label': 'B', 'text': 'Two'}]},
         ]
         self.write_round(cards)
@@ -3465,7 +3493,7 @@ class SentenceCase(Folder):
 
     def card(self, **kw):
         return {'id': 'k', 'kind': 'look', 'mode': 'one', 'title': 'Which header?', 'textOnly': 'nothing to see',
-                'choices': [{'id': 'x', 'label': 'Ship it'}, {'id': 'y', 'label': 'Wait'}], **kw}
+                'choices': [{'id': 'x', 'label': 'Ship it'}, {'id': 'y', 'label': 'Wait'}], 'noPick': 'It is yours to call', **kw}
 
     def case_errors(self, p, text):
         return [e for e in p.errors if 'sentence case' in e and f'"{text}"' in e]
@@ -3511,10 +3539,11 @@ class SentenceCase(Folder):
     def test_u2_a_status_list_takes_known_tags_on_every_item(self):
         # "What I heard from you": each item says what became of a note: [done], [kept], [later], [answer] or [ask].
         ok = '- [done] **The rail.** Back to the plain list.\n- [kept] **Dark.** As it was.\n- [later] **Search.** On the 0.7 list.\n- [answer] **Details.** The fold under each task.\n- [ask] **Build buttons.** Which did you mean?'
-        p = self.problems([self.card(mode='none', choices=[], line=ok)])
+        info = lambda **kw: {k: v for k, v in self.card(mode='none', choices=[], **kw).items() if k != 'noPick'}
+        p = self.problems([info(line=ok)])
         self.assertEqual(p.errors, [])
         # A topic one letter long (an option's key) is a topic, with or without its full stop, and words in bold may follow.
-        p = self.problems([self.card(mode='none', choices=[], line='- [answer] **B** Fades and rises.\n- [done] **C.** Its own colours, **not** inverted.')])
+        p = self.problems([info(line='- [answer] **B** Fades and rises.\n- [done] **C.** Its own colours, **not** inverted.')])
         self.assertEqual(p.errors, [])
         p = self.problems([self.card(mode='none', choices=[], line='- [dun] **The rail.** Back.\n- [done] **Dark.** As it was.')])
         self.assertTrue(any('[dun]' in e and 'done, kept, later, answer or ask' in e for e in p.errors), p.errors)
@@ -3536,6 +3565,25 @@ class SentenceCase(Folder):
         p = self.problems([self.card(choices=[{'id': f'c{i}', 'label': t} for i, t in enumerate(prefixed + fine)])])
         flagged = [t for t in prefixed + fine if any('its own letter' in e and f'"{t}"' in e for e in p.errors)]
         self.assertEqual(flagged, prefixed, p.errors)
+
+    def test_a_card_to_pick_from_has_a_suggestion_or_says_why_not(self):
+        def errors(**kw):
+            card = {k: v for k, v in self.card(**kw).items() if v is not None}
+            with open(os.path.join(self.dir, 'round.json'), 'w', encoding='utf-8') as f:
+                json.dump({'id': 'r1', 'cards': [card]}, f)
+            p = H.Problems()
+            cfg = H.load_config(self.dir, p)
+            rnd = H.load_round(self.dir, cfg, p, check_media=False)
+            read = list(p.errors)
+            H.lint_round(cfg, rnd, p)
+            return read, p.errors, rnd['cards'][0]
+        read, all_, bare = errors(noPick=None)
+        self.assertEqual(read, [], 'an answer to a round published before this rule is still read')
+        self.assertTrue(any('no suggestion of yours' in e for e in all_), all_)
+        _, all_, said = errors()
+        self.assertEqual((all_, said['sig']), ([], bare['sig']), 'saying why changes nothing asked')
+        self.assertEqual(errors(noPick=None, pick='x', why='It is ready.')[1], [])
+        self.assertTrue(errors(pick='x', why='It is ready.')[1], 'never both')
 
     def test_u2_a_round_with_no_title_is_not_flagged_for_its_id(self):
         with open(os.path.join(self.dir, 'round.json'), 'w', encoding='utf-8') as f:
@@ -5021,12 +5069,12 @@ class Sheets(Folder):
                '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', os.path.join(media, 'short.mp4')])
         H.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=gray:s=120x200', '-frames:v', '1', os.path.join(media, 'still.png')])
         self.cards = [
-            {'id': 'enter', 'kind': 'motion', 'mode': 'one', 'title': 'How a card arrives', 'line': 'It fades and rises.',
+            {'id': 'enter', 'noPick': 'It is yours to call', 'kind': 'motion', 'mode': 'one', 'title': 'How a card arrives', 'line': 'It fades and rises.',
              'options': [{'id': 'a', 'label': 'Fades', 'media': 'media/long.mp4'}, {'id': 'b', 'label': 'Slides', 'media': 'media/short.mp4'}]},
             {'id': 'done', 'kind': 'motion', 'mode': 'verdict', 'title': 'The new tabs', 'line': 'Built.',
              'options': [{'id': 'f', 'label': 'Tabs', 'media': 'media/short.mp4'}]},
-            {'id': 'look', 'kind': 'look', 'mode': 'one', 'title': 'Which grey', 'options': [{'id': 's', 'label': 'Grey', 'media': 'media/still.png'}]},
-            {'id': 'words', 'kind': 'text', 'mode': 'one', 'title': 'Which wording', 'options': [{'id': 't', 'label': 'One', 'text': 'Hello'}]},
+            {'id': 'look', 'noPick': 'It is yours to call', 'kind': 'look', 'mode': 'one', 'title': 'Which grey', 'options': [{'id': 's', 'label': 'Grey', 'media': 'media/still.png'}]},
+            {'id': 'words', 'noPick': 'It is yours to call', 'kind': 'text', 'mode': 'one', 'title': 'Which wording', 'options': [{'id': 't', 'label': 'One', 'text': 'Hello'}]},
         ]
         with open(os.path.join(self.dir, 'round.json'), 'w', encoding='utf-8') as f:
             json.dump({**ROUND, 'cards': self.cards}, f)
@@ -5489,6 +5537,8 @@ class RoundUpdate(Folder):
         self.assertEqual(rows, [('Done', 'Built the list films &amp; a calmer header.'), ('Needs you', 'Pick an entrance and the colours.'),
                                 ('Next', 'Film the pick on a phone build.')])
         self.assertLess(head.index('class="update"'), head.index('id="summary"'), 'it reads before the chips')
+        self.assertIn('#g-needs', head)
+        self.assertNotIn('#g-needs', self.page(update={**self.UPDATE, 'needs': 'Nothing on this page.'}), 'nothing needed: no amber mark')
         head = self.page(subtitle='Which entrance?')
         self.assertIn('<p class="sub">Which entrance?</p>', head, 'a round without an update keeps its subtitle')
         self.assertNotIn('class="update"', head)

@@ -12,7 +12,7 @@
   const ic = (n, cls) => '<svg class="i' + (cls ? ' ' + cls : '') + '" aria-hidden="true"><use href="#i-' + n + '"/></svg>';
   const SHAPE = { open: 'ring', waiting: 'needs', stuck: 'stuck', working: 'half', review: 'three', done: 'done', unchecked: 'unchecked',
     draft: 'half', changed: 'needs', sent: 'three', settled: 'done', dropped: 'dropped', later: 'later', none: 'none', 'later-on': 'later-on', 'none-on': 'none-on', picked: 'done',
-    pick: 'ring', box: 'box', 'box-on': 'box-on' };
+    info: 'info', pick: 'ring', box: 'box', 'box-on': 'box-on' };
   const gl = s => '<svg class="g" data-s="' + s + '" aria-hidden="true"><use href="#g-' + (SHAPE[s] || 'ring') + '"/></svg>';
   // A glyph that changes state while the reviewer is looking sweeps into its new state (once; transform and opacity
   // only), from the moment the saved answers have settled: never under Reduce Motion, never for one off screen.
@@ -79,6 +79,8 @@
   // The rows: the mark in its colour, the topic in bold, the words under it, and what became of it on a chip like the
   // counts above (the owner, round 6). Counts first, on chips of each colour; no rule between rows, no button on a row:
   // the card's note is where to say Claude heard something wrong.
+  // The counts in words, for the card's folded row: "4 done, 1 kept".
+  const heardCounts = line => { const n = {}; String(line || '').split('\n').forEach(l => { const m = /^- (.+)$/.exec(l.trim()), k = m && HEARD_ITEM.exec(m[1]); if (k) n[k[1]] = (n[k[1]] || 0) + 1; }); return Object.keys(HEARD).filter(k => n[k]).map(k => n[k] + ' ' + HEARD[k][3]).join(', '); };
   const heardList = items => {
     const rows = items.map(x => { const [, k, rest] = HEARD_ITEM.exec(x), t = /^\*\*(\S(?:.{0,198}?\S)?)\*\*\s*(.*)$/.exec(rest); return { k, topic: t ? t[1].replace(/[.:]$/, '') : '', text: t ? t[2] : rest }; });
     const n = {}; rows.forEach(r => { n[r.k] = (n[r.k] || 0) + 1; });
@@ -817,6 +819,9 @@
       + '<span class="key gk">' + gl(on ? v + '-on' : v) + '</span><span class="l">' + VERDICT[v] + '</span><span class="vh" id="' + id + '">' + VERDICT_D[v] + '</span></button>';
   };
   const pickable = c => c.mode !== 'none' && (c.options.length > 0 || c.choices.length > 0);
+  // What I heard from you: it informs and asks nothing, so its note is offered, not open, and it folds to its counts once
+  // every decision was sent.
+  const recap = c => c.mode === 'none' && !!heardCounts(c.line);
   // A verdict card (built from mode "verdict"): finished work, Approve or Needs changes, one tap each. The two cover every
   // answer, so it offers no None of these and no note as the answer; Decide later stays. Needs changes asks for the note.
   const CHANGES = 'changes';
@@ -921,7 +926,7 @@
     const s = get(c.key), t = statusOf(c, s);
     if (t === CHANGED || t === CONFLICT) return 'changed';
     if (kindOf(c, s) === 'later') return 'later';
-    return t === REPLIED ? 'settled' : t.startsWith('Sent') || t === 'Accepted in chat' ? 'sent' : t === 'Draft' || t === 'Not saved' || t === 'Saving…' ? 'draft' : 'open';
+    return t === REPLIED ? 'settled' : t.startsWith('Sent') || t === 'Accepted in chat' ? 'sent' : t === 'Draft' || t === 'Not saved' || t === 'Saving…' ? 'draft' : recap(c) ? 'info' : 'open';
   };
   const card = c => {
     const s = get(c.key), k = esc(c.key), st = cardState(c), same = DATA.cards.filter(d => d.title === c.title && codeLinks(d.code));     // those with a Details to tell apart
@@ -933,14 +938,17 @@
       c.action ? '<span class="meta-i" data-action>' + ic('next') + '<span>' + (c.approval ? 'Once approved: ' : 'Once you answer: ') + esc(c.action) + '</span></span>' : ''].filter(Boolean);
     const tilesPick = picksOnTiles(c), metaHtml = meta.length ? '<p class="claude-meta">' + meta.join('') + '</p>' : '';
     const wordRows = c.options.length > 0 && c.options.every(o => o.type === 'text');
-    const claudeHtml = c.pick && c.why ? '<div class="claude"><p class="suggest">' + ICON.sparkle + '<span>' + esc(AGENT) + ' suggests <b>' + esc(pickLabel || c.pick) + '</b></span></p><div class="why md">' + md(sentence(c.why)) + '</div></div>' : '';
+    const claudeHtml = c.pick && c.why ? '<div class="claude"><p class="suggest">' + ICON.sparkle + '<span>' + esc(AGENT) + ' suggests <b>' + esc(pickLabel || c.pick) + '</b></span></p><div class="why md">' + md(sentence(c.why)) + '</div></div>'
+      : c.noPick ? '<div class="claude"><p class="suggest">' + ICON.sparkle + '<span><b>No suggestion</b> from ' + esc(AGENT) + '</span></p><div class="why">' + esc(sentence(c.noPick)) + '</div></div>' : '';
     return '<article class="dec" id="item-' + k + '" data-item="' + k + '" data-state="' + st + '">'
       // Folded once answered: the decision, the answer and where it stands on one row; opening it shows the card again.
-      + '<h2 class="fold" hidden><button type="button" data-act="unfold" aria-expanded="false" aria-controls="body-' + k + '">' + gl(st) + '<span class="fold-l"><span class="fold-t">' + esc(c.title) + '</span><span class="fold-a"></span><span class="fold-n"></span></span><span class="fold-s"></span>' + ICON.chev + '</button></h2>'
+      + '<h2 class="fold" hidden><button type="button" data-act="unfold" aria-expanded="false" aria-controls="body-' + k + '">' + gl(st) + '<span class="fold-l"><span class="fold-t">' + esc(c.title) + '</span><span class="fold-a"></span><span class="fold-n"></span><span class="fold-r"></span></span><span class="fold-s"></span>' + ICON.chev + '</button></h2>'
       + '<div class="dec-body" id="body-' + k + '">'
       + '<h2 class="title" tabindex="-1">' + gl(st) + '<span class="tt"><span id="t-' + k + '">' + esc(c.title) + '</span><span class="vh st-word"></span>' + cardMark(c) + '</span></h2>'
       + foldUp('fold', 'body-' + k, 't-' + k)
       + posLine(c, s)
+      // What Claude replied to the answer that stands, first on the opened card (syncFold).
+      + '<div class="said-back" hidden></div>'
       // `from` quotes the reviewer: their words exactly as written, never formatted.
       + (c.from ? '<p class="from">' + ic('note') + '<span>' + esc(c.from) + '</span></p>' : '')
       // Asked before under the same id: what the reviewer said each time, oldest first, their words exactly as typed.
@@ -964,6 +972,7 @@
       + (c.choices.length ? '<div class="choices"' + (c.mode === 'none' ? '' : groupAttrs(c)) + '>' + (c.mode === 'none' ? '' : howMany(c)) + c.choices.map((x, i) => choiceBtn(c, x, s.picks.includes(x.id), i)).join('') + '</div>' : '')
       // None of these and Decide later, and under them what was chosen, when it goes, and Undo while the card is open.
       + (pickable(c) ? '<div class="verdicts">' + (c.approval ? '' : verdictBtn('none', s, k)) + verdictBtn('later', s, k) + '<p class="v-note" hidden></p></div>' : '')
+      + (recap(c) ? '<p class="note-add"' + (noteText(s.note) ? ' hidden' : '') + '><button type="button" class="btn ghost small quiet" data-act="add-note" aria-describedby="t-' + k + '">' + ic('note') + '<span>Something wrong? Add a note</span></button></p>' : '')
       + noteBlock(c, null, s.note)
       // A note answers a card that asks for a pick only when the reviewer says so (R1).
       + (pickable(c) && !c.approval ? '<p class="note-use" hidden><button type="button" class="btn ghost small quiet" data-act="use-note" aria-pressed="false" aria-describedby="t-' + k + '">' + gl('box') + '<span>Use my note as the answer</span></button></p>' : '')
@@ -1619,6 +1628,7 @@
     if (act === 'tidy-retry') { const box = b.closest('.note'); closeTidy(box); return tidy(box, true); }     // focus stays in its panel (E2)
     if (act === 'tidy-undo') return undoTidy(b.closest('.note'));
     if (act === 'unfold') return unfold(b.closest('.dec'));
+    if (act === 'add-note') { const n = $('.dec-body > .note', b.closest('.dec')); n.dataset.open = ''; syncFold(key); const ta = $('textarea', n); grow(ta); ta.focus(); return; }
     if (act === 'fold') { const el = b.closest('.dec'); keepPlace(() => setFold(el, true)); return $('.fold button', el).focus(); }
     if (act === 'why') return toast(b.title);
     if (act === 'verdict') return setVerdict(key, b.dataset.v);
@@ -1950,7 +1960,8 @@
   // ---------- answered cards fold to one row ----------
   // A card folds once it has an answer or was left for later; never one that changed since it was answered, or whose
   // latest change hasn't saved.
-  const foldable = c => { const s = get(c.key), k = kindOf(c, s); return (k === 'answer' || k === 'later') && !changedOf(c) && !unsaved.has(c.key) && !s.conflict && !headsSplit(c.key); };
+  const allSent = () => { const ds = DATA.cards.filter(pickable); return ready && ds.length > 0 && ds.every(d => headOf(d.id) && !readyOf(d.key) && !heldOf(d.key)); };
+  const foldable = c => { const s = get(c.key), k = kindOf(c, s); return (k === 'answer' || k === 'later' || recap(c) && allSent()) && !changedOf(c) && !unsaved.has(c.key) && !s.conflict && !headsSplit(c.key); };
   const firstWords = (t, n = 10) => { const w = String(t).trim().split(/\s+/); return w.slice(0, n).join(' ') + (w.length > n ? '…' : ''); };
   const labelOf = (c, id) => { const x = optsOf(c).find(o => o.id === id); return x ? optLabel(x) : id; };
   // An answer in a few words: what was chosen, then the note, with how many notes there are on options.
@@ -1997,7 +2008,15 @@
     const c = itemsById.get(key), el = document.getElementById('item-' + key); if (!c || !el) return;
     const s = get(key), fa = $('.fold-a', el), fs = $('.fold-s', el), st = cardState(c), word = statusOf(c, s), sw = $('.st-word', el);
     const run = runOf(c, s), fn = $('.fold-n', el), rl = $('.ran-line', el);
-    if (fa) fa.textContent = answerText(c, s);
+    if (fa) fa.textContent = answerText(c, s) || (recap(c) ? heardCounts(c.line) : '');
+    // Claude's reply to this very answer, in its words; one marked replied without them says where it is.
+    const back = word === REPLIED ? settledFor(c.id) : null, words = back && typeof back.reply === 'string' ? back.reply.trim() : '';
+    const where = back && (headOf(c.id) || {}).source === 'chat' ? 'in your chat' : 'in Comments';
+    const fr = $('.fold-r', el), sb = $('.said-back', el);
+    if (fr) { const h = !back ? '' : words ? '<b>' + esc(AGENT) + ':</b> ' + esc(words) : esc(AGENT) + '’s reply is ' + where; if (fr.innerHTML !== h) fr.innerHTML = h; }
+    if (sb) { const h = !back ? '' : '<p class="suggest">' + ICON.sparkle + '<span><b>' + esc(REPLIED) + '</b></span></p><div class="why">' + (words ? esc(words) : 'The reply is ' + where + '.') + '</div>'; sb.hidden = !back; if (sb.innerHTML !== h) sb.innerHTML = h; }
+    const na = $('.note-add', el), nb = $('.dec-body > .note', el);
+    if (na && nb) { if (noteText(s.note)) nb.dataset.open = ''; const open = 'open' in nb.dataset; na.hidden = open || !canEdit(key); nb.hidden = !open; }
     const hd = word.startsWith('Sent ') && !readyOf(key) ? headOf(c.id) : null, fh = hd ? timed(word, hd.at) : esc(word);
     if (fs && fs.innerHTML !== fh) fs.innerHTML = fh;
     if (fn) { fn.textContent = run ? run.word : ''; if (run) fn.dataset.run = run.ran ? 'ran' : run.why !== undefined ? 'failed' : 'not'; else delete fn.dataset.run; }

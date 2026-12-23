@@ -183,6 +183,8 @@ GLYPHS = {
     'none': '<circle cx="8" cy="8" r="6.25"/><path d="M3.6 12.4l8.8-8.8"/>',
     # Pressed, None of these and Decide later fill: a disc in ink with the mark cut out in the page colour (--g-on).
     'later-on': '<circle cx="8" cy="8" r="7" fill="currentColor" stroke="none"/><path d="M8 4.7v3.6l2.3 1.4" style="stroke:var(--g-on,#fff)" stroke-width="1.6"/>',
+    # Nothing to answer: a card that only informs.
+    'info': '<circle cx="8" cy="8" r="6.25"/><path d="M8 7.4v3.6"/><circle cx="8" cy="5" r="1" fill="currentColor" stroke="none"/>',
     # Dropped: the ring with a bar, stopped and kept (never None of these's slash).
     'dropped': '<circle cx="8" cy="8" r="6.25"/><path d="M5 8h6"/>',
     'none-on': '<circle cx="8" cy="8" r="7" fill="currentColor" stroke="none"/><path d="M4.8 11.2l6.4-6.4" style="stroke:var(--g-on,#fff)" stroke-width="1.6"/>',
@@ -507,8 +509,8 @@ def lint_line(where, text, p):
 
 
 def lint_round(cfg, rnd, p):
-    """Sentence case on what the page shows as a heading, a title, an option, a choice or a link, and no action that
-    merges, pushes or publishes. Only build runs it: answered and sync read the same files, and neither may ever stop an
+    """Sentence case on what the page shows as a heading, a title, an option, a choice or a link, no action that
+    merges, pushes or publishes, and a suggestion (or why there is none) on every card to pick from. Only build runs it: answered and sync read the same files, and neither may ever stop an
     answer being saved."""
     lint_case('config: the title', cfg['title'], p)
     for link in cfg['links']:
@@ -529,6 +531,10 @@ def lint_round(cfg, rnd, p):
             p.warn(f'{where}: "action" "{act}" names a merge, push or publish. If it would do one, take it off: an answer on the '
                    f'page never sets that going, {OWNER_ONLY_RUN}')
         lint_line(where, c['line'], p)
+        # A card to pick from carries Claude's suggestion or says why it has none: never silently neither.
+        if c['mode'] != 'none' and not c.get('approval') and not c.get('pick') and not c.get('noPick'):
+            p.error(f'{where}: it has no suggestion of yours. Add "pick" and "why", or say in "noPick" why you suggest nothing, like '
+                    '"A matter of taste, so it is yours to call"')
         for o in c['options']:
             lint_case(f'{where}: the label of option "{o["id"]}"', o.get('label'), p)
         for ch in c['choices']:
@@ -835,6 +841,14 @@ def load_round(d, cfg, p, check_media=True):
                 p.error(f'{where}: your pick "{pick}" is not one of its {"choices" if choices else "options"}')
             if not why:
                 p.error(f'{where}: your pick needs a "why" (one plain sentence)')
+        # Why a card to pick from has no suggestion of Claude's (lint_round asks for one or the other).
+        no_pick = c.get('noPick')
+        if no_pick is not None and (not isinstance(no_pick, str) or not no_pick.strip() or '\n' in no_pick or len(no_pick.strip()) > REPLY_MAX):
+            p.error(f'{where}: "noPick" is one plain line, at most {REPLY_MAX} characters: why you suggest nothing here')
+            no_pick = None
+        elif no_pick is not None and (pick or approval or mode == 'none'):
+            p.error(f'{where}: "noPick" is only for a card to pick from that carries no pick of yours')
+            no_pick = None
         # How easily the decision can be changed later, and what Claude's pick rests on: one plain grey line under the
         # pick. Never a score or a percentage.
         reversible = c.get('reversible')
@@ -864,7 +878,8 @@ def load_round(d, cfg, p, check_media=True):
                 'pick': pick or None, 'why': why, 'code': code, 'work': str(c.get('work') or '') or None,
                 'ref': str(c.get('ref') or c.get('branch') or '') or None,
                 **({'reversible': reversible} if reversible else {}), **({'evidence': evidence} if evidence else {}),
-                **({'approval': True} if approval else {}), **({'action': action} if action else {})}
+                **({'approval': True} if approval else {}), **({'action': action} if action else {}),
+                **({'noPick': no_pick.strip()} if no_pick else {})}      # no part of the sig: it changes nothing asked
         card['sig'] = card_sig(card)
         cards.append(card)
     if not cards and not p.errors:
@@ -875,6 +890,7 @@ def load_round(d, cfg, p, check_media=True):
             'update': parse_update(r.get('update'), p), 'cards': cards}
 
 
+REPLY_MAX = 400                    # characters in Claude's reply to one card, and in why a card has no suggestion
 UPDATE = (('done', 'Done'), ('needs', 'Needs you'), ('next', 'Next'))   # the round's update, in the order the header says it
 UPDATE_MAX = 200                   # characters in one of its sentences
 UPDATE_PHONE = 360                 # the narrowest common phone: each sentence and its word on one line of it
@@ -928,7 +944,9 @@ def update_html(u):
     """The update for the header: each sentence after its word, as one short list (a screen reader hears it as one). Each
     line has an icon the page already uses for the same thing (done, needs you, next), only for the eye: the word says it."""
     glyph = lambda state, shape: f'<svg class="g" data-s="{state}" aria-hidden="true"><use href="#g-{shape}"/></svg>'
-    marks = {'done': glyph('done', 'done'), 'needs': glyph('waiting', 'needs'), 'next': icon('next')}
+    # Needs you with nothing in it ("Nothing on this page.") calls for no one: a plain check, never the amber mark.
+    calm = re.match(r'(?:nothing|none)\b', u['needs'], re.I)
+    marks = {'done': glyph('done', 'done'), 'needs': icon('check') if calm else glyph('waiting', 'needs'), 'next': icon('next')}
     return ('<ul class="update" aria-label="This round">'
             + ''.join(f'<li>{marks[k]}<span class="u"><b>{word}</b> {esc(u[k])}</span></li>' for k, word in UPDATE) + '</ul>')
 
@@ -3391,8 +3409,8 @@ def latest_of(heads):
 
 
 def settled_of(heads):
-    """{sub, part, rev, hash} while Claude's reply to the send holding the card's latest answer is for exactly that
-    answer; never for Decide later, and never while two different answers stand."""
+    """{sub, part, rev, hash, and reply (its words, when recorded)} while Claude's reply to the send holding the card's
+    latest answer is for exactly that answer; never for Decide later, and never while two different answers stand."""
     top = latest_of(heads)
     if not top or top[1]['kind'] == 'later':
         return None
@@ -3400,8 +3418,27 @@ def settled_of(heads):
     for s, e in [top] + [x for x in heads if x is not top]:
         r = e.get('reply')
         if isinstance(r, dict) and r.get('status') in ('replied', 'resolved') and (r.get('part'), r.get('rev'), r.get('hash')) == (e.get('part'), e['rev'], e['hash']):
-            return {'sub': s['id'], 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash']}
+            return {'sub': s['id'], 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash'], **({'reply': r['text']} if r.get('text') else {})}
     return None
+
+
+def read_replies(path, cards, sid):
+    """Claude's replies for the page, {"<card id>": words}: plain, short, one for a card of the send they answer, and never a
+    key or a home folder. Stops, changing nothing, when any of that isn't so."""
+    said = read_json(path, 'the replies file')
+    if not isinstance(said, dict) or not said or not all(isinstance(v, str) and v.strip() for v in said.values()):
+        die('the replies file must be {"<card id>": "what you replied, in a sentence or two"}. Nothing was changed.')
+    out = {}
+    for cid, text in said.items():
+        words = ' '.join(text.split())
+        if cid not in cards:
+            die(f'the replies name card "{one_line(cid)}", which send {one_line(sid)} doesn\'t hold. Nothing was changed.')
+        if len(words) > REPLY_MAX:
+            die(f'the reply for card "{one_line(cid)}" is {len(words)} characters; at most {REPLY_MAX}. Nothing was changed.')
+        if index_safe(words) != words:
+            die(f'the reply for card "{one_line(cid)}" holds something that looks like a key or a home folder. Nothing was changed.')
+        out[cid] = words
+    return out
 
 
 def unpublished_action(card, e, shown):
@@ -3518,7 +3555,8 @@ def archived_entry(e):
     r = e.get('reply')
     if isinstance(r, dict) and r.get('status') in ('replied', 'resolved'):
         x['reply'] = {'status': r['status'], 'part': r['part'] if isint(r.get('part')) else None,
-                      'rev': r['rev'] if isint(r.get('rev')) else 0, 'hash': r['hash'] if isinstance(r.get('hash'), str) else ''}
+                      'rev': r['rev'] if isint(r.get('rev')) else 0, 'hash': r['hash'] if isinstance(r.get('hash'), str) else '',
+                      **({'text': r['text']} if isinstance(r.get('text'), str) and r['text'] else {})}
     r = e.get('ran')
     if isinstance(r, dict) and isinstance(r.get('ok'), bool) and isint(r.get('at')) and isint(r.get('rev')) and isinstance(r.get('hash'), str):
         x['ran'] = {'ok': r['ok'], 'at': r['at'], 'rev': r['rev'], 'hash': r['hash'],
@@ -4381,7 +4419,9 @@ def cmd_answered(a):
 
     # Settling: one send, named by --send, --thread or both (then both must match), and only the answers this copy of
     # the records confirms in it (an older copy settles only what it held).
-    newly, reopened, not_marked, named = [], [], [], None
+    newly, reopened, not_marked, wordless, named = [], [], [], [], None
+    if a.replies and a.status not in ('replied', 'resolved'):
+        die('--replies goes with --status replied (or resolved), for the send you replied to. Nothing was changed.')
     if a.status:
         threads_of = lambda s: set(s.get('threads') or []) | ({s['thread']} if s.get('thread') else set())
         if a.send or a.thread:
@@ -4418,12 +4458,18 @@ def cmd_answered(a):
         if a.status != 'open' and named['source'] != 'chat' and named['id'] not in in_copy:
             die(f"send {one_line(named['id'])} isn't in this copy of the records, so what it holds can't be checked: save the db_query "
                 'result for collection "answers" again, as it came, and run this again. Nothing was changed.')
+        said = read_replies(a.replies, named['cards'], named['id']) if a.replies else {}
         was_settled = {cid: settled_of(hs) for cid, hs in heads.items()}
         for cid, e in named['cards'].items():
             if a.status == 'open':
                 e.pop('reply', None)
             elif named['source'] == 'chat' or cid in in_copy[named['id']]:
-                e['reply'] = {'status': a.status, 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash']}
+                # A reply's words stay when the same answer is marked again without them (resolved, after replied).
+                kept = (e.get('reply') or {}).get('text') if (e.get('reply') or {}).get('hash') == e['hash'] else None
+                words = said.get(cid) or kept
+                e['reply'] = {'status': a.status, 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash'], **({'text': words} if words else {})}
+                if not words and e['kind'] not in ('later', 'withdrawn'):
+                    wordless.append(cid)
             else:
                 not_marked.append(cid)
         now_settled = {cid: settled_of(hs) for cid, hs in heads.items()}
@@ -4553,6 +4599,9 @@ def cmd_answered(a):
               f'{one_line(named["id"])}, so they still wait for your reply; run this again with a copy that does.')
     if newly:
         print(f'{cfg["agent"]} replied, on the page, once you sync: {", ".join(newly)}. Run: supersteward.py sync {a.dir}, then db_write "progress/now".')
+    if wordless:
+        print(f'The page has no words of yours for {", ".join(in_order(wordless))}: it says only where your reply is. Run this again '
+              'with --replies <file>, {"<card id>": "what you replied, in a sentence or two"}, so the reviewer reads it on the card.')
     if reopened:
         print(f'Open again on the page once you sync: {", ".join(reopened)}. Run: supersteward.py sync {a.dir}, then db_write "progress/now".')
     if a.status in ('replied', 'resolved') and not newly:
@@ -6550,6 +6599,7 @@ def main(argv=None):
     s.add_argument('--status', choices=('open', 'replied', 'resolved'),
                    help='replied or resolved: you replied to (or resolved) the send named by --send or --thread, so the answers it '
                         'holds show as Claude replied on the page after the next sync (never Decide later); open: take that mark back')
+    s.add_argument('--replies', help='with --status replied: a JSON file {"<card id>": "what you replied"}, shown on each card')
     s.add_argument('--note', default='', help='anything still open, in a few words')
     s.add_argument('--no-cost', action='store_true', help='leave costs.json alone')
     s.set_defaults(fn=cmd_answered)
