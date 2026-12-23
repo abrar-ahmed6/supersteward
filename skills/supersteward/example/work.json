@@ -170,6 +170,10 @@
    "evidence": {
     "state": "inferred",
     "how": "Contrast worked out from the colour values; not seen on a phone"
+   },
+   "show": {
+    "before": "media/header-blue.png",
+    "after": "media/header-violet.png"
    }
   },
   {
