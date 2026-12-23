@@ -22,6 +22,7 @@
 - **A task moves calmly when it changes**: its new state shows where it stands, then it glides to its place while the others make room. Your place, focus, open Details and selected text stay.
 - **A figure that a live update changes turns over to its new value**, only the digits that changed; nothing turns on load, off screen or with Reduce Motion.
 - On a phone, the third of three stills sits centred under the first two again.
+- Two quick taps on a zoomed picture show it whole again on a phone; they only ever zoomed in.
 - The focus ring around a card has the page's corner, and the clock that moves the times on is guarded like every other redraw.
 
 ## 0.10.1 (23 Dec 2026)

@@ -4343,7 +4343,7 @@
       if (at && marksOn(cur.c.key, cur.opt).length >= MARK_STROKES) say('This picture has all the marks it takes (' + MARK_STROKES + '). Undo mark to draw another.');
       else if (at) { pen = { id: ev.pointerId, x: at }; renderMarks(); }
     }
-    else if (z.s > 1.01) { drag = { x: ev.clientX - z.x, y: ev.clientY - z.y }; stage.classList.add('dragging'); }
+    else if (z.s > 1.01) { drag = { x: ev.clientX - z.x, y: ev.clientY - z.y, from: { x: ev.clientX, y: ev.clientY, t: performance.now() } }; stage.classList.add('dragging'); }
     else swipe = { x: ev.clientX, y: ev.clientY, t: performance.now() };
   });
   stage.addEventListener('pointermove', ev => {
@@ -4368,6 +4368,8 @@
       if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5 && dt < 600) step(dx < 0 ? 1 : -1);
       else if (ev.pointerType === 'touch' && Math.hypot(dx, dy) < 10 && dt < 250) tapped(ev);
     }
+    // Zoomed in, a finger that didn't move was a tap, not a drag: two of them show the whole picture again.
+    if (drag?.from && !ptrs.size && ev.type === 'pointerup' && ev.pointerType === 'touch' && Math.hypot(ev.clientX - drag.from.x, ev.clientY - drag.from.y) < 10 && performance.now() - drag.from.t < 250) tapped(ev);
     if (slide && slide.id === ev.pointerId) {
       if (!slide.on && ev.type === 'pointerup' && Math.hypot(ev.clientX - slide.x, ev.clientY - slide.y) < 10) { cutAt(mediaEl, ev.clientX); if (ev.pointerType === 'touch') tapped(ev); }
       slide = null;

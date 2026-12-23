@@ -6539,6 +6539,16 @@ async function check() {
   });
   // Two fingers zoom about the point between them and carry the picture as they move: the spot under the fingers stays
   // under them. Lifting one, the other carries on moving the zoomed picture. Zoom stays within five times.
+  await dbFlow('x-double-tap', FRESH_SEED, async ({ open, at }) => {
+    if (!imgPair) return skipped.add('a picture to double tap');
+    const [ic, io] = imgPair, P = await open(); await openCard(P, ic); await P.click(`${tileSel(ic, io)} [data-act="open"]`);
+    await P.waitForFunction(() => { const i = document.querySelector('#viewer .frame img'); return !!i && i.complete && i.naturalWidth > 0; }, null, { timeout: 4000 }).catch(() => {}); await P.waitForTimeout(400);
+    const look = () => P.evaluate(() => { const r = document.querySelector('#viewer .frame img').getBoundingClientRect(), s = document.querySelector('#viewer .lb-stage').getBoundingClientRect(); return { w: Math.round(r.width), l: Math.round(r.left), x: s.left + s.width / 2, y: s.top + s.height / 2 }; });
+    const twice = async () => { const { x, y } = await look(); await P.touchscreen.tap(x, y); await P.waitForTimeout(60); await P.touchscreen.tap(x, y); await P.waitForTimeout(500); return look(); };
+    const a = await look(), b = await twice(); await P.waitForTimeout(400); await P.touchscreen.tap(b.x, b.y); await P.waitForTimeout(500); const one = await look(), c = await twice(), d = await twice();
+    expect(b.w > a.w * 2 && one.w === b.w, at('two quick taps zoom a picture in, and one tap leaves it as it is (' + JSON.stringify([a.w, b.w, one.w]) + ')'));
+    expect(c.w === a.w && c.l === a.l && d.w === b.w, at('two more show it whole again, and two more zoom in again (' + JSON.stringify([a, c, d.w]) + ')'));
+  });
   await dbFlow('x-pinch', FRESH_SEED, async ({ open, at }) => {
     if (!imgPair) return skipped.add('a picture to pinch');
     if (!AX) return chromiumOnly.add('x-pinch (two-finger touch)');
