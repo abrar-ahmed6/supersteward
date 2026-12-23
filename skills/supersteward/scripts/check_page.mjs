@@ -1049,7 +1049,7 @@ async function check() {
       await B.waitForTimeout(1600);
       await back();
       const posted = (await log(B)).sent.pop() || '', r2 = await rec(), barB = await barText(B), barA = await barText(p);
-      expect(posted && !posted.includes('A: slower please') && once(r2.note, 'A: slower please') && /^1 (updated answer|note) ready\./.test(barB) && /^1 (updated answer|note) ready\./.test(barA),
+      expect(posted && !posted.includes('A: slower please') && once(r2.note, 'A: slower please') && [barA, barB].every(b => b.startsWith('1 ' + (c.mode === 'none' ? 'note' : 'updated answer') + ' ready.')),
         at('an edit from another tab that lands while Send is posting stays ready to send, in both tabs (' + JSON.stringify([barB, barA]) + ')'));
       // 3. A6: leaving right after typing writes nothing without reading first (here no read would ever come back), so a
       // newer save from elsewhere is never written over; the words are kept on this device, and the next visit here
@@ -1610,7 +1610,7 @@ async function check() {
         await p.waitForTimeout(1200);
         await p.evaluate(() => { window.__slowSend = false; });
         const L3 = await log(p), sent3 = L3.sent[L3.sent.length - 1] || '';
-        expect(sent3.includes('First thought') && !sent3.includes('second one') && /1 (updated answer|answer|note)/.test(await barText(p)) && !(await sendOff(p)),
+        expect(sent3.includes('First thought') && !sent3.includes('second one') && new RegExp('(^|\\D)1 ' + (tc.mode === 'none' ? 'note' : 'updated answer') + '(?!s)').test(await barText(p)) && !(await sendOff(p)),
           at('words typed while sending stay waiting for the next Send'));
         // S4: a send cut short says so in the bar, beside Send the rest, until the rest goes; never a toast alone, and
         // nothing says sent while a part remains.
@@ -12144,6 +12144,58 @@ async function check() {
     const seen = []; for (let i = 0; i < qs.length; i++) { await P.locator('#send').click(); await P.waitForTimeout(1100); seen.push(await top()); }
     const want = [...qs.slice(1), qs[1]].map(c => c.key);
     expect(JSON.stringify(seen) === JSON.stringify(want), at('Next question leads through every one that is left, round to the first (' + JSON.stringify(seen) + ')'));
+  });
+  // What an independent review of the saving found (24 Dec): each was seen to lose or bring back words before its fix.
+  // A copy this device kept of a save the db took is never news again: what stands there came after it, also when the
+  // reply was lost.
+  await dbFlow('y19t-kept', FRESH_SEED, async ({ open, tab, doc, db, at }) => {
+    const nc = noneCard || cards[0], one = cards.find(c => c.mode === 'one' && pickable(c) && !c.approval && optsOf(c).length >= 2), note = async (P, t) => { await openCard(P, nc); await P.fill(noteTa(nc), t); };
+    const parts = [['a note corrected on another device', nc, P => note(P, 'Slower words'), P => note(P, 'Slower words, corrected')], ['a note taken back there', nc, P => note(P, 'Slower words'), P => note(P, '')],
+      ['a note taken back there, its save’s reply lost here', nc, async P => { await P.evaluate(() => { window.__landFail = true; }); await note(P, 'Slower words'); }, P => note(P, '')],
+      ...(one ? [['another option picked there', one, P => pickIn(P, one, optsOf(one)[0]), P => pickIn(P, one, optsOf(one)[1])], ['a pick taken back there', one, P => pickIn(P, one, optsOf(one)[0]), P => pickIn(P, one, optsOf(one)[0])]] : [])];
+    for (const [what, c, here, there] of parts) {
+      db().colls.get('answers')?.clear(); db().ver++;
+      const A = await open(); await openCard(A, c); await here(A); await A.waitForTimeout(1100); const first = doc('answers', c.key); await A.close({ runBeforeUnload: true });
+      const B = await open(); await openCard(B, c); await there(B); await B.waitForTimeout(3000); const b = doc('answers', c.key);
+      const Q = await tab(A); await Q.waitForTimeout(3200); const q = doc('answers', c.key), two = await Q.locator(`${sel(c)} .conflict`).isVisible().catch(() => false), f = d => d && JSON.stringify([d.picks, d.note, !!d.conflict]);
+      expect(!!first && f(first) !== f(b) && f(q) === f(b) && !two, at(what + ' stands when the first device opens the page again (' + [f(first), f(b), f(q), two].join(' → ') + ')'));
+      await B.context().close(); await Q.context().close();
+    }
+  });
+  // Two tabs that close at the same moment, each with words that never saved: both are kept, on the card, to choose from.
+  await dbFlow('y19t-two-close', FRESH_SEED, async ({ open, tab, doc, at }) => {
+    const c = noneCard || cards[0], note = async (P, t) => { await openCard(P, c); await P.fill(noteTa(c), t); };
+    const K = await open(); await note(K, 'Start words'); await K.waitForTimeout(4500); const A = await tab(K), B = await tab(K);
+    for (const P of [A, B]) await P.evaluate(() => { window.__failWrites = true; });
+    await note(A, 'FROM TAB A'); await A.waitForTimeout(1200); await note(B, 'FROM TAB B'); await B.waitForTimeout(1200);
+    await Promise.all([A.close({ runBeforeUnload: true }), B.close({ runBeforeUnload: true })]); await K.waitForTimeout(1500);
+    const onDevice = P => P.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('supersteward.pending.')).map(k => localStorage.getItem(k)).join('')), kept = await onDevice(K);
+    const C = await tab(K); await C.waitForTimeout(3500); const d = JSON.stringify(doc('answers', c.key) || {}); await openCard(C, c); const shown = (await C.locator(sel(c)).textContent()) + await C.inputValue(noteTa(c)).catch(() => '');
+    const both = t => t.includes('FROM TAB A') && t.includes('FROM TAB B');
+    expect(both(kept) && both(d) && both(shown), at('this device keeps both, and the next visit saves and shows both (' + JSON.stringify([both(kept), both(d), both(shown)]) + ')'));
+    await C.waitForTimeout(2500); const left = await onDevice(C); expect(!left.includes('FROM TAB'), at('once saved, neither is kept on the device any more (' + left.length + ' characters left)'));
+  });
+  // A saved answer something else changed with no count of its saves (a tool, a page from before the first release) is
+  // news: an open page shows it, a new visit too, and neither writes over it.
+  await dbFlow('y19t-uncounted', FRESH_SEED, async ({ open, doc, put, at }) => {
+    const c = noneCard || cards[0], A = await open(); await openCard(A, c); await A.fill(noteTa(c), 'A1 words'); await A.waitForTimeout(4500);
+    const tool = t => { const { writes, by, ...d } = doc('answers', c.key), x = { ...d, note: t, rev: d.rev + 1 }; put('answers', c.key, { ...x, hash: answerHashN(x) }); };
+    const see = async P => { await P.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' }); document.dispatchEvent(new Event('visibilitychange')); }); await P.waitForTimeout(2500); };
+    tool('TOOL words'); await see(A); const a = await A.inputValue(noteTa(c)), d1 = doc('answers', c.key);
+    expect(a === 'TOOL words' && d1.note === 'TOOL words' && !d1.conflict, at('an open page shows it and leaves it (' + JSON.stringify([a, d1.note]) + ')'));
+    await A.waitForTimeout(3000); await A.close(); tool('TOOL words, again'); const B = await open(); await B.waitForTimeout(3000); await openCard(B, c); const b = await B.inputValue(noteTa(c)), d2 = doc('answers', c.key);
+    expect(b === 'TOOL words, again' && d2.note === 'TOOL words, again' && !d2.conflict, at('so does the next visit (' + JSON.stringify([b, d2.note]) + ')'));
+  });
+  // Next question on a window so tall that the last card can't reach the top, and from a card that is already answered.
+  await dbFlow('y19t-next', FRESH_SEED, async ({ open, db, at }) => {
+    const qs = cards.filter(pickable), next = async P => { await P.locator('#send').click(); await P.waitForTimeout(1200); return P.evaluate(() => document.activeElement?.closest?.('.dec')?.id.slice(5) || ''); };
+    const P = await open('', { width: 1440, height: 1800 }); await openCard(P, qs[0]); await pickIn(P, qs[0], firstOf(qs[0])); await P.waitForTimeout(1300); await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1900);
+    const seen = []; for (let i = 0; i < qs.length; i++) seen.push(await next(P)); const want = [...qs.slice(1), qs[1]].map(c => c.key);
+    expect(JSON.stringify(seen) === JSON.stringify(want), at('on a tall window it leads through every one, round to the first (' + JSON.stringify(seen) + ')'));
+    await P.context().close(); const mid = qs[Math.min(2, qs.length - 2)], below = qs[qs.indexOf(mid) + 1];
+    db().colls.get('answers')?.clear(); db().ver++; const Q = await open(); await openCard(Q, mid); await pickIn(Q, mid, firstOf(mid)); await Q.waitForTimeout(1300); await Q.locator(SEND).click({ timeout: 3000 }); await Q.waitForTimeout(1900);
+    await Q.evaluate(k => document.getElementById('item-' + k).scrollIntoView({ block: 'start' }), mid.key); await Q.waitForTimeout(400); const to = await next(Q);
+    expect(to === below.key, at('from a card already answered it goes to the next one below (' + JSON.stringify([mid.key, to, below.key]) + ')'));
   });
   await dbFlow('y19s-before', FRESH_SEED, async ({ open, put, at }) => {
     const c = cards.find(x => pickable(x) && x.work && (PROGRESS.work || []).some(w => w.id === x.work && w.note && w.status !== 'done')); if (!c) return skipped.add('a card whose task has a note');

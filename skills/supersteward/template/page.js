@@ -362,7 +362,7 @@
       if (was !== null) x.setItem(k, was);
       return was;
     };
-    return { ok: !!s, get: k => safe(x => read(x, k)), set: (k, v) => safe(x => x.setItem(k, v)), drop: k => safe(x => { x.removeItem(k); if (k.startsWith(KEY)) x.removeItem(LEGACY + k.slice(KEY.length)); }) };
+    return { ok: !!s, keys: p => safe(x => Object.keys(x).filter(k => k.startsWith(p))) || [], get: k => safe(x => read(x, k)), set: (k, v) => safe(x => x.setItem(k, v)), drop: k => safe(x => { x.removeItem(k); if (k.startsWith(KEY)) x.removeItem(LEGACY + k.slice(KEY.length)); }) };
   })();
   // ---------- Light and Dark ----------
   // The page follows claude.ai (or the device) until the reviewer picks the other look with the switch; picking the look it
@@ -2015,7 +2015,10 @@
   // hasn't seen (a stale copy of the record, from a read that lags, or from a write that landed late). A lower rev that holds a save this visit hasn't seen is news: a save made elsewhere
   // from an older copy.
   const fresher = (t, b) => Object.entries(t.writes || {}).some(([id, n]) => n > (own(b.writes || {}, id) || 0));
-  const stale = (key, theirs) => has(known, key) && !fresher(theirs, base[key]) && ((theirs.rev || 0) < (base[key].rev || 0) || !holds(theirs, base[key]));
+  // A record that counts no saves at all where this one did, at a later rev: something else wrote it (a tool, a page from
+  // before saves were counted). It is news, joined from what was here, and never written over.
+  const uncounted = (t, b) => !Object.keys(t.writes || {}).length && Object.keys(b.writes || {}).length > 0 && (t.rev || 0) > (b.rev || 0);
+  const stale = (key, theirs) => has(known, key) && !uncounted(theirs, base[key]) && !fresher(theirs, base[key]) && ((theirs.rev || 0) < (base[key].rev || 0) || !holds(theirs, base[key]));
   // A save this visit made or read isn't in the record as read: one made elsewhere at the same moment replaced it.
   const replaced = (key, theirs) => (own(wrote, key) || 0) > (own(theirs.writes || {}, ME) || 0) || (has(base, key) && !holds(theirs, base[key]));
   // Record t holds record r: every save r holds, t holds too (or a later save of the same visit, which carries it).
@@ -2028,10 +2031,10 @@
   // what this visit last read or wrote.
   // Every save the record holds is one this answer was made after: this person's own earlier words, not another's, so
   // there is nothing to join (a save that landed though its reply was lost, or while the page was closed).
-  const cameFrom = (key, t, b, a = own(after, key) || {}) => { const w = Object.entries(t.writes || {}), had = (b && b.writes) || {}, uncounted = !!b && (t.rev || 0) > (b.rev || 0) && w.every(([id, n]) => n <= (own(had, id) || 0));
-    return !t[FOREIGN] && !uncounted && w.length > 0 && w.every(([id, n]) => n <= Math.max(own(a, id) || 0, own(had, id) || 0)); };
+  const cameFrom = (key, t, b, a = own(after, key) || {}) => { const w = Object.entries(t.writes || {}), had = (b && b.writes) || {}, unsaid = !!b && (t.rev || 0) > (b.rev || 0) && w.every(([id, n]) => n <= (own(had, id) || 0));
+    return !t[FOREIGN] && !unsaid && w.length > 0 && w.every(([id, n]) => n <= Math.max(own(a, id) || 0, own(had, id) || 0)); };
   const joinRead = (key, read) => {
-    const older = stale(key, read), theirs = older ? base[key] : read, lost = !older && replaced(key, theirs);
+    const older = stale(key, read), theirs = older ? base[key] : read, lost = !older && !(has(known, key) && uncounted(theirs, base[key])) && replaced(key, theirs);
     const was = lost ? [...(own(saw, key) || [])].reverse().find(x => holds(theirs, x)) || blank() : has(known, key) ? base[key] : blank();
     const r = merge3(key, !lost && cameFrom(key, theirs, has(base, key) ? base[key] : null) ? theirs : was, get(key), theirs);
     if (lost) wrote[key] = own(theirs.writes || {}, ME) || 0;       // its words are in the joined answer now, which saves next
@@ -2056,7 +2059,7 @@
   const WORDS = ROUND.id + '--words.', wordsId = (cid, by, n) => WORDS + cid + '.' + by + '.' + n, worded = key => itemsById.get(key).options.some(o => editable(itemsById.get(key), o));
   const hasVersions = s => [s, ...groupsOf(s.conflict)].some(x => Object.keys(x.versions || {}).length > 0) || !!(s.conflict && s.conflict.words);
   const wordy = new Set(), wordsAt = dict(), wordsKept = dict();       // cards with such a record; what the newest hold, as last read; this visit's last
-  const latest = dict(), kept = dict();                // per card: the last save begun, and this visit's last edit record the db took
+  const latest = dict(), carried = dict(), kept = dict();      // per card: the last save begun, the answer it carries, and this visit's last edit record the db took
   // Per card, the saves (of this visit, or of one this device kept) that the answer here came after, whether or not their
   // drafts landed. Until the db's record counts them all, their edit records would bring back words the reviewer has
   // since taken back, so the answer is saved again, also when it is the one the db already holds.
@@ -2065,7 +2068,8 @@
   const put = async (key, s, from) => {
     const writes = { ...(from.writes || {}) }; for (const [id, k] of Object.entries(own(after, key) || {})) writes[id] = Math.max(k, own(writes, id) || 0);
     const n = latest[key] = ++saves, cid = itemsById.get(key).id, body = { ...bodyOf(key, s), by: ME, writes: { ...writes, [ME]: n } };
-    cameAfter(key, ME, n);
+    cameAfter(key, ME, n); carried[key] = bodySig(s);
+    if (has(readStash(MINE), key + '|' + ME)) stash(offline());      // the page may be closing: its copy says which save this is
     const edit = { kind: 'edit', v: 3, round: ROUND.id, card: cid, by: ME, n, writes: body.writes, state: bodyOf(key, s), base: bodyOf(key, from) };
     if (worded(key) && (hasVersions(s) || hasVersions(from))) wordy.add(key);          // before it is written: that write may land late
     const words = wordy.has(key);
@@ -2102,7 +2106,9 @@
     for (const e of edits || []) {
       if ((own(cur.writes, e.by) || 0) >= e.n) continue;
       const writes = dict(); for (const w of [cur.writes, e.state.writes]) for (const [id, n] of Object.entries(w)) writes[id] = Math.max(n, writes[id] || 0);
-      cur = { ...(holds(e.state, cur) ? { ...unshown(e.state, cur), versioned: cur.versioned } : merge3(key, e.base, cur, e.state).state), writes };
+      // One that counts none was made after this edit (a later rev: it stands), or beside it (from the same record: joined).
+      if (uncounted(cur, e.state)) { cur = { ...cur, writes }; continue; }
+      cur = { ...(holds(e.state, cur) && !(uncounted(cur, { ...e.base, writes: e.state.writes })) ? { ...unshown(e.state, cur), versioned: cur.versioned } : merge3(key, e.base, cur, e.state).state), writes };
     }
     return cur;
   };
@@ -2252,63 +2258,68 @@
   // reading the card first, so a tab that closes can never write an old copy over a newer save from elsewhere (A6). The
   // changes not yet confirmed are kept on this device and each is saved the usual way; whatever the page has no time to
   // save is joined in and saved on its next visit here.
-  const STASH = 'supersteward.pending.' + hash(TITLE) + '.' + ROUND.id;
+  // Each visit keeps its own under a name of its own, so two tabs that close at the same moment never write over each
+  // other. Earlier pages kept every visit's under the first name: that one is read too.
+  const STASH = 'supersteward.pending.' + hash(TITLE) + '.' + ROUND.id, MINE = STASH + '|' + ME, stashes = () => [STASH, ...device.keys(STASH + '|')].filter(k => k !== MINE);
   // Each change kept is held to the shape stash() writes: for one card, by one visit, an answer of this round for that
   // card (a card no longer on the page is passed over, as before), what it was joined from, and the saves it came after.
   // One that isn't is set aside on its own; the others are used.
   const keptBody = (key, b) => keptObj(b) && (b.v === 2 || b.v === 3) && b.round === ROUND.id && typeof b.card === 'string' && (!cardKeys.has(key) || b.card === itemsById.get(key).id)
     && Array.isArray(b.picks) && b.picks.every(x => typeof x === 'string') && allOf(b.notes, x => typeof x === 'string') && (b.versions === undefined || allOf(b.versions, x => typeof x === 'string')) && typeof b.note === 'string' && Number.isInteger(b.rev) && b.rev >= 0;
   const keptOk = (id, x) => keptObj(x) && typeof x.key === 'string' && typeof x.by === 'string' && !!x.by && id === x.key + '|' + x.by && keptBody(x.key, x.state)
-    && (x.base === null || x.base === undefined || keptBody(x.key, x.base)) && (x.after === undefined || allOf(x.after, n => Number.isInteger(n) && n > 0));
-  let stashHeld = dict();       // bad changes that couldn't be set aside: written back as they were, never used
-  const readStash = () => {
-    const v = toDict(keptRead(STASH, keptObj, 'unsaved')), bad = dict();
+    && (x.base === null || x.base === undefined || keptBody(x.key, x.base)) && (x.after === undefined || allOf(x.after, n => Number.isInteger(n) && n > 0)) && (x.as === undefined || (Number.isInteger(x.as) && x.as > 0));
+  const stashHeld = dict();     // by name, bad changes that couldn't be set aside: written back as they were, never used
+  const readStash = k => {
+    const v = toDict(keptRead(k, keptObj, 'unsaved')), bad = dict();
     for (const [id, x] of Object.entries(v)) if (!keptOk(id, x)) { bad[id] = x; delete v[id]; }
-    stashHeld = dict();
-    if (Object.keys(bad).length) { if (setAside(STASH.slice(13), 'unsaved', bad)) writeStash(v); else stashHeld = bad; }
+    delete stashHeld[k];
+    if (Object.keys(bad).length) { if (setAside(k.slice(13), 'unsaved', bad)) writeStash(k, v); else stashHeld[k] = bad; }
     return v;
   };
   // True when the write went through, false when the device refused it, null when there was nothing to write.
-  const writeStash = v => { const all = { ...stashHeld, ...v }; if (Object.keys(all).length) return device.set(STASH, JSON.stringify(all)) !== null; if (device.get(STASH)) device.drop(STASH); return null; };
+  const writeStash = (k, v) => { const all = { ...(own(stashHeld, k) || {}), ...v }; if (Object.keys(all).length) return device.set(k, JSON.stringify(all)) !== null; if (device.get(k)) device.drop(k); return null; };
   // `all`, with no network: the answers the db holds are written too, each with that copy as its base, so joining them
   // later changes nothing that is newer.
   const holdsAnswer = s => !!(s.picks.length || s.verdict || s.note.trim() || Object.keys(s.notes).length || Object.keys(s.versions).length);
   const stash = all => {
-    const v = readStash();
-    for (const [id, x] of Object.entries(v)) if (!x || x.by === ME) delete v[id];
+    const v = dict();
     for (const key of cardKeys) {
       const open = pending(key) && (timers[key] || writing[key] || retry[key] || unsaved.has(key) || (get(key).rev || 0) > (has(base, key) ? base[key].rev || 0 : 0));
       if (!open && !unchecked.has(key) && counts(key, has(base, key) ? base[key].writes : null) && !(all && has(base, key) && holdsAnswer(get(key)))) continue;
       const from = !pending(key) && unchecked.has(key) && priorOf[key] ? priorOf[key] : has(base, key) ? base[key] : null;
-      v[key + '|' + ME] = { key, by: ME, state: bodyOf(key, get(key)), base: from ? bodyOf(key, from) : null, after: { ...((from && from.writes) || {}), ...(own(after, key) || {}) } };      // the saves it was joined from, and its own since
+      v[key + '|' + ME] = { key, by: ME, state: bodyOf(key, get(key)), base: from ? bodyOf(key, from) : null, after: { ...((from && from.writes) || {}), ...(own(after, key) || {}) },      // the saves it was joined from, and its own since
+        ...(has(latest, key) && carried[key] === bodySig(get(key)) ? { as: latest[key] } : {}) };      // the save that carries exactly this, once one was begun
     }
-    return writeStash(v);
+    return writeStash(MINE, v);
   };
   // "Kept on this device" only of answers this device took: with nothing to write, nothing is claimed.
   const keepOffline = () => { onDevice = stash(true) === true; };
   // What this device kept came after the saves it names: their edit records are not joined over it. They count as taken
   // in only once its words are joined here (unstash): until then no save of this visit may say it holds them.
   const keptAfter = dict(), savesOf = x => (x && x.after && typeof x.after === 'object' ? Object.entries(x.after).filter(([, n]) => Number.isInteger(n) && n > 0) : []);
-  for (const x of Object.values(readStash())) if (x && cardKeys.has(x.key)) for (const [id, n] of savesOf(x)) { const a = (keptAfter[x.key] ||= dict()); a[id] = Math.max(n, a[id] || 0); }
-  const dropStash = key => { const v = readStash(), id = key + '|' + ME; if (!has(v, id)) return; delete v[id]; writeStash(v); };
+  for (const x of stashes().flatMap(k => Object.values(readStash(k)))) if (x && cardKeys.has(x.key)) for (const [id, n] of savesOf(x)) { const a = (keptAfter[x.key] ||= dict()); a[id] = Math.max(n, a[id] || 0); }
+  const dropStash = key => { const v = readStash(MINE), id = key + '|' + ME; if (!has(v, id)) return; delete v[id]; writeStash(MINE, v); };
   const saveNow = () => { stash(offline()); for (const key of cardKeys) if (timers[key]) { clearTimeout(timers[key]); timers[key] = 0; flush(key); } };
   // On the next visit here, what didn't save is joined with what the db holds now, from the copy it was made from, and
   // kept as this visit's own until it saves.
   const unstash = () => {
-    const v = readStash(); let took = false;
-    for (const [id, x] of Object.entries(v)) {
-      if (x && x.by === ME) continue;
-      delete v[id]; took = true;
+    const from = stashes().map(k => [k, Object.values(readStash(k))]).filter(([, xs]) => xs.length);
+    for (const x of from.flatMap(([, xs]) => xs)) {
       const key = x && typeof x.key === 'string' ? x.key : '';
       if (!cardKeys.has(key) || !x.state || typeof x.state !== 'object') continue;
       const mine = docState(x.state), was = x.base ? docState(x.base) : blank(), theirs = get(key);
       for (const [by, n] of savesOf(x)) cameAfter(key, by, n);
+      // The db took the save that carries it: what stands there came after it (kept as it was, corrected or taken back,
+      // here or elsewhere), so it is no news.
+      if (x.as && has(base, key) && (own(base[key].writes || {}, x.by) || 0) >= x.as) { if (!counts(key, base[key].writes)) flush(key); continue; }
       // What it was written after is what that visit knew (x.after), never what this visit has saved since.
       const r = merge3(key, has(base, key) && bodySig(theirs) === bodySig(base[key]) && cameFrom(key, base[key], x.base ? docState(x.base) : null, Object.fromEntries(savesOf(x))) ? theirs : was, mine, theirs);
       if (bodySig(r.state) === bodySig(theirs)) { if (!counts(key, has(base, key) ? base[key].writes : null)) flush(key); continue; }
       state[key] = r.state; showCard(key); flush(key);
     }
-    if (took) { writeStash(v); stash(); }
+    if (!from.length) return;
+    const ok = stash(); for (const [k] of from) writeStash(k, {});      // its own copy first, so nothing is ever on no device
+    if (ok === false) stash();                                          // no room beside the old ones: now there is
   };
   // The sends' records of this round, as read (see "send to Claude"); then every saved answer, each joined with this
   // visit's (a card being written, or read more recently on its own, keeps what it has). Returns the cards that changed
@@ -6614,11 +6625,15 @@
   // the first not looked at yet; those left for later come last.
   const leftFor = () => DATA.cards.filter(c => c.mode !== 'none' && !answered(c));
   const nextFor = () => { const xs = leftFor(); return xs.find(c => !deferred(c)) || xs[0] || null; };
-  // The button goes on from the question being read, round to the first again, so pressing it leads through them all.
+  // The button goes on from the card being read, round to the first again, so pressing it leads through them all. That
+  // card is the last one to have reached the top; at the page's end, where the last few can't, the one it last led to.
+  let ledTo = '';
   const nextOn = () => {
-    const xs = leftFor(), q = [...xs.filter(c => !deferred(c)), ...xs.filter(deferred)], y = (parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0) + 60;
-    const at = views.review.hidden ? -1 : q.findIndex(c => { const r = document.getElementById('item-' + c.key)?.getBoundingClientRect(); return r && r.top <= y && r.bottom > y; });
-    return q[(at + 1) % q.length] || null;
+    const xs = leftFor(), now = xs.filter(c => !deferred(c)), q = [...now, ...xs.filter(deferred)], y = (parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0) + 60;
+    const box = c => document.getElementById('item-' + c.key)?.getBoundingClientRect(), led = DATA.cards.findIndex(c => c.key === ledTo), r = led >= 0 && box(DATA.cards[led]);
+    const at = views.review.hidden ? -1 : r && r.top < innerHeight && r.bottom > y && scrollY + innerHeight >= document.documentElement.scrollHeight - 2 ? led : DATA.cards.findLastIndex(c => { const b = box(c); return b && b.top <= y; });
+    const i = at < 0 ? -1 : q.indexOf(DATA.cards[at]), to = i >= 0 ? q[(i + 1) % q.length] : (at >= 0 && now.find(c => DATA.cards.indexOf(c) > at)) || q[0] || null;
+    ledTo = to ? to.key : ''; return to;
   };
   // A task that waits on the reviewer with no question to count it by is said in words, and counts in the browser's tab;
   // one that is stuck with none is said too, so the page never says nothing needs them while it can't go on.
