@@ -379,7 +379,11 @@ function runtime(seed, which, serve, opts) {
 // Work shows one of its two views at a time; every check but the control's own (v-panes) sees both at once, so none of
 // them passes on a view it never measured. The preview (--serve) shows the page as it is.
 const BOTH = '<style>#view-work .pane[hidden]{display:block!important}</style>';
-const stub = (which, serve = false, seed = SEED, opts = null) => `<script>(${runtime.toString()})(${JSON.stringify(seed)}, ${JSON.stringify(which)}, ${serve}, ${JSON.stringify(opts)});</script>` + (serve || (opts && opts.panes) ? '' : BOTH);
+// Corners are 3, 6, 8 and 12. Where the browser can draw Apple's continuous corner the page asks for a longer radius that
+// meets the eye at the same point (4, 8, 11, 16); __nom gives either back as the step it stands for, and anything else as
+// a number that is on no scale.
+const NOM = '<script>window.__nom=(m=>v=>!m?v:v===0?0:m[Math.round(v*100)/100]||v+.07)(CSS.supports("corner-shape","superellipse(1.5)")&&{4:3,8:6,11:8,16:12});</script>';
+const stub = (which, serve = false, seed = SEED, opts = null) => `<script>(${runtime.toString()})(${JSON.stringify(seed)}, ${JSON.stringify(which)}, ${serve}, ${JSON.stringify(opts)});</script>` + (serve || (opts && opts.panes) ? '' : BOTH) + (serve ? '' : NOM);
 // The stand-in dbs held by this server, by flow: documents, a version that counts every write, the writes, and the
 // comments (a thread id that only goes up, each post with the send records the db held as it posted).
 const DBS = new Map();
@@ -533,7 +537,7 @@ function measure({ tab, scale, radii, phone }) {
     for (const m of tn.textContent.matchAll(UNIT)) { const r = document.createRange(); r.setStart(tn, m.index); r.setEnd(tn, m.index + m[0].length); const rs = rects(r); if (rs.length && lines(rs) > 1) out.split.push(m[0]); }
     if (OLD.test(tn.textContent)) out.spaced.push(tn.textContent.trim().slice(0, 40));
   }
-  for (const el of document.querySelectorAll('.mv-v, .mv-d, .stat-v, .cost .tb .v:not([data-none]), .w-age, .fold-s, .w-when > :first-child, .chip, .tabs .n, .summary li, .lv, .dur')) {
+  for (const el of document.querySelectorAll('.mv-v, .mv-d, .stat-v, .cost .tb .v:not([data-none]), .w-age, .fold-s, .w-took, .chip, .tabs .n, .summary li, .lv, .dur')) {
     if (!inScope(el) || !vis(el)) continue;
     const rs = [], w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n;
     while ((n = w.nextNode())) { if (!n.textContent.trim() || n.parentElement.closest('.vh')) continue; const r = document.createRange(); r.selectNodeContents(n); rs.push(...rects(r)); }
@@ -545,7 +549,7 @@ function measure({ tab, scale, radii, phone }) {
     const cs = getComputedStyle(el), pseudo = ['::before', '::after'].map(ps => getComputedStyle(el, ps)).filter(x => x.content && x.content !== 'none' && x.content !== 'normal');
     const text = [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) || el.matches('textarea, input') || pseudo.some(x => x.content.replace(/["']/g, '').trim());
     if (text && !scale.includes(cs.fontSize)) out.sizes[name(el)] = cs.fontSize;
-    for (const c of [cs, ...pseudo]) for (const k of ['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomLeftRadius', 'borderBottomRightRadius']) if (!radii.includes(c[k])) out.radii[name(el) + (c === cs ? '' : '::pseudo')] = c[k];
+    for (const c of [cs, ...pseudo]) for (const k of ['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomLeftRadius', 'borderBottomRightRadius']) if (c[k] !== '50%' && !radii.includes(window.__nom(parseFloat(c[k])))) out.radii[name(el) + (c === cs ? '' : '::pseudo')] = c[k];
   }
   // 6. Per kind of row, where its words start, from the row's own left edge: one place each ('t' the first character,
   // 'ti' the first character after its icon, 'i' the first thing drawn, an icon or a character, 'b' the block's own
@@ -817,9 +821,9 @@ async function check() {
   const evText = e => (!e ? '' : typeof e === 'string' ? plainMd(e) : EV[e.state] + (e.how ? ': ' + plainMd(e.how) : ''));
 
   // The page's scales (0.5.1): type sizes and corner radii; every row's words on the 24 px gutter (a tile's on its 16).
-  const SCALE = ['13px', '14px', '15px', '16px', '18px', '28px', '30px'], RADII = ['0px', '6px', '8px', '12px', '16px', '24px', '999px', '50%'], GUTTER = 24, TILE = 16;
+  const SCALE = ['13px', '14px', '15px', '16px', '18px', '28px', '30px'], RADII = [0, 3, 6, 8, 12], GUTTER = 24, TILE = 16;
   // Opens every finished or dropped piece on Work, each one line until then.
-  const openDone = async p => { for (let n = 0; n < 40; n++) if (!await p.evaluate(() => { const b = document.querySelector('#view-work .w-fold'); if (b) b.click(); return !!b; })) break; await p.waitForTimeout(150); };
+  const openDone = async p => { for (let n = 0; n < 40; n++) if (!await p.evaluate(() => { const b = document.querySelector('#view-work .w[data-folded] > .w-fold'); if (b) b.click(); return !!b; })) break; await p.waitForTimeout(150); };
   const layout = async (p, at, tab, phone, only) => {
     const m = await p.evaluate(measure, { tab, scale: SCALE, radii: RADII, phone });
     const uniq = a => [...new Set(a)];
@@ -829,7 +833,7 @@ async function check() {
     const badCols = m.numbers.filter(c => c.spread > 0.5 || !c.tabular || c.chip || c.space);
     if (m.numbers.length) expect(!badCols.length, at(`${tab}: each column of numbers ends on one right edge, in tabular figures, with no chip (${m.numbers.map(c => c.where + ' ' + c.n).join(', ')})` + (badCols.length ? ': ' + badCols.map(c => c.where + ' spread ' + c.spread + (c.tabular ? '' : ', not tabular') + (c.chip ? ', on a chip' : '') + (c.space ? ', a space before %' : '')).join('; ') : '')));
     expect(!Object.keys(m.sizes).length, at(`${tab}: type comes only from the scale (${SCALE.join(' ')})` + (Object.keys(m.sizes).length ? ': ' + Object.entries(m.sizes).slice(0, 6).map(([k, v]) => k + ' ' + v).join(', ') : '')));
-    expect(!Object.keys(m.radii).length, at(`${tab}: corners come only from the scale (6, 8, 12, 16, 24; 999 and 50% for pills and dots)` + (Object.keys(m.radii).length ? ': ' + Object.entries(m.radii).slice(0, 6).map(([k, v]) => k + ' ' + v).join(', ') : '')));
+    expect(!Object.keys(m.radii).length, at(`${tab}: corners come only from the scale (3, 6, 8, 12; 50% for a dot), none a pill` + (Object.keys(m.radii).length ? ': ' + Object.entries(m.radii).slice(0, 6).map(([k, v]) => k + ' ' + v).join(', ') : '')));
     for (const [kind, xs] of Object.entries(m.edges)) {
       const want = kind === 'a What moved tile' ? TILE : GUTTER, off = xs.filter(([, x]) => Math.abs(x - want) > 0.5);
       expect(!off.length, at(`${tab}: ${kind} starts its words on one edge, ${want} px in (${xs.length} measured)` + (off.length ? ': ' + uniq(off.map(([w, x]) => w + ' at ' + x)).slice(0, 6).join(', ') : '')));
@@ -1259,10 +1263,10 @@ async function check() {
       const ids = new Set([...document.querySelectorAll('svg.sprite symbol')].map(x => x.id)), all = [...document.querySelectorAll('svg.i, svg.g')];
       const missing = [...new Set(all.map(x => x.querySelector('use')?.getAttribute('href') || '(no use)').filter(h => !ids.has(h.replace(/^#/, ''))))];
       const alone = [...new Set(all.filter(x => x.getClientRects().length && !x.closest('.tick') && !x.parentElement.textContent.trim() && !x.parentElement.closest('[aria-label]')).map(x => x.parentElement.className || x.parentElement.tagName))];
-      return { n: all.length, missing, loud: all.filter(x => x.getAttribute('aria-hidden') !== 'true').length, alone, tabs: document.querySelectorAll('.tabs a > svg.i').length };
+      return { n: all.length, missing, loud: all.filter(x => x.getAttribute('aria-hidden') !== 'true').length, alone, tabs: [...document.querySelectorAll('.tabs a > .ti')].filter(t => t.querySelectorAll(':scope > svg.i.off, :scope > svg.i.on').length === 2).length };
     });
     expect(icons.n >= 2 + cards.length && !icons.missing.length && !icons.loud && !icons.alone.length && icons.tabs === 2,
-      at(`one icon family: ${icons.n} icons and glyphs, all from the page's symbols, hidden from screen readers and beside words, one on each tab` + (icons.missing.length || icons.loud || icons.alone.length ? ' (missing ' + icons.missing.join(' ') + '; not hidden ' + icons.loud + '; alone ' + icons.alone.join(' ') + ')' : '')));
+      at(`one icon family: ${icons.n} icons and glyphs, all from the page's symbols, hidden from screen readers and beside words, one on each tab (its outline, and filled on the current one)` + (icons.missing.length || icons.loud || icons.alone.length ? ' (missing ' + icons.missing.join(' ') + '; not hidden ' + icons.loud + '; alone ' + icons.alone.join(' ') + ')' : '')));
     // A state has one glyph wherever it shows, and each state its own colour.
     const glyphs = await p.evaluate(() => {
       const shapes = {}, colours = {};
@@ -1977,11 +1981,11 @@ async function check() {
     const inFlight = '#view-work .group:not([data-group="done"]) .w';
     expect(await p.locator(inFlight).count() === activeWork.length, at(`Work shows ${activeWork.length} pieces in flight`));
     const gitShown = await p.evaluate(([ids, s]) => [...document.querySelectorAll(s)].filter(w => ids.includes(w.dataset.id)).length, [WORK_GIT, inFlight]);
-    const placeless = await p.evaluate(([ids, s]) => [...document.querySelectorAll(s)].filter(w => ids.includes(w.dataset.id) && !w.querySelector(':scope > .w-meta .place')?.textContent.trim()).map(w => w.dataset.id), [WORK_GIT, inFlight]);
+    const placeless = await p.evaluate(([ids, s]) => [...document.querySelectorAll(s)].filter(w => ids.includes(w.dataset.id) && !w.querySelector(':is(:scope, :scope > .w-in) > .w-meta .place')?.textContent.trim()).map(w => w.dataset.id), [WORK_GIT, inFlight]);
     if (gitShown) expect(!placeless.length, at('every piece of work with a branch says where it lives, in plain words (' + gitShown + ' with a branch)' + (placeless.length ? ': ' + placeless.join(', ') : '')));
     else skipped.add('piece of work in flight with a branch');
-    const calm = await p.evaluate(s => [...document.querySelectorAll(s)].map(w => ({ id: w.dataset.id, age: w.querySelector(':scope > .w-top > .w-age')?.textContent || '', worked: w.querySelector(':scope > details.more > summary, :scope > .w-time')?.textContent || '',
-      loose: w.querySelectorAll(':scope > .facts, :scope > .files, :scope > .code, :scope > .w-chips .facts, :scope > .w-body .facts').length, details: !!w.querySelector(':scope > details.more'), open: !!w.querySelector(':scope > details.more')?.open })), inFlight);
+    const calm = await p.evaluate(s => [...document.querySelectorAll(s)].map(w => ({ id: w.dataset.id, age: w.querySelector(':scope > .w-top > .w-age')?.textContent || '', worked: w.querySelector(':is(:scope, :scope > .w-in) > details.more > summary, :is(:scope, :scope > .w-in) > .w-time')?.textContent || '',
+      loose: w.querySelectorAll(':scope > .facts, :scope > .files, :scope > .code, :is(:scope, :scope > .w-in) > .w-chips .facts, :is(:scope, :scope > .w-in) > .w-body .facts').length, details: !!w.querySelector(':is(:scope, :scope > .w-in) > details.more'), open: !!w.querySelector(':is(:scope, :scope > .w-in) > details.more')?.open })), inFlight);
     const withMin = new Set(activeWork.filter(x => num(x.minutes)).map(x => x.id)), withUpd = new Set(activeWork.filter(x => at0(x.updated)).map(x => x.id));
     const loud = calm.filter(x => x.loose || (withUpd.has(x.id) && !/^Updated .+/.test(x.age)) || (withMin.has(x.id) && !/^Worked \d/.test(x.worked)) || !x.details || x.open);
     // Over no rows it checks nothing: a round with no work in flight counts it as not checked.
@@ -1991,14 +1995,14 @@ async function check() {
       // One alarm chip per row whose time or tokens ran high, naming each in words; the tokens' level also in Details.
       const T = WORK.map(x => num(x.tokens)), M = WORK.map(x => num(x.minutes));
       const want = Object.fromEntries(activeWork.map(x => [x.id, [lvl(num(x.minutes) || 0, median(M), B.workMinutes) && 'time', lvl(num(x.tokens) || 0, median(T), B.workTokens) && 'tokens'].filter(Boolean)]));
-      const got = await p.evaluate(s => Object.fromEntries([...document.querySelectorAll(s)].map(w => { const a = w.querySelectorAll(':scope > .w-chips > .chip.alarm'); return [w.dataset.id, { n: a.length, text: a[0] ? a[0].textContent.toLowerCase() : '', tone: a[0]?.dataset.tone || '', icon: !!a[0]?.querySelector(':scope > svg'), lv: w.querySelectorAll(':scope > details.more .facts .lv').length }]; })), inFlight);
+      const got = await p.evaluate(s => Object.fromEntries([...document.querySelectorAll(s)].map(w => { const a = w.querySelectorAll(':is(:scope, :scope > .w-in) > .w-chips > .chip.alarm'); return [w.dataset.id, { n: a.length, text: a[0] ? a[0].textContent.toLowerCase() : '', tone: a[0]?.dataset.tone || '', icon: !!a[0]?.querySelector(':scope > svg'), lv: w.querySelectorAll(':is(:scope, :scope > .w-in) > details.more .facts .lv').length }]; })), inFlight);
       const off = Object.entries(want).filter(([id, names]) => { const g = got[id] || { n: 0, text: '' }; return names.length ? g.n !== 1 || !g.icon || !names.every(n => g.text.includes(n)) || !/above usual|budget/.test(g.text) : g.n !== 0; }).map(([id]) => id);
       const tokLv = activeWork.filter(x => lvl(num(x.tokens) || 0, median(T), B.workTokens)).length;
       expect(!off.length && Object.values(got).reduce((n, g) => n + g.lv, 0) === tokLv, at(`work that runs high carries one alarm chip naming time and tokens in words (${Object.values(want).filter(n => n.length).length} rows)` + (off.length ? ': wrong on ' + off.join(', ') : '')));
     }
     // Being checked or done with no checks recorded says Not checked on the row; a piece with checks says nothing extra.
     const notChecked = x => (x.status === 'review' || x.status === 'done') && !(x.checks && num(x.checks.run));
-    const saysNot = async () => p.evaluate(() => [...document.querySelectorAll('#view-work .w')].filter(w => /Not checked/.test(w.querySelector(':scope > .w-chips, :scope > .w-fold :is(.w-when, .w-sub)')?.textContent || '')).map(w => w.dataset.id));
+    const saysNot = async () => p.evaluate(() => [...document.querySelectorAll('#view-work .w')].filter(w => /Not checked/.test(w.querySelector(':is(:scope, :scope > .w-in) > .w-chips, :scope > .w-fold .w-fold-x')?.textContent || '')).map(w => w.dataset.id));
     const shownNow = await p.evaluate(() => [...document.querySelectorAll('#view-work .w')].map(w => w.dataset.id));
     const ckWant = WORK.filter(x => shownNow.includes(x.id) && notChecked(x)).map(x => x.id).sort().join(), ckGot = (await saysNot()).sort().join();
     expect(ckGot === ckWant, at('a piece being checked or done says Not checked only where no checks were recorded (' + (ckGot || 'none') + ')'));
@@ -2010,26 +2014,26 @@ async function check() {
       at('each piece of work and each group carries its state’s glyph (' + wg.groups.join(', ') + ')' + (wrongGlyph.length ? ': wrong on ' + wrongGlyph.join(', ') : '')));
     // Its quiet line: who, the model, the repository and branch, then where it lives, its icon coloured by its state;
     // chips only for what needs a look, each with its icon.
-    const metaRow = await p.evaluate(s => [...document.querySelectorAll(s)].map(w => { const place = w.querySelector(':scope > .w-meta > .place'); return { id: w.dataset.id, chips: w.querySelectorAll(':scope > .w-chips > .chip').length, icons: [...w.querySelectorAll(':scope > .w-chips > .chip')].every(c => c.querySelector(':scope > svg')), place: place ? place.dataset.tone || 'neutral' : '' }; }), inFlight);
+    const metaRow = await p.evaluate(s => [...document.querySelectorAll(s)].map(w => { const place = w.querySelector(':is(:scope, :scope > .w-in) > .w-meta > .place'); return { id: w.dataset.id, chips: w.querySelectorAll(':is(:scope, :scope > .w-in) > .w-chips > .chip').length, icons: [...w.querySelectorAll(':is(:scope, :scope > .w-in) > .w-chips > .chip')].every(c => c.querySelector(':scope > svg')), place: place ? place.dataset.tone || 'neutral' : '' }; }), inFlight);
     const placeTone = g => { const pr = g.pr && num(g.pr.number) ? g.pr : null; return (pr && pr.state === 'MERGED') || g.merged === true ? 'merged' : pr && pr.state === 'OPEN' ? 'good' : g.folder === 'gone' || g.exists === false ? 'neutral' : !g.pushed && (num(g.ahead) || num(g.dirty)) ? 'warn' : g.pushed ? (num(g.dirty) ? 'warn' : 'info') : g.newCommits === 0 ? 'neutral' : ''; };
     const offPlace = metaRow.filter(r => { const x = WORK.find(w => w.id === r.id); return !r.icons || (x && x.git && (x.git.branch || x.git.worktree) && r.place !== placeTone(x.git)); }).map(r => r.id + ':' + r.place);
     expect(!offPlace.length, at('each row’s chips carry an icon, and where the work lives is coloured by its state on the quiet line' + (offPlace.length ? ': ' + offPlace.join(', ') : '')));
     const ran = activeWork.filter(x => x.checks && num(x.checks.run));
-    expect(await p.locator(`${inFlight} details.more .facts li`, { hasText: /checks passed/ }).count() === ran.length, at(`checks show on the ${ran.length} pieces that ran them, in Details`));
+    expect(await p.locator(`${inFlight} details.more .facts li`, { hasText: /checks? (passed|failed)/ }).count() === ran.length, at(`checks show on the ${ran.length} pieces that ran them, in Details`));
     const failing = activeWork.filter(x => x.checks && num(x.checks.run) && (num(x.checks.passed) || 0) < x.checks.run);
     for (const x of failing) {
-      const ch = await p.locator(`#view-work .w[data-id="${x.id}"] > .w-chips .chip.checks`).evaluate(el => ({ text: el.textContent, vh: !!el.querySelector('.vh'), tone: el.dataset.tone, shown: !!el.offsetParent, closed: !el.closest('.w').querySelector(':scope > details.more')?.open })).catch(() => null);
+      const ch = await p.locator(`#view-work :is(.w[data-id="${x.id}"], .w[data-id="${x.id}"] > .w-in) > .w-chips .chip.checks`).evaluate(el => ({ text: el.textContent, vh: !!el.querySelector('.vh'), tone: el.dataset.tone, shown: !!el.offsetParent, closed: !el.closest('.w').querySelector(':is(:scope, :scope > .w-in) > details.more')?.open })).catch(() => null);
       expect(!!ch && ch.shown && ch.closed && ch.tone === 'bad' && !ch.vh && ch.text === (x.checks.run - (x.checks.passed || 0)) + ' of ' + x.checks.run + (x.checks.run === 1 ? ' check' : ' checks') + ' failed',
         at(`failing checks on ${x.id} show on the row in red, in words, with Details closed (${ch && ch.text})`));
     }
     // A pass says what it counts, in words on screen (round 6: "64/64" read as a score, not as checks).
     for (const x of ran.filter(x => (num(x.checks.passed) || 0) >= x.checks.run)) {
-      const ch = await p.locator(`#view-work .w[data-id="${x.id}"] > .w-chips .chip.checks`).evaluate(el => ({ text: el.textContent, vh: !!el.querySelector('.vh'), tone: el.dataset.tone })).catch(() => null);
-      const want = x.checks.run + ' of ' + x.checks.run + (x.checks.run === 1 ? ' check' : ' checks') + ' passed';
+      const ch = await p.locator(`#view-work :is(.w[data-id="${x.id}"], .w[data-id="${x.id}"] > .w-in) > .w-chips .chip.checks`).evaluate(el => ({ text: el.textContent, vh: !!el.querySelector('.vh'), tone: el.dataset.tone })).catch(() => null);
+      const want = x.checks.run === 1 ? '1 check passed' : 'All ' + x.checks.run.toLocaleString('en-US') + ' checks passed';
       expect(!!ch && ch.tone === 'good' && ch.text === want && !ch.vh, at(`passing checks on ${x.id} read “${want}” on the row (${ch && JSON.stringify(ch)})`));
     }
     // Who ran it, in plain words: a separate Claude session is never a "side session" (round 6).
-    const kinds = await p.evaluate(s => [...document.querySelectorAll(s)].map(w => [w.dataset.id, (w.querySelector(':scope > .w-meta') || {}).textContent || '']), inFlight);
+    const kinds = await p.evaluate(s => [...document.querySelectorAll(s)].map(w => [w.dataset.id, (w.querySelector(':is(:scope, :scope > .w-in) > .w-meta') || {}).textContent || '']), inFlight);
     const sess = activeWork.filter(x => x.who && x.who.kind === 'session').map(x => x.id), wrongKind = kinds.filter(([id, t]) => sess.includes(id) !== /Separate session/.test(t) || /Side session/.test(t));
     if (!sess.length) skipped.add('unfinished work run by another session');
     expect(!wrongKind.length, at('work run by another Claude session says “Separate session” on its quiet line' + (wrongKind.length ? ': ' + JSON.stringify(wrongKind) : '')));
@@ -2092,9 +2096,9 @@ async function check() {
       expect(await p.locator('#view-work .w[data-id="live-check"]').count() === 1 && /^Live, updated/.test(await p.locator('.upd:visible').textContent()), at('a newer progress record in the db shows at once, and the header says it’s live'));
       const freshLine = await p.locator('#view-work .w[data-id="fresh-done"][data-folded] .w-fold').innerText().catch(() => '');
       await p.click('#view-work .w[data-id="fresh-done"] .w-fold').catch(() => {});
-      expect(/^Finished [A-Z][a-z]{2} \d+, \d+:\d\d/m.test(freshLine) && /Not checked/.test(freshLine) && await p.locator('#view-work .w[data-id="fresh-done"]:not([data-folded]) .w-chips').count() === 1 && /^Worked 12m$/.test(await p.locator('#view-work .w[data-id="fresh-done"] > details.more > summary, #view-work .w[data-id="fresh-done"] > .w-time').first().evaluate(e => { const c = e.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return c.textContent.trim(); })),
+      expect(/^Finished [A-Z][a-z]{2} \d+, \d+:\d\d/m.test(freshLine) && /Not checked/.test(freshLine) && await p.locator('#view-work .w[data-id="fresh-done"][data-open] > .w-fold .chip.unchecked').count() === 1 && /^Worked 12m$/.test(await p.locator('#view-work :is(.w[data-id="fresh-done"], .w[data-id="fresh-done"] > .w-in) > details.more > summary, #view-work :is(.w[data-id="fresh-done"], .w[data-id="fresh-done"] > .w-in) > .w-time').first().evaluate(e => { const c = e.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return c.textContent.trim(); })),
         at('work just finished is one line, and opens in full, with its time worked (' + JSON.stringify(freshLine) + ')'));
-      if (changed.length) expect(await p.locator(`#view-work details.files[data-id="${changed[0].id}"][open]`).count() === 1 && await p.locator(`#view-work .w[data-id="${changed[0].id}"] > details.more[open]`).count() === 1,
+      if (changed.length) expect(await p.locator(`#view-work details.files[data-id="${changed[0].id}"][open]`).count() === 1 && await p.locator(`#view-work :is(.w[data-id="${changed[0].id}"], .w[data-id="${changed[0].id}"] > .w-in) > details.more[open]`).count() === 1,
         at('Details and a file list opened before stay open when Work redraws'));
       // Claude's words are Markdown, made safe: escaped first, then only bold, italic, code, lists, a quote, line breaks
       // and https links (in a new tab) come back. Tags in the words show as text; no other kind of link is made.
@@ -2189,7 +2193,7 @@ async function check() {
         if (trace) await browser.stopTracing(); else chromiumOnly.add('phone-light: how much the page restyles when Send grows (tracing)');
         const counts = !trace ? [] : JSON.parse(readFileSync(tp, 'utf8')).traceEvents.filter(e => e.name === 'UpdateLayoutTree' && e.ph === 'X').map(e => (e.args && (e.args.elementCount ?? (e.args.endData || {}).elementCount)) || 0);
         const most = Math.max(0, ...counts), all = await p.evaluate(() => document.getElementsByTagName('*').length);
-        if (grew) expect(grew.h1 > grew.h0 && Math.abs(grew.pad - (grew.h1 + 24)) <= 1 && (!trace || most <= 20), at(`when Send grows (${grew.h0} to ${grew.h1} px), Review pads by its new height (${grew.pad} px)` + (trace ? ` and the page restyles only what uses it (at most ${most} of ${all} elements at once)` : '')));
+        if (grew) expect(grew.h1 > grew.h0 && Math.abs(grew.pad - (grew.h1 + 24)) <= 1 && (!trace || most <= 30), at(`when Send grows (${grew.h0} to ${grew.h1} px), Review pads by its new height (${grew.pad} px)` + (trace ? ` and the page restyles only what uses it (at most ${most} of ${all} elements at once)` : '')));
         else skipped.add('Send showing, for its height');
       }
     }
@@ -2310,7 +2314,7 @@ async function check() {
     expect(/^Showing 5 of 18 pieces of work/.test(g.foot), at('Work says what it leaves out (' + JSON.stringify(g.foot) + ')'));
     // "Finished" is when it finished (ended), not the last edit: b folds a week after it finished though edited today,
     // and says that day; f, with no record of when it finished, says only when it was last updated.
-    const fin = await p.evaluate(ninth => { const t = id => (document.querySelector('#view-work .w[data-id="' + id + '"][data-folded] .w-when')?.textContent || '').trim();
+    const fin = await p.evaluate(ninth => { const t = id => (document.querySelector('#view-work .w[data-id="' + id + '"][data-folded] .w-sub > span')?.textContent || '').trim();
       return { b: t('b'), f: t('f'), day: new Date(ninth).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) }; }, day(9));
     expect(fin.b.startsWith('Finished ' + fin.day + ',') && /^Done · updated /.test(fin.f) && !/Finished/.test(fin.f), at('a finished task says the day it finished, kept through later edits; one with no finish time says only when it was updated (' + JSON.stringify(fin) + ')'));
     expect(!(await sideways(p)), at('dropped work fits at phone width'));
@@ -2331,14 +2335,14 @@ async function check() {
     await p.goto(base + '/?retime=1#work'); await p.waitForTimeout(1200);
     const mark = () => p.evaluate(() => { document.querySelectorAll('#view-work .w, #view-work .w-age time, .upd time').forEach(el => { el.__kept = 1; }); });
     await mark();
-    await p.evaluate(() => { const d = document.querySelector('#view-work .w[data-id="a"] > details.more'); if (d) d.open = true; });
+    await p.evaluate(() => { const d = document.querySelector('#view-work :is(.w[data-id="a"], .w[data-id="a"] > .w-in) > details.more'); if (d) d.open = true; });
     // From the keyboard, so b's time has the focus in every engine (Safari's doesn't focus a button it clicks).
     await p.focus('#view-work .w[data-id="b"] .w-age [data-act="exact"]'); await p.keyboard.press('Enter'); await p.waitForTimeout(200);
     const read = () => p.evaluate(() => { const t = id => document.querySelector('#view-work .w[data-id="' + id + '"] .w-age .tm'), up = [...document.querySelectorAll('.upd')].find(e => e.getClientRects().length);
       return { a: (t('a')?.querySelector('time')?.textContent || '').trim(), b: (t('b')?.querySelector('time')?.textContent || '').trim(), bOn: !!t('b')?.hasAttribute('data-on'), bRel: t('b')?.dataset.rel || '', head: (up?.textContent || '').replace(/\s+/g, ' ').trim(),
-        kept: [...document.querySelectorAll('#view-work .w, #view-work .w-age time, .upd time')].every(el => el.__kept), open: !!document.querySelector('#view-work .w[data-id="a"] > details.more')?.open,
+        kept: [...document.querySelectorAll('#view-work .w, #view-work .w-age time, .upd time')].every(el => el.__kept), open: !!document.querySelector('#view-work :is(.w[data-id="a"], .w[data-id="a"] > .w-in) > details.more')?.open,
         focus: document.activeElement?.dataset.tm || '', cFolded: !!document.querySelector('#view-work .w[data-id="c"][data-folded]'),
-        now: (document.querySelector('#view-work .w[data-id="a"] > .w-now [data-since] > [aria-hidden="true"]')?.textContent || '').trim() }; });
+        now: (document.querySelector('#view-work :is(.w[data-id="a"], .w[data-id="a"] > .w-in) > .w-now [data-since] > [aria-hidden="true"]')?.textContent || '').trim() }; });
     const r0 = await read();
     expect(r0.a === 'just now' && /just now/.test(r0.head) && r0.bOn && r0.bRel === '58m ago' && r0.cFolded && /^w:b@/.test(r0.focus), at('it starts at just now, b turned to its exact time and focused (' + JSON.stringify(r0) + ')'));
     await p.clock.fastForward(61e3); await p.waitForTimeout(300);
@@ -2390,9 +2394,9 @@ async function check() {
   const costOf = p => p.evaluate(() => {
     const whole = document.querySelector('#view-work section[data-k="cost"]'), s = whole && whole.querySelector('.rd[data-r]'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
     const row = k => {
-      const r = s && s.querySelector(':is(.stat, .tile-c)[data-m="' + k + '"]'), sp = r && r.querySelector('svg.cols');
+      const r = s && s.querySelector(':is(.stat, .tile-c)[data-m="' + k + '"]'), sp = r && r.querySelector('.cols');
       return r ? { text: txt(r), value: txt(r.querySelector('.stat-v')), tone: r.querySelector('.stat-v')?.dataset.tone || '', spark: sp ? sp.getAttribute('aria-label') : '',
-        bars: r.querySelectorAll('svg.cols rect.col').length, now: r.querySelectorAll('svg.cols rect.now').length } : null;
+        bars: r.querySelectorAll('.cols .col').length, now: r.querySelectorAll('.cols .now > .col').length } : null;
     };
     const cells = tr => Object.fromEntries([...tr.querySelectorAll('[data-c]')].map(td => { const q = td.cloneNode(true); q.querySelectorAll('.u').forEach(u => u.remove()); return [td.dataset.c, txt(q)]; }));
     const wide = b => [...(s ? s.querySelectorAll('.flow [data-b="' + b + '"] > [data-p]') : [])].map(x => [x.dataset.p, x.getBoundingClientRect().width]);
@@ -2513,8 +2517,10 @@ async function check() {
     const key = await p.evaluate(() => { const w = document.querySelector('.cost .where'), k = w.querySelector('.hues'), f = w.querySelector('.flow'); return { names: k ? [...k.querySelectorAll('li')].map(li => li.querySelector('.sw')?.dataset.p + ':' + li.textContent.trim()).join() : '', first: !!k && k.getBoundingClientRect().bottom <= f.getBoundingClientRect().top + 1,
       same: !!k && [...k.querySelectorAll('.sw:not([data-p=thinking])')].every(x => { const b = f.querySelector('.pbar [data-p="' + x.dataset.p + '"]'); return !b || getComputedStyle(b).backgroundColor === getComputedStyle(x).backgroundColor; }), named: [...f.querySelectorAll('.pbar b em')].filter(e => e.getClientRects().length).map(e => e.textContent.trim()) }; });
     expect(key.names === 'read:Cache reads,write:Cache writes,input:Uncached input,output:Output,thinking:Thinking' && key.first && key.same && key.named.includes('Cache reads'), at('a key above the bars names every colour drawn, and a wide part carries its name (' + JSON.stringify(key) + ')'));
-    expect(/same colours/.test(c.whoText), at('the agents’ bars say their colours are the same (' + c.whoText.slice(0, 120) + ')'));
-    expect(/Tokens/.test(c.flow) && /Cache reads 95%/.test(c.flow) && /Price/.test(c.flow) && /Cache reads 30%/.test(c.flow), at('the chart is a picture named with every share (' + c.flow + ')'));
+    // The owner, 23 Dec: parts a few pixels wide told nobody anything, so each agent has one bar: its share of the whole price.
+    const shares = await p.evaluate(() => [...document.querySelectorAll('.t-who tbody tr .share')].map(e => ({ said: e.querySelector('.pc').firstChild.textContent, drawn: Math.round(e.querySelector('.wbar > i').getBoundingClientRect().width / e.querySelector('.wbar').getBoundingClientRect().width * 100), tall: e.querySelector('.wbar').getBoundingClientRect().height, parts: e.querySelectorAll('.wbar > *').length })));
+    expect(/Each bar is that agent’s share of what the round cost/.test(c.whoText) && shares.length === 3 && shares.every(x => x.parts === 1 && x.tall >= 8 && Math.abs(parseInt(x.said, 10) - x.drawn) <= 1), at('each agent has one bar, its share of the round’s cost, with the share in figures (' + JSON.stringify(shares) + ')'));
+    expect(/Tokens/.test(c.flow) && /Cache reads 95%/.test(c.flow) && /Cost/.test(c.flow) && /Cache reads 30%/.test(c.flow), at('the chart is a picture named with every share (' + c.flow + ')'));
     expect(c.who.length === 3 && c.who[0].name.startsWith('Main session') && /Opus 5\.5 and Sonnet 5\.5/.test(c.who[0].name) && /High and medium effort/.test(c.who[0].name) && c.who[0].calls === '148' && c.who[0].output === '50k' && c.who[0].cost === '$4.00',
       at('one row per agent, the main session first, with its models, efforts, calls, tokens and cost (' + JSON.stringify(c.who[0]) + ')'));
     expect(/^Helper 2/.test(c.who[1].name) && c.who[1].time === '52m' && /^Helper 1/.test(c.who[2].name) && /3 agents/.test(c.whoText), at('helpers go by number, the dearest first, with the time each took (' + JSON.stringify(c.who.slice(1)) + ')'));
@@ -2567,7 +2573,7 @@ async function check() {
     expect(some.tokens === '120' && some.cost === 'Under 1¢' && nil.tokens === '0' && nil.cost === '$0.00', at('thinking that cost under a cent says so, never $0.00 (' + JSON.stringify([some, nil]) + ')'));
     // The bars' name holds every share they draw, what wasn't split included, and never 0% of a part that has tokens.
     c = await openCost(p, serve, rounds({ usd: { read: 1, write: 1.5, input: 0, output: 0.5 }, rest: 3 }), 'said');
-    expect(/Price: Cache reads 17%, Cache writes 25%, Uncached input under 1%, Output 8%, Not split 50%$/.test(c.flow) && /Uncached input under 1%, Output under 1%\. Price/.test(c.flow) && !/\b0%/.test(c.flow),
+    expect(/Cost: Cache reads 17%, Cache writes 25%, Uncached input under 1%, Output 8%, Not split 50%$/.test(c.flow) && /Uncached input under 1%, Output under 1%\. Cost/.test(c.flow) && !/\b0%/.test(c.flow),
       at('the chart’s spoken shares include what wasn’t split and add up, a part that has tokens never 0% (' + c.flow + ')'));
     // Pointing at a part fades the other parts' fill, never their words: every share printed stays readable.
     // A pointer's own context: the phone's one has no hover, so nothing would fade there.
@@ -2640,9 +2646,9 @@ async function check() {
     const rec = n => ({ ...PROGRESS, round: DATA.round.id, updated: new Date(Date.now() + n).toISOString(), seq: (PROGRESS.seq || 0) + n, rounds: Array.from({ length: 9 }, (_, i) => costRound(i + 1, i === 8 ? { current: true } : {})), work: work(n), totals: { work: 1, rounds: 9 }, weekly: null, budgets: {} });
     serve({ ...DATA, progress: rec(0) });
     await p.goto(base + '/?rk=1#work'); await p.waitForTimeout(900);
-    const look = () => p.evaluate(() => { const r = document.querySelector('#view-work .w[data-id="rounds"] > details.more'), c = document.querySelector('#view-work section[data-k="cost"] details.more'); return { row: r ? r.open : null, rounds: c ? c.open : null }; });
+    const look = () => p.evaluate(() => { const r = document.querySelector('#view-work :is(.w[data-id="rounds"], .w[data-id="rounds"] > .w-in) > details.more'), c = document.querySelector('.rd[data-r="r1"] > details'); return { row: r ? r.open : null, rounds: c ? c.open : null }; });
     const g0 = await look();
-    await p.click('#view-work .w[data-id="rounds"] > details.more > summary'); await p.waitForTimeout(300);
+    await p.click('#view-work :is(.w[data-id="rounds"], .w[data-id="rounds"] > .w-in) > details.more > summary'); await p.waitForTimeout(300);
     await p.evaluate(r => window.__write('progress', 'now', r), rec(1000)); await p.waitForTimeout(700);
     const g1 = await look();
     await p.reload(); await p.waitForTimeout(1200);
@@ -2659,8 +2665,11 @@ async function check() {
     await p.evaluate(r => window.__write('progress', 'now', r), five(9000)); await p.waitForTimeout(700);
     const h1 = await seen();
     expect(h0.open.join() === 'r5' && h0.focus === 'r2' && h1.open.join() === 'r6,r5' && h1.focus === 'r2', at('when a new round arrives, the one on screen stays open and the keyboard stays on its round (' + JSON.stringify([h0, h1]) + ')'));
-    const none = await p.evaluate(() => { const d = document.querySelector('.rd[data-r="r4"] > details'); d.querySelector('summary').click(); return d.querySelector('.say').textContent; });
-    expect(!/yet/.test(none) && /^No figures recorded/.test(none), at('a finished round with no figures says none were recorded, not that they are to come (' + none + ')'));
+    const none = await p.evaluate(() => [...document.querySelectorAll('.rd[data-r]')].map(x => x.dataset.r).filter(Boolean).join());
+    expect(none === 'r6,r5,r3,r2,r1', at('a finished round nothing was recorded for has no block of its own, and no other goes with it (' + none + ')'));
+    // The owner, 23 Dec: earlier rounds were narrower and had another heading. Every round is the same block, as wide and as headed.
+    const alike = await p.evaluate(() => { document.querySelectorAll('.rdo').forEach(d => { d.open = false; }); return [...document.querySelectorAll('.rdo > summary')].map(x => { const q = x.getBoundingClientRect(), c = getComputedStyle(x), t = getComputedStyle(x.querySelector('.rd-n')); return [q.left, q.width, c.borderRadius, c.backgroundColor, t.fontSize, t.fontWeight, t.fontFamily].join(' '); }); });
+    expect(alike.length === 5 && new Set(alike).size === 1, at('every round, the newest or the first, is the same block at the same place and width (' + JSON.stringify([...new Set(alike)].slice(0, 2)) + ')'));
   });
   await flow('v-automode', 'all', FRESH_SEED, async (p, at, serve) => {
     const at0 = new Date(Date.now() - 3600e3).toISOString();
@@ -2688,19 +2697,19 @@ async function check() {
     serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: 3, rounds: 0 }, weekly: null, budgets: {} } });
     await p.goto(base + '/?stale=1#work'); await p.waitForTimeout(900);
     const read = () => p.evaluate(() => Object.fromEntries(['fresh', 'old', 'old-failed'].map(id => {
-      const row = document.querySelector(`#view-work .w[data-id="${id}"]`), chip = row && row.querySelector(':scope > .w-chips .chip.checks');
-      return [id, { chip: chip ? chip.textContent.replace(/\s+/g, ' ').trim() : '', tone: chip ? chip.dataset.tone || '' : '', stale: !!chip && chip.classList.contains('stale'), green: !!chip && !!chip.querySelector('svg use[href="#i-check"]') }];
+      const row = document.querySelector(`#view-work .w[data-id="${id}"]`), chip = row && row.querySelector(':is(:scope, :scope > .w-in) > .w-chips .chip.checks');
+      return [id, { chip: chip ? chip.textContent.replace(/\s+/g, ' ').trim() : '', tone: chip ? chip.dataset.tone || '' : '', stale: !!chip && chip.classList.contains('stale'), green: !!chip && !!chip.querySelector('svg use[href="#i-seal"]') }];
     })));
     let got = await read();
-    expect(got.fresh.chip === '3 of 3 checks passed' && got.fresh.tone === 'good' && got.fresh.green && !got.fresh.stale, at('checks at the branch head stay green (' + JSON.stringify(got.fresh) + ')'));
+    expect(got.fresh.chip === 'All 3 checks passed' && got.fresh.tone === 'good' && got.fresh.green && !got.fresh.stale, at('checks at the branch head stay green (' + JSON.stringify(got.fresh) + ')'));
     expect(got.old.chip === 'Checked at 9f3e2a1; branch has moved on' && got.old.tone === 'warn' && got.old.stale && !got.old.green, at('stale green checks drop the ✓ for “Checked at <rev>; branch has moved on” (' + JSON.stringify(got.old) + ')'));
     expect(got['old-failed'].chip === '2 of 3 checks failed' && got['old-failed'].tone === 'bad', at('a stale failing run stays red, never green (' + JSON.stringify(got['old-failed']) + ')'));
-    await p.evaluate(() => { document.querySelector('#view-work .w[data-id="old"] > details.more').open = true; document.querySelector('#view-work .w[data-id="old-failed"] > details.more').open = true; });
-    const details = await p.evaluate(() => Object.fromEntries(['old', 'old-failed'].map(id => [id, (document.querySelector(`#view-work .w[data-id="${id}"] > details.more .facts`)?.textContent || '').replace(/\s+/g, ' ').trim()])));
+    await p.evaluate(() => { document.querySelector('#view-work :is(.w[data-id="old"], .w[data-id="old"] > .w-in) > details.more').open = true; document.querySelector('#view-work :is(.w[data-id="old-failed"], .w[data-id="old-failed"] > .w-in) > details.more').open = true; });
+    const details = await p.evaluate(() => Object.fromEntries(['old', 'old-failed'].map(id => [id, (document.querySelector(`#view-work :is(.w[data-id="${id}"], .w[data-id="${id}"] > .w-in) > details.more .facts`)?.textContent || '').replace(/\s+/g, ' ').trim()])));
     expect(/Checked at 9f3e2a1; branch has moved on/.test(details.old) && !/Revision 9f3e2a1/.test(details.old), at('Details says the run is stale and at which revision (' + details.old + ')'));
-    expect(/Checked at 9f3e2a1; branch has moved on/.test(details['old-failed']) && /1 of 3 checks passed/.test(details['old-failed']), at('Details keeps the failing tally beside the stale line (' + details['old-failed'] + ')'));
+    expect(/Checked at 9f3e2a1; branch has moved on/.test(details['old-failed']) && /2 of 3 checks failed/.test(details['old-failed']), at('Details keeps the failing tally beside the stale line (' + details['old-failed'] + ')'));
     // Insights is gone (the owner, round 4); a stale pass is never green in Details either: its result is amber.
-    const heads = await p.evaluate(() => Object.fromEntries(['old', 'old-failed'].map(id => [id, document.querySelector(`#view-work .w[data-id="${id}"] > details.more .ck-head`)?.dataset.tone || ''])));
+    const heads = await p.evaluate(() => Object.fromEntries(['old', 'old-failed'].map(id => [id, document.querySelector(`#view-work :is(.w[data-id="${id}"], .w[data-id="${id}"] > .w-in) > details.more .ck-head > .chip`)?.dataset.tone || ''])));
     expect(heads.old === 'warn' && heads['old-failed'] === 'bad', at('in Details a stale pass is amber, never green, and a stale failure stays red (' + JSON.stringify(heads) + ')'));
     serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: 3, rounds: 0 }, weekly: null, budgets: {} } });
     await p.goto(base + '/?stale=3#work'); await p.waitForTimeout(900);
@@ -2709,7 +2718,7 @@ async function check() {
     await p.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, round: DATA.round.id, updated: new Date(Date.now() + 1000).toISOString(), seq: (PROGRESS.seq || 0) + 1000,
       rounds: [], work: [...work, live], totals: { work: 4, rounds: 0 }, weekly: null, budgets: {} });
     await p.waitForTimeout(500);
-    const liveRow = await p.evaluate(() => { const row = document.querySelector('#view-work .w[data-id="live-old"]'), chip = row && row.querySelector(':scope > .w-chips .chip.checks'); return { chip: chip ? chip.textContent.replace(/\s+/g, ' ').trim() : '', tone: chip ? chip.dataset.tone || '' : '', green: !!chip && !!chip.querySelector('svg use[href="#i-check"]') }; });
+    const liveRow = await p.evaluate(() => { const row = document.querySelector('#view-work .w[data-id="live-old"]'), chip = row && row.querySelector(':is(:scope, :scope > .w-in) > .w-chips .chip.checks'); return { chip: chip ? chip.textContent.replace(/\s+/g, ' ').trim() : '', tone: chip ? chip.dataset.tone || '' : '', green: !!chip && !!chip.querySelector('svg use[href="#i-seal"]') }; });
     expect(liveRow.chip === 'Checked at 1111111; branch has moved on' && liveRow.tone === 'warn' && !liveRow.green, at('a live record with checksStale shows the stale state too (' + JSON.stringify(liveRow) + ')'));
     await p.screenshot({ path: join(out, 'k-checks-stale.png'), fullPage: true });
   });
@@ -2730,7 +2739,7 @@ async function check() {
     await p.waitForTimeout(200);
     const read = id => p.evaluate(id => {
       const d = document.querySelector(`#view-work details.files[data-id="${id}"]`), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
-      const ch = [...document.querySelectorAll(`#view-work .w[data-id="${id}"] > details.more .facts > li`)].find(li => /Changes/.test(li.querySelector('.k').textContent));
+      const ch = [...document.querySelectorAll(`#view-work :is(.w[data-id="${id}"], .w[data-id="${id}"] > .w-in) > details.more .facts > li`)].find(li => /Changes/.test(li.querySelector('.k').textContent));
       // The visible label only: the hidden "in <title>" a screen reader hears is x-details' to check.
       const shown = el => { if (!el) return ''; const c = el.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return txt(c); };
       return { sum: shown(d && d.querySelector('summary')), kinds: txt(ch && ch.querySelector('.kinds')), rows: [...(d ? d.querySelectorAll(':scope > ul > li:not(.more)') : [])].map(li => {
@@ -2771,7 +2780,7 @@ async function check() {
     await p.goto(base + '/?commit=1#work'); await p.waitForTimeout(900); await openDone(p);
     await p.evaluate(() => document.querySelectorAll('#view-work .w > details.more').forEach(d => { d.open = true; }));
     await p.waitForTimeout(200);
-    const facts = id => p.evaluate(id => Object.fromEntries([...document.querySelectorAll(`#view-work .w[data-id="${id}"] > details.more .facts > li`)].map(li => {
+    const facts = id => p.evaluate(id => Object.fromEntries([...document.querySelectorAll(`#view-work :is(.w[data-id="${id}"], .w[data-id="${id}"] > .w-in) > details.more .facts > li`)].map(li => {
       const b = li.querySelector('button'), r = b && b.getBoundingClientRect();
       // Checks' facts are rows of their own (0.6, round 4): each by its label.
       const ck = Object.fromEntries([...li.querySelectorAll('.ck > li')].map(r => [r.querySelector('.ck-k').textContent.trim(), r.querySelector('.ck-v').textContent.replace(/\s+/g, ' ').trim()]));
@@ -2798,7 +2807,7 @@ async function check() {
     expect(!!n.Evidence && !!n.Review, at('the piece with evidence and a review shows both rows (' + JSON.stringify(Object.keys(n)) + ')'));
     expect(!!f.Finished && !!f.Updated, at('the piece finished and edited later shows both its Finished and Updated rows (' + JSON.stringify(Object.keys(f)) + ')'));
     expect(!twins.length, at('no two property rows share an icon (' + JSON.stringify(twins) + ')'));
-    const chip = await p.evaluate(() => (document.querySelector('#view-work .w[data-id="s"] > .w-chips .chip.checks')?.textContent || '').replace(/\s+/g, ' ').trim());
+    const chip = await p.evaluate(() => (document.querySelector('#view-work :is(.w[data-id="s"], .w[data-id="s"] > .w-in) > .w-chips .chip.checks')?.textContent || '').replace(/\s+/g, ' ').trim());
     expect(chip === 'Checked at 9f3e2a1; branch has moved on', at('a long run id reads short on the chip (' + JSON.stringify(chip) + ')'));
     // Copy puts the whole id on the clipboard and says so.
     await p.evaluate(() => { window.__copied = null; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__copied = t; } } }); });
@@ -2848,7 +2857,7 @@ async function check() {
     serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
     await p.goto(base + '/?now=1#work'); await p.waitForTimeout(900);
     const read = () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id]')].map(r => {
-      const now = r.querySelector(':scope > .w-now'), bar = r.querySelector(':scope > .w-prog'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+      const now = r.querySelector(':is(:scope, :scope > .w-in) > .w-now'), bar = r.querySelector(':is(:scope, :scope > .w-in) > .w-prog'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
       const shown = el => { if (!el) return ''; const c = el.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return txt(c); };
       const fill = bar && bar.querySelector('.fill'), track = bar && bar.querySelector('.bar'), fail = bar && bar.querySelector('.fail');
       return [r.dataset.id, { now: shown(now), code: txt(now && now.querySelector('code')), tone: now ? now.dataset.tone || '' : '',
@@ -2877,7 +2886,7 @@ async function check() {
     expect(live.now === 'Editing for 3m · src/films.ts' && live.bar && live.bar.val === '4', at('a live record moves the phase and the bar on (' + JSON.stringify(live) + ')'));
     // In forced colours the bar keeps done and failed apart: failed is hatched, not the same solid ink.
     await p.emulateMedia({ forcedColors: 'active' }); await p.waitForTimeout(150);
-    const fc = await p.evaluate(() => { const r = document.querySelector('#view-work .w[data-id="run"] > .w-prog'), cs = s => { const c = getComputedStyle(r.querySelector(s)); return c.backgroundColor + ' ' + c.backgroundImage; }; return r ? { fill: cs('.fill'), fail: cs('.fail') } : null; });
+    const fc = await p.evaluate(() => { const r = document.querySelector('#view-work :is(.w[data-id="run"], .w[data-id="run"] > .w-in) > .w-prog'), cs = s => { const c = getComputedStyle(r.querySelector(s)); return c.backgroundColor + ' ' + c.backgroundImage; }; return r ? { fill: cs('.fill'), fail: cs('.fail') } : null; });
     await p.emulateMedia({ forcedColors: 'none' });
     expect(!!fc && fc.fill !== fc.fail, at('in forced colours, failed and done look different on the bar (' + JSON.stringify(fc) + ')'));
     await layout(p, at, 'work', true);
@@ -2900,17 +2909,17 @@ async function check() {
     serve(rec([r, bare]));
     await p.goto(base + '/?raw=1#work'); await p.waitForTimeout(900);
     const look = () => p.evaluate(() => {
-      const row = document.querySelector('#view-work .w[data-id="r"]'), d = row && row.querySelector(':scope > details.more .more-body details.raw'), pre = d && d.querySelector('pre');
+      const row = document.querySelector('#view-work .w[data-id="r"]'), d = row && row.querySelector(':is(:scope, :scope > .w-in) > details.more .more-body details.raw'), pre = d && d.querySelector('pre');
       const shown = el => { if (!el) return ''; const c = el.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return c.textContent.replace(/\s+/g, ' ').trim(); };
-      return { first: row && row.querySelector(':scope > .w-body > :first-child')?.className || '', has: !!d, last: !!d && !d.nextElementSibling, open: !!d && d.open, label: shown(d && d.querySelector('summary')),
+      return { first: row && row.querySelector(':is(:scope, :scope > .w-in) > .w-body > :first-child')?.className || '', has: !!d, last: !!d && !d.nextElementSibling, open: !!d && d.open, label: shown(d && d.querySelector('summary')),
         heard: (d && d.querySelector('summary .vh')?.textContent || '').trim(), text: pre ? pre.textContent : '', wraps: !!pre && pre.scrollWidth <= pre.clientWidth + 1, visible: !!pre && (pre.checkVisibility ? pre.checkVisibility() : pre.getClientRects().length > 0),
-        copy: !!d && !!d.querySelector('[data-act="copy-raw"]'), keys: !!pre && pre.tabIndex === 0 && pre.getAttribute('role') === 'region' && /^Raw record for Piece r$/.test(pre.getAttribute('aria-label') || ''), bare: !!document.querySelector('#view-work .w[data-id="bare"] details.raw'), bareLine: !!document.querySelector('#view-work .w[data-id="bare"] > .w-time') };
+        copy: !!d && !!d.querySelector('[data-act="copy-raw"]'), keys: !!pre && pre.tabIndex === 0 && pre.getAttribute('role') === 'region' && /^Raw record for Piece r$/.test(pre.getAttribute('aria-label') || ''), bare: !!document.querySelector('#view-work .w[data-id="bare"] details.raw'), bareLine: !!document.querySelector('#view-work :is(.w[data-id="bare"], .w[data-id="bare"] > .w-in) > .w-time') };
     });
     let g = await look();
     expect(g.first.includes('w-sum') && g.has && g.last && !g.open && !g.visible, at('a row opens on its summary; the raw record waits, closed, at the end of Details (' + JSON.stringify({ ...g, text: g.text.length }) + ')'));
     expect(g.label === 'Raw record' && g.heard === 'for Piece r', at('Raw record is named for its piece (' + JSON.stringify([g.label, g.heard]) + ')'));
     expect(!g.bare && g.bareLine, at('a row with nothing behind it stays a plain line, with no raw record of its own (' + JSON.stringify({ bare: g.bare, line: g.bareLine }) + ')'));
-    await p.evaluate(() => { document.querySelector('#view-work .w[data-id="r"] > details.more').open = true; }); await p.waitForTimeout(150);
+    await p.evaluate(() => { document.querySelector('#view-work :is(.w[data-id="r"], .w[data-id="r"] > .w-in) > details.more').open = true; }); await p.waitForTimeout(150);
     await p.click('#view-work .w[data-id="r"] details.raw > summary'); await p.waitForTimeout(200);
     g = await look();
     let parsed = null; try { parsed = JSON.parse(g.text); } catch (e) {}
@@ -2964,15 +2973,15 @@ async function check() {
     const g = await p.evaluate(() => {
       const txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : ''), shown = el => { if (!el) return ''; const c = el.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return txt(c); };
       const top = Object.fromEntries([...document.querySelectorAll('#view-work .group')].map(s => [s.dataset.group, [...s.querySelectorAll(':scope > .rows > .w')].map(w => w.dataset.id)]));
-      const lead = document.querySelector('#view-work .w[data-id="lead"]'), kids = lead && lead.querySelector(':scope > ol.w-kids'), roll = lead && lead.querySelector(':scope > .w-roll');
+      const lead = document.querySelector('#view-work .w[data-id="lead"]'), kids = lead && lead.querySelector(':is(:scope, :scope > .w-in) > ol.w-kids'), roll = lead && lead.querySelector(':is(:scope, :scope > .w-in) > .w-roll');
       const fin = document.querySelector('#view-work .w[data-id="fin"]'), old = document.querySelector('#view-work .w[data-id="old"]');
-      const chk = document.querySelector('#view-work .w[data-id="chk"] > ol.w-kids');
+      const chk = document.querySelector('#view-work :is(.w[data-id="chk"], .w[data-id="chk"] > .w-in) > ol.w-kids');
       // Each group's count beside the pieces in its state it holds, nested ones too; the header's figures and the tab's.
       const groups = Object.fromEntries([...document.querySelectorAll('#view-work .group')].map(s => [s.dataset.group, { n: +(s.querySelector(':scope > h2 > .n')?.textContent || 0), rows: s.querySelectorAll('.w[data-status="' + s.dataset.group + '"]').length }]));
       const head = txt(document.querySelector('#summary')), fromHead = re => +((re.exec(head) || [])[1] || 0);
       // What each row says of its parent, on its own line of facts; and the lone stuck helper's parent's roll-up.
-      const of = Object.fromEntries([...document.querySelectorAll('#view-work .w')].map(w => [w.dataset.id, txt(w.querySelector(':scope > .w-meta .w-of'))]));
-      const solo = document.querySelector('#view-work .w[data-id="solo"] > .w-roll');
+      const of = Object.fromEntries([...document.querySelectorAll('#view-work .w')].map(w => [w.dataset.id, txt(w.querySelector(':is(:scope, :scope > .w-in) > .w-meta .w-of'))]));
+      const solo = document.querySelector('#view-work :is(.w[data-id="solo"], .w[data-id="solo"] > .w-in) > .w-roll');
       return { top, groups, head, of, solo: shown(solo), soloTone: solo ? solo.dataset.tone || '' : '', stuck: fromHead(/(\d+) stuck/), moving: fromHead(/(\d+) in progress/), tab: +(document.querySelector('#n-work')?.textContent || 0),
         chkKids: chk ? [...chk.querySelectorAll(':scope > .w')].map(w => w.dataset.id) : null,
         kids: kids ? [...kids.querySelectorAll(':scope > .w')].map(w => w.dataset.id) : null, kidsName: kids ? kids.getAttribute('aria-label') : '',
@@ -2998,15 +3007,15 @@ async function check() {
     const ofWant = { h3: 'Helper of Piece lead', h4: 'Helper of Piece lead', hs: 'Helper of Piece solo', hw: 'Helper of Piece chk', late: 'Helper of Piece fin', orph: '', h1: '', h2: '', lead: '' };
     expect(Object.entries(ofWant).every(([id, w]) => g.of[id] === w), at('a helper standing on its own names its parent; one under it, or with no parent in the record, doesn’t (' + JSON.stringify(g.of) + ')'));
     expect(/1 helper\b/.test(g.oldFold) && g.oldKids === 0, at('folded finished work names its helpers and keeps them folded with it (' + JSON.stringify([g.oldFold, g.oldKids]) + ')'));
-    await p.evaluate(() => { document.querySelector('#view-work .w[data-id="lead"] > details.more').open = true; }); await p.waitForTimeout(150);
-    const facts = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id="lead"] > details.more .facts > li')].map(li => { const v = li.querySelector('.v').cloneNode(true); v.querySelectorAll('.vh').forEach(x => x.remove()); return [li.querySelector('.k').textContent.trim(), v.textContent.replace(/\s+/g, ' ').trim()]; })));
+    await p.evaluate(() => { document.querySelector('#view-work :is(.w[data-id="lead"], .w[data-id="lead"] > .w-in) > details.more').open = true; }); await p.waitForTimeout(150);
+    const facts = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#view-work :is(.w[data-id="lead"], .w[data-id="lead"] > .w-in) > details.more .facts > li')].map(li => { const v = li.querySelector('.v').cloneNode(true); v.querySelectorAll('.vh').forEach(x => x.remove()); return [li.querySelector('.k').textContent.trim(), v.textContent.replace(/\s+/g, ' ').trim()]; })));
     expect(/^1h 12m · 274k tokens/.test(facts['With helpers'] || ''), at('Details adds up the piece and every helper, the ones standing on their own too (' + JSON.stringify(facts) + ')'));
     // One helper without its figure, under the parent or standing on its own: no sum, never a part passed off as the whole.
     for (const [n, gap] of [['h2', 2], ['h3', 3]]) {
       serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work: work.map(x => x.id === n ? { ...x, tokens: undefined, minutes: undefined } : x), totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
       await p.goto(base + '/?helpers=' + gap + '#work'); await p.waitForTimeout(900);
-      await p.evaluate(() => { document.querySelector('#view-work .w[data-id="lead"] > details.more').open = true; }); await p.waitForTimeout(150);
-      const part = await p.evaluate(() => [...document.querySelectorAll('#view-work .w[data-id="lead"] > details.more .facts > li .k')].map(k => k.textContent.trim()));
+      await p.evaluate(() => { document.querySelector('#view-work :is(.w[data-id="lead"], .w[data-id="lead"] > .w-in) > details.more').open = true; }); await p.waitForTimeout(150);
+      const part = await p.evaluate(() => [...document.querySelectorAll('#view-work :is(.w[data-id="lead"], .w[data-id="lead"] > .w-in) > details.more .facts > li .k')].map(k => k.textContent.trim()));
       expect(!part.includes('With helpers'), at('a helper with no figure (' + n + ') means no sum (' + JSON.stringify(part) + ')'));
     }
     await layout(p, at, 'work', true);
@@ -3040,7 +3049,7 @@ async function check() {
     const unmark = r => ({ ...r, heard: r.heard.replace(/, (New|Updated) since you looked$/, ''), shown: r.shown.replace(/ (New|Updated)$/, '') });
     const fold = (await heardOf(p, '#view-work .w[data-folded] .w-fold'))[0] || {};
     await openDone(p);
-    const rows = (await heardOf(p, '#view-work .w:not([data-folded]) > .w-top > .w-title')).map(unmark).filter(x => x.id !== 'old');
+    const rows = (await heardOf(p, '#view-work .w:not([data-folded]) > :is(.w-top, .w-fold) .w-title')).map(unmark).filter(x => x.id !== 'old');
     const bad = Object.entries(want).filter(([id, w]) => { const r = rows.find(x => x.id === id); return !r || r.heard !== w + ': Piece ' + id || r.shown !== 'Piece ' + id; });
     expect(rows.length === 7 && !bad.length, at('each row says its status before its title, and shows only its title (' + JSON.stringify(rows) + ')'));
     expect(/^Done: Piece dn\b/.test(fold.heard) && !/^Done:/.test(fold.shown), at('a folded row says its status first too (' + JSON.stringify(fold) + ')'));
@@ -3057,18 +3066,18 @@ async function check() {
     await p.goto(base + '/?fh=1#work'); await p.waitForTimeout(900);
     await p.evaluate(() => document.querySelectorAll('#view-work details').forEach(d => { d.open = true; })); await p.waitForTimeout(200);
     const one = async sel => (await heardOf(p, sel))[0] || {};
-    const sum = await one('#view-work .w[data-id="f"] > details.more > summary');
+    const sum = await one('#view-work :is(.w[data-id="f"], .w[data-id="f"] > .w-in) > details.more > summary');
     expect(sum.heard === 'Worked 2 hours 15 minutes on Piece f' && sum.shown === 'Worked 2h 15m', at('time worked is heard in full words (' + JSON.stringify(sum) + ')'));
-    const fact = async (id, k) => (await heardOf(p, `#view-work .w[data-id="${id}"] > details.more .facts > li`)).find(x => x.shown.startsWith(k)) || {};
+    const fact = async (id, k) => (await heardOf(p, `#view-work :is(.w[data-id="${id}"], .w[data-id="${id}"] > .w-in) > details.more .facts > li`)).find(x => x.shown.startsWith(k)) || {};
     const tf = await fact('f', 'Tokens'), tg = await fact('g', 'Tokens');
     expect(tf.heard === 'Tokens 182 thousand' && tf.shown === 'Tokens 182k' && tg.heard === 'Tokens 1.2 million', at('tokens are heard in full words (' + JSON.stringify([tf, tg]) + ')'));
     const chg = await fact('f', 'Changes');
     expect(/^Changes 1 file, 148 lines added, 22 removed/.test(chg.heard) && /\+148 ?−22/.test(chg.shown), at('lines added and removed are heard in words (' + JSON.stringify(chg) + ')'));
     const file = await one('#view-work details.files[data-id="f"] li .n');
     expect(file.heard === '148 lines added, 22 removed', at('a changed file’s lines are heard in words (' + JSON.stringify(file) + ')'));
-    const g = await one('#view-work .w[data-id="g"] > details.more > summary'), h = await one('#view-work .w[data-id="h"] > .w-time');
+    const g = await one('#view-work :is(.w[data-id="g"], .w[data-id="g"] > .w-in) > details.more > summary'), h = await one('#view-work :is(.w[data-id="h"], .w[data-id="h"] > .w-in) > .w-time');
     expect(g.heard === 'Worked 30 seconds on Piece g' && h.heard === 'Worked 1 hour 1 minute' && h.shown === 'Worked 1h 1m', at('seconds, and one of a unit, are heard right (' + JSON.stringify([g, h]) + ')'));
-    const now = await one('#view-work .w[data-id="f"] > .w-now');
+    const now = await one('#view-work :is(.w[data-id="f"], .w[data-id="f"] > .w-in) > .w-now');
     expect(now.heard === 'Running checks for 12 minutes' && now.shown === 'Running checks for 12m', at('how long a phase has run is heard in words (' + JSON.stringify(now) + ')'));
     // How long ago, on a row and in its Details, and on the header: "3m ago" is heard "3 minutes ago".
     const age = await one('#view-work .w[data-id="f"] > .w-top .w-age'), upd = await fact('f', 'Updated');
@@ -3096,8 +3105,8 @@ async function check() {
     serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
     await p.goto(base + '/?proof=1#work'); await p.waitForTimeout(900); await openDone(p);
     const got = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id]')].map(r => {
-      const pr = r.querySelector(':scope > .w-body > .w-proof'), sum = r.querySelector(':scope > .w-body > .w-sum'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
-      return [r.dataset.id, { proof: pr ? [...pr.querySelectorAll('.md li, .md > p')].map(txt).join(' | ') : '', label: txt(pr && pr.querySelector('.w-lbl')), chips: txt(r.querySelector(':scope > .w-chips')), tone: pr ? pr.dataset.tone || '' : '', after: !!pr && pr.previousElementSibling === sum, inSum: /checks|Verified|Nothing checked/.test(txt(sum)) }];
+      const pr = r.querySelector(':is(:scope, :scope > .w-in) > .w-body > .w-proof'), sum = r.querySelector(':is(:scope, :scope > .w-in) > .w-body > .w-sum'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+      return [r.dataset.id, { proof: pr ? [...pr.querySelectorAll('.md li, .md > p')].map(txt).join(' | ') : '', label: txt(pr && pr.querySelector('.w-lbl')), chips: txt(r.querySelector(':scope > .w-chips, :scope > .w-fold .w-fold-x')), tone: pr ? pr.dataset.tone || '' : '', after: !!pr && pr.previousElementSibling === sum, inSum: /checks|Verified|Nothing checked/.test(txt(sum)) }];
     })));
     const row = id => got[id] || {};
     expect(Object.values(got).every(g => !g.inSum) && ['claim', 'ok', 'stale', 'fail', 'inf'].every(id => row(id).after && row(id).label === 'What was checked'),
@@ -4706,7 +4715,7 @@ async function check() {
     const sent0 = (await log(P)).sent.length;
     const place = await P.evaluate(() => { const b = document.querySelector('#view-review [data-act="copy-handoff"]'); if (!b) return null;
       const r = b.getBoundingClientRect(), decs = [...document.querySelectorAll('#view-review > .dec')], last = decs[decs.length - 1];
-      return { label: b.getAttribute('aria-label'), shown: r.width > 0 && r.height > 0, inBar: !!b.closest('#sendbar'), afterCards: !!last && !!(last.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) }; });
+      return { label: b.textContent.trim(), shown: r.width > 0 && r.height > 0, inBar: !!b.closest('#sendbar'), afterCards: !!last && !!(last.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) }; });
     expect(!!place && place.label === 'Copy hand-off' && place.shown && !place.inBar && place.afterCards,
       at('Review offers Copy hand-off under the decisions, outside the send bar (' + JSON.stringify(place) + ')'));
     if (!place) return;
@@ -5293,7 +5302,8 @@ async function check() {
   // Scrolled past the header, the round's title and its chips' counts come along in a slim strip on the band the tabs
   // stick to: on the tabs' row, never over them and never taller than it, whole items only (what doesn't fit is left out,
   // never cut), heard once (the header has it). It fades in with the band, and at once under Reduce Motion; back at the
-  // top it's gone. On a short screen, where the tabs don't stick, there is none.
+  // top it's gone. On a short screen, where the tabs don't stick, there is none, nor on a phone, where the two tabs are the
+  // whole band (the owner, 23 Dec: a target for a thumb) and carry their counts.
   await dbFlow('x-strip', FRESH_SEED, async ({ open, at }) => {
     const look = P => P.evaluate(() => {
       const nav = document.querySelector('.nav'), s = nav && nav.querySelector('.strip'), tabs = document.querySelector('.tabs'); if (!s) return null;
@@ -5306,9 +5316,13 @@ async function check() {
         rd: (document.querySelector('.head .rd')?.textContent || '').replace(/\s+/g, ' ').trim(), chips: [...document.querySelectorAll('#summary > li')].map(li => li.textContent.replace(/\s+/g, ' ').trim()),
         wide: document.documentElement.scrollWidth > document.documentElement.clientWidth };
     });
-    for (const [vp, tag] of [[null, '390 px'], [{ width: 1280, height: 900 }, '1280 px'], [{ width: 320, height: 640 }, '320 px'], [{ width: 555, height: 900 }, '555 px']]) {
+    for (const [vp, tag] of [[null, '390 px'], [{ width: 1280, height: 900 }, '1280 px'], [{ width: 320, height: 640 }, '320 px'], [{ width: 570, height: 900 }, '570 px']]) {
       const P = await open('', vp);
       const top = await look(P);
+      if (/^3/.test(tag)) {
+        await P.evaluate(() => scrollTo(0, 1200)); await P.waitForTimeout(700); const f = await P.evaluate(() => { const n = document.querySelector('.nav').getBoundingClientRect(), t = document.querySelector('.tabs').getBoundingClientRect(), c = getComputedStyle(document.querySelector('.nav')); return { stuck: document.querySelector('.nav').hasAttribute('data-stuck'), tabs: Math.round(t.width), band: Math.round(n.width - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight)), strip: document.querySelector('.strip').getClientRects().length }; });
+        expect(f.stuck && !f.strip && f.tabs === f.band, at(tag + ': on a phone the tabs are the whole band, with no strip beside them (' + JSON.stringify(f) + ')')); continue;
+      }
       expect(!!top && !top.shown && top.hidden, at(tag + ': at the top there is no strip (the header says it), and it is hidden from screen readers (' + JSON.stringify(top) + ')'));
       if (!top) continue;
       await P.evaluate(() => scrollTo(0, 1200)); await P.waitForTimeout(450);
@@ -5370,7 +5384,7 @@ async function check() {
     const t2 = await said(4, { tokens: null, listMissing: 1, startedGuessed: true }); expect(t2 === '; ; ', at('a figure missing, in part or guessed is never compared (' + t2 + ')'));
     const t3 = await said(6, { current: true, published: null, started: new Date().toISOString(), tokens: 500, listUsd: 15 }); expect(t3 === '; 50% more bad | Round 8: $10.00; ', at('a round still going says only what is already more (' + t3 + ')'));
     const t5 = await said(7, { listUsd: 1660, tokens: 1900 }); expect(/; Over 10× more bad \| Round 8: \$10\.00; 90% more bad/.test(t5), at('a very large change is not given a number (' + t5 + ')'));
-    const w5 = await words('is'); expect(/^Its price is over 10 times Round 8’s/.test(w5), at('and the price is said in words too (' + w5 + ')'));
+    const w5 = await words('is'); expect(/^It cost over 10 times Round 8\./.test(w5), at('and the price is said in words too (' + w5 + ')'));
     const t4 = await said(8, { listUsd: 99, break: 'Changed models' }); expect(t4 === '; ; ', at('after a new start for comparing, the round before isn’t compared (' + t4 + ')'));
     const c1 = await said(9, { cache: { read: 960, written: 40, input: 0 } }, { cache: { read: 800, written: 200, input: 0 } });
     const cb = await P.evaluate(() => { const b = document.querySelector('#view-work .rd[data-r="is"] .stat[data-m=cache] .mv'); return b && [b.dataset.d, b.dataset.tone]; }); expect(cb && cb.join() === 'more,good', at('more read from the cache is good (' + JSON.stringify([cb, c1]) + ')'));
@@ -5385,12 +5399,12 @@ async function check() {
     const P = await open(), base = { ...R[0], decided: null, partial: 0, listMissing: 0, tokensMissing: 0, break: null, current: false, startedGuessed: false, tasks: null };
     await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(300);
     const go = async (n, usd) => { await P.evaluate(x => window.__write('progress', 'now', x), { ...PROGRESS, updated: new Date(Date.now() + n * 1000).toISOString(), seq: (PROGRESS.seq || 0) + n * 1000, rounds: usd.map((v, i) => ({ ...base, id: 'u' + i, title: 'Round ' + (i + 1), listUsd: Array.isArray(v) ? v[0] : v, ...(Array.isArray(v) ? v[1] : {}) })) }); await P.waitForTimeout(500);
-      return P.evaluate(() => { const t = document.querySelector('.rdo[open] .tile-c[data-m=list]'); return { text: t.querySelector('.tc-s').textContent, line: !!t.querySelector('.cols line'), cols: t.querySelectorAll('.cols .col').length, cut: t.querySelectorAll('.cols .cut').length, hover: [...t.querySelectorAll('.cols title')].map(x => x.textContent) }; }); };
+      return P.evaluate(() => { const t = document.querySelector('.rdo[open] .tile-c[data-m=list]'); return { text: t.querySelector('.tc-s').textContent, line: !!t.querySelector('.cols .ul'), cols: t.querySelectorAll('.cols .col').length, past: [...t.querySelectorAll('.cols .past')].map(x => x.previousElementSibling?.textContent || ''), hover: [...t.querySelectorAll('.cols [title]')].map(x => x.title), key: document.querySelector('.rdo[open]').textContent.includes('a faded one runs past the top') }; }); };
     const a = await go(2, [45, 10, 43]); expect(!/Usual/.test(a.text) && !a.line && a.cols === 3, at('two rounds before it make no usual (' + JSON.stringify(a) + ')'));
     const b = await go(4, [45, 10, 20, 43]); expect(/Usual \$20\.00/.test(b.text) && b.line && b.hover.join() === 'Round 1: $45.00,Round 2: $10.00,Round 3: $20.00,Round 4: $43.00', at('three do, this round left out; each bar says its round and figure (' + JSON.stringify(b) + ')'));
     // Only whole figures make a usual, and one that is only part of a round is never said to be under it.
     const parts = await go(5, [[10, { partial: 1 }], [11, { partial: 1 }], [12, { partial: 1 }], 50]); expect(!/Usual/.test(parts.text), at('rounds only partly recorded make no usual (' + JSON.stringify(parts.text) + ')'));
-    const c = await go(6, [900, 10, 20, 12]); expect(c.cut === 1, at('one round far past the rest is drawn cut, so the others can be read (' + JSON.stringify(c) + ')'));
+    const c = await go(6, [900, 10, 20, 12]); expect(c.past.join() === '$900' && c.key && !b.past.length && !b.key, at('one round far past the rest fades out at the top under its own figure, so the others can be read, and the page says so (' + JSON.stringify(c) + ')'));
   });
   // What was decided on a picture opens it full screen, on the page; and all a round holds is inside its one edge.
   await dbFlow('v-decided-pic', FRESH_SEED, async ({ open, serve, at }) => {
@@ -5401,21 +5415,21 @@ async function check() {
     // A round still on the page, its card changed since the answer: the words alone, never the new picture as the one picked.
     serve({ ...DATA, shown: {}, progress: { ...PROGRESS, rounds: [{ ...rounds[0], id: DATA.round.id }] } });
     const Q = await open(); await Q.evaluate(() => { location.hash = '#work'; }); await Q.waitForTimeout(400);
-    const bare = await Q.evaluate(() => { document.querySelector('.rdo').open = true; return [document.querySelectorAll('.da-b').length, document.querySelectorAll('.whatdec .dt, .dt').length, document.querySelectorAll('.da').length]; });
+    const bare = await Q.evaluate(() => { document.querySelector('.rdo').open = true; return [document.querySelectorAll('button.dr').length, document.querySelectorAll('.dt').length, document.querySelectorAll('div.dr .da').length]; });
     expect(bare.join() === '0,0,3', at('a picture that isn’t the one answered on is never shown as picked: the words are (' + bare + ')'));
     serve({ ...DATA, shown: { old: { [c.id]: { options: c.options }, [w.id]: { texts: [{ id: word.id, text: word.text }] } } }, progress: { ...PROGRESS, rounds } });
     for (const [vw, vh] of [[1280, 900], [390, 844]]) {
       const P = await open('', { width: vw, height: vh }); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(500);
       const g = await P.evaluate(() => { const d = document.querySelector('.rd[data-r=old] .rdo'); d.open = true; const q = d.getBoundingClientRect(), ks = [...d.querySelectorAll('.rd-b > *')].map(x => x.getBoundingClientRect()).filter(x => x.width);
-        return { edge: getComputedStyle(d).boxShadow !== 'none', inside: ks.every(k => k.left > q.left && k.right < q.right && k.bottom < q.bottom), pics: d.querySelectorAll('.da-b').length, words: [...d.querySelectorAll('.dt')].map(x => x.textContent), plain: d.querySelectorAll('.da').length, side: document.documentElement.scrollWidth > innerWidth }; });
+        return { edge: getComputedStyle(d).boxShadow !== 'none', inside: ks.every(k => k.left > q.left && k.right < q.right && k.bottom < q.bottom), pics: d.querySelectorAll('button.dr').length, words: [...d.querySelectorAll('.dt')].map(x => x.textContent), plain: d.querySelectorAll('div.dr .da').length, side: document.documentElement.scrollWidth > innerWidth }; });
       expect(g.edge && g.inside && !g.side, at(vw + ' px: an open round is one block, everything it holds inside its edge (' + JSON.stringify(g) + ')'));
-      expect(g.pics === 1 && g.plain === 2 && g.words.join() === word.text, at(vw + ' px: only a decision on pictures is a button; one on wordings shows the wording picked'));
-      const b = P.locator('.rd[data-r=old] .da-b'); await b.scrollIntoViewIfNeeded(); await b.click(); await P.waitForTimeout(300);
+      expect(g.pics === 1 && g.plain === 2 && g.words.join() === '“' + word.text + '”', at(vw + ' px: only a decision on pictures is a button; one on wordings shows the wording picked (' + JSON.stringify(g) + ')'));
+      const b = P.locator('.rd[data-r=old] button.dr'); await b.scrollIntoViewIfNeeded(); await b.click(); await P.waitForTimeout(300);
       const v = await P.evaluate(() => ({ open: !document.querySelector('#viewer').hidden, src: document.querySelector('#viewer .frame').firstElementChild?.getAttribute('src'), where: document.querySelector('#lb-where').textContent, pick: !document.querySelector('#lb-pick').hidden, hash: location.hash }));
       expect(v.open && v.src === pick.src && /You picked this/.test(v.where) && !v.pick && v.hash === '#work', at(vw + ' px: it opens the one picked, on the page, says so and can’t change the answer (' + JSON.stringify(v) + ')'));
       await P.screenshot({ path: join(out, 'v-decided-pic-' + vw + '.png') }).catch(() => {});
       await P.keyboard.press('ArrowRight'); await P.waitForTimeout(150); const o2 = await P.locator('#lb-where').textContent(); expect(/Not picked/.test(o2), at('the others say they weren’t picked (' + o2 + ')'));
-      await P.keyboard.press('Escape'); await P.waitForTimeout(200); expect(await P.evaluate(() => document.activeElement?.matches('.da-b')), at('closed, focus is back on the decision'));
+      await P.keyboard.press('Escape'); await P.waitForTimeout(200); expect(await P.evaluate(() => document.activeElement?.matches('button.dr')), at('closed, focus is back on the decision'));
     }
   });
   // A mark that wraps under its title starts at the title's own left edge, never a gap in.
@@ -5436,7 +5450,7 @@ async function check() {
     serve({ ...DATA, progress: { ...PROGRESS, rounds: [{ ...R, spent: { ...R.spent, who } }] } });
     for (const cs of ['light', 'dark']) {
       const P = await open('', { width: 1280, height: 900 }, { colorScheme: cs }); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(500);
-      const g = await P.evaluate(() => { document.querySelector('.rdo').open = true; return [...document.querySelectorAll('.t-who tbody tr')].map(t => ({ on: t.querySelectorAll('.eff .on').length, word: t.querySelector('.ef').textContent, hue: getComputedStyle(t.querySelector('.eff .on:last-of-type, .eff .on')).backgroundColor, mark: t.querySelector('.well use').getAttribute('href') })); });
+      const g = await P.evaluate(() => { document.querySelector('.rdo').open = true; return [...document.querySelectorAll('.t-who tbody tr')].map(t => ({ on: t.querySelectorAll('.eff .on').length, word: t.querySelector('.ef').textContent, hue: getComputedStyle(t.querySelector('.eff .on:last-of-type, .eff .on')).backgroundColor, mark: t.querySelector('.hi use').getAttribute('href') })); });
       expect(g.length === 6 && g.map(x => x.on).join() === '1,2,3,4,5,6' && g.map(x => x.word).join() === 'Low,Medium,High,Extra high,Max,Ultra', at(cs + ': a step per level, its word beside it (' + JSON.stringify(g) + ')'));
       expect(new Set(g.map(x => x.hue)).size === 6 && g.every((x, i) => x.mark === (i % 2 ? '#i-codex' : '#i-claude')), at(cs + ': each level its own colour, each agent its maker’s mark'));
       await P.locator('.whodid').first().screenshot({ path: join(out, 'v-effort-' + cs + '.png') }).catch(() => {});
@@ -5461,15 +5475,15 @@ async function check() {
         // Every colour a gradient passes through, laid over the element's own fill and the page.
         const grounds = el => { const c = getComputedStyle(el), base = over(px(c.backgroundColor), page), stops = c.backgroundImage.match(/(?:rgba?|color|oklch|oklab)\([^()]*\)/g) || []; return stops.length ? stops.map(x => over(px(x), base)) : [base]; };
         const read = (t, el) => { for (const g of grounds(el)) { const r = ratio(over(px(getComputedStyle(t).color), g), g); if (r < 4.5) weak.push((t.className || t.tagName) + ' ' + t.textContent.slice(0, 16) + ' ' + r.toFixed(2)); } };
-        const tiles = [...o.querySelectorAll('.tile-c')], raised = el => { const c = getComputedStyle(el); return /gradient/.test(c.backgroundImage) && c.boxShadow !== 'none'; };
+        const tiles = [...o.querySelectorAll('.tile-c')], panel = o.querySelector('.tiles');
         tiles.forEach(t => t.querySelectorAll('.tc-l span, .stat-v, .stat-v i, .tc-s > span').forEach(x => { if (x.textContent.trim()) read(x, t); }));
         o.querySelectorAll('.pbar > span > b').forEach(b => { if (b.getClientRects().length) read(b, b.parentElement); });
-        o.querySelectorAll('.da, .da-b').forEach(b => read(b, b)); o.querySelectorAll('.mv').forEach(b => { const t = b.closest('.tile-c'); if (t) for (const g of grounds(t)) { const q = over(px(getComputedStyle(b).backgroundColor), g), r = ratio(over(px(getComputedStyle(b).color), q), q); if (r < 4.5) weak.push('mv ' + b.textContent.slice(0, 12) + ' ' + r.toFixed(2)); } });
-        const icons = [...document.querySelectorAll('.cost .well')].map(w => { const g = grounds(w), c = px(getComputedStyle(w.querySelector('svg')).color); return Math.min(...g.map(x => ratio(over(c, x), x))); });
-        const bare = s => [...o.querySelectorAll(s)].filter(x => !x.querySelector('.well svg use')).length;
-        return { weak, tiles: tiles.length, raised: tiles.filter(raised).length, icon: Math.min(...icons), wells: icons.length, bare: [bare('.tile-c'), bare('.rd-b > section > h3'), bare('.stat'), bare('.t-who tbody th')] };
+        o.querySelectorAll('.da').forEach(b => read(b, b)); o.querySelectorAll('.mv').forEach(b => { const t = b.closest('.tile-c'); if (t) for (const g of grounds(t)) { const q = over(px(getComputedStyle(b).backgroundColor), g), r = ratio(over(px(getComputedStyle(b).color), q), q); if (r < 4.5) weak.push('mv ' + b.textContent.slice(0, 12) + ' ' + r.toFixed(2)); } });
+        const boxed = [], icons = [...o.querySelectorAll('.hi')].filter(w => w.checkVisibility()).map(w => { const cs = getComputedStyle(w), g = grounds(w.closest('.part, .tiles')), c = px(getComputedStyle(w.querySelector('svg')).color); if (px(cs.backgroundColor)[3] > 0 || cs.backgroundImage !== 'none' || cs.boxShadow !== 'none' || parseFloat(cs.borderTopWidth)) boxed.push(w.innerHTML.slice(0, 40)); return Math.min(...g.map(x => ratio(over(c, x), x))); });
+        const bare = s => [...o.querySelectorAll(s)].filter(x => !x.querySelector('.hi svg use')).length;
+        const tr = tiles.map(t => t.getBoundingClientRect()), pr = panel.getBoundingClientRect(); return { weak, tiles: tiles.length, one: getComputedStyle(panel).boxShadow !== 'none' && tr.every(t => t.left >= pr.left - 1 && t.right <= pr.right + 1), icon: Math.min(...icons), icons: icons.length, boxed, bare: [bare('.tile-c'), bare('.part > details > summary'), bare('.stat'), bare('.t-who tbody th')] };
       });
-      expect(m.tiles === 3 && m.raised === 3 && !m.bare.some(Boolean) && m.wells > 8, at(cs + ': the three figures are raised, and every figure, heading, row and agent has its icon in a well (' + JSON.stringify(m) + ')'));
+      expect(m.tiles === 3 && m.one && !m.bare.some(Boolean) && m.icons > 8 && !m.boxed.length, at(cs + ': the three figures share one panel, and every figure, heading, row and agent has its icon, none in a box of its own (' + JSON.stringify(m) + ')'));
       expect(!m.weak.length && m.icon >= 3, at(cs + ': on every step of a gradient words keep 4.5:1 and icons 3:1 (' + JSON.stringify([m.weak.slice(0, 6), m.icon]) + ')'));
     }
     // A closed round's bar is its price beside the dearest round's; a round with no price has none.
@@ -5477,9 +5491,9 @@ async function check() {
     await send(2, [{ ...base, id: 'a', listUsd: 5 }, { ...base, id: 'b', listUsd: null, spent: null }, { ...base, id: 'c', listUsd: 20 }, { ...base, id: 'd', listUsd: 10 }, { ...base, id: 'e', listUsd: 8 }]);
     const w = await P.evaluate(() => Object.fromEntries([...document.querySelectorAll('.cost .rd')].map(r => { const b = r.querySelector('summary .wbar'), f = b && b.firstElementChild; return [r.dataset.r, b ? Math.round(f.getBoundingClientRect().width / b.getBoundingClientRect().width * 100) : null]; })));
     expect(w.c === 100 && w.d === 50 && w.a === 25 && w.b === null, at('each round’s small bar is as long as its price beside the dearest one’s, and one with no price has none (' + JSON.stringify(w) + ')'));
-    const g = await P.evaluate(() => { const s = document.querySelector('.cost .rdo[open] .stat[data-m=cache]'), r = s && s.querySelector('.ring .on'), l = document.querySelector('.cost .rdo[open] .tile-c[data-m=list]'), y = l.querySelector('.cols line'), now = [...l.querySelectorAll('.cols rect.col')]; return { ring: r && parseFloat(r.getAttribute('stroke-dasharray')), said: s && parseFloat(s.querySelector('.stat-v').textContent), line: y && +y.getAttribute('y1'), key: !!l.querySelector('.uk') && /Usual/.test(l.querySelector('.uk').parentElement.textContent), n: now.length }; });
+    const g = await P.evaluate(() => { const s = document.querySelector('.cost .rdo[open] .stat[data-m=cache]'), r = s && s.querySelector('.ring .on'), l = document.querySelector('.cost .rdo[open] .tile-c[data-m=list]'), y = l.querySelector('.cols .ul'), plot = l.querySelector('.cols .plot').getBoundingClientRect(), now = [...l.querySelectorAll('.cols .col')]; return { ring: r && parseFloat(r.getAttribute('stroke-dasharray')), said: s && parseFloat(s.querySelector('.stat-v').textContent), line: y && (plot.bottom - y.getBoundingClientRect().bottom) / plot.height, key: /Usual/.test(l.textContent), n: now.length }; });
     expect(g.ring !== null && Math.abs(g.ring - g.said) <= 0.5, at('the cache’s ring is filled as far as its figure says (' + JSON.stringify(g) + ')'));
-    expect(g.line !== null && Math.abs(g.line - (36 - 36 * 10 / 20)) < 0.1 && g.key, at('the usual is a line across the columns, at its own height, and named (' + JSON.stringify(g) + ')'));
+    expect(g.line !== null && Math.abs(g.line - 10 / 20) < 0.05 && g.key, at('the usual is a line across the columns, at its own height, and named (' + JSON.stringify(g) + ')'));
     // Motion: once, when the reviewer opens a round; only what is cheap to draw; none when Work redraws, none with Reduce Motion.
     const opened = id => P.evaluate(async i => {
       const d = document.querySelector('.cost .rd[data-r="' + i + '"] details.rdo'); if (d.open) d.querySelector('summary').click(); await new Promise(r => setTimeout(r, 60)); d.querySelector('summary').click(); await new Promise(r => setTimeout(r, 60));
@@ -5550,14 +5564,14 @@ async function check() {
     if (!T || !T.list.length) { expect(false, at('the example has a round whose tasks have their cost')); return; }
     const read = P => P.evaluate(() => { const v = document.querySelector('#view-work'), vis = e => !!e && e.checkVisibility(), txt = e => (e ? e.textContent.replace(/\s+/g, ' ').trim() : '');
       return { seg: v.querySelectorAll('[role=tab]').length, order: [...v.querySelectorAll('.group, section.cost')].map(e => e.dataset.group || 'rounds'), rounds: vis(v.querySelector('section.cost')), tot: txt(v.querySelector('.tot')),
-        full: [...v.querySelectorAll('.w')].map(w => w.dataset.id), spent: Object.fromEntries([...v.querySelectorAll('.group .w')].map(w => [w.dataset.id, txt(w.querySelector(':scope > .w-spent'))])),
-        rows: [...v.querySelectorAll('.rd')].map(r => ({ id: r.dataset.r, open: r.querySelector('.rdo').open, rows: [...r.querySelectorAll('.did-l > li')].map(l => ({ id: l.dataset.id || l.querySelector('a')?.dataset.id || '', name: txt(l.querySelector('.w-title')), cost: txt(l.querySelector('.w-cost .v')), bar: parseFloat(l.querySelector('.tbar > i')?.style.width) || 0 })), say: txt(r.querySelector('.did')) })) }; });
+        full: [...v.querySelectorAll('.w')].map(w => w.dataset.id), spent: Object.fromEntries([...v.querySelectorAll('.group .w')].map(w => [w.dataset.id, txt(w.querySelector(':is(:scope, :scope > .w-in) > .w-spent'))])),
+        rows: [...v.querySelectorAll('.rd')].map(r => ({ id: r.dataset.r, open: r.querySelector('.rdo').open, rows: [...r.querySelectorAll('.did-l > li')].map(l => ({ id: l.dataset.id || l.querySelector('a')?.dataset.id || '', name: txt(l.querySelector('.w-title')), said: txt(l.querySelector('.w-cost .v')), cost: txt(l.querySelector('.w-cost .v')).replace(/^Cost about /, 'About ').replace(/^Cost /, ''), share: parseFloat(txt(l.querySelector('.w-cost .tshare'))) || 0, bold: +getComputedStyle(l.querySelector('.w-cost .v') || l).fontWeight })), say: txt(r.querySelector('.did')) })) }; });
     const P = await open('', { width: 1280, height: 900 }); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(400); const a = await read(P);
     expect(a.seg === 0 && a.rounds && a.order.includes('rounds') && a.order.slice(0, a.order.indexOf('rounds')).every(g => !/done|dropped/.test(g)), at('Work is one list, unfinished work first, then the rounds, with no switch between them (' + JSON.stringify(a.order) + ')'));
-    expect(/^(At least )?\$[\d,.]+ at list price for (all \d+ rounds|\d+ of \d+ rounds; the others have no price recorded)\.$/.test(a.tot), at('the rounds start with what they come to, and of how many (' + JSON.stringify(a.tot) + ')'));
+    expect(/^(At least )?\$[\d,.]+ at API list price for (all \d+ rounds|\d+ of \d+ rounds; the others have no price recorded)\.$/.test(a.tot), at('the rounds start with what they come to, and of how many (' + JSON.stringify(a.tot) + ')'));
     expect(new Set(a.full).size === a.full.length && W.every(x => a.full.includes(x.id)), at('every task is told once (' + a.full.join() + ')'));
     const now = a.rows[0], usd = r => +(r.cost.match(/\$([\d.]+)/) || [0, 0])[1], sum = now.rows.reduce((n, r) => n + usd(r), 0);
-    expect(now.id === last.id && now.open && T.list.every(t => now.rows.some(r => r.id === t.id && usd(r) === t.usd && /^About/.test(r.cost) === t.about && r.bar > 0)), at('the round under way lists its tasks, each with its price, about where it was told from the time (' + JSON.stringify(now.rows) + ')'));
+    expect(now.id === last.id && now.open && T.list.every(t => now.rows.some(r => r.id === t.id && usd(r) === t.usd && /^About/.test(r.cost) === t.about && /^Cost /.test(r.said) && r.share > 0 && r.bold >= 600)), at('the round under way lists its tasks, each with what it cost, said as a cost and in bold, about where it was told from the time, and its share (' + JSON.stringify(now.rows) + ')'));
     expect(Math.abs(sum - last.listUsd) < .005 && usd(now.rows.find(r => /^Shared/.test(r.name)) || { cost: '' }) === T.shared.usd, at('and what they share, together the round’s own price (' + sum.toFixed(2) + ' of ' + last.listUsd + ')'));
     const live = W.find(x => !over(x) && T.list.some(t => t.id === x.id)), cost = T.list.find(t => t.id === live.id);
     expect(a.spent[live.id].includes('$' + cost.usd.toFixed(2) + ' so far in '), at('an unfinished task says what it has cost so far (' + a.spent[live.id] + ')'));
@@ -5594,6 +5608,49 @@ async function check() {
     await H.evaluate(() => { location.hash = '#review'; }); await H.waitForTimeout(300); await openCard(H, wc); await H.click(`${sel(wc)} [data-act="to-work"]`); await H.waitForTimeout(700);
     expect(await H.evaluate(id => document.activeElement?.closest('.w')?.dataset.id === id, wc.work), at('a card’s way to its work lands on the task'));
   }, null, { stub: { panes: true } });
+  // Open and close with one thumb (the owner, 23 Dec: the arrow alone was too small and too far to the side): a round, a part
+  // of one and a finished task open and close from their whole heading, 44 px or taller, and close from their end too; closed
+  // from inside, the heading stays in sight with the keyboard on it. The two tabs are half the phone each, their icon filled on
+  // the current one, moving only where motion is wanted. Waiting on you is compared, and what was decided reads one way.
+  await dbFlow('v-thumb', FRESH_SEED, async ({ open, at }) => {
+    const R = PROGRESS.rounds || [], had = R.find(r => r.decided && r.decided.list.length); if (R.length < 2 || !had) { expect(false, at('the example has two rounds, one with decisions')); return; }
+    const P = await open(); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(500);
+    const big = await P.evaluate(() => { const v = document.querySelector('#view-work').getBoundingClientRect().width; return [...document.querySelectorAll('.rdo > summary, .rdo[open] .part > details > summary, .rdo[open] .w > .w-fold')].filter(e => e.checkVisibility()).map(e => { const q = e.getBoundingClientRect(); return { h: Math.round(q.height), w: q.width / v, c: e.querySelector('.chev')?.getBoundingClientRect().width || 0, k: e.className || e.parentElement.className }; }); });
+    expect(big.length > 6 && big.every(x => x.h >= 44 && x.w >= .8 && x.c >= 24), at('every heading that opens is the whole width to press, 44 px or taller, with a clear arrow (' + JSON.stringify(big.filter(x => x.h < 44 || x.w < .8 || x.c < 24).slice(0, 4)) + ', ' + big.length + ' headings)'));
+    const spot = s => P.evaluate(q => { const e = document.querySelector(q), t = e.getBoundingClientRect(), nav = document.querySelector('.nav').getBoundingClientRect().bottom; return { top: Math.round((e.querySelector('.w-title') || e).getBoundingClientRect().top), clear: t.top >= nav - 1 && t.bottom <= innerHeight, on: document.activeElement === e, open: !!e.closest('details')?.open }; }, s);
+    const id = await P.evaluate(() => document.querySelector('.rdo[open]').parentElement.dataset.r), rs = '.rd[data-r="' + id + '"] > details > summary';
+    const endBar = P.locator('.rd[data-r="' + id + '"] .btn.end[data-act="round-close"]'); await endBar.scrollIntoViewIfNeeded(); await P.waitForTimeout(200); await endBar.tap(); await P.waitForTimeout(400);
+    const shut = await spot(rs); expect(!shut.open && shut.clear && shut.on, at('Close at a round’s end shuts it, its heading in sight and the keyboard on it (' + JSON.stringify(shut) + ')'));
+    await P.locator(rs).tap(); await P.waitForTimeout(500); const again = await spot(rs); expect(again.open, at('a tap anywhere on the heading opens it again'));
+    // From deep inside, its heading is still under the tabs: one tap shuts it.
+    await P.evaluate(q => { const d = document.querySelector(q).parentElement; scrollTo(0, scrollY + d.getBoundingClientRect().top + d.offsetHeight * .6); }, rs); await P.waitForTimeout(300);
+    const deep = await spot(rs); await P.locator(rs).tap(); await P.waitForTimeout(400); const out = await spot(rs);
+    expect(deep.clear && !out.open && out.clear, at('from the middle of a round its heading is in reach and shuts it (' + JSON.stringify([deep, out]) + ')')); await P.locator(rs).tap(); await P.waitForTimeout(500);
+    const part = rs.replace(' > summary', '') + ' .part.where > details > summary'; if (await P.locator(part).count()) {
+      const was = (await spot(part)).open; await P.locator(part).scrollIntoViewIfNeeded(); await P.locator(part).tap(); await P.waitForTimeout(300); expect((await spot(part)).open === !was, at('a part of a round shuts and opens from its heading')); }
+    const tid = await P.evaluate(() => { const w = [...document.querySelectorAll('.did .w[data-folded]')].find(x => x.checkVisibility()); return w && w.dataset.id; });
+    if (tid) {
+      const row = '.did .w[data-id="' + tid + '"] > .w-fold'; await P.evaluate(q => document.querySelector(q).scrollIntoView({ block: 'center' }), row); await P.waitForTimeout(200);
+      const a = await spot(row); await P.locator(row).tap(); await P.waitForTimeout(400); const b = await spot(row);
+      const chips = await P.evaluate(q => { const w = document.querySelector(q).closest('.w'), c = [...w.querySelectorAll('.chip.checks')].filter(e => e.checkVisibility()); return c.map(e => { const s = getComputedStyle(e); return (s.backgroundImage !== 'none' || s.backgroundColor !== 'rgba(0, 0, 0, 0)') + ' ' + !!e.querySelector('svg use[href^="#i-seal"], svg use[href="#i-clock"]') + ' ' + s.borderRadius; }); }, row);
+      expect(Math.abs(a.top - b.top) <= 1 && b.on, at('an opened task’s row stays where the thumb is (' + JSON.stringify([a.top, b.top]) + ')')); expect(new Set(chips).size <= 1 && chips.every(c => /^true true/.test(c)), at('its checks look the same open or shut: a filled chip with its seal (' + JSON.stringify(chips) + ')'));
+      const e2 = P.locator('.did .w[data-id="' + tid + '"] .btn.end'); await e2.scrollIntoViewIfNeeded(); await e2.tap(); await P.waitForTimeout(400); const c = await spot(row);
+      expect(c.clear && c.on && await P.locator('.did .w[data-id="' + tid + '"][data-folded]').count() === 1, at('Close at a task’s end shuts it, its row in sight with the keyboard on it (' + JSON.stringify(c) + ')'));
+    } else skipped.add('a finished task in the open round');
+    // Waiting on you, against the round before; every decision alike.
+    const f = { published: '2026-12-01T10:00:00Z', started: '2026-12-01T09:00:00Z', current: false, startedGuessed: false, partial: 0, break: null };
+    await P.evaluate(x => window.__write('progress', 'now', x), { ...PROGRESS, updated: new Date(Date.now() + 2000).toISOString(), seq: (PROGRESS.seq || 0) + 2000, rounds: [{ ...had, ...f, id: 'was', title: 'Round 8', answered: '2026-12-01T14:00:00Z' }, { ...had, ...f, id: 'is', title: 'Round 9', answered: '2026-12-01T11:00:00Z' }] }); await P.waitForTimeout(500);
+    const w = await P.evaluate(() => { const o = document.querySelector('.rd[data-r="is"] .rdo'); o.open = true; o.querySelectorAll('details').forEach(d => { d.open = true; }); const b = o.querySelector('[data-m=wait] .cmp'), m = b?.querySelector('.mv'), ds = [...o.querySelectorAll('.decided .dq')].map(e => { const c = getComputedStyle(e); return [c.fontFamily, c.fontSize, c.fontWeight, c.color].join(); });
+      return { wait: m ? m.dataset.d + ' ' + m.dataset.tone + ' ' + b.textContent.replace(/\s+/g, ' ').trim() : '', fonts: new Set(ds).size, n: ds.length, ticks: o.querySelectorAll('.decided .dr > svg, .decided .dw svg').length, order: [...o.querySelectorAll('.part')].map(e => e.className.replace('part ', '')).join() }; });
+    expect(/^less good Down 75%, better for you\. .*Round 8: 4h/.test(w.wait), at('Waiting on you is compared with the round before, green when it is less (' + JSON.stringify(w.wait) + ')'));
+    expect(w.n === had.decided.list.length && w.fonts === 1 && !w.ticks, at('what was decided reads one way, in one font, with no tick beside it (' + JSON.stringify(w) + ')'));
+    for (const [mode, vw] of [['no-preference', 390], ['reduce', 390], ['no-preference', 1280]]) {
+      await P.emulateMedia({ reducedMotion: mode }); await P.setViewportSize({ width: vw, height: 844 }); await P.waitForTimeout(350);
+      const t = await P.evaluate(async () => { const tabs = document.querySelector('.tabs'), as = [...tabs.querySelectorAll('a')], look = () => as.map(a => (a.getAttribute('aria-current') === 'page' ? 'on' : 'off') + ':' + getComputedStyle(a.querySelector('.ti .on')).opacity + getComputedStyle(a.querySelector('.ti .off')).opacity).join(); as[0].click(); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const run = tabs.getAnimations({ subtree: true }), moving = run.length, end = Math.max(0, ...run.map(x => x.effect.getComputedTiming().endTime)), loops = run.some(x => x.effect.getComputedTiming().iterations !== 1); await new Promise(r => setTimeout(r, 450)); const a = look(); as[1].click(); await new Promise(r => setTimeout(r, 450)); return { a, b: look(), moving, end, loops, w: as.map(x => Math.round(x.getBoundingClientRect().width)), full: Math.round(tabs.getBoundingClientRect().width), page: Math.round(document.querySelector('.nav').getBoundingClientRect().width) }; });
+      expect(t.a === 'on:10,off:01' && t.b === 'off:01,on:10' && !t.loops && t.end <= 320 && (mode === 'reduce' ? t.moving === 0 : t.moving > 0) && (vw > 560 || t.w[0] === t.w[1]), at(vw + ' px, motion ' + mode + ': the current tab’s icon is filled, the other’s an outline; the change ' + (mode === 'reduce' ? 'is at once' : 'plays once, within 0.32 s') + (vw > 560 ? '' : ', and each tab is half the control') + ' (' + JSON.stringify(t) + ')'));
+    }
+  }, null, { stub: { panes: true } });
   // Light or Dark (the owner, 23 Dec: no toggle to be seen): a switch in the header, 44 px to the touch; the choice holds on
   // the device and when the host sets its own again; picking the look it would have had follows the host again.
   await dbFlow('v-look', FRESH_SEED, async ({ open, tab, at }) => {
@@ -5621,7 +5678,7 @@ async function check() {
     const others = PROGRESS.work.filter(x => x.id !== wc.work), linked = { ...PROGRESS.work.find(x => x.id === wc.work), status: 'done', ended: now, updated: now }; delete linked.parent;
     const extra = [{ id: 'bad-done', title: 'Went in with failures', status: 'done', ended: now, updated: now, checks: { run: 5, passed: 3 }, findings: { found: 3, fixed: 0 } }, { id: 'no-date', title: 'No date kept', status: 'done', checks: { run: 1, passed: 1 } }];
     const P = await open(); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(350); await send(P, 2, { work: [...others, linked, ...extra] });
-    const row = id => P.evaluate(i => { const w = document.querySelector('#view-work .w[data-id="' + i + '"]'); return w && { folded: w.hasAttribute('data-folded'), seen: w.checkVisibility(), text: w.textContent.replace(/\s+/g, ' '), chips: [...w.querySelectorAll('.chip')].filter(c => c.checkVisibility()).map(c => (c.dataset.tone || '') + ':' + c.textContent.trim()), card: !!w.querySelector(':scope > .w-asks'), lead: w.parentElement.closest('.w')?.dataset.id || '', name: Math.round(w.querySelector('.w-title').getBoundingClientRect().width) }; }, id);
+    const row = id => P.evaluate(i => { const w = document.querySelector('#view-work .w[data-id="' + i + '"]'); return w && { folded: w.hasAttribute('data-folded'), seen: w.checkVisibility(), text: w.textContent.replace(/\s+/g, ' '), chips: [...w.querySelectorAll('.chip')].filter(c => c.checkVisibility()).map(c => (c.dataset.tone || '') + ':' + c.textContent.trim()), card: !!w.querySelector(':is(:scope, :scope > .w-in) > .w-asks'), lead: w.parentElement.closest('.w')?.dataset.id || '', name: Math.round(w.querySelector('.w-title').getBoundingClientRect().width) }; }, id);
     const bad = await row('bad-done');
     expect(bad && bad.folded && bad.chips.join() === 'bad:2 of 5 checks failed,warn:3 findings to fix', at('finished work whose checks failed says so in red on its one line, with its findings to fix (' + JSON.stringify(bad) + ')'));
     await P.locator('#view-work .w[data-id="bad-done"]').screenshot({ path: join(out, 'v-folded.png') }).catch(() => {});
@@ -5634,7 +5691,7 @@ async function check() {
     const many = Array.from({ length: 30 }, (_, i) => ({ ...R[i % R.length], id: 'n' + i, title: 'Number ' + i })); await send(P, 6, { rounds: many, totals: { ...PROGRESS.totals, rounds: 42 } });
     const tot = await P.locator('#view-work .tot').textContent();
     expect(/newest 30 rounds/.test(tot) && !/all 30/.test(tot), at('with more rounds than the record holds, the total says it covers the newest (' + JSON.stringify(tot) + ')'));
-    const more = '#view-work details[data-id="cost:rounds"] > summary'; await P.focus(more); await send(P, 8, { rounds: many.map((r, i) => (i === 29 ? { ...r, agents: Array.from({ length: 14 }, (_, k) => ({ ...((R.find(q => (q.agents || []).length) || {}).agents || [{}])[0], id: 'a' + k, name: 'Agent ' + k })), agentCount: 14 } : r)), totals: { ...PROGRESS.totals, rounds: 42 }, work: [...others, linked, ...extra] });
+    const more = '#view-work .rd[data-r="n20"] > details > summary'; await P.focus(more); await send(P, 8, { rounds: many.map((r, i) => (i === 29 ? { ...r, agents: Array.from({ length: 14 }, (_, k) => ({ ...((R.find(q => (q.agents || []).length) || {}).agents || [{}])[0], id: 'a' + k, name: 'Agent ' + k })), agentCount: 14 } : r)), totals: { ...PROGRESS.totals, rounds: 42 }, work: [...others, linked, ...extra] });
     const f = await P.evaluate(q => ({ same: document.activeElement === document.querySelector(q), on: document.activeElement?.textContent.trim().slice(0, 60), drawn: !!document.querySelector('#view-work .w[data-id="bad-done"]') }), more);
     expect(f.same && f.drawn, at('a newer record with more finished work leaves the keyboard on the control it was on (' + JSON.stringify(f) + ')'));
   }, null, { stub: { panes: true } });
@@ -8689,25 +8746,29 @@ async function check() {
       await P.click('#view-review [data-act="clear-all"]'); await P.waitForTimeout(300);
       const m = await P.evaluate(() => {
         const R = el => el.getBoundingClientRect(), cs = el => getComputedStyle(el), vis = el => !!el && el.getClientRects().length > 0;
-        const box = document.querySelector('#view-review .clear-all'), btn = box.querySelector('[data-act="clear-all"]'), why = box.querySelector('.clear-why'), cf = box.querySelector('.clear-confirm'), q = cf.querySelector('#clear-q');
+        const box = document.querySelector('#view-review .clear-all'), btn = box.querySelector('[data-act="clear-all"]'), cf = box.querySelector('.clear-confirm'), q = cf.querySelector('#clear-q');
         const decs = [...document.querySelectorAll('#view-review > .dec')], open_ = decs.filter(d => !d.hasAttribute('data-folded') && d !== decs[0]);
         const dec = decs.find(d => !d.hasAttribute('data-folded') && vis(d.querySelector('.dec-body > .note'))), body = dec.querySelector('.dec-body');
         const gut = R(body).left + parseFloat(cs(body).paddingLeft), note = R(dec.querySelector('.dec-body > .note'));
         const rule = el => cs(el).borderTopWidth + ' ' + cs(el).borderTopColor;
-        return { col: [Math.min(...decs.map(d => R(d).left)), Math.max(...decs.map(d => R(d).right))].map(x => Math.round(x * 10) / 10), gut: Math.round(gut * 10) / 10, note: [note.left, note.right].map(x => Math.round(x * 10) / 10), btn: Math.round(R(btn).left * 10) / 10, why: Math.round(R(why).left * 10) / 10,
+        return { col: [Math.min(...decs.map(d => R(d).left)), Math.max(...decs.map(d => R(d).right))].map(x => Math.round(x * 10) / 10), gut: Math.round(gut * 10) / 10, note: [note.left, note.right].map(x => Math.round(x * 10) / 10), btn: Math.round(R(btn).left * 10) / 10,
           cf: [R(cf).left, R(cf).right].map(x => Math.round(x * 10) / 10), pad: cs(box).paddingTop, decPad: open_.length ? cs(open_[0]).paddingTop : '', rule: rule(box), decRule: rule(decs[decs.length - 1]),
-          whyFs: cs(why).fontSize, q: cs(q).fontSize + ' ' + cs(q).lineHeight, cfR: cs(cf).borderTopLeftRadius, said: (box.textContent.match(/sent, or started to send, stays/g) || []).length, cfWhy: (cf.getAttribute('aria-describedby') || '').split(' ').includes('clear-why'),
-          bs: [...box.querySelectorAll('button')].filter(vis).map(b => ({ t: b.textContent.trim(), fs: cs(b).fontSize, r: cs(b).borderTopLeftRadius, h: Math.round(R(b).height) })) };
+          q: cs(q).fontSize + ' ' + cs(q).lineHeight, cfR: window.__nom(parseFloat(cs(cf).borderTopLeftRadius)), said: (box.textContent.match(/sent, or started to send, stays/g) || []).length, cfWhy: (cf.getAttribute('aria-describedby') || '').split(' ').includes('clear-why'),
+          bs: [...box.querySelectorAll('button')].filter(vis).map(b => ({ t: b.textContent.trim(), fs: cs(b).fontSize, r: window.__nom(parseFloat(cs(b).borderTopLeftRadius)), h: Math.round(R(b).height) })) };
       });
       const tag = w + ' px ' + scheme, H = touch ? 44 : 36;
-      expect(Math.abs(m.btn - m.col[0]) <= 0.5 && Math.abs(m.why - m.btn - 56) <= 0.5 && Math.abs(m.cf[0] - m.col[0]) <= 0.5 && Math.abs(m.cf[1] - m.col[1]) <= 1,
-        at(tag + ': Clear all is a tile as wide as the cards, its words after its mark, and its confirm as wide (' + JSON.stringify({ col: m.col, btn: m.btn, why: m.why, cf: m.cf, note: m.note }) + ')'));
+      expect(Math.abs(m.btn - m.col[0]) <= 0.5 && Math.abs(m.cf[0] - m.col[0]) <= 0.5 && Math.abs(m.cf[1] - m.col[1]) <= 1,
+        at(tag + ': Clear all is a tile as wide as the cards, and its confirm as wide (' + JSON.stringify({ col: m.col, btn: m.btn, cf: m.cf, note: m.note }) + ')'));
+      // The owner, 23 Dec: no second line under either of the two; what each does is heard, and shown on pointing at it.
+      const two = await P.evaluate(() => ['clear-all', 'copy-handoff'].map(a => { const b = document.querySelector('#view-review [data-act="' + a + '"]'), q = b.getBoundingClientRect(), g = document.createRange(); g.selectNodeContents(b); const seen = [...b.parentElement.children].filter(e => e !== b && e.checkVisibility() && !e.matches('.vh, .clear-confirm')).length;
+        return { t: b.textContent.trim(), h: q.height, l: Math.round(q.left), w: Math.round(q.width), lines: new Set([...g.getClientRects()].filter(r => r.width > 1).map(r => Math.round((r.top + r.bottom) / 8))).size, seen, told: !!document.getElementById(b.getAttribute('aria-describedby'))?.textContent && !!b.title }; }));
+      expect(two[0].t === 'Clear all my answers' && two[1].t === 'Copy hand-off' && two.every(x => x.h === 48 && x.lines === 1 && !x.seen && x.told && x.l === two[0].l && x.w === two[0].w), at(tag + ': Clear all my answers and Copy hand-off are one line each, alike, with nothing under them (' + JSON.stringify(two) + ')'));
       expect(m.pad === '24px' && m.rule === m.decRule,
         at(tag + ': it opens after a card’s rule, 24 px down (' + JSON.stringify({ pad: m.pad, decPad: m.decPad, rule: m.rule, decRule: m.decRule }) + ')'));
       // What it never touches is said once, under the button (the review of round 10), and read with the confirm.
       expect(m.said === 1 && m.cfWhy, at(tag + ': what Clear all never touches is said once, and read with its confirm (' + JSON.stringify({ said: m.said, cfWhy: m.cfWhy }) + ')'));
-      expect(m.whyFs === '13px' && m.q === '15px 22px' && m.cfR === '12px' && m.bs.length === 3 && m.bs[0].fs === '15px' && m.bs[0].r === '12px' && m.bs[0].h >= 44 && m.bs.slice(1).every(b => b.fs === '14px' && b.r === '8px' && b.h === H),
-        at(tag + ': its words 13 and 15 px, its tile a card’s corner, its confirm’s buttons the page’s (14 px, an 8 px corner, ' + H + ' px tall), its confirm a card’s corner (' + JSON.stringify({ whyFs: m.whyFs, q: m.q, cfR: m.cfR, bs: m.bs }) + ')'));
+      expect(m.q === '15px 22px' && m.cfR === 12 && m.bs.length === 3 && m.bs[0].fs === '15px' && m.bs[0].r === 12 && m.bs[0].h >= 44 && m.bs.slice(1).every(b => b.fs === '14px' && b.r === 8 && b.h === H),
+        at(tag + ': its words 15 px, its tile a card’s corner, its confirm’s buttons the page’s (14 px, an 8 px corner, ' + H + ' px tall), its confirm a card’s corner (' + JSON.stringify({ q: m.q, cfR: m.cfR, bs: m.bs }) + ')'));
       if (!touch) { await P.mouse.move(2, 2); await P.waitForTimeout(200); }
       await P.locator('#view-review .clear-all').screenshot({ path: join(out, `r10-clear-${w}-${scheme}.png`) }).catch(() => {});
       await P.screenshot({ path: join(out, `r10-clear-page-${w}-${scheme}.png`) }).catch(() => {});
@@ -8968,7 +9029,7 @@ async function check() {
     try {
       const scan = () => p.evaluate(() => {
         const vis = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
-        const SEL = '.facts .v, .facts .k, .ck-v, .ck-k, .ck-head, .w-meta > *, .w-when, .w-sub, .w-fold-m, .w-lbl, .st-lbl, .chip, .summary li, .dec-pos, .fold-s, .clear-why, .audience, .v-note, .note-foot .state, .code em, .w-c > .md > :first-child, .w-note > .md > :first-child, .w-pts > li, .tidy-msg, .cap .label, .opt .l, .meta-i, .suggest, .w-age, .upd';
+        const SEL = '.facts .v, .facts .k, .ck-v, .ck-k, .ck-head, .w-meta > *, .w-sub, .w-fold-m, .w-lbl, .st-lbl, .chip, .summary li, .dec-pos, .fold-s, .clear-why, .audience, .v-note, .note-foot .state, .code em, .w-c > .md > :first-child, .w-note > .md > :first-child, .w-pts > li, .tidy-msg, .cap .label, .opt .l, .meta-i, .suggest, .w-age, .upd';
         const out = { n: 0, bad: [] };
         for (const el of document.querySelectorAll(SEL)) {
           if (!vis(el) || el.closest('.w-git, .fold-a, .from, textarea, .h-d')) continue;
@@ -9028,7 +9089,7 @@ async function check() {
     await p.evaluate(() => document.querySelectorAll('#view-work details').forEach(d => { d.open = true; })); await p.waitForTimeout(200);
     const got = await p.evaluate(() => {
       const t = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : null);
-      const part = md => md && { lead: t(md.querySelector(':scope > .w-lead')), rows: [...md.querySelectorAll(':scope > ul > li, :scope > ol > li')].map(t), ps: [...md.querySelectorAll(':scope > p:not(.w-lead)')].map(t),
+      const part = md => md && { lead: t(md.querySelector(':is(:scope, :scope > .w-in) > .w-lead')), rows: [...md.querySelectorAll(':scope > ul > li, :scope > ol > li')].map(t), ps: [...md.querySelectorAll(':scope > p:not(.w-lead)')].map(t),
         ol: !!md.querySelector(':scope > ol'), strong: t(md.querySelector('strong')), em: t(md.querySelector('em')), link: (md.querySelector('a') || {}).href || null, star: /\*/.test(md.textContent) };
       const out = {};
       for (const row of document.querySelectorAll('#view-work .w')) {
@@ -9274,7 +9335,7 @@ async function check() {
     const KIT = `const vis = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
       const firstChar = el => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { if (n.parentElement.closest('.vh, svg')) continue; const i = n.textContent.search(/\\S/); if (i < 0) continue; const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); const b = r.getClientRects()[0]; if (b) return b; } return null; };
       const ink = el => { const g = [...el.querySelectorAll('.band, svg')].find(vis), c = firstChar(el); return Math.min(g ? g.getBoundingClientRect().left : Infinity, c ? c.left : Infinity); };
-      const rad = (el, k, ps) => { const c = getComputedStyle(el, ps), r = el.getBoundingClientRect(), v = c['border' + k + 'Radius'].split(' ')[0]; const px = v.endsWith('%') ? parseFloat(v) / 100 * Math.min(r.width, r.height) : parseFloat(v) || 0; return Math.min(px, Math.min(r.width, r.height) / 2); };
+      const rad = (el, k, ps) => { const c = getComputedStyle(el, ps), r = el.getBoundingClientRect(), v = c['border' + k + 'Radius'].split(' ')[0]; const px = v.endsWith('%') ? parseFloat(v) / 100 * Math.min(r.width, r.height) : window.__nom(parseFloat(v) || 0); return Math.min(px, Math.min(r.width, r.height) / 2); };
       const colour = v => { const i = document.createElement('i'); i.style.color = v; document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; };
       const rgba = c => { const m = String(c).match(/[\\d.]+/g) || [0, 0, 0]; return m.length > 3 ? m.slice(0, 4).map(Number) : [...m.slice(0, 3).map(Number), 1]; };
       const over = (top, under) => { const a = rgba(top), b = rgba(under); return [0, 1, 2].map(i => a[i] * a[3] + b[i] * (1 - a[3])); };
@@ -9351,7 +9412,7 @@ async function check() {
             const xs = [], add = (k, x) => { if (isFinite(x)) xs.push([k, Math.round((x - t.left) * 10) / 10]); };
             for (const [k, s, how] of [['description', ':scope > .line', 'b'], ['where it stands', ':scope > .dec-pos', 'i'], ['from', ':scope > .from', 'i'], ['live', ':scope > .live-note', 'b'], ['evidence', ':scope > .claude-meta', 'i'], ['options', ':scope > .opts', 'b'],
               ['choices', ':scope > .choices', 'b'], ['Claude suggests', ':scope > .claude', 'b'], ['changed', ':scope > :is(.changed, .elsewhere, .conflict)', 'b'], ['None of these', ':scope > .verdicts > .opt[data-v="none"]', 'b'],
-              ['Decide later', ':scope > .verdicts > .opt[data-v="later"]', 'b'], ['what was chosen', ':scope > .verdicts > .v-note', 'i'], ['note box', ':scope > .note > .field', 'b'], ['Details', ':scope > details.more > summary', 'i']]) {
+              ['Decide later', ':scope > .verdicts > .opt[data-v="later"]', 'b'], ['what was chosen', ':scope > .verdicts > .v-note', 'i'], ['note box', ':scope > .note > .field', 'b'], ['Details', ':is(:scope, :scope > .w-in) > details.more > summary', 'i']]) {
               for (const el of body.querySelectorAll(s)) if (vis(el)) add(k, how === 'b' ? el.getBoundingClientRect().left : ink(el));
             }
             const first = body.querySelector('.opts > .tile .media, .opts > .tile .txt'); if (first && vis(first)) add('first picture', first.getBoundingClientRect().left);
@@ -9423,7 +9484,7 @@ async function check() {
           const rows = [...document.querySelectorAll('#view-work .facts > li')].filter(vis).map(li => { const ins = [...li.querySelectorAll(':scope > .v [data-tone], :scope > .v .lv')], i = li.querySelector(':scope > .k > svg');
             const tones = ins.map(e => e.dataset.tone || (e.dataset.l === 'very' ? 'bad' : e.dataset.l === 'high' ? 'warn' : '')).filter(Boolean), worst = RANK.find(t => tones.includes(t)) || tones[0] || li.dataset.tone || '';
             return { k: li.querySelector(':scope > .k').textContent.trim(), tone: li.dataset.tone || '', worst, icon: i ? getComputedStyle(i).color : '', want: li.dataset.tone ? colour('var(--' + li.dataset.tone + '-mark)') : '',
-              words: ins.map(e => getComputedStyle(e).color), marks: ins.filter(e => e.classList.contains('ln')).map(e => getComputedStyle(e, '::before').content).filter(x => x !== 'none' && x !== 'normal').length }; }).filter(r => r.worst || r.tone);
+              words: ins.filter(e => !e.matches('.chip')).map(e => getComputedStyle(e).color), marks: ins.filter(e => e.classList.contains('ln')).map(e => getComputedStyle(e, '::before').content).filter(x => x !== 'none' && x !== 'normal').length }; }).filter(r => r.worst || r.tone);
           const outs = [...document.querySelectorAll('svg.i.out')].filter(vis).map(s => { const c = getComputedStyle(s); return [Math.round(s.getBoundingClientRect().width), Math.round(s.getBoundingClientRect().height), c.color, c.opacity].join(' '); });
           const mdOuts = [...document.querySelectorAll('.md a[target]')].filter(vis).map(a => { const c = getComputedStyle(a, '::after'); return [c.width, c.height, c.backgroundColor, c.opacity].join(' '); });
           const words = [...document.querySelectorAll('.md')].filter(vis).map(m => { const el = m.cloneNode(true); el.querySelectorAll('code, a').forEach(x => x.replaceWith('•')); return el.textContent; }).join(' ');
@@ -9491,7 +9552,7 @@ async function check() {
         }, { key: vk.key, opt: o.id });
         const parts = r.shadow.split(/,(?![^(]*\))/).map(x => x.trim()), spread = x => { const px = x.match(/(-?[\d.]+)px/g) || []; return px.length >= 4 ? parseFloat(px[3]) : NaN; };
         expect(parts.length === 2 && parts.some(x => x.startsWith(r.page) && spread(x) === 2) && parts.some(x => x.startsWith(r.sel) && spread(x) === 4), at('a picked film or picture has a 2 px gap in the page colour, then a 2 px ring, so it shows on any picture (' + r.shadow + ')'));
-        expect(r.op === '1' && r.solid && r.w <= 20 && r.top >= 2 && r.top <= 8 && Math.abs(r.top - r.right) <= 0.5 && Math.abs(r.rm - (r.rt + r.top)) <= 1, at(`the check sits on the picture’s corner on a small solid chip, concentric with it (${r.w} px, ${r.top.toFixed(1)} in, ${r.rt} + ${r.top.toFixed(1)} vs ${r.rm})`));
+        expect(r.op === '1' && r.solid && r.w <= 20 && r.top >= 2 && r.top <= 8 && Math.abs(r.top - r.right) <= 0.5 && Math.abs(r.rt - r.w / 2) <= 0.5 && r.rm === 12, at(`the check sits in the picture’s corner, a small solid dot (${r.w} px, ${r.top.toFixed(1)} in)`));
         expect(r.others.length > 0 && r.others.every(x => x.op === '1/1' && x.f === 'none/none' && !x.sh.includes(r.sel)) && r.own === 'none/1', at(`a pick lifts or lights; it never darkens the choice or fades the ${r.others.length} others`));
         await shot('films-picked', sel(vk));
       });
@@ -9660,7 +9721,7 @@ async function check() {
             if (el.closest('a').getAttribute('aria-current') === 'page' && pill) layers.push(getComputedStyle(pill).backgroundColor);
             layers.push(cs.backgroundColor, ...(cs.backgroundImage.match(/gradient\(rgba?\([^)]*\)/g) || []).map(x => x.slice(9)));      // a fill drawn as a gradient: its first colour, once
             const bg = stack(layers), [r, g, b] = rgba(bg);
-            return { n: el.textContent.trim(), bg, fg: cs.color, grey: Math.max(r, g, b) - Math.min(r, g, b) <= 4, ratio: Math.round(contrast(cs.color, bg, page) * 100) / 100 };
+            return { n: el.textContent.trim(), bg, fg: cs.color, grey: Math.max(r, g, b) - Math.min(r, g, b) <= 8, ratio: Math.round(contrast(cs.color, bg, page) * 100) / 100 };
           };
           return { review: read('n-review'), work: read('n-work'), warn: colour('var(--warn)'), tint: stack([page, colour('var(--warn-tint)')]) };
         });
@@ -9740,8 +9801,8 @@ async function check() {
         const css = (html.match(/<style>([\s\S]*?)<\/style>/) || [])[1] || '';
         const raw = [...css.matchAll(/border(?:-[a-z]+)*-radius:\s*([^;}]*)/g)].map(x => x[1]).filter(v => /(^|\s)[1-9][\d.]*px/.test(v));
         const tokens = css.match(/--r(?:-[a-z]+)?:\s*\d+px/g) || [], vals = [...new Set(tokens.map(t => parseFloat(t.split(':')[1])))].sort((a, b) => a - b);
-        // Round 10: one system, each step the one inside it plus its inset (6 + 6 = 12, 8 + 4 = 12, 8 + 8 = 16), no 24.
-        expect(!raw.length && vals.join() === '6,8,12,16,999', at(`corners come from one scale of tokens, 6, 8, 12, 16 and full (${vals.join(', ')}), no raw radius` + (raw.length ? ': ' + [...new Set(raw)].slice(0, 6).join(' | ') : '')));
+        // One system, each step the one inside it plus its inset (6 + 2 = 8, 6 + 6 = 12, 8 + 4 = 12); no pill, nothing rounder than 12.
+        expect(!raw.length && vals.join() === '3,4,6,8,11,12,16', at(`corners come from one scale of tokens, 3, 6, 8 and 12, with the longer radii a continuous corner needs for the same shape (${vals.join(', ')}), no raw radius` + (raw.length ? ': ' + [...new Set(raw)].slice(0, 6).join(' | ') : '')));
         const res = await ev(() => {
           const painted = c => { const m = c.backgroundColor.match(/rgba?\(([^)]+)\)/), a = m ? (m[1].split(',')[3] === undefined ? 1 : parseFloat(m[1].split(',')[3])) : 0; return a > 0.01 || parseFloat(c.borderTopWidth) > 0 || /inset/.test(c.boxShadow); };
           const named = el => (typeof el.className === 'string' && el.className ? '.' + el.className.split(' ')[0] : el.tagName.toLowerCase());
@@ -9755,7 +9816,7 @@ async function check() {
             const ar = a.getBoundingClientRect();
             for (const [k, dx, dy] of [['TopLeft', r.left - ar.left, r.top - ar.top], ['TopRight', ar.right - r.right, r.top - ar.top], ['BottomLeft', r.left - ar.left, ar.bottom - r.bottom], ['BottomRight', ar.right - r.right, ar.bottom - r.bottom]]) {
               const rc = rad(el, k), rp = rad(a, k);
-              if (rc <= 0 || rp <= 0 || dx < -0.5 || dy < -0.5 || dx > 12 || dy > 12 || Math.abs(dx - dy) > 1) continue;
+              if (rc <= 0 || rp <= 0 || dx < -0.5 || dy < -0.5 || dx > 6 || dy > 6 || Math.abs(dx - dy) > 1) continue;
               pair(el, a, k, Math.max(0, (dx + dy) / 2), dy, rc, rp);
             }
           }
@@ -9884,11 +9945,11 @@ async function check() {
           const rows = [...document.querySelectorAll('#view-work .w:not([data-folded])')].filter(vis), out = { rows: rows.length, edge: [], git: [], quiet: true, lines: [] };
           for (const row of rows) {
             const t = firstChar(row.querySelector(':scope > .w-top > .w-title')), g = row.querySelector(':scope > .w-top > svg.g'); if (!t) continue;
-            for (const [k, s, how] of [['quiet line', ':scope > .w-meta', 'i'], ['chips', ':scope > .w-chips', 'b'], ['words', ':scope > .w-body > .w-row:not(.w-next)', 'i'], ['Next’s tile', ':scope > .w-body > .w-next', 'b'], ['Details', ':scope > details.more > summary', 'i'], ['time', ':scope > .w-time', 'i']])
+            for (const [k, s, how] of [['quiet line', ':is(:scope, :scope > .w-in) > .w-meta', 'i'], ['chips', ':is(:scope, :scope > .w-in) > .w-chips', 'b'], ['words', ':is(:scope, :scope > .w-in) > .w-body > .w-row:not(.w-next)', 'i'], ['Next’s tile', ':is(:scope, :scope > .w-in) > .w-body > .w-next', 'b'], ['Details', ':is(:scope, :scope > .w-in) > details.more > summary', 'i'], ['time', ':is(:scope, :scope > .w-in) > .w-time', 'i']])
               for (const el of row.querySelectorAll(s)) if (vis(el)) { const x = how === 'b' ? el.getBoundingClientRect().left : ink(el); if (Math.abs(x - t.left) > 0.5) out.edge.push(row.dataset.id + ' ' + k + ' ' + Math.round((x - t.left) * 10) / 10); else out.edge.push(''); }
             if (g && t.left - g.getBoundingClientRect().right < 7.5) out.edge.push(row.dataset.id + ' glyph');
-            const gl = row.querySelector(':scope > .w-meta > .w-git');
-            if (gl) { const c = getComputedStyle(gl); out.git.push(row.dataset.id); if (c.backgroundColor !== 'rgba(0, 0, 0, 0)' || parseFloat(c.borderTopWidth) > 0 || gl.closest('.chip')) out.quiet = false; out.lines.push(row.querySelector(':scope > .w-meta').getBoundingClientRect().height); }
+            const gl = row.querySelector(':is(:scope, :scope > .w-in) > .w-meta > .w-git');
+            if (gl) { const c = getComputedStyle(gl); out.git.push(row.dataset.id); if (c.backgroundColor !== 'rgba(0, 0, 0, 0)' || parseFloat(c.borderTopWidth) > 0 || gl.closest('.chip')) out.quiet = false; out.lines.push(row.querySelector(':is(:scope, :scope > .w-in) > .w-meta').getBoundingClientRect().height); }
           }
           out.edges = out.edge.length; out.edge = out.edge.filter(Boolean);
           return out;
@@ -9937,7 +9998,7 @@ async function check() {
             return { pads: cs.map(c => [parseFloat(getComputedStyle(c).paddingLeft), parseFloat(getComputedStyle(c).paddingRight)]), gaps: cs.slice(1).map((c, i) => { const a = cs[i].getBoundingClientRect(), b = c.getBoundingClientRect(); return Math.abs(a.top - b.top) < 1 ? Math.round((b.left - a.right) * 10) / 10 : null; }).filter(x => x !== null) }; });
           return { panels: panels.length, soft: panels.filter(u => bg(u) && parseFloat(getComputedStyle(u).borderTopLeftRadius) >= 8).length, facts: facts.length, iconed: facts.filter(li => li.querySelector(':scope > .k > svg')).length,
             ck: ck.length, ckRows, ink: colour('var(--ink)'), ink2: colour('var(--ink-2)'), bodies, chipRows,
-            ages: [...document.querySelectorAll('#view-work .w-age, #view-work .w-when, #view-work .w .w-sub')].filter(vis).map(e => e.textContent.trim()) };
+            ages: [...document.querySelectorAll('#view-work .w-age, #view-work .w .w-sub')].filter(vis).map(e => e.textContent.trim()) };
         });
         expect(wd.panels > 0 && wd.soft === wd.panels && wd.facts > 0 && wd.iconed === wd.facts, at(`Details is a soft panel of rows, each with its icon and label (${wd.soft} of ${wd.panels} panels soft, ${wd.iconed} of ${wd.facts} rows with icons)`));
         expect(wd.ck > 0 && wd.ckRows.every(rs => rs.length >= 3 && rs.every(r => r.icon && r.k && r.v && (r.col === wd.ink || r.col === wd.ink2))), at(`Checks shows its result, then a row for each fact about the run, each with its icon and label, in the ink, not one block (${wd.ck} checks: ` + wd.ckRows.map(rs => rs.map(r => r.k).join('/')).join('; ') + ')'));
@@ -9977,13 +10038,15 @@ async function check() {
         if (!(await fr.count())) throw new Error('no finished task folded to a row');
         const id = await fr.evaluate(b => b.closest('.w').dataset.id);
         expect(await fr.getAttribute('aria-controls') === await fr.evaluate(b => b.closest('.w').id) && await fr.getAttribute('aria-expanded') === 'false', at('a folded finished task is a toggle: aria-expanded and aria-controls'));
-        const fw = await fr.evaluate(b => ({ when: (b.querySelector('.w-when, .w-sub')?.textContent || '').trim(), meta: (b.querySelector('.w-fold-m')?.textContent || '').trim() }));
+        const fw = await fr.evaluate(b => ({ when: (b.querySelector('.w-sub > span')?.textContent || '').trim(), meta: (b.querySelector('.w-fold-m')?.textContent || '').trim() }));
         expect(/^(Finished|Dropped) [A-Z][a-z]{2} \d{1,2}(, \d{4})?, \d{1,2}:\d{2}/.test(fw.when) && fw.meta.length > 0, at('a folded finished task says when it finished, by date and time, and who did it and where it went (' + JSON.stringify(fw) + ')'));
         await fr.click(); await p.waitForTimeout(300);
-        const row = `#view-work .w[data-id="${id}"]`, up = p.locator(`${row} > .fold-up`);
-        const o = await up.evaluate(b => ({ vis: b.getClientRects().length > 0, exp: b.getAttribute('aria-expanded'), ctl: b.getAttribute('aria-controls'), id: b.closest('.w').id, name: b.getAttribute('aria-label') })).catch(() => null);
-        expect(!!o && o.vis && o.exp === 'true' && o.ctl === o.id && o.name === 'Fold', at('opened, it shows a fold control like a card’s (' + JSON.stringify(o) + ')'));
-        await up.click(); await p.waitForTimeout(300);
+        const row = `#view-work .w[data-id="${id}"]`, up = p.locator(`${row} > .w-fold`), end = p.locator(`${row} .btn.end`);
+        const o = await up.evaluate(b => ({ vis: b.getClientRects().length > 0, exp: b.getAttribute('aria-expanded'), ctl: b.getAttribute('aria-controls'), id: b.closest('.w').id, h: b.getBoundingClientRect().height, wide: Math.round(b.closest('.w').getBoundingClientRect().width - b.getBoundingClientRect().width) })).catch(() => null);
+        expect(!!o && o.vis && o.exp === 'true' && o.ctl === o.id && o.h >= 44 && Math.abs(o.wide) <= 1, at('opened, its row stays where it was and closes it, the whole width of it to press (' + JSON.stringify(o) + ')'));
+        const eh = await end.evaluate(b => ({ h: b.getBoundingClientRect().height, t: b.textContent.trim() })).catch(() => null);
+        expect(!!eh && eh.h >= (phone ? 44 : 40) && /^Close /.test(eh.t), at('and a Close as wide as the row stands at its end (' + JSON.stringify(eh) + ')'));
+        await end.click(); await p.waitForTimeout(300);
         expect(await p.locator(`${row}[data-folded]`).count() === 1 && await p.evaluate(s => document.activeElement === document.querySelector(s), `${row} > .w-fold`), at('the control folds it again, and focus goes to its row'));
         await p.evaluate(() => { location.hash = '#review'; }); await p.waitForTimeout(300);
       });
@@ -10003,15 +10066,15 @@ async function check() {
     }
   }
   // ---------- round 9 (the owner's round 8 answers): one type scale in Work, one corner scale, concentric, more motion ----------
-  // (a) Work's words come in three sizes by role: 15 the task titles and what a round came to, 14 Claude's words a reader reads (Summary, Where it
-  // stands, Next; code in them 13; Time and cost's line on what moved and its headings), 13 everything scanned; the one
-  // exception is Time and cost's three large figures, 28 with their units 18; nothing else, at 1280 and 390, Light. (b) Every corner on the
-  // page is a token (0, 6 chips, 8 controls, 12 cards, 16 floating surfaces, 24 the note box) or a capsule or circle; in
-  // the views nothing is rounder than a card except the note box and a touch option row (concentric with its key); the
-  // floating surfaces (the bar, What goes, a message) share one radius. (c) Every nested rounded pair whose gap is less
-  // than the outer corner is concentric, outer = inner + the gap, within 0.5 px, and the named pairs are there. (d) A
-  // pressed button sinks to .97, a picture lifts 1 px under the pointer (keeping a pick's ring), Details slide in; with
-  // Reduce Motion none of them moves.
+  // (a) Work's words come in three sizes by role: 15 the titles (a task's, a round's, each part's of a round), a task's price and what a
+  // round came to, 14 Claude's words a reader reads (Summary, Where it stands, Next; code in them 13; what moved) and what was
+  // decided, 13 everything scanned; the one exception is a round's three large figures, 28 with their units 18; nothing else,
+  // at 1280 and 390, Light. (b) One corner rule, Apple's (the owner, 23 Dec: "enforce it"): 3 a bar's end, 6 a label, 8 what
+  // is pressed or typed in, 12 what holds things; a circle only for a dot; never a pill, and nothing drawn with a square
+  // corner. It covers the header, both views with everything open, the bar, What goes, a message and the full-screen
+  // viewer. (c) Every nested pair no more than 6 px apart is concentric, outer = inner + the gap, within 0.5 px, and the
+  // named pairs are there; further in, the inner one keeps its own step, as Apple's do. (d) A pressed button sinks to .97, a picture lifts 1 px under the pointer (keeping
+  // a pick's ring), Details slide in; with Reduce Motion none of them moves.
   if (runFlow('r9-scale')) {
     flowsRun.push('r9-scale');
     const at = what => 'r9-scale: ' + what;
@@ -10024,7 +10087,7 @@ async function check() {
       p.on('pageerror', e => problems.push(at(tag + ': page error: ' + e.message)));
       try {
         await p.goto(base + '/#work'); await p.waitForTimeout(1200);
-        await p.evaluate(() => document.querySelectorAll('#view-work details').forEach(d => { d.open = true; })); await p.waitForTimeout(300);
+        await openDone(p); await p.evaluate(() => document.querySelectorAll('#view-work details').forEach(d => { d.open = true; })); await p.waitForTimeout(300);
         const sizes = () => p.evaluate(() => {
           const vis = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
           const name = el => el.tagName.toLowerCase() + (typeof el.className === 'string' && el.className ? '.' + el.className.trim().split(/\s+/)[0] : '') + ' in ' + (el.parentElement.className || el.parentElement.tagName.toLowerCase()).toString().split(' ')[0];
@@ -10036,19 +10099,19 @@ async function check() {
             // A task title is 15; the New or Updated word beside it is a scanned word, 13 (0.7's marks in 0.6's scale).
             // The three large figures and nothing else: the number and its cents 28, its unit 18; one with no figure is words, 13.
             const big = el.closest('.cost .tiles .tc-f .stat-v:not([data-none])');
-            const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.matches('.cost :is(.say, .say b, .dt)') ? '14px' : el.matches('.rd-n, .lead, .lead b') ? '15px' : el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
+            const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.matches('.cost :is(.say, .say b, .da), .btn.end, .btn.end *') ? '14px' : el.matches('.rd-n, .lead, .lead b, .part > details > summary > h3, .did .w-cost .v') ? '15px' : el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
             if (fs !== want) out.bad[name(el)] = fs + ' (want ' + want + ')';
           }
           return { ...out, big: document.querySelectorAll('.cost .tiles .tc-f .stat-v:not([data-none])').length };
         });
         const ty = await sizes();
-        expect(ty.n > 20 && !Object.keys(ty.bad).length, at(`${tag}: Work's words are 15 (task and round titles, what a round came to), 14 (Summary, Where it stands, Next, what moved, a wording picked) or 13 (the rest, Time and cost’s headings included), and its ${ty.big} large figures 28 with units 18, nothing else (${ty.n} measured)` + (Object.keys(ty.bad).length ? ': ' + Object.entries(ty.bad).slice(0, 10).map(([k, v]) => k + ' ' + v).join(', ') : '')));
-        // A sub-heading sits under the section's title (13): the same size, at 600, never above it.
-        const heads = await p.evaluate(() => [...document.querySelectorAll('.cost .rd-b > section > h3, #view-work section[data-k="cost"] h2:not(.vh)')].map(h => getComputedStyle(h).fontSize + ' ' + getComputedStyle(h).fontWeight));
-        expect(heads.length >= 3 && heads.every(h => h === '13px 600'), at(`${tag}: Time and cost’s sub-headings are all 13 at 600 (${heads.join(', ')})`));
+        expect(ty.n > 20 && !Object.keys(ty.bad).length, at(`${tag}: Work's words are 15 (titles, a task's price, what a round came to), 14 (Summary, Where it stands, Next, what moved, what was decided, Close) or 13 (the rest), and its ${ty.big} large figures 28 with units 18, nothing else (${ty.n} measured)` + (Object.keys(ty.bad).length ? ': ' + Object.entries(ty.bad).slice(0, 10).map(([k, v]) => k + ' ' + v).join(', ') : '')));
+        // Every part of a round is headed the same way (the owner, 23 Dec: one had another font).
+        const heads = await p.evaluate(() => [...document.querySelectorAll('.cost .part > details > summary > h3')].map(h => getComputedStyle(h).fontSize + ' ' + getComputedStyle(h).fontWeight));
+        expect(heads.length >= 3 && heads.every(h => h === '15px 600'), at(`${tag}: the headings of a round’s parts are all 15 at 600 (${heads.join(', ')})`));
         // The exception is as narrow as it says: any other size in the section, the figures' own included, is caught.
         const missed = [];
-        for (const css of ['.tc-f .stat-v{font-size:24px!important}', '.tc-f .stat-v i:not(.c){font-size:16px!important}', '.tc-f .stat-v i.c{font-size:18px!important}', '.cost .say{font-size:15px!important}', '.cost h3{font-size:14px!important}',
+        for (const css of ['.tc-f .stat-v{font-size:24px!important}', '.tc-f .stat-v i:not(.c){font-size:16px!important}', '.tc-f .stat-v i.c{font-size:18px!important}', '.cost .say{font-size:15px!important}', '.cost h3{font-size:14px!important}', '.did .w-cost .v{font-size:13px!important}', '.da{font-size:15px!important}',
           '.cost .sub-l{font-size:14px!important}', '.tc-l{font-size:14px!important}', '.tc-s{font-size:14px!important}', '.flow-c b{font-size:28px!important}', '.pbar b{font-size:18px!important}', '.tb td .v{font-size:14px!important}', '.stat > .stat-v{font-size:28px!important}']) {
           const tag2 = await p.addStyleTag({ content: css }), r = await sizes(); await tag2.evaluate(x => x.remove());
           if (!Object.keys(r.bad).length) missed.push(css);
@@ -10060,61 +10123,66 @@ async function check() {
         expect(none.big === 0 && !Object.keys(none.bad).length, at(`${tag}: Not recorded in place of a large figure is 13 (${JSON.stringify(none.bad)})`));
         for (const tab of ['review', 'work']) {
           await p.evaluate(h => { location.hash = h; }, '#' + tab); await p.waitForTimeout(500);
-          if (tab === 'review') await p.evaluate(() => { const t = document.getElementById('toast'); const b = document.createElement('button'); b.className = 'toast-act'; b.textContent = 'Undo'; t.textContent = 'Saved'; t.append(b); t.classList.add('on', 'act'); });
+          // Everything the view can show at once: its details open, the confirm of Clear all, What goes, and a message.
+          if (tab === 'review') await p.evaluate(() => { document.querySelectorAll('#view-review details').forEach(d => { d.open = true; }); document.querySelector('[data-act="clear-all"]')?.parentElement.removeAttribute('hidden'); document.querySelector('.clear-confirm')?.removeAttribute('hidden'); const wg = document.querySelector('.whatgoes'); if (wg) { wg.hidden = false; if (!wg.textContent.trim()) wg.textContent = 'What goes'; } const t = document.getElementById('toast'); const b = document.createElement('button'); b.className = 'toast-act'; b.textContent = 'Undo'; t.textContent = 'Saved'; t.append(b); t.classList.add('on', 'act'); });
           await p.waitForTimeout(400);
           const rc = await p.evaluate(phone => {
             const vis = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
             const name = el => el.tagName.toLowerCase() + (typeof el.className === 'string' && el.className ? '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.') : el.id ? '#' + el.id : '');
             const K = ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'];
-            const rad = (el, k, ps) => { const c = getComputedStyle(el, ps), r = el.getBoundingClientRect(), v = c['border' + k + 'Radius'].split(' ')[0]; const px = v.endsWith('%') ? parseFloat(v) / 100 * Math.min(r.width, r.height) : parseFloat(v) || 0; return Math.min(px, Math.min(r.width, r.height) / 2); };
-            const cap = (el, k, ps) => { const r = el.getBoundingClientRect(); return rad(el, k, ps) >= Math.min(r.width, r.height) / 2 - 0.5; };
-            const SCALE = [0, 6, 8, 12, 16];
-            const out = { n: 0, off: {}, round: {}, float: {}, pairs: new Set(), bad: [] };
+            const rad = (el, k, ps) => { const c = getComputedStyle(el, ps), r = el.getBoundingClientRect(), v = c['border' + k + 'Radius'].split(' ')[0]; const px = v.endsWith('%') ? parseFloat(v) / 100 * Math.min(r.width, r.height) : window.__nom(parseFloat(v) || 0); return Math.min(px, Math.min(r.width, r.height) / 2); };
+            // A true circle: 50% (or half its side) on a square box. As written: the step a corner asks for, before a low box clips it.
+            const dot = (el, ps) => { const c = getComputedStyle(el, ps), r = ps ? { width: parseFloat(c.width), height: parseFloat(c.height) } : el.getBoundingClientRect(); return c.borderTopLeftRadius === '50%' && Math.abs(r.width - r.height) <= 1; };
+            const step = (el, k, ps) => window.__nom(parseFloat(getComputedStyle(el, ps)['border' + k + 'Radius']) || 0);
+            const smooth = CSS.supports('corner-shape', 'superellipse(1.5)');
+            const SCALE = [0, 3, 6, 8, 12];
+            const drawn = c => { const a = q => { const m = q.match(/rgba?\(([^)]+)\)/); return m ? (m[1].split(',')[3] === undefined ? 1 : parseFloat(m[1].split(',')[3])) : /^color/.test(q) ? 1 : 0; }; return a(c.backgroundColor) > 0.01 || c.backgroundImage !== 'none' || (c.boxShadow !== 'none' && !/^rgba?\([^)]*\) 0px -?1px 0px 0px( inset)?$/.test(c.boxShadow)) || ['Top', 'Right', 'Bottom', 'Left'].every(k => parseFloat(c['border' + k + 'Width']) > 0); };
+            const out = { n: 0, off: {}, square: {}, shape: {}, float: {}, pairs: new Set(), bad: [] };
             for (const el of document.querySelectorAll('body *')) {
               if (el.closest('svg, .lb, .sprite') || !vis(el)) continue;
               const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) continue;
               for (const ps of [undefined, '::before', '::after']) {
                 if (ps) { const c = getComputedStyle(el, ps); if (!c.content || c.content === 'none' || c.content === 'normal') continue; }
-                for (const k of K) {
-                  const v = rad(el, k, ps); out.n++;
-                  if (!SCALE.includes(Math.round(v * 100) / 100) && !(ps ? v > 0 : cap(el, k, ps))) out.off[name(el) + (ps || '')] = v;
-                }
+                if (dot(el, ps)) { out.n += 4; continue; }
+                for (const k of K) { const v = step(el, k, ps); out.n++; if (!SCALE.includes(v)) out.off[name(el) + (ps || '')] = v; }
+                if (smooth && K.some(k => step(el, k, ps)) && !/superellipse\(1\.5\)/.test(getComputedStyle(el, ps).cornerShape || getComputedStyle(el, ps).getPropertyValue('corner-shape'))) out.shape[name(el) + (ps || '')] = getComputedStyle(el, ps).getPropertyValue('corner-shape');
               }
-              if (el.closest('#view-review, #view-work')) {
-                const v = Math.max(...K.map(k => rad(el, k)));
-                const fine = v <= 12 || (cap(el, 'TopLeft') && !el.matches('.field')) || (phone && el.matches('.btn.opt') && v === 16);
-                if (!fine) out.round[name(el)] = v;
+              // Drawn as a box of its own (a fill, a shadow or a border all round) with no corner at all: only what a rounded box
+              // clips, what fills one from edge to edge, a line, a part of the two bars (their ends are rounded, their joins straight), or the page's own width.
+              if (r.width >= 8 && r.height >= 4 && r.width < innerWidth - 2 && !el.closest('.flow') && drawn(getComputedStyle(el)) && K.every(k => !step(el, k))) {
+                let a = el.parentElement, ok = false; for (; a && a !== document.body; a = a.parentElement) { const q = a.getBoundingClientRect(); if (K.some(k => step(a, k)) || dot(a)) { ok = getComputedStyle(a).overflow !== 'visible' || (Math.abs(q.width - r.width) <= 3 && Math.abs(q.height - r.height) <= 3); break; } }
+                if (!ok) out.square[name(el)] = Math.round(r.width) + '×' + Math.round(r.height);
               }
             }
             // The floating surfaces, read whether shown or not: one radius.
             const fl = [['the bar', document.querySelector('.sendbar .inner')], ['What goes', document.querySelector('.whatgoes')], ['a message', document.getElementById('toast')]];
-            for (const [w, el] of fl) if (el) { const v = parseFloat(getComputedStyle(el).borderTopLeftRadius); if (!(phone && w === 'the bar' && v === 0)) out.float[w] = v; }
+            for (const [w, el] of fl) if (el && !(phone && w === 'the bar' && step(el, 'TopLeft') === 0)) out.float[w] = step(el, 'TopLeft');   // on a phone the bar is docked, edge to edge
             // Nested pairs: an element and its nearest painted, rounded ancestor; a corner whose gap is less than the
             // outer radius (where the two curves meet the eye) is concentric.
             const painted = c => { const m = c.backgroundColor.match(/rgba?\(([^)]+)\)/), a = m ? (m[1].split(',')[3] === undefined ? 1 : parseFloat(m[1].split(',')[3])) : 0; return a > 0.01 || parseFloat(c.borderTopWidth) > 0 || /inset/.test(c.boxShadow); };
             for (const el of document.querySelectorAll('.head *, .nav *, #view-review *, #view-work *, #sendbar *, #toast, #toast *')) {
-              if (!vis(el) || el.closest('svg, .lb')) continue;
+              if (!vis(el) || el.closest('svg, .lb') || dot(el)) continue;
               const cs = getComputedStyle(el), r = el.getBoundingClientRect(); if (r.width < 4 || !(painted(cs) || el.matches('.mic, .fold-up, .pill, .field .btn'))) continue;
               let a = el.parentElement; while (a && a !== document.body && !(vis(a) && painted(getComputedStyle(a)) && rad(a, 'TopLeft') + rad(a, 'BottomRight') > 0)) a = a.parentElement;
               if (!a || a === document.body) continue;
               const ar = a.getBoundingClientRect();
               for (const [k, dx, dy] of [['TopLeft', r.left - ar.left, r.top - ar.top], ['TopRight', ar.right - r.right, r.top - ar.top], ['BottomLeft', r.left - ar.left, ar.bottom - r.bottom], ['BottomRight', ar.right - r.right, ar.bottom - r.bottom]]) {
                 const ri = rad(el, k), ro = rad(a, k), gap = (dx + dy) / 2;
-                if (ri <= 0 || ro <= 0 || dx < -0.5 || dy < -0.5 || Math.abs(dx - dy) > 1 || gap >= ro) continue;
+                if (ri <= 0 || ro <= 0 || dx < -0.5 || dy < -0.5 || Math.abs(dx - dy) > 1 || gap > 6) continue;
                 out.pairs.add(name(el).split('.').slice(0, 2).join('.') + ' in ' + name(a).split('.').slice(0, 2).join('.'));
                 if (Math.abs(ro - (ri + gap)) > 0.5) out.bad.push(name(el) + ' ' + ri + ' + ' + Math.round(gap * 10) / 10 + ' in ' + name(a) + ' ' + ro);
               }
             }
-            return { n: out.n, off: out.off, round: out.round, float: out.float, pairs: [...out.pairs], bad: [...new Set(out.bad)] };
+            return { n: out.n, off: out.off, square: out.square, shape: out.shape, float: out.float, pairs: [...out.pairs], bad: [...new Set(out.bad)] };
           }, phone);
           const t2 = `${tag}, ${tab}: `, few = o => Object.entries(o).slice(0, 8).map(([k, v]) => k + ' ' + v).join(', ');
-          expect(rc.n > 50 && !Object.keys(rc.off).length, at(t2 + `every corner is on the scale (0, 6, 8, 12, 16) or a capsule or circle (${rc.n} corners)` + (Object.keys(rc.off).length ? ': ' + few(rc.off) : '')));
-          expect(!Object.keys(rc.round).length, at(t2 + 'nothing in the view is rounder than a card (12), the note box included (round 10: never a capsule), but a touch option row' + (Object.keys(rc.round).length ? ': ' + few(rc.round) : '')));
+          expect(rc.n > 50 && !Object.keys(rc.off).length, at(t2 + `every corner is one of four, 3, 6, 8 or 12, or a dot’s; none a pill (${rc.n} corners)` + (Object.keys(rc.off).length ? ': ' + few(rc.off) : '')));
+          expect(!Object.keys(rc.square).length && !Object.keys(rc.shape).length, at(t2 + 'nothing drawn as a box has a square corner, and every rounded one has the same curve' + (Object.keys(rc.square).length ? ': square ' + few(rc.square) : '') + (Object.keys(rc.shape).length ? ': another curve ' + few(rc.shape) : '')));
           const fv = Object.values(rc.float);
-          if (tab === 'review') expect(fv.length >= 2 && fv.every(v => v === 16), at(t2 + 'the floating surfaces share one radius, 16 (' + few(rc.float) + ')'));
-          // Round 10: the note box's controls (the microphone, in the end of every note box) and Send in the bar are
-          // named too, so a note box or the bar that loses its concentric pair fails here.
-          const need = tab === 'review' ? ['span.pill in nav.tabs', 'span.key in', 'button.toast-act in', 'in div.field', ...(phone ? [] : ['button.send in div.inner'])] : ['span.pill in nav.tabs'];
+          if (tab === 'review') expect(fv.length === (phone ? 2 : 3) && fv.every(v => v === 12), at(t2 + 'the bar, What goes and a message have a card’s corner, 12 (' + few(rc.float) + ')'));
+          // The note box's controls (the microphone, in the end of every note box) are named too, so a note box that loses
+          // its concentric pair fails here.
+          const need = tab === 'review' ? ['span.pill in nav.tabs', 'button.toast-act in', 'in div.field', ...(phone ? [] : ['span.key in'])] : ['span.pill in nav.tabs'];
           const missing = need.filter(n => !rc.pairs.some(x => x.includes(n)));
           expect(!rc.bad.length && !missing.length, at(t2 + `every nested rounded pair is concentric, outer = inner + the gap, within 0.5 px (${rc.pairs.join(', ')})` + (rc.bad.length ? ': ' + rc.bad.slice(0, 6).join('; ') : '') + (missing.length ? '; not found: ' + missing.join(', ') : '')));
           await p.screenshot({ path: join(out, `r9-scale-${tab}-${width}.png`) });

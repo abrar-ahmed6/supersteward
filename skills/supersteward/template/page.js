@@ -569,6 +569,7 @@
       d.dataset.was = d.open ? 'open' : 'closed'; detailsState.set(d.dataset.id, d.open);
       device.set('supersteward.details.' + tabOf(d.dataset.id), d.open ? 'open' : 'closed');
     } else if (d.matches?.('details.rdo')) { if (d.open !== (d.dataset.was === 'open')) { d.dataset.was = d.open ? 'open' : 'closed'; detailsState.set(d.dataset.id, d.open); if (d.open) playIn(d); }   // a round: for this visit only
+    } else if (d.matches?.('details.fold-p')) { d.dataset.was = d.open ? 'open' : 'closed'; detailsState.set(d.dataset.id, d.open);
     } else if (d.matches?.('details.files[data-id], details.raw[data-id]')) { const s = d.classList.contains('raw') ? openRaw : openFiles; if (d.open) s.add(d.dataset.id); else s.delete(d.dataset.id); }
   }, true);
 
@@ -946,6 +947,8 @@
   };
   // The control that folds an open card (or an opened finished task) again: named Fold, described by the title.
   const foldUp = (act, ctl, by, shown) => '<button type="button" class="fold-up" data-act="' + act + '" aria-expanded="true" aria-controls="' + ctl + '" aria-label="Fold" aria-describedby="' + by + '" title="Fold"' + (shown ? '' : ' hidden') + '>' + ICON.chev + '</button>';
+  // At the end of something long that opened: a bar its whole width that closes it, so nobody scrolls back up to do it.
+  const closeBar = (act, ctl, word, title) => '<button type="button" class="btn end" data-act="' + act + '" aria-controls="' + ctl + '">' + ic('chev', 'chev') + '<span>' + esc(word) + (title ? '<span class="vh"> ' + esc(title) + '</span>' : '') + '</span></button>';
   // Where a card stands, as its glyph shows it: open, a draft, sent, settled, left for later, or changed since answered.
   const cardState = c => {
     const s = get(c.key), t = statusOf(c, s);
@@ -1008,11 +1011,11 @@
   };
   const views = { review: $('#view-review'), work: $('#view-work') };
   // Clear all my answers, at the end of Review: a quiet control, its confirm drawn by the page (see clearAll).
-  const CLEAR_HTML = '<div class="clear-all" hidden><button type="button" class="btn act" data-act="clear-all" aria-expanded="false" aria-controls="clear-confirm" aria-label="Clear all my answers" aria-describedby="clear-why"><span class="well" aria-hidden="true">' + ic('eraser') + '</span><span class="act-w"><span class="act-t">Clear all my answers</span><span id="clear-why" class="clear-why">Start this page over. Anything you’ve sent, or started to send, stays.</span></span></button>'
+  const CLEAR_HTML = '<div class="clear-all" hidden><button type="button" class="btn act" data-act="clear-all" aria-expanded="false" aria-controls="clear-confirm" aria-describedby="clear-why" title="Start this page over. Anything you’ve sent, or started to send, stays.">' + ic('eraser') + '<span class="act-t">Clear all my answers</span></button><span id="clear-why" class="vh">Start this page over. Anything you’ve sent, or started to send, stays.</span>'
     + '<div id="clear-confirm" class="clear-confirm" role="group" aria-labelledby="clear-q" aria-describedby="clear-why" hidden><p id="clear-q"></p><div class="row"><button type="button" class="btn danger" data-act="clear-yes">Clear them</button><button type="button" class="btn ghost" data-act="clear-no">Keep them</button></div></div></div>';
   // The whole round as text to paste into any chat (copyHandoff): offered under the decisions, whatever the page can
   // save or send. Copying sends nothing; where the clipboard is refused, the text shows here, selected.
-  const handoff = () => '<div class="handoff"><button type="button" class="btn act" data-act="copy-handoff" aria-label="Copy hand-off" aria-describedby="handoff-why"><span class="well" aria-hidden="true">' + ic('copy') + '</span><span class="act-w"><span class="act-t">Copy hand-off</span><span id="handoff-why" class="hint">Carry this into any chat: your answers, the evidence, branches and checks as text. Nothing is sent.</span></span></button>'
+  const handoff = () => '<div class="handoff"><button type="button" class="btn act" data-act="copy-handoff" aria-describedby="handoff-why" title="Your answers, the evidence, branches and checks as text for any chat. Nothing is sent.">' + ic('copy') + '<span class="act-t">Copy hand-off</span></button><span id="handoff-why" class="vh">Your answers, the evidence, branches and checks as text for any chat. Nothing is sent.</span>'
     + '<textarea class="copybox" readonly hidden aria-label="Hand-off"></textarea></div>';
   const renderItems = () => {
     unwatchSeen(views.review);
@@ -1638,6 +1641,9 @@
   // ---------- interactions ----------
   let doneOpen = false;
   const openWork = new Set();        // finished work the reviewer unfolded
+  // A tap plays what it opens (slide-in, page.css); the mark goes once that is over, so a redraw plays nothing again.
+  let tapped = 0;
+  document.addEventListener('click', () => { document.documentElement.dataset.tapped = ''; clearTimeout(tapped); tapped = setTimeout(() => { delete document.documentElement.dataset.tapped; }, 400); }, true);
   document.addEventListener('click', ev => {
     const b = ev.target.closest('[data-act]'); if (!b) return;
     const tileEl = b.closest('.tile'), key = b.closest('[data-item]')?.dataset.item;
@@ -1689,9 +1695,10 @@
     if (act === 'to-card') { ev.preventDefault(); toTab('review'); return goTo(b.dataset.key); }
     if (act === 'to-work') { ev.preventDefault(); return toWork(b.dataset.id); }
     if (act === 'done-toggle') { doneOpen = !doneOpen; return renderWork(); }
+    if (act === 'round-close') return closeRound(b.closest('.rdo'), true);
     if (act === 'work-open' || act === 'work-close') {
       const id = b.closest('.w').dataset.id; if (act === 'work-open') openWork.add(id); else openWork.delete(id); renderWork();
-      const row = $('#view-work .w[data-id="' + CSS.escape(id) + '"] ' + (act === 'work-open' ? '.w-title' : '.w-fold')); if (row) { if (act === 'work-open') row.tabIndex = -1; row.focus({ preventScroll: act === 'work-open' }); }
+      const row = $('#view-work .w[data-id="' + CSS.escape(id) + '"] .w-fold'); if (row) { row.focus({ preventScroll: true }); if (act === 'work-close') underNav(row); }
       return;
     }
     if ((act === 'open' || act === 'open-work') && b.hasAttribute('data-failed')) return retryMedia(b);
@@ -4002,18 +4009,26 @@
   const took = x => { const m = fig(x.minutes), on = fig(x.active), a = when(x.started), z = when(x.ended); return m ? 'Worked ' + fmtMin(m) : on !== null ? (on >= 1 ? 'Took ' + fmtMin(on) : '') : a && z && z - a >= 60e3 ? 'Took ' + fmtMin((z - a) / 60e3) : ''; };
   // What a task took of a round, in words; one told from when it was worked on says about. With a price for the round and
   // none for the task, it is in the shared part, never 0.
-  const costWords = (t, R) => (t && fig(t.usd) !== null ? (t.about ? 'About ' : '') + priceOf(fig(t.usd), fig(t.tokens)) : t && fig(t.tokens) !== null ? (t.about ? 'About ' : '') + fmtTok(fig(t.tokens)) + ' tokens' : tasksOf(R) ? 'In the shared cost' : '');
+  const costWords = (t, R) => (t && fig(t.usd) !== null ? priceOf(fig(t.usd), fig(t.tokens)) : t && fig(t.tokens) !== null ? fmtTok(fig(t.tokens)) + ' tokens' : tasksOf(R) ? 'In the shared cost' : '');
   const tasksOf = R => (R && R.tasks && typeof R.tasks === 'object' && Array.isArray(R.tasks.list) ? R.tasks : null);
-  // Its price at a row's end, over its share of the round as a bar in one neutral colour.
+  // Its cost at a row's end, the loudest thing after its title, named as the cost, over its share of the round in words.
   const costCell = (t, R) => {
     const w = costWords(t, R), all = fig(R.listUsd), v = t ? fig(t.usd) : null; if (!w) return '';
-    return '<span class="w-cost"' + (t ? '' : ' data-none') + '><span class="vh">Cost: </span><span class="v">' + esc(w) + '</span>' + (v > 0 && all > 0 ? '<span class="tbar" aria-hidden="true"><i style="width:' + Math.min(100, v / all * 100).toFixed(1) + '%"></i></span>' : '') + '</span>';
+    return '<span class="w-cost"' + (t ? '' : ' data-none') + '><span class="v">' + (t ? '<small>' + (t.about ? 'Cost about ' : 'Cost ') + '</small>' : '') + esc(w) + '</span>' + (v > 0 && all > 0 ? '<span class="tshare">' + pctOf(Math.min(v, all), all) + ' of the round</span>' : '') + '</span>';
   };
   // Everything a task has cost, over every round that recorded some of it.
   const spentLine = (x, ref) => {
     const got = ref.cost.get(x.id) || [], usd = got.map(g => fig(g.t.usd)).filter(v => v !== null), toks = got.map(g => fig(g.t.tokens)).filter(v => v !== null); if (!usd.length && !toks.length) return '';
     const over = x.status === 'done' || x.status === 'dropped', about = got.some(g => g.t.about) ? 'About ' : '';
-    return '<p class="w-meta w-spent"><span>' + ic('dollar') + '<span><b>' + esc(about + (usd.length ? priceOf(sumOf(usd), sumOf(toks)) : fmtTok(sumOf(toks)) + ' tokens')) + '</b>' + (over ? '' : ' so far') + (got.length > 1 ? ' over ' + got.length + ' rounds' : ' in ' + esc(rName(got[0].R))) + '</span></span></p>';
+    return '<p class="w-meta w-spent"><span>' + ic('tag') + '<span>Cost <b>' + esc(about.toLowerCase() + (usd.length ? priceOf(sumOf(usd), sumOf(toks)) : fmtTok(sumOf(toks)) + ' tokens')) + '</b>' + (over ? '' : ' so far') + (got.length > 1 ? ' over ' + got.length + ' rounds' : ' in ' + esc(rName(got[0].R))) + '</span></span></p>';
+  };
+  // How a task's checks stand, one chip wherever it shows (a folded row, an open task, its Details): a seal and the count in
+  // words, on its own tint.
+  const checksChip = (ck, stale) => {
+    const run = num(ck.run), good = Math.min(num(ck.passed) || 0, run), n = v => v.toLocaleString('en-US');
+    return good < run ? chip(ic('seal-x'), n(run - good) + ' of ' + n(run) + (run === 1 ? ' check' : ' checks') + ' failed', 'bad', 'checks')
+      : stale ? chip(ic('clock'), 'Checked at ' + esc(shortRev(ck.rev) || 'an earlier revision') + '; branch has moved on', 'warn', 'checks stale')
+        : chip(ic('seal'), run === 1 ? '1 check passed' : 'All ' + n(run) + ' checks passed', 'good', 'checks');
   };
   const workRow = (x, ref, b, R) => {
     const who = x.who || {}, g = x.git || {}, ch = g.changes && typeof g.changes === 'object' ? g.changes : null;
@@ -4034,40 +4049,41 @@
     // When it finished (or was dropped): `ended`, kept through later edits. A record without it says only when it was last
     // updated, never "Finished" on the time of an edit.
     const end = over ? when(x.ended) : null, fin = end || upd;
-    if (foldsUp(x)) {
-      // Finished or dropped: folded at once (the owner, round 13) to one row that says when, by date and time, where it went
-      // and how its checks stand, in plain words (a button holds no links); who did it and the rest show on a tap. A piece
-      // a card on Review belongs to stays open.
-      const ran = ck && num(ck.run) ? num(ck.run) : 0, good = ran ? Math.min(num(ck.passed) || 0, ran) : 0;
-      // What went wrong keeps its colour here too: checks that failed, and findings to fix.
-      const fd = x.findings && typeof x.findings === 'object' ? x.findings : null, open = fd && num(fd.found) ? fd.found - (num(fd.fixed) || 0) : 0;
-      const wrong = (ran && good < ran ? chip(ic('x'), ran - good + ' of ' + plural(ran, 'check') + ' failed', 'bad', 'checks') : '') + (open > 0 ? chip(ic('scan'), plural(open, 'finding') + ' to fix', 'warn', 'findings') : '');
-      const brief = [x.status === 'dropped' && x.reason ? plainOf(mdLine(x.reason)) : '', plainOf(placeOf(g)), !ran || good < ran ? '' : x.checksStale === true ? 'Checked at ' + (shortRev(ck.rev) || 'an earlier revision') + '; branch has moved on' : ran === 1 ? '1 check passed' : 'All ' + ran + ' checks passed', team.length ? plural(team.length, 'helper') : '', lead ? 'Helper of ' + lead.title : ''].filter(Boolean);
-      return '<li class="w" id="w-' + hash(x.id) + '" data-id="' + esc(x.id) + '" data-status="' + x.status + '" data-folded><button type="button" class="w-fold" data-act="work-open" aria-expanded="false" aria-controls="w-' + hash(x.id) + '">' + glyph
-        + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title">' + heard + esc(x.title) + '</span>' + mark + '</span>' + (R ? costCell(ref.costIn(x.id, R), R) : '') + '<span class="' + (R ? 'w-sub' : 'w-when') + '">' + (end ? stamp(end, done ? 'Finished ' : 'Dropped ', dateAt(end)) : upd ? stamp(upd, STATUS[x.status] + ' · updated ', dateAt(upd)) : '') + (R && took(x) ? (fin ? ' · ' : '') + '<span>' + esc(took(x)) + '</span>' : '') + (notChecked ? '<span class="gap">\u2002</span>' + notChecked : '') + '</span>' + (wrong ? '<span class="w-fold-x">' + wrong + '</span>' : '')
-        + (brief.length ? '<span class="w-fold-m">' + brief.map(esc).join(' · ') + '</span>' : '') + '</span>' + ICON.chev + '</button></li>';
-    }
+    const h = hash(x.id), reopen = over && openWork.has(x.id), folds = foldsUp(x) || reopen;
+    // Finished or dropped: folded at once (the owner, round 13) to one row that says when, by date and time, how long it
+    // took and how its checks stand, in plain words (a button holds no links). The whole row is the button, and it stays
+    // where it is while the rest opens under it, so the same tap closes it again (the owner, 23 Dec: easy with one
+    // thumb). A piece a card on Review belongs to stays open.
+    const head = () => {
+      const fd = x.findings && typeof x.findings === 'object' ? x.findings : null, open = fd && num(fd.found) ? fd.found - (num(fd.fixed) || 0) : 0, t = took(x);
+      const marks = (ck && num(ck.run) ? checksChip(ck, x.checksStale === true) : notChecked) + (open > 0 ? chip(ic('scan'), plural(open, 'finding') + ' to fix', 'warn', 'findings') : '');
+      const brief = [x.status === 'dropped' && x.reason ? plainOf(mdLine(x.reason)) : '', plainOf(placeOf(g)), team.length ? plural(team.length, 'helper') : '', lead ? 'Helper of ' + lead.title : ''].filter(Boolean);
+      return '<button type="button" class="w-fold" data-act="' + (reopen ? 'work-close' : 'work-open') + '" aria-expanded="' + reopen + '" aria-controls="w-' + h + '">' + glyph
+        + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title" id="wt-' + h + '">' + heard + esc(x.title) + '</span>' + mark + '</span>' + (R ? costCell(ref.costIn(x.id, R), R) : '')
+        + '<span class="w-sub"><span>' + (end ? stamp(end, done ? 'Finished ' : 'Dropped ', dateAt(end)) : upd ? stamp(upd, STATUS[x.status] + ' · updated ', dateAt(upd)) : '') + '</span>' + (t ? '<span class="w-took">' + ic('timer') + esc(t) + '</span>' : '') + '</span>'
+        + (marks || brief.length ? '<span class="w-fold-x">' + marks + (brief.length ? '<span class="w-fold-m">' + brief.map(esc).join(' · ') + '</span>' : '') + '</span>' : '') + '</span>' + ICON.chev + '</button>';
+    };
+    if (folds && !reopen) return '<li class="w" id="w-' + h + '" data-id="' + esc(x.id) + '" data-status="' + x.status + '" data-folded>' + head() + '</li>';
     const meta = [lead ? '<span class="w-of">' + ic('layers') + esc('Helper of ' + lead.title) + '</span>' : '', KIND[who.kind] ? '<span>' + ic(KIND_ICON[who.kind]) + esc(KIND[who.kind]) + '</span>' : '', x.model ? '<span>' + ic('cpu') + esc(prettyModel(x.model)) + '</span>' : '', gitPart(g), placeOf(g), closedPr(g)].filter(Boolean);
     const chips = [];
     const stale = x.checksStale === true;
-    if (ck && num(ck.run)) {
-      const passed = num(ck.passed) || 0, allPassed = passed >= ck.run;
-      // In words (the owner, round 6: "64/64" didn't say what it counted).
-      const of_ = ' of ' + ck.run + (ck.run === 1 ? ' check ' : ' checks ');
-      chips.push(stale && allPassed ? chip(ic('clock'), 'Checked at ' + esc(shortRev(ck.rev) || 'an earlier revision') + '; branch has moved on', 'warn', 'checks stale')
-        : allPassed ? chip(ic('check'), ck.run + of_ + 'passed', 'good', 'checks') : chip(ic('x'), (ck.run - passed) + of_ + 'failed', 'bad', 'checks'));
-    }
     const fd = x.findings && typeof x.findings === 'object' ? x.findings : null;
     const fixed = fd ? num(fd.fixed) || 0 : 0, open = fd && num(fd.found) ? fd.found - fixed : 0;
-    if (fd && num(fd.found)) chips.push(open > 0 ? chip(ic('scan'), plural(open, 'finding') + ' to fix', 'warn', 'findings') : chip(ic('scan'), plural(fd.found, 'finding') + ' fixed', 'good', 'findings'));
-    chips.push(notChecked, num(x.reopened) ? chip(ic('reopen'), esc('Reopened ' + plural(x.reopened, 'time')), 'warn', 'reopened') : '');
+    // An opened finished task's heading says these already.
+    if (!reopen) {
+      if (ck && num(ck.run)) chips.push(checksChip(ck, stale));
+      if (fd && num(fd.found)) chips.push(open > 0 ? chip(ic('scan'), plural(open, 'finding') + ' to fix', 'warn', 'findings') : chip(ic('scan'), plural(fd.found, 'finding') + ' fixed', 'good', 'findings'));
+      chips.push(notChecked);
+    }
+    chips.push(num(x.reopened) ? chip(ic('reopen'), esc('Reopened ' + plural(x.reopened, 'time')), 'warn', 'reopened') : '');
     const tokLv = tok ? level(tok, ref.usualTok, b.workTokens) : null, minLv = min ? level(min, ref.usualMin, b.workMinutes) : null;
     chips.push(alarmChip([['Time', minLv], ['Tokens', tokLv]]));
     if (ctx !== null && ctx >= 90 && !over) chips.push(chip(ic('memory'), 'Memory ' + Math.round(ctx) + '% full', 'bad', 'memory'));
     // Details: Linear's property rows, a label with its icon, then the value.
     const props = [];
-    if (who.name) props.push([KIND_ICON[who.kind] || 'user', 'Agent', '<code>' + esc(who.name) + '</code>']);
-    if (x.model || x.effort) props.push([markOf(x.model) || 'cpu', 'Model', [x.model ? esc(capital(prettyModel(x.model))) : '', x.effort ? (Object.hasOwn(EFF, x.effort) ? effHtml([x.effort]) : esc(capital(x.effort) + ' effort')) : ''].filter(Boolean).join(', ')]);
+    // What the line under the title says already isn't said again.
+    if (who.name && who.name !== KIND[who.kind]) props.push([KIND_ICON[who.kind] || 'user', 'Agent', '<code>' + esc(who.name) + '</code>']);
+    if (x.effort) props.push([markOf(x.model) || 'cpu', 'Model', [x.model ? esc(capital(prettyModel(x.model))) : '', x.effort ? (Object.hasOwn(EFF, x.effort) ? effHtml([x.effort]) : esc(capital(x.effort) + ' effort')) : ''].filter(Boolean).join(', ')]);
     if (g.branch) props.push(['branch', 'Branch', '<code>' + esc(g.branch) + '</code>']);
     const cm = g.branch ? commitRow(g, x.id) : '';
     if (cm) props.push(['commit', 'Commit', cm]);
@@ -4090,7 +4106,7 @@
       const rows = [['flask', 'Suite', str(ck.what, true)],      // a suite is often a command: never touched
          ['laptop', 'Where', str(ck.where)], [stale ? 'clock' : 'commit', 'Revision', revHtml], ['clock', 'Ran', ran ? stamp(ran, '', whenLong, 'ck:' + x.id, 'Ran ') : ''],
         ['dashed', 'Not covered', str(ck.skipped)], ['out', 'Evidence', https(ck.url) ? '<a href="' + esc(ck.url) + '" target="_blank" rel="noopener">Open' + ICON.out + '</a>' : '']].filter(r => r[2]);
-      props.push([ok ? 'check' : 'x', 'Checks', '<p class="ck-head" data-tone="' + (ok && !stale ? 'good' : ok ? 'warn' : 'bad') + '">' + esc(ok ? 'All ' + ck.run + ' checks passed' : passed + ' of ' + ck.run + ' checks passed') + (ok ? '' : '<span class="ck-fail"> · ' + (ck.run - passed) + ' failed</span>') + '</p>'
+      props.push([ok ? 'check' : 'x', 'Checks', (reopen && !(stale && ok) ? '' : '<p class="ck-head">' + (stale && ok ? chip(ic('seal'), ck.run === 1 ? '1 check passed' : 'All ' + ck.run.toLocaleString('en-US') + ' checks passed', 'warn', 'checks') : checksChip(ck)) + '</p>')
         + (rows.length ? '<ul class="ck">' + rows.map(([i, k, v]) => '<li><span class="ck-k"' + saysOwn(v) + '>' + ic(i) + k + '</span><span class="ck-v">' + v + '</span></li>').join('') + '</ul>' : ''), ok && !stale ? 'good' : ok ? 'warn' : 'bad']);
     }
     const ev = x.evidence && typeof x.evidence === 'object' ? EVIDENCE[x.evidence.state] : null;
@@ -4130,11 +4146,10 @@
       + sw.options.map(o => '<figure>' + mediaBtn('open-work', ' aria-haspopup="dialog" data-opt="' + o.id + '"', 'Open ' + o.id + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(num(o.dur) || 0) + ')' : ''), o.label, o.type === 'video')
         + '<img loading="lazy" decoding="async" src="' + esc(o.type === 'video' ? o.poster : o.src) + '" alt="">'
         + (o.type === 'video' ? '<span class="dur">' + ICON.play + fmtDur(num(o.dur) || 0) + '</span>' : '') + '</button><figcaption class="cap">' + o.label + '</figcaption></figure>').join('') + '</div>' : '';
-    const worked = min ? spoken('Worked ' + fmtMin(min), 'Worked ' + minWords(min)) : '', h = hash(x.id), reopen = over && openWork.has(x.id);
-    return '<li class="w" id="w-' + h + '" data-id="' + esc(x.id) + '" data-status="' + esc(x.status) + '">'
-      + '<div class="w-top">' + glyph + '<p class="w-title" id="wt-' + h + '">' + heard + esc(x.title) + mark + '</p>' + (upd ? '<span class="w-age">' + stamp(upd, '', whenShort, 'w:' + x.id, 'Updated ') + '</span>' : '') + '</div>'
-      + (reopen ? foldUp('work-close', 'w-' + h, 'wt-' + h, true) : '')
-      + (meta.length ? '<p class="w-meta">' + meta.join('') + '</p>' : '') + spentLine(x, ref)
+    const worked = min ? spoken('Worked ' + fmtMin(min), 'Worked ' + minWords(min)) : '', spent = reopen && R && (ref.cost.get(x.id) || []).length < 2 ? '' : spentLine(x, ref);
+    return '<li class="w" id="w-' + h + '" data-id="' + esc(x.id) + '" data-status="' + esc(x.status) + '"' + (reopen ? ' data-open' : '') + '>'
+      + (reopen ? head() + '<div class="w-in">' : '<div class="w-top">' + glyph + '<p class="w-title" id="wt-' + h + '">' + heard + esc(x.title) + mark + '</p>' + (upd ? '<span class="w-age">' + stamp(upd, '', whenShort, 'w:' + x.id, 'Updated ') + '</span>' : '') + '</div>')
+      + (meta.length ? '<p class="w-meta">' + meta.join('') + '</p>' : '') + spent
       + nowLine(x) + progBar(x, title)
       + (chipRow.length ? '<div class="w-chips">' + chipRow.join('') + '</div>' : '')
       + (team.length ? rollUp(team) : '')
@@ -4145,26 +4160,27 @@
       + (inner ? details('w:' + x.id, inner + raw, { label: worked || 'Details', icon: min ? 'clock' : 'list-checks', whose: (worked ? 'on ' : 'for ') + title })
         : worked ? '<p class="w-time">' + ic('clock') + '<span>' + worked + '</span></p>' : '')
       + (kids.length ? '<ol class="rows w-kids" aria-label="' + esc('Helpers of ' + title) + '">' + kids.map(k => workRow(k, ref, b)).join('') + '</ol>' : '')
-      + '</li>';
+      + (reopen ? closeBar('work-close', 'w-' + h, 'Close', x.title) + '</div>' : '') + '</li>';
   };
   // ---------- time and cost, beside the work ----------
   // A section per round. What it took (time, list price, tokens), each beside the usual and the rounds before it; where it
   // went (two bars over the same parts, tokens above and price below, their colours named first, and one table); who did
   // it (a row per agent, under a neutral label); then what else was read. A figure nobody recorded is never 0: it
   // says Not recorded, Not yet (a round still going) or why it has none.
-  // The last rounds as columns from zero, oldest to newest, the newest in full ink; each says its round and figure on hover.
-  // Only with three rounds or more that have a figure; a round without one leaves its place empty: a mark there would read
-  // as 0. The usual, where there is one, is a dashed line across them at its own height. One round far past all the others
-  // (over four times the next) would flatten them to nothing, so its column is cut, with a gap drawn across it.
+  // The last rounds as columns from zero, oldest to newest, the newest in full colour, each over its round's number; pointing
+  // at one says its figure. Only with three rounds or more that have a figure; a round without one leaves its place empty: a
+  // mark there would read as 0. The usual, where there is one, is a dashed line across them at its own height. One round far
+  // past all the others (over four times the next) would flatten them to nothing: its column fades out at the top, under its
+  // own figure (the owner, 23 Dec: a cut through it only looked broken).
   const cols = (vals, usual, names, fmt) => {
     const ys = vals.filter(v => v !== null); if (ys.length < 3) return '';
-    const by = ys.slice().sort((a, b) => b - a), cut = by[1] > 0 && by[0] > 4 * by[1], hi = (cut ? Math.max(by[1], usual || 0) * 1.5 : Math.max(by[0], usual || 0)) || 1;
-    const W = 8, G = 4, H = 36, none = vals.length - ys.length, w = vals.length * (W + G) - G;
-    return '<svg class="cols" viewBox="0 0 ' + w + ' ' + H + '" width="' + w + '" height="' + H + '" role="img" aria-label="' + esc('The last ' + vals.length + ' rounds' + (none ? ', ' + none + ' without a figure' : '') + ': ' + vals.map((v, i) => (v === null ? '' : names[i] + ' ' + fmt(v))).filter(Boolean).join(', ')) + '">'
-      + vals.map((v, i) => { if (v === null) return ''; const off = cut && v === by[0], h = off ? H : Math.max(1.5, H * v / hi), x = i * (W + G);
-        return '<g><title>' + esc(names[i] + ': ' + fmt(v)) + '</title><rect class="hit" x="' + (x - G / 2) + '" y="0" width="' + (W + G) + '" height="' + H + '"/><rect class="col' + (i === vals.length - 1 ? ' now' : '') + '" x="' + x + '" y="' + (H - h).toFixed(1) + '" width="' + W + '" height="' + h.toFixed(1) + '" rx="' + Math.min(2, h / 2) + '"/>'
-          + (off ? '<path class="cut" d="M' + (x - 1) + ' 11l' + (W + 2) + '-4"/>' : '') + '</g>'; }).join('')
-      + (usual > 0 ? '<line x1="0" x2="' + w + '" y1="' + (H - H * usual / hi).toFixed(1) + '" y2="' + (H - H * usual / hi).toFixed(1) + '"/>' : '') + '</svg>';
+    const by = ys.slice().sort((a, b) => b - a), past = by[1] > 0 && by[0] > 4 * by[1], hi = (past ? Math.max(by[1], usual || 0) * 1.6 : Math.max(by[0], usual || 0)) || 1, none = vals.length - ys.length;
+    const nums = names.map(n => (/(\d+)\s*$/.exec(n) || [])[1] || '');
+    return '<span class="cols" role="img" aria-label="' + esc('The last ' + vals.length + ' rounds' + (none ? ', ' + none + ' without a figure' : '') + ': ' + vals.map((v, i) => (v === null ? '' : names[i] + ' ' + fmt(v))).filter(Boolean).join(', ')) + '">'
+      + '<span class="plot">' + vals.map((v, i) => { const off = past && v === by[0];
+        return '<span class="bc' + (i === vals.length - 1 ? ' now' : '') + '"' + (v === null ? '' : ' title="' + esc(names[i] + ': ' + fmt(v)) + '"') + '>' + (off ? '<b>' + esc(fmt(v).split(' ')[0].replace(/\.\d+$/, '')) + '</b>' : '') + (v === null ? '' : '<i class="col' + (off ? ' past' : '') + '" style="height:' + (off ? 100 : Math.max(4, v / hi * 100)).toFixed(1) + '%"></i>') + '</span>'; }).join('')
+      + (usual > 0 ? '<span class="ul" style="bottom:' + (usual / hi * 100).toFixed(1) + '%"></span>' : '') + '</span>'
+      + (nums.every(Boolean) ? '<span class="ns">' + nums.map((n, i) => '<span' + (i === nums.length - 1 ? ' class="now"' : '') + '>' + n + '</span>').join('') + '</span>' : '') + '</span>';
   };
   const money = v => '$' + v.toFixed(2);
   // The share of a round's input read from the prompt cache, where its transcripts were read.
@@ -4192,12 +4208,12 @@
     // An agent read only in part, or transcripts that couldn't be read: at least too.
     const short = r => (num(r.partial) > 0 ? SHORT : '');
     return [
-      { key: 'prep', better: 'less', name: 'Time to prepare', icon: 'clock', f: prep, why: before('started', 'published', 'it shows as published before it started'), fmt: fmtMin, budget: (b.roundHours || 0) * 60, guess: r => r.startedGuessed === true, note: r => (r.startedGuessed === true ? 'Counted from when the last answers came in' : r.current && !when(r.published) ? 'So far' : ''), done: r => !!when(r.published), more: 'took longer to prepare', less: 'was quicker to prepare' },
-      { key: 'wait', name: 'Waiting on you', icon: 'user', f: wait, why: before('published', 'answered', 'it shows as answered before it was published'), fmt: fmtMin, budget: 0, unmarked: true, note: r => (r.current && when(r.published) && !when(r.answered) ? 'Still waiting' : ''), done: r => !!when(r.answered) },
+      { key: 'prep', better: 'less', name: 'Time to prepare', icon: 'timer', f: prep, why: before('started', 'published', 'it shows as published before it started'), fmt: fmtMin, budget: (b.roundHours || 0) * 60, guess: r => r.startedGuessed === true, note: r => (r.startedGuessed === true ? 'Counted from when the last answers came in' : r.current && !when(r.published) ? 'So far' : ''), done: r => !!when(r.published), more: 'took longer to prepare', less: 'was quicker to prepare' },
+      { key: 'wait', better: 'less', name: 'Waiting on you', icon: 'user', f: wait, why: before('published', 'answered', 'it shows as answered before it was published'), fmt: fmtMin, budget: 0, unmarked: true, note: r => (r.current && when(r.published) && !when(r.answered) ? 'Still waiting' : ''), done: r => !!when(r.answered) },
       { key: 'tokens', better: 'less', name: 'Tokens', icon: 'coins', f: r => fig(r.tokens), fmt: fmtTok, budget: b.roundTokens || 0, note: r => { const c = r.cache && typeof r.cache === 'object' ? fig(r.cache.read) : null; return [c ? fmtTok(c) + ' more read from the cache' : '', least(r.tokensMissing, 'not recorded'), short(r)].filter(Boolean).join(' · '); }, done: r => !r.current, more: 'used more tokens', less: 'used fewer tokens' },
       { key: 'weekly', better: 'less', name: 'Weekly limit used', icon: 'gauge', f: pts, why: r => (share(r.usageStart) !== null && share(r.usageEnd) !== null && r.usageEnd < r.usageStart ? 'the weekly limit reset during it' : ''), fmt: v => Math.round(v * 10) / 10 + '%', budget: b.roundPoints || 0, note: () => '', done: r => share(r.usageEnd) !== null, more: 'used more of the weekly limit', less: 'used less of the weekly limit' },
       { key: 'usd', better: 'less', name: 'Money', icon: 'dollar', f: r => fig(r.usd), fmt: money, budget: b.roundUsd || 0, note: () => '', done: r => !r.current, more: 'cost more', less: 'cost less' },
-      { key: 'list', better: 'less', name: 'At list price', icon: 'dollar', f: r => fig(r.listUsd), fmt: money, budget: 0, unmarked: true, about: 'What the API would charge, not your bill', note: r => [least(r.listMissing, 'not priced'), short(r)].filter(Boolean).join(' · '), done: r => !r.current },
+      { key: 'list', better: 'less', name: 'Cost', icon: 'tag', f: r => fig(r.listUsd), fmt: money, budget: 0, unmarked: true, about: 'At API list price, not your bill', note: r => [least(r.listMissing, 'not priced'), short(r)].filter(Boolean).join(' · '), done: r => !r.current },
       // Thinking (from the same transcripts), beside the cost: shown, never marked; more of it isn't worse in itself.
       { key: 'think', name: 'Thinking', icon: 'sparkle', f: r => { const t = thinkOf(r); return t ? fig(t.tokens) : null; }, fmt: fmtTok, budget: 0, unmarked: true, about: 'Hidden reasoning, counted in the output tokens', note: thinkNote, done: r => !r.current },
       // The prompt cache (from the transcripts the costs read): its share is shown, never marked.
@@ -4254,16 +4270,22 @@
   // makes its own classifier requests, billed as token usage.
   const AUTO = { enabled: ['Enabled', '', 'The server’s checks decide this session’s actions: no classifier requests of its own'],
     disabled: ['Disabled', 'warn', 'The session makes its own classifier requests, billed as token usage'], off: ['Off', '', 'The session isn’t in auto mode'] };
-  // An icon in a small raised well: beside a heading, a figure, a row or an agent.
-  const well = (n, mark) => '<span class="well"' + (mark ? ' data-mark="' + mark + '"' : '') + ' aria-hidden="true">' + ic(n) + '</span>';
+  // A heading's or a figure's icon: bare, in its part's colour, never in a box (the owner, 23 Dec).
+  const hi = (n, mark) => '<span class="hi"' + (mark ? ' data-mark="' + mark + '"' : '') + ' aria-hidden="true">' + ic(n) + '</span>';
+  // A part of a round: its heading is a bar as wide as the part, which opens and closes it on a tap anywhere along it; what
+  // it holds is said at the bar's end. Open unless the reviewer closed it on this visit.
+  const partOf = (cls, R, icon, title, hint, inner) => {
+    const id = 'part:' + cls + '-' + hash(R.id), open = detailsState.get(id) !== false, h = 'h-' + cls + '-' + hash(R.id);
+    return '<section class="part ' + cls + '" aria-labelledby="' + h + '"><details class="fold-p" data-id="' + id + '" data-was="' + (open ? 'open' : 'closed') + '"' + (open ? ' open' : '') + '><summary>' + hi(icon) + '<h3 id="' + h + '">' + title + '</h3>' + (hint ? '<span class="hint">' + esc(hint) + '</span>' : '') + ICON.chev + '</summary><div class="part-b">' + inner + '</div></details></section>';
+  };
   // A share of a whole as a small ring, beside the figure that says it.
   const ring = q => '<svg class="ring" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><circle class="on" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="' + Math.max(0, Math.min(100, q)).toFixed(1) + ' 100"/></svg>';
-  const statRow = (key, icon, name, sub, value, tone, none, mark) => '<li class="stat" data-m="' + key + '">' + well(icon) + '<div class="stat-l"><b>' + esc(name) + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>'
+  const statRow = (key, icon, name, sub, value, tone, none, mark) => '<li class="stat" data-m="' + key + '">' + hi(icon) + '<div class="stat-l"><b>' + esc(name) + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>'
     + '<span class="stat-v"' + (tone ? ' data-tone="' + tone + '"' : '') + (none ? ' data-none' : '') + '>' + (mark || '') + esc(value) + '</span></li>';
   // A big figure: its unit and its cents step back, so the number is what is read first.
   const bigFig = v => esc(v).replace(/(\d)([a-zA-Z]+)/g, '$1<i>$2</i>').replace(/(\.\d\d)$/, '<i class="c">$1</i>');
-  const tileOf = (m, name, sub, chart, value, none) => '<li class="tile-c" data-m="' + m.key + '"><p class="tc-l">' + well(m.icon) + '<span>' + esc(name || m.name) + '</span></p>'
-    + '<p class="tc-f"><span class="stat-v"' + (none ? ' data-none' : '') + '>' + (none ? esc(value) : bigFig(value)) + '</span>' + chart + '</p>' + (sub ? '<p class="tc-s">' + sub + '</p>' : '') + '</li>';
+  const tileOf = (m, name, sub, chart, value, none) => '<li class="tile-c" data-m="' + m.key + '"><p class="tc-l">' + hi(m.icon) + '<span>' + esc(name || m.name) + '</span></p>'
+    + '<p class="tc-f"><span class="stat-v"' + (none ? ' data-none' : '') + '>' + (none ? esc(value) : bigFig(value)) + '</span></p>' + (sub ? '<p class="tc-s">' + sub + '</p>' : '') + chart + '</li>';
   // A table whose columns stay aligned at any width: a grid (on a phone, a row's name and its last figure on one line, the
   // other figures under it, each over its name). Its roles are said outright, as a table laid out as a grid loses them.
   const NOREC = '<span class="v" data-none>Not recorded</span>';
@@ -4302,7 +4324,7 @@
     // The two bars hold the same agents only when every one read has a price, by part.
     const same = !!T && !!U && allT > 0 && allU > 0 && !rest && bare === unread;
     const top = same ? U.indexOf(Math.max(...U)) : -1;
-    const lead = same ? PARTS[top][1] + ' cost the most: ' + pctOf(U[top], allU) + ' of the price, from ' + pctOf(T[top], allT) + ' of the tokens.' : '';
+    const lead = same ? PARTS[top][1] + ' cost the most: ' + pctOf(U[top], allU) + ' of the cost, from ' + pctOf(T[top], allT) + ' of the tokens.' : '';
     const gaps = [unread ? 'At least: ' + plural(unread, 'agent') + ' not read from a transcript' : '', part ? SHORT : '', bare > unread ? plural(bare - unread, 'agent') + ' not priced' : '', rest ? money(rest) + ' was priced before the parts were kept' : '',
       th && num(th.missing) > unread ? plural(th.missing - unread, 'agent') + ' with no thinking figure' : '', th && num(th.calls) > 0 ? plural(th.calls, 'call') + ' didn’t report thinking' : ''].filter(Boolean);
     // A part under a thousandth of both is too thin to draw (uncached input, most rounds): the table still says it. Where the
@@ -4311,43 +4333,43 @@
     const cap = (l, v, some) => '<p class="flow-c"><span>' + l + '</span><b>' + (some ? '<span class="al">At least</span> ' : '') + v + '</b></p>';
     // Every share the bar holds, said: what wasn't split too, and a part that has tokens never as 0%.
     const said = (l, v, all, left) => l + ': ' + PARTS.map(([, n], i) => n + ' ' + (v[i] === 0 && T && T[i] > 0 ? 'under 1%' : pctOf(v[i], all))).concat(left > 0 ? 'Not split ' + pctOf(left, all) : []).join(', ');
-    const flow = (T && allT > 0) || (U && allU > 0) ? '<div class="flow" role="img" aria-label="' + esc([T && allT > 0 ? said('Tokens', T, allT, 0) : '', U && allU > 0 ? said('Price', U, allU, rest) : ''].filter(Boolean).join('. ')) + '">'
-      + (T && allT > 0 ? cap('All tokens', fmtTok(allT), unread || part) + barOf(ks, 'tokens', T, 0, tk) : '') + (same && ks.every(i => T[i] > 0 && U[i] > 0) ? ribbons(ks, T, U) : '<div class="ribs none"></div>') + (U && allU > 0 ? barOf(ks, 'cost', U, rest, tu) + cap('List price', money(allU), bare || part) : '') + '</div>' : '';
+    const flow = (T && allT > 0) || (U && allU > 0) ? '<div class="flow" role="img" aria-label="' + esc([T && allT > 0 ? said('Tokens', T, allT, 0) : '', U && allU > 0 ? said('Cost', U, allU, rest) : ''].filter(Boolean).join('. ')) + '">'
+      + (T && allT > 0 ? cap('All tokens', fmtTok(allT), unread || part) + barOf(ks, 'tokens', T, 0, tk) : '') + (same && ks.every(i => T[i] > 0 && U[i] > 0) ? ribbons(ks, T, U) : '<div class="ribs none"></div>') + (U && allU > 0 ? barOf(ks, 'cost', U, rest, tu) + cap('Cost', money(allU), bare || part) : '') + '</div>' : '';
     // The key: every colour the bars draw, named before them (the owner, round 12), thinking's hatch and what wasn't split too.
     const key = flow ? '<ul class="hues" aria-hidden="true">' + [...ks.map(i => [PARTS[i][0], PARTS[i][1]]), ...(tk > 0 || tu > 0 ? [['thinking', 'Thinking']] : []), ...(rest > 0 ? [['rest', 'Not split']] : [])].map(([k, n]) => '<li><i class="sw" data-p="' + k + '"></i>' + n + '</li>').join('') + '</ul>' : '';
     const name = (k, n, d) => '<i class="sw" data-p="' + k + '"></i><span class="pn"><b>' + n + '</b> <small>' + d + '</small></span>';
     const rows = PARTS.map(([k, n, d], i) => ({ attr: ' data-p="' + k + '"', name: name(k, n, d), tokens: T ? fmtTok(T[i]) : null, cost: U ? priceOf(U[i], T ? T[i] : 0) : null }));
     rows.push({ attr: ' data-p="thinking"', name: name('thinking', 'Thinking', tk !== null && fig(th.output) ? pctOf(tk, th.output) + ' of the output' : 'Part of the output'), tokens: tk !== null ? fmtTok(tk) : null, cost: tu !== null ? priceOf(tu, tk) : null });
     if (rest) rows.push({ attr: ' data-p="rest"', name: name('rest', 'Not split', 'Priced before the parts were kept'), tokens: plainV('In the parts above'), cost: money(rest) });
-    return '<section class="where" aria-labelledby="h-where-' + hash(R.id) + '"><h3 id="h-where-' + hash(R.id) + '">' + well('scan') + 'Where it went</h3>' + (lead ? '<p class="sub-l">' + lead + '</p>' : '') + key + flow
-      + tableOf('t-parts', 'Tokens and list price by part', [['name', 'Part'], ['tokens', 'Tokens', 'coins'], ['cost', 'List price', 'dollar']], rows) + (gaps.length ? '<p class="gaps">' + esc(gaps.join(' · ')) + '</p>' : '') + '</section>';
+    return partOf('where', R, 'split', 'Where it went', T && allT > 0 ? fmtTok(allT) + ' tokens' : '', (lead ? '<p class="sub-l">' + lead + '</p>' : '') + key + flow
+      + tableOf('t-parts', 'Tokens and cost by part', [['name', 'Part'], ['tokens', 'Tokens', 'coins'], ['cost', 'Cost', 'tag']], rows) + (gaps.length ? '<p class="gaps">' + esc(gaps.join(' · ')) + '</p>' : ''));
   };
   // Who did it. Agents go by a neutral label (the record holds no names), each with its models and the effort its calls ran
-  // at, and a bar as long as its price beside the dearest one's, split into the same parts.
+  // at, and one bar: its share of what the whole round cost, the track being all of it, with the share in figures.
   const WHO_SHOWN = 5;
   const whoHtml = R => {
     const S = R.spent && typeof R.spent === 'object' ? R.spent : null, list = (S && Array.isArray(S.who) ? S.who : []).filter(w => w && typeof w === 'object' && (w.kind === 'main' || w.kind === 'helper'));
     // The live record had no room for this round's agents: their number and calls stay.
-    if (!list.length) return S && fig(S.more) > 0 ? '<section class="whodid"><h3>' + well('bot') + 'Who did it</h3><p class="sub-l">' + plural(fig(S.more), 'agent') + (fig(S.calls) !== null ? ' made ' + (num(S.unread) > 0 || num(R.partial) > 0 ? 'at least ' : '') + plural(fig(S.calls), 'call') : '') + '. Only later rounds list each agent.</p></section>' : '';
-    const dear = Math.max(...list.map(w => fig(w.usd) || 0)), calls = fig(S.calls), more = fig(S.more) || 0;
+    if (!list.length) return S && fig(S.more) > 0 ? partOf('whodid', R, 'bot', 'Who did it', '', '<p class="sub-l">' + plural(fig(S.more), 'agent') + (fig(S.calls) !== null ? ' made ' + (num(S.unread) > 0 || num(R.partial) > 0 ? 'at least ' : '') + plural(fig(S.calls), 'call') : '') + '. Only later rounds list each agent.</p>') : '';
+    const known = sumOf(list.map(w => fig(w.usd) || 0)), all = Math.max(fig(R.listUsd) || 0, known), calls = fig(S.calls), more = fig(S.more) || 0;
     const row = w => {
       const label = w.kind === 'main' ? 'Main session' + (w.n > 1 ? ' ' + w.n : '') : 'Helper ' + (num(w.n) || ''), models = (Array.isArray(w.models) ? w.models : []).filter(m => typeof m === 'string' && m), effs = (Array.isArray(w.efforts) ? w.efforts : []).filter(e => Object.hasOwn(EFF, e));
       const eff = effs.length ? effHtml(effs, num(w.effortUnknown) > 0 ? ' (' + plural(w.effortUnknown, 'call') + ' not recorded)' : '') : 'Effort not recorded';
       const mk = [...new Set(models.map(markOf))], own = mk.length === 1 && mk[0] ? mk[0] : '';     // agents on two makers' models keep the neutral icon
-      const v = partsOf(w.parts), usd = fig(w.usd), min = fig(w.minutes), n = (x, f) => (fig(x) !== null ? f(x) : null);
-      const bar = v && usd > 0 && dear > 0 ? '<span class="wbar" aria-hidden="true"><span style="width:' + (usd / dear * 100).toFixed(2) + '%">' + PARTS.map(([k], i) => (v[i] > 0 ? '<i data-p="' + k + '" style="flex-grow:' + (v[i] / sumOf(v) * 1000).toFixed(2) + '"></i>' : '')).join('') + '</span></span>' : '';
-      const o = { name: well(own || (w.kind === 'main' ? 'terminal' : 'bot'), own) + '<b>' + esc(label) + '</b> <small>' + esc(models.length ? andList(models) : 'Model not recorded') + ' · ' + eff + '</small>' + bar, calls: n(w.calls, String), input: n(w.input, fmtTok), output: n(w.output, fmtTok),
+      const usd = fig(w.usd), min = fig(w.minutes), n = (x, f) => (fig(x) !== null ? f(x) : null);
+      const bar = usd > 0 && all > 0 ? '<span class="share"><span class="wbar" aria-hidden="true"><i style="width:' + (usd / all * 100).toFixed(2) + '%"></i></span><span class="pc">' + pctOf(usd, all) + '<span class="vh"> of the round’s cost</span></span></span>' : '';
+      const o = { name: hi(own || (w.kind === 'main' ? 'terminal' : 'bot'), own) + '<b>' + esc(label) + '</b> <small>' + esc(models.length ? andList(models) : 'Model not recorded') + ' · ' + eff + '</small>' + bar, calls: n(w.calls, String), input: n(w.input, fmtTok), output: n(w.output, fmtTok),
         time: min !== null ? fmtMin(min) : w.session === true ? plainV('Whole round') : null, cost: usd === null ? null : priceOf(usd, fig(w.output)) };
       // No transcript read: its calls and tokens are one gap, said once.
       if (o.calls === null && o.input === null && o.output === null) Object.assign(o, { calls: { html: NOREC, span: 3, unit: 'Calls, input and output' }, input: SKIP, output: SKIP });
       return o;
     };
-    const heads = [['name', 'Agent'], ['calls', 'Calls', 'repeat'], ['input', 'Input', 'arrow-in'], ['output', 'Output', 'arrow-out'], ['time', 'Time', 'clock'], ['cost', 'List price', 'dollar']];
+    const heads = [['name', 'Agent'], ['calls', 'Calls', 'calls'], ['input', 'Input', 'arrow-in'], ['output', 'Output', 'arrow-out'], ['time', 'Time', 'timer'], ['cost', 'Cost', 'tag']];
     const n = list.length > WHO_SHOWN + 1 ? WHO_SHOWN : list.length, hid = list.slice(n), hidUsd = hid.map(w => fig(w.usd));
-    return '<section class="whodid" aria-labelledby="h-who-' + hash(R.id) + '"><h3 id="h-who-' + hash(R.id) + '">' + well('bot') + 'Who did it</h3><p class="sub-l">' + esc(plural(fig(S.agents) || list.length, 'agent') + (calls !== null ? ' made ' + (num(S.unread) > 0 || num(R.partial) > 0 ? 'at least ' : '') + plural(calls, 'call') : '') + '.' + (dear > 0 && list.some(w => partsOf(w.parts)) ? ' Each bar is that agent’s list price, in the same colours.' : '')) + '</p>'
+    return partOf('whodid', R, 'bot', 'Who did it', plural(fig(S.agents) || list.length, 'agent'), '<p class="sub-l">' + esc(plural(fig(S.agents) || list.length, 'agent') + (calls !== null ? ' made ' + (num(S.unread) > 0 || num(R.partial) > 0 ? 'at least ' : '') + plural(calls, 'call') : '') + '.' + (known > 0 ? ' Each bar is that agent’s share of what the round cost.' : '')) + '</p>'
       + tableOf('t-who', 'What each agent took', heads, list.slice(0, n).map(row))
       + (hid.length ? details('cost:agents-' + hash(R.id), tableOf('t-who', 'What the other agents took', heads, hid.map(row)), { label: plural(hid.length, 'more agent'), icon: 'bot', hint: hidUsd.every(v => v !== null) ? esc(money(sumOf(hidUsd))) : '' }) : '')
-      + (more ? '<p class="gaps">' + (more === 1 ? '1 more agent isn’t' : more + ' more agents aren’t') + ' listed; the figures above count ' + (more === 1 ? 'it' : 'them') + '.</p>' : '') + '</section>';
+      + (more ? '<p class="gaps">' + (more === 1 ? '1 more agent isn’t' : more + ' more agents aren’t') + ' listed; the figures above count ' + (more === 1 ? 'it' : 'them') + '.</p>' : ''));
   };
   const TILES = ['prep', 'list', 'tokens'];
   // How a figure compares with the round before it (the owner, rounds 14 and 23 Dec): a small box with its direction and by
@@ -4380,17 +4402,19 @@
   const decidedHtml = R => {
     const D = R.decided && typeof R.decided === 'object' ? R.decided : null, list = (D && Array.isArray(D.list) ? D.list : []).filter(x => x && typeof x.title === 'string' && typeof x.outcome === 'string'), more = D ? fig(D.more) || 0 : 0;
     if (!list.length && !more) return '';
+    // One shape for every answer (the owner, 23 Dec): what was asked, what was chosen under it, any wording picked under that,
+    // all in the page's one font; an answer about pictures is the whole row as a button, with the picture at its end.
     const li = x => {
       const { texts, view } = shownOf(R, x), o = view && (view.options.find(q => view.picks.includes(q.id)) || view.options[0]), n = view ? view.options.length : 0;
-      return '<li>' + ic('check') + '<span class="dq">' + esc(x.title) + (texts.length ? '<q class="dt">' + texts.map(esc).join('</q><q class="dt">') + '</q>' : '') + '</span>'
-        + (view ? '<button type="button" class="da-b" data-act="open-decided" data-round="' + esc(R.id) + '" data-card="' + esc(x.id) + '" data-opt="' + esc(o.id) + '" aria-haspopup="dialog" aria-label="' + esc(x.outcome + '. See what you ' + (view.picks.includes(o.id) ? 'picked' : 'looked at') + (n > 1 ? ', 1 of ' + n : '') + ': ' + x.title) + '">'
-          + '<span class="da-p"><img loading="lazy" decoding="async" src="' + esc(o.type === 'video' ? o.poster : o.src) + '" alt="">' + (o.type === 'video' ? ICON.play : '') + '</span><span class="da-t">' + esc(x.outcome) + '</span>' + ic('expand') + '</button>'
-          : '<span class="da">' + esc(x.outcome) + '</span>') + '</li>';
+      const words = '<span class="dq">' + esc(x.title) + '</span><span class="da">' + esc(x.outcome) + '</span>' + texts.map(t => '<span class="dt">“' + esc(t) + '”</span>').join('');
+      return '<li>' + (view ? '<button type="button" class="dr" data-act="open-decided" data-round="' + esc(R.id) + '" data-card="' + esc(x.id) + '" data-opt="' + esc(o.id) + '" aria-haspopup="dialog" aria-label="' + esc(x.title + ' ' + x.outcome + '. See what you ' + (view.picks.includes(o.id) ? 'picked' : 'looked at') + (n > 1 ? ', 1 of ' + n : '')) + '">'
+          + '<span class="dw">' + words + '</span><span class="da-p"><img loading="lazy" decoding="async" src="' + esc(o.type === 'video' ? o.poster : o.src) + '" alt="">' + (o.type === 'video' ? ICON.play : '') + '</span></button>'
+        : '<div class="dr"><span class="dw">' + words + '</span></div>') + '</li>';
     };
-    const id = 'h-dec-' + hash(R.id), n = list.length > DECIDED_SHOWN + 1 ? DECIDED_SHOWN : list.length, ul = xs => (xs.length ? '<ul class="dl">' + xs.map(li).join('') + '</ul>' : '');
-    return '<section class="decided" aria-labelledby="' + id + '"><h3 id="' + id + '">' + well('list-checks') + 'What you decided</h3>' + ul(list.slice(0, n))
+    const n = list.length > DECIDED_SHOWN + 1 ? DECIDED_SHOWN : list.length, ul = xs => (xs.length ? '<ul class="dl">' + xs.map(li).join('') + '</ul>' : '');
+    return partOf('decided', R, 'decided', 'What you decided', plural(list.length + more, 'decision'), ul(list.slice(0, n))
       + (n < list.length ? details('cost:decided-' + hash(R.id), ul(list.slice(n)), { label: plural(list.length - n, 'more decision'), icon: 'inbox' }) : '')
-      + (more ? '<p class="gaps">' + (list.length ? plural(more, 'more decision') : plural(more, 'decision')) + (more === 1 ? ' isn’t' : ' aren’t') + ' listed here.</p>' : '') + '</section>';
+      + (more ? '<p class="gaps">' + (list.length ? plural(more, 'more decision') : plural(more, 'decision')) + (more === 1 ? ' isn’t' : ' aren’t') + ' listed here.</p>' : ''));
   };
   // What a round did: its tasks, each with what it cost, dearest first; a finished one opens in place, one still going is a
   // short row that goes to it above, so nothing is told twice and the prices still add up to the round's. What can't be
@@ -4406,19 +4430,20 @@
     if (T && T.older && num(T.older.n)) rows.push(flat('layers', plural(T.older.n, 'more task'), 'Not listed on this page any more', T.older));
     const sh = T && T.shared && typeof T.shared === 'object' ? T.shared : null, v = sh ? fig(sh.usd) : null, some = v !== null ? v > 0 : sh && fig(sh.tokens) > 0;
     const shared = some ? flat('repeat', 'Shared by the whole round', 'Planning, talking with you, and time with several tasks open or none', sh) : '', first = shared && v !== null && all > 0 && v > all / 2;
-    const n = rows.length > TASKS_SHOWN + 1 ? TASKS_SHOWN : rows.length, id = 'h-did-' + hash(R.id), ol = xs => '<ol class="rows did-l">' + xs.join('') + '</ol>';
+    const n = rows.length > TASKS_SHOWN + 1 ? TASKS_SHOWN : rows.length, ol = xs => '<ol class="rows did-l">' + xs.join('') + '</ol>';
     const about = T && T.list.some(t => t && t.about);
-    return '<section class="did" aria-labelledby="' + id + '"><h3 id="' + id + '">' + well('layers') + 'What it did</h3>'
-      + (T ? '' : '<p class="sub-l">What each task cost wasn’t recorded' + (all !== null ? ', only the whole round’s ' + esc(money(all)) : '') + '.</p>')
+    // What the figures are comes before them, not after (the owner, 23 Dec: "about $13.32, what is that?").
+    const say = T ? 'What each task’s tokens would cost at API list price, not your bill.' + (about ? ' “About” is worked out from when the task was worked on.' : '')
+      : 'What each task cost wasn’t recorded' + (all !== null ? ', only the whole round’s ' + money(all) : '') + '.';
+    return partOf('did', R, 'layers', 'What it did', list.length ? plural(list.length, 'task') : '', '<p class="sub-l">' + esc(say) + '</p>'
       + ol([first ? shared : '', ...rows.slice(0, n), !first && n === rows.length ? shared : ''])
-      + (n < rows.length ? details('cost:tasks-' + hash(R.id), ol(rows.slice(n)), { label: plural(rows.length - n, 'more task'), icon: 'layers' }) + (first ? '' : ol([shared])) : '')
-      + (T ? '<p class="gaps">' + esc('Each bar is a share of the round’s list price.' + (about ? ' About: told from when the task was worked on.' : '')) + '</p>' : '') + '</section>';
+      + (n < rows.length ? details('cost:tasks-' + hash(R.id), ol(rows.slice(n)), { label: plural(rows.length - n, 'more task'), icon: 'layers' }) + (first ? '' : ol([shared])) : ''));
   };
   // One round's own section, open: what it took beside the rounds before it, where it went, who did it, then its limits
   // and waiting. It speaks for itself alone: a figure another round lacks is said in that round's section.
   const roundBody = (rounds, M, now, ref, b) => {
-    const R = rounds[0], era = sinceBreak(rounds).length, rows = [], tiles = {}, where = whereHtml(R), who = whoHtml(R);
-    let price = null, green = false, red = false, chart = false, cutAny = false;
+    const R = rounds[0], era = sinceBreak(rounds).length, rows = [], tiles = {}, gone = [], where = whereHtml(R), who = whoHtml(R);
+    let price = null, green = false, red = false, chart = false, past = false;
     for (const m of M) {
       const vals = rounds.map(m.f), tile = TILES.includes(m.key), v = vals[0], why = m.why ? m.why(R) : '';
       if ((!tile && (R.current ? !vals.some(x => x !== null) : v === null && !why)) || (m.key === 'think' && where)) continue;
@@ -4427,12 +4452,14 @@
       const lv = m.unmarked || guessed || v === null || !(m.budget > 0) ? null : level(v, 0, m.budget), cmp = v === null ? null : cmpOf(rounds, m, era), line = tile && usual > 0;
       if (m.key === 'list') price = cmp;
       if (cmp && !cmp.same) /data-tone="good"/.test(cmp.html) ? green = true : red = true;
-      const parts = [cmp ? '<span class="cmp">' + cmp.html + '</span>' : '', m.budget && v !== null ? [lvHtml(lv), esc('Budget ' + m.fmt(m.budget))].filter(Boolean).join(' · ') : '', usual && v !== null && (!cmp || cmp.useB) ? (line && !m.budget ? '<i class="uk" aria-hidden="true"></i>' : '') + esc('Usual ' + m.fmt(usual)) : '',
+      const parts = [cmp ? '<span class="cmp">' + cmp.html + '</span>' : '', m.budget && v !== null ? [lvHtml(lv), esc('Budget ' + m.fmt(m.budget))].filter(Boolean).join(' · ') : '', usual && v !== null && (!cmp || cmp.useB) ? (line && !m.budget && vals.filter(q => q !== null).length > 2 ? '<i class="uk" aria-hidden="true"></i>' : '') + esc('Usual ' + m.fmt(usual)) : '',
         v !== null ? esc(m.note(R)) : '', m.about && v !== null ? esc(m.about) : '', ...(m.key === 'cache' ? cacheWords(R, now) : []), why ? esc(why[0].toUpperCase() + why.slice(1) + '.') : ''].filter(Boolean);
       const value = v !== null ? m.fmt(v) : wordOf(m, R);
       // Its own comparison first, then what the figure holds, a line each. With cache reads known, the figure is the new tokens.
       if (tile) {
-        const svg = cols(vals.slice().reverse(), line ? usual : 0, rounds.map(rName).reverse(), m.fmt); if (svg) chart = true; if (/class="cut"/.test(svg)) cutAny = true;
+        const svg = cols(vals.slice().reverse(), line ? usual : 0, rounds.map(rName).reverse(), m.fmt); if (svg) chart = true; if (/"col past"/.test(svg)) past = true;
+        // A figure an earlier round never recorded is said once under the others, not given a panel of its own.
+        if (v === null && !R.current && !why) { gone.push(m.key === 'list' ? 'cost' : m.key === 'tokens' ? 'tokens' : 'time to prepare'); continue; }
         tiles[m.key] = tileOf(m, m.key === 'tokens' && cacheShare(R) !== null ? 'New tokens' : '', parts.map(x => '<span>' + x + '</span>').join(' '), svg, value, v === null);
       }
       else rows.push(statRow(m.key, m.icon, m.name, (cmp ? parts.shift() : '') + parts.join(' · '), value, '', v === null, v !== null && ['cache', 'weekly'].includes(m.key) ? ring(v) : ''));
@@ -4440,49 +4467,45 @@
     const am = R.autoMode && typeof R.autoMode === 'object' ? AUTO[R.autoMode.server] : null, read = am && when(R.autoMode.at);
     if (am) rows.push(statRow('auto', 'shield', 'Auto mode server', esc(am[2]) + (read ? ' · ' + stamp(read, 'Read ', sentWhen(read)) : ''), am[0], am[1]));
     // The round in a line, its figures the loudest: how many tasks, for how much, and what one came to.
-    const n = ref.inRound(R).length, usd = fig(R.listUsd), sum = n && usd > 0 ? '<p class="lead"><b>' + plural(n, 'task') + '</b> for <b>' + (num(R.partial) > 0 || num(R.listMissing) > 0 ? 'at least ' : '') + esc(money(usd)) + '</b> at list price' + (n > 1 && !(num(R.partial) > 0 || num(R.listMissing) > 0) ? ', <b>' + esc(money(usd / n)) + '</b> each on average' : '') + (R.current && !when(R.answered) ? ' so far' : '') + '.</p>' : '';
-    const key = [red && green ? 'Green is better for you, red is worse.' : red ? 'Red is worse for you.' : green ? 'Green is better for you.' : '', chart ? 'Bars: the last ' + rounds.length + ' rounds' + (cutAny ? '; a cut one runs off the scale' : '') + '.' : ''].filter(Boolean).join(' ');
+    const n = ref.inRound(R).length, usd = fig(R.listUsd), sum = n && usd > 0 ? '<p class="lead"><b>' + plural(n, 'task') + '</b> for <b>' + (num(R.partial) > 0 || num(R.listMissing) > 0 ? 'at least ' : '') + esc(money(usd)) + '</b>' + (n > 1 && !(num(R.partial) > 0 || num(R.listMissing) > 0) ? ', <b>' + esc(money(usd / n)) + '</b> each on average' : '') + (R.current && !when(R.answered) ? ' so far' : '') + '.</p>' : '';
+    const key = [red && green ? 'Green is better for you, red is worse.' : red ? 'Red is worse for you.' : green ? 'Green is better for you.' : '', chart ? 'Bars: the last ' + rounds.length + ' rounds' + (past ? '; a faded one runs past the top' : '') + '.' : ''].filter(Boolean).join(' ');
     // The price beside the round before it, in words, with how many tasks each bought: 4 times the price for 7 tasks is no waste.
-    const nB = rounds[1] ? ref.inRound(rounds[1]).length : 0, vs = !price || !price.useB || price.same ? '' : '<p class="say vs">Its price is <b>' + (price.up && price.q >= 1.95 ? (price.q >= 9.95 ? 'over 10' : Math.round(price.q * 10) / 10) + ' times' : Math.round(Math.abs(price.q - 1) * 100) + '% ' + (price.up ? 'above' : 'below')) + '</b> ' + esc(rName(rounds[1])) + '’s' + (n && nB ? ', for ' + plural(n, 'task') + ' against ' + nB : '') + '.</p>';
-    return sum + '<p class="say">' + esc(whatMoved(rounds, M)) + '</p>' + vs + '<ul class="tiles">' + TILES.map(k => tiles[k]).join('') + '</ul>' + (key ? '<p class="gaps keyline">' + esc(key) + '</p>' : '') + didHtml(R, ref, b) + decidedHtml(R) + where + who
-      + (rows.length ? '<section class="also" aria-labelledby="h-also-' + hash(R.id) + '"><h3 id="h-also-' + hash(R.id) + '">' + well('gauge') + 'Limits and waiting</h3><ul class="stats">' + rows.join('') + '</ul></section>' : '');
+    const nB = rounds[1] ? ref.inRound(rounds[1]).length : 0, vs = !price || !price.useB || price.same ? '' : '<p class="say vs">It cost <b>' + (price.up && price.q >= 1.95 ? (price.q >= 9.95 ? 'over 10' : Math.round(price.q * 10) / 10) + ' times' : Math.round(Math.abs(price.q - 1) * 100) + '% ' + (price.up ? 'more than' : 'less than')) + '</b> ' + esc(rName(rounds[1])) + (n && nB ? ', for ' + plural(n, 'task') + ' against ' + nB : '') + '.</p>';
+    return sum + '<p class="say">' + esc(whatMoved(rounds, M)) + '</p>' + vs + (Object.keys(tiles).length ? '<ul class="tiles">' + TILES.map(k => tiles[k] || '').join('') + '</ul>' : '') + (gone.length ? '<p class="gaps keyline">' + esc(capital(andList(gone)) + (gone.length > 1 ? ' weren’t' : gone[0] === 'tokens' ? ' weren’t' : ' wasn’t') + ' recorded in this round.') + '</p>' : '') + (key ? '<p class="gaps keyline">' + esc(key) + '</p>' : '') + didHtml(R, ref, b) + decidedHtml(R) + where + who
+      + (rows.length ? partOf('also', R, 'gauge', 'Limits and waiting', '', '<ul class="stats">' + rows.join('') + '</ul>') : '')
+      + closeBar('round-close', 'rd-' + hash(R.id), 'Close ' + rName(R));
   };
   const wordOf = (m, r) => (m.why && m.why(r) ? 'No figure' : r.current && !m.done(r) ? 'Not yet' : 'Not recorded');
   // The rounds, under the unfinished tasks: a section each, newest first and open, its time, tokens and price in its heading, so the
   // rounds read as one table while closed. Time and cost live in the round they belong to (the owner, round 12).
-  const ROUNDS_SHOWN = 6;
   // All of them in one sentence, before the list: what they come to, and of how many, so a total never hides a gap.
   const totalLine = (kept, m, total) => {
     const vs = kept.map(m.f), has = vs.filter(v => v !== null), short = kept.some((r, i) => vs[i] !== null && (r.current || num(r.partial) > 0 || num(r.listMissing) > 0));
-    if (!has.length) return plural(kept.length, 'round') + ', no price recorded.';
-    return '<b>' + (short ? 'At least ' : '') + esc(m.fmt(sumOf(has))) + '</b> at list price for ' + (has.length === kept.length ? (total > kept.length ? 'the newest ' : 'all ') + kept.length + ' rounds.' : has.length + ' of ' + (total > kept.length ? 'the newest ' : '') + kept.length + ' rounds; the others have no price recorded.');
+    if (!has.length) return plural(kept.length, 'round') + ', no cost recorded.';
+    return '<b>' + (short ? 'At least ' : '') + esc(m.fmt(sumOf(has))) + '</b> at API list price for ' + (has.length === kept.length ? (total > kept.length ? 'the newest ' : 'all ') + kept.length + ' rounds.' : has.length + ' of ' + (total > kept.length ? 'the newest ' : '') + kept.length + ' rounds; the others have no cost recorded.');
   };
   const costHtml = (rec, ref) => {
     const kept = (rec.rounds || []).filter(r => r && typeof r === 'object');
     if (!kept.length) return '';
     const all = kept.slice().reverse(), M = roundMeasures(rec.budgets || {}), now = Date.now(), by = k => M.find(m => m.key === k), total = totalOf('rounds', kept.length);
     const COLS = [['prep', 'to prepare'], ['tokens', kept.every(r => fig(r.tokens) === null || cacheShare(r) !== null) ? 'new tokens' : 'tokens'], ['list', 'at list price']];
-    // Under a closed round's price, a small bar: that price beside the dearest round's, in the colours of its parts.
+    // Under a closed round's cost, a bar: that cost beside the dearest round's.
     const dearest = Math.max(0, ...all.map(r => by('list').f(r) || 0));
-    const mini = r => {
-      const v = by('list').f(r), U = r.spent && typeof r.spent === 'object' ? partsOf(r.spent.usd) : null, rest = U ? fig(r.spent.rest) || 0 : 0; if (!(v > 0) || !(dearest > 0)) return '';
-      const xs = U && sumOf(U) + rest > 0 ? [...PARTS.map(([k], i) => [k, U[i]]), ['rest', rest]] : [['rest', 1]];
-      return '<span class="wbar" aria-hidden="true"><span style="width:' + (v / dearest * 100).toFixed(2) + '%">' + xs.map(([k, x]) => (x > 0 ? '<i data-p="' + k + '" style="flex-grow:' + (x / sumOf(xs.map(y => y[1])) * 1000).toFixed(2) + '"></i>' : '')).join('') + '</span></span>';
-    };
-    const MARK = { prep: 'clock', tokens: 'coins' };
+    const mini = r => { const v = by('list').f(r); return v > 0 && dearest > 0 ? '<span class="wbar" aria-hidden="true"><i style="width:' + (v / dearest * 100).toFixed(2) + '%"></i></span>' : ''; };
+    const MARK = { prep: 'timer', tokens: 'coins' };
     const row = (r, i) => {
       const id = 'round:' + String(r.id || i), open = detailsState.has(id) ? detailsState.get(id) : i === 0 || ref.inRound(r).some(x => ref.homeId(x) === r.id && !foldsUp(x) && !openWork.has(x.id)), t = when(r.started), n = fig(r.agentCount);
       const did = ref.inRound(r).length, sub = [t ? stamp(t, '', day(t)) : '', did ? plural(did, 'task') : '', n ? plural(n, 'agent') : '', num(r.partial) > 0 ? SHORT : ''].filter(Boolean).join(' · ');
       const cell = ([k, u]) => { const m = by(k), v = m.f(r); return '<span class="rd-c" data-c="' + k + '">' + (v !== null && MARK[k] ? ic(MARK[k]) : '') + '<span class="v"' + (v === null ? ' data-none' : '') + '>' + esc(v !== null ? m.fmt(v) : wordOf(m, r)) + '</span><span class="u"> ' + (v === null && k === 'tokens' ? '' : esc(u)) + '</span>' + (k === 'list' ? mini(r) : '') + '</span>'; };
       // Neither recorded: said once, across both.
       const bare = !r.current && by('tokens').f(r) === null && by('list').f(r) === null && wordOf(by('tokens'), r) === wordOf(by('list'), r);
-      return '<li class="rd" data-r="' + esc(r.id || '') + '"><details class="rdo" data-id="' + esc(id) + '" data-was="' + (open ? 'open' : 'closed') + '"' + (open ? ' open' : '') + '><summary><span class="rd-t" data-c="name"><b class="rd-n">' + esc(rName(r)) + '</b> <small>' + sub + '</small></span>'
-        + (bare ? cell(COLS[0]) + '<span class="rd-c" data-c="both"><span class="v" data-none>Tokens and price not recorded</span></span>' : COLS.map(cell).join('')) + ICON.chev + '</summary><div class="rd-b">' + roundBody(all.slice(i, i + 6), M, now, ref, rec.budgets || {}) + '</div></details></li>';
+      return '<li class="rd" id="rd-' + hash(r.id) + '" data-r="' + esc(r.id || '') + '"><details class="rdo" data-id="' + esc(id) + '" data-was="' + (open ? 'open' : 'closed') + '"' + (open ? ' open' : '') + '><summary><span class="rd-t" data-c="name"><b class="rd-n">' + esc(rName(r)) + '</b> <small>' + sub + '</small></span>'
+        + (bare ? cell(COLS[0]) + '<span class="rd-c" data-c="both"><span class="v" data-none>Tokens and cost not recorded</span></span>' : COLS.map(cell).join('')) + ICON.chev + '</summary><div class="rd-b">' + roundBody(all.slice(i, i + 6), M, now, ref, rec.budgets || {}) + '</div></details></li>';
     };
-    const list = all.map(row), shown = list.length > ROUNDS_SHOWN + 1 ? ROUNDS_SHOWN : list.length;
+    // Every round in one list, drawn alike however old (the owner, 23 Dec); one that recorded nothing at all isn't listed.
+    const empty = r => !r.current && M.every(m => m.f(r) === null) && !tasksOf(r) && !ref.inRound(r).length && !(r.decided && typeof r.decided === 'object');
     return '<section class="sec cost" data-k="cost" aria-labelledby="h-cost"><h2 id="h-cost">' + ic('layers') + '<span>Rounds</span></h2>' + (kept.length > 1 ? '<p class="say tot">' + totalLine(kept, by('list'), total) + '</p>' : '')
-      + '<ol class="rds">' + list.slice(0, shown).join('') + '</ol>'
-      + (shown < list.length ? details('cost:rounds', '<ol class="rds">' + list.slice(shown).join('') + '</ol>', { label: plural(list.length - shown, 'earlier round'), icon: 'list-checks' }) : '')
+      + '<ol class="rds">' + all.map((r, i) => (empty(r) ? '' : row(r, i))).join('') + '</ol>'
       + (total > kept.length ? '<p class="note-line">Showing ' + kept.length + ' of ' + total + ' rounds.</p>' : '')
       + (rec.note ? '<p class="note-line">' + mdLine(rec.note) + '</p>' : '') + '</section>';
   };
@@ -4530,6 +4553,15 @@
   });
   // A round's figures play in once: when the reviewer opens it, or first scrolls to one. Never when Work redraws.
   const playIn = d => { if (!d || reduce.matches) return; d.classList.add('enter'); setTimeout(() => d.classList.remove('enter'), 800); };
+  // A round's heading stays at the top of the screen while the round is read (page.css), and a tap anywhere on it closes the
+  // round, as does the bar at its end. Closing one from inside it leaves its heading where the eye is: under the tabs, never
+  // rounds further down the page.
+  const underNav = el => { const top = navEl && getComputedStyle(navEl).position === 'sticky' ? navEl.offsetHeight + (parseFloat(getComputedStyle(navEl).top) || 0) : 0, y = el.getBoundingClientRect().top; if (y < top + 8) scrollBy({ top: y - top - 8, behavior: 'instant' }); };
+  const closeRound = (d, focus) => { if (!d) return; d.open = false; underNav(d); if (focus) $('summary', d).focus({ preventScroll: true }); };
+  document.addEventListener('click', ev => {
+    const h = ev.target.closest?.('.rdo > summary, .fold-p > summary'), d = h && h.parentElement; if (!d || !d.open || ev.defaultPrevented) return;
+    ev.preventDefault(); d.open = false; underNav(d);
+  });
   let roundsSeen = null;
   const firstRounds = () => {
     const d = $('.rdo[open]', views.work); if (roundsSeen === true || !d) return;
