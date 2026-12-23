@@ -10,7 +10,7 @@ You don't run any commands: Claude does the setup and keeps the page up to date.
 
 <table align="center">
   <tr>
-    <td><img src="docs/round.webp" width="280" alt="A film of one round on a phone: two decisions picked, Send to Claude, then Work, what the round cost beside the one before it, and an earlier decision opened to see what was picked"></td>
+    <td><img src="docs/round.webp" width="280" alt="A film of one round on a phone: two decisions picked, Send to Claude, then Work, what the round took and cost, and an earlier round opened to see what it did"></td>
   </tr>
 </table>
 
