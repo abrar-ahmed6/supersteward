@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0 (23 Dec 2026)
+
+- **Work is one list: tasks and their cost together.** What isn't finished comes first, each task with what it has cost so far. Then each round shows what it did, with every task's price and share. The switch between Tasks and Rounds and cost is gone.
+- **Costs are tied to tasks from the session's own record**: by the helper that did the task (`cost agent --work`), or by when the task was worked on, marked About. The rest is said as shared, never split by a guess, and it all adds up to the round.
+- **Review and the tasks have the rounds' depth**: raised choices, tinted suggestions and task cards, and a note field that is pressed in. What you picked stands out most.
+- **A switch for Light and Dark** in the header. Your choice stays on your device; otherwise the page follows claude.ai.
+- New work belongs to the round under way unless `--round` says otherwise.
+
 ## 0.7.7 (23 Dec 2026)
 
 - **What I heard from you no longer flashes its note box** while the page loads.

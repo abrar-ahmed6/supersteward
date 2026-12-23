@@ -8,6 +8,7 @@
 <style>
 {{css}}
 </style>
+<script>try{const t=localStorage.getItem('supersteward.look'),d=document.documentElement.dataset;if(t==='light'||t==='dark'){d.themeWas=d.theme||'';d.theme=t}}catch(e){}</script>
 </head>
 <body>
 {{sprite}}
@@ -15,6 +16,7 @@
 <div class="wrap">
   <header class="head">
     <h1>{{heading}}</h1>
+    <button id="look" class="look" type="button" role="switch" aria-checked="false" aria-label="Dark look" hidden><span class="look-t" aria-hidden="true">{{icon_sun}}{{icon_moon}}<i></i></span></button>
     <p class="meta"><span class="rd">{{round_title}}</span><span class="upd" hidden></span></p>
     {{subtitle}}
     <ul id="summary" class="summary" aria-label="At a glance"></ul>

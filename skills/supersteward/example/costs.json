@@ -336,6 +336,12 @@
        "claude-opus-5-5"
       ],
       "asOf": "2026-12-18"
+     },
+     "tasks": {
+      "offline-edit": {
+       "tokens": 212000,
+       "usd": 3.1184
+      }
      }
     },
     {
@@ -388,7 +394,8 @@
        "claude-opus-5-5"
       ],
       "asOf": "2026-12-18"
-     }
+     },
+     "work": "sync-fix"
     },
     {
      "id": "agent-sync2",
@@ -435,7 +442,8 @@
        "claude-opus-5-5"
       ],
       "asOf": "2026-12-18"
-     }
+     },
+     "work": "sync-fix"
     },
     {
      "id": "agent-review",
@@ -545,6 +553,16 @@
        "claude-opus-5-5"
       ],
       "asOf": "2026-12-18"
+     },
+     "tasks": {
+      "card-spacing": {
+       "tokens": 71000,
+       "usd": 1.0412
+      },
+      "list-films": {
+       "tokens": 98000,
+       "usd": 1.523
+      }
      }
     },
     {
@@ -592,7 +610,8 @@
        "claude-opus-5-5"
       ],
       "asOf": "2026-12-18"
-     }
+     },
+     "work": "list-films"
     },
     {
      "id": "agent-header",
@@ -639,7 +658,8 @@
        "claude-sonnet-5-5"
       ],
       "asOf": "2026-12-18"
-     }
+     },
+     "work": "dark-header"
     },
     {
      "id": "agent-review",
@@ -686,7 +706,8 @@
        "claude-opus-5-5"
       ],
       "asOf": "2026-12-18"
-     }
+     },
+     "work": "empty-state"
     },
     {
      "id": "agent-links",
