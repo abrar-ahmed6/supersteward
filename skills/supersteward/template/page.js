@@ -4264,6 +4264,39 @@
       + (more ? '<p class="gaps">' + (more === 1 ? '1 more agent isn’t' : more + ' more agents aren’t') + ' listed; the figures above count ' + (more === 1 ? 'it' : 'them') + '.</p>' : '') + '</section>';
   };
   const TILES = ['prep', 'list', 'tokens'];
+  // How a round compares with the one before it, in one sentence (the owner, round 14): only figures both rounds recorded
+  // whole, never a guessed start, and nothing across a new start for comparing. Within a tenth is about the same. A
+  // figure still running can only grow, so it is said only once it is already more.
+  const vsBefore = (R, B, M) => {
+    if (!B || R.break) return '';
+    const cached = r => cacheShare(r) !== null, out = { same: [], more: [] };
+    const NAMES = { prep: ['time to prepare', n => n + ' more time to prepare', n => n + ' less time to prepare'], list: ['list price', n => n + ' more at list price', n => n + ' less at list price'],
+      tokens: [cached(R) ? 'new tokens' : 'tokens', n => n + ' more ' + NAMES.tokens[0], n => n + ' fewer ' + NAMES.tokens[0]] };
+    for (const k of ['prep', 'list', 'tokens']) {
+      const m = M.find(x => x.key === k), a = m.f(R), b = m.f(B), whole = r => !(m.guess && m.guess(r)) && (k === 'prep' || !(num(r.partial) > 0 || num(k === 'list' ? r.listMissing : r.tokensMissing) > 0));
+      if (a === null || !(b > 0) || !whole(R) || !whole(B) || (k === 'tokens' && cached(R) !== cached(B))) continue;
+      const q = a / b, [name, more, less] = NAMES[k], run = !m.done(R);
+      if (q >= 1.95) out.more.push((q >= 9.95 ? 'more than 10' : Math.round(q * 10) / 10) + ' times the ' + name);
+      else if (q > 1.1) out.more.push(more(Math.round((q - 1) * 100) + '%'));
+      else if (run) continue;
+      else if (q < .9) out.more.push(less(Math.round((1 - q) * 100) + '%'));
+      else out.same.push([name, out.more.push('')]);
+    }
+    // Figures about the same are said together, where the first of them stands.
+    const says = out.more.slice(); if (out.same.length) { says[out.same[0][1] - 1] = 'about the same ' + andList(out.same.map(x => x[0])); }
+    const list = says.filter(Boolean); if (!list.length) return '';
+    return '<p class="say vs">' + esc((R.current ? 'So far, compared' : 'Compared') + ' with ' + rName(B) + ': ' + andList(list) + '.') + '</p>';
+  };
+  // What the reviewer decided in a round, as Claude read it back: each decision and its outcome, never a note's words.
+  const DECIDED_SHOWN = 5;
+  const decidedHtml = R => {
+    const D = R.decided && typeof R.decided === 'object' ? R.decided : null, list = (D && Array.isArray(D.list) ? D.list : []).filter(x => x && typeof x.title === 'string' && typeof x.outcome === 'string'), more = D ? fig(D.more) || 0 : 0;
+    if (!list.length && !more) return '';
+    const id = 'h-dec-' + hash(R.id), n = list.length > DECIDED_SHOWN + 1 ? DECIDED_SHOWN : list.length, ul = xs => (xs.length ? '<ul class="dl">' + xs.map(x => '<li><span class="dq">' + esc(x.title) + '</span><span class="da">' + esc(x.outcome) + '</span></li>').join('') + '</ul>' : '');
+    return '<section class="decided" aria-labelledby="' + id + '"><h3 id="' + id + '">What you decided</h3>' + ul(list.slice(0, n))
+      + (n < list.length ? details('cost:decided-' + hash(R.id), ul(list.slice(n)), { label: plural(list.length - n, 'more decision'), icon: 'inbox' }) : '')
+      + (more ? '<p class="gaps">' + (list.length ? plural(more, 'more decision') : plural(more, 'decision')) + (more === 1 ? ' isn’t' : ' aren’t') + ' listed here.</p>' : '') + '</section>';
+  };
   // One round's own section, open: what it took beside the rounds before it, where it went, who did it, then its limits
   // and waiting. It speaks for itself alone: a figure another round lacks is said in that round's section.
   const roundBody = (rounds, M, now) => {
@@ -4283,7 +4316,7 @@
     }
     const am = R.autoMode && typeof R.autoMode === 'object' ? AUTO[R.autoMode.server] : null, read = am && when(R.autoMode.at);
     if (am) rows.push(statRow('auto', 'shield', 'Auto mode server', esc(am[2]) + (read ? ' · ' + stamp(read, 'Read ', sentWhen(read)) : ''), am[0], am[1]));
-    return '<p class="say">' + esc(whatMoved(rounds, M)) + '</p><ul class="tiles">' + TILES.map(k => tiles[k]).join('') + '</ul>' + where + who
+    return '<p class="say">' + esc(whatMoved(rounds, M)) + '</p>' + vsBefore(R, rounds[1], M) + '<ul class="tiles">' + TILES.map(k => tiles[k]).join('') + '</ul>' + decidedHtml(R) + where + who
       + (rows.length ? '<section class="also" aria-labelledby="h-also-' + hash(R.id) + '"><h3 id="h-also-' + hash(R.id) + '">Limits and waiting</h3><ul class="stats">' + rows.join('') + '</ul></section>' : '');
   };
   const wordOf = (m, r) => (m.why && m.why(r) ? 'No figure' : r.current && !m.done(r) ? 'Not yet' : 'Not recorded');

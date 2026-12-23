@@ -1336,6 +1336,18 @@ def asked_of(cards):
     return sum(1 for c in cards if isinstance(c, dict) and c.get('mode', 'one') != 'none') if isinstance(cards, list) else None
 
 
+DECIDED_MAX = 24        # decisions a round lists in the live record; the rest are counted
+
+
+def round_decided(data):
+    """What the reviewer decided in one saved round, for Work: each decision's title as it was asked and its outcome, in the
+    cards' order, Decide later among them. Never a note's words; a card that only informed, a note that isn't an answer, a
+    withdrawn answer and two different answers are no decision. Keys and home folders are removed. None when nothing was."""
+    rows = [{'title': index_safe(r['title']), 'outcome': index_safe(re.sub(r'^Picked: (?=.)', '', r['outcome']))}
+            for r in round_summary(data)['rows'] if r['cat'] in ('answer', 'later') and not r['informs']]
+    return {'list': rows[:DECIDED_MAX], 'more': max(0, len(rows) - DECIDED_MAX)} if rows else None
+
+
 def round_record(r, current, asked=None, pieces=None, detail=False, most=None):
     """One costs.json round, as the page draws it, with how much it held (decisions asked, pieces of work), so a big round
     is seen as a big one. Its agents are counted, and with detail listed (the newest round's more than an
@@ -1684,18 +1696,20 @@ def keep_work(items):
 
 def fit_agents(rec):
     """The record, with room left in the one db document that holds it: while it is near the db's limit, the oldest round
-    that still lists its agents gives up the list. Their number, and every figure of the round, stay."""
+    that still lists its agents gives up the list; once none but the newest does, the oldest round's decisions go the same
+    way. Their number, and every figure of the round, stay."""
     size = lambda x: len(json.dumps(x, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
     over = size(rec) - DB_DOC_MAX * 0.75
-    for r in rec['rounds'][:-1]:
-        if over <= 0:
-            break
-        spent = r.get('spent')
-        if spent and spent['who']:
-            before = size(spent)
-            spent['more'] += len(spent['who'])
-            spent['who'] = []
-            over -= before - size(spent)
+    for part, key in (('spent', 'who'), ('decided', 'list')):
+        for r in rec['rounds'][:-1]:
+            if over <= 0:
+                return rec
+            held = r.get(part)
+            if held and held[key]:
+                before = size(held)
+                held['more'] += len(held[key])
+                held[key] = []
+                over -= before - size(held)
     return rec
 
 
@@ -1707,7 +1721,8 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
     greater."""
     root = git(['rev-parse', '--show-toplevel'], d)
     repo = repo_web(root, cfg)
-    held = {rid: asked_of(data.get('cards')) for rid, data in archived_rounds(d, costs)}
+    saved = dict(archived_rounds(d, costs))
+    held = {rid: asked_of(data.get('cards')) for rid, data in saved.items()}
     held[rnd['id']] = asked_of(rnd.get('cards'))
     logged = [x for x in work.get('items') or [] if isinstance(x, dict) and x.get('id')]
     rounds = []
@@ -1715,7 +1730,8 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
     for r in kept:
         current = r.get('round') in (rnd['id'], rnd['title'])
         rid = rnd['id'] if current else r.get('round')
-        rounds.append(round_record(r, current, held.get(rid), sum(1 for x in logged if x.get('round') == rid) or None, detail=True, most=WHO_MAX if r is kept[-1] else WHO_OLD))
+        rounds.append({**round_record(r, current, held.get(rid), sum(1 for x in logged if x.get('round') == rid) or None, detail=True, most=WHO_MAX if r is kept[-1] else WHO_OLD),
+                       'decided': round_decided(saved[rid]) if rid in saved else None})
     cache = {}
     shows = shows or {}
     # A figure that can't be true goes as none (load_work and load_costs say which).
@@ -3937,7 +3953,8 @@ def round_summary(data):
         if repl:
             states.append('supersedes send ' + ', '.join(one_line(x) for x in repl))
             counts['supersedes'] += 1
-        rows.append({'id': cid, 'title': card_title, 'outcome': outcome, 'cat': cat, 'work': work, 'states': states, 'verdict': verdict})
+        rows.append({'id': cid, 'title': card_title, 'outcome': outcome, 'cat': cat, 'work': work, 'states': states, 'verdict': verdict,
+                     'informs': (shot.get('mode') or saved.get('mode')) == 'none'})
     return {'title': one_line(data.get('title') or ''), 'rows': rows, 'counts': counts}
 
 

@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.7.4 (23 Dec 2026)
 
+- **Each round on Work shows what you decided in it**: every decision and your answer, five at a time, never a note's words.
+- **Each round says in words how it compares with the one before**: time to prepare, list price and tokens. Only figures both rounds recorded in full are compared, and a round still going says only what is already more.
 - **The README is short and shows a round on film**, with a picture each of Review, Work, and Rounds and cost. Everything it said in full is now [the guide](docs/guide.md), and it says how to keep the plugin up to date.
 
 ## 0.7.3 (23 Dec 2026)

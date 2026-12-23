@@ -5289,6 +5289,31 @@ async function check() {
     const P = await open(), got = await P.evaluate(() => ({ text: /Earlier rounds/.test(document.querySelector('#view-review').textContent), rows: document.querySelectorAll('#view-review :is(.history, .rounds, details.round)').length }));
     expect(!got.text && !got.rows && !('history' in DATA), at('Review ends with its decisions, no earlier rounds under them, and the page carries none (' + JSON.stringify({ ...got, data: 'history' in DATA }) + ')'));
   });
+  // Round 14's picks: each round says in words how it compares with the round before, and what was decided in it.
+  await dbFlow('v-decided', FRESH_SEED, async ({ open, at }) => {
+    const R = PROGRESS.rounds || [], had = R.filter(r => r.decided && r.decided.list.length);
+    if (R.length < 2 || !had.length) { expect(false, at('the example has two rounds, and one with decisions read back')); return; }
+    const P = await open(); await P.evaluate(() => { location.hash = '#rounds'; }); await P.waitForTimeout(350);
+    const send = (n, rounds) => P.evaluate(x => window.__write('progress', 'now', x), { ...PROGRESS, updated: new Date(Date.now() + n * 1000).toISOString(), seq: (PROGRESS.seq || 0) + n * 1000, rounds }).then(() => P.waitForTimeout(500));
+    const read = id => P.evaluate(i => { const e = document.querySelector('#view-work .rd[data-r="' + i + '"]'); if (!e) return null; e.querySelector('details.rdo').open = true;
+      const s = e.querySelector('.decided'); return { vs: e.querySelector('.vs')?.textContent || '', rows: s ? [...s.querySelectorAll('li')].map(l => [l.querySelector('.dq').textContent, l.querySelector('.da').textContent]) : [], more: s?.querySelector('details.more > summary')?.textContent.trim() || '', wide: !!s && [...s.querySelectorAll('li > *')].some(x => x.checkVisibility() && x.scrollWidth > x.clientWidth + 1) }; }, id);
+    const last = had[had.length - 1], a = await read(last.id);
+    expect(a && JSON.stringify(a.rows) === JSON.stringify(last.decided.list.map(x => [x.title, x.outcome])), at('a round shows each decision and what was decided, as the record holds it (' + JSON.stringify([a, last.decided]) + ')'));
+    const base = { started: '2026-12-01T09:00:00Z', published: '2026-12-01T10:00:00Z', current: false, startedGuessed: false, tokensMissing: 0, listMissing: 0, partial: 0, tokens: 1000, listUsd: 10, cache: null, spent: null, decided: null, break: null };
+    const pair = (x, y = {}) => [{ ...R[0], ...base, id: 'was', title: 'Round 8', ...y }, { ...R[0], ...base, id: 'is', title: 'Round 9', ...x }];
+    const said = async (n, x, y) => { await send(n, pair(x, y)); return (await read('is')).vs; };
+    const t1 = await said(2, { published: '2026-12-01T11:30:00Z', tokens: 800, listUsd: 10.4 });
+    expect(t1 === 'Compared with Round 8: 2.5 times the time to prepare, about the same list price and 20% fewer tokens.', at('a round says in words how it compares with the one before (' + t1 + ')'));
+    const first = (await read('was')).vs; expect(first === '', at('the first round has none before it, and says nothing (' + first + ')'));
+    const t2 = await said(4, { tokens: null, listMissing: 1, startedGuessed: true }); expect(t2 === '', at('a figure missing, in part or guessed is never compared (' + t2 + ')'));
+    const t3 = await said(6, { current: true, published: null, started: new Date().toISOString(), tokens: 500, listUsd: 15 }); expect(t3 === 'So far, compared with Round 8: 50% more at list price.', at('a round still going says only what is already more (' + t3 + ')'));
+    const t5 = await said(7, { listUsd: 1660, tokens: 1900 }); expect(t5 === 'Compared with Round 8: about the same time to prepare, more than 10 times the list price and 90% more tokens.', at('a very large change is not given a number (' + t5 + ')'));
+    const t4 = await said(8, { listUsd: 99, break: 'Changed models' }); expect(t4 === '', at('after a new start for comparing, the round before isn’t compared (' + t4 + ')'));
+    const many = Array.from({ length: 12 }, (_, i) => ({ title: 'A decision with a long name that has to wrap on a phone, number ' + i, outcome: 'A long choice that wraps as well ' + i }));
+    await send(10, pair({ decided: { list: many, more: 3 } })); const m = await read('is');
+    expect(m.rows.length === 12 && /7 more decisions/.test(m.more) && !m.wide, at('a long list shows five, the rest a tap away, nothing cut (' + JSON.stringify([m.rows.length, m.more, m.wide]) + ')'));
+    expect(/3 more decisions aren’t listed/.test(await P.locator('#view-work .rd[data-r="is"] .decided').textContent()), at('and says when the record held more'));
+  }, null, { stub: { panes: true } });
   // One left and one right edge to a card (the owner, round 13): its text, a lone picture and its caption, Claude's
   // suggestion, the choices, the notes and Use my note all start on the title's words and end at the column's edge.
   await dbFlow('v-edges', FRESH_SEED, async ({ open, at }) => {
