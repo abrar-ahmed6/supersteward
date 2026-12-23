@@ -4708,6 +4708,80 @@ async function check() {
     await start(work, tall, q); const F7 = await film(q, as({ a: 'working' }), 700), r = read(F7, 'a'); await calm.close();
     expect(r.go && r.mid === 0 && !r.says, at('with Reduce Motion it is placed at once (' + JSON.stringify(r) + ')'));
   });
+  // Flipping between options in full screen keeps the place looked at, or a film's moment, so the two can be compared.
+  await flow('w-spot', 'all', FRESH_SEED, async (p, at, serve) => {
+    const data = JSON.parse(JSON.stringify(DATA)), all = data.cards.flatMap(c => c.options), looks = data.cards.find(c => c.options.filter(o => o.type === 'image').length >= 3), moves = data.cards.find(c => c.options.filter(o => o.type === 'video').length >= 2);
+    const wide = looks && all.find(o => o.type === 'image' && Math.abs(o.w / o.h / (looks.options[0].w / looks.options[0].h) - 1) > 0.05); if (!looks || !moves || !wide) return skipped.add('three stills of one shape, one of another and two films, for the spot kept');
+    const [A, B, C] = looks.options, [F, G] = moves.options, near = (a, b, d = 0.012) => Math.abs(a - b) <= d;
+    // The second still is half the size in pixels, so it stands smaller on the screen; then one of another shape, then a film.
+    await p.goto(base + '/?ws=0#review'); await p.waitForTimeout(600);
+    const half = await p.evaluate(async s => { const i = new Image(); i.src = s; await i.decode(); const k = document.createElement('canvas'); k.width = i.naturalWidth / 2; k.height = i.naturalHeight / 2; k.getContext('2d').drawImage(i, 0, 0, k.width, k.height); return { src: k.toDataURL(), w: k.width, h: k.height }; }, B.src);
+    looks.options = [A, { ...B, ...half }, C, { ...wide, id: 'wide', label: 'Wide' }, { ...F, id: 'film', label: 'Film' }]; looks.pick = null; looks.sig = 'spot-1';
+    // A film cut to its first second, where ffmpeg is there to cut it.
+    const cut = join(mkdtempSync(join(tmpdir(), 'supersteward-spot-')), 'short.mp4'), short = spawnSync('ffmpeg', ['-v', 'error', '-y', '-i', join(dir, F.src), '-t', '1', '-pix_fmt', 'yuv420p', cut]).status === 0 ? readFileSync(cut) : null; rmSync(dirname(cut), { recursive: true, force: true });
+    // One whose file can be held back, and let go (never while the page loads: Safari's load waits for it).
+    const slowFilm = readFileSync(join(dir, G.src)), partOf = (r, body) => { const g = /bytes=(\d+)-(\d*)/.exec(r.request().headers().range || ''), a = g ? +g[1] : 0, b = g && g[2] ? Math.min(+g[2], body.length - 1) : body.length - 1; return r.fulfill({ status: g ? 206 : 200, contentType: 'video/mp4', headers: { 'accept-ranges': 'bytes', ...(g ? { 'content-range': `bytes ${a}-${b}/${body.length}` } : {}) }, body: body.subarray(a, b + 1) }).catch(() => {}); };
+    let letGo, gate = null; await p.route('**/spot-late.mp4', async r => { await gate; return partOf(r, slowFilm); });
+    moves.options = [F, G, { ...G, id: 'late', label: 'Late', src: 'media/spot-late.mp4' }, ...(short ? [{ ...F, id: 'short', label: 'Short', src: 'media/spot-short.mp4' }] : [])]; moves.pick = null; moves.sig = 'spot-2';
+    if (short) await p.route('**/spot-short.mp4', r => partOf(r, short));
+    else skipped.add('ffmpeg, to cut a shorter film for the spot kept');
+    serve(data); await p.goto(base + '/?ws=1#review'); await p.waitForTimeout(900);
+    const open = async (c, o) => { await openCard(p, c); await p.click(`${tileSel(c, o)} [data-act="open"]`); await p.waitForTimeout(450); }, shut = async () => { await p.click('#lb-close'); await p.waitForTimeout(400); }, next = async (k = 'ArrowRight', ms = 450) => { await p.keyboard.press(k); await p.waitForTimeout(ms); };
+    // How far it is zoomed, and which spot of the picture (as a share of it) stands in the middle of the screen.
+    const spot = () => p.evaluate(() => { const m = document.querySelector('#viewer .frame').firstElementChild, r = m.getBoundingClientRect(), s = document.querySelector('.lb-stage').getBoundingClientRect(); return { name: document.querySelector('#lb-name').textContent, s: +(r.width / m.offsetWidth).toFixed(2), x: +((s.left + s.width / 2 - r.left) / r.width).toFixed(3), y: +((s.top + s.height / 2 - r.top) / r.height).toFixed(3), w: m.offsetWidth }; });
+    const zoom = async () => { const b = await p.locator('#viewer .frame').boundingBox(); await p.mouse.dblclick(b.x + b.width * 0.3, b.y + b.height * 0.35); await p.waitForTimeout(200); }, there = (a, b) => near(a.s, b.s) && near(a.x, b.x) && near(a.y, b.y), afresh = a => a.s === 1 && near(a.x, 0.5) && near(a.y, 0.5);
+    await open(looks, A); await zoom(); const a = await spot(); await next(); const b = await spot(); await next(); const c = await spot(); await next('ArrowLeft'); const b2 = await spot();
+    expect(a.s === 2.5 && a.x < 0.45 && b.name === B.label && b.w < a.w && there(a, b) && c.name === C.label && there(a, c) && b2.name === B.label && there(a, b2), at('stepping between stills of one shape keeps the zoom and the spot, whatever their size (' + JSON.stringify([a, b, c, b2]) + ')'));
+    await p.screenshot({ path: join(out, 'w-spot.png') });
+    await next(); await next(); const d = await spot(); await zoom(); await next(); const e = await spot(); await next(); const f = await spot();
+    expect(d.name === 'Wide' && afresh(d) && e.name === 'Film' && afresh(e) && f.name === A.label && afresh(f), at('a still of another shape, or a film after a still, starts whole (' + JSON.stringify([d, e, f]) + ')'));
+    await zoom(); await shut(); await open(looks, A); const g = await spot(); expect(afresh(g), at('and so does full screen opened again (' + JSON.stringify(g) + ')'));
+    // While the next one is still loading, the old one stands with its own name; every frame shows one of the two, in place.
+    await zoom(); const z0 = await spot();
+    await p.evaluate(() => { const real = HTMLImageElement.prototype.decode; HTMLImageElement.prototype.decode = function () { return new Promise(r => setTimeout(r, 900)).then(() => real.call(this)); }; });
+    const watch = p.evaluate(() => new Promise(done => { const got = new Set(), t0 = performance.now(); const look = () => { const m = document.querySelector('#viewer .frame').firstElementChild, r = m && m.getBoundingClientRect(); got.add(m ? document.querySelector('#lb-name').textContent + ' ' + (m.getAttribute('alt') || '') + ' ' + (r.width / m.offsetWidth).toFixed(2) + ' ' + (m.naturalWidth > 0) : 'nothing'); if (performance.now() - t0 < 1500) requestAnimationFrame(look); else done([...got]); }; look(); }));
+    await p.keyboard.press('ArrowRight'); await p.waitForTimeout(650); const slow = { name: (await spot()).name, says: await p.locator('#lb-where').textContent() }; const seen = await watch, z1 = await spot();
+    expect(slow.name === A.label && slow.says === 'Loading ' + B.label + '…' && JSON.stringify(seen) === JSON.stringify([[A.label, A.label], [B.label, B.label]].map(x => x.join(' ') + ' 2.50 true')) && there(z0, z1), at('the picture shown stays, with its name, until the next is ready, and nothing flashes between (' + JSON.stringify([slow, seen]) + ')'));
+    // Pressed twice before the first is ready, it goes two on; back again, it stays, and its line says so.
+    await p.keyboard.press('ArrowLeft'); await p.waitForTimeout(1100); await p.keyboard.press('ArrowRight'); await p.waitForTimeout(100); await next('ArrowRight', 1200); const two = await spot(); await p.keyboard.press('ArrowLeft'); await p.waitForTimeout(500); await next('ArrowRight', 1200); const stay = { ...(await spot()), says: await p.locator('#lb-where').textContent() };
+    expect(two.name === C.label && there(z0, two) && stay.name === C.label && there(z0, stay) && /3 of 5/.test(stay.says), at('steps pressed quickly add up (' + JSON.stringify([two, stay]) + ')'));
+    // The next one ready in the middle of a mark waits for it: the mark is kept, on the picture it was drawn on.
+    const ink = () => p.locator('#viewer .frame svg.marks [data-stroke]').count(), q0 = await p.locator('.lb-stage').boundingBox(), mx = q0.x + q0.width / 2, my = q0.y + q0.height / 2;
+    await p.focus('#lb-close'); await p.keyboard.press('ArrowLeft'); await p.click('#lb-mark'); await p.mouse.move(mx - 60, my - 60); await p.mouse.down(); for (let i = 1; i <= 14; i++) { await p.mouse.move(mx - 60 + i * 8, my - 60 + i * 8); await p.waitForTimeout(100); }
+    const w0 = { name: (await spot()).name, ink: await ink() }; await p.mouse.up(); await p.waitForTimeout(250); const w1 = { name: (await spot()).name, ink: await ink() }; await p.click('#lb-mark'); await p.keyboard.press('ArrowRight'); await p.waitForTimeout(1200); const w2 = { name: (await spot()).name, ink: await ink() };
+    expect(w0.name === C.label && w0.ink === 1 && w1.name === B.label && w1.ink === 0 && w2.name === C.label && w2.ink === 1, at('the next picture waits for a mark being drawn, which stays where it was drawn (' + JSON.stringify([w0, w1, w2]) + ')')); await shut();
+    // The slider starts whole, and one picture after it keeps the spot.
+    const two2 = JSON.parse(JSON.stringify(data)); const lk = two2.cards.find(x => x.key === looks.key); lk.options = [A, C]; lk.sig = 'spot-3'; serve(two2); await p.goto(base + '/?ws=2#review'); await p.waitForTimeout(900);
+    await open(looks, A); await zoom(); const s0 = await spot(); await p.click('#viewer [data-ba="1"]'); await p.waitForTimeout(350); const s1 = await spot(); await p.click('#viewer [data-ba=""]'); await p.waitForTimeout(350); const s2 = await spot();
+    await p.keyboard.press('0'); await p.click('#viewer [data-ba="1"]'); await p.waitForTimeout(350); const mid = await p.locator('.lb-stage').boundingBox(); await p.keyboard.press('+'); await p.keyboard.press('+'); await p.mouse.move(mid.x + mid.width / 4, mid.y + 60); await p.mouse.down(); await p.mouse.move(mid.x + mid.width / 4 + 50, mid.y + 110, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(150); const s3 = await spot(); await p.click('#viewer [data-ba=""]'); await p.waitForTimeout(350); const s4 = await spot();
+    expect(s0.s === 2.5 && afresh(s1) && there(s0, s2) && s3.s > 2 && s3.x < 0.47 && there(s3, s4), at('back from the slider, one picture stands where it was left, or where the slider was zoomed to (' + JSON.stringify([s0, s1, s2, s3, s4]) + ')')); await shut();
+    // Films: the moment, the speed, and playing or paused.
+    serve(data); await p.goto(base + '/?ws=3#review'); await p.waitForTimeout(900);
+    const film = () => p.evaluate(() => { const v = document.querySelector('#viewer .frame video'); return { name: document.querySelector('#lb-name').textContent, t: +v.currentTime.toFixed(2), d: +v.duration.toFixed(2), paused: v.paused, rate: v.playbackRate, on: document.querySelector('#viewer [data-rate][aria-pressed="true"]').dataset.rate, play: document.querySelector('#lb-play').title }; });
+    const seek = t => p.evaluate(t => { const v = document.querySelector('#viewer .frame video'), s = document.querySelector('#lb-scrub'); s.value = t / v.duration * 1000; s.dispatchEvent(new Event('input', { bubbles: true })); }, t);
+    await open(moves, F); const m0 = await film(); await seek(1.3); await p.click('#viewer [data-rate="0.5"]'); await p.waitForTimeout(250); const m1 = await film(); await p.focus('#lb-close'); await next('ArrowRight', 700); const m2 = await film();
+    expect(!m0.paused && m0.rate === 1 && m1.paused && near(m1.t, 1.3, 0.02) && m2.name === G.label && m2.paused && near(m2.t, m1.t, 0.02) && m2.rate === 0.5 && m2.on === '0.5' && m2.play === 'Play', at('a paused film’s moment and speed go with the step (' + JSON.stringify([m1, m2]) + ')'));
+    await p.click('#lb-play'); await p.waitForTimeout(200); const m3 = await film(); await p.focus('#lb-close'); await next('ArrowLeft', 500); const m4 = await film();
+    expect(m4.name === F.label && !m4.paused && m4.rate === 0.5 && m4.t >= m3.t && m4.t < m3.t + 0.7 && m4.play === 'Pause', at('a playing one plays on from there (' + JSON.stringify([m3, m4]) + ')'));
+    await p.evaluate(() => { const v = document.querySelector('#viewer .frame video'); Object.defineProperty(v, 'currentTime', { get: () => v.duration - 0.005 }); }); await next('ArrowRight', 700); const m6 = await film(); await next('ArrowLeft', 500);
+    expect(m6.name === G.label && !m6.paused, at('stepped at the very end of its loop, the next one of the same length plays on (' + JSON.stringify(m6) + ')'));
+    // A film slow to load: the old one stands for a second and a half, then the new one's own still, at full size and
+    // called Loading until it plays, from the same moment. Stepped past meanwhile, the moment is not lost.
+    const slowly = () => p.evaluate(() => { const v = document.querySelector('#viewer .frame video'), r = v.getBoundingClientRect(); return { name: document.querySelector('#lb-name').textContent, still: getComputedStyle(v).backgroundImage, size: [r.width, r.height].map(Math.round), says: document.querySelector('#lb-where').textContent }; });
+    gate = new Promise(r => { letGo = r; }); await next('ArrowRight', 500); await seek(1.4); await p.click('#viewer [data-rate="0.5"]'); await p.focus('#lb-close'); const l0 = await slowly(); await next('ArrowRight', 800); const l1 = await slowly(); await p.waitForTimeout(1500); const l2 = await slowly(); await p.screenshot({ path: join(out, 'w-spot-slow.png') });
+    expect(l0.name === G.label && l1.name === G.label && l1.says === 'Loading Late…' && l2.name === 'Late' && l2.still.includes(G.poster) && l2.says === 'Loading Late…' && l2.size.every((n, i) => Math.abs(n - l0.size[i]) <= 2), at('a film slow to load shows its own still at full size, and says Loading, until it is there (' + JSON.stringify([l0, l1, l2]) + ')'));
+    await next('ArrowLeft', 700); const l3 = await film(); await next('ArrowRight', 2200); letGo(); gate = null; await p.waitForTimeout(900); const l4 = await film(), l5 = await slowly();
+    expect(l3.name === G.label && near(l3.t, 1.4, 0.02) && l4.name === 'Late' && near(l4.t, 1.4, 0.02) && l4.rate === 0.5 && l4.paused && /3 of \d/.test(l5.says), at('once there it stands at the moment the last one was left at, stepped past or not (' + JSON.stringify([l3, l4, l5.says]) + ')'));
+    await next('ArrowLeft', 600); await p.click('#lb-play'); await p.focus('#lb-close'); await next('ArrowLeft', 500);
+    if (short) {
+      await seek(1.8); await p.click('#lb-play'); await p.focus('#lb-close'); await next('ArrowLeft', 800); const q = await film(); await p.waitForTimeout(400); const q2 = await film(); await next('ArrowRight', 500); const q3 = await film();
+      expect(q.name === 'Short' && q.paused && near(q.t, q.d, 0.05) && q2.t === q.t && !q3.paused && q3.t >= 1.7 && q3.t < 2.4, at('a shorter film stops at its own end, and the longer one after it plays on from the moment it was left (' + JSON.stringify([q, q2, q3]) + ')'));
+      await next('ArrowLeft', 800); await p.click('#lb-play'); await p.waitForTimeout(400); const q4 = await film(); expect(!q4.paused && q4.t < 0.9, at('Play there starts it over (' + JSON.stringify(q4) + ')'));
+    }
+    await shut(); await open(moves, F); const m5 = await film(); expect(!m5.paused && m5.rate === 1 && m5.on === '1' && m5.t < 1.2, at('opened again, a film starts from its beginning at full speed (' + JSON.stringify(m5) + ')')); await shut();
+    await p.emulateMedia({ reducedMotion: 'reduce' }); await p.waitForTimeout(150); await open(moves, F); await next('ArrowRight', 700); const h = await film(); await p.emulateMedia({ reducedMotion: 'no-preference' }); await p.waitForTimeout(500); const h2 = await film();
+    expect(h.paused && h.t === 0 && !h2.paused, at('a film Reduce Motion holds still stays held after a step, and plays once the setting is off (' + JSON.stringify([h, h2]) + ')'));
+  });
   // ----- 0.6 round 2: flows on the db and comments this check's server holds -----
   // They outlive reloads and are apart from each device's storage (?bare=1 takes that away); every device and tab of a
   // flow shares them; thread ids only go up; each post is logged with the send records the db held as it posted. A

@@ -4206,23 +4206,93 @@
     say(xs.length > 1 ? plural(xs.length - 1, 'mark') + ' left on this picture.' : 'No marks left on this picture.');
   });
   const media = c => c.options.filter(o => o.type !== 'text');
-  const show = () => {
+  // Flipping between options keeps what is being compared: the zoom and the spot of the picture (as a share of it, since
+  // two of one shape can stand at two sizes), a film's moment, its speed, and playing or paused. It starts afresh from a
+  // still to a film, and the place does when the shapes differ. The one shown stays, with its name, until the next is ready.
+  const sameShape = (a, b) => num(a.w) > 0 && num(a.h) > 0 && num(b.w) > 0 && num(b.h) > 0 && Math.abs(a.w * b.h / (a.h * b.w) - 1) <= 0.01;
+  const placeNow = () => ({ s: z.s, x: z.x / ((mediaEl.offsetWidth || 1) * z.s), y: z.y / ((mediaEl.offsetHeight || 1) * z.s) });
+  const placeAt = k => { if (!k || !mediaEl) return; z = { s: k.s, x: k.x * mediaEl.offsetWidth * k.s, y: k.y * mediaEl.offsetHeight * k.s }; clampPan(); apply(); };
+  let due = null, cutShort = null;     // the option being made ready; a film stopped at its own end, and the moment it was asked for
+  // A film put up before it loaded: the moment it is to stand at (k), and its Loading line. The line under the name says
+  // that, or that the next one is loading, or else where this one stands (atLine).
+  let early = null, atLine = '';
+  const sayLine = () => { lbCount.textContent = due?.says || (early?.v === mediaEl && early.says) || atLine; };
+  const momentNow = () => {
+    const v = mediaEl; if (early?.v === v && early.k) return { ...early.k, playing: !v.paused, rate: v.playbackRate, held: held === v };
+    const was = cutShort?.v === v && v.paused && v.currentTime >= v.duration - 0.05 ? cutShort : null;
+    return { t: was ? was.t : v.currentTime, playing: was ? was.playing : !v.paused, rate: v.playbackRate, held: held === v };
+  };
+  // A film shorter than the moment stands at its own end; the moment is kept for the step after it.
+  const toMoment = (v, k) => {
+    const end = Math.max(0, v.duration - 0.03), past = k.t > v.duration + 0.02; v.currentTime = Math.min(end, k.t);      // a hair before it: a film that loops goes back to its start at the very end
+    if (past) cutShort = { v, t: k.t, playing: k.playing };
+    return !past;
+  };
+  const loadingLine = o => 'Loading ' + (o.label || (o.type === 'video' ? 'the film' : 'the picture')) + '…';
+  // What show() does with an element made ready: its place or its moment, and its word if it couldn't load.
+  const settleIn = keep => {
+    placeAt(keep.place); const el = keep.el, k = keep.film;
+    if (el.tagName === 'IMG') return el.naturalWidth ? mediaReady(el) : mediaFailed(el);
+    if (el.error) return mediaFailed(el);
+    const late = el.readyState < 2;
+    const run = () => {
+      if (el !== mediaEl) return; if (late) early.k = null;
+      placeAt(keep.place); const on = (keep.at || toMoment(el, k)) && cutShort?.v !== el;
+      if (late && !on) el.pause(); else if (!late && on && k.playing) el.play().catch(() => {}); else if (el.paused) sayWhere(null);
+    };
+    held = k.held ? el : null; el.playbackRate = k.rate;
+    if (late) {        // told to play at once: some phones load no film until then
+      early = { v: el, k, says: loadingLine(media(cur.c).find(o => o.id === cur.opt)) }; sayLine(); if (k.playing) el.play().catch(() => {});
+      for (const e of ['loadeddata', 'seeked', 'playing', 'error']) el.addEventListener(e, () => { if (early?.v === el && early.says) { early.says = ''; sayLine(); } }, { once: true });
+    }
+    if (el.readyState < 1) return el.addEventListener('loadedmetadata', run, { once: true });
+    mediaReady(el); run();
+  };
+  const turnTo = (o, then, place) => {
+    const list = media(cur.c), from = list.find(q => q.id === cur.opt), film = o.type === 'video' && from.type === 'video', keeps = o.type === from.type && sameShape(from, o);
+    const swap = keep => { cur.opt = o.id; cur.slid = false; show(keep); then?.(); };
+    if (due) { clearTimeout(due.slow); due = null; sayLine(); }
+    if (o.id === cur.opt && !cur.slid) return then?.();      // stepped back before the next was ready
+    if (!film && !keeps) return swap();
+    const el = document.createElement(film ? 'video' : 'img'), me = due = { opt: o.id }, keep = { el };
+    me.slow = setTimeout(() => { if (due !== me) return; me.says = loadingLine(o); sayLine(); say(me.says); }, 400);
+    const ready = () => {
+      if (due !== me || !cur) return; if (pen) { me.go = ready; return; }      // a mark being drawn is finished first, on the picture it is for
+      keep.place = place || (keeps ? placeNow() : null); if (film) keep.film = keep.film || momentNow(); swap(keep);
+    };
+    if (!film) { el.alt = o.label || ''; el.draggable = false; el.src = o.src; el.decode().then(ready, ready); return; }
+    // Its first picture is that very moment, so it is found before the film is put up. Some phones load no film that isn't
+    // on the page: after a second and a half its own still goes up, and it finds its moment there.
+    Object.assign(el, { muted: true, loop: true, playsInline: true, preload: 'auto' });
+    el.addEventListener('loadeddata', () => { if (due !== me) return; keep.film = momentNow(); keep.at = toMoment(el, keep.film); el.addEventListener('seeked', ready, { once: true }); }, { once: true });
+    el.addEventListener('error', ready, { once: true });
+    // (The still lies behind it, at the film's shape: Safari drops a poster once told to play or seek, and has no shape yet.)
+    setTimeout(() => {
+      if (due !== me || el.readyState > 1) return ready();
+      const i = new Image(); i.src = o.poster; el.style.background = 'url("' + o.poster + '") center/100% 100%';
+      if (num(o.w) > 0 && num(o.h) > 0) { el.style.aspectRatio = o.w + '/' + o.h; el.style.width = 'min(' + o.w + 'px,100cqw - 32px,(100cqh - 16px) * ' + (o.w / o.h).toFixed(4) + ')'; }
+      i.decode().then(ready, ready);
+    }, 1500);
+    el.src = o.src; el.load();
+  };
+  const show = keep => {
+    clearTimeout(due?.slow); due = null;
     const c = cur.c, list = media(c), i = list.findIndex(o => o.id === cur.opt), o = list[i];
     const two = pairOf(list), both = cur.slid ? two : null;
     lbCmp.hidden = !two; $$('[data-ba]', lbCmp).forEach(b => b.setAttribute('aria-pressed', (b.dataset.ba === '1') === !!both));
     z = { s: 1, x: 0, y: 0 }; apply();
-    frame.innerHTML = both ? slideHtml(pairKey(c), both) : o.type === 'video'
+    if (keep) frame.replaceChildren(keep.el); else frame.innerHTML = both ? slideHtml(pairKey(c), both) : o.type === 'video'
       ? '<video src="' + esc(o.src) + '" poster="' + esc(o.poster) + '" playsinline muted loop></video>'
       : '<img src="' + esc(o.src) + '" alt="' + esc(o.label) + '" draggable="false">';
     mediaEl = frame.firstElementChild; held = null;
     mediaClear(frame); frame.removeAttribute('data-ready'); frame.dataset.kind = o.type === 'video' ? 'film' : 'picture'; frame.dataset.what = both ? '' : o.label || '';
     if (both) watchBa(frame);
     lbTitle.textContent = both ? bothNames(both) : (o.label || c.title);
-    lbCount.textContent = c.title + (list.length > 1 && !both ? ' · ' + (i + 1) + ' of ' + list.length : '');
+    atLine = c.title + (list.length > 1 && !both ? ' · ' + (i + 1) + ' of ' + list.length : ''); sayLine();
     $('.lb-nav.prev', lb).hidden = $('.lb-nav.next', lb).hidden = list.length < 2 || !!both;
     lbVid.hidden = o.type !== 'video'; $('.lb-rates', lb).hidden = o.type !== 'video';
     cancelAnimationFrame(raf); if (o.type === 'video') raf = requestAnimationFrame(tick);
-    $$('#viewer [data-rate]').forEach(b => b.setAttribute('aria-pressed', b.dataset.rate === '1'));
+    $$('#viewer [data-rate]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.rate === (keep?.film?.rate || 1)));
     if (o.type === 'video') {
       const v = mediaEl; v.playbackRate = 1;
       const upd = () => { if (v !== mediaEl) return; playBtn.innerHTML = v.paused ? ICON.play : ICON.pause; playBtn.setAttribute('aria-label', v.paused ? 'Play' : 'Pause'); playBtn.title = v.paused ? 'Play' : 'Pause'; };
@@ -4230,8 +4300,9 @@
       v.addEventListener('pause', () => { if (v === mediaEl) sayWhere('Paused at '); });
       v.addEventListener('play', () => { if (v === mediaEl) scrub.setAttribute('aria-valuetext', 'Playing, ' + secs(v.duration || 0) + ' long'); });
       for (const e of ['loadedmetadata', 'seeked']) v.addEventListener(e, () => { if (v === mediaEl && v.paused) sayWhere(null); });
-      if (reduce.matches) held = v; else v.play().catch(() => {});
+      if (!keep) { if (reduce.matches) held = v; else v.play().catch(() => {}); }
     }
+    if (keep) settleIn(keep);
     pen = null; syncViewer(); renderMarks();
   };
   // A film in the viewer plays as it opens, unless Reduce Motion is on, and follows the setting as it changes: turned
@@ -4245,8 +4316,8 @@
   // A step says where it landed: what shows now and its place ("Fades and rises, 2 of 3"), from inside the dialog.
   const step = d => {
     const list = media(cur.c), n = list.length; if (n < 2) return;
-    const j = (list.findIndex(o => o.id === cur.opt) + d + n) % n; cur.opt = list[j].id; show();
-    say((list[j].label || cur.c.title) + ', ' + (j + 1) + ' of ' + n);
+    const j = (list.findIndex(o => o.id === (due?.opt || cur.opt)) + d + n) % n;
+    turnTo(list[j], () => say((list[j].label || cur.c.title) + ', ' + (j + 1) + ' of ' + n));
   };
   // While the viewer is open it is the page (a modal dialog), so what the page says goes inside it: both status lines
   // (the page's and the send bar's), and the toast with its Undo, just above the viewer's controls, where it is seen,
@@ -4303,7 +4374,10 @@
     if (!lb.contains(document.activeElement)) $('#lb-close').focus();
   });
   $$('[data-ba]', lbCmp).forEach(b => b.addEventListener('click', () => {
-    if (!cur) return; cur.slid = b.dataset.ba === '1'; viewerSlid.set(pairKey(cur.c), cur.slid); show();
+    if (!cur) return; const on = b.dataset.ba === '1'; viewerSlid.set(pairKey(cur.c), on); if (on === cur.slid && !due) return;
+    // The slider starts whole. One picture after it stands where the slider was zoomed to, or else where it was left.
+    if (on) { cur.left = z.s > 1.01 ? placeNow() : null; cur.slid = true; show(); }
+    else turnTo(media(cur.c).find(o => o.id === cur.opt), null, z.s > 1.01 ? null : cur.left);
   }));
   $('.lb-nav.prev', lb).addEventListener('click', () => step(-1));
   $('.lb-nav.next', lb).addEventListener('click', () => step(1));
@@ -4411,6 +4485,7 @@
   const up = ev => {
     if (!ptrs.has(ev.pointerId)) return; ptrs.delete(ev.pointerId);
     if (pen && pen.id === ev.pointerId) { if (ev.type === 'pointercancel') { pen = null; renderMarks(); } else endMark(); }
+    if (!pen) due?.go?.();
     if (swipe && ptrs.size === 0) {
       const dx = ev.clientX - swipe.x, dy = ev.clientY - swipe.y, dt = performance.now() - swipe.t;
       if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5 && dt < 600) step(dx < 0 ? 1 : -1);
