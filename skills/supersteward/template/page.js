@@ -89,7 +89,7 @@
   const heardCounts = line => { const n = {}; String(line || '').split('\n').forEach(l => { const m = /^- (.+)$/.exec(l.trim()), x = m && HEARD_ITEM.exec(m[1]); if (x) { const k = heardKind(x[1], x[2]); n[k] = (n[k] || 0) + 1; } }); return Object.keys(HEARD).filter(k => n[k]).map(k => n[k] + ' ' + HEARD[k][3]).join(', '); };
   // A switch that shows only one kind of row, on Work and in What I heard from you: its mark, its word, its count.
   const switchHtml = (act, k, on, mark, word, n, tone) => '<button type="button" class="btn small" data-act="' + act + '" data-k="' + k + '"' + (tone ? ' data-tone="' + tone + '"' : '') + ' aria-pressed="' + on + '">' + mark + '<span>' + esc(word) + '</span> <span class="n">' + n + '</span></button>';
-  const showingWords = (some, all, what) => 'Showing ' + (some === null ? 'all ' : some + ' of ') + plural(all, what);
+  const showingWords = (some, all, what) => (some === null ? 'All ' : some + ' of ') + plural(all, what);
   const heardMark = m => (m.startsWith('i:') ? ic(m.slice(2)) : '<svg class="g" aria-hidden="true"><use href="#g-' + m + '"/></svg>');
   // Over the rows: how many of each kind, as chips or, once the list is long, as switches.
   const heardTop = ks => {
@@ -1474,7 +1474,7 @@
   const choiceBtn = (c, x, on, i) => '<button type="button" class="btn opt" data-act="choose" data-choice="' + esc(x.id) + '"' + (c.mode === 'none' ? '' : ' role="' + pickRole(c) + '" aria-checked="' + on + '"' + sits(i, c.choices.length) + stop(c, x.id))
     + toBy(c, x) + (c.mode === 'none' || !canEdit(c.key) ? ' disabled' : '') + '>' + kbd(i) + '<span class="l">' + esc(x.label) + toHtml(c, x) + '</span>'
     // Chosen, the row says so in a tick and a word, not by its fill alone (heard through aria-checked, so hidden here).
-    + (c.mode === 'none' ? '' : '<span class="sel-w" aria-hidden="true">' + ICON.tick + '<span>Selected</span></span>') + '</button>';
+    + (c.mode === 'none' ? '' : '<span class="sel-w" aria-hidden="true">' + ICON.tick + '<span>Picked</span></span>') + '</button>';
   // Where a card stands, under its title: its place among the cards with something to pick ("2 of 5", "Decision 2 of 5"
   // to a screen reader), and on a many-pick card how many are picked, kept up by showAnswer. Nothing on a card with
   // nothing to pick, and no place when there is only one.
@@ -1495,7 +1495,7 @@
     const s = get(c.key), t = statusOf(c, s);
     if (t === CHANGED || t === CONFLICT) return 'changed';
     if (kindOf(c, s) === 'later') return 'later';
-    return t === REPLIED ? 'settled' : t.startsWith('Sent') || t === 'Accepted in chat' ? 'sent' : t === UNSENT || t === NO_REASON || t === 'Not saved' || t === 'Saving…' || t === ON_DEVICE ? 'draft' : recap(c) ? 'info' : 'open';
+    return t === REPLIED ? 'settled' : t.startsWith('Sent') || t === 'Accepted in chat' ? 'sent' : t === UNSENT || t === NO_REASON || t === 'Not saved' || t === 'Saving…' || t === ON_DEVICE ? 'draft' : c.mode === 'none' ? 'info' : 'open';
   };
   // `from` quotes the reviewer: their words exactly as written, never formatted, with "You said:" before them unless they
   // name themselves ("Your note in round 3: …"). A long quote shows its first words; a tap or Enter shows it whole.
@@ -1978,6 +1978,9 @@
   // note on an option carries nothing). Words kept beside a note by earlier versions (rawNote, tidied, spokenNote and
   // the like) are left unread: the words on screen are the answer. A draft of an earlier version that says it was sent
   // keeps that (legacySent): what was sent, when its words are still the ones sent, else only that something was.
+  // Changed by something that keeps no count and no fingerprint of its own (a page from before both, a tool): its words
+  // are news, whatever its saves say. A record at a later rev with no save counted since is the same (cameFrom).
+  const FOREIGN = Symbol('foreign');
   const docState = v => {
     v = v && typeof v === 'object' ? v : {};
     const obj = o => (o && typeof o === 'object' && !Array.isArray(o) ? o : {}), list = a => (Array.isArray(a) ? a.filter(x => typeof x === 'string') : []);
@@ -2004,6 +2007,7 @@
       const st = { picks: [...s.picks], verdict: s.verdict || '', note: s.note, notes: toDict(s.notes), useNote: noteOk(s) };
       s.legacySent = { at: v.sentAt, rev: s.rev, state: num(v.updatedAt) > 0 && v.updatedAt <= v.sentAt ? st : null };
     }
+    if (typeof v.hash === 'string' && v.hash !== answerHash(s)) s[FOREIGN] = true;
     return s;
   };
   const readAnswer = a => { const d = docState(a); return { picks: d.picks, verdict: d.verdict, note: d.note, notes: d.notes, useNote: a.useNote === true }; };
@@ -2024,7 +2028,8 @@
   // what this visit last read or wrote.
   // Every save the record holds is one this answer was made after: this person's own earlier words, not another's, so
   // there is nothing to join (a save that landed though its reply was lost, or while the page was closed).
-  const cameFrom = (key, t, b) => { const w = Object.entries(t.writes || {}), a = own(after, key) || {}, had = (b && b.writes) || {}; return w.length > 0 && w.every(([id, n]) => n <= Math.max(own(a, id) || 0, own(had, id) || 0)); };
+  const cameFrom = (key, t, b) => { const w = Object.entries(t.writes || {}), a = own(after, key) || {}, had = (b && b.writes) || {}, uncounted = !!b && (t.rev || 0) > (b.rev || 0) && w.every(([id, n]) => n <= (own(had, id) || 0));
+    return !t[FOREIGN] && !uncounted && w.length > 0 && w.every(([id, n]) => n <= Math.max(own(a, id) || 0, own(had, id) || 0)); };
   const joinRead = (key, read) => {
     const older = stale(key, read), theirs = older ? base[key] : read, lost = !older && replaced(key, theirs);
     const was = lost ? [...(own(saw, key) || [])].reverse().find(x => holds(theirs, x)) || blank() : has(known, key) ? base[key] : blank();
@@ -2376,7 +2381,7 @@
     const off = b.getAttribute('aria-disabled') === 'true';
     if (ev.detail > 1 && (act === 'pick' || act === 'choose' || act === 'verdict')) return;      // a double press is one answer
     if (act === 'mic') return off ? explain(b) : mic(b);
-    if (act === 'tidy') return off ? explain(b) : tidy(b.closest('.note'));
+    if (act === 'tidy') return off ? explain(b) : tidy(b.closest('.note'), true);
     if (act === 'tidy-use') return useTidy(b.closest('.note'));
     if (act === 'tidy-keep') { const box = b.closest('.note'); closeTidy(box); return $('textarea', box)?.focus({ preventScroll: true }); }
     if (act === 'tidy-retry') { const box = b.closest('.note'); closeTidy(box); return tidy(box, true); }     // focus stays in its panel (E2)
@@ -2973,7 +2978,7 @@
       rl.hidden = !html; if (rl.innerHTML !== html) rl.innerHTML = html;
     }
     if (sw) sw.textContent = (word ? ', ' + word : '') + (run ? ', ' + run.word : '');
-    if (hd) $$('.note[data-item="' + CSS.escape(key) + '"] .state').forEach(e => { if (e.textContent === 'Saved') e.textContent = 'Sent'; });      // an open card's note says it went
+    if (hd) $$('.note[data-item="' + CSS.escape(key) + '"] .state').forEach(e => { if (e.textContent !== 'Saved') return; e.textContent = 'Sent'; syncTools(e.closest('.note')); });      // an open card's note says it went
     el.toggleAttribute('data-alert', st === 'changed' || unsaved.has(key));
     const fu = $('.fold-up', el); if (fu) fu.hidden = !foldable(c);
     if (el.dataset.state !== st) { el.dataset.state = st; $$('.fold button > .g, .dec-body > h2.title > .g', el).forEach(g => setGlyph(g, st)); }
@@ -3128,7 +3133,9 @@
       // Until the note has words (three, to be worth rewriting), and while a rewrite runs, it is unseen but keeps its
       // room, so nothing jumps when it shows.
       t.hidden = !(sampleState === 'on' || (sampleState === 'declined' && fixable())) || wait || viewOnly || behind.has(box.dataset.item);
-      t.classList.toggle('unseen', words < 3 || runs.has(box));
+      // A note that went has nothing left to improve, until it is changed.
+      const c = ready && itemsById.get(box.dataset.item), h = c && headOf(c.id), o = box.dataset.opt, went = h && h.state && isSent(get(c.key), h) && noteText(o ? (h.state.notes || {})[o] : h.state.note) === noteText($('textarea', box).value);
+      t.classList.toggle('unseen', words < 3 || runs.has(box) || !!went);
       const off = sampleState !== 'on', w = $('.why', box);
       dim(t, off); t.title = off ? WHY[sampleState] || '' : '';
       if (!off && w && w.dataset.for === 'tidy') { w.textContent = ''; delete w.dataset.for; }
@@ -3873,8 +3880,7 @@
       nChg ? (nChg === 1 ? 'One card' : nChg + ' cards') + ' changed since you answered: check ' + (nChg === 1 ? 'it before it goes.' : 'them before they go.') : ''].filter(Boolean).join(' ');
     const off = avail ? '' : canSend === 'available' ? WHY_OFF.no_lease : WHY_OFF[canSend] || WHY_OFF.off;
     // A Needs changes with nothing said about what is counted apart: it can go, but it isn't ready.
-    const said = n > bare.length, ready_ = [said ? readyText(tally(keys.filter(k => !bare.includes(k)))) : '',
-      bare.length ? (said ? (bare.length === 1 ? 'One has' : bare.length + ' have') : bare.length === 1 ? 'Needs changes has' : bare.length + ' answers have') + ' no reason yet.' : ''].filter(Boolean).join(' ');
+    const ready_ = !bare.length ? (n ? readyText(tally(keys)) : '') : n > bare.length ? readyText(tally(keys)).replace(/ ready\.$/, '') + ', ' + (bare.length === 1 ? 'one' : bare.length) + ' with no reason yet.' : (bare.length === 1 ? 'Needs changes has' : bare.length + ' answers have') + ' no reason yet.';
     if (n) nothingYet = false;
     if (!bare.length || sending || rec) reasonAsk = false;
     let next = null;                  // the question Send's button goes to, when there is nothing to send and something left
@@ -4477,7 +4483,7 @@
     return did;
   };
   sendBtn.addEventListener('click', () => {
-    if (barPrimary === 'next') { const c = nextFor(); return c && goTo(c.key); }
+    if (barPrimary === 'next') { const c = nextOn(); return c && goTo(c.key); }
     if (sending || clearing) return;
     // Nothing picked yet: it says what comes first, each time it is pressed.
     if (sendBtn.getAttribute('aria-disabled') === 'true') { if (/^(No (answers|notes) yet|(Pick something|Write a note) first)\.$/.test(barShown)) { nothingYet = true; barShown = ''; renderBar(); } return; }
@@ -4837,7 +4843,7 @@
     held = null; const v = mediaEl; if (v?.tagName !== 'VIDEO') return;
     if (!v.paused) return v.pause();
     if (v.duration - v.currentTime < 0.05) v.currentTime = 0;      // standing on its last frame, Play starts it over
-    v.play().catch(() => {});
+    v.play().catch(e => { if (e?.name !== 'AbortError' && v === mediaEl) toast('Couldn’t play this film. Press Play to try again.'); });
   });
   scrub.addEventListener('input', () => { held = null; if (mediaEl?.tagName === 'VIDEO' && mediaEl.duration) { mediaEl.pause(); mediaEl.currentTime = scrub.value / 1000 * mediaEl.duration; sayWhere(null); } });
   lb.addEventListener('click', ev => {
@@ -4858,6 +4864,8 @@
       if (!ev.target.matches('.ba-range')) { ev.preventDefault(); setCut(pairKey(cur.c), cutOf(pairKey(cur.c)) + (k === 'ArrowLeft' ? 1 : -1)); }
       return;
     }
+    // Zoomed in, Shift and an arrow move the picture (up and down also alone); left and right alone still compare.
+    if (z.s > 1.01 && /^Arrow/.test(k) && ev.target !== scrub && (ev.shiftKey || k === 'ArrowUp' || k === 'ArrowDown')) { ev.preventDefault(); z.x += k === 'ArrowLeft' ? 80 : k === 'ArrowRight' ? -80 : 0; z.y += k === 'ArrowUp' ? 80 : k === 'ArrowDown' ? -80 : 0; clampPan(); apply(); return; }
     if (k === 'Escape') { ev.preventDefault(); closeViewer(); }
     else if (k === 'ArrowLeft') { ev.preventDefault(); step(-1); }
     else if (k === 'ArrowRight') { ev.preventDefault(); step(1); }
@@ -5202,6 +5210,8 @@
   // Work that needs the reviewer says for how long, from when it began to wait (the record's waitingSince); with none kept,
   // nothing, and nothing once every card it waits on was answered and sent: then it waits on Claude.
   const asksOf = x => DATA.cards.filter(c => c.work === x.id && c.mode !== 'none');
+  // Claude's words on a task written before an answer to it went say so, until Claude writes again.
+  const standsWord = x => { const u = Date.parse(x.updated || ''); return x.status !== 'done' && asksOf(x).some(c => { const h = headOf(c.id); return h && h.kind === 'answer' && h.at > u; }) ? 'Before your answer' : 'Where it stands'; };
   // A task's questions still open: its cards on Review not yet answered and sent. A note alone answers nothing.
   const openAsks = x => asksOf(x).filter(c => { const st = cardState(c); return st !== 'settled' && !(st === 'sent' && (answered(c) || deferred(c))); });
   const allAnswered = x => asksOf(x).length > 0 && !openAsks(x).length;
@@ -5477,7 +5487,7 @@
     // to its card.
     const asks = asksHtml(x);
     const body = (x.summary ? wRow('w-sum', 'file', 'Summary', points(x.summary)) : '') + proofRow(x, ck, stale) + (x.status === 'dropped' && x.reason ? wRow('w-note', 'x', 'Why it stopped', points(x.reason)) : '')
-      + (noteOf(x) ? wRow('w-note', 'note', 'Where it stands', points(noteOf(x))) : '') + (x.next ? wRow('w-next', 'next', 'Next', md(capital(x.next))) : '');
+      + (noteOf(x) ? wRow('w-note', 'note', standsWord(x), points(noteOf(x))) : '') + (x.next ? wRow('w-next', 'next', 'Next', md(capital(x.next))) : '');
     // Before and after stand side by side at one size; a film shows its poster and loads only when opened.
     const sw = showOf(x), last = sw && sw.options[sw.options.length - 1];
     const wp = sw && pairOf(sw.options), wk = 'w:' + x.id;
@@ -6076,7 +6086,7 @@
     const turn = b && (a.usd > b.usd) !== (a.each > b.each), q = b ? a.each / b.each : 1, up = q > 1;
     const clear = !!b && isOver(R) && Math.abs(q - 1) >= 0.1 - 1e-9;
     if (a.n < 2 && !turn && !clear) return '';
-    const words = esc(money(a.each) + ' a task' + (isOver(R) ? '' : ' so far') + (turn || clear ? ', ' + money(b.each) + ' in ' + rName(B) : ''));
+    const words = esc(money(a.each) + ' a task' + (isOver(R) ? '' : ' so far') + (turn || clear ? '; ' + rName(B) + ': ' + money(b.each) : ''));
     return clear ? '<span class="each" data-d="' + (up ? 'more' : 'less') + '" data-tone="' + (up ? 'bad' : 'good') + '">' + ICON.up + '<span>' + words + '<span class="vh">, ' + (up ? 'up ' : 'down ') + byOf(q) + ', ' + (up ? 'worse' : 'better') + ' for you</span></span></span>' : words;
   };
   const roundBody = (rounds, M, now, ref, b, pace) => {
@@ -6115,7 +6125,7 @@
     const tid = 'tech:' + hash(R.id);
     if (tech.length) rows.push('<li class="stat-tech"><details class="tech" data-id="' + tid + '"' + (openFiles.has(tid) ? ' open' : '') + '><summary>' + ic('code') + '<span>Technical detail</span>' + ICON.chev + '</summary><ul class="stats">' + tech.join('') + '</ul></details></li>');
     return (Object.keys(tiles).length ? '<ul class="tiles">' + TILES.map(k => tiles[k] || '').join('') + '</ul>' : '') + (gone.length ? '<p class="gaps keyline">' + esc(capital(andList(gone)) + (gone.length > 1 ? ' weren’t' : gone[0] === 'tokens' ? ' weren’t' : ' wasn’t') + ' recorded in this round.') + '</p>' : '') + (key ? '<p class="gaps keyline">' + esc(key) + '</p>' : '') + didHtml(R, ref, b) + where + who
-      + (rows.length ? partOf('also', R, 'gauge', 'Limits and waiting', '', '<ul class="stats">' + rows.join('') + '</ul>') : '')
+      + (rows.length ? partOf('also', R, 'gauge', rows.some(r => /data-m="weekly"/.test(r)) ? 'Limits and waiting' : 'Time and waiting', '', '<ul class="stats">' + rows.join('') + '</ul>') : '')
       + closeBar('round-close', 'rd-' + hash(R.id), 'Close ' + rName(R));
   };
   const wordOf = (m, r) => (m.why && m.why(r) ? 'No figure' : r.current && !m.done(r) ? 'Not yet' : 'Not recorded');
@@ -6195,7 +6205,7 @@
     return '<div class="pk-top">' + gl(rowState(x)) + '<p class="pk-t">' + esc(x.title) + '</p></div>'
       + (STATUS[x.status] ? '<p class="pk-st"><span class="st-lbl" data-tone="' + GROUP_TONE[listAs(x)] + '">' + esc(statusWord(x)) + '</span></p>' : '')
       + (x.status === 'queued' && x.after && findWork(x.after) ? '<p class="pk-wait">Waits for <b>' + esc(findWork(x.after).title) + '</b></p>' : '')
-      + nowLine(x) + (noteOf(x) ? peekRow('Where it stands', points(noteOf(x))) : '') + (checks ? '<div class="w-chips">' + checks + failedLine(x) + '</div>' : '') + (x.next ? peekRow('Next', md(capital(x.next))) : '')
+      + nowLine(x) + (noteOf(x) ? peekRow(standsWord(x), points(noteOf(x))) : '') + (checks ? '<div class="w-chips">' + checks + failedLine(x) + '</div>' : '') + (x.next ? peekRow('Next', md(capital(x.next))) : '')
       + '<div class="pk-foot"><a class="btn small pk-go" href="#work" data-act="to-work" data-id="' + esc(x.id) + '"><span>Open on Work</span>' + ic('next') + '</a></div>';
   };
   // Painted only when its words change: what the reviewer rests on or focuses is not replaced under them.
@@ -6602,6 +6612,12 @@
   // the first not looked at yet; those left for later come last.
   const leftFor = () => DATA.cards.filter(c => c.mode !== 'none' && !answered(c));
   const nextFor = () => { const xs = leftFor(); return xs.find(c => !deferred(c)) || xs[0] || null; };
+  // The button goes on from the question being read, round to the first again, so pressing it leads through them all.
+  const nextOn = () => {
+    const xs = leftFor(), q = [...xs.filter(c => !deferred(c)), ...xs.filter(deferred)], y = (parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0) + 60;
+    const at = views.review.hidden ? -1 : q.findIndex(c => { const r = document.getElementById('item-' + c.key)?.getBoundingClientRect(); return r && r.top <= y && r.bottom > y; });
+    return q[(at + 1) % q.length] || null;
+  };
   // A task that waits on the reviewer with no question to count it by is said in words, and counts in the browser's tab;
   // one that is stuck with none is said too, so the page never says nothing needs them while it can't go on.
   const stuckAlone = () => workItems().filter(x => x.status === 'stuck' && !openAsks(x).length).length;
@@ -6617,6 +6633,10 @@
       : sending ? 'Sending your answers.' : half ? 'Your last send isn’t finished.' : held ? (held === 1 ? 'One note has' : held + ' notes have') + ' two versions.' : !going ? tasksSay() || 'Nothing now.' : unsaved.size || offline() || (wait && !(canSend === 'available' && leases)) ? 'All answered, not all saved yet.' : canSend === 'available' && leases && !movedOn() ? 'Your answers are ready to send.' : 'Your answers are saved.';
     if (num_.textContent !== t) num_.textContent = t;
     words.hidden = !fresh;
+    // While a question waits, the words are the way to it.
+    const go = $('.u-go', li), to = nextFor();
+    if (to && !go) { const a = document.createElement('a'); a.className = 'u-go'; a.dataset.act = 'to-card'; num_.before(a); a.append(num_, ' ', words); } else if (!to && go) go.replaceWith(...go.childNodes);
+    if (to) { const a = $('.u-go', li); a.href = '#item-' + to.key; a.dataset.key = to.key; a.title = 'Go to ' + to.title; }
     const calm = !!asks.length && !n && !going && !sending && !half && !held && !tasksSay(), u = $('svg use', li), href = calm ? '#i-check' : '#g-needs';
     if (u.getAttribute('href') !== href) $('svg', li).outerHTML = calm ? ic('check') : gl('waiting');
   };

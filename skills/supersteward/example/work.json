@@ -14,11 +14,11 @@
    "effort": "high",
    "context": 38,
    "tokens": 182000,
-   "minutes": 41,
+   "minutes": 95,
    "expect": 60,
-   "note": "The slide, the fade and the pop are filmed at real speed, each trimmed to the moment the card lands, so all three run the same length. Now the same three are being filmed in Dark.",
+   "note": "The slide, the fade and the pop are filmed in Light at real speed. Now each is trimmed to the moment the card lands, so all three run the same length.",
    "phase": "editing",
-   "step": "The pop in Dark, from `src/list/motion.ts`",
+   "step": "Trimming the pop, timed in `src/list/motion.ts`",
    "since": "2026-12-04T10:41+00:00",
    "steps": [
     {"phase": "reading", "step": "How `CardList.tsx` adds a card now", "at": "2026-12-04T09:20+00:00", "for": 7},
@@ -76,7 +76,7 @@
    "worked": [
     [
      "2026-12-04T09:20+00:00",
-     "2026-12-04T10:25+00:00"
+     "2026-12-04T10:55+00:00"
     ]
    ],
    "resumed": "2026-12-04T10:50+00:00",

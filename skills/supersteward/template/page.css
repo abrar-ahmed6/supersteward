@@ -363,7 +363,8 @@ code{padding:2px 4px;border-radius:var(--r-chip);background:var(--code-bg);font:
 svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transform .15s var(--ease)}
 /* A link inside a sentence takes a taller tap on a touch screen, half into the lines beside it so two links on lines that
    follow never take each other's; nothing moves, as an inline box's padding makes no room. */
-@media (pointer:coarse){:is(.md,.wk-p) a:not(.btn){padding:10px 0}}
+@media (pointer:coarse){:is(.md,.wk-p) a:not(.btn,.h-go){padding:10px 0}}
+@media (pointer:coarse){.u-go{position:relative;z-index:1;display:inline-block;margin-block:-14px;padding-block:14px}}
 @media (hover:hover){a[target]:hover > svg.i.out,.md a[target]:hover::after{transform:translate(1px,-1px)}}
 .md blockquote{padding-inline-start:12px;border-inline-start:3px solid var(--line);color:var(--ink-2)}
 
@@ -412,9 +413,10 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .opt > .key,.tile .cap .key{box-shadow:inset 0 1px 0 var(--lit),0 0 0 1px var(--edge)}
 .opt > .key,.tile .cap .key{min-width:24px;height:24px}
 .tile .cap:has(> .key){padding-left:6px}
-.opt > .key.gk > .g{width:16px;height:16px}
-.opt[aria-pressed=true] > .key{background:var(--accent-ink);color:var(--page)}
-.opt[aria-pressed=true] > .key .g{color:var(--page);--g-on:var(--accent-ink)}
+.opt > .key.gk{width:24px;padding:0;background:none;box-shadow:none}      /* a sign needs no box; a letter is a key */
+.opt > .key.gk > .g{width:18px;height:18px}
+.opt[aria-pressed=true] > .key:not(.gk){background:var(--accent-ink);color:var(--page)}
+.opt[aria-pressed=true] > .key:not(.gk) .g{color:var(--page);--g-on:var(--accent-ink)}
 .opt > .l{min-width:0;padding-top:1px;overflow-wrap:anywhere}
 /* Words Claude is unsure of: a dashed line under them in amber (they need the reviewer's eye), solid while their why is open. On touch the
    line above and below lend them some reach, short of the next line's own middle. */
@@ -465,7 +467,6 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 /* On a card, 12 px in: where the chevron sits in the folded tile. */
 .dec-body > .fold-up{right:6px}.dec-body:has(> .fold-up:not([hidden])) > h2.title{padding-right:40px}
 @media (pointer:coarse){.dec-body > .fold-up{right:0}.dec-body:has(> .fold-up:not([hidden])) > h2.title{padding-right:48px}}
-@media (max-width:560px){.dec-body > .fold-up{right:-12px}.dec-body:has(> .fold-up:not([hidden])) > h2.title{padding-right:36px}}
 .from{display:flex;align-items:flex-start;gap:6px;margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
 /* Where a card stands, quiet under its title: "2 of 5" among the cards with something to pick, and on a many-pick card
    how many are picked. */
@@ -538,7 +539,7 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 @media (max-width:560px){
   .fold button{grid-template-columns:var(--col) minmax(0,1fr) 24px}
   .fold button > .fold-s{grid-column:2;grid-row:2;text-align:left;line-height:18px}
-  .fold button > .chev{grid-column:3;grid-row:1}
+  .fold button > .chev{grid-column:3;grid-row:1;justify-self:end}
 }
 /* New since you looked: a small grey badge after a title. Its margins are drawn in, so it never makes a title's line
    taller (a line a fraction taller puts every row under it off whole pixels, and a tap's edge with it). */
@@ -1633,7 +1634,7 @@ details.steps{margin:4px 0 0}
   .w-cost{grid-column:2/-1;grid-row:2;justify-self:end;margin-top:2px;grid-template-columns:auto minmax(64px,auto)}
   .w-cost .ab{display:block;line-height:16px}
   /* Room for “about” beside its price: one line, so rows stand at one height. */
-  @media (min-width:375px){.w-cost .ab{display:inline}.w-fold-l > .w-cost:has(.ab) ~ .w-fold-x > .w-sub{padding-right:168px}}
+  @media (min-width:375px){.did:has(.ab) .w-cost{grid-template-columns:auto minmax(94px,auto)}.w-cost .ab{display:inline}.did:has(.ab) .w-fold-l > .w-cost ~ .w-fold-x > .w-sub{padding-right:160px}}
   .part-b{padding:0 12px 12px}
   .fold-p > summary{padding:8px 8px 8px 12px}
   .w-in{padding-left:0;padding-right:0}
@@ -1727,7 +1728,7 @@ svg.marks .halo{stroke:#fff;stroke-width:6px;opacity:.85}
 @media (pointer:coarse){.lb-nav{width:48px;height:48px}.lb-vid input{height:44px;margin:0}}
 @media (pointer:coarse) and (max-width:560px){.lb-vid{flex-wrap:wrap;row-gap:0}.lb-vid input{flex:1 0 100%;order:-1}.lb-vid .t{margin-left:auto}}
 .lb-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-/* On a phone the arrows are here (page.js moves them), at the ends of the buttons' first line. */
+/* On a phone the arrows are here (page.js moves them), at the ends of the tip's line, under the buttons' own row. */
 .lb-acts{display:flex;align-items:flex-start;gap:8px}
 .lb-acts > .lb-row{flex:1;min-width:0}
 .lb-acts > .lb-nav{position:static;flex:none;width:44px;height:44px;background:rgba(255,255,255,.1);box-shadow:none;transform:none}
@@ -1735,6 +1736,17 @@ svg.marks .halo{stroke:#fff;stroke-width:6px;opacity:.85}
 @media (pointer:coarse){.lb-acts > .lb-nav{width:48px;height:48px}}
 .lb-hint{color:rgba(255,255,255,.5);font-size:13px;line-height:18px}
 @media (pointer:coarse){.lb-hint .keys{display:none}}
+@media (max-width:560px){
+  .lb-bottom{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px}
+  .lb-bottom > :not(.lb-acts,.lb-hint){grid-column:1/-1}
+  .lb-acts{display:contents}
+  .lb-acts > .lb-row{grid-column:1/-1;order:1}
+  .lb-acts > .lb-row > .lb-btn{flex:1 1 auto;justify-content:center;padding-inline:8px}
+  .lb-acts > .lb-nav.prev{order:2}
+  .lb-hint{order:3;align-self:center;text-align:center}
+  .lb-acts > .lb-nav.next{order:4}
+  .lb-bottom:has(.lb-nav[hidden]) > .lb-hint{grid-column:1/-1}
+}
 /* A phone on its side: the film's controls and the buttons share one row and the tip gives its line, so the picture
    has the height. */
 @media (max-height:480px) and (min-width:561px){
@@ -1813,9 +1825,10 @@ svg.marks .halo{stroke:#fff;stroke-width:6px;opacity:.85}
   .dec .line{font-size:15px;line-height:22px}
   /* Whole sentences are read at 15 px here; labels, figures and times stay small (the owner, round 19). An icon beside
      one stands as tall as its line. */
-  :is(.from,.claude-meta,.suggest,.leads,.unsure-why,.fold-a,.fold-r,.fold-n,.v-note,.card-st,.ed-msg,.tidy-msg,.rb-s,.rb-open,.w-why,.wk-p,.wk-b,.lane-s,.note-line,#barmsg > .m2,.stat[data-m=lanes] small),
+  :is(.from,.claude-meta,.suggest,.leads,.unsure-why,.fold-a,.fold-r,.fold-n,.v-note,.card-st,.ed-msg,.tidy-msg,.rb-s,.rb-open,.w-why,.wk-p,.wk-b,.lane-s,.note-line,.stat[data-m=lanes] > .stat-l > small),
   :is(.claude,.said-back) .why,.heard .h-d,.whatgoes > p,.cost :is(.gaps,p.sub-l),.w-c > .md,.w-note > .md{font-size:15px;line-height:22px}
   :is(.from,.meta-i,.suggest,.unsure-why,.left-out) > .i{height:22px}
+  @media (min-width:360px) and (min-height:481px){#barmsg > .m2{font-size:15px;line-height:22px}}
   .card-st > .g{margin-top:3px}
   /* Each label above its value, and a name never broken in the middle: a path breaks after a slash (page.js, pathBreaks),
      and only a part longer than the line itself breaks inside. */

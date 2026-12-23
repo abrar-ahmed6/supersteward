@@ -1049,7 +1049,7 @@ async function check() {
       await B.waitForTimeout(1600);
       await back();
       const posted = (await log(B)).sent.pop() || '', r2 = await rec(), barB = await barText(B), barA = await barText(p);
-      expect(posted && !posted.includes('A: slower please') && once(r2.note, 'A: slower please') && /^1 updated answer ready\./.test(barB) && /^1 updated answer ready\./.test(barA),
+      expect(posted && !posted.includes('A: slower please') && once(r2.note, 'A: slower please') && /^1 (updated answer|note) ready\./.test(barB) && /^1 (updated answer|note) ready\./.test(barA),
         at('an edit from another tab that lands while Send is posting stays ready to send, in both tabs (' + JSON.stringify([barB, barA]) + ')'));
       // 3. A6: leaving right after typing writes nothing without reading first (here no read would ever come back), so a
       // newer save from elsewhere is never written over; the words are kept on this device, and the next visit here
@@ -1141,7 +1141,7 @@ async function check() {
       } else skipped.add('film or still for a toast');
       // The reviewer is down the page (as after a reload that keeps its place) when they arrive: the answered card on
       // screen stays open; nothing folds under their eyes.
-      const down = await p.evaluate(() => { scrollTo(0, document.documentElement.scrollHeight); return scrollY > 0; }); await p.waitForTimeout(200);
+      const down = await p.evaluate(s => { scrollTo(0, document.documentElement.scrollHeight); const e = s && document.querySelector(s); if (e) { e.scrollIntoView({ block: 'start' }); if (scrollY < 40) scrollTo(0, 60); } return scrollY > 0; }, noteCardForSeed && sel(noteCardForSeed)); await p.waitForTimeout(200);
       await p.evaluate(() => window.__releaseLoad()); await p.waitForTimeout(600);
       const after = await p.evaluate(n => { const ts = [...document.querySelectorAll('#view-review .dec-body > .note textarea')]; return ts.length === n && ts.every(t => !t.readOnly); }, cards.length);
       expect(after && (!noteCardForSeed || await p.inputValue(noteTa(noteCardForSeed)) === 'Saved on an earlier visit'), at('once they arrive, everything opens with the saved note in place'));
@@ -1182,7 +1182,7 @@ async function check() {
           const items = [...el.querySelectorAll('[data-act="pick"], [data-act="choose"]')];
           return { role: el.getAttribute('role'), name: (el.getAttribute('aria-labelledby') || '').split(' ').map(id => document.getElementById(id)?.textContent || '').join(' ').trim(),
             n: items.length, roles: items.every(b => b.getAttribute('role') === role), checked: items.map(b => b.getAttribute('aria-checked')).join(),
-            stops: items.map(b => b.tabIndex).join(), named: items.every(b => !/picked/i.test(b.getAttribute('aria-label') || b.textContent)) };
+            stops: items.map(b => b.tabIndex).join(), named: items.every(b => { const h = b.cloneNode(true); h.querySelectorAll('[aria-hidden=true]').forEach(e => e.remove()); return !/picked/i.test(b.getAttribute('aria-label') || h.textContent); }) };
         }, many ? 'checkbox' : 'radio');
         // A radio group is one stop in the Tab order (the first radio, with none chosen); each checkbox is its own stop.
         const stops = many ? Array(n).fill('0').join() : ['0', ...Array(n - 1).fill('-1')].join();
@@ -1610,7 +1610,7 @@ async function check() {
         await p.waitForTimeout(1200);
         await p.evaluate(() => { window.__slowSend = false; });
         const L3 = await log(p), sent3 = L3.sent[L3.sent.length - 1] || '';
-        expect(sent3.includes('First thought') && !sent3.includes('second one') && /1 (updated )?answer/.test(await barText(p)) && !(await sendOff(p)),
+        expect(sent3.includes('First thought') && !sent3.includes('second one') && /1 (updated answer|answer|note)/.test(await barText(p)) && !(await sendOff(p)),
           at('words typed while sending stay waiting for the next Send'));
         // S4: a send cut short says so in the bar, beside Send the rest, until the rest goes; never a toast alone, and
         // nothing says sent while a part remains.
@@ -3771,12 +3771,12 @@ async function check() {
         return { decided: rd.querySelectorAll('.decided').length, word: /What you decided|Which look\?/.test(document.querySelector('#view-work').textContent), says: rd.querySelectorAll('.rd-b > :is(.say,.lead)').length, each: rd.querySelector('.tile-c[data-m=list] .tc-s').textContent, bill: (rd.textContent.match(/not your bill/g) || []).length, rows, chips: [...document.querySelectorAll('#view-work .chip[data-tone]')].filter(e => e.checkVisibility()).map(rings), sum: sum && cells(sum), heard: sum && [...sum.querySelectorAll('[data-c=time] > :not([aria-hidden])')].map(e => e.textContent).join('').replace(/\s+/g, ' '), last: sum && who[who.length - 1] === sum, ends: sum && [ends(who[0]), ends(sum)], side: document.documentElement.scrollWidth > innerWidth };
       });
       expect(!o.decided && !o.word && !o.says && !o.side, at(tag + 'an open round has no list of what was decided, and no sentence saying again what its figures show (' + JSON.stringify([o.decided, o.word, o.says]) + ')'));
-      expect(/\$4\.00 a task/.test(o.each) && !/ in Round/.test(o.each) && o.bill === 1, at(tag + 'its cost says what a task came to, and once that it is no bill (' + JSON.stringify([o.each, o.bill]) + ')'));
+      expect(/\$4\.00 a task/.test(o.each) && !/a task; Round/.test(o.each) && o.bill === 1, at(tag + 'its cost says what a task came to, and once that it is no bill (' + JSON.stringify([o.each, o.bill]) + ')'));
       const share = { one: 50, two: 25, three: 0.6, late: 12.5, shared: 11.9 };
       expect(o.rows.length === 5 && o.rows.every(r => r.pie !== null && Math.abs(r.pie - share[r.id]) < 0.2 && r.pieW >= 12 && r.pieW <= 20) && one(o.rows.map(r => r.pieX)), at(tag + 'each task’s share of the round is a small pie, filled as far, all in one line (' + JSON.stringify(o.rows.map(r => [r.id, r.pie, r.pieX])) + ')'));
       expect(o.rows.every(r => !/of the round|Cost/.test(r.eyes) && / of the round/.test(r.heard) && /\d%/.test(r.eyes)) && o.rows[0].eyes.replace(/\s/g, '') === '50%about$8.00' && /about \$8\.00/.test(o.rows[0].heard) && one(o.rows.map(r => r.end)), at(tag + 'beside it only the figure and the price, “about” for an estimate, the rest for a screen reader, the prices ending in one line (' + JSON.stringify(o.rows.map(r => [r.eyes, r.heard, r.end])) + ')'));
       const short = o.rows.filter(r => r.id !== 'two');
-      expect(o.rows.every(r => r.title === 14 && r.sub === 13) && short.every(r => r.h <= (w === 320 ? 116 /* its second line is 13 px */ : w < 560 ? 92 : 60)), at(tag + 'a closed task is a compact row in smaller words (' + JSON.stringify(o.rows.map(r => [r.id, r.h, r.title, r.sub])) + ')'));
+      expect(o.rows.every(r => r.title === 14 && r.sub === 13) && short.every(r => r.h <= (w === 320 ? 116 /* its second line is 13 px */ : w < 560 ? 98 /* with an “about” price in the list its date and time take a line each, so every pie stands in one line */ : 60)), at(tag + 'a closed task is a compact row in smaller words (' + JSON.stringify(o.rows.map(r => [r.id, r.h, r.title, r.sub])) + ')'));
       expect(o.rows.filter(r => /one|two|three/.test(r.id)).every(r => r.icons >= 5) && o.rows[0].chip === '2,444 checks passed' && o.rows.find(r => r.id === 'three').chip === '3 of 12 checks failed', at(tag + 'its icons stay: its state, its share, its time, its checks and its arrow (' + JSON.stringify(o.rows.map(r => [r.icons, r.chip])) + ')'));
       expect(o.chips.length >= 3 && o.chips.every(c => (c.border ? 1 : 0) + c.spread === 1 && (!c.img || !c.border || c.origin === 'border-box')), at(tag + 'a chip with a meaning has one outline, not two (' + JSON.stringify(o.chips[0]) + ')'));
       const all = Object.values(S.tokens).reduce((a, b) => a + b, 0) - S.tokens.output;
@@ -3785,7 +3785,7 @@ async function check() {
     }
     // A dearer round of cheaper tasks says so: red alone would tell half of it.
     const pair = async (a, b) => { const w2 = [task('p0', 'r1'), ...Array.from({ length: 3 }, (_, i) => task('q' + i, 'r2'))]; await openWeek(p, serve, 'each', [costRound(1, { listUsd: a }), costRound(2, { listUsd: b })], null, 0, 0, { work: w2, totals: { work: 4, rounds: 2 } }); return p.evaluate(() => document.querySelector('.rd[data-r="r2"] .tile-c[data-m=list] .tc-s').textContent.replace(/\s+/g, ' ')); };
-    const turned = await pair(9, 15), same = await pair(9, 30); expect(/\$5\.00 a task, \$9\.00 in Round 1/.test(turned) && /\$10\.00 a task, \$9\.00 in Round 1, up 11%, worse for you/.test(same), at('a dearer round of cheaper tasks says so (' + JSON.stringify([turned, same]) + ')'));
+    const turned = await pair(9, 15), same = await pair(9, 30); expect(/\$5\.00 a task; Round 1: \$9\.00/.test(turned) && /\$10\.00 a task; Round 1: \$9\.00, up 11%, worse for you/.test(same), at('a dearer round of cheaper tasks says so (' + JSON.stringify([turned, same]) + ')'));
     await p.setViewportSize({ width: 1280, height: 900 }); await show(p, rounds);
     // Opened, a task is all it was.
     await p.locator('.did .w[data-id="one"] > .w-fold').click(); await p.waitForTimeout(400);
@@ -4651,12 +4651,12 @@ async function check() {
     expect(['done', 'later', 'answer', 'ask'].every((k, i) => g0.rowMarks.includes(k + ' ' + g0.marks.split(',')[i])), at('each switch wears the mark of its rows (' + JSON.stringify([g0.marks, g0.rowMarks]) + ')'));
     if (!g0.sw.length) return;
     await tap('answer'); const g1 = await look(), s1 = await said();
-    expect(g1.rows === 'answer answer' && g1.sw[2] === 'Answered 2 on' && g1.says.startsWith('Showing 2 of 10 notes') && s1 === 'Showing 2 of 10 notes' && g1.focus === 'answer' && g1.y === g0.y, at('one pressed shows only its notes, says how many, keeps the focus and doesn’t move the switches (' + JSON.stringify([g1, s1, g0.y]) + ')'));
+    expect(g1.rows === 'answer answer' && g1.sw[2] === 'Answered 2 on' && g1.says.startsWith('2 of 10 notes') && s1 === '2 of 10 notes' && g1.focus === 'answer' && g1.y === g0.y, at('one pressed shows only its notes, says how many, keeps the focus and doesn’t move the switches (' + JSON.stringify([g1, s1, g0.y]) + ')'));
     await p.screenshot({ path: join(out, 'z-heard-filter-one.png') });
     await tap('ask'); const g2 = await look();
-    expect(g2.rows === 'answer answer ask' && (await said()) === 'Showing 3 of 10 notes', at('more than one can be on, the notes in their own order (' + JSON.stringify(g2) + ')'));
+    expect(g2.rows === 'answer answer ask' && (await said()) === '3 of 10 notes', at('more than one can be on, the notes in their own order (' + JSON.stringify(g2) + ')'));
     await tap('ask'); await tap('answer'); const g3 = await look();
-    expect(g3.rows === kinds.join(' ') && !g3.says && (await said()) === 'Showing all 10 notes', at('none on shows every note, as before (' + JSON.stringify([g3, await said()]) + ')'));
+    expect(g3.rows === kinds.join(' ') && !g3.says && (await said()) === 'All 10 notes', at('none on shows every note, as before (' + JSON.stringify([g3, await said()]) + ')'));
     await tap('later'); await p.click('#view-review [data-act="heard-all"]'); await p.waitForTimeout(150); const g4 = await look();
     expect(g4.rows === kinds.join(' ') && !g4.sw.some(x => / on$/.test(x)) && g4.focus === 'done' && !g4.says, at('Show all brings every note back, and the focus goes to the first switch (' + JSON.stringify(g4) + ')'));
     // By keyboard, on a narrow phone: every switch in sight, a thumb tall, nothing sideways; gone on the next visit.
@@ -4906,11 +4906,11 @@ async function check() {
     await open(work); const g0 = await look();
     expect(g0.sw.join(' / ') === 'Needs you 1 / Stuck 1 / In progress 2 / Being checked 1 / Done 3 / Dropped 1' && g0.glyphs === 'waiting,stuck,working,review,done,dropped' && g0.first && g0.rounds, at('above the list, a switch for each state that has tasks, in the page’s order, with its glyph and count, none on (' + JSON.stringify(g0) + ')'));
     await tap('stuck'); const g1 = await look(), s1 = await said();
-    expect(g1.rows.join() === 'bad' && g1.sw[1] === 'Stuck 1 on' && !g1.rounds && g1.focus === 'stuck' && s1 === 'Showing 1 of 9 tasks' && g1.says.startsWith('Showing 1 of 9 tasks'), at('one pressed shows only its tasks, says how many, and keeps the focus (' + JSON.stringify([g1, s1]) + ')'));
+    expect(g1.rows.join() === 'bad' && g1.sw[1] === 'Stuck 1 on' && !g1.rounds && g1.focus === 'stuck' && s1 === '1 of 9 tasks' && g1.says.startsWith('1 of 9 tasks'), at('one pressed shows only its tasks, says how many, and keeps the focus (' + JSON.stringify([g1, s1]) + ')'));
     await tap('waiting'); const g2 = await look();
-    expect(g2.rows.join() === 'ask,bad' && (await said()) === 'Showing 2 of 9 tasks', at('more than one can be on (' + JSON.stringify(g2) + ')'));
+    expect(g2.rows.join() === 'ask,bad' && (await said()) === '2 of 9 tasks', at('more than one can be on (' + JSON.stringify(g2) + ')'));
     await tap('waiting'); await tap('stuck'); const g3 = await look();
-    expect(g3.rows.join() === g0.rows.join() && g3.rounds && !g3.says && (await said()) === 'Showing all 9 tasks', at('none on shows everything, as before (' + JSON.stringify([g3.rows, g0.rows, g3.says]) + ')'));
+    expect(g3.rows.join() === g0.rows.join() && g3.rounds && !g3.says && (await said()) === 'All 9 tasks', at('none on shows everything, as before (' + JSON.stringify([g3.rows, g0.rows, g3.says]) + ')'));
     // Finished tasks leave their closed rounds and stand in a list; a match inside a parent shows the parent.
     await tap('done'); const g4 = await look();
     expect(['old', 'free', 'run', 'kid'].every(k => g4.rows.includes(k)) && !g4.rows.includes('two') && g4.groups[0] === 'Done 3' && !g4.rounds, at('Done lists the finished tasks, those of closed rounds too, and the piece a finished helper sits under (' + JSON.stringify(g4) + ')'));
@@ -5754,7 +5754,7 @@ async function check() {
     expect(g.parts.join() === 'did true,where false,whodid false,also false' && g.older.join() === g.parts.join(), at('9: a round opens to its figures and What it did; the rest start closed (' + JSON.stringify([g.parts, g.older]) + ')'));
     expect(JSON.stringify(g.cmp) === '[[true,true,true],[true,true,true]]' && JSON.stringify(g.moves) === '[[false,false,false],[true,true,true]]', at('10: the three figures go together: the last round’s beside each while the round is open, how much it changed once it is over (' + JSON.stringify([g.cmp, g.moves]) + ')'));
     expect(g.tones.length && g.tones.every(t => t === 'neutral') && g.moved.some(t => /Over 10 times|over 10 times/.test(t)) && g.moved.some(t => /Down 75%\./.test(t)) && !g.moved.some(t => /for you|×/.test(t)), at('7, 8: a round’s totals say their change in grey, in percent, without better or worse (' + JSON.stringify([g.tones, g.moved]) + ')'));
-    expect(g.each[0] && g.each[0][0] === 'bad' && /\$50\.00 a task, \$2\.00 in Round 3.*up over 10 times, worse for you/.test(g.each[0][1]) && !g.each[1], at('8: only what a task cost has a colour and says worse for you, once the round is over (' + JSON.stringify(g.each) + ')'));
+    expect(g.each[0] && g.each[0][0] === 'bad' && /\$50\.00 a task; Round 3: \$2\.00.*up over 10 times, worse for you/.test(g.each[0][1]) && !g.each[1], at('8: only what a task cost has a colour and says worse for you, once the round is over (' + JSON.stringify(g.each) + ')'));
     expect(!g.keys && !g.all.includes('~') && /about \$/.test(g.all), at('7: no keys under the figures and no “~”: an estimate says “about” (' + JSON.stringify(g.keys) + ')'));
     expect(g.week === 'This round: not yet' && /This week: 46%/.test(g.bar), at('4: beside the week’s percentage a round with no reading says whose “not yet” it is (' + JSON.stringify([g.week, g.bar]) + ')'));
     // 11: plain names; the exact terms only in one closed Technical detail at the end of Limits and waiting.
@@ -6041,14 +6041,14 @@ async function check() {
         expect(!s4.open && s4.picked && s4.words === MINE && s4.yours === 'Your version' && s4.back && s4.foot && JSON.stringify(s4.marks) === JSON.stringify(['for now.']), at('Pick makes it their answer, with the words they changed marked against the original (' + JSON.stringify(s4) + ')'));
         expect(!!d4 && JSON.stringify(d4.picks) === JSON.stringify([t2.id]) && JSON.stringify(d4.versions) === JSON.stringify({ [t2.id]: MINE }) && d4.hash === answerHashN(d4) && d4.hash !== answerHashN({ ...d4, versions: undefined }), at('it saves with the answer and counts in its fingerprint (' + JSON.stringify(d4 && { p: d4.picks, v: d4.versions, h: d4.hash }) + ')'));
         await P.waitForTimeout(500);
-        expect(await folded(P, tc) && await fold() === t2.label + ', your version', at('the card folds as after a pick, and its row says it is their version (' + JSON.stringify(await fold()) + ')'));
+        expect(await folded(P, tc) && new RegExp('^' + t2.label + ': “.+”, your version$').test(await fold()), at('the card folds as after a pick, and its row says it is their version (' + JSON.stringify(await fold()) + ')'));
         // A reload, then picking another and coming back: their words are still there.
         await P.reload(); await P.waitForTimeout(1300); await openCard(P, tc); const s5 = await state(P, t2);
         expect(s5.words === MINE && s5.yours === 'Your version' && s5.picked && !s5.open, at('a reload keeps it (' + JSON.stringify(s5) + ')'));
         await P.locator(tile(t2)).screenshot({ path: join(out, 'z-edit-yours.png') });
         await P.click(act(t1, 'pick')); await P.waitForTimeout(1500); const d5 = doc('answers', tc.key), row5 = await fold();
         await openCard(P, tc); const s6 = await state(P, t2);
-        expect(!s6.picked && s6.words === MINE && s6.yours && d5.hash === answerHashN({ ...d5, versions: {} }) && row5 === t1.label, at('another option picked is the answer, and their words wait on their tile, never lost and never sent (' + JSON.stringify([s6, row5]) + ')'));
+        expect(!s6.picked && s6.words === MINE && s6.yours && d5.hash === answerHashN({ ...d5, versions: {} }) && row5.startsWith(t1.label + ': “'), at('another option picked is the answer, and their words wait on their tile, never lost and never sent (' + JSON.stringify([s6, row5]) + ')'));
         await P.click(act(t2, 'pick')); await P.waitForTimeout(700);
         // None of these and its Undo give it back; so does Clear all's.
         await openCard(P, tc); await P.click(`${sel(tc)} [data-act="verdict"][data-v="none"]`); await P.waitForTimeout(200); await P.click(`${sel(tc)} [data-act="verdict-undo"]`); await P.waitForTimeout(200); const s7 = await state(P, t2);
@@ -9734,10 +9734,10 @@ async function check() {
       expect(!vt.length, at('the viewer’s icon-only buttons show their names on hover (' + vt.join(', ') + ')'));
     } else skipped.add('a picture to open for the viewer’s button names');
   });
-  // A chosen answer says so without colour: a tick and the word Selected on its row, nothing on the others. Screen
+  // A chosen answer says so without colour: a tick and the word Picked on its row, nothing on the others. Screen
   // readers hear where an option sits (Option 2 of 4) and how many to pick (Pick one, Pick any).
   await dbFlow('x-selected', FRESH_SEED, async ({ open, at }) => {
-    if (!choiceCard) return skipped.add('a card with choices for Selected');
+    if (!choiceCard) return skipped.add('a card with choices for Picked');
     const P = await open(); await openCard(P, choiceCard);
     const ch = choiceCard.choices[choiceCard.choices.length - 1];
     await P.click(`${sel(choiceCard)} [data-act="choose"][data-choice="${ch.id}"]`); await P.waitForTimeout(300);
@@ -9746,8 +9746,8 @@ async function check() {
       const w = b.querySelector('.sel-w'), r = w && w.getBoundingClientRect();
       return { on: b.getAttribute('aria-checked'), shown: !!r && r.width > 0 && getComputedStyle(w).visibility !== 'hidden' && +getComputedStyle(w).opacity > 0, word: w ? w.textContent.trim() : '', tick: !!(w && w.querySelector('svg')), name: b.textContent.includes('Selected') && w && w.getAttribute('aria-hidden') !== 'true' };
     }), sel(choiceCard));
-    expect(rows.length && rows.every(r => (r.on === 'true') === r.shown) && rows.filter(r => r.shown).every(r => r.word === 'Selected' && r.tick) && !rows.some(r => r.name),
-      at('the chosen row alone shows a tick and Selected, kept out of its name (' + JSON.stringify(rows) + ')'));
+    expect(rows.length && rows.every(r => (r.on === 'true') === r.shown) && rows.filter(r => r.shown).every(r => r.word === 'Picked' && r.tick) && !rows.some(r => r.name),
+      at('the chosen row alone shows a tick and Picked, kept out of its name (' + JSON.stringify(rows) + ')'));
     const sets = await P.evaluate(() => [...document.querySelectorAll('#view-review :is([role="radiogroup"],[role="group"]):has(> [role="radio"], > [role="checkbox"], > .tile [role="radio"], > .tile [role="checkbox"])')].map(g => {
       const bs = [...g.querySelectorAll('[role="radio"],[role="checkbox"]')], d = (g.getAttribute('aria-describedby') || '').split(' ').map(id => document.getElementById(id)?.textContent.trim() || '').join(' ').trim();
       return { kind: g.getAttribute('role'), how: d, pos: bs.map(b => b.getAttribute('aria-posinset') + '/' + b.getAttribute('aria-setsize')).join(), want: bs.map((b, i) => (i + 1) + '/' + bs.length).join() };
@@ -9760,7 +9760,7 @@ async function check() {
   // summary's name is its own, and a card's or a piece of work's names the card or the work. The name is the one the
   // browser gives a screen reader (its accessibility tree), so a label or hidden text is heard as it would be. A card
   // and a piece of work that share another's title are added, so two of the same title still differ.
-  const twinCard = DATA.cards.find(c => c.code), twinWork = WORK.find(x => num(x.minutes) && x.git && x.git.changes);
+  const twinCard = DATA.cards.find(c => pickable(c) && c.code), twinWork = WORK.find(x => num(x.minutes) && x.git && x.git.changes);
   // A third card of the same title with no code has no Details, and of five finished pieces of one title, the two a
   // month old fold to a row with none: the place counts only what has a Details and is drawn open.
   const oldTwins = [1, 2, 3, 30, 31].map((n, i) => ({ id: 'old-twin-' + i, title: 'A finished piece of one title', status: 'done', minutes: 5, ended: new Date(Date.now() - n * 864e5).toISOString(), updated: new Date(Date.now() - n * 864e5).toISOString() }));
@@ -11870,7 +11870,7 @@ async function check() {
     const s1 = await st(), b1 = await barText(P);
     expect(s1 === 'No reason yet' && b1 === 'Needs changes has no reason yet.', at('Needs changes with nothing written says the reason is missing, never Saved, and isn’t ready (' + JSON.stringify([s1, b1]) + ')'));
     await openCard(P, one); await pickIn(P, one, firstOf(one)); await P.waitForTimeout(1300);
-    const b2 = await barText(P), w2 = await word(); expect(/^1 answer ready\. One has no reason yet\.$/.test(b2) && w2 === 'No reason yet', at('the bar counts it apart, and its folded row says so (' + JSON.stringify([b2, w2]) + ')'));
+    const b2 = await barText(P), w2 = await word(); expect(b2 === '2 answers, one with no reason yet.' && w2 === 'No reason yet', at('the bar counts it apart, and its folded row says so (' + JSON.stringify([b2, w2]) + ')'));
     await P.click('#what'); await P.waitForTimeout(200); const said = await P.locator('#whatgoes').innerText();
     expect(/Needs changes\. No reason yet\./.test(said), at('What will be sent says it too (' + JSON.stringify(said) + ')'));
     await P.click('#what'); await P.click('#send'); await P.waitForTimeout(400);
@@ -12128,6 +12128,53 @@ async function check() {
     await answerAll(P); await P.waitForTimeout(1500); const before = await head();
     put('progress', 'now', { ...PROGRESS, round: 'r-next', order: [DATA.round.id, 'r-next'], rounds: [], work: [], updated: new Date(Date.now() + 1000).toISOString(), seq: (PROGRESS.seq || 0) + 1 }); await P.waitForTimeout(1500); const after = await head();
     expect(before === 'Your answers are ready to send.' && after === 'Your answers are saved.', at('ready to send, then only saved once Claude has started a newer round (' + JSON.stringify([before, after]) + ')'));
+  });
+  // What three reviewers of the finished page still found: the top line leads to the next question, the bar's button goes
+  // on from the one being read, a card that asks nothing has no empty ring, a sign needs no box, a task's words from
+  // before an answer say so, and a note that went offers no Improve.
+  await dbFlow('y19s-last', FRESH_SEED, async ({ open, at }) => {
+    const qs = cards.filter(pickable), P = await open(), top = () => P.evaluate(() => { const y = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) + 60, e = [...document.querySelectorAll('#view-review > .dec')].find(d => { const r = d.getBoundingClientRect(); return r.top <= y && r.bottom > y; }); return e ? e.id.slice(5) : ''; });
+    const go = P.locator('.head .update [data-u="needs"] a.u-go'), words = (await go.textContent()).trim(); await go.click(); await P.waitForTimeout(1100); const t0 = await top();
+    expect(words.startsWith(qs.length + ' answers.') && t0 === qs[0].key, at('the top line’s words lead to the first question (' + JSON.stringify([words, t0]) + ')'));
+    await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(500); await P.evaluate(() => scrollTo(0, 0)); await go.click(); await P.waitForTimeout(1200); const t1 = await top();
+    expect(t1 === qs[0].key && await P.evaluate(() => !document.querySelector('#view-review').hidden), at('from Work too (' + t1 + ')'));
+    const signs = await P.evaluate(() => ({ none: [...document.querySelectorAll('#view-review > .dec')].filter(d => !d.querySelector('[data-act="pick"],[data-act="choose"]')).map(d => d.querySelector('.dec-body > h2 .g, .dec-body > .g')?.dataset.s || d.querySelector('.g')?.dataset.s), box: [...document.querySelectorAll('.opt.verdict > .key')].map(k => getComputedStyle(k)).map(c => c.backgroundColor + c.boxShadow) }));
+    expect(signs.none.length && signs.none.every(x => x === 'info') && signs.box.length && signs.box.every(x => x === 'rgba(0, 0, 0, 0)none'), at('a card that asks nothing has the information sign, and None of these and Decide later stand without a box (' + JSON.stringify([signs.none, [...new Set(signs.box)]]) + ')'));
+    await openCard(P, qs[0]); await pickIn(P, qs[0], firstOf(qs[0])); await P.waitForTimeout(1300); await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1900);
+    const seen = []; for (let i = 0; i < qs.length; i++) { await P.locator('#send').click(); await P.waitForTimeout(1100); seen.push(await top()); }
+    const want = [...qs.slice(1), qs[1]].map(c => c.key);
+    expect(JSON.stringify(seen) === JSON.stringify(want), at('Next question leads through every one that is left, round to the first (' + JSON.stringify(seen) + ')'));
+  });
+  await dbFlow('y19s-before', FRESH_SEED, async ({ open, put, at }) => {
+    const c = cards.find(x => pickable(x) && x.work && (PROGRESS.work || []).some(w => w.id === x.work && w.note && w.status !== 'done')); if (!c) return skipped.add('a card whose task has a note');
+    const P = await open(), label = () => P.evaluate(id => { const n = document.querySelector('#view-work .w[data-id="' + id + '"] .w-note'); return n ? n.textContent.replace(/\s+/g, ' ').trim().slice(0, 22) : ''; }, c.work), work = async on => { await P.evaluate(h => { location.hash = h; }, on ? '#work' : '#review'); await P.waitForTimeout(500); };
+    await work(true); const l0 = await label(); await work(false); await openCard(P, c); await pickIn(P, c, firstOf(c)); await P.waitForTimeout(1300);
+    const ta = P.locator(`${sel(c)} > .dec-body .note textarea`).last(); await openCard(P, c); await ta.fill('A little slower than this one please'); await P.waitForTimeout(1500);
+    const tidy = () => P.locator(`${sel(c)} > .dec-body > .note [data-act="tidy"]`).evaluate(e => !e.hidden && getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).opacity !== '0'), i0 = await tidy();
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2200); const i1 = await tidy(); await ta.fill('A little slower than this one please, twice'); await P.waitForTimeout(900); const i2 = await tidy();
+    expect(i0 && !i1 && i2, at('Improve goes with a note that went, and is back when it is changed (' + JSON.stringify([i0, i1, i2]) + ')'));
+    await work(true); const l1 = await label();
+    expect(l0.startsWith('Where it stands') && l1.startsWith('Before your answer'), at('a task’s words from before an answer say so once it went (' + JSON.stringify([l0, l1]) + ')'));
+    put('progress', 'now', { ...PROGRESS, work: PROGRESS.work.map(w => (w.id === c.work ? { ...w, updated: new Date(Date.now() + 5000).toISOString() } : w)), updated: new Date(Date.now() + 6000).toISOString(), seq: (PROGRESS.seq || 0) + 1 }); await P.waitForTimeout(1500); const l2 = await label();
+    expect(l2.startsWith('Where it stands'), at('and not once Claude has written since (' + JSON.stringify(l2) + ')'));
+  });
+  // The picture viewer on a phone: the three actions share one row, the arrows stand at the ends of the tip's line. With
+  // a keyboard, Shift and an arrow move a zoomed picture; the arrows alone still compare. A film that won't start says so.
+  await dbFlow('y19s-viewer', FRESH_SEED, async ({ open, at }) => {
+    const c = cards.find(x => x.options.filter(o => o.type === 'image').length > 1), f = cards.find(x => x.options.some(o => o.type === 'video')), P = await open();
+    if (c) {
+      await openCard(P, c); await P.locator(`${sel(c)} [data-act="open"]`).first().click(); await P.waitForTimeout(700);
+      const r = await P.evaluate(() => { const y = e => Math.round(e.getBoundingClientRect().top), v = [...document.querySelectorAll('#viewer .lb-acts .lb-row > .lb-btn')].filter(e => e.getClientRects().length), n = [...document.querySelectorAll('#viewer .lb-nav')], h = document.querySelector('#viewer .lb-hint').getBoundingClientRect(), a = n.map(e => e.getBoundingClientRect()); return { row: new Set(v.map(y)).size, n: v.length, ends: a[0].right <= h.left && a[1].left >= h.right && a[0].top < h.bottom && a[0].bottom > h.top, over: a[0].top >= v[0].getBoundingClientRect().bottom, side: document.documentElement.scrollWidth > innerWidth }; });
+      expect(r.n === 3 && r.row === 1 && r.ends && r.over && !r.side, at('the actions are one row, the arrows at the ends of the tip under it (' + JSON.stringify(r) + ')')); await P.screenshot({ path: join(out, 'y19s-viewer.png') });
+      const at_ = () => P.evaluate(() => [document.querySelector('#viewer .frame').style.transform, document.querySelector('#lb-name').textContent]);
+      await P.focus('#lb-close'); await P.keyboard.press('+'); await P.keyboard.press('+'); await P.waitForTimeout(200); const z0 = await at_(); await P.keyboard.press('Shift+ArrowRight'); const z1 = await at_(); await P.keyboard.press('ArrowDown'); const z2 = await at_(); await P.keyboard.press('ArrowRight'); await P.waitForTimeout(500); const z3 = await at_();
+      expect(z0[0] !== z1[0] && z1[0] !== z2[0] && z0[1] === z2[1] && z3[1] !== z2[1], at('zoomed in, Shift and an arrow move the picture, an arrow alone goes to the next (' + JSON.stringify([z0, z1, z2, z3]) + ')')); await P.keyboard.press('Escape'); await P.waitForTimeout(400);
+    }
+    if (f) {
+      await openCard(P, f); await P.locator(`${sel(f)} [data-act="open"]`).first().click(); await P.waitForTimeout(700);
+      await P.evaluate(() => { const v = document.querySelector('#viewer .frame video'); v.pause(); v.play = () => Promise.reject(new DOMException('no', 'NotSupportedError')); }); await P.waitForTimeout(200); await P.click('#lb-play'); await P.waitForTimeout(300);
+      const t = await P.evaluate(() => [...document.querySelectorAll('.toast')].map(e => e.textContent).join(' ')); expect(/Couldn’t play this film/.test(t), at('a film that won’t start says so (' + JSON.stringify(t) + ')'));
+    }
   });
   // Two quick presses are one answer, never an answer and its taking back; a later press still takes it back. Undo after
   // Clear all leaves the keyboard on the page.
@@ -13498,9 +13545,9 @@ async function check() {
         // Clicked in the middle of the screen: where the message lands on it, the pointer left there would hold Undo's ring.
         await none.evaluate(b => b.scrollIntoView({ block: 'center' })); await p.waitForTimeout(100);
         await none.click(); await p.waitForTimeout(450);
-        const lit = await none.evaluate((b, pk) => { const c = getComputedStyle(b), g = b.querySelector('svg.g'), k = b.querySelector(':scope > .key');
-          return { on: b.getAttribute('aria-pressed'), look: c.backgroundColor + ' | ' + c.boxShadow, glyph: g.dataset.s, key: getComputedStyle(k).backgroundColor === pk.bg, gc: getComputedStyle(g).color === pk.fg }; }, pickedKey);
-        expect(lit.on === 'true' && lit.look === picked && lit.glyph === 'none-on' && lit.key && lit.gc, at('a chosen None of these lights exactly as a picked option does, its key tile filled as a picked letter’s (' + lit.look.slice(0, 60) + ')'));
+        const lit = await none.evaluate(b => { const c = getComputedStyle(b), g = b.querySelector('svg.g'), k = b.querySelector(':scope > .key');
+          return { on: b.getAttribute('aria-pressed'), look: c.backgroundColor + ' | ' + c.boxShadow, glyph: g.dataset.s, key: getComputedStyle(k).backgroundColor === 'rgba(0, 0, 0, 0)' && getComputedStyle(k).boxShadow === 'none', gc: c.boxShadow.startsWith(getComputedStyle(g).color) || getComputedStyle(g).color }; });
+        expect(lit.on === 'true' && lit.look === picked && lit.glyph === 'none-on' && lit.key && lit.gc === true, at('a chosen None of these lights exactly as a picked option does, its sign (no key, so no box) in the ring’s own colour (' + lit.look.slice(0, 60) + ', ' + lit.key + ', ' + lit.gc + ')'));
         if (wordCard) await undoToast(p); await p.waitForTimeout(450);
         // 12. Undo's ring: one CSS animation as long as Undo lasts; full while the message is held; still with Reduce Motion.
         const ring = async () => p.evaluate(() => { const b = document.querySelector('#toast.on .toast-act'); if (!b) return null; const c = getComputedStyle(b, '::before'), t = document.querySelector('#toast').getBoundingClientRect(), r = b.getBoundingClientRect(), tc = getComputedStyle(document.querySelector('#toast')), bc = getComputedStyle(b);
@@ -13921,8 +13968,8 @@ async function check() {
           return { ns, xs, ink: colour('var(--ink)'), raised: colour('var(--raised)'), fill: colour('var(--fill-2)'), accent: colour('var(--accent-ink)') };
         });
         // Round 19: plain small text, like Summary beside it; no filled label, in any state.
-        expect(sn.ns.length > 0 && sn.ns.every(n => n.rule === 0 && !n.filled && ['Where it stands', 'Why it stopped'].includes(n.label) && n.col === sn.ink && n.fw >= 500),
-          at('Where it stands: plain small text, no filled label; its words in the ink at 500 (' + JSON.stringify(sn.ns.slice(0, 2)) + ')'));
+        expect(sn.ns.length > 0 && sn.ns.every(n => n.rule === 0 && !n.filled && ['Where it stands', 'Why it stopped'].includes(n.label) && n.col === sn.ink && n.fw === 400),
+          at('Where it stands: plain small text, no filled label; its words in the ink (' + JSON.stringify(sn.ns.slice(0, 2)) + ')'));
         expect(sn.xs.length > 0 && sn.xs.every(n => n.bg !== n.behind && n.topRatio >= 1.06 && n.footRatio >= 1.1 && n.bg !== sn.fill && n.bg !== sn.raised && /gradient/.test(n.img) && n.ring && n.under && n.rad >= 8 && n.pad >= 8 && n.lc === sn.ink && n.lw >= 600 && n.ic !== sn.accent && n.col === sn.ink),
           at('Next stands out: a lifted tile on a faint tint, not the card’s white and not grey, lit along its top, a shadow all round its edge and under it, its arrow grey (blue is only for what they picked), “Next” in the ink at 600, its words in the ink (' + JSON.stringify(sn.xs.slice(0, 2)) + ')'));
         expect(wd.bodies.length > 0 && !flat.length, at(`a task’s own words are rows, each with its icon and label (${wd.bodies.length} tasks: ` + [...new Set(wd.bodies.flatMap(b => b.map(r => r.lbl)))].join(', ') + (flat.length ? '; off: ' + JSON.stringify(flat[0]) : '') + ')'));
@@ -13999,7 +14046,7 @@ async function check() {
             // The three large figures and nothing else: the number and its cents 28, its unit 18; one with no figure is words, 13.
             const big = el.closest('.cost .tiles .tc-f .stat-v:not([data-none])');
             // On a phone whole sentences are read at 15 (round 19); code in them stays 13.
-            const read = innerWidth <= 560 && !el.closest('code') && el.closest('.w-c > .md, .w-note > .md, .w-why, .wk-p, .wk-b, .lane-s, .note-line, .cost .gaps, .cost p.sub-l');
+            const read = innerWidth <= 560 && !el.closest('code') && el.closest('.w-c > .md, .w-note > .md, .w-why, .wk-p, .wk-b, .lane-s, .note-line, .cost .gaps, .cost p.sub-l, .stat[data-m=lanes] > .stat-l > small');
             const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.matches('.rd-c .v:not([data-none])') ? (innerWidth > 560 ? '18px' : '16px') : read ? '15px' : el.matches('.btn.end, .btn.end *, .w-cost .v, .w-cost .v *') || (el.closest(':is(.w-fold, .rt) .w-title') && !el.closest('.new')) ? '14px' : el.matches('.rd-n, .lead, .lead b, .part > details > summary > h3') ? '15px' : el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .w-c > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
             if (fs !== want) out.bad[name(el)] = fs + ' (want ' + want + ')';
           }
@@ -14050,9 +14097,9 @@ async function check() {
               }
               // Drawn as a box of its own (a fill, a shadow or a border all round) with no corner at all: only what a rounded box
               // clips, what fills one from edge to edge, a line, a part of the two bars (their ends are rounded, their joins straight), or the page's own width.
-              if (r.width >= 8 && r.height >= 4 && r.width < innerWidth - 2 && !el.closest('.flow') && drawn(getComputedStyle(el)) && K.every(k => !step(el, k))) {
+              if (r.width >= 8 && r.height >= 4 && r.width < innerWidth - 2 && !el.closest('.flow') && !el.matches('.wk-t > i + i:has(+ i)') && drawn(getComputedStyle(el)) && K.every(k => !step(el, k))) {
                 let a = el.parentElement, ok = false; for (; a && a !== document.body; a = a.parentElement) { const q = a.getBoundingClientRect(); if (K.some(k => step(a, k)) || dot(a)) { ok = getComputedStyle(a).overflow !== 'visible' || (Math.abs(q.width - r.width) <= 3 && Math.abs(q.height - r.height) <= 3); break; } }
-                if (!ok) out.square[name(el)] = Math.round(r.width) + '×' + Math.round(r.height);
+                if (!ok) out.square[name(el.parentElement) + ' > ' + name(el)] = Math.round(r.width) + '×' + Math.round(r.height);
               }
             }
             // The floating surfaces, read whether shown or not: one radius.
@@ -14114,7 +14161,7 @@ async function check() {
         await p.mouse.move(5, 5);
         // A picked picture keeps its ring under the pointer (this throwaway page picks one first).
         // The pick folds its card a moment later (the owner, round 8): its row opens it again.
-        if (!still) { await p.click('[data-r9=press]'); await p.waitForTimeout(900); await p.evaluate(() => document.querySelector('#view-review > .dec[data-folded] > .fold button')?.click()); await p.waitForTimeout(300); }
+        if (!still) { await p.click('[data-r9=press]'); await p.waitForTimeout(900); await p.evaluate(() => document.querySelector('[data-r9=press]').closest('.dec[data-folded]')?.querySelector('.fold button').click()); await p.waitForTimeout(300); }
         const pk = '#view-review .tile[data-picked] .media';
         if (!still && await p.locator(pk).count()) {
           await p.locator(pk).first().scrollIntoViewIfNeeded(); const pb = await p.locator(pk).first().boundingBox();
