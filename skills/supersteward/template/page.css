@@ -823,6 +823,7 @@ details.more{margin:8px 0 0}
 .sendbar .act[data-tier="3"]{padding:0 10px}
 .sendbar .act:active{background:var(--fill-3)}
 @media (hover:hover){.sendbar .act:hover{background:var(--fill-2);color:var(--ink)}.sendbar .act[data-tier="2"]:hover{background:var(--fill)}}
+.sendbar .act[data-act=bar-reload-yes]{color:var(--bad)}
 /* What goes (What's left after a send cut short) only shows a list: a disclosure under the words, not a button among
    the actions: its words in the second ink at 600 with a chevron that turns over while the list is open. */
 #what{grid-column:2;justify-self:start;display:inline-flex;align-items:center;gap:2px;height:24px;margin:4px 0 0;padding:0;border:0;background:none;color:var(--ink-2);font-size:13px;line-height:18px;font-weight:600;white-space:nowrap}
@@ -846,6 +847,7 @@ details.more{margin:8px 0 0}
 .rb-s{color:var(--ink-2);font-size:13px;line-height:18px}
 .rb-s b{font-weight:500}
 .whatgoes li > .now{color:var(--ink)}
+.sendbar .whatgoes > p{display:block}     /* a line of words, not the bar's own two columns */
 .whatgoes > p{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
 .rb-open{margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;overflow-wrap:anywhere}
 .whatgoes > ul + *{margin-top:16px}

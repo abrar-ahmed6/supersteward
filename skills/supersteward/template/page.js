@@ -2278,7 +2278,9 @@
     if (act === 'drop-yes') return settleSend('drop');
     if (act === 'bar-there') return settleSend('there');
     if (act === 'bar-load') return loadAgain();
-    if (act === 'bar-reload') return location.reload();
+    if (act === 'bar-reload') return marksLeft().length ? askReload(true) : reloadNow();
+    if (act === 'bar-stay') return askReload(false);
+    if (act === 'bar-reload-yes') return reloadNow();
     if (act === 'bar-retry') { for (const k of unsaved) { clearTimeout(retry[k]); retry[k] = 0; flush(k); } return; }
     // Show: every card whose change didn't save opens, and the reviewer goes to the first, in page order: to the note
     // that didn't save, when one didn't, else to the card's title.
@@ -3481,6 +3483,25 @@
     if (gone && cur) renderMarks();
   };
   const marksOn = (key, opt) => (drawn.get(key) && drawn.get(key).get(opt)) || [];
+  // Leaving the page loses the marks not sent yet, so the browser asks first (leaving inside the page never does), and the
+  // page's own Reload says in the bar what it would lose (lostLine). A frame may not let the browser ask, and a phone may
+  // not: so the page also says how long marks are kept (keptLine), in Mark up once there is one, and in What goes.
+  // Where Claude has moved on, Send is held (that is when Reload is offered), so nothing says then that they can be sent.
+  const movedOn = () => (newerRound ? AGENT + ' has started a newer round' : roundChanged ? AGENT + ' changed this round' : '');
+  const keptLine = () => 'Your marks are kept only until you reload' + (movedOn() ? '.' : ' or send.');
+  const marksLeft = () => [...drawn].flatMap(([key, m]) => [...m].filter(([, xs]) => xs.length).map(([opt, xs]) => ({ c: itemsById.get(key), opt, n: xs.length })));
+  const askLeave = ev => { if (marksLeft().length) { ev.preventDefault(); ev.returnValue = true; } };      // returnValue: older browsers ask by it
+  addEventListener('beforeunload', askLeave);
+  let reloadAsk = false;
+  const lostLine = () => {       // [what it loses, what can be done about it]; one or two pictures by name, while the names are short
+    const xs = marksLeft(), n = xs.reduce((n, x) => n + x.n, 0), names = xs.map(x => clean((x.c.options.find(o => o.id === x.opt) || {}).label || x.c.title)).join(' and ');
+    const on = xs.length > 2 || names.length > 40 ? plural(xs.length, 'picture') : names;
+    return ['Reload loses ' + plural(n, 'mark') + ' you drew on ' + on + (/[.!?…]$/.test(on) ? '' : '.'),
+      (n === 1 ? 'It can’t' : 'They can’t') + ' be sent from this page now, so take a screenshot first if you need ' + (n === 1 ? 'it.' : 'them.')];
+  };
+  const askReload = on => { reloadAsk = on; renderBar(); $('[data-act="' + (on ? 'bar-stay' : 'bar-reload') + '"]', barActs)?.focus(); };      // the safe choice first
+  const reloadNow = () => { removeEventListener('beforeunload', askLeave); location.reload(); };
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && reloadAsk && bar.contains(document.activeElement)) askReload(false); });
   const markupOf = key => {
     const c = itemsById.get(key), m = drawn.get(key); if (!c || !m) return null;
     const out = {}; for (const o of c.options) { const xs = m.get(o.id); if (o.type === 'image' && xs && xs.length) out[o.id] = xs.map(x => [...x]); }
@@ -3634,7 +3655,7 @@
   const WHY_OFF = { no_session: AGENT + ' isn’t connected. Ask ' + AGENT + ' in chat to use your saved answers.', writers_only: 'Only editors of this page can send answers to ' + AGENT + '.', off: HOST && HOST.id === 'claude' ? 'Comments aren’t available here.' : 'Sending isn’t available here.',
     no_lease: 'This page can’t make sure answers are sent only once here, so it doesn’t send. Ask ' + AGENT + ' in chat to use your saved answers.' };
   let sayTimer = 0, actsHtml = '', barPrimary = 'send', barShown = '';
-  const ACT_LOOK = { 'bar-there': [2, 'check'], 'bar-retry': [2, 'repeat'], 'bar-load': [2, 'repeat'], 'bar-reload': [2, 'repeat'], 'bar-show': [3, 'scan'] };
+  const ACT_LOOK = { 'bar-there': [2, 'check'], 'bar-retry': [2, 'repeat'], 'bar-load': [2, 'repeat'], 'bar-reload': [2, 'repeat'], 'bar-stay': [2, 'pen'], 'bar-reload-yes': [2, 'repeat'], 'bar-show': [3, 'scan'] };
   // A Send blocked because this page can't send here says so in the bar's own words, beside it, before any tap,
   // also while the bar says something else first: that headline, then the reason's (two sentences at most, D2;
   // the whole reason is read with Send).
@@ -3643,7 +3664,7 @@
   const announce = msg => { barSay.textContent = msg; clearTimeout(sayTimer); sayTimer = setTimeout(() => { barSay.textContent = ''; }, 10000); };
   // Offline: "kept" only when the write to this device went through; marks are never kept, and the line says so.
   const offlineLine = () => {
-    const marks = [...drawn.values()].some(m => [...m.values()].some(xs => xs.length));
+    const marks = marksLeft().length > 0;
     // Before the saved answers have been read, nothing is said of them: only of what was answered here since.
     if (!verified) {
       const more = ![...cardKeys].some(pending) ? (marks ? ' Keep this page open: your marks aren’t saved.' : '')
@@ -3668,6 +3689,9 @@
     const off = avail ? '' : canSend === 'available' ? WHY_OFF.no_lease : WHY_OFF[canSend] || WHY_OFF.off;
     let g = 'open', msg = '', can = false, show = true, acts = [], what = '', loud = true, label = SEND_TO, one = false, cut = 0, plain = false;
     if (viewOnly || !canWrite) show = false;           // the notice at the top says why; no second line here
+    // Reload pressed with marks not sent: what it would lose, in place of its words. Keep them stands where Reload stood, so
+    // a second quick tap loses nothing. Send, held anyway, gives its room to the words meanwhile.
+    else if ((newerRound || roundChanged) && (reloadAsk &&= marksLeft().length > 0)) { g = 'waiting'; const [lost, rest] = lostLine(); msg = lost + ' ' + rest; cut = lost.length; acts.push(['bar-stay', 'Keep them'], ['bar-reload-yes', 'Reload anyway']); }
     // Reload, beside the words, does what they say.
     else if (newerRound) { g = 'waiting'; msg = AGENT + ' has started a newer round. Reload the page to see it.'; acts.push(['bar-reload', 'Reload']); }
     else if (roundChanged) { g = 'waiting'; msg = AGENT + ' changed this round since you opened it. Reload the page to see it.'; acts.push(['bar-reload', 'Reload']); }
@@ -3754,7 +3778,7 @@
     if (bar.hasAttribute('data-long') !== msg.length > 60) bar.toggleAttribute('data-long', msg.length > 60);
     const offWhy = (clearing || offline()) && !sending ? msg : off;
     if (sendWhy.textContent !== offWhy) sendWhy.textContent = offWhy;      // why Send can't send, read with Send (E16)
-    sendBtn.hidden = !show; sendBtn.removeAttribute('disabled');
+    sendBtn.hidden = !show || acts.some(([a]) => a === 'bar-stay'); sendBtn.removeAttribute('disabled');
     sendBtn.setAttribute('aria-disabled', String(!can || !!sending || clearing));
     // Sending, Send says busy and keeps the width it had when it was pressed, so the bar doesn’t jump.
     if (sending && show && !sendBtn.style.minWidth) sendBtn.style.minWidth = Math.ceil(sendBtn.getBoundingClientRect().width) + 'px';
@@ -3865,7 +3889,7 @@
     else {
       const list = outgoing().map(k => [itemsById.get(k).id, entryFor(k, '', true)]); if (!list.length) return closeWhat();
       const parts = messages(list, nextSub).length;
-      html = whatItems(list, true) + notGoing(DATA.cards.filter(c => heldOf(c.key)), 'held until you look') + notGoing(DATA.cards.filter(unanswered), 'not answered')
+      html = whatItems(list, true) + (list.some(([, e]) => e.markup) ? '<p>' + keptLine() + '</p>' : '') + notGoing(DATA.cards.filter(c => heldOf(c.key)), 'held until you look') + notGoing(DATA.cards.filter(unanswered), 'not answered')
         + (parts > 1 ? '<p>It goes in ' + parts + ' parts.</p>' : '');
     }
     if (html === whatHtml) return;
@@ -4012,6 +4036,7 @@
   // round holds Send; one of this round, newer by Claude's own count (seq, C9), else by its time, replaces the one
   // here, whole. Returns whether Send holds.
   const applyProgress = v => {
+    const before = movedOn();
     if (isObj(v) && (Array.isArray(v.work) || Array.isArray(v.rounds) || isObj(v.sigs) || isObj(v.entries))) {
       if (!Array.isArray(v.work)) v.work = [];
       if (!Array.isArray(v.rounds)) v.rounds = [];
@@ -4025,6 +4050,7 @@
         if (looking && document.visibilityState === 'visible') safely(look);
       }
     }
+    if (cur && movedOn() !== before) safely(syncMarking);      // Mark up says whether marks can still be sent
     return !!newerRound || roundChanged;
   };
   // A card with no saved answer in the db holds the answer that stands for it (fromHead): one Claude's record brings
@@ -4318,16 +4344,18 @@
   // While marking, the hint says where the marks will go: with the answer about to go, once the card is answered, or
   // (an answer already sent, or only cleared) only with a changed answer.
   const markHint = () => {
-    const k = cur.c.key, g = goesAs(k);
-    return 'Draw on the picture. ' + (g && g !== 'withdrawn' ? 'Your marks go with this card’s answer when you send, and aren’t saved before.'
-      : !kindOf(cur.c, get(k)) ? 'Your marks go with this card’s answer once you answer it and send, and aren’t saved before.'
-      : 'This card has nothing new to send: your marks go only once its answer changes and you send. They aren’t saved.');
+    const k = cur.c.key, g = goesAs(k), moved = movedOn();
+    if (moved) return moved + ', so marks can’t be sent from this page now. They’re kept only until you reload.';
+    const [where, end] = g && g !== 'withdrawn' ? ['Your marks go with this card’s answer when you send', ', and aren’t saved before.']
+      : !kindOf(cur.c, get(k)) ? ['Your marks go with this card’s answer once you answer it and send', ', and aren’t saved before.']
+      : ['This card has nothing new to send: your marks go only once its answer changes and you send', '. They aren’t saved.'];
+    return marksOn(k, cur.opt).length ? where + '. They’re kept only until you reload or send.' : 'Draw on the picture. ' + where + end;
   };
   const syncMarking = () => {
     const ok = canMark(), had = document.activeElement; if (!ok) { marking = false; pen = null; }
     markBtn.hidden = !ok; markBtn.setAttribute('aria-pressed', marking); stage.classList.toggle('marking', marking);
     unmarkBtn.hidden = !ok || !marksOn(cur.c.key, cur.opt).length;
-    lbHint.innerHTML = marking ? markHint() : cur.slid ? baHint() : hintHtml;
+    lbHint.innerHTML = marking ? markHint() : cur.slid ? baHint() : ok && marksOn(cur.c.key, cur.opt).length ? (movedOn() ? markHint() : keptLine()) : hintHtml;
     // A button that goes while it has focus (stepping to a film, or to a still without marks) hands it on in the viewer.
     if ((had === markBtn || had === unmarkBtn) && had.hidden) (!markBtn.hidden ? markBtn : [lbNote, lbPick, playBtn].find(b => !b.hidden && b.getClientRects().length) || $('#lb-close')).focus();
   };
@@ -4357,8 +4385,8 @@
     if (!pen || !cur) { pen = null; return; }
     const key = cur.c.key, m = drawn.get(key) || drawn.set(key, new Map()).get(key), xs = m.get(cur.opt) || [];
     m.set(cur.opt, [...xs, thin(pen.x)]); pen = null; renderMarks();
-    if (offline()) renderBar();
-    say(plural(xs.length + 1, 'mark') + ' on this picture.');
+    if (offline() || reloadAsk) renderBar();
+    say(plural(xs.length + 1, 'mark') + ' on this picture.' + (xs.length ? '' : ' ' + keptLine()));
   };
   markBtn.addEventListener('click', () => {
     if (!canMark()) return;
@@ -4369,7 +4397,7 @@
   unmarkBtn.addEventListener('click', () => {
     if (!cur) return; const m = drawn.get(cur.c.key), xs = m && m.get(cur.opt); if (!xs || !xs.length) return;
     m.set(cur.opt, xs.slice(0, -1)); renderMarks();
-    if (offline()) renderBar();
+    if (offline() || reloadAsk) renderBar();
     say(xs.length > 1 ? plural(xs.length - 1, 'mark') + ' left on this picture.' : 'No marks left on this picture.');
   });
   const media = c => c.options.filter(o => o.type !== 'text');

@@ -6053,6 +6053,90 @@ async function check() {
     const w = await W.evaluate(() => ({ faded: window.__faded, msg: document.querySelector('#barmsg').textContent }));
     expect(/hasn’t saved/.test(w.msg) && !w.faded.length, at('back online with a change that still won’t save, its warning holds steady (' + JSON.stringify(w) + ')'));
   });
+  // ----- marks are never saved, so leaving the page with some not sent yet is asked about, by the browser and by Reload -----
+  await dbFlow('w-draw-leave', FRESH_SEED, async ({ open, serve, put, at }) => {
+    const mc = cards.find(c => pickable(c) && !c.choices.length && c.options.filter(o => o.type === 'image' && o.label).length >= 2);
+    if (!mc) return skipped.add('a card of two stills to draw on and leave');
+    const [o1, o2] = mc.options.filter(o => o.type === 'image' && o.label), KEPT = 'kept only until you reload or send';
+    const P = await open(); let asked = [], loads = 0;
+    P.on('load', () => { loads++; }); P.on('dialog', d => { asked.push(d.type()); d.dismiss().catch(() => {}); });
+    // Leaves by itself, as a reload, a link out or the tab's close does: what was asked, and whether the page went.
+    const leave = async (go = () => { location.reload(); }) => { const l = loads; asked = []; await P.evaluate(go).catch(() => {}); await P.waitForTimeout(1300); return asked.join() + '|' + (loads > l ? 'went' : 'stayed'); };
+    const view = async o => { await openCard(P, mc); await P.click(`${tileSel(mc, o)} [data-act="open"]`); await P.waitForFunction(() => { const i = document.querySelector('#viewer .frame img'); return !!i && i.complete && i.naturalWidth > 0; }, null, { timeout: 5000 }).catch(() => {}); await P.waitForTimeout(350); };
+    const box = () => P.evaluate(() => { const q = document.querySelector('#viewer .frame img').getBoundingClientRect(); return { x: q.left, y: q.top, w: q.width, h: q.height }; }), tall = () => P.evaluate(() => document.querySelector('#viewer .lb-hint').offsetHeight);
+    const line = async (y, x = 0.25) => { const r = await box(); await P.mouse.move(r.x + r.w * x, r.y + r.h * y); await P.mouse.down(); await P.mouse.move(r.x + r.w * (x + 0.3), r.y + r.h * (y + 0.1), { steps: 6 }); await P.mouse.up(); await P.waitForTimeout(200); };
+    const draw = async (o, n) => { await view(o); await P.click('#lb-mark'); for (let i = 0; i < n; i++) await line(0.3 + 0.2 * i); await P.click('#lb-close'); await P.waitForTimeout(300); };
+    const hint = () => P.evaluate(() => document.querySelector('#viewer .lb-hint').textContent), strokes = () => P.locator('#viewer svg.marks [data-stroke]').count();
+    await view(o1); await P.click('#lb-mark'); await P.waitForTimeout(150); const h0 = await hint(); await P.click('#lb-mark'); await P.click('#lb-close'); await P.waitForTimeout(300);
+    const l0 = await leave();
+    expect(l0 === '|went' && !h0.includes(KEPT), at('with nothing drawn, leaving is never asked about, and nothing is said of it (' + JSON.stringify([l0, h0]) + ')'));
+    // The first mark: Mark up says how long it is kept, and it is heard once; the words take the room the others had.
+    for (const width of [320, 390]) {
+      await P.setViewportSize({ width, height: 844 }); await view(o1); await P.click('#lb-mark'); await P.waitForTimeout(200);
+      const b0 = await tall(); await line(0.3); const b1 = await tall(), h1 = await hint(), said = await P.locator('#say').textContent(); await line(0.6); const said2 = await P.locator('#say').textContent();
+      expect(h1.includes(KEPT) && said.includes(KEPT) && !said2.includes(KEPT) && b0 === b1, at('once a mark is drawn Mark up says it is kept only until a reload or Send, heard once, and the words take no more room at ' + width + ' px (' + JSON.stringify([h1, said, said2, b0, b1]) + ')'));
+      if (width === 390) await P.screenshot({ path: join(out, 'w-draw-leave-hint.png') });
+      await P.click('#lb-mark'); await P.waitForTimeout(100); const h2 = await hint(); await P.click('#lb-unmark'); await P.click('#lb-unmark'); await P.waitForTimeout(100); const h3 = await hint();
+      expect(h2.includes(KEPT) && !h3.includes(KEPT), at('with Mark up off it still says so on that picture, and no longer once the marks are taken off (' + JSON.stringify([h2, h3]) + ')'));
+      await P.click('#lb-close'); await P.waitForTimeout(300);
+    }
+    const l1 = await leave(); expect(l1 === '|went', at('with every mark taken off again, leaving isn’t asked about (' + l1 + ')'));
+    // Inside the page nothing asks: Back out of full screen, the tabs, a jump to a card.
+    asked = []; await view(o1); await P.click('#lb-mark'); await line(0.3); await line(0.5); await P.goBack(); await P.waitForTimeout(400); await P.click('.tabs a[href="#work"]'); await P.waitForTimeout(300); await P.goBack(); await P.waitForTimeout(400); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(300); await P.click('.tabs a[href="#review"]'); await P.waitForTimeout(300);
+    expect(!asked.length, at('Back out of full screen and the tabs never ask (' + asked.join() + ')'));
+    const l2 = await leave(), l3 = await leave(() => { location.href = '/somewhere-else'; }); await view(o1); const n = await strokes(); await P.click('#lb-close'); await P.waitForTimeout(300);
+    asked = []; await P.close({ runBeforeUnload: true }); await new Promise(r => setTimeout(r, 600)); const l4 = asked.join() + '|' + (P.isClosed() ? 'went' : 'stayed');
+    expect([l2, l3, l4].every(l => l === 'beforeunload|stayed') && n === 2, at('with two marks not sent, a reload, a link out and closing the tab each ask first, and staying keeps the marks (' + JSON.stringify([l2, l3, l4, n]) + ')'));
+    if (P.isClosed()) return;
+    // What goes says it once. Sent, but not known to have arrived: still asked. Known to be there: not any more.
+    await openCard(P, mc); await pickIn(P, mc, o1); await P.waitForTimeout(1300); await P.click('#what'); await P.waitForTimeout(200);
+    const goes = await P.locator('#whatgoes').innerText(), room = await P.locator('#whatgoes > p').first().evaluate(e => { const g = document.createRange(); g.selectNodeContents(e); return g.getClientRects().length; }); await P.screenshot({ path: join(out, 'w-draw-leave-what.png') }); await P.keyboard.press('Escape');
+    expect(goes.split(KEPT).length === 2 && room === 1, at('What goes, where the marks are counted, says it once, on a line of its own (' + JSON.stringify([goes, room]) + ')'));
+    await P.evaluate(() => { window.__lostSend = true; }); await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2500); const b0 = await barText(P), l5 = await leave();
+    await P.evaluate(() => { window.__lostSend = false; }); await P.click('#baracts [data-act="bar-there"]'); await P.waitForTimeout(1800); const b1 = await barText(P), l6 = await leave();
+    expect(/Couldn’t confirm/.test(b0) && l5 === 'beforeunload|stayed' && /^Sent to/.test(b1) && l6 === '|went', at('a send not known to have arrived still asks, and one that has doesn’t (' + JSON.stringify([b0, l5, b1, l6]) + ')'));
+    // The page's own Reload asks in the page, in the bar's own words, and never through the browser.
+    const NEWER = 'Claude has started a newer round. Reload the page to see it.', newer = n => put('progress', 'now', { ...PROGRESS, round: 'r-next', order: [DATA.round.id, 'r-next'], rounds: [], work: [], updated: new Date(Date.now() + n).toISOString(), seq: (PROGRESS.seq || 0) + n });
+    const STUCK = ' They can’t be sent from this page now, so take a screenshot first if you need them.';
+    await draw(o1, 2);
+    // This round changed, or a newer one started: Send is held, so nothing says the marks can still be sent, full screen too
+    // while the word comes in; and it is taken back when the round is as it was.
+    const other = cards.find(c => c !== mc), sigsNow = (n, odd) => put('progress', 'now', { ...PROGRESS, updated: new Date(Date.now() + n).toISOString(), seq: (PROGRESS.seq || 0) + n, published: true, sigs: Object.fromEntries(cards.map(c => [c.id, (c.sig || '') + (odd && c === other ? '-changed' : '')])) });
+    await view(o1); await P.click('#lb-mark'); const s0 = await hint(); sigsNow(2000, true); await P.waitForTimeout(900); const s1 = await hint(); await P.click('#lb-mark'); const s2 = await hint(); await P.click('#lb-close'); await P.waitForTimeout(300);
+    await P.locator('#baracts button', { hasText: /^Reload$/ }).click(); await P.waitForTimeout(300); const s3 = await barText(P); await P.locator('#baracts button', { hasText: 'Keep them' }).click();
+    await view(o1); sigsNow(3000, false); await P.waitForTimeout(900); const s4 = await hint(); await P.click('#lb-close'); await P.waitForTimeout(300);
+    expect(s0.includes(KEPT) && /changed this round/.test(s1) && [s1, s2].every(t => /can’t be sent from this page now/.test(t) && /kept only until you reload\.$/.test(t) && !/or send/.test(t)) && s3 === 'Reload loses 2 marks you drew on ' + o1.label + '.' + STUCK && s4.includes(KEPT), at('where a changed round holds Send, Mark up and Reload’s question say the marks can’t be sent from here, and no longer once it is as it was (' + JSON.stringify([s0, s1, s2, s3, s4]) + ')'));
+    newer(5000); await P.waitForTimeout(900);
+    const bar = () => P.evaluate(() => ({ msg: document.querySelector('#barmsg').textContent, acts: [...document.querySelectorAll('#baracts button')].map(b => b.textContent.trim()), small: [...document.querySelectorAll('#baracts button')].filter(b => b.getBoundingClientRect().height < 44).length, on: document.activeElement?.textContent.trim().slice(0, 30), heard: document.querySelector('#barsay').textContent }));
+    const press = async t => { const l = loads; asked = []; await P.locator('#baracts button', { hasText: t }).click(); await P.waitForTimeout(1300); return asked.length + '|' + (loads > l ? 'went' : 'stayed'); };
+    const c0 = await bar(), r0 = await press(/^Reload$/), c1 = await bar(), ASK = 'Reload loses 2 marks you drew on ' + o1.label + '.' + STUCK, m1 = await P.locator('#barmsg .m1').textContent();
+    expect(c0.msg === NEWER && r0 === '0|stayed' && c1.msg === ASK && c1.acts.join() === 'Keep them,Reload anyway' && c1.on === 'Keep them' && c1.heard === ASK && !c1.small && m1 + STUCK === ASK, at('Reload with marks not sent says in the page what would be lost and that they can’t go from here, the safe choice first and focused (' + JSON.stringify([c0, r0, c1]) + ')'));
+    if (c1.msg !== ASK) return;
+    await P.screenshot({ path: join(out, 'w-draw-leave.png') }); await P.emulateMedia({ colorScheme: 'dark' }); await P.waitForTimeout(250); await P.screenshot({ path: join(out, 'w-draw-leave-dark.png') }); await P.emulateMedia({ colorScheme: 'light' });
+    for (const [width, height] of [[320, 640], [320, 420], [844, 390]]) { await P.setViewportSize({ width, height }); await P.waitForTimeout(250);
+      const cut = await P.evaluate(() => { const v = document.documentElement.clientWidth; return [...document.querySelectorAll('#sendbar button, #barmsg')].filter(b => b.getClientRects().length).filter(b => { const r = b.getBoundingClientRect(); return r.left < 0 || r.right > v + 0.5 || r.bottom > innerHeight + 0.5 || b.scrollWidth > b.clientWidth + 1; }).map(b => b.id || b.textContent); });
+      expect(!cut.length && !(await sideways(P)), at('the question and its answers fit at ' + width + ' by ' + height + ' (' + cut.join() + ')')); await P.screenshot({ path: join(out, 'w-draw-leave-' + width + 'x' + height + '.png') }); }
+    await P.setViewportSize({ width: 390, height: 844 }); await P.waitForTimeout(200);
+    await P.keyboard.press('Escape'); await P.waitForTimeout(200); const c2 = await bar(); await press(/^Reload$/); await P.locator('#baracts button', { hasText: 'Keep them' }).click(); await P.waitForTimeout(250); const c3 = await bar();
+    expect([c2, c3].every(c => c.msg === NEWER && c.acts.join() === 'Reload' && c.on === 'Reload'), at('Escape and Keep them both put Reload back, focused (' + JSON.stringify([c2, c3]) + ')'));
+    // A second picture is named too, and a newer record leaves the question standing; with none left there is none to ask.
+    await draw(o2, 1); await press(/^Reload$/); const c4 = await bar(); newer(9000); await P.waitForTimeout(700); const c5 = await bar();
+    expect(c4.msg === 'Reload loses 3 marks you drew on ' + o1.label + ' and ' + o2.label + '.' + STUCK && c5.msg === c4.msg && c5.on === 'Keep them', at('marks on two pictures name both, and a newer record leaves the question standing (' + JSON.stringify([c4, c5]) + ')'));
+    await P.locator('#baracts button', { hasText: 'Keep them' }).click(); for (const o of [o1, o1, o2]) { await view(o); await P.click('#lb-unmark'); await P.click('#lb-close'); await P.waitForTimeout(200); }
+    const r1 = await press(/^Reload$/); await P.waitForTimeout(800);
+    await draw(o2, 1); await P.waitForTimeout(300); await press(/^Reload$/); const c6 = await bar(); const r2 = await press('Reload anyway'); await P.waitForTimeout(600); await view(o2); const left = await strokes(); await P.click('#lb-close');
+    expect(r1 === '0|went' && c6.msg === 'Reload loses 1 mark you drew on ' + o2.label + '.' + STUCK.replace('They', 'It').replace('need them', 'need it') && r2 === '0|went' && !left, at('with none left Reload reloads at once; Reload anyway reloads too, with no question from the browser (' + JSON.stringify([r1, c6.msg, r2, left]) + ')'));
+    // A newer round while a mark is on the picture says so in Mark up; long names never fill the bar: the pictures are counted.
+    await view(o1); await P.click('#lb-mark'); const h4 = await hint(); await line(0.3); const h5 = await hint(), said5 = await P.locator('#say').textContent(); await P.click('#lb-close');
+    expect([h4, h5].every(t => /started a newer round/.test(t) && /can’t be sent from this page now/.test(t) && !/or send|when you send/.test(t)) && !/or send/.test(said5), at('with a newer round started, Mark up doesn’t say the marks can be sent (' + JSON.stringify([h4, h5, said5]) + ')'));
+    const long = JSON.parse(JSON.stringify(DATA)), names = ['The deep blue header with the lighter toolbar and the search field kept in view', 'The green header with a two-line title and the buttons moved under it on a phone'];
+    const lc = long.cards.find(x => x.id === mc.id); [o1, o2].forEach((o, i) => { lc.options.find(x => x.id === o.id).label = names[i]; });
+    P.removeAllListeners('dialog'); P.on('dialog', d => d.accept().catch(() => {})); serve(long); await P.setViewportSize({ width: 320, height: 568 }); await P.reload(); await P.waitForTimeout(1300);
+    const big = async () => { await press(/^Reload$/); return P.evaluate(() => ({ msg: document.querySelector('#barmsg .m1').textContent, part: Math.round(document.querySelector('#sendbar').offsetHeight / innerHeight * 100) })); };
+    await draw(o1, 1); const g1 = await big(); await P.locator('#baracts button', { hasText: 'Keep them' }).click(); await draw(o2, 1); const g2 = await big(); await P.screenshot({ path: join(out, 'w-draw-leave-long.png') });
+    expect(g1.msg === 'Reload loses 1 mark you drew on 1 picture.' && g2.msg === 'Reload loses 2 marks you drew on 2 pictures.' && Math.max(g1.part, g2.part) <= 45, at('long names are counted, not listed, and the bar leaves the page in view at 320 by 568 (' + JSON.stringify([g1, g2]) + ')'));
+    serve(null);
+  });
   // B1, B11: a send records the revision and hash of what was saved; a save that lands late never confirms a newer edit;
   // a read that fails before a save leaves the change unsaved.
   await dbFlow('p1-revisions', FRESH_SEED, async ({ open, doc, at }) => {
