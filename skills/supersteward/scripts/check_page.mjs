@@ -7800,19 +7800,20 @@ async function check() {
     // The spot under a point, as a share of the picture; where that spot is now.
     const share = (r, x, y) => ({ fx: (x - r.l) / r.w, fy: (y - r.t) / r.h }), spot = (r, s) => ({ x: r.l + s.fx * r.w, y: r.t + s.fy * r.h });
     const s0 = share(r0, c.x, c.y);
+    // A move reaches the page with its next frame, which a busy machine may draw late: the picture is read once the spot is there.
+    const there = async (s, x, y) => { let r = await img(); for (let i = 0; i < 40 && Math.hypot(spot(r, s).x - x, spot(r, s).y - y) >= 3; i++) { await P.waitForTimeout(25); r = await img(); } return r; };
     await P.evaluate(() => { window.__downs = []; document.querySelector('#viewer .lb-stage').addEventListener('pointerdown', e => window.__downs.push(e.pointerId), true); });
     await touch('touchStart', [[c.x - 50, c.y, 0], [c.x + 50, c.y, 1]]);
     let A, B;
     for (let k = 1; k <= 8; k++) { A = [c.x - 50 - 7 * k + 6 * k, c.y + 4 * k, 0]; B = [c.x + 50 + 7 * k + 6 * k, c.y + 4 * k, 1]; await touch('touchMove', [A, B]); await P.waitForTimeout(16); }
-    const r1 = await img(), m1 = { x: (A[0] + B[0]) / 2, y: (A[1] + B[1]) / 2 }, p1 = spot(r1, s0);
+    const m1 = { x: (A[0] + B[0]) / 2, y: (A[1] + B[1]) / 2 }, r1 = await there(s0, m1.x, m1.y), p1 = spot(r1, s0);
     expect(r1.w > r0.w * 2 && Math.hypot(p1.x - m1.x, p1.y - m1.y) < 3, at('pinching zooms in and the spot between the fingers moves with them (' + JSON.stringify({ zoom: +(r1.w / r0.w).toFixed(2), off: [Math.round(p1.x - m1.x), Math.round(p1.y - m1.y)] }) + ')'));
     // One finger lifts; the other carries on moving the picture. The browser's touch stand-in can lift only every
     // finger at once, so the first finger's pointerup goes to the page as the browser sends it, then the other moves.
     const s1 = share(r1, B[0], B[1]), ids = await P.evaluate(() => window.__downs);
     await P.evaluate(([id, x, y]) => document.querySelector('#viewer .lb-stage').dispatchEvent(new PointerEvent('pointerup', { pointerId: id, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y, bubbles: true })), [ids[0], A[0], A[1]]);
     for (let k = 1; k <= 5; k++) { await touch('touchMove', [A, [B[0] - 6 * k, B[1] - 4 * k, 1]]); await P.waitForTimeout(16); }
-    await P.waitForTimeout(100);
-    const B2 = [B[0] - 30, B[1] - 20], r2 = await img(), p2 = spot(r2, s1);
+    const B2 = [B[0] - 30, B[1] - 20], r2 = await there(s1, ...B2), p2 = spot(r2, s1);
     expect(Math.hypot(p2.x - B2[0], p2.y - B2[1]) < 3, at('lifting one finger, the other carries on moving the picture (' + JSON.stringify({ off: [Math.round(p2.x - B2[0]), Math.round(p2.y - B2[1])] }) + ')'));
     await touch('touchEnd', []); await P.waitForTimeout(100);
     // However far the fingers spread, zoom stops at five times.
