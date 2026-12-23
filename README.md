@@ -2,7 +2,7 @@
 
 # Supersteward
 
-**One page between you and your AI agents.** A steward runs a house for its owner: keeps the work going, keeps the books, and brings the owner only the decisions that are theirs to make. Supersteward does that for you and your AI agents. They bring you decisions to make, show you what they're working on, and tell you what it's costing, all on one page that works on your phone and looks at home in Claude.
+**Claude asks. You tap.** A steward runs a house for its owner: keeps the work going, keeps the books, and brings the owner only the decisions that are theirs to make. Supersteward does that for you and Claude. Claude brings you decisions to make, shows you what it and its agents are working on, and tells you what it's costing, all on one page that works on your phone and looks at home in Claude.
 
 **Who it's for:** anyone who builds by handing work to agents and still wants the last word. Vibe coders and founders who don't read diffs. Product managers and owners who decide what ships. Design engineers who judge by looking. Engineers running several agents at once.
 

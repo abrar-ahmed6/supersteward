@@ -1,7 +1,7 @@
 {
   "name": "supersteward",
-  "version": "0.14.0",
-  "description": "One page between you and your AI agents. They bring you decisions as pictures, films or wordings, with their pick and why; you tap, type or speak, and send it all in one go. The same page shows the work in progress with its checks, and what each round cost, task by task, beside the last one. For anyone who builds with agents, technical or not.",
+  "version": "0.15.0",
+  "description": "Claude asks. You tap. Decisions come to one page as pictures, films or wordings, with Claude's pick and why; you tap, type or speak, and send it all in one go. The same page shows the work in progress with its checks, and what each round cost, task by task, beside the last one. For anyone who builds with agents, technical or not.",
   "author": {
     "name": "abrar-ahmed6",
     "url": "https://github.com/abrar-ahmed6"

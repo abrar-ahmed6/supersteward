@@ -3,6 +3,7 @@
 ## 0.15.0 (24 Dec 2026)
 
 - **What I heard from you can be filtered**: in a long list the counts are switches. Tap Done, Later, Answered or Asking you to see only those, more than one if you like, and Show all to have everything back.
+- **A new icon and a new headline**: white glass on blue, and *Claude asks. You tap.*
 
 ## 0.14.0 (24 Dec 2026)
 
