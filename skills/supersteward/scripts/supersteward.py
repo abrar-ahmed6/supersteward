@@ -540,7 +540,7 @@ def lint_line(where, text, p, cards=()):
                 if not t:
                     p.error(f'{where}: a list that says what became of each note needs a tag on every item; "{i}" has none ([done], [kept], [later], [answer] or [ask])')
                 elif t.group(1) not in HEARD or (t.group(2) is not None and t.group(1) != 'ask'):
-                    p.error(f'{where}: "{t.group(0).strip()}" is not a tag the page knows; use done, kept, later, answer, ask or ask:<card id>')
+                    p.error(f'{where}: "{t.group(0).strip()}" is not a tag the page knows; use done, kept, later, answer or ask (ask:<card id> for a question with its own card)')
                 elif t.group(1) == 'ask' and t.group(2) is None:
                     p.warn(f'{where}: "{i}" asks something with no card to answer it on: give it a card of its own and write [ask:<card id>]')
                 elif t.group(1) == 'ask' and t.group(2) not in cards:
@@ -716,7 +716,14 @@ def media_for(d, item, kind, where, cfg, p, check=True):
                            'empty box until it plays. Pick a moment that shows something')
                 else:
                     later = (info['duration'] * i / 10 for i in range(1, 10))
-                    found = next((t for t in later if t > at and not flat_frame(path, t)), None)
+                    found = None
+                    for t in (t for t in later if t > at):
+                        try:
+                            if not flat_frame(path, t):
+                                found = t
+                                break
+                        except RuntimeError:
+                            break       # past the film's last frame: nothing later to try
                     if found is None:
                         p.warn(f'{where}: every frame tried of {src} is almost one flat colour, so its still looks like an empty box')
                     else:

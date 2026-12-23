@@ -418,6 +418,13 @@ class Round19Cards(Folder):
         self.assertEqual(opt['poster'], 'media/in.poster.jpg')
         self.assertTrue(any('every frame' in w for w in p.warnings), p.warnings)
 
+    def test_a_short_flat_film_is_warned_about_never_refused(self):
+        # Ten frames a second for 0.6 s: there is no frame at 0.54 s.
+        self.film('color=white:s=120x200:d=0.6:r=10')
+        opt, p = self.build()
+        self.assertEqual((p.errors, opt['poster']), ([], 'media/in.poster.jpg'))
+        self.assertTrue(any('every frame' in w for w in p.warnings), p.warnings)
+
     def test_small_marks_on_a_plain_ground_are_not_flat(self):
         self.film('color=white:s=390x844:d=1:r=10,drawbox=x=30:y=60:w=120:h=14:color=black:t=fill')
         opt, p = self.build()

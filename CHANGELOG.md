@@ -2,6 +2,16 @@
 
 ## 0.15.0 (24 Dec 2026)
 
+- **Films never start by themselves**: a film shows a still until you press Play on its corner, plays once, and stands on its last frame. In full screen it plays once too. A film's still is never an empty-looking frame.
+- **Full screen is clearer**: a solid background, tips that fit a picture or a film and a phone or a mouse, and on a phone the arrows sit below the picture.
+- **A picture that opens larger says so** with a small sign in its corner.
+- **One note box** on a card with a single picture.
+- **On a phone**, three pictures line up, before and after stand one under the other, and Details never breaks a name in the middle.
+- **Claude's suggestion is always right above your answers**, and only Hard to undo is said about undoing.
+- **Your own words are marked You said:**, and a long quote opens with a tap.
+- **Verified can say where**, such as in one browser only.
+- **Improve appears once your note has words**, and a screen reader hears the finished rewrite once, and the wording each Pick would choose.
+- **A question in What I heard from you can be answered**: Answer it takes you to its card, and the line then counts as answered. Each line says its state once, with one word everywhere.
 - **What I heard from you can be filtered**: in a long list the counts are switches. Tap Done, Later, Answered or Asking you to see only those, more than one if you like, and Show all to have everything back.
 - **A new icon and a new headline**: white glass on blue, and *Claude asks. You tap.*
 
