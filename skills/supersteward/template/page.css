@@ -1105,7 +1105,7 @@ details.more{margin:8px 0 0}
 .pbar + .flow-c{margin-top:6px}
 .pbar{display:flex;gap:2px;height:28px;margin-top:6px;filter:drop-shadow(0 1px 1px var(--cast))}
 .ribs + .pbar{margin-top:0}
-.pbar > span{container-type:inline-size;position:relative;flex:0 0 0;display:flex;align-items:center;overflow:visible;background:linear-gradient(var(--sheen,rgba(255,255,255,.18)),transparent 60%) var(--hue);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(0,0,0,.14);color:var(--on-p);transition:background-color .15s var(--ease),color .15s var(--ease)}
+.pbar > span{container-type:inline-size;position:relative;flex:0 0 0;display:flex;align-items:center;overflow:visible;background:linear-gradient(var(--sheen,rgba(255,255,255,.18)),transparent 60%) var(--hue);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(0,0,0,.14);color:var(--on-p)}
 .pbar > span:first-child{border-radius:var(--r-chip) 0 0 var(--r-chip)}.pbar > span:last-child{border-radius:0 var(--r-chip) var(--r-chip) 0}
 .pbar > :is([data-p=write],[data-p=input]){--sheen:rgba(255,255,255,.07)}.pbar > [data-p=output]{--sheen:light-dark(rgba(255,255,255,.03),rgba(255,255,255,.18))}
 .pbar b{padding-left:8px;font-size:13px;line-height:18px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -1119,6 +1119,8 @@ details.more{margin:8px 0 0}
 /* Pointing at a part, in a bar, a ribbon or its row, brings it forward in all of them. The others' fill fades, never their
    words, which turn to the ink. */
 @media (hover:hover){
+  /* Only while pointed at: Safari left a part that always fades in its old colour when Light and Dark were switched. */
+  .where:hover .pbar > span{transition:background-color .15s var(--ease),color .15s var(--ease)}
   .where:has(:is(.flow,tbody) [data-p]:hover){--rib:.08}
   .where:has([data-p=read]:hover) .pbar > span:not([data-p=read]),.where:has([data-p=write]:hover) .pbar > span:not([data-p=write]),.where:has([data-p=input]:hover) .pbar > span:not([data-p=input]),.where:has(:is([data-p=output],[data-p=thinking]):hover) .pbar > span:not([data-p=output]){background:color-mix(in srgb,var(--hue) 35%,var(--page));--on-p:var(--ink)}
   .where:has([data-p=read]:hover) .rib[data-p=read],.where:has([data-p=write]:hover) .rib[data-p=write],.where:has([data-p=input]:hover) .rib[data-p=input],.where:has(:is([data-p=output],[data-p=thinking]):hover) .rib[data-p=output]{--rib:.45}
@@ -1148,7 +1150,7 @@ details.more{margin:8px 0 0}
 .t-parts tr[data-p=thinking] th{padding-left:18px}
 .t-parts tr[data-p=thinking] :is(b,td){color:var(--ink-2);font-weight:400}
 .sw[data-p=thinking]{background:repeating-linear-gradient(135deg,var(--hue) 0 2px,transparent 2px 4px)}
-.t-who tr{grid-template-columns:minmax(0,1fr) 52px 56px 64px 80px 80px}
+.t-who tr{grid-template-columns:minmax(0,1fr) 52px 56px 64px 80px 88px}
 .tb thead th > .i{width:12px;height:12px;margin-right:4px;vertical-align:-1.5px}
 /* Effort: six steps rising, as many lit as its level; a word always beside it. Up to Extra high one quiet blue, deeper as
    it rises; Max is amber clay, Ultra runs violet to rose. */
@@ -1164,14 +1166,14 @@ details.more{margin:8px 0 0}
 .wbar{display:block;margin-top:8px;height:8px;border-radius:var(--r-bar);background:var(--fill-3);box-shadow:inset 0 1px 2px var(--cast)}
 .wbar > i{display:block;height:100%;min-width:4px;border-radius:inherit;background:linear-gradient(color-mix(in srgb,var(--wc) 72%,#fff),var(--wc))}
 .rd-c > .wbar{height:6px;margin-top:6px;--wc:light-dark(#56679a,#9dabd6)}
-.share{display:grid;grid-template-columns:minmax(0,1fr) 40px;column-gap:12px;align-items:center;margin-top:8px;--wc:light-dark(#56679a,#9dabd6)}
-.share > .wbar{margin:0}
-.pc{color:var(--ink);font-size:13px;line-height:18px;font-weight:600;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-.t-who tbody tr{position:relative;padding-bottom:36px}
+/* Under an agent's price: the same short track in every row, so they compare, and the figure on the price's own edge. */
+.share{display:grid;grid-template-columns:40px 36px;column-gap:4px;justify-content:end;align-items:center;--wc:light-dark(#56679a,#9dabd6)}
+.share > .wbar{height:6px;margin:0}
+.share .wbar > i{min-width:2px}
+.pc{color:var(--ink-2);font-size:13px;line-height:18px;font-weight:400;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.t-who tbody tr{position:relative}
 .t-who tbody th{padding-left:32px}
 .t-who th > .hi{position:absolute;left:0;top:10px}
-.t-who .share{position:absolute;left:32px;right:0;bottom:10px;margin:0}
-.t-who tr:not(:has(.share)){padding-bottom:10px}
 .t-who th > .hi .i{width:20px;height:20px}
 .cost > details.more{margin-top:24px}
 /* What was decided in a round: every answer one shape, what was asked over what was chosen; one about a picture is a button
@@ -1241,9 +1243,7 @@ button.dr{transition:background-color .1s var(--ease)}
   .t-who td:last-child{grid-column:1/-1;grid-row:1;justify-self:end}
   .t-who td:last-child .u{display:none}
   .t-who .u{display:block;color:var(--ink-3);font-weight:400;line-height:18px}
-  .t-who tbody tr,.t-who tr:not(:has(.share)){padding-bottom:12px}
   .t-who th > .hi{top:12px}
-  .t-who .share{position:static;margin:8px -88px 0 0}
 }
 @media (forced-colors:active){
   .pbar > span,.rib,.sw{forced-color-adjust:none}

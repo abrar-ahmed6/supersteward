@@ -2399,7 +2399,7 @@ async function check() {
       return r ? { text: txt(r), value: txt(r.querySelector('.stat-v')), tone: r.querySelector('.stat-v')?.dataset.tone || '', spark: sp ? sp.getAttribute('aria-label') : '',
         bars: r.querySelectorAll('.cols .col').length, now: r.querySelectorAll('.cols .now > .col').length } : null;
     };
-    const cells = tr => Object.fromEntries([...tr.querySelectorAll('[data-c]')].map(td => { const q = td.cloneNode(true); q.querySelectorAll('.u').forEach(u => u.remove()); return [td.dataset.c, txt(q)]; }));
+    const cells = tr => Object.fromEntries([...tr.querySelectorAll('[data-c]')].map(td => { const q = td.cloneNode(true); q.querySelectorAll('.u, .share').forEach(u => u.remove()); return [td.dataset.c, txt(q)]; }));
     const wide = b => [...(s ? s.querySelectorAll('.flow [data-b="' + b + '"] > [data-p]') : [])].map(x => [x.dataset.p, x.getBoundingClientRect().width]);
     return { on: !!whole, head: txt(whole && whole.querySelector('h2')), say: txt(s && s.querySelector('.say')), afterWork: !!whole && !whole.nextElementSibling?.matches('.group'), open: [...(whole ? whole.querySelectorAll('.rd > details') : [])].map(d => d.open),
       prep: row('prep'), usd: row('usd'), wait: row('wait'), tokens: row('tokens'), weekly: row('weekly'), list: row('list'), think: row('think'), cache: row('cache'), auto: row('auto'),
@@ -2518,9 +2518,17 @@ async function check() {
     const key = await p.evaluate(() => { const w = document.querySelector('.cost .where'), k = w.querySelector('.hues'), f = w.querySelector('.flow'); return { names: k ? [...k.querySelectorAll('li')].map(li => li.querySelector('.sw')?.dataset.p + ':' + li.textContent.trim()).join() : '', first: !!k && k.getBoundingClientRect().bottom <= f.getBoundingClientRect().top + 1,
       same: !!k && [...k.querySelectorAll('.sw:not([data-p=thinking])')].every(x => { const b = f.querySelector('.pbar [data-p="' + x.dataset.p + '"]'); return !b || getComputedStyle(b).backgroundColor === getComputedStyle(x).backgroundColor; }), named: [...f.querySelectorAll('.pbar b em')].filter(e => e.getClientRects().length).map(e => e.textContent.trim()) }; });
     expect(key.names === 'read:Cache reads,write:Cache writes,input:Uncached input,output:Output,thinking:Thinking' && key.first && key.same && key.named.includes('Cache reads'), at('a key above the bars names every colour drawn, and a wide part carries its name (' + JSON.stringify(key) + ')'));
-    // The owner, 23 Dec: parts a few pixels wide told nobody anything, so each agent has one bar: its share of the whole price.
-    const shares = await p.evaluate(() => [...document.querySelectorAll('.t-who tbody tr .share')].map(e => ({ said: e.querySelector('.pc').firstChild.textContent, drawn: Math.round(e.querySelector('.wbar > i').getBoundingClientRect().width / e.querySelector('.wbar').getBoundingClientRect().width * 100), tall: e.querySelector('.wbar').getBoundingClientRect().height, parts: e.querySelectorAll('.wbar > *').length })));
-    expect(/Each bar is that agent’s share of what the round cost/.test(c.whoText) && shares.length === 3 && shares.every(x => x.parts === 1 && x.tall >= 8 && Math.abs(parseInt(x.said, 10) - x.drawn) <= 1), at('each agent has one bar, its share of the round’s cost, with the share in figures (' + JSON.stringify(shares) + ')'));
+    // The owner, 23 Dec: a bar as wide as the page under each agent said one small figure. The share sits under the price, in
+    // room the row has anyway: the same small track in every row, and no row taller than its own words.
+    for (const w of [320, 390, 1280]) {
+      await p.setViewportSize({ width: w, height: 900 }); await p.waitForTimeout(100);
+      const shares = await p.evaluate(() => [...document.querySelectorAll('.t-who tbody tr')].map(tr => { const e = tr.querySelector('[data-c="cost"] .share'), R = x => x.getBoundingClientRect(), t = e && R(e.querySelector('.wbar')), v = R(tr.querySelector('[data-c="cost"] .v')), low = Math.max(...[...tr.querySelectorAll('b, small, .v, .u')].filter(x => x.getClientRects().length).map(x => R(x).bottom));
+        return e ? { said: e.querySelector('.pc').textContent, drawn: Math.round(R(e.querySelector('.wbar > i')).width / t.width * 100), track: Math.round(t.width), under: t.top >= v.bottom - 1, edge: Math.abs(R(e).right - v.right) <= 1, spare: Math.round(R(tr).bottom - Math.max(low, R(e).bottom)), adds: Math.round(R(e).bottom - low) } : null; }));
+      expect(shares.length === 3 && shares.every(x => x && x.track >= 28 && x.track <= 56 && x.track === shares[0].track && x.under && x.edge && x.adds <= 0 && x.spare <= 14 && Math.abs(parseInt(x.said, 10) - x.drawn) <= 2),
+        at(w + ': each agent’s share of the round’s cost is a small bar and its figure under the price, adding no height to its row (' + JSON.stringify(shares) + ')'));
+    }
+    await p.setViewportSize({ width: 390, height: 844 });
+    expect(/Under each price is its share of the round’s cost/.test(c.whoText), at('what the small bar is, said in words (' + c.whoText.slice(0, 120) + ')'));
     expect(/Tokens/.test(c.flow) && /Cache reads 95%/.test(c.flow) && /Cost/.test(c.flow) && /Cache reads 30%/.test(c.flow), at('the chart is a picture named with every share (' + c.flow + ')'));
     expect(c.who.length === 3 && c.who[0].name.startsWith('Main session') && /Opus 5\.5 and Sonnet 5\.5/.test(c.who[0].name) && /High and medium effort/.test(c.who[0].name) && c.who[0].calls === '148' && c.who[0].output === '50k' && c.who[0].cost === '$4.00',
       at('one row per agent, the main session first, with its models, efforts, calls, tokens and cost (' + JSON.stringify(c.who[0]) + ')'));
@@ -2529,12 +2537,16 @@ async function check() {
     expect(sem.length === 2 && sem.every(x => x.role === 'table' && x.named && x.heads >= 3 && x.rows >= 3), at('each is a named table with column and row headings, whatever its layout (' + JSON.stringify(sem) + ')'));
     for (const [w, h] of [[320, 700], [390, 844], [1280, 900]]) for (const cs of ['light', 'dark']) {
       await p.setViewportSize({ width: w, height: h }); await p.emulateMedia({ colorScheme: cs }); await p.waitForTimeout(150);
+      // The colours are read once they have stopped fading (three readings alike); ones that never do are read as they stand, and judged.
+      await p.waitForFunction(() => { const s = [...document.querySelectorAll('.cost .flow [data-b] > [data-p], .cost .flow [data-b] b')].map(e => { const c = getComputedStyle(e); return c.color + c.backgroundColor; }).join(); window.__same = window.__was === s ? (window.__same || 0) + 1 : 0; window.__was = s; return window.__same >= 2; }, null, { polling: 120, timeout: 3000 }).catch(() => {});
       const m = await p.evaluate(() => {
         const cv = document.createElement('canvas').getContext('2d', { willReadFrequently: true }), rgb = c => { cv.clearRect(0, 0, 1, 1); cv.fillStyle = c; cv.fillRect(0, 0, 1, 1); return [...cv.getImageData(0, 0, 1, 1).data].slice(0, 3); };
         const lum = c => { const q = c.map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2]; }, ratio = (a, b) => { const [x, y] = [lum(rgb(a)), lum(rgb(b))].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
         const page = getComputedStyle(document.body).backgroundColor, weak = [], cut = [];
         for (const b of document.querySelectorAll('.cost .flow [data-b] > [data-p]')) {
-          const f = getComputedStyle(b).backgroundColor, l = b.querySelector('b'); if (ratio(f, page) < 3) weak.push(b.dataset.p + ' on the page ' + ratio(f, page).toFixed(2));
+          const f = getComputedStyle(b).backgroundColor, l = b.querySelector('b'), sw = document.querySelector('.cost .hues .sw[data-p="' + b.dataset.p + '"]');
+          if (sw && getComputedStyle(sw).backgroundColor !== f) weak.push(b.dataset.p + ' not its colour in the key');     // Safari kept Dark's after a switch to Light
+          if (ratio(f, page) < 3) weak.push(b.dataset.p + ' on the page ' + ratio(f, page).toFixed(2));
           if (l && l.getClientRects().length) { if (ratio(getComputedStyle(l).color, f) < 4.5) weak.push(b.dataset.p + ' label ' + ratio(getComputedStyle(l).color, f).toFixed(2)); const g = document.createRange(); g.selectNodeContents(l); const r = g.getBoundingClientRect(), q = b.getBoundingClientRect(); if (r.left < q.left + 2 || r.right > q.right - 2) cut.push(b.dataset.p); }
         }
         const right = {}; for (const td of document.querySelectorAll('.cost .t-who tbody [data-c="cost"]')) if (td.getClientRects().length) right[Math.round(td.getBoundingClientRect().right)] = 1;
