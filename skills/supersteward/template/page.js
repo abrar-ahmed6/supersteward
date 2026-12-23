@@ -78,19 +78,34 @@
   const HEARD = { done: ['good', 'done', 'Done', 'done'], kept: ['neutral', 'i:check', 'Kept', 'kept'], later: ['info', 'later', 'Later', 'for later'],
     answer: ['merged', 'i:note', 'Answered', 'answered'], ask: ['warn', 'needs', 'Asking you', 'for you'] };
   const HEARD_ITEM = /^\[(done|kept|later|answer|ask)\]\s+(.+)$/;
-  // The rows: the mark in its colour, the topic in bold, the words under it, and what became of it on a chip like the
-  // counts above (the owner, round 6). Counts first, on chips of each colour; no rule between rows, no button on a row:
-  // the card's note is where to say Claude heard something wrong.
+  // The rows: the mark in its colour, the topic in bold, the words under it, and what became of it on a chip (the owner,
+  // round 6). Counts first: chips of each colour, or, once the list is long, switches that show only that kind (the
+  // owner, round 18), like Work's. No rule between rows, no button on a row: the card's note is where to say Claude heard
+  // something wrong.
   // The counts in words, for the card's folded row: "4 done, 1 kept".
   const heardCounts = line => { const n = {}; String(line || '').split('\n').forEach(l => { const m = /^- (.+)$/.exec(l.trim()), k = m && HEARD_ITEM.exec(m[1]); if (k) n[k[1]] = (n[k[1]] || 0) + 1; }); return Object.keys(HEARD).filter(k => n[k]).map(k => n[k] + ' ' + HEARD[k][3]).join(', '); };
+  // A switch that shows only one kind of row, on Work and in What I heard from you: its mark, its word, its count.
+  const switchHtml = (act, k, on, mark, word, n, tone) => '<button type="button" class="btn small" data-act="' + act + '" data-k="' + k + '"' + (tone ? ' data-tone="' + tone + '"' : '') + ' aria-pressed="' + on + '">' + mark + '<span>' + esc(word) + '</span> <span class="n">' + n + '</span></button>';
+  const showingWords = (some, all, what) => 'Showing ' + (some === null ? 'all ' : some + ' of ') + plural(all, what);
   const heardList = items => {
     const rows = items.map(x => { const [, k, rest] = HEARD_ITEM.exec(x), t = /^\*\*(\S(?:.{0,198}?\S)?)\*\*\s*(.*)$/.exec(rest); return { k, topic: t ? t[1].replace(/[.:]$/, '') : '', text: t ? t[2] : rest }; });
     const n = {}; rows.forEach(r => { n[r.k] = (n[r.k] || 0) + 1; });
-    const chips = Object.keys(HEARD).filter(k => n[k]).map(k => '<li data-tone="' + HEARD[k][0] + '"><b>' + n[k] + '</b> ' + HEARD[k][3] + '</li>').join('');
-    const mark = m => m.startsWith('i:') ? ic(m.slice(2)) : '<svg class="g" aria-hidden="true"><use href="#g-' + m + '"/></svg>';
-    return '<ul class="summary h-sum" aria-label="What became of your notes">' + chips + '</ul><ul class="heard">' + rows.map(r => { const [tone, m, word] = HEARD[r.k];
+    const kinds = Object.keys(HEARD).filter(k => n[k]), mark = m => m.startsWith('i:') ? ic(m.slice(2)) : '<svg class="g" aria-hidden="true"><use href="#g-' + m + '"/></svg>';
+    const top = rows.length > 5 && kinds.length > 1
+      ? '<div class="only"><div class="only-r" role="group" aria-label="Show only">' + kinds.map(k => switchHtml('heard', k, false, mark(HEARD[k][1]), HEARD[k][2], n[k], HEARD[k][0])).join('') + '</div><p class="only-say" hidden><span></span> <button type="button" class="btn ghost small" data-act="heard-all">Show all</button></p></div>'
+      : '<ul class="summary h-sum" aria-label="What became of your notes">' + kinds.map(k => '<li data-tone="' + HEARD[k][0] + '"><b>' + n[k] + '</b> ' + HEARD[k][3] + '</li>').join('') + '</ul>';
+    return top + '<ul class="heard">' + rows.map(r => { const [tone, m, word] = HEARD[r.k];
       return '<li data-h="' + r.k + '" data-tone="' + tone + '">' + mark(m) + (r.topic ? '<p class="h-t">' + mdInline(r.topic) + '</p>' : '') + '<span class="h-s">' + word + '</span>'
         + (r.text ? '<div class="h-d">' + mdInline(r.text) + '</div>' : '') + '</li>'; }).join('') + '</ul>';
+  };
+  // One pressed shows only its rows, more add theirs, none shows them all. For this visit only.
+  const siftHeard = b => {
+    const box = b.closest('.only'), sw = $$('[data-act="heard"]', box), rows = $$(':scope > li', box.nextElementSibling), press = (x, on) => x.setAttribute('aria-pressed', on);
+    if (b.dataset.act === 'heard') press(b, b.getAttribute('aria-pressed') !== 'true'); else { sw.forEach(x => press(x, false)); sw[0].focus({ preventScroll: true }); }
+    const on = new Set(sw.filter(x => x.getAttribute('aria-pressed') === 'true').map(x => x.dataset.k)), line = $('.only-say', box);
+    rows.forEach(li => { li.hidden = on.size > 0 && !on.has(li.dataset.h); });
+    const words = showingWords(on.size ? rows.filter(li => !li.hidden).length : null, rows.length, 'note');
+    line.hidden = !on.size; $('span', line).textContent = words; say(words);
   };
   const md = t => {
     const lines = esc(String(t ?? '').replace(/\r\n?/g, '\n').replace(/\u0000/g, '')).split('\n'), out = [];
@@ -2322,6 +2337,7 @@
     if (act === 'done-toggle') { doneOpen = !doneOpen; return renderWork(); }
     if (act === 'next-toggle') return toggleNext(b);
     if (act === 'only' || act === 'only-all') return sift(act === 'only' ? b.dataset.k : '');
+    if (act === 'heard' || act === 'heard-all') return siftHeard(b);
     if (act === 'away-close') return closeAway();
     if (act === 'away-more') return moreAway(b);
     if (act === 'round-close') return closeRound(b.closest('.rdo'), true);
@@ -6056,13 +6072,13 @@
   // step aside meanwhile, so a finished task is never pressed for and then left inside a closed round. For this visit only.
   const only = new Set();
   const NONE = { waiting: 'Nothing needs you now', stuck: 'Nothing is stuck now', working: 'Nothing is in progress now', review: 'Nothing is being checked now', done: 'Nothing is done now', dropped: 'Nothing is dropped now' };
-  const siftWords = items => 'Showing ' + (only.size ? items.filter(x => only.has(x.status)).length + ' of ' : 'all ') + plural(items.length, 'task');
+  const siftWords = items => showingWords(only.size ? items.filter(x => only.has(x.status)).length : null, items.length, 'task');
   const sift = k => { if (!k) only.clear(); else if (!only.delete(k)) only.add(k); renderWork(); if (!k) $('.only-r', views.work)?.scrollTo({ left: 0, behavior: 'instant' }); say(siftWords(workItems())); };
   const siftHtml = items => {
     const n = k => items.filter(x => x.status === k).length, on = ORDER.filter(k => n(k) || only.has(k));
     if (!only.size && (on.length < 2 || items.length < 6)) return '';
     const none = ORDER.filter(k => only.has(k) && !n(k)).map(k => NONE[k] + '.').join(' '), left = items.some(x => only.has(x.status));
-    return '<div class="only"><div class="only-r" role="group" aria-label="Show only">' + on.map(k => '<button type="button" class="btn small" data-act="only" data-k="' + k + '" aria-pressed="' + only.has(k) + '">' + gl(k) + '<span>' + esc(STATUS[k]) + '</span> <span class="n">' + n(k) + '</span></button>').join('') + '</div>'
+    return '<div class="only"><div class="only-r" role="group" aria-label="Show only">' + on.map(k => switchHtml('only', k, only.has(k), gl(k), STATUS[k], n(k))).join('') + '</div>'
       + (only.size ? '<p class="only-say"><span>' + esc([none, left ? siftWords(items) : ''].filter(Boolean).join(' ')) + '</span> <button type="button" class="btn ghost small" data-act="only-all">Show all</button></p>' : '') + '</div>';
   };
   // The words the reviewer has selected on Work, by their row and their own text, to select again once it is drawn afresh.

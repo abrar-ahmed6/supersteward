@@ -344,6 +344,12 @@ code{padding:2px 4px;border-radius:var(--r-chip);background:var(--code-bg);font:
 .md > .h-sum{margin:12px 0 0;padding:0}
 .md > .h-sum li{padding-inline-start:8px}
 .md > .h-sum li + li{margin-top:0}
+/* A long list's counts are switches, Work's own: every one in sight, on a second line where they don't fit. */
+.md > .only{margin:12px 0 0}
+.md > .only .only-r{flex-wrap:wrap;margin:-4px;padding:4px}
+.md > .only + ul.heard{margin-top:16px}
+.md > .only:has(> .only-say:not([hidden])) + ul.heard{margin-top:8px}
+.only-r .btn[data-tone] > svg{width:16px;height:16px;color:var(--tone-mark)}
 .md > ul.heard{display:flex;flex-direction:column;gap:12px;margin:14px 0 0;padding:0;list-style:none}
 .md > ul.heard + p{margin-top:16px}
 .heard > li{display:grid;grid-template-columns:16px minmax(0,1fr) auto;column-gap:12px;align-items:start;margin:0;padding:0}

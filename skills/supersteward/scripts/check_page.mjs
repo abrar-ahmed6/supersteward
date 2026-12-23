@@ -1313,10 +1313,10 @@ async function check() {
       const bold = [...c.line.matchAll(/\*\*(?=\S)([^\n]*?\S)\*\*/g)].map(m => plainMd(m[1])), items = c.line.split('\n').filter(l => /^\s*([-*•]|\d{1,4}[.)])\s+\S/.test(l)).length;
       const got = await p.locator(`${sel(c)} .dec-body > .line`).evaluate(line => {
         // A run-on paragraph's rows (a lead and its points) are its sentences, not list items Claude wrote (flow card-words).
-        // What I heard from you: its count chips aren't Claude's words, and each row stands for a list item whose topic was
+        // What I heard from you: its counts (chips, or switches) aren't Claude's words, and each row stands for a list item whose topic was
         // bold, followed by its words as written (bold inside them included).
         // Nor are the marks on words Claude is unsure of, and their why (flow z-unsure).
-        const el = line.cloneNode(true); el.querySelectorAll('.h-sum, .unsure-why').forEach(x => x.remove()); el.querySelectorAll('.unsure').forEach(x => x.replaceWith(...x.childNodes));
+        const el = line.cloneNode(true); el.querySelectorAll('.h-sum, .only, .unsure-why').forEach(x => x.remove()); el.querySelectorAll('.unsure').forEach(x => x.replaceWith(...x.childNodes));
         el.querySelectorAll('ul.heard > li').forEach(li => { const t = li.querySelector('.h-t'), d = li.querySelector('.h-d'), n = document.createElement('li'); if (t) { const b = document.createElement('strong'); b.textContent = t.textContent; n.append(b); } if (d) n.append(' ', ...d.childNodes); li.replaceWith(n); });
         return ({ bold: [...el.querySelectorAll('strong')].map(b => b.textContent), items: el.querySelectorAll('li:not(.w-pts > li)').length, tags: [...el.querySelectorAll('*')].map(x => x.tagName.toLowerCase()).filter(t => !['p', 'br', 'strong', 'em', 'code', 'a', 'ul', 'ol', 'li', 'blockquote'].includes(t)) }); }).catch(() => null);
       const stem = b => b.replace(/[.:]$/, '');
@@ -4614,6 +4614,39 @@ async function check() {
       const still = await turn(d, rollRec({ week: 77, usd: 16 }, 9000));
       expect(!Object.keys(still).length && (await left(d)).join() === '0,0' && (await texts(d)).week === '77%', at('with Reduce Motion a change shows at once (' + JSON.stringify([Object.keys(still), (await texts(d)).week]) + ')'));
     });
+  });
+  // What I heard from you (the owner, round 18: the list gets too long): its counts are switches, as Work's are. A press
+  // shows only that kind; a short list, or one of a single kind, keeps its plain chips.
+  await flow('z-heard-filter', 'all', FRESH_SEED, async (p, at, serve) => {
+    const rc = DATA.cards.find(c => c.mode === 'none' && /^- \[(done|kept|later|answer|ask)\]/m.test(c.line || '')); if (!rc) return skipped.add('card that says what became of each note');
+    const kinds = 'done done answer done later done answer done ask done'.split(' ');
+    const heard = ks => ({ ...DATA, cards: [{ ...rc, line: 'Your notes, point by point.\n\n' + ks.map((k, i) => `- [${k}] **Point ${i + 1}.** What came of it.`).join('\n') }, ...DATA.cards.filter(c => c !== rc)] });
+    let n = 0; const open = async ks => { serve(heard(ks)); await p.goto(base + '/?h=' + ++n); await p.waitForTimeout(700); };
+    const look = () => p.evaluate(() => { const b = document.querySelector('ul.heard').closest('.line'), vis = e => e.getClientRects().length > 0, t = e => (e?.textContent || '').replace(/\s+/g, ' ').trim(), sw = [...b.querySelectorAll('[data-act="heard"]')], a = document.activeElement;
+      return { sw: sw.map(x => t(x) + (x.getAttribute('aria-pressed') === 'true' ? ' on' : '')), marks: sw.map(x => x.querySelector('svg use')?.getAttribute('href')).join(), rowMarks: [...new Set([...b.querySelectorAll('ul.heard > li')].map(x => x.dataset.h + ' ' + x.querySelector('svg use')?.getAttribute('href')))], rows: [...b.querySelectorAll('ul.heard > li')].filter(vis).map(x => x.dataset.h).join(' '),
+        chips: [...b.querySelectorAll('.h-sum > li')].filter(vis).map(t).join(' / '), says: [...b.querySelectorAll('.only-say')].filter(vis).map(t).join(), group: b.querySelector('[role="group"]')?.getAttribute('aria-label') || '', focus: a?.dataset?.k || a?.dataset?.act || a?.tagName, y: sw[0] ? Math.round(sw[0].getBoundingClientRect().top) : 0 }; });
+    const tap = async k => { const b = p.locator(`#view-review [data-act="heard"][data-k="${k}"]`); if (!await b.count()) return problems.push(at('no switch for ' + k)); await b.click(); await p.waitForTimeout(150); }, said = () => p.locator('#say').textContent();
+    await open(kinds); const g0 = await look();
+    expect(g0.sw.join(' / ') === 'Done 6 / Later 1 / Answered 2 / Asking you 1' && !g0.chips && g0.group === 'Show only' && g0.rows === kinds.join(' ') && !g0.says, at('What I heard from you has a switch for each kind, in the words of its rows, with its count, none on (' + JSON.stringify(g0) + ')'));
+    expect(['done', 'later', 'answer', 'ask'].every((k, i) => g0.rowMarks.includes(k + ' ' + g0.marks.split(',')[i])), at('each switch wears the mark of its rows (' + JSON.stringify([g0.marks, g0.rowMarks]) + ')'));
+    if (!g0.sw.length) return;
+    await tap('answer'); const g1 = await look(), s1 = await said();
+    expect(g1.rows === 'answer answer' && g1.sw[2] === 'Answered 2 on' && g1.says.startsWith('Showing 2 of 10 notes') && s1 === 'Showing 2 of 10 notes' && g1.focus === 'answer' && g1.y === g0.y, at('one pressed shows only its notes, says how many, keeps the focus and doesn’t move the switches (' + JSON.stringify([g1, s1, g0.y]) + ')'));
+    await p.screenshot({ path: join(out, 'z-heard-filter-one.png') });
+    await tap('ask'); const g2 = await look();
+    expect(g2.rows === 'answer answer ask' && (await said()) === 'Showing 3 of 10 notes', at('more than one can be on, the notes in their own order (' + JSON.stringify(g2) + ')'));
+    await tap('ask'); await tap('answer'); const g3 = await look();
+    expect(g3.rows === kinds.join(' ') && !g3.says && (await said()) === 'Showing all 10 notes', at('none on shows every note, as before (' + JSON.stringify([g3, await said()]) + ')'));
+    await tap('later'); await p.click('#view-review [data-act="heard-all"]'); await p.waitForTimeout(150); const g4 = await look();
+    expect(g4.rows === kinds.join(' ') && !g4.sw.some(x => / on$/.test(x)) && g4.focus === 'done' && !g4.says, at('Show all brings every note back, and the focus goes to the first switch (' + JSON.stringify(g4) + ')'));
+    // By keyboard, on a narrow phone: every switch in sight, a thumb tall, nothing sideways; gone on the next visit.
+    await p.setViewportSize({ width: 320, height: 700 }); await p.waitForTimeout(200); const last = p.locator('#view-review [data-act="heard"]').last(); await last.focus(); await p.keyboard.press('Space'); await p.waitForTimeout(200);
+    const fit = await p.evaluate(() => [...document.querySelectorAll('[data-act="heard"]')].map(b => { const r = b.getBoundingClientRect(); return [Math.round(r.height), r.left >= 0 && r.right <= innerWidth]; })), g5 = await look();
+    expect(!(await sideways(p)) && fit.every(([h, inside]) => h >= 44 && inside) && g5.sw[3] === 'Asking you 1 on' && g5.rows === 'ask' && g5.focus === 'ask', at('at 320 px every switch is in sight and 44 px tall, and Space presses it (' + JSON.stringify([fit, g5]) + ')'));
+    await p.screenshot({ path: join(out, 'z-heard-filter-320.png') }); await p.setViewportSize({ width: 390, height: 844 });
+    await p.reload(); await p.waitForTimeout(700); expect(!(await look()).sw.some(x => / on$/.test(x)), at('it isn’t kept past the visit'));
+    await open(kinds.slice(0, 5)); const few = await look(); await open(Array(8).fill('done')); const one = await look();
+    expect(!few.sw.length && few.chips === '3 done / 1 for later / 1 answered' && !one.sw.length && one.chips === '8 done', at('five notes, or all of one kind, keep plain counts: there is nothing to filter (' + JSON.stringify([few, one]) + ')'));
   });
   // Work's tasks by state: switches above the list, never kept, and nothing pressed ends in an empty page.
   await flow('z-filter', 'all', FRESH_SEED, async (p, at, serve) => {
@@ -12903,6 +12936,7 @@ async function check() {
           return { ink: colour('var(--ink)'), raw: /\[(done|kept|later|answer|ask)\]/.test(b.textContent),
             chips: [...b.querySelectorAll('.h-sum > li')].filter(vis).map(li => { const cs = getComputedStyle(li); return { t: li.textContent.trim(), tn: li.dataset.tone, bg: cs.backgroundColor, tint: colour(cs.getPropertyValue('--tone-tint')), col: cs.color, tone: colour(cs.getPropertyValue('--tone')),
               look: ['height', 'borderRadius', 'paddingLeft', 'paddingRight', 'fontSize', 'fontWeight', 'lineHeight', 'backgroundColor', 'color'].map(k => cs[k]).join(' ') }; }),
+            sw: [...b.querySelectorAll('[data-act="heard"]')].filter(vis).map(x => { const g = x.querySelector(':scope > svg'); return { k: x.dataset.k, word: x.querySelector('span').textContent.trim(), n: +x.querySelector('.n').textContent, mark: g ? getComputedStyle(g).color : '' }; }),
             buttons: b.querySelectorAll('ul.heard button, [data-act="heard-fix"]').length,
             rows: [...b.querySelectorAll('ul.heard > li')].map(li => { const cs = getComputedStyle(li), g = li.querySelector(':scope > svg'), t = li.querySelector('.h-t'), s = li.querySelector('.h-s'), d = li.querySelector('.h-d'), btn = li.querySelector('button[data-act="heard-fix"]');
               return { h: li.dataset.h, icon: !!g && vis(g), ic: g ? getComputedStyle(g).color : '', mark: colour(cs.getPropertyValue('--tone-mark')), tone: colour(cs.getPropertyValue('--tone')),
@@ -12920,9 +12954,13 @@ async function check() {
           at('each note: an icon and a word in the colour of what became of it, a bold topic in the ink, its words, each starting with a capital, and no rule between rows (' + JSON.stringify(rs.slice(0, 2)) + ')'));
         const toneOf = k => (rs.find(x => x.h === k) || {}).tone;
         expect(!kinds.includes('done') || !kinds.includes('kept') || toneOf('done') !== toneOf('kept'), at('done and kept are told apart by colour'));
-        expect(r.chips.length === kinds.length && r.chips.every(c => /^\d+ \S/.test(c.t) && c.bg === c.tint && c.col === c.tone) && r.chips.reduce((n, c) => n + parseInt(c.t), 0) === want.length,
+        // Six rows or more, of more than one kind: the counts are switches (flow z-heard-filter), in the words and marks of
+        // their rows; a shorter list has a chip for each.
+        if (want.length > 5 && kinds.length > 1) expect(!r.chips.length && r.sw.length === kinds.length && r.sw.every(x => { const row = rs.find(y => y.h === x.k); return row && row.word === x.word && row.mark === x.mark && x.n === want.filter(k => k === x.k).length; }),
+          at('above a long list, a switch for each kind with its count, in the word and the colour of its rows (' + JSON.stringify([r.sw, r.chips.length]) + ')'));
+        else expect(!r.sw.length && r.chips.length === kinds.length && r.chips.every(c => /^\d+ \S/.test(c.t) && c.bg === c.tint && c.col === c.tone) && r.chips.reduce((n, c) => n + parseInt(c.t), 0) === want.length,
           at('above the rows, a chip for each kind with its count, on its colour’s tint (' + r.chips.map(c => c.t).join(', ') + '; ' + JSON.stringify(r.chips.find(c => c.bg !== c.tint || c.col !== c.tone) || '') + ')'));
-        const unlike = rs.filter(x => { const c = r.chips.find(c => c.tn === x.tn); return !c || c.look !== x.look; });
+        const unlike = !r.chips.length ? [] : rs.filter(x => { const c = r.chips.find(c => c.tn === x.tn); return !c || c.look !== x.look; });
         expect(!unlike.length, at('each row’s word is a chip that looks exactly like the count chip of its kind above (' + JSON.stringify(unlike.slice(0, 1).map(x => [x.h, x.look, (r.chips.find(c => c.tn === x.tn) || {}).look])) + ')'));
         expect(rs.every(x => x.ts === 14 && x.ds === 13 && x.under), at('the rows are compact: a 14 px topic, 13 px words running under the chip to the row’s end (' + JSON.stringify(rs.map(x => [x.ts, x.ds, x.under])) + ')'));
         expect(!r.buttons && rs.every(x => !x.btn), at('no row carries a button of its own: the card’s note is where to correct what Claude heard (' + r.buttons + ')'));

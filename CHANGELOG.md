@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.0 (24 Dec 2026)
+
+- **What I heard from you can be filtered**: in a long list the counts are switches. Tap Done, Later, Answered or Asking you to see only those, more than one if you like, and Show all to have everything back.
+
 ## 0.14.0 (24 Dec 2026)
 
 - **When each task ran**: a round's Limits and waiting shows, under where its time went, a lane for each task: when it was worked on, when only its checks ran, and when the round waited on you. One sentence says what ran side by side and which task had the longest stretch alone. A tap on a lane goes to its task. It draws recorded times only, and says so when a task has none.
