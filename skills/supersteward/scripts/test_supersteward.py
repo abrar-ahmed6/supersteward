@@ -4325,6 +4325,21 @@ class SentenceCase(Folder):
         self.assertEqual(p.errors, [])
         self.assertEqual(len([w for w in p.warnings if 'sentence case' in w]), 2, p.warnings)
 
+    def test_y19w_a_stuck_task_that_asks_for_something_needs_a_card(self):
+        def warned(note, cards=(), status='stuck'):
+            p = H.Problems()
+            H.lint_work({'items': [{'id': 'w1', 'title': 'Fix the sync bug', 'status': status, 'note': note}]}, p, cards)
+            self.assertEqual(p.errors, [])
+            return [w for w in p.warnings if 'asks you for something' in w]
+        for note in ('Can you send me a log from a phone?', 'I need a log from a phone.', 'Send me the log from Settings.',
+                     'It needs your password.'):
+            self.assertEqual(len(warned(note)), 1, note)
+            self.assertEqual(warned(note, [{'id': 'c', 'work': 'w1', 'mode': 'one'}]), [], note)
+            self.assertEqual(len(warned(note, [{'id': 'c', 'work': 'w1', 'mode': 'none'}])), 1, note)
+            self.assertEqual(warned(note, status='working'), [], note)
+        for note in ('The build fails on `a ? b : c`.', 'See https://example.com/x?y=1 for the fault.', 'The server is down.', ''):
+            self.assertEqual(warned(note), [], note)
+
     def test_u2_answered_and_sync_never_stop_on_case(self):
         cards = [self.card(title='which header?', choices=[{'id': 'x', 'label': 'ship it'}, {'id': 'y', 'label': 'wait'}])]
         self.write_round(cards)

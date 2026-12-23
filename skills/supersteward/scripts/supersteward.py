@@ -573,11 +573,21 @@ def lint_round(cfg, rnd, p):
             lint_case(f'{where}: the label of code link "{e["path"]}"', e.get('label'), p)
 
 
-def lint_work(work, p):
+# A stuck task's note that asks the reviewer for something, its code and links aside.
+ASKS = re.compile(r'\?|\b(?:need|needs|needed)\b|\bsend (?:me|us)\b', re.I)
+
+
+def lint_work(work, p, cards=()):
     """Work titles and code labels in sentence case too, as warnings: work.json changes while Claude works, and a
-    title's case should not stop the review page being built."""
+    title's case should not stop the review page being built. Also a warning: a stuck task that asks the reviewer for
+    something with no card to answer it on."""
+    asked = {c.get('work') for c in cards if c.get('mode') != 'none'}
     for x in work.get('items') or []:
         if isinstance(x, dict):
+            note = re.sub(r'`[^`]*`|https?://\S+', ' ', str(x.get('note') or ''))
+            if x.get('status') == 'stuck' and x.get('id') not in asked and ASKS.search(note):
+                p.warn(f'work.json: "{x.get("id")}" is stuck and its note asks you for something, but no card of this round '
+                       f'belongs to it: add one with "work": "{x.get("id")}" so it can be answered')
             lint_case(f'work.json: "{x.get("id")}": the title', x.get('title'), p, warn=True)
             for e in x['code'] if isinstance(x.get('code'), list) else []:
                 if isinstance(e, dict):
@@ -2407,7 +2417,7 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
     lint_round(cfg, rnd, p)
     costs = load_costs(d, p)
     work = load_work(d, p)
-    lint_work(work, p)
+    lint_work(work, p, rnd['cards'])
     known = {x.get('id'): x for x in work.get('items') or [] if isinstance(x, dict)}
     for c in rnd['cards']:
         if c.get('work') and c['work'] not in known:

@@ -903,17 +903,15 @@ details.more{margin:8px 0 0}
    and where the work lives; chips only for what needs a look; Claude's words; Details ---------- */
 /* Work is one list: what isn't finished, then the rounds with what each did and cost, then what no round tells. */
 .pane + .pane{margin-top:40px}
-/* The tasks by state (0.11): a switch each, on one row that scrolls by itself where it doesn't fit; what is pressed is
-   ringed like any other choice. The 4 px of padding keep a focus ring whole. */
+/* The tasks by state (0.11): a switch each, on a second row where they don't fit; what is pressed is ringed like any
+   other choice. */
 .only{margin:0 0 24px}
-.only-r{display:flex;gap:8px;margin:-4px;padding:4px;overflow-x:auto;overscroll-behavior-x:contain;scroll-padding-inline:16px;scrollbar-width:none}
-.only-r::-webkit-scrollbar{display:none}
+.only-r{display:flex;flex-wrap:wrap;gap:8px}
 .only-r .btn{flex:none;gap:6px;padding:0 10px 0 8px;background:var(--face);box-shadow:var(--lift)}
 .only-r .n{color:var(--ink-3);font-variant-numeric:tabular-nums}
 @media (hover:hover){.only-r .btn:hover{background:var(--face-2);box-shadow:var(--lift-2)}}
 .only-r .btn[aria-pressed=true]{background:linear-gradient(var(--sel-tint),var(--sel-tint)) var(--page);box-shadow:inset 0 0 0 1px var(--sel);color:var(--accent-ink)}
 .only-r .btn[aria-pressed=true] .n{color:inherit}
-@media (max-width:767px){.only-r{margin:-4px -16px;padding:4px 16px}}
 .only-say{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
 .only-say .btn{padding:0 8px}
 /* A task on its way to another group (page.js, moveWork): over the others, its new state on a label at its corner; one
@@ -968,13 +966,13 @@ details.more{margin:8px 0 0}
 .rt .chev{justify-self:center;width:14px;height:20px;color:var(--ink-3)}
 .w-cost{display:grid;grid-template-columns:auto minmax(64px,auto);column-gap:8px;align-items:center;align-self:start;color:var(--ink);font-size:14px;line-height:20px;font-weight:600;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .w-cost > .v:only-child{grid-column:1/-1}
-.w-cost[data-none]{color:var(--ink-3);font-size:12px;font-weight:400}
-.w-cost .v > span[aria-hidden]{margin-right:1px;color:var(--ink-3);font-weight:400}
-.tshare{display:grid;grid-template-columns:16px 28px;column-gap:6px;align-items:center;color:var(--ink-2);font-size:12px;line-height:20px;font-weight:500}
+.w-cost[data-none]{color:var(--ink-3);font-size:13px;font-weight:400}
+.w-cost .ab{color:var(--ink-3);font-weight:400}
+.tshare{display:grid;grid-template-columns:16px 32px;column-gap:6px;align-items:center;color:var(--ink-2);font-size:13px;line-height:20px;font-weight:500}
 .pie{fill:none;transform:rotate(-90deg);--wc:light-dark(#56679a,#9dabd6)}
 .pie circle:first-child{fill:color-mix(in srgb,var(--wc) 28%,transparent)}
 .pie .on{stroke:var(--wc);stroke-width:8}
-.w-sub{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;color:var(--ink-3);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums}
+.w-sub{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;color:var(--ink-3);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
 .w-sub > *{white-space:nowrap}
 .w-took{display:inline-flex;align-items:center;gap:4px}
 .w-took .i{width:13px;height:13px}
@@ -982,7 +980,7 @@ details.more{margin:8px 0 0}
    What went past the plan is amber, never red: a plan is a guess, not a promise. */
 .w-pl{display:block;color:var(--ink-3);font-size:13px;line-height:18px;font-weight:400;font-variant-numeric:tabular-nums}
 /* In a row it is one line with the rest: its words, then its bar, short. */
-.w-fold-x > .w-pl{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;font-size:12px}
+.w-fold-x > .w-pl{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;font-size:13px}
 .w-fold-x > .w-pl .wl > .i{width:13px}
 .w-fold-x > .w-pl > .pl{width:72px;margin:0}
 .w-pl .wl{display:flex;align-items:flex-start;gap:4px}
@@ -1047,7 +1045,9 @@ details.steps{margin:4px 0 0}
 .btn.to > span{min-width:0;overflow-wrap:anywhere}
 .btn.to b{font-weight:600}
 @media (pointer:coarse){.btn.to{min-height:44px;padding-block:13px}}
-.w-asks{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}
+.w-asks,.w-pick{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}
+.w-pick{width:100%;margin:0}
+.w-pick > .w-lbl{width:100%;margin-bottom:-2px}
 .dec-body > .to-work{margin:12px 0 0}
 /* A card's task, looked at in place: a button beside its link, and the panel in the card or, under a resting mouse, over
    the page (below Send, which it never covers). Its words hang from one edge, the title's. */
@@ -1099,13 +1099,6 @@ details.steps{margin:4px 0 0}
 .left-more{position:relative;display:inline;margin:0;padding:0;border:0;border-radius:var(--r-bar);background:none;color:var(--accent-ink);font:inherit;text-decoration:underline 1px color-mix(in srgb,currentColor 40%,transparent);text-underline-offset:3px;white-space:nowrap;cursor:pointer}
 @media (pointer:coarse){.left-more::after{content:"";position:absolute;inset:-14px -6px}}
 .ck-more{border-radius:var(--r-chip);scroll-margin-block:96px}
-/* Where it stands (the owner's band, round 7): its icon and label on one solid strip in its status's text colour, the
-   icon and words in the page's colour (4.5:1 or more, Light and Dark); its words under it in the ink at 500, from the
-   band's edge. */
-.w-row.w-note{display:block}
-.w-note > .band{display:flex;width:fit-content;max-width:100%;align-items:center;gap:6px;height:24px;margin:0;padding:0 8px 0 6px;border-radius:var(--r-chip);background:var(--tone);color:var(--page);font-size:13px;line-height:18px;font-weight:600}
-.w-note > .band > .i{width:14px;height:14px}
-.w-note > .md{margin-top:8px;font-weight:500}
 /* Lists in Work's words, Claude's own and the page's, put their words on one edge, 20 px in. A run-on Summary or Where
    it stands, made easy to scan (the owner, round 9: "big blocks of mashed up text"): its first sentence leads, each one
    after it a row of its own under a small dot (steps numbered in the line, a numbered list), 4 px apart, the whole
@@ -1121,7 +1114,6 @@ details.steps{margin:4px 0 0}
 .md > .w-pts > li + li{margin-top:4px}
 .w-sum .md > .w-pts{color:var(--ink-2)}
 .dec .line > .w-pts{color:var(--ink-2)}
-.w-note > .md > ul.w-pts > li::before{background:var(--tone-mark)}
 /* Next (the owner, round 7: lifted, polished, not as white as the card): a tile on a faint cool tint, lit along its top,
    with a shadow all round its edge from the research's raised token (a 1 px perimeter and a 1 px contact shadow) and a
    soft one under it. */
@@ -1153,9 +1145,9 @@ details.steps{margin:4px 0 0}
 .w-fold:hover{background:var(--fill)}
 .w-fold > .g{height:20px}
 .w-fold-l{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:2px 12px;min-width:0}
-.w-fold-m{color:var(--ink-3);font-size:12px;line-height:18px;overflow-wrap:anywhere}
+.w-fold-m{color:var(--ink-3);font-size:13px;line-height:18px;overflow-wrap:anywhere}
 .w-fold-x{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-height:20px}
-.w-fold-x .chip{height:20px;padding:0 6px;font-size:12px;line-height:16px}
+.w-fold-x .chip{height:20px;padding:0 6px;font-size:13px;line-height:16px}
 .w-fold-x .chip > svg{width:13px;height:13px}
 .w-fold-x .chip > .i.tri{width:9px;height:9px}
 .w-fold-t{flex:1;display:flex;align-items:baseline;min-width:0}
@@ -1198,6 +1190,7 @@ details.steps{margin:4px 0 0}
   .ln.sha .btn{margin:0}
   .facts .tm::after{inset:-12px -4px}
   .facts a{position:relative}.facts a::after{content:"";position:absolute;inset:-12px -4px}
+  .facts .v > :is(a,.tm)::after{inset:0 -4px}
 }
 @media (pointer:coarse) and (min-width:561px){.facts > li:has(> .v > :first-child:is(.ln:has(> :is(a,button)),a,.tm)) > .k,.ck > li:has(.tm) > .ck-k{height:44px}}
 .facts a{display:inline-flex;align-items:center;gap:4px;color:inherit}
@@ -1300,7 +1293,8 @@ details.steps{margin:4px 0 0}
 @media (min-height:481px){.rdo[open] > summary{position:sticky;top:calc(env(safe-area-inset-top,0px) + var(--nav-h));z-index:3}
 .rdo[open] > summary::before{content:"";position:absolute;z-index:-1;inset:-1px -1px 50%;background:var(--page)}
 .rdo[open] > summary::after{content:"";position:absolute;z-index:-1;inset:0;border-radius:inherit;background:var(--face);box-shadow:0 0 0 1px var(--ring)}}
-.rd-b :is(.w,.part,button,a,summary){scroll-margin-top:56px}
+/* What is jumped to lands under the tabs and the round's heading, however tall its name makes it (page.js, --rd-h). */
+.rd-b :is(.w,.part,button,a,summary){scroll-margin-top:calc(var(--rd-h,64px) - 8px)}
 .rd-b{--in:12px;padding:16px var(--in) 4px}
 .rd-b > .btn.end{width:calc(100% + 2*(var(--in) - 4px));margin-inline:calc(4px - var(--in))}
 .rd-b > .tiles:first-child{margin-top:0}
@@ -1323,6 +1317,9 @@ details.steps{margin:4px 0 0}
 .mv .i{flex:none}
 .mv[data-d=less] .i{transform:rotate(180deg)}
 .mv-b{font-variant-numeric:tabular-nums}
+.each{display:inline-flex;align-items:flex-start;gap:4px;color:var(--tone);font-weight:600}
+.tc-s .each > .i{flex:none;margin-top:3px}
+.each[data-d=less] > .i{transform:rotate(180deg)}
 .cost h3{margin:0;font-size:15px;line-height:22px;font-weight:600}
 .cost .sub-l{margin:0;color:var(--ink-2);font-size:13px;line-height:18px;text-wrap:pretty}
 .cost .gaps{margin-block:8px 0;color:var(--ink-3);font-size:13px;line-height:18px;text-wrap:pretty}
@@ -1346,7 +1343,8 @@ details.steps{margin:4px 0 0}
 .col{display:block;width:100%;max-width:32px;border-radius:var(--r-bar) var(--r-bar) 0 0;background:color-mix(in srgb,var(--wc) 34%,var(--page))}
 .bc.now .col{background:linear-gradient(color-mix(in srgb,var(--wc) 78%,#fff),var(--wc))}
 .col.past{-webkit-mask:linear-gradient(transparent,#000 70%);mask:linear-gradient(transparent,#000 70%)}
-.bc > b{position:absolute;top:-4px;left:50%;z-index:1;transform:translateX(-50%);color:var(--ink-2);font-size:13px;line-height:18px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
+.cols:has(.col.past){padding-top:22px}
+.bc > b{position:absolute;bottom:calc(100% + 2px);left:50%;z-index:1;transform:translateX(-50%);color:var(--ink-2);font-size:13px;line-height:18px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
 .ns{display:flex;gap:6px;margin-top:4px;color:var(--ink-3);font-size:13px;line-height:18px;text-align:center;font-variant-numeric:tabular-nums}
 .ns > span{flex:1 1 0}
 .ns .now{color:var(--ink);font-weight:600}
@@ -1491,6 +1489,12 @@ details.steps{margin:4px 0 0}
 .stats{margin:0;padding:0;list-style:none}
 .stat{display:grid;grid-template-columns:24px minmax(0,1fr) auto;column-gap:var(--gap);align-items:start;padding:10px 0;border-top:1px solid var(--line-soft)}
 .stat:first-child{border-top:0}
+.stat-tech{border-top:1px solid var(--line-soft)}
+.tech > summary{display:flex;align-items:center;gap:8px;min-height:44px;color:var(--ink-2);font-size:13px;line-height:18px;font-weight:600;cursor:pointer;list-style:none}
+.tech > summary::-webkit-details-marker{display:none}
+.tech > summary > .i:first-child{width:16px;height:16px;margin:0 4px;color:var(--ink-3)}
+.tech > summary > .chev{width:12px;height:12px;margin-left:auto;color:var(--ink-3);transform:rotate(90deg);transition:transform .2s var(--ease)}
+.tech[open] > summary > .chev{transform:rotate(-90deg)}
 .ring{margin-right:6px;vertical-align:-3px;transform:rotate(-90deg);fill:none;stroke:var(--fill-3);stroke-width:3}
 .ring .on{stroke:var(--wc)}
 /* The week's limit: one bar the width of the row, what was used before in a paler ink than what this round added, and a
@@ -1530,6 +1534,9 @@ details.steps{margin:4px 0 0}
 .tw-k .v{color:var(--ink);font-weight:600;text-align:right;white-space:nowrap}
 .tw-k .s{text-align:right;white-space:nowrap}
 .tw-k .cmp{grid-column:2/-1;margin-top:2px}
+.tw-k > .tw-p > .n{grid-column:1/3;color:var(--ink);font-weight:600}
+.tw-k > li:is([data-t=working],[data-t=checking],[data-t=none]){padding-left:20px}
+.tw-k > li[data-t=waiting]{margin-top:4px}
 /* Pointed at or tapped, a part brings its line forward, and a line its part. */
 .tw:has([data-t=working]:hover) .tw-b > :not([data-t=working]),.tw:has([data-t=checking]:hover) .tw-b > :not([data-t=checking]),.tw:has([data-t=waiting]:hover) .tw-b > :not([data-t=waiting]),.tw:has([data-t=none]:hover) .tw-b > :not([data-t=none]){opacity:.35}
 .tw:has([data-t=working]:hover) .tw-k > [data-t=working],.tw:has([data-t=checking]:hover) .tw-k > [data-t=checking],.tw:has([data-t=waiting]:hover) .tw-k > [data-t=waiting],.tw:has([data-t=none]:hover) .tw-k > [data-t=none]{background:var(--fill-2)}
@@ -1740,7 +1747,7 @@ svg.marks .halo{stroke:#fff;stroke-width:6px;opacity:.85}
   .sendbar .inner,.whatgoes,.toast,.skip,.peek{border:1px solid CanvasText}
   .peek-float > .pk-foot::before{display:none}
   .nav[data-stuck]::before{border-bottom:1px solid CanvasText}
-  .md > ul.w-pts > li::before,.w-note > .md > ul.w-pts > li::before{forced-color-adjust:none;background:CanvasText}
+  .md > ul.w-pts > li::before{forced-color-adjust:none;background:CanvasText}
   .btn[aria-checked=true],.btn.opt[aria-checked=true],.btn.opt[aria-pressed=true],.only-r .btn[aria-pressed=true]{forced-color-adjust:none;background:Highlight;color:HighlightText;border-color:Highlight;box-shadow:none}
   .btn[aria-checked=true] *,.btn.opt[aria-pressed=true] *,.only-r .btn[aria-pressed=true] *{forced-color-adjust:none;color:HighlightText}
   .opt[aria-checked=true] > .key,.tile[data-picked] .cap .key{forced-color-adjust:none;background:HighlightText;color:Highlight}
