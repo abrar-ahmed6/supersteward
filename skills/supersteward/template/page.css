@@ -1227,11 +1227,13 @@ details.steps{margin:4px 0 0}
 .rd-n{display:block;color:var(--ink);font-size:15px;line-height:22px;font-weight:600;overflow-wrap:anywhere}
 .rd-t{min-width:0}
 .rd-t small{display:block;color:var(--ink-3);font-size:13px;line-height:18px}
-.rd-c{display:grid;grid-template-columns:16px minmax(0,1fr);column-gap:8px;align-items:center;min-width:0;color:var(--ink);line-height:24px;white-space:nowrap}
+/* The cell's own size is its figure's: two sizes on one line make it taller in some fonts, and the icon leaves its middle. */
+.rd-c{display:grid;grid-template-columns:16px minmax(0,1fr);column-gap:8px;align-items:center;min-width:0;color:var(--ink);font-size:18px;line-height:24px;white-space:nowrap}
+.rd-c:has([data-none]){font-size:13px}
 .rd-c > .i{width:16px;height:16px;color:var(--ink-3)}
-.rd-c .v{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}
+.rd-c .v{font-weight:600;font-variant-numeric:tabular-nums}
 .rd-c .u{color:var(--ink-3);font-size:13px;line-height:0}
-.rd-c .v[data-none]{color:var(--ink-3);font-size:13px;line-height:0;font-weight:400}
+.rd-c .v[data-none]{color:var(--ink-3);font-weight:400}
 @media (hover:hover){.rdo > summary:hover{background:var(--face-2);box-shadow:var(--lift-2)}}
 .tot b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 /* While a round is read its heading stays under the tabs, on one line, so closing it is one tap from anywhere in it. */
@@ -1481,9 +1483,8 @@ details.steps{margin:4px 0 0}
   .rdo > summary{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) minmax(0,1fr);gap:4px 8px}
   .rd-t{grid-column:1/4;grid-row:1;display:flex;flex-wrap:wrap;align-items:baseline;column-gap:8px;padding-right:32px}
   .rdo > summary > .chev{grid-column:3;grid-row:1;justify-self:end;margin-right:-4px}
-  .rd-c{grid-row:2;column-gap:6px}
+  .rd-c{grid-row:2;column-gap:6px;font-size:16px}
   .rdo[open] > summary > .rd-c{display:none}
-  .rd-c .v:not([data-none]){font-size:16px}
   .w-fold-t{display:block}
   .tiles{grid-auto-flow:row;grid-auto-columns:auto}
   .tile-c{display:grid;grid-template-columns:minmax(0,1fr) 152px;column-gap:16px;padding:12px 16px}

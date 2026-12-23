@@ -3697,6 +3697,14 @@ async function check() {
     // A new round comes: it opens, and the one before it closes, unless it is on the screen being read.
     await show(p, rounds.slice(0, 4)); l = await list(); expect(l.top === 'r4,r3,r2,r1' && !l.fold, at('one round more than the three is listed, not folded by itself (' + JSON.stringify(l) + ')'));
     await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(100);
+    // The icon's place must not hang on the font: Linux and Windows draw the page in other ones than this computer.
+    for (const w of [390, 1280]) {
+      await p.setViewportSize({ width: w, height: 844 }); await show(p, rounds);
+      const off = await p.evaluate(fonts => { document.querySelectorAll('.rds-old, .rdo').forEach(d => { d.open = d.matches('.rds-old'); }); const st = document.head.appendChild(document.createElement('style')), bad = []; let n = 0;
+        for (const f of fonts) { st.textContent = '.rdo *{font-family:"' + f + '"!important}'; for (const c of document.querySelectorAll('.rd-c')) { const v = c.querySelector('.v'), r = document.createRange(); r.selectNodeContents(v.querySelector('[aria-hidden]') || v); const t = r.getBoundingClientRect(), i = c.querySelector('svg').getBoundingClientRect(), d = i.top + i.height / 2 - t.top - t.height / 2; n++; if (Math.abs(d) > 0.505) bad.push(f + ' ' + c.dataset.c + ' ' + d.toFixed(2)); } }
+        st.remove(); return { n, bad: [...new Set(bad)] }; }, ['Helvetica', 'Arial', 'Verdana', 'Times New Roman', 'Courier New']);
+      expect(off.n === 5 * 3 * N && !off.bad.length, at(w + ' px: in any font, a closed round’s icon stays on its figure’s middle, within 0.5 px (' + JSON.stringify(off) + ')'));
+    }
     // ---- a closed round ----
     for (const [w, h] of [[320, 700], [390, 844], [1280, 900]]) for (const cs of w === 320 ? ['light'] : ['light', 'dark']) {
       await p.setViewportSize({ width: w, height: h }); await p.emulateMedia({ colorScheme: cs }); await show(p, rounds);
