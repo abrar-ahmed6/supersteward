@@ -6090,6 +6090,42 @@ async function check() {
         await A.click(act(t2, 'edit-done')).catch(() => {}); await openCard(A, tc); await fillNote(A, tc, 'Said on the first'); await openCard(B, tc); if (!(await state(B, t2)).open) await B.click(act(t2, 'edit')); await B.fill(field(t2), MINE); await B.waitForTimeout(3000); await back(A); await back(B);
         const d3 = doc('answers', tc.key); expect(d3.note === 'Said on the first' && d3.versions[t2.id] === MINE && !d3.conflict, at('an edit on one device and a note on another join (' + JSON.stringify([d3.note, d3.versions, d3.conflict]) + ')'));
       }, data);
+      const again = async P => { await P.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' }); document.dispatchEvent(new Event('visibilitychange')); }); await P.waitForTimeout(1800); };
+      const answer = d => JSON.stringify(d && [d.picks, d.verdict || '', d.versions || null]), is = (d, picks, verdict, words) => answer(d) === JSON.stringify([picks, verdict, words ? { [t2.id]: words } : null]);
+      // The same where that wording is nobody's pick: still two versions, both kept and shown, and nothing is picked for them.
+      const apart = (nm, at1) => async ({ open, doc, at }) => {
+        const A = await open(), B = await open(), W1 = 'Words from the laptop', W2 = 'Words from the phone'; await openCard(A, tc); await openCard(B, tc);
+        const see = async P => { await P.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' }); document.dispatchEvent(new Event('visibilitychange')); }); await P.waitForTimeout(1600); };
+        const edit = async (P, w) => { await openCard(P, tc); await P.click(act(t2, 'edit')); await P.fill(field(t2), w); };
+        if (at1) { await edit(A, W1); await edit(B, W2); await A.waitForTimeout(3500); }
+        else { await B.click(act(t2, 'edit')); await edit(A, W1); await A.click(act(t2, 'edit-done')); await A.click(act(t2, 'pick')); await B.evaluate(() => { window.__failWrites = true; }); await B.fill(field(t2), W2); await A.waitForTimeout(1500); await B.evaluate(() => { window.__failWrites = false; }); await B.waitForTimeout(6000); }
+        await see(A); await see(B); const d = doc('answers', tc.key), all = JSON.stringify([d.versions, d.conflict]), box = async P => (await P.locator(`${sel(tc)} .conflict`).textContent().catch(() => '')).replace(/\s+/g, ' ');
+        const a = await box(A), b = await box(B);
+        expect(all.includes(W1) && all.includes(W2) && [a, b].every(x => x.includes(W1) && x.includes(W2)) && d.picks.join() === (at1 ? '' : t2.id), at('two versions of a wording, ' + nm + ': both are kept, both are shown on both devices, and nothing is picked for them (' + JSON.stringify([d.picks, all, a, b]) + ')'));
+        const other = d.versions[t2.id] === W1 ? W2 : W1, use = B.locator(`${sel(tc)} .conflict [data-act="conflict"][data-side="other"]`).first(); if (!(await use.count())) return;
+        await B.locator(sel(tc) + ' .conflict').screenshot({ path: join(out, 'z-edit-apart.png') });
+        await use.click(); await B.waitForTimeout(1600); const d2 = doc('answers', tc.key); await see(A);
+        expect(d2.versions[t2.id] === other && !d2.conflict && d2.picks.join() === d.picks.join() && (await box(A)) === '', at('the one chosen stays, on both devices, and the pick is as it was (' + JSON.stringify([d2.versions, d2.picks, d2.conflict]) + ')'));
+      };
+      if (data) await dbFlow('z-edit-apart', FRESH_SEED, apart('at once', true), data);
+      if (data) await dbFlow('z-edit-apart-later', FRESH_SEED, apart('one after the other, the first picked', false), data);
+      // Escape gives back the answer whole: one held because its card changed stays held. Words too long to be saved, and
+      // the last ones saved, come back with Bring it back, which never writes over words written since.
+      if (data) await dbFlow('z-edit-escape', FRESH_SEED, async ({ open, doc, serve, at }) => {
+        const P = await open(); await openCard(P, tc); await P.click(act(t2, 'pick')); await P.waitForTimeout(1500);
+        const later = JSON.parse(JSON.stringify(data)), lc = later.cards.find(k => k.key === tc.key); lc.options[0].text = 'Nothing so far.\nTap + to write your first one.'; lc.sig = 'later-1';
+        serve(later); await P.reload(); await P.waitForTimeout(1500); await openCard(P, tc); const held = () => P.evaluate(s => !document.querySelector(s + ' .changed').hidden, sel(tc)), h0 = await held(), d0 = doc('answers', tc.key);
+        await P.click(act(t2, 'edit')); await P.fill(field(t2), MINE); await P.waitForTimeout(1300); await P.keyboard.press('Escape'); await P.waitForTimeout(1500); const h1 = await held(), d1 = doc('answers', tc.key);
+        expect(h0 && h1 && d1.seen.sig === d0.seen.sig && is(d1, [t2.id], '') && await sendOff(P), at('an answer held because its card changed is still held after an edit taken back with Escape (' + JSON.stringify([h0, h1, d0.seen.sig, d1.seen.sig, await barText(P)]) + ')'));
+        const over = 'Long words. '.repeat(200), wd = async () => (await state(P, t2)).words, bring = () => P.locator('#toast.on .toast-act').click({ timeout: 2500 }).then(() => true, () => false);
+        await P.click(act(t2, 'edit')); await P.fill(field(t2), MINE); await P.waitForTimeout(1000); await P.fill(field(t2), over); await P.waitForTimeout(500); await P.keyboard.press('Escape'); await P.waitForTimeout(500);
+        const w1 = await wd(), got = await bring(); await P.waitForTimeout(1300); const inField = await P.inputValue(field(t2)).catch(() => null), d2 = doc('answers', tc.key);
+        expect(w1 === T2 && got && inField === over && d2.versions?.[t2.id] === MINE && /2,000 is the most/.test((await state(P, t2)).msg), at('words too long, left with Escape: Bring it back opens the field with every one of them, and the last ones saved stand (' + JSON.stringify([w1, got, inField && inField.length, d2.versions]) + ')'));
+        await P.fill(field(t2), 'First version'); await P.waitForTimeout(1000); await P.keyboard.press('Escape'); await P.waitForTimeout(400);
+        await P.click(act(t2, 'edit')); await P.fill(field(t2), 'Second version'); await P.waitForTimeout(900); const b1 = await bring(); await P.waitForTimeout(900);
+        const f1 = await P.inputValue(field(t2)).catch(() => '(closed)'), d3 = doc('answers', tc.key), s1 = b1 ? await P.locator('#say').textContent() : '';
+        expect(f1 === 'Second version' && d3.versions[t2.id] === 'Second version' && (!b1 || /^Not undone/.test(s1)), at('Bring it back never writes over words written since (' + JSON.stringify([b1, f1, d3.versions, s1]) + ')'));
+      }, data);
       // The keyboard alone, at 320 px, in Dark.
       if (data) await dbFlow('z-edit-keys', FRESH_SEED, async ({ open, doc, at }) => {
         const P = await open('', { width: 320, height: 700 }, { colorScheme: 'dark' }); await openCard(P, tc);
@@ -6107,8 +6143,6 @@ async function check() {
         await openCard(P, tc); await P.click(act(t2, 'edit')); await P.fill(field(t2), MINE); await P.evaluate(() => { window.__failDraft = true; }); await P.waitForTimeout(300); await P.reload(); await P.waitForTimeout(2600); await openCard(P, tc);
         expect((await state(P, t2)).words === MINE, at('typed just before the page closed, it is there on the next visit (' + JSON.stringify(await state(P, t2)) + ')'));
       }, data);
-      const again = async P => { await P.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' }); document.dispatchEvent(new Event('visibilitychange')); }); await P.waitForTimeout(1800); };
-      const answer = d => JSON.stringify(d && [d.picks, d.verdict || '', d.versions || null]), is = (d, picks, verdict, words) => answer(d) === JSON.stringify([picks, verdict, words ? { [t2.id]: words } : null]);
       // Sent with the field still open: from then on it is the answer that stands, and nothing done in the field withdraws it.
       if (data) await dbFlow('z-edit-sent', FRESH_SEED, async ({ open, doc, at }) => {
         const P = await open(); await openCard(P, tc); await typed(P, t2, MINE); await P.waitForTimeout(1200);
@@ -11757,7 +11791,7 @@ async function check() {
     await tell(1, 1); const y = await look();
     expect(y.top === '1 task on Work needs you.' && y.mark === '#g-needs' && y.bar === 'All ' + N + ' sent. 1 task on Work needs you.' && y.tab === '' && y.page === '(1) ' + title, at('with every answer sent, a task that waits on them is not called nothing (' + JSON.stringify(y) + ')'));
     await tell(2, 2); await openCard(P, c1); if (!c1.approval && c1.mode === 'one') { await P.click(`${sel(c1)} [data-act="verdict"][data-v="later"]`); await P.waitForTimeout(300); const v = await look(); expect(v.top === '1 answer left, for later, and 2 tasks on Work.' && v.page.startsWith('(3) '), at('beside answers that are left, it is said after them (' + JSON.stringify(v) + ')')); }
-  });
+  }, { ...DATA, progress: { ...DATA.progress, work: (DATA.progress?.work || []).filter(x => x.status !== 'stuck') } });      // a stuck task is y19r-tasks’
   // Needs changes with no reason is never called ready or saved: the folded row, What will be sent and the bar say the
   // reason is missing, and Send asks once, with a way to write it and a way to send all the same.
   const shipBase = DATA.cards.find(x => x.mode === 'one' && x.choices.length && !x.options.length), shipLike = shipBase && { ...shipBase, id: 'y19ok', key: DATA.round.id + '--y19ok', approval: true, title: 'The new list screen', line: 'Built and filmed.', choices: [{ id: 'approve', label: 'Approve' }, { id: 'changes', label: 'Needs changes' }], pick: '', why: '', work: '', sig: 'y19ok1' };
@@ -11900,6 +11934,61 @@ async function check() {
     expect(!e.open && e.words === 'My own words' && d2?.versions?.[o.id] === 'My own words' && e.picked === 'false', at('Escape gives back the words from before (' + JSON.stringify([e, d2?.versions]) + ')'));
     await P.click(`${t} [data-act="pick"]`); await P.waitForTimeout(1500); expect((await look()).picked === 'true' && doc('answers', c.key).picks.join() === o.id && /^1 answer ready/.test(await barText(P)), at('Pick makes their words the answer'));
   });
+  // The review of round 19 (y19r-): the header, the bar and the browser's tab say one thing, and Send never goes dead.
+  const headSays = P => P.evaluate(() => { const li = document.querySelector('.head .update [data-u="needs"]'); return { needs: li.innerText.replace(/\s+/g, ' ').replace(/^Needs you:? ?/, '').trim(), calm: !!li.querySelector('use[href="#i-check"]'), tab: (/^\((\d+)\)/.exec(document.title) || [])[1] || '', review: document.querySelector('#n-review').textContent }; });
+  const answerAll = async P => { for (const c of cards.filter(pickable)) { await openCard(P, c); await pickIn(P, c, firstOf(c)); await P.waitForTimeout(250); } await P.waitForTimeout(1300); };
+  await dbFlow('y19r-send', FRESH_SEED, async ({ open, db, at }) => {
+    const c = DATA.cards.find(x => x.approval) || shipLike; if (!c) return skipped.add('a verdict card with no reason'); const P = await open(), act = a => P.locator(`#baracts [data-act="${a}"]`);
+    await openCard(P, c); await pickIn(P, c, { id: 'changes' }); await P.waitForTimeout(1300); await P.click('#send'); await P.waitForTimeout(300);
+    await P.evaluate(() => { window.__failSendRec = true; }); await act('bar-anyway').click(); await P.waitForTimeout(1800); const b0 = await barText(P); await P.evaluate(() => { window.__failSendRec = false; });
+    await P.click('#send'); await P.waitForTimeout(500); const asks = await act('bar-anyway').isVisible(), b1 = await barText(P); if (asks) await act('bar-anyway').click(); await P.waitForTimeout(2000);
+    expect(!db || (asks && db().posts.length === 1), at('after a send that couldn’t start, Send asks about the reason again and then goes (' + JSON.stringify([b0, b1, asks, db().posts.length]) + ')'));
+  }, DATA.cards.some(x => x.approval) || !shipLike ? null : { ...DATA, cards: [...DATA.cards.slice(0, 1), shipLike, ...DATA.cards.slice(1)] });
+  await dbFlow('y19r-reason', FRESH_SEED, async ({ open, at }) => {
+    const c = DATA.cards.find(x => x.approval) || shipLike; if (!c) return skipped.add('a verdict card with no reason');
+    for (const vp of [{ width: 390, height: 844 }, { width: 320, height: 568 }, { width: 1280, height: 700 }]) {
+      const P = await open('', vp); if (vp.width === 390) { await openCard(P, c); await pickIn(P, c, { id: 'changes' }); await P.waitForTimeout(1200); } await P.evaluate(() => scrollTo(0, 99999)); await P.waitForTimeout(400);
+      await P.click('#send'); await P.waitForTimeout(300); await P.click('#baracts [data-act="bar-reason"]'); await P.waitForTimeout(1500);
+      const r = await P.evaluate(() => { const a = document.activeElement, q = a.getBoundingClientRect(), tabs = document.querySelector('.tabs')?.getBoundingClientRect(); return { tag: a.tagName, top: Math.round(q.top), bottom: Math.round(q.bottom), bar: Math.round(document.querySelector('#sendbar').getBoundingClientRect().top), under: tabs && tabs.top < 2 ? Math.round(tabs.bottom) : 0 }; });
+      expect(r.tag === 'TEXTAREA' && r.top >= r.under && r.bottom <= r.bar, at('Add a reason, at ' + vp.width + ' px, brings the field it opens into sight, above the bar (' + JSON.stringify(r) + ')'));
+      await P.screenshot({ path: join(out, 'y19r-reason-' + vp.width + '.png') });
+    }
+  }, DATA.cards.some(x => x.approval) || !shipLike ? null : { ...DATA, cards: [...DATA.cards.slice(0, 1), shipLike, ...DATA.cards.slice(1)] });
+  await dbFlow('y19r-narrow', FRESH_SEED, async ({ open, at }) => {
+    const c = cards.find(x => x.mode === 'one' && pickable(x));
+    for (const w of [320, 340, 360]) {
+      const P = await open('', null, { viewport: { width: w, height: 640 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }); await openCard(P, c); await pickIn(P, c, firstOf(c)); await P.waitForTimeout(1300);
+      const r = await P.evaluate(() => { const q = e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); }, a = q(document.querySelector('#what')), b = q(document.querySelector('#send')), m = q(document.querySelector('#barmsg')); const over = (x, y) => x[2] > y[0] && y[2] > x[0] && x[3] > y[1] && y[3] > x[1]; return { what: a, send: b, msg: m, over: over(a, b) || over(m, b), out: Math.max(a[2], b[2]) > innerWidth, tall: Math.round(document.querySelector('#sendbar').getBoundingClientRect().height) }; });
+      expect(!r.over && !r.out && r.tall <= 124, at('at ' + w + ' px What will be sent and Send stand clear of each other (' + JSON.stringify(r) + ')')); await P.locator('#sendbar').screenshot({ path: join(out, 'y19r-narrow-' + w + '.png') });
+    }
+  });
+  await dbFlow('y19r-told', FRESH_SEED, async ({ open, at }) => {
+    const P = await open('', { width: 1280, height: 900 }); await answerAll(P); const a = await headSays(P);
+    expect(a.needs === 'Your answers are ready to send.' && !a.calm, at('everything answered, the header says they are ready to send (' + JSON.stringify([a, await barText(P)]) + ')'));
+    const c = cards.find(x => x.mode === 'one' && pickable(x) && optsOf(x).length > 1);
+    await P.evaluate(() => { window.__failWrites = true; }); await openCard(P, c); await pickIn(P, c, optsOf(c)[1]); await P.waitForTimeout(3500); const b = await headSays(P);
+    expect(/hasn’t saved/.test(await barText(P)) && !/ready|are saved/.test(b.needs), at('a change that didn’t save: the header says neither ready nor saved (' + JSON.stringify([b, await barText(P)]) + ')'));
+    await P.evaluate(() => { window.__failWrites = false; }); await P.click('[data-act="bar-retry"]'); await P.waitForTimeout(1800); expect((await headSays(P)).needs === a.needs, at('saved after all, it says so again (' + JSON.stringify(await headSays(P)) + ')'));
+    await P.context().setOffline(true); await P.waitForTimeout(700); const o = await headSays(P); await P.context().setOffline(false); await P.waitForTimeout(1800);
+    expect(!/ready/.test(o.needs) && (await headSays(P)).needs === a.needs, at('with no internet it doesn’t say ready to send, and does once it is back (' + JSON.stringify([o, await headSays(P)]) + ')'));
+    await P.evaluate(() => { window.__lostSend = true; }); await P.click('#send'); await P.waitForTimeout(2500); const u = await headSays(P), ub = await barText(P);
+    expect(/confirm/.test(ub) && !u.calm && u.needs === 'Your last send isn’t finished.', at('a send that may not have arrived: the header says it isn’t finished (' + JSON.stringify([u, ub]) + ')'));
+  });
+  {
+    const now = new Date().toISOString(), task = (id, status) => ({ id, title: 'Task ' + id, status, updated: now, note: 'Its note.' }), withWork = (d, work) => ({ ...d, progress: { ...d.progress, work } });
+    await dbFlow('y19r-tasks', FRESH_SEED, async ({ open, serve, at }) => {
+      const P = await open('', { width: 1280, height: 900 }), n = cards.filter(c => c.mode !== 'none').length, a = await headSays(P);
+      expect(a.tab === String(n + 1) && a.review === String(n) && new RegExp('^' + n + ' answers, and 1 task on Work\\.').test(a.needs), at('a task that waits with no question is named in the header, so its count and the browser tab’s agree (' + JSON.stringify(a) + ')'));
+      serve(withWork(DATA, [task('log', 'stuck')])); await P.reload(); await P.waitForTimeout(1300); await answerAll(P); await P.click('#send'); await P.waitForTimeout(2200); const b = await headSays(P), bar = await barText(P);
+      expect(!/Nothing/.test(b.needs + bar) && !b.calm && /1 task on Work is stuck\./.test(b.needs) && /1 task on Work is stuck\./.test(bar), at('a task stuck with no question: neither the header nor the bar says nothing needs them (' + JSON.stringify([b, bar]) + ')'));
+    }, withWork(DATA, [task('key', 'waiting')]));
+    const only = { ...withWork(DATA, [task('key', 'waiting')]), cards: DATA.cards.filter(c => c.mode === 'none') };
+    if (!only.cards.length) skipped.add('a round with only notes'); else await dbFlow('y19r-notes', FRESH_SEED, async ({ open, at }) => {
+      const P = await open('', { width: 1280, height: 900 }), a = await headSays(P); const s = P.locator('#send'); if (await s.isVisible()) await s.click({ force: true }); await P.waitForTimeout(300); const b = await barText(P);
+      expect(a.tab === '1' && /^1 task on Work needs you\./.test(a.needs), at('a round with nothing to answer names the task the browser’s tab counts (' + JSON.stringify(a) + ')'));
+      expect(!/Pick something/.test(b), at('and Send never asks for a pick there (' + JSON.stringify(b) + ')'));
+    }, only);
+  }
   // Clear all my answers: a quiet control at the end of Review, with the page's own confirm (never the browser's), clears
   // every answer not yet sent, through the same save as an un-pick, so the db and other devices agree; Undo gives them
   // back; a sent answer is never cleared or changed.

@@ -1828,6 +1828,16 @@ svg.marks .halo{stroke:#fff;stroke-width:6px;opacity:.85}
   .sendbar[data-long] .inner:not(:has(#baracts > *)) > p{flex-basis:100%}
   .sendbar[data-long] .inner:not(:has(#baracts > *)) > .send{margin-left:auto}
 }
+/* The narrowest phones (up to 350 px) have no room for What will be sent beside Send under short words: the words take
+   the first row, the two buttons the second. */
+@media (max-width:350px) and (min-height:481px){
+  .sendbar:not([data-long]) .inner:has(#what:not([hidden])):not(:has(#baracts > *)){display:grid;grid-template-columns:var(--col) minmax(0,1fr) auto;column-gap:var(--gap);align-items:center}
+  .sendbar:not([data-long]) .inner:has(#what:not([hidden])):not(:has(#baracts > *)) > p{display:contents}
+  .sendbar:not([data-long]) .inner:has(#what:not([hidden])):not(:has(#baracts > *)) > p > .g{grid-area:1/1}
+  .sendbar:not([data-long]) .inner:has(#what:not([hidden])):not(:has(#baracts > *)) #barmsg{grid-area:1/2/2/4}
+  .sendbar:not([data-long]) .inner:has(#what:not([hidden])):not(:has(#baracts > *)) #what{grid-area:2/1/3/3;justify-self:start}
+  .sendbar:not([data-long]) .inner:has(#what:not([hidden])):not(:has(#baracts > *)) #send{grid-area:2/3}
+}
 /* A short screen (a phone on its side, a window zoomed in a lot; the same height at which the tabs stop sticking): the
    bar folds to one row as tall as Send, so the cards keep the room (the owner, round 11). The words, What will be sent, the
    actions and Send stand side by side; What will be sent opens on a tap, as ever. The words are never cut or hidden, whatever

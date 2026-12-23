@@ -457,20 +457,23 @@
   if (document.visibilityState === 'hidden') toastHolds.add('hidden');
   document.addEventListener('visibilitychange', () => (document.visibilityState === 'hidden' ? holdToast('hidden') : letToastGo('hidden')));
   // The next waiting toast shows once this one has had its time.
-  const hideToast = () => { clearTimeout(toastTimer); toastFrom = 0; toastEl.classList.remove('on', 'act'); toastUndo = null; if (toastQueue.length) { const n = toastQueue.shift(); toastGap = true; setTimeout(() => { toastGap = false; showToast(n.msg, n.undo, n.word, n.keep); }, 200); } };
+  const hideToast = () => { clearTimeout(toastTimer); toastFrom = 0; toastEl.classList.remove('on', 'act'); toastUndo = null; if (toastQueue.length) { const n = toastQueue.shift(); toastGap = true; setTimeout(() => { toastGap = false; showToast(n.msg, n.undo, n.word, n.keep, n.of); }, 200); } };
   // A toast can carry Undo for the step it reports; it stays a little longer then. A second toast never cuts the first
   // short: it waits its turn (once each). `word` names the step where it isn't Undo.
   // It goes with the reviewer's next tap, as they have moved on; one whose button is the only way back to what they wrote
   // (`keep`) has its whole time.
-  const toast = (msg, undo, word, keep) => {
+  // `of`: what its button is about, where the same thing can be undone twice: the button is then for the newest.
+  const toast = (msg, undo, word, keep, of = null) => {
     if (toastGap || (toastEl.classList.contains('on') && (toastHolds.size || toastSpent() < toastMin))) {
-      if (toastEl.firstChild && toastEl.firstChild.textContent === msg && !undo) return;
-      if (!toastQueue.some(x => x.msg === msg)) toastQueue.push({ msg, undo, word, keep });
+      const up = toastEl.firstChild && toastEl.firstChild.textContent === msg, q = toastQueue.find(x => x.msg === msg && (of ? x.of === of : !undo && !x.undo));
+      if (up && of && of === toastOf && !toastGap) return showToast(msg, undo, word, keep, of);
+      if (up && !undo) return;
+      if (q) q.undo = undo; else toastQueue.push({ msg, undo, word, keep, of });
       return;
     }
-    showToast(msg, undo, word, keep);
+    showToast(msg, undo, word, keep, of);
   };
-  let toastKeep = false;
+  let toastKeep = false, toastOf = null;
   document.addEventListener('click', ev => { if (ev.isTrusted && !toastKeep && toastEl.classList.contains('on') && !toastEl.contains(ev.target)) hideToast(); }, true);
   // Where it would stand over a question's or a task's title, it stands just above that title instead.
   const liftToast = () => {
@@ -480,8 +483,8 @@
     let y = end; for (const q of titles.sort((a, b) => b.top - a.top)) if (q.top < y + 4 && q.bottom > y - h - 4) y = q.top - 8;
     if (y !== end && y - h > top) toastEl.style.setProperty('--up', Math.round(end - y) + 'px');
   };
-  const showToast = (msg, undo, word = 'Undo', keep = false) => {
-    toastKeep = keep; toastUndo = undo || null; toastRan = 0; toastFrom = 0; toastMin = toastFor(msg, !!undo); toastEl.style.setProperty('--t', toastMin + 'ms');
+  const showToast = (msg, undo, word = 'Undo', keep = false, of = null) => {
+    toastKeep = keep; toastOf = of; toastUndo = undo || null; toastRan = 0; toastFrom = 0; toastMin = toastFor(msg, !!undo); toastEl.style.setProperty('--t', toastMin + 'ms');
     toastEl.replaceChildren(document.createTextNode(msg));
     if (undo) {
       const b = document.createElement('button'); b.type = 'button'; b.className = 'toast-act'; b.textContent = word;
@@ -1836,7 +1839,9 @@
   const alsoNote = (a, b) => (!noteText(a) || b.includes(a) ? b : a.includes(b) ? a : both(a, b));
   const parkAnswer = (cf, g) => { if (!cf.picks) cf.picks = g; else if (![cf.picks, ...(cf.also || [])].some(x => sameAnswer(x, g) && sigOf(x) === sigOf(g))) cf.also = [...(cf.also || []), g]; };
   const parkNote = (cf, o, t) => { if (o === null) cf.note = typeof cf.note === 'string' ? alsoNote(cf.note, t) : t; else { cf.notes ||= dict(); cf.notes[o] = has(cf.notes, o) ? alsoNote(cf.notes[o], t) : t; } };
-  const copyCf = x => (x ? { ...x, ...(x.also ? { also: [...x.also] } : {}), ...(x.notes ? { notes: toDict(x.notes) } : {}) } : {});
+  // Another version of a wording waits too, as it was written: versions are never joined into one.
+  const parkWords = (cf, o, t) => { const xs = own(cf.words || {}, o) || []; if (!xs.includes(t)) { cf.words ||= dict(); cf.words[o] = [...xs, t]; } };
+  const copyCf = x => (x ? { ...x, ...(x.also ? { also: [...x.also] } : {}), ...(x.notes ? { notes: toDict(x.notes) } : {}), ...(x.words ? { words: toDict(x.words) } : {}) } : {});
   // An older page still open drops their versions from whatever it saves, and with them a choice between two answers that
   // differ only there. It never showed them, so it can't have taken them back: what `from` held stands, but for a wording
   // picked there since, whose own words are what they saw. (One whose pick None of these or Decide later took is no such
@@ -1851,7 +1856,8 @@
     const out = left.length ? { ...x, versions: toDict({ ...x.versions, ...Object.fromEntries(left) }) } : { ...x };
     const back = here.map(h => { const g = gs.find(g => like(g, h)); return g ? { ...h, ...withVersions(g) } : h; });
     for (const g of gs) if (!back.some(k => sameAnswer(k, g)) && (here.some(h => like(g, h)) || (same && like(g, from)))) back.push(g);
-    if (back.length) { const [picks, ...also] = back; out.conflict = tidyConflict({ ...x.conflict, picks, ...(also.length ? { also } : {}) }, out); }
+    const words = from.conflict && from.conflict.words;
+    if (back.length || words) { const [picks, ...also] = back; out.conflict = tidyConflict({ ...x.conflict, ...(picks ? { picks } : {}), ...(also.length ? { also } : {}), ...(words ? { words } : {}) }, out); }
     return out;
   };
   // Two sides changed the same thing since the version both started from (`was`): a field only one side changed takes
@@ -1869,6 +1875,7 @@
       for (const g of [t.picks, ...(t.also || [])]) if (g && ![w.picks, ...(w.also || [])].some(x => x && sameAnswer(x, g))) parkAnswer(cf, g);
       if (typeof t.note === 'string' && t.note !== w.note) parkNote(cf, null, t.note);
       for (const [o, x] of Object.entries(t.notes || {})) if (x !== own(w.notes || {}, o)) parkNote(cf, o, x);
+      for (const [o, xs] of Object.entries(t.words || {})) for (const x of xs) if (!(own(w.words || {}, o) || []).includes(x)) parkWords(cf, o, x);
     }
     // The db's note waits beside this side's, which stays. Where an earlier join parked this side's own words, they are
     // the ones staying: they don't wait beside themselves too.
@@ -1889,6 +1896,8 @@
           const t = own(theirs.notes, o) || ''; if (t !== (own(was.notes, o) || '') && noteText(t) !== noteText(own(mine.notes, o) || '')) beside(o, t);
         }
       }
+      // A version they wrote of a wording this side left alone is no part of either answer: it is kept as theirs.
+      for (const [o, t] of Object.entries(theirs.versions || {})) if (!out.picks.includes(o) && t !== own(was.versions || {}, o) && own(mine.versions || {}, o) === own(was.versions || {}, o)) out.versions[o] = t;
     } else {
       // Two versions of one wording never join, nor does one side's edit of a wording the other took its pick from: they
       // are two answers.
@@ -1927,6 +1936,12 @@
       out.kept = !!one('kept'); out.cleared = one('cleared'); out.resolves = one('resolves');
     }
     out.legacySent = theirs.legacySent || mine.legacySent || null;
+    // A version either side wrote since that neither stands now nor waits with an answer waits on its own, picked or not:
+    // words the reviewer wrote are never dropped without their choice.
+    for (const x of [mine, theirs]) for (const [o, t] of Object.entries(x.versions || {}))
+      if (t !== own(was.versions || {}, o) && t !== own(out.versions, o) && !groupsOf(cf).some(g => own(g.versions || {}, o) === t)) parkWords(cf, o, t);
+    // Their own earlier words, which this side has written on from, wait no more.
+    for (const [o, xs] of Object.entries(cf.words || {})) { const v0 = own(was.versions || {}, o); if (v0 && own(mine.versions || {}, o) !== v0) cf.words[o] = xs.filter(t => t !== v0); }
     out.conflict = tidyConflict(cf, out);
     out.writes = theirs.writes; out.updatedAt = Math.max(mine.updatedAt || 0, theirs.updatedAt || 0);
     // The db's answer keeps its rev; this side's own change, already past the db's, keeps its own; a new join goes past both.
@@ -1943,6 +1958,9 @@
     const ns = dict();
     for (const [o, t] of Object.entries(cf.notes || {})) if (noteText(t) !== noteText(own(s.notes, o) || '')) ns[o] = t;
     if (Object.keys(ns).length) out.notes = ns;
+    const ws = dict();
+    for (const [o, xs] of Object.entries(cf.words || {})) { const left = xs.filter(t => t !== own(s.versions || {}, o)); if (left.length) ws[o] = left; }
+    if (Object.keys(ws).length) out.words = ws;
     return Object.keys(out).length ? out : null;
   };
   // The record as saved: the answer as it stands, nothing more (N1), with its revision and hash.
@@ -1972,6 +1990,7 @@
     if (Array.isArray(cf.also) && cf.also.some(isObj)) conflict.also = cf.also.filter(isObj).map(group);
     if (typeof cf.note === 'string') conflict.note = cf.note;
     if (Object.keys(obj(cf.notes)).length) { conflict.notes = dict(); for (const [k, t] of Object.entries(cf.notes)) if (typeof t === 'string') conflict.notes[k] = t; }
+    for (const [k, xs] of Object.entries(obj(cf.words))) { const ts = list(xs).filter(t => t.trim()); if (ts.length) (conflict.words ||= dict())[k] = ts; }
     const cl = obj(v.cleared);
     const s = { ...blank(), picks: list(v.picks), verdict: v.verdict === 'none' || v.verdict === 'later' ? v.verdict : '', notes: strs(v.notes), note: str(v.note), versions: strs(v.versions), versioned: v.versioned === true,
       useNote: v.useNote === true, useNoteFor: typeof v.useNoteFor === 'string' ? v.useNoteFor : null, seen: readSnap(v.seen), kept: v.kept === true, conflict: Object.keys(conflict).length ? conflict : null,
@@ -2027,7 +2046,7 @@
   // says it holds that save and yet lacks their versions: the newest of these gives them back, whoever opens the round
   // next. Taking them back is a save too, so that is the newest then, and one that lands late is never newer.
   const WORDS = ROUND.id + '--words.', wordsId = (cid, by, n) => WORDS + cid + '.' + by + '.' + n, worded = key => itemsById.get(key).options.some(o => editable(itemsById.get(key), o));
-  const hasVersions = s => [s, ...groupsOf(s.conflict)].some(x => Object.keys(x.versions || {}).length > 0);
+  const hasVersions = s => [s, ...groupsOf(s.conflict)].some(x => Object.keys(x.versions || {}).length > 0) || !!(s.conflict && s.conflict.words);
   const wordy = new Set(), wordsAt = dict(), wordsKept = dict();       // cards with such a record; what the newest hold, as last read; this visit's last
   const latest = dict(), kept = dict();                // per card: the last save begun, and this visit's last edit record the db took
   // Per card, the saves (of this visit, or of one this device kept) that the answer here came after, whether or not their
@@ -2381,7 +2400,7 @@
     if (act === 'bar-anyway') { reasonAsk = false; if (toAgent.on()) sendNew(); renderBar(); return sendBtn.focus(); }
     if (act === 'bar-reason') {
       const k = outgoing().find(x => noReason(itemsById.get(x), get(x))); reasonAsk = false; renderBar(); if (!k) return;
-      goTo(k); return $('#item-' + CSS.escape(k) + ' > .dec-body > .note textarea')?.focus({ preventScroll: true });
+      return goToNote(k, $('#item-' + CSS.escape(k) + ' > .dec-body > .note textarea'));
     }
     if (act === 'bar-retry') { for (const k of unsaved) { clearTimeout(retry[k]); retry[k] = 0; flush(k); } return; }
     // Show: every card whose change didn't save opens, and the reviewer goes to the first, in page order: to the note
@@ -2392,7 +2411,7 @@
       const ta = $('#item-' + CSS.escape(ks[0]) + ' .note[data-unsaved] textarea'), tn = ta && ta.closest('.tile-note');
       if (!ta) return goTo(ks[0]);
       if (tn && tn.hidden) { tn.hidden = false; const tg = $('[data-act="note-toggle"]', tn.closest('.tile')); if (tg) tg.setAttribute('aria-expanded', 'true'); grow(ta); }
-      closeWhat(); ta.focus({ preventScroll: true }); ta.scrollIntoView({ block: 'center', behavior: reduce.matches ? 'auto' : 'smooth' });
+      goToNote(ks[0], ta);
       return;
     }
     if (act === 'copy-answers') return copyAnswers(b);
@@ -2543,7 +2562,14 @@
       rows.push(row('opt:' + o, [['Yours:', full(mine)], ['The other:', full(tx)]],
         [['other', 'Use the other note on ' + on], ['this', 'Keep your note on ' + on, true], ...(noteText(tx) && noteText(mine) ? [['both', 'Keep both notes on ' + on, true]] : [])], 'Your note on ' + on));
     }
-    const html = '<p>' + gl('changed') + '<span><b>' + (hs && !x ? 'Two different answers were sent.' : 'Two different answers were saved.') + '</b> Choose which to use.</span></p>' + rows.join('');
+    // Two versions of one wording, picked or not: what stands now, and each other, whole.
+    for (const [o, xs] of Object.entries((x && x.words) || {})) {
+      const on = '“' + labelIn(meta, o) + '”', mine = own(s.versions, o), was = c.options.find(y => y.id === o), many = xs.length > 1;
+      rows.push(row('words:' + o, [[mine ? 'Yours:' : 'The original:', mine || was ? q(mine || wording(was.text)) : 'gone from the card'], ...xs.map((t, i) => [many ? 'Other ' + (i + 1) + ':' : 'The other:', q(t)])],
+        [...xs.map((t, i) => ['other', (many ? 'Use other version ' + (i + 1) : 'Use the other version') + ' of ' + on, false, String(i)]), ['this', (mine ? 'Keep your version of ' : 'Keep the original of ') + on, true]], 'Your version of ' + on));
+    }
+    const only = x && x.words && Object.keys(x).length === 1;
+    const html = '<p>' + gl('changed') + '<span><b>' + (hs && !x ? 'Two different answers were sent.' : only && !hs ? 'Two versions of a wording were saved.' : 'Two different answers were saved.') + '</b> Choose which to use.</span></p>' + rows.join('');
     if (choosers.get(cf) === html) return;              // drawn again only when it says something else, so a button keeps focus
     const fb = cf.contains(document.activeElement) ? document.activeElement.textContent : '';
     choosers.set(cf, html); cf.innerHTML = html;
@@ -2566,12 +2592,13 @@
     if (field === 'picks' && cf.picks) { if (side === 'other') { const g = [cf.picks, ...(cf.also || [])][+sub || 0]; if (!g) return; s.versions = takeVersions(s, g); Object.assign(s, { picks: [...g.picks], verdict: g.verdict || '', useNote: !!g.useNote, useNoteFor: g.useNoteFor ?? null, kept: !!g.kept, cleared: null }); if (g.seen) s.seen = g.seen; } delete cf.picks; delete cf.also; }
     else if (field === 'note' && typeof cf.note === 'string') { if (side === 'other') { s.note = cf.note; if (!noteText(s.note)) s.useNote = false; } else if (side === 'both') s.note = both(s.note, cf.note); delete cf.note; }
     else if (field.startsWith('opt:') && cf.notes && has(cf.notes, field.slice(4))) { const o = field.slice(4), v = side === 'other' ? cf.notes[o] : side === 'both' ? both(own(s.notes, o) || '', cf.notes[o]) : null; if (v !== null) s.notes = v.trim() ? { ...s.notes, [o]: v } : omit(s.notes, o); delete cf.notes[o]; if (!Object.keys(cf.notes).length) delete cf.notes; }
+    else if (field.startsWith('words:') && cf.words && has(cf.words, field.slice(6))) { const o = field.slice(6), t = side === 'other' ? cf.words[o][+sub || 0] : null; if (side === 'other' && !t) return; if (t) setWords(s, o, t); delete cf.words[o]; if (!Object.keys(cf.words).length) delete cf.words; }
     s.notes = toDict(s.notes);
     s.conflict = Object.keys(cf).length ? cf : null;
     touch(key, false); showCard(key); save(key);       // the choice never signs it for today's card: what changed since is still shown (R1)
     focusTitle(key); say(s.conflict || headsSplit(key) ? 'Chosen. ' + (conflictsLeft(s) + (headsSplit(key) ? 1 : 0)) + ' more to choose.' : 'Chosen.');
   };
-  const conflictsLeft = s => { const x = s.conflict; return x ? (x.picks ? 1 : 0) + (typeof x.note === 'string' ? 1 : 0) + Object.keys(x.notes || {}).length : 0; };
+  const conflictsLeft = s => { const x = s.conflict; return x ? (x.picks ? 1 : 0) + (typeof x.note === 'string' ? 1 : 0) + Object.keys(x.notes || {}).length + Object.keys(x.words || {}).length : 0; };
   // Keep both: every line of each, in order, the reviewer's first (C5).
   const both = (a, b) => [a.replace(/\s+$/, ''), b.replace(/^\s+/, '')].filter(Boolean).join('\n');
   const focusTitle = key => { const el = document.getElementById('item-' + key); $('.dec-body h2', el || document.body)?.focus({ preventScroll: true }); };
@@ -2782,7 +2809,7 @@
     const { key, c, s, o } = wordsOn(t); if (editors.has(t) || !canEdit(key) || !editable(c, o)) return;
     const v = versionOn(c, s, o) || wording(o.text), ta = document.createElement('textarea');
     ta.value = v; ta.setAttribute('aria-label', 'Your version of ' + optName(c, o) + ', in “' + c.title + '”'); ta.setAttribute('aria-describedby', 'em-' + key + '.' + o.id);
-    editors.set(t, { want: v, from: versionOn(c, s, o), had: null, made: '' });
+    editors.set(t, { want: v, from: versionOn(c, s, o), had: null, made: '', whole: answerNow(s, o.id), stood: standing(s, o.id) });
     t.setAttribute('data-edit', ''); mirror(t, v); $('.txt', t).append(ta);
     $('.tile-foot > .row', t).hidden = true; const row = $('.ed-row', t); row.hidden = false; row.append($('.ed-back', t));
     showAnswer(key);
@@ -2806,6 +2833,7 @@
       if (v) dropWords(key, o.id, had); else if (had) giveBack(key, o.id, had);
     }
     ed.want = versionOn(c, s, o) || orig;
+    if (was === ed.stood) ed.stood = standing(s, o.id);       // the answer is still the one this field made
     showAnswer(key); if (standing(s, o.id) !== was) save(key);
     showRefusal(t, v ? why : '');       // emptied to write it anew: said only at Done
   });
@@ -2813,13 +2841,25 @@
     const t = ev.key === 'Escape' && !ev.isComposing && ev.target.closest?.('.tile[data-edit]'); if (!t || !(ev.target.closest('.txt') || ev.target.closest('.ed-row'))) return;
     ev.preventDefault(); ev.stopPropagation(); leaveEdit(t);
   });
-  // Escape: the words from before the field opened, kept or not; what was typed can be brought back.
+  // Escape: the answer from before the field opened, whole (one held because its card changed stays held), or only its
+  // words where the answer changed elsewhere meanwhile. What was typed can be brought back, but never over an answer
+  // given since; words too long to be saved come back in their field, over the last ones that were.
   const leaveEdit = t => {
     const { key, c, s, o } = wordsOn(t), ed = editors.get(t), ta = $('.txt textarea', t); if (!ed) return;
-    const typed = wording(ta.value), before = ed.from, changed = canEdit(key) && typed !== (before || wording(o.text));
-    if (changed && (own(s.versions, o.id) || '') !== before) { setWords(s, o.id, before); touch(key, s.picks.includes(o.id)); save(key); }
+    const raw = ta.value, typed = wording(raw), last = own(s.versions, o.id) || '', before = ed.from, can = canEdit(key), changed = can && typed !== (before || wording(o.text));
+    if (can && last !== before) {
+      if (standing(s, o.id) === ed.stood) giveBack(key, o.id, ed.whole); else { setWords(s, o.id, before); touch(key, false); }
+      save(key);
+    }
     closeEdit(t); $('[data-act="edit"]', t).focus({ preventScroll: true });
-    if (changed && typed && !refusal(typed)) toast('Your change to “' + optName(c, o) + '” is undone.', () => { if (!canEdit(key)) return; const n = get(key); setWords(n, o.id, typed); touch(key, n.picks.includes(o.id)); showCard(key); save(key); $('[data-act="edit"]', t.isConnected ? t : document.body)?.focus({ preventScroll: true }); say('Your version is back.'); }, 'Bring it back', true);
+    const left = standing(get(key), o.id), long = !!refusal(typed);
+    if (changed && typed) toast('Your change to “' + optName(c, o) + '” is undone.', () => {
+      const now = editors.get(t), n = get(key), field = $('.txt textarea', t);
+      if (!canEdit(key) || standing(n, o.id) !== left || (now && wording(field.value) !== now.want)) return say('Not undone: this card was answered again since.');
+      const words = long ? last : typed; if (words && words !== before) { setWords(n, o.id, words); touch(key, n.picks.includes(o.id)); showCard(key); save(key); }
+      if (!long && !now) { $('[data-act="edit"]', t.isConnected ? t : document.body)?.focus({ preventScroll: true }); return say('Your version is back.'); }
+      if (!now) startEdit(t); const f = $('.txt textarea', t); f.value = raw; f.dispatchEvent(new Event('input', { bubbles: true })); f.focus({ preventScroll: true });
+    }, 'Bring it back', true, t);
   };
   const doneEdit = t => {
     const { key, c, s, o } = wordsOn(t), ed = editors.get(t), ta = $('.txt textarea', t); if (!ed) return;
@@ -2845,7 +2885,7 @@
       }
       if (!had.words) return;        // what was refused went with its field
       giveBack(key, o.id, had); showCard(key); save(key); say('Your version is back.');
-    }, 'Undo', true);
+    }, 'Undo', true, t);
   };
 
   // ---------- answered cards fold to one row ----------
@@ -3813,6 +3853,7 @@
   // it (E16, E17). What Send did, and a change that didn't save, is also said to screen readers from a status outside
   // the bar (WCAG 4.1.3), kept long enough to be heard; the counts as you answer are not.
   const renderBar = () => {
+    if (ready) safely(drawNeeds);      // the header says the same thing, at the same moment
     settleMarks();     // marks whose part is confirmed leave the picture, whichever tab confirmed it
     if (sendErrorFor) { const f = fam.get(sendErrorFor); if (!f || !f.rec || f.drop || firstLeft(f) < 0) { sendError = ''; sendErrorFor = ''; } }
     const keys = outgoing(), n = keys.length, bare = keys.filter(k => noReason(itemsById.get(k), get(k))), rec = recovering(), avail = canSend === 'available' && leases;
@@ -3877,15 +3918,16 @@
       if (leases && (label === 'It’s there' || label === SEND_TO)) msg = rec.unsure || (why && label === SEND_TO) ? msg.replace(/\.$/, ', or ' + rest) : msg + ' You can ' + rest;
       if (!leases) { acts = []; msg = head ? head + ' This page can’t finish it safely: ask ' + AGENT + ' in chat to use your saved answers.' : WHY_OFF.no_lease; }
     }
+    // Asked once, before a send that would only say Needs changes: the way to write why first, and the way to send it all the same. It comes before what stopped the last
+    // try, or Send would seem to do nothing.
+    else if (reasonAsk && avail) { g = 'waiting'; msg = (bare.length === 1 ? 'Needs changes has' : bare.length + ' answers have') + ' no reason yet. ' + AGENT + ' won’t know what to change.'; what = 'What will be sent'; acts.push(['bar-reason', 'Add a reason'], ['bar-anyway', 'Send anyway']); }
     else if (sendError) { g = 'waiting'; msg = alsoOff(sendError, n && off); can = avail && n > 0; what = n ? 'What will be sent' : ''; }
     else if (stopped) { g = 'waiting'; msg = alsoOff(stopped.why, n && off); can = avail && n > 0; what = n ? 'What will be sent' : ''; }
     else if (unsaved.size) { g = 'waiting'; msg = alsoOff(unsaved.size === 1 ? 'One change hasn’t saved.' : unsaved.size + ' changes haven’t saved.', n && off); can = avail && n > 0; what = n ? 'What will be sent' : ''; }
-    // Asked once, before a send that would only say Needs changes: the way to write why first, and the way to send it all the same.
-    else if (reasonAsk && avail) { g = 'waiting'; msg = (bare.length === 1 ? 'Needs changes has' : bare.length + ' answers have') + ' no reason yet. ' + AGENT + ' won’t know what to change.'; what = 'What will be sent'; acts.push(['bar-reason', 'Add a reason'], ['bar-anyway', 'Send anyway']); }
     else if (n) { g = 'draft'; msg = avail ? [ready_, why].filter(Boolean).join(' ') : off; can = avail; what = 'What will be sent'; loud = false; plain = avail && !why; }
     else if (why) { g = 'waiting'; msg = why; loud = false; }
     else {
-      const lp = lastPosted(), xs = leftFor(), left = xs.length, tail = left ? left + ' left.' : tasksForYou() ? tasksSay(tasksForYou()) : 'Nothing else needs you.';
+      const lp = lastPosted(), xs = leftFor(), left = xs.length, tail = left ? left + ' left.' : tasksSay() || 'Nothing else needs you.';
       plain = !lp || lp.t <= backAt;      // a send confirmed since the return is the newer news
       next = lp || DATA.cards.some(c => headsOf(c.id).length) ? nextFor() : null;
       if (lp) {
@@ -3897,7 +3939,7 @@
         msg = left && k && !rep ? first : first + ' ' + tail; cut = msg.length > first.length ? first.length : 0; label = next ? label : 'Sent';
       }
       else if (next || DATA.cards.some(c => headsOf(c.id).length)) { msg = 'Nothing new to send.' + (left ? ' ' + tail : ''); loud = false; }
-      else { msg = nothingYet ? 'Pick something first.' : 'No answers yet.'; loud = nothingYet; }
+      else { const some = DATA.cards.some(pickable); msg = nothingYet ? (some ? 'Pick something first.' : 'Write a note first.') : some ? 'No answers yet.' : 'No notes yet.'; loud = nothingYet; }
       if (next) label = 'Next question';
     }
     if (lagging && show) { const first = one ? msg : (msg.match(rec && rec.unsure ? /[^.!?…]+[.!?…]$/ : /^.*?[.!?…](?=\s|$)/) || [msg])[0].trim(); msg = first + ' This page couldn’t record the send yet: keep it open.'; cut = first.length; }      // one thing more, never a pile (D2)
@@ -4075,6 +4117,13 @@
   // click on the decision already in place, with nothing gliding, arms nothing (a scrollbar drag fires none of those).
   let unland = () => {}, scrolledAt = 0;
   addEventListener('scroll', () => { scrolledAt = performance.now(); }, { passive: true });
+  // To a card's field, the cursor in it: the field itself comes to the middle, not the card's title, which can leave it
+  // under the bar.
+  const goToNote = (key, ta) => {
+    const el = document.getElementById('item-' + key); if (!el || !ta) return;
+    unland(); closeWhat(); if (el.hasAttribute('data-folded')) unfold(el);
+    ta.focus({ preventScroll: true }); ta.scrollIntoView({ block: 'center', behavior: reduce.matches ? 'auto' : 'smooth' });
+  };
   const goTo = key => {
     unland(); closeWhat(); const el = document.getElementById('item-' + key); if (!el) return;
     if (el.hasAttribute('data-folded')) unfold(el);
@@ -4420,7 +4469,7 @@
     if (barPrimary === 'next') { const c = nextFor(); return c && goTo(c.key); }
     if (sending || clearing) return;
     // Nothing picked yet: it says what comes first, each time it is pressed.
-    if (sendBtn.getAttribute('aria-disabled') === 'true') { if (/^(No answers yet|Pick something first)\.$/.test(barShown)) { nothingYet = true; barShown = ''; renderBar(); } return; }
+    if (sendBtn.getAttribute('aria-disabled') === 'true') { if (/^(No (answers|notes) yet|(Pick something|Write a note) first)\.$/.test(barShown)) { nothingYet = true; barShown = ''; renderBar(); } return; }
     if (!recovering() && outgoing().some(k => noReason(itemsById.get(k), get(k)))) { reasonAsk = true; renderBar(); return $('[data-act="bar-reason"]', barActs)?.focus(); }
     const rec = recovering();
     if (rec && barPrimary === 'there') return settleSend('there');
@@ -6542,19 +6591,22 @@
   // the first not looked at yet; those left for later come last.
   const leftFor = () => DATA.cards.filter(c => c.mode !== 'none' && !answered(c));
   const nextFor = () => { const xs = leftFor(); return xs.find(c => !deferred(c)) || xs[0] || null; };
-  // A task that waits on the reviewer with no question to count it by is said in words, and counts in the browser's tab.
-  const tasksSay = n => plural(n, 'task') + ' on Work need' + (n === 1 ? 's' : '') + ' you.';
+  // A task that waits on the reviewer with no question to count it by is said in words, and counts in the browser's tab;
+  // one that is stuck with none is said too, so the page never says nothing needs them while it can't go on.
+  const stuckAlone = () => workItems().filter(x => x.status === 'stuck' && !openAsks(x).length).length;
+  const tasksSay = () => { const n = tasksForYou(), k = stuckAlone(); return n ? plural(n, 'task') + ' on Work need' + (n === 1 ? 's' : '') + ' you.' : k ? plural(k, 'task') + ' on Work ' + (k === 1 ? 'is' : 'are') + ' stuck.' : ''; };
   // The header's Needs you, kept true: Claude's own words stand while nothing is answered, after how many answers it
-  // asks for; then the page says what is left, that only Send is, or that nothing is.
+  // asks for; then the page says what is left, that only Send is, or that nothing is. It says ready or saved only where
+  // the bar would: never while a change waits to be saved, or a send isn't finished.
   const drawNeeds = () => {
     const li = $('.head .update [data-u="needs"]'); if (!li || !ready) return;
-    const asks = DATA.cards.filter(c => c.mode !== 'none'), xs = leftFor(), n = xs.length, later = xs.filter(deferred).length, words = $('.u-w', li), num_ = $('.u-n', li); if (!asks.length) return;
-    const tasks = tasksForYou(), fresh = n === asks.length && !later, going = outgoing().length > 0 || DATA.cards.some(c => pending(c.key));
-    const t = fresh ? plural(n, 'answer') + '.' : n ? plural(n, 'answer') + ' left' + (!later ? '' : later === n ? (n === 1 ? ', for later' : ', all for later') : ', ' + later + ' for later') + (tasks ? ', and ' + plural(tasks, 'task') + ' on Work' : '') + '.'
-      : going ? (canSend === 'available' && leases ? 'Your answers are ready to send.' : 'Your answers are saved.') : tasks ? tasksSay(tasks) : 'Nothing now.';
+    const asks = DATA.cards.filter(c => c.mode !== 'none'), xs = leftFor(), n = xs.length, later = xs.filter(deferred).length, words = $('.u-w', li), num_ = $('.u-n', li);
+    const tasks = tasksForYou(), more = tasks ? ', and ' + plural(tasks, 'task') + ' on Work' : '', fresh = n === asks.length && !later, wait = DATA.cards.some(c => pending(c.key)), going = outgoing().length > 0 || wait, half = !!recovering();
+    const t = !asks.length ? (tasks ? tasksSay() : '') : fresh ? plural(n, 'answer') + more + '.' : n ? plural(n, 'answer') + ' left' + (!later ? '' : later === n ? (n === 1 ? ', for later' : ', all for later') : ', ' + later + ' for later') + more + '.'
+      : half ? 'Your last send isn’t finished.' : !going ? tasksSay() || 'Nothing now.' : unsaved.size || offline() || (wait && !(canSend === 'available' && leases)) ? 'All answered, not all saved yet.' : canSend === 'available' && leases ? 'Your answers are ready to send.' : 'Your answers are saved.';
     if (num_.textContent !== t) num_.textContent = t;
     words.hidden = !fresh;
-    const calm = !n && !going && !tasks, u = $('svg use', li), href = calm ? '#i-check' : '#g-needs';
+    const calm = !!asks.length && !n && !going && !half && !tasksSay(), u = $('svg use', li), href = calm ? '#i-check' : '#g-needs';
     if (u.getAttribute('href') !== href) $('svg', li).outerHTML = calm ? ic('check') : gl('waiting');
   };
   // All sent: every answered card's answer that stands is a send from this page of the draft's exact revision; answers

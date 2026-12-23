@@ -5,7 +5,9 @@
 - **One number for what is left**: the header, Review's tab, the browser's own tab and the Send bar all say the same count, and one you left for later still counts. After you send, the bar says *2 sent, 3 left.* and its button takes you to the **Next question**; at the end it says nothing else needs you.
 - **After a pick you see where it went**: the card folds just under the tabs with the next question in sight.
 - **Needs changes with no reason says so**, and Send asks once whether to add one.
-- **Editing a wording no longer picks it.** Pick it when you mean it; Escape gives back the words from before, and that can be undone.
+- **Editing a wording no longer picks it.** Pick it when you mean it; Escape gives back the answer from before, whole, and that can be undone, words too long to save included.
+- **Two versions of a wording are both kept** when two devices edit it, picked or not: the card shows both and you choose.
+- **The header never says more than the Send bar**: not ready or saved while something isn't, and a stuck task is never called nothing.
 - **Undo brings back everything it cleared**, a note given as your answer too. Messages leave with your next tap and never cover the next question.
 - **Clearer names**: *Not sent yet* for a saved answer, *What will be sent*, *Copy as text*. Who can read your saved answers is said there, beside what you send.
 - **The Send bar stands at the bottom edge**, solid, on a laptop as on a phone.
