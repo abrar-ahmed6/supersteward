@@ -15,6 +15,7 @@
    "context": 38,
    "tokens": 182000,
    "minutes": 41,
+   "expect": 60,
    "note": "Recording the three options at real speed. The slide and the fade are filmed, and the spring is half done. Each film is trimmed to the moment the card lands, so all three run the same length. The films stay on this computer until the round is published.",
    "git": {
     "repo": "you/example-app",
@@ -63,6 +64,13 @@
     }
    },
    "started": "2026-12-04T09:20+00:00",
+   "worked": [
+    [
+     "2026-12-04T09:20+00:00",
+     "2026-12-04T10:25+00:00"
+    ]
+   ],
+   "resumed": "2026-12-04T10:50+00:00",
    "updated": "2026-12-04T10:55+00:00",
    "summary": "Films of the three ways a new card can arrive, at real speed and at **¼×**. Each is -40% smaller than last round’s, the longest **-55%**.",
    "next": "Your pick, then the same film in **Dark**.",
@@ -233,6 +241,26 @@
     "lastCommit": "2026-12-04T08:00+00:00"
    },
    "started": "2026-12-02T08:40+00:00",
+   "worked": [
+    [
+     "2026-12-02T08:40+00:00",
+     "2026-12-02T11:20+00:00"
+    ],
+    [
+     "2026-12-02T13:10+00:00",
+     "2026-12-02T16:20+00:00"
+    ]
+   ],
+   "checking": [
+    [
+     "2026-12-02T10:55+00:00",
+     "2026-12-02T11:20+00:00"
+    ],
+    [
+     "2026-12-02T15:30+00:00",
+     "2026-12-02T16:20+00:00"
+    ]
+   ],
    "updated": "2026-12-04T08:00+00:00",
    "summary": "Notes edited on two phones at once should both survive. The merge lives in `src/sync/merge.ts`.",
    "checks": {
@@ -317,6 +345,7 @@
     "lastCommit": "2026-12-04T10:20+00:00"
    },
    "started": "2026-12-04T09:40+00:00",
+   "checkingSince": "2026-12-04T10:05+00:00",
    "updated": "2026-12-04T10:20+00:00",
    "summary": "A picture and one line for the empty list, in Light and Dark.",
    "checks": {
@@ -388,6 +417,7 @@
    "model": "Opus 5.5",
    "effort": "high",
    "minutes": 22,
+   "expect": 30,
    "git": {
     "repo": "you/example-app",
     "host": "GitHub",
@@ -399,6 +429,12 @@
    "started": "2026-12-04T09:16+00:00",
    "updated": "2026-12-04T09:38+00:00",
    "ended": "2026-12-04T09:38+00:00",
+   "worked": [
+    [
+     "2026-12-04T09:16+00:00",
+     "2026-12-04T09:38+00:00"
+    ]
+   ],
    "summary": "The cards stand 12 points apart on every phone.",
    "checks": {
     "run": 18,
@@ -421,6 +457,7 @@
    "model": "Opus 5.5",
    "effort": "high",
    "minutes": 74,
+   "expect": 45,
    "git": {
     "repo": "you/example-app",
     "host": "GitHub",
@@ -432,6 +469,18 @@
    "started": "2026-12-02T09:00+00:00",
    "updated": "2026-12-02T10:30+00:00",
    "ended": "2026-12-02T10:30+00:00",
+   "worked": [
+    [
+     "2026-12-02T09:00+00:00",
+     "2026-12-02T10:30+00:00"
+    ]
+   ],
+   "checking": [
+    [
+     "2026-12-02T10:05+00:00",
+     "2026-12-02T10:30+00:00"
+    ]
+   ],
    "summary": "An edit made with no connection waits on the phone and goes when it is back.",
    "checks": {
     "run": 26,
