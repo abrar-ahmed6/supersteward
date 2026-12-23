@@ -1567,11 +1567,12 @@ details.steps{margin:4px 0 0}
 /* A time stands under its line, held in from both ends by its own measured width (laneWide). */
 .lane-x > span{grid-area:1/1;position:relative;justify-self:start;left:max(calc(var(--w)/2 - 28px),min(var(--x),calc(100% - var(--w)/2)));transform:translateX(-50%);white-space:nowrap;text-align:center}
 .lane-x > [data-end]{left:auto;justify-self:end;transform:none;text-align:right}
-@container (max-width:270px){.lane-x > [data-few]{display:none}}
+/* A time with no room on the narrowest phone goes with its line. */
+@container (max-width:270px){.lane-x > [data-few],.lane-gs > [data-few]{display:none}}
 .lane-x b{display:block;font-weight:400}
 .lane-x small{display:block;font-size:13px}
 .lane-s{margin:4px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
-.lanes .toggle{margin:4px 0 0 -8px}
+.lanes .toggle{max-width:calc(100% + 8px);height:auto;margin:4px 0 0 -8px;padding:7px 12px;white-space:normal;text-align:left}
 .stat-l b{display:block;font-size:13px;line-height:20px;font-weight:600}
 .stat-l small{display:block;color:var(--ink-3);font-size:13px;line-height:18px;text-wrap:pretty}
 .stat-v{color:var(--ink);font-size:13px;line-height:20px;font-weight:600;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}

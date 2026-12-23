@@ -7,7 +7,7 @@
 
 ## 0.14.0 (24 Dec 2026)
 
-- **When each task ran**: a round's Limits and waiting shows, under where its time went, a lane for each task: when it was worked on, when only its checks ran, and when the round waited on you. One sentence says what ran side by side and which task had the longest stretch alone. A tap on a lane goes to its task. It draws recorded times only, and says so when a task has none.
+- **When each task ran**: a round's Limits and waiting shows, under where its time went, a lane for each task: when it was worked on, when only its checks ran, and when the round waited on you. One sentence says what ran side by side and which task had the longest stretch alone. A tap on a lane goes to its task. It draws recorded times only, and says so when a task has none, began before the round or went on after it was published.
 - **Waiting on you comes last** in where the time went, so its block stands over the same wait in the lanes.
 
 ## 0.13.0 (24 Dec 2026)

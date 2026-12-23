@@ -5559,7 +5559,7 @@
     const list = R.lanes && typeof R.lanes === 'object' && Array.isArray(R.lanes.list) ? R.lanes.list : [], from = when(R.started); if (!T || from === null) return null;
     const wait = T.list.find(x => x.k === 'waiting'), own = T.all - (wait ? wait.m : 0), byId = new Map(workItems().map(x => [x.id, x])), whole = Number.isInteger;
     const cut = (v, k) => (Array.isArray(v) ? v : []).filter(q => Array.isArray(q) && whole(q[0]) && whole(q[1]) && q[0] >= 0 && q[0] < q[1] && q[1] <= own).map(([a, z]) => ({ a, z, k }));
-    const rows = list.filter(l => l && byId.has(l.id)).map(l => ({ x: byId.get(l.id), after: l.after === true, ran: [...cut(l.working, 'working'), ...cut(l.checking, 'checking')].sort((p, q) => p.a - q.a) })).filter(l => l.ran.length);
+    const rows = list.filter(l => l && byId.has(l.id)).map(l => ({ x: byId.get(l.id), before: l.before === true, after: l.after === true, ran: [...cut(l.working, 'working'), ...cut(l.checking, 'checking')].sort((p, q) => p.a - q.a) })).filter(l => l.ran.length);
     if (rows.length < 2) return null;
     rows.forEach(l => { l.m = sumOf(l.ran.map(q => q.z - q.a)); l.in = rows.some(o => o.x.id === l.x.parent && o !== l); });
     // A wait longer than the round's own time is drawn no longer than it, with a break, so the lanes keep half the width.
@@ -5568,8 +5568,10 @@
   };
   // What ran side by side and what ran alone, in a sentence: only what the lanes show, a helper with its parent as one
   // task (as the round counts them), and nothing where some aren't listed or never had their times kept. Work that went
-  // on during the wait isn't drawn, so then the sentence is only of the time before it.
-  const lanesSay = L => {
+  // on during the wait isn't drawn, so then the sentence is only of the time before it; work begun before the round is cut
+  // to its start, and that is said too.
+  const lanesSay = L => [lanesRan(L), L.rows.some(l => l.before) ? 'Work begun earlier is drawn from the round’s start.' : ''].filter(Boolean).join(' ');
+  const lanesRan = L => {
     const gone = [L.more ? plural(L.more, 'more task') + ' ran too, not listed on this page any more' : '', L.untold ? plural(L.untold, 'more task') + (L.untold === 1 ? ' was open too, but when it ran' : ' were open too, but when they ran') + ' wasn’t recorded' : ''].filter(Boolean);
     if (gone.length) return gone.join('; ') + '.';
     const tasks = L.rows.filter(l => !l.in).map(l => { const kids = L.rows.filter(o => o.in && o.x.parent === l.x.id); return { l, kids, ran: [l, ...kids].flatMap(o => o.ran) }; }), n = tasks.length, cuts = [...new Set(tasks.flatMap(t => t.ran.flatMap(q => [q.a, q.z])))].sort((p, q) => p - q), beside = new Set(); let run = null, best = null, most = 0;
@@ -5577,12 +5579,12 @@
     const on = (xs, m) => xs.some(q => q.a <= m && m < q.z);
     cuts.slice(1).forEach((z, i) => {
       const a = cuts[i], now = tasks.filter(t => on(t.ran, a)); if (now.length > 1) now.forEach(t => beside.add(t)); most = Math.max(most, now.length);
-      run = now.length !== 1 ? null : { t: now[0], m: (run && run.t === now[0] ? run.m : 0) + z - a, help: (!!run && run.t === now[0] && run.help) || !on(now[0].l.ran, a) };      // help: a helper carried part of it
+      const same = run && now[0] === run.t; run = now.length !== 1 ? null : { t: now[0], m: (same ? run.m : 0) + z - a, help: new Set([...(same ? run.help : []), ...now[0].kids.filter(k => on(k.ran, a))]) };      // help: the helpers that ran in it, drawn beside it
       if (run && (!best || run.m > best.m)) best = run;
     });
     const kin = !beside.size && cuts.some(a => L.rows.filter(l => on(l.ran, a)).length > 1);
-    const say = (kin ? 'Nothing ran side by side but a task and its helpers' : !beside.size ? 'No two tasks ran at the same time' : (beside.size < n ? beside.size + ' of ' + n : n === 2 ? 'Both' : 'All ' + n) + ' tasks ran side by side') + (most < beside.size ? ', up to ' + most + ' at a time' : '')
-      + (best && best.m >= 5 ? '; the longest stretch' + (beside.size ? ' alone' : '') + ' was “' + best.t.l.x.title + '”' + (best.help ? ' with its ' + (best.t.kids.length > 1 ? 'helpers' : 'helper') : '') + ', ' + timeWords(L.to, best.m) : '') + '.';
+    const say = (kin ? 'Nothing ran side by side but a task and its helpers' : !beside.size ? 'No two tasks ran at the same time' : (beside.size < n ? beside.size + ' of the ' + n : n === 2 ? 'Both' : 'All ' + n) + ' tasks that ran were side by side') + (most < beside.size ? ', up to ' + most + ' at a time' : '')
+      + (best && best.m >= 5 ? '; the longest stretch' + (beside.size ? ' alone' : '') + ' was “' + best.t.l.x.title + '”' + (best.help.size ? ' with its ' + (best.help.size > 1 ? 'helpers' : 'helper') : '') + ', ' + timeWords(L.to, best.m) : '') + '.';
     return L.after ? 'Before it was published, ' + say[0].toLowerCase() + say.slice(1) : say;
   };
   // Clock times under the lanes, in the reviewer's own time: the closest round step that leaves four at most, clear of each
@@ -5626,7 +5628,7 @@
     return K.named.map(x => '<span data-x="' + (x.m / L.all).toFixed(4) + '"' + (x.few ? ' data-few' : '') + ' style="--x:' + (x.m / L.all * 100).toFixed(3) + '%;--w:' + x.w + 'px">' + time(x.m, x) + '</span>').join('')
       + (K.end ? '<span data-x="1" data-end>' + (K.end.at === undefined ? words(K.end) : time(K.end.at, K.end)) + '</span>' : '');
   };
-  const laneLines = (L, K) => K.named.map(x => '<i class="lane-g" style="left:' + (x.m / L.all * 100).toFixed(3) + '%"></i>').join('') + '<i class="lane-w"></i>' + (L.open ? '<i class="lane-n"></i>' : '');
+  const laneLines = (L, K) => K.named.map(x => '<i class="lane-g"' + (x.few ? ' data-few' : '') + ' style="left:' + (x.m / L.all * 100).toFixed(3) + '%"></i>').join('') + '<i class="lane-w"></i>' + (L.open ? '<i class="lane-n"></i>' : '');
   // What is heard: each clock time, with its day in a round over more than one, said again only when it is another day.
   const laneTo = (L, a, z) => { const at = m => (L.to > 1440 ? laneDay(L, m) + ' ' : '') + hm(laneDate(L, m)), same = laneDate(L, a).toDateString() === laneDate(L, z).toDateString(); return [at(a), same ? hm(laneDate(L, z)) : at(z)]; };
   const lanesHear = L => {
@@ -5634,7 +5636,9 @@
     return 'When each task ran' + (L.after ? ' before the round was published' : '') + ', from ' + from + (L.pub && L.to > L.own ? '. It waited on you from ' + out + (L.open ? ' until now' : ' to ' + back) : ' to ' + to);
   };
   const laneGoing = (L, l, q) => L.open && !L.pub && q.z === L.own && (l.x.status === 'working' || l.x.status === 'review');
-  const laneHear = (L, l) => l.x.title + ': ' + timeWords(L.to, l.m, true) + (l.after ? ' before the round was published' : '') + ', ' + l.ran.map(q => { const [a, z] = laneTo(L, q.a, q.z); return (q.k === 'checking' ? 'checked ' : 'worked on ') + a + ' to ' + (laneGoing(L, l, q) ? 'the last update' : z); }).join(', ');
+  // Work outside what is drawn is heard last, apart from the times: "20 minutes before it was published" would be a time of its own.
+  const laneMore = l => (l.before || l.after ? ', and also ' + (l.before ? 'before the round began' + (l.after ? ' and after it was published' : '') : 'after the round was published') : '');
+  const laneHear = (L, l) => l.x.title + ': ' + timeWords(L.to, l.m, true) + ', ' + l.ran.map(q => { const [a, z] = laneTo(L, q.a, q.z); return (q.k === 'checking' ? 'checked ' : 'worked on ') + a + ' to ' + (laneGoing(L, l, q) ? 'the last update' : z); }).join(', ') + laneMore(l);
   const laneRow = (L, l) => {
     // The shortest last, so that a minute's work is never under the hour beside it.
     const bars = l.ran.map((q, i) => ({ q, m: q.z - q.a, gap: l.ran[i + 1] && l.ran[i + 1].a === q.z })).sort((p, q) => q.m - p.m);
