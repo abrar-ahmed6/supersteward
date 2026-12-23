@@ -17,6 +17,9 @@
 - **Wordings that are versions of each other show the words that differ** in a quiet tint, so the eye goes to the choice.
 - **Edit a wording in place**: the pencil turns its words into a field, and what you write is your answer, saved, sent and kept beside the original, with Back to the original and Undo.
 - **Where it went, one part at a time**: point at, tap or reach a part by keyboard to see its price and shares, with the same part standing out in the key, the bars and the table, and switch to the round before with the part kept.
+- **While you were away**: open the page again, or come back to it after half an hour, and one quiet panel says what changed since you last looked, the tasks that need you first. It is told once, on whichever device you open.
+- **Filter the tasks**: a switch for each state above Work's list, with its count. While one is on, finished tasks stand in a plain list instead of inside their rounds.
+- **A task moves calmly when it changes**: its new state shows where it stands, then it glides to its place while the others make room. Your place, focus, open Details and selected text stay.
 - **A figure that a live update changes turns over to its new value**, only the digits that changed; nothing turns on load, off screen or with Reduce Motion.
 - On a phone, the third of three stills sits centred under the first two again.
 - The focus ring around a card has the page's corner, and the clock that moves the times on is guarded like every other redraw.

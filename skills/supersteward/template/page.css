@@ -118,6 +118,28 @@ svg{flex:none}
 svg.g.anim{animation:g-sweep .24s var(--ease)}
 svg.g.anim:is([data-s=done],[data-s=settled],[data-s=picked],[data-s=box-on],[data-s=none-on],[data-s=later-on],[data-s=stuck]){animation:g-pop .16s var(--ease)}
 
+/* ---------- while you were away: what changed since the last look, flat and quiet above both tabs ---------- */
+.away{position:relative;margin:0 0 24px;padding:12px 16px;border-radius:var(--r-tile);background:light-dark(#f3f5f9,#2b2d32);box-shadow:0 0 0 1px var(--edge)}
+.aw-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;padding-right:36px}
+.aw-h h2{margin:0;font-size:15px;line-height:22px;font-weight:600}
+.aw-h h2:focus-visible{border-radius:var(--r-bar)}
+.aw-t{color:var(--ink-2);font-size:13px;line-height:22px;font-variant-numeric:tabular-nums}
+.icon.aw-x{position:absolute;top:6px;right:6px;display:grid;place-items:center;border:0;background:transparent;color:var(--ink-2);transition:background-color .1s var(--ease),color .1s var(--ease)}
+@media (hover:hover){.icon.aw-x:hover{background:var(--fill-2);color:var(--ink)}}
+.aw-n{display:flex;flex-wrap:wrap;gap:4px 16px;margin:4px 0 0;padding:0;list-style:none;color:var(--ink-2);font-size:13px;line-height:20px;font-variant-numeric:tabular-nums}
+.aw-n li{display:flex;align-items:center;gap:6px}
+.aw-n b{color:var(--ink);font-weight:600}
+.aw-n .i{color:var(--ink-3)}
+.aw-l{margin:8px -8px 0;padding:0;list-style:none}
+.aw-l.aw-more{margin-top:0}
+.away > .toggle{margin-left:-12px}
+.aw-l a{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);align-items:start;padding:6px 8px;border-radius:var(--r);color:var(--ink);font-size:14px;line-height:20px;text-decoration:none;overflow-wrap:anywhere}
+.aw-l a > .g{height:20px}
+.aw-l b{font-weight:600}
+.aw-w{display:inline-block;max-width:100%;color:var(--ink-2);font-size:13px}
+@media (hover:hover){.aw-l a:hover{background:var(--fill-2);text-decoration:none}}
+@media (pointer:coarse){.aw-l a{padding-block:12px}.icon.aw-x{top:0;right:0}.aw-h{padding-right:32px}}
+
 /* ---------- chips: an icon and a few words; a plain one on the page colour, edged by a hairline, one with a meaning on that
    meaning's own tint, its words in the same colour ---------- */
 .chip{position:relative;display:inline-flex;align-items:center;gap:4px;max-width:100%;height:24px;padding:0 8px;border:1px solid var(--line);border-radius:var(--r-chip);background:var(--page);color:var(--ink-2);font-size:13px;line-height:16px;font-weight:500;white-space:nowrap;text-decoration:none;font-variant-numeric:tabular-nums}
@@ -849,6 +871,26 @@ details.more{margin:8px 0 0}
    and where the work lives; chips only for what needs a look; Claude's words; Details ---------- */
 /* Work is one list: what isn't finished, then the rounds with what each did and cost, then what no round tells. */
 .pane + .pane{margin-top:40px}
+/* The tasks by state (0.11): a switch each, on one row that scrolls by itself where it doesn't fit; what is pressed is
+   ringed like any other choice. The 4 px of padding keep a focus ring whole. */
+.only{margin:0 0 24px}
+.only-r{display:flex;gap:8px;margin:-4px;padding:4px;overflow-x:auto;overscroll-behavior-x:contain;scroll-padding-inline:16px;scrollbar-width:none}
+.only-r::-webkit-scrollbar{display:none}
+.only-r .btn{flex:none;gap:6px;padding:0 10px 0 8px;background:var(--face);box-shadow:var(--lift)}
+.only-r .n{color:var(--ink-3);font-variant-numeric:tabular-nums}
+@media (hover:hover){.only-r .btn:hover{background:var(--face-2);box-shadow:var(--lift-2)}}
+.only-r .btn[aria-pressed=true]{background:linear-gradient(var(--sel-tint),var(--sel-tint)) var(--page);box-shadow:inset 0 0 0 1px var(--sel);color:var(--accent-ink)}
+.only-r .btn[aria-pressed=true] .n{color:inherit}
+@media (max-width:767px){.only-r{margin:-4px -16px;padding:4px 16px}}
+.only-say{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
+.only-say .btn{padding:0 8px}
+/* A task on its way to another group (page.js, moveWork): over the others, its new state on a label at its corner; one
+   that goes far off the screen fades where it stood. */
+#view-work{position:relative}
+.w-to{position:absolute;z-index:1;top:-12px;right:16px;pointer-events:none}
+.w[data-moving]{z-index:2}
+.w[data-moving]:is([data-folded],[data-open]){border-radius:var(--r);background-color:var(--page)}
+.leaving{position:absolute;pointer-events:none}
 .group{margin-top:32px}
 .group:first-child{margin-top:0}
 .group h2{display:grid;grid-template-columns:var(--col) auto auto;justify-content:start;align-items:center;column-gap:var(--gap);margin:0;padding-bottom:8px;font-size:13px;line-height:24px;font-weight:600;color:var(--ink)}
@@ -860,7 +902,7 @@ details.more{margin:8px 0 0}
 .rows > .w:first-child{border-top:0}
 /* A task that is open stands on the page as a card of its own, tinted by where it is; its helpers lie flat inside it. */
 .group{--wc:var(--neutral-mark)}
-.group[data-group=waiting]{--wc:var(--warn-mark)}.group[data-group=stuck]{--wc:var(--bad-mark)}.group[data-group=working]{--wc:var(--info-mark)}.group[data-group=review]{--wc:var(--merged-mark)}
+.group[data-group=waiting],.w[data-to=waiting]{--wc:var(--warn-mark)}.group[data-group=stuck],.w[data-to=stuck]{--wc:var(--bad-mark)}.group[data-group=working],.w[data-to=working]{--wc:var(--info-mark)}.group[data-group=review],.w[data-to=review]{--wc:var(--merged-mark)}.w[data-to=done]{--wc:var(--good-mark)}.w[data-to=dropped]{--wc:var(--neutral-mark)}
 :is(.group > .rows,.did-l) > .w:not([data-folded],[data-open]){margin:0 0 12px;padding:16px 16px 16px calc(var(--gut) + 16px);border:0;border-radius:var(--r-tile);background:linear-gradient(color-mix(in srgb,var(--wc) 2%,var(--page)),color-mix(in srgb,var(--wc) 6%,var(--page)));box-shadow:inset 0 1px 0 var(--lit),0 0 0 1px color-mix(in srgb,var(--wc) 20%,transparent),0 1px 1px var(--cast),0 8px 16px -8px var(--cast)}
 .group > .rows > .w:last-child{margin-bottom:0}
 @media (max-width:380px){:is(.group > .rows,.did-l) > .w:not([data-folded],[data-open]){padding-left:calc(var(--gut) + 12px);padding-right:12px}}
@@ -1572,7 +1614,7 @@ button.dr{transition:background-color .1s var(--ease)}
   @keyframes roll-up{from{transform:translateY(100%)}}
   @keyframes roll-down{from{transform:translateY(-100%)}}
   /* What a tap opens slides in, once: never again when a newer record draws it afresh (the page marks what the tap opened). */
-  [data-tapped] > :is(.part-b,.w-in,.more-body,.kids,.step-l,.peek){animation:slide-in .18s var(--ease)}
+  [data-tapped] > :is(.part-b,.w-in,.more-body,.kids,.step-l,.peek,.aw-more){animation:slide-in .18s var(--ease)}
   .peek-float{animation:slide-in .18s var(--ease)}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
@@ -1588,8 +1630,8 @@ button.dr{transition:background-color .1s var(--ease)}
   .peek-float > .pk-foot::before{display:none}
   .nav[data-stuck]::before{border-bottom:1px solid CanvasText}
   .md > ul.w-pts > li::before,.w-note > .md > ul.w-pts > li::before{forced-color-adjust:none;background:CanvasText}
-  .btn[aria-checked=true],.btn.opt[aria-checked=true],.btn.opt[aria-pressed=true]{forced-color-adjust:none;background:Highlight;color:HighlightText;border-color:Highlight;box-shadow:none}
-  .btn[aria-checked=true] *,.btn.opt[aria-pressed=true] *{forced-color-adjust:none;color:HighlightText}
+  .btn[aria-checked=true],.btn.opt[aria-checked=true],.btn.opt[aria-pressed=true],.only-r .btn[aria-pressed=true]{forced-color-adjust:none;background:Highlight;color:HighlightText;border-color:Highlight;box-shadow:none}
+  .btn[aria-checked=true] *,.btn.opt[aria-pressed=true] *,.only-r .btn[aria-pressed=true] *{forced-color-adjust:none;color:HighlightText}
   .opt[aria-checked=true] > .key,.tile[data-picked] .cap .key{forced-color-adjust:none;background:HighlightText;color:Highlight}
   .tabs .pill{border:2px solid Highlight}
   .tile[data-picked] .media,.tile[data-picked] .txt{outline:3px solid Highlight;outline-offset:2px}

@@ -50,7 +50,7 @@ Seen with 0.4's review fixes on 12 Dec 2026 (the same private artifact, phone wi
 - Dictation isn't offered in Safari, Firefox, the Claude mobile apps, desktop windows other than the main one, older desktop apps, or to viewers outside the artifact's organization. For an editor signed in there, the page shows the microphone dimmed and says where voice works; it can't tell which of these applies.
 
 ## Not yet seen live
-- 0.7's seen marks (`seen/marks`), written a moment after something comes on screen: checked with the stand-in on two devices (`check_page.mjs` flow `v-new`), not on claude.ai.
+- 0.7's seen marks (`seen/marks`), written a moment after something comes on screen: checked with the stand-in on two devices (`check_page.mjs` flow `v-new`), not on claude.ai. The last look kept in the same record for While you were away (0.11): the same, flow `z-away`.
 - 0.7's dictation words under the note (Starting, Listening, Finishing, Finished, Voice stopped): drawn from `onState` as the capability's own types describe it (starting, listening, finishing, then idle with a reason), and checked with a stand-in that follows them (flow `x-dictation`). The platform shows its own Listening control too; how the two sit together on claude.ai is not seen.
 - 0.7's Send bar: Reload (beside "started a newer round" or "changed this round") reloads the page's own frame; whether a frame reload on claude.ai shows the newer version is not seen. Send above the keyboard follows the visual viewport, checked with a stand-in that shrinks it (flow `send-keyboard`), not on a phone.
 - 0.6's edit records (`<round>--edit.<card>.<visit>.<n>`), one per save: their number and the db's limits on claude.ai are not seen.
