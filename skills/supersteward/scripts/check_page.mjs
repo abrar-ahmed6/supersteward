@@ -8526,6 +8526,7 @@ async function check() {
         await openCard(P, choiceCard);
         await step('pointing at a choice', async () => { const l = await shown(chSel(ch[1])); if (!l) return false; await l.hover(); });
         await step('choosing an answer', click(chSel(ch[0])));
+        await P.evaluate(() => new Promise(r => setTimeout(r, 700)));      // the card folds by itself 0.6 s after a pick: let it, or on a busy machine it folds under the next step
         await openCard(P, choiceCard); await step('None of these, and its message with Undo', click(`${sel(choiceCard)} [data-act="verdict"][data-v="none"]`));
         await openCard(P, choiceCard); await step('a note taking focus', async () => { const l = await shown(noteTa(choiceCard)); if (!l) return false; await l.focus(); });
       } else skipped.add('a card with choices for Reduce Motion');
