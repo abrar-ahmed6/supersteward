@@ -3514,7 +3514,7 @@ async function check() {
       && g[0].name === 'two more days, not sure: An estimate: nobody has tried the fix yet', at('the words Claude is unsure of are marked where they stand, in bold and in code too, and shut at first (' + JSON.stringify(g) + ')'));
     const m = p.locator(`${sel(c)} [data-act="unsure"]`), top = () => m.first().evaluate(b => Math.round(b.getBoundingClientRect().top));
     await m.first().scrollIntoViewIfNeeded(); const t0 = await top(); await m.first().click(); await p.waitForTimeout(350); const o = await look(p, sel(c));
-    expect(o[0].open === 'true' && o[0].shown && o[0].under && /^Not sure: An estimate: nobody has tried the fix yet\.?$/.test(o[0].why) && !o[1].shown && await top() === t0, at('a tap opens why right under the paragraph, and nothing above it moves (' + JSON.stringify(o[0]) + ')'));
+    expect(o[0].open === 'true' && o[0].shown && o[0].under && /^Not sure of “two more days”: An estimate: nobody has tried the fix yet\.?$/.test(o[0].why) && !o[1].shown && await top() === t0, at('a tap opens why right under the paragraph, and nothing above it moves (' + JSON.stringify(o[0]) + ')'));
     expect(o[0].icon === await p.evaluate(() => { const i = [...document.querySelectorAll('.meta-i[data-ev="unverified"] use')][0]; return i ? i.getAttribute('href') : ''; }), at('it carries the page’s own Not verified icon (' + o[0].icon + ')'));
     await p.screenshot({ path: join(out, 'z-unsure.png'), fullPage: true });
     await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'z-unsure-dark.png'), fullPage: true }); await p.emulateMedia({ colorScheme: 'light' });
@@ -3530,6 +3530,23 @@ async function check() {
     expect(!(await sideways(p)), at('it fits at phone width'));
     await p.setViewportSize({ width: 320, height: 700 }); await p.waitForTimeout(200); expect(!(await sideways(p)), at('it fits at 320 px'));
     await p.setViewportSize({ width: 390, height: 844 });
+    // Always on the words Claude meant: not on the same words with a capital before them, nor in another doubt's why; and
+    // with several in one paragraph, each why names its words, in the order they are read.
+    const was = [d.line, d.unsure];
+    const draw = async (line, unsure) => { d.line = line; d.unsure = unsure; serve(data); await p.reload(); await p.waitForTimeout(1200); await openCard(p, c);
+      return p.locator(`${sel(c)} [data-act="unsure"]`).evaluateAll(bs => bs.map(b => { const x = b.closest('p,li').cloneNode(true); x.querySelectorAll('.unsure-why').forEach(y => y.remove()); return (b.closest('.unsure-why') ? 'in a why: ' : '') + b.textContent + ' < ' + x.textContent; })); };
+    const m1 = await draw('Two weeks went on the sync.\n\nThe list is two weeks late now.', [{ words: 'two weeks', why: 'Counted from memory' }]);
+    expect(m1.join() === 'two weeks < The list is two weeks late now.', at('the same words with a capital, earlier on, are left alone (' + JSON.stringify(m1) + ')'));
+    const m2 = await draw('Two weeks went on the sync.\n\ntwo weeks more will do.', [{ words: 'two weeks', why: 'Counted from memory' }]);
+    expect(m2.join() === 'Two weeks < Two weeks more will do.', at('so they are when the page gives the marked ones a capital too (' + JSON.stringify(m2) + ')'));
+    const m3 = await draw('It needs three days.\n\nOn phones it drops 40% of frames.', [{ words: 'three days', why: 'Perhaps 40% of that' }, { words: '40%', why: 'Measured once' }]);
+    expect(m3.join('|') === 'three days < It needs three days.|40% < On phones it drops 40% of frames.', at('words that stand in another doubt’s why are marked in the card’s line (' + JSON.stringify(m3) + ')'));
+    await draw('On iPhone 12 the list drops 40% of frames, so allow three more days.', [{ words: 'three more days', why: 'An estimate' }, { words: 'iPhone 12', why: 'It may be the 13 too' }, { words: '40%', why: 'Measured once' }]);
+    for (const b of await p.locator(`${sel(c)} [data-act="unsure"]`).all()) await b.click();
+    await p.waitForTimeout(350); const whys = await p.locator(`${sel(c)} .unsure-why:visible`).evaluateAll(ys => ys.map(y => y.textContent));
+    expect(whys.join('|') === 'Not sure of “iPhone 12”: It may be the 13 too.|Not sure of “40%”: Measured once.|Not sure of “three more days”: An estimate.', at('several in one paragraph each name their words, in reading order (' + JSON.stringify(whys) + ')'));
+    await p.locator(sel(c)).screenshot({ path: join(out, 'z-unsure-three.png') });
+    [d.line, d.unsure] = was; serve(data); await p.reload(); await p.waitForTimeout(1200);
     // It is part of what was answered: kept with the answer and sent, and a change to it opens the card again.
     await pickIn(p, c, c.choices[0]); const rec = await writeWhen(p, 'answers', c.key, x => !!x.data.seen);
     expect(!!rec && rec.data.seen.u && rec.data.seen.u['iPhone 12'] === 'It may be the 13 too', at('an answer keeps what Claude was unsure of (' + JSON.stringify(rec && rec.data.seen) + ')'));
@@ -3641,8 +3658,8 @@ async function check() {
   await dbFlow('z-readback', FRESH_SEED, async ({ open, serve, at }) => {
     const p = await open();
     const asks = cards.filter(c => c.mode !== 'none' && (c.options.length || c.choices.length)), one = asks.find(c => c.mode === 'one' && c.choices.length), many = asks.find(c => c.mode === 'many'), rest = asks.filter(c => c !== one && c !== many);
-    if (!one || !many || rest.length < 2) return skipped.add('enough cards to read answers back');
-    const [none, open1] = rest, long = 'Line one of the note.\n' + 'every word of it stays readable '.repeat(20).trim() + ' to the very end';
+    if (!one || !many || rest.length < 3) return skipped.add('enough cards to read answers back');
+    const [none, open1, last] = rest, long = 'Line one of the note.\n' + 'every word of it stays readable '.repeat(20).trim() + ' to the very end';
     const words = () => p.evaluate(() => ({ items: [...document.querySelectorAll('#whatgoes li')].map(li => { const a = li.querySelectorAll('a'); return { n: a.length, t: li.querySelector('.rb-t').textContent, go: a[0].querySelector('.rb-go')?.textContent, key: a[0].dataset.key, says: li.querySelector('.rb-a').textContent, by: a[0].getAttribute('aria-describedby').split(' ').map(i => document.getElementById(i)?.textContent).join(' '), was: li.querySelector('.rb-s')?.textContent || '' }; }),
       open: [...document.querySelectorAll('#whatgoes .rb-open')].map(x => ({ t: x.textContent.replace(/\s+/g, ' ').trim(), links: [...x.querySelectorAll('a')].map(a => a.dataset.key) })), boxes: document.querySelectorAll('#whatgoes input').length }));
     // Answered from the last to the first: read back in the cards' own order.
@@ -3668,14 +3685,29 @@ async function check() {
     expect(oh(open1).says === 'Nothing picked, with your note “Is there a third?”' && oh(many).says === 'Decide later.', at('a note alone says nothing is picked, and Decide later is said as such (' + JSON.stringify([oh(open1).says, oh(many).says]) + ')'));
     // A card held back is named, with a way to it, and is never read back as going.
     const data = JSON.parse(JSON.stringify(DATA)); data.cards.find(x => x.key === one.key).sig = 'readback-1'; data.cards.find(x => x.key === one.key).title += ' Again';
+    data.cards.find(x => x.key === last.key).title = 'A long title that goes on and on, to see how it stands beside the others when it takes two or three lines on a phone';
     serve(data); await p.reload(); await p.waitForTimeout(1500); if (await p.locator('#whatgoes').isHidden()) await p.click('#what'); await p.waitForTimeout(200); const q = await words();
     expect(!q.items.some(x => x.key === one.key) && q.open.some(x => x.t === '1 held until you look: ' + one.title + ' Again' && x.links.join() === one.key), at('a card held back is named with why it doesn’t go (' + JSON.stringify(q.open) + ')'));
+    // On a phone the names stand one under another, each 44 px to tap: none beside a comma, or on another's line.
+    const longCard = data.cards.find(x => x.key === last.key), longer = data.cards.map(x => x.key).filter(k => [last.key, one.key].includes(k));
+    const rows = await p.evaluate(() => [...document.querySelectorAll('#whatgoes .rb-open')].map(x => ({ at: Math.round(x.getBoundingClientRect().left), links: [...x.querySelectorAll('a')].map(a => { const r = a.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.bottom), a.textContent.length]; }),
+      loose: (() => { const w = document.createTreeWalker(x, NodeFilter.SHOW_TEXT), g = document.createRange(); let n, k = 0; while ((n = w.nextNode())) if (n.data.trim() === ',') { g.selectNodeContents(n); if (g.getClientRects().length) k++; } return k; })() })));
+    expect(longer.length === 2 && rows.flatMap(x => x.links).some(l => l[3] === longCard.title.length) && rows.every(x => !x.loose && x.links.every((l, i) => l[0] === x.at && l[2] - l[1] >= 44 && (!i || l[1] >= x.links[i - 1][2] - 1))), at('on a phone each name has a row of its own, a long one too (' + JSON.stringify(rows) + ')'));
+    await p.locator('#whatgoes').evaluate(w => { w.scrollTop = w.scrollHeight; }); await p.screenshot({ path: join(out, 'z-readback-names.png') });
     serve(); await p.reload(); await p.waitForTimeout(1500);
     // An answer already sent and changed since says what it replaces; one taken back says so.
     await p.click(SEND); await p.waitForTimeout(1800);
     await openCard(p, one); await pickIn(p, one, optsOf(one)[0]); await openCard(p, none); await p.click(`${sel(none)} [data-act="verdict"][data-v="none"]`); await fillNote(p, none, ''); await p.waitForTimeout(1500);
     if (await p.locator('#whatgoes').isHidden()) await p.click('#what'); await p.waitForTimeout(200); const r = await words(), or = c => r.items.find(x => x.key === c.key) || {};
     expect(or(one).was === 'Replaces what you sent: ' + label(one, 1) + ', with your note “Tell the testers first”.' && or(one).by === or(one).says + ' ' + or(one).was && or(none).says === 'You took your answer back.' && or(none).was === 'You had sent: None of these, with your note “' + long + '”.', at('a changed answer says what it replaces, whole, and one taken back says so (' + JSON.stringify([or(one), or(none)]).slice(0, 700) + ')'));
+    // A note sent with nothing picked answers nothing: its card is still named.
+    const un = asks.filter(c => ![one, many, none].includes(c));
+    expect(un.includes(open1) && r.open.length === 1 && r.open[0].t === un.length + ' not answered: ' + un.map(c => c.title).join(', '), at('a card that was sent only a note is still not answered (' + JSON.stringify(r.open) + ')'));
+    // A label that ends its own sentence takes no second full stop.
+    const own = JSON.parse(JSON.stringify(DATA)), lc = own.cards.find(x => x.key === last.key), lo = optsOf(lc); lo[0].label = 'No notes yet.';
+    serve(own); await p.reload(); await p.waitForTimeout(1500); await pickIn(p, last, lo[0]); await p.waitForTimeout(1400);
+    if (await p.locator('#whatgoes').isHidden()) await p.click('#what'); await p.waitForTimeout(200); const e = (await words()).items.find(x => x.key === last.key) || {};
+    expect(e.says === 'No notes yet.', at('a label that ends in a full stop is read back with one (' + JSON.stringify(e.says) + ')'));
   });
   // Another host (references/hosts.md): the page runs on any host that gives it the adapter, finds that adapter before
   // the claude.ai runtime, and writes nothing of Claude's: Send, the receipts and every line it writes name the agent

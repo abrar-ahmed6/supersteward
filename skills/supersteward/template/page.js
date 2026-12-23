@@ -842,18 +842,25 @@
   // The words Claude is unsure of, marked where they stand in the card's line or a wording: each a button in the running
   // text (a real button would never wrap with it), named with its why, which opens under its own paragraph. Found in what
   // was drawn, so Markdown round or in the words' place never matters. The build refuses words that can't be found; if
-  // one still isn't, its doubt stands under the words in full, never dropped.
+  // one still isn't, its doubt stands under the words in full, never dropped. Each why names its words: several may be open.
   const markUnsure = (c, src, html) => {
-    const xs = (c.unsure || []).map((u, i) => [u, i]).filter(([u]) => src.includes(u.words)); if (!xs.length) return html;
+    const xs = (c.unsure || []).map((u, i) => [u, i]).filter(([u]) => src.includes(u.words)).sort(([a], [b]) => src.indexOf(a.words) - src.indexOf(b.words)); if (!xs.length) return html;
     const t = document.createElement('template'), same = w => w.replace(/\u2212/g, '-'); t.innerHTML = html;
-    const last = new Map();                        // a paragraph's doubts open in the order they were given
+    // The k-th place (from 0) these words are drawn, never inside another doubt's why.
+    const find = (x, k) => {
+      const walk = document.createTreeWalker(t.content, NodeFilter.SHOW_TEXT); let n;
+      while ((n = walk.nextNode())) if (!n.parentElement?.closest('.unsure-why')) for (let at = same(n.data).indexOf(x); at >= 0; at = same(n.data).indexOf(x, at + x.length)) if (!k--) return [n, at];
+      return null;
+    };
+    const last = new Map();                        // a paragraph's doubts open in the order they are read
     for (const [u, i] of xs) {
       const id = 'us-' + c.key + '.' + i, w = same(u.words), up = w.charAt(0).toUpperCase() + w.slice(1), y = document.createElement('div');
       y.className = 'unsure-why'; y.id = id; y.hidden = true;
-      y.innerHTML = ic(EVIDENCE.unverified[0]) + '<span><b>Not sure</b>: ' + esc(sentence(u.why)) + '</span>';
-      const walk = document.createTreeWalker(t.content, NodeFilter.SHOW_TEXT); let n, at = -1;
-      while ((n = walk.nextNode())) { const d = same(n.data); at = d.indexOf(w); if (at < 0) at = d.startsWith(up) ? 0 : -1; if (at >= 0) break; }      // a clause that starts a row takes a capital
-      if (!n) { y.hidden = false; $('b', y).textContent = 'Not sure of “' + u.words + '”'; t.content.append(y); continue; }
+      y.innerHTML = ic(EVIDENCE.unverified[0]) + '<span><b>Not sure of “' + esc(u.words) + '”</b>: ' + esc(sentence(u.why)) + '</span>';
+      // A clause that starts a row is drawn with a capital: then it is the one with as many such before it as in the source.
+      const got = find(w, 0) || find(up, same(src.slice(0, src.indexOf(u.words))).replace(/\]\([^)]*\)/g, ']').split(up).length - 1);
+      if (!got) { y.hidden = false; t.content.append(y); continue; }
+      const [n, at] = got;
       const hit = n.splitText(at); hit.splitText(w.length);
       const b = document.createElement('span'); b.className = 'unsure';
       for (const [k, v] of Object.entries({ role: 'button', tabindex: '0', 'data-act': 'unsure', 'aria-expanded': 'false', 'aria-controls': id, 'aria-label': u.words + ', not sure: ' + u.why })) b.setAttribute(k, v);
@@ -3114,7 +3121,7 @@
     const head = kind === 'withdrawn' ? 'You took your answer back' : st.verdict === 'none' ? b(VERDICT.none) : st.verdict === 'later' ? b(VERDICT.later) : st.picks.length ? andList(st.picks.map(id => b(labelIn(card, id))))
       : asAnswer ? b('Your note is the answer') + ': ' + quoted(st.note) : pk ? 'Nothing picked' : '';
     const t = head ? head + (more.length ? ', with ' + andList(more) : '') : andList(more), line = t.charAt(0).toUpperCase() + t.slice(1);
-    return (line || 'No answer') + (/[.!?…]”$/.test(line) ? '' : '.');
+    return (line || 'No answer') + (/[.!?…]”?$/.test(line.replace(/<[^>]*>/g, '')) ? '' : '.');
   };
   const readBack = e => saidOf(e.card, e.state, e.kind, e.markup) + (e.state.kept ? ' You kept it after the card changed.' : '');
   const oldSaid = e => (!e.was ? '' : e.was.kind === 'withdrawn' ? 'You had taken your last answer back.' : (e.kind === 'withdrawn' ? 'You had sent: ' : 'Replaces what you sent: ') + saidOf(e.was.card && Array.isArray(e.was.card.options) ? { choices: [], ...e.was.card } : e.card, e.was.state, ''));
@@ -3124,8 +3131,9 @@
     return '<li><a href="#item-' + esc(c ? c.key : cid) + '" data-act="goto" data-key="' + esc(c ? c.key : '') + '" aria-describedby="' + id + (was ? ' ' + id + '.was' : '') + (now ? ' ' + id + '.now' : '') + '"><span class="rb-t">' + esc(e.card.title) + '</span>' + (going ? ' <span class="rb-go">Change</span>' : '') + '</a>'
       + '<div class="rb-a" id="' + id + '">' + readBack(e) + '</div>' + (was ? '<div class="rb-s" id="' + id + '.was">' + was + '</div>' : '') + (now ? '<div class="rb-s now" id="' + id + '.now">' + now + '</div>' : '') + '</li>'; }).join('') + '</ul>';
   // What doesn't go, on a line each at the end: cards held until the reviewer looks, and those not answered yet.
-  const notGoing = (cs, word) => (cs.length ? '<div class="rb-open"><span>' + cs.length + ' ' + word + ':</span> ' + cs.map(c => '<a href="#item-' + esc(c.key) + '" data-act="goto" data-key="' + esc(c.key) + '">' + esc(c.title) + '</a>').join(', ') + '</div>' : '');
-  const unanswered = c => pickable(c) && !heldOf(c.key) && !goesAs(c.key) && !kindOf(c, get(c.key)) && !headsOf(c.id).some(h => h.kind === 'answer' || h.kind === 'later');
+  const notGoing = (cs, word) => (cs.length ? '<div class="rb-open"><span>' + cs.length + ' ' + word + ':</span> ' + cs.map(c => '<a href="#item-' + esc(c.key) + '" data-act="goto" data-key="' + esc(c.key) + '">' + esc(c.title) + '</a>').join('<span class="rb-c">, </span>') + '</div>' : '');
+  // As the header counts them (a note alone answers nothing), less those read back above or held.
+  const unanswered = c => pickable(c) && !heldOf(c.key) && !goesAs(c.key) && !answered(c) && !deferred(c) && !headsOf(c.id).some(h => h.kind === 'answer' || h.kind === 'later');
   // What becomes of a card that is left: how it reads now, or why it waits.
   const nowOf = (cid, e) => { const c = byId.get(cid), s = c && get(c.key), now = nowIfChanged(cid, e); return [now ? 'Your answer now: ' + saidOf(asSeen(c, s.seen), stateOf(s), kindOf(c, s) || 'withdrawn') : '', c && heldOf(c.key) ? 'Held until you choose or check this card.' : ''].filter(Boolean).join(' '); };
   const renderWhat = () => {

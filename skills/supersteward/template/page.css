@@ -744,7 +744,8 @@ details.more{margin:8px 0 0}
 .rb-open{margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;overflow-wrap:anywhere}
 .whatgoes > ul + *{margin-top:16px}
 .rb-open a{color:inherit;text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:3px}
-@media (pointer:coarse){.rb-open a{display:inline-block;min-width:44px;padding:13px 0}.whatgoes > .rb-open{margin-top:4px}}
+/* On touch each name has a row of its own, 44 px tall: in running text a long one would break the line apart. */
+@media (pointer:coarse){.rb-open a{display:block;padding:13px 0}.rb-c{display:none}}
 /* Not sending the rest of a send cut short: a quiet link at the end of What's left, out of the bar's way (the owner,
    round 8): words in the second ink, underlined, no fill, 44 px to tap on a touch screen, kept at the panel's foot. */
 .whatgoes > p.drop-rest{position:sticky;bottom:-12px;margin:4px -16px -12px;padding:0 16px 4px;background:var(--pop)}     /* in view however long the list: no scrolling to find it */
