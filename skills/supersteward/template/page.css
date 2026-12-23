@@ -6,12 +6,11 @@
    18 a decision, 28 a figure, 30 the title (28 on phones); nothing else, no half sizes. Work (round 9) uses three:
    15 the task titles, 14 Claude's words a reader reads (Summary, Where it stands, Next; a round's lead), 13 everything scanned, its
    group headings and code included; the one exception is a round's three large figures (28, their units 18). Space: 4, 8, 12, 16, 24, 32.
-   Radius (round 10, one system): 6 chips, code and letter keys; 8 controls; 12 tiles, options, cards, panels and the
-   note box; 16 what floats (the bar, What goes, a message); full for pills and dots. Each step is the one inside it plus
-   the inset between them, so nested corners are concentric, as Apple recommends: a key 6 px inside a 12 px option row
-   (10 px inside a 16 px one on touch, the only thing in a view rounder than a card), a control 4 px inside the note
-   box (8 + 4 = 12), Send 8 px inside the bar (8 + 8 = 16), the tab pill 4 px inside the tabs, a 16 px tick 4 px inside
-   a 12 px picture. Drawn as continuous (squircle) corners where the browser can; only circles stay round.
+   Radius (0.10, one rule for every element, checked by r22-corners): 6 what labels (chips, keys, code, tags), 8 what is
+   pressed or typed in (buttons, tabs, a row under the pointer), 12 what holds things (cards, panels, tiles, pictures, the
+   bar, What goes, a message), 3 a meter's ends and a colour swatch. Nothing is a pill, nothing is square, and only a true
+   dot or tick is a circle. Drawn as Apple's continuous corners where the browser can, at radii that look the same size as
+   the plain ones elsewhere.
    One left edge (0.7): a card's or a row's status glyph hangs in its own 16 px column with an 8 px gap; everything else
    in it, icons included, starts on the title's words, 24 px in, phones too. An icon is centred in a box as tall as the
    line it leads. Inside a card, spacing separates things, never a divider. */
@@ -46,6 +45,7 @@
   --info:light-dark(#1757ac,#6aabf1);--info-mark:light-dark(#257de0,#6aabf1);--info-tint:light-dark(rgba(37,125,224,.1),rgba(37,125,224,.14));
   --merged:light-dark(#6042cd,#b796ff);--merged-mark:light-dark(#8e6bd9,#b796ff);--merged-tint:light-dark(rgba(120,94,232,.1),rgba(120,94,232,.14));
   --neutral:var(--ink-2);--neutral-mark:var(--ink-3);--neutral-tint:var(--fill-2);
+  --panel:light-dark(#ffffff,#242527);
   --shadow:0 8px 24px rgba(0,0,0,.08),0 2px 6px rgba(0,0,0,.05);
   /* A tile that rests on the page (Next): a hairline edge, a 1 px light along its top and a 2 px contact shadow. */
   --shadow-1:0 1px 2px rgba(0,0,0,.06),0 0 0 1px var(--line-soft),inset 0 1px 0 rgba(255,255,255,.7);
@@ -60,20 +60,21 @@
   --lift:inset 0 1px 0 var(--lit),0 0 0 1px var(--edge),0 1px 2px var(--cast),0 4px 8px -4px var(--cast);
   --lift-2:inset 0 1px 0 var(--lit),0 0 0 1px var(--edge-2),0 2px 4px var(--cast),0 8px 16px -6px var(--cast);
   --press:inset 0 1px 3px var(--cast),0 0 0 1px var(--edge-2);
-  --r-chip:6px;--r:8px;--r-tile:12px;--r-float:16px;--r-full:999px;
+  --r-bar:3px;--r-chip:6px;--r:8px;--r-tile:12px;
   --col:16px;--gap:8px;--gut:24px;
-  --out:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 7h10v10M7 17 17 7'/%3E%3C/svg%3E");
+  --out:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='M204 64v104a12 12 0 0 1-24 0V93L72.49 200.49a12 12 0 0 1-17-17L163 76H88a12 12 0 0 1 0-24h104a12 12 0 0 1 12 12'/%3E%3C/svg%3E");
   --sans:ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   --serif:ui-serif,Georgia,"Times New Roman",serif;
   --mono:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono",monospace;
   /* Material 3's effects curve: no overshoot. Presses 100 ms, selection 150 ms, a chevron 160 ms, the tab pill 200 ms. */
   --ease:cubic-bezier(.31,.94,.34,1);
 }
-/* Apple's corners: a continuous curve (a squircle) where the browser draws one, at the same radii, so nested corners stay
-   concentric; a capsule or a circle stays round. */
-@supports (corner-shape:squircle){
-  *,::before,::after{corner-shape:squircle}
-  .tick,.tabs .n,.lb-nav,.toast-act::before{corner-shape:round}
+/* Apple's corners: a curve that eases into the straight edge. The same radius drawn that way cuts less off the corner and
+   looks nearly square, so each step grows by 1.35: its corner then passes where the plain one does. */
+@supports (corner-shape:superellipse(1.5)){
+  :root{--r-bar:4px;--r-chip:8px;--r:11px;--r-tile:16px}
+  *,::before,::after{corner-shape:superellipse(1.5)}
+  .tick,.toast-act::before,.md > ul.w-pts > li::before{corner-shape:round}
 }
 :root[data-theme=light]{color-scheme:light}
 :root[data-theme=dark]{color-scheme:dark}
@@ -98,8 +99,8 @@ svg{flex:none}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .nw{white-space:nowrap}
 
-/* ---------- icons and glyphs: 1.5 px on screen at every size ---------- */
-.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.25;stroke-linecap:round;stroke-linejoin:round}
+/* ---------- icons (solid, Phosphor's) and status glyphs (1.5 px rings) ---------- */
+.i{width:16px;height:16px;fill:currentColor}
 .i.tri{width:10px;height:10px}
 .g{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;color:var(--neutral-mark)}
 .g[data-s=waiting],.g[data-s=changed]{color:var(--warn-mark)}
@@ -117,10 +118,13 @@ svg{flex:none}
 svg.g.anim{animation:g-sweep .24s var(--ease)}
 svg.g.anim:is([data-s=done],[data-s=settled],[data-s=picked],[data-s=box-on],[data-s=none-on],[data-s=later-on],[data-s=stuck]){animation:g-pop .16s var(--ease)}
 
-/* ---------- chips: an icon and a few words on the page colour, edged by a hairline; only the icon carries a colour ---------- */
+/* ---------- chips: an icon and a few words; a plain one on the page colour, edged by a hairline, one with a meaning on that
+   meaning's own tint, its words in the same colour ---------- */
 .chip{position:relative;display:inline-flex;align-items:center;gap:4px;max-width:100%;height:24px;padding:0 8px;border:1px solid var(--line);border-radius:var(--r-chip);background:var(--page);color:var(--ink-2);font-size:13px;line-height:16px;font-weight:500;white-space:nowrap;text-decoration:none;font-variant-numeric:tabular-nums}
 .chip > svg{width:14px;height:14px}
-.chip > .i{stroke-width:2.57;color:var(--ink-3)}
+.chip > .i{color:var(--ink-3)}
+.chip.checks{font-variant-numeric:tabular-nums}
+.chip.checks > svg{width:16px;height:16px}
 .chip > .i.tri{width:10px;height:10px}
 .chip > span{overflow:hidden;text-overflow:ellipsis}
 a.chip::after{content:"";position:absolute;inset:-4px 0}
@@ -132,6 +136,8 @@ a.chip:hover{background:var(--fill);color:var(--ink);text-decoration:none}
 [data-tone=info]{--tone:var(--info);--tone-mark:var(--info-mark);--tone-tint:var(--info-tint)}
 [data-tone=merged]{--tone:var(--merged);--tone-mark:var(--merged-mark);--tone-tint:var(--merged-tint)}
 [data-tone=neutral]{--tone:var(--neutral);--tone-mark:var(--neutral-mark);--tone-tint:var(--neutral-tint)}
+.chip[data-tone]{border-color:transparent;background:linear-gradient(color-mix(in srgb,var(--tone-mark) 9%,var(--page)),color-mix(in srgb,var(--tone-mark) 17%,var(--page)));box-shadow:inset 0 1px 0 var(--lit),0 0 0 1px color-mix(in srgb,var(--tone-mark) 24%,transparent),0 1px 2px var(--cast);color:var(--tone);font-weight:600}
+.chip[data-tone] .num{color:inherit}
 .chip[data-tone] > svg:first-child,.summary li[data-tone] svg:first-child{color:var(--tone-mark)}
 .chip .num{color:var(--ink);font-weight:600}
 
@@ -142,11 +148,11 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 /* Light or Dark: a switch at the title's right, its thumb over the look that shows, sun or moon. */
 .head{position:relative}
 .head h1{padding-right:76px}
-.look{position:absolute;top:4px;right:0;display:grid;place-items:center;padding:0;border:0;border-radius:var(--r-full);background:none}
+.look{position:absolute;top:4px;right:0;display:grid;place-items:center;padding:0;border:0;border-radius:var(--r);background:none}
 .look::after{content:"";position:absolute;inset:-8px -2px}
-.look-t{position:relative;display:grid;grid-template-columns:28px 28px;place-items:center;width:60px;height:28px;padding:0 2px;border-radius:var(--r-full);background:var(--fill-2);box-shadow:inset 0 1px 3px var(--cast),inset 0 0 0 1px var(--line-soft)}
-.look-t .i{position:relative;z-index:1;width:14px;height:14px;stroke-width:2.57;color:var(--ink-3);transition:color .15s var(--ease)}
-.look-t > i{position:absolute;left:2px;top:2px;width:28px;height:24px;border-radius:var(--r-full);background:var(--face);box-shadow:var(--lift);transition:transform .2s var(--ease)}
+.look-t{position:relative;display:grid;grid-template-columns:28px 28px;place-items:center;width:60px;height:28px;padding:0 2px;border-radius:var(--r);background:var(--fill-2);box-shadow:inset 0 1px 3px var(--cast),inset 0 0 0 1px var(--line-soft)}
+.look-t .i{position:relative;z-index:1;width:14px;height:14px;color:var(--ink-3);transition:color .15s var(--ease)}
+.look-t > i{position:absolute;left:2px;top:2px;width:28px;height:24px;border-radius:var(--r-chip);background:var(--face);box-shadow:var(--lift);transition:transform .2s var(--ease)}
 .look[aria-checked=true] .look-t > i{transform:translateX(28px)}
 .look[aria-checked=false] .i:first-child,.look[aria-checked=true] .i:nth-child(2){color:var(--ink)}
 @media (forced-colors:active){.look-t{border:1px solid ButtonText}.look-t > i{border:2px solid Highlight}}
@@ -160,7 +166,7 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 .head .rd{min-width:0;overflow-wrap:anywhere;color:var(--ink);font-size:14px;font-weight:600;font-variant-numeric:lining-nums tabular-nums}
 .upd{display:inline-flex;align-items:center;gap:6px}
 .head .meta:not(:has(> :not([hidden]))){display:none}
-.upd > .i{width:14px;height:14px;stroke-width:2.57;color:var(--ink-3)}
+.upd > .i{width:14px;height:14px;color:var(--ink-3)}
 .upd[data-on] > .i{color:var(--good-mark)}
 .upd[data-old] > .i{color:var(--warn-mark)}
 /* A time that stands alone: its own words, a dotted underline to say a tap shows the exact time (and its zone) in
@@ -204,7 +210,7 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 .summary li{position:relative;display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border-radius:var(--r-chip);background:var(--neutral-tint);color:var(--ink-2);font-size:13px;line-height:16px;font-weight:500;white-space:nowrap}
 .summary li svg{width:14px;height:14px}
 .summary li .g{stroke-width:1.71}
-.summary li .i{stroke-width:2.57;color:var(--ink-3)}
+.summary li .i{color:var(--ink-3)}
 .summary li b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 .summary li[data-tone]{background:var(--tone-tint);color:var(--tone)}
 .summary li[data-tone] b{color:inherit}
@@ -236,31 +242,40 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 .strip .s-rd{color:var(--ink);font-size:14px;font-weight:600;font-variant-numeric:lining-nums tabular-nums}
 .strip svg{width:14px;height:14px}
 .strip .g{stroke-width:1.71}
-.strip .i{stroke-width:2.57;color:var(--ink-3)}
+.strip .i{color:var(--ink-3)}
 .strip [data-tone] > svg:first-child{color:var(--tone-mark)}
 .strip b{color:var(--ink);font-weight:600}
 /* On a short screen (a phone on its side, a window zoomed in a lot) the tabs and Send's bar would cover much of it: there
    the tabs scroll away with the page, and nothing scrolled to keeps room for them. */
 @media (max-height:480px){:root{--nav-h:0px}.nav{position:relative;top:auto}}
-/* The tabs: a segmented control whose pill slides to the tab you pick (transform only). Each tab keeps its whole label;
-   on a narrow phone they draw closer (8 px sides at 380 px and less, no icons at 340 and less), and where they still
-   can't all fit the row scrolls sideways, with no scrollbar, and brings the tab shown into view. */
-.tabs{position:relative;display:flex;gap:4px;width:max-content;max-width:100%;padding:4px;border-radius:var(--r-tile);background:var(--fill-2);overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+/* The tabs: a segmented control, its track pressed in and its pill raised, one light from above. The pill slides to the tab
+   you pick; that tab's icon fills in and lands with a small lift, the other's empties (the owner, 23 Dec: polished, a little
+   motion). Each tab keeps its whole label; on a narrow phone they draw closer (8 px sides at 380 px and less, no icons at
+   340 and less), and where they still can't all fit the row scrolls sideways, with no scrollbar, and brings the tab shown
+   into view. */
+.tabs{position:relative;display:flex;gap:4px;width:max-content;max-width:100%;padding:4px;border-radius:var(--r-tile);background:light-dark(#eceef2,#17181a);box-shadow:inset 0 1px 3px var(--cast),inset 0 0 0 1px var(--line-soft);overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;-webkit-overflow-scrolling:touch}
 .tabs::-webkit-scrollbar{display:none}
-.tabs .pill{position:absolute;left:0;top:4px;bottom:4px;width:0;border-radius:var(--r);background:light-dark(#ffffff,rgba(255,255,255,.1));box-shadow:0 1px 2px light-dark(rgba(0,0,0,.08),transparent),0 0 0 .5px light-dark(rgba(0,0,0,.12),transparent);transform-origin:0 50%;transition:transform .2s var(--ease);pointer-events:none}
-.tabs a{position:relative;flex:none;display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 12px;border-radius:var(--r);color:var(--ink-2);font-size:14px;line-height:20px;font-weight:500;text-decoration:none;white-space:nowrap;transition:color .15s var(--ease)}
+.tabs .pill{position:absolute;left:0;top:4px;bottom:4px;width:0;border-radius:var(--r);background:var(--face-2);box-shadow:var(--lift);transform-origin:0 50%;transition:transform .26s var(--ease);pointer-events:none}
+.tabs a{position:relative;flex:none;display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 14px 0 12px;border-radius:var(--r);color:var(--ink-2);font-size:14px;line-height:20px;font-weight:600;text-decoration:none;white-space:nowrap;transition:color .15s var(--ease)}
 .tabs a:hover{color:var(--ink);text-decoration:none}
 .tabs a[aria-current=page]{color:var(--ink)}
-.tabs a .i{color:var(--ink-3);transition:color .15s var(--ease)}
-.tabs a[aria-current=page] .i{color:var(--ink)}
-.tabs .n{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:var(--r-full);background:var(--fill-2);color:var(--ink-2);font-size:13px;line-height:16px;font-weight:500;font-variant-numeric:tabular-nums}
-.tabs a[aria-current=page] .n{background:var(--fill-3);color:var(--ink)}
+.tabs .ti{position:relative;flex:none;display:block;width:18px;height:18px;color:var(--ink-3)}
+.tabs .ti .i{position:absolute;inset:0;width:18px;height:18px;transition:opacity .15s var(--ease),transform .26s var(--ease)}
+.tabs .ti .on{opacity:0;transform:translateY(4px) scale(.8)}
+.tabs a[aria-current=page] .ti{color:var(--accent-ink)}
+.tabs a[aria-current=page] .ti .on{opacity:1;transform:none}
+.tabs a[aria-current=page] .ti .off{opacity:0;transform:scale(.8)}
+@media (hover:hover){.tabs a:not([aria-current=page]):hover .ti .off{transform:translateY(-1px)}}
+.tabs .n{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:var(--r-chip);background:var(--fill-3);color:var(--ink-2);font-size:13px;line-height:16px;font-weight:600;font-variant-numeric:tabular-nums}
+.tabs a[aria-current=page] .n{color:var(--ink)}
 /* Only Review's count is filled, and only while decisions wait (it is empty otherwise): the amber tint of what needs
    you, as on the header's chip, laid on the page colour so it reads the same over the tabs and their pill. */
 .tabs #n-review{background:linear-gradient(var(--warn-tint),var(--warn-tint)) var(--page);color:var(--warn)}
 .tabs .n:empty{display:none}
+/* On a phone it is as wide as the page, each tab half of it: a target no thumb misses. */
+@media (max-width:560px){.tabs{flex:1 0 100%;width:100%}.tabs a{flex:1 1 0;justify-content:center;height:38px}.strip{display:none}}
 @media (max-width:380px){.tabs a{gap:6px;padding:0 8px}}
-@media (max-width:340px){.tabs a .i{display:none}}
+@media (max-width:340px){.tabs .ti{display:none}}
 /* A tab's content fades in (160 ms) from 8 px toward where the reviewer is going: Work from the right, Review from the
    left. The tab left goes at once. */
 @keyframes view-next{from{opacity:0;transform:translateX(8px)}}
@@ -308,7 +323,6 @@ code{padding:2px 4px;border-radius:var(--r-chip);background:var(--code-bg);font:
 .md > ul.heard + p{margin-top:16px}
 .heard > li{display:grid;grid-template-columns:16px minmax(0,1fr) auto;column-gap:12px;align-items:start;margin:0;padding:0}
 .heard > li > svg.g,.heard > li > svg.i{width:16px;height:16px;margin-top:2px;color:var(--tone-mark)}
-.heard > li > svg.i{stroke-width:2}
 .heard > li > svg{grid-area:1/1}
 .heard .h-t{grid-area:1/2;margin:0;color:var(--ink);font-size:14px;line-height:20px;font-weight:600}
 .heard .h-s{grid-area:1/3;display:inline-flex;align-items:center;height:24px;margin:-2px 0;padding:0 8px;border-radius:var(--r-chip);background:var(--tone-tint);color:var(--tone);font-size:13px;line-height:16px;font-weight:500;white-space:nowrap}
@@ -319,7 +333,7 @@ code{padding:2px 4px;border-radius:var(--r-chip);background:var(--code-bg);font:
 /* Every ↗ (a link that opens a new tab) looks the same wherever it is: 12 px, in the third ink, nudging up and to the
    right when the link is hovered (the design review, round 7). */
 .md a[target]::after{content:"";display:inline-block;width:12px;height:12px;margin-left:2px;vertical-align:-1px;background:var(--ink-3);-webkit-mask:var(--out) center/contain no-repeat;mask:var(--out) center/contain no-repeat;transition:transform .15s var(--ease)}
-svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);transition:transform .15s var(--ease)}
+svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transform .15s var(--ease)}
 @media (hover:hover){a[target]:hover > svg.i.out,.md a[target]:hover::after{transform:translate(1px,-1px)}}
 .md blockquote{padding-inline-start:12px;border-inline-start:3px solid var(--line);color:var(--ink-2)}
 
@@ -350,7 +364,7 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 /* Choices, and None of these: one option to a row, its letter (or its glyph) on the left, its words beside it. The row's
    corner is its key's plus the gap around the key (--in), so the two stay concentric on touch too. */
 .choices{display:flex;flex-direction:column;gap:8px;margin-top:16px}
-.btn.opt{--in:6px;justify-content:flex-start;align-items:flex-start;gap:8px;width:100%;height:auto;min-height:36px;padding:var(--in) 12px var(--in) var(--in);border-radius:calc(var(--r-chip) + var(--in));background:var(--face);box-shadow:var(--lift);font-size:15px;line-height:22px;text-align:left;white-space:normal}
+.btn.opt{--in:6px;justify-content:flex-start;align-items:flex-start;gap:8px;width:100%;height:auto;min-height:36px;padding:var(--in) 12px var(--in) var(--in);border-radius:var(--r-tile);background:var(--face);box-shadow:var(--lift);font-size:15px;line-height:22px;text-align:left;white-space:normal}
 .btn.opt:hover{background:var(--face-2);box-shadow:var(--lift-2)}
 .btn.opt:active{box-shadow:var(--press)}
 /* Picked is the strongest thing on the card: the accent's own ring, a tint that deepens downward and a little of its light. */
@@ -380,18 +394,27 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 .dec h2.title:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
 /* Fold: on an open card that has its answer, where its folded row's chevron sits, turned up. */
 .fold-up{position:absolute;top:-3px;right:-10px;display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:var(--r);background:transparent;color:var(--ink-3);transition:background-color .1s var(--ease),color .1s var(--ease)}
-.fold-up:hover{background:var(--fill-2);color:var(--ink)}
-.fold-up .chev{width:12px;height:12px;stroke-width:3;transform:rotate(-90deg)}
+/* What opens and closes shows it one way everywhere (the owner, 23 Dec: easy with one thumb): a chevron at the
+   end of a row that is the button from edge to edge, pointing down while shut and up while open. */
+:is(.fold button,.w-fold,.rdo > summary,.fold-p > summary) > .chev,.fold-up .chev{box-sizing:border-box;width:28px;height:28px;padding:5px;color:var(--ink-2);transform:rotate(90deg);transition:transform .2s var(--ease),color .1s var(--ease)}
+:is(.w-fold[aria-expanded=true],.rdo[open] > summary,.fold-p[open] > summary) > .chev,.fold-up .chev{transform:rotate(-90deg)}
+@media (hover:hover){:is(.fold button,.w-fold,.rdo > summary,.fold-p > summary):hover > .chev,.fold-up:hover .chev{color:var(--ink)}}
+.btn.end{width:100%;height:40px;margin:16px 0 0;color:var(--ink-2);background:var(--fill-2)}
+.btn.end > .chev{width:14px;height:14px;transform:rotate(-90deg)}
+@media (hover:hover){.w[data-open] > .w-fold:hover{background:none}}
+@media (hover:hover){.btn.end:hover{background:var(--fill-3);color:var(--ink)}}
+@media (pointer:coarse){.btn.end{height:44px}}
 :has(> .fold-up:not([hidden])) > :is(h2.title,.w-top){padding-right:24px}
 @media (pointer:coarse){.fold-up{top:-9px;right:-16px;width:44px;height:44px}:has(> .fold-up:not([hidden])) > :is(h2.title,.w-top){padding-right:32px}}
 /* On a card, 12 px in: where the chevron sits in the folded tile. */
-.dec-body > .fold-up{right:2px}.dec-body:has(> .fold-up:not([hidden])) > h2.title{padding-right:36px}
-@media (pointer:coarse){.dec-body > .fold-up{right:-4px}.dec-body:has(> .fold-up:not([hidden])) > h2.title{padding-right:44px}}
+.dec-body > .fold-up{right:6px}.dec-body:has(> .fold-up:not([hidden])) > h2.title{padding-right:40px}
+@media (pointer:coarse){.dec-body > .fold-up{right:0}.dec-body:has(> .fold-up:not([hidden])) > h2.title{padding-right:48px}}
+@media (max-width:560px){.dec-body > .fold-up{right:-12px}.dec-body:has(> .fold-up:not([hidden])) > h2.title{padding-right:36px}}
 .from{display:flex;align-items:flex-start;gap:6px;margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
 /* Where a card stands, quiet under its title: "2 of 5" among the cards with something to pick, and on a many-pick card
    how many are picked. */
 .dec-pos{margin:4px 0 0;color:var(--ink-3);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
-.from > .i{width:14px;height:18px;stroke-width:2.57;color:var(--ink-3)}
+.from > .i{width:14px;height:18px;color:var(--ink-3)}
 .earlier{margin:4px 0 0;padding:0;list-style:none;overflow-wrap:anywhere}
 .earlier > .from{margin-top:4px}
 .earlier b{font-weight:500;color:var(--ink-2)}
@@ -427,7 +450,7 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 .dec[data-glide]{position:relative;overflow:hidden;overflow:visible clip}
 .dec[data-glide] > .fold{position:absolute;left:0;right:0;z-index:1}
 :root[data-glide],:root[data-glide] body{overflow-anchor:none}
-.fold button{display:grid;grid-template-columns:var(--col) minmax(0,1fr) fit-content(40%) 12px;column-gap:var(--gap);align-items:start;width:100%;min-height:48px;padding:12px;border:0;border-radius:var(--r-tile);background:linear-gradient(color-mix(in srgb,var(--wc) 5%,transparent),color-mix(in srgb,var(--wc) 9%,transparent)),var(--face);box-shadow:var(--lift);color:var(--ink);font-size:15px;line-height:22px;font-weight:400;text-align:left;transition:box-shadow .15s var(--ease)}
+.fold button{display:grid;grid-template-columns:var(--col) minmax(0,1fr) fit-content(40%) auto;column-gap:var(--gap);align-items:start;width:100%;min-height:48px;padding:12px;border:0;border-radius:var(--r-tile);background:linear-gradient(color-mix(in srgb,var(--wc) 5%,transparent),color-mix(in srgb,var(--wc) 9%,transparent)),var(--face);box-shadow:var(--lift);color:var(--ink);font-size:15px;line-height:22px;font-weight:400;text-align:left;transition:box-shadow .15s var(--ease)}
 @media (hover:hover){.fold button:hover{background:linear-gradient(color-mix(in srgb,var(--wc) 5%,transparent),color-mix(in srgb,var(--wc) 9%,transparent)),var(--face-2);box-shadow:var(--lift-2)}}
 .fold button > .g{height:22px}
 .fold-l{display:flex;flex-direction:column;min-width:0}
@@ -449,7 +472,7 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 .dec[data-state=changed] .fold-s,.dec[data-alert] .fold-s{color:var(--warn)}
 .dec[data-state=sent] .fold-s{color:var(--merged)}
 .dec[data-state=settled] .fold-s{color:var(--good)}
-.fold button > .chev{grid-column:4;grid-row:1;width:12px;height:22px;stroke-width:3;color:var(--ink-3)}
+.fold button > .chev{grid-column:4;grid-row:1;margin:-3px -4px -3px 0}
 /* A receipt takes at most 40% of the row, wrapping beyond it; on a phone it goes under the decision, which keeps the row. */
 @media (max-width:560px){
   .fold button{grid-template-columns:var(--col) minmax(0,1fr) 12px}
@@ -499,7 +522,7 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 .dur{position:absolute;left:5px;bottom:5px;display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px 0 6px;border-radius:var(--r-chip);background:rgba(0,0,0,.6);color:#fff;font-size:13px;line-height:16px;font-weight:500;font-variant-numeric:tabular-nums}
 .dur svg{width:10px;height:10px}
 .tick{position:absolute;right:3px;top:3px;display:grid;place-items:center;width:16px;height:16px;border-radius:50%;background:var(--sel);color:#fff;box-shadow:0 0 0 2px var(--page);opacity:0;transform:scale(.85);transition:opacity .15s var(--ease),transform .15s var(--ease)}
-.tick svg{width:10px;height:10px;stroke-width:3.5}
+.tick svg{width:10px;height:10px}
 .tile[data-picked] .tick{opacity:1;transform:none}
 /* A caption: the option's letter, then its whole label, wrapping beside the letter (its first line level with it).
    Claude's mark stays in Claude's box, so the options look alike (T7). */
@@ -525,7 +548,7 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 .dec-body > .claude-meta + .ran-line{margin-top:8px}
 /* Each part an icon and its words; when the words wrap, the icon stays centred on their first line. */
 .meta-i{display:inline-flex;align-items:flex-start;gap:6px}
-.meta-i > .i{width:14px;height:18px;stroke-width:2.57}
+.meta-i > .i{width:14px;height:18px}
 .meta-i[data-tone] > .i,.meta-i[data-tone] b{color:var(--tone)}
 .meta-i b{font-weight:500}
 /* After the options: None of these and Decide later, rows like theirs, each glyph in a key tile where a letter goes, all
@@ -553,8 +576,8 @@ details.more{margin:8px 0 0}
 .more summary::-webkit-details-marker,.files summary::-webkit-details-marker,.raw summary::-webkit-details-marker{display:none}
 .more summary > .i:first-child,.files summary > .i:first-child,.raw summary > .i:first-child{margin-right:4px;color:var(--ink-3)}
 .more summary .hint{margin-left:4px;color:var(--ink-3);font-weight:400}
-.more summary .chev,.files summary .chev,.raw summary .chev{width:12px;height:12px;stroke-width:3;color:var(--ink-3);transition:transform .16s var(--ease)}
-.files[open] > summary .chev,.more[open] > summary .chev,.raw[open] > summary .chev{transform:rotate(90deg)}
+.more summary .chev,.files summary .chev,.raw summary .chev{width:12px;height:12px;color:var(--ink-3);transform:rotate(90deg);transition:transform .2s var(--ease)}
+.files[open] > summary .chev,.more[open] > summary .chev,.raw[open] > summary .chev{transform:rotate(-90deg)}
 @media (pointer:coarse){.files summary,.more summary,.raw summary{min-height:44px}}
 .more-body{padding:4px 0 0}
 .code{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0;padding:0;list-style:none}
@@ -562,7 +585,7 @@ details.more{margin:8px 0 0}
 .code a:hover{background:var(--fill-3);color:var(--ink);text-decoration:none}
 .code .p{flex:0 1 auto;min-width:0;overflow-wrap:anywhere}
 .code .l{color:var(--ink-3)}
-.code .i{width:14px;height:14px;stroke-width:2.57}
+.code .i{width:14px;height:14px}
 .code :is(a,span.local) > svg.i{flex:none;height:18px}
 .code span.local{background:transparent;box-shadow:inset 0 0 0 1px var(--line-soft)}
 .code em{flex:0 1 auto;min-width:0;font:13px/18px var(--sans);font-style:normal;color:var(--ink-3);overflow-wrap:anywhere}
@@ -639,7 +662,7 @@ details.more{margin:8px 0 0}
    made every change to the bar's words restyle the whole page's glyphs and paragraphs. */
 .skip[hidden]{display:none}
 .sendbar{position:fixed;left:0;right:0;bottom:var(--kb,0px);z-index:20;padding:8px max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));pointer-events:none}
-.sendbar .inner{pointer-events:auto;display:flex;flex-wrap:wrap;align-items:center;gap:12px;max-width:720px;margin:0 auto;padding:8px 8px 8px 16px;background:var(--raised);border-radius:var(--r-float);box-shadow:var(--shadow),inset 0 0 0 1px var(--line)}
+.sendbar .inner{pointer-events:auto;display:flex;flex-wrap:wrap;align-items:center;gap:12px;max-width:720px;margin:0 auto;padding:8px 8px 8px 16px;background:var(--raised);border-radius:var(--r-tile);box-shadow:var(--shadow),inset 0 0 0 1px var(--line)}
 .sendbar p{flex:1;display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);align-items:start;margin:0;color:var(--ink-2);font-size:13px;line-height:18px}
 .sendbar p > .g{height:18px}
 .sendbar p b{color:var(--ink);font-weight:600}
@@ -647,7 +670,6 @@ details.more{margin:8px 0 0}
 #barmsg > .m1{color:var(--ink);font-weight:600}
 #barmsg > .m2{display:block;margin-top:2px}
 .send{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:0 16px 0 12px;border:0;border-radius:var(--r);background:var(--brand);color:#fff;font-size:14px;line-height:20px;font-weight:500;white-space:nowrap;transition:background-color .1s var(--ease)}
-.send .i{stroke-width:2.6}
 /* Its shortcut, where there is a keyboard (none on a touch screen): in its words' colour, at the regular weight and
    the scan size. Screen readers hear it from aria-keyshortcuts. */
 .send kbd{margin-left:2px;font:400 13px/18px var(--sans);color:inherit}
@@ -676,7 +698,7 @@ details.more{margin:8px 0 0}
 .sendbar .grp + .grp{flex-basis:100%}
 .sendbar .grp > .act[data-tier="3"]:first-child{margin-left:-10px}
 .sendbar .act{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 12px;border:0;border-radius:var(--r);background:transparent;color:var(--ink-2);font-size:14px;line-height:20px;font-weight:500;white-space:nowrap;transition:background-color .1s var(--ease),color .1s var(--ease)}
-.sendbar .act > .i{width:16px;height:16px;stroke-width:2.2}
+.sendbar .act > .i{width:16px;height:16px}
 .sendbar .act[data-tier="2"]{padding:0 14px 0 12px;background:var(--raised);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line-strong),0 1px 1px rgba(0,0,0,.05)}
 .sendbar .act[data-tier="3"]{padding:0 10px}
 .sendbar .act:active{background:var(--fill-3)}
@@ -684,14 +706,14 @@ details.more{margin:8px 0 0}
 /* What goes (What's left after a send cut short) only shows a list: a disclosure under the words, not a button among
    the actions: its words in the second ink at 600 with a chevron that turns over while the list is open. */
 #what{grid-column:2;justify-self:start;display:inline-flex;align-items:center;gap:2px;height:24px;margin:4px 0 0;padding:0;border:0;background:none;color:var(--ink-2);font-size:13px;line-height:18px;font-weight:600;white-space:nowrap}
-#what > .i{width:16px;height:16px;stroke-width:2.2;transition:transform .16s var(--ease)}
+#what > .i{width:16px;height:16px;transition:transform .16s var(--ease)}
 #what[aria-expanded=true] > .i{transform:rotate(180deg)}
 @media (hover:hover){#what:hover{color:var(--ink)}}
 /* The last row keeps its reach above the screen's edge and clear of Send below it; What goes keeps a 44 px reach. */
 @media (pointer:coarse){.sendbar p > .acts{margin:8px 0 4px}.sendbar .act{height:44px}#what{height:44px;margin:-8px 0 -12px}}
 /* On a touch screen each card in What goes takes a tap 44 px tall on its title, over its own lines, never another's. */
 @media (pointer:coarse){.whatgoes a{position:relative}.whatgoes a::after{content:"";position:absolute;inset:-11px -8px;z-index:1}}
-.whatgoes{position:absolute;left:0;right:0;bottom:calc(100% + 8px);max-height:min(50vh,360px);overflow:auto;padding:12px 16px;background:var(--pop);border-radius:var(--r-float);box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft)}
+.whatgoes{position:absolute;left:0;right:0;bottom:calc(100% + 8px);max-height:min(50vh,360px);overflow:auto;padding:12px 16px;background:var(--pop);border-radius:var(--r-tile);box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft)}
 .whatgoes ul{display:flex;flex-direction:column;gap:12px;margin:0;padding:0;list-style:none}
 .whatgoes li{display:flex;flex-direction:column}
 .whatgoes a{align-self:start;color:var(--ink);font-size:15px;line-height:22px;font-weight:500;overflow-wrap:anywhere}
@@ -701,24 +723,20 @@ details.more{margin:8px 0 0}
 /* Not sending the rest of a send cut short: a quiet link at the end of What's left, out of the bar's way (the owner,
    round 8): words in the second ink, underlined, no fill, 44 px to tap on a touch screen, kept at the panel's foot. */
 .whatgoes > p.drop-rest{position:sticky;bottom:-12px;margin:4px -16px -12px;padding:0 16px 4px;background:var(--pop)}     /* in view however long the list: no scrolling to find it */
-/* The page's two last actions, Clear all my answers and Copy hand-off: raised tiles flush with the cards above (the owner,
-   23 Dec), each its icon in a well, its name and, in the same tile, what it does and never does. The whole tile is the
-   button; its words lie over it. Clear's confirm is a quiet panel under it, the safe choice focused (the owner, round 8). */
+/* The page's two last actions, Clear all my answers and Copy hand-off: a line each, an icon and a name, side by side where
+   there is room (the owner, 23 Dec: no line under them); what each does is heard, and shown on hover. Clear's confirm is a
+   quiet panel under it, the safe choice focused (the owner, round 8). */
 .clear-all{margin:0;padding:24px 0 0}
 .dec:not([data-folded]) + .clear-all{border-top:1px solid var(--line-soft)}
 .handoff{margin:8px 0 0}
 .clear-all[hidden] + .handoff{margin-top:24px}
-.btn.act{display:grid;grid-template-columns:32px minmax(0,1fr);column-gap:12px;align-items:center;justify-content:stretch;width:100%;height:auto;min-height:0;padding:12px;border-radius:var(--r-tile);background:var(--face);box-shadow:var(--lift);font-size:15px;line-height:20px;font-weight:600;text-align:left;white-space:normal;transition:box-shadow .15s var(--ease),transform .1s var(--ease)}
-.btn.act .well{width:32px;height:32px;border-radius:var(--r)}
-.btn.act .well .i{width:16px;height:16px;color:inherit}
-.act-w{display:grid;gap:2px;min-width:0}
-.act-w > :last-child{color:var(--ink-2);font-size:13px;line-height:18px;font-weight:400;text-wrap:pretty}
+.btn.act{justify-content:flex-start;gap:10px;width:100%;height:48px;padding:0 16px;border-radius:var(--r-tile);background:var(--face);box-shadow:var(--lift);font-size:15px;line-height:20px;font-weight:600;transition:box-shadow .15s var(--ease),transform .1s var(--ease)}
+.btn.act > .i{width:18px;height:18px;color:var(--wc)}
 .clear-all .act{--wc:light-dark(#a2553f,#d99a83)}
 .handoff .act{--wc:light-dark(#3a747b,#7fb4b9)}
 @media (hover:hover){.btn.act:not([aria-disabled=true]):hover{background:var(--face-2);box-shadow:var(--lift-2)}}
 .btn.act[aria-disabled=true]{background:transparent;box-shadow:0 0 0 1px var(--line-soft);color:var(--ink-3);cursor:default}
-.btn.act[aria-disabled=true] .well{--wc:var(--ink-3);box-shadow:none}
-.btn.act[aria-disabled=true] .act-w > :last-child{color:var(--ink-3)}
+.btn.act[aria-disabled=true]{--wc:var(--ink-3)}
 .handoff > .copybox{margin-top:8px}
 .clear-confirm{margin:16px 0 0;padding:16px;border-radius:var(--r-tile);background:var(--fill)}
 .clear-confirm > p{margin:0;color:var(--ink);font-size:15px;line-height:22px}
@@ -752,42 +770,39 @@ details.more{margin:8px 0 0}
 /* A task that is open stands on the page as a card of its own, tinted by where it is; its helpers lie flat inside it. */
 .group{--wc:var(--neutral-mark)}
 .group[data-group=waiting]{--wc:var(--warn-mark)}.group[data-group=stuck]{--wc:var(--bad-mark)}.group[data-group=working]{--wc:var(--info-mark)}.group[data-group=review]{--wc:var(--merged-mark)}
-:is(.group > .rows,.did-l) > .w:not([data-folded]){margin:0 0 12px;padding:16px 16px 16px calc(var(--gut) + 16px);border:0;border-radius:var(--r-tile);background:linear-gradient(color-mix(in srgb,var(--wc) 2%,var(--page)),color-mix(in srgb,var(--wc) 6%,var(--page)));box-shadow:inset 0 1px 0 var(--lit),0 0 0 1px color-mix(in srgb,var(--wc) 20%,transparent),0 1px 1px var(--cast),0 8px 16px -8px var(--cast)}
+:is(.group > .rows,.did-l) > .w:not([data-folded],[data-open]){margin:0 0 12px;padding:16px 16px 16px calc(var(--gut) + 16px);border:0;border-radius:var(--r-tile);background:linear-gradient(color-mix(in srgb,var(--wc) 2%,var(--page)),color-mix(in srgb,var(--wc) 6%,var(--page)));box-shadow:inset 0 1px 0 var(--lit),0 0 0 1px color-mix(in srgb,var(--wc) 20%,transparent),0 1px 1px var(--cast),0 8px 16px -8px var(--cast)}
 .group > .rows > .w:last-child{margin-bottom:0}
-:is(.group > .rows,.did-l) > .w:not([data-folded]) > .fold-up{right:4px}
-@media (max-width:380px){:is(.group > .rows,.did-l) > .w:not([data-folded]){padding-left:calc(var(--gut) + 12px);padding-right:12px}}
+@media (max-width:380px){:is(.group > .rows,.did-l) > .w:not([data-folded],[data-open]){padding-left:calc(var(--gut) + 12px);padding-right:12px}}
 .w-spent{color:var(--ink-2)}
 .w-spent b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
-/* What a round did: a flat list under its figures. A row's price stands at its end over its share of the round. */
+/* What a round did: a flat list under its figures. A row's cost stands at its end over its share of the round. */
 .did-l{margin:8px 0 0;padding:0;list-style:none}
 .did-l + .more{margin-top:0}
-.rt + .rt,.rt + .w[data-folded],.w[data-folded] + .rt{border-top:1px solid var(--line-soft)}
+.rt + .rt,.rt + .w:is([data-folded],[data-open]),.w:is([data-folded],[data-open]) + .rt{border-top:1px solid var(--line-soft)}
 .rt{padding:4px 0}
-.rt > :is(a,div){display:grid;grid-template-columns:var(--col) minmax(0,1fr) 12px;column-gap:var(--gap);align-items:start;width:calc(100% + 16px);min-height:44px;margin:0 -8px;padding:8px;border-radius:var(--r);color:var(--ink);font-size:15px;line-height:22px;transition:background-color .1s var(--ease)}
+.rt > :is(a,div){display:grid;grid-template-columns:var(--col) minmax(0,1fr) 28px;column-gap:var(--gap);align-items:start;width:calc(100% + 16px);min-height:44px;margin:0 -8px;padding:8px;border-radius:var(--r);color:var(--ink);font-size:15px;line-height:22px;transition:background-color .1s var(--ease)}
 .rt > a:hover{background:var(--fill);text-decoration:none}
 .rt > * > :is(.g,.i:first-child){height:22px}
 .rt > div > .i{color:var(--ink-3)}
 .rt .w-title{font-weight:500}
-.rt .chev{width:12px;height:22px;stroke-width:3;color:var(--ink-3)}
-.w-cost{display:grid;justify-items:end;gap:4px;align-self:start;grid-column:2;grid-row:1/3;color:var(--ink);font-size:13px;line-height:22px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
-.w-cost[data-none]{color:var(--ink-3);font-weight:400}
-.w-sub{grid-column:1;color:var(--ink-3);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
+.rt .chev{justify-self:center;width:14px;height:22px;color:var(--ink-3)}
+.w-cost{display:grid;justify-items:end;gap:2px;align-self:start;grid-column:2;grid-row:1/3;color:var(--ink);font-size:15px;line-height:22px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
+.w-cost[data-none]{color:var(--ink-3);font-size:13px;font-weight:400}
+.w-cost small{color:var(--ink-3);font-size:13px;font-weight:400}
+.tshare{color:var(--ink-3);font-size:13px;line-height:18px;font-weight:500}
+.w-sub{grid-column:1;display:flex;flex-wrap:wrap;gap:0 12px;color:var(--ink-3);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
 .w-sub > *{white-space:nowrap}
-.w-sub > .chip{vertical-align:middle}
-.tbar{display:block;width:88px;height:6px;border-radius:var(--r-full);background:var(--fill-2);box-shadow:inset 0 1px 2px var(--cast)}
-.tbar > i{display:block;height:100%;min-width:3px;border-radius:inherit;background:linear-gradient(color-mix(in srgb,var(--wc) 78%,#fff),var(--wc))}
-@media (forced-colors:active){.tbar{border:1px solid CanvasText}.tbar > i{forced-color-adjust:none;background:CanvasText}}
+.w-took{display:inline-flex;align-items:center;gap:4px}
+.w-took .i{width:14px;height:14px}
 .w-top{display:grid;grid-template-columns:var(--col) minmax(0,1fr) auto;column-gap:var(--gap);align-items:start;margin-left:calc(-1 * var(--gut))}
 .w-top > .g{height:22px}
 .w-title{margin:0;font-size:15px;line-height:22px;font-weight:600;overflow-wrap:anywhere}
 .w-age{color:var(--ink-3);font-size:13px;line-height:22px;white-space:nowrap;font-variant-numeric:tabular-nums}
 /* Its exact time, tapped open on a phone, takes the line under the title rather than squeezing the title beside it. */
 @media (max-width:560px){.w-age:has(> .tm[data-on]){grid-column:2/-1;white-space:normal}}
-.w > .fold-up{top:11px}
-@media (pointer:coarse){.w > .fold-up{top:5px}}
 .w-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:4px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
 .w-meta > *{display:inline-flex;align-items:center;gap:6px;min-width:0}
-.w-meta .i{width:14px;height:14px;stroke-width:2.57}
+.w-meta .i{width:14px;height:14px}
 .w-git > span{overflow-wrap:anywhere}
 .w-meta > .w-git{align-items:flex-start}.w-git > .i{margin-top:2px}     /* a long branch wraps: its mark stays by the first line */
 .w-meta [data-tone] > .i:first-child{color:var(--tone-mark)}
@@ -800,10 +815,10 @@ details.more{margin:8px 0 0}
    still bar from real counts (no spinner, nothing that moves by itself), done in blue (green once all are), failed in red,
    its words beside it. */
 .w-now{display:flex;align-items:flex-start;gap:6px;margin:4px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
-.w-now > .i{flex:none;width:14px;height:18px;stroke-width:2.57;color:var(--tone-mark)}
+.w-now > .i{flex:none;width:14px;height:18px;color:var(--tone-mark)}
 .w-now > span{min-width:0;overflow-wrap:anywhere}
 .w-prog{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
-.w-prog .bar{display:flex;flex:none;width:120px;height:6px;overflow:hidden;border-radius:var(--r-full);background:var(--fill-3)}
+.w-prog .bar{display:flex;flex:none;width:120px;height:6px;overflow:hidden;border-radius:var(--r-bar);background:var(--fill-3)}
 .w-prog .fill{background:var(--info-mark)}
 .w-prog[data-all] .fill{background:var(--good-mark)}
 .w-prog .fail{background:var(--bad-mark)}
@@ -811,7 +826,7 @@ details.more{margin:8px 0 0}
 /* Helpers under the piece that started them: one rolled-up line on the parent, in the quiet line's type, its icon in the
    worst helper's colour; the helpers' own rows below, inside the parent's words, as rows of the same list. */
 .w-roll{display:flex;align-items:flex-start;gap:6px;margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;font-weight:500;font-variant-numeric:tabular-nums}
-.w-roll > .i{flex:none;width:14px;height:18px;stroke-width:2.57;color:var(--ink-3)}
+.w-roll > .i{flex:none;width:14px;height:18px;color:var(--ink-3)}
 .w-roll[data-tone] > .i{color:var(--tone-mark)}
 .w-roll > span{min-width:0}
 .w-kids{margin:12px 0 0;border-top:1px solid var(--line-soft)}
@@ -843,7 +858,7 @@ details.more{margin:8px 0 0}
    band's edge. */
 .w-row.w-note{display:block}
 .w-note > .band{display:flex;width:fit-content;max-width:100%;align-items:center;gap:6px;height:24px;margin:0;padding:0 8px 0 6px;border-radius:var(--r-chip);background:var(--tone);color:var(--page);font-size:13px;line-height:18px;font-weight:600}
-.w-note > .band > .i{width:14px;height:14px;stroke-width:2.4}
+.w-note > .band > .i{width:14px;height:14px}
 .w-note > .md{margin-top:8px;font-weight:500}
 /* Lists in Work's words, Claude's own and the page's, put their words on one edge, 20 px in. A run-on Summary or Where
    it stands, made easy to scan (the owner, round 9: "big blocks of mashed up text"): its first sentence leads, each one
@@ -880,20 +895,26 @@ details.more{margin:8px 0 0}
 /* Figures that sit in rows or change in place line up: every digit the same width (the design review, round 7). */
 .w-time,.w-chips,#barmsg,.dur,.h-sum b,.tabs .n{font-variant-numeric:tabular-nums}
 .w-time > .i{color:var(--ink-3)}
-.w[data-folded]{padding:4px 0}
-.w-fold{display:grid;grid-template-columns:var(--col) minmax(0,1fr) 12px;column-gap:var(--gap);align-items:start;width:calc(100% + 16px);min-height:44px;margin:0 -8px;padding:8px;border:0;border-radius:var(--r);background:transparent;color:var(--ink);font-size:15px;line-height:22px;text-align:left;transition:background-color .1s var(--ease)}
+.w:is([data-folded],[data-open]){padding:4px 0}
+/* Opened, a finished task keeps its row where it was, and what it holds follows on a ground of its own, from the row's edge. */
+.w[data-open]{margin:0 -8px;padding:0 8px 4px;border-radius:var(--r-tile);background:light-dark(#f3f5f9,#2b2d32);box-shadow:0 0 0 1px var(--edge)}
+.w[data-open] + .w,.w + .w[data-open],.rt + .w[data-open],.w[data-open] + .rt{border-top-color:transparent}
+.w[data-open] > .w-fold{padding-top:12px}
+/* What closes a block sits in its foot 4 px from the edge, so its corner (8) and the block's (12) share a centre. */
+.w-in{padding:4px 4px 0 var(--gut)}
+.w-in > .btn.end{width:calc(100% + var(--gut) + 12px);margin-inline:calc(-4px - var(--gut)) -8px}
+.w-fold{display:grid;grid-template-columns:var(--col) minmax(0,1fr) auto;column-gap:var(--gap);align-items:start;width:calc(100% + 16px);min-height:44px;margin:0 -8px;padding:8px;border:0;border-radius:var(--r);background:transparent;color:var(--ink);font-size:15px;line-height:22px;text-align:left;transition:background-color .1s var(--ease)}
 .w-fold:hover{background:var(--fill)}
 .w-fold > .g{height:22px}
-.w-fold-l{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 12px;min-width:0}
-.w-fold-m{grid-column:1/-1;overflow:hidden;color:var(--ink-3);font-size:13px;line-height:18px;text-overflow:ellipsis;white-space:nowrap}
-.w-fold-x{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 8px;margin:2px 0}
+.w-fold-l{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:2px 12px;min-width:0}
+.w-fold-m{color:var(--ink-3);font-size:13px;line-height:18px;overflow-wrap:anywhere}
+.w-fold-x{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:4px 0 2px}
 .w-fold-t{flex:1;display:flex;align-items:baseline;min-width:0}
-.w-fold .w-title{flex:initial;min-width:0;overflow:hidden;font-weight:500;text-overflow:ellipsis;white-space:nowrap}
-.w-when{flex:none;display:inline-flex;align-items:center;gap:8px;color:var(--ink-3);font-size:13px;line-height:18px;white-space:nowrap;font-variant-numeric:tabular-nums}
-.w-fold > .chev{width:12px;height:22px;stroke-width:3;color:var(--ink-3)}
-@media (max-width:560px){.w-fold-l:not(:has(> .w-cost)){grid-template-columns:minmax(0,1fr)}.tbar{width:56px}.w-fold-l:has(> .w-cost) .w-title{white-space:normal}.w-fold-m{white-space:normal}.w-when{flex-wrap:wrap;row-gap:4px}}
+.w-fold .w-title{flex:initial;min-width:0;font-weight:600}
+.w-fold > .chev{margin:-3px 0}
+@media (max-width:560px){.w-fold-l:not(:has(> .w-cost)){grid-template-columns:minmax(0,1fr)}}
 /* Details: property rows, as Linear's: a label column with its icon, then the value; no rules between them. */
-.facts{margin:8px 0 0;padding:6px 12px;border-radius:var(--r-tile);background:var(--fill);list-style:none}
+.facts{margin:8px 0 0;padding:6px 16px;border-radius:var(--r-tile);background:var(--page);box-shadow:0 0 0 1px var(--edge);list-style:none}
 .facts > li{display:grid;grid-template-columns:104px minmax(0,1fr);column-gap:12px;align-items:start;min-height:32px;padding:6px 0}
 .facts .k{display:flex;align-items:center;gap:6px;height:20px;color:var(--ink-3);font-size:13px;line-height:20px;white-space:nowrap}
 .facts .v{color:var(--ink);font-size:13px;line-height:20px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
@@ -905,9 +926,10 @@ details.more{margin:8px 0 0}
 .ck-head{margin:0;font-weight:600}
 .ck-fail{font-weight:500}
 .ck{margin:6px 0 0;padding:0;list-style:none}
+.ck:first-child{margin-top:0}
 .ck > li{display:grid;grid-template-columns:96px minmax(0,1fr);column-gap:8px;align-items:start;padding:3px 0}
 .ck-k{display:flex;align-items:center;gap:6px;height:20px;color:var(--ink-3);white-space:nowrap}
-.ck-k > .i{width:14px;height:14px;stroke-width:2.57}
+.ck-k > .i{width:14px;height:14px}
 .ck-v{color:var(--ink-2);overflow-wrap:anywhere}
 .facts .v code{padding:2px 4px}
 /* The latest commit's short id with Copy beside it, on the line's own height (44 px tall to the touch on a phone). */
@@ -977,10 +999,9 @@ details.more{margin:8px 0 0}
 }
 /* The three figures' own quiet hues, none of them a part's or a status's. */
 .cost [data-m=prep]{--wc:light-dark(#3a747b,#7fb4b9)}.cost [data-m=list]{--wc:light-dark(#7d6650,#c4a98c)}.cost [data-m=tokens]{--wc:light-dark(#56679a,#9dabd6)}
-.well{display:grid;place-items:center;flex:none;width:24px;height:24px;border-radius:var(--r-chip);color:var(--wc);
-  background:linear-gradient(color-mix(in srgb,var(--wc) 7%,var(--page)),color-mix(in srgb,var(--wc) 17%,var(--page)));
-  box-shadow:inset 0 1px 0 var(--lit),0 0 0 1px color-mix(in srgb,var(--wc) 20%,transparent),0 1px 2px var(--cast)}
-.well .i{width:14px;height:14px;color:inherit}
+.hi{display:grid;place-items:center;flex:none;width:20px;height:20px;color:var(--wc)}
+.hi .i{width:18px;height:18px}
+.hi[data-mark=claude]{--wc:light-dark(#c15f3c,#d97757)}.hi[data-mark=codex]{--wc:light-dark(#3f4753,#d5dae2)}
 .cost [data-p=read]{--hue:var(--p-read);--on-p:#111}.cost [data-p=write]{--hue:var(--p-write);--on-p:#fff}.cost [data-p=input]{--hue:var(--p-input);--on-p:#fff}.cost :is([data-p=output],[data-p=thinking]){--hue:var(--p-output);--on-p:light-dark(#fff,#111)}.cost [data-p=rest]{--hue:var(--p-rest)}
 .sec{margin-top:32px}
 .sec:first-child{margin-top:0}
@@ -990,13 +1011,13 @@ details.more{margin:8px 0 0}
 /* The rounds, a section each: closed, their headings line up in columns (name, time, tokens, price, a chevron); open, a
    round's own time and cost sit under its heading, on the heading's edge, and the heading's figures step out: the round
    says them larger, just below. */
-.rdo > summary{position:relative;isolation:isolate;display:grid;grid-template-columns:minmax(0,1fr) 88px 144px 88px 16px;column-gap:16px;align-items:start}
+.rdo > summary{position:relative;isolation:isolate;display:grid;grid-template-columns:minmax(0,1fr) 88px 144px 88px auto;column-gap:16px;align-items:start}
 .rds{margin:0;padding:0;list-style:none}
 .rd + .rd{margin-top:8px}
 .rdo[open] > summary > .rd-c{visibility:hidden}
 /* Open, a round is one block (the owner, 23 Dec): an edge runs from its heading round everything it holds, on a ground of
    its own, and each part of it is a panel, so where the round ends and where each part does is seen, not read. */
-.rdo[open]{border-radius:var(--r-tile);background:light-dark(#f1f3f7,#28292d);box-shadow:0 0 0 1px light-dark(rgba(23,43,77,.24),rgba(255,255,255,.24)),0 1px 2px var(--cast),0 12px 24px -12px var(--cast)}
+.rdo[open]{--ring:light-dark(#c9ced7,#55575b);border-radius:var(--r-tile);background:light-dark(#f1f3f7,#18191b);box-shadow:0 0 0 1px var(--ring),0 1px 2px var(--cast),0 12px 24px -12px var(--cast)}
 .rdo[open] > summary{border-radius:var(--r-tile) var(--r-tile) 0 0;box-shadow:inset 0 1px 0 var(--lit),0 1px 0 var(--edge-2)}
 .rdo > summary{padding:12px;border-radius:var(--r-tile);background:var(--face);box-shadow:var(--lift);cursor:pointer;list-style:none;transition:box-shadow .15s var(--ease)}
 .rdo > summary::-webkit-details-marker{display:none}
@@ -1007,39 +1028,49 @@ details.more{margin:8px 0 0}
 .rd-c[data-c=list]{color:var(--ink);font-weight:600}
 .rd-c[data-c=both]{grid-column:span 2}
 .rd-c > .i{width:13px;height:13px;margin-right:6px;color:var(--ink-3);vertical-align:-2px}
-.rd-c > .wbar > span{margin-left:auto}
 @media (hover:hover){.rdo > summary:hover{background:var(--face-2);box-shadow:var(--lift-2)}}
 .cost > .say.tot{margin:0 0 12px;color:var(--ink-2)}
 .tot b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 .rd-c .v[data-none]{color:var(--ink-3);font-weight:400}
 .rd-c:not([data-c=tokens]) .u{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-.rdo > summary > .chev{justify-self:end;width:12px;height:22px;stroke-width:3;color:var(--ink-3);transition:transform .16s var(--ease)}
-.rdo[open] > summary > .chev{transform:rotate(90deg)}
-.rd-b{padding:16px}
+/* While a round is read its heading stays under the tabs, on one line, so closing it is one tap from anywhere in it. */
+@media (min-height:481px){.rdo[open] > summary{position:sticky;top:calc(env(safe-area-inset-top,0px) + var(--nav-h));z-index:3}
+.rdo[open] > summary::before{content:"";position:absolute;z-index:-1;inset:-1px -1px 50%;background:var(--page)}
+.rdo[open] > summary::after{content:"";position:absolute;z-index:-1;inset:0;border-radius:inherit;background:var(--face);box-shadow:0 0 0 1px var(--ring)}}
+.rd-b :is(.w,.part,button,a,summary){scroll-margin-top:56px}
+.rd-b{--in:12px;padding:16px var(--in) 4px}
+.rd-b > .btn.end{width:calc(100% + 2*(var(--in) - 4px));margin-inline:calc(4px - var(--in))}
+.rd-b > :is(.lead,.say,.keyline){margin-inline:4px}
 .rd:has(> .rdo[open]) + .rd,.rd + .rd:has(> .rdo[open]){margin-top:16px}
-.rd-b > section{margin-top:12px;padding:16px;border-radius:var(--r);background:linear-gradient(color-mix(in srgb,var(--wc) 7%,var(--page)),color-mix(in srgb,var(--wc) 2%,var(--page)) 72px)}
-/* Each part's own quiet hue, on its well and the top of its panel, with no edge of its own (Fable: boxes in boxes); none is a status's or a token part's. */
+.rd-b > section{margin-top:12px;border-radius:var(--r-tile);background:var(--panel);box-shadow:0 0 0 1px var(--edge),0 1px 2px var(--cast)}
+.fold-p > summary{display:flex;align-items:center;gap:8px;min-height:48px;padding:8px 10px 8px 16px;border-radius:var(--r-tile);cursor:pointer;list-style:none}
+.fold-p > summary::-webkit-details-marker{display:none}
+.fold-p > summary .hint{margin-left:auto;padding-right:4px;color:var(--ink-3);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.fold-p > summary > h3:last-of-type + .chev{margin-left:auto}
+@media (hover:hover){.fold-p > summary:hover{background:var(--fill)}}
+.part-b{padding:0 16px 16px}
+/* Each part's own quiet hue, on its icon; none is a status's or a token part's. */
 .rd-b > .did{--wc:light-dark(#56679a,#9dabd6)}.rd-b > .decided{--wc:light-dark(#3a747b,#7fb4b9)}.rd-b > .where{--wc:light-dark(#7a5a86,#bfa3c9)}.rd-b > .whodid{--wc:light-dark(#8a5a48,#d0a593)}.rd-b > .also{--wc:light-dark(#5d6776,#a9b3c2)}
-.lead{margin:0 0 4px;color:var(--ink-2);font-size:15px;line-height:22px;text-wrap:pretty}
+.lead{margin-block:0 4px;color:var(--ink-2);font-size:15px;line-height:22px;text-wrap:pretty}
 .rd-b > .vs{color:var(--ink-2)}
 .vs b{color:var(--ink);font-weight:600}
 .lead b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
-.cost .say{margin:0;color:var(--ink);font-size:14px;line-height:20px;text-wrap:pretty}
+.cost .say{margin-block:0;color:var(--ink);font-size:14px;line-height:20px;text-wrap:pretty}
 /* How a figure moved: a small box, its direction and by how much, green or red by whether that is good for the reviewer. */
 .cmp{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px}
 .mv{display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border-radius:var(--r-chip);background:var(--tone-tint);color:var(--tone);font-size:13px;line-height:18px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .mv .i{flex:none}
 .mv[data-d=less] .i{transform:rotate(180deg)}
 .mv-b{font-variant-numeric:tabular-nums}
-.cost h3{display:flex;align-items:center;gap:8px;margin:0;font-size:13px;line-height:20px;font-weight:600}
-.cost .sub-l{margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;text-wrap:pretty}
-.cost .gaps{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px;text-wrap:pretty}
-.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0 0;padding:0;list-style:none}
-.tile-c{display:flex;flex-direction:column;padding:12px;border-radius:var(--r);
-  background:linear-gradient(color-mix(in srgb,var(--wc) 3%,var(--page)),color-mix(in srgb,var(--wc) 10%,var(--page)));
-  box-shadow:inset 0 1px 0 var(--lit),0 0 0 1px color-mix(in srgb,var(--wc) 18%,transparent),0 1px 1px var(--cast),0 8px 16px -8px var(--cast)}
-.tc-l{display:flex;align-items:center;gap:8px;margin:0;color:var(--ink-2);font-size:13px;line-height:18px}
-.tc-f{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;min-height:36px;margin:8px 0 0}
+.cost h3{margin:0;font-size:15px;line-height:22px;font-weight:600}
+.cost .sub-l{margin:0;color:var(--ink-2);font-size:13px;line-height:18px;text-wrap:pretty}
+.cost .gaps{margin-block:8px 0;color:var(--ink-3);font-size:13px;line-height:18px;text-wrap:pretty}
+/* What it took: one panel of three figures parted by hairlines, not three cards (the owner, 23 Dec). */
+.tiles{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);margin:16px 0 0;padding:0;border-radius:var(--r-tile);background:var(--panel);box-shadow:0 0 0 1px var(--edge),0 1px 2px var(--cast);list-style:none}
+.tile-c{display:flex;flex-direction:column;padding:16px}
+.tile-c + .tile-c{border-left:1px solid var(--line-soft)}
+.tc-l{display:flex;align-items:center;gap:6px;margin:0;color:var(--ink-2);font-weight:500;font-size:13px;line-height:18px}
+.tc-f{margin:4px 0 0}
 .tc-f .stat-v{font-size:28px;line-height:36px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:normal;text-align:left}
 .tc-f .stat-v i{margin-left:1px;line-height:1;color:var(--ink-2);font-size:18px;font-style:normal;letter-spacing:0}
 .tc-f .stat-v i.c{margin-left:0;color:var(--ink-2);font-size:28px;letter-spacing:-.02em}
@@ -1048,13 +1079,19 @@ details.more{margin:8px 0 0}
 .tc-s > span{display:block}
 .tc-s .cmp{color:var(--ink)}
 .tc-s .lv{margin-left:0;color:var(--ink)}
-.cols{flex:none;overflow:visible;fill:color-mix(in srgb,var(--wc) 38%,var(--page))}
-.cols .now{fill:var(--wc)}
-.cols .hit{fill:transparent}
-.cols .cut{stroke:color-mix(in srgb,var(--wc) 8%,var(--page));stroke-width:3;fill:none}
-@media (hover:hover){.cols g:hover .col:not(.now){fill:color-mix(in srgb,var(--wc) 70%,var(--page))}}
+.cols{display:block;margin-top:auto;padding-top:16px}
+.plot{position:relative;display:flex;gap:6px;height:56px;border-bottom:1px solid var(--line)}
+.bc{position:relative;flex:1 1 0;display:flex;flex-direction:column;justify-content:flex-end;align-items:center}
+.col{display:block;width:100%;max-width:32px;border-radius:var(--r-bar) var(--r-bar) 0 0;background:color-mix(in srgb,var(--wc) 34%,var(--page))}
+.bc.now .col{background:linear-gradient(color-mix(in srgb,var(--wc) 78%,#fff),var(--wc))}
+.col.past{-webkit-mask:linear-gradient(transparent,#000 70%);mask:linear-gradient(transparent,#000 70%)}
+.bc > b{position:absolute;top:-4px;left:50%;z-index:1;transform:translateX(-50%);color:var(--ink-2);font-size:13px;line-height:18px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ns{display:flex;gap:6px;margin-top:4px;color:var(--ink-3);font-size:13px;line-height:18px;text-align:center;font-variant-numeric:tabular-nums}
+.ns > span{flex:1 1 0}
+.ns .now{color:var(--ink);font-weight:600}
+.ul{position:absolute;left:0;right:0;border-top:1px dashed var(--ink-2)}
+@media (hover:hover){.bc:not(.now):hover .col{background:color-mix(in srgb,var(--wc) 60%,var(--page))}}
 .cost .keyline{margin-top:12px}
-.cols line{stroke:var(--ink-2);stroke-width:1;stroke-dasharray:2 2}
 .uk{display:inline-block;width:12px;margin-right:6px;border-top:1px dashed var(--ink-2);vertical-align:4px}
 /* Where it went. Its key comes first: a swatch and a name for each colour the bars draw. */
 .hues{display:flex;flex-wrap:wrap;gap:6px 16px;margin:16px 0 0;padding:0;list-style:none;color:var(--ink-2);font-size:13px;line-height:18px}
@@ -1106,14 +1143,13 @@ details.more{margin:8px 0 0}
 .t-parts tbody th{display:grid;grid-template-columns:10px minmax(0,1fr);column-gap:8px}
 .t-parts .pn{display:flex;flex-wrap:wrap;column-gap:8px}
 .t-parts th small{line-height:20px}
-.sw{width:10px;height:10px;margin-top:5px;border-radius:var(--r-full);background:linear-gradient(rgba(255,255,255,.3),transparent) var(--hue);box-shadow:inset 0 0 0 .5px rgba(0,0,0,.18)}
+.sw{width:10px;height:10px;margin-top:5px;border-radius:var(--r-bar);background:linear-gradient(rgba(255,255,255,.3),transparent) var(--hue);box-shadow:inset 0 0 0 .5px rgba(0,0,0,.18)}
 .t-parts tr[data-p=thinking]{padding-top:0;border-top:0}
 .t-parts tr[data-p=thinking] th{padding-left:18px}
 .t-parts tr[data-p=thinking] :is(b,td){color:var(--ink-2);font-weight:400}
 .sw[data-p=thinking]{background:repeating-linear-gradient(135deg,var(--hue) 0 2px,transparent 2px 4px)}
 .t-who tr{grid-template-columns:minmax(0,1fr) 52px 56px 64px 80px 80px}
 .tb thead th > .i{width:12px;height:12px;margin-right:4px;vertical-align:-1.5px}
-.well[data-mark=claude]{--wc:light-dark(#c15f3c,#d97757)}.well[data-mark=codex]{--wc:light-dark(#3f4753,#d5dae2)}
 /* Effort: six steps rising, as many lit as its level; a word always beside it. Up to Extra high one quiet blue, deeper as
    it rises; Max is amber clay, Ultra runs violet to rose. */
 .effs{display:inline}
@@ -1124,35 +1160,38 @@ details.more{margin:8px 0 0}
 .eff .on{background:var(--ef)}
 .eff[data-e=low]{--ef:light-dark(#7588a3,#8ea3c2)}.eff[data-e=medium]{--ef:light-dark(#4f77ad,#84a9dc)}.eff[data-e=high]{--ef:light-dark(#2f66b3,#6fa2ea)}.eff[data-e=xhigh]{--ef:light-dark(#3552b8,#8c9bf5)}.eff[data-e=max]{--ef:light-dark(#b8591f,#ee9a5c)}
 .eff[data-e=ultra] .on:nth-child(-n+2){background:light-dark(#6d49c9,#a78bfa)}.eff[data-e=ultra] .on:nth-child(n+3):nth-child(-n+4){background:light-dark(#9a3fb5,#cf86ee)}.eff[data-e=ultra] .on:nth-child(n+5){background:light-dark(#c23b86,#f07fb6)}
-.wbar{display:block;margin-top:8px}
-.wbar{height:6px;border-radius:var(--r-full);background:var(--fill-2);box-shadow:inset 0 1px 1px var(--cast)}
-.wbar > span{display:flex;gap:1px;height:6px;min-width:6px;overflow:hidden;border-radius:var(--r-full)}
-.wbar i{flex:0 0 0;background:linear-gradient(rgba(255,255,255,.28),transparent 60%) var(--hue)}
-.t-who tbody th{position:relative;padding-left:32px}
-.t-who th > .well{position:absolute;left:0;top:0}
+/* One bar over a whole: the track is all of it, the fill this one's part, its share in figures beside it. */
+.wbar{display:block;margin-top:8px;height:8px;border-radius:var(--r-bar);background:var(--fill-3);box-shadow:inset 0 1px 2px var(--cast)}
+.wbar > i{display:block;height:100%;min-width:4px;border-radius:inherit;background:linear-gradient(color-mix(in srgb,var(--wc) 72%,#fff),var(--wc))}
+.rd-c > .wbar{height:6px;margin-top:6px;--wc:light-dark(#56679a,#9dabd6)}
+.share{display:grid;grid-template-columns:minmax(0,1fr) 40px;column-gap:12px;align-items:center;margin-top:8px;--wc:light-dark(#56679a,#9dabd6)}
+.share > .wbar{margin:0}
+.pc{color:var(--ink);font-size:13px;line-height:18px;font-weight:600;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.t-who tbody tr{position:relative;padding-bottom:36px}
+.t-who tbody th{padding-left:32px}
+.t-who th > .hi{position:absolute;left:0;top:10px}
+.t-who .share{position:absolute;left:32px;right:0;bottom:10px;margin:0}
+.t-who tr:not(:has(.share)){padding-bottom:10px}
+.t-who th > .hi .i{width:20px;height:20px}
 .cost > details.more{margin-top:24px}
-.whodid > details.more{margin-top:4px}
-/* What was decided in a round: the decision, then what was chosen; under it on a narrow page. */
-.dl{margin:4px 0 0;padding:0;list-style:none}
-.dl li{display:grid;grid-template-columns:24px minmax(0,1fr) minmax(0,1fr);column-gap:8px;align-items:start;padding:8px 0;border-top:1px solid var(--line-soft);font-size:13px;line-height:20px;overflow-wrap:anywhere}
-.decided > .dl > li:first-child{border-top:0}
-.dq{color:var(--ink-2)}
-.dl .i{justify-self:center;width:14px;height:20px;color:var(--ink-3)}
-/* An outcome is said, not pressed: a flat chip, never raised like a button. */
-.da{justify-self:end;padding:0 8px;border-radius:var(--r-chip);background:color-mix(in srgb,var(--wc) 11%,var(--page));color:var(--ink);font-weight:600;text-wrap:balance}
-/* One that was about a picture is pressed to see it: raised, the picture small in it. */
-.da-b{justify-self:end;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;max-width:100%;min-height:44px;margin:-2px 0;padding:4px 12px 4px 4px;border:0;border-radius:var(--r-tile);background:var(--face);box-shadow:var(--lift);color:var(--ink);font-size:13px;line-height:18px;font-weight:600;text-align:left;transition:box-shadow .15s var(--ease)}
-@media (hover:hover){.da-b:hover{background:var(--face-2);box-shadow:var(--lift-2)}}
-.da-p{position:relative;display:grid;place-items:center;width:56px;height:36px;overflow:hidden;border-radius:var(--r);background:var(--fill-2)}
+/* What was decided in a round: every answer one shape, what was asked over what was chosen; one about a picture is a button
+   from edge to edge, the picture at its end. */
+.dl{margin:0;padding:0;list-style:none}
+.dl li{border-top:1px solid var(--line-soft)}
+.part-b > .dl > li:first-child{border-top:0}
+.dr{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:16px;align-items:center;width:calc(100% + 16px);min-height:56px;margin:0 -8px;padding:10px 8px;border:0;border-radius:var(--r);background:none;color:var(--ink);font-size:13px;line-height:18px;text-align:left;overflow-wrap:anywhere}
+button.dr{transition:background-color .1s var(--ease)}
+@media (hover:hover){button.dr:hover{background:var(--fill)}}
+.dw{display:grid;gap:2px}
+.dq,.dt{color:var(--ink-2)}
+.da{color:var(--ink);font-size:14px;line-height:20px;font-weight:600;text-wrap:pretty}
+.da-p{position:relative;display:grid;place-items:center;width:72px;height:48px;overflow:hidden;border-radius:var(--r);background:var(--fill-2)}
 .da-p img{width:100%;height:100%;object-fit:cover;object-position:top}
 .da-p::after{content:"";position:absolute;inset:0;border-radius:inherit;background:light-dark(transparent,rgba(20,20,20,.28));box-shadow:inset 0 0 0 1px var(--edge)}
-.da-p .i{position:absolute;width:14px;height:14px;padding:3px;box-sizing:content-box;border-radius:var(--r-full);background:rgba(0,0,0,.6);color:#fff}
-.dl .da-b > .i{width:12px;height:12px}
-.dl li:has(.da-b){align-items:center}
-.dt{display:block;margin-top:2px;color:var(--ink);font-family:var(--serif);font-size:14px;line-height:20px;quotes:"“" "”"}
-.decided > details.more{margin-top:4px}
+.da-p .i{position:absolute;right:4px;bottom:4px;z-index:1;box-sizing:border-box;width:20px;height:20px;padding:4px;border-radius:var(--r-chip);background:rgba(0,0,0,.6);color:#fff}
+.part-b > details.more{margin-top:4px}
 /* What else was read: each its icon, its name and a line under it, its value on the right. */
-.stats{margin:8px 0 0;padding:0;list-style:none}
+.stats{margin:0;padding:0;list-style:none}
 .stat{display:grid;grid-template-columns:24px minmax(0,1fr) auto;column-gap:var(--gap);align-items:start;padding:10px 0;border-top:1px solid var(--line-soft)}
 .stat:first-child{border-top:0}
 .ring{margin-right:6px;vertical-align:-3px;transform:rotate(-90deg);fill:none;stroke:var(--fill-3);stroke-width:3}
@@ -1164,26 +1203,32 @@ details.more{margin:8px 0 0}
 .stat-v[data-none]{color:var(--ink-3);font-weight:400}
 @media (max-width:560px){
   /* A round's heading: its name and price on one line, what else it took under them, in words. */
-  .rdo > summary{grid-template-columns:auto minmax(0,1fr) auto 16px;column-gap:12px}
+  .rdo > summary{grid-template-columns:auto minmax(0,1fr) auto auto;column-gap:12px;padding-right:8px}
   .rd-t{grid-column:1/3;grid-row:1}
   .rd-c[data-c=list]{grid-column:3;grid-row:1}
   .rdo > summary > .chev{grid-column:4;grid-row:1}
   .rd-c:not([data-c=list]){grid-row:2;line-height:18px;text-align:left;white-space:normal}
-  .rd-c:is([data-c=tokens],[data-c=both]){grid-column:2/4}
+  .rd-c:is([data-c=tokens],[data-c=both]){grid-column:2/-1}
   .rd-c[data-c=prep] .u{position:static;width:auto;height:auto;clip:auto}
-  .rdo[open] > summary > .rd-c:not([data-c=list]){display:none}
-  .dl li{grid-template-columns:24px minmax(0,1fr);row-gap:4px}
-  .da,.da-b{grid-column:2;justify-self:start}
+  .rdo[open] > summary > .rd-c{display:none}
+  .rdo[open] .rd-t{grid-column:1/4;display:flex;flex-wrap:wrap;align-items:baseline;column-gap:8px}
   .rd-c > .wbar{display:none}
-  .tiles{grid-template-columns:minmax(0,1fr);gap:8px}
-  .tc-f{margin-top:2px}
-  .rd-b{padding:12px 8px 8px}
+  .tiles{grid-auto-flow:row;grid-auto-columns:auto}
+  .tile-c{display:grid;grid-template-columns:minmax(0,1fr) 152px;column-gap:16px;padding:12px 16px}
+  .tile-c + .tile-c{border-left:0;border-top:1px solid var(--line-soft)}
+  .tile-c > :not(.cols){grid-column:1}
+  .tile-c:not(:has(.cols)) > *{grid-column:1/-1}
+  .tile-c > .cols{grid-column:2;grid-row:1/4;align-self:end;margin:0;padding:0}
+  .plot,.ns{gap:4px}
+  .rd-b{--in:8px;padding:12px var(--in) 4px}
   .tb thead th > .i{display:none}
   /* A task's title has the whole row; its price and its bar are a line of their own under it. */
   .did .w-fold-l:has(> .w-cost){grid-template-columns:minmax(0,1fr)}
-  .did .w-cost{grid-column:1;grid-row:auto;order:1;display:flex;align-items:center;gap:8px;line-height:18px;margin-top:2px}
-  .rd-b > :is(.lead,.say,.keyline){margin-left:4px;margin-right:4px}
-  .rd-b > section{padding:12px}
+  .did .w-cost{grid-column:1;grid-row:auto;display:flex;align-items:baseline;gap:8px}
+  .part-b{padding:0 12px 12px}
+  .fold-p > summary{padding:8px 8px 8px 12px}
+  .w-in{padding-left:0;padding-right:0}
+  .w-in > .btn.end{width:calc(100% + 8px);margin-inline:-4px}
   .pbar b.wide{display:none}
   .t-parts tr{grid-template-columns:minmax(0,1fr) 64px 72px}
   .t-parts .pn{display:block}
@@ -1196,12 +1241,14 @@ details.more{margin:8px 0 0}
   .t-who td:last-child{grid-column:1/-1;grid-row:1;justify-self:end}
   .t-who td:last-child .u{display:none}
   .t-who .u{display:block;color:var(--ink-3);font-weight:400;line-height:18px}
-  .wbar{margin-right:-88px}
+  .t-who tbody tr,.t-who tr:not(:has(.share)){padding-bottom:12px}
+  .t-who th > .hi{top:12px}
+  .t-who .share{position:static;margin:8px -88px 0 0}
 }
 @media (forced-colors:active){
-  .pbar > span,.rib,.sw,.wbar i{forced-color-adjust:none}
-  .cols{fill:GrayText}.cols .now{fill:CanvasText}.cols line,.ring .on{stroke:CanvasText}
-  .tile-c,.well,.da,.wbar{border:1px solid CanvasText}
+  .pbar > span,.rib,.sw{forced-color-adjust:none}
+  .col,.wbar > i{forced-color-adjust:none;background:GrayText}.bc.now .col,.wbar > i{background:CanvasText}.ring .on{stroke:CanvasText}
+  .tiles,.rd-b > section,.wbar{border:1px solid CanvasText}
 }
 
 /* ---------- toast: floating, so a soft shadow and a faint inner edge instead of a border. Undo is its whole right end,
@@ -1209,11 +1256,11 @@ details.more{margin:8px 0 0}
    while the toast is held: under the pointer, focused, or with the page hidden; still with Reduce Motion). ---------- */
 @property --p{syntax:"<percentage>";inherits:false;initial-value:100%}
 @keyframes drain{to{--p:0%}}
-.toast{position:fixed;left:50%;bottom:calc(var(--kb,0px) + max(calc(var(--bar-h,0px) + var(--what-h,0px) + 16px),calc(env(safe-area-inset-bottom) + 16px)));z-index:40;display:flex;align-items:center;gap:12px;width:max-content;max-width:min(92vw,460px);min-height:36px;padding:8px 16px;border-radius:var(--r-float);background:var(--pop);color:var(--ink);font-size:15px;line-height:20px;overflow-wrap:anywhere;box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft);opacity:0;visibility:hidden;transform:translate(-50%,8px);transition:opacity .14s var(--ease),transform .14s var(--ease),visibility 0s linear .14s;pointer-events:none}
+.toast{position:fixed;left:50%;bottom:calc(var(--kb,0px) + max(calc(var(--bar-h,0px) + var(--what-h,0px) + 16px),calc(env(safe-area-inset-bottom) + 16px)));z-index:40;display:flex;align-items:center;gap:12px;width:max-content;max-width:min(92vw,460px);min-height:36px;padding:8px 16px;border-radius:var(--r-tile);background:var(--pop);color:var(--ink);font-size:15px;line-height:20px;overflow-wrap:anywhere;box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft);opacity:0;visibility:hidden;transform:translate(-50%,8px);transition:opacity .14s var(--ease),transform .14s var(--ease),visibility 0s linear .14s;pointer-events:none}
 /* A message arrives over 0.32 s and leaves faster, over 0.14 s. */
 .toast.on{opacity:1;visibility:visible;transform:translate(-50%,0);transition:opacity .32s var(--ease),transform .32s var(--ease),visibility 0s}
 .toast.act{padding-right:0;pointer-events:auto}
-.toast-act{flex:none;align-self:stretch;display:inline-flex;align-items:center;gap:8px;min-height:36px;margin:-8px 0;padding:0 14px 0 12px;border:0;border-radius:0 var(--r-float) var(--r-float) 0;background:var(--fill-2);color:var(--ink);font-size:14px;line-height:20px;font-weight:500;transition:background-color .1s var(--ease)}
+.toast-act{flex:none;align-self:stretch;display:inline-flex;align-items:center;gap:8px;min-height:36px;margin:-8px 0;padding:0 14px 0 12px;border:0;border-radius:0 var(--r-tile) var(--r-tile) 0;background:var(--fill-2);color:var(--ink);font-size:14px;line-height:20px;font-weight:500;transition:background-color .1s var(--ease)}
 .toast-act::before{content:"";width:14px;height:14px;border-radius:50%;background:conic-gradient(currentColor var(--p),var(--line) 0);-webkit-mask:radial-gradient(closest-side,transparent 70%,#000 72%);mask:radial-gradient(closest-side,transparent 70%,#000 72%);animation:drain var(--t,8s) linear var(--d,0s) forwards}
 .toast.held .toast-act::before{animation:none}
 .toast-act:hover,.toast-act:active{background:var(--fill-3)}
@@ -1251,7 +1298,7 @@ details.more{margin:8px 0 0}
    its measure, 8 px clear above and below. */
 .lb-stage{container-type:size}
 @supports (height:1cqh){.frame video,.frame img{max-width:calc(100cqw - 32px);max-height:calc(100cqh - 16px)}}
-.lb-nav{position:absolute;top:50%;display:grid;place-items:center;width:44px;height:44px;border:0;border-radius:50%;background:rgba(255,255,255,.12);color:#fff;transform:translateY(-50%)}
+.lb-nav{position:absolute;top:50%;display:grid;place-items:center;width:44px;height:44px;border:0;border-radius:var(--r);background:rgba(255,255,255,.12);color:#fff;transform:translateY(-50%)}
 .lb-nav.prev{left:12px}.lb-nav.next{right:12px}
 .lb-vid{display:flex;align-items:center;gap:12px}
 .lb-vid input{flex:1;accent-color:#fff}
@@ -1284,16 +1331,15 @@ details.more{margin:8px 0 0}
   @keyframes ring-in{from{opacity:0;transform:rotate(-180deg)}}
   .enter .tile-c{animation:rise .28s var(--ease) backwards}
   .enter .tile-c:nth-child(2){animation-delay:40ms}.enter .tile-c:nth-child(3){animation-delay:80ms}
-  .enter .cols rect{transform-box:fill-box;transform-origin:50% 100%;animation:grow-y .32s var(--ease) .1s backwards}
-  .enter .cols line{animation:pane-in .2s var(--ease) .3s backwards}
+  .enter .col{transform-origin:50% 100%;animation:grow-y .32s var(--ease) .1s backwards}
+  .enter .ul{animation:pane-in .2s var(--ease) .3s backwards}
   .enter .pbar > span{animation:rise .28s var(--ease) .12s backwards}
   .enter .rib{animation:rib-in .3s var(--ease) .24s backwards}
   @keyframes rib-in{from{opacity:0}}
-  .enter .wbar > span{transform-origin:0 50%;animation:grow-x .32s var(--ease) .16s backwards}
+  .enter .wbar > i{transform-origin:0 50%;animation:grow-x .32s var(--ease) .16s backwards}
   .enter .ring{animation:ring-in .32s var(--ease) .16s backwards}
-  .rdo > summary > .chev{transition:transform .16s var(--ease)}
-  @media (hover:hover){.rdo:not([open]) > summary:hover > .chev{transform:translateX(2px)}}
-  details.more[open] > .more-body,details.files[open] > .kids{animation:slide-in .18s var(--ease)}
+  /* What a tap opens slides in, once: never again when a newer record draws it afresh (the page marks what the tap opened). */
+  [data-tapped] > :is(.part-b,.w-in,.more-body,.kids){animation:slide-in .18s var(--ease)}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 /* High contrast (0.7). Forced colours (Windows) drop fills, tints and shadows, so what they drew gets a system-colour
@@ -1324,7 +1370,8 @@ details.more{margin:8px 0 0}
   .wrap{padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 32px max(16px,env(safe-area-inset-left))}
   .head h1{font-size:28px;line-height:34px}
   .dec .line{font-size:15px;line-height:22px}
-  .facts > li{grid-template-columns:minmax(0,1fr);row-gap:2px}
+  .facts > li{grid-template-columns:92px minmax(0,1fr)}
+  .facts > li:has(.ck){grid-template-columns:minmax(0,1fr);row-gap:4px}
   .sendbar{padding:0}
   .sendbar .inner{max-width:none;padding:8px max(16px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));border-top:1px solid var(--line);border-radius:0;background:var(--page);box-shadow:none}
   /* A send cut short: the words' first line level with Send, the glyph on it; What's left under the words; the actions

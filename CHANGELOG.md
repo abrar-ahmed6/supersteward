@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.10.0 (23 Dec 2026)
+
+- **New icons.** Every icon is now [Phosphor](https://phosphoricons.com)'s, solid beside a name and bold where it acts, and none sits in a box of its own.
+- **One corner rule on the whole page**: 3, 6, 8 or 12 px by what a thing is, with Apple's continuous curve where the browser draws it, a circle only for a dot, and no pills. A check now measures every element, so it stays that way.
+- **Rounds, their parts and finished tasks open and close with one thumb**: the whole heading is the button, a round's heading stays in reach while you read, and Close stands at the end of each.
+- **Every round looks the same**, the newest and the oldest. Earlier ones sat narrower in a fold of their own; that fold is gone, and so is a round nothing was recorded for.
+- **A task says what it cost in bold**, how long it took beside a timer, and how its checks stand in one chip that looks the same open or shut.
+- **Time to prepare, Cost and Tokens share one panel**, each bar over its round's number. A round far past the rest fades out under its own figure instead of being cut through. Waiting on you is compared with the round before.
+- **Who did it has one full bar for each agent**, its share of the round's cost, with the share in figures.
+- **What you decided reads one way**, in one font.
+- **Review and Work are a larger switch** with a small movement between them, half the screen each on a phone, still with Reduce Motion.
+- Clear all my answers and Copy hand-off are one line each.
+- What a tap opens slides in once, and no longer again each time new work arrives.
+
 ## 0.9.0 (23 Dec 2026)
 
 - **An open round is one bordered block**, with a panel for each part: what it did, what you decided, where it went, who did it, limits and waiting.
