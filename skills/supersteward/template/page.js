@@ -504,13 +504,21 @@
     // Plain text again once turned. A newer change has drawn the figure afresh by then, and these are gone with it.
     setTimeout(() => { made.forEach(x => { if (x.isConnected) x.replaceWith(x.textContent); }); e.normalize(); }, 450);
   };
+  // A figure that got narrower keeps its old width while it turns, so nothing beside it moves with it; then its room
+  // closes gently. An animation holds it, so nothing is left on it that a later figure would sit in.
+  const holdWidth = (e, w) => {
+    const now = e.getBoundingClientRect().width; if (w <= now + .5) return;
+    if (getComputedStyle(e).display === 'inline') e.style.display = 'inline-block';
+    const a = e.animate([{ minWidth: w + 'px' }, { minWidth: w + 'px', offset: .7, easing: 'ease-out' }, { minWidth: now + 'px' }], { duration: 600, id: 'hold' });
+    a.onfinish = () => { e.style.display = ''; };
+  };
   const turnFigures = was => {
+    if (reduce.matches) return;
     for (const e of $$('[data-fig]')) {
       const o = was.get(e.dataset.fig), t = e.textContent;
       if (!o || o.t === t || !/\d/.test(o.t) || !inSight(e)) continue;
-      if (!reduce.matches) turnDigits(e, o.t, +e.dataset.v < o.v ? 'down' : 'up');
-      // Its width held where it got narrower, so nothing beside it moves.
-      if (o.w > e.getBoundingClientRect().width + .5) { if (getComputedStyle(e).display === 'inline') e.style.display = 'inline-block'; e.style.minWidth = o.w + 'px'; }
+      e.getAnimations().forEach(a => { if (a.id === 'hold') a.cancel(); });      // a tab's count is never drawn afresh
+      turnDigits(e, o.t, +e.dataset.v < o.v ? 'down' : 'up'); holdWidth(e, o.w);
     }
   };
   const when = v => { const t = Date.parse(v || ''); return isNaN(t) ? null : t; };
@@ -4461,7 +4469,7 @@
     rows.push({ attr: ' data-p="thinking"', name: name('thinking', 'Thinking', tk !== null && fig(m.th.output) ? pctOf(tk, m.th.output) + ' of the output' : 'Part of the output'), tokens: tk !== null ? fmtTok(tk) : null, cost: tu !== null ? priceOf(tu, tk) : null });
     if (rest) rows.push({ attr: ' data-p="rest"', name: name('rest', 'Not split', 'Priced before the parts were kept'), tokens: plainV('In the parts above'), cost: money(rest) });
     // The round before and this one, side by side beside the figure; the one shown is pressed.
-    const which = (x, on, label, mark) => '<button type="button" data-act="part-round"' + (x ? ' data-before' : '') + ' aria-pressed="' + on + '">' + (x ? ic('prev') : '') + '<span>' + esc(label) + '</span>' + (mark || '') + '</button>';
+    const which = (x, on, label, mark) => '<button type="button" data-act="part-round"' + (x ? ' data-before' : '') + ' aria-pressed="' + on + '" title="' + esc(label) + '">' + (x ? ic('prev') : '') + '<span>' + esc(label) + '</span>' + (mark || '') + '</button>';
     const rounds = two ? '<div class="wsw" role="group" aria-label="Round shown">' + which(true, m === was, rName(B)) + which(false, m === own, rName(R), ic('chev')) + '</div>' : '';
     const figures = '<div class="wf">' + figureLines(own, '', m === own) + (two ? figureLines(was, rName(B), m === was) : '') + '</div>';
     return { hint: T && allT > 0 ? fmtTok(allT) + ' tokens' : '', inner: '<div class="wtop">' + rounds + figures + '</div>' + key + flow
@@ -4494,21 +4502,24 @@
     for (const [id, s] of spots) if (s.peek && (!sec || sec.dataset.r !== id)) { s.peek = ''; const o = whereAt(id); if (o) applySpot(o); }
     if (sec) { const s = spotOf(sec.dataset.r); if (s.peek !== k) { s.peek = k; applySpot(sec); } }
   };
-  let over = null;                   // the part the pointer is on
+  let over = '';                     // the part the pointer is on, by its round and name: Work drawn again under it is no new visit
+  const spotKey = it => (it ? it.closest('.where').dataset.r + ' ' + it.dataset.p : '');
   document.addEventListener('pointerover', ev => {
     if (ev.pointerType === 'touch') return;
-    const it = ev.target.closest?.(PART) || null; if (it === over) return;
-    over = it; setPeek(it && it.closest('.where'), it ? it.dataset.p : '');
+    const it = ev.target.closest?.(PART) || null; if (spotKey(it) === over) return;
+    over = spotKey(it); setPeek(it && it.closest('.where'), it ? it.dataset.p : '');
   });
-  document.addEventListener('pointerout', ev => { if (!ev.relatedTarget && over && ev.pointerType !== 'touch') { over = null; setPeek(null); } });
+  document.addEventListener('pointerout', ev => { if (!ev.relatedTarget && over && ev.pointerType !== 'touch') { over = ''; setPeek(null); } });
   const partBtn = ev => ev.target.closest?.('.where :is(.pk, .pk-row)');
-  document.addEventListener('focusin', ev => { const b = partBtn(ev); if (b && b.matches(':focus-visible')) setPeek(b.closest('.where'), b.closest('[data-p]').dataset.p); });
-  document.addEventListener('focusout', ev => { if (partBtn(ev)) setPeek(null); });
+  // Work drawn again puts the focus back where it was: that shows no part and lets none go (renderWork).
+  let redrawing = false;
+  document.addEventListener('focusin', ev => { const b = redrawing ? null : partBtn(ev); if (b && b.matches(':focus-visible')) setPeek(b.closest('.where'), b.closest('[data-p]').dataset.p); });
+  document.addEventListener('focusout', ev => { if (!redrawing && partBtn(ev)) setPeek(null); });
   document.addEventListener('click', ev => {
     const it = ev.target.closest?.(PART); if (!it) return;
     const sec = it.closest('.where'), s = spotOf(sec.dataset.r), k = it.dataset.p;
     // Kept, or let go: let go, it stays on the whole though the pointer or the keyboard is still on it.
-    s.pin = s.pin === k ? '' : k; s.peek = ''; over = it; applySpot(sec);
+    s.pin = s.pin === k ? '' : k; s.peek = ''; over = spotKey(it); applySpot(sec);
     if (!ev.target.closest('button')) say(figureNow(sec));      // a button says its own press
   });
   document.addEventListener('keydown', ev => {
@@ -4820,11 +4831,16 @@
     // (a time by its place, a part that opens by its name); outside a row, by its place in its own view, so a change in the other view doesn't move it.
     const ctl = 'button, a, summary, [tabindex]', a = document.activeElement, had = a && a !== views.work && views.work.contains(a), row = had ? a.closest('.w, .rd[data-r]:not([data-r=""])') || a.closest('.group, .cost') : null;
     const at = had ? $$(ctl, row || views.work).indexOf(a) : -1, id = !row ? null : row.matches('.group') ? '.group[data-group="' + row.dataset.group + '"]' : row.matches('.cost') ? '.cost' : row.matches('.rd') ? '.rd[data-r="' + CSS.escape(row.dataset.r) + '"]' : '.w[data-id="' + CSS.escape(row.dataset.id) + '"]', act = had ? a.dataset.act || '' : '', tm = had ? a.dataset.tm || '' : '', fold = had && a.matches('details[data-id] > summary') ? a.parentElement.dataset.id : '';
-    unwatchSeen(views.work); views.work.innerHTML = html; $$('.where', views.work).forEach(applySpot); watchSeen(views.work); schedule();
+    const part = had && a.matches('.pk') ? '.pk[data-p="' + a.dataset.p + '"]' : had && a.matches('.pk-row') ? 'tr[data-p="' + a.closest('tr').dataset.p + '"] .pk-row' : '';
+    redrawing = true;
+    unwatchSeen(views.work); views.work.innerHTML = html; redrawing = false; $$('.where', views.work).forEach(applySpot); watchSeen(views.work); schedule();
     if (!had) return;
     const now = id === null ? views.work : $(id, views.work), xs = now ? $$(ctl, now) : [];
-    const same = (tm && xs.find(x => x.dataset.tm === tm)) || (act === 'to-work' && a.dataset.id && xs.find(x => x.dataset.act === act && x.dataset.id === a.dataset.id)) || (fold && xs.find(x => x.matches('details > summary') && x.parentElement.dataset.id === fold)) || act && (xs[at]?.dataset.act === act ? xs[at] : xs.find(x => x.dataset.act === act)) || (act ? null : xs[at]) || xs[0];
+    const same = (tm && xs.find(x => x.dataset.tm === tm)) || (part && xs.find(x => x.matches(part))) || (act === 'to-work' && a.dataset.id && xs.find(x => x.dataset.act === act && x.dataset.id === a.dataset.id)) || (fold && xs.find(x => x.matches('details > summary') && x.parentElement.dataset.id === fold)) || act && (xs[at]?.dataset.act === act ? xs[at] : xs.find(x => x.dataset.act === act)) || (act ? null : xs[at]) || xs[0];
+    redrawing = !!part && !!same && same.matches(part);
+    if (part && !redrawing) setPeek(null);      // its part is gone: nothing is left shown for it
     if (same) same.focus({ preventScroll: true });
+    redrawing = false;
   };
 
   // ---------- at a glance ----------

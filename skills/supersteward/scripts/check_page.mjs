@@ -3498,6 +3498,7 @@ async function check() {
   const PART_ROUNDS = () => [costRound(1),
     partRound(2, { read: 500000, write: 80000, input: 20000, output: 50000 }, { read: 1.2, write: 1.4, input: 0.2, output: 1.2 }, 0.4, { thinking: { tokens: 30000, output: 50000, agents: 3, missing: 0, calls: 0 } }),
     partRound(3, { read: 900000, write: 40000, input: 20000, output: 40000 }, { read: 5.2, write: 3.2, input: 1.33, output: 3.42 }, 1.5, { current: true, answered: null, usageEnd: null, thinking: { tokens: 24000, output: 40000, agents: 3, missing: 0, calls: 0 } })];
+  const ago = d => new Date(Date.now() - d * 864e5).toISOString();
   await flow('z-parts', 'all', FRESH_SEED, async (p, at, serve) => {
     const W = r => '.cost .rd[data-r="' + r + '"] .where', OUT = 'Output, $3.42, 26% of the price, 4% of the tokens';
     const WHOLE = 'All parts, $13.15. Cache reads cost the most: 40% of the cost, from 90% of the tokens.';
@@ -3619,9 +3620,45 @@ async function check() {
       await d.mouse.move(2, 2); await d.locator(W('r3') + ' .wsw button[data-before]').focus(); await d.keyboard.press('Enter'); await d.waitForTimeout(300);
       const turned = await d.evaluate(() => [document.activeElement.matches('.wsw button[data-before][aria-pressed=true]'), document.querySelector('#say').textContent]);
       expect(turned[0] && /^Round 2, All parts, \$4\.00/.test(turned[1]) && /^Round 2, All parts, /.test(await readout(d)), at('the keyboard shows the round before, keeps its place and hears it once (' + JSON.stringify(turned) + ')'));
+      // Let go, by Esc or a second click, it stays let go when a live record draws Work again, though the keyboard or the
+      // pointer is still there; one only shown by the keyboard stays shown.
+      await d.locator(W('r3') + ' .wsw button:last-child').focus(); await d.keyboard.press('Enter'); await d.waitForTimeout(200);
+      let nth = 9000; const beat = async () => { nth += 1000; await d.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, rounds: PART_ROUNDS(), totals: { ...(PROGRESS.totals || {}), rounds: 3 }, weekly: { percent: nth / 1000, at: ago(0.1), resetsAt: ago(-3) }, budgets: {}, updated: new Date(Date.now() + nth).toISOString(), seq: (PROGRESS.seq || 0) + nth }); await d.waitForTimeout(500); };
+      const spotAt = () => d.evaluate(() => document.activeElement.closest('[data-p]')?.dataset.p || '');
+      await d.locator(W('r3') + ' > details > summary').focus(); await tabTo('key:write');
+      await beat(); const shown = [await readout(d), await spotAt()];
+      await d.keyboard.press('Enter'); await d.keyboard.press('Escape'); const freed = await readout(d);
+      await beat(); const after = [await readout(d), await spotAt()];
+      expect(/^Cache writes, /.test(shown[0]) && shown[1] === 'write' && freed === WHOLE && after[0] === WHOLE && after[1] === 'write', at('Esc lets a part go for good: a live record doesn’t bring it back, and one the keyboard is showing stays (' + JSON.stringify([shown, freed, after]) + ')'));
+      await d.evaluate(() => document.activeElement.blur()); await d.click(seg); await d.click(seg); await d.waitForTimeout(150); const loose = await readout(d);
+      await beat(); const after2 = await readout(d);
+      expect(loose === WHOLE && after2 === WHOLE, at('nor one a second click let go, with the pointer still on it (' + JSON.stringify([loose, after2]) + ')'));
+      await d.mouse.move(2, 2); await d.hover(seg); await d.waitForTimeout(150);
+      expect(await readout(d) === OUT, at('pointing at it anew shows it again (' + JSON.stringify(await readout(d)) + ')'));
+      await d.mouse.move(2, 2); await d.locator(W('r3') + ' .wsw button[data-before]').click(); await d.waitForTimeout(200);
       await d.setViewportSize({ width: 800, height: 900 }); await d.waitForTimeout(300);
       expect(await d.locator(W('r3') + ' .part-b').evaluate(e => e.style.minHeight) === '', at('a resized window drops the height held for another width'));
     });
+    // A round's title is anyone's words: however long, the two buttons stay in the panel, both read, and the figure keeps its room.
+    const NAMED = [['Round 13: list animation', 'Round 14: settings screen'], ['Round thirteen with a very long title about headers and films', 'Round fourteen, everything about the settings screen'], ['Round 3', 'Round fourteen, everything about the settings screen']];
+    const fits = async (q, w, h) => {
+      const bad = [];
+      for (const [i, names] of NAMED.entries()) {
+        const rs = PART_ROUNDS(); names.forEach((n, j) => { rs[j + 1].title = n; });
+        await q.setViewportSize({ width: w, height: h }); await openCost(q, serve, rs, 'parts-named');
+        for (const before of [false, true]) {
+          if (before) { await q.locator(W('r3') + ' .wsw button[data-before]').evaluate(b => b.click()); await q.waitForTimeout(250); }
+          const m = await q.evaluate(([s, w]) => { const e = document.querySelector(s), b = e.getBoundingClientRect(), f = e.querySelector('.wf').getBoundingClientRect(), g = e.querySelector('.wsw').getBoundingClientRect();
+            return { over: Math.round(document.documentElement.scrollWidth - w), out: Math.round(g.right - b.right), fig: Math.round(f.width / b.width * 100), tall: Math.round(f.height), btns: [...e.querySelectorAll('.wsw button')].map(x => Math.round(x.getBoundingClientRect().width)), said: [...e.querySelectorAll('.wsw button')].map(x => x.textContent.trim()) }; }, [W('r3'), w]);
+          if (m.over > 0 || m.out > 0 || m.fig < 40 || m.tall > 160 || Math.min(...m.btns) < 70 || m.said.join() !== names.join()) bad.push([i, before, m]);
+          if (i < 2) await q.locator(W('r3')).screenshot({ path: join(out, 'z-parts-named-' + w + '-' + i + (before ? '-before' : '') + '.png') });
+        }
+      }
+      expect(!bad.length, at(w + ' px: long round names stay in the panel and leave the figure its room (' + JSON.stringify(bad) + ')'));
+    };
+    for (const w of [320, 390]) await fits(p, w, 844);
+    await desk(at, async d => { for (const w of [700, 1100]) await fits(d, w, 900); });
+    await p.setViewportSize({ width: 390, height: 844 });
     // Without a price by part, or read only in part: it says so, never a made-up figure.
     const bare = PART_ROUNDS(); bare[2] = { ...bare[2], partial: 1 };
     await openCost(p, serve, bare, 'parts-partial'); await p.tap(W('r3') + ' .hues .pk[data-p=output]'); await p.waitForTimeout(200);
@@ -3631,13 +3668,13 @@ async function check() {
     const nousd = await readout(p);
     expect(/^Output, at least \$3\.42, /.test(least) && nousd === 'Output, 40k tokens, price not recorded, 4% of the tokens', at('a figure read in part says at least; a price not recorded says so (' + JSON.stringify([least, nousd]) + ')'));
   });
-  const ago = d => new Date(Date.now() - d * 864e5).toISOString();
   const rollRec = (o, seq) => {
     const started = ago(1), R = costRound(2, { current: true, answered: null, usageStart: 40, usageEnd: null, started, published: new Date(Date.parse(started) + (o.prep || 60) * 60e3).toISOString(),
       listUsd: o.usd ?? 10, tokens: o.tokens ?? 900000, tasks: { list: [{ id: 'rt', usd: o.cost ?? 1.2, tokens: 40000 }] } });
     const work = [{ id: 'rt', title: 'A finished task', status: 'done', round: 'r2', ended: ago(0.5), updated: ago(0.5), who: { kind: 'main', name: 'main' } },
-      { id: 'rf', title: 'Films', status: 'working', updated: ago(0.1), who: { kind: 'main', name: 'main' }, progress: { done: o.done ?? 3, total: 5, of: 'films' } },
-      ...(o.more ? [{ id: 'rm', title: 'One more', status: 'working', updated: ago(0.1), who: { kind: 'main', name: 'main' } }] : [])];
+      { id: 'rf', title: 'Films', status: 'working', updated: ago(0.1), who: { kind: 'main', name: 'main' }, progress: { done: o.done ?? 3, total: o.of ?? 5, of: 'films' } },
+      ...(o.more ? [{ id: 'rm', title: 'One more', status: 'working', updated: ago(0.1), who: { kind: 'main', name: 'main' } }] : []),
+      ...Array.from({ length: o.many || 0 }, (_, i) => ({ id: 'rn' + i, title: 'Another ' + i, status: 'working', updated: ago(0.1), who: { kind: 'main', name: 'main' } }))];
     return { ...PROGRESS, rounds: [costRound(1), R], work, totals: { work: work.length, rounds: 2 }, weekly: { percent: o.week ?? 46, at: ago(0.1), resetsAt: ago(-3) }, budgets: {}, updated: new Date(Date.now() + seq).toISOString(), seq: (PROGRESS.seq || 0) + seq };
   };
   await flow('z-roll', 'all', { ...FRESH_SEED, progress: { now: rollRec({}, 1000) } }, async (p, at, serve) => {
@@ -3676,11 +3713,19 @@ async function check() {
         await d.screenshot({ path: join(out, 'z-roll-' + cs + '.png'), clip: { x: 0, y: 0, width: 1100, height: 1150 } }); await d.waitForTimeout(700);
       }
       await d.emulateMedia({ colorScheme: 'light' });
-      // Width held: nothing beside a figure moves as it turns or after.
-      await turn(d, rollRec({ week: 12 }, 4000)); await d.waitForTimeout(700);
+      // Width held while it turns, so nothing beside a figure moves with it; then its room closes, leaving no hole.
       const wide = () => d.evaluate(() => [...document.querySelectorAll('#summary li')].map(l => Math.round(l.getBoundingClientRect().left) + '+' + Math.round(l.getBoundingClientRect().width)).join());
-      const w0 = await wide(); await turn(d, rollRec({ week: 9 }, 5000)); const w1 = await wide(); await d.waitForTimeout(700); const w2 = await wide();
-      expect(w0 === w1 && w1 === w2 && (await texts(d)).week === '9%', at('a figure that loses a digit keeps its width: nothing beside it moves (' + JSON.stringify([w0, w1, w2]) + ')'));
+      // The room each figure takes past its own words.
+      const holes = () => d.evaluate(() => ['week', 'prog:rf:done'].map(k => { const e = document.querySelector('[data-fig="' + k + '"]'), r = document.createRange(); r.selectNodeContents(e); return [k, e.textContent, Math.round(e.getBoundingClientRect().width - r.getBoundingClientRect().width)]; }));
+      const badge = () => d.evaluate(() => { const e = document.querySelector('#n-work'); return e.textContent + ':' + Math.round(e.getBoundingClientRect().width); });
+      await turn(d, rollRec({ week: 9, done: 9, of: 12 }, 3900)); await d.waitForTimeout(900); const b0 = await badge(), narrow = await wide();
+      await turn(d, rollRec({ week: 12, done: 10, of: 12, many: 11 }, 4000)); await d.waitForTimeout(900);
+      const w0 = await wide(), b1 = await badge(); await turn(d, rollRec({ week: 9, done: 9, of: 12, many: 11 }, 5000)); const w1 = await wide(); await d.waitForTimeout(900); const w2 = await wide(), h = await holes();
+      expect(w0 === w1 && (await texts(d)).week === '9%', at('a figure that loses a digit keeps its width as it turns: nothing beside it moves (' + JSON.stringify([w0, w1]) + ')'));
+      expect(h.every(x => Math.abs(x[2]) <= 1) && w2 !== w0, at('once turned, it leaves no hole in its sentence (' + JSON.stringify([h, narrow, w2]) + ')'));
+      await turn(d, rollRec({ week: 9, done: 9, of: 12, many: 8 }, 5200)); await d.waitForTimeout(100);
+      await turn(d, rollRec({ week: 9, done: 9, of: 12 }, 5400)); await d.waitForTimeout(900); const b2 = await badge();
+      expect(b0 !== b1 && b2 === b0, at('a tab’s count goes back to the width of its number, also after quick changes (' + JSON.stringify([b0, b1, b2]) + ')'));
       // Two changes close together go to the last one.
       await turn(d, rollRec({ week: 20, usd: 13 }, 6000)); const q = await turn(d, rollRec({ week: 31, usd: 14 }, 7000));
       await d.waitForTimeout(700); const last = await texts(d);

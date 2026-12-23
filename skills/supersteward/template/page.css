@@ -402,11 +402,13 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 :is(.fold button,.w-fold,.rdo > summary,.fold-p > summary) > .chev,.fold-up .chev{box-sizing:border-box;width:28px;height:28px;padding:5px;color:var(--ink-2);transform:rotate(90deg);transition:transform .2s var(--ease),color .1s var(--ease)}
 :is(.w-fold[aria-expanded=true],.rdo[open] > summary,.fold-p[open] > summary) > .chev,.fold-up .chev{transform:rotate(-90deg)}
 @media (hover:hover){:is(.fold button,.w-fold,.rdo > summary,.fold-p > summary):hover > .chev,.fold-up:hover .chev{color:var(--ink)}}
-.btn.end{width:100%;height:40px;margin:16px 0 0;color:var(--ink-2);background:var(--fill-2)}
+.btn.end{width:100%;height:auto;min-height:40px;margin:16px 0 0;padding-block:8px;white-space:normal;text-wrap:balance;color:var(--ink-2);background:var(--fill-2)}
 .btn.end > .chev{width:14px;height:14px;transform:rotate(-90deg)}
 @media (hover:hover){.w[data-open] > .w-fold:hover{background:none}}
 @media (hover:hover){.btn.end:hover{background:var(--fill-3);color:var(--ink)}}
-@media (pointer:coarse){.btn.end{height:44px}}
+.btn.end > span{min-width:0;overflow-wrap:anywhere}      /* a round's title is anyone's words, of any length */
+.btn.end > .chev{flex:none}
+@media (pointer:coarse){.btn.end{min-height:44px}}
 :has(> .fold-up:not([hidden])) > :is(h2.title,.w-top){padding-right:24px}
 @media (pointer:coarse){.fold-up{top:-9px;right:-16px;width:44px;height:44px}:has(> .fold-up:not([hidden])) > :is(h2.title,.w-top){padding-right:32px}}
 /* On a card, 12 px in: where the chevron sits in the folded tile. */
@@ -1151,14 +1153,16 @@ details.more{margin:8px 0 0}
 .where :is(.pbar > span,.rib){cursor:pointer}
 .where[data-on=thinking] .pbar [data-p=output] > .in{opacity:1}
 /* The panel's figure: the whole or one part, a line or two, all laid on one another so the tallest sets the height and
-   picking never moves what is under it. The round before and this one sit beside it, or over it on a narrow screen. */
+   picking never moves what is under it. The round before and this one sit beside it, or over it on a narrow screen; their
+   titles are anyone's words, so a long one is cut short and never takes the figure's room or the page's width. */
 .wtop{display:grid;gap:12px}
-.wsw{display:flex;justify-self:start;gap:2px;padding:2px;border-radius:var(--r);background:var(--fill-2)}
-.wsw button{display:inline-flex;align-items:center;gap:4px;min-height:28px;padding:0 8px;border:0;border-radius:var(--r-chip);background:none;color:var(--ink-2);font:inherit;font-size:13px;line-height:18px;font-weight:500;white-space:nowrap}
+.wsw{display:grid;grid-template-columns:repeat(2,minmax(0,max-content));justify-self:start;min-width:0;max-width:100%;gap:2px;padding:2px;border-radius:var(--r);background:var(--fill-2)}
+.wsw button{display:flex;align-items:center;gap:4px;min-width:0;min-height:28px;padding:0 8px;border:0;border-radius:var(--r-chip);background:none;color:var(--ink-2);font:inherit;font-size:13px;line-height:18px;font-weight:500;white-space:nowrap}
 .wsw button[aria-pressed=true]{background:var(--face);color:var(--ink);box-shadow:var(--lift)}
-.wsw .i{width:14px;height:14px;color:var(--ink-3)}
+.wsw button > span{overflow:hidden;text-overflow:ellipsis}
+.wsw .i{flex:none;width:14px;height:14px;color:var(--ink-3)}
 @media (hover:hover){.wsw button[aria-pressed=false]:hover{background:var(--fill)}}
-@media (min-width:620px){.wtop:has(.wsw){grid-template-columns:minmax(0,1fr) auto;align-items:start}.wtop > .wsw{grid-column:2;grid-row:1}}
+@media (min-width:620px){.wtop:has(.wsw){grid-template-columns:minmax(0,1fr) fit-content(50%);align-items:start}.wtop > .wsw{grid-column:2;grid-row:1}}
 .wf{display:grid;min-width:0}
 .wf > div{grid-area:1/1;align-self:start;visibility:hidden}
 .wf > [data-cur]{visibility:visible}
