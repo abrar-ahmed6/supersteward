@@ -1527,6 +1527,42 @@ details.steps{margin:4px 0 0}
 /* Pointed at or tapped, a part brings its line forward, and a line its part. */
 .tw:has([data-t=working]:hover) .tw-b > :not([data-t=working]),.tw:has([data-t=checking]:hover) .tw-b > :not([data-t=checking]),.tw:has([data-t=waiting]:hover) .tw-b > :not([data-t=waiting]),.tw:has([data-t=none]:hover) .tw-b > :not([data-t=none]){opacity:.35}
 .tw:has([data-t=working]:hover) .tw-k > [data-t=working],.tw:has([data-t=checking]:hover) .tw-k > [data-t=checking],.tw:has([data-t=waiting]:hover) .tw-k > [data-t=waiting],.tw:has([data-t=none]:hover) .tw-k > [data-t=none]{background:var(--fill-2)}
+/* When each task ran: its lanes stand between the strip's two ends, in the strip's own hues. A stretch is never under
+   3 px; two that meet stand 2 px apart. Only checks is slimmer too, so it is told apart without its colour. */
+.stat[data-m=lanes] > .stat-l{grid-column:2/-1}
+.lanes{--row:46px;container-type:inline-size;grid-column:2/-1;margin-top:8px}
+.lane-b{position:relative}
+.lanes ol{position:relative;margin:0;padding:0;list-style:none}
+.lane-r > a{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;box-sizing:border-box;height:var(--row);margin:0 -8px;padding:6px 8px 10px;border-radius:var(--r);color:var(--ink);font-size:13px;line-height:18px;text-decoration:none;transition:background-color .1s var(--ease)}
+@media (hover:hover){.lane-r > a:hover{background:var(--fill-2)}}
+.lane-t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lane-r[data-in] .lane-t{padding-left:16px}
+/* Clear of the line at now, and of the band's edge. */
+.lane-m{padding-right:8px;color:var(--ink);font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
+.lane-l{grid-column:1/-1;position:relative;height:10px;margin-top:2px}
+.lane-l > i{position:absolute;top:0;bottom:0;left:min(calc(var(--a)/var(--all)*100%),calc(100% - 3px));width:max(3px,calc(var(--m)/var(--all)*100% - var(--g,0px)));border-radius:var(--r-bar);background:var(--tw)}
+.lane-l > [data-gap]{--g:2px}
+.lane-l > [data-t=checking]{top:2px;bottom:2px}
+/* Still being worked on at the last update: its end is left open. */
+.lane-l > [data-on]{-webkit-mask:linear-gradient(90deg,#000 calc(100% - 12px),rgba(0,0,0,.3));mask:linear-gradient(90deg,#000 calc(100% - 12px),rgba(0,0,0,.3))}
+.lane-l > [data-t=working]{--tw:light-dark(#56679a,#9dabd6)}.lane-l > [data-t=checking]{--tw:light-dark(#3a747b,#6fa9af)}
+.lane-gs > i{position:absolute;top:0;bottom:0}
+/* A clock line shows in each lane and leaves the words between them clear. */
+.lane-g{width:1px;margin-left:-.5px;background:repeating-linear-gradient(transparent 0 26px,var(--line-strong) 26px var(--row))}
+.lane-w{left:calc(var(--own)/var(--all)*100%);right:0;border-radius:var(--r-chip);background:light-dark(rgba(176,149,122,.26),rgba(138,116,94,.34))}
+/* A wait drawn shorter than it was: a slanted break through its band. */
+.lanes[data-cut] .lane-w{-webkit-mask:linear-gradient(92deg,#000 calc(44% - 3px),transparent 0 calc(44% + 3px),#000 0);mask:linear-gradient(92deg,#000 calc(44% - 3px),transparent 0 calc(44% + 3px),#000 0)}
+.lane-n{right:0;width:2px;border-radius:var(--r-bar);background:var(--ink-2)}
+.lane-x{position:relative;display:grid;margin-top:4px;color:var(--ink-2);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
+/* A time stands under its line, held in from both ends by its own measured width (laneWide). */
+.lane-x > span{grid-area:1/1;position:relative;justify-self:start;left:max(calc(var(--w)/2 - 28px),min(var(--x),calc(100% - var(--w)/2)));transform:translateX(-50%);white-space:nowrap;text-align:center}
+.lane-x > [data-end]{left:auto;justify-self:end;transform:none;text-align:right}
+/* A time with no room on the narrowest phone goes with its line. */
+@container (max-width:270px){.lane-x > [data-few],.lane-gs > [data-few]{display:none}}
+.lane-x b{display:block;font-weight:400}
+.lane-x small{display:block;font-size:13px}
+.lane-s{margin:4px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
+.lanes .toggle{max-width:calc(100% + 8px);height:auto;margin:4px 0 0 -8px;padding:7px 12px;white-space:normal;text-align:left}
 .stat-l b{display:block;font-size:13px;line-height:20px;font-weight:600}
 .stat-l small{display:block;color:var(--ink-3);font-size:13px;line-height:18px;text-wrap:pretty}
 .stat-v{color:var(--ink);font-size:13px;line-height:20px;font-weight:600;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -1576,7 +1612,7 @@ details.steps{margin:4px 0 0}
 @media (max-width:374px){.rd-c .u{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.rdo > summary{grid-template-columns:minmax(0,1.05fr) minmax(0,.9fr) minmax(0,1.1fr)}}
 @media (min-width:561px) and (max-width:680px){.rd-c .u{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.rdo > summary{grid-template-columns:minmax(0,1fr) 92px 76px 88px 24px;column-gap:12px}}
 @media (forced-colors:active){
-  .pbar > span,.rib,.sw,.tw-b > i,.tw-k i,.wk-t > i,.wk-k i,.pl > i{forced-color-adjust:none}
+  .pbar > span,.rib,.sw,.tw-b > i,.tw-k i,.lane-l > i,.lane-w,.wk-t > i,.wk-k i,.pl > i{forced-color-adjust:none}
   .col,.wbar > i{forced-color-adjust:none;background:GrayText}.bc.now .col,.wbar > i{background:CanvasText}.ring .on{stroke:CanvasText}
   .tiles,.rd-b > section,.wbar{border:1px solid CanvasText}
 }
@@ -1676,13 +1712,15 @@ svg.marks .halo{stroke:#fff;stroke-width:6px;opacity:.85}
   .enter .rib{animation:rib-in .3s var(--ease) .24s backwards}
   @keyframes rib-in{from{opacity:0}}
   .enter .wbar > i{transform-origin:0 50%;animation:grow-x .32s var(--ease) .16s backwards}
+  .enter .lane-r{animation:rise .28s var(--ease) .12s backwards}
+  .enter .lane-gs{animation:rib-in .3s var(--ease) .24s backwards}
   .enter .ring{animation:ring-in .32s var(--ease) .16s backwards}
   .rl-d{animation:roll-up .4s var(--ease) both}
   .rl-d[data-dir=down]{animation-name:roll-down}
   @keyframes roll-up{from{transform:translateY(100%)}}
   @keyframes roll-down{from{transform:translateY(-100%)}}
   /* What a tap opens slides in, once: never again when a newer record draws it afresh (the page marks what the tap opened). */
-  [data-tapped] > :is(.part-b,.w-in,.more-body,.kids,.step-l,.peek,.aw-more){animation:slide-in .18s var(--ease)}
+  [data-tapped] > :is(.part-b,.w-in,.more-body,.kids,.step-l,.peek,.aw-more,.lane-more){animation:slide-in .18s var(--ease)}
   .peek-float{animation:slide-in .18s var(--ease)}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}

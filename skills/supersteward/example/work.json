@@ -155,6 +155,16 @@
     "lastCommit": "2026-12-04T11:10+00:00"
    },
    "started": "2026-12-04T09:30+00:00",
+   "worked": [
+    [
+     "2026-12-04T09:30+00:00",
+     "2026-12-04T09:42+00:00"
+    ],
+    [
+     "2026-12-04T10:57+00:00",
+     "2026-12-04T11:10+00:00"
+    ]
+   ],
    "updated": "2026-12-04T11:10+00:00",
    "summary": "Three header colours, as mock-ups in Light: warm sand, cool slate, and white with a coloured rule. Each is checked for contrast against the title and the chips, and slate is the closest call at 4.6:1. Dark isn’t checked yet; it waits for your pick, so only one set is drawn twice.",
    "next": "The colours you pick, in every screen.",
@@ -526,6 +536,33 @@
    "title": "Sort a list by hand",
    "status": "queued",
    "after": "search"
+  },
+  {
+   "id": "empty-dark",
+   "title": "Redraw it for Dark",
+   "status": "review",
+   "round": "r4",
+   "parent": "empty-state",
+   "who": {
+    "kind": "subagent",
+    "name": "empty-dark",
+    "agent": "general-purpose"
+   },
+   "model": "Sonnet 5.5",
+   "effort": "medium",
+   "tokens": 31000,
+   "minutes": 14,
+   "started": "2026-12-04T09:46+00:00",
+   "checkingSince": "2026-12-04T10:00+00:00",
+   "updated": "2026-12-04T10:04+00:00",
+   "summary": "The same picture in the Dark theme’s own greys.",
+   "checks": {
+    "run": 2,
+    "passed": 2,
+    "what": "Contrast of the picture and its line",
+    "where": "this Mac",
+    "at": "2026-12-04T10:04+00:00"
+   }
   }
  ]
 }
