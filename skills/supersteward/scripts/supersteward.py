@@ -128,6 +128,7 @@ ICONS = {
     'inbox-o': 'M208 28H48a20 20 0 0 0-20 20v160a20 20 0 0 0 20 20h160a20 20 0 0 0 20-20V48a20 20 0 0 0-20-20m-4 24v92h-24.69a19.86 19.86 0 0 0-14.14 5.86L147 168h-38l-18.17-18.14A19.86 19.86 0 0 0 76.69 144H52V52ZM52 204v-36h23l18.14 18.14a19.86 19.86 0 0 0 14.17 5.86h41.38a19.86 19.86 0 0 0 14.14-5.86L181 168h23v36Z',
     'layers': 'm220 169.09l-92 53.65l-92-53.65a8 8 0 0 0-8 13.82l96 56a8 8 0 0 0 8.06 0l96-56a8 8 0 1 0-8.06-13.82M0 0m220 121.09l-92 53.65l-92-53.65a8 8 0 0 0-8 13.82l96 56a8 8 0 0 0 8.06 0l96-56a8 8 0 1 0-8.06-13.82M0 0m28 86.91l96 56a8 8 0 0 0 8.06 0l96-56a8 8 0 0 0 0-13.82l-96-56a8 8 0 0 0-8.06 0l-96 56a8 8 0 0 0 0 13.82',
     'layers-o': 'M234.36 170a12 12 0 0 1-4.36 16.37l-96 56a12 12 0 0 1-12.1 0l-96-56a12 12 0 0 1 12.09-20.74l90 52.48L218 165.63a12 12 0 0 1 16.36 4.37M218 117.63l-90 52.48l-89.95-52.48A12 12 0 0 0 26 138.37l96 56a12 12 0 0 0 12.1 0l96-56a12 12 0 0 0-12.1-20.74M20 80a12 12 0 0 1 6-10.37l96-56a12.06 12.06 0 0 1 12.1 0l96 56a12 12 0 0 1 0 20.74l-96 56a12 12 0 0 1-12.1 0l-96-56A12 12 0 0 1 20 80m35.82 0L128 122.11L200.18 80L128 37.89Z',
+    'bars': 'M48 40v176a8 8 0 0 1-16 0V40a8 8 0 0 1 16 0m32 80h96a16 16 0 0 0 16-16V64a16 16 0 0 0-16-16H80a16 16 0 0 0-16 16v40a16 16 0 0 0 16 16m136 16H80a16 16 0 0 0-16 16v40a16 16 0 0 0 16 16h136a16 16 0 0 0 16-16v-40a16 16 0 0 0-16-16',
     'gauge': 'M240 152v24a16 16 0 0 1-16 16H115.93a4 4 0 0 1-3.24-6.35L174.27 101a8.21 8.21 0 0 0-1.37-11.3a8 8 0 0 0-11.37 1.61l-72 99.06a4 4 0 0 1-3.28 1.63H32a16 16 0 0 1-16-16v-22.87c0-1.79 0-3.57.13-5.33a4 4 0 0 1 4-3.8H48a8 8 0 0 0 8-8.53a8.17 8.17 0 0 0-8.27-7.47H23.92a4 4 0 0 1-3.87-5c12-43.84 49.66-77.13 95.52-82.28a4 4 0 0 1 4.43 4V72a8 8 0 0 0 8.53 8a8.17 8.17 0 0 0 7.47-8.27V44.67a4 4 0 0 1 4.43-4a112.18 112.18 0 0 1 95.8 82.33a4 4 0 0 1-3.88 5h-24.08a8.17 8.17 0 0 0-8.25 7.47a8 8 0 0 0 8 8.53h27.92a4 4 0 0 1 4 3.86c.06 1.37.06 2.75.06 4.14',
     'bot': 'M200 48h-64V16a8 8 0 0 0-16 0v32H56a32 32 0 0 0-32 32v112a32 32 0 0 0 32 32h144a32 32 0 0 0 32-32V80a32 32 0 0 0-32-32m-28 48a12 12 0 1 1-12 12a12 12 0 0 1 12-12m-76 88H80a16 16 0 0 1 0-32h16Zm-12-64a12 12 0 1 1 12-12a12 12 0 0 1-12 12m60 64h-32v-32h32Zm32 0h-16v-32h16a16 16 0 0 1 0 32',
     'terminal': 'M216 40H40a16 16 0 0 0-16 16v144a16 16 0 0 0 16 16h176a16 16 0 0 0 16-16V56a16 16 0 0 0-16-16m-91 94.25l-40 32a8 8 0 1 1-10-12.5L107.19 128L75 102.25a8 8 0 1 1 10-12.5l40 32a8 8 0 0 1 0 12.5M176 168h-40a8 8 0 0 1 0-16h40a8 8 0 0 1 0 16',
@@ -1483,14 +1484,10 @@ def stretches(x, key, since):
     return [(a, z) for a, z in kept if a and z and z > a] + ([(t, None)] if t else [])
 
 
-def round_time(r, items, current, now):
-    """Where a round's time went, from its start to the answers, in whole minutes that add up to that span: working,
-    checking (only checks were going on), waiting (on the reviewer: published to answered) and none (no record covers it).
-    Every piece worked on in that time counts, whichever round it names, and the clock counts once: a minute with one piece
-    worked on and another checked is working. Once the page is published, it waits on the reviewer, whatever else goes on.
-    With no answers yet, the round under way is told up to then (waiting None: the page counts it on), or, not published,
-    up to now. None where the record can't say: a likely start, a time missing or out of order, or no stretch kept in
-    it. A piece finished before stretches were kept has none: it may have waited in between."""
+def round_spans(r, items, current, now):
+    """What a round's time is told from, for round_time and round_lanes alike, in whole minutes of the clock: its start,
+    where its own time ends, its answers (None before them), and each piece with its stretches worked on and being checked,
+    cut to that time, and whether any of them went on past the publishing. None where the record can't say (round_time)."""
     start, published, answered = (parse_time(r.get(k)) for k in ('started', 'published', 'answered'))
     end = published or (now if current and not answered else None)
     if not start or not end or r.get('startedFrom') == 'answers' or not (answered or current):
@@ -1500,19 +1497,77 @@ def round_time(r, items, current, now):
     if z < a or (over is not None and over < z):
         return None
     clip = lambda spans: [(max(minute(s), a), min(minute(e) if e else z, z)) for s, e in spans]
-    pieces = [(clip(stretches(x, 'worked', x.get('resumed') or (None if isinstance(x.get('worked'), list) else x.get('started')))),
-               clip(stretches(x, 'checking', x.get('checkingSince')))) for x in items if isinstance(x, dict)]
-    cuts = sorted({a, z} | {t for w, c in pieces for s, e in w + c if s < e for t in (s, e)})
-    held = lambda spans, t: any(s <= t < e for s, e in spans)
+    past = lambda spans: bool(published) and any((e is None or minute(e) > z) and (over is None or minute(s) < over) for s, e in spans)
+    pieces = [(x, stretches(x, 'worked', x.get('resumed') or (None if isinstance(x.get('worked'), list) else x.get('started'))),
+               stretches(x, 'checking', x.get('checkingSince'))) for x in items if isinstance(x, dict)]
+    return a, z, over, [(x, clip(w), clip(c), past(w + c)) for x, w, c in pieces]
+
+
+def within(spans, t):
+    return any(s <= t < e for s, e in spans)
+
+
+def round_time(r, items, current, now):
+    """Where a round's time went, from its start to the answers, in whole minutes that add up to that span: working,
+    checking (only checks were going on), waiting (on the reviewer: published to answered) and none (no record covers it).
+    Every piece worked on in that time counts, whichever round it names, and the clock counts once: a minute with one piece
+    worked on and another checked is working. Once the page is published, it waits on the reviewer, whatever else goes on.
+    With no answers yet, the round under way is told up to then (waiting None: the page counts it on), or, not published,
+    up to now. None where the record can't say: a likely start, a time missing or out of order, or no stretch kept in
+    it. A piece finished before stretches were kept has none: it may have waited in between."""
+    told = round_spans(r, items, current, now)
+    if not told:
+        return None
+    a, z, over, pieces = told
+    cuts = sorted({a, z} | {t for _, w, c, _ in pieces for s, e in w + c if s < e for t in (s, e)})
     got = {'working': 0, 'checking': 0}
     for s, e in zip(cuts, cuts[1:]):
-        if any(held(w, s) and not held(c, s) for w, c in pieces):
+        if any(within(w, s) and not within(c, s) for _, w, c, _ in pieces):
             got['working'] += e - s
-        elif any(held(c, s) for _, c in pieces):
+        elif any(within(c, s) for _, _, c, _ in pieces):
             got['checking'] += e - s
     if not sum(got.values()):
         return None
     return {**got, 'waiting': over - z if over is not None else None, 'none': z - a - sum(got.values())}
+
+
+def round_lanes(r, items, current, now, shown=None):
+    """When each task ran in a round: the strip's own stretches (round_spans), a lane a task, in minutes from the round's
+    start, working where it was worked on and checking where only its checks ran. In the order they began, a helper right
+    after its parent. A task the page no longer lists (not in shown) is counted (more), not drawn, and so is one open in
+    that time whose own times were never kept (untold). after says that work went on once the page was published, of a lane
+    and of the round: none of it is drawn, as the strip counts that time as the reviewer's. None with fewer than two to
+    draw: the strip says that already."""
+    told = round_spans(r, items, current, now)
+    if not told:
+        return None
+    a, z, _, pieces = told
+    lanes, more, untold = {}, 0, 0
+    for x, w, c, after in pieces:
+        # Finished, or waiting, with no stretch to say when it ran: before they were kept, or logged once it was done.
+        if not (w or c) and (x.get('status') == 'done' or not isinstance(x.get('worked'), list)):
+            on, off = parse_time(x.get('started')), parse_time(x.get('ended')) if x.get('status') in ('done', 'dropped') else None
+            untold += bool(on) and on.timestamp() // 60 < z and (off is None or off.timestamp() // 60 > a)
+            continue
+        cuts, ran = sorted({t for s, e in w + c if s < e for t in (s, e)}), {'working': [], 'checking': []}
+        for s, e in zip(cuts, cuts[1:]):
+            to = ran['checking'] if within(c, s) else ran['working'] if within(w, s) else None
+            if to and to[-1][1] == s - a:
+                to[-1][1] = e - a
+            elif to is not None:
+                to.append([s - a, e - a])
+        if not any(ran.values()):
+            continue
+        if shown is not None and x.get('id') not in shown:
+            more += 1
+        else:
+            lanes[x.get('id')] = (min(v[0][0] for v in ran.values() if v), x.get('parent'), {'id': x.get('id'), **{k: v for k, v in ran.items() if v}, **({'after': True} if after else {})})
+    if len(lanes) < 2:
+        return None
+    # A helper goes by its parent's start, then its own; one whose parent has no lane here stands by itself.
+    under = lambda i: lanes[i][1] if lanes[i][1] in lanes and lanes[i][1] != i else i
+    order = sorted(lanes, key=lambda i: (lanes[under(i)][0], list(lanes).index(under(i)), under(i) != i, lanes[i][0]))
+    return {'list': [lanes[i][2] for i in order], 'more': more, 'untold': untold, 'after': any(p[3] for p in pieces)}
 
 
 def round_tasks(r, items, shown=None):
@@ -2082,9 +2137,14 @@ def keep_work(items):
 
 def fit_agents(rec):
     """The record, with room left in the one db document that holds it: while it is near the db's limit, the oldest round
-    that still lists its agents gives up the list. Their number, and every figure of the round, stay."""
+    that still says when each task ran gives that up, then the oldest that still lists its agents gives up the list. Their
+    number, and every figure of the round, stay."""
     size = lambda x: len(json.dumps(x, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
     over = size(rec) - DB_DOC_MAX * 0.75
+    for r in rec['rounds'][:-1]:
+        if over > 0 and r.get('lanes'):
+            over -= size(r['lanes']) - size(None)
+            r['lanes'] = None
     for r in rec['rounds'][:-1]:
         if over <= 0:
             return rec
@@ -2121,7 +2181,8 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
         if p and (q >= p if q else current and not r.get('answered')):
             waits.append((p, q))
         rounds.append({**round_record(r, current, held.get(rid), sum(1 for x in logged if x.get('round') == rid) or None, detail=True, most=WHO_MAX if r is kept[-1] else WHO_OLD),
-                       'tasks': round_tasks(r, logged, {x['id'] for x in keep_work(logged)}), 'time': round_time(r, logged, current, at)})
+                       'tasks': round_tasks(r, logged, {x['id'] for x in keep_work(logged)}), 'time': round_time(r, logged, current, at),
+                       'lanes': round_lanes(r, logged, current, at, {x['id'] for x in keep_work(logged)})})
     cache = {}
     shows = shows or {}
     # When each task, or a helper of it, was last heard from: the latest of their updates.

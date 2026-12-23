@@ -5289,11 +5289,11 @@ class Costs(Folder):
         self.assertEqual((x['active'], 'worked' in x), (40, False), 'the page says how long it was worked on, not how long it was open')
 
     # --- where a round's time went: only from the stretches its record kept, to the minute, adding up to its span
-    def spans(self, *items, now='2026-12-18T15:00Z', current=False, **r):
+    def spans(self, *items, now='2026-12-18T15:00Z', current=False, told=None, **r):
         r = {'started': '2026-12-18T10:00Z', 'published': '2026-12-18T12:00Z', 'answered': '2026-12-18T14:30Z', **r}
         t = lambda hm: f'2026-12-18T{hm}Z'
         items = [{'id': f't{i}', 'status': 'done', **{k: [[t(a), t(z)] for a, z in v] if isinstance(v, list) else t(v) if ':' in str(v) else v for k, v in x.items()}} for i, x in enumerate(items)]
-        return H.round_time({k: v for k, v in r.items() if v is not None}, items, current, H.parse_time(now))
+        return (told or H.round_time)({k: v for k, v in r.items() if v is not None}, items, current, H.parse_time(now))
 
     def test_time_adds_up_to_the_rounds_span_and_says_what_no_record_covers(self):
         got = self.spans({'worked': [('10:00', '11:00')], 'checking': [('10:40', '11:00')]}, {'worked': [('11:30', '11:45')]})
@@ -5343,6 +5343,117 @@ class Costs(Folder):
         self.ok('cost', self.dir, 'published', '--at', '2026-12-18T11:00Z')
         self.ok('cost', self.dir, 'answered', '--at', '2026-12-18T12:00Z')
         self.assertEqual(self.rec()['time'], {'working': 30, 'checking': 20, 'waiting': 60, 'none': 70}, 'the round began at 9:00')
+
+    # --- when each task ran: the same stretches as the strip, one lane a task, in minutes from the round's start
+    def told_lanes(self, *items, shown=None, **r):
+        return self.spans(*items, told=lambda *a: H.round_lanes(*a, shown), **r)
+
+    def lanes(self, *items, shown=None, **r):
+        got = self.told_lanes(*items, shown=shown, **r)
+        return got and ([(x['id'], x.get('working', []), x.get('checking', [])) for x in got['list']], got['more'])
+
+    def test_lanes_say_when_each_task_ran_in_the_order_they_began_with_a_helper_under_its_parent(self):
+        got = self.lanes({'worked': [('11:00', '11:30')]},
+                         {'worked': [('09:30', '10:40'), ('11:40', '13:00')], 'checking': [('10:20', '10:40')]},
+                         {'worked': [('11:10', '11:20')], 'parent': 't1'}, {'worked': [('10:50', '11:05')], 'parent': 'gone'})
+        self.assertEqual(got, ([('t1', [[0, 20], [100, 120]], [[20, 40]]), ('t2', [[70, 80]], []), ('t3', [[50, 65]], []), ('t0', [[60, 90]], [])], 0),
+                         'only the round’s own time, up to when it was published')
+
+    def test_lanes_are_told_only_with_two_tasks_and_a_strip(self):
+        two = [{'worked': [('10:00', '11:00')]}, {'worked': [('10:30', '11:30')]}]
+        self.assertIsNotNone(self.lanes(*two))
+        self.assertIsNone(self.lanes(two[0]), 'one task alone is what the strip says already')
+        self.assertIsNone(self.lanes(two[0], {'started': '10:00', 'ended': '11:00'}), 'one finished before stretches were kept has no lane')
+        self.assertIsNone(self.lanes(two[0], {'worked': [('10:00:10', '10:00:50')]}), 'nor one of under a minute')
+        self.assertIsNone(self.lanes(*two, startedFrom='answers'), 'a likely start is no start to count from')
+        self.assertIsNone(self.lanes(*two, answered=None))
+        self.assertIsNone(self.lanes({'worked': 'yesterday'}, {'checking': 3}))
+
+    def test_lanes_leave_out_a_task_the_page_no_longer_lists_and_count_it(self):
+        three = [{'worked': [('10:00', '11:00')]}, {'worked': [('10:30', '11:30')]}, {'worked': [('10:40', '11:00')]}]
+        got, more = self.lanes(*three, shown={'t0', 't2'})
+        self.assertEqual(([x[0] for x in got], more), (['t0', 't2'], 1))
+        self.assertIsNone(self.lanes(*three, shown={'t0'}))
+
+    def test_lanes_say_when_work_went_on_after_the_publishing_as_none_of_it_is_drawn(self):
+        """The wait is the reviewer's whatever else goes on, so a lane stops at the publishing. The record says that work went
+        on, of the round and of each lane, or the words beside them would claim more than is drawn."""
+        r = {'published': '2026-12-18T11:00Z', 'answered': '2026-12-18T14:00Z'}
+        three = [{'worked': [('10:00', '10:20'), ('11:10', '13:20')]}, {'worked': [('10:30', '13:00')]}, {'worked': [('11:20', '12:00')]}]
+        got = self.told_lanes(*three, **r)
+        self.assertEqual([(x['id'], x['working'], x.get('after', False)) for x in got['list']], [('t0', [[0, 20]], True), ('t1', [[30, 60]], True)])
+        self.assertTrue(got['after'])
+        done = [{'worked': [('10:00', '10:20')]}, {'worked': [('10:30', '11:00')]}]
+        after = lambda *items, **more: (lambda x: (x['after'], [i.get('after', False) for i in x['list']]))(self.told_lanes(*done, *items, **{**r, **more}))
+        self.assertEqual(after(), (False, [False, False]), 'finished as it was published, to the minute')
+        self.assertEqual(after({'worked': [('11:20', '12:00')]}), (True, [False, False]), 'one with no lane of its own, begun in the wait')
+        self.assertEqual(after({'worked': [('14:00', '15:00')]}), (False, [False, False]), 'the next round’s work')
+        self.assertEqual(after({'worked': [('10:00', '12:00')], 'checking': [('10:50', '12:00')]}), (True, [False, True, False]))
+        on = {'status': 'working', 'started': '10:40'}
+        self.assertEqual(after(on, current=True, answered=None), (True, [False, False, True]), 'still going at the last update')
+        self.assertEqual(after(on, current=True, answered=None, published=None, now='2026-12-18T10:50Z'), (False, [False, False, False]), 'nothing published, nothing after it')
+
+    def test_lanes_count_a_task_whose_times_were_never_kept(self):
+        """One finished before stretches were kept was open in the round with no lane to show for it, so what ran side by
+        side isn't known."""
+        two = [{'worked': [('10:00', '10:30')]}, {'worked': [('10:40', '11:00')]}]
+        untold = lambda *items, **r: self.told_lanes(*two, *items, **r)['untold']
+        self.assertEqual(untold(), 0)
+        self.assertEqual(untold({'started': '10:00', 'ended': '11:00'}, {'status': 'waiting', 'started': '09:00', 'updated': '09:30'}), 2, 'open in it, finished or waiting')
+        self.assertEqual(untold({'started': '08:00', 'ended': '09:30'}, {'started': '12:10', 'ended': '12:20'}), 0, 'over before it, or begun in the wait')
+        self.assertEqual(untold({'started': '10:30', 'ended': '10:30', 'worked': []}), 1, 'logged once it was done')
+        self.assertEqual(untold({'status': 'dropped', 'worked': []}, {'status': 'waiting', 'started': '10:10', 'worked': []}), 0, 'never worked on')
+        self.assertEqual(untold({'worked': [('10:00:10', '10:00:50')], 'started': '10:00', 'ended': '10:01'}), 0, 'its time is known: under a minute')
+
+    def test_lanes_and_the_strip_count_the_same_minutes(self):
+        """One way of counting: over any round, the minutes some lane is solid are the strip's Working, and the ones where
+        lanes hold only checks are its Being checked."""
+        on = {'status': 'working', 'started': '10:30'}
+        rounds = {
+            'two at once': ([{'worked': [('10:00', '11:00')]}, {'worked': [('10:30', '11:30')], 'checking': [('11:00', '11:30')]}], {}),
+            'a wait in the middle': ([{'worked': [('10:00', '10:20'), ('11:00', '11:50')]}, {'worked': [('10:10', '10:30')]}], {}),
+            'one checked while another is worked on': ([{'worked': [('10:00', '11:00')], 'checking': [('10:00', '11:00')]}, {'worked': [('10:30', '11:30')], 'checking': [('10:45', '10:50')]}], {}),
+            'one still going, published': ([on, {'worked': [('10:00', '10:40')]}], {'current': True, 'answered': None}),
+            'still going, not published': ([{**on, 'status': 'review', 'checkingSince': '10:50'}, {'worked': [('10:00', '10:40')]}], {'current': True, 'answered': None, 'published': None, 'now': '2026-12-18T11:10Z'}),
+            'worked on during the wait': ([{'worked': [('11:00', '14:00')]}, {'worked': [('12:10', '12:20'), ('10:00', '10:05')]}], {}),
+            'one from before stretches were kept': ([{'started': '10:00', 'ended': '11:00'}, {'worked': [('10:00', '10:05')]}, {'worked': [('10:30', '10:31')]}], {}),
+            'a likely start': ([{'worked': [('10:00', '11:00')]}, {'worked': [('10:30', '11:30')]}], {'startedFrom': 'answers'}),
+            'no stretches': ([{'status': 'waiting', 'started': '10:00'}, {'started': '10:00', 'ended': '11:00'}], {}),
+        }
+        for name, (items, r) in rounds.items():
+            with self.subTest(name):
+                strip, lanes = self.spans(*items, **r), self.lanes(*items, **r)
+                self.assertEqual(strip is None, lanes is None)
+                if not strip:
+                    self.assertIn(name, ('a likely start', 'no stretches'))
+                    continue
+                held = lambda k: {m for lane in lanes[0] for a, z in lane[k] for m in range(a, z)}
+                self.assertEqual((len(held(1)), len(held(2) - held(1))), (strip['working'], strip['checking']))
+                self.assertTrue(all(a < z for lane in lanes[0] for k in (1, 2) for a, z in lane[k]))
+                self.assertFalse(any({m for a, z in lane[1] for m in range(a, z)} & {m for a, z in lane[2] for m in range(a, z)} for lane in lanes[0]))
+                self.assertLessEqual(max(held(1) | held(2)) + 1, strip['working'] + strip['checking'] + strip['none'], 'never past the publishing')
+
+    def test_lanes_reach_the_live_record_by_round(self):
+        at = lambda t: mock.patch.object(H, 'now_iso', lambda: f'2026-12-18T{t}+00:00')
+        for t, i, *args in (('10:00', 'a', 'add', '--title', 'A'), ('10:10', 'b', 'add', '--title', 'B', '--parent', 'a'), ('10:30', 'a', 'update', '--status', 'review'),
+                            ('10:40', 'b', 'update', '--status', 'done'), ('10:50', 'a', 'update', '--status', 'done')):
+            with at(t):
+                self.ok('work', self.dir, args[0], '--id', i, '--no-github', *args[1:])
+        self.ok('cost', self.dir, 'published', '--at', '2026-12-18T11:00Z')
+        self.ok('cost', self.dir, 'answered', '--at', '2026-12-18T12:00Z')
+        self.assertEqual(self.rec()['lanes'], {'list': [{'id': 'a', 'working': [[60, 90]], 'checking': [[90, 110]]}, {'id': 'b', 'working': [[70, 100]]}], 'more': 0, 'untold': 0, 'after': False}, 'the round began at 9:00')
+
+    def test_lanes_go_first_from_the_oldest_rounds_when_the_record_nears_the_dbs_limit(self):
+        """A round gives up its lanes before any round loses its agents, and the newest keeps its own."""
+        lanes = lambda: {'list': [{'id': f'task-{i}', 'working': [[i, i + 9]] * 40} for i in range(20)], 'more': 0}
+        spent = lambda: {'who': [{'kind': 'main'}], 'more': 0}
+        rec = lambda pad: H.fit_agents({'rounds': [{'spent': spent(), 'lanes': lanes()} for _ in range(12)], 'pad': 'x' * int(H.DB_DOC_MAX * pad)})
+        self.assertTrue(all(r['lanes'] for r in rec(0.1)['rounds']), 'with room, every round keeps them')
+        got = rec(0.6)
+        left = [bool(r['lanes']) for r in got['rounds']]
+        self.assertEqual((left[0], left[-1], left), (False, True, sorted(left)))
+        self.assertTrue(all(r['spent']['who'] for r in got['rounds']))
+        self.assertLessEqual(len(json.dumps(got, separators=(',', ':'))), H.DB_DOC_MAX * 0.75)
 
     def test_time_so_far_of_a_planned_task_stops_where_the_wait_begins(self):
         """Through the record itself: the same end for the task's own time as for the round's strip."""

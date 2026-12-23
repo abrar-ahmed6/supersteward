@@ -2318,6 +2318,7 @@
     if (act === 'peek') return togglePeek(key, b);
     if (act === 'more-skipped') return moreLeftOut(b);
     if (act === 'to-work') { ev.preventDefault(); closeFloat(); return toWork(b.dataset.id); }
+    if (act === 'lanes-all') return allLanes(b);
     if (act === 'done-toggle') { doneOpen = !doneOpen; return renderWork(); }
     if (act === 'next-toggle') return toggleNext(b);
     if (act === 'only' || act === 'only-all') return sift(act === 'only' ? b.dataset.k : '');
@@ -5415,7 +5416,7 @@
   // it): one strip, and a line for each part with its time and share. The words carry it; the strip shows it. A wait not
   // over yet counts on to now, and moves on with the clock (retime). Days only from three on, so that the minutes still
   // add up as shown.
-  const TIME_PARTS = [['working', 'Working'], ['checking', 'Being checked'], ['waiting', 'Waiting on you'], ['none', 'Nothing recorded']];
+  const TIME_PARTS = [['working', 'Working'], ['checking', 'Being checked'], ['none', 'Nothing recorded'], ['waiting', 'Waiting on you']];      // the wait last, as it came, over the lanes' own band for it
   const timeOf = R => {
     const T = R.time && typeof R.time === 'object' ? { ...R.time } : null, whole = v => Number.isInteger(v) && v >= 0, p1 = when(R.published), open = !!T && !whole(T.waiting); if (!T) return null;
     if (open) { if (T.waiting != null || !R.current || when(R.answered)) return null; T.waiting = p1 ? Math.max(0, Math.floor(Date.now() / 60e3) - Math.floor(p1 / 60e3)) : 0; }
@@ -5426,15 +5427,135 @@
     list.slice().sort((a, b) => b.m / all * 100 - b.q - (a.m / all * 100 - a.q)).slice(0, rest).forEach(x => { x.q++; });
     return { list, all, on: open && !!p1, sub: !open ? 'From its start to your answers' : p1 ? 'From its start until now' : 'From its start to the last update' };
   };
-  const timeSay = (T, m) => {
-    const days = T.all >= 3 * 1440, words = u => [[days ? Math.floor(m / 1440) : 0, 'd', 'day'], [Math.floor((days ? m % 1440 : m) / 60), 'h', 'hour'], [m % 60, 'm', 'minute']].filter(([n]) => n).map(([n, s, w]) => (u ? plural(n, w) : n + s)).join(u ? ' ' : NB);
-    return spoken(words(), words(true));
+  const timeWords = (all, m, full) => {
+    const days = all >= 3 * 1440;
+    return [[days ? Math.floor(m / 1440) : 0, 'd', 'day'], [Math.floor((days ? m % 1440 : m) / 60), 'h', 'hour'], [m % 60, 'm', 'minute']].filter(([n]) => n).map(([n, s, w]) => (full ? plural(n, w) : n + s)).join(full ? ' ' : NB);
   };
+  const timeSay = (T, m) => spoken(timeWords(T.all, m), timeWords(T.all, m, true));
   const timeShare = (T, x) => (!x.q ? 'under 1%' : x.q === 100 && T.list.length > 1 ? 'over 99%' : x.q + '%');
   const timeParts = (T, cmp) => '<div class="tw-b" aria-hidden="true">' + T.list.map(x => '<i data-t="' + x.k + '" style="flex-grow:' + x.m + '"></i>').join('') + '</div><ul class="tw-k">'
     + T.list.map(x => '<li data-t="' + x.k + '"><i aria-hidden="true"></i><span class="n">' + x.name + '</span><span class="v">' + timeSay(T, x.m) + '</span><span class="s">' + timeShare(T, x) + '</span>' + (x.k === 'waiting' && cmp ? '<span class="cmp">' + cmp + '</span>' : '') + '</li>').join('') + '</ul>';
   let timeNow = null;      // what the strip still counting on says now: its parts, and how its wait compares
   const timeRow = (T, cmp) => statRow('time', 'timer', 'Where the time went', T.sub, timeSay(T, T.all), '', false, '', '<div class="tw"' + (T.on ? ' data-on' : '') + '>' + timeParts(T, cmp) + '</div>', true);
+  // When each task ran: a lane a task, under the strip and between its two ends, from the very stretches the strip counts
+  // (supersteward.py's round_lanes, in minutes from the round's start). The strip's lines name the colours; only checks is
+  // also drawn slimmer, as the two hues are close. The wait on the reviewer is one band behind all of them. Nothing here
+  // is guessed: no lane runs past the round's own time, and a round still waiting moves on with the strip (retime).
+  const LANES_SHOWN = 6, STEPS = [1, 2, 3, 5, 10, 15, 20, 30, 60, 120, 180, 240, 360, 720, 1440, 2880, 5760, 10080, 20160, 40320], lanesOpen = new Set();
+  const lanesOf = (R, T) => {
+    const list = R.lanes && typeof R.lanes === 'object' && Array.isArray(R.lanes.list) ? R.lanes.list : [], from = when(R.started); if (!T || from === null) return null;
+    const wait = T.list.find(x => x.k === 'waiting'), own = T.all - (wait ? wait.m : 0), byId = new Map(workItems().map(x => [x.id, x])), whole = Number.isInteger;
+    const cut = (v, k) => (Array.isArray(v) ? v : []).filter(q => Array.isArray(q) && whole(q[0]) && whole(q[1]) && q[0] >= 0 && q[0] < q[1] && q[1] <= own).map(([a, z]) => ({ a, z, k }));
+    const rows = list.filter(l => l && byId.has(l.id)).map(l => ({ x: byId.get(l.id), after: l.after === true, ran: [...cut(l.working, 'working'), ...cut(l.checking, 'checking')].sort((p, q) => p.a - q.a) })).filter(l => l.ran.length);
+    if (rows.length < 2) return null;
+    rows.forEach(l => { l.m = sumOf(l.ran.map(q => q.z - q.a)); l.in = rows.some(o => o.x.id === l.x.parent && o !== l); });
+    // A wait longer than the round's own time is drawn no longer than it, with a break, so the lanes keep half the width.
+    const all = Math.min(T.all, 2 * own), pub = when(R.published);
+    return { R, rows, own, all, to: T.all, short: all < T.all, open: !when(R.answered), pub, more: fig(R.lanes.more) || 0, untold: fig(R.lanes.untold) || 0, after: R.lanes.after === true, t0: Math.floor(from / 60e3) * 60e3 };
+  };
+  // What ran side by side and what ran alone, in a sentence: only what the lanes show, a helper with its parent as one
+  // task (as the round counts them), and nothing where some aren't listed or never had their times kept. Work that went
+  // on during the wait isn't drawn, so then the sentence is only of the time before it.
+  const lanesSay = L => {
+    const gone = [L.more ? plural(L.more, 'more task') + ' ran too, not listed on this page any more' : '', L.untold ? plural(L.untold, 'more task') + (L.untold === 1 ? ' was open too, but when it ran' : ' were open too, but when they ran') + ' wasn’t recorded' : ''].filter(Boolean);
+    if (gone.length) return gone.join('; ') + '.';
+    const tasks = L.rows.filter(l => !l.in).map(l => { const kids = L.rows.filter(o => o.in && o.x.parent === l.x.id); return { l, kids, ran: [l, ...kids].flatMap(o => o.ran) }; }), n = tasks.length, cuts = [...new Set(tasks.flatMap(t => t.ran.flatMap(q => [q.a, q.z])))].sort((p, q) => p - q), beside = new Set(); let run = null, best = null, most = 0;
+    if (n < 2) return '';
+    const on = (xs, m) => xs.some(q => q.a <= m && m < q.z);
+    cuts.slice(1).forEach((z, i) => {
+      const a = cuts[i], now = tasks.filter(t => on(t.ran, a)); if (now.length > 1) now.forEach(t => beside.add(t)); most = Math.max(most, now.length);
+      run = now.length !== 1 ? null : { t: now[0], m: (run && run.t === now[0] ? run.m : 0) + z - a, help: (!!run && run.t === now[0] && run.help) || !on(now[0].l.ran, a) };      // help: a helper carried part of it
+      if (run && (!best || run.m > best.m)) best = run;
+    });
+    const kin = !beside.size && cuts.some(a => L.rows.filter(l => on(l.ran, a)).length > 1);
+    const say = (kin ? 'Nothing ran side by side but a task and its helpers' : !beside.size ? 'No two tasks ran at the same time' : (beside.size < n ? beside.size + ' of ' + n : n === 2 ? 'Both' : 'All ' + n) + ' tasks ran side by side') + (most < beside.size ? ', up to ' + most + ' at a time' : '')
+      + (best && best.m >= 5 ? '; the longest stretch' + (beside.size ? ' alone' : '') + ' was “' + best.t.l.x.title + '”' + (best.help ? ' with its ' + (best.t.kids.length > 1 ? 'helpers' : 'helper') : '') + ', ' + timeWords(L.to, best.m) : '') + '.';
+    return L.after ? 'Before it was published, ' + say[0].toLowerCase() + say.slice(1) : say;
+  };
+  // Clock times under the lanes, in the reviewer's own time: the closest round step that leaves four at most, clear of each
+  // other on a phone (PHONE wide; on the narrowest, SMALL, the ones that no longer fit give way). Each is a time the clock
+  // showed, also where it was put forward or back during the round, and takes the room its words were measured to take. The
+  // end is named where the round goes on or its wait is cut short: a time that would touch that name isn't drawn, nor is one
+  // past the break. A round over more than a day names the day.
+  const PHONE = 271, SMALL = 214, CLEAR = 8, HANG = 28;
+  const laneWide = (() => {
+    const seen = new Map();
+    return words => {
+      if (!seen.has(words)) {
+        const e = document.createElement('div'); e.className = 'lane-x'; e.setAttribute('aria-hidden', 'true'); e.style.cssText = 'position:fixed;top:0;left:0;visibility:hidden;white-space:nowrap'; e.textContent = words;
+        document.body.append(e); seen.set(words, Math.ceil(e.getBoundingClientRect().width)); e.remove();
+      }
+      return seen.get(words);
+    };
+  })();
+  const laneDate = (L, m) => new Date(L.t0 + m * 60e3), laneDay = (L, m) => (L.to < 6 * 1440 ? laneDate(L, m).toLocaleDateString(undefined, { weekday: 'short' }) : day(+laneDate(L, m)));
+  const laneTicks = L => {
+    const t0 = L.t0 / 60e3, off = t => new Date(t * 60e3).getTimezoneOffset(), days = L.to > 1440, room = L.short ? L.all * .62 : L.all, clock = m => hm(laneDate(L, m)).replace(/:00(?=\s?[AP]M)/i, '');
+    const tick = (m, words, sub) => ({ m, words, sub, w: Math.max(laneWide(words), sub ? laneWide(sub) : 0) });
+    const end = L.open ? tick(L.all, L.pub ? 'Now' : 'Last update', '') : L.short ? { ...tick(L.all, clock(L.to), days ? laneDay(L, L.to) : ''), at: L.to } : null;
+    const box = (x, P) => { const c = Math.max(x.w / 2 - HANG, Math.min(x.m / L.all * P, P - x.w / 2)); return [c - x.w / 2, c + x.w / 2]; };
+    // Which of them stand clear, from the left, of the one before and of the end's name.
+    const clear = (xs, P) => { let edge = -Infinity; return xs.map(x => { const [l, r] = box(x, P), byEnd = !!end && r > P - end.w - CLEAR, ok = !byEnd && l >= edge + CLEAR; if (ok) edge = r; return { ok, byEnd }; }); };
+    for (const s of STEPS) {
+      if (room / s > 6) continue;
+      // What the clock showed, in minutes: each round one, at the moment or two it was shown (never, where it was skipped).
+      const at = []; for (let w = Math.ceil((t0 - off(t0) - 180) / s) * s; w <= t0 + room - off(t0 + room) + 180; w += s) at.push(...[...new Set([w + off(w + off(t0) - 1440), w + off(w + off(t0) + 1440)])].filter(t => t - off(t) === w && t >= t0 && t <= t0 + room).map(t => t - t0));
+      at.sort((p, q) => p - q); const many = at.some(m => laneDate(L, m).toDateString() !== laneDate(L, at[0]).toDateString());
+      const xs = at.map((m, i) => tick(m, s >= 1440 ? day(+laneDate(L, m)) : clock(m), days && s < 1440 && (many || !i) ? laneDay(L, m) : '')), fit = clear(xs, PHONE), named = xs.filter((x, i) => fit[i].ok);
+      // Only the last may give way, where it is held in from the edge.
+      if (named.length > 4 || fit.some((f, i) => !f.ok && !f.byEnd && i < xs.length - 1)) continue;
+      const few = clear(named, SMALL); return { end, named: named.map((x, i) => ({ ...x, few: !few[i].ok })) };
+    }
+    return { end, named: [] };
+  };
+  const laneAxis = (L, K) => {
+    const words = x => '<b>' + esc(x.words) + '</b>' + (x.sub ? '<small>' + esc(x.sub) + '</small>' : ''), time = (m, x) => '<time datetime="' + laneDate(L, m).toISOString() + '" title="' + esc(exact(+laneDate(L, m))) + '">' + words(x) + '</time>';
+    return K.named.map(x => '<span data-x="' + (x.m / L.all).toFixed(4) + '"' + (x.few ? ' data-few' : '') + ' style="--x:' + (x.m / L.all * 100).toFixed(3) + '%;--w:' + x.w + 'px">' + time(x.m, x) + '</span>').join('')
+      + (K.end ? '<span data-x="1" data-end>' + (K.end.at === undefined ? words(K.end) : time(K.end.at, K.end)) + '</span>' : '');
+  };
+  const laneLines = (L, K) => K.named.map(x => '<i class="lane-g" style="left:' + (x.m / L.all * 100).toFixed(3) + '%"></i>').join('') + '<i class="lane-w"></i>' + (L.open ? '<i class="lane-n"></i>' : '');
+  // What is heard: each clock time, with its day in a round over more than one, said again only when it is another day.
+  const laneTo = (L, a, z) => { const at = m => (L.to > 1440 ? laneDay(L, m) + ' ' : '') + hm(laneDate(L, m)), same = laneDate(L, a).toDateString() === laneDate(L, z).toDateString(); return [at(a), same ? hm(laneDate(L, z)) : at(z)]; };
+  const lanesHear = L => {
+    const [from, to] = laneTo(L, 0, L.to), [out, back] = laneTo(L, L.own, L.to);
+    return 'When each task ran' + (L.after ? ' before the round was published' : '') + ', from ' + from + (L.pub && L.to > L.own ? '. It waited on you from ' + out + (L.open ? ' until now' : ' to ' + back) : ' to ' + to);
+  };
+  const laneGoing = (L, l, q) => L.open && !L.pub && q.z === L.own && (l.x.status === 'working' || l.x.status === 'review');
+  const laneHear = (L, l) => l.x.title + ': ' + timeWords(L.to, l.m, true) + (l.after ? ' before the round was published' : '') + ', ' + l.ran.map(q => { const [a, z] = laneTo(L, q.a, q.z); return (q.k === 'checking' ? 'checked ' : 'worked on ') + a + ' to ' + (laneGoing(L, l, q) ? 'the last update' : z); }).join(', ');
+  const laneRow = (L, l) => {
+    // The shortest last, so that a minute's work is never under the hour beside it.
+    const bars = l.ran.map((q, i) => ({ q, m: q.z - q.a, gap: l.ran[i + 1] && l.ran[i + 1].a === q.z })).sort((p, q) => q.m - p.m);
+    return '<li class="lane-r"' + (l.in ? ' data-in' : '') + '><a href="#work" data-act="to-work" data-id="' + esc(l.x.id) + '" title="' + esc(l.x.title) + '" aria-label="' + esc(laneHear(L, l)) + '"><span class="lane-t">' + esc(l.x.title) + '</span><span class="lane-m">' + esc(timeWords(L.to, l.m)) + '</span><span class="lane-l">'
+      + bars.map(({ q, m, gap }) => '<i data-t="' + q.k + '"' + (gap ? ' data-gap' : '') + (laneGoing(L, l, q) ? ' data-on' : '') + ' style="--a:' + q.a + ';--m:' + m + '"></i>').join('') + '</span></a></li>';
+  };
+  const laneAll = helpers => { const k = helpers.filter(Boolean).length; return 'Show all ' + plural(helpers.length - k, 'task') + (k ? ' and ' + plural(k, 'helper') : ''); }, LANE_CUT = 'The wait isn’t drawn at its full length.';
+  let lanesNow = null;       // the lanes of a round still waiting, as they stand now
+  const lanesRow = L => {
+    const id = 'lanes-' + hash(L.R.id), open = lanesOpen.has(id), n = L.rows.length, li = xs => xs.map(l => laneRow(L, l)).join(''), say = lanesSay(L), K = laneTicks(L);
+    return '<li class="stat" data-m="lanes">' + hi('bars') + '<div class="stat-l"><b>When each task ran</b>' + (say ? '<small>' + esc(say) + '</small>' : '') + '</div>'
+      + '<div class="lanes"' + (L.open && L.pub ? ' data-on' : '') + (L.short ? ' data-cut' : '') + ' style="--all:' + L.all + ';--own:' + L.own + '"><div class="lane-b"><div class="lane-gs" aria-hidden="true">' + laneLines(L, K) + '</div><ol aria-label="' + esc(lanesHear(L)) + '">' + li(L.rows.slice(0, LANES_SHOWN)) + '</ol>'
+      + (n > LANES_SHOWN ? '<ol class="lane-more" id="' + id + '" aria-label="The other tasks"' + (open ? '' : ' hidden') + '>' + li(L.rows.slice(LANES_SHOWN)) + '</ol>' : '') + '</div><div class="lane-x" aria-hidden="true">' + laneAxis(L, K) + '</div><p class="lane-s"' + (L.short ? '' : ' hidden') + '>' + LANE_CUT + '</p>'
+      + (n > LANES_SHOWN ? '<button type="button" class="btn ghost small toggle" data-act="lanes-all" aria-expanded="' + open + '" aria-controls="' + id + '">' + ic('down', open ? 'flip' : '') + '<span>' + (open ? 'Show fewer' : laneAll(L.rows.map(l => l.in))) + '</span></button>' : '') + '</div></li>';
+  };
+  const allLanes = b => {
+    const id = b.getAttribute('aria-controls'), box = document.getElementById(id), open = !lanesOpen.has(id); if (open) lanesOpen.add(id); else lanesOpen.delete(id);
+    box.hidden = !open; b.setAttribute('aria-expanded', open); $('svg', b).classList.toggle('flip', open); $('span', b).textContent = open ? 'Show fewer' : laneAll($$('.lane-r', b.closest('.lanes')).map(r => r.hasAttribute('data-in'))); if (open) plays(box.parentElement);
+  };
+  // A minute on: the same rows, over a longer round, whose times are written and heard anew as it passes a day, then three.
+  const moveLanes = () => {
+    const el = lanesNow && $('.lanes[data-on]', views.work), L = el && lanesNow(); if (!L) return;
+    const K = laneTicks(L), put = (e, k, v) => { if (e && e[k] !== v) e[k] = v; }, hear = (e, v) => { if (e.getAttribute('aria-label') !== v) e.setAttribute('aria-label', v); };
+    const draw = () => {
+      el.style.setProperty('--all', L.all); el.toggleAttribute('data-cut', L.short);
+      put($('.lane-gs', el), 'innerHTML', laneLines(L, K)); put($('.lane-x', el), 'innerHTML', laneAxis(L, K)); put($('.lane-s', el), 'hidden', !L.short); put($('.stat-l small', el.closest('.stat')), 'textContent', lanesSay(L));
+    };
+    // The minute that brings a line in, under the lanes or for the days, moves nothing that is being read, and waits for the
+    // next one while a finger is down.
+    const line = el.hasAttribute('data-cut') !== L.short || !$('.lane-x small', el) === K.named.some(x => x.sub); if (line && handsOn()) return;
+    if (line) holdPlace(draw); else draw();
+    hear($('ol', el), lanesHear(L));
+    const rows = new Map($$('.lane-r > a', el).map(a => [a.dataset.id, a])); L.rows.forEach(l => { const a = rows.get(l.x.id); if (a) { put($('.lane-m', a), 'textContent', timeWords(L.to, l.m)); hear(a, laneHear(L, l)); } });
+  };
   const statRow = (key, icon, name, sub, value, tone, none, mark, under, html) => '<li class="stat" data-m="' + key + '">' + hi(icon) + '<div class="stat-l"><b>' + esc(name) + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>'
     + '<span class="stat-v"' + (tone ? ' data-tone="' + tone + '"' : '') + (none ? ' data-none' : '') + '>' + (mark || '') + (html ? value : esc(value)) + '</span>' + (under || '') + '</li>';
   // A big figure: its unit and its cents step back, so the number is what is read first.
@@ -5714,6 +5835,8 @@
       else if (m.key === 'wait' && time) {      // the wait is one of its parts, told once
         rows.push(timeRow(time, cmp ? cmp.html : ''));
         if (time.on) timeNow = () => [timeOf(R), (cmpOf(rounds, m, era) || { html: '' }).html];
+        const L = lanesOf(R, time); if (L) rows.push(lanesRow(L));
+        if (L && time.on) lanesNow = () => lanesOf(R, timeOf(R));
       }
       else rows.push(statRow(m.key, m.icon, m.name, (cmp ? parts.shift() : '') + parts.join(' · '), value, '', v === null, v !== null && m.key === 'cache' ? ring(v) : '', m.key === 'weekly' ? weekBar(R, pace) : ''));
     }
@@ -6030,7 +6153,7 @@
     const now = id === null ? views.work : $(id, views.work), xs = now ? $$(ctl, now) : [];
     // A title up next holds the focus only as a link's end: the new one takes it, or its task's title once started.
     const title = had && a.matches('.up > .w-title') && now && $('.w-title', now); if (title) title.tabIndex = -1;
-    const same = title || (tm && xs.find(x => x.dataset.tm === tm)) || (part && xs.find(x => x.matches(part))) || (act === 'to-work' && a.dataset.id && xs.find(x => x.dataset.act === act && x.dataset.id === a.dataset.id)) || (act === 'only' && xs.find(x => x.dataset.k === a.dataset.k)) || (fold && xs.find(x => x.matches('details > summary') && x.parentElement.dataset.id === fold)) || act && (xs[at]?.dataset.act === act ? xs[at] : xs.find(x => x.dataset.act === act)) || (act ? null : xs[at]) || xs[0] || (only.size ? $('.only [aria-pressed="true"]', views.work) : null);
+    const same = title || (tm && xs.find(x => x.dataset.tm === tm)) || (part && xs.find(x => x.matches(part))) || (act === 'to-work' && a.dataset.id && xs.find(x => x.dataset.act === act && x.dataset.id === a.dataset.id && !x.closest('.lanes') === !a.closest('.lanes'))) || (act === 'only' && xs.find(x => x.dataset.k === a.dataset.k)) || (fold && xs.find(x => x.matches('details > summary') && x.parentElement.dataset.id === fold)) || act && (xs[at]?.dataset.act === act ? xs[at] : xs.find(x => x.dataset.act === act)) || (act ? null : xs[at]) || xs[0] || (only.size ? $('.only [aria-pressed="true"]', views.work) : null);
     redrawing = !!part && !!same && same.matches(part);
     if (part && !redrawing) setPeek(null);      // its part is gone: nothing is left shown for it
     if (same) same.focus({ preventScroll: true });
@@ -6337,6 +6460,7 @@
         if (x.k === 'waiting') { const c = $('.cmp', lines[n]); if (c && cmp) put(c, cmp); else if (c) c.remove(); else if (cmp) lines[n].insertAdjacentHTML('beforeend', '<span class="cmp">' + cmp + '</span>'); }
       });
     }
+    moveLanes();
   };
   // When a time's words next change: whenShort's stop at the hour (a date from then on), whenLong's at a week.
   const nextWords = (ms, k) => {

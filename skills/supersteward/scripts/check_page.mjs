@@ -2835,6 +2835,16 @@ async function check() {
     expect(!twins.length, at('no two property rows share an icon (' + JSON.stringify(twins) + ')'));
     const chip = await p.evaluate(() => (document.querySelector('#view-work :is(.w[data-id="s"], .w[data-id="s"] > .w-in) > .w-chips .chip.checks')?.textContent || '').replace(/\s+/g, ' ').trim());
     expect(chip === 'Checked at 9f3e2a1; branch has moved on', at('a long run id reads short on the chip (' + JSON.stringify(chip) + ')'));
+    // Every line of a row stands where its text does: the first level with its label, the next right under it.
+    const lines = q => q.evaluate(() => {
+      const mid = e => { const r = document.createRange(); r.selectNodeContents(e); const b = r.getClientRects()[0]; return (b.top + b.bottom) / 2; };
+      return [...document.querySelectorAll('#view-work .w > details.more .facts > li')].filter(li => li.querySelector(':scope > .v > .ln')).map(li => { const v = li.querySelector(':scope > .v'), ls = [...v.querySelectorAll(':scope > .ln')];
+        return { k: li.querySelector('.k').textContent.trim(), n: ls.length, level: Math.round((mid(ls[0].firstElementChild || ls[0]) - mid(li.querySelector('.k'))) * 10) / 10, gaps: ls.map(e => { const o = e.previousElementSibling; return o ? Math.round((e.getBoundingClientRect().top - o.getBoundingClientRect().bottom) * 10) / 10 : Math.round((e.getBoundingClientRect().top - v.getBoundingClientRect().top) * 10) / 10; }) }; });
+    });
+    const inLine = xs => ['Commit', 'Git'].every(k => xs.some(x => x.k === k)) && xs.every(x => x.gaps.every(v => Math.abs(v) <= .5));
+    const l0 = await lines(p); expect(inLine(l0), at('no line of Details is pushed out of its place (' + JSON.stringify(l0) + ')'));
+    const wide1 = await browser.newContext({ viewport: { width: 1100, height: 900 } }), q1 = await wide1.newPage(); await (async q => { await q.goto(base + '/?commit=2#work'); await q.waitForTimeout(900); await openDone(q); await q.evaluate(() => document.querySelectorAll('#view-work .w > details.more').forEach(d => { d.open = true; })); await q.waitForTimeout(200);
+      const l1 = await lines(q); expect(inLine(l1) && l1.filter(x => x.k !== 'Changes').every(x => Math.abs(x.level) <= 1.5), at('on a wide screen a Git line stands level with its label (' + JSON.stringify(l1) + ')')); })(q1); await wide1.close();
     // Copy puts the whole id on the clipboard and says so.
     await p.evaluate(() => { window.__copied = null; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__copied = t; } } }); });
     await p.click('#view-work .w[data-id="c"] [data-act="copy-commit"]'); await p.waitForTimeout(300);
@@ -3595,9 +3605,10 @@ async function check() {
       const parts = [...row.querySelectorAll('.tw-b > i')].map(i => ({ t: i.dataset.t, w: i.getBoundingClientRect().width, h: i.getBoundingClientRect().height, tap: parseFloat(getComputedStyle(i, '::after').height) || 0, fill: getComputedStyle(i).backgroundImage + getComputedStyle(i).backgroundColor }));
       return { name: txt(row.querySelector('.stat-l b')), sub: txt(row.querySelector('.stat-l small')), value: txt(row.querySelector('.stat-v')), W: W.width, parts, fills: new Set(parts.map(x => x.fill)).size, hid: row.querySelector('.tw-b').getAttribute('aria-hidden'), rows: [...row.querySelectorAll('.tw-k > li')].map(l => ({ t: l.dataset.t, n: txt(l.querySelector('.n')), v: txt(l.querySelector('.v')), s: txt(l.querySelector('.s')), heard: l.querySelector('.v .vh')?.textContent || '' })), cmp: txt(row.querySelector('.cmp') || document.createElement('i')), wait };
     });
+    const held = q => q.rows.find(r => r.t === 'waiting') || { v: '', s: '', heard: '' };
     await openCost(p, serve, [costRound(1), R(T)], 'time'); let g = await see();
     const mins = v => { const q = /^(?:(\d+)d ?)?(?:(\d+)h ?)?(?:(\d+)m)?$/.exec(v.replace(/ /g, ' ')) || []; return (+q[1] || 0) * 1440 + (+q[2] || 0) * 60 + (+q[3] || 0); };
-    expect(g.name === 'Where the time went' && g.sub === 'From its start to your answers' && g.value === '24h 30m' && g.rows.map(r => r.n + ' ' + r.v + ' ' + r.s).join(' / ') === 'Working 4h 35m 19% / Being checked 1h 15m 5% / Waiting on you 15h 15m 62% / Nothing recorded 3h 25m 14%', at('each part of a round’s time has its name, time and share (' + JSON.stringify(g) + ')'));
+    expect(g.name === 'Where the time went' && g.sub === 'From its start to your answers' && g.value === '24h 30m' && g.rows.map(r => r.n + ' ' + r.v + ' ' + r.s).join(' / ') === 'Working 4h 35m 19% / Being checked 1h 15m 5% / Nothing recorded 3h 25m 14% / Waiting on you 15h 15m 62%' && g.parts.map(x => x.t).join() === 'working,checking,none,waiting', at('each part of a round’s time has its name, time and share, the wait last, where it came (' + JSON.stringify(g) + ')'));
     const adds = q => q.rows.reduce((n, r) => n + mins(r.v), 0) === mins(q.value);
     expect(adds(g) && g.rows.reduce((n, r) => n + parseInt(r.s, 10), 0) === 100, at('the times add up to the round’s span and the shares to 100 (' + g.value + ')'));
     expect(g.rows[0].heard === '4 hours 35 minutes' && g.hid === 'true' && g.fills === 4, at('it is heard in full words, and no two parts look alike (' + JSON.stringify([g.rows[0].heard, g.fills]) + ')'));
@@ -3606,7 +3617,7 @@ async function check() {
     await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'z-time-dark.png') }); await p.emulateMedia({ colorScheme: 'light' });
     // A part of a minute or two stays wide enough to see and to tap; a tap on it brings its line forward.
     await openCost(p, serve, [costRound(1), R({ working: 2, checking: 1, waiting: 4000, none: 1 })], 'thin'); g = await see();
-    expect(g.parts.length === 4 && g.parts.every(x => x.w >= 8 && x.h >= 10 && x.tap >= 44) && Math.abs(g.parts.reduce((n, x) => n + x.w, 0) - g.W) <= 8 && adds(g) && g.rows[0].s === 'under 1%' && g.rows[2].s === 'over 99%', at('thin parts stay visible and can be touched (' + JSON.stringify(g) + ')'));
+    expect(g.parts.length === 4 && g.parts.every(x => x.w >= 8 && x.h >= 10 && x.tap >= 44) && Math.abs(g.parts.reduce((n, x) => n + x.w, 0) - g.W) <= 8 && adds(g) && g.rows[0].s === 'under 1%' && held(g).s === 'over 99%', at('thin parts stay visible and can be touched (' + JSON.stringify(g) + ')'));
     await p.locator('#view-work .rd .tw-b > [data-t=checking]').first().tap(); await p.waitForTimeout(250);
     expect(await p.evaluate(() => { const li = t => getComputedStyle(document.querySelector('.rd .tw-k > [data-t=' + t + ']')).backgroundColor; return li('checking') !== li('working'); }), at('a tap on a part brings its line forward'));
     expect(!(await sideways(p)), at('it fits at phone width')); await p.setViewportSize({ width: 320, height: 700 }); await p.waitForTimeout(200); expect(!(await sideways(p)), at('and at 320 px')); await p.setViewportSize({ width: 390, height: 844 });
@@ -3614,7 +3625,7 @@ async function check() {
     await openCost(p, serve, [costRound(1), R({ working: 60, checking: 0, waiting: 60, none: 0 })], 'two'); g = await see();
     expect(g.rows.map(r => r.t).join() === 'working,waiting' && g.parts.length === 2 && g.value === '2h', at('a part with no time isn’t listed (' + JSON.stringify(g.rows) + ')'));
     await openCost(p, serve, [costRound(1), R({ working: 60, checking: 0, waiting: null, none: 15 }, { current: true, started: hoursAgo(4.25), published: hoursAgo(3), answered: null })], 'on'); g = await see();
-    expect(g.sub === 'From its start until now' && /^3h( 1m)?$/.test(g.rows[1].v) && g.rows[1].n === 'Waiting on you' && adds(g) && !g.wait, at('still waiting, it counts to now (' + JSON.stringify(g) + ')'));
+    expect(g.sub === 'From its start until now' && /^3h( 1m)?$/.test(held(g).v) && held(g).n === 'Waiting on you' && adds(g) && !g.wait, at('still waiting, it counts to now (' + JSON.stringify(g) + ')'));
     // Left open, "until now" stays true: a phone coming back to the page, and the minute passing while it is looked at.
     const strip = () => p.evaluate(() => { const row = document.querySelector('#view-work .rd .stat[data-m="time"]'); return { grow: [...row.querySelectorAll('.tw-b > i')].map(i => i.dataset.t + ' ' + i.style.flexGrow).join(), same: row.dataset.same === '1' && row.querySelector('.tw-k > li').dataset.same === '1' }; });
     const still = { current: true, cache: null, started: hoursAgo(4.25), published: new Date(Math.floor(Date.now() / 60e3) * 60e3 - 3 * 36e5).toISOString(), answered: null };
@@ -3624,18 +3635,18 @@ async function check() {
     await openWeek(p, serve, 'on2', [costRound(1), R({ working: 60, checking: 0, waiting: null, none: 15 }, still)], null, 0, 0);
     await p.evaluate(() => { const row = document.querySelector('#view-work .rd .stat[data-m="time"]'); row.dataset.same = '1'; row.querySelector('.tw-k > li').dataset.same = '1'; });
     const g0 = await see(); g = await later(25 * 60e3); let q = await strip(); const near = (v, m) => mins(v) >= m && mins(v) <= m + 1;
-    expect(near(g0.rows[1].v, 180) && near(g.rows[1].v, 205) && near(g.value, 280) && adds(g) && g.rows[1].heard.startsWith('3 hours 2') && q.grow === 'working 60,waiting ' + mins(g.rows[1].v) + ',none 15' && (q.same || newDay(25 * 60e3)), at('the wait moves on with the clock, in place (' + JSON.stringify([g0.rows[1], g, q]) + ')'));
+    expect(near(held(g0).v, 180) && near(held(g).v, 205) && near(g.value, 280) && adds(g) && held(g).heard.startsWith('3 hours 2') && q.grow === 'working 60,none 15,waiting ' + mins(held(g).v) && (q.same || newDay(25 * 60e3)), at('the wait moves on with the clock, in place (' + JSON.stringify([held(g0), g, q]) + ')'));
     g = await later(8 * 36e5); q = await strip();
-    expect(near(g.rows[1].v, 685) && adds(g) && g.rows.reduce((n, r) => n + parseInt(r.s, 10), 0) === 100 && parseInt(g.rows[1].s, 10) === 90 && q.grow === 'working 60,waiting ' + mins(g.rows[1].v) + ',none 15', at('and after a night away, its shares with it (' + JSON.stringify([g, q]) + ')'));
+    expect(near(held(g).v, 685) && adds(g) && g.rows.reduce((n, r) => n + parseInt(r.s, 10), 0) === 100 && parseInt(held(g).s, 10) === 90 && q.grow === 'working 60,none 15,waiting ' + mins(held(g).v), at('and after a night away, its shares with it (' + JSON.stringify([g, q]) + ')'));
     // Its comparison with the round before (a wait of 9h 36m) comes once it runs longer, and moves with it.
     const c1 = g.cmp; g = await later(12 * 36e5);
     expect(!g0.cmp && /19%.*Round 1: 9h 36m/.test(c1) && /2\.4×.*Round 1: 9h 36m/.test(g.cmp), at('and its comparison with the round before (' + JSON.stringify([g0.cmp, c1, g.cmp]) + ')'));
-    const was = mins(g.rows[1].v); await p.evaluate(() => { const D = new Date(); window.__jump(60e3 - D.getSeconds() * 1e3 - D.getMilliseconds() - 1500); document.dispatchEvent(new Event('visibilitychange')); }); await p.waitForTimeout(300);
-    const before = mins((await see()).rows[1].v); await p.waitForTimeout(3000); g = await see();
-    expect(before >= was && mins(g.rows[1].v) === before + 1 && adds(g), at('looked at, it moves by itself as the minute turns (' + JSON.stringify([was, before, g.rows[1].v]) + ')'));
+    const was = mins(held(g).v); await p.evaluate(() => { const D = new Date(); window.__jump(60e3 - D.getSeconds() * 1e3 - D.getMilliseconds() - 1500); document.dispatchEvent(new Event('visibilitychange')); }); await p.waitForTimeout(300);
+    const before = mins(held(await see()).v); await p.waitForTimeout(3000); g = await see();
+    expect(before >= was && mins(held(g).v) === before + 1 && adds(g), at('looked at, it moves by itself as the minute turns (' + JSON.stringify([was, before, held(g).v]) + ')'));
     // Just published, it has no wait to list yet: the part comes in with its first minute.
     await openWeek(p, serve, 'on3', [costRound(1), R({ working: 60, checking: 0, waiting: null, none: 15 }, { ...still, published: new Date().toISOString() })], null, 0, 0);
-    g = await later(5 * 60e3); expect(g.rows.map(r => r.t).join() === 'working,waiting,none' && near(g.rows[1].v, 5) && adds(g), at('a wait that has only begun joins the strip (' + JSON.stringify(g) + ')'));
+    g = await later(5 * 60e3); expect(g.rows.map(r => r.t).join() === 'working,none,waiting' && near(held(g).v, 5) && adds(g), at('a wait that has only begun joins the strip (' + JSON.stringify(g) + ')'));
     await openCost(p, serve, [costRound(1), R({ working: 60, checking: 0, waiting: null, none: 15 }, { current: true, published: null, answered: null })], 'pre'); g = await see();
     expect(g.sub === 'From its start to the last update' && g.value === '1h 15m' && g.rows.map(r => r.t).join() === 'working,none', at('before it is published nothing waits on the reviewer (' + JSON.stringify(g) + ')'));
     // No record, or one that can't be true: no strip, and the wait stands as it always did.
@@ -5023,6 +5034,183 @@ async function check() {
     expect(quiet === '', at('a task newly up next is not “what changed” (' + JSON.stringify(quiet) + ')'));
     const news = await later([...work, piece('q1', 'working', { title: 'Film the list in Dark' })], next.slice(1), 72e5);
     expect(news === 'q1: Now in progress', at('one that started since is told as now in progress (' + JSON.stringify(news) + ')'));
+  });
+  // When each task ran: a lane a task under the strip, from the same stretches and between the same two ends.
+  await flow('w-lanes', 'all', FRESH_SEED, async (p, at, serve) => {
+    const local = (days, h, m) => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() - days, h, m).getTime(); }, iso = t => new Date(t).toISOString();
+    const T0 = local(1, 9, 5), piece = (id, title, more) => ({ id, title, status: 'done', round: 'r2', started: iso(T0), updated: iso(T0 + 36e5), ended: iso(T0 + 36e5), ...more });
+    const work = [piece('a', 'Checkout redesign'), piece('b', 'Faster search over every note, with the newest ones first and the old ones folded away'), piece('h', 'Film the checkout', { parent: 'a' }), piece('c', 'Dark header'), piece('d', 'Release notes')];
+    const five = [{ id: 'a', working: [[10, 52]], checking: [[52, 65]] }, { id: 'h', working: [[30, 45]] }, { id: 'b', working: [[20, 60]] }, { id: 'c', working: [[70, 108]] }, { id: 'd', working: [[130, 150]], checking: [[150, 151]] }];
+    // Working 10 to 60, 70 to 108 and 130 to 150; only checks 60 to 65 and the minute after 150; published at 160, answered at 220.
+    const R = (lanes, more, time) => costRound(2, { started: iso(T0), published: iso(T0 + 160 * 6e4), answered: iso(T0 + 220 * 6e4), time: { working: 108, checking: 6, waiting: 60, none: 46, ...time }, lanes, ...more });
+    const rec = (r, w) => ({ ...PROGRESS, rounds: [costRound(1), r], work: w || work, totals: { ...(PROGRESS.totals || {}), rounds: 2, work: (w || work).length }, weekly: null, budgets: {} });
+    let n = 0, seq = 2e6; const open = async (r, w, q = p, ms = 900) => { serve({ ...DATA, progress: rec(r, w) }); await q.goto(base + '/?clock=1&ln=' + ++n + '#rounds'); await q.waitForTimeout(ms); };
+    const L = list => ({ list, more: 0 });
+    const see = (q = p) => q.evaluate(() => {
+      const row = document.querySelector('#view-work .rd .stat[data-m="lanes"]'), strip = document.querySelector('#view-work .rd .tw-b'); if (!row) return { none: true, strip: !!strip };
+      const txt = e => { if (!e) return ''; const c = e.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return c.textContent.replace(/\s+/g, ' ').trim(); }, box = e => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom }; }, vis = e => e.checkVisibility();
+      const S = box(strip), W = S.r - S.l, pc = v => (v - S.l) / W, plot = row.querySelector('.lane-b'), band = row.querySelector('.lane-w');
+      return { name: txt(row.querySelector('.stat-l b')), say: txt(row.querySelector('.stat-l small')), after: row.previousElementSibling?.dataset.m, S, W, plot: box(plot), last: strip.lastElementChild.dataset.t, tan: pc(box(strip.lastElementChild).l), hear: row.querySelector('ol').getAttribute('aria-label') || '',
+        band: band && [pc(box(band).l), pc(box(band).r), box(band).t - box(plot).t, box(band).b - box(plot).b], cut: row.querySelector('.lanes').hasAttribute('data-cut'), short: txt([...row.querySelectorAll('.lane-s')].find(vis)),
+        rows: [...row.querySelectorAll('.lane-r')].filter(vis).map(li => { const a = li.querySelector('a'), t = a.querySelector('.lane-t'), m = a.querySelector('.lane-m'), lane = a.querySelector('.lane-l');
+          return { id: a.dataset.id, in: li.hasAttribute('data-in'), t: txt(t), m: txt(m), h: a.getBoundingClientRect().height, box: box(a), lane: box(lane), pad: t.getBoundingClientRect().left + parseFloat(getComputedStyle(t).paddingLeft) - S.l, clash: box(t).r > box(m).l + .5, cut: t.scrollWidth > t.clientWidth, hear: a.getAttribute('aria-label') || '',
+            bars: [...lane.children].map(i => ({ t: i.dataset.t, l: box(i).l - S.l, w: box(i).r - box(i).l, h: box(i).b - box(i).t, on: i.hasAttribute('data-on'), r: box(i).r })).sort((x, y) => x.l - y.l) }; }),
+        lines: [...row.querySelectorAll('.lane-g')].map(u => pc(box(u).l)), named: row.querySelectorAll('.lane-x > span:not([data-end])').length, ticks: [...row.querySelectorAll('.lane-x > span')].filter(vis).map(s => ({ w: txt(s.querySelector('b') || s), d: txt(s.querySelector('small')), x: +s.dataset.x, at: s.querySelector('time')?.dateTime || '', end: s.hasAttribute('data-end'), ...box(s) })),
+        end: !!row.querySelector('.lane-n'), all: txt(row.querySelector('[data-act="lanes-all"]')), key: row.querySelectorAll('.tw-k, .wk-k').length };
+    });
+    const hm = m => p.evaluate(t => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }), T0 + m * 6e4), apart = ts => ts.every((t, i) => !i || t.l >= ts[i - 1].r + 4);
+    // The page keeps the figure's own minutes at every width, in Light and Dark.
+    const weak = async q => {
+      // The ground is read off the screen with the words taken away, so the band under them counts.
+      const sel = '#view-work .rd .stat[data-m="lanes"]', el = q.locator(sel).first(); await el.scrollIntoViewIfNeeded();
+      const hide = await q.addStyleTag({ content: sel + ' .lanes :is(.lane-t,.lane-m,.lane-l,.lane-x span,.lane-g,.lane-n){color:transparent!important;background:none!important}' + sel + ' .lane-l > i{visibility:hidden}' }); await q.waitForTimeout(100);
+      const shot = (await el.screenshot()).toString('base64'); await hide.evaluate(e => e.remove());
+      return q.evaluate(async ([s, src]) => {
+        const row = document.querySelector(s), R = row.getBoundingClientRect(), im = await createImageBitmap(await (await fetch('data:image/png;base64,' + src)).blob()), cv = document.createElement('canvas'); cv.width = im.width; cv.height = im.height;
+        const cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(im, 0, 0); const k = im.width / R.width, one = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        const px = c => { one.clearRect(0, 0, 1, 1); one.fillStyle = c; one.fillRect(0, 0, 1, 1); const d = one.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; }, lum = c => { const q = c.map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2]; };
+        const out = [], grounds = new Set();
+        for (const e of row.querySelectorAll('.lane-t, .lane-m, .lane-x b, .lane-x small, .stat-l b, .stat-l small')) {
+          const r = e.getBoundingClientRect(); if (!r.width || !e.checkVisibility()) continue; const ink = getComputedStyle(e).color;
+          for (const x of [r.left + 1, r.left + r.width / 2, r.right - 1]) { if (e.closest('.stat-l')) break; const g = [...cx.getImageData(Math.max(0, Math.min(im.width - 1, (x - R.left) * k)), (r.top + 2 - R.top) * k, 1, 1).data].slice(0, 3), c = px(ink), o = g.map((v, i) => c[i] * c[3] + v * (1 - c[3])), [a, b] = [lum(o), lum(g)].sort((m, n) => n - m), q = (a + .05) / (b + .05); grounds.add(g.join()); if (q < 4.5) out.push(e.textContent.slice(0, 12) + ' ' + q.toFixed(2)); }
+        }
+        return { out, grounds: grounds.size };
+      }, [sel, shot]);
+    };
+    for (const width of [320, 390, 1280]) for (const colorScheme of ['light', 'dark']) {
+      const phone = width < 700, ctx = await browser.newContext({ viewport: { width, height: 844 }, colorScheme, deviceScaleFactor: 2, hasTouch: phone, isMobile: phone }), q = await ctx.newPage(), tag = width + ' px, ' + colorScheme + ': ';
+      q.on('pageerror', e => problems.push(at(tag + 'page error: ' + e.message)));
+      await open(R(L(five)), work, q); const g = await see(q);
+      if (g.none) { expect(false, at(tag + 'a round with five tasks says when each ran (' + JSON.stringify(g) + ')')); await ctx.close(); continue; }
+      expect(g.name === 'When each task ran' && g.after === 'time' && !g.key && Math.abs(g.plot.l - g.S.l) <= 1 && Math.abs(g.plot.r - g.S.r) <= 1 && g.rows.every(r => Math.abs(r.lane.l - g.S.l) <= 1 && Math.abs(r.lane.r - g.S.r) <= 1), at(tag + 'it stands right under the strip, every lane between the strip’s own two ends, with no key of its own (' + JSON.stringify([g.name, g.after, g.S, g.plot]) + ')'));
+      const want = five.map(l => ({ id: l.id, bars: ['working', 'checking'].flatMap(t => (l[t] || []).map(([a, z]) => ({ t, a, z }))) }));
+      expect(g.rows.map(r => r.id).join() === 'a,h,b,c,d' && want.every((w, i) => w.bars.length === g.rows[i].bars.length && w.bars.every((b, j) => { const s = g.rows[i].bars[j], true_ = (b.z - b.a) / 220 * g.W; return s.t === b.t && Math.abs(s.l - b.a / 220 * g.W) <= 1 && s.w >= 3 && (true_ < 5 || Math.abs(s.w - true_) <= 2.5); })), at(tag + 'each lane is the record’s own stretches, to scale, none under 3 px (' + JSON.stringify(g.rows.map(r => r.bars)) + ')'));
+      expect(g.rows[0].bars[1].l - (g.rows[0].bars[0].l + g.rows[0].bars[0].w) >= 1.5, at(tag + 'worked on and then checked, the two stand 2 px apart'));
+      expect(g.rows.map(r => r.m).join() === '55m,15m,40m,38m,21m' && g.rows.map(r => +r.in).join() === '0,1,0,0,0' && g.rows[1].pad > g.rows[0].pad + 8 && Math.abs(g.rows[0].pad) <= 1, at(tag + 'its time stands at the end of its row, a helper a little in under its parent (' + JSON.stringify(g.rows.map(r => [r.t, r.m, r.pad])) + ')'));
+      expect(g.band && Math.abs(g.band[0] - 160 / 220) < .005 && Math.abs(g.band[1] - 1) < .005 && Math.abs(g.band[2]) <= 1 && Math.abs(g.band[3]) <= 1 && !g.cut, at(tag + 'the wait on the reviewer is one band behind every lane, from published to answered (' + JSON.stringify(g.band) + ')'));
+      expect(g.last === 'waiting' && Math.abs(g.tan - g.band[0]) * g.W <= 8, at(tag + 'and stands right under the strip’s own block for it (' + JSON.stringify([g.last, g.tan, g.band[0]]) + ')'));
+      expect(g.lines.length === 3 && [55, 115, 175].every((m, i) => Math.abs(g.lines[i] - m / 220) * g.W <= 1.5) && g.ticks.length >= (width < 390 ? 2 : 3) && g.ticks.length <= 4 && g.ticks.every(t => /^1[012]( AM| PM|:00)?$/.test(t.w.replace(/\s/g, ' ')) && !t.d) && apart(g.ticks), at(tag + 'under them two to four round clock times, each with its line up through the lanes (' + JSON.stringify([g.lines, g.ticks.map(t => [t.w, t.l, t.r])]) + ')'));
+      expect(g.rows.every((r, i) => !r.clash && (!phone || r.h >= 44) && (!i || r.box.t >= g.rows[i - 1].box.b - .5)) && g.rows[2].cut === (width < 700) && g.ticks.every(t => t.w && t.l >= g.S.l - 30 && t.r <= g.S.r + 1), at(tag + 'nothing overlaps, and a long title is cut with its row still a thumb tall (' + JSON.stringify(g.rows.map(r => [r.h, r.clash, r.cut])) + ')'));
+      expect(!(await sideways(q)), at(tag + 'nothing scrolls sideways'));
+      const w = await weak(q); expect(!w.out.length && w.grounds >= 2, at(tag + 'its words keep 4.5:1, over the band too (' + JSON.stringify(w) + ')'));
+      await q.locator('#view-work .rd .stat[data-m="lanes"]').first().screenshot({ path: join(out, 'w-lanes-' + width + '-' + colorScheme + '.png') });
+      await ctx.close();
+    }
+    // What is said of it, and heard.
+    await open(R(L(five))); let g = await see(); if (g.none) return;
+    expect(g.say === '2 of 4 tasks ran side by side; the longest stretch alone was “Dark header”, 38m.', at('one sentence says what ran side by side and what ran alone, a helper counted with its parent as the round counts them (' + g.say + ')'));
+    const [a1, a2, a3, w1, w2] = await Promise.all([10, 52, 65, 160, 220].map(hm));
+    expect(g.rows[0].hear === 'Checkout redesign: 55 minutes, worked on ' + a1 + ' to ' + a2 + ', checked ' + a2 + ' to ' + a3 && g.hear.includes(w1) && g.hear.includes(w2), at('each row is heard with its clock times, and the wait with them (' + JSON.stringify([g.rows[0].hear, g.hear]) + ')'));
+    const says = async (list, w) => { await open(R(L(list)), w); return (await see()).say; };
+    expect(await says([{ id: 'a', working: [[0, 40]] }, { id: 'c', working: [[50, 60]] }]) === 'No two tasks ran at the same time; the longest stretch was “Checkout redesign”, 40m.', at('nothing side by side is said so'));
+    const both = await says([{ id: 'a', working: [[0, 40]] }, { id: 'c', working: [[0, 40]] }]); expect(both === 'Both tasks ran side by side.', at('with none alone, nothing is said of it (' + both + ')'));
+    const chain = await says([{ id: 'a', working: [[0, 40]] }, { id: 'b', working: [[30, 60]] }, { id: 'c', working: [[55, 70]] }]); expect(chain === 'All 3 tasks ran side by side, up to 2 at a time; the longest stretch alone was “Checkout redesign”, 30m.', at('and how many at once, where that is fewer (' + chain + ')'));
+    await open(R({ list: five.slice(0, 3), more: 2 })); g = await see(); expect(!/side by side/.test(g.say) && /^2 more tasks ran/.test(g.say), at('with tasks the page no longer lists, it counts them and compares nothing (' + g.say + ')'));
+    const when = await says(five, work); expect(!/wasn’t recorded/.test(when), at('with every task’s times kept, nothing is said to be missing'));
+    await open(R({ ...L(five), untold: 1 })); g = await see(); expect(g.say === '1 more task was open too, but when it ran wasn’t recorded.', at('with a task whose times were never kept, it is counted and nothing is compared (' + g.say + ')'));
+    await open(R({ ...L(five), more: 1, untold: 2 })); g = await see(); expect(g.say === '1 more task ran too, not listed on this page any more; 2 more tasks were open too, but when they ran wasn’t recorded.', at('both are counted, each for its own reason (' + g.say + ')'));
+    // A helper beside its own task is drawn side by side, so the words say so.
+    const kin = await says([{ id: 'a', working: [[0, 40]] }, { id: 'h', working: [[10, 30]] }, { id: 'c', working: [[50, 60]] }]); expect(kin === 'Nothing ran side by side but a task and its helpers; the longest stretch was “Checkout redesign”, 40m.', at('a helper that ran beside its own task is told truly (' + kin + ')'));
+    const past = await says([{ id: 'a', working: [[0, 40]] }, { id: 'h', working: [[10, 60]] }, { id: 'c', working: [[70, 80]] }]); expect(past === 'Nothing ran side by side but a task and its helpers; the longest stretch was “Checkout redesign” with its helper, 1h.', at('a stretch its helper carried on is told as theirs (' + past + ')'));
+    // Work that went on during the wait isn't drawn: the words and what is heard keep to what is.
+    await open(R({ ...L([{ id: 'a', working: [[0, 20]], after: true }, { id: 'b', working: [[30, 60]], after: true }, { id: 'c', working: [[62, 64]] }]), after: true }, { published: iso(T0 + 70 * 6e4), answered: iso(T0 + 240 * 6e4) }, { working: 52, checking: 0, waiting: 170, none: 18 })); g = await see();
+    expect(g.say === 'Before it was published, no two tasks ran at the same time; the longest stretch was “' + work[1].title + '”, 30m.', at('with work going on during the wait, the sentence is only of the time before it (' + g.say + ')'));
+    const [b0, b1, b2_, b3] = await Promise.all([0, 20, 62, 64].map(hm)); expect(g.rows[0].hear === 'Checkout redesign: 20 minutes before the round was published, worked on ' + b0 + ' to ' + b1 && g.rows[2].hear === 'Dark header: 2 minutes, worked on ' + b2_ + ' to ' + b3 && g.hear.startsWith('When each task ran before the round was published, from ' + b0 + '.'), at('and so are the words heard for the rows that went on (' + JSON.stringify([g.rows.map(r => r.hear), g.hear]) + ')'));
+    const all3 = async list => { await open(R({ ...L(list), after: true })); return (await see()).say; }, one = await all3([{ id: 'a', working: [[0, 40]] }, { id: 'c', working: [[0, 40]] }]); expect(one === 'Before it was published, both tasks ran side by side.', at('the same where they did run side by side (' + one + ')'));
+    // A tap on a row goes to its task.
+    await open(R(L(five))); await p.tap('#view-work .rd .lanes a[data-id="c"]'); await p.waitForTimeout(900);
+    const went = await p.evaluate(() => { const e = document.activeElement, r = e.getBoundingClientRect(); return { row: e.closest('.w')?.dataset.id, title: e.classList.contains('w-title'), seen: r.top >= 0 && r.bottom <= innerHeight }; });
+    expect(went.row === 'c' && went.title && went.seen, at('a tap on a row goes to that task (' + JSON.stringify(went) + ')'));
+    // Six at most, then all of them; a newer record keeps it open, and the focus on the button.
+    const many = Array.from({ length: 14 }, (_, i) => piece('m' + i, 'Task number ' + (i + 1))), lanes14 = many.map((x, i) => ({ id: x.id, working: [[i * 10, i * 10 + 15]] }));
+    await open(R(L(lanes14)), many); g = await see(); expect(g.rows.length === 6 && g.all === 'Show all 14 tasks', at('six rows, then a way to all of them (' + JSON.stringify([g.rows.length, g.all]) + ')'));
+    await open(R(L(lanes14)), many.map(x => (x.id === 'm1' || x.id === 'm9' ? { ...x, parent: 'm0' } : x))); g = await see(); expect(g.all === 'Show all 12 tasks and 2 helpers', at('helpers are counted apart, as the round’s heading counts its tasks (' + g.all + ')'));
+    await open(R(L(lanes14)), many);
+    await p.focus('#view-work .rd [data-act="lanes-all"]'); await p.keyboard.press('Enter'); await p.waitForTimeout(300); g = await see();
+    const on = () => p.evaluate(() => { const b = document.activeElement; return [b.dataset.act, b.getAttribute('aria-expanded'), !!document.getElementById(b.getAttribute('aria-controls'))]; }); let o = await on();
+    expect(g.rows.length === 14 && g.all === 'Show fewer' && o.join() === 'lanes-all,true,true' && Math.abs(g.band[3]) <= 1 && !(await sideways(p)), at('it opens in place, the band behind all of them (' + JSON.stringify([g.rows.length, g.all, o, g.band]) + ')'));
+    await p.screenshot({ path: join(out, 'w-lanes-all.png') });
+    await p.evaluate(r => window.__write('progress', 'now', r), { ...rec(R(L(lanes14)), many.map(x => (x.id === 'm3' ? { ...x, title: 'Renamed' } : x))), seq: Date.now() + 1e6 }); await p.waitForTimeout(500); g = await see(); o = await on();
+    expect(g.rows.length === 14 && g.rows[3].t === 'Renamed' && o[0] === 'lanes-all', at('a newer record leaves it open and the focus where it was (' + JSON.stringify([g.rows.length, g.rows[3]?.t, o]) + ')'));
+    await p.tap('#view-work .rd [data-act="lanes-all"]'); await p.waitForTimeout(300); expect((await see()).rows.length === 6, at('and closes again'));
+    // A round still waiting: the band grows by the minute with the strip, no lane does, and a line stands at now.
+    const M = Math.floor(Date.now() / 6e4) * 6e4, live = (ago, more) => R(L([{ id: 'a', working: [[0, 60]] }, { id: 'c', working: [[30, 100]] }]), { current: true, cache: null, started: iso(M - (ago + 100) * 6e4), published: iso(M - ago * 6e4), answered: null, ...more }, { working: 100, checking: 0, waiting: null, none: 0 });
+    const later = async ms => { await p.evaluate(k => { window.__jump(k); document.dispatchEvent(new Event('visibilitychange')); }, ms); await p.waitForTimeout(300); return see(); };
+    const going = work.map(x => (x.id === 'c' ? { ...x, status: 'working', ended: undefined } : x)), full = (g, m) => Math.abs(g.band[0] - 100 / (100 + m)) < .02;
+    await open(live(20), going); const g0 = await see(); await p.evaluate(() => { document.querySelector('.lanes a[data-id="c"]').dataset.same = '1'; });
+    const g1 = await later(30 * 6e4), kept = await p.evaluate(() => document.querySelector('.lanes a[data-id="c"]')?.dataset.same === '1'), newDay = new Date().toDateString() !== new Date(Date.now() + 30 * 6e4).toDateString();
+    expect(full(g0, 20) && full(g1, 50) && g0.end && g1.end && g1.rows[1].bars[0].r <= g1.S.l + g1.band[0] * g1.W + 1 && !g1.rows[1].bars[0].on && (kept || newDay) && g1.ticks.some(t => t.end && t.w === 'Now' && Math.abs(t.r - g1.S.r) <= 1) && apart(g1.ticks), at('waiting, its band moves on with the clock, in place, no lane past the publishing (' + JSON.stringify([g0.band, g1.band, g1.ticks.map(t => t.w), kept]) + ')'));
+    const g2 = await later(6e4 - (await p.evaluate(() => Date.now() % 6e4)) - 1500), b2 = g2.band[0]; await p.waitForTimeout(3000); const g3 = await see();
+    expect(g3.band[0] < b2 - 1e-4, at('looked at, it moves by itself as the minute turns (' + JSON.stringify([b2, g3.band[0]]) + ')'));
+    // A row in focus keeps it through a redraw, though What it did has a link to the same task.
+    await p.focus('#view-work .rd .lanes a[data-id="c"]'); await p.evaluate(r => window.__write('progress', 'now', r), { ...rec(live(20), going.map(x => (x.id === 'a' ? { ...x, title: 'Checkout, renamed' } : x))), seq: Date.now() + 5e5 }); await p.waitForTimeout(500);
+    const stay = await p.evaluate(() => { const a = document.activeElement; return [!!a.closest('.lanes'), a.dataset.id, document.querySelectorAll('#view-work .rd:first-child [data-act="to-work"][data-id="c"]').length, document.querySelector('.lane-t').textContent]; });
+    expect(stay.join() === 'true,c,2,Checkout, renamed', at('a row in focus keeps it when a newer record draws the round again (' + JSON.stringify(stay) + ')'));
+    // A newer record whose sentence is longer pushes no row that is being read: the sentence past the top, or its last line still in sight.
+    const long = 'A title so long that the sentence naming it takes two or three more lines on a phone than it took before the newer record came', first = '#view-work .rd:first-child ';
+    await p.setViewportSize({ width: 390, height: 460 });
+    for (const [what, part] of [['the row at the top', 0], ['the rows under its last line', 18]]) {
+      await open({ ...live(20), lanes: L([{ id: 'a', working: [[0, 60]] }, { id: 'c', working: [[60, 100]] }]) }, going);
+      const top = () => p.evaluate(s => { const m = document.querySelector(s + '[data-m="lanes"] small').getBoundingClientRect(), under = Math.max(0, document.querySelector('.nav').getBoundingClientRect().bottom, document.querySelector(s + '.rdo > summary').getBoundingClientRect().bottom); return { row: document.querySelector(s + '.lane-r a[data-id="a"] .lane-t').getBoundingClientRect().top, tall: m.height, seen: Math.round(m.bottom - under) }; }, first);
+      for (let i = 0; i < 2; i++) { const { seen } = await top(); await p.evaluate(y => scrollBy({ top: y, behavior: 'instant' }), seen - part); await p.waitForTimeout(500); }
+      const t0 = await top();
+      await p.evaluate(r => window.__write('progress', 'now', r), { ...rec({ ...live(20), lanes: L([{ id: 'a', working: [[0, 60]] }, { id: 'c', working: [[30, 100]] }]) }, going.map(x => (x.id === 'c' ? { ...x, title: long } : x))), seq: Date.now() + ++seq }); await p.waitForTimeout(900); const t1 = await top();
+      expect(Math.abs(t0.seen - part) <= 1 && t1.tall >= t0.tall + 18 && Math.abs(t1.row - t0.row) <= .6, at('a sentence that grows leaves ' + what + ' where it was (' + JSON.stringify([t0, t1]) + ')'));
+    }
+    // Nor does the line that comes under the lanes as the minutes pass and the wait outgrows them, for what is read below it.
+    await open(live(20), going); await p.addStyleTag({ content: '.wrap{padding-bottom:700px!important}' }); const below = () => p.evaluate(() => [Math.round(document.querySelector('#view-work .rd:nth-child(2)').getBoundingClientRect().top * 10) / 10, !document.querySelector('#view-work .lane-s').hidden]);
+    for (let i = 0; i < 2; i++) { const [y] = await below(); await p.evaluate(y => scrollBy({ top: y - 40, behavior: 'instant' }), y); await p.waitForTimeout(500); }
+    const u0 = await below(); await later(110 * 6e4); const u1 = await below(); expect(Math.abs(u0[0] - 40) <= 1 && !u0[1] && u1[1] && Math.abs(u1[0] - u0[0]) <= .6, at('nor does the line that comes in as the wait outgrows them move what is below (' + JSON.stringify([u0, u1]) + ')'));
+    await p.setViewportSize({ width: 390, height: 844 });
+    // A wait longer than the work before it is drawn short, with a break, so that the lanes keep half the width.
+    const g4 = await later(9 * 36e5); expect(g4.cut && Math.abs(g4.band[0] - .5) < .005 && g4.short === 'The wait isn’t drawn at its full length.' && !g1.short && Math.abs(g4.plot.r - g4.S.r) <= 1 && g4.ticks.every(t => t.end || t.x < .7) && apart(g4.ticks) && !(await sideways(p)), at('a long wait never squeezes the lanes: it is cut short and said (' + JSON.stringify([g4.band, g4.short, g4.ticks.map(t => [t.w, t.x])]) + ')'));
+    await p.locator('#view-work .rd .stat[data-m="lanes"]').first().screenshot({ path: join(out, 'w-lanes-long.png') });
+    // Not published yet: it ends at the last update and stands still, and what is being worked on is left open there.
+    await open(live(0, { published: null }), going); const h0 = await see(), h1 = await later(30 * 6e4);
+    expect(!(h0.band && h0.band[1] - h0.band[0] > .001) && h0.rows[1].bars[0].on && !h0.rows[0].bars[0].on && Math.abs(h0.rows[1].bars[0].r - h0.S.r) <= 1 && h1.rows[1].bars[0].w === h0.rows[1].bars[0].w && h0.ticks.some(t => t.end && t.w === 'Last update') && apart(h0.ticks), at('before it is published it ends at the last update, an open task’s lane with it (' + JSON.stringify([h0.band, h0.rows.map(r => r.bars), h0.ticks.map(t => t.w)]) + ')'));
+    // Over more than a day, the days are named.
+    const D0 = local(3, 9, 5); await open(R(L([{ id: 'a', working: [[0, 400]] }, { id: 'c', working: [[1500, 1700]] }]), { started: iso(D0), published: iso(D0 + 1800 * 6e4), answered: iso(D0 + 2100 * 6e4) }, { working: 600, checking: 0, waiting: 300, none: 1200 })); g = await see();
+    const wd = await p.evaluate(t => new Date(t).toLocaleDateString(undefined, { weekday: 'short' }), D0 + 24 * 36e5); expect(g.ticks.length >= 2 && g.ticks.length <= 4 && g.ticks.every(t => t.d) && g.ticks.some(t => t.d === wd) && apart(g.ticks), at('a round over more than a day names the day (' + JSON.stringify(g.ticks.map(t => [t.w, t.d])) + ')'));
+    // Its times are written as the strip writes them, and heard with their day.
+    await open(R(L([{ id: 'a', working: [[0, 1605]] }, { id: 'c', working: [[1700, 1800]] }]), { started: iso(D0), published: iso(D0 + 1800 * 6e4), answered: iso(D0 + 2100 * 6e4) }, { working: 1705, checking: 0, waiting: 300, none: 95 })); g = await see();
+    const strip26 = await p.evaluate(() => [...document.querySelectorAll('#view-work .rd .tw-k .v > [aria-hidden]')].map(e => e.textContent.replace(/\s/g, ' '))), dhm = m => p.evaluate(t => { const d = new Date(t); return d.toLocaleDateString(undefined, { weekday: 'short' }) + ' ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); }, D0 + m * 6e4), [e0, e1, e2, e3] = await Promise.all([0, 1605, 1800, 2100].map(dhm));
+    expect(strip26[0] === '28h 25m' && g.rows[0].m === '26h 45m' && g.say.endsWith('“Checkout redesign”, 26h 45m.'), at('past a day its times keep their minutes, as the strip’s do (' + JSON.stringify([strip26, g.rows[0].m, g.say]) + ')'));
+    expect(g.rows[0].hear === 'Checkout redesign: 26 hours 45 minutes, worked on ' + e0 + ' to ' + e1 && g.hear === 'When each task ran, from ' + e0 + '. It waited on you from ' + e2 + ' to ' + e3.replace(/^\S+ /, e3.split(' ')[0] === e2.split(' ')[0] ? '' : '$&'), at('and each clock time is heard with its day (' + JSON.stringify([g.rows[0].hear, g.hear]) + ')'));
+    // Where the clocks changed during the round, a round time is still the one the clock showed.
+    for (const [say, from] of [['forward', '2026-03-08T01:00Z'], ['back', '2026-11-01T00:00Z']]) {
+      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'en-US', timezoneId: 'America/New_York' }), q = await ctx.newPage(), t = Date.parse(from);
+      await open(R(L([{ id: 'a', working: [[0, 500]] }, { id: 'c', working: [[600, 840]] }]), { started: iso(t), published: iso(t + 840 * 6e4), answered: iso(t + 900 * 6e4) }, { working: 740, checking: 0, waiting: 60, none: 100 }), work, q); const d = await see(q);
+      const h = await q.evaluate(xs => xs.map(x => { const d = new Date(x); return [d.getHours(), d.getMinutes()]; }), d.ticks.map(x => x.at));
+      expect(h.length >= 3 && h.every(([, m]) => !m) && [2, 3, 4, 6].some(s => h.every(([x]) => x % s === 0)) && d.ticks.every((x, i) => new RegExp('^' + (h[i][0] % 12 || 12) + '\\s[AP]M$').test(x.w) && Math.abs((x.l + x.r) / 2 - d.S.l - (Date.parse(x.at) - t) / 6e4 / 900 * d.W) <= 24), at('with the clocks put ' + say + ' in it, its clock times are round ones, where they were (' + JSON.stringify([h, d.ticks.map(x => [x.w, x.x])]) + ')')); await ctx.close();
+    }
+    // Whatever its length, from minutes to days, its clock times stay apart, two at least with the end's own name, four at most and that name.
+    const sweep = async (q, owns, kinds) => {
+      const tight = [], NOW = Date.now();
+      for (const width of [320, 390]) {
+        await q.setViewportSize({ width, height: 844 });
+        for (const own of owns) for (const k of kinds) {
+          const wait = Math.round(own * { done: .4, long: 3, wait: .3, held: 5, draft: 0 }[k]), shut = k === 'done' || k === 'long', from = NOW - (own + wait) * 6e4;
+          const r = R(L([{ id: 'a', working: [[0, Math.ceil(own / 2)]] }, { id: 'c', working: [[1, own]] }]), { current: !shut, cache: null, started: iso(from), published: k === 'draft' ? null : iso(from + own * 6e4), answered: shut ? iso(NOW) : null }, { working: own, checking: 0, waiting: shut ? wait : null, none: 0 });
+          await q.evaluate(x => window.__write('progress', 'now', x), { ...rec(r), seq: Date.now() + ++seq }); await q.waitForTimeout(60);
+          const g = await see(q), named = g.none ? 0 : g.ticks.length; if (g.none || !apart(g.ticks) || named < 2 || named > 5 || g.lines.length !== g.named || g.ticks.some(t => t.r > g.S.r + 1 || t.l < g.S.l - 32) || await sideways(q)) tight.push([width, own, k, g.none || g.lines.length, g.none || g.ticks.map(t => t.w + ' ' + Math.round(t.l) + '-' + Math.round(t.r))]);
+        }
+      }
+      await q.setViewportSize({ width: 390, height: 844 }); return tight;
+    };
+    const tight = await sweep(p, [7, 13, 40, 100, 170, 260, 555, 1100, 1800, 9000], ['done', 'long', 'wait', 'held', 'draft']); expect(!tight.length, at('its clock times never touch, and no line stands without one, over any length of round (' + JSON.stringify(tight) + ')'));
+    for (const locale of ['ko-KR', 'es-MX']) {
+      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, locale }), q = await ctx.newPage(); await open(R(L(five)), work, q);
+      const t = await sweep(q, [13, 170, 555, 1800, 9000], ['done', 'wait', 'draft']); expect(!t.length, at('nor in ' + locale + ', where they are longer (' + JSON.stringify(t) + ')'));
+      await q.setViewportSize({ width: 320, height: 844 }); await open(R(L(five)), work, q); await q.locator('#view-work .rd .stat[data-m="lanes"]').first().screenshot({ path: join(out, 'w-lanes-' + locale + '.png') }); await ctx.close();
+    }
+    // Nothing to say, or nothing that can be true: no chart, and the strip stands as it did.
+    for (const l of [undefined, null, L([five[0]]), L([five[0], { id: 'gone', working: [[0, 5]] }]), L([five[0], { id: 'c', working: [[5, 5], [9, 3], [150, 900], ['x', 4], null] }]), { list: 'a' }, 7]) { await open(R(l), work, p, 500); g = await see(); expect(g.none && g.strip, at('no chart for ' + JSON.stringify(l) + ' (' + JSON.stringify(g) + ')')); }
+    await open(R(L(five), {}, { working: -1 }), work, p, 500); expect((await see()).none, at('no strip, no chart'));
+    // It plays in once, by moving and fading alone, and not at all with Reduce Motion.
+    const plays = async reducedMotion => { const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion }), q = await ctx.newPage(); await open(R(L(five)), work, q, 600);
+      const got = await q.evaluate(async () => { const d = document.querySelector('#view-work .rd > details'); d.querySelector('summary').click(); await new Promise(r => setTimeout(r, 700)); document.querySelector('#view-work .rd > details > summary').click(); for (let i = 0; i < 30 && !document.querySelector('.lanes').getAnimations({ subtree: true }).length; i++) await new Promise(r => setTimeout(r, 10));
+        const props = new Set(), as = document.querySelector('.lanes').getAnimations({ subtree: true }); as.forEach(a => a.effect.getKeyframes().forEach(k => Object.keys(k).forEach(x => { if (!['offset', 'easing', 'composite', 'computedOffset'].includes(x)) props.add(x); }))); const n = as.length; await new Promise(r => setTimeout(r, 1200)); return { n, props: [...props].sort().join(), left: document.querySelector('.lanes').getAnimations({ subtree: true }).length }; }); await ctx.close(); return got; };
+    const moves = await plays('no-preference'), still = await plays('reduce'); expect(moves.n > 0 && moves.props === 'opacity,transform' && !moves.left && still.n === 0, at('it plays in once with the round, by moving and fading, and not with Reduce Motion (' + JSON.stringify([moves, still]) + ')'));
   });
   // ----- 0.6 round 2: flows on the db and comments this check's server holds -----
   // They outlive reloads and are apart from each device's storage (?bare=1 takes that away); every device and tab of a
