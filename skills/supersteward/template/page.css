@@ -197,7 +197,10 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 .tm::after{content:"";position:absolute;inset:-8px -4px}
 .tm:hover{text-decoration-color:currentColor}
 @media (pointer:coarse){.tm::after{inset:-13px -4px}}
-/* Live updates stopped: the words, and Reconnect beside them (a text button with a 44 px reach on touch). */
+/* Live updates stopped: the words, and Reconnect after them as they run, on the next line where there is no room (a text
+   button with a 44 px reach on touch). */
+.upd:has(> .relive){display:inline-block}
+.head .meta:has(.relive){column-gap:8px}      /* beside the round's name on a phone too, so the header keeps its height */
 .relive{position:relative;padding:0;border:0;background:none;color:var(--accent-ink);font-weight:500}
 .relive::after{content:"";position:absolute;inset:-8px -6px}
 .relive:hover{text-decoration:underline;text-underline-offset:2px}
@@ -601,6 +604,20 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .tile .row{display:flex;gap:8px}
 .tile .row [data-act=pick]{flex:1}
 .tile .row .note-btn.small{margin-left:-12px}
+/* The version sent back, over the new one in the same frame; its switch stands right under them. On a narrow tile a long
+   name takes two lines rather than being cut. */
+.was{display:grid;gap:8px;align-content:start;justify-items:start;min-width:0}
+.was-p{position:absolute;inset:0}
+.tile[data-was] .media > :is(img,video,.dur,.fail),.tile:not([data-was]) .was-p,.tile[data-was] .was-p ~ .tick{visibility:hidden}
+/* The outline is only ever around what was picked, never the earlier one. */
+.tile[data-was][data-was][data-picked] .media{border-color:var(--line-soft);box-shadow:0 1px 2px var(--cast)}
+@media (forced-colors:active){.tile[data-was][data-was][data-picked] .media:not(:focus-visible){outline:0}}
+.was-sw{max-width:100%}
+.seg.was-sw button{height:auto;text-wrap:balance;min-width:0;min-height:28px;padding-block:4px;white-space:normal;overflow-wrap:anywhere}
+@media (pointer:coarse){.seg.was-sw button{min-height:44px;min-width:44px}}
+.seg.was-sw button:first-child{flex:none;white-space:nowrap}
+@media (max-width:560px){.tile:not(.solo) .seg.was-sw button{padding-inline:8px}}
+.opts[data-slider] .was{display:none}
 /* Two stills of one size, compared: the switch, a small track like the tabs', and one frame both lie in, the second
    over the first and cut off at the line. The frame has the stills' own shape, so nothing is cropped; a tall one is
    held to what the screen can show at once. Sideways is the line's, up and down the page's. */
@@ -627,7 +644,7 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .ba-name.a{left:6px}
 .ba-name.b{right:6px}
 .ba-name.gone{opacity:0}
-.ba:has(.fail) :is(img,.ba-line,.ba-name){visibility:hidden}
+.ba:has(.fail) :is(img,.marks,.ba-line,.ba-name){visibility:hidden}
 /* On the slider a card's tiles keep their captions and buttons, the first's on the left and the second's on the right. */
 .opts[data-slider]{margin-top:12px}
 .opts[data-slider] > .tile{grid-row:span 2}
@@ -647,7 +664,7 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .suggest b{color:var(--ink);font-weight:600}
 :is(.claude,.said-back) .why{margin:2px 0 0 var(--gut);color:var(--ink-2);font-size:13px;line-height:18px}
 .said-back{margin-bottom:12px}
-.claude-meta{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
+.claude-meta{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px;overflow-wrap:anywhere}
 .dec-body > .claude-meta{margin-top:16px}
 .dec-body > .claude-meta + .ran-line{margin-top:8px}
 /* Each part an icon and its words; when the words wrap, the icon stays centred on their first line. */
@@ -655,6 +672,8 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .meta-i > .i{width:14px;height:18px}
 .meta-i[data-tone] > .i,.meta-i[data-tone] b{color:var(--tone)}
 .meta-i b{font-weight:500}
+/* Under why it didn't run, on a line of its own: what had already changed. */
+.ran-part{display:block;margin-top:4px;color:var(--ink-2)}
 /* After the options: None of these and Decide later, rows like theirs, each glyph in a key tile where a letter goes, all
    8 px apart (16 after pictures). */
 .verdicts{display:flex;flex-direction:column;align-items:stretch;gap:8px;margin:16px 0 0}
@@ -773,6 +792,8 @@ details.more{margin:8px 0 0}
 /* The message's first sentence is its headline, in the ink; the rest is on a line of its own under it (the owner, round 6). */
 #barmsg > .m1{color:var(--ink);font-weight:600}
 #barmsg > .m2{display:block;margin-top:2px}
+#barmsg{transition:opacity .4s var(--ease)}
+.sendbar[data-fade] #barmsg{opacity:0}
 .send{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:0 16px 0 12px;border:0;border-radius:var(--r);background:var(--brand);color:#fff;font-size:14px;line-height:20px;font-weight:500;white-space:nowrap;transition:background-color .1s var(--ease)}
 /* Its shortcut, where there is a keyboard (none on a touch screen): in its words' colour, at the regular weight and
    the scan size. Screen readers hear it from aria-keyshortcuts. */
@@ -807,6 +828,7 @@ details.more{margin:8px 0 0}
 .sendbar .act[data-tier="3"]{padding:0 10px}
 .sendbar .act:active{background:var(--fill-3)}
 @media (hover:hover){.sendbar .act:hover{background:var(--fill-2);color:var(--ink)}.sendbar .act[data-tier="2"]:hover{background:var(--fill)}}
+.sendbar .act[data-act=bar-reload-yes]{color:var(--bad)}
 /* What goes (What's left after a send cut short) only shows a list: a disclosure under the words, not a button among
    the actions: its words in the second ink at 600 with a chevron that turns over while the list is open. */
 #what{grid-column:2;justify-self:start;display:inline-flex;align-items:center;gap:2px;height:24px;margin:4px 0 0;padding:0;border:0;background:none;color:var(--ink-2);font-size:13px;line-height:18px;font-weight:600;white-space:nowrap}
@@ -830,6 +852,7 @@ details.more{margin:8px 0 0}
 .rb-s{color:var(--ink-2);font-size:13px;line-height:18px}
 .rb-s b{font-weight:500}
 .whatgoes li > .now{color:var(--ink)}
+.sendbar .whatgoes > p{display:block}     /* a line of words, not the bar's own two columns */
 .whatgoes > p{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
 .rb-open{margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;overflow-wrap:anywhere}
 .whatgoes > ul + *{margin-top:16px}
@@ -909,6 +932,21 @@ details.more{margin:8px 0 0}
 :is(.group > .rows,.did-l) > .w:not([data-folded],[data-open]){margin:0 0 12px;padding:16px 16px 16px calc(var(--gut) + 16px);border:0;border-radius:var(--r-tile);background:linear-gradient(color-mix(in srgb,var(--wc) 2%,var(--page)),color-mix(in srgb,var(--wc) 6%,var(--page)));box-shadow:inset 0 1px 0 var(--lit),0 0 0 1px color-mix(in srgb,var(--wc) 20%,transparent),0 1px 1px var(--cast),0 8px 16px -8px var(--cast)}
 .group > .rows > .w:last-child{margin-bottom:0}
 @media (max-width:380px){:is(.group > .rows,.did-l) > .w:not([data-folded],[data-open]){padding-left:calc(var(--gut) + 12px);padding-right:12px}}
+/* Up next: flat and quiet, as a round's short rows; no card, since nothing there has started. */
+.up{position:relative;display:grid;grid-template-columns:var(--col) minmax(0,1fr);align-content:start;column-gap:var(--gap);padding:12px 0;border-top:1px solid var(--line-soft);font-size:15px;line-height:22px}
+.rows > .up:first-child{border-top:0}
+.up > .g{height:22px}
+.up > .w-title{grid-column:2;font-weight:500}
+.up-after{grid-column:2;justify-self:start;max-width:100%;margin-top:2px;border-radius:var(--r-chip);color:var(--ink-3);font-size:13px;line-height:18px;overflow-wrap:anywhere}
+.up-after b{color:var(--ink-2);font-weight:500;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
+.up-after:hover{text-decoration:none}
+.up-after:hover b{color:var(--ink);text-decoration-color:currentColor}
+/* A thumb's height, over the words above and the room below, so the row still grows with the lines. */
+@media (pointer:coarse){.up-after{position:relative}.up-after::after{content:"";position:absolute;inset:-14px 0}}
+.up[data-moving]{z-index:2;border-radius:var(--r);background-color:var(--page)}
+.group[data-group=queued] > .toggle{margin:10px 0 0 -12px}
+.pk-wait{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
+.pk-wait b{color:var(--ink-2);font-weight:500}
 .w-spent{color:var(--ink-2)}
 .w-spent b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 /* What a round did: a flat list of short rows, two lines each: the title with its share and its price, in columns that line
@@ -1044,6 +1082,17 @@ details.steps{margin:4px 0 0}
 /* What was checked, apart from the summary: its shield in what the record shows (green checked and passing, amber
    stale or nothing checked, red failed), its words in the ink. */
 .w-proof > .i{color:var(--tone-mark)}
+/* What the run didn't cover: quiet, never a warning, the dashed mark where the row's dot would stand. In a card's look at
+   its task it stands beside the checks chip, in the second ink (the third is too faint on that fill). */
+.left-out{color:var(--ink-3);overflow-wrap:anywhere}
+.md > ul.w-pts > li:has(> .left-out)::before{content:none}
+.md .left-out > .i{position:absolute;left:2px;top:4px;width:14px;height:14px}
+.peek .left-out{display:flex;align-items:flex-start;gap:6px;min-width:0;color:var(--ink-2)}
+.peek .left-out > .i{flex:none;width:14px;height:18px}
+.peek .w-chips > .left-out{align-self:center}
+.left-more{position:relative;display:inline;margin:0;padding:0;border:0;border-radius:var(--r-bar);background:none;color:var(--accent-ink);font:inherit;text-decoration:underline 1px color-mix(in srgb,currentColor 40%,transparent);text-underline-offset:3px;white-space:nowrap;cursor:pointer}
+@media (pointer:coarse){.left-more::after{content:"";position:absolute;inset:-14px -6px}}
+.ck-more{border-radius:var(--r-chip);scroll-margin-block:96px}
 /* Where it stands (the owner's band, round 7): its icon and label on one solid strip in its status's text colour, the
    icon and words in the page's colour (4.5:1 or more, Light and Dark); its words under it in the ink at 500, from the
    band's edge. */
@@ -1125,6 +1174,11 @@ details.steps{margin:4px 0 0}
 .ck-k{display:flex;align-items:center;gap:6px;height:20px;color:var(--ink-3);white-space:nowrap}
 .ck-k > .i{width:14px;height:14px}
 .ck-v{color:var(--ink-2);overflow-wrap:anywhere}
+/* Why a check failed: a plain line of its own right under the red chip, before anything else said there; in What was
+   checked it is one of the row's lines. */
+.w-why{display:block;flex-basis:100%;color:var(--ink-2);font-size:13px;line-height:18px;overflow-wrap:anywhere}
+.md .w-why{color:inherit;font-size:inherit;line-height:inherit}
+.peek .w-chips:has(> .w-why) > :not(.chip,.w-why){order:1}
 .facts .v code{padding:2px 4px}
 /* The latest commit's short id with Copy beside it, on the line's own height (44 px tall to the touch on a phone). */
 .facts .v > .ln.sha{display:flex;align-items:center;gap:4px}
@@ -1499,6 +1553,7 @@ details.steps{margin:4px 0 0}
   .w-fold-l:has(> .w-cost){display:contents}
   .w-fold-l:has(> .w-cost) > .w-fold-x{grid-column:2/-1;grid-row:2;margin-top:2px}
   .w-fold-l > .w-cost ~ .w-fold-x > .w-sub{flex:1 0 100%;box-sizing:border-box;min-height:20px;padding-right:124px}
+  .w-fold-l > .w-cost ~ .w-fold-x > .w-sub > *{white-space:normal}
   .w-cost{grid-column:2/-1;grid-row:2;justify-self:end;margin-top:2px}
   .part-b{padding:0 12px 12px}
   .fold-p > summary{padding:8px 8px 8px 12px}
@@ -1562,10 +1617,10 @@ details.steps{margin:4px 0 0}
 .lb-stage.zoomed{cursor:grab}.lb-stage.dragging{cursor:grabbing}
 .frame{position:relative;display:grid;place-items:center;max-width:100%;max-height:100%;transform-origin:center;will-change:transform}
 /* The reviewer's marks on a still: their colour, over a light edge so they show on any picture, the same width at any
-   zoom. They take no pointer: drawing goes to the stage. */
-.frame svg.marks{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
-.frame svg.marks polyline{fill:none;stroke:var(--sel);stroke-width:3px;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
-.frame svg.marks .halo{stroke:#fff;stroke-width:6px;opacity:.85}
+   zoom. They take no pointer: drawing goes to the stage. The ones sent lie on the version sent back too, as they were. */
+svg.marks{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+svg.marks polyline{fill:none;stroke:var(--sel);stroke-width:3px;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+svg.marks .halo{stroke:#fff;stroke-width:6px;opacity:.85}
 .frame:has(.fail) svg.marks{display:none}
 .lb-stage.marking{cursor:crosshair}
 /* The slider full screen: the same frame, as large as the stage leaves it, its drag the viewer's. */

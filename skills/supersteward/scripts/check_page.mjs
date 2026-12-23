@@ -94,7 +94,8 @@ const pagePath = join(dir, 'out', 'index.html');
 if (!existsSync(pagePath)) { console.log(`No page at ${pagePath}. Run: supersteward.py build ${positional[0]}`); process.exit(2); }
 const html = readFileSync(pagePath, 'utf8');
 const DATA = JSON.parse(html.match(/<script type="application\/json" id="rv-data">([\s\S]*?)<\/script>/)[1]);
-const PROGRESS = DATA.progress || { work: [], rounds: [] };
+// The base of a flow's own records: without the example's Up next, which each record that means to hold one gives itself.
+const { upNext: _, ...PROGRESS } = DATA.progress || { work: [], rounds: [] };
 // Claude's words as the page shows them, without their Markdown marks, to compare text with.
 const plainMd = t => String(t || '').replace(/`([^`\n]+)`/g, '$1').replace(/\[([^\]\n]+)\]\((https:\/\/[^\s)]+)\)/g, '$1').replace(/\*\*(?=\S)([^\n]*?\S)\*\*/g, '$1')
   .replace(/(^|[^\w*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?![\w*])/g, '$1$2').replace(/(^|[^\w])_(?=[^\s_])([^_\n]*?[^\s_])_(?!\w)/g, '$1$2');
@@ -169,7 +170,7 @@ function runtime(seed, which, serve, opts) {
   // (a tab that is going away).
   let held = []; window.__releaseWrites = () => { window.__holdWrites = false; const h = held; held = []; h.forEach(r => r()); };
   const never = () => new Promise(() => {});
-  const listeners = new Set(); let n = 0;
+  const listeners = new Set(); let n = 0; window.__watches = [];
   const coll = c => (opts.db ? remote(c) : lasting ? shared(c) : (stores[c] ||= new Map()));
   // __cachedReads: the db answers from this device's cache (metadata.fromCache), as it does offline.
   const meta = () => ({ fromCache: !!window.__cachedReads, hasPendingWrites: false });
@@ -202,8 +203,13 @@ function runtime(seed, which, serve, opts) {
       return run(c, q);
     },
     onSnapshot: (next, err) => {
-      if (c === 'progress' && window.__watchFails) { setTimeout(() => err && err({ code: 'unavailable', message: 'still no connection' }), 200); return () => {}; }
-      const l = { c, q, next, err }; listeners.add(l); setTimeout(() => next(run(c, q)), 20); return () => listeners.delete(l);
+      // Each try at the live progress line, in order (__watches): when it began, whether it still stands, and how to make it
+      // speak late. __watchFails: tries are refused (a string: with that code). __watchHangs: they never answer.
+      const w = c === 'progress' ? { at: Date.now(), on: true, next: d => next({ docs: [snap('now', d)], metadata: meta() }), err } : {};
+      if (c === 'progress') window.__watches.push(w);
+      if (c === 'progress' && window.__watchFails) { const code = typeof window.__watchFails === 'string' ? window.__watchFails : 'unavailable'; setTimeout(() => { w.on = false; if (err) err({ code, message: 'still no connection' }); }, 200); return () => { w.on = false; }; }
+      if (c === 'progress' && window.__watchHangs) return () => { w.on = false; };
+      const l = { c, q, next, err, w }; listeners.add(l); setTimeout(() => next(run(c, q)), 20); return () => { w.on = false; listeners.delete(l); };
     },
   });
   const ref = (c, id) => ({
@@ -326,7 +332,7 @@ function runtime(seed, which, serve, opts) {
   window.__write = (c, id, data) => { coll(c).set(id, clone(data)); notify(c); };     // another tab or device writing to the db
   window.__wipe = (c, id) => { coll(c).delete(id); notify(c); };                         // a doc gone from the db
   // The live progress record's connection drops: every listener on it hears an error, once.
-  window.__breakWatch = () => listeners.forEach(l => { if (l.c === 'progress') { listeners.delete(l); l.err && l.err({ code: 'unavailable', message: 'the connection dropped' }); } });
+  window.__breakWatch = (code = 'unavailable') => listeners.forEach(l => { if (l.c === 'progress') { listeners.delete(l); if (l.w) l.w.on = false; l.err && l.err({ code, message: 'the connection dropped' }); } });
   window.__doc = (c, id) => { const v = coll(c).get(id); return v !== undefined ? clone(v) : null; };
   window.__docs = c => [...coll(c).entries()].map(([id, v]) => [id, clone(v)]);
   if (opts.db) { let ver = sx('ver', {}); setInterval(() => { let v; try { v = sx('ver', {}); } catch (e) { return; } if (v !== ver) { ver = v; listeners.forEach(l => { if (heard(l)) setTimeout(() => l.next(run(l.c, l.q)), 5); }); } }, 120); }
@@ -3349,11 +3355,11 @@ async function check() {
         && JSON.stringify(e2.supersedes) === JSON.stringify([sub1]) && e2.rev === draft2.rev && e2.hash === draft2.hash,
         at('S9: the withdrawal goes as its own line, naming the send it takes back and what it said, and is recorded as one, replacing that send, at the revision saved'));
     } else skipped.add('two pickable cards for a withdrawal');
-    await p.evaluate(() => window.__breakWatch()); await p.waitForTimeout(300);
+    // A short drop passes unseen (flow w-relive); one that lasts is said.
+    await p.evaluate(() => { window.__watchFails = true; window.__breakWatch(); }); await p.waitForTimeout(4600);
     expect(/Live updates stopped/.test((await p.locator('.upd:not([hidden])').allTextContents()).join(' ')) && await p.locator('[data-act="relive"]').first().isVisible().catch(() => false), at('A7: when live updates stop, the page says so and offers to start them again'));
     // A7: a try that fails keeps the failure on screen and says so; Reconnect keeps its place while it tries.
     const said = () => p.evaluate(() => document.getElementById('say')?.textContent || '');
-    await p.evaluate(() => { window.__watchFails = true; });
     const rl = p.locator('.upd:not([hidden]) [data-act="relive"]').first();
     await rl.focus(); await p.keyboard.press('Enter'); await p.waitForTimeout(60);
     const trying = [(await rl.textContent().catch(() => '')) || '', await rl.getAttribute('aria-disabled').catch(() => null), await rl.evaluate(b => b === document.activeElement).catch(() => false)];
@@ -3660,7 +3666,7 @@ async function check() {
     expect(!(await sideways(p)), at('it fits at phone width')); await p.setViewportSize({ width: 320, height: 700 }); await p.waitForTimeout(200); expect(!(await sideways(p)), at('and at 320 px')); await p.setViewportSize({ width: 390, height: 844 });
     // Nothing says a task left in progress was still worked on after the last update: its time stands there, whatever the clock does.
     await p.evaluate(() => { document.querySelector('.did .w-pl').dataset.same = '1'; window.__jump(12 * 36e5); document.dispatchEvent(new Event('visibilitychange')); }); await p.waitForTimeout(300); g = await see();
-    expect(g.live.t === '25m so far at the last update, expected 45m' && !g.live.bar.over && Math.abs(g.live.bar.real - 36) <= 1, at('left overnight, a task in progress never grows past its plan by itself (' + JSON.stringify(g.live) + ')'));
+    expect(g.live.t === '25m so far when last heard from, expected 45m' && !g.live.bar.over && Math.abs(g.live.bar.real - 36) <= 1, at('left overnight, a task in progress never grows past its plan by itself, and says it has gone quiet (' + JSON.stringify(g.live) + ')'));
     // Behind Details, of a finished task opened in its round and of one under way.
     await p.locator('#view-work .did .w[data-id="over"] > .w-fold').click(); await p.waitForTimeout(400);
     const facts = await p.evaluate(() => Object.fromEntries(['over', 'live'].map(id => { const w = document.querySelector('#view-work .w[data-id="' + id + '"]'); w.querySelectorAll('details.more').forEach(d => { d.open = true; }); const li = [...w.querySelectorAll('.facts > li')].find(l => l.querySelector('.pl')); return [id, li ? li.querySelector('.k').textContent.trim() + ': ' + li.querySelector('.wt').textContent.replace(/\s+/g, ' ') : '']; })));
@@ -4165,28 +4171,31 @@ async function check() {
       await d.emulateMedia({ colorScheme: 'dark' }); await d.waitForTimeout(200); await d.screenshot({ path: join(out, 'z-slider-desk-dark.png') });
       await d.keyboard.press('ArrowRight'); expect(await val() === 37, at('after a click the arrows carry on from there (' + await val() + ')'));
     });
-    // A live record drawn while the line is being dragged: the drag carries on, with a mouse and with a finger.
+    // A live record that comes while the line is being dragged: the drag carries on, with a mouse and with a finger, and it
+    // is drawn once they let go, the line where they left it.
     const news = (page, n) => page.evaluate(rec => window.__write('progress', 'now', rec), { ...data.progress, updated: new Date(Date.now() + n * 9000).toISOString(), seq: (PROGRESS.seq || 0) + n * 9000, work: work.map(x => (x.id === 'lone' ? { ...x, title: 'Piece lone, news ' + n } : x)) });
     const midDrag = async (page, n, down, move, lift) => {
       await page.goto(base + '/?ba=drag' + n + '#work'); await page.waitForTimeout(900); await page.click(row + ' [data-act="ba-view"][data-on="1"]'); await page.waitForTimeout(400);
       await page.locator(row + ' .ba').evaluate(e => e.scrollIntoView({ block: 'center' })); await page.waitForTimeout(200);
       const q = await page.locator(row + ' .ba').boundingBox(), y = q.y + q.height / 2, val = () => page.locator(row + ' .ba input').inputValue().then(Number);
       await page.evaluate(r => { window.__was = document.querySelector(r + ' .ba'); }, row);
-      await down(q.x + q.width * 0.6, y); await move(q.x + q.width * 0.4, y); const before = await val();
-      await news(page, n); await page.waitForTimeout(600); const drawn = await page.evaluate(() => !window.__was.isConnected);
-      await move(q.x + q.width * 0.25, y); await move(q.x + q.width * 0.1, y); const after = await val(); await lift();
-      return { before, drawn, after };
+      // A move reaches the page with its next frame, which a busy machine may draw late: the line is read once it is there.
+      const line = async want => { let v = await val(); for (let i = 0; i < 40 && Math.abs(v - want) > 1; i++) { await page.waitForTimeout(25); v = await val(); } return v; };
+      await down(q.x + q.width * 0.6, y); await move(q.x + q.width * 0.4, y); const before = await line(60);
+      const isDrawn = () => page.evaluate(() => !window.__was.isConnected); await news(page, n); await page.waitForTimeout(600); const early = await isDrawn();
+      await move(q.x + q.width * 0.25, y); await move(q.x + q.width * 0.1, y); const after = await line(90); await lift(); await page.waitForTimeout(700);
+      return { before, early, after, drawn: await isDrawn(), kept: await val() === after };
     };
     await desk(at, async d => {
       const m = await midDrag(d, 2, async (x, y) => { await d.mouse.move(x, y); await d.mouse.down(); }, (x, y) => d.mouse.move(x, y, { steps: 4 }), () => d.mouse.up());
-      expect(m.before === 60 && m.drawn && m.after === 90, at('a live record drawn during a mouse drag doesn’t end it (' + JSON.stringify(m) + ')'));
+      expect(m.before === 60 && !m.early && m.after === 90 && m.drawn && m.kept, at('a live record that comes during a mouse drag doesn’t end it, and is drawn after it (' + JSON.stringify(m) + ')'));
       const q = await d.locator(row + ' .ba').boundingBox(); await d.mouse.move(q.x + q.width / 2, q.y + q.height / 2); const left = await d.locator(row + ' .ba input').inputValue();
       expect(left === String(m.after), at('and letting go ends it (' + left + ')'));
     });
     if (cdp) {
       const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts });
       const m = await midDrag(p, 3, (x, y) => touch('touchStart', [{ x, y }]), async (x, y) => { await touch('touchMove', [{ x: x + 12, y }]); await p.sleep(16); await touch('touchMove', [{ x, y }]); await p.sleep(16); }, () => touch('touchEnd', []));
-      expect(Math.abs(m.before - 60) <= 1 && m.drawn && Math.abs(m.after - 90) <= 1, at('nor a finger’s (' + JSON.stringify(m) + ')'));
+      expect(Math.abs(m.before - 60) <= 1 && !m.early && Math.abs(m.after - 90) <= 1 && m.drawn && m.kept, at('nor a finger’s (' + JSON.stringify(m) + ')'));
     } else chromiumOnly.add('z-slider: a live record during a finger’s drag');
     // Side by side is side by side at every width, whatever the stills' shape; three stills on a phone put the third
     // centred under the first two.
@@ -4688,7 +4697,7 @@ async function check() {
     await start(work, tall, p); await p.mouse.move(200, 20); await p.mouse.down(); const F5 = await film(p, as({ b: 'review' }), 900); await p.mouse.up(); await p.waitForTimeout(1500);
     const waited = read(F5, 'b'), after = await p.evaluate(() => document.querySelector('#view-work .w[data-id="b"]').closest('.group').dataset.group);
     expect(!waited.word && !waited.go && after === 'review', at('with a pointer down nothing moves until it is let go (' + JSON.stringify([waited, after]) + ')'));
-    // A record that only changes words draws the row again under the scrolling finger: the lift is still heard.
+    // A record that only changes words waits for the scrolling finger, too; its lift is heard, and the next change moves.
     if (AX) {
       const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), q = await phone.newPage(); q.on('pageerror', e => problems.push(at('page error: ' + e.message)));
       const many = [...work, ...[1, 2, 3, 4, 5, 6].map(i => piece('r' + i, 'review'))]; await start(many, { width: 390, height: 844 }, q);
@@ -4697,7 +4706,7 @@ async function check() {
       await q.evaluate(r => window.__write('progress', 'now', r), rec(says)); await q.waitForTimeout(300); const cut = await q.evaluate(() => !window.__row.isConnected); await touch('touchMove', 380); await touch('touchEnd'); await q.waitForTimeout(500);
       await q.evaluate(r => window.__write('progress', 'now', r), rec(as({ c: 'waiting' }, says))); await q.waitForTimeout(3000);
       const where = await q.evaluate(() => document.querySelector('#view-work .w[data-id="c"]').closest('.group').dataset.group); await phone.close();
-      expect(under && cut && where === 'waiting', at('a finger whose row was drawn again under it is heard to lift, and the next change moves (' + JSON.stringify([under, cut, where]) + ')'));
+      expect(under && !cut && where === 'waiting', at('a row is never drawn again under a finger, whose lift is heard, and the next change moves (' + JSON.stringify([under, cut, where]) + ')'));
     }
     // Off screen it is placed, and what is read keeps its place on the screen.
     await start([...work, ...[1, 2, 3, 4, 5, 6].map(i => piece('r' + i, 'review'))], { width: 390, height: 700 }, p); await p.evaluate(() => { document.querySelector('#view-work .w[data-id="r4"]').scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400);
@@ -4707,6 +4716,313 @@ async function check() {
     const calm = await browser.newContext({ viewport: tall, reducedMotion: 'reduce' }), q = await calm.newPage(); q.on('pageerror', e => problems.push(at('page error: ' + e.message)));
     await start(work, tall, q); const F7 = await film(q, as({ a: 'working' }), 700), r = read(F7, 'a'); await calm.close();
     expect(r.go && r.mid === 0 && !r.says, at('with Reduce Motion it is placed at once (' + JSON.stringify(r) + ')'));
+  });
+  // Flipping between options in full screen keeps the place looked at, or a film's moment, so the two can be compared.
+  await flow('w-spot', 'all', FRESH_SEED, async (p, at, serve) => {
+    const data = JSON.parse(JSON.stringify(DATA)), all = data.cards.flatMap(c => c.options), looks = data.cards.find(c => c.options.filter(o => o.type === 'image').length >= 3), moves = data.cards.find(c => c.options.filter(o => o.type === 'video').length >= 2);
+    const wide = looks && all.find(o => o.type === 'image' && Math.abs(o.w / o.h / (looks.options[0].w / looks.options[0].h) - 1) > 0.05); if (!looks || !moves || !wide) return skipped.add('three stills of one shape, one of another and two films, for the spot kept');
+    const [A, B, C] = looks.options, [F, G] = moves.options, near = (a, b, d = 0.012) => Math.abs(a - b) <= d;
+    // The second still is half the size in pixels, so it stands smaller on the screen; then one of another shape, then a film.
+    await p.goto(base + '/?ws=0#review'); await p.waitForTimeout(600);
+    const half = await p.evaluate(async s => { const i = new Image(); i.src = s; await i.decode(); const k = document.createElement('canvas'); k.width = i.naturalWidth / 2; k.height = i.naturalHeight / 2; k.getContext('2d').drawImage(i, 0, 0, k.width, k.height); return { src: k.toDataURL(), w: k.width, h: k.height }; }, B.src);
+    looks.options = [A, { ...B, ...half }, C, { ...wide, id: 'wide', label: 'Wide' }, { ...F, id: 'film', label: 'Film' }]; looks.pick = null; looks.sig = 'spot-1';
+    // A film cut to its first second, where ffmpeg is there to cut it.
+    const cut = join(mkdtempSync(join(tmpdir(), 'supersteward-spot-')), 'short.mp4'), short = spawnSync('ffmpeg', ['-v', 'error', '-y', '-i', join(dir, F.src), '-t', '1', '-pix_fmt', 'yuv420p', cut]).status === 0 ? readFileSync(cut) : null; rmSync(dirname(cut), { recursive: true, force: true });
+    // One whose file can be held back, and let go (never while the page loads: Safari's load waits for it).
+    const slowFilm = readFileSync(join(dir, G.src)), partOf = (r, body) => { const g = /bytes=(\d+)-(\d*)/.exec(r.request().headers().range || ''), a = g ? +g[1] : 0, b = g && g[2] ? Math.min(+g[2], body.length - 1) : body.length - 1; return r.fulfill({ status: g ? 206 : 200, contentType: 'video/mp4', headers: { 'accept-ranges': 'bytes', ...(g ? { 'content-range': `bytes ${a}-${b}/${body.length}` } : {}) }, body: body.subarray(a, b + 1) }).catch(() => {}); };
+    let letGo, gate = null; await p.route('**/spot-late.mp4', async r => { await gate; return partOf(r, slowFilm); });
+    moves.options = [F, G, { ...G, id: 'late', label: 'Late', src: 'media/spot-late.mp4' }, ...(short ? [{ ...F, id: 'short', label: 'Short', src: 'media/spot-short.mp4' }] : [])]; moves.pick = null; moves.sig = 'spot-2';
+    if (short) await p.route('**/spot-short.mp4', r => partOf(r, short));
+    else skipped.add('ffmpeg, to cut a shorter film for the spot kept');
+    serve(data); await p.goto(base + '/?ws=1#review'); await p.waitForTimeout(900);
+    const open = async (c, o) => { await openCard(p, c); await p.click(`${tileSel(c, o)} [data-act="open"]`); await p.waitForTimeout(450); }, shut = async () => { await p.click('#lb-close'); await p.waitForTimeout(400); }, next = async (k = 'ArrowRight', ms = 450) => { await p.keyboard.press(k); await p.waitForTimeout(ms); };
+    // How far it is zoomed, and which spot of the picture (as a share of it) stands in the middle of the screen.
+    const spot = () => p.evaluate(() => { const m = document.querySelector('#viewer .frame').firstElementChild, r = m.getBoundingClientRect(), s = document.querySelector('.lb-stage').getBoundingClientRect(); return { name: document.querySelector('#lb-name').textContent, s: +(r.width / m.offsetWidth).toFixed(2), x: +((s.left + s.width / 2 - r.left) / r.width).toFixed(3), y: +((s.top + s.height / 2 - r.top) / r.height).toFixed(3), w: m.offsetWidth }; });
+    const zoom = async () => { const b = await p.locator('#viewer .frame').boundingBox(); await p.mouse.dblclick(b.x + b.width * 0.3, b.y + b.height * 0.35); await p.waitForTimeout(200); }, there = (a, b) => near(a.s, b.s) && near(a.x, b.x) && near(a.y, b.y), afresh = a => a.s === 1 && near(a.x, 0.5) && near(a.y, 0.5);
+    await open(looks, A); await zoom(); const a = await spot(); await next(); const b = await spot(); await next(); const c = await spot(); await next('ArrowLeft'); const b2 = await spot();
+    expect(a.s === 2.5 && a.x < 0.45 && b.name === B.label && b.w < a.w && there(a, b) && c.name === C.label && there(a, c) && b2.name === B.label && there(a, b2), at('stepping between stills of one shape keeps the zoom and the spot, whatever their size (' + JSON.stringify([a, b, c, b2]) + ')'));
+    await p.screenshot({ path: join(out, 'w-spot.png') });
+    await next(); await next(); const d = await spot(); await zoom(); await next(); const e = await spot(); await next(); const f = await spot();
+    expect(d.name === 'Wide' && afresh(d) && e.name === 'Film' && afresh(e) && f.name === A.label && afresh(f), at('a still of another shape, or a film after a still, starts whole (' + JSON.stringify([d, e, f]) + ')'));
+    await zoom(); await shut(); await open(looks, A); const g = await spot(); expect(afresh(g), at('and so does full screen opened again (' + JSON.stringify(g) + ')'));
+    // While the next one is still loading, the old one stands with its own name; every frame shows one of the two, in place.
+    await zoom(); const z0 = await spot();
+    await p.evaluate(() => { const real = HTMLImageElement.prototype.decode; HTMLImageElement.prototype.decode = function () { return new Promise(r => setTimeout(r, 900)).then(() => real.call(this)); }; });
+    const watch = p.evaluate(() => new Promise(done => { const got = new Set(), t0 = performance.now(); const look = () => { const m = document.querySelector('#viewer .frame').firstElementChild, r = m && m.getBoundingClientRect(); got.add(m ? document.querySelector('#lb-name').textContent + ' ' + (m.getAttribute('alt') || '') + ' ' + (r.width / m.offsetWidth).toFixed(2) + ' ' + (m.naturalWidth > 0) : 'nothing'); if (performance.now() - t0 < 1500) requestAnimationFrame(look); else done([...got]); }; look(); }));
+    await p.keyboard.press('ArrowRight'); await p.waitForTimeout(650); const slow = { name: (await spot()).name, says: await p.locator('#lb-where').textContent() }; const seen = await watch, z1 = await spot();
+    expect(slow.name === A.label && slow.says === 'Loading ' + B.label + '…' && JSON.stringify(seen) === JSON.stringify([[A.label, A.label], [B.label, B.label]].map(x => x.join(' ') + ' 2.50 true')) && there(z0, z1), at('the picture shown stays, with its name, until the next is ready, and nothing flashes between (' + JSON.stringify([slow, seen]) + ')'));
+    // Pressed twice before the first is ready, it goes two on; back again, it stays, and its line says so.
+    await p.keyboard.press('ArrowLeft'); await p.waitForTimeout(1100); await p.keyboard.press('ArrowRight'); await p.waitForTimeout(100); await next('ArrowRight', 1200); const two = await spot(); await p.keyboard.press('ArrowLeft'); await p.waitForTimeout(500); await next('ArrowRight', 1200); const stay = { ...(await spot()), says: await p.locator('#lb-where').textContent() };
+    expect(two.name === C.label && there(z0, two) && stay.name === C.label && there(z0, stay) && /3 of 5/.test(stay.says), at('steps pressed quickly add up (' + JSON.stringify([two, stay]) + ')'));
+    // The next one ready in the middle of a mark waits for it: the mark is kept, on the picture it was drawn on.
+    const ink = () => p.locator('#viewer .frame svg.marks [data-stroke]').count(), q0 = await p.locator('.lb-stage').boundingBox(), mx = q0.x + q0.width / 2, my = q0.y + q0.height / 2;
+    await p.focus('#lb-close'); await p.keyboard.press('ArrowLeft'); await p.click('#lb-mark'); await p.mouse.move(mx - 60, my - 60); await p.mouse.down(); for (let i = 1; i <= 14; i++) { await p.mouse.move(mx - 60 + i * 8, my - 60 + i * 8); await p.waitForTimeout(100); }
+    const w0 = { name: (await spot()).name, ink: await ink() }; await p.mouse.up(); await p.waitForTimeout(250); const w1 = { name: (await spot()).name, ink: await ink() }; await p.click('#lb-mark'); await p.keyboard.press('ArrowRight'); await p.waitForTimeout(1200); const w2 = { name: (await spot()).name, ink: await ink() };
+    expect(w0.name === C.label && w0.ink === 1 && w1.name === B.label && w1.ink === 0 && w2.name === C.label && w2.ink === 1, at('the next picture waits for a mark being drawn, which stays where it was drawn (' + JSON.stringify([w0, w1, w2]) + ')')); await shut();
+    // The slider starts whole, and one picture after it keeps the spot.
+    const two2 = JSON.parse(JSON.stringify(data)); const lk = two2.cards.find(x => x.key === looks.key); lk.options = [A, C]; lk.sig = 'spot-3'; serve(two2); await p.goto(base + '/?ws=2#review'); await p.waitForTimeout(900);
+    await open(looks, A); await zoom(); const s0 = await spot(); await p.click('#viewer [data-ba="1"]'); await p.waitForTimeout(350); const s1 = await spot(); await p.click('#viewer [data-ba=""]'); await p.waitForTimeout(350); const s2 = await spot();
+    await p.keyboard.press('0'); await p.click('#viewer [data-ba="1"]'); await p.waitForTimeout(350); const mid = await p.locator('.lb-stage').boundingBox(); await p.keyboard.press('+'); await p.keyboard.press('+'); await p.mouse.move(mid.x + mid.width / 4, mid.y + 60); await p.mouse.down(); await p.mouse.move(mid.x + mid.width / 4 + 50, mid.y + 110, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(150); const s3 = await spot(); await p.click('#viewer [data-ba=""]'); await p.waitForTimeout(350); const s4 = await spot();
+    expect(s0.s === 2.5 && afresh(s1) && there(s0, s2) && s3.s > 2 && s3.x < 0.47 && there(s3, s4), at('back from the slider, one picture stands where it was left, or where the slider was zoomed to (' + JSON.stringify([s0, s1, s2, s3, s4]) + ')')); await shut();
+    // Films: the moment, the speed, and playing or paused.
+    serve(data); await p.goto(base + '/?ws=3#review'); await p.waitForTimeout(900);
+    const film = () => p.evaluate(() => { const v = document.querySelector('#viewer .frame video'); return { name: document.querySelector('#lb-name').textContent, t: +v.currentTime.toFixed(2), d: +v.duration.toFixed(2), paused: v.paused, rate: v.playbackRate, on: document.querySelector('#viewer [data-rate][aria-pressed="true"]').dataset.rate, play: document.querySelector('#lb-play').title }; });
+    const seek = t => p.evaluate(t => { const v = document.querySelector('#viewer .frame video'), s = document.querySelector('#lb-scrub'); s.value = t / v.duration * 1000; s.dispatchEvent(new Event('input', { bubbles: true })); }, t);
+    await open(moves, F); const m0 = await film(); await seek(1.3); await p.click('#viewer [data-rate="0.5"]'); await p.waitForTimeout(250); const m1 = await film(); await p.focus('#lb-close'); await next('ArrowRight', 700); const m2 = await film();
+    expect(!m0.paused && m0.rate === 1 && m1.paused && near(m1.t, 1.3, 0.02) && m2.name === G.label && m2.paused && near(m2.t, m1.t, 0.02) && m2.rate === 0.5 && m2.on === '0.5' && m2.play === 'Play', at('a paused film’s moment and speed go with the step (' + JSON.stringify([m1, m2]) + ')'));
+    await p.click('#lb-play'); await p.waitForTimeout(200); const m3 = await film(); await p.focus('#lb-close'); await next('ArrowLeft', 500); const m4 = await film();
+    expect(m4.name === F.label && !m4.paused && m4.rate === 0.5 && m4.t >= m3.t && m4.t < m3.t + 0.7 && m4.play === 'Pause', at('a playing one plays on from there (' + JSON.stringify([m3, m4]) + ')'));
+    await p.evaluate(() => { const v = document.querySelector('#viewer .frame video'); Object.defineProperty(v, 'currentTime', { get: () => v.duration - 0.005 }); }); await next('ArrowRight', 700); const m6 = await film(); await next('ArrowLeft', 500);
+    expect(m6.name === G.label && !m6.paused, at('stepped at the very end of its loop, the next one of the same length plays on (' + JSON.stringify(m6) + ')'));
+    // A film slow to load: the old one stands for a second and a half, then the new one's own still, at full size and
+    // called Loading until it plays, from the same moment. Stepped past meanwhile, the moment is not lost.
+    const slowly = () => p.evaluate(() => { const v = document.querySelector('#viewer .frame video'), r = v.getBoundingClientRect(); return { name: document.querySelector('#lb-name').textContent, still: getComputedStyle(v).backgroundImage, size: [r.width, r.height].map(Math.round), says: document.querySelector('#lb-where').textContent }; });
+    gate = new Promise(r => { letGo = r; }); await next('ArrowRight', 500); await seek(1.4); await p.click('#viewer [data-rate="0.5"]'); await p.focus('#lb-close'); const l0 = await slowly(); await next('ArrowRight', 800); const l1 = await slowly(); await p.waitForTimeout(1500); const l2 = await slowly(); await p.screenshot({ path: join(out, 'w-spot-slow.png') });
+    expect(l0.name === G.label && l1.name === G.label && l1.says === 'Loading Late…' && l2.name === 'Late' && l2.still.includes(G.poster) && l2.says === 'Loading Late…' && l2.size.every((n, i) => Math.abs(n - l0.size[i]) <= 2), at('a film slow to load shows its own still at full size, and says Loading, until it is there (' + JSON.stringify([l0, l1, l2]) + ')'));
+    await next('ArrowLeft', 700); const l3 = await film(); await next('ArrowRight', 2200); letGo(); gate = null; await p.waitForTimeout(900); const l4 = await film(), l5 = await slowly();
+    expect(l3.name === G.label && near(l3.t, 1.4, 0.02) && l4.name === 'Late' && near(l4.t, 1.4, 0.02) && l4.rate === 0.5 && l4.paused && /3 of \d/.test(l5.says), at('once there it stands at the moment the last one was left at, stepped past or not (' + JSON.stringify([l3, l4, l5.says]) + ')'));
+    await next('ArrowLeft', 600); await p.click('#lb-play'); await p.focus('#lb-close'); await next('ArrowLeft', 500);
+    if (short) {
+      await seek(1.8); await p.click('#lb-play'); await p.focus('#lb-close'); await next('ArrowLeft', 800); const q = await film(); await p.waitForTimeout(400); const q2 = await film(); await next('ArrowRight', 500); const q3 = await film();
+      expect(q.name === 'Short' && q.paused && near(q.t, q.d, 0.05) && q2.t === q.t && !q3.paused && q3.t >= 1.7 && q3.t < 2.4, at('a shorter film stops at its own end, and the longer one after it plays on from the moment it was left (' + JSON.stringify([q, q2, q3]) + ')'));
+      await next('ArrowLeft', 800); await p.click('#lb-play'); await p.waitForTimeout(400); const q4 = await film(); expect(!q4.paused && q4.t < 0.9, at('Play there starts it over (' + JSON.stringify(q4) + ')'));
+    }
+    await shut(); await open(moves, F); const m5 = await film(); expect(!m5.paused && m5.rate === 1 && m5.on === '1' && m5.t < 1.2, at('opened again, a film starts from its beginning at full speed (' + JSON.stringify(m5) + ')')); await shut();
+    await p.emulateMedia({ reducedMotion: 'reduce' }); await p.waitForTimeout(150); await open(moves, F); await next('ArrowRight', 700); const h = await film(); await p.emulateMedia({ reducedMotion: 'no-preference' }); await p.waitForTimeout(500); const h2 = await film();
+    expect(h.paused && h.t === 0 && !h2.paused, at('a film Reduce Motion holds still stays held after a step, and plays once the setting is off (' + JSON.stringify([h, h2]) + ')'));
+  });
+  // ----- the place kept among the rounds: between two parts, over a reload in an older one, and as a new round pushes one down -----
+  await flow('w-rounds-place', 'all', FRESH_SEED, async (p, at, serve) => {
+    const ago = m => new Date(Date.now() - m * 60e3).toISOString(), task = (id, round, more) => ({ id, title: 'Task ' + id, status: 'done', round, updated: ago(1), ended: ago(5), minutes: 42, summary: 'What it delivered. '.repeat(8), ...more });
+    const work = [task('now1', 'r7', { status: 'working', ended: undefined }), task('now2', 'r7', { status: 'working', ended: undefined }), ...[1, 2, 3, 4, 5, 6, 7].flatMap(i => [1, 2, 3].map(n => task('t' + i + n, 'r' + i)))];
+    const rounds = n => Array.from({ length: n }, (_, i) => costRound(i + 1, { agentCount: 3, spent: spent({ agents: 3 }) })), more = w => ({ work: w, totals: { work: w.length, rounds: 7 } });
+    const show = (w, n = 7) => openWeek(p, serve, 'place', rounds(n), null, 0, 0, more(w));
+    const wide = await p.evaluate(() => innerWidth) > 700, y = () => p.evaluate(() => scrollY), tab = async t => { await p.evaluate(t => document.querySelector('.tabs a[href="#' + t + '"]').click(), t); await p.waitForTimeout(120); };
+    // The gap between two parts at the top edge, the round's stuck heading over it: coming back, the part under it stands where it did.
+    await show(work); const spots = await p.evaluate(() => { const parts = [...document.querySelector('.rdo[open] > .rd-b').querySelectorAll(':scope > *')], out = []; parts.forEach((e, i) => { const n = parts[i + 1]; if (n && n.getBoundingClientRect().top - e.getBoundingClientRect().bottom > 6) out.push(i + 1); }); return out; }), moved = [];
+    const part = i => p.evaluate(i => document.querySelector('.rdo[open] > .rd-b').children[i].getBoundingClientRect().top, i);
+    for (const i of spots) for (const gap of [2, 8]) {
+      await p.evaluate(([i, gap]) => { const h = document.querySelector('.rdo[open] > summary'); scrollTo(0, 99999); const e = document.querySelector('.rdo[open] > .rd-b').children[i]; scrollBy(0, e.getBoundingClientRect().top - document.querySelector('.nav').getBoundingClientRect().bottom - gap); }, [i, gap]); await p.waitForTimeout(60);
+      const a = await part(i), y0 = await y(); await tab('review'); await tab('work'); const b = await part(i); if (Math.abs(a - b) > 2) moved.push([i, gap, Math.round(b - a), Math.round(y0)]);
+    }
+    expect(spots.length > 1 && !moved.length, at('left with the gap between two parts of a round at the top, Work opens there again (' + JSON.stringify([spots, moved]) + ')'));
+    // Loaded again in a round among the earlier ones: near the rounds, never up among the tasks.
+    await show(work); await p.locator('.rds-old > summary').click(); await p.waitForTimeout(250); await p.locator('.rd[data-r="r2"] > .rdo > summary').click(); await p.waitForTimeout(300);
+    await p.evaluate(() => { const e = document.querySelector('.rd[data-r="r2"] .rd-b'); scrollBy(0, e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2 - innerHeight / 2); }); await p.waitForTimeout(200); await p.reload(); await p.waitForTimeout(1500);
+    const again = await p.evaluate(() => { const r = document.querySelector('.rds-old').getBoundingClientRect(); return { fold: Math.round(r.top), foot: Math.round(r.bottom), H: innerHeight }; });
+    expect(again.fold < again.H && again.foot > 0, at('loaded again while reading an earlier round, the page opens at the earlier rounds (' + JSON.stringify(again) + ')'));
+    // Loaded again once a newer round is out, as the page itself offers: the round being read stays open, at the same place.
+    const out8 = (n = 8) => serve({ ...DATA, progress: { ...PROGRESS, updated: new Date().toISOString(), rounds: rounds(n), weekly: null, budgets: {}, ...more(work), seq: (PROGRESS.seq || 0) + 9e6 } });
+    const opened = () => p.evaluate(() => [...document.querySelectorAll('.cost .rd:has(> .rdo[open])')].map(e => e.dataset.r).join()), into = r => p.evaluate(r => { const e = document.querySelector('.rd[data-r="' + r + '"] > .rdo > .rd-b').children[1]; scrollBy(0, e.getBoundingClientRect().top - document.querySelector('.nav').getBoundingClientRect().bottom - 30); return Math.round(e.getBoundingClientRect().top); }, r);
+    const at1 = r => p.evaluate(r => Math.round(document.querySelector('.rd[data-r="' + r + '"] > .rdo > .rd-b').children[1].getBoundingClientRect().top), r);
+    await show(work); const m0 = await into('r7'); await p.waitForTimeout(150); out8(); await p.reload(); await p.waitForTimeout(1500); const m1 = [await opened(), await at1('r7')];
+    expect(m1[0] === 'r8,r7' && Math.abs(m1[1] - m0) <= 2, at('loaded again with a newer round out, the round being read is still open and where it was (' + JSON.stringify([m0, m1]) + ')'));
+    // One only held open because it was on the screen folds at the next load, as ever: rounds never pile up open. So does one opened by hand and left.
+    await show(work); await into('r7'); await p.waitForTimeout(150); await p.evaluate(r => window.__write('progress', 'now', r), { ...PROGRESS, rounds: rounds(7), ...more(work), weekly: null, budgets: {}, updated: new Date().toISOString(), seq: (PROGRESS.seq || 0) + 1e6 }); await p.waitForTimeout(700);
+    await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(150); out8(); await p.reload(); await p.waitForTimeout(1200); const m2 = await opened();
+    await p.locator('.rd[data-r="r6"] > .rdo > summary').click(); await p.waitForTimeout(300); await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(100); await p.reload(); await p.waitForTimeout(1200); const m3 = await opened();
+    expect(m2 === 'r8' && m3 === 'r8', at('from the top, only the newest round is open after a load, one opened by hand included (' + JSON.stringify([m2, m3]) + ')'));
+    // What was kept can't be read: the page draws as if nothing was.
+    for (const bad of ['[null]', '[["round",[null,3]]]', '[["round",7]]', '[["work",[null]]]', '{']) {
+      await p.evaluate(b => addEventListener('pagehide', () => sessionStorage.setItem('supersteward.places', b)), bad); await p.reload(); await p.waitForTimeout(700);
+      expect(await p.evaluate(() => document.querySelectorAll('#view-work .w').length > 3), at('a kept place that can’t be read leaves the page whole (' + bad + ')'));
+    }
+    // A newer round pushes the one being read among the earlier ones: it stays in sight, though that line was closed by hand before.
+    await show(work); await p.locator('.rds-old > summary').click(); await p.waitForTimeout(250); await p.locator('.rds-old > summary').click(); await p.waitForTimeout(250); await p.locator('.rd[data-r="r5"] > .rdo > summary').click(); await p.waitForTimeout(300);
+    const live = (n, i) => p.evaluate(r => window.__write('progress', 'now', r), { ...PROGRESS, rounds: rounds(n), ...more(work), weekly: null, budgets: {}, updated: new Date(Date.now() + i * 1000).toISOString(), seq: (PROGRESS.seq || 0) + 1e6 + i });
+    const r5 = () => p.evaluate(() => { const e = document.querySelector('.rd[data-r="r5"]'); return { old: !!e.closest('.rds-old'), seen: e.checkVisibility(), top: Math.round(e.querySelector('.rd-b')?.getBoundingClientRect().top || 0) }; });
+    await p.evaluate(() => { const e = document.querySelector('.rd[data-r="r5"] .rd-b'); scrollBy(0, e.getBoundingClientRect().top - 140); }); await p.waitForTimeout(250); const q0 = await r5(); await live(8, 5000); await p.waitForTimeout(900); const q1 = await r5();
+    expect(!q0.old && q1.old && q1.seen, at('a round open on the screen stays open in sight as a newer one pushes it among the earlier ones (' + JSON.stringify([q0, q1]) + ')'));
+    await p.locator('.rds-old > summary').click(); await p.waitForTimeout(250); await live(8, 9000); await p.waitForTimeout(700); expect(!(await r5()).seen, at('and closed by hand after that, the line stays closed'));
+    // A row in What it did whose foot says more than its line holds: it wraps before the round's share, never under it.
+    const long = [task('gone', 'r7', { status: 'dropped', reason: 'No longer wanted.' }), task('noend', 'r7', { ended: undefined }), ...work.slice(2)], T = { list: ['gone', 'noend', 't71'].map(id => ({ id, usd: 4, tokens: 1000, about: false })), shared: { usd: 1, tokens: 100 } };
+    for (const w of wide ? [1280] : [320, 360, 390]) {
+      await p.setViewportSize({ width: w, height: 800 }); await openWeek(p, serve, 'rows', rounds(7).map((r, i) => (i === 6 ? { ...r, listUsd: 13, tasks: T } : r)), null, 0, 0, more(long));
+      const hit = await p.evaluate(() => [...document.querySelectorAll('.did .w-fold')].map(b => { const box = e => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); }, c = b.querySelector('.w-cost'), s = [...b.querySelectorAll('.w-sub > *')]; if (!c) return 0; const parts = [...c.querySelectorAll('*')].filter(e => !e.children.length || e.matches('svg')).map(e => (e.matches('svg') ? e.getBoundingClientRect() : box(e))).filter(r => r.width);
+        return Math.max(0, ...s.flatMap(e => { const a = box(e); return parts.map(q => (a.bottom > q.top + 1 && a.top < q.bottom - 1 ? Math.round(Math.min(a.right, q.right) - Math.max(a.left, q.left)) : 0)); })); }));
+      expect(hit.length >= 3 && hit.every(x => x <= 0), at(w + ' px: a finished row’s date never runs under its share of the round (' + JSON.stringify(hit) + ')'));
+      await p.screenshot({ path: join(out, 'w-rounds-place-' + w + '.png'), fullPage: false });
+    }
+  });
+  // Each tab keeps the reader's place: what stood at the top of the screen, not a number of pixels.
+  await flow('w-tabs', 'all', FRESH_SEED, async (p, at, serve) => {
+    const ago = m => new Date(Date.now() - m * 60e3).toISOString(), cs = cards.slice(0, 6), piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(5), who: { kind: 'subagent', name: id }, note: 'Where ' + id + ' stands. '.repeat(6), ...more });
+    if (cs.length < 4) return skipped.add('four cards to keep a place among');
+    const work = [piece('a', 'waiting'), ...[1, 2, 3, 4, 5, 6, 7, 8].map(i => piece('r' + i, 'working'))].map((x, i) => (i === 3 ? { ...x, id: DATA.cards.find(c => c.work)?.work || x.id } : x));
+    let n = 0; const rec = w => ({ ...PROGRESS, rounds: [costRound(1), costRound(2)].map((r, i) => ({ ...r, id: 'c' + (i + 1) })), work: w, totals: { work: w.length, rounds: 2 }, weekly: null, budgets: {}, updated: new Date(Date.now() + ++n * 1000).toISOString(), seq: (PROGRESS.seq || 0) + n * 1000 });
+    const start = async (hash = '#review', q = p) => { serve({ ...DATA, progress: rec(work) }); await q.goto('about:blank'); await q.goto(base + '/?t=' + ++n + hash); await q.waitForTimeout(1500); };
+    const card = c => '#item-' + c.key, row = id => '#view-work .w[data-id="' + id + '"]', body = s => p.evaluate(s => document.querySelector(s).getBoundingClientRect().height, s);
+    const put = async (s, y) => { await p.evaluate(([s, y]) => scrollBy({ top: document.querySelector(s).getBoundingClientRect().top - y, behavior: 'instant' }), [s, y]); await p.waitForTimeout(250); };
+    const top = s => p.evaluate(s => Math.round(document.querySelector(s).getBoundingClientRect().top * 10) / 10, s), y = () => p.evaluate(() => Math.round(scrollY));
+    const nav = () => p.evaluate(() => { const v = [...document.querySelectorAll('.view')].find(e => !e.hidden), n = document.querySelector('.nav'), m = document.querySelector('main'); return { nav: Math.round(n.getBoundingClientRect().top), under: Math.round(m.getBoundingClientRect().top - n.getBoundingClientRect().bottom), stuck: n.hasAttribute('data-stuck'), view: v.id }; });
+    // Goes to a tab, and films it: from the first frame that shows it, where one thing stands and how far the page is scrolled.
+    const to = (how, s) => p.evaluate(([how, s]) => new Promise(done => {
+      const F = [], t0 = performance.now(), want = how.tab || how.view; const f = () => { if (document.body.dataset.view === want && !document.querySelector('#view-' + want).hidden) { const e = s && document.querySelector(s); F.push([Math.round(scrollY * 10) / 10, e ? Math.round(e.getBoundingClientRect().top * 10) / 10 : 0]); } if (performance.now() - t0 < 700) requestAnimationFrame(f); else done(F); };
+      if (how.tab) document.querySelector('.tabs a[href="#' + how.tab + '"]').click(); else history.go(how.go); requestAnimationFrame(f); }), [how, s]);
+    const held = (F, want) => F.length > 5 && F.every(f => Math.abs(f[1] - want) <= 1) && new Set(F.map(f => f[0])).size === 1;
+    // One not seen yet opens at its top, right under the tabs, which stay under the thumb.
+    await start(); const C = card(cs[2]), inside = Math.max(-300, 200 - await body(C)); await put(C, inside); const c0 = await top(C), n0 = await nav();
+    const F1 = await to({ tab: 'work' }), n1 = await nav();
+    expect(n0.stuck && n1.stuck && n1.nav === n0.nav && n1.under >= 0 && n1.under <= 24 && new Set(F1.map(f => f[0])).size === 1, at('a tab not seen yet opens at its top, and the tabs stay where they are (' + JSON.stringify([n0, n1]) + ')'));
+    // Each keeps its own place: by its tab, and by a step Back and Forward.
+    await put(row('r5'), 150); const r0 = await top(row('r5')), F2 = await to({ tab: 'review' }, C);
+    expect(held(F2, c0), at('back on Review, what stood at the top stands there at once, with no scroll to see (' + JSON.stringify([c0, F2[0], F2[F2.length - 1]]) + ')'));
+    const F3 = await to({ tab: 'work' }, row('r5')); expect(held(F3, r0), at('and Work keeps its own (' + JSON.stringify([r0, F3[0], F3[F3.length - 1]]) + ')'));
+    await put(row('r7'), 210); const r1 = await top(row('r7')), F4 = await to({ view: 'review', go: -1 }, C); await put(card(cs[1]), 120); const c1 = await top(card(cs[1])), F5 = await to({ view: 'work', go: 1 }, row('r7')), F6 = await to({ view: 'review', go: -1 }, card(cs[1]));
+    expect(held(F4, c0) && held(F5, r1) && held(F6, c1), at('a step Back and Forward too, from wherever each was left (' + JSON.stringify([c0, F4.slice(-1), r1, F5.slice(-1), c1, F6.slice(-1)]) + ')'));
+    // What changed above it meanwhile moves nothing: a task arrived and one grew longer; a card above folded or grew.
+    await p.evaluate(r => window.__write('progress', 'now', r), rec([piece('new', 'waiting'), piece('new2', 'stuck'), ...work.map(x => (x.id === 'r1' ? { ...x, note: x.note.repeat(3) } : x))])); await p.waitForTimeout(500);
+    const F7 = await to({ tab: 'work' }, row('r7')); expect(await p.locator(row('new2')).count() === 1 && held(F7, r1), at('tasks that arrived above it move nothing (' + JSON.stringify([r1, F7[0], F7[F7.length - 1]]) + ')'));
+    await p.evaluate(s => { document.querySelector(s).style.paddingTop = '161px'; }, card(cs[0])); const F8 = await to({ tab: 'review' }, card(cs[1]));
+    expect(held(F8, c1), at('nor does a card above that grew (' + JSON.stringify([c1, F8[0], F8[F8.length - 1]]) + ')'));
+    // Its own row gone from the list: the next one keeps its place. A card folded meanwhile shows under the tabs, not above them.
+    await p.evaluate(r => window.__write('progress', 'now', r), rec(work.filter(x => x.id !== 'r5'))); await p.waitForTimeout(300); await to({ tab: 'work' }); await put(row('r6'), 74); const s7 = await top(row('r7'));
+    await to({ tab: 'review' }); await p.evaluate(r => window.__write('progress', 'now', r), rec(work.filter(x => x.id !== 'r6'))); await p.waitForTimeout(300);
+    const F9 = await to({ tab: 'work' }, row('r7')); expect(held(F9, s7), at('when what stood at the top is gone, the next thing keeps its place (' + JSON.stringify([s7, F9[0]]) + ')'));
+    await to({ tab: 'review' }); await put(C, inside); await to({ tab: 'work' }); await p.evaluate(s => { const e = document.querySelector(s); [...e.children].forEach(x => { x.style.display = 'none'; }); e.style.height = '48px'; }, C);
+    const Fa = await to({ tab: 'review' }, C), na = await nav(); expect(Fa.length && Fa[0][1] >= 60 && Fa[0][1] <= 100, at('a card that folded meanwhile shows right under the tabs (' + JSON.stringify([Fa[0], na]) + ')'));
+    // The very end is a place, though Send's own room at the end of Review is only there while Review shows.
+    for (const up of [0, 40]) {
+      await start(); if (!await p.isVisible('#sendbar')) { skipped.add('Send’s bar over the end of Review'); break; }
+      await p.evaluate(u => scrollTo(0, document.documentElement.scrollHeight - innerHeight - u), up); await p.waitForTimeout(250); const e0 = await y(); await to({ tab: 'work' }); const Fe = await to({ tab: 'review' }); await p.waitForTimeout(200);
+      expect(Fe.length > 5 && Fe.every(f => Math.abs(f[0] - e0) <= 1) && Math.abs(await y() - e0) <= 1, at('Review left ' + (up || 'right') + (up ? ' px above' : ' at') + ' its end opens there (' + JSON.stringify([e0, Fe[0], Fe[Fe.length - 1]]) + ')'));
+    }
+    // With only the row of states or a group's heading above it, the task under them is what was being read.
+    for (const [what, s] of [['the row of states', '#view-work .only'], ['its group’s heading', '#view-work .group[data-group="waiting"] > h2']]) {
+      await start(); await to({ tab: 'work' }); await put(s, await p.evaluate(() => { scrollTo(0, 400); return document.querySelector('.nav').getBoundingClientRect().bottom + 4; })); const t0 = await top(row('a')), up = (await nav()).stuck; await to({ tab: 'review' });
+      await p.evaluate(r => window.__write('progress', 'now', r), rec([piece('new', 'waiting'), ...work])); await p.waitForTimeout(300); const Fg = await to({ tab: 'work' }, row('a'));
+      expect(up && await top(row('new')) < await top(row('a')) && held(Fg, t0), at('a task that arrived between ' + what + ' and the task read moves nothing (' + JSON.stringify([t0, Fg[0], Fg[Fg.length - 1]]) + ')'));
+    }
+    // Nor does the bare foot of the task before it count: only what still has a line in sight.
+    const two = [piece('w0', 'waiting', { updated: ago(9) }), piece('a', 'waiting', { updated: ago(2) }), ...work.slice(1)], mid = { updated: ago(4) };
+    await start(); await p.evaluate(r => window.__write('progress', 'now', r), rec(two)); await p.waitForTimeout(300); await to({ tab: 'work' });
+    const pair = await p.evaluate(() => [...document.querySelectorAll('#view-work .group[data-group="waiting"] .w[data-id]')].map(e => e.dataset.id)), [first, read] = pair;
+    await p.evaluate(() => scrollTo(0, 400)); await p.evaluate(s => { const w = document.querySelector(s), words = [...w.querySelectorAll('p, li, dt, dd, button, summary')].filter(e => e.checkVisibility()).map(e => e.getBoundingClientRect().bottom); scrollBy({ top: Math.max(...words) + 1 - document.querySelector('.nav').getBoundingClientRect().bottom, behavior: 'instant' }); }, row(first)); await p.waitForTimeout(250);
+    const b0 = await top(row(read)), foot = await p.evaluate(s => document.querySelector(s).getBoundingClientRect().bottom - document.querySelector('.nav').getBoundingClientRect().bottom, row(first)); await to({ tab: 'review' }); await p.evaluate(r => window.__write('progress', 'now', r), rec([two[0], piece('new', 'waiting', mid), ...two.slice(1)])); await p.waitForTimeout(300);
+    const Fh = await to({ tab: 'work' }, row(read)), order = await p.evaluate(() => [...document.querySelectorAll('#view-work .group[data-group="waiting"] .w[data-id]')].map(e => e.dataset.id));
+    expect(foot > 12 && order[1] === 'new' && held(Fh, b0), at('nor does one that arrived after a task with only its bare foot in sight (' + JSON.stringify([pair, order, foot, b0, Fh[0], Fh[Fh.length - 1]]) + ')'));
+    // The very top is a place too.
+    await start('#work'); await put(row('r6'), 100); await to({ tab: 'review' }); await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(200); await to({ tab: 'work' }); const Fb = await to({ tab: 'review' }); expect(Fb.every(f => f[0] === 0), at('a tab left at the very top opens there (' + JSON.stringify(Fb[0]) + ')'));
+    // A link to a card, a task or the rounds wins over the place.
+    const linked = cards.find(c => c.work && work.some(x => x.id === c.work));
+    if (linked) {
+      await to({ tab: 'work' }); await put(row('r7'), 100); await to({ tab: 'review' }); await p.evaluate(s => document.querySelector(s + ' [data-act="to-work"]').click(), card(linked)); await p.waitForTimeout(1500);
+      const t = await top(row(linked.work)); expect(t >= 60 && t <= 130 && await y() > 0, at('a card’s link to its task lands on the task (' + t + ')'));
+      await p.evaluate(s => document.querySelector(s + ' [data-act="to-card"]').click(), row(linked.work)); await p.waitForTimeout(1500);
+      const k = await top(card(linked)); expect(k >= 60 && k <= 130, at('and a task’s link to its card on the card (' + k + ')'));
+    } else skipped.add('a card with a task, for its links');
+    await p.evaluate(() => { location.hash = '#rounds'; }); await p.waitForTimeout(700); const rd = await top('#h-cost'); expect(rd >= 0 && rd < 400 && (await nav()).view === 'view-work', at('#rounds lands on the rounds (' + rd + ')'));
+    await to({ tab: 'review' }); await to({ tab: 'work' }); await p.evaluate(h => { location.hash = h; }, card(cs[3])); await p.waitForTimeout(700); const lk = await top(card(cs[3])); expect(lk >= 60 && lk <= 130, at('an address that names a card lands on it (' + lk + ')'));
+    // A place further down than the other tab is long: nothing pulls it back once the browser has put its own scroll back.
+    await start(); await to({ tab: 'work' }); const far = row('r8'); await put(far, 90); const f0 = await top(far); await to({ tab: 'review' }); await p.evaluate(() => { document.querySelectorAll('#view-review > .dec').forEach((e, i) => { if (i) e.style.display = 'none'; }); }); await p.waitForTimeout(100); await to({ view: 'work', go: -1 }); await to({ tab: 'review' });
+    await p.evaluate(r => window.__write('progress', 'now', r), rec([piece('top', 'waiting'), ...work])); await p.waitForTimeout(300); const Fc = await to({ view: 'work', go: -1 }, far); await p.waitForTimeout(500);
+    expect(held(Fc, f0) && Math.abs(await top(far) - f0) <= 1, at('Back to a place further down than the other tab reaches (' + JSON.stringify([f0, Fc[0], Fc[Fc.length - 1]]) + ')'));
+    // Loaded again, both are kept for this visit; opened afresh, neither. (With a mouse: this browser forgets it stands in
+    // for a phone as a page unloads, which no phone does.)
+    const desk = await browser.newContext({ viewport: { width: 390, height: 844 } }), d = await desk.newPage(); d.on('pageerror', e => problems.push(at('page error: ' + e.message)));
+    const on = (s, y) => d.evaluate(([s, y]) => { const e = document.querySelector(s); if (y !== undefined) scrollBy({ top: e.getBoundingClientRect().top - y, behavior: 'instant' }); return Math.round(e.getBoundingClientRect().top * 10) / 10; }, [s, y]), tab = async v => { await d.evaluate(v => document.querySelector('.tabs a[href="#' + v + '"]').click(), v); await d.waitForTimeout(300); };
+    await start('#review', d); const c2 = await on(C, Math.max(-300, 200 - await d.evaluate(s => document.querySelector(s).getBoundingClientRect().height, C))); await tab('work'); const r2 = await on(row('r6'), 130);
+    // The page that opens holds what came meanwhile: a task above, and words longer than they were.
+    serve({ ...DATA, progress: rec([piece('late', 'waiting'), ...work.map(x => (x.id === 'r1' ? { ...x, note: x.note.repeat(3) } : x))]) }); await d.reload(); await d.waitForTimeout(1600);
+    const r3 = await on(row('r6')), late = await d.locator(row('late')).count(), kept = await d.evaluate(() => Object.keys(sessionStorage).filter(k => /^supersteward\./.test(k))); await tab('review'); const c3 = await on(C);
+    expect(late === 1 && Math.abs(r3 - r2) <= 1 && Math.abs(c3 - c2) <= 1, at('after a reload both tabs are where they were, whatever came above (' + JSON.stringify([r2, r3, c2, c3]) + ')'));
+    expect(!kept.length, at('what was kept for the reload is used once (' + JSON.stringify(kept) + ')'));
+    await start('#work', d); await tab('review'); expect(await d.evaluate(() => scrollY) === 0, at('a page opened afresh remembers no place')); await desk.close();
+    // A frame that may keep nothing still works, and forgets the places at a reload.
+    const shut = await browser.newContext({ viewport: { width: 390, height: 844 } }), q = await shut.newPage(), errs = []; q.on('pageerror', e => errs.push(e.message));
+    await q.addInitScript(() => { Object.defineProperty(window, 'sessionStorage', { configurable: true, get() { throw new DOMException('The operation is insecure.', 'SecurityError'); } }); });
+    await start('#work', q); await q.reload(); await q.waitForTimeout(900); await q.click('.tabs a[href="#review"]'); await q.waitForTimeout(300); expect(!errs.length && await q.isVisible('#view-review'), at('a page that may keep nothing works as before (' + errs.join(' / ') + ')')); await shut.close();
+  });
+  // Up next: work agreed to and not started, in order under the work under way. Quiet, and counted nowhere else.
+  await flow('w-next', 'all', FRESH_SEED, async (p, at, serve) => {
+    const c = cards.find(c => c.work && c.mode !== 'none');
+    if (!c) return skipped.add('card with its work, for Up next');
+    const ago = m => new Date(Date.now() - m * 60e3).toISOString(), piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(5), who: { kind: 'subagent', name: id }, ...more });
+    const work = [piece('ask', 'waiting'), piece('bad', 'stuck'), piece('run', 'working'), piece('two', 'working'), piece('tri', 'working'), piece('chk', 'review', { checks: { run: 1, passed: 1 } })];
+    const next = [{ id: 'q1', title: 'Film the list in Dark', after: 'run' }, { id: 'q2', title: 'Search in the list' }, { id: 'q3', title: 'Share a list with a link' }, { id: c.work, title: 'A widget for today' }, { id: 'q5', title: 'Sort the list by hand', after: 'q2' }];
+    let n = 0; const rec = (w, up, more) => ({ ...PROGRESS, rounds: [costRound(1)], work: w, upNext: up, totals: { work: w.length, rounds: 1, upNext: (up || []).length }, weekly: null, budgets: {}, updated: new Date(Date.now() + ++n * 1000).toISOString(), seq: (PROGRESS.seq || 0) + n * 1000, ...more });
+    const open = async (w, up, more, hash = '#work') => { const d = { ...DATA, progress: rec(w, up, more) }; serve(d); await p.goto(base + '/?u=' + ++n + hash); await p.waitForTimeout(900); };
+    const live = async (w, up) => { await p.evaluate(r => window.__write('progress', 'now', r), rec(w, up)); await p.waitForTimeout(1900); };
+    const look = () => p.evaluate(() => { const v = document.querySelector('#view-work'), vis = e => e.getClientRects().length > 0, g = v.querySelector('.group[data-group="queued"]'), text = e => { if (!e) return ''; const c = e.cloneNode(true); c.querySelectorAll('.vh').forEach(x => x.remove()); return c.textContent.replace(/\s+/g, ' ').trim(); };
+      const rows = g ? [...g.querySelectorAll('li[data-id]')].filter(vis) : [], b = g && g.querySelector('[data-act="next-toggle"]');
+      return { order: [...v.querySelectorAll('.group, section.cost')].map(e => e.dataset.group || 'rounds').join(), head: text(g && g.querySelector('h2 .st-lbl')), n: text(g && g.querySelector('h2 .n')),
+        rows: rows.map(r => r.dataset.id), says: rows.map(r => [text(r.querySelector('.w-title')), text(r.querySelector('.up-after'))].filter(Boolean).join(' ')), heard: rows.map(r => r.querySelector('.vh')?.textContent.trim() || ''), extra: g ? g.querySelectorAll('time, .w-age, .w-prog, .w-now, .w-chips, .new, .w-meta, .chip, details').length : 0,
+        inks: [...new Set(rows.map(r => r.querySelector('svg.g')).map(e => getComputedStyle(e).color + ' ' + e.dataset.s))], card: rows.some(r => getComputedStyle(r).boxShadow !== 'none'),
+        more: b ? text(b) + ' ' + b.getAttribute('aria-expanded') : '', tab: document.querySelector('#n-work').textContent, top: text(document.querySelector('#summary')), sw: [...v.querySelectorAll('[data-act="only"]')].map(text).join(' / '), focus: document.activeElement?.closest('[data-id]')?.dataset.id || document.activeElement?.dataset?.act || '' }; });
+    await open(work, next); const g0 = await look();
+    expect(g0.order === 'waiting,stuck,working,review,queued,rounds' && g0.head === 'Up next' && g0.n === '5', at('a quiet group, Up next, stands under the work under way and above the rounds (' + JSON.stringify([g0.order, g0.head, g0.n]) + ')'));
+    expect(g0.rows.join() === 'q1,q2,q3' && g0.more === 'And 2 more false', at('the first three show, in order, and “And 2 more” has the rest (' + JSON.stringify([g0.rows, g0.more]) + ')'));
+    expect(g0.says.join(' / ') === 'Film the list in Dark Waits for Piece run / Search in the list / Share a list with a link' && g0.heard.every(h => h === 'Up next:') && !g0.extra && g0.inks.length === 1 && !g0.card, at('a row is its title and what it waits for: no date, clock, bar, New mark, colour or card, and it is heard as Up next (' + JSON.stringify([g0.says, g0.heard, g0.extra, g0.inks, g0.card]) + ')'));
+    expect(g0.tab === '6' && /3 in progress/.test(g0.top) && g0.sw === 'Needs you 1 / Stuck 1 / In progress 3 / Being checked 1', at('it adds nothing to the tab, the header or the filter (' + JSON.stringify([g0.tab, g0.top, g0.sw]) + ')'));
+    await p.screenshot({ path: join(out, 'w-next.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'w-next-dark.png'), fullPage: true }); await p.emulateMedia({ colorScheme: 'light' });
+    const toggle = p.locator('#view-work [data-act="next-toggle"]'), yOf = () => toggle.evaluate(b => Math.round(b.getBoundingClientRect().top));
+    await toggle.scrollIntoViewIfNeeded(); await toggle.tap(); await p.waitForTimeout(400); const g1 = await look();      // Safari never focuses a button that is tapped
+    expect(g1.rows.join() === 'q1,q2,q3,' + c.work + ',q5' && g1.more === 'Show fewer true' && (ENGINE === 'webkit' || g1.focus === 'next-toggle') && g1.says[4] === 'Sort the list by hand Waits for Search in the list', at('a tap opens the rest (' + JSON.stringify([g1.rows, g1.more, g1.focus, g1.says[4]]) + ')'));
+    const y1 = await yOf(); await toggle.tap(); await p.waitForTimeout(400); const g2 = await look(), y2 = await yOf();
+    expect(g2.rows.join() === 'q1,q2,q3' && Math.abs(y2 - y1) <= 1, at('and closes them again, the button staying under the finger (' + JSON.stringify([g2.rows, y1, y2]) + ')'));
+    // What it waits for is a link to that task: under way, or further down Up next.
+    const on = () => p.evaluate(() => { const t = document.activeElement, r = t.getBoundingClientRect(); return (t.closest('[data-id]')?.dataset.id || '') + ' ' + t.matches('.w-title') + ' ' + (r.top >= 0 && r.bottom <= innerHeight); });
+    await p.locator('#view-work [data-id="q1"] a[data-act="to-work"]').tap(); await p.waitForTimeout(900);
+    expect(await on() === 'run true true', at('“Waits for” goes to that task (' + await on() + ')'));
+    await toggle.tap(); await p.waitForTimeout(300); await p.locator('#view-work [data-id="q5"] a[data-act="to-work"]').tap(); await p.waitForTimeout(900);
+    expect(await on() === 'q2 true true', at('one waiting on another in Up next goes to it there (' + await on() + ')'));
+    await live(work, [...next, { id: 'q7', title: 'Another one' }]);
+    expect(await on() === 'q2 true true', at('and a record that comes leaves the keyboard on it (' + await on() + ')'));
+    await open(work, next); await p.locator('#view-work [data-act="only"][data-k="working"]').tap(); await p.waitForTimeout(300); const g3 = await look();
+    expect(!g3.head && !g3.rows.length, at('with a state picked, only its tasks show (' + JSON.stringify([g3.order, g3.rows]) + ')'));
+    // A card names its task in Up next: its link says so and opens the fold to get there.
+    await open(work, next, {}, '#review'); await openCard(p, c);
+    const link = p.locator(`${sel(c)} .to-work .pk-a > a`), words = (await link.textContent().catch(() => '')).replace(/\s+/g, ' ').trim();
+    expect(words === 'Part of A widget for today · Up next', at('a card whose task is up next says so (' + JSON.stringify(words) + ')'));
+    await p.locator(`${sel(c)} .to-work .pk-btn`).tap(); await p.waitForTimeout(400);
+    const peek = await p.locator(`${sel(c)} .to-work .peek`).evaluate(e => e.textContent.replace(/\s+/g, ' ').trim()).catch(() => '');
+    expect(/^A widget for today ?Up next ?Open on Work$/.test(peek), at('its look from the card is its title, Up next and the way there (' + JSON.stringify(peek) + ')'));
+    await link.tap(); await p.waitForTimeout(900);
+    expect(await on() === c.work + ' true true', at('and the link opens Up next far enough to show it (' + await on() + ')'));
+    // The hand-off carries it, apart from the work under way.
+    await open(work, next, {}, '#review'); await p.evaluate(() => { window.__copied = null; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__copied = t; } } }); }); await p.click('#view-review [data-act="copy-handoff"]'); await p.waitForTimeout(400);
+    const hand = await p.evaluate(() => window.__copied || document.querySelector('#view-review .handoff .copybox')?.value || '');
+    expect(/\n\nUp next \(agreed, not started\)\n\n• Film the list in Dark \(work q1\)\n  Waits for Piece run\n\n• Search in the list \(work q2\)/.test(hand) && /\n  Work: A widget for today/.test(hand), at('Copy hand-off lists it in order with what each waits for (' + JSON.stringify(hand.slice(-600)) + ')'));
+    // A live record: one starts and glides into In progress, one is dropped, and nothing is left when none is up next.
+    await p.setViewportSize({ width: 390, height: 1500 }); await open(work, next);
+    const film = up => p.evaluate(([r, ms]) => new Promise(done => { const F = [], t0 = performance.now(); window.__write('progress', 'now', r);
+      const f = () => { const t = performance.now() - t0, e = [...document.querySelectorAll('#view-work .group [data-id="q2"]')].find(e => e.matches('li') && e.getClientRects().length); if (e) F.push(Math.round(e.getBoundingClientRect().top)); if (t < ms) requestAnimationFrame(f); else done(F); }; requestAnimationFrame(f); }), [rec(up[0], up[1]), 1600]);
+    const started = [...work, piece('q2', 'working', { title: 'Search in the list' })], left = next.filter(x => x.id !== 'q2');
+    const F = await film([started, left]), mid = F.filter(y => Math.abs(y - F[0]) > 2 && Math.abs(y - F.at(-1)) > 2).length;
+    await p.waitForTimeout(400); const g4 = await look(), at4 = await p.evaluate(() => { const r = document.querySelector('#view-work li[data-id="q2"]'); return [r.closest('.group').dataset.group, r.dataset.status, r.matches('.w'), r.querySelector('.new')?.textContent.replace(/,|since you looked/g, '').trim() || '', document.querySelectorAll('#view-work [data-moving], #view-work .w-to, #view-work .leaving').length].join(); });
+    expect(mid >= 4 && F.at(-1) < F[0], at('one that starts glides up into In progress (' + JSON.stringify([F[0], F.at(-1), mid]) + ')'));
+    expect(at4 === 'working,working,true,Updated,0' && g4.tab === '7' && g4.n === '4', at('there it is a task like any other, Updated, never New, and now counted (' + JSON.stringify([at4, g4.tab, g4.n]) + ')'));
+    await live([...started, piece('q3', 'dropped', { title: 'Share a list with a link', reason: 'Not wanted', ended: ago(0) })], left.filter(x => x.id !== 'q3'));
+    const g5 = await look(), drop = await p.evaluate(() => document.querySelector('#view-work li[data-id="q3"]')?.closest('.group')?.dataset.group);
+    expect(drop === 'dropped' && g5.rows.join() === 'q1,' + c.work + ',q5' && !g5.more, at('one dropped from Up next goes to Dropped, and three need no button (' + JSON.stringify([drop, g5.rows, g5.more]) + ')'));
+    await live(started, []); const g6 = await look(); await open(work); const g7 = await look();
+    expect(!g6.head && !g6.order.includes('queued') && !g7.order.includes('queued'), at('with nothing up next, and on a record without it, there is no group (' + JSON.stringify([g6.order, g7.order]) + ')'));
+    await open([], next); const g8 = await look(), empty = await p.locator('#view-work .empty').count();
+    expect(g8.head === 'Up next' && g8.rows.join() === 'q1,q2,q3' && g8.says[0] === 'Film the list in Dark' && !empty && g8.tab === '', at('with nothing under way it still stands, a wait on a task not on the page unsaid (' + JSON.stringify([g8.head, g8.rows, g8.says[0], empty, g8.tab]) + ')'));
+    // A narrow phone, a thumb, the keyboard.
+    await p.setViewportSize({ width: 320, height: 700 }); await open(work, [{ ...next[0], title: 'Film the list in Dark with a very long name that has to wrap onto two or three lines' }, ...next.slice(1)]);
+    const fit = await p.evaluate(() => [...document.querySelectorAll('#view-work .group[data-group="queued"] :is(a, button)')].filter(e => e.getClientRects().length).map(e => { const a = getComputedStyle(e, '::after'); return Math.round(e.getBoundingClientRect().height - (parseFloat(a.top) || 0) - (parseFloat(a.bottom) || 0)); }));
+    await p.locator('#view-work [data-act="next-toggle"]').focus(); await p.keyboard.press('Enter'); await p.waitForTimeout(300); const g9 = await look();
+    expect(!(await sideways(p)) && fit.length === 2 && fit.every(h => h >= 44) && g9.rows.length === 5 && g9.focus === 'next-toggle', at('at 320 px nothing scrolls sideways, its link and button are 44 px, and the keyboard opens it (' + JSON.stringify([fit, g9.rows.length, g9.focus]) + ')'));
+    await p.screenshot({ path: join(out, 'w-next-320.png'), fullPage: true });
+    // The task waited for may have a long title of its own: the row grows with it, and a thumb's 44 px lies over no other control.
+    const long = work.map(x => (x.id === 'run' ? { ...x, title: 'Film the new list animation on a phone in Light and Dark, with and without large text' } : x));
+    for (const width of [320, 390]) {
+      await p.setViewportSize({ width, height: 700 }); await open(long, next);
+      const w = await p.evaluate(() => { const a = document.querySelector('#view-work .up[data-id="q1"] .up-after'), row = a.closest('.up'); a.scrollIntoView({ block: 'center' });
+        const t = a.firstElementChild.getBoundingClientRect(), r = row.getBoundingClientRect(), mid = t.left + Math.min(40, t.width / 2), half = Math.max(t.height, 44) / 2 - 1, cy = (t.top + t.bottom) / 2;
+        return { lines: Math.round(t.height / 18), over: Math.round(t.bottom - (r.bottom - parseFloat(getComputedStyle(row).paddingBottom))), tap: [cy - half, cy + half].every(y => a.contains(document.elementFromPoint(mid, y))) }; });
+      expect(w.lines > 1 && w.over <= 0 && w.tap, at('at ' + width + ' px a wait that wraps stays inside its row and takes a thumb (' + JSON.stringify(w) + ')'));
+      await p.locator('#view-work .group[data-group="queued"]').screenshot({ path: join(out, 'w-next-wrap-' + width + '.png') });
+    }
+    await p.setViewportSize({ width: 390, height: 844 });
+    // While you were away: what is only up next is no news; one that started says it is now in progress.
+    const later = async (w, up, skew) => { await p.goto('about:blank'); serve({ ...DATA, progress: rec(w, up) }); await p.goto(base + '/?clock=1&u=' + ++n + '&skew=' + skew + '#work'); await p.waitForTimeout(1800); return p.evaluate(() => { const e = document.getElementById('away'); return e && e.getClientRects().length ? [...e.querySelectorAll('.aw-l a')].map(a => a.dataset.id + ': ' + a.querySelector('.aw-w').textContent).join() : ''; }); };
+    await later(work, next, 0); const quiet = await later(work, [...next, { id: 'q6', title: 'One more thing' }], 36e5);
+    expect(quiet === '', at('a task newly up next is not “what changed” (' + JSON.stringify(quiet) + ')'));
+    const news = await later([...work, piece('q1', 'working', { title: 'Film the list in Dark' })], next.slice(1), 72e5);
+    expect(news === 'q1: Now in progress', at('one that started since is told as now in progress (' + JSON.stringify(news) + ')'));
   });
   // ----- 0.6 round 2: flows on the db and comments this check's server holds -----
   // They outlive reloads and are apart from each device's storage (?bare=1 takes that away); every device and tab of a
@@ -4883,6 +5199,106 @@ async function check() {
   const shipCard = () => cards.find(c => c.mode === 'one' && c.choices.length >= 2) || null;
   // A send in parts: each card gets a pick (where it takes one) and a note long enough to fill a part of its own.
   const fillLong = async (p, cs) => { for (const [i, c] of cs.entries()) { await openCard(p, c); if (pickable(c)) await pickIn(p, c, firstOf(c)); await p.fill(noteTa(c), longOf(i + 1)); await p.waitForTimeout(80); } await p.waitForTimeout(1300); };
+  // A card asked again after Needs changes holds the picture sent back, one tap from the new one. Looking changes nothing.
+  await flow('w-sent-back', 'all', FRESH_SEED, async (p, at, serve) => {
+    const c = cards.find(x => x.was && x.options.length === 1 && x.options[0].type === 'image'), many = cards.find(x => x.mode === 'many' && x.options.length >= 3 && x.options.every(o => o.type === 'image')), film = cards.find(x => x.options.filter(o => o.type === 'video').length >= 2);
+    if (!expect(!!c && !!many && !!film, at('the example has a card asked again after Needs changes, one on three stills and one on films'))) return;
+    const o = c.options[0], old = c.was.options[o.id], said = c.was.round + ', sent back', T = tileSel(c, o), sw = (t, on) => `${t} .was-sw [data-on="${on}"]`, rest = (ms = 350) => p.waitForTimeout(ms);
+    await p.goto(base + '/?sb=1#review'); await p.waitForTimeout(900); await openCard(p, c); await p.locator(T).evaluate(e => scrollTo(0, e.getBoundingClientRect().top + scrollY - 160)); await rest();
+    const see = t => p.evaluate(t => { const e = document.querySelector(t), m = e.querySelector('.media'), q = m.getBoundingClientRect(), s = e.querySelector('.was-sw'), k = s && s.getBoundingClientRect(), art = e.closest('.dec').getBoundingClientRect();
+      const top = [...m.querySelectorAll('img, video')].filter(i => getComputedStyle(i).visibility === 'visible' && i.getClientRects().length), r = top[0] && top[0].getBoundingClientRect();
+      return { src: top.map(i => i.getAttribute(i.tagName === 'VIDEO' ? 'poster' : 'src')).join(), tag: top.map(i => i.tagName).join(), box: [q.left, q.top, q.width, q.height, art.height, scrollY].map(Math.round).join(), fills: !!r && Math.abs(r.width - q.width) <= 2 && Math.abs(r.height - q.height) <= 2, name: m.getAttribute('aria-label'), words: s ? [...s.querySelectorAll('button')].map(b => b.textContent + ':' + b.getAttribute('aria-pressed')).join(' | ') : '', group: s?.getAttribute('aria-label') || '', gap: k ? Math.round(k.top - q.bottom) : null, tall: s ? Math.min(...[...s.querySelectorAll('button')].map(b => Math.round(b.getBoundingClientRect().height))) : 0, playing: [...m.querySelectorAll('video')].some(v => !v.paused), dur: [...m.querySelectorAll('.dur')].filter(d => getComputedStyle(d).visibility === 'visible').map(d => d.textContent).join() }; }, t);
+    const n = await p.locator('#view-review .was-sw').count(), a = await see(T), w0 = (await log(p)).writes.filter(x => x.c === 'answers').length, bar0 = await barText(p);
+    expect(n === 1 && a.words === 'Now:true | ' + said + ':false' && a.group.includes('shown') && a.gap >= 4 && a.gap <= 12 && a.tall >= 44 && a.src === o.src, at('under its picture the card offers Now and the round it was sent back in; no other card does (' + JSON.stringify([n, a]) + ')'));
+    await p.click(sw(T, '1')); await rest(); const b = await see(T); await p.screenshot({ path: join(out, 'w-sent-back.png') });
+    expect(b.src === old.src && b.box === a.box && b.fills && b.words === 'Now:false | ' + said + ':true' && b.name.includes(said), at('a tap shows the one sent back in its place, at its size, and nothing moves (' + JSON.stringify(b) + ')'));
+    await p.focus(sw(T, '')); await p.keyboard.press('Enter'); await rest(); const b2 = await see(T); await rest(900);
+    expect(b2.src === o.src && b2.name === a.name && (await log(p)).writes.filter(x => x.c === 'answers').length === w0 && (await barText(p)) === bar0, at('Now brings the new one back, by keyboard too, and looking saved and answered nothing (' + JSON.stringify([b2.src, b2.name]) + ')'));
+    // Full screen: a step beside the new one, named, with nothing to pick, note or mark; and the slider holds the two.
+    const lb = () => p.evaluate(() => { const v = document.querySelector('#viewer'), on = s => { const e = v.querySelector(s); return !!e && e.getClientRects().length > 0; }; return { src: [...v.querySelectorAll('.frame img, .frame video')].map(i => i.getAttribute('src')).join(), name: v.querySelector('#lb-name').textContent, where: v.querySelector('#lb-where').textContent, pick: on('#lb-pick'), note: on('#lb-note'), mark: on('#lb-mark'), cmp: on('.lb-cmp'), tags: [...v.querySelectorAll('.ba-name')].map(x => x.textContent).join() }; });
+    await p.click(sw(T, '1')); await rest(); await p.click(T + ' [data-act="open"]'); await rest(450); const f1 = await lb(); await p.screenshot({ path: join(out, 'w-sent-back-full.png') }); await p.keyboard.press('ArrowLeft'); await rest(450); const f2 = await lb();
+    expect(f1.src === old.src && f1.name === said && f1.where.endsWith('2 of 2') && !f1.pick && !f1.note && !f1.mark && f1.cmp && f2.src === o.src && f2.name === o.label && f2.note && f2.mark && f2.cmp, at('opened from there, full screen shows the one sent back, says so, and takes no answer on it; the new one is a step away (' + JSON.stringify([f1, f2]) + ')'));
+    await p.click('#viewer [data-ba="1"]'); await rest(); const f3 = await lb(); await p.click('#viewer [data-ba=""]'); await rest(450); const f4 = await lb(); await p.click('#lb-close'); await rest();
+    expect(f3.src === [old.src, o.src].join() && f3.tags === said + ',Now' && f4.src === o.src, at('the slider lays the new one over it (' + JSON.stringify([f3, f4.name]) + ')'));
+    // An answer given with the earlier one on show is an answer to the card as it is, and says nothing of it.
+    const x = c.choices[0]; await p.click(`${sel(c)} [data-act="choose"][data-choice="${x.id}"]`); const w = await writeWhen(p, 'answers', c.key, d => d.data.picks.includes(x.id)); await p.locator(SEND).click(); await p.waitForTimeout(1500);
+    const L = await log(p), sent = L.sent.join('\n') + JSON.stringify(L.writes); expect(!!w && w.data.seen.sig === c.sig && L.sent.length === 1 && !sent.includes(old.src) && !sent.includes(old.hash) && !sent.includes('"was":{'), at('the answer sent is to the card as it is now, with nothing of the earlier picture in it'));
+    // Several options, films, two sizes, and a picture that is gone: the one picked alone, the poster until tapped, no slider, and Now stays.
+    const data = JSON.parse(JSON.stringify(DATA)), m = data.cards.find(k => k.key === many.key), g = data.cards.find(k => k.key === film.key), z = data.cards.find(k => k.key === c.key), [F, G] = g.options; m.was = { round: 'Round 3', sentBack: false, picked: true, options: { [m.options[1].id]: { ...m.options[2], label: 'Then' } } }; g.was = { round: 'Round 2', sentBack: true, options: { [F.id]: { ...G, label: 'Then' } } };
+    z.was.options[o.id] = { ...old, src: 'media/not-there.png' }; serve(data); await p.goto(base + '/?sb=2#review'); await p.waitForTimeout(900);
+    const M = tileSel(many, m.options[1]); await openCard(p, many); await p.locator(M).scrollIntoViewIfNeeded(); await p.click(sw(M, '1')); await rest(); const h = await see(M), caps = await p.evaluate(s => [...document.querySelectorAll(s + ' .cap')].map(e => Math.round(e.getBoundingClientRect().top)), sel(many)); await p.locator(sel(many)).screenshot({ path: join(out, 'w-sent-back-many.png') }); const oneLine = await p.evaluate(s => { const g = document.createRange(); g.selectNodeContents(document.querySelector(s)); return g.getClientRects().length === 1 && [...document.querySelector(s).parentElement.children].every(b => b.scrollWidth <= b.clientWidth); }, sw(M, ''));
+    await p.click(M + ' [data-act="open"]'); await rest(450); const h1 = await lb(); await p.keyboard.press('ArrowLeft'); await rest(450); const h2 = await lb(); await p.click('#lb-close'); await rest();
+    expect(await p.locator(sel(many) + ' .was-sw').count() === 1 && h.src === m.options[2].src && h.words.endsWith('Round 3, your pick:true') && caps[0] === caps[1] && oneLine && h1.name === m.options[1].label + ' · Round 3, your pick' && !h1.pick && h1.where.endsWith('3 of 4') && h2.name === m.options[1].label && h2.pick, at('of several, the one picked with a note has it, called what it was, and the captions stay level, no word cut (' + JSON.stringify([h, caps, h1, h2]) + ')'));
+    // The outline is only ever around what was picked: never the earlier picture, and Pick there shows the one it picks.
+    const ring = () => p.evaluate(t => { const e = document.querySelector(t); return [e.hasAttribute('data-picked'), getComputedStyle(e.querySelector('.media')).boxShadow.includes('4px')]; }, M);
+    await p.click(M + ' [data-act="pick"]'); await p.mouse.move(2, 2); await rest(); const r1 = { ...(await see(M)), ring: await ring() }; await p.click(sw(M, '1')); await p.mouse.move(2, 2); await rest(); const r2 = { ...(await see(M)), ring: await ring() }; await p.click(sw(M, '')); await p.mouse.move(2, 2); await rest(); const r3 = { ...(await see(M)), ring: await ring() };
+    expect(r1.src === m.options[1].src && r1.words.startsWith('Now:true') && r1.ring.join() === 'true,true' && r2.src === m.options[2].src && r2.ring.join() === 'true,false' && r3.ring.join() === 'true,true', at('Pick while the earlier one shows brings the new one back as it picks it, and the outline is never around the earlier one (' + JSON.stringify([r1, r2, r3].map(k => [k.src, k.words, k.ring])) + ')'));
+    const V = tileSel(film, F); await openCard(p, film); await p.locator(V).evaluate(e => scrollTo(0, e.getBoundingClientRect().top + scrollY - 160)); await rest(700); const v0 = await see(V); await p.click(sw(V, '1')); await rest(500); const v1 = await see(V); await p.click(V + ' [data-act="open"]'); await rest(600); const v2 = await lb(), going = await p.evaluate(() => !document.querySelector('#viewer .frame video').paused); await p.click('#lb-close'); await rest(); await p.click(sw(V, '')); await rest(500); const v3 = await see(V);
+    expect(v0.tag === 'VIDEO' && v0.playing && v1.tag === 'IMG' && v1.src === G.poster && !v1.playing && v1.dur !== '' && v2.src === G.src && going && !v2.cmp && v3.tag === 'VIDEO' && v3.playing, at('an earlier film rests on its poster until it is opened, and the new one stops meanwhile (' + JSON.stringify([v0.tag, v1, v2, v3.playing]) + ')'));
+    await openCard(p, c); await p.click(sw(T, '1')); await rest(700); const q = await see(T); expect(q.src === o.src && q.words.startsWith('Now:true') && /earlier picture/.test(await p.locator('#toast').textContent()), at('one that can’t load leaves the new one there and says so (' + JSON.stringify(q.words) + ')'));
+    // Answered in words of the card's own, it is not called picked: the words may have been No. An answer brings Now back.
+    z.was = { round: 'Round 3', sentBack: false, picked: false, options: { [o.id]: old } }; serve(data); await p.goto(base + '/?sb=5#review'); await p.waitForTimeout(900); await openCard(p, c); await p.click(sw(T, '1')); await rest(); const y1 = await see(T); await p.click(`${sel(c)} [data-act="choose"][data-choice="${x.id}"]`); await rest(200); const y2 = await see(T);
+    expect(y1.src === old.src && y1.words === 'Now:false | Round 3, as you saw it:true' && y2.src === o.src && y2.words.startsWith('Now:true'), at('one answered in other words is called as they saw it, and an answer brings the new one back (' + JSON.stringify([y1.words, y2.words]) + ')'));
+    // Two options of one size keep their own slider; on the page it takes the switch's place meanwhile.
+    m.options = m.options.slice(0, 2); m.was.options = { [m.options[1].id]: { ...many.options[2], label: 'Then' } }; serve(data); await p.goto(base + '/?sb=3#review'); await p.waitForTimeout(900); await openCard(p, many); await p.click(sel(many) + ' .ba-sw [data-on="1"]'); await rest(); const hid = await p.locator(sel(many) + ' .was-sw').isVisible(); await p.click(sel(many) + ' [data-act="ba-full"]'); await rest(450); const s1 = await lb(); await p.click('#viewer [data-ba=""]'); await rest(450); await p.keyboard.press('ArrowLeft'); await rest(450); const s2 = await lb(); await p.click('#viewer [data-ba="1"]'); await rest(); const s3 = await lb(); await p.click('#lb-close'); await rest();
+    expect(!hid && s1.src === m.options.map(k => k.src).join() && s2.name.endsWith('your pick') && s3.src === [many.options[2].src, m.options[1].src].join(), at('the options’ own slider stays theirs, and the earlier picture’s is its own (' + JSON.stringify([hid, s1.name, s2.name, s3.name]) + ')'));
+    serve(null); await p.emulateMedia({ colorScheme: 'dark' }); await p.setViewportSize({ width: 320, height: 700 }); await p.goto(base + '/?sb=4#review'); await p.waitForTimeout(900); await openCard(p, c); await p.locator(T).scrollIntoViewIfNeeded(); await p.click(sw(T, '1')); await rest(); expect(!(await sideways(p)), at('it fits at 320 px')); await p.screenshot({ path: join(out, 'w-sent-back-320-dark.png') });
+  });
+  // The marks sent with that answer lie on the picture sent back, where they were drawn: to look at, and nothing more.
+  await dbFlow('w-marks-back', FRESH_SEED, async ({ open, serve, recs, at }) => {
+    const c = cards.find(x => x.was && x.options.length === 1 && Object.values(x.was.options)[0].marks), many = cards.find(x => x.mode === 'many' && x.options.length >= 3 && x.options.every(o => o.type === 'image')), film = cards.find(x => x.options.some(o => o.type === 'video'));
+    if (!expect(!!c && !!many && !!film, at('the example has a card sent back with marks on its picture'))) return;
+    const o = c.options[0], old = c.was.options[o.id], said = c.was.round + ', sent back', n = old.marks.length, drew = ', with the ' + n + ' marks you drew', T = tileSel(c, o), sw = (t, on) => `${t} .was-sw [data-on="${on}"]`;
+    const P = await open(), rest = (ms = 400) => P.waitForTimeout(ms); let asked = 0; P.on('dialog', d => { asked++; d.accept().catch(() => {}); });
+    // Each mark drawn in t, and how far its box is from where its points lie on the picture on top, in pixels at most.
+    const see = t => P.evaluate(t => { const e = document.querySelector(t), on = x => getComputedStyle(x).visibility === 'visible' && x.getClientRects().length > 0, i = [...e.querySelectorAll('img')].filter(on)[0], q = i.getBoundingClientRect(), k = Math[getComputedStyle(i).objectFit === 'cover' ? 'max' : 'min'](q.width / i.naturalWidth, q.height / i.naturalHeight), w = i.naturalWidth * k, h = i.naturalHeight * k, l = q.left + (q.width - w) / 2, y = q.top + (q.height - h) / 2;
+      const all = [...e.querySelectorAll('svg.marks')], lines = [...e.querySelectorAll('svg.marks [data-stroke]')].filter(on).map(g => { const p = g.querySelector('polyline:last-child'), r = p.getBoundingClientRect(), v = p.getAttribute('points').split(/[ ,]/).map(Number), xs = v.filter((_, j) => j % 2 === 0), ys = v.filter((_, j) => j % 2), m = p.getScreenCTM(), at = (x, z) => new DOMPoint(x, z).matrixTransform(m), a = at(Math.min(...xs), Math.min(...ys)), b = at(Math.max(...xs), Math.max(...ys));
+        return { off: Math.max(...[a.x - l - Math.min(...xs) / 1000 * w, a.y - y - Math.min(...ys) / 1000 * h, b.x - l - Math.max(...xs) / 1000 * w, b.y - y - Math.max(...ys) / 1000 * h].map(Math.abs)), v, ink: [...g.querySelectorAll('polyline')].map(x => getComputedStyle(x).stroke + ' ' + getComputedStyle(x).strokeWidth).join() }; });
+      return { n: lines.length, off: lines.length ? Math.max(...lines.map(x => x.off)) : 0, pts: JSON.stringify(lines.map(x => x.v)), ink: lines.map(x => x.ink)[0] || '', name: (e.querySelector('.media') || i).getAttribute('aria-label') || i.alt, src: i.getAttribute('src'), quiet: all.every(x => x.getAttribute('aria-hidden') === 'true' && getComputedStyle(x).pointerEvents === 'none') }; }, t);
+    const F = '#viewer .frame', ctl = () => P.evaluate(() => ['#lb-mark', '#lb-unmark', '#lb-pick', '#lb-note'].filter(s => document.querySelector(s).getClientRects().length).join());
+    for (const width of [390, 1100]) {
+      await P.setViewportSize({ width, height: 844 }); await openCard(P, c); await P.locator(T).scrollIntoViewIfNeeded(); await rest(); const a = await see(T);
+      await P.click(sw(T, '1')); await rest(); const b = await see(T); await P.screenshot({ path: join(out, 'w-marks-back-' + width + '.png') });
+      expect(a.n === 0 && b.src === old.src && b.n === n && b.pts === JSON.stringify(old.marks) && b.off < 1 && b.quiet && b.name === 'Open ' + said + ' full screen' + drew, at(width + ' px: on the one sent back lie the marks sent with it, to the pixel, and the name says so; on the new one none (' + JSON.stringify([a.n, b.n, b.off, b.name]) + ')'));
+      await P.click(T + ' [data-act="open"]'); await rest(500); const f = await see(F), k = await ctl(); await P.screenshot({ path: join(out, 'w-marks-back-full-' + width + '.png') });
+      const q = await P.locator(F + ' img').boundingBox(); await P.mouse.move(q.x + 30, q.y + 30); await P.mouse.down(); await P.mouse.move(q.x + 60, q.y + 90, { steps: 4 }); await P.mouse.up(); await rest(200); const f2 = await see(F); await P.keyboard.press('+'); await P.keyboard.press('+'); await rest(200); const z = await see(F); await P.keyboard.press('0'); await rest(150);
+      expect(f.n === n && f.off < 1.5 && f.name === said + drew && !k && f2.n === n && z.n === n && z.off < 2.5, at(width + ' px: full screen they are on it too, zoomed as well, with nothing to draw, undo or pick (' + JSON.stringify([f.n, f.off, f.name, k, f2.n, z.off]) + ')'));
+      await P.keyboard.press('ArrowLeft'); await rest(500); const now = await see(F), k2 = await ctl(); await P.keyboard.press('ArrowRight'); await rest(500); const heard = await P.locator('#say').textContent(), back = await see(F);
+      expect(now.n === 0 && now.src === o.src && k2.includes('#lb-mark') && !k2.includes('#lb-unmark') && back.n === n && heard === said + drew + ', 2 of 2', at(width + ' px: a step to the new one has none, and the way back says them (' + JSON.stringify([now.n, k2, back.n, heard]) + ')'));
+      // On the slider they are on their own picture only: under the line's other side, the new picture covers them.
+      if (await P.locator('#viewer .lb-cmp').isVisible()) { await P.click('#viewer [data-ba="1"]'); await rest(); const s = await P.evaluate(() => { const b = document.querySelector('#viewer .ba'), i = b.querySelector('.ba-a').getBoundingClientRect(), m = b.querySelector('svg.marks'), r = m && m.getBoundingClientRect(); return { n: b.querySelectorAll('svg.marks').length, order: [...b.children].map(x => x.getAttribute('class')).join(' '), same: !!r && ['left', 'top', 'width', 'height'].every(k => Math.abs(r[k] - i[k]) < 1) }; });
+        expect(s.n === 1 && s.same && s.order.includes('ba-a marks ba-b'), at('on the slider they are on the earlier picture, and the new one covers them (' + JSON.stringify(s) + ')')); if (width === 390) await P.screenshot({ path: join(out, 'w-marks-back-slider.png') }); await P.click('#viewer [data-ba=""]'); await rest(450); }
+      await P.click('#lb-close'); await rest(); await P.click(sw(T, '')); await rest(200);
+    }
+    await P.setViewportSize({ width: 390, height: 844 }); await P.emulateMedia({ colorScheme: 'dark' }); await P.click(sw(T, '1')); await rest(); await P.screenshot({ path: join(out, 'w-marks-back-dark.png') }); await P.emulateMedia({ colorScheme: 'light' });
+    // They are not marks waiting to go: leaving asks nothing, and a new answer holds only what is drawn on the new picture.
+    asked = 0; await P.evaluate(() => { location.reload(); }).catch(() => {}); await P.waitForTimeout(1600); await openCard(P, c); await P.click(`${sel(c)} [data-act="choose"][data-choice="${c.choices[0].id}"]`); await P.waitForTimeout(1300); await P.click('#what'); await rest(200); const g0 = await P.locator('#whatgoes').textContent(); await P.keyboard.press('Escape');
+    await openCard(P, c); await P.click(T + ' [data-act="open"]'); await rest(500); await P.click('#lb-mark'); const r = await P.locator(F + ' img').boundingBox(); await P.mouse.move(r.x + r.width * 0.2, r.y + r.height * 0.2); await P.mouse.down(); await P.mouse.move(r.x + r.width * 0.5, r.y + r.height * 0.4, { steps: 6 }); await P.mouse.up(); await rest(200); const own1 = await see(F); await P.keyboard.press('ArrowRight'); await rest(500); const sent2 = await see(F); await P.click('#lb-close'); await rest();
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1600); const e = recs().map(x => x.entries[c.id]).filter(Boolean).slice(-1)[0], L = (await log(P)).sent.join('\n');
+    expect(asked === 0 && !/mark/.test(g0) && own1.n === 1 && sent2.n === n && sent2.pts === JSON.stringify(old.marks) && !!e && e.sig === c.sig && e.markup[o.id].length === 1 && !JSON.stringify(e).includes(JSON.stringify(old.marks[0]).slice(1, 30)) && /: 1 mark, /.test(L), at('they are no marks of a new answer: nothing asks about them, and what goes holds only the one drawn on the new picture (' + JSON.stringify([asked, g0.slice(0, 80), own1.n, sent2.n, e && e.markup]) + ')'));
+    // A picture of another shape than the new one: on the picture, not on the frame round it. One mark says one; on a film,
+    // or a broken record, there are none, and the picture shows as it did.
+    const data = JSON.parse(JSON.stringify(DATA)), of = k => data.cards.find(x => x.key === k.key), tall = { ...many.options[0], label: 'Then', marks: [[0, 0, 1000, 1000]] }, B = tileSel(many, many.options[1]), G = film.options.find(x => x.type === 'video'), V = tileSel(film, G);
+    of(c).was.options[o.id] = tall; of(many).was = { round: 'Round 3', sentBack: false, picked: true, options: { [many.options[1].id]: { ...old, label: 'Then' }, [many.options[2].id]: { ...many.options[0], label: 'Then', marks: [[1, 2, 3]] } } }; of(film).was = { round: 'Round 3', sentBack: true, options: { [G.id]: { ...film.options.find(x => x !== G), marks: old.marks } } };
+    serve(data); await P.goto(base + '/?mb=2#review'); await P.waitForTimeout(1100); await openCard(P, c); await P.click(sw(T, '1')); await rest(); const t1 = await see(T); await P.locator(T).screenshot({ path: join(out, 'w-marks-back-tall.png') });
+    await openCard(P, many); await P.click(sw(B, '1')); await rest(); const t2 = await see(B), C = tileSel(many, many.options[2]); await P.click(sw(C, '1')); await rest(); const t3 = await see(C); await P.locator(sel(many)).screenshot({ path: join(out, 'w-marks-back-many.png') }); await P.click(C + ' [data-act="open"]'); await rest(500); const t4 = await see(F); await P.click('#lb-close'); await rest();
+    await openCard(P, film); await P.click(sw(V, '1')); await rest(500); const t5 = await P.evaluate(t => [document.querySelectorAll(t + ' svg.marks').length, document.querySelector(t + ' .media').getAttribute('aria-label')], V);
+    expect(t1.n === 1 && t1.off < 1 && t1.name.endsWith('full screen, with the mark you drew') && t2.n === n && t2.off < 1 && t3.n === 0 && t4.n === 0 && !/drew/.test(t3.name + t4.name + t5[1]) && t5[0] === 0, at('they keep to the picture whatever the frame’s shape, and a broken record or a film shows as it did (' + JSON.stringify([t1.off, t1.name, t2.off, t3.n, t3.name, t4.n, t5]) + ')'));
+    // A photo a phone stored on its side, with a tag that turns it (the build knows only its size as stored): the marks were
+    // drawn on it as shown, and lie so again, in the card, full screen and under the slider.
+    const made = join(mkdtempSync(join(tmpdir(), 'supersteward-turned-')), 'side.jpg'), raw = spawnSync('ffmpeg', ['-v', 'error', '-y', '-i', join(dir, old.src), '-vf', 'transpose=2', '-frames:v', '1', made]).status === 0 ? readFileSync(made) : null; rmSync(dirname(made), { recursive: true, force: true });
+    if (!raw) skipped.add('a photo turned by its tag (no ffmpeg)');
+    else {
+      const tag = Buffer.from('ffe100224578696600004d4d002a00000008000101120003000000010006000000000000', 'hex'), turned = Buffer.concat([raw.subarray(0, 2), tag, raw.subarray(2)]), side = JSON.parse(JSON.stringify(DATA)), sc = side.cards.find(x => x.key === c.key);
+      for (const x of [sc.was.options[o.id], sc.options[0]]) [x.w, x.h] = [old.h, old.w];
+      await P.route('**/' + old.src, x => x.fulfill({ contentType: 'image/jpeg', body: turned }));
+      serve(side); await P.goto(base + '/?mb=4#review'); await P.waitForTimeout(1100); await openCard(P, c); await P.click(sw(T, '1')); await rest(); const r1 = await see(T), shape = await P.evaluate(t => { const i = document.querySelector(t + ' .was-p img'); return [i.naturalWidth, i.naturalHeight]; }, T); await P.locator(T).screenshot({ path: join(out, 'w-marks-back-turned.png') });
+      await P.click(T + ' [data-act="open"]'); await rest(500); const r2 = await see(F); await P.keyboard.press('ArrowLeft'); await rest(500); await P.keyboard.press('ArrowRight'); await rest(500); const r3 = await see(F); await P.click('#viewer [data-ba="1"]'); await rest(700); const r4 = await see('#viewer .ba'); await P.screenshot({ path: join(out, 'w-marks-back-turned-slider.png') }); await P.click('#lb-close'); await rest();
+      expect(shape.join() === [old.w, old.h].join() && [r1, r2, r3, r4].every(x => x.n === n && x.off < 1.5), at('on a photo its tag turns, they lie where they were drawn (' + JSON.stringify([shape, r1.off, r2.off, r3.off, r4.off, r4.n]) + ')'));
+      await P.unroute('**/' + old.src);
+    }
+    serve(null); await P.setViewportSize({ width: 320, height: 700 }); await P.goto(base + '/?mb=3#review'); await P.waitForTimeout(1100); await openCard(P, c); await P.click(sw(T, '1')); await rest(); const w = await see(T); expect(w.n === n && w.off < 1 && !(await sideways(P)), at('they fit at 320 px'));
+  });
   // The read-back before Send (0.11): what What goes says of each answer.
   await dbFlow('z-readback', FRESH_SEED, async ({ open, serve, at }) => {
     const p = await open();
@@ -5199,6 +5615,256 @@ async function check() {
       }, both);
     } else skipped.add('a one-pick card of wordings to edit');
   }
+  // Back closes the full-screen picture and nothing else; closed any other way, Back is as it was before it opened.
+  await flow('w-back', 'all', FRESH_SEED, async (p, at, serve) => {
+    const c = cards.find(x => x.mode === 'many' && x.options.filter(o => o.type === 'image').length >= 2); if (!c) return skipped.add('a many-pick card on stills, for Back in full screen');
+    const [o1, o2] = c.options, open = o => p.click(`${tileSel(c, o)} [data-act="open"]`), rest = () => p.waitForTimeout(450);
+    const now = () => p.evaluate(([s, t]) => ({ open: !document.querySelector('#viewer').hidden, tab: document.body.dataset.view, y: Math.round(scrollY), step: !!(history.state && history.state.viewer), len: history.length, picks: [...document.querySelectorAll(s + ' .tile[data-picked]')].map(x => x.dataset.opt).join(), note: document.querySelector(t).value,
+      card: document.querySelector(s).hasAttribute('data-folded') ? 'folded' : 'open', focus: document.activeElement?.closest('.tile')?.dataset.opt || document.activeElement?.id || '' }), [sel(c), noteTa(c)]);
+    const same = (a, b) => ['tab', 'y', 'picks', 'note', 'card'].every(k => a[k] === b[k]);
+    await p.goto(base + '/?wb=1#review'); await p.waitForTimeout(900); await p.click('.tabs a[href="#work"]'); await p.waitForTimeout(300); await p.click('.tabs a[href="#review"]'); await p.waitForTimeout(300);
+    await fillNote(p, c, 'The green is hard to read outside.'); await p.click(`${tileSel(c, o1)} [data-act="pick"]`); await p.waitForTimeout(300);
+    await p.locator(tileSel(c, o1)).evaluate(e => scrollTo(0, e.getBoundingClientRect().top + scrollY - 200)); await rest(); const a = await now();
+    // Open, step, draw a mark, Back: the same card at the same place, with everything done there.
+    await open(o1); await rest(); const v = await now(); await p.keyboard.press('ArrowRight'); await rest(); await p.click('#lb-mark');
+    const box = await p.locator('#viewer .frame img').boundingBox(); await p.mouse.move(box.x + 60, box.y + 80); await p.mouse.down(); await p.mouse.move(box.x + 160, box.y + 150, { steps: 6 }); await p.mouse.up(); await p.waitForTimeout(150);
+    await p.goBack(); await rest(); const b = await now();
+    expect(a.y > 100 && v.open && v.step && !b.open && !b.step && same(a, b) && b.focus === o1.id, at('Back closes the full-screen picture and leaves the reader where they were (' + JSON.stringify([a, v, b]) + ')'));
+    await open(o2); await rest(); const kept = await p.locator('#viewer .frame svg.marks [data-stroke]').count();
+    expect(kept === 1, at('a mark drawn before Back is still there, as after Close (' + kept + ')'));
+    // A touch at the screen's very edge begins the phone's own back swipe, which would close it in the middle of a mark or a
+    // drag: stopped there in those two states alone, and never on a button.
+    const edges = () => p.evaluate(() => { const go = (e, x) => { const ev = new Event('touchstart', { bubbles: true, cancelable: true }), t = [{ clientX: x, clientY: 300 }]; for (const k of ['touches', 'targetTouches', 'changedTouches']) Object.defineProperty(ev, k, { value: t }); return e.dispatchEvent(ev) ? '-' : 'stopped'; }, s = document.querySelector('.lb-stage'); return [go(s, 2), go(s, innerWidth - 2), go(s, innerWidth / 2), go(document.querySelector('.lb-nav.prev'), 14)].join(' '); });
+    const eg0 = await edges(); await p.click('#lb-mark'); const eg1 = await edges(); await p.click('#lb-mark'); const eg2 = await edges(); await p.keyboard.press('+'); await p.waitForTimeout(100); const eg3 = await edges(); await p.keyboard.press('0'); await p.waitForTimeout(100); const eg4 = await edges();
+    expect([eg0, eg2, eg4].every(g => g === '- - - -') && [eg1, eg3].every(g => g === 'stopped stopped - -'), at('while marking up or zoomed in, and only then, a touch at the screen’s edge begins no back swipe (' + JSON.stringify([eg0, eg1, eg2, eg3, eg4]) + ')'));
+    // Closed by X, Escape or Add a note, the step goes too: nothing moves, and Back goes to the tab before.
+    await p.click('#lb-close'); await rest(); const x = await now(); await open(o1); await rest(); await p.keyboard.press('Escape'); await rest(); const e = await now();
+    expect(!x.open && !x.step && same(a, x) && !e.open && !e.step && same(a, e), at('closed by X or Escape, the step it added is gone and nothing moved (' + JSON.stringify([x, e]) + ')'));
+    await p.goBack(); await rest(); const w = await now(); await p.goForward(); await rest(); const r = await now();
+    expect(w.tab === 'work' && !w.open && r.tab === 'review' && !r.open, at('Back then goes to the tab before, as it did before (' + JSON.stringify([w.tab, r.tab]) + ')'));
+    await p.locator(tileSel(c, o1)).evaluate(e => scrollTo(0, e.getBoundingClientRect().top + scrollY - 200)); await rest();
+    await open(o1); await rest(); await p.click('#lb-note'); await p.waitForTimeout(1200); const n = await p.evaluate(() => { const t = document.activeElement, q = t.getBoundingClientRect(); return { field: t.tagName, seen: q.top >= 0 && q.bottom <= innerHeight, step: !!(history.state && history.state.viewer) }; });
+    expect(n.field === 'TEXTAREA' && n.seen && !n.step, at('Add a note still goes to its field, and the step is gone (' + JSON.stringify(n) + ')'));
+    // Closed and opened again before the browser has gone back: one Back closes it, and one more changes the tab.
+    await p.evaluate(s => { const b = document.querySelector(s + ' [data-act="open"]'); b.click(); document.querySelector('#lb-close').click(); b.click(); }, tileSel(c, o1)); await rest(); const t1 = await now();
+    await p.goBack(); await rest(); const t2 = await now(); await p.goBack(); await rest(); const t3 = await now();
+    expect(t1.open && t1.step && !t2.open && t2.tab === 'review' && t3.tab === 'work', at('opened twice in a moment, one Back closes it and the next changes the tab (' + JSON.stringify([t1, t2.tab, t3.tab]) + ')'));
+    await p.goForward(); await rest();
+    // Forward onto a step whose picture is closed, or a reload while it is open, leaves no step that does nothing.
+    await open(o1); await rest(); await p.goBack(); await rest(); await p.goForward(); await rest(); const f = await now(); await open(o1); await rest(); await p.reload(); await p.waitForTimeout(1200); const l = await now();
+    await p.goBack(); await rest(); const l2 = await now();
+    expect(!f.open && !f.step && !l.open && !l.step && l.tab === 'review' && l2.tab === 'work', at('Forward, or a reload while it is open, leaves no dead step (' + JSON.stringify([f, l, l2.tab]) + ')'));
+    // On Work, and from there to a card: the tab stays, and the page moved to while it is open closes it.
+    const pic = p.locator('#view-work [data-act="open-work"]:visible').first();
+    if (await pic.count()) { await pic.scrollIntoViewIfNeeded(); await pic.click(); await rest(); const q = await now(); await p.goBack(); await rest(); const q2 = await now(); expect(q.open && q.step && !q2.open && q2.tab === 'work' && q2.y === q.y, at('on Work too, Back only closes it (' + JSON.stringify([q, q2]) + ')')); } else skipped.add('a picture on Work, for Back in full screen');
+    await p.click('.tabs a[href="#review"]'); await rest(); await open(o1); await rest(); await p.evaluate(() => { location.hash = '#work'; }); await rest(); const g = await now(); await p.goBack(); await rest(); const g2 = await now();
+    expect(!g.open && g.tab === 'work' && !g2.open && g2.tab === 'review' && !g2.step, at('gone to another tab from inside it, it closes, and one Back returns (' + JSON.stringify([g, g2]) + ')'));
+    // A card's task opens in the card, not over the page: it adds no step.
+    const pk = p.locator('.pk-btn:visible').first(); if (await pk.count()) { const k0 = (await now()).len; await pk.click(); await rest(); const k1 = (await now()).len; expect(k0 === k1, at('a task looked at in its card adds no step')); }
+    // A frame that refuses history: it opens and closes as before, and goes nowhere.
+    await p.addInitScript(() => { const no = () => { throw new DOMException('The operation is insecure.', 'SecurityError'); }; history.pushState = no; history.back = no; Object.defineProperty(history, 'state', { get: no }); });
+    await p.goto(base + '/?wb=2#review'); await p.waitForTimeout(900); await openCard(p, c); await open(o1); await rest(); const s0 = await p.locator('#viewer').isVisible(); await p.click('#lb-close'); await rest();
+    expect(s0 && !(await p.locator('#viewer').isVisible()) && await p.evaluate(() => document.body.dataset.view) === 'review', at('where the frame refuses history, it opens and closes as before'));
+  });
+  // A live record never moves what is being read on Work: the thing at the top of the screen stays to the pixel, measured
+  // on every frame, whatever the record changed.
+  await flow('w-hold', 'all', FRESH_SEED, async (p0, at, serve) => {
+    const T0 = Date.now(), ago = m => new Date(T0 - m * 60e3).toISOString(), piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(5), who: { kind: 'subagent', name: id }, note: 'Where ' + id + ' stands. ' + 'It goes on from there. '.repeat(5), summary: 'What ' + id + ' does.', model: 'claude-opus-5-5', effort: 'high', git: { branch: 'try/' + id }, ...more });
+    const work = [piece('a', 'waiting'), piece('b', 'stuck'), ...[1, 2, 3, 4, 5, 6].map(i => piece('r' + i, 'working')), piece('e', 'review', { checks: { run: 1, passed: 1 } }), piece('old', 'done', { round: 'c1', ended: ago(900), checks: { run: 3, passed: 3 } }), piece('kid', 'done', { round: 'c2', ended: ago(800), checks: { run: 3, passed: 3 } })];
+    const rounds = [costRound(1, { id: 'c1' }), costRound(2, { id: 'c2' }), costRound(3, { id: 'c3', current: true })], but = (id, m) => work.map(x => (x.id === id ? { ...x, ...m } : x));
+    let n = 0; const rec = (w = work, rs = rounds, more) => ({ ...PROGRESS, rounds: rs, work: w, totals: { work: w.length, rounds: rs.length }, weekly: null, budgets: {}, updated: new Date(Date.now() + ++n * 1000).toISOString(), seq: (PROGRESS.seq || 0) + n * 1000, ...more });
+    const row = id => '#view-work .w[data-id="' + id + '"]';
+    const run = async (q, say) => {
+      const start = async (w = work, rs = rounds) => { serve({ ...DATA, progress: rec(w, rs) }); await q.goto('about:blank'); await q.goto(base + '/?h=' + ++n + '#work'); await q.waitForTimeout(1500); };
+      const read = async (s, y) => { await q.evaluate(([s, y]) => scrollBy({ top: document.querySelector(s).getBoundingClientRect().top - y, behavior: 'instant' }), [s, y]); await q.sleep(260); };
+      // Every frame from the record on: where the thing read stands, how far the page is scrolled, and what the record changed.
+      const film = (s, r, ms = 1300) => q.evaluate(([s, rs, ms]) => new Promise(done => {
+        const F = [], t0 = performance.now(), seen = () => { const e = document.querySelector(s); return e && e.getClientRects().length ? Math.round(e.getBoundingClientRect().top * 100) / 100 : null; }; F.push([0, seen(), Math.round(scrollY)]);
+        rs.forEach((r, i) => setTimeout(() => window.__write('progress', 'now', r), i * 200)); const f = () => { const t = performance.now() - t0; F.push([Math.round(t), seen(), Math.round(scrollY)]); if (t < ms) requestAnimationFrame(f); else done(F); }; requestAnimationFrame(f); }), [s, [].concat(r), ms]);
+      const off = F => (F.some(f => f[1] === null) ? 'gone' : Math.round(Math.max(...F.map(f => Math.abs(f[1] - F[0][1]))) * 100) / 100), still = F => F.length > 8 && off(F) <= .6, sum = F => JSON.stringify([off(F), F[0], F[F.length - 1]]);
+      const has = s => q.evaluate(s => !!document.querySelector(s), s), text = s => q.evaluate(s => (document.querySelector(s) || {}).textContent || '', s);
+      const newer = r => ({ ...r, updated: new Date(Date.now() + ++n * 1000).toISOString(), seq: (PROGRESS.seq || 0) + n * 1000 });      // than the page just opened
+      const holds = async (what, s, y, r, came, first, before) => { await start(...(first || [])); if (before) await before(); await read(s, y); const F = await film(s, [].concat(r).map(newer)), ok = await came(); expect(ok && still(F), at(say + what + ' (' + sum(F) + (ok ? '' : ', and the record did not show') + ')')); return F; };
+      const words = row('r3') + ' .w-note';
+      await holds('a task that arrives above', words, 90, rec([piece('new', 'waiting'), ...work]), () => has(row('new')));
+      await holds('words above that grew longer', words, 90, rec(but('r1', { note: 'A great deal more to say. '.repeat(30) })), async () => (await text(row('r1'))).includes('A great deal more'));
+      await holds('the very words read grew longer, half of them past the top', words, 30, rec(but('r3', { note: work[4].note + ' And more came after it, some lines long.'.repeat(6) })), async () => (await text(words)).includes('And more came'));
+      await holds('a longer summary over the words read, in the same task', words, 80, rec(but('r3', { summary: 'What r3 does, said at far greater length than it was. '.repeat(6) })), async () => (await text(row('r3'))).includes('far greater length'));
+      await holds('a round above that closed as a newer one began', '.rd[data-r="c1"] .rd-b > :nth-child(3)', 160, rec(work, [...rounds.map(r => ({ ...r, current: false })), costRound(4, { id: 'c4', current: true })]), () => q.evaluate(() => !!document.querySelector('.rd[data-r="c4"] > details[open]') && !document.querySelector('.rd[data-r="c3"] > details[open]')), null, async () => { await q.evaluate(() => { document.querySelector('.rd[data-r="c1"] > details').open = true; }); await q.waitForTimeout(300); });
+      await holds('the row of states that appears, and a stuck task in the header', words, 90, rec([...but('a', { status: 'stuck' }), piece('five', 'waiting'), piece('six', 'waiting')]), async () => await has('.only') && await has(row('six')), [work.filter(x => ['r1', 'r2', 'r3'].includes(x.id)).concat(piece('a', 'working'), piece('e', 'working')), []]);
+      await holds('a task above that finished', words, 90, rec(but('r1', { status: 'done', round: 'c3', ended: ago(0) })), async () => !(await has('.group[data-group="working"] ' + row('r1').slice(11))));
+      await holds('a task below that moved up over it', words, 90, rec(but('e', { status: 'waiting' })), () => has('.group[data-group="waiting"] .w[data-id="e"]'));
+      await holds('two records, one while the first still glides', words, 90, [rec(but('e', { status: 'waiting' })), rec([piece('new', 'stuck'), ...but('e', { status: 'waiting' }).map(x => (x.id === 'r1' ? { ...x, status: 'review' } : x))])], async () => await has(row('new')) && await has('.group[data-group="review"] .w[data-id="r1"]'));
+      // Only the row of states or a group's heading stands over the task read: a new one that lands between them moves nothing.
+      for (const [what, s] of [['the row of states', ''], ['its group’s heading', '#view-work .group[data-group="waiting"] > h2']]) {
+        await start(); if (s) await read(s, await q.evaluate(() => { scrollTo(0, 400); return document.querySelector('.nav').getBoundingClientRect().bottom + 4; })); else { await q.evaluate(() => { const e = document.querySelector('.nav'); scrollTo(0, Math.ceil(e.getBoundingClientRect().top - parseFloat(getComputedStyle(e).top))); }); await q.sleep(260); }
+        const F = await film(row('a') + ' .w-title', newer(rec([piece('new', 'waiting'), ...work]))), above = await q.evaluate(([a, b]) => { const e = document.querySelector(a); return !!e && e.getBoundingClientRect().top < document.querySelector(b).getBoundingClientRect().top; }, [row('new'), row('a')]);
+        expect(above && still(F), at(say + 'a task that arrives between ' + what + ' and the task read (' + sum(F) + ')'));
+      }
+      // The one at the top leaves: what follows it stays, and what was above it closes up.
+      await start(); await read(row('r3'), 74); const F1 = await film(row('r4') + ' .w-title', rec(but('r3', { status: 'waiting' })));
+      expect(await has('.group[data-group="waiting"] .w[data-id="r3"]') && still(F1), at(say + 'when the task at the top is the one that moves, the next one stays (' + sum(F1) + ')'));
+      // Details open, the focus in them and words selected.
+      await start(); await q.click(row('r3') + ' > details.more > summary'); await q.waitForTimeout(500); const branch = row('r3') + ' > details.more dl'; const deep = await has(branch) ? branch : row('r3') + ' > details.more > :nth-child(2)';
+      await read(deep, 60); await q.evaluate(s => { const t = document.querySelector(s).firstChild, w = t.nodeType === 3 ? t : document.createTreeWalker(t, NodeFilter.SHOW_TEXT).nextNode(); getSelection().setBaseAndExtent(w, 0, w, 5); }, words);
+      const F2 = await film(deep, rec([piece('new', 'waiting'), ...but('r3', { summary: 'What r3 does, said at far greater length than it was. '.repeat(6) }).map(x => (x.id === 'r1' ? { ...x, status: 'review' } : x))])), kept = await q.evaluate(s => ({ open: document.querySelector(s + ' > details.more').open, on: document.activeElement.closest('.w')?.dataset.id, sel: getSelection().toString(), in: getSelection().anchorNode?.parentElement?.closest('.w')?.dataset.id }), row('r3'));
+      expect(await has(row('new')) && still(F2) && kept.open && kept.on === 'r3' && kept.sel === 'Where' && kept.in === 'r3', at(say + 'with Details open, the focus and a selection, all of it stays (' + sum(F2) + ' ' + JSON.stringify(kept) + ')'));
+      // One state shown alone: a match arrives above and the counts change; then the list gets too short to hold the place without help.
+      await start(); await q.evaluate(() => document.querySelector('[data-act="only"][data-k="working"]').click()); await q.waitForTimeout(300); await read(row('r4') + ' .w-note', 90); const F3 = await film(row('r4') + ' .w-note', rec([piece('new', 'working', { updated: ago(0) }), ...work]));
+      expect(await has(row('new')) && still(F3) && /7/.test(await text('[data-act="only"][data-k="working"] .n')), at(say + 'with one state shown, a match above and its count (' + sum(F3) + ')'));
+      await q.evaluate(() => scrollTo(0, document.documentElement.scrollHeight)); await q.sleep(260); const lead = await q.evaluate(() => { const top = document.querySelector('.nav').getBoundingClientRect().bottom, e = [...document.querySelectorAll('#view-work .w[data-id]')].find(e => e.getBoundingClientRect().top >= top); return e.dataset.id; });
+      const gone = work.filter(x => x.status === 'working' && x.id !== lead).slice(-2).map(x => x.id), F4 = await film(row(lead) + ' .w-title', rec([piece('new', 'working', { updated: ago(0) }), ...work].map(x => (gone.includes(x.id) ? { ...x, status: 'review' } : x))));
+      expect(!(await has(row(gone[0]))) && still(F4), at(say + 'at the very end of the page, tasks that left under it (' + lead + ', ' + gone + ' ' + sum(F4) + ')'));
+      await q.evaluate(() => scrollTo(0, 0)); await q.waitForTimeout(400); const pad = await q.evaluate(() => { const v = document.querySelector('#view-work'); return Math.round(v.getBoundingClientRect().bottom - v.lastElementChild.getBoundingClientRect().bottom); }); expect(pad < 60, at(say + 'the room it was held with goes as the reader scrolls away (' + pad + ')'));
+      // At the very top the page stays at the top, and the new task shows.
+      await start(); const F5 = await film('.head h1', rec([piece('new', 'waiting', { updated: ago(0) }), ...work])); expect(F5.every(f => f[2] === 0) && await has(row('new')), at(say + 'at the very top it stays there (' + sum(F5) + ')'));
+      return { start, read, film, still, sum, has, text, words };
+    };
+    await run(p0, 'nothing read moves: ');
+    const wide = await browser.newContext({ viewport: { width: 1100, height: 700 }, reducedMotion: 'reduce' }), w = await wide.newPage(); w.on('pageerror', e => problems.push(at('page error: ' + e.message)));
+    await run(w, 'with Reduce Motion, on a wide screen: '); await wide.close();
+    // Never under a finger, moving or still: whatever the record changed waits for it to lift, then takes its place with nothing moved.
+    if (!AX) { chromiumOnly.add('a record while a finger is down'); return; }
+    const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), q = await phone.newPage(); q.on('pageerror', e => problems.push(at('page error: ' + e.message)));
+    serve({ ...DATA, progress: rec() }); await q.goto(base + '/?h=' + ++n + '#work'); await q.waitForTimeout(1500);
+    const cdp = await phone.newCDPSession(q), touch = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: y ? [{ x: 180, y }] : [] });
+    await touch('touchStart', 700); for (let y = 690; y >= 100; y -= 15) { await touch('touchMove', y); await q.sleep(16); }
+    const see = () => q.evaluate(() => { const top = document.querySelector('.nav').getBoundingClientRect().bottom, e = window.__top && document.querySelector(window.__top) || [...document.querySelectorAll('#view-work .w .w-title')].find(e => e.getBoundingClientRect().top >= top); window.__top = '#view-work .w[data-id="' + e.closest('.w').dataset.id + '"] .w-title'; return [e.closest('.w').dataset.id, Math.round(e.getBoundingClientRect().top * 10) / 10]; });
+    await q.sleep(400); const a0 = await see(); await q.evaluate(r => window.__write('progress', 'now', r), rec([piece('new', 'waiting'), ...work.map(x => (x.id === 'r1' ? { ...x, note: x.note.repeat(3) } : x))])); await q.sleep(900);
+    const a1 = await see(), early = await q.evaluate(s => !!document.querySelector(s), row('new')); await touch('touchEnd'); await q.sleep(700); const a2 = await see(), then = await q.evaluate(s => !!document.querySelector(s), row('new')); await phone.close();
+    expect(!early && then && a1[1] === a0[1] && Math.abs(a2[1] - a0[1]) <= .6, at('a record waits for the finger to lift, then nothing read has moved (' + JSON.stringify([a0, a1, early, a2, then]) + ')'));
+  });
+  // What the checks did not cover, said where the result is read: quietly, right after it, three at most, the rest one tap
+  // away in Details. Nothing recorded, nothing said.
+  await flow('w-uncovered', 'all', FRESH_SEED, async (p, at, serve) => {
+    const c = cards.find(x => pickable(x) && !x.approval);
+    if (!c) return skipped.add('a card to look at what a task’s checks left out');
+    const piece = (id, status, skippedWords, more) => ({ id, title: 'Piece ' + id, status, updated: new Date().toISOString(), summary: 'What it delivered',
+      checks: { run: 4, passed: 4, what: 'Unit tests', where: 'Node 22', ...(skippedWords ? { skipped: skippedWords } : {}) }, ...more });
+    const work = [piece('few', 'review', 'a real phone, Dark mode'),
+      piece('many', 'review', 'a real phone; the app itself (web, desktop); Dark mode; a slow network; right-to-left text'),
+      piece('none', 'review', ''), piece('stk', 'stuck', 'a real phone'), piece('num', 'review', 'more than 1,000 notes, a real phone, Dark mode'),
+      ...['working', 'waiting', 'stuck'].map(s => piece('at-' + s, s, 'a real phone, Dark mode, a slow network, more than 1,000 notes, right-to-left text'))];
+    const linked = id => ({ ...DATA, cards: DATA.cards.map(x => ({ ...x, work: x.key === c.key ? id : '' })),
+      progress: { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
+    serve(linked('many')); await p.goto(base + '/?unc=1#work'); await p.waitForTimeout(900);
+    const look = () => p.evaluate(() => {
+      const probe = v => { const i = document.createElement('i'); i.style.color = 'var(' + v + ')'; document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; };
+      const txt = n => { if (!n) return ''; const d = n.cloneNode(true); d.querySelectorAll('.vh').forEach(v => v.remove()); return d.textContent.replace(/\s+/g, ' ').trim(); };
+      return { ink: probe('--ink-3'), warn: probe('--warn'), bad: probe('--bad'), rows: Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id]')].map(r => {
+        const own = s => r.querySelector(':is(:scope, :scope > .w-in)' + s), proof = own(' > .w-body > .w-proof'), unc = proof && proof.querySelector('.left-out');
+        const lines = proof ? [...proof.querySelectorAll('.md li, .md > p')].map(txt) : [];
+        return [r.dataset.id, { lines, unc: txt(unc), color: unc ? getComputedStyle(unc).color : '', icon: unc?.querySelector('use')?.getAttribute('href') || '',
+          more: txt(unc?.querySelector('[data-act="more-skipped"]')), details: [...(own(' > details.more')?.querySelectorAll('.ck > li') || [])].map(txt).filter(t => /covered/i.test(t)),
+          covered: /covered/i.test(txt(r)) }]; })) };
+    });
+    const g = await look(), R = g.rows;
+    expect(R.few && R.few.unc === 'Not covered: a real phone, Dark mode' && !R.few.more && R.few.lines[1] === R.few.unc && /^Unit tests/.test(R.few.lines[0]) && R.few.icon === '#i-dashed',
+      at('What was checked says what was not covered right after the result, with the dashed mark (' + JSON.stringify(R.few) + ')'));
+    expect(R.few && R.few.color === g.ink && R.few.color !== g.warn && R.few.color !== g.bad, at('in the quiet colour, never amber or red (' + JSON.stringify([R.few && R.few.color, g.ink]) + ')'));
+    expect(R.many && R.many.unc === 'Not covered: a real phone; the app itself (web, desktop); Dark mode and 2 more' && R.many.more === 'and 2 more',
+      at('a long list says its first three, a bracket kept whole, then how many more (' + JSON.stringify(R.many) + ')'));
+    expect(R.few && !R.few.details.length && R.many && R.many.details.join('|') === 'Not coveredAlso a slow network, right-to-left text',
+      at('Details does not say it twice: nothing for a short list, only the rest of a long one (' + JSON.stringify([R.few && R.few.details, R.many && R.many.details]) + ')'));
+    expect(R.none && !R.none.covered && !R.none.unc, at('nothing recorded as left out, nothing is said, and never that all was covered (' + JSON.stringify(R.none) + ')'));
+    expect(R.stk && R.stk.details.join('|') === 'Not coveredA real phone' && !R.stk.lines.length, at('work with no What was checked row keeps it in Details (' + JSON.stringify(R.stk) + ')'));
+    expect(R.num && R.num.unc === 'Not covered: more than 1,000 notes, a real phone, Dark mode' && !R.num.more && !R.num.details.length,
+      at('a figure’s own comma is not a list’s: it is said as written and counts once (' + JSON.stringify(R.num) + ')'));
+    const more = p.locator('#view-work .w[data-id="many"] [data-act="more-skipped"]');
+    await more.scrollIntoViewIfNeeded();
+    const box = await more.evaluate(b => { const r = b.getBoundingClientRect(), hit = dy => document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2 + dy) === b; return { up: hit(-21), down: hit(21) }; });
+    expect(box.up && box.down, at('and 2 more takes a 44 px tap (' + JSON.stringify(box) + ')'));
+    await layout(p, at, 'work', true);
+    expect(!(await sideways(p)), at('it fits at phone width'));
+    await p.screenshot({ path: join(out, 'w-uncovered.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'w-uncovered-dark.png'), fullPage: true }); await p.emulateMedia({ colorScheme: 'light' });
+    const opened = (id = 'many') => p.evaluate(id => { const r = document.querySelector('#view-work .w[data-id="' + id + '"]'), d = r.querySelector('details.more'), li = d.querySelector('.ck-more'), b = li?.getBoundingClientRect();
+      return { open: d.open, seen: !!b && b.height > 0 && b.top >= 0 && b.bottom <= innerHeight, focus: document.activeElement === li, says: li?.querySelector('.ck-v').textContent || '' }; }, id);
+    await more.tap(); await p.waitForTimeout(700);
+    const o = await opened();
+    expect(o.open && o.seen && o.focus, at('and 2 more opens Details at the rest of the list (' + JSON.stringify(o) + ')'));
+    // In the card's look at its task, beside the checks chip; its "and 2 more" goes to the task's Details.
+    await p.goto(base + '/?unc=2#review'); await p.waitForTimeout(900);
+    await openCard(p, c); await p.tap(`${sel(c)} [data-act="peek"]`); await p.waitForTimeout(400);
+    const pk = await p.locator(`${sel(c)} .peek`).evaluate(n => { const chips = n.querySelector('.w-chips'); const said = chips?.querySelector('.left-out')?.cloneNode(true); said?.querySelectorAll('.vh').forEach(v => v.remove()); return { beside: !!said && !!chips.querySelector('.chip.checks'), words: said ? said.textContent.replace(/\s+/g, ' ').trim() : '' }; });
+    expect(pk.beside && pk.words === 'Not covered: a real phone; the app itself (web, desktop); Dark mode and 2 more', at('the card’s look at its task says it beside the checks chip (' + JSON.stringify(pk) + ')'));
+    await p.screenshot({ path: join(out, 'w-uncovered-peek.png') });
+    await p.tap(`${sel(c)} .peek [data-act="more-skipped"]`); await p.waitForTimeout(900);
+    const o2 = await opened();
+    expect(await p.locator('#view-work').isVisible() && o2.open && o2.seen, at('from the card, and 2 more goes to the task and opens its Details there (' + JSON.stringify(o2) + ')'));
+    // A card mostly asks about a task under way or waiting, which has no What was checked row: there Details holds the whole list.
+    for (const [n, s] of ['working', 'waiting', 'stuck'].entries()) {
+      serve(linked('at-' + s)); await p.goto(base + '/?unc=' + (3 + n) + '#review'); await p.waitForTimeout(900);
+      await openCard(p, c); await p.tap(`${sel(c)} [data-act="peek"]`); await p.waitForTimeout(400);
+      await p.tap(`${sel(c)} .peek [data-act="more-skipped"]`); await p.waitForTimeout(900);
+      const o3 = await opened('at-' + s);
+      expect(o3.open && o3.seen && o3.focus && o3.says === 'A real phone, Dark mode, a slow network, more than 1,000 notes, right-to-left text', at('and so for a task that is ' + s + ', at its whole list (' + JSON.stringify(o3) + ')'));
+    }
+  });
+  // ----- what would help after Decide later: every question a note asks stands above its field, as its label, and stays -----
+  await dbFlow('w-later-note', FRESH_SEED, async ({ open, recs, doc, at, put, exportDb }) => {
+    const c = cards.find(k => k.choices.length === 2 && pickable(k)), other = cards.find(k => k !== c && k.choices.length && pickable(k)), heard = cards.find(k => k.mode === 'none' && k.id === 'heard') || noneCard;
+    if (!c || !other) return skipped.add('two cards with choices for the question on a note');
+    const LATER = 'What would help you decide? (optional)', NONE = 'What would work better? (optional)';
+    // The note as it shows: the words of its label, the field's own grey text, its name for a screen reader, and where
+    // the field stands under its label.
+    const note = (P, k) => P.evaluate(s => { const box = document.querySelector(s), l = box.querySelector('.note-l'), ta = box.querySelector('textarea'), f = box.querySelector('.field'), shown = l.cloneNode(true); shown.querySelectorAll('.vh').forEach(x => x.remove());
+      const desc = (ta.getAttribute('aria-describedby') || '').split(' ').map(i => document.getElementById(i)?.textContent || '').join(' ').trim(), lr = l.getBoundingClientRect(), fr = f.getBoundingClientRect();
+      return { shown: shown.textContent, name: ta.labels[0]?.textContent || '', ph: ta.placeholder, desc, lines: Math.round(lr.height / parseFloat(getComputedStyle(l).lineHeight)), gap: Math.round(fr.top - lr.top), h: Math.round(fr.height), cut: l.scrollWidth > l.clientWidth }; }, noteBox(k));
+    const P = await open(); await openCard(P, c);
+    const before = await note(P, c);
+    expect(before.shown === 'Your note' && before.ph === 'Add a note', at('a note that asks nothing keeps its label and grey text (' + JSON.stringify(before) + ')'));
+    await P.click(`${sel(c)} [data-act="verdict"][data-v="later"]`); await P.waitForTimeout(400);
+    const a = await note(P, c);
+    expect(a.shown === LATER && a.ph === '' && a.name.startsWith(LATER) && a.name.includes('your note on “' + c.title + '”') && !a.desc.includes('decide') && a.lines === 1 && !a.cut, at('after Decide later the note asks what would help, above the field, as its label (' + JSON.stringify(a) + ')'));
+    expect(a.gap === before.gap && a.h === before.h, at('the question takes the room the label had, so nothing hops (' + JSON.stringify([before.gap, before.h, a.gap, a.h]) + ')'));
+    expect(!(await P.evaluate(s => document.activeElement === document.querySelector(s), noteTa(c))), at('Decide later asks nothing of the keyboard: focus stays'));
+    await P.screenshot({ path: join(out, 'w-later-note.png') });
+    await P.fill(noteTa(c), 'What would the wait cost the testers?'); await P.waitForTimeout(1500);
+    const b = await note(P, c), d1 = doc('answers', c.key);
+    expect(b.shown === LATER && d1 && d1.verdict === 'later' && d1.note === 'What would the wait cost the testers?', at('the question stays while they type, and the words save with Decide later (' + JSON.stringify([b.shown, d1 && d1.note]) + ')'));
+    await P.reload(); await P.waitForTimeout(1800); await openCard(P, c);
+    const r = await note(P, c);
+    expect(r.shown === LATER && r.ph === '', at('after a reload the question is there, the field’s grey text still empty (' + JSON.stringify(r) + ')'));
+    // Empty is fine: nothing is required. None of these keeps its own question while words are typed; a card with nothing
+    // to pick asks its own once its note is opened.
+    await openCard(P, other); await P.click(`${sel(other)} [data-act="verdict"][data-v="none"]`); await P.waitForTimeout(300);
+    const n0 = await note(P, other); await P.fill(noteTa(other), 'A third spacing'); await P.waitForTimeout(400); const n1 = await note(P, other);
+    expect(n0.shown === NONE && n1.shown === NONE && n0.ph === '' && n0.name.startsWith(NONE), at('None of these asks what would work better, above the field, also once typed (' + JSON.stringify([n0.shown, n1.shown]) + ')'));
+    if (heard) { await openCard(P, heard); const h = await note(P, heard); expect(h.shown === 'Anything to change?' && h.ph === '', at('a card with nothing to pick asks its question above its note (' + JSON.stringify(h) + ')')); }
+    // At the narrowest width the question is whole, and the page doesn't scroll sideways.
+    await openCard(P, c); await P.setViewportSize({ width: 320, height: 640 }); await P.waitForTimeout(200);
+    const w = await note(P, c); expect(!w.cut && !(await sideways(P)), at('the question is whole at 320 px (' + JSON.stringify(w) + ')')); await P.setViewportSize({ width: 390, height: 844 }); await P.waitForTimeout(200);
+    // Sent, it is Decide later with their words beside it, and the decision stays open.
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);
+    const m = (await log(P)).sent[0] || '', lines = blocksOf(m)[c.id] || [];
+    expect(lines.includes('Decide later') && lines.includes('Also: “What would the wait cost the testers?”'), at('the question goes with Decide later (' + JSON.stringify(lines) + ')'));
+    const e = entOf(recs()[0] && recs()[0].rec, c.id);
+    expect(!!e && e.kind === 'later', at('the send keeps it as left for later, not as an answer (' + JSON.stringify(e && e.kind) + ')'));
+    // Claude answers the question: the words reach the card, which stays left for later and open.
+    const REPLY = 'The wait costs them one more week without it.', d = scratchCopy();
+    try {
+      let x = py('build', d); if (x.ok) x = py('answered', d, '--db', exportDb(d), '--no-cost');
+      const sid = subOf(m);
+      writeFileSync(join(d, 'replies.json'), JSON.stringify({ [c.id]: REPLY }));
+      if (x.ok) x = py('answered', d, '--db', exportDb(d), '--send', sid, '--status', 'replied', '--replies', join(d, 'replies.json'), '--no-cost');
+      const s = x.ok ? py('sync', d) : x;
+      if (!s.ok) problems.push(at('supersteward.py answered or sync failed: ' + tailOf(s)));
+      else {
+        put('progress', 'now', progNow(d)); await P.waitForTimeout(1500);
+        const shows = () => P.evaluate(q => { const el = document.querySelector(q), r = el.querySelector('.fold-r'), b = el.querySelector('.said-back');
+          return { folded: el.hasAttribute('data-folded'), row: r && r.getClientRects().length ? r.textContent : '', back: b && !b.hidden ? b.textContent : '', word: el.querySelector('.st-word').textContent, state: el.dataset.state }; }, sel(c));
+        const f = await shows(); await openCard(P, c); const o = await shows();
+        expect((f.folded ? f.row : f.back).includes(REPLY) && o.back.includes(REPLY) && o.back.includes('Claude replied'), at('Claude’s answer to the question shows on the card (' + JSON.stringify([f, o]) + ')'));
+        expect(o.state === 'later' || o.state === 'sent', at('and the card is not settled by it (' + JSON.stringify(o.state) + ')'));
+        expect(!/replied/i.test(o.word), at('it reads as sent, not as settled (' + JSON.stringify(o.word) + ')'));
+        await P.screenshot({ path: join(out, 'w-later-note-reply.png') });
+      }
+    } finally { rmSync(d, { recursive: true, force: true }); }
+    // Taken back, the note is a note again.
+    await openCard(P, c); await P.click(`${sel(c)} [data-act="verdict"][data-v="later"]`); await P.waitForTimeout(400);
+    const u = await note(P, c); expect(u.shown === 'Your note' && u.ph === 'Add a note', at('taken back, the note asks nothing again (' + JSON.stringify(u) + ')'));
+  });
   // Another host (references/hosts.md): the page runs on any host that gives it the adapter, finds that adapter before
   // the claude.ai runtime, and writes nothing of Claude's: Send, the receipts and every line it writes name the agent
   // the host says. Claude's own words in the round are renamed first, so what still says Claude is the page's. An
@@ -5286,7 +5952,7 @@ async function check() {
     // escapes it uncaught, the saved answers still load, and a live line that throws says live updates stopped and
     // offers Reconnect.
     for (const k of ['watchProgress', 'leases', 'seenMarks', 'line.connect', 'can']) {
-      const T = await open('hostthrow=' + k); await T.waitForTimeout(2500);
+      const T = await open('hostthrow=' + k); await T.waitForTimeout(k === 'watchProgress' ? 5500 : 2500);      // a live line says it stopped once that lasts
       const got = await T.evaluate(() => ({ calls: { ...(window.__hostCalls || {}) }, escaped: window.__escaped.slice(0, 3), bar: (document.querySelector('#sendbar') || {}).textContent || '',
         upd: [...document.querySelectorAll('.upd:not([hidden])')].map(x => x.textContent).join(' | '), relive: !!document.querySelector('.upd:not([hidden]) [data-act="relive"]') }));
       const live = k !== 'watchProgress' || (/Live updates stopped/.test(got.upd) && got.relive);
@@ -5310,6 +5976,335 @@ async function check() {
         at('an adapter whose calls return plain values saves, replaces its edit records, sends and loads again (' + JSON.stringify({ st, removed, bar, note: dd && dd.note, fw3 }) + ')'));
     }
   }, strip(DATA), { stub: { host: { name: 'Codex', agent: 'Codex', channel: 'the Codex thread' } } });
+  // Why a check failed, in the reviewer's words: under the red chip, or in What was checked where the row has one; once in
+  // each place. A failed run without the line looks as before.
+  await flow('w-why-failed', 'all', FRESH_SEED, async (p, at, serve) => {
+    const c = cards.find(x => pickable(x) && !x.approval);
+    if (!c) return skipped.add('a card to look at what failed');
+    const WHY = 'search loses its place when you go back', SAID = 'What failed: ' + WHY + '.';
+    const piece = (id, status, passed, why, more) => ({ id, title: 'Piece ' + id, status, updated: new Date().toISOString(), summary: 'What it delivered',
+      checks: { run: 12, passed, what: 'Unit tests', where: 'Node 22', skipped: 'a real phone', ...(why ? { why } : {}) }, ...more });
+    const work = [piece('rev', 'review', 11, WHY), piece('stk', 'stuck', 9, WHY + '.'), piece('bare', 'stuck', 9, ''), piece('ok', 'working', 12, 'not so: nothing failed'),
+      piece('end', 'done', 11, WHY, { ended: new Date().toISOString() }), piece('gone', 'dropped', 11, WHY, { ended: new Date().toISOString(), reason: 'Not needed' })];
+    const data = { ...DATA, cards: DATA.cards.map(x => ({ ...x, work: x.key === c.key ? 'stk' : '' })),
+      progress: { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } };
+    serve(data); await p.goto(base + '/?why=1#work'); await p.waitForTimeout(900);
+    const look = () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id]')].map(r => {
+      const txt = n => { if (!n) return ''; const d = n.cloneNode(true); d.querySelectorAll('.vh').forEach(v => v.remove()); return d.textContent.replace(/\s+/g, ' ').trim(); };
+      const own = s => r.querySelector(':is(:scope, :scope > .w-in, :scope > .w-fold .w-fold-x)' + s), proof = own(' > .w-body > .w-proof');
+      const under = own(' > .w-chips > .w-why') || r.querySelector(':scope > .w-fold .w-fold-x > .w-why'), chip = under?.parentElement.querySelector(':scope > .chip.checks'), all = txt(r);
+      const gap = under && chip ? under.getBoundingClientRect().top - chip.getBoundingClientRect().bottom : -9;
+      return [r.dataset.id, { under: txt(under), below: gap >= -1, next: gap >= -1 && gap < 12,
+        proof: proof ? [...proof.querySelectorAll('.md li, .md > p')].map(txt) : [], times: all.split('What failed').length - 1,
+        tone: under ? getComputedStyle(under).color : '', ink: (() => { const i = document.createElement('i'); i.style.color = 'var(--ink-2)'; document.body.append(i); const v = getComputedStyle(i).color; i.remove(); return v; })() }]; })));
+    const g = await look();
+    expect(g.stk && g.stk.under === SAID && g.stk.below && g.stk.next && g.stk.times === 1 && g.stk.tone === g.stk.ink, at('a failed run says what failed, plainly, under its red chip (' + JSON.stringify(g.stk) + ')'));
+    expect(g.rev && g.rev.proof[1] === SAID && /^Unit tests/.test(g.rev.proof[0]) && g.rev.times === 1, at('with a What was checked row, it says it there, right after the result, and once (' + JSON.stringify(g.rev) + ')'));
+    expect(g.bare && !g.bare.times && g.ok && !g.ok.times, at('a failed run without the line, or a line on a run where nothing failed, shows nothing more (' + JSON.stringify([g.bare, g.ok]) + ')'));
+    expect(g.end && g.end.under === SAID && g.end.below && g.end.times === 1, at('a finished task says it on its one row, under the chip (' + JSON.stringify(g.end) + ')'));
+    await layout(p, at, 'work', true);
+    expect(!(await sideways(p)), at('it fits at phone width'));
+    await p.screenshot({ path: join(out, 'w-why-failed.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'w-why-failed-dark.png'), fullPage: true }); await p.emulateMedia({ colorScheme: 'light' });
+    await p.click('#view-work .w[data-id="end"] .w-fold'); await p.waitForTimeout(500);
+    const o = await look();
+    expect(o.end && o.end.proof[1] === SAID && !o.end.under && o.end.times === 1, at('opened, What was checked says it and the row’s heading hands it over, never twice (' + JSON.stringify(o.end) + ')'));
+    await p.click('#view-work .w[data-id="gone"] .w-fold'); await p.waitForTimeout(500);
+    const d = (await look()).gone;
+    expect(d && d.under === SAID && d.times === 1 && !d.proof.length, at('a dropped task, opened, still says it under its chip, as no What was checked row does (' + JSON.stringify(d) + ')'));
+    await p.goto(base + '/?why=2#review'); await p.waitForTimeout(900);
+    await openCard(p, c); await p.tap(`${sel(c)} [data-act="peek"]`); await p.waitForTimeout(400);
+    const pk = await p.locator(`${sel(c)} .peek`).evaluate(n => { const why = n.querySelector('.w-why'), chip = n.querySelector('.chip.checks'), top = e => e.getBoundingClientRect(); return { said: why?.textContent || '', under: !!why && !!chip && top(why).top >= top(chip).bottom - 1 && top(why).top - top(chip).bottom < 12 }; });
+    expect(pk.said === SAID && pk.under, at('the card’s look at its task says it right under the chip (' + JSON.stringify(pk) + ')'));
+    // The hand-off text carries it beside the counts.
+    await p.evaluate(() => { window.__copied = ''; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__copied = t; } } }); });
+    await p.click('#view-review [data-act="copy-handoff"]'); await p.waitForTimeout(300);
+    const copied = await p.evaluate(() => window.__copied);
+    expect(copied.includes('what failed: ' + WHY), at('the hand-off text says what failed (' + JSON.stringify((copied.match(/Checks:[^\n]*/) || [''])[0]) + ')'));
+  });
+  // ----- no internet: the bar says where the answers are before a tap, Send is held, nothing is lost or sent by itself -----
+  await dbFlow('w-offline', FRESH_SEED, async ({ open, db, doc, at }) => {
+    const c1 = cards.find(k => k.choices.length === 2 && pickable(k)), c2 = cards.find(k => k !== c1 && k.mode === 'one' && k.choices.length >= 2 && !k.approval), mc = cards.find(k => pickable(k) && !k.choices.length && k.options.filter(o => o.type === 'image').length >= 2);
+    if (!c1 || !c2 || !mc) return skipped.add('two cards with choices and a card of stills for no internet');
+    const OFF = 'No internet. Your answers are kept on this device.', MARKS = 'No internet. Your answers are kept on this device, but your marks aren’t: keep this page open.';
+    const state = P => P.evaluate(() => { let kept = ''; try { kept = Object.keys(localStorage).filter(k => k.startsWith('supersteward.pending.')).map(k => localStorage.getItem(k)).join(''); } catch (e) {}
+      return { msg: document.querySelector('#barmsg').textContent, off: document.querySelector('#send').getAttribute('aria-disabled') === 'true', why: document.querySelector('#sendwhy').textContent, say: document.querySelector('#barsay').textContent, acts: document.querySelectorAll('#baracts button').length,
+        states: [...document.querySelectorAll('.note .state, .card-st')].map(x => x.textContent.trim()).filter(x => x && x !== 'Saved'), kept }; });
+    const offline = async (P, on) => { await P.context().setOffline(on); await P.waitForTimeout(500); };
+    const comes = (P, start, ms = 20000) => P.waitForFunction(s => document.querySelector('#barmsg').textContent.startsWith(s), start, { timeout: ms }).then(() => true, () => false);
+    const posts = () => db().posts.length;
+    // Each part has a device of its own on an empty db: what another part answered or sent never stands in it.
+    const anew = async last => { await last.context().close(); db().colls.get('answers')?.clear(); db().posts.length = 0; db().ver++; };
+    const pick = async (P, c, i = 0) => { await openCard(P, c); await pickIn(P, c, optsOf(c)[i]); await P.waitForTimeout(1500); };
+    // The picture marked further down is looked at first: one never loaded can't be marked once there is no internet.
+    const P = await open(); await openCard(P, mc);
+    const shot = `${tileSel(mc, mc.options.find(o => o.type === 'image'))} .media img`; await P.locator(shot).scrollIntoViewIfNeeded();
+    await P.waitForFunction(s => { const i = document.querySelector(s); return i.complete && i.naturalWidth > 0; }, shot, { timeout: 8000 });
+    await pick(P, c1);
+    expect((await state(P)).msg === '1 answer ready.', at('online, the bar says what is ready'));
+    await offline(P, true);
+    const a = await state(P);
+    expect(a.msg === OFF && a.off && a.why === OFF && a.say === OFF && !a.acts, at('with no internet the bar says where the answers are before a tap, Send is held and says why (' + JSON.stringify([a.msg, a.off, a.why, a.say, a.acts]) + ')'));
+    expect(a.kept.includes(c1.key), at('the answers are written to this device before it says they are kept'));
+    await P.screenshot({ path: join(out, 'w-offline.png') });
+    await P.emulateMedia({ colorScheme: 'dark' }); await P.waitForTimeout(200); await P.screenshot({ path: join(out, 'w-offline-dark.png') }); await P.emulateMedia({ colorScheme: 'light' });
+    await P.waitForTimeout(700); const row0 = await P.evaluate(s => document.querySelector(s + ' .fold')?.textContent.replace(/\s+/g, ' ') || '', sel(c1));
+    expect(!/Saving|Not saved/.test(row0), at('nor does the card itself say it is saving or not saved (' + JSON.stringify(row0) + ')'));
+    await P.click('#send', { force: true }); await P.keyboard.press('Meta+Enter'); await P.keyboard.press('Control+Enter'); await P.waitForTimeout(800);
+    expect(!posts() && (await state(P)).msg === OFF, at('held Send posts nothing, by tap or keys'));
+    await pick(P, c2, 1);
+    const b = await state(P);
+    expect(b.msg === OFF && !b.states.length && b.kept.includes(c2.key), at('a pick made with no internet is kept on this device, and nothing else says it didn’t save (' + JSON.stringify([b.msg, b.states]) + ')'));
+    const row1 = await P.evaluate(s => document.querySelector(s + ' .fold')?.textContent.replace(/\s+/g, ' ') || '', sel(c2)); expect(/On this device/.test(row1) && !/Saving|Not saved/.test(row1), at('its card’s row says where it is, as the bar does (' + JSON.stringify(row1) + ')'));
+    // Marks are never kept: the line says so.
+    const mo = mc.options.find(o => o.type === 'image'); await openCard(P, mc); await P.click(`${tileSel(mc, mo)} [data-act="open"]`);
+    await P.waitForFunction(() => { const i = document.querySelector('#viewer .frame img'); return !!i && i.complete && i.naturalWidth > 0; }, null, { timeout: 5000 }).catch(() => {});
+    await P.waitForTimeout(400); await P.click('#lb-mark'); await P.waitForTimeout(150);
+    const r = await P.evaluate(() => { const q = document.querySelector('#viewer .frame img').getBoundingClientRect(); return { x: q.left, y: q.top, w: q.width, h: q.height }; });
+    await P.mouse.move(r.x + r.w * 0.3, r.y + r.h * 0.3); await P.mouse.down(); for (let k = 1; k <= 6; k++) await P.mouse.move(r.x + r.w * (0.3 + k * 0.05), r.y + r.h * (0.3 + k * 0.03)); await P.mouse.up(); await P.waitForTimeout(150);
+    await P.click('#lb-close'); await P.waitForTimeout(300);
+    const m = await state(P);
+    expect(m.msg === MARKS && m.off, at('with marks drawn the line says they are not kept (' + JSON.stringify(m.msg) + ')'));
+    await P.setViewportSize({ width: 320, height: 640 }); await P.waitForTimeout(250);
+    expect(!(await sideways(P)) && await P.evaluate(() => { const x = document.querySelector('#barmsg'); return x.scrollWidth <= x.clientWidth + 1; }), at('the line is whole at 320 px'));
+    await P.screenshot({ path: join(out, 'w-offline-320.png') }); await P.setViewportSize({ width: 390, height: 844 }); await P.waitForTimeout(250);
+    // The browser says there is a network again, but the page's store doesn't answer: it isn't back yet.
+    await P.evaluate(() => { window.__failQuery = true; }); await offline(P, false); await P.waitForTimeout(900);
+    const n = await state(P);
+    expect(n.msg === MARKS && n.off && !doc('answers', c2.key), at('a browser that says online proves nothing: until the store answers, it isn’t back and Send stays held (' + JSON.stringify(n.msg) + ')'));
+    await P.evaluate(() => { window.__failQuery = false; });
+    const back = await comes(P, 'Back online');
+    const d = await state(P);
+    expect(back && d.msg === 'Back online. Ready to send.' && !d.off && d.say === d.msg, at('once the store answers it says it is back and ready, and Send works (' + JSON.stringify([d.msg, d.off, d.say]) + ')'));
+    expect(!!doc('answers', c2.key) && !posts(), at('what waited is saved, and nothing is sent by itself (' + JSON.stringify([!!doc('answers', c2.key), posts()]) + ')'));
+    await P.waitForTimeout(400); await P.screenshot({ path: join(out, 'w-offline-back.png') });   // once Send has taken its colour
+    await P.waitForTimeout(6000);
+    const e = await state(P);
+    expect(e.msg === '2 answers ready.' && !e.off && !posts(), at('a few seconds later the line is the usual one again, and still nothing was sent (' + JSON.stringify(e.msg) + ')'));
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);
+    expect(posts() === 1, at('then Send sends, once (' + posts() + ')'));
+    // A change that didn't save, or a send that didn't go: offline, only one message.
+    await anew(P); const Q = await open(); await Q.evaluate(() => { window.__failWrites = true; }); await pick(Q, c1, 1); await Q.waitForTimeout(800);
+    const f0 = await state(Q); await offline(Q, true); const f = await state(Q);
+    expect(/hasn’t saved/.test(f0.msg) && f0.acts === 2 && f0.states.length && f.msg === OFF && !f.acts && !f.states.length, at('a change that didn’t save gives way to the one line about the internet (' + JSON.stringify([f0.msg, f.msg, f.acts, f.states]) + ')'));
+    await Q.evaluate(() => { window.__failWrites = false; }); await offline(Q, false);
+    expect(await comes(Q, 'Back online') && !(await state(Q)).states.length, at('back online, it saves and says so once'));
+    await anew(Q); const S = await open(); await S.evaluate(() => { window.__failSend = true; }); await pick(S, c1, 0); await S.locator(SEND).click({ timeout: 3000 }); await S.waitForTimeout(1500);
+    const g0 = await state(S); await offline(S, true); const g = await state(S);
+    expect(/didn’t send/.test(g0.msg) && g.msg === OFF, at('so does a send that didn’t go (' + JSON.stringify([g0.msg, g.msg]) + ')'));
+    // A device that keeps nothing: it never says kept, and says nothing is lost only while nothing waits.
+    await anew(S); const B = await open('bare=1'); await pick(B, c1, 0); await offline(B, true);
+    const h = await state(B);
+    expect(h.msg === 'No internet. Send waits until you’re back online.' && h.off, at('with no device storage and everything saved, it claims nothing is kept (' + JSON.stringify(h.msg) + ')'));
+    await pick(B, c2, 0); const i = await state(B);
+    expect(i.msg === 'No internet. Keep this page open: your answers aren’t saved yet.' && i.off, at('with no device storage and an answer waiting, it says to keep the page open (' + JSON.stringify(i.msg) + ')'));
+    // Kept means kept: an answer made with no internet, whose save is then refused, comes back after a reload.
+    await anew(B); const K = await open(); await offline(K, true); await pick(K, c2, 1);
+    await K.evaluate(() => { window.__failWrites = true; }); await offline(K, false); await comes(K, 'One change');
+    const before = doc('answers', c2.key);
+    await K.reload(); await K.waitForTimeout(2500);
+    expect(!before && !!doc('answers', c2.key) && doc('answers', c2.key).picks.join() === optsOf(c2)[1].id, at('an answer kept on this device comes back after a reload and saves (' + JSON.stringify([!!before, doc('answers', c2.key) && doc('answers', c2.key).picks]) + ')'));
+    // Opened while the browser already says there's no network.
+    await anew(K); const O = await open('', null, {}, p => p.addInitScript(() => { window.__on = false; Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => window.__on }); }));
+    const j = await state(O);
+    expect(j.msg === 'No internet. Send waits until you’re back online.' && j.off, at('opened with no network and nothing answered, it says so and claims nothing is kept (' + JSON.stringify(j.msg) + ')'));
+    await O.evaluate(() => { window.__on = true; dispatchEvent(new Event('online')); });
+    expect(await comes(O, 'Back online') && (await state(O)).msg === 'Back online.', at('back with nothing to send, it says only that it is back'));
+    // Opened with no network on a store that holds answers this page hasn't read: it can't say they are on this device.
+    const UNREAD = 'No internet. Your saved answers haven’t loaded yet.';
+    await anew(O); const A1 = await open(); await pick(A1, c1, 0); await A1.context().close();
+    const U = await open('', null, {}, p => p.addInitScript(() => { window.__failQuery = true; Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false }); }));
+    await U.waitForTimeout(9000);
+    const u0 = await state(U);
+    expect(u0.msg === UNREAD && u0.off && !u0.kept, at('before the saved answers have loaded, it says that and never that they are kept (' + JSON.stringify([u0.msg, u0.kept]) + ')'));
+    await pick(U, c2, 1); const u1 = await state(U);
+    await U.screenshot({ path: join(out, 'w-offline-unread.png') });
+    expect(u1.msg === UNREAD + ' New answers are kept on this device.' && u1.kept.includes(c2.key), at('a new answer is said to be kept only once it is written (' + JSON.stringify(u1.msg) + ')'));
+    // Send, tapped as soon as the bar says it is back, is confirmed at once.
+    await anew(U); const T = await open(); await pick(T, c1, 0); await offline(T, true); await offline(T, false);
+    expect(await comes(T, 'Back online'), at('back online before the tap'));
+    await T.locator(SEND).click({ timeout: 3000 });
+    const seen = []; for (let k = 0; k < 25; k++) { seen.push((await state(T)).msg); await T.waitForTimeout(100); }
+    expect(posts() === 1 && !seen.some(s => s.startsWith('Back online')) && seen.some(s => s.startsWith('Sent to Claude')), at('a send tapped right after coming back says it went, not Back online (' + JSON.stringify([...new Set(seen)]) + ')'));
+    // A warning that has taken its place never fades with it.
+    await anew(T); const W = await open(); await W.evaluate(() => { window.__failWrites = true; }); await pick(W, c1, 1); await offline(W, true);
+    await W.evaluate(() => { window.__faded = []; new MutationObserver(() => { const b = document.querySelector('.sendbar'); if (b.hasAttribute('data-fade')) window.__faded.push(document.querySelector('#barmsg').textContent); }).observe(document.querySelector('.sendbar'), { attributes: true, attributeFilter: ['data-fade'] }); });
+    await offline(W, false); await comes(W, 'One change'); await W.waitForTimeout(6000);
+    const w = await W.evaluate(() => ({ faded: window.__faded, msg: document.querySelector('#barmsg').textContent }));
+    expect(/hasn’t saved/.test(w.msg) && !w.faded.length, at('back online with a change that still won’t save, its warning holds steady (' + JSON.stringify(w) + ')'));
+  });
+  // ----- marks are never saved, so leaving the page with some not sent yet is asked about, by the browser and by Reload -----
+  await dbFlow('w-draw-leave', FRESH_SEED, async ({ open, serve, put, at }) => {
+    const mc = cards.find(c => pickable(c) && !c.choices.length && c.options.filter(o => o.type === 'image' && o.label).length >= 2);
+    if (!mc) return skipped.add('a card of two stills to draw on and leave');
+    const [o1, o2] = mc.options.filter(o => o.type === 'image' && o.label), KEPT = 'kept only until you reload or send';
+    const P = await open(); let asked = [], loads = 0;
+    P.on('load', () => { loads++; }); P.on('dialog', d => { asked.push(d.type()); d.dismiss().catch(() => {}); });
+    // Leaves by itself, as a reload, a link out or the tab's close does: what was asked, and whether the page went.
+    const leave = async (go = () => { location.reload(); }) => { const l = loads; asked = []; await P.evaluate(go).catch(() => {}); await P.waitForTimeout(1300); return asked.join() + '|' + (loads > l ? 'went' : 'stayed'); };
+    const view = async o => { await openCard(P, mc); await P.click(`${tileSel(mc, o)} [data-act="open"]`); await P.waitForFunction(() => { const i = document.querySelector('#viewer .frame img'); return !!i && i.complete && i.naturalWidth > 0; }, null, { timeout: 5000 }).catch(() => {}); await P.waitForTimeout(350); };
+    const box = () => P.evaluate(() => { const q = document.querySelector('#viewer .frame img').getBoundingClientRect(); return { x: q.left, y: q.top, w: q.width, h: q.height }; }), tall = () => P.evaluate(() => document.querySelector('#viewer .lb-hint').offsetHeight);
+    const line = async (y, x = 0.25) => { const r = await box(); await P.mouse.move(r.x + r.w * x, r.y + r.h * y); await P.mouse.down(); await P.mouse.move(r.x + r.w * (x + 0.3), r.y + r.h * (y + 0.1), { steps: 6 }); await P.mouse.up(); await P.waitForTimeout(200); };
+    const draw = async (o, n) => { await view(o); await P.click('#lb-mark'); for (let i = 0; i < n; i++) await line(0.3 + 0.2 * i); await P.click('#lb-close'); await P.waitForTimeout(300); };
+    const hint = () => P.evaluate(() => document.querySelector('#viewer .lb-hint').textContent), strokes = () => P.locator('#viewer svg.marks [data-stroke]').count();
+    await view(o1); await P.click('#lb-mark'); await P.waitForTimeout(150); const h0 = await hint(); await P.click('#lb-mark'); await P.click('#lb-close'); await P.waitForTimeout(300);
+    const l0 = await leave();
+    expect(l0 === '|went' && !h0.includes(KEPT), at('with nothing drawn, leaving is never asked about, and nothing is said of it (' + JSON.stringify([l0, h0]) + ')'));
+    // The first mark: Mark up says how long it is kept, and it is heard once; the words take the room the others had.
+    for (const width of [320, 390]) {
+      await P.setViewportSize({ width, height: 844 }); await view(o1); await P.click('#lb-mark'); await P.waitForTimeout(200);
+      const b0 = await tall(); await line(0.3); const b1 = await tall(), h1 = await hint(), said = await P.locator('#say').textContent(); await line(0.6); const said2 = await P.locator('#say').textContent();
+      expect(h1.includes(KEPT) && said.includes(KEPT) && !said2.includes(KEPT) && b0 === b1, at('once a mark is drawn Mark up says it is kept only until a reload or Send, heard once, and the words take no more room at ' + width + ' px (' + JSON.stringify([h1, said, said2, b0, b1]) + ')'));
+      if (width === 390) await P.screenshot({ path: join(out, 'w-draw-leave-hint.png') });
+      await P.click('#lb-mark'); await P.waitForTimeout(100); const h2 = await hint(); await P.click('#lb-unmark'); await P.click('#lb-unmark'); await P.waitForTimeout(100); const h3 = await hint();
+      expect(h2.includes(KEPT) && !h3.includes(KEPT), at('with Mark up off it still says so on that picture, and no longer once the marks are taken off (' + JSON.stringify([h2, h3]) + ')'));
+      await P.click('#lb-close'); await P.waitForTimeout(300);
+    }
+    const l1 = await leave(); expect(l1 === '|went', at('with every mark taken off again, leaving isn’t asked about (' + l1 + ')'));
+    // Inside the page nothing asks: Back out of full screen, the tabs, a jump to a card.
+    asked = []; await view(o1); await P.click('#lb-mark'); await line(0.3); await line(0.5); await P.goBack(); await P.waitForTimeout(400); await P.click('.tabs a[href="#work"]'); await P.waitForTimeout(300); await P.goBack(); await P.waitForTimeout(400); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(300); await P.click('.tabs a[href="#review"]'); await P.waitForTimeout(300);
+    expect(!asked.length, at('Back out of full screen and the tabs never ask (' + asked.join() + ')'));
+    const l2 = await leave(), l3 = await leave(() => { location.href = '/somewhere-else'; }); await view(o1); const n = await strokes(); await P.click('#lb-close'); await P.waitForTimeout(300);
+    asked = []; await P.close({ runBeforeUnload: true }); await new Promise(r => setTimeout(r, 600)); const l4 = asked.join() + '|' + (P.isClosed() ? 'went' : 'stayed');
+    expect([l2, l3, l4].every(l => l === 'beforeunload|stayed') && n === 2, at('with two marks not sent, a reload, a link out and closing the tab each ask first, and staying keeps the marks (' + JSON.stringify([l2, l3, l4, n]) + ')'));
+    if (P.isClosed()) return;
+    // What goes says it once. Sent, but not known to have arrived: still asked. Known to be there: not any more.
+    await openCard(P, mc); await pickIn(P, mc, o1); await P.waitForTimeout(1300); await P.click('#what'); await P.waitForTimeout(200);
+    const goes = await P.locator('#whatgoes').innerText(), room = await P.locator('#whatgoes > p').first().evaluate(e => { const g = document.createRange(); g.selectNodeContents(e); return g.getClientRects().length; }); await P.screenshot({ path: join(out, 'w-draw-leave-what.png') }); await P.keyboard.press('Escape');
+    expect(goes.split(KEPT).length === 2 && room === 1, at('What goes, where the marks are counted, says it once, on a line of its own (' + JSON.stringify([goes, room]) + ')'));
+    await P.evaluate(() => { window.__lostSend = true; }); await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(2500); const b0 = await barText(P), l5 = await leave();
+    await P.evaluate(() => { window.__lostSend = false; }); await P.click('#baracts [data-act="bar-there"]'); await P.waitForTimeout(1800); const b1 = await barText(P), l6 = await leave();
+    expect(/Couldn’t confirm/.test(b0) && l5 === 'beforeunload|stayed' && /^Sent to/.test(b1) && l6 === '|went', at('a send not known to have arrived still asks, and one that has doesn’t (' + JSON.stringify([b0, l5, b1, l6]) + ')'));
+    // The page's own Reload asks in the page, in the bar's own words, and never through the browser.
+    const NEWER = 'Claude has started a newer round. Reload the page to see it.', newer = n => put('progress', 'now', { ...PROGRESS, round: 'r-next', order: [DATA.round.id, 'r-next'], rounds: [], work: [], updated: new Date(Date.now() + n).toISOString(), seq: (PROGRESS.seq || 0) + n });
+    const STUCK = ' They can’t be sent from this page now, so take a screenshot first if you need them.';
+    await draw(o1, 2);
+    // This round changed, or a newer one started: Send is held, so nothing says the marks can still be sent, full screen too
+    // while the word comes in; and it is taken back when the round is as it was.
+    const other = cards.find(c => c !== mc), sigsNow = (n, odd) => put('progress', 'now', { ...PROGRESS, updated: new Date(Date.now() + n).toISOString(), seq: (PROGRESS.seq || 0) + n, published: true, sigs: Object.fromEntries(cards.map(c => [c.id, (c.sig || '') + (odd && c === other ? '-changed' : '')])) });
+    await view(o1); await P.click('#lb-mark'); const s0 = await hint(); sigsNow(2000, true); await P.waitForTimeout(900); const s1 = await hint(); await P.click('#lb-mark'); const s2 = await hint(); await P.click('#lb-close'); await P.waitForTimeout(300);
+    await P.locator('#baracts button', { hasText: /^Reload$/ }).click(); await P.waitForTimeout(300); const s3 = await barText(P); await P.locator('#baracts button', { hasText: 'Keep them' }).click();
+    await view(o1); sigsNow(3000, false); await P.waitForTimeout(900); const s4 = await hint(); await P.click('#lb-close'); await P.waitForTimeout(300);
+    expect(s0.includes(KEPT) && /changed this round/.test(s1) && [s1, s2].every(t => /can’t be sent from this page now/.test(t) && /kept only until you reload\.$/.test(t) && !/or send/.test(t)) && s3 === 'Reload loses 2 marks you drew on ' + o1.label + '.' + STUCK && s4.includes(KEPT), at('where a changed round holds Send, Mark up and Reload’s question say the marks can’t be sent from here, and no longer once it is as it was (' + JSON.stringify([s0, s1, s2, s3, s4]) + ')'));
+    newer(5000); await P.waitForTimeout(900);
+    const bar = () => P.evaluate(() => ({ msg: document.querySelector('#barmsg').textContent, acts: [...document.querySelectorAll('#baracts button')].map(b => b.textContent.trim()), small: [...document.querySelectorAll('#baracts button')].filter(b => b.getBoundingClientRect().height < 44).length, on: document.activeElement?.textContent.trim().slice(0, 30), heard: document.querySelector('#barsay').textContent }));
+    const press = async t => { const l = loads; asked = []; await P.locator('#baracts button', { hasText: t }).click(); await P.waitForTimeout(1300); return asked.length + '|' + (loads > l ? 'went' : 'stayed'); };
+    const c0 = await bar(), r0 = await press(/^Reload$/), c1 = await bar(), ASK = 'Reload loses 2 marks you drew on ' + o1.label + '.' + STUCK, m1 = await P.locator('#barmsg .m1').textContent();
+    expect(c0.msg === NEWER && r0 === '0|stayed' && c1.msg === ASK && c1.acts.join() === 'Keep them,Reload anyway' && c1.on === 'Keep them' && c1.heard === ASK && !c1.small && m1 + STUCK === ASK, at('Reload with marks not sent says in the page what would be lost and that they can’t go from here, the safe choice first and focused (' + JSON.stringify([c0, r0, c1]) + ')'));
+    if (c1.msg !== ASK) return;
+    await P.screenshot({ path: join(out, 'w-draw-leave.png') }); await P.emulateMedia({ colorScheme: 'dark' }); await P.waitForTimeout(250); await P.screenshot({ path: join(out, 'w-draw-leave-dark.png') }); await P.emulateMedia({ colorScheme: 'light' });
+    for (const [width, height] of [[320, 640], [320, 420], [844, 390]]) { await P.setViewportSize({ width, height }); await P.waitForTimeout(250);
+      const cut = await P.evaluate(() => { const v = document.documentElement.clientWidth; return [...document.querySelectorAll('#sendbar button, #barmsg')].filter(b => b.getClientRects().length).filter(b => { const r = b.getBoundingClientRect(); return r.left < 0 || r.right > v + 0.5 || r.bottom > innerHeight + 0.5 || b.scrollWidth > b.clientWidth + 1; }).map(b => b.id || b.textContent); });
+      expect(!cut.length && !(await sideways(P)), at('the question and its answers fit at ' + width + ' by ' + height + ' (' + cut.join() + ')')); await P.screenshot({ path: join(out, 'w-draw-leave-' + width + 'x' + height + '.png') }); }
+    await P.setViewportSize({ width: 390, height: 844 }); await P.waitForTimeout(200);
+    await P.keyboard.press('Escape'); await P.waitForTimeout(200); const c2 = await bar(); await press(/^Reload$/); await P.locator('#baracts button', { hasText: 'Keep them' }).click(); await P.waitForTimeout(250); const c3 = await bar();
+    expect([c2, c3].every(c => c.msg === NEWER && c.acts.join() === 'Reload' && c.on === 'Reload'), at('Escape and Keep them both put Reload back, focused (' + JSON.stringify([c2, c3]) + ')'));
+    // A second picture is named too, and a newer record leaves the question standing; with none left there is none to ask.
+    await draw(o2, 1); await press(/^Reload$/); const c4 = await bar(); newer(9000); await P.waitForTimeout(700); const c5 = await bar();
+    expect(c4.msg === 'Reload loses 3 marks you drew on ' + o1.label + ' and ' + o2.label + '.' + STUCK && c5.msg === c4.msg && c5.on === 'Keep them', at('marks on two pictures name both, and a newer record leaves the question standing (' + JSON.stringify([c4, c5]) + ')'));
+    await P.locator('#baracts button', { hasText: 'Keep them' }).click(); for (const o of [o1, o1, o2]) { await view(o); await P.click('#lb-unmark'); await P.click('#lb-close'); await P.waitForTimeout(200); }
+    const r1 = await press(/^Reload$/); await P.waitForTimeout(800);
+    await draw(o2, 1); await P.waitForTimeout(300); await press(/^Reload$/); const c6 = await bar(); const r2 = await press('Reload anyway'); await P.waitForTimeout(600); await view(o2); const left = await strokes(); await P.click('#lb-close');
+    expect(r1 === '0|went' && c6.msg === 'Reload loses 1 mark you drew on ' + o2.label + '.' + STUCK.replace('They', 'It').replace('need them', 'need it') && r2 === '0|went' && !left, at('with none left Reload reloads at once; Reload anyway reloads too, with no question from the browser (' + JSON.stringify([r1, c6.msg, r2, left]) + ')'));
+    // A newer round while a mark is on the picture says so in Mark up; long names never fill the bar: the pictures are counted.
+    await view(o1); await P.click('#lb-mark'); const h4 = await hint(); await line(0.3); const h5 = await hint(), said5 = await P.locator('#say').textContent(); await P.click('#lb-close');
+    expect([h4, h5].every(t => /started a newer round/.test(t) && /can’t be sent from this page now/.test(t) && !/or send|when you send/.test(t)) && !/or send/.test(said5), at('with a newer round started, Mark up doesn’t say the marks can be sent (' + JSON.stringify([h4, h5, said5]) + ')'));
+    const long = JSON.parse(JSON.stringify(DATA)), names = ['The deep blue header with the lighter toolbar and the search field kept in view', 'The green header with a two-line title and the buttons moved under it on a phone'];
+    const lc = long.cards.find(x => x.id === mc.id); [o1, o2].forEach((o, i) => { lc.options.find(x => x.id === o.id).label = names[i]; });
+    P.removeAllListeners('dialog'); P.on('dialog', d => d.accept().catch(() => {})); serve(long); await P.setViewportSize({ width: 320, height: 568 }); await P.reload(); await P.waitForTimeout(1300);
+    const big = async () => { await press(/^Reload$/); return P.evaluate(() => ({ msg: document.querySelector('#barmsg .m1').textContent, part: Math.round(document.querySelector('#sendbar').offsetHeight / innerHeight * 100) })); };
+    await draw(o1, 1); const g1 = await big(); await P.locator('#baracts button', { hasText: 'Keep them' }).click(); await draw(o2, 1); const g2 = await big(); await P.screenshot({ path: join(out, 'w-draw-leave-long.png') });
+    expect(g1.msg === 'Reload loses 1 mark you drew on 1 picture.' && g2.msg === 'Reload loses 2 marks you drew on 2 pictures.' && Math.max(g1.part, g2.part) <= 45, at('long names are counted, not listed, and the bar leaves the page in view at 320 by 568 (' + JSON.stringify([g1, g2]) + ')'));
+    serve(null);
+  });
+  // ----- live updates that dropped come back by themselves: tried again with growing waits, never while hidden or offline,
+  // never two at once; said once when it lasts and once when it is over. The page's clock is the check's. -----
+  await flow('w-relive', 'all', FRESH_SEED, async (p, at, serve) => {
+    const T0 = Date.now(), piece = (id, more) => ({ id, title: 'Piece ' + id, status: 'working', updated: new Date(T0 - 3e5).toISOString(), note: 'Where ' + id + ' stands. ' + 'It goes on from there. '.repeat(5), ...more });
+    const base0 = PROGRESS.seq || 0, work = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map(i => piece(i));
+    const rec = (n, more = []) => ({ ...PROGRESS, round: DATA.round.id, rounds: [], work: [...more.map(i => piece(i)), ...work], totals: { work: work.length + more.length, rounds: 0 }, weekly: null, budgets: {}, updated: new Date(T0 + n).toISOString(), seq: base0 + n });
+    serve({ ...DATA, progress: rec(0) });
+    await p.clock.install({ time: T0 });
+    const run = ms => p.clock.runFor(ms);
+    const start = async (hash = '#work') => {
+      await p.goto(base + '/?relive=' + Math.random() + hash); await run(1500);
+      await p.evaluate(r => window.__write('progress', 'now', r), rec(1000)); await run(300);
+      await p.evaluate(() => { window.__said = []; const s = document.getElementById('say'); new MutationObserver(() => { const t = s.textContent.trim(); if (t) window.__said.push(t); }).observe(s, { childList: true, characterData: true, subtree: true });
+        window.__lines = []; const u = document.querySelector('.upd'); new MutationObserver(() => window.__lines.push(u.textContent.trim())).observe(u, { childList: true, characterData: true, subtree: true }); });
+    };
+    const look = () => p.evaluate(() => ({ line: [...document.querySelectorAll('.upd:not([hidden])')].map(x => x.textContent.replace(/\s+/g, ' ').trim()).join(' | '), button: !!document.querySelector('.upd [data-act="relive"]'), said: window.__said.filter(t => /ive updates/.test(t)), lines: window.__lines,
+      tries: window.__watches.length, on: window.__watches.filter(w => w.on).length, starts: window.__watches.map(w => w.at), head: document.querySelector('.head').offsetHeight, rows: [...document.querySelectorAll('#view-work .w[data-id]')].map(r => r.dataset.id).join(''), touched: window.__log.writes.filter(w => w.c !== 'seen').length + window.__log.sent.length + window.__log.replies.length + window.__log.deletes.length }));
+    const drop = (fails, code) => p.evaluate(([f, c]) => { window.__watchFails = f; window.__breakWatch(c || undefined); }, [fails, code]);
+    const fails = f => p.evaluate(f => { window.__watchFails = f; }, f);
+    const write = r => p.evaluate(r => window.__write('progress', 'now', r), r);
+    const show = v => p.evaluate(v => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (v ? 'visible' : 'hidden') }); document.dispatchEvent(new Event('visibilitychange')); }, v);
+    const STOPPED = 'Live updates stopped. Trying again…';
+    // A short drop: tried again after about two seconds, and nobody notices.
+    await start(); const a0 = await look(); await drop(false); await run(1400); const a1 = await look(); await run(1700); const a2 = await look();
+    expect(a1.tries === a0.tries && a2.tries === a0.tries + 1 && a2.on === 1, at('a live line that drops is tried again by itself after about two seconds (' + JSON.stringify([a0.tries, a1.tries, a2.tries, a2.on]) + ')'));
+    await run(6000); const a3 = await look();
+    expect(/^Live, updated/.test(a3.line) && !a3.said.length && !a3.lines.some(l => /stopped/.test(l)), at('a short drop passes unseen and unheard (' + JSON.stringify([a3.line, a3.said, a3.lines]) + ')'));
+    await write(rec(2000, ['new'])); await run(2000);
+    expect((await look()).rows.includes('new'), at('and what comes after it arrives live'));
+    // One that lasts: said once, calmly, with Reconnect; the waits grow to a minute and stay there.
+    await start(); const b0 = await look(); await drop(true); await run(3000); const b1 = await look(); await run(2500); const b2 = await look();
+    expect(!/stopped/.test(b1.line) && b2.line.startsWith(STOPPED) && b2.button, at('for the first few seconds nothing is said; then it says so, that it is trying, and keeps Reconnect (' + JSON.stringify([b1.line, b2.line]) + ')'));
+    await p.screenshot({ path: join(out, 'w-relive.png') });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.screenshot({ path: join(out, 'w-relive-dark.png') }); await p.emulateMedia({ colorScheme: 'light' });
+    expect(!(await sideways(p)) && b2.head === b0.head, at('the line fits at phone width, and the header keeps its height (' + JSON.stringify([b0.head, b2.head]) + ')'));
+    await run(260e3); const b3 = await look(), at0 = b3.starts.slice(b0.tries), gaps = at0.slice(1).map((t, i) => (t - at0[i]) / 1000), want = [5, 15, 30, 60, 60];
+    expect(gaps.length >= 5 && want.every((w, i) => gaps[i] > w * .75 && gaps[i] < w * 1.25 + .5), at('the waits grow: 2, 5, 15, 30, then every 60 seconds (' + JSON.stringify(gaps) + ')'));
+    expect(b3.said.length === 1 && /^Live updates stopped/.test(b3.said[0]) && b3.line.startsWith(STOPPED), at('a screen reader hears it stopped once, not each try (' + JSON.stringify(b3.said) + ')'));
+    // Back: the line goes, Work catches up, it is heard once, and the waits begin again from the first.
+    await write(rec(3000, ['late'])); await fails(false); await run(76e3); const b4 = await look();
+    expect(/^Live, updated/.test(b4.line) && !b4.button && b4.rows.includes('late') && b4.said.length === 2 && b4.said[1] === 'Live updates are back.' && b4.on === 1, at('when it works the line goes, Work is brought up to date and it is heard once (' + JSON.stringify([b4.line, b4.rows, b4.said, b4.on]) + ')'));
+    await drop(true); await run(1400); const b5 = await look(); await run(1300); const b6 = await look();
+    expect(b5.tries === b4.tries && b6.tries === b4.tries + 1, at('one that worked begins the waits again (' + JSON.stringify([b4.tries, b5.tries, b6.tries]) + ')'));
+    expect(b6.touched === a0.touched, at('nothing is ever saved, posted or removed by it (' + b6.touched + ')'));
+    // An old listener is stopped before the next begins, a late word from it is ignored, and an older record changes nothing.
+    await fails(false); await run(7000); const c0 = await look();
+    await p.evaluate(([late, old]) => { const w = window.__watches; w[w.length - 3].next(late); if (w[0].err) w[0].err({ code: 'unavailable' }); w[w.length - 1].next(old); }, [rec(9e6, ['ghost']), rec(500, ['past'])]); await run(6000);
+    const c1 = await look();
+    expect(c0.on === 1 && !/ghost|past/.test(c1.rows) && c1.rows.includes('late') && /^Live, updated/.test(c1.line) && c1.tries === c0.tries, at('a late word from an old listener is ignored, and an older record never replaces the newer (' + JSON.stringify([c0.on, c1.rows, c1.line]) + ')'));
+    // Hidden: nothing is tried or said; back on the tab it is tried at once.
+    await start(); await show(false); await drop(true); const d0 = await look(); await run(300e3); const d1 = await look();
+    expect(d1.tries === d0.tries && !d1.said.length, at('never while the tab is hidden (' + (d1.tries - d0.tries) + ' tries in 5 minutes, ' + JSON.stringify(d1.said) + ')'));
+    await fails(false); await show(true); await run(300); const d2 = await look();
+    expect(d2.tries === d0.tries + 1 && d2.on === 1 && !/stopped/.test(d2.line) && !d2.said.length, at('back on the tab it is tried at once, unseen when that works (' + JSON.stringify([d2.tries - d0.tries, d2.line, d2.said]) + ')'));
+    // Offline: the same, and it doesn't claim to be trying; when the internet is back it is tried at once, once, though
+    // the tab comes back at that same moment.
+    await p.context().setOffline(true); await p.waitForTimeout(200); await drop(true); const e0 = await look(); await run(300e3); const e1 = await look();
+    expect(e1.tries === e0.tries && /^Live updates stopped\./.test(e1.line) && !/Trying/.test(e1.line) && e1.said.length === 1, at('never without a network, and it says only that they stopped (' + JSON.stringify([e1.tries - e0.tries, e1.line, e1.said]) + ')'));
+    await p.evaluate(() => { window.__watchFails = false; window.__watchHangs = true; }); await p.context().setOffline(false); await p.waitForTimeout(200); await show(true); await show(true); await run(3000); const e2 = await look();
+    expect(e2.tries === e0.tries + 1 && e2.on === 1 && e2.line.startsWith(STOPPED), at('when the internet is back it is tried at once, and never twice at the same time (' + JSON.stringify([e2.tries - e0.tries, e2.on, e2.line]) + ')'));
+    // A try that never answers: Reconnect starts afresh, and is there again when that one doesn't answer either.
+    const press = () => p.evaluate(() => { const b = document.querySelector('.upd [data-act="relive"]'); b.focus(); b.click(); return [b.textContent, b.getAttribute('aria-disabled')]; });
+    const f0 = await press(); await run(1000); const f1 = await look(); await run(12e3); const f2 = await look();
+    expect(f0[0] === 'Reconnecting…' && f0[1] === 'true' && f1.tries === e2.tries + 1 && f1.on === 1 && /Reconnect$/.test(f2.line) && f2.said.pop() === 'Live updates are still stopped.', at('Reconnect tries at once, with the old try stopped, and can be pressed again when nothing answers (' + JSON.stringify([f0, f1.tries - e2.tries, f1.on, f2.line]) + ')'));
+    // What only this device remembers is no sign that the line is back.
+    await p.evaluate(() => { window.__watchHangs = false; window.__cachedReads = true; }); await press(); await run(1000); const g0 = await look();
+    await p.evaluate(() => { window.__cachedReads = false; }); await write(rec(4000)); await run(1000); const g1 = await look(), foc = await p.evaluate(() => !!document.activeElement && document.activeElement.classList.contains('upd'));
+    expect(/stopped/.test(g0.line) && /^Live, updated/.test(g1.line) && foc, at('a copy kept on this device is not the line coming back; the line itself is, and the focus goes to it (' + JSON.stringify([g0.line, g1.line, foc]) + ')'));
+    // Nor does it wait for ever on one: when the db holds the same record and says no more, it is asked, and the line is back.
+    await start(); await drop(true); await run(5000); await p.evaluate(() => { window.__watchFails = false; window.__cachedReads = true; }); await run(12e3); const i0 = await look();
+    await p.evaluate(() => { window.__cachedReads = false; }); await run(70e3); const i1 = await look();
+    expect(i0.line.startsWith(STOPPED) && /^Live, updated/.test(i1.line) && i1.on === 1 && i1.tries === i0.tries, at('a try answered only by this device’s copy asks the db, and says so once it answers (' + JSON.stringify([i0.line, i1.line, i1.on, i1.tries - i0.tries]) + ')'));
+    // What trying can't mend is said at once, as before, and left to the reader.
+    for (const code of ['not_granted', 'revoked', 'capability_disabled']) {
+      await start(); await drop(true, code); const h0 = await look(); await run(400); const h1 = await look(); await show(false); await show(true); await run(300e3); const h2 = await look();
+      expect(/^Live updates stopped\. Reconnect$/.test(h1.line) && h2.tries === h0.tries && h2.line === h1.line && h2.said.join() === 'Live updates stopped. Reconnect to try again.', at(code + ' is not tried again by itself (' + JSON.stringify([h1.line, h2.tries - h0.tries, h2.said]) + ')'));
+      await fails(false); await press(); await run(500); expect(/^Live, updated/.test((await look()).line), at(code + ': Reconnect still tries, once'));
+    }
+    // Nothing read moves as the line comes and goes, at the narrowest width, where it takes a second row; nor on Review.
+    await p.setViewportSize({ width: 320, height: 640 });
+    for (const [hash, s] of [['#work', '#view-work .w[data-id="d"] .w-note'], ['#review', sel(cards[1] || cards[0]) + ' h2']]) {
+      await start(hash); await p.evaluate(s => scrollBy({ top: document.querySelector(s).getBoundingClientRect().top - 200, behavior: 'instant' }), s); await run(500);
+      const top = () => p.evaluate(s => Math.round(document.querySelector(s).getBoundingClientRect().top * 10) / 10, s), y0 = await top(), hh = () => p.evaluate(() => document.querySelector('.head').offsetHeight), t0 = await hh();
+      await drop(true); await run(5000); const y1 = await top(), t1 = await hh(), wide = await sideways(p), l1 = (await look()).line; await fails(false); await run(9000); const y2 = await top(), l2 = (await look()).line;
+      expect(l1.startsWith(STOPPED) && /^Live, updated/.test(l2) && t1 > t0 && Math.abs(y1 - y0) <= .6 && Math.abs(y2 - y0) <= .6 && !wide, at(hash + ': nothing read moves as the line comes and goes at 320 px (' + JSON.stringify([t0, t1, y0, y1, y2, wide]) + ')'));
+    }
+    await p.evaluate(() => scrollTo(0, 0)); await drop(true); await run(5000); await p.screenshot({ path: join(out, 'w-relive-320.png') });
+  });
   // B1, B11: a send records the revision and hash of what was saved; a save that lands late never confirms a newer edit;
   // a read that fails before a save leaves the change unsaved.
   await dbFlow('p1-revisions', FRESH_SEED, async ({ open, doc, at }) => {
@@ -5344,6 +6339,105 @@ async function check() {
     const d4 = doc('answers', tc.key), b4 = await barText(p);
     expect(/^One change hasn’t saved\./.test(b3) && /^Not saved/.test(st3) && open3 && !!d4 && d4.note === 'Third words' && await state() === 'Saved' && !/hasn’t saved/.test(b4),
       at('B11: a read that fails before saving leaves the change unsaved, in the bar and on its open card, until it saves (' + JSON.stringify([b3, st3, b4]) + ')'));
+  });
+  // A task not heard from for two hours stops its running clock and says since when, plainly and in grey, everywhere a
+  // running time stood for it; a helper heard from keeps it going, and a new record starts the count again.
+  await flow('w-quiet', 'all', FRESH_SEED, async (p, at, serve) => {
+    const c = cards.find(x => pickable(x) && !x.approval);
+    if (!c) return skipped.add('a card to look at a quiet task');
+    const now = Date.now(), ago = m => new Date(now - m * 60e3).toISOString();
+    const piece = (id, status, heard, more) => ({ id, title: 'Piece ' + id, status, updated: ago(heard), ...more });
+    const running = heard => ({ phase: 'checking', since: ago(240), step: 'the dark pass' });
+    const work = [piece('a', 'working', 180, { ...running(), expect: 120, active: 185, activeHeard: 65, steps: [{ phase: 'building', step: 'A phone build', at: ago(230), for: 12 }] }),
+      piece('b', 'working', 118, { phase: 'editing', since: ago(130) }),
+      piece('c', 'working', 300, running()), piece('c1', 'done', 10, { parent: 'c', checks: { run: 1, passed: 1 }, ended: ago(10) }),
+      piece('d', 'review', 300, running()), piece('d1', 'working', 185, { parent: 'd' }),
+      piece('e', 'waiting', 1560, { waitingSince: ago(1560) }), piece('f', 'stuck', 300, { phase: 'editing', since: ago(300) }),
+      piece('n', 'review', 180), piece('o', 'working', 190, { ...running(), expect: 120, active: 400 })];
+    const rec = (w, n = 0) => ({ ...PROGRESS, round: DATA.round.id, updated: new Date(now + n).toISOString(), seq: (PROGRESS.seq || 0) + n, rounds: [], work: w, totals: { work: w.length, rounds: 0 }, weekly: null, budgets: {} });
+    serve({ ...DATA, cards: DATA.cards.map(x => ({ ...x, work: x.key === c.key ? 'a' : '' })), progress: rec(work) });
+    await p.clock.install({ time: now });
+    await p.goto(base + '/?quiet=1#work'); await p.waitForTimeout(1200);
+    const look = () => p.evaluate(() => { const probe = v => { const i = document.createElement('i'); i.style.color = 'var(' + v + ')'; document.body.append(i); const k = getComputedStyle(i).color; i.remove(); return k; };
+      const txt = n => { if (!n) return ''; const d = n.cloneNode(true); d.querySelectorAll('.vh').forEach(v => v.remove()); return d.textContent.replace(/\s+/g, ' ').trim(); };
+      return { grey: probe('--ink-3'), warn: probe('--warn-mark'), rows: Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id]')].map(r => {
+        const own = s => r.querySelector(':is(:scope, :scope > .w-in)' + s), line = own(' > .w-now'), more = own(' > details.more');
+        return [r.dataset.id, { now: txt(line), heard: line?.querySelector('.vh')?.textContent || '', tone: line?.dataset.tone || '', icon: line ? getComputedStyle(line.querySelector('.i')).color : '',
+          clock: !!line?.querySelector('[data-since]'), plan: txt(more?.querySelector('.w-pl .wt')), steps: txt(own(' > details.steps')), amber: !!line && line.matches('[data-tone="warn"], [data-tone="bad"]') }]; })) }; });
+    const g = await look(), R = g.rows;
+    expect(R.a && R.a.now === 'Running checks, last heard from 3h ago · the dark pass' && !R.a.clock && R.a.heard === '3 hours ago',
+      at('a task not heard from for 3h says so in place of its running clock, heard in words (' + JSON.stringify(R.a) + ')'));
+    expect(R.a && R.a.tone === 'neutral' && !R.a.amber && R.a.icon === g.grey && g.grey !== g.warn, at('in grey, never amber (' + JSON.stringify([R.a && R.a.tone, R.a && R.a.icon, g.grey]) + ')'));
+    expect(R.a && R.a.plan === '1h 5m so far when last heard from, expected 2h', at('its time beside the plan stops where it was last heard from (' + JSON.stringify(R.a && R.a.plan) + ')'));
+    expect(R.o && /^Running checks, last heard from 3h ago/.test(R.o.now) && R.o.plan === '6h 40m so far at the last update, expected 2h',
+      at('a record that doesn’t say how much of it came before the silence never calls the whole of it that (' + JSON.stringify(R.o) + ')'));
+    expect(R.a && R.a.steps && !/\bfor \d|so far/.test(R.a.steps), at('its last steps show no running time (' + JSON.stringify(R.a && R.a.steps) + ')'));
+    expect(R.b && R.b.now === 'Editing for 2h 10m' && R.b.clock, at('under two hours the clock runs (' + JSON.stringify(R.b) + ')'));
+    expect(R.c && /^Running checks for 4h/.test(R.c.now) && R.d && R.d.now === 'Running checks, last heard from 3h ago · the dark pass',
+      at('a helper heard from keeps its task counting; with every one quiet, the latest of them is named (' + JSON.stringify([R.c, R.d]) + ')'));
+    expect(R.e && /^Waiting on you for 1d/.test(R.e.now) && R.f && R.f.now === '' && R.n && R.n.now === '', at('never on work waiting on the reviewer or stuck, and none where no clock stood (' + JSON.stringify([R.e, R.f, R.n]) + ')'));
+    await layout(p, at, 'work', true);
+    expect(!(await sideways(p)), at('it fits at phone width'));
+    await p.screenshot({ path: join(out, 'w-quiet.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'w-quiet-dark.png'), fullPage: true }); await p.emulateMedia({ colorScheme: 'light' });
+    // The two hours pass with the page open and no new record: the clock stops by itself.
+    await p.clock.fastForward('03:00'); await p.waitForTimeout(600);
+    const l = (await look()).rows.b;
+    expect(l && l.now === 'Editing, last heard from 2h ago' && !l.clock, at('it goes quiet as the two hours pass, with no new record (' + JSON.stringify(l) + ')'));
+    // The same words in the card's look at its task.
+    await p.goto(base + '/?quiet=2#review'); await p.waitForTimeout(1200);
+    await openCard(p, c); await p.tap(`${sel(c)} [data-act="peek"]`); await p.waitForTimeout(400);
+    const pk = () => p.locator(`${sel(c)} .peek .w-now`).evaluate(n => { const d = n.cloneNode(true); d.querySelectorAll('.vh').forEach(v => v.remove()); return d.textContent.replace(/\s+/g, ' ').trim(); });
+    const first = await pk();
+    expect(first === 'Running checks, last heard from 3h ago · the dark pass', at('the card’s look at its task agrees (' + JSON.stringify(first) + ')'));
+    await p.screenshot({ path: join(out, 'w-quiet-peek.png') });
+    // A new record for it: it counts again.
+    const later = await p.evaluate(() => Date.now());
+    await p.evaluate(r => window.__write('progress', 'now', r), rec(work.map(x => (x.id === 'a' ? { ...x, updated: new Date(later).toISOString(), active: 190, activeHeard: undefined } : x)), later - now + 1000)); await p.waitForTimeout(900);
+    const again = await pk();
+    await p.click('a[href="#work"]:has(#n-work)'); await p.waitForTimeout(600);
+    const a2 = (await look()).rows.a;
+    expect(/^Running checks for 4h/.test(again) && a2 && /^Running checks for 4h/.test(a2.now) && a2.clock && a2.plan === '3h 10m so far at the last update, expected 2h',
+      at('a new record starts it counting again, on Work and in the card (' + JSON.stringify([again, a2]) + ')'));
+  });
+  // What Claude settled on its own (references/cards.md): a card with nothing to pick that asks for no answer; the note
+  // corrects Claude, and reads back like any other.
+  await dbFlow('w-alone', FRESH_SEED, async ({ open, doc, recs, at, exportDb }) => {
+    const c = cards.find(k => k.id === 'decided');
+    if (!c) return expect(false, at('the example has a “Decided without asking” card'));
+    const items = String(c.line || '').split('\n').filter(Boolean), asks = cards.filter(pickable).length;
+    expect(c.mode === 'none' && c.title === 'Decided without asking' && !c.options.length && !c.choices.length && items.length >= 1 && items.length <= 5 && items.every(l => /^- \S.*, /.test(l) || /^- \S.*: /.test(l)),
+      at('it has nothing to pick and lists at most five things, each one line with its why (' + JSON.stringify([c.mode, items]) + ')'));
+    const P = await open(), tab = () => P.evaluate(() => (document.querySelector('.tabs .n') || {}).textContent || '');
+    const look = () => P.locator(sel(c)).evaluate(el => ({ li: [...el.querySelectorAll('.line li')].filter(x => x.getClientRects().length).length, cut: [...el.querySelectorAll('.line li, h2')].filter(x => x.scrollWidth > x.clientWidth + 1).length, pos: el.querySelectorAll('.dec-pos').length }));
+    const of = await P.evaluate(() => [...document.querySelectorAll('#view-review .dec-pos .at')].map(x => x.textContent.replace(/\s+/g, ' ').split(' of ')[1]));
+    expect(await tab() === String(asks) && of.length === asks && of.every(n => parseInt(n, 10) === asks), at('it counts as no open decision (' + JSON.stringify([await tab(), asks, of]) + ')'));
+    for (const [w, h] of [[390, 844], [320, 720]]) {
+      await P.setViewportSize({ width: w, height: h }); await P.waitForTimeout(250); await P.locator(sel(c)).scrollIntoViewIfNeeded(); await P.waitForTimeout(150);
+      const v = await look();
+      expect(v.li === items.length && !v.cut && !v.pos && !(await sideways(P)), at('it draws whole at ' + w + ' px (' + JSON.stringify(v) + ')'));
+      await P.locator(sel(c)).screenshot({ path: join(out, 'w-alone-' + w + '.png') });
+    }
+    await P.setViewportSize({ width: 390, height: 844 }); await P.emulateMedia({ colorScheme: 'dark' }); await P.waitForTimeout(250);
+    await P.locator(sel(c)).screenshot({ path: join(out, 'w-alone-dark.png') }); await P.emulateMedia({ colorScheme: 'light' });
+    await openCard(P, c);
+    const asked = await P.evaluate(s => { const t = document.querySelector(s); return ((t.labels[0] && t.labels[0].textContent) || '') + ' | ' + t.placeholder; }, noteTa(c));
+    expect(/Something to change\?/.test(asked) && !/Anything to change\?/.test(asked), at('its note asks what to change (' + JSON.stringify(asked) + ')'));
+    const NOTE = 'Keep the old name, but say so in the release note.';
+    await fillNote(P, c, NOTE); await P.waitForTimeout(1300);
+    expect((doc('answers', c.key) || {}).note === NOTE && await tab() === String(asks), at('a note on it saves, and still no decision is counted (' + await tab() + ')'));
+    await P.click('#what'); await P.waitForTimeout(200); const goes = await P.locator('#whatgoes').textContent(); await P.keyboard.press('Escape'); await P.waitForTimeout(150);
+    expect(goes.includes(c.title) && goes.includes(NOTE), at('What goes reads the note back (' + JSON.stringify(goes.slice(0, 200)) + ')'));
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1800);
+    const m = (await log(P)).sent[0] || '', said = (blocksOf(m)[c.id] || []).join('\n');
+    expect(said.includes('Note: “' + NOTE + '”') && recs().some(r => r.entries[c.id] && r.entries[c.id].state.note === NOTE), at('the note goes in the comment, under its card (' + JSON.stringify(said) + ')'));
+    const d = scratchCopy();
+    try {
+      const a = py('answered', d, '--db', exportDb(d), '--no-cost'), got = a.ok ? JSON.parse(readFileSync(join(d, 'rounds', DATA.round.id + '-answered.json'), 'utf8')).answers[c.id] : null;
+      expect(a.ok && got && got.note === NOTE && !(got.picked || []).length, at('supersteward.py answered reads it back (' + JSON.stringify(got || a.out.slice(-300)) + ')'));
+    } finally { rmSync(d, { recursive: true, force: true }); }
+    await P.reload(); await P.waitForTimeout(2400); await openCard(P, c);
+    expect(await P.locator(noteTa(c)).inputValue() === NOTE, at('and the page reads it back after a reload'));
   });
   // B2: the record of a send is saved before anything posts; a part that posts while its record can't be saved is
   // recorded on the next visit from this device's receipt.
@@ -6706,19 +7800,20 @@ async function check() {
     // The spot under a point, as a share of the picture; where that spot is now.
     const share = (r, x, y) => ({ fx: (x - r.l) / r.w, fy: (y - r.t) / r.h }), spot = (r, s) => ({ x: r.l + s.fx * r.w, y: r.t + s.fy * r.h });
     const s0 = share(r0, c.x, c.y);
+    // A move reaches the page with its next frame, which a busy machine may draw late: the picture is read once the spot is there.
+    const there = async (s, x, y) => { let r = await img(); for (let i = 0; i < 40 && Math.hypot(spot(r, s).x - x, spot(r, s).y - y) >= 3; i++) { await P.waitForTimeout(25); r = await img(); } return r; };
     await P.evaluate(() => { window.__downs = []; document.querySelector('#viewer .lb-stage').addEventListener('pointerdown', e => window.__downs.push(e.pointerId), true); });
     await touch('touchStart', [[c.x - 50, c.y, 0], [c.x + 50, c.y, 1]]);
     let A, B;
     for (let k = 1; k <= 8; k++) { A = [c.x - 50 - 7 * k + 6 * k, c.y + 4 * k, 0]; B = [c.x + 50 + 7 * k + 6 * k, c.y + 4 * k, 1]; await touch('touchMove', [A, B]); await P.waitForTimeout(16); }
-    const r1 = await img(), m1 = { x: (A[0] + B[0]) / 2, y: (A[1] + B[1]) / 2 }, p1 = spot(r1, s0);
+    const m1 = { x: (A[0] + B[0]) / 2, y: (A[1] + B[1]) / 2 }, r1 = await there(s0, m1.x, m1.y), p1 = spot(r1, s0);
     expect(r1.w > r0.w * 2 && Math.hypot(p1.x - m1.x, p1.y - m1.y) < 3, at('pinching zooms in and the spot between the fingers moves with them (' + JSON.stringify({ zoom: +(r1.w / r0.w).toFixed(2), off: [Math.round(p1.x - m1.x), Math.round(p1.y - m1.y)] }) + ')'));
     // One finger lifts; the other carries on moving the picture. The browser's touch stand-in can lift only every
     // finger at once, so the first finger's pointerup goes to the page as the browser sends it, then the other moves.
     const s1 = share(r1, B[0], B[1]), ids = await P.evaluate(() => window.__downs);
     await P.evaluate(([id, x, y]) => document.querySelector('#viewer .lb-stage').dispatchEvent(new PointerEvent('pointerup', { pointerId: id, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y, bubbles: true })), [ids[0], A[0], A[1]]);
     for (let k = 1; k <= 5; k++) { await touch('touchMove', [A, [B[0] - 6 * k, B[1] - 4 * k, 1]]); await P.waitForTimeout(16); }
-    await P.waitForTimeout(100);
-    const B2 = [B[0] - 30, B[1] - 20], r2 = await img(), p2 = spot(r2, s1);
+    const B2 = [B[0] - 30, B[1] - 20], r2 = await there(s1, ...B2), p2 = spot(r2, s1);
     expect(Math.hypot(p2.x - B2[0], p2.y - B2[1]) < 3, at('lifting one finger, the other carries on moving the picture (' + JSON.stringify({ off: [Math.round(p2.x - B2[0]), Math.round(p2.y - B2[1])] }) + ')'));
     await touch('touchEnd', []); await P.waitForTimeout(100);
     // However far the fingers spread, zoom stops at five times.
@@ -7607,7 +8702,7 @@ async function check() {
       const got = await P.evaluate(s => [...document.querySelectorAll(s + ' .earlier li')].map(li => ({ text: li.textContent.replace(/\s+/g, ' ').trim(), q: li.querySelector('q, .said')?.innerHTML ?? null })), sel(c));
       expect(got.length === c.earlier.length && c.earlier.every((e, i) => got[i].text.includes(e.round) && got[i].text.includes(e.outcome) && (!e.note || got[i].text.includes('“' + e.note + '”'))),
         at(`card ${c.id}: what was said each time it was asked, oldest first (` + JSON.stringify(got) + ')'));
-      const picked = await P.evaluate(s => document.querySelectorAll(s + ' [aria-checked="true"], ' + s + ' [aria-pressed="true"]').length, sel(c));
+      const picked = await P.evaluate(s => document.querySelectorAll(s + ' [aria-checked="true"], ' + s + ' [aria-pressed="true"]:not(.was-sw button)').length, sel(c));      // the switch to the version sent back picks nothing
       expect(picked === 0, at(`card ${c.id}: nothing is picked from its history`));
     }
     const none = await P.evaluate(ss => ss.filter(s => document.querySelector(s + ' .earlier')).length, fresh.map(sel));
@@ -8196,6 +9291,7 @@ async function check() {
         await openCard(P, choiceCard);
         await step('pointing at a choice', async () => { const l = await shown(chSel(ch[1])); if (!l) return false; await l.hover(); });
         await step('choosing an answer', click(chSel(ch[0])));
+        await P.evaluate(() => new Promise(r => setTimeout(r, 700)));      // the card folds by itself 0.6 s after a pick: let it, or on a busy machine it folds under the next step
         await openCard(P, choiceCard); await step('None of these, and its message with Undo', click(`${sel(choiceCard)} [data-act="verdict"][data-v="none"]`));
         await openCard(P, choiceCard); await step('a note taking focus', async () => { const l = await shown(noteTa(choiceCard)); if (!l) return false; await l.focus(); });
       } else skipped.add('a card with choices for Reduce Motion');
@@ -8429,8 +9525,8 @@ async function check() {
     expect(!shown.none && shown.later && !shown.suggest && !shown.useNote, at('a verdict card offers Decide later, not None of these, Use my note as the answer or a suggestion of Claude’s (' + JSON.stringify(shown) + ')'));
     // One tap: Needs changes, and the note is where the reviewer is, asking what needs to change.
     await P.click(`${sel(c)} [data-act="choose"][data-choice="changes"]`); await P.waitForTimeout(200);
-    const after = await P.evaluate(([s, ta]) => ({ on: [...document.querySelectorAll(s + ' [data-act="choose"]')].map(b => b.getAttribute('aria-checked')), focused: document.activeElement === document.querySelector(ta), ph: document.querySelector(ta)?.placeholder || '' }), [sel(c), noteTa(c)]);
-    expect(JSON.stringify(after.on) === '["false","true"]' && after.focused && after.ph === 'What needs to change?', at('one tap on Needs changes picks it and takes focus to the note, which asks what needs to change (' + JSON.stringify(after) + ')'));
+    const after = await P.evaluate(([s, ta]) => ({ on: [...document.querySelectorAll(s + ' [data-act="choose"]')].map(b => b.getAttribute('aria-checked')), focused: document.activeElement === document.querySelector(ta), ask: document.querySelector(ta)?.labels[0]?.textContent || '' }), [sel(c), noteTa(c)]);
+    expect(JSON.stringify(after.on) === '["false","true"]' && after.focused && after.ask.startsWith('What needs to change?'), at('one tap on Needs changes picks it and takes focus to the note, which asks what needs to change (' + JSON.stringify(after) + ')'));
     await P.keyboard.type('The empty state is too loud'); await P.waitForTimeout(1500);
     await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);
     const m = (await log(P)).sent[0] || '', lines = blocksOf(m)[c.id] || [], r = recs().find(x => x.sub === subOf(m)), e = r && r.entries[c.id];
@@ -8438,8 +9534,8 @@ async function check() {
     expect(!!e && JSON.stringify(e.card.choices) === '[{"id":"approve","label":"Approve"},{"id":"changes","label":"Needs changes"}]' && e.card.mode === 'one', at('the send keeps the verdict card as the reviewer saw it (' + JSON.stringify(e && e.card) + ')'));
     // One tap the other way: Approve replaces Needs changes; the note stays the reviewer's.
     await openCard(P, c); await P.click(`${sel(c)} [data-act="choose"][data-choice="approve"]`); await P.waitForTimeout(200);
-    const ok = await P.evaluate(([s, ta]) => ({ on: [...document.querySelectorAll(s + ' [data-act="choose"]')].map(b => b.getAttribute('aria-checked')), ph: document.querySelector(ta)?.placeholder || '', note: document.querySelector(ta)?.value || '' }), [sel(c), noteTa(c)]);
-    expect(JSON.stringify(ok.on) === '["true","false"]' && ok.ph === 'Add a note' && ok.note === 'The empty state is too loud', at('one tap on Approve replaces Needs changes and keeps the note (' + JSON.stringify(ok) + ')'));
+    const ok = await P.evaluate(([s, ta]) => ({ on: [...document.querySelectorAll(s + ' [data-act="choose"]')].map(b => b.getAttribute('aria-checked')), ph: document.querySelector(ta)?.placeholder || '', ask: document.querySelector(ta)?.labels[0]?.textContent || '', note: document.querySelector(ta)?.value || '' }), [sel(c), noteTa(c)]);
+    expect(JSON.stringify(ok.on) === '["true","false"]' && ok.ph === 'Add a note' && ok.ask.startsWith('Your note') && ok.note === 'The empty state is too loud', at('one tap on Approve replaces Needs changes and keeps the note (' + JSON.stringify(ok) + ')'));
   });
   // An approval is a decision, apart from whether what it sets going ran. A card can say what Claude does once it is
   // answered (action); once the answer went, its row says Recorded, not run until Claude records the run (supersteward.py
@@ -8532,6 +9628,51 @@ async function check() {
         const n = await P.evaluate(s => document.querySelector(s + ' .fold-n')?.textContent || '', sel(o));
         expect(/^Sent /.test(await foldWord(P, o)) && !n, at('None of these sets nothing going (' + JSON.stringify(n) + ')'));
       }
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+  // ----- what was approved stopped partway: under Didn't run and its reason, what had already changed, in Claude's words -----
+  await dbFlow('w-partly', FRESH_SEED, async ({ open, serve, put, exportDb, at }) => {
+    const d = scratchCopy(), WHY = 'The disk was full after 2 of 6 files', PART = 'the first two files were moved, and <b>their old copies are gone.';
+    let data, id = 'deploy-partly'; while (cards.some(k => k.id === id)) id += '-v';
+    try {
+      try { data = rebuildIn(d, r => { r.cards.push({ id, kind: 'look', mode: 'verdict', title: 'The new list is ready for the test server', line: 'Try it, then approve it or say what needs to change.', textOnly: 'Try it in the preview build', action: 'Move the files to the test server' }); }); } catch (e) { return problems.push(at('a card with an action builds: ' + String(e.message))); }
+      const c = data.cards.find(k => k.id === id), step = (...a) => { const x = py(...a); if (!x.ok) problems.push(at('supersteward.py ' + a[0] + ' failed: ' + tailOf(x))); return x.ok; };
+      if (!step('published', d, '--no-cost')) return;
+      serve(data); const P = await open(); await openCard(P, c); await P.click(`${sel(c)} [data-act="choose"][data-choice="approve"]`); await P.waitForTimeout(1500);
+      await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);
+      if (!(await log(P)).sent.length) { await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1800); }
+      if (!step('answered', d, '--db', exportDb(d), '--no-cost')) return;
+      const see = async (...a) => { if (!step('ran', d, '--card', id, ...a) || !step('sync', d)) return null; put('progress', 'now', progNow(d)); await P.waitForTimeout(1500); await openCard(P, c); return look(); };
+      const look = () => P.evaluate(s => {
+        const el = document.querySelector(s), l = el.querySelector('.ran-line:not([hidden])'), k = l && l.querySelector('.ran-part'), w = l && l.querySelector('b'); if (!l) return null;
+        const rgb = v => (v.match(/[\d.]+/g) || []).map(Number), lum = ([r, g, b]) => [r, g, b].map(x => { x /= 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }).reduce((q, x, i) => q + x * [0.2126, 0.7152, 0.0722][i], 0);
+        let bg = null; for (let n = k; n && !bg; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c.length === 3 || c[3] > 0.99) bg = c; }
+        const L = k && [lum(rgb(getComputedStyle(k).color)), lum(bg || rgb(getComputedStyle(document.body).backgroundColor))].sort((x, y) => y - x), r = k && k.getBoundingClientRect(), box = el.getBoundingClientRect(), top = w.getBoundingClientRect();
+        return { line: l.textContent.trim(), part: k ? k.textContent : '', html: k ? k.children.length : 0, under: !!k && r.top >= top.bottom - 1 && Math.abs(r.left - top.left) < 1, inside: !!k && r.right <= box.right + .5, ratio: k ? +((L[0] + .05) / (L[1] + .05)).toFixed(2) : 0, wide: document.documentElement.scrollWidth > innerWidth };
+      }, sel(c));
+      const a = await see('--failed', WHY);
+      expect(a && a.line.includes(WHY) && !/already changed|nothing/i.test(a.line), at('without it the card claims nothing about what had changed (' + JSON.stringify(a && a.line) + ')'));
+      await P.locator(sel(c)).screenshot({ path: join(out, 'w-partly-none.png') }).catch(() => {});
+      const b = await see('--failed', WHY, '--changed', PART);
+      expect(b && b.line.includes(WHY) && b.part === 'Already changed: ' + PART && !b.html && b.under, at('a run that stopped partway says, under its reason and in Claude’s words, what had already changed (' + JSON.stringify(b) + ')'));
+      for (const [width, scheme] of [[390, 'light'], [320, 'light'], [320, 'dark'], [390, 'dark']]) {
+        await P.setViewportSize({ width, height: 844 }); await P.emulateMedia({ colorScheme: scheme }); await P.waitForTimeout(250); const x = await look();
+        expect(x && x.inside && x.under && !x.wide && x.ratio >= 4.5, at(`${width} px, ${scheme}: it fits the card and reads at 4.5:1 (` + JSON.stringify(x && [x.inside, x.under, x.wide, x.ratio]) + ')'));
+        await P.locator(sel(c)).screenshot({ path: join(out, `w-partly-${width}-${scheme}.png`) }).catch(() => {});
+      }
+      // A file's name with nowhere to break is read whole on a phone, in the reason and under it.
+      const NAME = 'IMG20261224ListHeaderCompactDarkFinalVersionForTheTestServerPreviewBuild2.png';
+      const g = await see('--failed', 'It stopped at ' + NAME, '--changed', NAME + ' was moved.');
+      for (const width of [390, 320]) {
+        await P.setViewportSize({ width, height: 844 }); await P.waitForTimeout(250);
+        const cut = await P.evaluate(s => { const l = document.querySelector(s + ' .ran-line:not([hidden])'), end = l.getBoundingClientRect().right, r = document.createRange(); r.selectNodeContents(l); return Math.round(Math.max(...[...r.getClientRects()].map(x => x.right)) - end); }, sel(c));
+        expect(g && g.part.includes(NAME) && cut <= 0, at(`${width} px: a long file name wraps inside the card (its words end ${cut} px past the line's edge)`));
+        await P.locator(sel(c)).screenshot({ path: join(out, `w-partly-long-${width}.png`) }).catch(() => {});
+      }
+      await P.emulateMedia({ colorScheme: 'light' }); await P.setViewportSize({ width: 390, height: 844 });
+      const e = await see(); expect(e && /^Ran /.test(e.line) && !e.part, at('once it ran, that is gone (' + JSON.stringify(e) + ')'));
+      const odd = progNow(d); odd.ran[id] = { ...odd.ran[id], changed: 'two files' }; odd.seq += 1000; put('progress', 'now', odd); await P.waitForTimeout(1500); await openCard(P, c); const f = await look();
+      expect(f && !f.part, at('a record that says so of a run that went well shows nothing of it (' + JSON.stringify(f) + ')'));
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
   // C6: after an option with a note was removed and the reviewer answered again, what goes, its hash and the card it
@@ -8943,14 +10084,14 @@ async function check() {
     const same = await improve();
     expect(!same.del.length && !same.ins.length && /No changes/.test(same.seen) && same.now === theirs, at('a rewrite that changes nothing says so (' + JSON.stringify(same) + ')'));
   });
-  // E2: losing live updates is said at once; on Reconnect, focus goes to the line that shows (at 1024 px, beside the tabs).
+  // E2: losing live updates is said once it lasts; on Reconnect, focus goes to the line that shows (at 1024 px, beside the tabs).
   await dbFlow('r3-reconnect', FRESH_SEED, async ({ open, at }) => {
     const W = await open('', { width: 1024, height: 800 });
-    await W.evaluate(() => window.__breakWatch()); await W.waitForTimeout(400);
-    const said = ((await W.locator('#say').textContent()) || '').trim();
+    await W.evaluate(() => { window.__watchFails = true; window.__breakWatch(); }); await W.waitForTimeout(4600);
+    const said = ((await W.locator('#say').textContent()) || '').trim(); await W.evaluate(() => { window.__watchFails = false; });
     await W.locator('.upd [data-act="relive"]:visible').first().focus(); await W.keyboard.press('Enter'); await W.waitForTimeout(800);
     const f = await W.evaluate(() => { const a = document.activeElement; return !!a && a.classList.contains('upd') && a.getClientRects().length > 0; });
-    expect(/^Live updates stopped/.test(said) && f, at('E2: losing live updates is said at once, and on Reconnect focus goes to the line that shows (' + JSON.stringify({ said, visibleFocus: f }) + ')'));
+    expect(/^Live updates stopped/.test(said) && f, at('E2: losing live updates that stay lost is said, and on Reconnect focus goes to the line that shows (' + JSON.stringify({ said, visibleFocus: f }) + ')'));
   });
   // D1: a Decide later held back (the card holds two answers) never says it goes with the next send.
   {
@@ -11633,7 +12774,7 @@ async function check() {
           return out;
         });
         expect(w.rows > 0 && w.edges >= w.rows && !w.edge.length, at(`one left edge per row on Work: everything starts on the title’s words, the glyph hangs left (${w.rows} rows, ${w.edges} parts)` + (w.edge.length ? ': ' + w.edge.slice(0, 6).join(', ') : '')));
-        const lbl = await ev(() => { const TONE = { waiting: 'warn', stuck: 'bad', working: 'info', review: 'merged', done: 'good', dropped: 'neutral' }, page = getComputedStyle(document.body).backgroundColor;
+        const lbl = await ev(() => { const TONE = { waiting: 'warn', stuck: 'bad', working: 'info', review: 'merged', done: 'good', dropped: 'neutral', queued: 'neutral' }, page = getComputedStyle(document.body).backgroundColor;
           return [...document.querySelectorAll('#view-work .group[data-group]')].filter(vis).map(g => { const t = TONE[g.dataset.group], l = g.querySelector(':scope > h2 > .st-lbl'), c = l && getComputedStyle(l);
             return { g: g.dataset.group, ok: !!t && !!l && c.backgroundColor === colour('var(--' + t + '-tint)') && c.color === colour('var(--' + t + ')') && contrast(c.color, c.backgroundColor, page) >= 4.5 && rad(l, 'TopLeft') === 6 }; }); });
         expect(lbl.length > 0 && (!WORK.some(x => ['waiting', 'stuck', 'working'].includes(x.status)) || lbl.some(x => ['waiting', 'stuck', 'working'].includes(x.g))) && lbl.every(x => x.ok), at('each Work group says its status on a label tinted by what it means, as the header’s chips (' + lbl.map(x => x.g + (x.ok ? '' : ' OFF')).join(', ') + ')'));

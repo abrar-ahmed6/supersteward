@@ -185,6 +185,14 @@
    "title": "What I heard from you",
    "line": "From your last notes:\n- [done] **A calm list.** It settles with no bounce.\n- [done] **Dark.** Its own colours now, **not** inverted ones.\n- [kept] **The fonts.** As they were, as you asked.\n- [later] **The empty list.** It needs a picture; one is drawn for the next round.\n- [answer] **B** Fades and rises is my pick for how a card arrives: it’s the calmest.\n- [answer] **Search.** It stays in the toolbar: under the title there’s no room for it.\n- [ask] **The header.** Did you mean the title bar or the line under it?",
    "textOnly": "A summary of your notes, for you to correct."
+  },
+  {
+   "id": "decided",
+   "kind": "look",
+   "mode": "none",
+   "title": "Decided without asking",
+   "line": "- Kept the old file name, so links still work\n- Called the swipe “Archive”, as you did\n- Left tablets out: no tester has one\n- Drew four notes in each still, to show the gaps",
+   "textOnly": "Small calls made along the way, for you to correct."
   }
  ]
 }

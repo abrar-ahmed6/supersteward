@@ -62,7 +62,9 @@ FRESH_TIMEOUT = 600                # build's second build, from scratch, in seco
 DB_DOC_MAX = 256 * 1024            # and its db at most 256 KiB in one document
 ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')
 SAFE_PATH = re.compile(r'^[A-Za-z0-9._/-]+$')   # media paths go into URLs as they are
-WORK_STATUS = ('working', 'waiting', 'review', 'stuck', 'done', 'dropped')
+WORK_STATUS = ('working', 'waiting', 'review', 'stuck', 'done', 'dropped', 'queued')
+# queued (the page says Up next): agreed to and not started. It is kept apart and counted nowhere.
+OVER = ('done', 'dropped')
 # What a piece of work is doing now, in one of a few stable words, only while it is in progress or being checked.
 WORK_PHASES = ('reading', 'planning', 'editing', 'building', 'checking', 'reviewing')
 NOW_STATUS = ('working', 'review')
@@ -103,7 +105,7 @@ OWNER_ONLY_RUN = 'only the reviewer\'s own words in chat do, whatever the page r
 # What a pick (or a piece of work) rests on, in three states, each shown with a glyph and its word, never colour alone:
 # verified (seen: run, measured or filmed), inferred (reasoned from code, docs or data, not run) or unverified.
 EVIDENCE_STATES = ('verified', 'inferred', 'unverified')
-CHECKS_TEXT = {'what': 120, 'where': 120, 'skipped': 120, 'rev': 40}    # a check run's plain fields, and their length
+CHECKS_TEXT = {'what': 120, 'where': 120, 'skipped': 120, 'rev': 40, 'why': 140}    # a check run's plain fields, and their length
 # A score or a percentage in an evidence line, in any spelling: %, ％ (read as %), percent, per cent, percentile, 8/10 or
 # ４/５, "out of", a score, or confidence given as a number. A count of what was done ("9 of 10 runs passed") is fine.
 EVIDENCE_SCORE = re.compile(r'%|\bper[\s-]*cent|\d\s*/\s*(?:5|10|100)\b|\bout of \d|\bscore|\bconfiden(?:ce|t)\b\W*(?:(?:of|is|at|level|score)\W+)?\.?\d', re.I)
@@ -1156,7 +1158,7 @@ def card_snapshot(c):
 
 def check_checks(ck, where, p):
     """A piece of work's checks: how many ran and passed, from a real run, and in plain words what ran, where, at which
-    revision and when, what it didn't cover, and a link to the evidence."""
+    revision and when, what it didn't cover, why a check failed, and a link to the evidence."""
     if ck is None:
         return
     if not isinstance(ck, dict):
@@ -1167,6 +1169,8 @@ def check_checks(ck, where, p):
         p.error(f'{where}: checks need "run" and "passed" as whole numbers, with passed no more than run')
     elif not (ck.get('what') and ck.get('where')):
         p.warn(f'{where}: checks say how many ran but not what ran and where; add "what" and "where" so the count means something')
+    if ck.get('why') is not None and isinstance(run, int) and isinstance(passed, int) and passed >= run:
+        p.error(f'{where}: checks "why" says why a check failed, and nothing failed: leave it out')
     for k, most in CHECKS_TEXT.items():
         v = ck.get(k)
         if v is not None and (not isinstance(v, str) or not v.strip() or '\n' in v or len(v) > most):
@@ -1459,6 +1463,8 @@ def task_times(items, costs, r):
     roots, by, out = task_roots(items), {x['id']: x for x in items if isinstance(x, dict) and x.get('id')}, []
     at = order.index(r.get('round')) if r.get('round') in order else len(order)
     for i, x in by.items():
+        if x.get('status') == 'queued':
+            continue
         rid, active = x.get('round') or by[roots[i]].get('round'), x.get('status') in NOW_STATUS
         kept = [w for w in x['worked'] if isinstance(w, list) and len(w) == 2] if isinstance(x.get('worked'), list) else None
         end = x.get('ended') if x.get('status') in ('done', 'dropped') else x.get('updated')
@@ -1594,6 +1600,73 @@ def asked_of(cards):
     return sum(1 for c in cards if isinstance(c, dict) and c.get('mode', 'one') != 'none') if isinstance(cards, list) else None
 
 
+def poster_seen(path):
+    """The moment a film's still was taken at when its card was built, from the one still kept beside it; the record doesn't
+    hold it. More than one, or none, and the default stands."""
+    stem = os.path.splitext(path)[0]
+    at = [m for m in (re.match(r'.*\.poster-(\d+)\.jpg$', f) for f in glob.glob(glob.escape(stem) + '.poster-*.jpg')) if m]
+    return {'posterAt': int(at[0].group(1)) / 1000} if len(at) == 1 and not os.path.exists(stem + '.poster.jpg') else {}
+
+
+def judged_media(d, o, cfg):
+    """A picture or film as an earlier answer kept it (o: an option of that card), as a card holds one. None unless the folder
+    still holds the very file the answer was given on (its hash, kept with the answer): another one would say the reviewer
+    judged something they never saw."""
+    path, q = inside(d, o['src']), Problems()
+    if not (path and os.path.isfile(path) and isinstance(o.get('hash'), str) and sha1(path)[:12] == o['hash']):
+        return None
+    m = media_for(d, {'id': o['id'], 'media': o['src'], **poster_seen(path)}, None, 'an earlier decision', cfg, q)
+    return {**m, 'id': o['id'], 'label': index_safe(str(o.get('label') or ''))} if m and not q.errors else None
+
+
+def marks_sent(a, o):
+    """The marks the reviewer drew on this picture (o: an option of the answered card) and sent with that answer, for the
+    page to lay over it again. None where there are none, or they aren't that picture's or don't add up (markup_problem)."""
+    m = a['markup'].get(o['id']) if isinstance(a.get('markup'), dict) else None
+    if not (isinstance(m, dict) and m.get('src') == o['src']) or markup_problem({o['id']: m.get('strokes')}, {'options': [o]}):
+        return None
+    return m['strokes']
+
+
+def sent_back(d, rnd, costs, cfg, room):
+    """What the reviewer last judged on each card of this round, when that answer asked for something: Needs changes, or a
+    pick with a note or a drawing on it. {card: {'round': its title, 'sentBack': Needs changes, 'picked': a picture itself was picked,
+    'options': {the option now: the picture or film then, with the marks sent on it}}}, for the switch under a card's picture. The newest answer alone decides (Decide later, a note alone and one taken
+    back say nothing): a card approved since, or whose file is gone or changed, shows as any other. It belongs to no answer
+    and to no card's signature. room: how many files the artifact has left for them."""
+    asks = {c['id']: [o for o in c['options'] if o['type'] != 'text'] for c in rnd['cards'] if c['mode'] != 'none'}
+    out, files = {}, set()
+    for rid, data in reversed(archived_rounds(d, costs)):
+        sm = round_summary(data)
+        for row in sm['rows']:
+            if row['cat'] not in ('answer', 'conflict') or row['informs'] or not asks.get(row['id']):
+                continue
+            now, a = asks.pop(row['id']), data['answers'][row['id']]
+            notes, saved = a.get('optionNotes') if isinstance(a.get('optionNotes'), dict) else {}, a.get('card') if isinstance(a.get('card'), dict) else {}
+            opts = saved.get('options') or next((c.get('options') for c in data.get('cards') or [] if isinstance(c, dict) and c.get('id') == row['id']), None) or []
+            opts = [o for o in opts if isinstance(o, dict) and isinstance(o.get('id'), str) and isinstance(o.get('src'), str)]
+            # A drawing asks as a note does: of the option it lies on, or of the picture an own choice was about.
+            drawn = {o['id'] for o in opts if marks_sent(a, o)}
+            whole = row['verdict'] == 'changes' or bool(str(a.get('note') or '').strip()) or bool(drawn and not any(o['id'] in row['picks'] for o in opts))
+            told = row['picks'] if whole else [i for i in row['picks'] if i in notes or i in drawn]
+            if row['cat'] == 'conflict' or not told:
+                continue
+            judged = [o for o in opts if o['id'] in told] or [o for o in opts if row['picks'] and not any(q['id'] in row['picks'] for q in opts)]
+            got = {}
+            for o in judged:
+                here = next((n for n in now if n['id'] == o['id']), now[0] if len(now) == len(judged) == 1 else None)
+                m = judged_media(d, o, cfg) if here and here.get('hash') != o.get('hash') else None
+                if m:
+                    marks = marks_sent(a, o)
+                    got[here['id']] = {**m, 'marks': marks} if marks else m
+            need = {m[k] for m in got.values() for k in ('src', 'poster') if m.get(k)}
+            if got and len(files | need) <= room:
+                files |= need
+                out[row['id']] = {'round': index_safe(sm['title'] or rid), 'sentBack': row['verdict'] == 'changes',
+                                  'picked': any(o['id'] in told for o in judged), 'options': got}
+    return out
+
+
 def round_record(r, current, asked=None, pieces=None, detail=False, most=None):
     """One costs.json round, as the page draws it, with how much it held (decisions asked, pieces of work), so a big round
     is seen as a big one. Its agents are counted, and with detail listed (the newest round's more than an
@@ -1626,6 +1699,7 @@ def load_work(d, p=None):
     data.setdefault('items', [])
     if p:
         check_parents(data['items'], p)
+        check_after(data['items'], p)
         for x in data['items']:
             where = f'work.json: "{x.get("id")}"' if isinstance(x, dict) else 'work.json'
             if not isinstance(x, dict) or not ID.match(str(x.get('id') or '')) or not str(x.get('title') or '').strip():
@@ -1643,6 +1717,42 @@ def load_work(d, p=None):
                 for k, ok in WORK_FIGURES.items():
                     unfigured(where, x, (k,), p, ok)
     return data
+
+
+def waits_in_circle(by, start, on):
+    """Whether piece start, waiting for piece on, would come to wait for itself."""
+    seen = set()
+    while isinstance(on, str) and on in by and on not in seen:
+        if on == start:
+            return True
+        seen.add(on)
+        on = by[on].get('after') if by[on].get('status') == 'queued' else None
+    return False
+
+
+def check_after(items, p):
+    """An Up next piece's `after` names the one it waits for: logged, another, and never round in a circle."""
+    by = {x['id']: x for x in items if isinstance(x, dict) and isinstance(x.get('id'), str)}
+    for i, x in by.items():
+        on = x.get('after')
+        if x.get('status') != 'queued' or on is None:
+            continue
+        if not isinstance(on, str) or on not in by or on == i:
+            p.error(f'work.json: "{i}": "after" is the id of another logged piece of work it waits for')
+        elif waits_in_circle(by, i, on):
+            p.error(f'work.json: "{i}": "after" goes round in a circle')
+
+
+def up_next(items):
+    """The work agreed to that hasn't started, in the order it was given: its title, and the piece it still waits for
+    (a wait on one that is over, or gone, is never carried)."""
+    by = {x['id']: x for x in items if isinstance(x, dict) and x.get('id')}
+    out = []
+    for i, x in by.items():
+        if x.get('status') == 'queued':
+            on = by.get(x.get('after')) if isinstance(x.get('after'), str) else None
+            out.append({'id': i, 'title': x.get('title'), **({'after': on['id']} if on and on is not x and on.get('status') not in OVER else {})})
+    return out
 
 
 def check_parents(items, p):
@@ -1742,7 +1852,7 @@ def worked_minutes(spans, waits, now):
     return round(max(total.total_seconds(), 0) / 60, 1)
 
 
-def work_links(x, root, repo, cache=None, waits=(), now=None):
+def work_links(x, root, repo, cache=None, waits=(), now=None, heard=None):
     """A piece of work as the page shows it: its changed files and its own code links. A file links to the host only
     where the host has it: at the commit the remote holds for the branch (or the base, once merged), so a file added
     in commits not pushed yet shows without a link, as only on this computer."""
@@ -1754,6 +1864,13 @@ def work_links(x, root, repo, cache=None, waits=(), now=None):
     if kept is not None or (plan and on):
         spans = [(a, z) for a, z in kept or () if a and z and z > a]
         x['active'] = worked_minutes(spans + ([(on, None)] if plan and on else []), waits if plan else (), now or dt.datetime.now().astimezone())
+        # Beside it, the same up to when the task was last heard from (heard): where the page finds it quiet, the silence
+        # isn't known to be work.
+        if plan and on and heard:
+            # An answer that came after it hadn't come yet: up to then that wait was still open.
+            then = worked_minutes(spans + [(on, None)], [(p, q if q and q <= heard else None) for p, q in waits], heard)
+            if then < x['active'] - 0.5:
+                x['activeHeard'] = then
     if x.get('model'):
         x['model'] = friendly_model(x['model'])
     at_commit = checks_commit(x.get('checks'), x.get('git'))
@@ -1953,7 +2070,8 @@ def shown_there(d, work):
 
 def keep_work(items):
     """The pieces the live record holds, in their order: every unfinished one first, then the finished ones that finished
-    last (`ended`, or `updated` where a record has none)."""
+    last (`ended`, or `updated` where a record has none). One not started yet is not among them (up_next)."""
+    items = [x for x in items if x.get('status') != 'queued']
     if len(items) <= WORK_MAX:
         return items
     over = lambda x: x.get('status') in ('done', 'dropped')
@@ -1982,7 +2100,7 @@ def fit_agents(rec):
 def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None, now=None):
     """Everything the page draws from the record: work in flight, each round's time and cost, this week's limit, budgets and
     the answered rounds; and for Review, every answer Claude knows for each card with what it replaced (entries), the
-    cards whose latest answer Claude replied to (settled), those whose action Claude recorded as run or not (ran) and each card's signature as published (sigs; a build passes
+    cards whose latest answer Claude replied to (settled), those left for later with words from Claude (told), those whose action Claude recorded as run or not (ran) and each card's signature as published (sigs; a build passes
     its own). shows is each piece's checked before and after, by id; now, the build's own clock. The page shows this as built, and the same record from the db (supersteward.py sync) when its seq is
     greater."""
     root = git(['rev-parse', '--show-toplevel'], d)
@@ -1990,7 +2108,10 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
     saved = dict(archived_rounds(d, costs))
     held = {rid: asked_of(data.get('cards')) for rid, data in saved.items()}
     held[rnd['id']] = asked_of(rnd.get('cards'))
-    logged = [x for x in work.get('items') or [] if isinstance(x, dict) and x.get('id')]
+    every = [x for x in work.get('items') or [] if isinstance(x, dict) and x.get('id')]
+    # Work not started goes beside the rest, under a key of its own: a round, its cost and every count leave it out, and
+    # a page one version older draws the record as it did.
+    logged, queued = [x for x in every if x.get('status') != 'queued'], up_next(every)
     rounds, waits, at = [], [], (now or dt.datetime.now()).astimezone()
     kept = [r for r in costs.get('rounds') or [] if isinstance(r, dict)]
     for r in kept:
@@ -2003,18 +2124,26 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
                        'tasks': round_tasks(r, logged, {x['id'] for x in keep_work(logged)}), 'time': round_time(r, logged, current, at)})
     cache = {}
     shows = shows or {}
+    # When each task, or a helper of it, was last heard from: the latest of their updates.
+    heard = {}
+    for x in logged:
+        t = parse_time(x.get('updated'))
+        for key in (x['id'], x.get('parent')) if t else ():
+            if isinstance(key, str) and (key not in heard or t > heard[key]):
+                heard[key] = t
     # A figure that can't be true goes as none (load_work and load_costs say which).
-    items = [{**{k: v for k, v in work_links(x, root, repo, cache, waits, at).items() if k not in WORK_FIGURES or WORK_FIGURES[k](v) is not None},
+    items = [{**{k: v for k, v in work_links(x, root, repo, cache, waits, at, heard.get(x['id'])).items() if k not in WORK_FIGURES or WORK_FIGURES[k](v) is not None},
               **({'show': shows[x['id']]} if x['id'] in shows else {})} for x in keep_work(logged)]
     weekly = costs.get('weekly') if isinstance(costs.get('weekly'), dict) else None
     weekly = {**weekly, 'percent': share(weekly.get('percent'))} if weekly else None
     updated = at.isoformat(timespec='seconds')
-    entries, settled, _, _, ran = answer_marks(d, rnd['id'], card_ids)
+    entries, settled, _, _, ran, told = answer_marks(d, rnd['id'], card_ids)
     # published: sigs say how the cards were published, so none of them means every card went, not that nobody knows.
     published = sigs is not None or read_published(d).get('round') == rnd['id']
     return fit_agents({'seq': next_seq(d, now), 'updated': updated, 'round': rnd['id'], 'rounds': rounds[-ROUNDS_MAX:], 'order': round_order(costs, rnd),
-            'totals': {'work': len(logged), 'rounds': len(rounds)}, 'work': items, 'weekly': weekly, 'budgets': cfg['budgets'], 'decisions': decision_stats(d), 'entries': entries,
-            'settled': settled, 'ran': ran, 'sigs': published_sigs(d, rnd['id']) if sigs is None else sigs, 'published': published, 'note': str(costs.get('note') or '')})
+            'totals': {'work': len(logged), 'rounds': len(rounds), **({'upNext': len(queued)} if queued else {})}, 'work': items,
+            **({'upNext': queued[:WORK_MAX]} if queued else {}), 'weekly': weekly, 'budgets': cfg['budgets'], 'decisions': decision_stats(d), 'entries': entries,
+            'settled': settled, 'told': told, 'ran': ran, 'sigs': published_sigs(d, rnd['id']) if sigs is None else sigs, 'published': published, 'note': str(costs.get('note') or '')})
 
 
 def pane_record(d, rnd, cards, progress, now=None):
@@ -2242,6 +2371,8 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
     # What the artifact must hold, checked against its 512-file cap before anything is written.
     own = [o for c in rnd['cards'] for o in c['options']] + [m for s in shows.values() for m in s.values()]
     refs = {}
+    back = sent_back(d, rnd, costs, cfg, ARTIFACT_MAX_FILES - 1 - len({o[k] for o in own for k in ('src', 'poster') if o.get(k)}))
+    own += [m for x in back.values() for m in x['options'].values()]
     for o in own:
         for key in ('src', 'poster'):
             if o.get(key):
@@ -2266,6 +2397,7 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
         ref = c.get('ref') or ((wg.get('base') or base_ref) if merged else wg.get('branch')) or base_ref
         pushed = (True if merged else bool(wg.get('pushed'))) if wg.get('branch') and not c.get('ref') else None
         cards.append({**{k: v for k, v in c.items() if k != 'ref'}, **({'earlier': said[c['id']]} if said.get(c['id']) and c.get('mode', 'one') != 'none' else {}),
+                      **({'was': back[c['id']]} if c['id'] in back else {}),
                       'code': [resolve_code(e, root, repo, e.get('ref') or ref, None if e.get('ref') else pushed, link_cache) for e in c.get('code') or []]})
     data = {'round': {'id': rnd['id'], 'title': rnd['title']}, 'agent': cfg['agent'], 'cards': cards, 'progress': progress}
     check_leaks(d, {**data, 'title': cfg['title'], 'subtitle': rnd['subtitle'], 'update': rnd.get('update'), 'links': cfg['links']}, cfg, p,
@@ -2351,12 +2483,13 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
     films = sum(1 for c in rnd['cards'] for o in c['options'] if o['type'] == 'video')
     stills = sum(1 for c in rnd['cards'] for o in c['options'] if o['type'] == 'image')
     texts = sum(1 for c in rnd['cards'] for o in c['options'] if o['type'] == 'text')
-    n_rounds, n_work = len(costs.get('rounds') or []), len(work.get('items') or [])
+    n_rounds, n_work, n_next = len(costs.get('rounds') or []), len(work.get('items') or []), len(up_next(work.get('items') or []))
+    n_work -= n_next
     n_code = sum(len(c.get('code') or []) for c in rnd['cards'])
     print(f'Built {show(index)} ({os.path.getsize(index) // 1024} KB): {rnd["title"]}, {len(rnd["cards"])} cards '
           f'({films} film{"s" if films != 1 else ""}, {stills} still{"s" if stills != 1 else ""}, '
           + (f'{texts} wording{"s" if texts != 1 else ""}, ' if texts else '') + f'{n_code} code link{"s" if n_code != 1 else ""}), '
-          f'{n_work} piece{"s" if n_work != 1 else ""} of work, {n_rounds} round{"s" if n_rounds != 1 else ""} of time and cost')
+          f'{n_work} piece{"s" if n_work != 1 else ""} of work, ' + (f'{n_next} up next, ' if n_next else '') + f'{n_rounds} round{"s" if n_rounds != 1 else ""} of time and cost')
     print(f'Media: {len(refs)} files, {len(changed)} to send ({send / 1e6:.1f} MB), {len(remove)} to remove. '
           f'The artifact will hold {artifact_files} of {ARTIFACT_MAX_FILES} files.')
     if artifact_files > 400:
@@ -3629,7 +3762,8 @@ def answer_lines(e, card, today=False):
         if st['note']:
             lines.append('  Note: ' + quoted(st['note']))
     elif kind == 'later':
-        lines.append('  Decide later: not an answer yet; nothing to act on.')
+        lines.append('  Decide later: not an answer yet; nothing to act on.'
+                     + (' If their note asks something, answer what it asks in your reply and leave the decision open.' if st['note'] else ''))
         if st['note']:
             lines.append('  Also: ' + quoted(st['note']))
     elif not pickable(card) and not st['picks'] and not st['verdict']:
@@ -3737,16 +3871,18 @@ def latest_of(heads):
     return None
 
 
-def settled_of(heads):
+def settled_of(heads, later=False):
     """{sub, part, rev, hash, and reply (its words, when recorded)} while Claude's reply to the send holding the card's
-    latest answer is for exactly that answer; never for Decide later, and never while two different answers stand."""
+    latest answer is for exactly that answer; never for Decide later, and never while two different answers stand.
+    later: for a Decide later instead, only a reply with words, which answers what its note asked and settles nothing."""
     top = latest_of(heads)
-    if not top or top[1]['kind'] == 'later':
+    if not top or (top[1]['kind'] == 'later') != later:
         return None
     # The same answer may stand in two sends (two tabs): a reply to either settles it.
     for s, e in [top] + [x for x in heads if x is not top]:
         r = e.get('reply')
-        if isinstance(r, dict) and r.get('status') in ('replied', 'resolved') and (r.get('part'), r.get('rev'), r.get('hash')) == (e.get('part'), e['rev'], e['hash']):
+        if isinstance(r, dict) and r.get('status') in ('replied', 'resolved') and (r.get('part'), r.get('rev'), r.get('hash')) == (e.get('part'), e['rev'], e['hash']) \
+                and (r.get('text') or not later):
             return {'sub': s['id'], 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash'], **({'reply': r['text']} if r.get('text') else {})}
     return None
 
@@ -3798,7 +3934,7 @@ def sets_going(card, e, shown=None):
 
 
 def ran_of(heads):
-    """{sub, part, rev, hash, ok, at, why} while Claude's record of the run is for exactly the card's latest answer;
+    """{sub, part, rev, hash, ok, at, why, changed} while Claude's record of the run is for exactly the card's latest answer;
     None otherwise (Recorded, not run), and never while two different answers stand."""
     top = latest_of(heads)
     if not top:
@@ -3807,7 +3943,7 @@ def ran_of(heads):
         r = e.get('ran')
         if isinstance(r, dict) and (r.get('rev'), r.get('hash')) == (e['rev'], e['hash']):
             return {'sub': s['id'], 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash'], 'ok': r['ok'], 'at': r['at'],
-                    **({'why': r['why']} if r.get('why') else {})}
+                    **{k: r[k] for k in ('why', 'changed') if r.get(k)}}
     return None
 
 
@@ -3892,7 +4028,7 @@ def archived_entry(e):
     r = e.get('ran')
     if isinstance(r, dict) and isinstance(r.get('ok'), bool) and isint(r.get('at')) and isint(r.get('rev')) and isinstance(r.get('hash'), str):
         x['ran'] = {'ok': r['ok'], 'at': r['at'], 'rev': r['rev'], 'hash': r['hash'],
-                    **({'why': r['why']} if not r['ok'] and isinstance(r.get('why'), str) and r['why'] else {})}
+                    **{k: r[k] for k in ('why', 'changed') if not r['ok'] and isinstance(r.get(k), str) and r[k]}}
     if x['card'] and 'markup' in e and x.get('kind') != 'withdrawn' and not markup_problem(e['markup'], x['card']):
         x['markup'] = whole(e['markup'])
     was = read_was(e.get('was'))
@@ -4166,15 +4302,15 @@ def answer_marks(d, rid, card_ids=None):
     """From rounds/<round>-answered.json, for the page: every answer Claude knows for each card (sent, accepted in chat,
     or sent from an older page), with what it replaced; the cards whose latest answer Claude replied to or resolved; and
     how many cards' latest answer was sent and how many accepted in chat; and the cards whose latest answer Claude
-    recorded as run, or as failed to run (ran_of). (entries, settled, counts, old, ran): old is True when the file is
-    from an earlier version and says nothing here until answered reads it again."""
+    recorded as run, or as failed to run (ran_of); and those left for later with words from Claude (told). (entries,
+    settled, counts, old, ran, told): old is True when the file is from an earlier version and says nothing here until answered reads it again."""
     counts = {'sent': 0, 'chat': 0}
     data, _ = read_saved(os.path.join(d, 'rounds', f'{rid}-answered.json'))
     if data is None:
-        return {}, {}, counts, False, {}
+        return {}, {}, counts, False, {}, {}
     if not (isinstance(data, dict) and isinstance(data.get('answered'), dict) and data['answered'].get('v') == 3):
-        return {}, {}, counts, True, {}
-    entries, settled, ran = {}, {}, {}
+        return {}, {}, counts, True, {}, {}
+    entries, settled, ran, told = {}, {}, {}, {}
     for cid, items in entries_by_card(archived_subs(data)).items():
         if card_ids is not None and cid not in card_ids:
             continue
@@ -4193,9 +4329,12 @@ def answer_marks(d, rid, card_ids=None):
             settled[cid] = mark
         if run:
             ran[cid] = run
+        answer = settled_of(heads, True)
+        if answer:
+            told[cid] = answer
         if top:
             counts['chat' if top[0]['source'] == 'chat' else 'sent'] += 1
-    return entries, settled, counts, False, ran
+    return entries, settled, counts, False, ran, told
 
 
 # ---------------------------------------------------------------- the round index and lessons
@@ -4323,7 +4462,9 @@ def round_summary(data):
         if repl:
             states.append('supersedes send ' + ', '.join(one_line(x) for x in repl))
             counts['supersedes'] += 1
-        rows.append({'id': cid, 'title': card_title, 'outcome': outcome, 'cat': cat, 'work': work, 'states': states, 'verdict': verdict})
+        rows.append({'id': cid, 'title': card_title, 'outcome': outcome, 'cat': cat, 'work': work, 'states': states, 'verdict': verdict,
+                     'picks': [i for i in ids if isinstance(i, str)] if cat == 'answer' else [],
+                     'informs': (shot.get('mode') or saved.get('mode')) == 'none'})
     return {'title': one_line(data.get('title') or ''), 'rows': rows, 'counts': counts}
 
 
@@ -4524,8 +4665,8 @@ def cmd_lessons(a):
 
 
 def cmd_ran(a):
-    """Claude's record that what a card's latest answer set going (its action) ran, or didn't (--failed, with why), or
-    neither yet (--open). Only for that exact answer: a later answer is Recorded, not run again. The page shows it after
+    """Claude's record that what a card's latest answer set going (its action) ran, or didn't (--failed, with why, and
+    --changed, what it had already changed when it stopped partway), or neither yet (--open). Only for that exact answer: a later answer is Recorded, not run again. The page shows it after
     sync, beside the answer, never as the answer."""
     d = os.path.abspath(a.dir)
     p = Problems()
@@ -4561,13 +4702,16 @@ def cmd_ran(a):
     if not sets_going(card, e, shown):
         die(f'"{cid}"\'s answer ({full_words(e["card"], e["state"])}) sets nothing going: only an answer does (Approve, on a '
             'verdict card), never None of these, Decide later or Needs changes. Nothing was changed.')
-    why = a.failed
-    if why is not None:
-        why = why.strip()
-        bad = lesson_problem(why) if why else None
-        if not why or '\n' in why or len(why) > 200 or bad:
-            die('--failed "<why>" is one plain line of at most 200 characters'
-                + (f', with no {bad} in it' if bad else '') + '. Nothing was changed.')
+    def plain_line(name, text):
+        text = text.strip()
+        bad = lesson_problem(text) if text else None
+        if not text or '\n' in text or len(text) > 200 or bad:
+            die(f'{name} is one plain line of at most 200 characters' + (f'; this one holds {bad}' if bad else '') + '. Nothing was changed.')
+        return text
+    if a.changed is not None and a.failed is None:
+        die('--changed says what had already changed when a run stopped partway, so it goes only with --failed "<why>". Nothing was changed.')
+    why = None if a.failed is None else plain_line('--failed "<why>"', a.failed)
+    changed = None if a.changed is None else plain_line('--changed "<what had already changed>"', a.changed)
     same = [(s, x) for s, x in heads if x['hash'] == e['hash']]
     for s in data.get('submissions') or []:
         for x_sub, x in same:
@@ -4576,12 +4720,13 @@ def cmd_ran(a):
     if not a.open:
         rec = next(s for s in data['submissions'] if isinstance(s, dict) and s.get('id') == sub['id'])
         rec['cards'][cid]['ran'] = {'ok': why is None, 'at': int(dt.datetime.now().timestamp() * 1000), 'rev': e['rev'], 'hash': e['hash'],
-                                    **({'why': why} if why else {})}
+                                    **({'why': why} if why else {}), **({'changed': changed} if changed else {})}
     data['answered']['updatedAt'] = now_iso()
     save_round_file(path, data, was)
     said = 'not run yet (Recorded, not run)' if a.open else 'ran' if why is None else 'didn\'t run'
     print(f'Marked "{cid}" as {said}, for its answer in send {one_line(sub["id"])}. The page shows it once you sync: '
-          f'supersteward.py sync {a.dir}, then db_write "progress/now".')
+          f'supersteward.py sync {a.dir}, then db_write "progress/now".'
+          + (' If it stopped partway, run this again with --changed "<what had already changed>" too, or "not known".' if why and not changed else ''))
 
 
 def cmd_answered(a):
@@ -4753,7 +4898,7 @@ def cmd_answered(a):
 
     # Settling: one send, named by --send, --thread or both (then both must match), and only the answers this copy of
     # the records confirms in it (an older copy settles only what it held).
-    newly, reopened, not_marked, wordless, named = [], [], [], [], None
+    newly, reopened, not_marked, wordless, unanswered, named = [], [], [], [], [], None
     if a.replies and a.status not in ('replied', 'resolved'):
         die('--replies goes with --status replied (or resolved), for the send you replied to. Nothing was changed.')
     if a.status:
@@ -4793,7 +4938,8 @@ def cmd_answered(a):
             die(f"send {one_line(named['id'])} isn't in this copy of the records, so what it holds can't be checked: save the db_query "
                 'result for collection "answers" again, as it came, and run this again. Nothing was changed.')
         said = read_replies(a.replies, named['cards'], named['id']) if a.replies else {}
-        was_settled = {cid: settled_of(hs) for cid, hs in heads.items()}
+        said_on = lambda: {cid: settled_of(hs) or settled_of(hs, True) for cid, hs in heads.items()}
+        was_settled = said_on()
         for cid, e in named['cards'].items():
             if a.status == 'open':
                 e.pop('reply', None)
@@ -4804,9 +4950,11 @@ def cmd_answered(a):
                 e['reply'] = {'status': a.status, 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash'], **({'text': words} if words else {})}
                 if not words and e['kind'] not in ('later', 'withdrawn'):
                     wordless.append(cid)
+                elif not words and e['kind'] == 'later' and e['state']['note']:
+                    unanswered.append(cid)
             else:
                 not_marked.append(cid)
-        now_settled = {cid: settled_of(hs) for cid, hs in heads.items()}
+        now_settled = said_on()
         newly = in_order(cid for cid, m in now_settled.items() if m and m != was_settled.get(cid))
         reopened = in_order(cid for cid, m in was_settled.items() if m and not now_settled.get(cid))
 
@@ -4936,11 +5084,16 @@ def cmd_answered(a):
     if wordless:
         print(f'The page has no words of yours for {", ".join(in_order(wordless))}: it says only where your reply is. Run this again '
               'with --replies <file>, {"<card id>": "what you replied, in a sentence or two"}, so the reviewer reads it on the card.')
+    if unanswered:
+        print(f'Their note on a Decide later has no reply from you on the page: {", ".join(in_order(unanswered))}. If it asks something, '
+              'answer it with --replies <file>: the card shows your words and stays left for later.')
     if reopened:
         print(f'Open again on the page once you sync: {", ".join(reopened)}. Run: supersteward.py sync {a.dir}, then db_write "progress/now".')
     if a.status in ('replied', 'resolved') and not newly:
         print("Nothing new to mark settled: that send's answers were settled before, were replaced by a later send, or were left for later.")
-    waiting_reply = sorted({s['id'] for cid, (s, e) in latest.items() if e['kind'] != 'later' and not settled_of(heads[cid])})
+    # A Decide later waits too while its note, which may ask something, has no reply marked at all.
+    waiting_reply = sorted({s['id'] for cid, (s, e) in latest.items() if (e['kind'] != 'later' and not settled_of(heads[cid]))
+                            or (e['kind'] == 'later' and e['state']['note'] and not any(x.get('reply') for _, x in heads[cid]))})
     if made and made in waiting_reply:
         print(f'After you reply in chat, run this again with --send {made} --status replied, then sync: the page then shows those answers as {cfg["agent"]} replied.')
         waiting_reply.remove(made)
@@ -4958,14 +5111,15 @@ def cmd_answered(a):
               'reviewer, and ask in chat what they meant.')
     def actions(ids, why=False):
         return '; '.join(f'{one_line(view(cid, latest[cid][1])["title"] or cid)} [{cid}]: {one_line(latest[cid][1]["card"]["action"])}'
-                         + (f' ({one_line(going[cid].get("why") or "no reason given")})' if why else '') for cid in ids)
+                         + (f' ({one_line(going[cid].get("why") or "no reason given")}'
+                            + (f'; already changed: {one_line(going[cid]["changed"])}' if going[cid].get('changed') else '') + ')' if why else '') for cid in ids)
     owner_only = (' An action that merges, pushes or publishes never runs on the page\'s answer: ' + OWNER_ONLY_RUN
                   + ', so ask for them there first.')
     waiting_run = in_order(cid for cid, r in going.items() if not r)
     if waiting_run:
         print('Recorded, not run: ' + actions(waiting_run)
               + f'. Once you have run it, record that: supersteward.py ran {a.dir} --card <id> (--failed "<why>" when it '
-              'didn\'t run), then sync. The page shows Ran, or Didn\'t run with your reason.' + owner_only)
+              'didn\'t run, with --changed "<what had already changed>" when it stopped partway), then sync. The page shows Ran, or Didn\'t run with your reason.' + owner_only)
     failed_run = in_order(cid for cid, r in going.items() if r and not r['ok'])
     if failed_run:
         print('Didn\'t run: ' + actions(failed_run, why=True)
@@ -5799,8 +5953,12 @@ def cmd_cost(a):
         if a.work is not None:
             if a.action != 'agent':
                 die('--work goes with agent: the piece of work that agent did, whole')
-            if a.work not in task_roots(load_work(d)['items']):
+            items = load_work(d)['items']
+            if a.work not in task_roots(items):
                 die(f'no work called {a.work}; log it first: supersteward.py work {a.dir} add --id {a.work} --title "..."')
+            if any(isinstance(x, dict) and x.get('id') == a.work and x.get('status') == 'queued' for x in items):
+                die(f'{a.work} hasn’t started (Up next), so no agent has worked on it: mark it first: supersteward.py work '
+                    f'{a.dir} update --id {a.work} --status working')
         if a.action == 'agent':
             if not (a.name or a.id):
                 die('an agent needs --name (what it did); give --tokens too, unless you could not read them')
@@ -6112,7 +6270,7 @@ def cmd_work(a):
     data = load_work(d)
     items = data['items']
     if a.action == 'show':
-        for x in items:
+        for x in [x for x in items if x.get('status') != 'queued']:
             g = x.get('git') or {}
             who = x.get('who') or {}
             bits = [f'[{x.get("status")}] {x.get("title")} ({x.get("id")})', f'{who.get("kind") or "?"} {who.get("name") or ""}'.strip()]
@@ -6122,6 +6280,11 @@ def cmd_work(a):
                 bits.append(f'branch {g["branch"]}' + (f', {g["ahead"]} not pushed' if g.get('ahead') else '') + (f', {g["dirty"]} uncommitted' if g.get('dirty') else '')
                             + (f', PR #{g["pr"]["number"]} {g["pr"]["state"].lower()}' if g.get('pr') else '') + (', merged' if g.get('merged') else ''))
             print(' · '.join(bits))
+        queued, titles = up_next(items), {x.get('id'): x.get('title') for x in items}
+        if queued:
+            print('Up next, in order:')
+            for n, x in enumerate(queued, 1):
+                print(f'  {n}. {x["title"]} ({x["id"]})' + (f', waits for {titles[x["after"]]}' if x.get('after') else ''))
         if not items:
             print('No work logged yet. Add some with: supersteward.py work DIR add --id <id> --title "<what it is>" ...')
         return
@@ -6150,19 +6313,18 @@ def cmd_work(a):
         for i in items:
             if i.get('parent') == a.id:
                 del i['parent']
+        went = stop_waiting(items, a.id)
         write_json(os.path.join(d, 'work.json'), data)
-        print(f'Removed {a.id}.' + (f' Its helpers stand on their own now: {", ".join(freed)}.' if freed else ''))
+        print(f'Removed {a.id}.' + (f' Its helpers stand on their own now: {", ".join(freed)}.' if freed else '') + went)
         return
     if a.action == 'add':
         if x is not None:
             die(f'{a.id} is already logged; change it with: supersteward.py work {a.dir} update --id {a.id} ...')
         if not ID.match(a.id) or not a.title:
             die('a new piece of work needs an --id (letters, digits, - and _) and a --title in plain words')
-        x = {'id': a.id, 'title': a.title, 'status': a.status or 'working', 'started': now_iso()}
-        # The round under way is the one it is done in, unless --round says otherwise; one already answered is over.
-        rounds = [r for r in cost_load(d)['rounds'] if isinstance(r, dict)]
-        if a.round is None and rounds and rounds[-1].get('round') and not rounds[-1].get('answered'):
-            x['round'] = rounds[-1]['round']
+        x = {'id': a.id, 'title': a.title, 'status': a.status or 'working'}
+        if x['status'] != 'queued':
+            started_now(d, x, a.round)
         items.append(x)
     elif x is None:
         die(f'no work called {a.id}; add it first: supersteward.py work {a.dir} add --id {a.id} --title "..."')
@@ -6182,6 +6344,25 @@ def cmd_work(a):
             die(f'{a.parent} is itself a helper of {par["parent"]}: give that as the parent, one level deep. Nothing was changed.')
         if any(i.get('parent') == a.id for i in items):
             die(f'{a.id} has helpers of its own, so it stays at the top. Nothing was changed.')
+        if par.get('status') == 'queued':
+            die(f'{a.parent} hasn’t started (Up next), so nothing sits under it yet. Nothing was changed.')
+    if status == 'queued' and a.action != 'add' and was['status'] != 'queued' and x.get('started'):
+        die(f'{a.id} has started, and Up next is for work that hasn’t. Nothing was changed.')
+    if status != 'queued' and (a.waits_for or a.order is not None):
+        die('--waits-for and --order place a task in Up next: give them with --status queued. Nothing was changed.')
+    if a.order is not None and a.order < 1:
+        die('--order is the place in Up next, 1 for first. Nothing was changed.')
+    if a.waits_for:
+        by = {i.get('id'): i for i in items}
+        on = by.get(a.waits_for)
+        if a.waits_for == a.id:
+            die('--waits-for is the task it waits for, not itself. Nothing was changed.')
+        if on is None:
+            die(f'no work called {a.waits_for} to wait for; log it first. Nothing was changed.')
+        if on.get('status') in OVER:
+            die(f'{a.waits_for} is already {on["status"]}, so there is nothing to wait for. Nothing was changed.')
+        if waits_in_circle(by, a.id, a.waits_for):
+            die(f'{a.waits_for} waits for {a.id} already: that would be a circle. Nothing was changed.')
     if status == 'dropped' and not (a.reason or '').strip() and not (x.get('status') == 'dropped' and x.get('reason')):
         die('dropped work says why, in a few words: --reason "Too slow on older phones". Nothing was changed.')
     if a.reason is not None and status != 'dropped':
@@ -6209,19 +6390,36 @@ def cmd_work(a):
             x.pop('show', None)
     if a.title:
         x['title'] = a.title
+    if a.waits_for:
+        x['after'] = a.waits_for
+    elif a.waits_for == '' or status != 'queued':
+        x.pop('after', None)
+    if a.order is not None:                          # its place among Up next: the list's own order is the order
+        items.remove(x)
+        queued = [i for i in items if i.get('status') == 'queued']
+        at = items.index(queued[a.order - 1]) if a.order <= len(queued) else items.index(queued[-1]) + 1 if queued else len(items)
+        items.insert(at, x)
+    # One that leaves Up next begins here: its clock, and the round under way. One dropped unstarted never began.
+    # Dropped from there, it still has no start and no stretch; an older record without a start keeps no `worked` either.
+    unstarted = was['status'] == 'queued' or (was['status'] == 'dropped' and not x.get('started') and x.get('worked') == [])
+    fresh = a.action == 'add' or unstarted
+    if a.action != 'add' and unstarted and status not in ('queued', 'dropped'):
+        started_now(d, x, a.round)
     if a.parent:
         x['parent'] = a.parent
     elif a.parent == '':
         x.pop('parent', None)
     # The stretches it was worked on, so the time it waited or was closed is never read as its own (task_times).
     on = was['status'] in NOW_STATUS
-    if a.action != 'add' and on != (status in NOW_STATUS):
+    if status == 'queued':
+        pass
+    elif not fresh and on != (status in NOW_STATUS):
         spans = x.setdefault('worked', [] if on else [[x.get('started'), was['ended'] or was['updated']]])
         if on:
             spans.append([x.pop('resumed', None) or x.get('started'), now_iso()])
         else:
             x['resumed'] = now_iso()
-    elif a.action == 'add' and status not in NOW_STATUS:
+    elif fresh and status not in NOW_STATUS:
         x['worked'] = []                             # logged as waiting, say: not worked on until it is
     if status in ('done', 'dropped'):                # when it finished: kept through later edits, the page's "Finished".
         if a.action == 'add' or x.get('status') != status:  # Only a change of status is a finish: a record finished
@@ -6246,7 +6444,7 @@ def cmd_work(a):
     # Quality, from real runs only: checks run and passed, review findings found and fixed, times reopened after approval.
     # Beside the count, in plain words: what ran, where, at which revision and when, what it didn't cover, and a link.
     # A new run (--checks-run) is one whole set, given in one command: nothing of the last run carries over (B13).
-    words = {k: getattr(a, 'checks_' + k) for k in ('what', 'where', 'rev', 'at', 'skipped', 'url')}
+    words = {k: getattr(a, 'checks_' + k) for k in ('what', 'where', 'rev', 'at', 'skipped', 'url', 'why')}
     if a.checks_passed is not None and a.checks_run is None:
         die('--checks-passed belongs to a run: give it with --checks-run (how many ran), --checks-what and --checks-where. '
             'Nothing was changed.')
@@ -6450,11 +6648,30 @@ def cmd_work(a):
         ck['rev'] = gg['head']
         x['checks'] = ck
     x['updated'] = now_iso()
+    went = stop_waiting(items, a.id) if status in OVER else ''
     write_json(os.path.join(d, 'work.json'), data)
     gg = x.get('git') or {}
     print(f'{x["id"]}: {x["status"]}' + (f', {x["who"].get("kind")} {x["who"].get("name", "")}' if x.get('who') else '')
           + (f', branch {gg["branch"]}' if gg.get('branch') else '') + (', merged' if gg.get('merged') else '')
-          + (f', {gg["ahead"]} commit(s) only on this computer' if gg.get('ahead') and not gg.get('pushed') else ''))
+          + (f', {gg["ahead"]} commit(s) only on this computer' if gg.get('ahead') and not gg.get('pushed') else '')
+          + (f', waits for {x["after"]}' if x.get('after') else '') + went)
+
+
+def started_now(d, x, rid=None):
+    """A piece that starts: since when, and in which round. The round under way is the one it is done in, unless --round
+    says otherwise (rid); one already answered is over."""
+    x['started'] = now_iso()
+    rounds = [r for r in cost_load(d)['rounds'] if isinstance(r, dict)]
+    if rid is None and 'round' not in x and rounds and rounds[-1].get('round') and not rounds[-1].get('answered'):
+        x['round'] = rounds[-1]['round']
+
+
+def stop_waiting(items, over):
+    """Takes off every wait on a piece that is done, dropped or removed, and says whose."""
+    freed = [x for x in items if x.get('after') == over]
+    for x in freed:
+        del x['after']
+    return ''.join(f'. {x.get("id")} no longer waits' for x in freed)
 
 
 def cmd_sync(a):
@@ -6482,7 +6699,7 @@ def cmd_sync(a):
     check_leaks(d, pane, cfg, p, secret_values(a.secrets) if a.secrets else None)
     refuse_not_finite(rec, 'the record', p)
     p.stop_if_any('CANNOT SYNC')
-    _, _, counts, old, _ = answer_marks(d, rnd['id'], ids)
+    _, _, counts, old, _, _ = answer_marks(d, rnd['id'], ids)
     write_round_index(d, costs)
     if old:
         print(f'warning: rounds/{rnd["id"]}-answered.json is from an earlier Supersteward, so nothing shows as sent or settled from it; '
@@ -6494,6 +6711,7 @@ def cmd_sync(a):
     size = len(json.dumps(rec, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))      # as the db holds it
     n_sent, n_chat = counts['sent'], counts['chat']
     print(f'Wrote {show(path)} ({size // 1024 + 1} KB): {len(rec["work"])} pieces of work, {len(rec["rounds"])} rounds'
+          + (f', {rec["totals"]["upNext"]} up next' if rec.get('upNext') else '')
           + (f', {n_sent} card{"s" if n_sent != 1 else ""} sent' if n_sent else '') + (f', {n_chat} accepted in chat' if n_chat else '')
           + (f', {len(rec["settled"])} settled' if rec.get('settled') else '') + '.')
     if waiting:
@@ -6879,10 +7097,10 @@ def example_screen(header=None, gap=20, pad=20, x0=0, top=None):
     return ','.join(boxes)
 
 
-def example_spacing(x0_right):
+def example_spacing(x0_right, tight=10):
     """The spacing still's two halves: the same cards, the same padding and the same height. Only the gap between the
     cards differs (24 points on the left, 10 on the right), so the picture asks about spacing and nothing else."""
-    return example_screen(gap=24), example_screen(gap=10, x0=x0_right)
+    return example_screen(gap=24), example_screen(gap=tight, x0=x0_right)
 
 
 def cmd_example(a):
@@ -6930,6 +7148,7 @@ def cmd_example(a):
         'header-green': f'color=c={paper}:s={W}x{H},{screen(header="0x1F9D55")}',
         'header-violet': f'color=c={paper}:s={W}x{H},{screen(header="0x7C5CFF")}',
         'spacing': f'color=c=0xE4E4E9:s={2 * W + 40}x{H},' + ','.join(example_spacing(W + 40)),
+        'spacing-r3': f'color=c=0xE4E4E9:s={2 * W + 40}x{H},' + ','.join(example_spacing(W + 40, 2)),     # as it was sent back in round 3
     }
     for name, graph in stills.items():
         out = os.path.join(media, name + '.png')
@@ -6938,6 +7157,14 @@ def cmd_example(a):
         except RuntimeError as e:
             die(f'could not make {name}.png: {e}')
         print(f'wrote {show(out)}')
+    # Round 3's answers on pictures hold the very files they were given on, so a card asked again can show what was sent back.
+    path = os.path.join(a.dir, 'rounds', 'r3-answered.json')
+    with open(path, encoding='utf-8') as f:
+        saved = json.load(f)
+    for o in (o for c in saved['cards'] for o in c.get('options') or []):
+        if o.get('src'):
+            o['hash'] = sha1(os.path.join(a.dir, o['src']))[:12]
+    write_json(path, saved)
     print(f'\nExample ready. Its films and pictures are mock-ups drawn here, not captures of an app. Build it with: supersteward.py build {a.dir}')
 
 
@@ -7022,6 +7249,7 @@ def main(argv=None):
     g = s.add_mutually_exclusive_group()
     g.add_argument('--failed', metavar='WHY', help='it did not run: why, in one plain line')
     g.add_argument('--open', action='store_true', help='take the mark back: not run yet')
+    s.add_argument('--changed', metavar='WHAT', help='with --failed: what it had already changed when it stopped, in one plain line')
     s.set_defaults(fn=cmd_ran)
     s = sub.add_parser('lessons', help='record why a round went as it did, apart from the reviewer’s words')
     s.add_argument('dir')
@@ -7059,7 +7287,9 @@ def main(argv=None):
     s.add_argument('action', choices=('add', 'update', 'refresh', 'remove', 'show'))
     s.add_argument('--id', help='the work’s id: letters, digits, - and _')
     s.add_argument('--title', help='what it is, in plain words')
-    s.add_argument('--status', choices=WORK_STATUS, help='working (In progress), waiting (Needs you), review (Being checked), stuck, done or dropped (with --reason)')
+    s.add_argument('--status', choices=WORK_STATUS, help='working (In progress), waiting (Needs you), review (Being checked), stuck, done, dropped (with --reason) or queued (Up next: agreed to, not started)')
+    s.add_argument('--waits-for', help='with queued: the id of the piece of work it waits for; goes by itself when that one is done; empty takes it off')
+    s.add_argument('--order', type=int, help='with queued: its place in Up next, 1 for first (as added otherwise)')
     s.add_argument('--reason', help='with --status dropped: why, in a few words')
     s.add_argument('--kind', choices=WHO_KINDS, help='who: the main session, a separate Claude session, a helper subagent, or a person')
     s.add_argument('--name', help='the session’s or agent’s name')
@@ -7082,11 +7312,12 @@ def main(argv=None):
     s.add_argument('--after', help='a film or still of how it is now, in media/; an empty value takes both off')
     s.add_argument('--checks-run', type=int, help='checks or tests run, from a real run')
     s.add_argument('--checks-passed', type=int, help='of those, how many passed')
+    s.add_argument('--checks-why', help='with a failed check: one plain line saying what failed (e.g. "search loses its place when you go back"), at most 140 characters')
     s.add_argument('--checks-what', help='what ran, in plain words (e.g. "Unit tests for the merge")')
     s.add_argument('--checks-where', help='where it ran (e.g. "iPhone 17 Simulator", "Chromium at phone width")')
     s.add_argument('--checks-rev', help='the revision the run covered: a commit, or HEAD for the commit in the work'"'"'s folder (--worktree), refused unless it is the branch'"'"'s latest and the folder is clean')
     s.add_argument('--checks-at', help='when it ran, as an ISO time (default: now, with a new --checks-run)')
-    s.add_argument('--checks-skipped', help='what the run didn’t cover (e.g. "a real phone", "Dark mode")')
+    s.add_argument('--checks-skipped', help='what the run didn’t cover, as a list (e.g. "a real phone, Dark mode"); the page says the first three')
     s.add_argument('--checks-url', help='an https:// link to the run’s evidence')
     s.add_argument('--evidence', choices=EVIDENCE_STATES, help='what the work rests on: verified (you ran, measured or filmed it), inferred (reasoned, not run) or unverified')
     s.add_argument('--evidence-how', help='how, in a few words (verified needs it, in the same command)')

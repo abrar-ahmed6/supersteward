@@ -540,6 +540,31 @@ class Records(Folder):
         self.assertEqual(code, 0, out)
         self.assertEqual(self.progress()['settled']['a']['reply'], 'Kept as it is. It ships soon.', 'resolving keeps the words')
 
+    def test_a_reply_to_a_decide_later_reaches_the_page_and_settles_nothing(self):
+        docs = [send3('s1', {'a': self.e3('a', 'later', verdict='later', note='What would B cost?'), 'b': self.e3('b', 'later', verdict='later')}),
+                try3('s1', 0), ok3('s1', 0)]
+        code, out = self.answered(*docs)
+        self.assertEqual(code, 0, out)
+        self.assertIn('answer what it asks in your reply', out)
+        self.assertIn('Waiting for your reply: send s1', out)
+        code, out = self.answered(*docs, args=('--send', 's1', '--status', 'replied'))
+        self.assertEqual(code, 0, out)
+        self.assertIn('Their note on a Decide later has no reply from you on the page: a.', out)
+        self.assertNotIn('Waiting for your reply', out)
+        f = os.path.join(self.dir, 'replies.json')
+        with open(f, 'w', encoding='utf-8') as h:
+            json.dump({'a': 'About two hours.'}, h)
+        code, out = self.answered(*docs, args=('--send', 's1', '--status', 'replied', '--replies', f))
+        self.assertEqual(code, 0, out)
+        self.assertIn('replied, on the page, once you sync: a.', out)
+        self.assertNotIn('has no reply from you', out)
+        got = self.progress()
+        self.assertEqual(got['settled'], {}, 'Decide later never settles')
+        self.assertEqual((set(got['told']), got['told']['a']['reply'], got['told']['a']['sub']), ({'a'}, 'About two hours.', 's1'))
+        code, out = self.answered(*docs, args=('--send', 's1', '--status', 'open'))
+        self.assertIn('Open again on the page once you sync: a.', out)
+        self.assertEqual(self.progress()['told'], {})
+
     def test_v3_two_tabs_posting_one_part_are_read_once(self):
         docs = [send3('s1', {'a': self.e3('a', 'answer', ['x'])}), try3('s1', 0, 'vB'), try3('s1', 0, 'vA'),
                 ok3('s1', 0, 'vB', 'tB'), ok3('s1', 0, 'vA', 'tA')]
@@ -2056,6 +2081,16 @@ class Markup(Folder):
         code, out = self.answered(s1 + posted3('s2', {'m': w}, thread='t2', at=2000))
         self.assertIn('r1--send.s2 is inconsistent', out)
 
+    def test_an_answer_sent_again_without_marks_has_none(self):
+        # It replaces the one before whole, so no marks come back on the version sent back either (references/cards.md).
+        s1 = posted3('s1', {'m': self.marked({'one': [[1, 2]]})})
+        self.assertEqual(self.answered(s1)[0], 0)
+        self.assertIn('markup', self.saved()['answers']['m'])
+        code, out = self.answered(s1 + posted3('s2', {'m': self.e3('m', 'answer', ['one'], note='Darker too.', rev=2, supersedes=['s1'])}, thread='t2', at=2000))
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.saved()['answers']['m']['send'], self.saved()['answers']['m']['note']), ('s2', 'Darker too.'))
+        self.assertNotIn('markup', self.saved()['answers']['m'])
+
     def test_marks_only_on_a_still(self):
         words = {'id': 't', 'kind': 'text', 'mode': 'one', 'title': 'Card T',
                  'options': [{'id': 'w', 'label': 'Words', 'text': 'plain words'}, {'id': 'v', 'label': 'Other', 'text': 'other words'}]}
@@ -3021,6 +3056,50 @@ class Ran(Folder):
                 self.assertNotEqual(code, 0, out)
                 self.assertEqual(self.saved_text(), before, 'nothing changed')
 
+    def test_a_run_that_stopped_partway_says_what_had_already_changed(self):
+        db, part = self.approve(), 'the first two files were moved.'
+        self.answered(db)
+        code, out = self.ran('--failed', 'The disk was full', '--changed', f'  {part} ')
+        self.assertEqual(code, 0, out)
+        x = self.progress()['ran']['list']
+        self.assertEqual((x['ok'], x['why'], x.get('changed')), (False, 'The disk was full', part), 'the record sync publishes carries it')
+        code, out = self.answered(db)
+        self.assertEqual(code, 0, out)
+        line = next(x for x in out.splitlines() if x.startswith("Didn't run"))
+        self.assertIn(f'The disk was full; already changed: {part}', line, 'answered lists it with the reason')
+        self.assertEqual(self.progress()['ran']['list'].get('changed'), part, 'reading the send again keeps it')
+        # Recorded again without it: nothing is carried over, and nothing is claimed.
+        self.ran('--failed', 'The disk was full')
+        self.assertNotIn('changed', self.progress()['ran']['list'])
+        code, out = self.answered(db)
+        self.assertNotIn('already changed', out, 'never guessed, and never said that nothing had')
+
+    def test_what_had_changed_goes_only_with_not_run_and_keeps_the_reasons_rules(self):
+        self.answered(self.approve())
+        for args in (('--changed', 'two files were moved'), ('--open', '--changed', 'two files were moved')):
+            with self.subTest(args=args):
+                before = self.saved_text()
+                code, out = self.ran(*args)
+                self.assertNotEqual(code, 0, out)
+                self.assertIn('--failed', out)
+                self.assertEqual(self.saved_text(), before, 'nothing changed')
+        for bad in ('', '  ', 'See /Users/someone/log.txt', 'line\nbreak', 'x' * 201):
+            with self.subTest(changed=bad):
+                before = self.saved_text()
+                code, out = self.ran('--failed', 'The disk was full', '--changed', bad)
+                self.assertNotEqual(code, 0, out)
+                self.assertIn('--changed', out)
+                self.assertNotIn('someone', out)
+                self.assertEqual(self.saved_text(), before, 'nothing changed')
+        # A saved file that says so of a run that went well, or not in words, is read without it.
+        self.ran()
+        for ok, value in ((True, 'two files'), (False, 7), (False, '')):
+            data = json.loads(self.saved_text())
+            data['submissions'][0]['cards']['list']['ran'].update(ok=ok, changed=value)
+            with open(self.saved_path, 'w', encoding='utf-8') as f:
+                json.dump(data, f)
+            self.assertNotIn('changed', self.progress()['ran']['list'], repr((ok, value)))
+
     def test_ran_never_replaces_a_save_made_while_it_ran(self):
         self.answered(self.approve())
         real = H.load_archive
@@ -3254,6 +3333,36 @@ class Work(Folder):
             p = H.Problems(); H.load_work(self.dir, p)
             self.assertTrue(any('expect' in w for w in p.warnings), (bad, p.warnings))
             self.assertIsNone(H.WORK_FIGURES['expect'](bad))
+
+    def test_time_up_to_when_a_task_was_last_heard_from_is_kept_beside_its_time_up_to_the_record(self):
+        """The page says a task under way has gone quiet; its running time then stops where the task, or a helper of it, was
+        last heard from, so the record carries that figure too, only where it is less than the time up to the record."""
+        ago = lambda m: (dt.datetime.now().astimezone() - dt.timedelta(minutes=m)).isoformat(timespec='seconds')
+        piece = lambda wid, heard, **more: {'id': wid, 'title': wid, 'status': 'working', 'expect': 60, 'worked': [],
+                                            'resumed': ago(300), 'updated': ago(heard), **more}
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [piece('silent', 180), piece('led', 180), piece('help', 60, parent='led'), piece('fresh', 0),
+                                 piece('end', 180, status='done', worked=[[ago(300), ago(200)]], ended=ago(200))]}, f)
+        code, out = run('sync', self.dir)
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.dir, 'out', 'progress.json'), encoding='utf-8') as f:
+            got = {x['id']: x for x in json.load(f)['work']}
+        near = lambda a, b: self.assertLess(abs(a - b), 1.0, f'{a} is about {b}')
+        near(got['silent']['active'], 300)
+        near(got['silent']['activeHeard'], 120)
+        near(got['led']['activeHeard'], 240)          # its helper was heard from after it was
+        for wid in ('fresh', 'end'):
+            self.assertNotIn('activeHeard', got[wid], 'nothing to take off')
+
+    def test_time_up_to_when_a_task_was_last_heard_from_leaves_out_a_wait_answered_after_it(self):
+        """Last heard from while the page waited, and answered later: up to then the wait was still open, and it is the
+        reviewer's, as it is in the time up to the record."""
+        t = lambda c: dt.datetime.fromisoformat('2026-12-18T' + c + ':00+00:00')
+        x = {'id': 'w1', 'title': 'A fix', 'status': 'working', 'expect': 45, 'worked': [], 'resumed': t('10:00').isoformat()}
+        got = H.work_links(x, None, None, None, [(t('11:00'), t('13:00'))], t('16:00'), t('12:55'))
+        self.assertEqual((got['active'], got['activeHeard']), (240, 60))
+        got = H.work_links(x, None, None, None, [(t('11:00'), t('12:00'))], t('16:00'), t('12:55'))
+        self.assertEqual((got['active'], got['activeHeard']), (300, 115), 'one answered before it is left out whole')
 
     def test_when_it_was_being_checked_is_kept_as_when_it_was_worked_on_is(self):
         """Being checked is the status review or the phase checking: each stretch from the change that began it to the one that
@@ -3560,6 +3669,47 @@ class Work(Folder):
                               '--evidence', 'unverified', '--evidence-how', 'The new run failed')
         self.assertEqual(code, 0, out)
         self.assertEqual((self.item()['evidence'], self.item()['checks']['passed']), ({'state': 'unverified', 'how': 'The new run failed'}, 0))
+
+    def test_why_a_run_failed_is_one_line_kept_only_with_a_failed_run(self):
+        ran = lambda passed, *more: self.work('update', '--id', 'w1', '--checks-run', '3', '--checks-passed', str(passed),
+                                              '--checks-what', 'Unit tests', '--checks-where', 'Node 22', *more)
+        why = 'Search loses its place when you go back'
+        code, out = self.work('add', '--id', 'w1', '--title', 'A fix', '--checks-run', '3', '--checks-passed', '2',
+                              '--checks-what', 'Unit tests', '--checks-where', 'Node 22', '--checks-why', why)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.item()['checks']['why'], why)
+        for bad in ('x' * 141, 'one\ntwo'):
+            before = self.item()
+            code, out = self.work('update', '--id', 'w1', '--checks-why', bad)
+            self.assertNotEqual(code, 0, 'one plain line of at most 140 characters: ' + out)
+            self.assertEqual(self.item(), before)
+        code, out = self.work('update', '--id', 'w1', '--checks-why', 'x' * 140)
+        self.assertEqual(code, 0, 'the run already recorded can be given its why alone: ' + out)
+        code, out = self.work('update', '--id', 'w1', '--checks-why', '')
+        self.assertNotIn('why', self.item()['checks'], out)
+        ran(2, '--checks-why', why)
+        code, out = ran(1)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('why', self.item()['checks'], 'a new run without it says nothing of the last one')
+        for tried in (ran(3, '--checks-why', why), (ran(3), self.work('update', '--id', 'w1', '--checks-why', why))[1]):
+            self.assertNotEqual(tried[0], 0, 'nothing failed, so there is nothing to say why: ' + tried[1])
+            self.assertIn('nothing failed', tried[1])
+        self.assertNotIn('why', self.item()['checks'])
+        ran(1, '--checks-why', why)
+        code, out = run('sync', self.dir)
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.dir, 'out', 'progress.json'), encoding='utf-8') as f:
+            self.assertEqual(json.load(f)['work'][0]['checks']['why'], why, 'the live record carries it')
+        ran(1, '--checks-why', 'The path /Users/someone/app is read wrongly')
+        code, out = run('sync', self.dir)
+        self.assertNotEqual(code, 0, 'the leak check reads it like other text: ' + out)
+        self.assertIn('CANNOT SYNC', out)
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'w1', 'title': 'A fix', 'status': 'working',
+                                  'checks': {'run': 3, 'passed': 3, 'what': 'Unit tests', 'where': 'Node 22', 'why': why}}]}, f)
+        p = H.Problems()
+        H.load_work(self.dir, p)
+        self.assertTrue(any('nothing failed' in e for e in p.errors), 'one written by hand is refused at build: ' + repr(p.errors))
 
     def test_p3_a_recorded_run_keeps_what_ran_and_where(self):
         code, out = self.work('add', '--id', 'w1', '--title', 'A fix', '--checks-run', '3', '--checks-passed', '3',
@@ -4004,6 +4154,13 @@ class Example(unittest.TestCase):
                            for b in boxes if int(b['y']) >= t[0]})
         self.assertEqual(in_cards(left), in_cards(right), 'the same cards, the same size, the same padding')
 
+    def test_decided_without_asking_is_a_short_note_card(self):
+        c = next(c for c in self.round()['cards'] if c['id'] == 'decided')
+        self.assertEqual((c['title'], c['mode']), ('Decided without asking', 'none'))
+        items = c['line'].split('\n')
+        self.assertTrue(1 <= len(items) <= 5 and all(x.startswith('- ') and (', ' in x or ': ' in x) for x in items),
+                        f'at most five, each one line with its why: {items}')
+
     def test_t3_t4_no_unsupported_claims(self):
         r = self.round()
         ship = next(c for c in r['cards'] if c['id'] == 'ship')
@@ -4378,6 +4535,146 @@ class Costs(Folder):
             json.dump({'rounds': [{'round': 'r0', 'title': 'Round 0', 'agents': []}, {'round': 'r1', 'title': 'Round 1', 'agents': []}]}, f)
         self.assertNotIn('decided', self.rec(0))
         self.assertNotIn('Choice A', json.dumps(self.rec(0)))
+
+    def test_the_version_sent_back_is_the_very_file_judged_and_only_the_newest(self):
+        """A card asked again shows the picture its newest answer was about, when that answer asked for something."""
+        os.makedirs(os.path.join(self.dir, 'media'), exist_ok=True)
+        os.makedirs(os.path.join(self.dir, 'rounds'), exist_ok=True)
+
+        def still(name, colour, size='120x200'):
+            f = os.path.join(self.dir, 'media', name + '.png')
+            H.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color={colour}:s={size}', '-frames:v', '1', f])
+            return {'id': 'shot', 'label': 'The list', 'type': 'image', 'src': f'media/{name}.png', 'hash': H.sha1(f)[:12]}
+        v1, v2, v3 = still('list-1', 'red'), still('list-2', 'blue'), still('list-3', 'green')
+        ways = [dict(x) for x in H.VERDICT_CHOICES]
+        cfg, costs = H.load_config(self.dir, H.Problems()), {'rounds': [{'round': r, 'agents': []} for r in ('r1', 'r2', 'r3')]}
+
+        def saved(rid, at, opts, answer, **card):
+            with open(os.path.join(self.dir, 'rounds', rid + '-answered.json'), 'w', encoding='utf-8') as f:
+                json.dump({'id': rid, 'title': 'Round ' + rid[1:], 'answered': {'at': at},
+                           'cards': [{'id': 'list', 'title': 'The list', 'mode': 'one', 'options': opts, 'choices': ways, **card}], 'answers': {'list': answer}}, f)
+
+        def was(*opts, mode='one', room=400):
+            return H.sent_back(self.dir, {'id': 'r4', 'cards': [{'id': 'list', 'mode': mode, 'options': list(opts)}]}, costs, cfg, room).get('list')
+        no = {'kind': 'answer', 'picked': [{'id': 'changes', 'label': 'Needs changes'}], 'note': 'Tighter.'}
+        yes = {'kind': 'answer', 'picked': [{'id': 'approve', 'label': 'Approve'}]}
+        self.assertIsNone(was(v2), 'never asked before')
+        saved('r1', '2026-12-10T09:00+00:00', [v1], no)
+        got = was(v2)
+        self.assertEqual((got['round'], got['sentBack'], got['options']['shot']['src']), ('Round 1', True, 'media/list-1.png'))
+        self.assertEqual(was({**v2, 'id': 'renamed'})['options']['renamed']['src'], 'media/list-1.png', 'one picture each: the same one, whatever its id')
+        self.assertIsNone(was(v1), 'the same file again is no other version')
+        self.assertIsNone(was(v2, mode='none'))
+        self.assertIsNone(was(v2, room=0), 'past the room the page has left')
+        saved('r2', '2026-12-12T09:00+00:00', [v2], no)
+        self.assertEqual(was(v3)['options']['shot']['src'], 'media/list-2.png', 'the newest, never an older one')
+        saved('r3', '2026-12-14T09:00+00:00', [v2], {'kind': 'later'})
+        self.assertEqual(was(v3)['round'], 'Round 2', 'left for later says nothing about it')
+        saved('r3', '2026-12-14T09:00+00:00', [v2], yes)
+        self.assertIsNone(was(v3), 'approved since: nothing was sent back')
+        # A pick among several, with a note: the one picked alone, and only where the note is.
+        two = [{**v1, 'id': 'a', 'label': 'A'}, {**v2, 'id': 'b', 'label': 'B'}]
+        now = [{**v3, 'id': 'a'}, {**v3, 'id': 'b'}]
+        saved('r3', '2026-12-14T09:00+00:00', two, {'kind': 'answer', 'picked': [{'id': 'b', 'label': 'B'}], 'note': 'A little darker.'}, choices=[])
+        got = was(*now)
+        self.assertEqual((got['sentBack'], got['picked'], {k: m['src'] for k, m in got['options'].items()}), (False, True, {'b': 'media/list-2.png'}))
+        saved('r3', '2026-12-14T09:00+00:00', two, {'kind': 'answer', 'picked': [{'id': 'b', 'label': 'B'}], 'optionNotes': {'a': {'label': 'A', 'note': 'Too red.'}}}, choices=[])
+        self.assertIsNone(was(*now), 'a note on another option asks nothing of the one picked')
+        # Drawing on the one picked asks as a note does; drawn on another picture, or on none, it doesn't.
+        drew = lambda k, src: {'kind': 'answer', 'picked': [{'id': 'b', 'label': 'B'}], 'markup': {k: {'label': k, 'src': src, 'strokes': [[1, 2, 3, 4]]}}}
+        saved('r3', '2026-12-14T09:00+00:00', two, drew('b', v2['src']), choices=[])
+        got = was(*now)
+        self.assertEqual((got['picked'], {k: m.get('marks') for k, m in got['options'].items()}), (True, {'b': [[1, 2, 3, 4]]}))
+        for k, src in (('a', v1['src']), ('b', v1['src'])):
+            saved('r3', '2026-12-14T09:00+00:00', two, drew(k, src), choices=[])
+            self.assertIsNone(was(*now), (k, src))
+        # Answered in the card's own words, about the picture: neither sent back nor picked, for the words may be No.
+        own = [{'id': 'y', 'label': 'Yes, use it'}, {'id': 'n', 'label': 'No, not this'}]
+        saved('r3', '2026-12-14T09:00+00:00', [v2], {'kind': 'answer', 'picked': [own[1]], 'note': 'Too loud.'}, choices=own)
+        got = was(v3)
+        self.assertEqual((got['sentBack'], got['picked'], list(got['options'])), (False, False, ['shot']))
+        saved('r3', '2026-12-14T09:00+00:00', [v2], {**yes, 'note': 'Tighter next time.'})
+        self.assertEqual((was(v3)['sentBack'], was(v3)['picked']), (False, False), 'approved with a note: not a pick of a picture either')
+        saved('r3', '2026-12-14T09:00+00:00', [v2], {**yes, 'markup': {'shot': {'label': 'The list', 'src': v2['src'], 'strokes': [[1, 2, 3, 4]]}}})
+        self.assertEqual(was(v3)['options']['shot'].get('marks'), [[1, 2, 3, 4]], 'nor approved with a drawing')
+        # The file changed or gone since: nothing, rather than a picture they never saw.
+        saved('r3', '2026-12-14T09:00+00:00', [v2], no)
+        shutil.copy(os.path.join(self.dir, 'media', 'list-1.png'), os.path.join(self.dir, 'media', 'list-2.png'))
+        self.assertIsNone(was(v3), 'another file under the same name')
+        os.remove(os.path.join(self.dir, 'media', 'list-2.png'))
+        self.assertIsNone(was(v3), 'nor an older round’s in its place')
+
+    def test_the_version_sent_back_carries_the_marks_sent_with_that_answer_on_that_very_picture(self):
+        os.makedirs(os.path.join(self.dir, 'media'), exist_ok=True)
+        os.makedirs(os.path.join(self.dir, 'rounds'), exist_ok=True)
+
+        def still(name, colour):
+            f = os.path.join(self.dir, 'media', name + '.png')
+            H.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color={colour}:s=120x200', '-frames:v', '1', f])
+            return {'id': 'shot', 'label': 'The list', 'type': 'image', 'src': f'media/{name}.png', 'hash': H.sha1(f)[:12]}
+        v1, v2, v3 = still('list-1', 'red'), still('list-2', 'blue'), still('list-3', 'green')
+        cfg, costs = H.load_config(self.dir, H.Problems()), {'rounds': [{'round': r, 'agents': []} for r in ('r1', 'r2')]}
+        two = [[100, 200, 300, 400], [0, 1000]]
+
+        def marks(strokes, src=v1['src'], rid='r1', opts=(v1,), at='shot', now=v3):
+            """What the switch's picture carries once a round is answered with these marks (strokes None: none)."""
+            a = {'kind': 'answer', 'picked': [{'id': 'changes', 'label': 'Needs changes'}], 'note': 'Tighter.'}
+            if strokes is not None:
+                a['markup'] = {at: {'label': 'The list', 'src': src, 'strokes': strokes}}
+            with open(os.path.join(self.dir, 'rounds', rid + '-answered.json'), 'w', encoding='utf-8') as f:
+                json.dump({'id': rid, 'title': 'Round ' + rid[1:], 'answered': {'at': f'2026-12-1{rid[1:]}T09:00+00:00'},
+                           'cards': [{'id': 'list', 'title': 'The list', 'mode': 'one', 'options': list(opts), 'choices': [dict(x) for x in H.VERDICT_CHOICES]}], 'answers': {'list': a}}, f)
+            back = H.sent_back(self.dir, {'id': 'r3', 'cards': [{'id': 'list', 'mode': 'one', 'options': [now]}]}, costs, cfg, 400)
+            return back['list']['options'][now['id']].get('marks')
+        self.assertEqual(marks(two), two)
+        self.assertEqual(marks(two, now={**v3, 'id': 'renamed'}), two, 'one picture each: they stay with it, whatever its id now')
+        self.assertIsNone(marks(None))
+        self.assertIsNone(marks(two, src='media/another.png'), 'drawn on another picture')
+        self.assertIsNone(marks(two, at='other'), 'or on another option')
+        for bad in ([], 'x', {}, [[1]], [[1, 2, 3]], [[0, 1001]], [[-1, 0]], [[0.5, 1]], [[True, 1]], [[0, 0] * 65], [[1, 1]] * 25):
+            self.assertIsNone(marks(bad), f'marks that don’t add up: the picture alone ({str(bad)[:40]})')
+        with open(os.path.join(self.dir, 'rounds', 'r1-answered.json'), encoding='utf-8') as f:
+            whole = json.load(f)
+        for odd in ('x', {'shot': 'x'}, {'shot': {'strokes': two}}):
+            whole['answers']['list']['markup'] = odd
+            with open(os.path.join(self.dir, 'rounds', 'r1-answered.json'), 'w', encoding='utf-8') as f:
+                json.dump(whole, f)
+            back = H.sent_back(self.dir, {'id': 'r3', 'cards': [{'id': 'list', 'mode': 'one', 'options': [v3]}]}, costs, cfg, 400)
+            self.assertNotIn('marks', back['list']['options']['shot'], str(odd))
+        marks(two)
+        self.assertIsNone(marks(None, rid='r2', opts=(v2,)), 'the newest answer’s alone: never an older round’s')
+
+    def test_the_version_sent_back_is_published_and_no_part_of_the_question(self):
+        d = os.path.join(self.dir, 'ex')
+        run('example', d)
+        data = json.loads(re.search(r'id="rv-data">(.*?)</script>', self.page_of(d), re.S).group(1))
+        c = next(c for c in data['cards'] if c.get('was'))
+        m = next(iter(c['was']['options'].values()))
+        with open(os.path.join(d, 'out', 'publish.json'), encoding='utf-8') as f:
+            plan = json.load(f)
+        self.assertIn(m['src'], plan['keep'], 'its file goes up with the page')
+        self.assertNotIn(m['src'], json.dumps(plan['cards']), 'and is no part of what the answer is about')
+        with open(os.path.join(d, 'rounds', 'r3-answered.json'), encoding='utf-8') as f:
+            saved = json.load(f)
+        os.remove(os.path.join(d, m['src']))
+        data = json.loads(re.search(r'id="rv-data">(.*?)</script>', self.page_of(d), re.S).group(1))
+        again = next(x for x in data['cards'] if x['id'] == c['id'])
+        self.assertEqual((again.get('was'), again['sig']), (None, c['sig']), 'with it or without, the same question')
+        self.assertTrue(saved['answers'][c['id']]['note'])
+
+    def page_of(self, d):
+        code, out = run('build', d)
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(d, 'out', 'index.html'), encoding='utf-8') as f:
+            return f.read()
+
+    def test_r21_an_earlier_films_still_is_the_one_its_card_showed(self):
+        film = os.path.join(self.dir, 'a.mp4')
+        self.assertEqual(H.poster_seen(film), {})
+        open(os.path.join(self.dir, 'a.poster-1200.jpg'), 'w').close()
+        self.assertEqual(H.poster_seen(film), {'posterAt': 1.2})
+        open(os.path.join(self.dir, 'a.poster-300.jpg'), 'w').close()
+        self.assertEqual(H.poster_seen(film), {}, 'two stills: which one it was is not known')
 
     def test_r21_ultra_is_an_effort(self):
         self.ok('cost', self.dir, 'agent', '--name', 'x', '--tokens', '5', '--effort', 'ultra')
@@ -5508,6 +5805,183 @@ class Dropped(Folder):
     def test_k7_a_reason_belongs_to_dropped_work(self):
         self.work('add', '--id', 'w1', '--title', 'Tabs')
         self.assertEqual(self.work('update', '--id', 'w1', '--reason', 'x')[0], 2)
+
+
+class UpNext(Folder):
+    """Work the reviewer agreed to that hasn't started: kept in order, counted nowhere, waiting on at most one task."""
+
+    def work(self, *args):
+        return run('work', self.dir, *args)
+
+    def items(self):
+        with open(os.path.join(self.dir, 'work.json'), encoding='utf-8') as f:
+            return json.load(f)['items']
+
+    def item(self, i):
+        return next(x for x in self.items() if x['id'] == i)
+
+    def queue(self, i, *more):
+        code, out = self.work('add', '--id', i, '--title', f'Task {i}', '--status', 'queued', *more)
+        self.assertEqual(code, 0, out)
+
+    def rec(self):
+        code, out = run('sync', self.dir)
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.dir, 'out', 'progress.json'), encoding='utf-8') as f:
+            return json.load(f)
+
+    def refused(self, *args, says=''):
+        before = self.items()
+        code, out = self.work(*args)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('Nothing was changed', out)
+        self.assertIn(says, out)
+        self.assertEqual(self.items(), before)
+
+    def test_it_is_not_started_and_starting_it_begins_its_clock_and_round(self):
+        run('cost', self.dir, 'start', '--round', 'r1', '--title', 'Round 1')
+        at = lambda t: mock.patch.object(H, 'now_iso', lambda: f'2026-12-18T{t}+00:00')
+        with at('09:00'):
+            self.queue('q')
+        x = self.item('q')
+        self.assertEqual((x['status'], 'started' in x, 'round' in x, 'worked' in x), ('queued', False, False, False), x)
+        with at('11:00'):
+            self.assertEqual(self.work('update', '--id', 'q', '--status', 'working')[0], 0)
+        x = self.item('q')
+        self.assertEqual((x['started'], x['round'], 'worked' in x), ('2026-12-18T11:00+00:00', 'r1', False), x)
+        with at('11:30'):
+            self.assertEqual(self.work('update', '--id', 'q', '--status', 'done')[0], 0)
+        self.assertEqual([(a[11:16], z[11:16]) for a, z in self.item('q')['worked']], [('11:00', '11:30')], 'never the time it was up next')
+        self.queue('w')
+        with at('12:00'):
+            self.assertEqual(self.work('update', '--id', 'w', '--status', 'waiting')[0], 0)
+        self.assertEqual((self.item('w')['started'], self.item('w')['worked']), ('2026-12-18T12:00+00:00', []))
+
+    def test_one_dropped_unstarted_begins_when_it_is_revived(self):
+        run('cost', self.dir, 'start', '--round', 'r1', '--title', 'Round 1')
+        at = lambda t: mock.patch.object(H, 'now_iso', lambda: f'2026-12-18T{t}+00:00')
+        for i in ('q', 'w', 'back'):
+            self.queue(i)
+            self.assertEqual(self.work('update', '--id', i, '--status', 'dropped', '--reason', 'Not now')[0], 0)
+        with at('11:00'):
+            self.assertEqual(self.work('update', '--id', 'q', '--status', 'working')[0], 0)
+            self.assertEqual(self.work('update', '--id', 'w', '--status', 'waiting')[0], 0)
+        x = self.item('q')
+        self.assertEqual((x.get('started'), x.get('round'), x['worked']), ('2026-12-18T11:00+00:00', 'r1', []), x)
+        self.assertEqual((self.item('w').get('started'), self.item('w').get('round'), self.item('w')['worked']), ('2026-12-18T11:00+00:00', 'r1', []))
+        self.refused('update', '--id', 'q', '--status', 'queued', says='has started')
+        with at('11:30'):
+            self.assertEqual(self.work('update', '--id', 'q', '--status', 'done')[0], 0)
+        self.assertEqual([(a[11:16], z[11:16]) for a, z in self.item('q')['worked']], [('11:00', '11:30')])
+        # Back to Up next first is still allowed, as it never started.
+        self.assertEqual(self.work('update', '--id', 'back', '--status', 'queued')[0], 0)
+        # A record from before starts were kept, dropped and picked up again, is given none.
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'old', 'title': 'Old', 'status': 'dropped', 'reason': 'No', 'updated': '2026-12-01T10:00Z'}]}, f)
+        self.assertEqual(self.work('update', '--id', 'old', '--status', 'working')[0], 0)
+        self.assertNotIn('started', self.item('old'))
+
+    def test_work_that_has_started_never_goes_back(self):
+        self.work('add', '--id', 'a', '--title', 'A')
+        self.refused('update', '--id', 'a', '--status', 'queued', says='has started')
+        self.queue('q')
+        self.refused('update', '--id', 'q', '--phase', 'editing')
+        self.refused('add', '--id', 'h', '--title', 'Helper', '--parent', 'q', says='hasn’t started')
+        run('cost', self.dir, 'start', '--round', 'r1', '--title', 'Round 1')
+        code, out = run('cost', self.dir, 'agent', '--id', 'a1', '--name', 'helper', '--work', 'q', '--tokens', '10')
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('hasn’t started', out)
+
+    def test_after_names_a_task_that_exists_never_itself_and_never_a_circle(self):
+        self.work('add', '--id', 'run', '--title', 'Film the list')
+        self.queue('a', '--waits-for', 'run')
+        self.queue('b', '--waits-for', 'a')
+        self.assertEqual((self.item('a')['after'], self.item('b')['after']), ('run', 'a'))
+        self.refused('add', '--id', 'c', '--title', 'C', '--status', 'queued', '--waits-for', 'nobody', says='no work called nobody')
+        self.refused('update', '--id', 'a', '--waits-for', 'a', says='itself')
+        self.refused('update', '--id', 'a', '--waits-for', 'b', says='circle')
+        self.refused('update', '--id', 'run', '--waits-for', 'a', says='queued')
+        self.work('add', '--id', 'old', '--title', 'Old', '--status', 'done')
+        self.refused('update', '--id', 'a', '--waits-for', 'old', says='already')
+        self.assertEqual(self.work('update', '--id', 'a', '--waits-for', '')[0], 0)
+        self.assertNotIn('after', self.item('a'))
+
+    def test_a_wait_goes_by_itself_when_that_task_is_over_or_this_one_starts(self):
+        for i in ('x', 'y', 'z', 'v'):
+            self.work('add', '--id', i, '--title', i)
+        for i, on in (('a', 'x'), ('b', 'y'), ('c', 'z'), ('d', 'v')):
+            self.queue(i, '--waits-for', on)
+        code, out = self.work('update', '--id', 'x', '--status', 'done')
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('after', self.item('a'))
+        self.assertIn('a no longer waits', out)
+        self.assertEqual(self.work('update', '--id', 'y', '--status', 'dropped', '--reason', 'Not needed')[0], 0)
+        self.assertNotIn('after', self.item('b'), 'a dropped task never finishes')
+        self.assertEqual(self.work('remove', '--id', 'z')[0], 0)
+        self.assertNotIn('after', self.item('c'))
+        self.assertEqual(self.work('update', '--id', 'd', '--status', 'working')[0], 0)
+        self.assertNotIn('after', self.item('d'))
+        self.assertEqual(self.item('v')['status'], 'working')
+
+    def test_order_is_as_given_and_can_be_changed(self):
+        for i in ('a', 'b', 'c'):
+            self.queue(i)
+        order = lambda: [x['id'] for x in self.rec()['upNext']]
+        self.assertEqual(order(), ['a', 'b', 'c'])
+        self.assertEqual(self.work('update', '--id', 'c', '--order', '1')[0], 0)
+        self.assertEqual(order(), ['c', 'a', 'b'])
+        self.assertEqual(self.work('update', '--id', 'c', '--order', '9')[0], 0)
+        self.assertEqual(order(), ['a', 'b', 'c'])
+        self.queue('d', '--order', '2')
+        self.assertEqual(order(), ['a', 'd', 'b', 'c'])
+        self.refused('update', '--id', 'a', '--order', '0', says='1')
+        self.work('add', '--id', 'w', '--title', 'W')
+        self.refused('update', '--id', 'w', '--order', '1', says='queued')
+
+    def test_the_record_keeps_it_apart_and_counts_it_nowhere(self):
+        run('cost', self.dir, 'start', '--round', 'r1', '--title', 'Round 1')
+        self.work('add', '--id', 'run', '--title', 'Film the list')
+        self.queue('q', '--waits-for', 'run', '--round', 'r1')
+        self.queue('r')
+        rec = self.rec()
+        self.assertEqual([x['id'] for x in rec['work']], ['run'], 'a page a version older never sees it in its counts')
+        self.assertEqual(rec['upNext'], [{'id': 'q', 'title': 'Task q', 'after': 'run'}, {'id': 'r', 'title': 'Task r'}])
+        self.assertEqual((rec['totals']['work'], rec['totals']['upNext'], rec['rounds'][-1]['pieces']), (1, 2, 1))
+        with open(os.path.join(self.dir, 'out', 'pane.json'), encoding='utf-8') as f:
+            self.assertEqual([x['id'] for x in json.load(f)['work']], ['run'])
+        # A wait whose task is over, however the file came to say it, is never carried.
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'd', 'title': 'D', 'status': 'done'}, {'id': 'q', 'title': 'Q', 'status': 'queued', 'after': 'd'}]}, f)
+        self.assertEqual(self.rec()['upNext'], [{'id': 'q', 'title': 'Q'}])
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'd', 'title': 'D', 'status': 'working'}]}, f)
+        rec = self.rec()
+        self.assertNotIn('upNext', rec, 'a record with none is as before')
+        self.assertNotIn('upNext', rec['totals'])
+
+    def test_show_lists_it_in_order_and_a_hand_edited_wait_is_checked(self):
+        self.work('add', '--id', 'run', '--title', 'Film the list')
+        self.queue('q', '--waits-for', 'run')
+        self.queue('r')
+        code, out = self.work('show')
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r'\[working\] Film the list[^\n]*\n(.*\n)*Up next, in order:\n  1\. Task q \(q\), waits for Film the list\n  2\. Task r \(r\)')
+        for bad, says in (([{'id': 'a', 'title': 'A', 'status': 'queued', 'after': 'gone'}], 'after'),
+                          ([{'id': 'a', 'title': 'A', 'status': 'queued', 'after': 'b'}, {'id': 'b', 'title': 'B', 'status': 'queued', 'after': 'a'}], 'circle')):
+            with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+                json.dump({'items': bad}, f)
+            p = H.Problems(); H.load_work(self.dir, p)
+            self.assertTrue(any(says in e for e in p.errors), p.errors)
+
+    def test_the_leak_check_reads_it_too(self):
+        self.queue('q')
+        x = self.items()
+        x[0]['title'] = 'Fix /Users/somebody/secret/list.py'
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': x}, f)
+        code, out = run('sync', self.dir)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('CANNOT SYNC', out)
 
 
 class Cut(Folder):

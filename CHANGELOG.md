@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.13.0 (24 Dec 2026)
+
+- **Each tab remembers your place**: go from Review to Work and back, or a step Back or Forward, and what you were reading is where you left it, whatever changed above it. After a reload too, with the round you were reading still open.
+- **A live update never moves what you are reading**: whatever arrives, grows, closes or changes state on Work, the words at the top of your screen stay where they are, and nothing changes under your finger.
+- **Back closes a full-screen picture** and leaves you where you were, instead of changing the tab under it.
+- **Flipping between options in full screen keeps the zoom and the spot**, or a film's moment, speed, and playing or paused.
+- **A card asked again shows the version you sent back**: a switch under its picture flips between Now and that round's, and full screen can lay the two over each other.
+- **The marks you sent stay on it**: they lie where you drew them, to look at only.
+- **What the checks did not cover** stands right after their result, three at most, with the rest in Details.
+- **A failed check can say why** (`--checks-why`, one line).
+- **A task gone quiet says so**: not heard from for two hours, helpers included, its running clock stops and it says when it was last heard from.
+- **Up next**: work you agreed to that hasn't started stands in order under the work in progress (`work add --status queued`, `--waits-for`, `--order`). It counts in no total, round or cost.
+- **A note's question stays above its field while you type**, and Decide later asks what would help you decide. Claude's answer shows on the card, which stays left for later.
+- **With no internet the Send bar says so before a tap**, says whether your answers are kept on this device, holds Send, and says when you're back online.
+- **Decided without asking**: a standard card lists, in at most five lines, what Claude settled on its own and why, for you to correct.
+- **A reload no longer loses what you drew without a word**: with marks not sent, the browser asks before the page goes where it is allowed to, and the page's own Reload says what it would lose.
+- **Live updates that drop come back by themselves**, at once when the internet or you come back. A short drop passes unseen, and a longer one says so and keeps Reconnect.
+- **Didn't run says what had already changed** (`ran … --failed "<why>" --changed "<what>"`).
+
 ## 0.12.0 (24 Dec 2026)
 
 - **Older rounds fold away by themselves**: the newest is open, the two before it are a line each, and the rest wait behind one line. Any of them opens and closes with a tap.

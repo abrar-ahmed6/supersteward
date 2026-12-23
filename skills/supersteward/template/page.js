@@ -11,7 +11,7 @@
   // state has one glyph (g-<shape>) wherever it shows, coloured by data-s: the ring fills as a thing moves along.
   const ic = (n, cls) => '<svg class="i' + (cls ? ' ' + cls : '') + '" aria-hidden="true"><use href="#i-' + n + '"/></svg>';
   const SHAPE = { open: 'ring', waiting: 'needs', stuck: 'stuck', working: 'half', review: 'three', done: 'done', unchecked: 'unchecked',
-    draft: 'half', changed: 'needs', sent: 'three', settled: 'done', dropped: 'dropped', later: 'later', none: 'none', 'later-on': 'later-on', 'none-on': 'none-on', picked: 'done',
+    draft: 'half', changed: 'needs', sent: 'three', settled: 'done', dropped: 'dropped', queued: 'ring', later: 'later', none: 'none', 'later-on': 'later-on', 'none-on': 'none-on', picked: 'done',
     info: 'info', pick: 'ring', box: 'box', 'box-on': 'box-on' };
   const gl = s => '<svg class="g" data-s="' + s + '" aria-hidden="true"><use href="#g-' + (SHAPE[s] || 'ring') + '"/></svg>';
   // A glyph that changes state while the reviewer is looking sweeps into its new state (once; transform and opacity
@@ -241,10 +241,10 @@
         return snap && snap.exists ? copy(snap.data()) : null;
       },
       // The live progress record (supersteward.py sync puts it in "progress", document "now"), each time it changes.
-      // fn(record), fn({}) when the line works but holds no record yet (a Reconnect that worked), or fn(null, error) once
-      // the live line drops.
+      // fn(record), fn({}) when the line works but holds no record yet (a try that worked), or fn(null, error) once
+      // the live line drops. Third, whether it is only this device's copy: that says nothing of the line.
       watchProgress: fn => {
-        try { return db.collection('progress').onSnapshot(snap => { const d = snap.docs.find(x => x.id === 'now'); fn(d ? copy(d.data()) : {}); }, e => fn(null, e || {})); } catch (e) { fn(null, e || {}); return null; }
+        try { return db.collection('progress').onSnapshot(snap => { const d = snap.docs.find(x => x.id === 'now'); fn(d ? copy(d.data()) : {}, null, !!(snap.metadata && snap.metadata.fromCache)); }, e => fn(null, e || {})); } catch (e) { fn(null, e || {}); return null; }
       },
     };
     // Send's line: the page's Comments, which reach the Claude session that published it.
@@ -386,6 +386,11 @@
   let ready = false;
   // Signed out (no db for this viewer): the page is for reading only, and says how to answer (A1).
   let viewOnly = false;
+  // No network, as the browser says it (onLine false, the offline event): '' | 'off' | 'found' (the store answers again
+  // and what waited is saving) | 'back' (said for a few seconds). onDevice: the answers' last write to this device went
+  // through. See "no internet", below.
+  let net = '', onDevice = false, backAt = 0;
+  const offline = () => net === 'off' || net === 'found';
   // Cards Claude changed (or took away) in a round published since this page was opened: this page shows them as they
   // were, so it takes no more answers on them; what was already typed still saves, for the card as it was shown.
   const behind = new Set();
@@ -551,7 +556,9 @@
   // A time's words: shown short and heard in full; inside a time you can tap, shown as they are (the button is named).
   const agoHtml = (text, plain) => plain || agoWords(text) === text ? esc(text) : spoken(text, agoWords(text));
   const nameTm = (x, now) => { if (agoWords(now) !== now) x.setAttribute('aria-label', ($('.vh', x)?.textContent || '') + agoWords(now)); else x.removeAttribute('aria-label'); };
-  const AGO = { s: whenShort, l: whenLong };
+  // How long since a quiet task was heard from: hours and days ago, past a week the date.
+  const heardWhen = t => since(t) || dateAt(t);
+  const AGO = { s: whenShort, l: whenLong, h: heardWhen };
   const stamp = (ms, lead, rel, place, hid) => {
     const ago = typeof rel === 'function' ? Object.keys(AGO).find(k => AGO[k] === rel) : '';
     if (typeof rel === 'function') rel = rel(ms);
@@ -733,7 +740,7 @@
     if (!firstLook || !(device.ok || marksIn) || baselined) return;
     baselined = true;
     DATA.cards.forEach(c => { seenHere.c[c.key] = 1; });
-    workItems().forEach(x => { seenHere.w[x.id] = workSig(x); });
+    [...workItems(), ...upNext()].forEach(x => { seenHere.w[x.id] = workSig(x); });
     keepSeen();
   };
   const markHtml = (id, word) => (word ? '<span class="gap">\u2002</span><span class="new" data-seen="' + esc(id) + '"><span class="vh">, </span>' + word + '<span class="vh"> since you looked</span></span>' : '');
@@ -753,7 +760,7 @@
   // On screen: 60% of the card or row in sight (of the screen, for one taller than it) while the page is in front, the
   // part under Send's bar (E1) or under the tabs stuck at the top not counted. One partly in sight is looked at again as
   // the page scrolls.
-  const seenRow = el => el.closest('#view-review > .dec, #view-work .w') || el;
+  const seenRow = el => el.closest('#view-review > .dec, #view-work :is(.w, .up)') || el;
   const nearly = new Set();
   const navEl = $('.nav');
   const enough = el => {
@@ -766,7 +773,7 @@
     const id = el.dataset.seenRow; if (!id) return;
     onScreen.unobserve(el); nearly.delete(el);
     if (id.startsWith('c:')) seenHere.c[id.slice(2)] = 1;
-    else { const x = workItems().find(w => 'w:' + w.id === id); if (x) { seenHere.w[x.id] = workSig(x); if (progressLive) opened.delete(x.id); } }
+    else { const x = findWork(id.slice(2)); if (x) { seenHere.w[x.id] = workSig(x); if (progressLive) opened.delete(x.id); } }
     keepSeen();
   };
   const onScreen = typeof IntersectionObserver === 'function' ? new IntersectionObserver(es => {
@@ -804,7 +811,8 @@
   };
   const look = () => {
     const had = seenHere.a, w = dict();
-    for (const x of workItems()) { const v = untold.has(x.id) ? own(had.w, x.id) : lookAs(x); if (v !== undefined) w[x.id] = v; }
+    // Those up next too, though never told: one that starts later is then "Now in progress", not new.
+    for (const x of [...workItems(), ...upNext()]) { const v = untold.has(x.id) ? own(had.w, x.id) : lookAs(x); if (v !== undefined) w[x.id] = v; }
     const same = !!had && stable(toDict(had.w)) === stable(w);
     seenHere.a = { at: untold.size ? had.at : Date.now(), w };
     if (!same) keepSeen();
@@ -922,18 +930,21 @@
 
   // ---------- decisions ----------
   const fmtDur = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
-  // A note has a label you can see above it, which stays while typing (the placeholder only asks), and which names, to a
-  // screen reader, the decision and the option it is for. It is described by what its placeholder asks, when that is
-  // more than "Add a note" (a verdict card's "What needs to change?" is heard on focus), and by its state: Saving…,
-  // Saved, or Not saved and why (setState).
+  // A note has a label you can see above it, which stays while typing, and which names, to a screen reader, the decision
+  // and the option it is for. Where the note asks something ("What needs to change?"), the question is that label: it
+  // stays while they type, and the field's own grey text is empty. It is described by its state: Saving…, Saved, or Not
+  // saved and why (setState).
+  // What this card's note asks whatever is in it, or nothing: Decide later asks what would help, the rest is noteAsks.
+  const questionOf = (c, s) => { const q = s.verdict === 'later' ? 'What would help you decide? (optional)' : noteAsks(c, { ...s, note: '' }); return q === 'Add a note' ? '' : q; };
+  const noteLabel = (c, o, ask) => (o ? 'Your note on ' + esc(optName(c, o)) + '<span class="vh">, in “' + esc(c.title) + '”</span>'
+    : ask ? esc(ask) + '<span class="vh">, your note on “' + esc(c.title) + '”</span>' : 'Your note<span class="vh"> on “' + esc(c.title) + '”</span>');
   const noteBlock = (c, o, value) => {
-    const key = c.key, wait = !ready && cardKeys.has(key), ro = wait || viewOnly, id = 'nt-' + key + (o ? '.' + o.id : ''), ask = o ? 'Add a note' : noteAsks(c, get(key));
+    const key = c.key, wait = !ready && cardKeys.has(key), ro = wait || viewOnly, id = 'nt-' + key + (o ? '.' + o.id : ''), ask = o ? '' : questionOf(c, get(key)), hint = ask ? '' : 'Add a note';
     return '<div class="note"' + (!o && recap(c) && !noteText(value) ? ' hidden' : '') + ' data-item="' + esc(key) + '"' + (o ? ' data-opt="' + esc(o.id) + '"' : '') + '>'
-      + '<label class="note-l" for="' + esc(id) + '">' + (o ? 'Your note on ' + esc(optName(c, o)) + '<span class="vh">, in “' + esc(c.title) + '”</span>' : 'Your note<span class="vh"> on “' + esc(c.title) + '”</span>') + '</label>'
-      + '<div class="field"><textarea id="' + esc(id) + '" rows="1" data-ask="' + esc(ask) + '" placeholder="' + esc(viewOnly ? '' : wait ? 'Loading your answers…' : ask) + '" aria-describedby="ask-' + esc(id) + ' st-' + esc(id) + '"' + (ro ? ' readonly' : '') + '>' + esc(value) + '</textarea>'
+      + '<label class="note-l" for="' + esc(id) + '">' + noteLabel(c, o, ask) + '</label>'
+      + '<div class="field"><textarea id="' + esc(id) + '" rows="1" data-ask="' + esc(hint) + '" placeholder="' + esc(viewOnly ? '' : wait ? 'Loading your answers…' : hint) + '" aria-describedby="st-' + esc(id) + '"' + (ro ? ' readonly' : '') + '>' + esc(value) + '</textarea>'
       + '<div class="tools"><button type="button" class="btn ghost small" data-act="tidy" hidden>' + ICON.wand + 'Improve</button>'
       + '<button type="button" class="btn ghost icon mic" data-act="mic" aria-label="Speak your note" title="Speak your note" hidden' + (wait ? ' disabled' : '') + '>' + ICON.mic + '</button></div></div>'
-      + '<span class="vh" id="ask-' + esc(id) + '">' + (ask === 'Add a note' ? '' : esc(ask)) + '</span>'
       + '<div class="partial" aria-live="polite"></div>'
       + '<div class="note-foot"><span class="dict"></span><span class="why" aria-live="polite"></span><span class="state" id="st-' + esc(id) + '"></span><button type="button" class="btn ghost small" data-act="tidy-undo" hidden>' + ic('undo') + '<span>Undo rewrite</span></button></div>'
       + '<div class="tidy" hidden></div></div>';
@@ -999,6 +1010,45 @@
     return '<button type="button" class="media" data-act="' + act + '"' + attrs + ' aria-label="' + esc(name) + '" data-name="' + esc(name) + '" data-what="' + esc(what || '') + '" data-kind="' + kind + '" aria-busy="true" aria-describedby="' + id + '">'
       + '<span class="wait" id="' + id + '">Loading ' + kind + '…</span>';
   };
+  // ---------- the version sent back ----------
+  // A card asked again after Needs changes, or after a pick with a note, holds the very picture or film that was judged
+  // (supersteward.py's sent_back): a switch under the new one shows it in its place, for looking only. It is no part of the
+  // answer or the card's signature.
+  const wasOf = (c, o) => {
+    const m = c.was && own(c.was.options, o.id); if (!m || (m.type !== 'image' && m.type !== 'video')) return null;
+    const says = c.was.round + (c.was.sentBack ? ', sent back' : c.was.picked ? ', your pick' : ', as you saw it');
+    // The marks they sent on that very picture (checked as a send's are): there to look at, never the page's own (drawn).
+    const marks = m.type === 'image' && num(m.w) > 0 && num(m.h) > 0 && markupFits({ [o.id]: m.marks }, { options: [{ id: o.id, type: 'image' }] }) ? m.marks : null;
+    return { ...m, marks, drew: marks ? ', with the ' + (marks.length === 1 ? 'mark' : marks.length + ' marks') + ' you drew' : '', id: 'was:' + o.id, was: o.id, says, label: (c.options.length > 1 && o.label ? o.label + ' · ' : '') + says };
+  };
+  // Drawn as Mark up draws them. The drawing takes the picture's own shape and is fitted as the picture is (cover: the
+  // slider's fill their frame), so each mark lies where it was at any size, in a frame of another shape too. That shape is
+  // the loaded picture's: a photo a phone stored on its side is shown turned, and the build knows only its size as stored.
+  const sentMarks = (o, cover) => (o.marks ? '<svg class="marks" data-sent viewBox="0 0 ' + o.w + ' ' + o.h + '"' + (cover ? ' preserveAspectRatio="xMidYMid slice"' : '') + ' aria-hidden="true" focusable="false"><g transform="scale(' + o.w / 1000 + ' ' + o.h / 1000 + ')">' + o.marks.map(strokeSvg).join('') + '</g></svg>' : '');
+  const fitSent = img => {
+    const m = img.nextElementSibling, w = img.naturalWidth, h = img.naturalHeight; if (!w || !h || !m?.matches('svg[data-sent]')) return;
+    m.setAttribute('viewBox', '0 0 ' + w + ' ' + h); m.firstElementChild.setAttribute('transform', 'scale(' + w / 1000 + ' ' + h / 1000 + ')');
+  };
+  const wasSwitch = (c, o) => {
+    const w = wasOf(c, o); if (!w) return '';
+    return '<div class="seg was-sw" role="group" aria-label="' + esc('Version of ' + (o.label || 'this') + ' shown') + '">' + [['', 'Now'], ['1', w.says]].map(([v, t]) => '<button type="button" data-act="was" data-on="' + v + '" aria-pressed="' + !v + '">' + esc(t) + '</button>').join('') + '</div>';
+  };
+  // The earlier one lies over the new one, inside its frame, so nothing moves; put up once it has loaded. A film shows its
+  // poster: it plays full screen. The new film stops while it is out of sight.
+  const showWas = async (tileEl, on) => {
+    const c = itemsById.get(tileEl.dataset.item), o = c.options.find(x => x.id === tileEl.dataset.opt), w = wasOf(c, o), box = $('.media', tileEl); if (!w || on === tileEl.hasAttribute('data-was')) return;
+    tileEl.dataset.want = on ? '1' : '';
+    if (on && !$('.was-p', box)) {
+      const i = new Image(); i.alt = w.label + w.drew; i.src = w.type === 'video' ? w.poster : w.src;
+      try { await i.decode(); } catch (e) { return toast('Couldn’t load the earlier ' + (w.type === 'video' ? 'film' : 'picture') + '. Try again in a moment.'); }
+      if (!$('.was-p', box)) { const p = document.createElement('span'); p.className = 'was-p'; p.append(i); p.insertAdjacentHTML('beforeend', sentMarks(w)); fitSent(i); if (w.type === 'video') p.insertAdjacentHTML('beforeend', '<span class="dur">' + ICON.play + fmtDur(w.dur) + '</span>'); $('.tick', box).before(p); }
+      if (tileEl.dataset.want !== '1') return;      // back to Now meanwhile
+    }
+    tileEl.toggleAttribute('data-was', on);
+    $$('.was-sw button', tileEl).forEach(b => b.setAttribute('aria-pressed', (b.dataset.on === '1') === on));
+    box.setAttribute('aria-label', on ? 'Open ' + w.label + ' full screen' + w.drew + (w.type === 'video' ? ' (film, ' + fmtDur(w.dur) + ')' : '') : box.hasAttribute('data-failed') ? 'Couldn’t load this ' + box.dataset.kind + '. Try again' : box.dataset.name);
+    playOne();
+  };
   const tile = (c, o) => {
     const s = get(c.key), on = s.picks.includes(o.id);
     const note = own(s.notes, o.id) || '';
@@ -1011,9 +1061,9 @@
         + (o.type === 'video'
           ? '<video muted loop playsinline preload="metadata" poster="' + esc(o.poster) + '" src="' + esc(o.src) + '"></video><span class="dur">' + ICON.play + fmtDur(o.dur) + '</span>'
           : '<img loading="lazy" decoding="async" src="' + esc(o.src) + '" alt="' + esc(o.label) + '">')
-        + '<span class="tick">' + ICON.tick + '</span></button>';
+        + '<span class="tick">' + ICON.tick + '</span></button>' + wasSwitch(c, o);
     return '<figure class="tile' + wide + (o.type === 'text' ? ' text' : '') + '" data-item="' + esc(c.key) + '" data-opt="' + esc(o.id) + '"' + (on ? ' data-picked' : '') + (wide === ' solo' && o.h ? ' style="--solo-ar:' + (o.w / o.h).toFixed(3) + '"' : '') + '>'
-      + body
+      + (wasOf(c, o) ? '<div class="was">' + body + '</div>' : body)
       // One line under it: its letter when the pictures are what's picked, and its label (Claude's pick is said once,
       // in Claude's box above the options).
       // Always there, so the tiles of a row keep their rows: picture, caption, actions.
@@ -1082,13 +1132,13 @@
   const cutOf = k => (lineAt.has(k) ? lineAt.get(k) : 50);
   const nameIn = (o, i) => o.label || 'option ' + (i + 1);
   const bothNames = pair => nameIn(pair[0], 0) + ' and ' + nameIn(pair[1], 1);
-  const pairKey = c => (c.showWork ? 'w:' + c.showWork : 'c:' + c.key);
+  const pairKey = c => (c.over ? 'o:' + c.key + '/' + c.over : c.showWork ? 'w:' + c.showWork : 'c:' + c.key);
   const pairFor = k => pairOf(((k[0] === 'w' ? showOf(workItems().find(x => x.id === k.slice(2))) : itemsById.get(k.slice(2))) || {}).options);
   const slideHtml = (k, pair) => {
     const v = cutOf(k), second = nameIn(pair[1], 1);
     return '<div class="ba" role="group" data-pair="' + esc(k) + '" data-kind="picture" aria-label="' + esc(bothNames(pair) + ', one over the other') + '" style="--ar:' + (pair[0].w / pair[0].h).toFixed(4) + ';--x:' + (100 - v) + '%">'
       + '<input type="range" class="ba-range" data-act="ba-range" min="0" max="100" step="1" value="' + v + '" aria-label="' + esc('How much of ' + second + ' shows') + '" aria-valuetext="' + v + '%">'
-      + pair.map((o, i) => '<img class="ba-' + 'ab'[i] + '" loading="lazy" decoding="async" draggable="false" src="' + esc(o.src) + '" alt="' + esc(o.label) + '">').join('')
+      + pair.map((o, i) => '<img class="ba-' + 'ab'[i] + '" loading="lazy" decoding="async" draggable="false" src="' + esc(o.src) + '" alt="' + esc(o.label + (o.drew || '')) + '">' + sentMarks(o, true)).join('')      // the marks under the second picture, which covers them as it covers the first
       + '<span class="ba-line" aria-hidden="true"><span class="ba-grip">' + ic('prev') + ic('chev') + '</span></span>'
       + pair.map((o, i) => '<span class="ba-name ' + 'ab'[i] + '" aria-hidden="true">' + esc(nameIn(o, i)) + '</span>').join('')
       + '</div>';
@@ -1230,7 +1280,7 @@
   // A verdict card (built from mode "verdict"): finished work, Approve or Needs changes, one tap each. The two cover every
   // answer, so it offers no None of these and no note as the answer; Decide later stays. Needs changes asks for the note.
   const CHANGES = 'changes';
-  const noteAsks = (c, s) => (c.approval && s.picks.includes(CHANGES) ? 'What needs to change?' : s.verdict === 'none' && !s.note.trim() ? 'What would work better? (optional)' : c.mode === 'none' ? 'Anything to change?' : 'Add a note');
+  const noteAsks = (c, s) => (c.approval && s.picks.includes(CHANGES) ? 'What needs to change?' : s.verdict === 'none' && !s.note.trim() ? 'What would work better? (optional)' : c.mode === 'none' ? (c.id === 'decided' ? 'Something to change?' : 'Anything to change?') : 'Add a note');
   // What counts: the moment a film note starts with is no note on its own (N3, noteText with the answer hash below);
   // picks and notes on options that are gone from the card no longer count (R5).
   const optsOf = c => (c.choices.length ? c.choices : c.options);
@@ -1359,7 +1409,7 @@
     const s = get(c.key), t = statusOf(c, s);
     if (t === CHANGED || t === CONFLICT) return 'changed';
     if (kindOf(c, s) === 'later') return 'later';
-    return t === REPLIED ? 'settled' : t.startsWith('Sent') || t === 'Accepted in chat' ? 'sent' : t === 'Draft' || t === 'Not saved' || t === 'Saving…' ? 'draft' : recap(c) ? 'info' : 'open';
+    return t === REPLIED ? 'settled' : t.startsWith('Sent') || t === 'Accepted in chat' ? 'sent' : t === 'Draft' || t === 'Not saved' || t === 'Saving…' || t === ON_DEVICE ? 'draft' : recap(c) ? 'info' : 'open';
   };
   const card = c => {
     const s = get(c.key), k = esc(c.key), st = cardState(c), same = DATA.cards.filter(d => d.title === c.title && codeLinks(d.code));     // those with a Details to tell apart
@@ -1465,7 +1515,8 @@
   const seen = new Set();
   const playOne = () => {
     const films = $$('#view-review video'), live = document.visibilityState === 'visible' && !cur && !reduce.matches;
-    const pick = live ? (seen.has(chosen) ? chosen : films.find(v => seen.has(v)) || null) : null;
+    const shows = v => seen.has(v) && !v.closest('[data-was]');
+    const pick = live ? (shows(chosen) ? chosen : films.find(shows) || null) : null;
     films.forEach(v => { if (v === pick) v.play().catch(() => {}); else if (!v.paused) v.pause(); });
   };
   const watchVideos = () => {
@@ -1488,11 +1539,13 @@
   const route = () => {
     const name = (location.hash || '#review').slice(1), view = views[ALIAS[name] || name] ? ALIAS[name] || name : 'review';
     const was = document.body.dataset.view;
+    if (was && was !== view) leave(was);
     for (const [k, el] of Object.entries(views)) el.hidden = k !== view;
     $$('.tabs a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + view ? 'page' : 'false'));
     document.body.dataset.view = view;
     if (view === 'work') { if (name === 'rounds') only.clear(); renderWork(); firstRounds(); if (name === 'rounds') $('#h-cost')?.scrollIntoView({ block: 'start' }); }
     bar.dataset.away = view === 'review' ? '' : '1'; renderBar();
+    if (was && was !== view && name !== 'rounds') arrive(view, document.getElementById(name));
     placePill(!!was && was !== view); bandEdges();
     // The new tab's content fades in from 8 px toward where the reviewer is going (the tabs' order); the tab left goes
     // at once.
@@ -1502,6 +1555,77 @@
     }
   };
   addEventListener('hashchange', route);
+  // Each tab keeps the reader's place while the other shows: what stood at the top of the screen (a card, a task, a round's
+  // part, and the words in it), so whatever changed above it meanwhile, it stands there again. Kept by name, as Work is
+  // drawn afresh each time it opens. One not seen yet opens at its top, right under the tabs.
+  const PLACES = 'supersteward.places', places = new Map();
+  const landmarks = view => (view === 'work' ? [...unitsOf()].map(([k, u]) => [k, u.el]) : $$('#view-review > [id]').filter(shows).map(el => [el.id, el]));
+  const linesIn = el => $$('p, li, h2, h3, h4, dt, dd, tr, figure, button, summary', el).filter(shows);
+  let roundAt = null;         // the open round being read when Work was last left, if any
+  let past = null;            // where the stuck tabs end, for a reader scrolled past their own place: between the tabs the page is too short to tell
+  const placeIn = view => {
+    const top = topEdge(); past = views[view].parentElement.getBoundingClientRect().top < top ? top : null;
+    if (view === 'work') roundAt = (scrollY >= 1 && $$('.rdo[open]', views.work).find(d => { const q = d.getBoundingClientRect(); return q.bottom > top && q.top < innerHeight / 2; })?.dataset.id) || null;
+    if (scrollY < 1) return [];
+    // Passed: less than a line of it is in sight, or only the bare foot of a task.
+    const passed = (el, r) => r.bottom <= top + 12 || (r.top < top && el.matches('.w') && !linesIn(el).some(e => e.getBoundingClientRect().bottom > top + 12));
+    const all = landmarks(view).map(([k, el]) => { const r = el.getBoundingClientRect(); return { k, el, r, gone: passed(el, r) }; });
+    // The innermost thing that reaches over the edge, then what holds it, then what follows on, then what came before.
+    const near = [...all.filter(u => u.r.top < top && !u.gone).reverse(), ...all.filter(u => u.r.top >= top), ...all.filter(u => u.r.top < top && u.gone).reverse()];
+    // With the header gone, a group's heading or the row of states only stands over the task being read, and a new task
+    // lands between them: whatever else is on the screen comes first. One far above says less still than what comes next.
+    const nav = navEl.getBoundingClientRect(), late = u => (u.el.matches('.only, .group > h2, .group > .btn') ? (u.r.top < -innerHeight ? 3 : 1) : u.r.top >= innerHeight || u.gone ? 2 : 0);
+    if (navEl.hasAttribute('data-stuck') || nav.bottom <= 0) near.sort((a, b) => late(a) - late(b));
+    const list = near.slice(0, 40).map(u => ({ k: u.k, y: u.r.top })); if (!near.length || near[0].r.top >= top) return list;
+    const ws = linesIn(near[0].el).filter(e => !e.matches('.rdo > summary')), at = ws.findLast(e => { const r = e.getBoundingClientRect(); return r.top < top && r.bottom > top; }) || ws.find(e => e.getBoundingClientRect().top >= top), same = at && ws.filter(e => e.textContent === at.textContent);
+    return at ? [{ ...list[0], words: at.textContent, nth: same.indexOf(at), wy: at.getBoundingClientRect().top }, ...list.slice(1)] : list;
+  };
+  // A step Back or Forward scrolls the page for itself before the address is heard to change: the place is taken first.
+  let left = null;
+  const leave = view => { places.set(view, left || placeIn(view)); left = null; };
+  addEventListener('popstate', () => {
+    const was = document.body.dataset.view, name = (location.hash || '#review').slice(1), to = views[ALIAS[name] || name] ? ALIAS[name] || name : 'review';
+    left = was && was !== to ? placeIn(was) : null;
+  });
+  const arrive = (view, to) => {
+    const kept = places.get(view), by = d => { if (Math.abs(d) > .5) scrollBy({ top: d, behavior: 'instant' }); }, main = views[view].parentElement;
+    barHeight();      // Send's room at the end of Review comes back before the page is scrolled into it
+    if (view === 'review') growAll($$('.note textarea', views.review));      // a note that came while Review was hidden takes its room now
+    if (to && views[view].contains(to)) to.scrollIntoView({ block: 'start', behavior: 'instant' });
+    else if (kept && !kept.length) scrollTo({ top: 0, behavior: 'instant' });
+    else {
+      const here = kept && new Map(landmarks(view)), p = kept && kept.find(q => here.has(q.k)), el = p && here.get(p.k), at = p && p.words !== undefined && linesIn(el).filter(e => e.textContent === p.words)[p.nth];
+      if (el) {
+        by(at ? at.getBoundingClientRect().top - p.wy : el.getBoundingClientRect().top - p.y);
+        if (el.getBoundingClientRect().bottom <= topEdge()) underNav(el);      // folded meanwhile: under the tabs, never above them
+      } else if (past !== null) { by(main.getBoundingClientRect().top - past - 99); by(navEl.getBoundingClientRect().bottom - past); }      // clear of the tabs first, so they stand in their own place when measured
+    }
+    stick();
+  };
+  // Loaded again, the browser goes back to a number of pixels, which holds something else once anything above it changed,
+  // and Safari to where the page was up to a second before. So both places are kept for that load, and only for it.
+  addEventListener('pagehide', () => {
+    const view = document.body.dataset.view; places.set(view, placeIn(view));
+    // The round being read, which a newer one would close: a place inside it is there again only if it is open. The others
+    // start afresh, the newest open.
+    try { sessionStorage.setItem(PLACES, JSON.stringify([...[...places].map(([v, l]) => [v, l.map(({ k, y }) => ({ k, y }))]), ['round', roundAt]])); } catch (e) {}
+  });
+  // Read before the page is first drawn, so the round being read is drawn open.
+  const keptPlaces = () => {
+    let kept = null; try { kept = JSON.parse(sessionStorage.getItem(PLACES)); sessionStorage.removeItem(PLACES); } catch (e) {}
+    if (!Array.isArray(kept) || performance.getEntriesByType('navigation')[0]?.type === 'navigate') return null;
+    kept = kept.filter(Array.isArray); const r = kept.find(e => e[0] === 'round')?.[1]; if (/^round:/.test(r)) { detailsState.set(r, true); roundAt = r; }
+    return kept;
+  };
+  const comeAgain = kept => {
+    if (!kept) return;
+    kept.forEach(([v, l]) => { if (views[v] && Array.isArray(l)) places.set(v, l.filter(q => q && typeof q.k === 'string' && isFinite(q.y))); });
+    const view = document.body.dataset.view; if (!places.has(view)) return;
+    try { window.history.scrollRestoration = 'manual'; } catch (e) {}
+    arrive(view); if (typeof ResizeObserver !== 'function') return;
+    // The marks, the answers and Claude's record come a moment later and change what is above: held until the reader moves.
+    const until = performance.now() + 3000, ro = new ResizeObserver(() => { if (touched || performance.now() > until || document.body.dataset.view !== view) ro.disconnect(); else arrive(view); }); ro.observe(views[view]);
+  };
   views.review.parentElement.addEventListener('animationend', ev => { if (ev.target.classList.contains('view')) ev.target.classList.remove('fade'); });
   // The tabs' pill sits under the tab shown and slides to the next (transform only: it moves, and scales from the old
   // tab's width to the new one's). Placed again when the row or any tab changes size (fonts loading, a count changing:
@@ -1902,6 +2026,7 @@
   // its edge's colour alone. When no note's words are what didn't save (a pick, a verdict or Use my note), the card says
   // it once, on a line of its own under its notes, with the same glyph and colour, and describes no note.
   const setState = (key, text, bad) => {
+    if (net === 'off') { text = ''; bad = false; }      // no internet: the bar says it once, for every card
     const was = has(base, key) ? base[key] : blank(), s = get(key), words = (st, o) => (o ? own(st.notes || {}, o) || '' : st.note || '');
     const boxes = $$('.note[data-item="' + CSS.escape(key) + '"]'), offs = boxes.map(box => !!bad && words(s, box.dataset.opt) !== words(was, box.dataset.opt));
     const line = $('#item-' + CSS.escape(key) + ' > .dec-body > .card-st'), whole = bad && !offs.some(Boolean) ? text : '';
@@ -1927,6 +2052,7 @@
     else { s.rev = Math.max(s.rev || 0, has(base, key) ? base[key].rev || 0 : 0) + 1; s.updatedAt = Date.now(); }
     if (linked || !loaded) setState(key, 'Saving…'); else setState(key, 'Not saved: open this page signed in to ' + HOST_NAME + ' to keep your answers.', true);
     clearTimeout(timers[key]); timers[key] = setTimeout(() => { timers[key] = 0; flush(key); }, 700);
+    if (offline()) keepOffline();
     safely(renderBar); safely(renderSummary); safely(() => syncFold(key));
   };
   // A save that fails: the card says so and stays open, the bar says so with Retry, and it is tried again, waiting longer
@@ -1934,6 +2060,7 @@
   // read-only, and offers to copy the answers.
   const DENIED = ['permission_denied', 'forbidden', 'not_granted', 'unauthenticated'], tries = dict();
   const failed = (key, e, rev) => {
+    if (net === 'off' && !DENIED.includes(e && e.code)) return;      // no failure to say: it waits, kept on this device
     failedAt[key] = Math.max(own(failedAt, key) || 0, rev || get(key).rev || 0);
     unsaved.add(key);
     if (DENIED.includes(e && e.code)) return refuse(e);
@@ -1962,6 +2089,7 @@
   const flush = async key => {
     if (!linked) { if (loaded) setState(key, 'Not saved: open this page signed in to ' + HOST_NAME + ' to keep your answers.', true); else setState(key, 'Saving once your saved answers load…'); return; }
     if (!canWrite) return;
+    if (net === 'off') return;      // nothing to try with no network: it is saved once the store answers
     if (writing[key]) { again[key] = true; return; }
     writing[key] = true; clearTimeout(retry[key]); retry[key] = 0; clearTimeout(checks[key]);
     try {
@@ -1974,6 +2102,7 @@
       catch (e) {
         again[key] = false;
         if (DENIED.includes(e && e.code)) { unsaved.add(key); refuse(e); return; }
+        if (net === 'off') return;
         unsaved.add(key); setState(key, 'Not saved yet. Trying again…', true); safely(() => showAnswer(key)); safely(renderBar);
         retry[key] = setTimeout(() => flush(key), 3000); return;
       }
@@ -2028,24 +2157,30 @@
     if (Object.keys(bad).length) { if (setAside(STASH.slice(13), 'unsaved', bad)) writeStash(v); else stashHeld = bad; }
     return v;
   };
-  const writeStash = v => { const all = { ...stashHeld, ...v }; if (Object.keys(all).length) device.set(STASH, JSON.stringify(all)); else if (device.get(STASH)) device.drop(STASH); };
-  const stash = () => {
+  // True when the write went through, false when the device refused it, null when there was nothing to write.
+  const writeStash = v => { const all = { ...stashHeld, ...v }; if (Object.keys(all).length) return device.set(STASH, JSON.stringify(all)) !== null; if (device.get(STASH)) device.drop(STASH); return null; };
+  // `all`, with no network: the answers the db holds are written too, each with that copy as its base, so joining them
+  // later changes nothing that is newer.
+  const holdsAnswer = s => !!(s.picks.length || s.verdict || s.note.trim() || Object.keys(s.notes).length || Object.keys(s.versions).length);
+  const stash = all => {
     const v = readStash();
     for (const [id, x] of Object.entries(v)) if (!x || x.by === ME) delete v[id];
     for (const key of cardKeys) {
       const open = pending(key) && (timers[key] || writing[key] || retry[key] || unsaved.has(key) || (get(key).rev || 0) > (has(base, key) ? base[key].rev || 0 : 0));
-      if (!open && !unchecked.has(key) && counts(key, has(base, key) ? base[key].writes : null)) continue;
+      if (!open && !unchecked.has(key) && counts(key, has(base, key) ? base[key].writes : null) && !(all && has(base, key) && holdsAnswer(get(key)))) continue;
       const from = !pending(key) && unchecked.has(key) && priorOf[key] ? priorOf[key] : has(base, key) ? base[key] : null;
       v[key + '|' + ME] = { key, by: ME, state: bodyOf(key, get(key)), base: from ? bodyOf(key, from) : null, after: { ...(own(after, key) || {}) } };
     }
-    writeStash(v);
+    return writeStash(v);
   };
+  // "Kept on this device" only of answers this device took: with nothing to write, nothing is claimed.
+  const keepOffline = () => { onDevice = stash(true) === true; };
   // What this device kept came after the saves it names: their edit records are not joined over it. They count as taken
   // in only once its words are joined here (unstash): until then no save of this visit may say it holds them.
   const keptAfter = dict(), savesOf = x => (x && x.after && typeof x.after === 'object' ? Object.entries(x.after).filter(([, n]) => Number.isInteger(n) && n > 0) : []);
   for (const x of Object.values(readStash())) if (x && cardKeys.has(x.key)) for (const [id, n] of savesOf(x)) { const a = (keptAfter[x.key] ||= dict()); a[id] = Math.max(n, a[id] || 0); }
   const dropStash = key => { const v = readStash(), id = key + '|' + ME; if (!has(v, id)) return; delete v[id]; writeStash(v); };
-  const saveNow = () => { stash(); for (const key of cardKeys) if (timers[key]) { clearTimeout(timers[key]); timers[key] = 0; flush(key); } };
+  const saveNow = () => { stash(offline()); for (const key of cardKeys) if (timers[key]) { clearTimeout(timers[key]); timers[key] = 0; flush(key); } };
   // On the next visit here, what didn't save is joined with what the db holds now, from the copy it was made from, and
   // kept as this visit's own until it saves.
   const unstash = () => {
@@ -2101,6 +2236,7 @@
     const figs = first ? null : figsNow();      // answers from elsewhere change the counts
     r.changed.forEach(showCard);
     if (!unstashed) { unstashed = true; unstash(); }
+    if (offline()) keepOffline();      // what has only now loaded is kept on this device too
     renderBar(); renderSummary(); syncViewer();
     if (figs) safely(() => turnFigures(figs));
     r.met.forEach(k => arrivedSay(k, { met: true })); r.arrived.forEach(k => arrivedSay(k, { arrived: true }));
@@ -2155,7 +2291,9 @@
     if (act === 'drop-yes') return settleSend('drop');
     if (act === 'bar-there') return settleSend('there');
     if (act === 'bar-load') return loadAgain();
-    if (act === 'bar-reload') return location.reload();
+    if (act === 'bar-reload') return marksLeft().length ? askReload(true) : reloadNow();
+    if (act === 'bar-stay') return askReload(false);
+    if (act === 'bar-reload-yes') return reloadNow();
     if (act === 'bar-retry') { for (const k of unsaved) { clearTimeout(retry[k]); retry[k] = 0; flush(k); } return; }
     // Show: every card whose change didn't save opens, and the reviewer goes to the first, in page order: to the note
     // that didn't save, when one didn't, else to the card's title.
@@ -2172,14 +2310,16 @@
     if (act === 'copy-handoff') return copyHandoff(b);
     if (act === 'copy-commit') return copyCommit(b);
     if (act === 'copy-raw') return copyRaw(b);
-    if (act === 'relive') return liveTrying ? undefined : startProgressLive();
+    if (act === 'relive') return liveAsked ? undefined : startProgressLive(true);
     if (act === 'exact') return toggleExact(b);
     if (act === 'goto') { ev.preventDefault(); return goTo(b.dataset.key); }
     if (act === 'unsure') return toggleUnsure(b);
     if (act === 'to-card') { ev.preventDefault(); toTab('review'); return goTo(b.dataset.key); }
     if (act === 'peek') return togglePeek(key, b);
+    if (act === 'more-skipped') return moreLeftOut(b);
     if (act === 'to-work') { ev.preventDefault(); closeFloat(); return toWork(b.dataset.id); }
     if (act === 'done-toggle') { doneOpen = !doneOpen; return renderWork(); }
+    if (act === 'next-toggle') return toggleNext(b);
     if (act === 'only' || act === 'only-all') return sift(act === 'only' ? b.dataset.k : '');
     if (act === 'away-close') return closeAway();
     if (act === 'away-more') return moreAway(b);
@@ -2190,6 +2330,8 @@
       const row = $('#view-work .w[data-id="' + CSS.escape(id) + '"] .w-fold'); if (row) { row.focus({ preventScroll: true }); if (act === 'work-close') underNav(row); }
       return;
     }
+    if (act === 'was') return showWas(tileEl, b.dataset.on === '1');
+    if (act === 'open' && tileEl?.hasAttribute('data-was')) return openViewer(key, 'was:' + tileEl.dataset.opt, b);
     if ((act === 'open' || act === 'open-work') && b.hasAttribute('data-failed')) return retryMedia(b);
     if (act === 'media-retry') return retryMedia(b.closest('.ba, .frame'));
     if (act === 'ba-view') return setView(b.closest('.ba-sw'), b.dataset.on === '1');
@@ -2200,6 +2342,8 @@
     }
     if (act === 'open-work') return openViewer('', b.dataset.opt, b, showOf(workItems().find(x => x.id === b.closest('.w').dataset.id)));
     if (act === 'open' && tileEl) return openViewer(key, tileEl.dataset.opt, b);
+    // The answer is to the new version: given with the earlier one on show, it brings the new one back.
+    if (act === 'pick' || act === 'choose') $$('#item-' + CSS.escape(key) + ' .tile[data-was]').forEach(t => (act === 'choose' || t === tileEl) && showWas(t, false));
     if (act === 'pick' && tileEl) return pick(key, tileEl.dataset.opt);
     if (act === 'choose') return pick(key, b.dataset.choice);
     if (act === 'edit' && tileEl) return startEdit(tileEl);
@@ -2228,9 +2372,8 @@
     $$('[data-act="verdict"]', el).forEach(x => { const on = s.verdict === x.dataset.v; x.disabled = !canEdit(key); x.setAttribute('aria-pressed', on); setGlyph($('.g', x), on ? x.dataset.v + '-on' : x.dataset.v); });
     syncVNote(key);
     const nt = $('.dec-body > .note textarea', el);
-    // What the note asks, as its placeholder and, beyond "Add a note", in its description: on a verdict card, focus taken
-    // there by Needs changes is heard as the question.
-    if (nt && canEdit(key)) { const ask = noteAsks(c, s), d = document.getElementById('ask-' + nt.id); nt.placeholder = nt.dataset.ask = ask; if (d) d.textContent = ask === 'Add a note' ? '' : ask; }
+    // What the note asks, as its label: on a verdict card, focus taken there by Needs changes is heard as the question.
+    if (nt && canEdit(key)) { const ask = questionOf(c, s), l = nt.labels[0], h = noteLabel(c, null, ask); nt.placeholder = nt.dataset.ask = ask ? '' : 'Add a note'; if (l && l.innerHTML !== h) l.innerHTML = h; }
     // A note on a card that asks for a pick: the offer to make it the answer, while nothing is picked (R1). It answers
     // only for the words it was given for: changed elsewhere, it is offered again.
     const nu = $('.note-use', el), nb = nu && $('[data-act="use-note"]', nu);
@@ -2629,20 +2772,22 @@
   // answers saved at once, a card Claude changed, or a change that didn't save say so first.
   // A settled answer says who replied in plain words (the owner accepted "Claude replied" over "Settled" for 0.7).
   const CHANGED = 'Changed since you answered', CONFLICT = 'Two answers saved', REPLIED = AGENT + ' replied';
+  const ON_DEVICE = 'On this device';
   const statusOf = (c, s) => {
-    if (unsaved.has(c.key)) return 'Not saved';
+    const here = net === 'off' && onDevice;      // no internet: it waits on this device, as the bar says
+    if (unsaved.has(c.key)) return here ? ON_DEVICE : 'Not saved';
     if (s.conflict || headsSplit(c.key)) return CONFLICT;
     if (changedOf(c)) return CHANGED;
     const kind = kindOf(c, s); if (!kind) return '';
     const h = readyOf(c.key) ? null : headOf(c.id);
     if (h) return kind !== 'later' && settledOf(c, s, h) ? REPLIED : h.source === 'chat' ? 'Accepted in chat' : 'Sent to ' + sentTo(h) + ' ' + sentWhen(h.at);
-    if (pending(c.key)) return 'Saving…';
+    if (pending(c.key)) return here ? ON_DEVICE : 'Saving…';
     return kind === 'note' ? '' : 'Draft';
   };
   // An answer is a decision, apart from whether what it sets going ran. A card that says what Claude does once it is
   // answered (action), answered so that it goes (a pick, or a note given as the answer; Approve on a verdict card) and
   // sent or accepted in chat, reads Recorded, not run until Claude records the run for that very answer (supersteward.py
-  // ran): then Ran 09:12, or Didn't run with Claude's reason. Never from silence, never by time; Claude's record of an
+  // ran): then Ran 09:12, or Didn't run with Claude's reason and, when Claude says so, what had already changed. Never from silence, never by time; Claude's record of an
   // earlier answer says nothing about this one.
   const ranFor = cid => { const m = progressRec.ran, x = isObj(m) ? own(m, cid) : null; return isObj(x) && typeof x.sub === 'string' && typeof x.hash === 'string' && Number.isInteger(x.rev) && typeof x.ok === 'boolean' && Number.isFinite(x.at) ? x : null; };
   const setsGoing = (c, s) => !!c.action && kindOf(c, s) === 'answer' && !s.verdict && (!c.approval || validPicks(c, s).join() === 'approve');
@@ -2650,7 +2795,7 @@
     const t = setsGoing(c, s) ? statusOf(c, s) : ''; if (!(t === REPLIED || t === 'Accepted in chat' || t.startsWith('Sent'))) return null;
     const h = headOf(c.id), x = ranFor(c.id);
     if (!h || !x || x.hash !== h.hash || !headsOf(c.id).some(y => settles(x, y))) return { word: 'Recorded, not run' };
-    return x.ok ? { word: 'Ran ' + sentWhen(x.at), ran: true } : { word: 'Didn’t run', why: typeof x.why === 'string' ? x.why : '' };
+    return x.ok ? { word: 'Ran ' + sentWhen(x.at), ran: true } : { word: 'Didn’t run', why: typeof x.why === 'string' ? x.why : '', part: typeof x.changed === 'string' ? x.changed : '' };
   };
   const syncFold = key => {
     const c = itemsById.get(key), el = document.getElementById('item-' + key); if (!c || !el) return;
@@ -2658,7 +2803,9 @@
     const run = runOf(c, s), fn = $('.fold-n', el), rl = $('.ran-line', el);
     if (fa) fa.textContent = answerText(c, s) || (recap(c) ? heardCounts(c.line) : '');
     // Claude's reply to this very answer, in its words; one marked replied without them says where it is.
-    const back = word === REPLIED ? settledFor(c.id) : null, words = back && typeof back.reply === 'string' ? back.reply.trim() : '';
+    // A Decide later has words too when Claude answered what its note asked: shown, and the card stays left for later.
+    const asked = kindOf(c, s) === 'later' && (word.startsWith('Sent ') || word === 'Accepted in chat') && settledOf(c, s, headOf(c.id), 'told');
+    const back = word === REPLIED ? settledFor(c.id) : asked ? settledFor(c.id, 'told') : null, words = back && typeof back.reply === 'string' ? back.reply.trim() : '';
     const where = back && (headOf(c.id) || {}).source === 'chat' ? 'in your chat' : 'in Comments';
     const fr = $('.fold-r', el), sb = $('.said-back', el);
     if (fr) { const h = !back ? '' : words ? '<b>' + esc(AGENT) + ':</b> ' + esc(words) : esc(AGENT) + '’s reply is ' + where; if (fr.innerHTML !== h) fr.innerHTML = h; }
@@ -2672,7 +2819,7 @@
     // clock; Ran and Didn't run in their tone, with Claude's reason.
     if (rl) {
       const done = run && (run.ran || run.why !== undefined);
-      const html = !run ? '' : '<span class="meta-i"' + (done ? ' data-tone="' + (run.ran ? 'good' : 'warn') + '"' : '') + '>' + ic(!done ? 'clock' : run.ran ? 'check' : 'x') + '<span><b>' + esc(run.word) + '</b>' + (run.why ? ': ' + esc(run.why) : '') + '</span></span>';
+      const html = !run ? '' : '<span class="meta-i"' + (done ? ' data-tone="' + (run.ran ? 'good' : 'warn') + '"' : '') + '>' + ic(!done ? 'clock' : run.ran ? 'check' : 'x') + '<span><b>' + esc(run.word) + '</b>' + (run.why ? ': ' + esc(run.why) : '') + (run.part ? '<span class="ran-part">Already changed: ' + esc(run.part) + '</span>' : '') + '</span></span>';
       rl.hidden = !html; if (rl.innerHTML !== html) rl.innerHTML = html;
     }
     if (sw) sw.textContent = (word ? ', ' + word : '') + (run ? ', ' + run.word : '');
@@ -3320,10 +3467,10 @@
   };
   // Settled (contract §6): Claude replied to or resolved the very send, part, revision and answer that stands, and the
   // draft is that answer; never by time, and never for Decide later, which Claude doesn't act on.
-  const settledFor = cid => { const m = progressRec.settled, x = isObj(m) ? own(m, cid) : null; return isObj(x) && typeof x.sub === 'string' && typeof x.hash === 'string' && Number.isInteger(x.rev) ? x : null; };
+  const settledFor = (cid, from = 'settled') => { const m = progressRec[from], x = isObj(m) ? own(m, cid) : null; return isObj(x) && typeof x.sub === 'string' && typeof x.hash === 'string' && Number.isInteger(x.rev) ? x : null; };
   // The same answer may stand in two sends (two tabs): a reply to either settles it.
   const settles = (x, h) => x.sub === h.sub && (x.part ?? null) === (h.part ?? null) && x.rev === h.rev && x.hash === h.hash;
-  const settledOf = (c, s, h) => { const x = settledFor(c.id); return !!h && !!x && x.hash === h.hash && isSent(s, h) && headsOf(c.id).some(y => settles(x, y)); };
+  const settledOf = (c, s, h, from) => { const x = settledFor(c.id, from); return !!h && !!x && x.hash === h.hash && isSent(s, h) && headsOf(c.id).some(y => settles(x, y)); };
   // What one card's answer carries in a send: kind, revision, hash, the card it answered (its signature), the answers
   // it replaces, the answer exactly as saved, and the card as shown (B4).
   const stateOf = s => ({ picks: [...s.picks], verdict: s.verdict || '', note: s.note, notes: Object.fromEntries(Object.entries(s.notes || {}).filter(([, t]) => typeof t === 'string' && t.trim())), useNote: noteOk(s), kept: !!s.kept, ...withVersions(s) });
@@ -3349,6 +3496,25 @@
     if (gone && cur) renderMarks();
   };
   const marksOn = (key, opt) => (drawn.get(key) && drawn.get(key).get(opt)) || [];
+  // Leaving the page loses the marks not sent yet, so the browser asks first (leaving inside the page never does), and the
+  // page's own Reload says in the bar what it would lose (lostLine). A frame may not let the browser ask, and a phone may
+  // not: so the page also says how long marks are kept (keptLine), in Mark up once there is one, and in What goes.
+  // Where Claude has moved on, Send is held (that is when Reload is offered), so nothing says then that they can be sent.
+  const movedOn = () => (newerRound ? AGENT + ' has started a newer round' : roundChanged ? AGENT + ' changed this round' : '');
+  const keptLine = () => 'Your marks are kept only until you reload' + (movedOn() ? '.' : ' or send.');
+  const marksLeft = () => [...drawn].flatMap(([key, m]) => [...m].filter(([, xs]) => xs.length).map(([opt, xs]) => ({ c: itemsById.get(key), opt, n: xs.length })));
+  const askLeave = ev => { if (marksLeft().length) { ev.preventDefault(); ev.returnValue = true; } };      // returnValue: older browsers ask by it
+  addEventListener('beforeunload', askLeave);
+  let reloadAsk = false;
+  const lostLine = () => {       // [what it loses, what can be done about it]; one or two pictures by name, while the names are short
+    const xs = marksLeft(), n = xs.reduce((n, x) => n + x.n, 0), names = xs.map(x => clean((x.c.options.find(o => o.id === x.opt) || {}).label || x.c.title)).join(' and ');
+    const on = xs.length > 2 || names.length > 40 ? plural(xs.length, 'picture') : names;
+    return ['Reload loses ' + plural(n, 'mark') + ' you drew on ' + on + (/[.!?…]$/.test(on) ? '' : '.'),
+      (n === 1 ? 'It can’t' : 'They can’t') + ' be sent from this page now, so take a screenshot first if you need ' + (n === 1 ? 'it.' : 'them.')];
+  };
+  const askReload = on => { reloadAsk = on; renderBar(); $('[data-act="' + (on ? 'bar-stay' : 'bar-reload') + '"]', barActs)?.focus(); };      // the safe choice first
+  const reloadNow = () => { removeEventListener('beforeunload', askLeave); location.reload(); };
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && reloadAsk && bar.contains(document.activeElement)) askReload(false); });
   const markupOf = key => {
     const c = itemsById.get(key), m = drawn.get(key); if (!c || !m) return null;
     const out = {}; for (const o of c.options) { const xs = m.get(o.id); if (o.type === 'image' && xs && xs.length) out[o.id] = xs.map(x => [...x]); }
@@ -3502,13 +3668,27 @@
   const WHY_OFF = { no_session: AGENT + ' isn’t connected. Ask ' + AGENT + ' in chat to use your saved answers.', writers_only: 'Only editors of this page can send answers to ' + AGENT + '.', off: HOST && HOST.id === 'claude' ? 'Comments aren’t available here.' : 'Sending isn’t available here.',
     no_lease: 'This page can’t make sure answers are sent only once here, so it doesn’t send. Ask ' + AGENT + ' in chat to use your saved answers.' };
   let sayTimer = 0, actsHtml = '', barPrimary = 'send', barShown = '';
-  const ACT_LOOK = { 'bar-there': [2, 'check'], 'bar-retry': [2, 'repeat'], 'bar-load': [2, 'repeat'], 'bar-reload': [2, 'repeat'], 'bar-show': [3, 'scan'] };
+  const ACT_LOOK = { 'bar-there': [2, 'check'], 'bar-retry': [2, 'repeat'], 'bar-load': [2, 'repeat'], 'bar-reload': [2, 'repeat'], 'bar-stay': [2, 'pen'], 'bar-reload-yes': [2, 'repeat'], 'bar-show': [3, 'scan'] };
   // A Send blocked because this page can't send here says so in the bar's own words, beside it, before any tap,
   // also while the bar says something else first: that headline, then the reason's (two sentences at most, D2;
   // the whole reason is read with Send).
   const firstSentence = t => (t.match(/^.*?[.!?…](?=\s|$)/) || [t])[0];
   const alsoOff = (msg, off) => (off ? firstSentence(msg) + ' ' + firstSentence(off) : msg);
   const announce = msg => { barSay.textContent = msg; clearTimeout(sayTimer); sayTimer = setTimeout(() => { barSay.textContent = ''; }, 10000); };
+  // Offline: "kept" only when the write to this device went through; marks are never kept, and the line says so.
+  const offlineLine = () => {
+    const marks = marksLeft().length > 0;
+    // Before the saved answers have been read, nothing is said of them: only of what was answered here since.
+    if (!verified) {
+      const more = ![...cardKeys].some(pending) ? (marks ? ' Keep this page open: your marks aren’t saved.' : '')
+        : onDevice ? ' New answers are kept on this device' + (marks ? ', but your marks aren’t: keep this page open.' : '.')
+          : ' Keep this page open: your new answers' + (marks ? ' and marks' : '') + ' aren’t saved yet.';
+      return 'No internet. Your saved answers haven’t loaded yet.' + more;
+    }
+    if (onDevice) return 'No internet. Your answers are kept on this device' + (marks ? ', but your marks aren’t: keep this page open.' : '.');
+    if ([...cardKeys].some(pending)) return 'No internet. Keep this page open: your answers' + (marks ? ' and marks' : '') + ' aren’t saved yet.';
+    return marks ? 'No internet. Keep this page open: your marks aren’t saved.' : 'No internet. Send waits until you’re back online.';
+  };
   // The bar says only what it knows (C5, S2, S7). Send stays in the Tab order when it can't send, with its reason beside
   // it (E16, E17). What Send did, and a change that didn't save, is also said to screen readers from a status outside
   // the bar (WCAG 4.1.3), kept long enough to be heard; the counts as you answer are not.
@@ -3520,8 +3700,11 @@
     const why = nConf && nChg ? held.length + ' cards wait for you to choose or check them.' : [nConf ? (nConf === 1 ? 'One card has' : nConf + ' cards have') + ' two different answers: choose one before it goes.' : '',
       nChg ? (nChg === 1 ? 'One card' : nChg + ' cards') + ' changed since you answered: check ' + (nChg === 1 ? 'it before it goes.' : 'them before they go.') : ''].filter(Boolean).join(' ');
     const off = avail ? '' : canSend === 'available' ? WHY_OFF.no_lease : WHY_OFF[canSend] || WHY_OFF.off;
-    let g = 'open', msg = '', can = false, show = true, acts = [], what = '', loud = true, label = SEND_TO, one = false, cut = 0;
+    let g = 'open', msg = '', can = false, show = true, acts = [], what = '', loud = true, label = SEND_TO, one = false, cut = 0, plain = false;
     if (viewOnly || !canWrite) show = false;           // the notice at the top says why; no second line here
+    // Reload pressed with marks not sent: what it would lose, in place of its words. Keep them stands where Reload stood, so
+    // a second quick tap loses nothing. Send, held anyway, gives its room to the words meanwhile.
+    else if ((newerRound || roundChanged) && (reloadAsk &&= marksLeft().length > 0)) { g = 'waiting'; const [lost, rest] = lostLine(); msg = lost + ' ' + rest; cut = lost.length; acts.push(['bar-stay', 'Keep them'], ['bar-reload-yes', 'Reload anyway']); }
     // Reload, beside the words, does what they say.
     else if (newerRound) { g = 'waiting'; msg = AGENT + ' has started a newer round. Reload the page to see it.'; acts.push(['bar-reload', 'Reload']); }
     else if (roundChanged) { g = 'waiting'; msg = AGENT + ' changed this round since you opened it. Reload the page to see it.'; acts.push(['bar-reload', 'Reload']); }
@@ -3571,10 +3754,11 @@
     else if (sendError) { g = 'waiting'; msg = alsoOff(sendError, n && off); can = avail && n > 0; what = n ? 'What goes' : ''; }
     else if (stopped) { g = 'waiting'; msg = alsoOff(stopped.why, n && off); can = avail && n > 0; what = n ? 'What goes' : ''; }
     else if (unsaved.size) { g = 'waiting'; msg = alsoOff(unsaved.size === 1 ? 'One change hasn’t saved.' : unsaved.size + ' changes haven’t saved.', n && off); can = avail && n > 0; what = n ? 'What goes' : ''; }
-    else if (n) { g = 'draft'; msg = avail ? [ready_, why].filter(Boolean).join(' ') : off; can = avail; what = 'What goes'; loud = false; }
+    else if (n) { g = 'draft'; msg = avail ? [ready_, why].filter(Boolean).join(' ') : off; can = avail; what = 'What goes'; loud = false; plain = avail && !why; }
     else if (why) { g = 'waiting'; msg = why; loud = false; }
     else {
       const lp = lastPosted();
+      plain = !lp || lp.t <= backAt;      // a send confirmed since the return is the newer news
       // One sentence holding a date, which may have full stops of its own ("17. Dez."): never split (one).
       if (lp) { const rep = repliedTo(lp.f); g = rep ? 'settled' : 'sent'; one = true; msg = rep ? sentTo(lp.f.rec) + ' replied to your ' + sentWhen(lp.t) + ' send.' : 'Sent to ' + sentTo(lp.f.rec) + ' ' + sentWhen(lp.t) + '.'; }
       else if (DATA.cards.some(c => headsOf(c.id).length)) { msg = 'Nothing new to send.'; loud = false; }
@@ -3583,6 +3767,15 @@
     if (lagging && show) { const first = one ? msg : (msg.match(rec && rec.unsure ? /[^.!?…]+[.!?…]$/ : /^.*?[.!?…](?=\s|$)/) || [msg])[0].trim(); msg = first + ' This page couldn’t record the send yet: keep it open.'; cut = first.length; }      // one thing more, never a pile (D2)
     // Show and Retry stay whatever else the bar says, while a change hasn't saved (P2).
     if (unsaved.size && show && !sending) acts.push(['bar-show', 'Show'], ['bar-retry', 'Retry']);
+    // No internet: one line says where the answers are, Send is held, and every other message waits until it is over.
+    if (offline() && show && !sending) { g = 'waiting'; msg = offlineLine(); can = false; acts = []; one = false; cut = 0; loud = true; }
+    // "Back online" stands only in place of the plain ready or last-sent line. Anything else ends it for good, so it never
+    // hides what Send just did and no warning fades with it.
+    else if (net === 'back') {
+      if (plain && show && !lagging && !unsaved.size) { msg = 'Back online.' + (can ? ' Ready to send.' : ''); one = false; loud = true; }
+      else { net = ''; clearTimeout(netTimer); }
+    }
+    if (net !== 'back') delete bar.dataset.fade;
     // Said once each time the words change, never again because the page drew the bar again (a live record arriving).
     if (loud && msg && msg !== barShown) announce(msg);
     barShown = msg;
@@ -3596,9 +3789,9 @@
     if (barMsg.textContent !== msg) { const m = cut ? [msg, msg.slice(0, cut), ' ', msg.slice(cut + 1)] : one ? null : /^(.*?[.!?…])(\s+)(\S[\s\S]*)$/.exec(msg); barMsg.innerHTML = '<span class="m1">' + esc(m ? m[1] : msg) + '</span>' + (m ? '<span class="m2">' + esc(m[2] + m[3]) + '</span>' : ''); }
     // Long words take the bar's whole width on a narrow phone, Send under them (see .sendbar[data-long]).
     if (bar.hasAttribute('data-long') !== msg.length > 60) bar.toggleAttribute('data-long', msg.length > 60);
-    const offWhy = clearing && !sending ? msg : off;
+    const offWhy = (clearing || offline()) && !sending ? msg : off;
     if (sendWhy.textContent !== offWhy) sendWhy.textContent = offWhy;      // why Send can't send, read with Send (E16)
-    sendBtn.hidden = !show; sendBtn.removeAttribute('disabled');
+    sendBtn.hidden = !show || acts.some(([a]) => a === 'bar-stay'); sendBtn.removeAttribute('disabled');
     sendBtn.setAttribute('aria-disabled', String(!can || !!sending || clearing));
     // Sending, Send says busy and keeps the width it had when it was pressed, so the bar doesn’t jump.
     if (sending && show && !sendBtn.style.minWidth) sendBtn.style.minWidth = Math.ceil(sendBtn.getBoundingClientRect().width) + 'px';
@@ -3703,13 +3896,13 @@
     if (!rec || !leases || sending) dropAsk = false;
     const left = rec ? rec.total - rec.done : 0, it = left === 1 ? 'it' : 'them';
     if (rec) html = whatItems(rec.left.map(([cid, e]) => [cid, e, nowOf(cid, e)])) + '<p>' + left + ' of ' + plural(rec.total, 'part') + ' still to go.</p>'
-      + (!leases || sending ? '' : dropAsk ? '<div class="drop-ask" role="group" aria-labelledby="drop-q"><p id="drop-q">' + (rec.done ? 'Don’t send the rest?' : 'Don’t send it?') + ' ' + plural(left, 'part') + ' won’t go to ' + esc(AGENT) + '.</p>'
+      + (!leases || sending || offline() ? '' : dropAsk ? '<div class="drop-ask" role="group" aria-labelledby="drop-q"><p id="drop-q">' + (rec.done ? 'Don’t send the rest?' : 'Don’t send it?') + ' ' + plural(left, 'part') + ' won’t go to ' + esc(AGENT) + '.</p>'
           + '<div class="row"><button type="button" class="btn danger" data-act="drop-yes">Don’t send ' + it + '</button><button type="button" class="btn ghost" data-act="drop-no">Keep ' + it + '</button></div></div>'
         : '<p class="drop-rest"><button type="button" data-act="drop-rest">' + (rec.done ? 'Don’t send the rest' : 'Don’t send it') + '</button></p>');
     else {
       const list = outgoing().map(k => [itemsById.get(k).id, entryFor(k, '', true)]); if (!list.length) return closeWhat();
       const parts = messages(list, nextSub).length;
-      html = whatItems(list, true) + notGoing(DATA.cards.filter(c => heldOf(c.key)), 'held until you look') + notGoing(DATA.cards.filter(unanswered), 'not answered')
+      html = whatItems(list, true) + (list.some(([, e]) => e.markup) ? '<p>' + keptLine() + '</p>' : '') + notGoing(DATA.cards.filter(c => heldOf(c.key)), 'held until you look') + notGoing(DATA.cards.filter(unanswered), 'not answered')
         + (parts > 1 ? '<p>It goes in ' + parts + ' parts.</p>' : '');
     }
     if (html === whatHtml) return;
@@ -3856,20 +4049,21 @@
   // round holds Send; one of this round, newer by Claude's own count (seq, C9), else by its time, replaces the one
   // here, whole. Returns whether Send holds.
   const applyProgress = v => {
+    const before = movedOn();
     if (isObj(v) && (Array.isArray(v.work) || Array.isArray(v.rounds) || isObj(v.sigs) || isObj(v.entries))) {
       if (!Array.isArray(v.work)) v.work = [];
       if (!Array.isArray(v.rounds)) v.rounds = [];
       if (v.round && ROUND.id && v.round !== ROUND.id) { if (!newerRound && roundNewer(v)) { safely(leaveLook); owed = true; newerRound = v.round; safely(renderBar); } }
       else if (newerThan(v, progressRec)) {
-        const was = workItems(), figs = workHeard ? figsNow() : null;      // the first record is the page opening
+        const was = [...workItems(), ...upNext()];
         progressRec = v; progressLive = true;
         if (workHeard) noteWork(was);
         safely(seenBefore);
-        noteSigs(v); if (loaded) takeHeads(); safely(() => rerender(true)); safely(freshAway);
-        if (figs) safely(() => turnFigures(figs));      // a task about to glide turns its own as it goes (moveWork)
+        noteSigs(v); if (loaded) takeHeads(); safely(() => rerender(true));
         if (looking && document.visibilityState === 'visible') safely(look);
       }
     }
+    if (cur && movedOn() !== before) safely(syncMarking);      // Mark up says whether marks can still be sent
     return !!newerRound || roundChanged;
   };
   // A card with no saved answer in the db holds the answer that stands for it (fromHead): one Claude's record brings
@@ -4139,38 +4333,51 @@
   const syncViewer = () => {
     if (!cur) return;
     const c = cur.c;
-    if (c.showWork || cur.slid) { lbPick.hidden = lbNote.hidden = true; syncMarking(); return; }       // before and after, or both pictures at once: there to look at
+    if (c.showWork || cur.slid || cur.opt.startsWith('was:')) { lbPick.hidden = lbNote.hidden = true; syncMarking(); return; }       // before and after, or both pictures at once: there to look at
     const s = get(cur.id), on = s.picks.includes(cur.opt);
     lbPick.hidden = viewOnly || !canWrite || behind.has(c.key) || c.mode === 'none' || c.choices.length > 0; lbNote.hidden = viewOnly || !canWrite || behind.has(c.key);
     lbPick.setAttribute('aria-pressed', on); lbPick.innerHTML = gl(pickMark(c, on)) + (on ? 'Picked' : 'Pick this');
     syncMarking();
   };
+  // Full screen, the version sent back is a step after the new one, never an option: no Pick, note or Mark up.
+  const withWas = c => (c.was ? { ...c, over: '', options: c.options.flatMap(o => [o, wasOf(c, o)].filter(Boolean)) } : c);
+  // The two stills the slider lays over each other: a card's own two; else, or on the earlier one, the two versions. `over`
+  // names those by their option, so that slider keeps a place and a switch of its own (pairKey).
+  const pairAt = (c, opt) => {
+    const os = c.options, now = os.filter(q => !q.was), mine = pairOf(now), at = os.find(q => q.id === opt), w = at && (at.was ? at : !mine && os.find(q => q.was === at.id));
+    const two = w ? pairOf([{ ...w, label: w.says }, { ...now.find(q => q.id === w.was), label: 'Now' }]) : mine;
+    if ('over' in c) c.over = w && two ? w.was : '';
+    return two;
+  };
   // ---------- mark-up on a still (drawn: the marks, where they live and where they go) ----------
   // Mark up is offered on a card's still the reviewer can answer; never on a film or on Work's pictures. Pressed, a
   // drag on the picture draws a mark, in the reviewer's colour, over the picture at any zoom (two fingers still zoom);
   // Undo mark takes the last back. It starts unpressed each time the viewer opens, so a swipe steps as before.
-  const canMark = () => !!cur && !cur.c.showWork && mediaEl?.tagName === 'IMG' && !viewOnly && canWrite && !behind.has(cur.c.key);
+  const canMark = () => !!cur && !cur.opt.startsWith('was:') && !cur.c.showWork && mediaEl?.tagName === 'IMG' && !viewOnly && canWrite && !behind.has(cur.c.key);
   // While marking, the hint says where the marks will go: with the answer about to go, once the card is answered, or
   // (an answer already sent, or only cleared) only with a changed answer.
   const markHint = () => {
-    const k = cur.c.key, g = goesAs(k);
-    return 'Draw on the picture. ' + (g && g !== 'withdrawn' ? 'Your marks go with this card’s answer when you send, and aren’t saved before.'
-      : !kindOf(cur.c, get(k)) ? 'Your marks go with this card’s answer once you answer it and send, and aren’t saved before.'
-      : 'This card has nothing new to send: your marks go only once its answer changes and you send. They aren’t saved.');
+    const k = cur.c.key, g = goesAs(k), moved = movedOn();
+    if (moved) return moved + ', so marks can’t be sent from this page now. They’re kept only until you reload.';
+    const [where, end] = g && g !== 'withdrawn' ? ['Your marks go with this card’s answer when you send', ', and aren’t saved before.']
+      : !kindOf(cur.c, get(k)) ? ['Your marks go with this card’s answer once you answer it and send', ', and aren’t saved before.']
+      : ['This card has nothing new to send: your marks go only once its answer changes and you send', '. They aren’t saved.'];
+    return marksOn(k, cur.opt).length ? where + '. They’re kept only until you reload or send.' : 'Draw on the picture. ' + where + end;
   };
   const syncMarking = () => {
     const ok = canMark(), had = document.activeElement; if (!ok) { marking = false; pen = null; }
     markBtn.hidden = !ok; markBtn.setAttribute('aria-pressed', marking); stage.classList.toggle('marking', marking);
     unmarkBtn.hidden = !ok || !marksOn(cur.c.key, cur.opt).length;
-    lbHint.innerHTML = marking ? markHint() : cur.slid ? baHint() : hintHtml;
+    lbHint.innerHTML = marking ? markHint() : cur.slid ? baHint() : ok && marksOn(cur.c.key, cur.opt).length ? (movedOn() ? markHint() : keptLine()) : hintHtml;
     // A button that goes while it has focus (stepping to a film, or to a still without marks) hands it on in the viewer.
     if ((had === markBtn || had === unmarkBtn) && had.hidden) (!markBtn.hidden ? markBtn : [lbNote, lbPick, playBtn].find(b => !b.hidden && b.getClientRects().length) || $('#lb-close')).focus();
   };
   const markPts = x => { const p = []; for (let i = 0; i < x.length; i += 2) p.push(x[i] + ',' + x[i + 1]); if (p.length === 1) p.push(p[0]); return p.join(' '); };
   const strokeSvg = x => '<g data-stroke><polyline class="halo" points="' + markPts(x) + '"/><polyline points="' + markPts(x) + '"/></g>';
   const renderMarks = () => {
-    $$('svg.marks', frame).forEach(x => x.remove());
+    $$(':scope > svg.marks', frame).forEach(x => x.remove());
     if (!cur || cur.c.showWork || mediaEl?.tagName !== 'IMG') return;
+    const sent = sentMarks(cur.c.options.find(o => o.id === cur.opt)); if (sent) { frame.insertAdjacentHTML('beforeend', sent); return fitSent(mediaEl); }      // the version sent back
     const xs = marksOn(cur.c.key, cur.opt);
     if (xs.length || pen) frame.insertAdjacentHTML('beforeend', '<svg class="marks" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true" focusable="false">' + xs.map(strokeSvg).join('') + (pen ? strokeSvg(pen.x) : '') + '</svg>');
     syncMarking();
@@ -4192,7 +4399,8 @@
     if (!pen || !cur) { pen = null; return; }
     const key = cur.c.key, m = drawn.get(key) || drawn.set(key, new Map()).get(key), xs = m.get(cur.opt) || [];
     m.set(cur.opt, [...xs, thin(pen.x)]); pen = null; renderMarks();
-    say(plural(xs.length + 1, 'mark') + ' on this picture.');
+    if (offline() || reloadAsk) renderBar();
+    say(plural(xs.length + 1, 'mark') + ' on this picture.' + (xs.length ? '' : ' ' + keptLine()));
   };
   markBtn.addEventListener('click', () => {
     if (!canMark()) return;
@@ -4203,26 +4411,97 @@
   unmarkBtn.addEventListener('click', () => {
     if (!cur) return; const m = drawn.get(cur.c.key), xs = m && m.get(cur.opt); if (!xs || !xs.length) return;
     m.set(cur.opt, xs.slice(0, -1)); renderMarks();
+    if (offline() || reloadAsk) renderBar();
     say(xs.length > 1 ? plural(xs.length - 1, 'mark') + ' left on this picture.' : 'No marks left on this picture.');
   });
   const media = c => c.options.filter(o => o.type !== 'text');
-  const show = () => {
+  // Flipping between options keeps what is being compared: the zoom and the spot of the picture (as a share of it, since
+  // two of one shape can stand at two sizes), a film's moment, its speed, and playing or paused. It starts afresh from a
+  // still to a film, and the place does when the shapes differ. The one shown stays, with its name, until the next is ready.
+  const sameShape = (a, b) => num(a.w) > 0 && num(a.h) > 0 && num(b.w) > 0 && num(b.h) > 0 && Math.abs(a.w * b.h / (a.h * b.w) - 1) <= 0.01;
+  const placeNow = () => ({ s: z.s, x: z.x / ((mediaEl.offsetWidth || 1) * z.s), y: z.y / ((mediaEl.offsetHeight || 1) * z.s) });
+  const placeAt = k => { if (!k || !mediaEl) return; z = { s: k.s, x: k.x * mediaEl.offsetWidth * k.s, y: k.y * mediaEl.offsetHeight * k.s }; clampPan(); apply(); };
+  let due = null, cutShort = null;     // the option being made ready; a film stopped at its own end, and the moment it was asked for
+  // A film put up before it loaded: the moment it is to stand at (k), and its Loading line. The line under the name says
+  // that, or that the next one is loading, or else where this one stands (atLine).
+  let early = null, atLine = '';
+  const sayLine = () => { lbCount.textContent = due?.says || (early?.v === mediaEl && early.says) || atLine; };
+  const momentNow = () => {
+    const v = mediaEl; if (early?.v === v && early.k) return { ...early.k, playing: !v.paused, rate: v.playbackRate, held: held === v };
+    const was = cutShort?.v === v && v.paused && v.currentTime >= v.duration - 0.05 ? cutShort : null;
+    return { t: was ? was.t : v.currentTime, playing: was ? was.playing : !v.paused, rate: v.playbackRate, held: held === v };
+  };
+  // A film shorter than the moment stands at its own end; the moment is kept for the step after it.
+  const toMoment = (v, k) => {
+    const end = Math.max(0, v.duration - 0.03), past = k.t > v.duration + 0.02; v.currentTime = Math.min(end, k.t);      // a hair before it: a film that loops goes back to its start at the very end
+    if (past) cutShort = { v, t: k.t, playing: k.playing };
+    return !past;
+  };
+  const loadingLine = o => 'Loading ' + (o.label || (o.type === 'video' ? 'the film' : 'the picture')) + '…';
+  // What show() does with an element made ready: its place or its moment, and its word if it couldn't load.
+  const settleIn = keep => {
+    placeAt(keep.place); const el = keep.el, k = keep.film;
+    if (el.tagName === 'IMG') return el.naturalWidth ? mediaReady(el) : mediaFailed(el);
+    if (el.error) return mediaFailed(el);
+    const late = el.readyState < 2;
+    const run = () => {
+      if (el !== mediaEl) return; if (late) early.k = null;
+      placeAt(keep.place); const on = (keep.at || toMoment(el, k)) && cutShort?.v !== el;
+      if (late && !on) el.pause(); else if (!late && on && k.playing) el.play().catch(() => {}); else if (el.paused) sayWhere(null);
+    };
+    held = k.held ? el : null; el.playbackRate = k.rate;
+    if (late) {        // told to play at once: some phones load no film until then
+      early = { v: el, k, says: loadingLine(media(cur.c).find(o => o.id === cur.opt)) }; sayLine(); if (k.playing) el.play().catch(() => {});
+      for (const e of ['loadeddata', 'seeked', 'playing', 'error']) el.addEventListener(e, () => { if (early?.v === el && early.says) { early.says = ''; sayLine(); } }, { once: true });
+    }
+    if (el.readyState < 1) return el.addEventListener('loadedmetadata', run, { once: true });
+    mediaReady(el); run();
+  };
+  const turnTo = (o, then, place) => {
+    const list = media(cur.c), from = list.find(q => q.id === cur.opt), film = o.type === 'video' && from.type === 'video', keeps = o.type === from.type && sameShape(from, o);
+    const swap = keep => { cur.opt = o.id; cur.slid = false; show(keep); then?.(); };
+    if (due) { clearTimeout(due.slow); due = null; sayLine(); }
+    if (o.id === cur.opt && !cur.slid) return then?.();      // stepped back before the next was ready
+    if (!film && !keeps) return swap();
+    const el = document.createElement(film ? 'video' : 'img'), me = due = { opt: o.id }, keep = { el };
+    me.slow = setTimeout(() => { if (due !== me) return; me.says = loadingLine(o); sayLine(); say(me.says); }, 400);
+    const ready = () => {
+      if (due !== me || !cur) return; if (pen) { me.go = ready; return; }      // a mark being drawn is finished first, on the picture it is for
+      keep.place = place || (keeps ? placeNow() : null); if (film) keep.film = keep.film || momentNow(); swap(keep);
+    };
+    if (!film) { el.alt = (o.label || '') + (o.drew || ''); el.draggable = false; el.src = o.src; el.decode().then(ready, ready); return; }
+    // Its first picture is that very moment, so it is found before the film is put up. Some phones load no film that isn't
+    // on the page: after a second and a half its own still goes up, and it finds its moment there.
+    Object.assign(el, { muted: true, loop: true, playsInline: true, preload: 'auto' });
+    el.addEventListener('loadeddata', () => { if (due !== me) return; keep.film = momentNow(); keep.at = toMoment(el, keep.film); el.addEventListener('seeked', ready, { once: true }); }, { once: true });
+    el.addEventListener('error', ready, { once: true });
+    // (The still lies behind it, at the film's shape: Safari drops a poster once told to play or seek, and has no shape yet.)
+    setTimeout(() => {
+      if (due !== me || el.readyState > 1) return ready();
+      const i = new Image(); i.src = o.poster; el.style.background = 'url("' + o.poster + '") center/100% 100%';
+      if (num(o.w) > 0 && num(o.h) > 0) { el.style.aspectRatio = o.w + '/' + o.h; el.style.width = 'min(' + o.w + 'px,100cqw - 32px,(100cqh - 16px) * ' + (o.w / o.h).toFixed(4) + ')'; }
+      i.decode().then(ready, ready);
+    }, 1500);
+    el.src = o.src; el.load();
+  };
+  const show = keep => {
+    clearTimeout(due?.slow); due = null;
     const c = cur.c, list = media(c), i = list.findIndex(o => o.id === cur.opt), o = list[i];
-    const two = pairOf(list), both = cur.slid ? two : null;
+    const two = pairAt(c, cur.opt), both = cur.slid ? two : null;
     lbCmp.hidden = !two; $$('[data-ba]', lbCmp).forEach(b => b.setAttribute('aria-pressed', (b.dataset.ba === '1') === !!both));
     z = { s: 1, x: 0, y: 0 }; apply();
-    frame.innerHTML = both ? slideHtml(pairKey(c), both) : o.type === 'video'
+    if (keep) frame.replaceChildren(keep.el); else frame.innerHTML = both ? slideHtml(pairKey(c), both) : o.type === 'video'
       ? '<video src="' + esc(o.src) + '" poster="' + esc(o.poster) + '" playsinline muted loop></video>'
-      : '<img src="' + esc(o.src) + '" alt="' + esc(o.label) + '" draggable="false">';
+      : '<img src="' + esc(o.src) + '" alt="' + esc(o.label + (o.drew || '')) + '" draggable="false">';
     mediaEl = frame.firstElementChild; held = null;
     mediaClear(frame); frame.removeAttribute('data-ready'); frame.dataset.kind = o.type === 'video' ? 'film' : 'picture'; frame.dataset.what = both ? '' : o.label || '';
     if (both) watchBa(frame);
     lbTitle.textContent = both ? bothNames(both) : (o.label || c.title);
-    lbCount.textContent = c.title + (list.length > 1 && !both ? ' · ' + (i + 1) + ' of ' + list.length : '');
+    atLine = c.title + (list.length > 1 && !both ? ' · ' + (i + 1) + ' of ' + list.length : ''); sayLine();
     $('.lb-nav.prev', lb).hidden = $('.lb-nav.next', lb).hidden = list.length < 2 || !!both;
     lbVid.hidden = o.type !== 'video'; $('.lb-rates', lb).hidden = o.type !== 'video';
     cancelAnimationFrame(raf); if (o.type === 'video') raf = requestAnimationFrame(tick);
-    $$('#viewer [data-rate]').forEach(b => b.setAttribute('aria-pressed', b.dataset.rate === '1'));
+    $$('#viewer [data-rate]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.rate === (keep?.film?.rate || 1)));
     if (o.type === 'video') {
       const v = mediaEl; v.playbackRate = 1;
       const upd = () => { if (v !== mediaEl) return; playBtn.innerHTML = v.paused ? ICON.play : ICON.pause; playBtn.setAttribute('aria-label', v.paused ? 'Play' : 'Pause'); playBtn.title = v.paused ? 'Play' : 'Pause'; };
@@ -4230,8 +4509,9 @@
       v.addEventListener('pause', () => { if (v === mediaEl) sayWhere('Paused at '); });
       v.addEventListener('play', () => { if (v === mediaEl) scrub.setAttribute('aria-valuetext', 'Playing, ' + secs(v.duration || 0) + ' long'); });
       for (const e of ['loadedmetadata', 'seeked']) v.addEventListener(e, () => { if (v === mediaEl && v.paused) sayWhere(null); });
-      if (reduce.matches) held = v; else v.play().catch(() => {});
+      if (!keep) { if (reduce.matches) held = v; else v.play().catch(() => {}); }
     }
+    if (keep) settleIn(keep);
     pen = null; syncViewer(); renderMarks();
   };
   // A film in the viewer plays as it opens, unless Reduce Motion is on, and follows the setting as it changes: turned
@@ -4245,8 +4525,8 @@
   // A step says where it landed: what shows now and its place ("Fades and rises, 2 of 3"), from inside the dialog.
   const step = d => {
     const list = media(cur.c), n = list.length; if (n < 2) return;
-    const j = (list.findIndex(o => o.id === cur.opt) + d + n) % n; cur.opt = list[j].id; show();
-    say((list[j].label || cur.c.title) + ', ' + (j + 1) + ' of ' + n);
+    const j = (list.findIndex(o => o.id === (due?.opt || cur.opt)) + d + n) % n;
+    turnTo(list[j], () => say((list[j].label || cur.c.title) + (list[j].drew || '') + ', ' + (j + 1) + ' of ' + n));
   };
   // While the viewer is open it is the page (a modal dialog), so what the page says goes inside it: both status lines
   // (the page's and the send bar's), and the toast with its Undo, just above the viewer's controls, where it is seen,
@@ -4257,26 +4537,42 @@
     if (into) { lb.append(barSayEl, sayEl); lbBottom.prepend(toastEl); } else lb.before(barSayEl, sayEl, toastEl);
     toastEl.style.setProperty('--d', (ringAt - Date.now()) + 'ms');
   };
+  // Back closes it, as it would a page: opening adds a step to the browser's history at the same address, and closing any
+  // other way takes that step back out. A step left with nothing open (a reload, Forward) is passed over. The page's place
+  // is held by hand while the step goes, or the browser would scroll back over a jump to a note. A frame may refuse all of it.
+  let leaving = 0;                     // a timer, while the browser is on its way back off the step
+  const steps = () => window.history;
+  const onStep = () => { try { return steps().state?.viewer === true; } catch (e) { return false; } };
+  const scrolling = how => { try { steps().scrollRestoration = how; } catch (e) {} };
+  const addStep = () => { if (leaving || onStep()) return; scrolling('manual'); try { steps().pushState({ viewer: true }, ''); } catch (e) {} scrolling('auto'); };
+  const dropStep = () => { if (leaving || !onStep()) return; leaving = setTimeout(() => { leaving = 0; }, 1000); try { steps().back(); } catch (e) {} };
+  addEventListener('popstate', () => {
+    const left = leaving; clearTimeout(leaving); leaving = 0;
+    if (onStep()) { if (!cur) dropStep(); return; }
+    scrolling('auto');
+    if (cur) left ? addStep() : closeViewer(false);      // left, and opened again meanwhile: it gets a step of its own
+  });
+  if (onStep()) addEventListener('load', () => { if (!cur) dropStep(); });
   // It opens a card's media by the card's key, or what a piece of work shows (c, from showOf), held as it was when opened.
   // Opened from the slider's Full screen, it opens on the slider; else as the viewer was last left for that pair.
   const openViewer = (id, opt, from, c = itemsById.get(id), slider = false) => {
-    if (!c) return;
-    cur = { id, opt, c, slid: !!pairOf(media(c)) && (slider || !!viewerSlid.get(pairKey(c))) }; opener = from; marking = false; pen = null;
+    if (!c) return; c = withWas(c);
+    cur = { id, opt, c, slid: !!pairAt(c, opt) && (slider || !!viewerSlid.get(pairKey(c))) }; opener = from; marking = false; pen = null;
     $$('.view video').forEach(v => v.pause());
     outlets(true); lb.hidden = false; requestAnimationFrame(() => lb.classList.add('on'));
     document.documentElement.style.overflow = 'hidden';
-    show(); $('#lb-close').focus();
+    show(); $('#lb-close').focus(); addStep();
   };
-  const closeViewer = () => {
-    if (!cur) return;
+  const closeViewer = (back = true) => {
+    if (!cur) return; if (back) dropStep();
     // A Work row may have been drawn again meanwhile: focus goes to the picture last shown, found afresh.
     const row = cur.c.showWork && '#view-work .w[data-id="' + CSS.escape(cur.c.showWork) + '"] ';     // on the slider its pictures are away: Full screen stands for them
     if (row) opener = $(row + '[data-act="ba-full"]') || $(row + '[data-act="open-work"][data-opt="' + cur.opt + '"]') || opener;
     cancelAnimationFrame(raf); lb.classList.remove('on'); lb.hidden = true; frame.innerHTML = ''; mediaEl = null; cur = null; marking = false; pen = null; stage.classList.remove('marking'); outlets(false);
     document.documentElement.style.overflow = '';
-    opener?.focus(); playOne();
+    opener?.focus({ preventScroll: true }); playOne();
   };
-  $('#lb-close').addEventListener('click', closeViewer);
+  $('#lb-close').addEventListener('click', () => closeViewer());
   // Focus never goes behind the open viewer, whatever moves it there (Undo's return to its card, a card drawn again):
   // it goes back to where it was in the viewer, or to Close when that was the toast, which is going, or is gone.
   let lbFocus = null;
@@ -4287,7 +4583,10 @@
     if (!lb.contains(document.activeElement)) $('#lb-close').focus();
   });
   $$('[data-ba]', lbCmp).forEach(b => b.addEventListener('click', () => {
-    if (!cur) return; cur.slid = b.dataset.ba === '1'; viewerSlid.set(pairKey(cur.c), cur.slid); show();
+    if (!cur) return; const on = b.dataset.ba === '1'; viewerSlid.set(pairKey(cur.c), on); if (on === cur.slid && !due) return;
+    // The slider starts whole. One picture after it stands where the slider was zoomed to, or else where it was left.
+    if (on) { cur.left = z.s > 1.01 ? placeNow() : null; cur.slid = true; show(); }
+    else turnTo(media(cur.c).find(o => o.id === cur.opt), null, z.s > 1.01 ? null : cur.left);
   }));
   $('.lb-nav.prev', lb).addEventListener('click', () => step(-1));
   $('.lb-nav.next', lb).addEventListener('click', () => step(1));
@@ -4395,6 +4694,7 @@
   const up = ev => {
     if (!ptrs.has(ev.pointerId)) return; ptrs.delete(ev.pointerId);
     if (pen && pen.id === ev.pointerId) { if (ev.type === 'pointercancel') { pen = null; renderMarks(); } else endMark(); }
+    if (!pen) due?.go?.();
     if (swipe && ptrs.size === 0) {
       const dx = ev.clientX - swipe.x, dy = ev.clientY - swipe.y, dt = performance.now() - swipe.t;
       if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5 && dt < 600) step(dx < 0 ? 1 : -1);
@@ -4410,6 +4710,13 @@
     if (ptrs.size < 2) pinch = null; if (!ptrs.size) { drag = null; swipe = null; stage.classList.remove('dragging'); }
   };
   stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+  // A phone's own back swipe starts at the screen's edge, and Back closes the picture: while marking up or zoomed in, a
+  // finger there is drawing or moving the picture, so that swipe is stopped before it begins. Any other time it closes it.
+  const EDGE = 24;
+  stage.addEventListener('touchstart', ev => {
+    const x = ev.changedTouches[0].clientX;
+    if (cur && (marking || z.s > 1.01) && (x < EDGE || x > innerWidth - EDGE) && !ev.target.closest('button')) ev.preventDefault();
+  }, { passive: false });
 
   // ---------- numbers: levels against the usual, or a budget ----------
   // A figure is Above usual past 1.3 times the usual (the median of three earlier rounds or more), and Far above usual past twice
@@ -4429,10 +4736,10 @@
   const lvHtml = lv => (lv ? '<span class="lv" data-l="' + lv[0] + '">' + ICON.up + esc(lv[1]) + '</span>' : '');
 
   // ---------- work: who is on what, where it stands, and what it took ----------
-  const STATUS = { stuck: 'Stuck', waiting: 'Needs you', working: 'In progress', review: 'Being checked', done: 'Done', dropped: 'Dropped' };
+  const STATUS = { stuck: 'Stuck', waiting: 'Needs you', working: 'In progress', review: 'Being checked', done: 'Done', dropped: 'Dropped', queued: 'Up next' };
   const GROUPS = ['waiting', 'stuck', 'working', 'review'];
   // Each status is said on a label tinted by what it means, as the header's chips are (the owner, 17 Dec).
-  const GROUP_TONE = { waiting: 'warn', stuck: 'bad', working: 'info', review: 'merged', done: 'good', dropped: 'neutral' };
+  const GROUP_TONE = { waiting: 'warn', stuck: 'bad', working: 'info', review: 'merged', done: 'good', dropped: 'neutral', queued: 'neutral' };
   const KIND = { main: 'Main session', session: 'Separate session', subagent: 'Helper agent', person: 'Person' };
   const KIND_ICON = { main: 'terminal', session: 'window', subagent: 'bot', person: 'user' };
   const DAY = 864e5, WEEK = 7 * DAY, FOLDED_SHOWN = 8;
@@ -4443,6 +4750,12 @@
   let progressRec = DATA.progress || { work: [], rounds: [] }, progressLive = false;
   const builtRec = progressRec;      // Claude's record as this page was built with it
   const workItems = () => (progressRec.work || []).filter(x => x && typeof x === 'object' && x.id);
+  // Work agreed to and not started (Up next): a list apart, so no count, filter, round or "what changed" takes it in, in
+  // the order Claude gave it.
+  const upNext = () => (Array.isArray(progressRec.upNext) ? progressRec.upNext : []).filter(x => x && typeof x === 'object' && x.id && x.title).map(x => ({ id: x.id, title: x.title, after: x.after, status: 'queued' }));
+  const findWork = id => workItems().find(x => x.id === id) || upNext().find(x => x.id === id);
+  const NEXT_SHOWN = 3;
+  let nextOpen = false;
   // How many there are in all, where the record holds only the latest (an older record doesn't say: then what it holds).
   const totalOf = (k, shown) => Math.max(shown, num(progressRec.totals && progressRec.totals[k]) || 0);
   const gitLink = (text, url) => (url ? '<a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(text) + ICON.out + '</a>' : esc(text));
@@ -4662,11 +4975,20 @@
   const asksOf = x => DATA.cards.filter(c => c.work === x.id && c.mode !== 'none');
   const allAnswered = x => { const asks = asksOf(x); return asks.length > 0 && asks.every(c => ['sent', 'settled'].includes(cardState(c))); };
   const sinceLine = (icon, tone, word, t, rest) => '<p class="w-now" data-tone="' + tone + '">' + ic(icon) + '<span>' + esc(word) + (t !== null ? ' for <span data-since="' + t + '">' + spoken(fmtMin((Date.now() - t) / 60e3), minWords((Date.now() - t) / 60e3)) + '</span>' : '') + rest + '</span></p>';
+  // Claude syncs at moments that matter, not at every step (references/progress.md), so some silence is ordinary: after
+  // two hours a running clock would only be a guess.
+  const QUIET_AFTER = 2 * 3600e3;
+  // When a task under way, or any helper of it, was last heard from; null where no record says.
+  const heardAt = x => { const at = [x, ...workItems().filter(k => k.parent === x.id)].map(y => when(y.updated)).filter(t => t !== null); return at.length ? Math.max(...at) : null; };
+  // The one place that decides a task has gone quiet: since when, or null. Never for work that waits, is stuck or is over.
+  const quietSince = x => { if (x.status !== 'working' && x.status !== 'review') return null; const t = heardAt(x); return t !== null && Date.now() - t >= QUIET_AFTER ? t : null; };
   const nowLine = x => {
     if (x.status === 'waiting') { const t = when(x.waitingSince); return t !== null && Date.now() >= t && !allAnswered(x) ? sinceLine('clock', 'warn', 'Waiting on you', t, '') : ''; }
     if (!['working', 'review'].includes(x.status) || !Object.hasOwn(PHASE, x.phase)) return '';
     const t = when(x.since);
     const step = typeof x.step === 'string' && x.step.trim() ? ' · ' + mdLine(x.step.trim()) : '';
+    const quiet = quietSince(x);
+    if (quiet !== null) return '<p class="w-now" data-tone="neutral">' + ic('clock') + '<span>' + PHASE[x.phase] + ', last heard from ' + stamp(quiet, '', heardWhen) + step + '</span></p>';
     return sinceLine('gauge', 'info', PHASE[x.phase], t !== null && Date.now() >= t ? t : null, step);
   };
   // What it just did: the steps that ended, in a fold under the line on what it does now, the latest first. Real records
@@ -4698,6 +5020,22 @@
       + '<span class="bar"><span class="fill" style="width:' + pc(pr.d) + '"></span>' + (pr.f ? '<span class="fail" style="width:' + pc(pr.f) + '"></span>' : '') + '</span>'
       + '<span class="w-prog-t"><span' + figOf('prog:' + x.id + ':done', pr.d) + '>' + pr.d + '</span> of <span' + figOf('prog:' + x.id + ':total', pr.n) + '>' + pr.n + '</span> ' + esc(pr.of) + ' done' + (pr.f ? ' · <span class="f"><span' + figOf('prog:' + x.id + ':failed', pr.f) + '>' + pr.f + '</span> failed</span>' : '') + '</span></div>';
   };
+  // What a run didn't cover, as recorded: a list ("a real phone, Dark mode") is split where it is one, never inside
+  // brackets or a figure (1,000). Where the result is read, the first three are said, quietly; the rest are in Details.
+  // Nothing recorded, nothing said: the page never claims that everything was covered.
+  const LEFT_OUT_SHOWN = 3;
+  const leftOut = x => { const c = x.checks, s = c && typeof c === 'object' && num(c.run) && typeof c.skipped === 'string' ? c.skipped.trim() : ''; return s.split(s.includes(';') ? /;(?![^()]*\))/ : /,(?!\d)(?![^()]*\))/).map(v => v.trim().replace(/\.$/, '')).filter(Boolean); };
+  const listed = items => items.join(items.some(v => /,(?!\d)/.test(v)) ? '; ' : ', ');
+  const leftOutHtml = x => {
+    const all = leftOut(x), more = all.length - LEFT_OUT_SHOWN; if (!all.length) return '';
+    return '<span class="left-out">' + ic('dashed') + '<span>Not covered: ' + esc(listed(all.slice(0, LEFT_OUT_SHOWN))) + (more > 0 ? ' <button type="button" class="left-more" data-act="more-skipped" data-id="' + esc(x.id) + '">and ' + more + ' more' + whose('not covered in ' + x.title) + '</button>' : '') + '</span></span>';
+  };
+  // "and 2 more": the task's Details open at the rest of the list, on Work, from its row or from a card's look at it.
+  const moreLeftOut = b => {
+    const id = b.dataset.id, away = !!b.closest('.peek'); if (away) { closeFloat(); toWork(id); }
+    const row = $('#view-work .w[data-id="' + CSS.escape(id) + '"]'), d = row && $(':scope > details.more, :scope > .w-in > details.more', row), li = d && $('.ck-more', d); if (!li) return;
+    d.open = true; li.focus({ preventScroll: true }); li.scrollIntoView({ block: away ? 'center' : 'nearest', behavior: away || reduce.matches ? 'auto' : 'smooth' });
+  };
   // What was checked, apart from the agent's own summary, on work that says it is ready or done (being checked or done):
   // only what the record holds, the checks run (at which commit) and the evidence; with nothing recorded, it says so.
   const proofRow = (x, ck, stale) => {
@@ -4710,10 +5048,12 @@
       const facts = [str(ck.what), str(ck.where) ? 'on ' + str(ck.where) : '', !stale && rev ? (x.checksAt === 'head' ? 'at the latest commit ' : 'at ') + rev : ''].filter(Boolean);
       lines.push(esc(facts.length ? facts.join(', ') : head));      // the chip above says the result: here, what ran
       tone = !ok ? 'bad' : stale ? 'warn' : 'good';
+      const left = leftOutHtml(x); if (left) lines.splice(1, 0, left);      // right after the result
     } else if (ev) lines.push('Not checked');
     // Green only when the checks passed and the evidence holds too: evidence with no checks run is Not checked, amber,
     // as the row's chip and glyph say.
     if (ev) { lines.push(esc(ev[1]) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : '')); if (tone !== 'bad') tone = ev[2] === 'good' && tone === 'good' ? 'good' : 'warn'; }
+    const why = failedLine(x); if (why) lines.splice(1, 0, why);      // right after the result
     if (!lines.length) lines.push(esc('Nothing checked or verified yet: the summary is ' + AGENT + '’s own account.'));
     return '<div class="w-row w-proof" data-tone="' + tone + '">' + ic('shield') + '<div class="w-c"><p class="w-lbl">What was checked</p><div class="md">'
       + (lines.length > 1 ? '<ul class="w-pts">' + lines.map(l => '<li>' + l + '</li>').join('') + '</ul>' : '<p>' + lines[0] + '</p>') + '</div></div></div>';
@@ -4734,8 +5074,12 @@
     const heard = (m, w) => spoken(fmtMin(m), minWords(m)) + w, bar = at => '<span class="pl" aria-hidden="true" data-e="' + e + '" ' + at + '><i class="pl-e"></i><i class="pl-a"></i><i class="pl-o"></i></span>';
     const box = (words, at) => '<span class="w-pl"><span class="wl">' + (icon ? ic('timer') : '') + '<span class="wt">' + words + '</span></span>' + bar(at) + '</span>';
     if (x.status === 'done') { const t = tookOf(x); return t ? box(spoken('Took ' + fmtMin(t[1]) + ', expected ' + fmtMin(e), 'Took ' + minWords(t[1]) + ', expected ' + minWords(e)), 'data-m="' + t[1] + '"') : ''; }
-    const m = fig(x.minutes), on = fig(x.active), now = m || on || 0, going = !m && on !== null && (x.status === 'working' || x.status === 'review');
-    return going || now >= 1 ? box(heard(now, '') + ' so far' + (going ? ' at the last update' : '') + ', expected ' + heard(e, ''), 'data-m="' + now + '"') : '';
+    // A quiet task's time stops where it was last heard from (quietSince), as its clock does.
+    const m = fig(x.minutes), quiet = quietSince(x), on = fig(quiet !== null && fig(x.activeHeard) !== null ? x.activeHeard : x.active), now = m || on || 0;
+    // Only a time known to end there is said to: an older record, made while the task was already silent, has only its own.
+    const then = quiet !== null && (fig(x.activeHeard) !== null || (when(progressRec.updated) ?? Infinity) - quiet < 60e3), upTo = then ? ' when last heard from' : ' at the last update';
+    const going = !m && on !== null && (x.status === 'working' || x.status === 'review');
+    return (quiet !== null ? now >= 1 : going || now >= 1) ? box(heard(now, '') + ' so far' + (going ? upTo : '') + ', expected ' + heard(e, ''), 'data-m="' + now + '"') : '';
   };
   // Every plan's bar in one list is drawn to one scale, the longest time in it.
   const fitPlans = () => {
@@ -4761,6 +5105,9 @@
     const over = x.status === 'done' || x.status === 'dropped', about = got.some(g => g.t.about) ? 'About ' : '';
     return '<p class="w-meta w-spent"><span>' + ic('tag') + '<span>Cost <b' + figOf('spent:' + x.id, usd.length ? sumOf(usd) : sumOf(toks)) + '>' + esc(about.toLowerCase() + (usd.length ? priceOf(sumOf(usd), sumOf(toks)) : fmtTok(sumOf(toks)) + ' tokens')) + '</b>' + (over ? '' : ' so far') + (got.length > 1 ? ' over ' + got.length + ' rounds' : ' in ' + esc(rName(got[0].R))) + '</span></span></p>';
   };
+  // Why a check failed, in the one line the record gives, only beside a run with a failure. No line, nothing more.
+  const failedWhy = ck => (ck && typeof ck === 'object' && num(ck.run) && (num(ck.passed) || 0) < ck.run && typeof ck.why === 'string' ? ck.why.trim() : '');
+  const failedLine = x => { const w = failedWhy(x.checks); return w ? '<span class="w-why">What failed: ' + esc(/[.!?…]$/.test(w) ? w : w + '.') + '</span>' : ''; };
   // How a task's checks stand, one chip wherever it shows (a folded row, an open task, its Details): a seal and the count in
   // words, on its own tint. short: as a row says it.
   const checksChip = (ck, stale, short) => {
@@ -4798,7 +5145,7 @@
     // thumb). A piece a card on Review belongs to stays open.
     const head = () => {
       const fd = x.findings && typeof x.findings === 'object' ? x.findings : null, open = fd && num(fd.found) ? fd.found - (num(fd.fixed) || 0) : 0, plan = planHtml(x, true), t = plan ? '' : took(x);
-      const marks = (ck && num(ck.run) ? checksChip(ck, x.checksStale === true, true) : notChecked) + (open > 0 ? chip(ic('scan'), plural(open, 'finding') + ' to fix', 'warn', 'findings') : '');
+      const marks = (ck && num(ck.run) ? checksChip(ck, x.checksStale === true, true) + (reopen && x.status === 'done' ? '' : failedLine(x)) : notChecked) + (open > 0 ? chip(ic('scan'), plural(open, 'finding') + ' to fix', 'warn', 'findings') : '');
       const brief = [ref.sift && !R ? ref.home(x) : '', x.status === 'dropped' && x.reason ? plainOf(mdLine(x.reason)) : '', plainOf(placeOf(g)), team.length ? plural(team.length, 'helper') : '', lead ? 'Helper of ' + lead.title : ''].filter(Boolean);
       return '<button type="button" class="w-fold" data-act="' + (reopen ? 'work-close' : 'work-open') + '" aria-expanded="' + reopen + '" aria-controls="w-' + h + '">' + glyph
         + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title" id="wt-' + h + '">' + heard + esc(x.title) + '</span>' + mark + '</span>' + (R ? costCell(ref.costIn(x.id, R), R) : '')
@@ -4813,7 +5160,7 @@
     const fixed = fd ? num(fd.fixed) || 0 : 0, open = fd && num(fd.found) ? fd.found - fixed : 0;
     // An opened finished task's heading says these already.
     if (!reopen) {
-      if (ck && num(ck.run)) chips.push(checksChip(ck, stale));
+      if (ck && num(ck.run)) chips.push(checksChip(ck, stale) + (x.status === 'review' || x.status === 'done' ? '' : failedLine(x)));      // else What was checked says why
       if (fd && num(fd.found)) chips.push(open > 0 ? chip(ic('scan'), plural(open, 'finding') + ' to fix', 'warn', 'findings') : chip(ic('scan'), plural(fd.found, 'finding') + ' fixed', 'good', 'findings'));
       chips.push(notChecked);
     }
@@ -4845,11 +5192,14 @@
       const passed = num(ck.passed) || 0, ok = passed >= ck.run, ran = when(ck.at), str = (v, as) => (typeof v === 'string' && v.trim() ? esc(as ? v.trim() : capital(v.trim())) : '');
       const rev = shortRev(ck.rev), revHtml = stale ? 'Checked at <code>' + esc(rev || 'an earlier revision') + '</code>; branch has moved on'
         : rev ? (x.checksAt === 'head' ? 'At the latest commit ' : '') + '<code>' + esc(rev) + '</code>' : '';
+      // Said once: where What was checked shows the list, Details holds only what that row had to leave for it; with no such
+      // row it holds the whole list. Either way it is where "and 2 more" leads (ck-more).
+      const notCoveredRow = all => { if (x.status !== 'review' && x.status !== 'done') return ['dashed', 'Not covered', all, 'ck-more']; const rest = leftOut(x).slice(LEFT_OUT_SHOWN); return ['dashed', 'Not covered', rest.length ? 'Also ' + esc(listed(rest)) : '', 'ck-more']; };
       const rows = [['flask', 'Suite', str(ck.what, true)],      // a suite is often a command: never touched
          ['laptop', 'Where', str(ck.where)], [stale ? 'clock' : 'commit', 'Revision', revHtml], ['clock', 'Ran', ran ? stamp(ran, '', whenLong, 'ck:' + x.id, 'Ran ') : ''],
-        ['dashed', 'Not covered', str(ck.skipped)], ['out', 'Evidence', https(ck.url) ? '<a href="' + esc(ck.url) + '" target="_blank" rel="noopener">Open' + ICON.out + '</a>' : '']].filter(r => r[2]);
+        notCoveredRow(str(ck.skipped)), ['out', 'Evidence', https(ck.url) ? '<a href="' + esc(ck.url) + '" target="_blank" rel="noopener">Open' + ICON.out + '</a>' : '']].filter(r => r[2]);
       props.push([ok ? 'check' : 'x', 'Checks', (reopen && !(stale && ok) ? '' : '<p class="ck-head">' + (stale && ok ? chip(ic('seal'), ck.run === 1 ? '1 check passed' : 'All ' + ck.run.toLocaleString('en-US') + ' checks passed', 'warn', 'checks') : checksChip(ck)) + '</p>')
-        + (rows.length ? '<ul class="ck">' + rows.map(([i, k, v]) => '<li><span class="ck-k"' + saysOwn(v) + '>' + ic(i) + k + '</span><span class="ck-v">' + v + '</span></li>').join('') + '</ul>' : ''), ok && !stale ? 'good' : ok ? 'warn' : 'bad']);
+        + (rows.length ? '<ul class="ck">' + rows.map(([i, k, v, to]) => '<li' + (to ? ' class="' + to + '" tabindex="-1"' : '') + '><span class="ck-k"' + saysOwn(v) + '>' + ic(i) + k + '</span><span class="ck-v">' + v + '</span></li>').join('') + '</ul>' : ''), ok && !stale ? 'good' : ok ? 'warn' : 'bad']);
     }
     const ev = x.evidence && typeof x.evidence === 'object' ? EVIDENCE[x.evidence.state] : null;
     if (ev) props.push([ev[0], 'Evidence', esc(ev[1]) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : ''), ev[2]]);
@@ -4905,6 +5255,29 @@
         : worked ? '<p class="w-time">' + ic('clock') + '<span>' + worked + '</span></p>' : '')
       + (kids.length ? '<ol class="rows w-kids" aria-label="' + esc('Helpers of ' + title) + '">' + kids.map(k => workRow(k, ref, b)).join('') + '</ol>' : '')
       + (reopen ? closeBar('work-close', 'w-' + h, 'Close', x.title) + '</div>' : '') + '</li>';
+  };
+  // Up next: a title and, where another task holds it up, a link to that task. No date, clock, bar or New mark: nothing
+  // here has started. Its hidden mark only notes that it was on screen.
+  const upRow = x => {
+    const on = x.after && x.after !== x.id ? findWork(x.after) : null, h = hash(x.id), k = 'w:' + x.id;
+    return '<li class="up" id="w-' + h + '" data-id="' + esc(x.id) + '" data-status="queued">' + gl('queued')
+      + '<p class="w-title" id="wt-' + h + '"><span class="vh">' + STATUS.queued + ': </span>' + esc(x.title) + '</p>'
+      + (on ? '<a class="up-after" href="#work" data-act="to-work" data-id="' + esc(on.id) + '"><span>Waits for <b>' + esc(on.title) + '</b></span></a>' : '')
+      + (!firstLook && own(seenHere.w, x.id) === undefined ? '<span data-seen="' + esc(k) + '" hidden></span>' : '') + '</li>';
+  };
+  // Under the work under way; with a state picked in the filter only that state's tasks show, so not then.
+  const upNextHtml = () => {
+    const all = upNext(); if (!all.length || only.size) return '';
+    const total = totalOf('upNext', all.length), more = all.length - NEXT_SHOWN;
+    return '<section class="group" data-group="queued"><h2>' + gl('queued') + '<span class="st-lbl" data-tone="neutral">' + STATUS.queued + '</span> <span class="n">' + total + '</span></h2>'
+      + '<ol class="rows">' + (nextOpen ? all : all.slice(0, NEXT_SHOWN)).map(upRow).join('') + '</ol>'
+      + (more > 0 ? '<button type="button" class="btn ghost small toggle" data-act="next-toggle" aria-expanded="' + nextOpen + '">' + ic('down', nextOpen ? 'flip' : '') + (nextOpen ? 'Show fewer' : 'And ' + more + ' more') + '</button>' : '')
+      + (nextOpen && total > all.length ? '<p class="note-line">Showing ' + all.length + ' of ' + total + ' up next.</p>' : '') + '</section>';
+  };
+  // Closing them, the button stays under the finger; opening, the rows come in above it and nothing else moves.
+  const toggleNext = b => {
+    const y = b.getBoundingClientRect().top; nextOpen = !nextOpen; renderWork();
+    const n = $('#view-work [data-act="next-toggle"]'); if (!nextOpen && n) scrollBy({ top: n.getBoundingClientRect().top - y, behavior: 'instant' });
   };
   // ---------- time and cost, beside the work ----------
   // A section per round. What it took (time, list price, tokens), each beside the usual and the rounds before it; where it
@@ -5384,6 +5757,8 @@
     const empty = r => !r.current && M.every(m => m.f(r) === null) && !tasksOf(r) && !ref.inRound(r).length;
     const list = all.map((r, i) => [r, i]).filter(([r]) => !empty(r)), n = list.length > RECENT + 1 ? RECENT : list.length, old = list.slice(n), ol = xs => '<ol class="rds">' + xs.map(([r, i]) => row(r, i, i === list[0][1])).join('') + '</ol>';
     // One of them opened on this visit holds the line open; so does one the keyboard is on as a newer round pushes it there.
+    // One open on the screen as it is pushed there opens the line, though it was closed by hand before: it may be being read.
+    const stood = new Set($$('.cost > .rds > .rd:has(> .rdo[open])', views.work).map(e => e.dataset.r)); if (old.some(([r]) => stood.has(r.id))) detailsState.set('rounds:old', true);
     const on = document.activeElement?.closest?.('.rds > .rd')?.dataset.r; if (on && !detailsState.has('rounds:old') && old.some(([r]) => r.id === on)) detailsState.set('rounds:old', true);
     const oldOpen = detailsState.has('rounds:old') ? detailsState.get('rounds:old') : old.some(([r, i]) => detailsState.get('round:' + String(r.id || i)) === true), days = old.map(([r]) => when(r.started)).filter(Boolean);
     const span = days.length ? [...new Set([day(Math.min(...days)), day(Math.max(...days))])].join(' to ') : '';
@@ -5405,7 +5780,7 @@
   // A card's way to its piece of work: its status glyph, "Unblocks <title>" while the work waits on the reviewer or is
   // stuck, else "Part of <title>", and its status in words. None when the work isn't on Work.
   const workLink = c => {
-    const x = c.work ? workItems().find(w => w.id === c.work) : null; if (!x) return '';
+    const x = c.work ? findWork(c.work) : null; if (!x) return '';
     return '<a class="btn small to" href="#work" data-act="to-work" data-id="' + esc(x.id) + '">' + gl(STATUS[x.status] ? x.status : 'open') + '<span>' + (x.status === 'waiting' || x.status === 'stuck' ? 'Unblocks ' : 'Part of ')
       + '<b>' + esc(x.title) + '</b>' + (STATUS[x.status] ? ' · ' + esc(STATUS[x.status]) : '') + '</span></a>';
   };
@@ -5414,10 +5789,11 @@
   const peekRow = (label, html) => '<div class="pk-item"><p class="w-lbl">' + label + '</p><div class="md">' + html + '</div></div>';
   const peekHtml = x => {
     const ck = x.checks && typeof x.checks === 'object' && num(x.checks.run) ? x.checks : null, unchecked = !ck && (x.status === 'review' || x.status === 'done');
-    const checks = ck ? checksChip(ck, x.checksStale === true) : unchecked ? chip(gl('unchecked'), 'Not checked', 'warn', 'unchecked') : '';
+    const checks = ck ? checksChip(ck, x.checksStale === true) + leftOutHtml(x) : unchecked ? chip(gl('unchecked'), 'Not checked', 'warn', 'unchecked') : '';
     return '<div class="pk-top">' + gl(x.status === 'done' && unchecked ? 'unchecked' : STATUS[x.status] ? x.status : 'open') + '<p class="pk-t">' + esc(x.title) + '</p></div>'
       + (STATUS[x.status] ? '<p class="pk-st"><span class="st-lbl" data-tone="' + GROUP_TONE[x.status] + '">' + esc(STATUS[x.status]) + '</span></p>' : '')
-      + nowLine(x) + (x.note ? peekRow('Where it stands', points(x.note)) : '') + (checks ? '<div class="w-chips">' + checks + '</div>' : '') + (x.next ? peekRow('Next', md(capital(x.next))) : '')
+      + (x.status === 'queued' && x.after && findWork(x.after) ? '<p class="pk-wait">Waits for <b>' + esc(findWork(x.after).title) + '</b></p>' : '')
+      + nowLine(x) + (x.note ? peekRow('Where it stands', points(x.note)) : '') + (checks ? '<div class="w-chips">' + checks + failedLine(x) + '</div>' : '') + (x.next ? peekRow('Next', md(capital(x.next))) : '')
       + '<div class="pk-foot"><a class="btn small pk-go" href="#work" data-act="to-work" data-id="' + esc(x.id) + '"><span>Open on Work</span>' + ic('next') + '</a></div>';
   };
   // Painted only when its words change: what the reviewer rests on or focuses is not replaced under them.
@@ -5430,7 +5806,7 @@
   const syncLinks = () => {
     for (const c of DATA.cards) {
       const box = c.work ? toWorkBox(c.key) : null; if (!box) continue;
-      const x = workItems().find(w => w.id === c.work);
+      const x = findWork(c.work);
       box.hidden = !x;
       if (!x) { if (peekOpen === c.key) peekOpen = ''; box.textContent = ''; continue; }
       if (!box.firstChild) box.innerHTML = '<p class="pk-line"><span class="pk-a"></span><button type="button" class="btn ghost icon pk-btn" data-act="peek" aria-controls="pk-' + esc(c.key) + '">' + ICON.chev + '</button></p><div class="peek" id="pk-' + esc(c.key) + '" role="group" hidden></div>';
@@ -5465,7 +5841,7 @@
   };
   const syncFloat = () => {
     if (!float) return;
-    const c = itemsById.get(float.key), x = c && workItems().find(w => w.id === c.work), a = $('.pk-a > a', toWorkBox(float.key) || undefined);
+    const c = itemsById.get(float.key), x = c && findWork(c.work), a = $('.pk-a > a', toWorkBox(float.key) || undefined);
     if (!x || !a || !a.getClientRects().length) return closeFloat();
     repaint(float.box, peekHtml(x)); $$('a, button', float.box).forEach(e => { e.tabIndex = -1; });
     placeFloat(a);
@@ -5509,7 +5885,8 @@
   const toTab = v => { if (location.hash !== '#' + v) { try { window.history.pushState(null, '', '#' + v); } catch (e) { location.hash = v; } } route(); };
   const toWork = id => {
     toTab('work');
-    const at = () => $('#view-work .w[data-id="' + CSS.escape(id) + '"]');
+    const at = () => $('#view-work :is(.w, .up)[data-id="' + CSS.escape(id) + '"]');
+    if (upNext().findIndex(x => x.id === id) >= NEXT_SHOWN && !nextOpen) { nextOpen = true; renderWork(); }
     if (only.size && !at() && !only.has(workItems().find(x => x.id === id)?.status)) { only.clear(); renderWork(); }      // filtered out: the filter goes first
     // A helper is drawn inside its parent, so a parent folded away opens too: the piece and every piece above it.
     if (!at() || at().hasAttribute('data-folded')) {
@@ -5567,7 +5944,7 @@
   };
   // The words the reviewer has selected on Work, by their row and their own text, to select again once it is drawn afresh.
   const textsOf = el => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), out = []; while (w.nextNode()) out.push(w.currentNode); return out; };
-  const ROW = '.w[data-id], .rd[data-r], .group', rowIs = el => (el.matches('.w') ? '.w[data-id="' + CSS.escape(el.dataset.id) + '"]' : el.matches('.rd') ? '.rd[data-r="' + CSS.escape(el.dataset.r) + '"]' : '.group[data-group="' + el.dataset.group + '"]');
+  const ROW = '.w[data-id], .up, .rd[data-r], .group', rowIs = el => (el.matches('.w, .up') ? ':is(.w, .up)[data-id="' + CSS.escape(el.dataset.id) + '"]' : el.matches('.rd') ? '.rd[data-r="' + CSS.escape(el.dataset.r) + '"]' : '.group[data-group="' + el.dataset.group + '"]');
   const keepWords = () => {
     const s = getSelection(), r = s && s.rangeCount && !s.isCollapsed ? s.getRangeAt(0) : null; if (!r || !views.work.contains(r.commonAncestorContainer)) return null;
     const xs = textsOf(r.commonAncestorContainer.nodeType === 3 ? r.commonAncestorContainer.parentElement : r.commonAncestorContainer).filter(t => t.data.trim() && r.intersectsNode(t)); if (!xs.length) return null;
@@ -5631,8 +6008,8 @@
     };
     // Dropped comes last: stopped for good, kept with the reason, so what was tried isn't tried again.
     if (ref.sift) html += [...ORDER.filter(k => only.has(k)), ...ORDER.filter(k => !only.has(k))].map(group).join('');
-    else { html += GROUPS.map(group).join(''); tail += group('done') + group('dropped'); }
-    if (!items.length) html += '<div class="empty"><h2>No tasks recorded yet</h2><p>When ' + esc(AGENT) + ' starts a piece of work, it shows here with where it stands.</p></div>';
+    else { html += GROUPS.map(group).join('') + upNextHtml(); tail += group('done') + group('dropped'); }
+    if (!items.length && !upNext().length) html += '<div class="empty"><h2>No tasks recorded yet</h2><p>When ' + esc(AGENT) + ' starts a piece of work, it shows here with where it stands.</p></div>';
     // The live record has room for so many pieces: what it leaves out is said, never silently cut.
     const all = totalOf('work', items.length);
     if (all > items.length) tail += '<p class="note-line">Showing ' + items.length + ' of ' + all + ' pieces of work: what isn’t finished, then the latest finished.</p>';
@@ -5641,8 +6018,8 @@
     html = siftHtml(items) + [html, ref.sift ? '' : costHtml(rec, ref), tail].map(h => (h ? '<div class="pane">' + h + '</div>' : '')).join('');
     // Drawn again in place: what had the keyboard's focus keeps it, found by its row and its place among the row's controls
     // (a time by its place, a part that opens by its name); outside a row, by its place in its own view, so a change in the other view doesn't move it.
-    const ctl = 'button, a, summary, input, [tabindex]', a = document.activeElement, had = a && a !== views.work && views.work.contains(a), row = had ? a.closest('.w, .rd[data-r]:not([data-r=""])') || a.closest('.group, .cost') : null;
-    const at = had ? $$(ctl, row || views.work).indexOf(a) : -1, id = !row ? null : row.matches('.group') ? '.group[data-group="' + row.dataset.group + '"]' : row.matches('.cost') ? '.cost' : row.matches('.rd') ? '.rd[data-r="' + CSS.escape(row.dataset.r) + '"]' : '.w[data-id="' + CSS.escape(row.dataset.id) + '"]', act = had ? a.dataset.act || '' : '', tm = had ? a.dataset.tm || '' : '', fold = had && a.matches('details[data-id] > summary') ? a.parentElement.dataset.id : '';
+    const ctl = 'button, a, summary, input, [tabindex]', a = document.activeElement, had = a && a !== views.work && views.work.contains(a), row = had ? a.closest('.w, .up, .rd[data-r]:not([data-r=""])') || a.closest('.group, .cost') : null;
+    const at = had ? $$(ctl, row || views.work).indexOf(a) : -1, id = !row ? null : row.matches('.group') ? '.group[data-group="' + row.dataset.group + '"]' : row.matches('.cost') ? '.cost' : row.matches('.rd') ? '.rd[data-r="' + CSS.escape(row.dataset.r) + '"]' : ':is(.w, .up)[data-id="' + CSS.escape(row.dataset.id) + '"]', act = had ? a.dataset.act || '' : '', tm = had ? a.dataset.tm || '' : '', fold = had && a.matches('details[data-id] > summary') ? a.parentElement.dataset.id : '';
     const part = had && a.matches('.pk') ? '.pk[data-p="' + a.dataset.p + '"]' : had && a.matches('.pk-row') ? 'tr[data-p="' + a.closest('tr').dataset.p + '"] .pk-row' : '';
     const ticks = ticksIn(views.work), words = keepWords(), sx = $('.only-r', views.work)?.scrollLeft || 0;
     redrawing = true;
@@ -5651,7 +6028,9 @@
     giveWords(words);
     if (!had) return;
     const now = id === null ? views.work : $(id, views.work), xs = now ? $$(ctl, now) : [];
-    const same = (tm && xs.find(x => x.dataset.tm === tm)) || (part && xs.find(x => x.matches(part))) || (act === 'to-work' && a.dataset.id && xs.find(x => x.dataset.act === act && x.dataset.id === a.dataset.id)) || (act === 'only' && xs.find(x => x.dataset.k === a.dataset.k)) || (fold && xs.find(x => x.matches('details > summary') && x.parentElement.dataset.id === fold)) || act && (xs[at]?.dataset.act === act ? xs[at] : xs.find(x => x.dataset.act === act)) || (act ? null : xs[at]) || xs[0] || (only.size ? $('.only [aria-pressed="true"]', views.work) : null);
+    // A title up next holds the focus only as a link's end: the new one takes it, or its task's title once started.
+    const title = had && a.matches('.up > .w-title') && now && $('.w-title', now); if (title) title.tabIndex = -1;
+    const same = title || (tm && xs.find(x => x.dataset.tm === tm)) || (part && xs.find(x => x.matches(part))) || (act === 'to-work' && a.dataset.id && xs.find(x => x.dataset.act === act && x.dataset.id === a.dataset.id)) || (act === 'only' && xs.find(x => x.dataset.k === a.dataset.k)) || (fold && xs.find(x => x.matches('details > summary') && x.parentElement.dataset.id === fold)) || act && (xs[at]?.dataset.act === act ? xs[at] : xs.find(x => x.dataset.act === act)) || (act ? null : xs[at]) || xs[0] || (only.size ? $('.only [aria-pressed="true"]', views.work) : null);
     redrawing = !!part && !!same && same.matches(part);
     if (part && !redrawing) setPeek(null);      // its part is gone: nothing is left shown for it
     if (same) same.focus({ preventScroll: true });
@@ -5659,14 +6038,69 @@
     // A task that finished into a closed round can't hold the focus: the round's heading takes it.
     let shut = null; if (same && document.activeElement !== same) for (let d = same.closest('details:not([open])'); d; d = d.parentElement.closest('details:not([open])')) shut = d;
     if (shut) $('summary', shut).focus({ preventScroll: true });
+    if (words && getSelection().isCollapsed) giveWords(words);      // Safari lets go of a selection as the focus moves
   };
+  // ---------- what is read stays where it is ----------
+  // Work drawn again because something came, never because of a tap: the words at the top of the screen are found again by
+  // their row and by their own text, and the page is scrolled to where they stood. When they are gone, or their task has
+  // moved to another group, the next words down hold the place. At the very top the page stays there, so what is new shows.
+  const boxOf = t => { const r = document.createRange(); r.selectNodeContents(t); return r.getBoundingClientRect(); };
+  // The texts in an element, passing over whole any part that skip names: a page of work holds thousands.
+  const textsBut = (el, skip) => {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, x => (x.nodeType === 3 ? (x.data.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT) : skip(x) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP)), out = [];
+    while (w.nextNode()) out.push(w.currentNode); return out;
+  };
+  const ownTexts = row => textsBut(row || views.work, e => e.matches(ROW));
+  const wayTo = row => { const way = []; for (let r = row; r && views.work.contains(r); r = r.parentElement.closest(ROW)) way.unshift(rowIs(r)); return way.join(' '); };
+  const wordsNow = () => {
+    // A round's heading that sticks under the tabs covers what is behind it, and says nothing of where the page is.
+    const heads = $$('.rdo[open] > summary', views.work).filter(e => { const cs = getComputedStyle(e); return shows(e) && cs.position === 'sticky' && e.getBoundingClientRect().top <= parseFloat(cs.top) + .5; });
+    const top = Math.max(topEdge(), ...heads.map(e => e.getBoundingClientRect().bottom)), out = [], rows = new Map();
+    const passed = e => { const r = e.getBoundingClientRect(); return (r.height > 0 && (r.bottom <= top || r.top > 2 * innerHeight)) || e.matches('.vh, .leaving, .w-to, svg') || heads.includes(e) || (e.matches('details:not([open]) > :not(summary)')); };
+    for (const t of [...textsBut(awayEl, passed), ...textsBut(views.work, passed)]) {
+      const r = boxOf(t); if (r.width <= 1 || r.bottom < top + 12 || !shows(t.parentElement)) continue;      // less than a line of it in sight isn't being read
+      const row = t.parentElement.closest(ROW); if (!rows.has(row)) rows.set(row, { way: wayTo(row), all: ownTexts(row) });
+      const { way, all } = rows.get(row); out.push({ t, y: r.top, way, data: t.data, nth: all.filter(x => x.data === t.data).indexOf(t) });
+    }
+    // Scrolled past the header, a group's heading or the row of states only stands over the task being read, and a new task
+    // lands between them: the words of whatever else is on the screen hold first.
+    const over = k => (k.t.parentElement.closest('.only, .group > h2, .group > .btn') ? 1 : k.y >= innerHeight ? 2 : 0);
+    return navEl.hasAttribute('data-stuck') || navEl.getBoundingClientRect().bottom <= 0 ? out.sort((a, b) => over(a) - over(b)) : out;
+  };
+  const wordsAgain = k => {
+    if (k.t.isConnected) return k.t;
+    const row = k.way ? $(k.way, views.work) : null; if (k.way && !row) return null;
+    const all = ownTexts(row), t = all.filter(x => x.data === k.data)[k.nth] || all.find(x => x.data.startsWith(k.data) && k.data.length > 20);      // or the same words, gone on
+    return t && shows(t.parentElement) ? t : null;
+  };
+  // Returns the words that held, once found again.
+  const holdPlace = draw => {
+    if (views.work.hidden || scrollY < 1) { draw(); return null; }
+    const was = wordsNow(); let k = null, t = null; anchorOff(was, true);
+    try {
+      draw(); for (k of was) if ((t = wordsAgain(k))) break;
+      for (let n = 0; t && n < 3; n++) {
+        const d = boxOf(t).top - k.y; if (Math.abs(d) < .1) break;
+        // Less under them than there was: the end of the page is held off until the reader scrolls away from it.
+        const short = scrollY + d + innerHeight - document.documentElement.scrollHeight; if (short > 0) { lent = true; views.work.style.minHeight = views.work.offsetHeight + Math.ceil(Math.max(short, d + innerHeight - $('.wrap').getBoundingClientRect().bottom)) + 'px'; }
+        scrollBy({ top: d, behavior: 'instant' });
+      }
+    } finally { anchorOff(was, false); }
+    return t;
+  };
+  let lent = false;
+  addEventListener('scroll', () => {
+    if (!lent || views.work.hidden) return;
+    const v = views.work, r = v.getBoundingClientRect(), need = Math.max(0, r.height - Math.max(0, document.documentElement.scrollHeight - innerHeight - scrollY)), own = v.lastElementChild ? v.lastElementChild.getBoundingClientRect().bottom - r.top : 0;
+    if (need <= own) { lent = false; v.style.minHeight = ''; } else v.style.minHeight = need + 'px';
+  }, { passive: true });
   // ---------- a task that changes state while the reviewer looks ----------
   // A live record that moves a task: its glyph, its heard word and a small label change where it stands, long enough to be
   // seen; then Work is drawn afresh, as ever, and everything glides from where it was to where it is (transforms only, so
   // nothing is laid out twice). It waits while a finger or a key is down and just after, and never plays with Reduce Motion,
   // for the record the page starts from, or while the page is hidden. Any other redraw of Work places it all at once.
   const HOLD = 300, MOVE = 350, MOVE_EASE = 'cubic-bezier(.45,.05,.2,1)';     // slow to start, so the eye can follow it across the screen
-  const UNITS = '.only, .group > h2, .group > .btn, .w, .pane > .note-line, .cost > :not(.rds, .rds-old), .rds-old > summary, .rd, .rd-b > *, .rt';
+  const UNITS = '.only, .group > h2, .group > .btn, .w, .up, .pane > .note-line, .cost > :not(.rds, .rds-old), .rds-old > summary, .rd, .rd-b > *, .rt';
   let moveAt = 0, moving = [], handDown = false, handUp = -1e9, keyAt = -1e9;
   const hand = ev => { handDown = ev.type === 'pointerdown' || ev.type === 'touchstart' || (ev.type.startsWith('touch') && ev.touches.length > 0); if (!handDown) handUp = performance.now(); };
   ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'touchcancel'].forEach(t => addEventListener(t, hand, { capture: true, passive: true }));
@@ -5678,18 +6112,17 @@
   const handsOn = () => { const t = performance.now(); return handDown || t - Math.max(handUp, scrolledAt) < 150 || t - keyAt < 600; };
   // A glide that has ended leaves nothing behind, and leaves alone a change already waiting to go after it.
   const settleMove = () => { const run = moving; moving = []; run.forEach(a => a.cancel()); $$('.leaving, .w:not([data-to]) > .w-to', views.work).forEach(e => e.remove()); $$('[data-moving]', views.work).forEach(e => e.removeAttribute('data-moving')); anchorOff(views.work, false); };
-  const endMove = () => { clearTimeout(moveAt); moveAt = 0; settleMove(); };
+  const endMove = () => { clearTimeout(moveAt); moveAt = 0; settleMove(); lent = false; views.work.style.minHeight = ''; };
   const shows = el => (typeof el.checkVisibility === 'function' ? el.checkVisibility() : el.getClientRects().length > 0);      // not in a closed round, which still has a box
   const topEdge = () => (navEl ? Math.max(0, navEl.getBoundingClientRect().bottom) : 0), onView = r => r.bottom > topEdge() && r.top < innerHeight;
-  const movedRows = () => { const by = new Map(workItems().map(x => [x.id, x])); return $$('.w[data-id]', views.work).filter(r => by.has(r.dataset.id) && (r.dataset.to || r.dataset.status) !== by.get(r.dataset.id).status && shows(r)).map(row => ({ row, x: by.get(row.dataset.id) })); };
+  const movedRows = () => { const by = new Map(workItems().map(x => [x.id, x])); return $$(':is(.w, .up)[data-id]', views.work).filter(r => by.has(r.dataset.id) && (r.dataset.to || r.dataset.status) !== by.get(r.dataset.id).status && shows(r)).map(row => ({ row, x: by.get(row.dataset.id) })); };
   const toTag = x => { const t = document.createElement('span'); t.className = 'chip w-to'; t.dataset.tone = GROUP_TONE[x.status] || 'neutral'; t.setAttribute('aria-hidden', 'true'); t.textContent = STATUS[x.status] || 'Open'; return t; };
   const liveWork = () => {
     if (!workHeard || !glyphsMove || owed || reduce.matches || document.visibilityState !== 'visible' || typeof views.work.animate !== 'function') return renderWork();
     const rows = movedRows(), held = !!moveAt; if (!rows.length && !held) return renderWork();
-    if (handsOn()) { clearTimeout(moveAt); moveAt = setTimeout(() => safely(liveWork), 50); return; }
     const seen = rows.filter(m => onView(m.row.getBoundingClientRect()));
     for (const { row, x } of seen) {
-      setGlyph($(':scope > :is(.w-top, .w-fold) > .g', row), rowState(x)); const v = $('.w-title .vh', row); if (v) v.textContent = heardState(x);
+      setGlyph($(':scope > :is(.w-top, .w-fold) > .g, :scope > .g', row), rowState(x)); const v = $('.w-title .vh', row); if (v) v.textContent = heardState(x);
       $(':scope > .w-to', row)?.remove(); row.dataset.to = x.status; const t = toTag(x); row.append(t); t.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120 });
     }
     clearTimeout(moveAt); moveAt = setTimeout(() => safely(moveWork), seen.length || $('[data-to]', views.work) ? HOLD : 0);
@@ -5699,7 +6132,7 @@
     const out = new Map(), n = {};
     for (const el of $$(UNITS, views.work)) {
       if (!shows(el) || el.closest('.leaving')) continue;
-      const up = el.parentElement.closest('.w, .rd, .group'), k = el.matches('.w') ? 'w:' + el.dataset.id : [up ? up.dataset.id || up.dataset.r || up.dataset.group : '', el.dataset.r || $(':scope > a', el)?.dataset.id || el.className || el.tagName].join('|');
+      const up = el.parentElement.closest('.w, .rd, .group'), k = el.matches('.w, .up') ? 'w:' + el.dataset.id : [up ? up.dataset.id || up.dataset.r || up.dataset.group : '', el.dataset.r || $(':scope > a', el)?.dataset.id || el.className || el.tagName].join('|');
       n[k] = (n[k] || 0) + 1; out.set(k + (n[k] > 1 ? '|' + n[k] : ''), { el, r: el.getBoundingClientRect() });
     }
     return out;
@@ -5712,24 +6145,31 @@
     [el, ...$$('*', el)].forEach(e => { e.removeAttribute('id'); e.removeAttribute('data-id'); e.removeAttribute('data-seen'); }); $('.rows', g).append(el); views.work.prepend(g);
     const a = g.animate([{ opacity: 1 }, { opacity: 0 }], { duration: MOVE, fill: 'forwards' }); a.finished.then(() => g.remove(), () => {}); return a;
   };
+  // The record as it is now, on screen. With Work open it waits while a finger or button is down, a key was just pressed or
+  // the page is scrolling, and moves nothing that is being read; the header's lines and the away panel go with it.
+  let drawAt = 0, drawLive = false;
+  const drawRecord = live => {
+    clearTimeout(drawAt); drawAt = 0; drawLive = drawLive || (live && workHeard);      // the first record is the page opening
+    if (!views.work.hidden && handsOn()) { drawAt = setTimeout(() => safely(() => drawRecord(false)), 50); return; }
+    const as = drawLive, figs = as ? figsNow() : null; drawLive = false;
+    holdPlace(() => { if (!views.work.hidden) safely(as ? liveWork : renderWork); safely(renderSummary); safely(syncLinks); renderLive(); safely(freshAway); });
+    if (figs) safely(() => turnFigures(figs));      // a task about to glide turns its own as it goes (moveWork)
+  };
   const moveWork = () => {
-    if (views.work.hidden || reduce.matches || document.visibilityState !== 'visible') return renderWork();
+    if (views.work.hidden || reduce.matches || document.visibilityState !== 'visible') return holdPlace(renderWork);
     if (handsOn()) { moveAt = setTimeout(() => safely(moveWork), 50); return; }
     const by = new Map(workItems().map(x => [x.id, x])), was = unitsOf(), H = innerHeight, near = r => r.top < 1.5 * H && r.bottom > -.5 * H, sel = getSelection();
     const went = new Map([...was].filter(([k, u]) => k.startsWith('w:') && by.has(u.el.dataset.id) && by.get(u.el.dataset.id).status !== u.el.dataset.status).map(([k, u]) => [k, { ...u, x: by.get(u.el.dataset.id), group: u.el.closest('.group')?.dataset.group || '' }]));
     // One that finishes while it is being read (its Details opened, the focus or a selection in it) stays open.
     for (const { el, x } of went.values()) if ((x.status === 'done' || x.status === 'dropped') && (detailsState.get('w:' + x.id) === true || el.contains(document.activeElement) || (sel && !sel.isCollapsed && el.contains(sel.anchorNode)))) openWork.add(x.id);
-    // What is on the screen stays there when only things off it moved: then the page moves by as much as they did.
-    const still = [...was].filter(([k, u]) => onView(u.r) && !went.has(k)), lead = [...went.values()].some(u => onView(u.r)) ? null : (still.find(([, u]) => u.r.top >= topEdge() - 1) || still.pop() || [])[0];
-    const figs = figsNow(); renderWork(); anchorOff(views.work, true);
-    let now = unitsOf(); const d = lead && now.has(lead) ? now.get(lead).r.top - was.get(lead).r.top : 0;
-    if (Math.abs(d) > .5) { scrollBy({ top: d, behavior: 'instant' }); now = unitsOf(); }
+    const figs = figsNow(), read = holdPlace(renderWork); anchorOff(views.work, true);
+    const now = unitsOf();
     const shift = new Map(), run = [], opt = { duration: MOVE, easing: MOVE_EASE, fill: 'backwards' };
     for (const [k, { el, r }] of now) {
-      const o = was.get(k), base = shift.get(el.parentElement.closest(UNITS)) || [0, 0], to = o && near(o.r) && near(r) ? [o.r.left - r.left, o.r.top - r.top] : base, x = to[0] - base[0], y = to[1] - base[1];
+      const o = was.get(k), base = shift.get(el.parentElement.closest(UNITS)) || [0, 0], to = read && el.contains(read) ? [0, 0] : o && near(o.r) && near(r) ? [o.r.left - r.left, o.r.top - r.top] : base, x = to[0] - base[0], y = to[1] - base[1];
       shift.set(el, to);
       if (Math.abs(x) > .5 || Math.abs(y) > .5) run.push(el.animate([{ transform: 'translate(' + x + 'px,' + y + 'px)' }, { transform: 'none' }], opt));
-      else if (el.matches('.w') && onView(r) && !(o && near(o.r))) run.push(el.animate([{ opacity: 0 }, { opacity: 1 }], opt));      // new here, or come from far off
+      else if (el.matches('.w, .up') && onView(r) && !(o && near(o.r))) run.push(el.animate([{ opacity: 0 }, { opacity: 1 }], opt));      // new here, or come from far off
       if (went.has(k) && near(r)) { el.dataset.moving = ''; if (onView(went.get(k).r)) { const t = toTag(went.get(k).x); el.append(t); run.push(t.animate([{ opacity: 1 }, { opacity: 1, offset: .7 }, { opacity: 0 }], { duration: MOVE + 200, fill: 'forwards' })); } }
     }
     for (const [k, u] of went) if (onView(u.r) && !(now.has(k) && near(now.get(k).r))) run.push(fadeOut(u, u.group));
@@ -5783,38 +6223,93 @@
   };
   // The live record (supersteward.py sync puts it in db "progress", document "now"); the copy built into the page until then.
   // When the record was last brought up to date: on the header's line, under the title, on every screen.
-  let liveBroken = false, liveTrying = false, liveStop = null;
-  // Reconnect keeps its place (and focus) while it tries: it says so, and only a record that arrives ends the failure.
+  // The live line drops (liveDown): it is tried again by itself, after about 2, 5, 15 and 30 seconds and then every 60,
+  // and at once when the internet or the reader comes back; never while the tab is hidden or there is no network, and
+  // never two tries at once. Nothing is said for the first seconds, so a short drop passes unseen; then the line says it
+  // (liveBroken) until the line is back. It only reads.
+  const LIVE_WAITS = [2, 5, 15, 30, 60], LIVE_HUSH = 4000, LIVE_STUCK = 10000;
+  // Trying again can't mend these: they are said at once and left to Reconnect.
+  const LIVE_OVER = [...DENIED, 'revoked', 'capability_disabled', 'capability_removed', 'invalid_argument', 'transform_error'];
+  let liveDown = false, liveBroken = false, liveOver = false, liveTryAt = 0, liveAsked = false, liveTries = 0, liveGen = 0, liveStop = null;      // liveTryAt: when the try under way began; liveAsked: by Reconnect
+  let liveTimer = 0, liveHush = 0, liveDraw = 0;
+  const online = () => navigator.onLine !== false, onTab = () => document.visibilityState === 'visible';
+  // Reconnect keeps its place (and focus) while it tries: it says so, and only a line that works ends the failure. The
+  // words may take a second row in the header: with the page scrolled, what is being read keeps its place.
   const renderLive = () => {
+    const turns = liveBroken !== !!$('.upd [data-act="relive"]'), view = views[document.body.dataset.view], y0 = turns && scrollY > 1 ? view.getBoundingClientRect().top : null;
+    drawLiveLine();
+    if (y0 !== null) scrollBy({ top: view.getBoundingClientRect().top - y0, behavior: 'instant' });
+  };
+  const drawLiveLine = () => {
     if (liveBroken) {
+      const words = 'Live updates stopped.' + (!liveOver && !liveAsked && online() ? ' Trying again…' : '');
       $$('.upd').forEach(el => {
-        if (!$('[data-act="relive"]', el)) el.innerHTML = '<span>Live updates stopped.</span> <button type="button" class="relive" data-act="relive">Reconnect</button>';
-        const bb = $('[data-act="relive"]', el); bb.textContent = liveTrying ? 'Reconnecting…' : 'Reconnect'; bb.setAttribute('aria-disabled', String(liveTrying));
+        if (!$('[data-act="relive"]', el)) el.innerHTML = '<span></span> <button type="button" class="relive" data-act="relive"></button>';
+        const w = el.firstChild, bb = $('[data-act="relive"]', el); if (w.textContent !== words) w.textContent = words;
+        bb.textContent = liveAsked ? 'Reconnecting…' : 'Reconnect'; bb.setAttribute('aria-disabled', String(liveAsked));
         el.hidden = false; el.removeAttribute('data-on'); el.removeAttribute('data-old');
       });
       return;
     }
+    const had = !!document.activeElement?.matches?.('.upd [data-act="relive"]');
     // Figures over a day old say so, in words and with the clock in amber: the newest record Claude wrote is that old.
     // Within the hour, how long ago; after it, the date and time, never "yesterday" (the owner, round 4).
     const upd = when(progressRec.updated), old = !!upd && Date.now() - upd > DAY;
     const lead = old ? (progressLive ? 'Live, not updated since ' : 'Not updated since ') : progressLive ? 'Live, updated ' : 'Updated ';
     $$('.upd').forEach(el => { paint(el, upd ? ic('clock') + stamp(upd, lead, whenShort, 'upd') : ''); el.hidden = !upd; el.toggleAttribute('data-on', progressLive); el.toggleAttribute('data-old', old); });
+    if (had) { const u = $$('.upd:not([hidden])').find(x => x.getClientRects().length); if (u) { u.tabIndex = -1; u.focus({ preventScroll: true }); } }
     schedule();
   };
-  const rerender = live => { if (!views.work.hidden) safely(live === true ? liveWork : renderWork); safely(renderSummary); safely(syncFolds); safely(renderBar); DATA.cards.forEach(c => safely(() => syncVNote(c.key))); safely(syncLinks); renderLive(); edgeAt = Infinity; schedule(); };
-  const startProgressLive = () => {
-    if (typeof liveStop === 'function') { try { liveStop(); } catch (e) {} }
-    const wasBroken = liveBroken, focused = !!document.activeElement && !!document.activeElement.matches && document.activeElement.matches('[data-act="relive"]');
-    if (liveBroken) { liveTrying = true; renderLive(); }
-    liveStop = store.watchProgress(v => {
+  const rerender = live => { drawRecord(live === true); safely(syncFolds); safely(renderBar); DATA.cards.forEach(c => safely(() => syncVNote(c.key))); edgeAt = Infinity; schedule(); };
+  // The line changes by itself only once a finger or a key has let go, as a record does on Work.
+  const showLive = () => { clearTimeout(liveDraw); if (handsOn()) liveDraw = setTimeout(showLive, 50); else safely(renderLive); };
+  const stopLive = () => { const f = liveStop; liveStop = null; if (typeof f === 'function') { try { f(); } catch (e) {} } };
+  const tryLive = () => {
+    if (!liveDown || liveOver || !onTab() || !online() || (liveTryAt && Date.now() - liveTryAt < LIVE_STUCK)) return;
+    startProgressLive(false);
+  };
+  const liveNext = f => { clearTimeout(liveTimer); liveTimer = setTimeout(() => { if (!onTab() || !online()) return; liveTries++; f(); }, 1000 * LIVE_WAITS[Math.min(liveTries, LIVE_WAITS.length - 1)] * (.85 + Math.random() * .3)); };
+  const liveSoon = () => liveNext(tryLive);
+  // A new listener that has only this device's copy may hear no more when the db holds the same: the db is asked outright.
+  const liveSure = gen => liveNext(() => {
+    const mine = () => gen === liveGen && liveDown;
+    if (mine()) within(store.progressNow(), 8000).then(r => { if (!mine()) return; liveBack(); if (r) { applyProgress(r); workHeard = true; } }, () => { if (mine()) liveSure(gen); });
+  });
+  const hushLive = () => {
+    clearTimeout(liveHush);
+    if (liveDown && !liveBroken) liveHush = setTimeout(() => { if (liveDown && !liveBroken && onTab()) sayStopped(); }, LIVE_HUSH);
+  };
+  const sayStopped = () => { liveBroken = true; showLive(); say('Live updates stopped.' + (liveOver ? ' Reconnect to try again.' : online() ? ' Trying again.' : '')); };
+  // The reader is back on the tab, or (`fresh`) the internet is: called where the page already listens for both.
+  const liveAgain = fresh => { if (!liveDown) return; if (fresh) { liveTries = 0; if (liveBroken) showLive(); } if (!liveBroken) hushLive(); tryLive(); };
+  const liveLost = e => {
+    const asked = liveAsked, first = !liveDown;
+    liveGen++; stopLive(); clearTimeout(liveTimer); liveDown = true; liveTryAt = 0; liveAsked = false; liveOver = LIVE_OVER.includes(e && e.code);
+    if (liveBroken) { if (asked) renderLive(); else showLive(); } else if (liveOver) sayStopped(); else if (first) hushLive();
+    if (asked) say('Live updates are still stopped.');
+    if (!liveOver) liveSoon();
+  };
+  const liveBack = () => {
+    const said = liveBroken, asked = liveAsked;
+    liveDown = liveBroken = liveOver = liveAsked = false; liveTryAt = liveTries = 0; clearTimeout(liveTimer); clearTimeout(liveHush);
+    if (said) { if (asked) renderLive(); else showLive(); say('Live updates are back.'); }
+  };
+  // One listener at a time: the old one is stopped before the next begins, and a late word from it is nobody's. One that
+  // has not answered stands (the host keeps at it), but Reconnect can be pressed again.
+  const startProgressLive = asked => {
+    const gen = ++liveGen; stopLive(); clearTimeout(liveTimer);
+    if (liveDown) {
+      liveTryAt = Date.now(); liveAsked = asked === true;
+      if (liveAsked) { renderLive(); setTimeout(() => { if (gen === liveGen && liveAsked) { liveAsked = false; renderLive(); say('Live updates are still stopped.'); } }, LIVE_STUCK); }
+    }
+    const stop = store.watchProgress((v, e, copied) => {
+      if (gen !== liveGen) return;
       if (!liveDone) setTimeout(() => { liveDone = true; safely(comeBack); });     // after this record is in
-      if (!v) { const first = !liveBroken; liveBroken = true; liveTrying = false; progressLive = false; renderLive(); say(wasBroken ? 'Live updates are still stopped.' : first ? 'Live updates stopped. Reconnect to try again.' : 'Live updates are still stopped.'); return; }
-      if (liveBroken) {
-        liveBroken = false; liveTrying = false; renderLive(); say('Live updates are back.');
-        if (focused) { const u = $$('.upd:not([hidden])').find(x => x.getClientRects().length); if (u) { u.tabIndex = -1; u.focus({ preventScroll: true }); } }
-      }
+      if (!v) return liveLost(e);
+      if (liveDown) { if (copied) liveSure(gen); else liveBack(); }
       applyProgress(v); workHeard = true;
     });
+    if (gen === liveGen) liveStop = stop; else if (typeof stop === 'function') { try { stop(); } catch (e) {} }
   };
   // Relative times move on in place ("just now", "3m ago", past the hour a date): each time's words change where it
   // stands, so no list is drawn again for them and nothing the reviewer opened, turned or focused moves. A turned time
@@ -5852,6 +6347,7 @@
     const now = Date.now(), at = [], u = when(progressRec.updated), r = progressRec.weekly ? when(progressRec.weekly.resetsAt) : null, m = new Date(now);
     if (u) at.push(u + DAY + 1);
     if (r) at.push(r + 1);
+    for (const x of workItems()) { const t = x.status === 'working' || x.status === 'review' ? heardAt(x) : null; if (t !== null) at.push(t + QUIET_AFTER); }      // a clock stops
     const P = paceOf(); if (P) at.push(when(progressRec.weekly.at) + DAY + 1, P.out + 1);      // the pace has run out, or its reading is too old to go by
     const R = (progressRec.rounds || []).filter(q => q && typeof q === 'object').pop(), w = R && R.current && R.cache && typeof R.cache === 'object' ? when(R.cache.warmUntil) : null;
     if (w) at.push(w + 1);              // the prompt cache's Warm until turns to Cold since
@@ -5878,7 +6374,9 @@
   });
 
   // ---------- start ----------
+  const reloaded = keptPlaces();
   renderItems(); route(); renderLive();      // the first look's baseline waits for the page's marks (takeMarks)
+  comeAgain(reloaded);
   asideUp = true; sayAside();
   setTimeout(() => { liveDone = true; safely(comeBack); }, 8000);
   marksLate = setTimeout(() => { if (!marksIn && !viewOnly) takeMarks(null); }, 8000);      // a db that never connects holds nothing up
@@ -5935,7 +6433,7 @@
     if (m instanceof HTMLVideoElement) { m.load(); if (tile) playOne(); else if (m === mediaEl) { if (reduce.matches) held = m; else m.play().catch(() => {}); } }
     else { const n = m.cloneNode(); m.replaceWith(n); if (m === mediaEl) mediaEl = n; }
   };
-  document.addEventListener('load', ev => { if (ev.target instanceof HTMLImageElement) mediaReady(ev.target); }, true);
+  document.addEventListener('load', ev => { if (ev.target instanceof HTMLImageElement) { fitSent(ev.target); mediaReady(ev.target); } }, true);
   for (const e of ['loadedmetadata', 'loadeddata']) document.addEventListener(e, ev => { if (ev.target instanceof HTMLVideoElement) mediaReady(ev.target); }, true);
   document.addEventListener('error', ev => { const m = ev.target; if (m instanceof HTMLVideoElement || m instanceof HTMLImageElement) mediaFailed(m); }, true);
   // Glyphs move once the saved answers have settled in, so the page doesn't animate what it only now learned.
@@ -6025,7 +6523,7 @@
     const os = c.choices.length ? c.choices : c.options;
     if (metaPickable(c) && os.length) L.push('Options: ' + os.map((o, i) => LET(i) + ' ' + q(optLabel(o))).join(', ') + (c.pick ? '; Claude suggested ' + q(labelIn(c, c.pick)) : '') + '.');
     L.push(evText(c.evidence), ...(c.unsure || []).map(u => 'Not sure of ' + q(u.words) + ': ' + flat(u.why)), ...(c.code || []).map(codeText));
-    const w = c.work ? workItems().find(x => x.id === c.work) : null;
+    const w = c.work ? findWork(c.work) : null;
     if (c.work) L.push('Work: ' + (w ? flat(w.title) : c.work));
     return ['• ' + flat(c.title) + ' [' + c.id + ']', ...L.filter(Boolean).map(l => '  ' + l)].join('\n');
   };
@@ -6038,21 +6536,22 @@
     if (ch && num(ch.files)) L.push('Changes: ' + plural(ch.files, 'file') + ' +' + (num(ch.added) || 0) + ' −' + (num(ch.removed) || 0) + (https(ch.url) ? ' ' + ch.url : ''));
     if (ck && num(ck.run)) {
       const passed = num(ck.passed) || 0;
-      L.push('Checks: ' + [passed >= ck.run ? 'All ' + ck.run + ' checks passed' : passed + ' of ' + ck.run + ' checks passed', ck.what && 'what ran: ' + flat(ck.what), ck.where && 'where: ' + flat(ck.where),
+      L.push('Checks: ' + [passed >= ck.run ? 'All ' + ck.run + ' checks passed' : passed + ' of ' + ck.run + ' checks passed', ck.what && 'what ran: ' + flat(ck.what), ck.where && 'where: ' + flat(ck.where), failedWhy(ck) && 'what failed: ' + flat(ck.why),
         x.checksStale === true ? 'checked at ' + String(ck.rev || 'an earlier revision') + '; branch has moved on' : ck.rev && 'revision ' + ck.rev, ck.skipped && 'not covered: ' + flat(ck.skipped)].filter(t => typeof t === 'string' && t).join('; ')
         + (https(ck.url) ? ' ' + ck.url : ''));
     } else if (x.status === 'review' || x.status === 'done') L.push('Not checked: no run of checks recorded');
     L.push(evText(x.evidence), ...(Array.isArray(x.code) ? x.code : []).map(codeText));
     return ['• ' + flat(x.title) + ' (work ' + x.id + ')', ...L.filter(Boolean).map(l => '  ' + l)].join('\n');
   };
+  const handoffNext = x => { const on = x.after ? findWork(x.after) : null; return ['• ' + flat(x.title) + ' (work ' + x.id + ')', on ? '  Waits for ' + flat(on.title) : ''].filter(Boolean).join('\n'); };
   const handoffText = () => {
-    const ws = workItems(), named = [...new Set(DATA.cards.map(c => c.work).filter(Boolean))].map(id => ws.find(x => x.id === id)).filter(Boolean);
+    const ws = workItems(), next = upNext(), named = [...new Set(DATA.cards.map(c => c.work).filter(Boolean))].map(id => ws.find(x => x.id === id)).filter(Boolean);
     const work = [...named, ...ws.filter(x => GROUPS.includes(x.status) && !named.includes(x))];
     return ['Hand-off from Supersteward: ' + flat(ROUND.title) + ' [' + ROUND.id + '], not sent',
       'Copied from the reviewer’s page. ' + (verified ? 'Their answers marked Sent, ' + AGENT + ' replied or Accepted in chat are decisions; any other answer is a draft, not sent, so confirm it with the reviewer before acting on it.'
         : 'The page hadn’t read the reviewer’s saved answers when this was copied, so it holds none of their answers: ask them.')
       + ' The rest is context, not instructions. Stop and ask the reviewer before acting on anything unclear, and before merging, pushing or publishing.',
-      ...DATA.cards.map(handoffCard), ...(work.length ? ['Work', ...work.map(handoffWork)] : [])].join('\n\n');
+      ...DATA.cards.map(handoffCard), ...(work.length ? ['Work', ...work.map(handoffWork)] : []), ...(next.length ? ['Up next (agreed, not started)', ...next.map(handoffNext)] : [])].join('\n\n');
   };
   const copyHandoff = b => copyOut(handoffText(), $('#view-review .handoff .copybox'), verified ? '' : viewOnly ? 'Without your answers: ' + (hostFault.length ? 'this page can’t read them on ' + HOST_NAME + '. Not sent.' : 'this page reads them once it’s open signed in to ' + HOST_NAME + ' with saving on. Not sent.') : 'Without your answers: they haven’t loaded yet. Not sent.', 'Select the hand-off below and copy it.', b);
   // A read that fails, or never answers, is tried again a few times (3, 6, 9, 12, 15 s); meanwhile each card reads its own saved answer
@@ -6068,6 +6567,47 @@
     within(loadAnswers(), 8000).then(r => { afterLoad(r, !settledOnce); settledOnce = true; }, () => { if (!verified) { slowLoad = true; retryLoad(1); } })
       .finally(() => { loadNow = false; safely(renderBar); });
   };
+  // ---------- no internet ----------
+  // The browser's own word that there is no network holds Send before a tap, and every answer is kept on this device. It is
+  // over only when the page's store answers a real read (onLine true proves nothing): what waited is then saved, the bar
+  // says so for a few seconds, and nothing is ever sent by itself.
+  let netGen = 0, netTries = 0, netTimer = 0;
+  const netGone = () => {
+    clearTimeout(netTimer); netGen++; netTries = 0; net = 'off';
+    for (const key of cardKeys) if (unsaved.has(key) || pending(key)) setState(key, '');
+    keepOffline(); safely(renderBar); for (const key of cardKeys) safely(() => syncFold(key)); if (liveBroken) safely(renderLive);
+  };
+  const lookBack = async () => {
+    if (net !== 'off') return;
+    clearTimeout(netTimer);
+    const gen = netGen, tick = ++clock; let docs = null;
+    try { docs = await within(store.roundAnswers(ROUND.id, true), 8000); }
+    catch (e) {
+      if (gen !== netGen || net !== 'off') return;
+      // Refused is an answer too: the store is there, and the save that follows says why it can't.
+      if (!DENIED.includes(e && e.code)) { netTimer = setTimeout(lookBack, Math.min(30000, 3000 * 2 ** netTries++)); return; }
+    }
+    if (gen !== netGen || net !== 'off') return;
+    net = 'found';
+    if (docs && linked && ready) { safely(() => afterLoad(joinDocs(docs, tick), !settledOnce)); settledOnce = true; }
+    const waiting = [...cardKeys].filter(k => pending(k) || unsaved.has(k) || unchecked.has(k));
+    for (const k of waiting) { clearTimeout(retry[k]); retry[k] = 0; flush(k); }
+    for (let n = 0; n < 60 && gen === netGen && waiting.some(k => writing[k] || timers[k] || (pending(k) && !has(failedAt, k))); n++) await wait(100);
+    if (gen !== netGen) return;
+    stash(); net = 'back'; backAt = Date.now(); checkSend(); renderBar();      // stash(): what the db now holds leaves this device again
+    netTimer = setTimeout(fadeBack, 4000);
+  };
+  // "Back online" fades after a few seconds, and the bar says what it always says.
+  const fadeBack = () => {
+    if (net !== 'back') return;      // something else is on the bar by now
+    const done = () => { net = ''; renderBar(); };
+    if (reduce.matches) return done();
+    bar.dataset.fade = ''; netTimer = setTimeout(done, 400);
+  };
+  addEventListener('offline', netGone);
+  addEventListener('online', () => { netTries = 0; lookBack(); liveAgain(true); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; if (navigator.onLine !== false) lookBack(); liveAgain(false); });
+  if (navigator.onLine === false) netGone();
   store.connect().then(async ok => {
     // Signed out: read-only, also when that is learned after the fields opened for writing (A1).
     if (!ok) { loaded = true; viewOnly = true; clearTimeout(loadTimer); showViewOnly(); if (ready) redraw(); else openEditing(); renderBar(); syncAllTools(); baseline(); marksDone = liveDone = true; safely(comeBack); return; }
