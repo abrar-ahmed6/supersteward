@@ -4172,9 +4172,11 @@ async function check() {
       await page.locator(row + ' .ba').evaluate(e => e.scrollIntoView({ block: 'center' })); await page.waitForTimeout(200);
       const q = await page.locator(row + ' .ba').boundingBox(), y = q.y + q.height / 2, val = () => page.locator(row + ' .ba input').inputValue().then(Number);
       await page.evaluate(r => { window.__was = document.querySelector(r + ' .ba'); }, row);
-      await down(q.x + q.width * 0.6, y); await move(q.x + q.width * 0.4, y); const before = await val();
+      // A move reaches the page with its next frame, which a busy machine may draw late: the line is read once it is there.
+      const line = async want => { let v = await val(); for (let i = 0; i < 40 && Math.abs(v - want) > 1; i++) { await page.waitForTimeout(25); v = await val(); } return v; };
+      await down(q.x + q.width * 0.6, y); await move(q.x + q.width * 0.4, y); const before = await line(60);
       await news(page, n); await page.waitForTimeout(600); const drawn = await page.evaluate(() => !window.__was.isConnected);
-      await move(q.x + q.width * 0.25, y); await move(q.x + q.width * 0.1, y); const after = await val(); await lift();
+      await move(q.x + q.width * 0.25, y); await move(q.x + q.width * 0.1, y); const after = await line(90); await lift();
       return { before, drawn, after };
     };
     await desk(at, async d => {
