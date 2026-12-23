@@ -4257,6 +4257,22 @@
     if (into) { lb.append(barSayEl, sayEl); lbBottom.prepend(toastEl); } else lb.before(barSayEl, sayEl, toastEl);
     toastEl.style.setProperty('--d', (ringAt - Date.now()) + 'ms');
   };
+  // Back closes it, as it would a page: opening adds a step to the browser's history at the same address, and closing any
+  // other way takes that step back out. A step left with nothing open (a reload, Forward) is passed over. The page's place
+  // is held by hand while the step goes, or the browser would scroll back over a jump to a note. A frame may refuse all of it.
+  let leaving = 0;                     // a timer, while the browser is on its way back off the step
+  const steps = () => window.history;
+  const onStep = () => { try { return steps().state?.viewer === true; } catch (e) { return false; } };
+  const scrolling = how => { try { steps().scrollRestoration = how; } catch (e) {} };
+  const addStep = () => { if (leaving || onStep()) return; scrolling('manual'); try { steps().pushState({ viewer: true }, ''); } catch (e) {} scrolling('auto'); };
+  const dropStep = () => { if (leaving || !onStep()) return; leaving = setTimeout(() => { leaving = 0; }, 1000); try { steps().back(); } catch (e) {} };
+  addEventListener('popstate', () => {
+    const left = leaving; clearTimeout(leaving); leaving = 0;
+    if (onStep()) { if (!cur) dropStep(); return; }
+    scrolling('auto');
+    if (cur) left ? addStep() : closeViewer(false);      // left, and opened again meanwhile: it gets a step of its own
+  });
+  if (onStep()) addEventListener('load', () => { if (!cur) dropStep(); });
   // It opens a card's media by the card's key, or what a piece of work shows (c, from showOf), held as it was when opened.
   // Opened from the slider's Full screen, it opens on the slider; else as the viewer was last left for that pair.
   const openViewer = (id, opt, from, c = itemsById.get(id), slider = false) => {
@@ -4265,18 +4281,18 @@
     $$('.view video').forEach(v => v.pause());
     outlets(true); lb.hidden = false; requestAnimationFrame(() => lb.classList.add('on'));
     document.documentElement.style.overflow = 'hidden';
-    show(); $('#lb-close').focus();
+    show(); $('#lb-close').focus(); addStep();
   };
-  const closeViewer = () => {
-    if (!cur) return;
+  const closeViewer = (back = true) => {
+    if (!cur) return; if (back) dropStep();
     // A Work row may have been drawn again meanwhile: focus goes to the picture last shown, found afresh.
     const row = cur.c.showWork && '#view-work .w[data-id="' + CSS.escape(cur.c.showWork) + '"] ';     // on the slider its pictures are away: Full screen stands for them
     if (row) opener = $(row + '[data-act="ba-full"]') || $(row + '[data-act="open-work"][data-opt="' + cur.opt + '"]') || opener;
     cancelAnimationFrame(raf); lb.classList.remove('on'); lb.hidden = true; frame.innerHTML = ''; mediaEl = null; cur = null; marking = false; pen = null; stage.classList.remove('marking'); outlets(false);
     document.documentElement.style.overflow = '';
-    opener?.focus(); playOne();
+    opener?.focus({ preventScroll: true }); playOne();
   };
-  $('#lb-close').addEventListener('click', closeViewer);
+  $('#lb-close').addEventListener('click', () => closeViewer());
   // Focus never goes behind the open viewer, whatever moves it there (Undo's return to its card, a card drawn again):
   // it goes back to where it was in the viewer, or to Close when that was the toast, which is going, or is gone.
   let lbFocus = null;
@@ -4410,6 +4426,13 @@
     if (ptrs.size < 2) pinch = null; if (!ptrs.size) { drag = null; swipe = null; stage.classList.remove('dragging'); }
   };
   stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+  // A phone's own back swipe starts at the screen's edge, and Back closes the picture: while marking up or zoomed in, a
+  // finger there is drawing or moving the picture, so that swipe is stopped before it begins. Any other time it closes it.
+  const EDGE = 24;
+  stage.addEventListener('touchstart', ev => {
+    const x = ev.changedTouches[0].clientX;
+    if (cur && (marking || z.s > 1.01) && (x < EDGE || x > innerWidth - EDGE) && !ev.target.closest('button')) ev.preventDefault();
+  }, { passive: false });
 
   // ---------- numbers: levels against the usual, or a budget ----------
   // A figure is Above usual past 1.3 times the usual (the median of three earlier rounds or more), and Far above usual past twice

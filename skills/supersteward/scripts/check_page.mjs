@@ -5199,6 +5199,57 @@ async function check() {
       }, both);
     } else skipped.add('a one-pick card of wordings to edit');
   }
+  // Back closes the full-screen picture and nothing else; closed any other way, Back is as it was before it opened.
+  await flow('w-back', 'all', FRESH_SEED, async (p, at, serve) => {
+    const c = cards.find(x => x.mode === 'many' && x.options.filter(o => o.type === 'image').length >= 2); if (!c) return skipped.add('a many-pick card on stills, for Back in full screen');
+    const [o1, o2] = c.options, open = o => p.click(`${tileSel(c, o)} [data-act="open"]`), rest = () => p.waitForTimeout(450);
+    const now = () => p.evaluate(([s, t]) => ({ open: !document.querySelector('#viewer').hidden, tab: document.body.dataset.view, y: Math.round(scrollY), step: !!(history.state && history.state.viewer), len: history.length, picks: [...document.querySelectorAll(s + ' .tile[data-picked]')].map(x => x.dataset.opt).join(), note: document.querySelector(t).value,
+      card: document.querySelector(s).hasAttribute('data-folded') ? 'folded' : 'open', focus: document.activeElement?.closest('.tile')?.dataset.opt || document.activeElement?.id || '' }), [sel(c), noteTa(c)]);
+    const same = (a, b) => ['tab', 'y', 'picks', 'note', 'card'].every(k => a[k] === b[k]);
+    await p.goto(base + '/?wb=1#review'); await p.waitForTimeout(900); await p.click('.tabs a[href="#work"]'); await p.waitForTimeout(300); await p.click('.tabs a[href="#review"]'); await p.waitForTimeout(300);
+    await fillNote(p, c, 'The green is hard to read outside.'); await p.click(`${tileSel(c, o1)} [data-act="pick"]`); await p.waitForTimeout(300);
+    await p.locator(tileSel(c, o1)).evaluate(e => scrollTo(0, e.getBoundingClientRect().top + scrollY - 200)); await rest(); const a = await now();
+    // Open, step, draw a mark, Back: the same card at the same place, with everything done there.
+    await open(o1); await rest(); const v = await now(); await p.keyboard.press('ArrowRight'); await rest(); await p.click('#lb-mark');
+    const box = await p.locator('#viewer .frame img').boundingBox(); await p.mouse.move(box.x + 60, box.y + 80); await p.mouse.down(); await p.mouse.move(box.x + 160, box.y + 150, { steps: 6 }); await p.mouse.up(); await p.waitForTimeout(150);
+    await p.goBack(); await rest(); const b = await now();
+    expect(a.y > 100 && v.open && v.step && !b.open && !b.step && same(a, b) && b.focus === o1.id, at('Back closes the full-screen picture and leaves the reader where they were (' + JSON.stringify([a, v, b]) + ')'));
+    await open(o2); await rest(); const kept = await p.locator('#viewer .frame svg.marks [data-stroke]').count();
+    expect(kept === 1, at('a mark drawn before Back is still there, as after Close (' + kept + ')'));
+    // A touch at the screen's very edge begins the phone's own back swipe, which would close it in the middle of a mark or a
+    // drag: stopped there in those two states alone, and never on a button.
+    const edges = () => p.evaluate(() => { const go = (e, x) => { const ev = new Event('touchstart', { bubbles: true, cancelable: true }), t = [{ clientX: x, clientY: 300 }]; for (const k of ['touches', 'targetTouches', 'changedTouches']) Object.defineProperty(ev, k, { value: t }); return e.dispatchEvent(ev) ? '-' : 'stopped'; }, s = document.querySelector('.lb-stage'); return [go(s, 2), go(s, innerWidth - 2), go(s, innerWidth / 2), go(document.querySelector('.lb-nav.prev'), 14)].join(' '); });
+    const eg0 = await edges(); await p.click('#lb-mark'); const eg1 = await edges(); await p.click('#lb-mark'); const eg2 = await edges(); await p.keyboard.press('+'); await p.waitForTimeout(100); const eg3 = await edges(); await p.keyboard.press('0'); await p.waitForTimeout(100); const eg4 = await edges();
+    expect([eg0, eg2, eg4].every(g => g === '- - - -') && [eg1, eg3].every(g => g === 'stopped stopped - -'), at('while marking up or zoomed in, and only then, a touch at the screen’s edge begins no back swipe (' + JSON.stringify([eg0, eg1, eg2, eg3, eg4]) + ')'));
+    // Closed by X, Escape or Add a note, the step goes too: nothing moves, and Back goes to the tab before.
+    await p.click('#lb-close'); await rest(); const x = await now(); await open(o1); await rest(); await p.keyboard.press('Escape'); await rest(); const e = await now();
+    expect(!x.open && !x.step && same(a, x) && !e.open && !e.step && same(a, e), at('closed by X or Escape, the step it added is gone and nothing moved (' + JSON.stringify([x, e]) + ')'));
+    await p.goBack(); await rest(); const w = await now(); await p.goForward(); await rest(); const r = await now();
+    expect(w.tab === 'work' && !w.open && r.tab === 'review' && !r.open, at('Back then goes to the tab before, as it did before (' + JSON.stringify([w.tab, r.tab]) + ')'));
+    await p.locator(tileSel(c, o1)).evaluate(e => scrollTo(0, e.getBoundingClientRect().top + scrollY - 200)); await rest();
+    await open(o1); await rest(); await p.click('#lb-note'); await p.waitForTimeout(1200); const n = await p.evaluate(() => { const t = document.activeElement, q = t.getBoundingClientRect(); return { field: t.tagName, seen: q.top >= 0 && q.bottom <= innerHeight, step: !!(history.state && history.state.viewer) }; });
+    expect(n.field === 'TEXTAREA' && n.seen && !n.step, at('Add a note still goes to its field, and the step is gone (' + JSON.stringify(n) + ')'));
+    // Closed and opened again before the browser has gone back: one Back closes it, and one more changes the tab.
+    await p.evaluate(s => { const b = document.querySelector(s + ' [data-act="open"]'); b.click(); document.querySelector('#lb-close').click(); b.click(); }, tileSel(c, o1)); await rest(); const t1 = await now();
+    await p.goBack(); await rest(); const t2 = await now(); await p.goBack(); await rest(); const t3 = await now();
+    expect(t1.open && t1.step && !t2.open && t2.tab === 'review' && t3.tab === 'work', at('opened twice in a moment, one Back closes it and the next changes the tab (' + JSON.stringify([t1, t2.tab, t3.tab]) + ')'));
+    await p.goForward(); await rest();
+    // Forward onto a step whose picture is closed, or a reload while it is open, leaves no step that does nothing.
+    await open(o1); await rest(); await p.goBack(); await rest(); await p.goForward(); await rest(); const f = await now(); await open(o1); await rest(); await p.reload(); await p.waitForTimeout(1200); const l = await now();
+    await p.goBack(); await rest(); const l2 = await now();
+    expect(!f.open && !f.step && !l.open && !l.step && l.tab === 'review' && l2.tab === 'work', at('Forward, or a reload while it is open, leaves no dead step (' + JSON.stringify([f, l, l2.tab]) + ')'));
+    // On Work, and from there to a card: the tab stays, and the page moved to while it is open closes it.
+    const pic = p.locator('#view-work [data-act="open-work"]:visible, #view-work [data-act="open-decided"]:visible').first();
+    if (await pic.count()) { await pic.scrollIntoViewIfNeeded(); await pic.click(); await rest(); const q = await now(); await p.goBack(); await rest(); const q2 = await now(); expect(q.open && q.step && !q2.open && q2.tab === 'work' && q2.y === q.y, at('on Work too, Back only closes it (' + JSON.stringify([q, q2]) + ')')); } else skipped.add('a picture on Work, for Back in full screen');
+    await p.click('.tabs a[href="#review"]'); await rest(); await open(o1); await rest(); await p.evaluate(() => { location.hash = '#work'; }); await rest(); const g = await now(); await p.goBack(); await rest(); const g2 = await now();
+    expect(!g.open && g.tab === 'work' && !g2.open && g2.tab === 'review' && !g2.step, at('gone to another tab from inside it, it closes, and one Back returns (' + JSON.stringify([g, g2]) + ')'));
+    // A card's task opens in the card, not over the page: it adds no step.
+    const pk = p.locator('.pk-btn:visible').first(); if (await pk.count()) { const k0 = (await now()).len; await pk.click(); await rest(); const k1 = (await now()).len; expect(k0 === k1, at('a task looked at in its card adds no step')); }
+    // A frame that refuses history: it opens and closes as before, and goes nowhere.
+    await p.addInitScript(() => { const no = () => { throw new DOMException('The operation is insecure.', 'SecurityError'); }; history.pushState = no; history.back = no; Object.defineProperty(history, 'state', { get: no }); });
+    await p.goto(base + '/?wb=2#review'); await p.waitForTimeout(900); await openCard(p, c); await open(o1); await rest(); const s0 = await p.locator('#viewer').isVisible(); await p.click('#lb-close'); await rest();
+    expect(s0 && !(await p.locator('#viewer').isVisible()) && await p.evaluate(() => document.body.dataset.view) === 'review', at('where the frame refuses history, it opens and closes as before'));
+  });
   // Another host (references/hosts.md): the page runs on any host that gives it the adapter, finds that adapter before
   // the claude.ai runtime, and writes nothing of Claude's: Send, the receipts and every line it writes name the agent
   // the host says. Claude's own words in the round are renamed first, so what still says Claude is the page's. An
