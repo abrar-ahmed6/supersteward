@@ -134,6 +134,7 @@
   // One line of Claude's words inside other text (an evidence phrase, a round's note): inline marks only.
   const mdLine = t => mdInline(esc(String(t ?? '').replace(/\u0000/g, '')));
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  const TITLE = document.title;      // the page's own; what is left for the reviewer goes before it (renderSummary)
   const cardKeys = new Set(DATA.cards.map(c => c.key));
   const itemsById = new Map(DATA.cards.map(c => [c.key, c]));
   const order = new Map(DATA.cards.map((c, i) => [c.key, i]));
@@ -149,7 +150,7 @@
   // seen: the card as it was when they answered (its signature, question, options, evidence and Claude's pick), so a
   // card Claude changes later says what changed. kept: they kept their answer after such a change. conflict: another
   // answer saved elsewhere at the same time, waiting beside this one for the reviewer. cleared: the picks None of these
-  // or Decide later cleared (Undo gives them back, after a reload too). rev: the answer's revision (see answers).
+  // or Decide later cleared, and whether the note was the answer (Undo gives them back, after a reload too). rev: the answer's revision (see answers).
   // versions: the reviewer's own words for a wording they edited (option id -> words): part of the answer while that
   // wording is picked, kept here while it isn't, so picking it again gives them back. versioned: written by a page that
   // knows of them (false only as read from one that doesn't: see unshown).
@@ -432,26 +433,38 @@
   if (document.visibilityState === 'hidden') toastHolds.add('hidden');
   document.addEventListener('visibilitychange', () => (document.visibilityState === 'hidden' ? holdToast('hidden') : letToastGo('hidden')));
   // The next waiting toast shows once this one has had its time.
-  const hideToast = () => { clearTimeout(toastTimer); toastFrom = 0; toastEl.classList.remove('on', 'act'); toastUndo = null; if (toastQueue.length) { const n = toastQueue.shift(); toastGap = true; setTimeout(() => { toastGap = false; showToast(n.msg, n.undo, n.word); }, 200); } };
+  const hideToast = () => { clearTimeout(toastTimer); toastFrom = 0; toastEl.classList.remove('on', 'act'); toastUndo = null; if (toastQueue.length) { const n = toastQueue.shift(); toastGap = true; setTimeout(() => { toastGap = false; showToast(n.msg, n.undo, n.word, n.keep); }, 200); } };
   // A toast can carry Undo for the step it reports; it stays a little longer then. A second toast never cuts the first
   // short: it waits its turn (once each). `word` names the step where it isn't Undo.
-  const toast = (msg, undo, word) => {
+  // It goes with the reviewer's next tap, as they have moved on; one whose button is the only way back to what they wrote
+  // (`keep`) has its whole time.
+  const toast = (msg, undo, word, keep) => {
     if (toastGap || (toastEl.classList.contains('on') && (toastHolds.size || toastSpent() < toastMin))) {
       if (toastEl.firstChild && toastEl.firstChild.textContent === msg && !undo) return;
-      if (!toastQueue.some(x => x.msg === msg)) toastQueue.push({ msg, undo, word });
+      if (!toastQueue.some(x => x.msg === msg)) toastQueue.push({ msg, undo, word, keep });
       return;
     }
-    showToast(msg, undo, word);
+    showToast(msg, undo, word, keep);
   };
-  const showToast = (msg, undo, word = 'Undo') => {
-    toastUndo = undo || null; toastRan = 0; toastFrom = 0; toastMin = toastFor(msg, !!undo); toastEl.style.setProperty('--t', toastMin + 'ms');
+  let toastKeep = false;
+  document.addEventListener('click', ev => { if (ev.isTrusted && !toastKeep && toastEl.classList.contains('on') && !toastEl.contains(ev.target)) hideToast(); }, true);
+  // Where it would stand over a question's or a task's title, it stands just above that title instead.
+  const liftToast = () => {
+    toastEl.style.removeProperty('--up'); if (cur) return;
+    const end = toastEl.offsetTop + toastEl.offsetHeight, h = toastEl.offsetHeight, half = toastEl.offsetWidth / 2, mid = innerWidth / 2, top = topEdge() + 8;
+    const titles = $$('.dec:not([data-folded]) > .dec-body > h2.title, .dec[data-folded] > .fold, .w-title').map(e => e.getBoundingClientRect()).filter(q => q.width && q.bottom > 0 && q.top < innerHeight && q.left < mid + half && q.right > mid - half);
+    let y = end; for (const q of titles.sort((a, b) => b.top - a.top)) if (q.top < y + 4 && q.bottom > y - h - 4) y = q.top - 8;
+    if (y !== end && y - h > top) toastEl.style.setProperty('--up', Math.round(end - y) + 'px');
+  };
+  const showToast = (msg, undo, word = 'Undo', keep = false) => {
+    toastKeep = keep; toastUndo = undo || null; toastRan = 0; toastFrom = 0; toastMin = toastFor(msg, !!undo); toastEl.style.setProperty('--t', toastMin + 'ms');
     toastEl.replaceChildren(document.createTextNode(msg));
     if (undo) {
       const b = document.createElement('button'); b.type = 'button'; b.className = 'toast-act'; b.textContent = word;
       b.addEventListener('click', () => { const f = toastUndo; hideToast(); if (f) f(); });
       toastEl.append(b);
     }
-    toastEl.classList.toggle('act', !!undo); toastEl.classList.add('on');
+    toastEl.classList.toggle('act', !!undo); liftToast(); toastEl.classList.add('on');
     if (!toastEl.contains(document.activeElement)) toastHolds.delete('focus');     // focus went with the toast before
     runToast();
   };
@@ -659,7 +672,7 @@
   // or of the screen when it is taller than the screen; its word stays until the page is opened again, unless the page
   // says, as it opens, that another device has seen it. A card that has an answer shows no New (the reviewer answered
   // it, here or elsewhere). Where the page can't keep anything on the device or on the page, nothing is marked.
-  const SEEN = 'supersteward.seen.' + hash(document.title);
+  const SEEN = 'supersteward.seen.' + hash(TITLE);
   // Its shape, here and on the page: the cards seen (key: 1), the work seen (id: the signature it had then) and the last
   // look (While you were away): when, and every piece of work as it stood then. Marks kept before 0.11 have no last look.
   const seenOk = v => keptObj(v) && allOf(v.c, x => typeof x === 'number') && allOf(v.w, x => typeof x === 'string') && (v.a === undefined || (keptObj(v.a) && typeof v.a.at === 'number' && allOf(v.a.w, x => typeof x === 'string')));
@@ -1082,7 +1095,7 @@
       // One line under it: its letter when the pictures are what's picked, and its label (Claude's pick is said once,
       // in Claude's box above the options).
       // Always there, so the tiles of a row keep their rows: picture, caption, actions.
-      + '<figcaption class="cap">' + (picksOnTiles(c) ? kbd(c.options.indexOf(o)) : '') + (o.label || o.means ? '<span class="label">' + esc(o.label) + toHtml(c, o) + '</span>' : '') + (editable(c, o) ? '<span class="yours" id="' + yoursId(c, o) + '"' + (versionOn(c, s, o) ? '' : ' hidden') + '>Your version</span>' : '') + '</figcaption>'
+      + '<figcaption class="cap">' + (picksOnTiles(c) ? kbd(c.options.indexOf(o)) : '') + (o.label || o.means ? '<span class="label">' + esc(o.label) + toHtml(c, o) + '</span>' : '') + (editable(c, o) ? '<span class="yours" id="' + yoursId(c, o) + '"' + (versionOn(c, s, o) ? '' : ' hidden') + '></span>' : '') + '</figcaption>'
       + '<div class="tile-foot"><div class="row">' + (picksOnTiles(c) ? pickBtn(c, o, on) : '') + noteBtn(c, o, !!note) + (editable(c, o) ? editBtn(c, o) : '') + '</div>' + (editable(c, o) ? editFoot(c, s, o) : '')
       + '<div class="tile-note"' + (note ? '' : ' hidden') + '>' + noteBlock(c, o, note) + '</div></div>'
       + '</figure>';
@@ -1319,6 +1332,8 @@
     if (s.verdict === 'none' || validPicks(c, s).length || noteOk(s)) return 'answer';
     return anyNote(c, s) ? 'note' : '';
   };
+  // Needs changes with nothing said about what: an answer that can go, never called ready or saved without saying so.
+  const noReason = (c, s) => !!c.approval && validPicks(c, s).includes(CHANGES) && !anyNote(c, s) && !markupOf(c.key);
   // The card as the reviewer saw it when they answered, and what Claude changed in it since: the question, how many
   // answers it takes, each option (its words, and its picture, film or wording by content) and choice, Claude's pick,
   // the evidence, how easy it is to undo, what Claude does once it is answered, where each option leads and the words
@@ -1424,7 +1439,7 @@
     const s = get(c.key), t = statusOf(c, s);
     if (t === CHANGED || t === CONFLICT) return 'changed';
     if (kindOf(c, s) === 'later') return 'later';
-    return t === REPLIED ? 'settled' : t.startsWith('Sent') || t === 'Accepted in chat' ? 'sent' : t === 'Draft' || t === 'Not saved' || t === 'Saving…' || t === ON_DEVICE ? 'draft' : recap(c) ? 'info' : 'open';
+    return t === REPLIED ? 'settled' : t.startsWith('Sent') || t === 'Accepted in chat' ? 'sent' : t === UNSENT || t === NO_REASON || t === 'Not saved' || t === 'Saving…' || t === ON_DEVICE ? 'draft' : recap(c) ? 'info' : 'open';
   };
   const card = c => {
     const s = get(c.key), k = esc(c.key), st = cardState(c), same = DATA.cards.filter(d => d.title === c.title && codeLinks(d.code));     // those with a Details to tell apart
@@ -1487,12 +1502,11 @@
     + '<div id="clear-confirm" class="clear-confirm" role="group" aria-labelledby="clear-q" aria-describedby="clear-why" hidden><p id="clear-q"></p><div class="row"><button type="button" class="btn danger" data-act="clear-yes">Clear them</button><button type="button" class="btn ghost" data-act="clear-no">Keep them</button></div></div></div>';
   // The whole round as text to paste into any chat (copyHandoff): offered under the decisions, whatever the page can
   // save or send. Copying sends nothing; where the clipboard is refused, the text shows here, selected.
-  const handoff = () => '<div class="handoff"><button type="button" class="btn act" data-act="copy-handoff" aria-describedby="handoff-why" title="Your answers, the evidence, branches and checks as text for any chat. Nothing is sent.">' + copyFace('Copy hand-off', 'copy', 'act-t') + '</button><span id="handoff-why" class="vh">Your answers, the evidence, branches and checks as text for any chat. Nothing is sent.</span>'
-    + '<textarea class="copybox" readonly hidden aria-label="Hand-off"></textarea></div>';
+  const handoff = () => '<div class="handoff"><button type="button" class="btn act" data-act="copy-handoff" aria-describedby="handoff-why" title="Your answers, the evidence, branches and checks as text for any chat. Nothing is sent.">' + copyFace('Copy as text', 'copy', 'act-t') + '</button><span id="handoff-why" class="vh">Your answers, the evidence, branches and checks as text for any chat. Nothing is sent.</span>'
+    + '<textarea class="copybox" readonly hidden aria-label="The round as text"></textarea></div>';
   const renderItems = () => {
     unwatchSeen(views.review);
-    // Who can read the answers is said before anything is written (T8).
-    views.review.innerHTML = DATA.cards.length ? '<p class="audience">' + ic('user') + '<span>People who can open this page can read your saved answers.</span></p>' + DATA.cards.map(card).join('') + CLEAR_HTML
+    views.review.innerHTML = DATA.cards.length ? DATA.cards.map(card).join('') + CLEAR_HTML
       : '<div class="empty"><h2>Nothing to decide yet</h2><p>When ' + esc(AGENT) + ' adds decisions, open this page again to see them.</p></div>';     // the top line says there are none (E2)
     views.review.insertAdjacentHTML('beforeend', DATA.cards.length ? handoff() : '');
     $$('#view-review .new').forEach(m => { m.hidden = true; });       // shown once the saved answers say the card has none
@@ -1907,7 +1921,7 @@
     const cl = obj(v.cleared);
     const s = { ...blank(), picks: list(v.picks), verdict: v.verdict === 'none' || v.verdict === 'later' ? v.verdict : '', notes: strs(v.notes), note: str(v.note), versions: strs(v.versions), versioned: v.versioned === true,
       useNote: v.useNote === true, useNoteFor: typeof v.useNoteFor === 'string' ? v.useNoteFor : null, seen: readSnap(v.seen), kept: v.kept === true, conflict: Object.keys(conflict).length ? conflict : null,
-      cleared: Array.isArray(cl.picks) ? { picks: list(cl.picks) } : null, rev: Number.isInteger(v.rev) && v.rev > 0 ? v.rev : 0, updatedAt: num(v.updatedAt) || 0, writes: counts(v.writes),
+      cleared: Array.isArray(cl.picks) ? { picks: list(cl.picks), ...(cl.useNote === true ? { useNote: true, useNoteFor: typeof cl.useNoteFor === 'string' ? cl.useNoteFor : null } : {}) } : null, rev: Number.isInteger(v.rev) && v.rev > 0 ? v.rev : 0, updatedAt: num(v.updatedAt) || 0, writes: counts(v.writes),
       resolves: Array.isArray(v.resolves) && v.resolves.length && v.resolves.every(x => typeof x === 'string') ? [...v.resolves] : null };
     if (v.v === 2 || v.v === 3) {
       const ls = obj(v.legacySent);
@@ -2041,6 +2055,7 @@
   // its edge's colour alone. When no note's words are what didn't save (a pick, a verdict or Use my note), the card says
   // it once, on a line of its own under its notes, with the same glyph and colour, and describes no note.
   const setState = (key, text, bad) => {
+    if (text === 'Saved' && noReason(itemsById.get(key), get(key))) text = NO_REASON;
     if (net === 'off') { text = ''; bad = false; }      // no internet: the bar says it once, for every card
     const was = has(base, key) ? base[key] : blank(), s = get(key), words = (st, o) => (o ? own(st.notes || {}, o) || '' : st.note || '');
     const boxes = $$('.note[data-item="' + CSS.escape(key) + '"]'), offs = boxes.map(box => !!bad && words(s, box.dataset.opt) !== words(was, box.dataset.opt));
@@ -2156,7 +2171,7 @@
   // reading the card first, so a tab that closes can never write an old copy over a newer save from elsewhere (A6). The
   // changes not yet confirmed are kept on this device and each is saved the usual way; whatever the page has no time to
   // save is joined in and saved on its next visit here.
-  const STASH = 'supersteward.pending.' + hash(document.title) + '.' + ROUND.id;
+  const STASH = 'supersteward.pending.' + hash(TITLE) + '.' + ROUND.id;
   // Each change kept is held to the shape stash() writes: for one card, by one visit, an answer of this round for that
   // card (a card no longer on the page is passed over, as before), what it was joined from, and the saves it came after.
   // One that isn't is set aside on its own; the others are used.
@@ -2291,7 +2306,7 @@
     if (act === 'tidy-undo') return undoTidy(b.closest('.note'));
     if (act === 'unfold') return unfold(b.closest('.dec'));
     if (act === 'add-note') { const n = $('.dec-body > .note', b.closest('.dec')); n.dataset.open = ''; syncFold(key); const ta = $('textarea', n); grow(ta); ta.focus(); return; }
-    if (act === 'fold') { const el = b.closest('.dec'); keepPlace(() => setFold(el, true)); return $('.fold button', el).focus(); }
+    if (act === 'fold') { const el = b.closest('.dec'); foldHere(el); return $('.fold button', el).focus({ preventScroll: true }); }
     if (act === 'why') return toast(b.title);
     if (act === 'verdict') return setVerdict(key, b.dataset.v);
     if (act === 'verdict-undo') return undoVerdict(key);
@@ -2309,6 +2324,11 @@
     if (act === 'bar-reload') return marksLeft().length ? askReload(true) : reloadNow();
     if (act === 'bar-stay') return askReload(false);
     if (act === 'bar-reload-yes') return reloadNow();
+    if (act === 'bar-anyway') { reasonAsk = false; if (toAgent.on()) sendNew(); renderBar(); return sendBtn.focus(); }
+    if (act === 'bar-reason') {
+      const k = outgoing().find(x => noReason(itemsById.get(x), get(x))); reasonAsk = false; renderBar(); if (!k) return;
+      goTo(k); return $('#item-' + CSS.escape(k) + ' > .dec-body > .note textarea')?.focus({ preventScroll: true });
+    }
     if (act === 'bar-retry') { for (const k of unsaved) { clearTimeout(retry[k]); retry[k] = 0; flush(k); } return; }
     // Show: every card whose change didn't save opens, and the reviewer goes to the first, in page order: to the note
     // that didn't save, when one didn't, else to the card's title.
@@ -2540,19 +2560,20 @@
   };
   // None of these, or Decide later: either one stands in for the picks. Pressing it again, or Undo, takes it back, and
   // the picks it cleared come back with it (kept with the answer, so Undo works after a reload too).
+  const putBack = s => { const was = s.cleared || {}; s.verdict = ''; s.picks = [...(was.picks || [])]; s.useNote = was.useNote === true; s.useNoteFor = s.useNote ? was.useNoteFor ?? null : null; s.cleared = null; };
   const setVerdict = (key, v) => {
     const c = itemsById.get(key), s = get(key); if (!c || !pickable(c) || !canEdit(key) || !VERDICT[v] || (c.approval && v === 'none')) return;
-    if (s.verdict === v) { s.verdict = ''; s.picks = s.cleared ? [...s.cleared.picks] : []; s.cleared = null; }
-    else { if (!s.verdict) s.cleared = { picks: [...s.picks] }; s.verdict = v; s.picks = []; s.useNote = false; s.useNoteFor = null; }
+    if (s.verdict === v) putBack(s);
+    else { if (!s.verdict) s.cleared = { picks: [...s.picks], ...(s.useNote ? { useNote: true, useNoteFor: s.useNoteFor ?? null } : {}) }; s.verdict = v; s.picks = []; s.useNote = false; s.useNoteFor = null; }
     touch(key); showAnswer(key); save(key);
-    if (s.verdict) toast(v === 'none' ? 'Marked “None of these”.' : 'Left for later.', () => undoVerdict(key, v));     // the card says when it goes
+    if (s.verdict) say(v === 'none' ? 'None of these.' : 'Left for later.');     // the card says when it goes, with Undo: no message over the page
   };
   // Undo takes it back only while it still stands: a pick made since is the reviewer's newer answer, and stays. A card
   // that folded meanwhile opens again, showing what Undo gave back; focus goes back to the button it undid.
-  const undoVerdict = (key, v) => {
-    const s = get(key); if (!s.verdict || (v && s.verdict !== v) || !canEdit(key)) return;
+  const undoVerdict = key => {
+    const s = get(key); if (!s.verdict || !canEdit(key)) return;
     const was = s.verdict;
-    s.verdict = ''; s.picks = s.cleared ? [...s.cleared.picks] : []; s.cleared = null;
+    putBack(s);
     const el = document.getElementById('item-' + key); if (el && el.hasAttribute('data-folded')) keepPlace(() => setFold(el, false));
     touch(key); showAnswer(key); save(key);
     $('[data-act="verdict"][data-v="' + was + '"]', el || document.body)?.focus({ preventScroll: true });
@@ -2611,7 +2632,7 @@
       const s = get(k); s.picks = []; s.verdict = ''; s.note = ''; s.notes = dict(); s.versions = dict(); s.useNote = false; s.useNoteFor = null; s.cleared = null;
       touch(k); showCard(k); save(k);
     }
-    toast('Cleared ' + plural(keys.length, 'answer') + '.' + (keys.length < named.length ? ' ' + (named.length - keys.length === 1 ? 'One was sent or changed meanwhile and stays as it is.' : named.length - keys.length + ' were sent or changed meanwhile and stay as they are.') : ''), () => undoClear(was));
+    toast('Cleared ' + plural(keys.length, 'answer') + '.' + (keys.length < named.length ? ' ' + (named.length - keys.length === 1 ? 'One was sent or changed meanwhile and stays as it is.' : named.length - keys.length + ' were sent or changed meanwhile and stay as they are.') : ''), () => undoClear(was), 'Undo', true);
   };
   const undoClear = was => {
     let n = 0;
@@ -2649,9 +2670,10 @@
 
   // ---------- a wording edited in place ----------
   // Edit turns a wording into a field over its own words, which stay under it unseen, so it is as large as they are and
-  // grows as they do. What is typed is the answer at once, as a note is (picked, and saved as they go): Done only closes
-  // the field. An empty version is none, and neither is one the same as the original: what stood before the change stands
-  // again, so nothing is left picked that they didn't write. One too long is none either, and the last that fitted stays.
+  // grows as they do. What is typed is kept as they go, as a note is, and is part of the answer only while that wording is
+  // picked: editing picks nothing (the owner, round 19), so the tile says it isn't picked yet and Done goes to Pick. Done
+  // closes the field; Escape gives back the words from before it opened. An empty version is none, and neither is one the
+  // same as the original: what stood before the change stands again. One too long is none either, and the last that fitted stays.
   // had: the answer before the first change here; made: the answer that change left. had comes back only while made still
   // stands and hasn't gone (canGive): an answer given another way since, or sent, is what stood before the next change.
   const editors = new Map();
@@ -2685,11 +2707,12 @@
   // words still too long to be saved: they are nowhere else.
   const syncWords = (t, c, s, o) => {
     const mine = versionOn(c, s, o), ed = editors.get(t), can = canEdit(c.key), pb = $('[data-act="pick"]', t), back = $('[data-act="edit-back"]', t), ta = $('.txt textarea', t);
-    $('.yours', t).hidden = !mine; $('[data-act="edit"]', t).disabled = !can;
+    const tag = $('.yours', t), on = s.picks.includes(o.id); tag.hidden = !mine; tag.toggleAttribute('data-on', on); { const w = on ? 'Your version' : 'Your version, not picked'; if (tag.textContent !== w) tag.textContent = w; }
+    $('[data-act="edit"]', t).disabled = !can;
     if (ed) {
       const want = mine || wording(o.text);
       if (want !== ed.want) {
-        const now = wording(ta.value), why = now && refusal(now); ed.want = want; ed.had = null;
+        const now = wording(ta.value), why = now && refusal(now); ed.want = want; ed.from = mine; ed.had = null;
         if (!why) { ta.value = want; mirror(t, want); }
         showRefusal(t, why);
       }
@@ -2703,7 +2726,7 @@
     const { key, c, s, o } = wordsOn(t); if (editors.has(t) || !canEdit(key) || !editable(c, o)) return;
     const v = versionOn(c, s, o) || wording(o.text), ta = document.createElement('textarea');
     ta.value = v; ta.setAttribute('aria-label', 'Your version of ' + optName(c, o) + ', in “' + c.title + '”'); ta.setAttribute('aria-describedby', 'em-' + key + '.' + o.id);
-    editors.set(t, { want: v, had: null, made: '', told: false });
+    editors.set(t, { want: v, from: versionOn(c, s, o), had: null, made: '' });
     t.setAttribute('data-edit', ''); mirror(t, v); $('.txt', t).append(ta);
     $('.tile-foot > .row', t).hidden = true; const row = $('.ed-row', t); row.hidden = false; row.append($('.ed-back', t));
     showAnswer(key);
@@ -2721,11 +2744,7 @@
     mirror(t, ev.target.value); if (!canEdit(key)) return;
     if (!why && v !== orig) {
       if (!canGive(ed, key, o.id)) ed.had = answerNow(s, o.id);
-      setWords(s, o.id, v);
-      if (!s.picks.includes(o.id)) s.picks = c.mode === 'one' ? [o.id] : [...validPicks(c, s), o.id];
-      s.verdict = ''; s.useNote = false; s.useNoteFor = null; s.cleared = null;
-      touch(key); ed.made = standing(s, o.id);
-      if (!ed.told) { ed.told = true; say('Your version of “' + optName(c, o) + '” is picked.'); }
+      setWords(s, o.id, v); touch(key, s.picks.includes(o.id)); ed.made = standing(s, o.id);
     } else if (!v || !why) {
       const had = canGive(ed, key, o.id) ? ed.had : null; ed.had = null;
       if (v) dropWords(key, o.id, had); else if (had) giveBack(key, o.id, had);
@@ -2736,15 +2755,23 @@
   });
   document.addEventListener('keydown', ev => {
     const t = ev.key === 'Escape' && !ev.isComposing && ev.target.closest?.('.tile[data-edit]'); if (!t || !(ev.target.closest('.txt') || ev.target.closest('.ed-row'))) return;
-    ev.preventDefault(); ev.stopPropagation(); doneEdit(t);
+    ev.preventDefault(); ev.stopPropagation(); leaveEdit(t);
   });
+  // Escape: the words from before the field opened, kept or not; what was typed can be brought back.
+  const leaveEdit = t => {
+    const { key, c, s, o } = wordsOn(t), ed = editors.get(t), ta = $('.txt textarea', t); if (!ed) return;
+    const typed = wording(ta.value), before = ed.from, changed = canEdit(key) && typed !== (before || wording(o.text));
+    if (changed && (own(s.versions, o.id) || '') !== before) { setWords(s, o.id, before); touch(key, s.picks.includes(o.id)); save(key); }
+    closeEdit(t); $('[data-act="edit"]', t).focus({ preventScroll: true });
+    if (changed && typed && !refusal(typed)) toast('Your change to “' + optName(c, o) + '” is undone.', () => { if (!canEdit(key)) return; const n = get(key); setWords(n, o.id, typed); touch(key, n.picks.includes(o.id)); showCard(key); save(key); $('[data-act="edit"]', t.isConnected ? t : document.body)?.focus({ preventScroll: true }); say('Your version is back.'); }, 'Bring it back', true);
+  };
   const doneEdit = t => {
     const { key, c, s, o } = wordsOn(t), ed = editors.get(t), ta = $('.txt textarea', t); if (!ed) return;
     const why = canEdit(key) ? refusal(wording(ta.value)) : ''; if (why) { say(showRefusal(t, why)); ta.focus(); return; }
     closeEdit(t);
-    const picked = ed.told && !!versionOn(c, get(key), o) && get(key).picks.includes(o.id);
-    $('[data-act="' + (picked ? 'pick' : 'edit') + '"]', t).focus({ preventScroll: true });
-    if (picked && c.mode === 'one') foldAfterPick(key, o.id);
+    const now = versionOn(c, get(key), o), picked = get(key).picks.includes(o.id);
+    $('[data-act="' + (now && now !== ed.from ? 'pick' : 'edit') + '"]', t).focus({ preventScroll: true });
+    if (now && now !== ed.from) say('Your version of “' + optName(c, o) + '” is kept' + (picked ? ', and is your pick.' : '. Pick it to make it your answer.'));
   };
   // Back to the original (dropWords), with Undo, which brings back the version and, while its field is open, what was in it.
   const backToOriginal = t => {
@@ -2762,7 +2789,7 @@
       }
       if (!had.words) return;        // what was refused went with its field
       giveBack(key, o.id, had); showCard(key); save(key); say('Your version is back.');
-    });
+    }, 'Undo', true);
   };
 
   // ---------- answered cards fold to one row ----------
@@ -2782,14 +2809,14 @@
     return [what, words, more].filter(Boolean).join(' · ');
   };
   // Where an answer stands, on its folded row and (for screen readers) by its title: Saving… (changed here, not
-  // confirmed by the db yet), Draft (saved, not sent), Sent 08:14 (posted to Comments: the time its part posted),
+  // confirmed by the db yet), Not sent yet (saved), No reason yet (Needs changes with nothing written), Sent 08:14 (posted to Comments: the time its part posted),
   // Accepted in chat (Claude took it from chat, as the reviewer said), Claude replied (settled: Claude replied to or
   // resolved the very send that holds this exact answer: from Claude's record, never from silence, never by time, and never for Decide
   // later, which Claude doesn't act on). An answer changed since it was sent is a draft again until the next send. Two
   // answers saved at once, a card Claude changed, or a change that didn't save say so first.
   // A settled answer says who replied in plain words (the owner accepted "Claude replied" over "Settled" for 0.7).
   const CHANGED = 'Changed since you answered', CONFLICT = 'Two answers saved', REPLIED = AGENT + ' replied';
-  const ON_DEVICE = 'On this device';
+  const ON_DEVICE = 'On this device', UNSENT = 'Not sent yet', NO_REASON = 'No reason yet';
   const statusOf = (c, s) => {
     const here = net === 'off' && onDevice;      // no internet: it waits on this device, as the bar says
     if (unsaved.has(c.key)) return here ? ON_DEVICE : 'Not saved';
@@ -2799,7 +2826,7 @@
     const h = readyOf(c.key) ? null : headOf(c.id);
     if (h) return kind !== 'later' && settledOf(c, s, h) ? REPLIED : h.source === 'chat' ? 'Accepted in chat' : 'Sent to ' + sentTo(h) + ' ' + sentWhen(h.at);
     if (pending(c.key)) return here ? ON_DEVICE : 'Saving…';
-    return kind === 'note' ? '' : 'Draft';
+    return kind === 'note' ? '' : noReason(c, s) ? NO_REASON : UNSENT;
   };
   // An answer is a decision, apart from whether what it sets going ran. A card that says what Claude does once it is
   // answered (action), answered so that it goes (a pick, or a note given as the answer; Approve on a verdict card) and
@@ -2889,6 +2916,7 @@
         glides.delete(el); el.removeAttribute('data-glide'); fold.style.top = ''; body.inert = false; body.hidden = el.hasAttribute('data-folded');
         anims.forEach(a => a.cancel()); anchorOff(el, false);
       } };
+      g.at = () => anims[0].effect.getComputedTiming().progress ?? 1;      // how far along it is, on its own curve
       glides.set(el, g);
       anims[0].finished.then(g.stop, g.stop);      // ended, or cancelled from outside: either way it settles
     }
@@ -2911,6 +2939,23 @@
     fn();
     if (anchor) { const d = anchor.getBoundingClientRect().top - top0; if (Math.abs(d) > 0.5) scrollBy(0, d); }
   };
+  // A card folded from inside it can be taller than the screen, its top long gone: its row lands just under the tabs, so
+  // the next question's title is in sight. The page scrolls in step with the glide, on the same curve, and at once where
+  // nothing glides; the reviewer's own wheel, touch, press or key ends it there.
+  const foldHere = el => {
+    keepPlace(() => setFold(el, true));
+    const by = el.getBoundingClientRect().top - topEdge() - 8, g = glides.get(el), y0 = scrollY; if (by >= 0) return;
+    if (!g) return scrollBy({ top: by, behavior: 'instant' });
+    const USER = ['wheel', 'touchstart', 'keydown', 'pointerdown']; let over = false;
+    const end = () => { over = true; USER.forEach(t => removeEventListener(t, end, true)); };
+    USER.forEach(t => addEventListener(t, end, { capture: true, passive: true }));
+    const step = () => {
+      if (over) return;
+      const p = glides.get(el) === g ? g.at() : 1; scrollTo({ top: y0 + by * p, behavior: 'instant' });
+      if (p < 1) requestAnimationFrame(step); else end();
+    };
+    requestAnimationFrame(step);
+  };
   const unfold = el => {
     if (!el) return;
     setFold(el, false); enter(el.dataset.item);
@@ -2931,7 +2976,7 @@
       // the card (None of these, the note, the microphone, Improve) keeps the card open under it.
       const pk = a && a.closest ? a.closest('[data-act="pick"], [data-act="choose"]') : null, onPick = !!pk && el.contains(pk) && (pk.dataset.choice || (pk.closest('.tile') || { dataset: {} }).dataset.opt) === opt;
       if ((a && a !== document.body && el.contains(a) && !onPick) || (busy && !!micTa && el.contains(micTa)) || [...runs.keys()].some(b => el.contains(b)) || $$('.tidy', el).some(p => !p.hidden) || !!$('.tile[data-edit]', el)) return;
-      keepPlace(() => setFold(el, true));
+      foldHere(el);
       if (onPick || !a || a === document.body) $('.fold button', el).focus({ preventScroll: true });
     }, reduce.matches ? 0 : 600);
   };
@@ -3205,7 +3250,7 @@
   // One send is one record in the db, written once before anything posts, and one comment (4 KiB at most), or a few in
   // one thread when long (record contract v3, §4). Before each part posts, the tab writes that it is trying it; after
   // Comments takes it, that it went: each a record of its own, so nothing anyone wrote is ever written over, and what
-  // went only ever grows. What the page knows is kept apart (E20): changed here (Saving…), saved to the db (Draft),
+  // went only ever grows. What the page knows is kept apart (E20): changed here (Saving…), saved to the db (Not sent yet),
   // posted to Comments (Sent, from the records), and Claude replied (Settled, from Claude's record). Nothing kept on the
   // device is taken as proof that something was saved; a part this device saw Comments take is written from it.
   const bar = $('#sendbar'), barText = $('#sendbar p'), barMsg = $('#barmsg'), barSay = $('#barsay'), barActs = $('#baracts'), sendBtn = $('#send'), sendKeys = $('#send kbd'), sendLabel = $('#send span'), sendWhy = $('#sendwhy'), whatBtn = $('#what'), whatLabel = $('#what > span'), whatBox = $('#whatgoes');
@@ -3221,7 +3266,7 @@
   const rnd = () => { try { return Array.from(crypto.getRandomValues(new Uint32Array(2)), n => n.toString(36).padStart(7, '0')).join('').slice(0, 10); } catch (e) { return (Math.random().toString(36).slice(2) + '0000000000').slice(0, 10); } };
   const newSub = () => 's' + rnd();
   const newVisit = () => 'v' + rnd();  // each attempt's own name: its attempts and confirmations carry it (never another's)
-  let nextSub = newSub();            // the id the next send carries: What goes counts its parts with it
+  let nextSub = newSub();            // the id the next send carries: What will be sent counts its parts with it
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const KINDS = ['answer', 'note', 'later', 'withdrawn'], PRE = ROUND.id + '--send.';
   const isObj = o => !!o && typeof o === 'object' && !Array.isArray(o);
@@ -3493,7 +3538,7 @@
   const stateOf = s => ({ picks: [...s.picks], verdict: s.verdict || '', note: s.note, notes: Object.fromEntries(Object.entries(s.notes || {}).filter(([, t]) => typeof t === 'string' && t.trim())), useNote: noteOk(s), kept: !!s.kept, ...withVersions(s) });
   // Marks the reviewer drew on a card's stills in the viewer (Mark up): theirs alone. They stay on this page only while it
   // is open, never saved (not in the db, not on the device) and never copied (the hand-off leaves them out); they go
-  // only with the card's answer, never a withdrawal, when the reviewer sends (`withMarks`: What goes, and the send), and
+  // only with the card's answer, never a withdrawal, when the reviewer sends (`withMarks`: What will be sent, and the send), and
   // leave the picture only once the part that holds them is confirmed (settleMarks): a send that never went, or that the
   // reviewer chose not to send, leaves them for the next. card key -> Map(option id -> [mark, …]); a mark, its points
   // [x, y, x, y, …] in whole thousandths of the picture's width and height, so it means the same at any size or zoom.
@@ -3515,7 +3560,7 @@
   const marksOn = (key, opt) => (drawn.get(key) && drawn.get(key).get(opt)) || [];
   // Leaving the page loses the marks not sent yet, so the browser asks first (leaving inside the page never does), and the
   // page's own Reload says in the bar what it would lose (lostLine). A frame may not let the browser ask, and a phone may
-  // not: so the page also says how long marks are kept (keptLine), in Mark up once there is one, and in What goes.
+  // not: so the page also says how long marks are kept (keptLine), in Mark up once there is one, and in What will be sent.
   // Where Claude has moved on, Send is held (that is when Reload is offered), so nothing says then that they can be sent.
   const movedOn = () => (newerRound ? AGENT + ' has started a newer round' : roundChanged ? AGENT + ' changed this round' : '');
   const keptLine = () => 'Your marks are kept only until you reload' + (movedOn() ? '.' : ' or send.');
@@ -3531,7 +3576,7 @@
   };
   const askReload = on => { reloadAsk = on; renderBar(); $('[data-act="' + (on ? 'bar-stay' : 'bar-reload') + '"]', barActs)?.focus(); };      // the safe choice first
   const reloadNow = () => { removeEventListener('beforeunload', askLeave); location.reload(); };
-  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && reloadAsk && bar.contains(document.activeElement)) askReload(false); });
+  document.addEventListener('keydown', ev => { if (ev.key !== 'Escape' || !bar.contains(document.activeElement)) return; if (reloadAsk) askReload(false); else if (reasonAsk) { reasonAsk = false; renderBar(); sendBtn.focus(); } });
   const markupOf = key => {
     const c = itemsById.get(key), m = drawn.get(key); if (!c || !m) return null;
     const out = {}; for (const o of c.options) { const xs = m.get(o.id); if (o.type === 'image' && xs && xs.length) out[o.id] = xs.map(x => [...x]); }
@@ -3684,8 +3729,8 @@
   // ---------- the bar ----------
   const WHY_OFF = { no_session: AGENT + ' isn’t connected. Ask ' + AGENT + ' in chat to use your saved answers.', writers_only: 'Only editors of this page can send answers to ' + AGENT + '.', off: HOST && HOST.id === 'claude' ? 'Comments aren’t available here.' : 'Sending isn’t available here.',
     no_lease: 'This page can’t make sure answers are sent only once here, so it doesn’t send. Ask ' + AGENT + ' in chat to use your saved answers.' };
-  let sayTimer = 0, actsHtml = '', barPrimary = 'send', barShown = '';
-  const ACT_LOOK = { 'bar-there': [2, 'check'], 'bar-retry': [2, 'repeat'], 'bar-load': [2, 'repeat'], 'bar-reload': [2, 'repeat'], 'bar-stay': [2, 'pen'], 'bar-reload-yes': [2, 'repeat'], 'bar-show': [3, 'scan'] };
+  let sayTimer = 0, actsHtml = '', barPrimary = 'send', barShown = '', nothingYet = false, reasonAsk = false;     // Send pressed with nothing to send; or with a Needs changes that has no reason
+  const ACT_LOOK = { 'bar-there': [2, 'check'], 'bar-retry': [2, 'repeat'], 'bar-load': [2, 'repeat'], 'bar-reload': [2, 'repeat'], 'bar-stay': [2, 'pen'], 'bar-reload-yes': [2, 'repeat'], 'bar-show': [3, 'scan'], 'bar-reason': [2, 'pen'], 'bar-anyway': [2, 'send'] };
   // A Send blocked because this page can't send here says so in the bar's own words, beside it, before any tap,
   // also while the bar says something else first: that headline, then the reason's (two sentences at most, D2;
   // the whole reason is read with Send).
@@ -3712,11 +3757,17 @@
   const renderBar = () => {
     settleMarks();     // marks whose part is confirmed leave the picture, whichever tab confirmed it
     if (sendErrorFor) { const f = fam.get(sendErrorFor); if (!f || !f.rec || f.drop || firstLeft(f) < 0) { sendError = ''; sendErrorFor = ''; } }
-    const keys = outgoing(), n = keys.length, ready_ = readyText(tally(keys)), rec = recovering(), avail = canSend === 'available' && leases;
+    const keys = outgoing(), n = keys.length, bare = keys.filter(k => noReason(itemsById.get(k), get(k))), rec = recovering(), avail = canSend === 'available' && leases;
     const held = DATA.cards.map(c => heldOf(c.key)).filter(Boolean), nConf = held.filter(x => x === 'conflict').length, nChg = held.length - nConf;
     const why = nConf && nChg ? held.length + ' cards wait for you to choose or check them.' : [nConf ? (nConf === 1 ? 'One card has' : nConf + ' cards have') + ' two different answers: choose one before it goes.' : '',
       nChg ? (nChg === 1 ? 'One card' : nChg + ' cards') + ' changed since you answered: check ' + (nChg === 1 ? 'it before it goes.' : 'them before they go.') : ''].filter(Boolean).join(' ');
     const off = avail ? '' : canSend === 'available' ? WHY_OFF.no_lease : WHY_OFF[canSend] || WHY_OFF.off;
+    // A Needs changes with nothing said about what is counted apart: it can go, but it isn't ready.
+    const said = n > bare.length, ready_ = [said ? readyText(tally(keys.filter(k => !bare.includes(k)))) : '',
+      bare.length ? (said ? (bare.length === 1 ? 'One has' : bare.length + ' have') : bare.length === 1 ? 'Needs changes has' : bare.length + ' answers have') + ' no reason yet.' : ''].filter(Boolean).join(' ');
+    if (n) nothingYet = false;
+    if (!bare.length || sending || rec) reasonAsk = false;
+    let next = null;                  // the question Send's button goes to, when there is nothing to send and something left
     let g = 'open', msg = '', can = false, show = true, acts = [], what = '', loud = true, label = SEND_TO, one = false, cut = 0, plain = false;
     if (viewOnly || !canWrite) show = false;           // the notice at the top says why; no second line here
     // Reload pressed with marks not sent: what it would lose, in place of its words. Keep them stands where Reload stood, so
@@ -3768,18 +3819,28 @@
       if (leases && (label === 'It’s there' || label === SEND_TO)) msg = rec.unsure || (why && label === SEND_TO) ? msg.replace(/\.$/, ', or ' + rest) : msg + ' You can ' + rest;
       if (!leases) { acts = []; msg = head ? head + ' This page can’t finish it safely: ask ' + AGENT + ' in chat to use your saved answers.' : WHY_OFF.no_lease; }
     }
-    else if (sendError) { g = 'waiting'; msg = alsoOff(sendError, n && off); can = avail && n > 0; what = n ? 'What goes' : ''; }
-    else if (stopped) { g = 'waiting'; msg = alsoOff(stopped.why, n && off); can = avail && n > 0; what = n ? 'What goes' : ''; }
-    else if (unsaved.size) { g = 'waiting'; msg = alsoOff(unsaved.size === 1 ? 'One change hasn’t saved.' : unsaved.size + ' changes haven’t saved.', n && off); can = avail && n > 0; what = n ? 'What goes' : ''; }
-    else if (n) { g = 'draft'; msg = avail ? [ready_, why].filter(Boolean).join(' ') : off; can = avail; what = 'What goes'; loud = false; plain = avail && !why; }
+    else if (sendError) { g = 'waiting'; msg = alsoOff(sendError, n && off); can = avail && n > 0; what = n ? 'What will be sent' : ''; }
+    else if (stopped) { g = 'waiting'; msg = alsoOff(stopped.why, n && off); can = avail && n > 0; what = n ? 'What will be sent' : ''; }
+    else if (unsaved.size) { g = 'waiting'; msg = alsoOff(unsaved.size === 1 ? 'One change hasn’t saved.' : unsaved.size + ' changes haven’t saved.', n && off); can = avail && n > 0; what = n ? 'What will be sent' : ''; }
+    // Asked once, before a send that would only say Needs changes: the way to write why first, and the way to send it all the same.
+    else if (reasonAsk && avail) { g = 'waiting'; msg = (bare.length === 1 ? 'Needs changes has' : bare.length + ' answers have') + ' no reason yet. ' + AGENT + ' won’t know what to change.'; what = 'What will be sent'; acts.push(['bar-reason', 'Add a reason'], ['bar-anyway', 'Send anyway']); }
+    else if (n) { g = 'draft'; msg = avail ? [ready_, why].filter(Boolean).join(' ') : off; can = avail; what = 'What will be sent'; loud = false; plain = avail && !why; }
     else if (why) { g = 'waiting'; msg = why; loud = false; }
     else {
-      const lp = lastPosted();
+      const lp = lastPosted(), xs = leftFor(), left = xs.length, tail = left ? left + ' left.' : 'Nothing else needs you.';
       plain = !lp || lp.t <= backAt;      // a send confirmed since the return is the newer news
-      // One sentence holding a date, which may have full stops of its own ("17. Dez."): never split (one).
-      if (lp) { const rep = repliedTo(lp.f); g = rep ? 'settled' : 'sent'; one = true; msg = rep ? sentTo(lp.f.rec) + ' replied to your ' + sentWhen(lp.t) + ' send.' : 'Sent to ' + sentTo(lp.f.rec) + ' ' + sentWhen(lp.t) + '.'; }
-      else if (DATA.cards.some(c => headsOf(c.id).length)) { msg = 'Nothing new to send.'; loud = false; }
-      else { msg = 'No answers yet.'; loud = false; }
+      next = lp || DATA.cards.some(c => headsOf(c.id).length) ? nextFor() : null;
+      if (lp) {
+        // How many went and how many are left, by the header's own count; once Claude replied, that, and what is left.
+        const rep = repliedTo(lp.f), in_ = DATA.cards.filter(c => c.mode !== 'none' && answered(c) && isSent(get(c.key), headOf(c.id))), word = in_.some(c => headOf(c.id).source === 'chat') ? 'answered' : 'sent', k = in_.length;
+        g = rep ? 'settled' : 'sent';
+        // The time in it may have full stops of its own ("17. Dez."), so where the first sentence ends is told (cut).
+        const first = rep ? sentTo(lp.f.rec) + ' replied to your ' + sentWhen(lp.t) + ' send.' : left && k ? k + ' ' + word + ', ' + tail : (k > 1 ? 'All ' + k + ' ' + word : 'Sent') + '.';
+        msg = left && k && !rep ? first : first + ' ' + tail; cut = msg.length > first.length ? first.length : 0; label = next ? label : 'Sent';
+      }
+      else if (next || DATA.cards.some(c => headsOf(c.id).length)) { msg = 'Nothing new to send.' + (left ? ' ' + tail : ''); loud = false; }
+      else { msg = nothingYet ? 'Pick something first.' : 'No answers yet.'; loud = nothingYet; }
+      if (next) label = 'Next question';
     }
     if (lagging && show) { const first = one ? msg : (msg.match(rec && rec.unsure ? /[^.!?…]+[.!?…]$/ : /^.*?[.!?…](?=\s|$)/) || [msg])[0].trim(); msg = first + ' This page couldn’t record the send yet: keep it open.'; cut = first.length; }      // one thing more, never a pile (D2)
     // Show and Retry stay whatever else the bar says, while a change hasn't saved (P2).
@@ -3808,14 +3869,17 @@
     if (bar.hasAttribute('data-long') !== msg.length > 60) bar.toggleAttribute('data-long', msg.length > 60);
     const offWhy = (clearing || offline()) && !sending ? msg : off;
     if (sendWhy.textContent !== offWhy) sendWhy.textContent = offWhy;      // why Send can't send, read with Send (E16)
-    sendBtn.hidden = !show || acts.some(([a]) => a === 'bar-stay'); sendBtn.removeAttribute('disabled');
-    sendBtn.setAttribute('aria-disabled', String(!can || !!sending || clearing));
+    sendBtn.hidden = !show || acts.some(([a]) => a === 'bar-stay' || a === 'bar-reason'); sendBtn.removeAttribute('disabled');
+    if (offline() || net === 'back' && !next) next = null;
+    sendBtn.setAttribute('aria-disabled', String(!next && (!can || !!sending || clearing)));
+    const face = next ? 'next' : label === 'Sent' ? 'check' : 'send'; sendBtn.toggleAttribute('data-next', !!next);
+    { const u = $('svg use', sendBtn); if (u && u.getAttribute('href') !== '#i-' + face) u.setAttribute('href', '#i-' + face); }
     // Sending, Send says busy and keeps the width it had when it was pressed, so the bar doesn’t jump.
     if (sending && show && !sendBtn.style.minWidth) sendBtn.style.minWidth = Math.ceil(sendBtn.getBoundingClientRect().width) + 'px';
     else if (!sending && sendBtn.style.minWidth) sendBtn.style.minWidth = '';
     if (sending) sendBtn.setAttribute('aria-busy', 'true'); else sendBtn.removeAttribute('aria-busy');
     if (sendLabel.textContent !== label) sendLabel.textContent = label;
-    barPrimary = label === 'It’s there' ? 'there' : label === 'Send as it is now' ? 'redo' : label === 'Post it' ? 'post' : 'send';
+    barPrimary = label === 'It’s there' ? 'there' : label === 'Send as it is now' ? 'redo' : label === 'Post it' ? 'post' : next ? 'next' : 'send';
     // The shortcut is only for a new send: while one is unfinished, Send acts on it, and only a deliberate press does;
     // while one goes, there is nothing for it to do.
     const kOn = barPrimary === 'send' && !rec && !sending;
@@ -3867,11 +3931,11 @@
   if (barWatch) barWatch.observe(bar);
   // Skip to Send puts focus on Send; the address stays the page's own.
   $('.skip')?.addEventListener('click', ev => { ev.preventDefault(); if (!bar.hidden && !sendBtn.hidden) sendBtn.focus(); });
-  // A message shown while What goes is open sits above its list (--what-h), never over it.
+  // A message shown while What will be sent is open sits above its list (--what-h), never over it.
   const whatHeight = () => { const h = whatBox.hidden || bar.hidden ? 0 : Math.ceil(whatBox.getBoundingClientRect().height) + 8; toastEl.style.setProperty('--what-h', h + 'px'); };
   const whatWatch = typeof ResizeObserver === 'function' ? new ResizeObserver(whatHeight) : null;
   if (whatWatch) whatWatch.observe(whatBox);
-  // What goes (S10), and What's left of a send cut short: a read-back. Each answer in one plain sentence the reviewer can
+  // What will be sent (S10), and What's left of a send cut short: a read-back. Each answer in one plain sentence the reviewer can
   // check at a glance: what they said, their notes in their own words and whole, and marks on a picture counted. The
   // comment's own lines (linesOf) are written for Claude; both are made from the same entry, so neither says more than
   // the other. Redrawn while open, as answers change.
@@ -3885,18 +3949,20 @@
       if (noteText(t)) more.push('a note on ' + esc(clean(optLabel(o))) + ' ' + quoted(t));
       if (m) more.push(plural(m, 'mark') + ' on ' + esc(clean(optLabel(o))));
     }
-    const head = kind === 'withdrawn' ? 'You took your answer back' : st.verdict === 'none' ? b(VERDICT.none) : st.verdict === 'later' ? b(VERDICT.later) : st.picks.length ? andList(st.picks.map(id => b(labelIn(card, id)) + (has(vs, id) ? ', in your words ' + quoted(vs[id]) : '')))
+    const head = kind === 'withdrawn' ? 'You took your answer back' : st.verdict === 'none' ? b(VERDICT.none) : st.verdict === 'later' ? b(VERDICT.later) : st.picks.length ? andList(st.picks.map(id => b(labelIn(card, id)) + (has(vs, id) ? ', in your words ' + quoted(vs[id]) : wordsIn(card, id))))
       : asAnswer ? b('Your note is the answer') + ': ' + quoted(st.note) : pk ? 'Nothing picked' : '';
     const t = head ? head + (more.length ? ', with ' + andList(more) : '') : andList(more), line = t.charAt(0).toUpperCase() + t.slice(1);
     return (line || 'No answer') + (/[.!?…]”?$/.test(line.replace(/<[^>]*>/g, '')) ? '' : '.');
   };
+  // A wording is read back in its own words after its name, unless the name is those words.
+  const wordsIn = (card, id) => { const o = card.choices.length ? null : card.options.find(x => x.id === id), t = o && o.type === 'text' ? clean(o.text).trim() : ''; return t && t !== clean(optLabel(o)).trim() ? ': “' + esc(t) + '”' : ''; };
   const readBack = e => saidOf(e.card, e.state, e.kind, e.markup) + (e.state.kept ? ' You kept it after the card changed.' : '');
   const oldSaid = e => (!e.was ? '' : e.was.kind === 'withdrawn' ? 'You had taken your last answer back.' : (e.kind === 'withdrawn' ? 'You had sent: ' : 'Replaces what you sent: ') + saidOf(e.was.card && Array.isArray(e.was.card.options) ? { choices: [], ...e.was.card } : e.card, e.was.state, ''));
   // The decision and Change are one link, as wide as the list: one thing to tap, one stop for Tab, and heard with the answer.
   // What's left of a send already began says no Change: changing the card doesn't change what that send holds.
   const whatItems = (list, going) => '<ul>' + list.map(([cid, e, now]) => { const c = byId.get(cid), was = oldSaid(e), id = 'rb-' + esc(cid);
     return '<li><a href="#item-' + esc(c ? c.key : cid) + '" data-act="goto" data-key="' + esc(c ? c.key : '') + '" aria-describedby="' + id + (was ? ' ' + id + '.was' : '') + (now ? ' ' + id + '.now' : '') + '"><span class="rb-t">' + esc(e.card.title) + '</span>' + (going ? ' <span class="rb-go">Change</span>' : '') + '</a>'
-      + '<div class="rb-a" id="' + id + '">' + readBack(e) + '</div>' + (was ? '<div class="rb-s" id="' + id + '.was">' + was + '</div>' : '') + (now ? '<div class="rb-s now" id="' + id + '.now">' + now + '</div>' : '') + '</li>'; }).join('') + '</ul>';
+      + '<div class="rb-a" id="' + id + '">' + readBack(e) + (going && c && noReason(c, get(c.key)) ? ' ' + NO_REASON + '.' : '') + '</div>' + (was ? '<div class="rb-s" id="' + id + '.was">' + was + '</div>' : '') + (now ? '<div class="rb-s now" id="' + id + '.now">' + now + '</div>' : '') + '</li>'; }).join('') + '</ul>';
   // What doesn't go, on a line each at the end: cards held until the reviewer looks, and those not answered yet.
   const notGoing = (cs, word) => (cs.length ? '<div class="rb-open"><span>' + cs.length + ' ' + word + ':</span> ' + cs.map(c => '<a href="#item-' + esc(c.key) + '" data-act="goto" data-key="' + esc(c.key) + '">' + esc(c.title) + '</a>').join('<span class="rb-c">, </span>') + '</div>' : '');
   // As the header counts them (a note alone answers nothing), less those read back above or held.
@@ -3920,7 +3986,8 @@
       const list = outgoing().map(k => [itemsById.get(k).id, entryFor(k, '', true)]); if (!list.length) return closeWhat();
       const parts = messages(list, nextSub).length;
       html = whatItems(list, true) + (list.some(([, e]) => e.markup) ? '<p>' + keptLine() + '</p>' : '') + notGoing(DATA.cards.filter(c => heldOf(c.key)), 'held until you look') + notGoing(DATA.cards.filter(unanswered), 'not answered')
-        + (parts > 1 ? '<p>It goes in ' + parts + ' parts.</p>' : '');
+        + (parts > 1 ? '<p>It goes in ' + parts + ' parts.</p>' : '')
+        + '<p class="audience">' + ic('user') + '<span>People who can open this page can read your saved answers.</span></p>';     // who can read them, said where they are read back
     }
     if (html === whatHtml) return;
     // Drawn again in place: a link in it that had focus keeps it (E2).
@@ -3934,8 +4001,8 @@
   const openWhat = () => { whatBox.hidden = false; whatBtn.setAttribute('aria-expanded', 'true'); whatHtml = ''; renderWhat(); whatHeight(); };
   const closeWhat = () => { dropAsk = false; const had = whatBox.contains(document.activeElement); whatBox.hidden = true; whatBtn.setAttribute('aria-expanded', 'false'); whatHeight(); if (had) (whatBtn.hidden ? sendBtn : whatBtn).focus({ preventScroll: true }); };
   whatBtn.addEventListener('click', () => (whatBox.hidden ? openWhat() : closeWhat()));
-  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !whatBox.hidden) { if (dropAsk && whatBox.contains(document.activeElement)) return askDrop(false); closeWhat(); whatBtn.focus(); } });
-  // With What goes open, Tab goes from it into its list, then to the bar's actions, then Send, and back the same way
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !ev.defaultPrevented && !whatBox.hidden) { if (dropAsk && whatBox.contains(document.activeElement)) return askDrop(false); closeWhat(); whatBtn.focus(); } });
+  // With What will be sent open, Tab goes from it into its list, then to the bar's actions, then Send, and back the same way
   // (E2), whatever order they sit in.
   document.addEventListener('keydown', ev => {
     if (ev.key !== 'Tab' || whatBox.hidden || bar.hidden) return;
@@ -3968,7 +4035,7 @@
   // ---------- one send ----------
   // A part Comments took is noted on this device (its confirmation, as it will be written) until the db holds it: a
   // part that posted while its confirmation couldn't be saved is confirmed from here, never posted again (C2).
-  const RECEIPT = 'supersteward.sent.' + hash(document.title) + '.' + ROUND.id, recMem = dict();
+  const RECEIPT = 'supersteward.sent.' + hash(TITLE) + '.' + ROUND.id, recMem = dict();
   // Each note is a confirmation as it will be written: of this round, for one part of one send, by one visit, with its
   // time. One that isn't is set aside on its own (it is never written to the page as a confirmation); the others are used.
   const receiptOk = (id, d) => keptObj(d) && d.kind === 'ok' && d.v === 3 && d.round === ROUND.id && typeof d.send === 'string' && Number.isInteger(d.part) && d.part >= 0
@@ -4292,7 +4359,11 @@
     return did;
   };
   sendBtn.addEventListener('click', () => {
-    if (sending || clearing || sendBtn.getAttribute('aria-disabled') === 'true') return;
+    if (barPrimary === 'next') { const c = nextFor(); return c && goTo(c.key); }
+    if (sending || clearing) return;
+    // Nothing picked yet: it says what comes first, each time it is pressed.
+    if (sendBtn.getAttribute('aria-disabled') === 'true') { if (/^(No answers yet|Pick something first)\.$/.test(barShown)) { nothingYet = true; barShown = ''; renderBar(); } return; }
+    if (!recovering() && outgoing().some(k => noReason(itemsById.get(k), get(k)))) { reasonAsk = true; renderBar(); return $('[data-act="bar-reason"]', barActs)?.focus(); }
     const rec = recovering();
     if (rec && barPrimary === 'there') return settleSend('there');
     if (!toAgent.on()) return;
@@ -6324,6 +6395,24 @@
   // neither answered nor left for later: it needs the reviewer.
   const deferred = c => kindOf(c, get(c.key)) === 'later' && !heldOf(c.key);
   const answered = c => kindOf(c, get(c.key)) === 'answer' && !heldOf(c.key);
+  // What is left for the reviewer: every question without an answer, one left for later too (it waits for them), in the
+  // page's order. The header, the tab, the browser's own tab and the bar all give this one number. The next to go to is
+  // the first not looked at yet; those left for later come last.
+  const leftFor = () => DATA.cards.filter(c => c.mode !== 'none' && !answered(c));
+  const nextFor = () => { const xs = leftFor(); return xs.find(c => !deferred(c)) || xs[0] || null; };
+  // The header's Needs you, kept true: Claude's own words stand while nothing is answered, after how many answers it
+  // asks for; then the page says what is left, that only Send is, or that nothing is.
+  const drawNeeds = () => {
+    const li = $('.head .update [data-u="needs"]'); if (!li || !ready) return;
+    const asks = DATA.cards.filter(c => c.mode !== 'none'), xs = leftFor(), n = xs.length, later = xs.filter(deferred).length, words = $('.u-w', li), num_ = $('.u-n', li); if (!asks.length) return;
+    const fresh = n === asks.length && !later, going = outgoing().length > 0 || DATA.cards.some(c => pending(c.key));
+    const t = fresh ? plural(n, 'answer') + '.' : n ? plural(n, 'answer') + ' left' + (!later ? '' : later === n ? (n === 1 ? ', for later' : ', all for later') : ', ' + later + ' for later') + '.'
+      : going ? (canSend === 'available' && leases ? 'Your answers are ready to send.' : 'Your answers are saved.') : 'Nothing now.';
+    if (num_.textContent !== t) num_.textContent = t;
+    words.hidden = !fresh;
+    const calm = !n && !going, u = $('svg use', li), href = calm ? '#i-check' : '#g-needs';
+    if (u.getAttribute('href') !== href) $('svg', li).outerHTML = calm ? ic('check') : gl('waiting');
+  };
   // All sent: every answered card's answer that stands is a send from this page of the draft's exact revision; answers
   // Claude took from chat are accepted in chat, never sent.
   const sentWord = asks => {
@@ -6355,7 +6444,8 @@
     if (wk !== null) { const html = ic('gauge') + '<span><b' + figOf('week', wk) + '>' + Math.round(wk) + '%</b> of this week’s limit</span>'; out.push(wk >= 75 ? whyLi(wk >= 90 ? 'bad' : 'warn', html, (wk >= 90 ? 'Almost all' : 'Most') + ' of this week’s usage limit is used' + (resets ? '; it resets ' + new Date(resets).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '') + '.') : '<li>' + html + '</li>'); }
     $('#summary').innerHTML = out.join('');
     const tab = (id, v) => { const e = $('#' + id); e.textContent = v || ''; e.dataset.fig = id; e.dataset.v = v; };
-    tab('n-review', open);
+    tab('n-review', open + later); document.title = (open + later ? '(' + (open + later) + ') ' : '') + TITLE;
+    drawNeeds();
     tab('n-work', items.filter(x => x.status !== 'done' && x.status !== 'dropped').length);
     fillStrip();                                    // after the tabs' counts, which set the room it has
     safely(syncPeek);                               // an open task follows the answers too
@@ -6657,7 +6747,7 @@
     else {
       const e = entryFor(c.key, readyOf(c.key) || kind || 'withdrawn');
       if (!readyOf(c.key)) e.was = null;                  // the answer that stands is the one sent: it replaces nothing
-      L.push(statusOf(c, s) || (readyOf(c.key) ? 'Draft' : 'Sent'), ...linesOf(e));      // a note alone not sent yet; a withdrawal sent
+      L.push(statusOf(c, s) || (readyOf(c.key) ? UNSENT : 'Sent'), ...linesOf(e));      // a note alone not sent yet; a withdrawal sent
     }
     if (c.line) L.push('Asked: ' + clean(c.line).trim().replace(/\s*\n\s*/g, '\n    '));          // its lines kept, indented as a note's are
     const os = c.choices.length ? c.choices : c.options;

@@ -6814,16 +6814,20 @@ class RoundUpdate(Folder):
         for k in wide:
             self.assertTrue(any(f'"update" "{k}"' in w for w in p.warnings), (k, p.warnings))
         # Narrow letters fit more: a sentence of thin letters as long as those is no warning.
-        _, p = self.load(update=dict(fits, needs='Illicit little lilies fill it all in.'))
+        _, p = self.load(update=dict(fits, next='Illicit little lilies fill it all in.'))
         self.assertFalse(p.warnings, p.warnings)
+        # Needs you also holds the number of answers, so its own words have less room, and the warning says so.
+        _, p = self.load(update=dict(fits, needs='Illicit little lilies fill it all in.'))
+        self.assertTrue(any('"Needs you 2 answers." before it' in w for w in p.warnings), p.warnings)
 
     def test_u3_the_header_shows_the_update_in_the_subtitles_place(self):
         with open(os.path.join(self.dir, 'config.json'), 'w', encoding='utf-8') as f:
             json.dump({'title': 'Supersteward', 'subtitle': 'Decisions, work and cost.'}, f)
         head = self.page(subtitle='Which entrance?', update=self.UPDATE)
         self.assertNotIn('class="sub"', head, 'the update replaces the subtitle, the round\'s and the config\'s')
-        rows = re.findall(r'<li><svg class="[gi]"[^>]*aria-hidden="true"><use href="#[gi]-[a-z]+"/></svg><span class="u"><b>([^<]+)</b> ([^<]*)</span></li>', head[head.index('class="update"'):])
-        self.assertEqual(rows, [('Done', 'Built the list films &amp; a calmer header.'), ('Needs you', 'Pick an entrance and the colours.'),
+        rows = re.findall(r'<li data-u="[a-z]+"><svg class="[gi]"[^>]*aria-hidden="true"><use href="#[gi]-[a-z]+"/></svg><span class="u"><b>([^<]+)</b> (.*?)</span></li>', head[head.index('class="update"'):])
+        rows = [(k, re.sub('<[^>]+>', '', v)) for k, v in rows]
+        self.assertEqual(rows, [('Done', 'Built the list films &amp; a calmer header.'), ('Needs you', '2 answers. Pick an entrance and the colours.'),
                                 ('Next', 'Film the pick on a phone build.')])
         self.assertLess(head.index('class="update"'), head.index('id="summary"'), 'it reads before the chips')
         self.assertIn('#g-needs', head)

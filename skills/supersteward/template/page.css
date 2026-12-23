@@ -8,7 +8,7 @@
    group headings and code included; the one exception is a round's three large figures (28, their units 18). Space: 4, 8, 12, 16, 24, 32.
    Radius (0.10, one rule for every element, checked by r22-corners): 6 what labels (chips, keys, code, tags), 8 what is
    pressed or typed in (buttons, tabs, a row under the pointer), 12 what holds things (cards, panels, tiles, pictures, the
-   bar, What goes, a message), 3 a meter's ends and a colour swatch. Nothing is a pill, nothing is square, and only a true
+   bar, What will be sent, a message), 3 a meter's ends and a colour swatch. Nothing is a pill, nothing is square, and only a true
    dot or tick is a circle. Drawn as Apple's continuous corners where the browser can, at radii that look the same size as
    the plain ones elsewhere.
    One left edge (0.7): a card's or a row's status glyph hangs in its own 16 px column with an 8 px gap; everything else
@@ -491,6 +491,7 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .conflict .row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}
 .changed > ul{margin:4px 0 0 var(--gut);padding:0 0 0 18px;color:var(--ink);font-size:15px;line-height:22px}
 .conflict .row .btn{max-width:100%;white-space:normal;text-align:left;height:auto;min-height:32px}
+@media (pointer:coarse){.conflict .row .btn{min-height:44px}}
 :is(.changed,.conflict,.clear-confirm) .btn:not(.ghost){background:var(--raised);box-shadow:inset 0 0 0 1px var(--line)}
 :is(.changed,.conflict,.clear-confirm) .btn:not(.ghost):hover{background:var(--fill-2)}
 /* Folded once answered: the glyph, the decision and the answer, each whole (they wrap, never cut short), where it
@@ -604,7 +605,8 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .cap:has(> .key){align-items:flex-start}
 .cap .label{min-width:0;padding:1px 0;overflow-wrap:anywhere}
 .cap > .key ~ .label{padding-top:3px}
-.yours{flex:none;height:20px;margin-left:auto;padding:0 6px;border-radius:var(--r-chip);background:var(--info-tint);color:var(--info);line-height:20px;white-space:nowrap}
+.yours{flex:none;height:20px;margin-left:auto;padding:0 6px;border-radius:var(--r-chip);background:var(--fill-2);color:var(--ink-2);line-height:20px;white-space:nowrap}
+.yours[data-on]{background:var(--info-tint);color:var(--info)}
 .cap > .key ~ .yours{margin-top:2px}
 .tile-foot{display:flex;flex-direction:column;gap:8px;min-width:0}
 .tile .row{display:flex;gap:8px}
@@ -790,8 +792,10 @@ details.more{margin:8px 0 0}
 /* Not there while Send isn't: the page sets hidden (renderBar). A body:has() here, beside the bar's own :has() rules,
    made every change to the bar's words restyle the whole page's glyphs and paragraphs. */
 .skip[hidden]{display:none}
-.sendbar{position:fixed;left:0;right:0;bottom:var(--kb,0px);z-index:20;padding:8px max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));pointer-events:none}
-.sendbar .inner{pointer-events:auto;display:flex;flex-wrap:wrap;align-items:center;gap:12px;max-width:720px;margin:0 auto;padding:8px 8px 8px 16px;background:var(--raised);border-radius:var(--r-tile);box-shadow:var(--shadow),inset 0 0 0 1px var(--line)}
+/* Solid, across the window's bottom edge at every width (the owner, round 19: words showed through it on a phone, and it
+   floated over the text on a laptop); its words and Send stand in line with the page's own column. */
+.sendbar{position:fixed;left:0;right:0;bottom:var(--kb,0px);z-index:20;padding:8px max(24px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left));border-top:1px solid var(--line);background:var(--page)}
+.sendbar .inner{display:flex;flex-wrap:wrap;align-items:center;gap:12px;max-width:720px;margin:0 auto}
 .sendbar p{flex:1;display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);align-items:start;margin:0;color:var(--ink-2);font-size:13px;line-height:18px}
 .sendbar p > .g{height:18px}
 .sendbar p b{color:var(--ink);font-weight:600}
@@ -806,15 +810,17 @@ details.more{margin:8px 0 0}
 .send kbd{margin-left:2px;font:400 13px/18px var(--sans);color:inherit}
 .send kbd::before{content:attr(data-k)}
 @media (hover:none),(pointer:coarse){.send kbd{display:none}}
-/* Send sits 8 px in from the bar's bottom and end, so its corner and the bar's are concentric (8 + 8 = 16). */
 @media (min-width:561px){.sendbar .inner > .send{align-self:flex-end}}
 .send:hover,.send:active{background:var(--brand-hover)}
+/* With nothing to send and something left, the same button goes to the next question: outlined, never the clay. */
+.send[data-next]{background:var(--raised);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line-strong),0 1px 1px rgba(0,0,0,.05)}
+.send[data-next]:is(:hover,:active){background:var(--fill)}
 /* Send says what it is doing by its words and its fill, never by fading: blocked, it is drawn whole on a neutral
    fill, its words in the ink; sending, it keeps the clay and its width (page.js holds it, its words centred), and says
    busy. */
 .send[aria-disabled=true]{cursor:default;background:var(--fill-3);color:var(--ink)}
 .send[aria-busy=true]{cursor:progress;background:var(--brand);color:#fff}
-/* What goes and the bar's other actions (Show, Retry, It's there): text buttons under the bar's words. What goes
+/* What will be sent and the bar's other actions (Show, Retry, It's there): text buttons under the bar's words. What will be sent
    opens a panel of its own above the bar (after its button in the page's order, so Tab reaches it next): each card that
    goes, with exactly the lines the message carries for it. */
 .sendbar .inner{position:relative}
@@ -835,15 +841,15 @@ details.more{margin:8px 0 0}
 .sendbar .act:active{background:var(--fill-3)}
 @media (hover:hover){.sendbar .act:hover{background:var(--fill-2);color:var(--ink)}.sendbar .act[data-tier="2"]:hover{background:var(--fill)}}
 .sendbar .act[data-act=bar-reload-yes]{color:var(--bad)}
-/* What goes (What's left after a send cut short) only shows a list: a disclosure under the words, not a button among
+/* What will be sent (What's left after a send cut short) only shows a list: a disclosure under the words, not a button among
    the actions: its words in the second ink at 600 with a chevron that turns over while the list is open. */
 #what{grid-column:2;justify-self:start;display:inline-flex;align-items:center;gap:2px;height:24px;margin:4px 0 0;padding:0;border:0;background:none;color:var(--ink-2);font-size:13px;line-height:18px;font-weight:600;white-space:nowrap}
 #what > .i{width:16px;height:16px;transition:transform .16s var(--ease)}
 #what[aria-expanded=true] > .i{transform:rotate(180deg)}
 @media (hover:hover){#what:hover{color:var(--ink)}}
-/* The last row keeps its reach above the screen's edge and clear of Send below it; What goes keeps a 44 px reach. */
+/* The last row keeps its reach above the screen's edge and clear of Send below it; What will be sent keeps a 44 px reach. */
 @media (pointer:coarse){.sendbar p > .acts{margin:8px 0 4px}.sendbar .act{height:44px}#what{height:44px;margin:-8px 0 -12px}}
-/* On a touch screen each card in What goes takes a tap 44 px tall on its title, over its own lines, never another's. */
+/* On a touch screen each card in What will be sent takes a tap 44 px tall on its title, over its own lines, never another's. */
 @media (pointer:coarse){.whatgoes li > a{position:relative}.whatgoes li > a::after{content:"";position:absolute;inset:-14px -8px;z-index:1}}
 .whatgoes{position:absolute;left:0;right:0;bottom:calc(100% + 8px);max-height:min(50vh,360px);overflow:auto;padding:12px 16px;background:var(--pop);border-radius:var(--r-tile);box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft)}
 .whatgoes ul{display:flex;flex-direction:column;gap:16px;margin:0;padding:0;list-style:none}
@@ -1627,7 +1633,7 @@ details.steps{margin:4px 0 0}
    while the toast is held: under the pointer, focused, or with the page hidden; still with Reduce Motion). ---------- */
 @property --p{syntax:"<percentage>";inherits:false;initial-value:100%}
 @keyframes drain{to{--p:0%}}
-.toast{position:fixed;left:50%;bottom:calc(var(--kb,0px) + max(calc(var(--bar-h,0px) + var(--what-h,0px) + 16px),calc(env(safe-area-inset-bottom) + 16px)));z-index:40;display:flex;align-items:center;gap:12px;width:max-content;max-width:min(92vw,460px);min-height:36px;padding:8px 16px;border-radius:var(--r-tile);background:var(--pop);color:var(--ink);font-size:15px;line-height:20px;overflow-wrap:anywhere;box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft);opacity:0;visibility:hidden;transform:translate(-50%,8px);transition:opacity .14s var(--ease),transform .14s var(--ease),visibility 0s linear .14s;pointer-events:none}
+.toast{position:fixed;left:50%;bottom:calc(var(--up,0px) + var(--kb,0px) + max(calc(var(--bar-h,0px) + var(--what-h,0px) + 16px),calc(env(safe-area-inset-bottom) + 16px)));z-index:40;display:flex;align-items:center;gap:12px;width:max-content;max-width:min(92vw,460px);min-height:36px;padding:8px 16px;border-radius:var(--r-tile);background:var(--pop);color:var(--ink);font-size:15px;line-height:20px;overflow-wrap:anywhere;box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft);opacity:0;visibility:hidden;transform:translate(-50%,8px);transition:opacity .14s var(--ease),transform .14s var(--ease),visibility 0s linear .14s;pointer-events:none}
 /* A message arrives over 0.32 s and leaves faster, over 0.14 s. */
 .toast.on{opacity:1;visibility:visible;transform:translate(-50%,0);transition:opacity .32s var(--ease),transform .32s var(--ease),visibility 0s}
 .toast.act{padding-right:0;pointer-events:auto}
@@ -1761,14 +1767,11 @@ svg.marks .halo{stroke:#fff;stroke-width:6px;opacity:.85}
   .dec .line{font-size:15px;line-height:22px}
   .facts > li{grid-template-columns:92px minmax(0,1fr)}
   .facts > li:has(.ck){grid-template-columns:minmax(0,1fr);row-gap:4px}
-  .sendbar{padding:0}
-  .sendbar .inner{max-width:none;padding:8px max(16px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));border-top:1px solid var(--line);border-radius:0;background:var(--page);box-shadow:none}
+  .sendbar{padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}
   /* A send cut short: the words' first line level with Send, the glyph on it; What's left under the words; the actions
      on a line of their own under both, from the words' edge, far enough under Send that their tap areas never reach it.
-     Otherwise the words and What goes stay beside Send, as on a wider window. The bar is frosted: the page shows faintly
-     through it (the design review, round 7), and where a browser can't blur, it is the page's own colour. */
+     Otherwise the words and What will be sent stay beside Send, as on a wider window. */
   .sendbar .inner{--lead:9px}
-  @supports ((-webkit-backdrop-filter:blur(1px)) or (backdrop-filter:blur(1px))){.sendbar .inner{background:color-mix(in srgb,var(--page) 86%,transparent);-webkit-backdrop-filter:saturate(1.8) blur(20px);backdrop-filter:saturate(1.8) blur(20px)}}
 }
 @media (max-width:560px) and (min-height:481px){
   .sendbar .inner:has(#baracts > *){display:grid;grid-template-columns:var(--col) minmax(0,1fr) auto;column-gap:var(--gap);align-items:start}
@@ -1780,9 +1783,9 @@ svg.marks .halo{stroke:#fff;stroke-width:6px;opacity:.85}
   .sendbar .inner:has(#baracts > *) #send{grid-area:1/3;margin-left:4px}
 }
 @media (max-width:560px) and (pointer:coarse){.sendbar .inner{--lead:13px}}
-/* What goes, the bar's last row on a phone, keeps its 44 px inside the screen: the bar's foot is 12 px there, not 8
+/* What will be sent, the bar's last row on a phone, keeps its 44 px inside the screen: the bar's foot is 12 px there, not 8
    (a phone with a home indicator already has more). */
-@media (max-width:560px) and (min-height:481px) and (pointer:coarse){.sendbar .inner:has(> p > #what:not([hidden])){padding-bottom:max(12px,env(safe-area-inset-bottom))}}
+@media (max-width:560px) and (min-height:481px) and (pointer:coarse){.sendbar:has(#what:not([hidden])){padding-bottom:max(12px,env(safe-area-inset-bottom))}}
 /* A phone up to 440 px wide (the review of round 9: five or six lines beside Send at 320 px; 375 and 390 too): long words take the bar's whole
    width and Send goes under them, at its end; with actions, the bar's grid keeps its own rows. */
 @media (max-width:440px) and (min-height:481px){
@@ -1790,13 +1793,13 @@ svg.marks .halo{stroke:#fff;stroke-width:6px;opacity:.85}
   .sendbar[data-long] .inner:not(:has(#baracts > *)) > .send{margin-left:auto}
 }
 /* A short screen (a phone on its side, a window zoomed in a lot; the same height at which the tabs stop sticking): the
-   bar folds to one row as tall as Send, so the cards keep the room (the owner, round 11). The words, What goes, the
-   actions and Send stand side by side; What goes opens on a tap, as ever. The words are never cut or hidden, whatever
+   bar folds to one row as tall as Send, so the cards keep the room (the owner, round 11). The words, What will be sent, the
+   actions and Send stand side by side; What will be sent opens on a tap, as ever. The words are never cut or hidden, whatever
    they say of a send that failed, went in part or may have posted: they take a second or third line beside Send. Where
    the width can't hold everything (320 px), the last of it goes to a row of its own rather than out of sight. */
 @media (max-height:480px){
-  .sendbar{padding-top:4px;padding-bottom:max(8px,env(safe-area-inset-bottom))}
-  .sendbar .inner{gap:4px 8px;padding:4px 4px 4px 12px;border-radius:var(--r-tile)}
+  .sendbar{padding-top:4px;padding-bottom:max(4px,env(safe-area-inset-bottom))}
+  .sendbar .inner{gap:4px 8px}
   .sendbar p{display:contents}
   .sendbar p > .g{align-self:center}
   #barmsg{flex:1 1 80px;min-width:0;color:var(--ink-2);font-size:13px;line-height:18px;text-wrap:pretty}
@@ -1811,12 +1814,12 @@ svg.marks .halo{stroke:#fff;stroke-width:6px;opacity:.85}
 }
 @media (max-height:480px) and (pointer:coarse){#what{height:44px;margin:0}.sendbar p > .acts{margin:0}}
 @media (max-height:480px) and (max-width:560px){
-  .sendbar{padding:0}
-  .sendbar .inner{gap:4px 6px;padding:4px max(8px,env(safe-area-inset-right)) max(4px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));border-radius:0}
+  .sendbar{padding-right:max(8px,env(safe-area-inset-right))}
+  .sendbar .inner{gap:4px 6px}
   .sendbar[data-long] #barmsg,.sendbar:has(#baracts > *) #barmsg{flex-basis:calc(100% - 22px)}
   .send kbd{display:none}
 }
-/* Where its words would push a control on to a second row (320 px; beside Retry and Show on a small phone), What goes
+/* Where its words would push a control on to a second row (320 px; beside Retry and Show on a small phone), What will be sent
    shows its chevron alone, after the words it opens: its name is still heard, and shown on hover. */
 @media (max-height:480px) and (max-width:440px){#barmsg{flex-basis:64px}#what{width:36px;justify-content:center}#what > span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
 @media (max-height:480px) and (max-width:620px){.sendbar:not([data-long]):has(.act + .act) #what{width:36px;justify-content:center}.sendbar:not([data-long]):has(.act + .act) #what > span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}

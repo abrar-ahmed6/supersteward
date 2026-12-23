@@ -984,7 +984,7 @@ def load_round(d, cfg, p, check_media=True):
     if len(cards) > 20:
         p.warn(f'{len(cards)} cards is a long round; the decisions that matter get lost. Keep a round to the cards that need the reviewer')
     return {'id': rid, 'title': str(title), 'subtitle': str(r.get('subtitle') or cfg['subtitle'] or ''),
-            'update': parse_update(r.get('update'), p), 'cards': cards}
+            'update': parse_update(r.get('update'), p, sum(1 for c in cards if c['mode'] != 'none')), 'cards': cards}
 
 
 REPLY_MAX = 400                    # characters in Claude's reply to one card, and in why a card has no suggestion
@@ -1008,7 +1008,12 @@ def update_line_px(word, sentence):
     return 15 * (em(word + ' ') * 1.06 + em(sentence)) * 1.03
 
 
-def parse_update(u, p):
+def asks_words(n):
+    """How many answers the round asks for, as the header says it before Claude's words: '5 answers.', or nothing."""
+    return f'{n} answer{"" if n == 1 else "s"}.' if n else ''
+
+
+def parse_update(u, p, asks=0):
     """The round's update, at the top of the page in the subtitle's place: three plain sentences, what was done, what
     needs the reviewer and what's next ({"done", "needs", "next"}). Gives them stripped, or None when there is none."""
     if u is None:
@@ -1030,22 +1035,26 @@ def parse_update(u, p):
     # A sentence that wraps costs a line more each time; it still builds, with a warning.
     room = UPDATE_PHONE - 32 - 28  # the page's 16 px gutters on a phone, the icon's column and the word's space
     for k, word in UPDATE:
-        wide = update_line_px(word, out[k])
+        lead = asks_words(asks) if k == 'needs' else ''
+        wide = update_line_px(word, f'{lead} {out[k]}' if lead else out[k])
         if wide > room:
-            p.warn(f'round.json: "update" "{k}" is wider than one line of a {UPDATE_PHONE} px phone with "{word}" before it '
+            p.warn(f'round.json: "update" "{k}" is wider than one line of a {UPDATE_PHONE} px phone with "{word}{lead and " " + lead}" before it '
                    f'(about {round(wide / room * 100)}% of the line): it wraps, and pushes the first decision down a line; say it shorter')
     return out
 
 
-def update_html(u):
+def update_html(u, asks=0):
     """The update for the header: each sentence after its word, as one short list (a screen reader hears it as one). Each
     line has an icon the page already uses for the same thing (done, needs you, next), only for the eye: the word says it."""
     glyph = lambda state, shape: f'<svg class="g" data-s="{state}" aria-hidden="true"><use href="#g-{shape}"/></svg>'
+    # Needs you gives the number of answers the round asks for, the same as Review's, before Claude's words; the page
+    # keeps it true as they are given (page.js: drawNeeds).
+    words = lambda k: esc(u[k]) if k != 'needs' else f'<span><span class="u-n">{asks_words(asks)}</span> <span class="u-w">{esc(u[k])}</span></span>'
     # Needs you with nothing in it ("Nothing on this page.") calls for no one: a plain check, never the amber mark.
     calm = re.match(r'(?:nothing|none)\b', u['needs'], re.I)
     marks = {'done': glyph('done', 'done'), 'needs': icon('check') if calm else glyph('waiting', 'needs'), 'next': icon('next')}
     return ('<ul class="update" aria-label="This round">'
-            + ''.join(f'<li>{marks[k]}<span class="u"><b>{word}</b> {esc(u[k])}</span></li>' for k, word in UPDATE) + '</ul>')
+            + ''.join(f'<li data-u="{k}">{marks[k]}<span class="u"><b>{word}</b> {words(k)}</span></li>' for k, word in UPDATE) + '</ul>')
 
 
 def parse_evidence(ev, where, p):
@@ -2470,8 +2479,8 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
     data_json = json.dumps(data, ensure_ascii=False).replace('<', '\\u003c')
     links = ''.join(f'<a href="{esc(l["url"])}" target="_blank" rel="noopener">{esc(l["label"])}{icon("out")}</a>' for l in cfg['links'])
     # The round's update takes the subtitle's place: where things stand reads before any card.
-    subtitle = update_html(rnd['update']) if rnd.get('update') else f'<p class="sub">{esc(rnd["subtitle"])}</p>' if rnd['subtitle'] else ''
     waiting = sum(1 for c in rnd['cards'] if c['mode'] != 'none')
+    subtitle = update_html(rnd['update'], waiting) if rnd.get('update') else f'<p class="sub">{esc(rnd["subtitle"])}</p>' if rnd['subtitle'] else ''
     fills = {
         'lang': esc(cfg['lang']), 'title': esc(cfg['title']), 'heading': esc(cfg['title']), 'search': esc(search_text(cfg).strip()),
         'subtitle': subtitle, 'round_title': round_title_html(rnd['title']), 'links': f'<nav class="links" aria-label="Links">{links}</nav>' if links else '',
