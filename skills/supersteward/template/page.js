@@ -1026,8 +1026,10 @@
   // text (a real button would never wrap with it), named with its why, which opens under its own paragraph. Found in what
   // was drawn, so Markdown round or in the words' place never matters. The build refuses words that can't be found; if
   // one still isn't, its doubt stands under the words in full, never dropped. Each why names its words: several may be open.
-  const markUnsure = (c, src, html) => {
-    const xs = (c.unsure || []).map((u, i) => [u, i]).filter(([u]) => src.includes(u.words)).sort(([a], [b]) => src.indexOf(a.words) - src.indexOf(b.words)); if (!xs.length) return html;
+  // `of`: the text of Claude's the doubt was given for, where `src` is the reviewer's version of it: a doubt goes with its
+  // words (rewritten, it is gone), and is never about words of theirs in another wording.
+  const markUnsure = (c, src, html, of = src) => {
+    const xs = (c.unsure || []).map((u, i) => [u, i]).filter(([u]) => src.includes(u.words) && of.includes(u.words)).sort(([a], [b]) => src.indexOf(a.words) - src.indexOf(b.words)); if (!xs.length) return html;
     const t = document.createElement('template'), same = w => w.replace(/\u2212/g, '-'); t.innerHTML = html;
     // The k-th place (from 0) these words are drawn, never inside another doubt's why: within one paragraph, though the
     // tint of changed words may cut them in several pieces.
@@ -1209,7 +1211,7 @@
   };
   const wordsHtml = (c, s, o) => {
     const mine = versionOn(c, s, o); if (!mine) return markUnsure(c, o.text, markWords(o.text, cardMarks(c).get(o.id)));
-    const d = changedWords(o.text, mine); return markUnsure(c, mine, markWords(mine, d && d[1]));      // a doubt goes with its words: rewritten, it is gone
+    const d = changedWords(o.text, mine); return markUnsure(c, mine, markWords(mine, d && d[1]), o.text);
   };
   // After the options: None of these and Decide later, two more rows of the same kind, each glyph in a key tile where a
   // letter goes. They say only their names; what each does is said on hover and to a screen reader (the owner, 17 Dec:
@@ -1629,7 +1631,9 @@
   const parkNote = (cf, o, t) => { if (o === null) cf.note = typeof cf.note === 'string' ? alsoNote(cf.note, t) : t; else { cf.notes ||= dict(); cf.notes[o] = has(cf.notes, o) ? alsoNote(cf.notes[o], t) : t; } };
   const copyCf = x => (x ? { ...x, ...(x.also ? { also: [...x.also] } : {}), ...(x.notes ? { notes: toDict(x.notes) } : {}) } : {});
   // An older page still open drops their versions from whatever it saves. It never showed them, so it can't have taken them
-  // back: what `from` held stands, but for a wording picked there since, whose own words are what they saw.
+  // back: what `from` held stands, but for a wording picked there since, whose own words are what they saw. `from` is the
+  // card's words record where the db has one (see put), else what this side last held; once such a save was joined, only
+  // the latter, so words taken back here since stay taken back.
   const unshown = (x, from) => {
     if (x.versioned) return x;
     const left = Object.entries(from.versions || {}).filter(([id]) => !has(x.versions || {}, id) && (!x.picks.includes(id) || from.picks.includes(id)));
@@ -1642,7 +1646,7 @@
   // chooses. Never by whose clock is later. Two sides that answered different versions of the card never join: unless
   // they say the very same, each keeps the card it was given for, and the reviewer chooses (R1).
   const merge3 = (key, was, mine, read) => {
-    const theirs = unshown(read, was), c = itemsById.get(key), out = { ...mine, picks: [...mine.picks], notes: toDict(mine.notes), versions: toDict(mine.versions), versioned: read.versioned };
+    const theirs = unshown(read, was.versioned && own(theirWords, key) || was), c = itemsById.get(key), out = { ...mine, picks: [...mine.picks], notes: toDict(mine.notes), versions: toDict(mine.versions), versioned: read.versioned };
     const same = f => stable(mine[f] ?? null) === stable(was[f] ?? null), one = f => (same(f) ? theirs[f] ?? null : mine[f] ?? null);
     const cf = copyCf(one('conflict'));
     if (!same('conflict') && theirs.conflict && stable(theirs.conflict) !== stable(was.conflict || null) && stable(theirs.conflict) !== stable(mine.conflict || null)) {
@@ -1803,6 +1807,12 @@
   // that lands late over a newer one, after its tab closed, then loses nothing: whoever reads the draft next finds the
   // edits it doesn't hold, and joins them (R2).
   const EDIT = ROUND.id + '--edit.', editId = (cid, by, n) => EDIT + cid + '.' + by + '.' + n;
+  // On a card of wordings, their versions also go in a record of their own ("<round>--words.<card>"), before the draft
+  // and again once they are taken back. An older page neither writes nor clears it, so a draft it saved without them
+  // still finds them, whoever opens the round next.
+  const WORDS = ROUND.id + '--words.', wordsId = key => WORDS + itemsById.get(key).id, worded = key => itemsById.get(key).options.some(o => editable(itemsById.get(key), o));
+  const theirWords = dict();         // by card, that record as last read or written here: { picks, versions }
+  const readWords = (key, x) => { if (isObj(x) && x.kind === 'words' && x.v === 3 && x.round === ROUND.id && x.card === itemsById.get(key).id) theirWords[key] = docState({ picks: x.picks, versions: x.versions }); };
   const latest = dict(), kept = dict();                // per card: the last save begun, and this visit's last edit record the db took
   // Per card, the saves (of this visit, or of one this device kept) that the answer here came after, whether or not their
   // drafts landed. Until the db's record counts them all, their edit records would bring back words the reviewer has
@@ -1816,6 +1826,11 @@
     await store.put(editId(cid, ME, n), { kind: 'edit', v: 3, round: ROUND.id, card: cid, by: ME, n, writes: body.writes, state: bodyOf(key, s), base: bodyOf(key, from) });
     const was = own(kept, key) || 0; kept[key] = Math.max(was, n);
     if (latest[key] !== n) throw { code: 'superseded' };           // a newer save of the card began meanwhile: its words are newer
+    if (worded(key) && (has(theirWords, key) || [s, from].some(x => Object.keys(x.versions || {}).length))) {
+      const x = { kind: 'words', v: 3, round: ROUND.id, card: cid, by: ME, picks: s.picks, versions: s.versions };
+      await store.put(wordsId(key), x); readWords(key, x);
+      if (latest[key] !== n) throw { code: 'superseded' };
+    }
     await store.saveAnswer(key, body);
     drafted.add(key);
     if (n > (own(wrote, key) || 0)) { wrote[key] = n; setBase(key, docState(body), ++clock); unchecked.add(key); priorOf[key] = from; }
@@ -1839,7 +1854,7 @@
   };
   // A draft as read, with every edit it doesn't hold joined in, from what each was made from.
   const withEdits = (key, draft, edits) => {
-    let cur = draft;
+    let cur = has(theirWords, key) ? unshown(draft, theirWords[key]) : draft;
     for (const e of edits || []) {
       if ((own(cur.writes, e.by) || 0) >= e.n) continue;
       const writes = dict(); for (const w of [cur.writes, e.state.writes]) for (const [id, n] of Object.entries(w)) writes[id] = Math.max(n, writes[id] || 0);
@@ -1930,7 +1945,10 @@
     try {
       const tick = ++clock;
       let read, there = false;
-      try { const d = await within(store.answer(key), 8000); if (d) drafted.add(key); there = !!d; read = d ? docState(d) : fromHead(key) || blank(); }
+      try {
+        const d = await within(store.answer(key), 8000); if (d) drafted.add(key); there = !!d; read = d ? docState(d) : fromHead(key) || blank();
+        if (d && !read.versioned && worded(key)) readWords(key, await within(store.answer(wordsId(key)), 8000));      // an older page's: what it dropped
+      }
       catch (e) {
         again[key] = false;
         if (DENIED.includes(e && e.code)) { unsaved.add(key); refuse(e); return; }
@@ -2043,6 +2061,7 @@
     for (const key of cardKeys) {
       if ((own(known, key) || 0) > tick || writing[key]) continue;
       if (saved.has(key)) drafted.add(key);
+      if (worded(key)) readWords(key, docs.find(d => d.id === wordsId(key))?.data);
       const es0 = (own(edits, itemsById.get(key).id) || []).filter(e => e.by !== ME && e.n > Math.max(own(own(after, key) || {}, e.by) || 0, own(own(keptAfter, key) || {}, e.by) || 0)), es = es0.length ? es0 : null, raw = saved.get(key) || (es ? blank() : fromHead(key) || blank()), read = es ? withEdits(key, raw, es) : raw;
       if (es) drafted.add(key);
       const { r, theirs, older } = joinRead(key, read);
@@ -5771,7 +5790,9 @@
     // Everything answered says so; only once nothing waits to go does it say the answers were sent (MY a).
     else out.push('<li data-tone="good">' + gl('done') + '<span>' + (!asks.length ? 'No decisions waiting' : outgoing().length || DATA.cards.some(c => pending(c.key)) ? 'All decisions answered' : sentWord(asks)) + '</span></li>');
     if (count('stuck')) out.push(whyLi('bad', gl('stuck') + '<span>' + n('sum:stuck', count('stuck')) + ' stuck</span>', AGENT + ' can’t go on with ' + (count('stuck') === 1 ? 'this task' : 'these tasks') + ' without help. See Work.'));
-    if (count('working') + count('review')) out.push('<li data-tone="info">' + gl('working') + '<span>' + n('sum:moving', count('working') + count('review')) + ' in progress</span></li>');
+    // The same count as Work's switch and group; with nothing in progress, what is being checked, in its own words.
+    if (count('working')) out.push('<li data-tone="info">' + gl('working') + '<span>' + n('sum:working', count('working')) + ' in progress</span></li>');
+    else if (count('review')) out.push('<li data-tone="merged">' + gl('review') + '<span>' + n('sum:review', count('review')) + ' being checked</span></li>');
     if (wk !== null) { const html = ic('gauge') + '<span><b' + figOf('week', wk) + '>' + Math.round(wk) + '%</b> of this week’s limit</span>'; out.push(wk >= 75 ? whyLi(wk >= 90 ? 'bad' : 'warn', html, (wk >= 90 ? 'Almost all' : 'Most') + ' of this week’s usage limit is used' + (resets ? '; it resets ' + new Date(resets).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '') + '.') : '<li>' + html + '</li>'); }
     $('#summary').innerHTML = out.join('');
     const tab = (id, v) => { const e = $('#' + id); e.textContent = v || ''; e.dataset.fig = id; e.dataset.v = v; };

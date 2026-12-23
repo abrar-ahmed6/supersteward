@@ -1285,8 +1285,8 @@ async function check() {
     // At a glance: what is stuck and what is in progress, each with its state's glyph and colour, and where the decisions
     // stand once none waits (how many wait is Review's count, never a chip of its own).
     const glance = await p.evaluate(() => [...document.querySelectorAll('#summary li')].map(li => (li.querySelector('svg.g')?.dataset.s || li.querySelector('svg.i use')?.getAttribute('href') || '') + '|' + (li.dataset.tone || '') + '|' + li.textContent.trim()));
-    const wantStuck = WORK.filter(x => x.status === 'stuck').length, wantMoving = WORK.filter(x => x.status === 'working' || x.status === 'review').length;
-    expect(!glance.some(g => /^waiting\||decisions? needs? you/.test(g)) && (!glance.length || /^(done\|good\|(All |No decisions waiting)|open\|\|No decisions in this round|later\|\|\d+ (decisions? )?left for later|stuck\||working\||#i-gauge)/.test(glance[0])) && (!wantStuck || glance.some(g => g.startsWith('stuck|bad|' + wantStuck + ' stuck'))) && (!wantMoving || glance.some(g => g.startsWith('working|info|' + wantMoving + ' in progress'))),
+    const wantStuck = WORK.filter(x => x.status === 'stuck').length, wantMoving = WORK.filter(x => x.status === 'working').length, wantReview = wantMoving ? 0 : WORK.filter(x => x.status === 'review').length;
+    expect(!glance.some(g => /^waiting\||decisions? needs? you/.test(g)) && (!glance.length || /^(done\|good\|(All |No decisions waiting)|open\|\|No decisions in this round|later\|\|\d+ (decisions? )?left for later|stuck\||working\||review\||#i-gauge)/.test(glance[0])) && (!wantStuck || glance.some(g => g.startsWith('stuck|bad|' + wantStuck + ' stuck'))) && (!wantMoving || glance.some(g => g.startsWith('working|info|' + wantMoving + ' in progress'))) && (!wantReview || glance.some(g => g.startsWith('review|info|' + wantReview + ' being checked'))),
       at('at a glance, each item has its glyph and colour, in words (' + glance.join(' / ') + ')'));
     // Clay is Claude's: only on Send and on Claude's mark.
     const clay = await p.evaluate(() => {
@@ -3019,7 +3019,7 @@ async function check() {
       at('a helper that is stuck or needs you, or still at work under a piece being checked, stands in its own group (' + JSON.stringify(g.top) + ')'));
     const off = Object.entries(g.groups).filter(([k, v]) => ['waiting', 'stuck', 'working', 'review'].includes(k) && v.n !== v.rows);
     const sum = k => (g.groups[k] || { n: 0 }).n;
-    expect(!off.length && g.stuck === sum('stuck') && g.moving === sum('working') + sum('review') && g.tab === sum('waiting') + sum('stuck') + sum('working') + sum('review'),
+    expect(!off.length && g.stuck === sum('stuck') && g.moving === sum('working') && g.tab === sum('waiting') + sum('stuck') + sum('working') + sum('review'),
       at('the header, the tab and each group count the same pieces (' + JSON.stringify({ groups: g.groups, head: g.head, tab: g.tab }) + ')'));
     // One rule for every group, finished and dropped work too: it counts every piece in its state, helpers included.
     const inState = k => work.filter(x => x.status === k).length;
@@ -3477,6 +3477,13 @@ async function check() {
     d.choices[0].means = 'Ships on Monday'; delete d.choices[1].means; d.sig = 'means-3'; serve(data); await p.reload(); await p.waitForTimeout(1300);
     const notice = await p.locator(`${sel(c)} .changed`).textContent().catch(() => '');
     expect(!(await folded(p, c)) && notice.includes('What “' + c.choices[0].label + '” leads to is now: Ships on Monday.') && notice.includes('“' + c.choices[1].label + '” no longer says what it leads to.'), at('a new line under a choice opens the card and says so (' + JSON.stringify(notice) + ')'));
+    // One option's line long, its neighbour's short: each label still starts beside its own letter.
+    e.options[0].means = 'Reads short'; e.options[1].means = LONG.slice(0, 77); e.sig = 'means-4'; serve(data);
+    for (const width of [390, 1100]) {
+      await p.setViewportSize({ width, height: 844 }); await p.reload(); await p.waitForTimeout(1200); if (await folded(p, w)) await p.click(`${sel(w)} [data-act="unfold"]`);
+      const off = await p.evaluate(s => [...document.querySelectorAll(s + ' .tile .cap')].map(k => { const a = k.querySelector('.key'), g = document.createRange(), t = k.querySelector('.label')?.firstChild; if (!a || !t) return null; g.selectNodeContents(t); const r = g.getClientRects()[0], q = a.getBoundingClientRect(); return Math.round((r.top + r.height / 2 - q.top - q.height / 2) * 10) / 10; }).filter(x => x !== null), sel(w));
+      expect(off.length >= 2 && off.every(x => Math.abs(x) <= 1.5), at('at ' + width + ' px each option’s name is level with its letter, whatever its line runs to (' + JSON.stringify(off) + ')'));
+    }
   });
   await flow('y-waiting', 'all', FRESH_SEED, async (p, at, serve) => {
     const ago = m => new Date(Date.now() - m * 60e3).toISOString(), piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(1), who: { kind: 'subagent', name: id }, ...more });
@@ -5052,6 +5059,25 @@ async function check() {
         await openCard(Q, tc); await again(Q); await openCard(Q, tc); await Q.click(act(t2, 'edit-back')); await Q.waitForTimeout(1500); await again(P); const d4 = doc('answers', tc.key);
         expect(!d4.versions && (await state(P, t2)).words === T2, at('taken back on another device, their words don’t come back (' + answer(d4) + ')'));
       }, data);
+      // The same with every page that knows of versions closed: nothing on screen holds their words when the old page saves.
+      if (data) await dbFlow('z-edit-old-closed', FRESH_SEED, async ({ open, doc, put, del, at, exportDb }) => {
+        const older = (n, more) => { const { versions, versioned, by, ...d } = doc('answers', tc.key), x = { ...d, ...more, rev: d.rev + 1, by: 'oldtab', writes: { ...d.writes, oldtab: n } }; x.hash = answerHashN(x); put('answers', tc.key, x); };
+        const noEdits = () => { for (const id of [...(dbOf(dbNow).colls.get('answers') || new Map()).keys()]) if (id.startsWith(DATA.round.id + '--edit.')) del('answers', id); };      // the old page clears those its own save holds
+        const L = await open();                                   // open since before they edited, so it never saw their words
+        const P = await open(); await openCard(P, tc); await typed(P, t2, MINE); await P.click(act(t2, 'edit-done')); await P.waitForTimeout(1500); await P.context().close();
+        older(1, {}); noEdits();
+        const d = scratchCopy();
+        try {
+          rebuildIn(d, k => { const x = k.cards.find(x => x.id === tc.id); x.options[0].text = T1; x.options[1].text = T2; });
+          const b = py('published', d, '--no-cost'), a = py('answered', d, '--db', exportDb(d), '--use-drafts', '--no-cost'); expect(b.ok && /an older page saved it without their own words/.test(a.out), at('supersteward.py takes no draft that lost their words (' + a.out.slice(-300) + ')'));
+        } finally { rmSync(d, { recursive: true, force: true }); }
+        await openCard(L, tc); await L.fill(`${sel(tc)} .dec-body > .note textarea`, 'Open all along'); await L.waitForTimeout(1500); const s0 = await state(L, t2), d0 = doc('answers', tc.key);
+        expect(s0.words === MINE && s0.picked && is(d0, [t2.id], '', MINE) && d0.note === 'Open all along' && !d0.conflict, at('a page open since before their edit gets their words as it saves (' + JSON.stringify([s0, d0.note, answer(d0), d0.conflict]) + ')')); await L.context().close();
+        older(2, { note: 'Once more' }); noEdits(); const Q = await open(); await Q.waitForTimeout(1500); await openCard(Q, tc); const s1 = await state(Q, t2), d1 = doc('answers', tc.key);
+        expect(s1.words === MINE && s1.picked && is(d1, [t2.id], '', MINE) && d1.note === 'Once more' && !d1.conflict && d1.hash === answerHashN(d1), at('a page opened afterwards has their words back, and saves them (' + JSON.stringify([s1, d1.note, answer(d1), d1.conflict, d1.hash === answerHashN(d1)]) + ')'));
+        await Q.click(act(t2, 'edit-back')); await Q.waitForTimeout(1500); await Q.context().close(); older(3, { note: 'And again' }); noEdits(); const R = await open(); await R.waitForTimeout(1500); await openCard(R, tc); const s2 = await state(R, t2), d2 = doc('answers', tc.key);
+        expect(s2.words === T2 && !d2.versions && d2.note === 'And again', at('words they took back stay taken back (' + JSON.stringify([s2.words, answer(d2)]) + ')'));
+      }, data);
       // Changed words, words Claude is unsure of and the reviewer's own version, all on one wording.
       let both; try { both = rebuild(r => { const k = r.cards.find(k => k.id === tc.id); k.options[0].text = T1; k.options[1].text = T2; k.unsure = [{ words: 'here yet', why: 'It may read as an error' }]; }); } catch (e) { problems.push('z-edit-unsure: ' + e.message); }
       if (both) await dbFlow('z-edit-unsure', FRESH_SEED, async ({ open, at }) => {
@@ -5068,6 +5094,12 @@ async function check() {
         expect(said.includes('in your words “' + MINE + '”'), at('What goes reads the reviewer’s own words back (' + JSON.stringify(said) + ')'));
         await P.click('#what'); await P.waitForTimeout(200); await openCard(P, tc); await P.click(act(t2, 'edit-back')); await P.waitForTimeout(1400); await openCard(P, tc); const d = await see();
         expect(d.words === T2 && d.doubt.join('|') === 'here yet' && d.why === 'shut', at('back to the original, the doubt is there again (' + JSON.stringify(d) + ')'));
+        // The same words in their version of another wording are theirs: no doubt there, and the one here opens here.
+        await typed(P, t1, 'No notes here yet.'); await P.click(act(t1, 'edit-done')); await P.waitForTimeout(1400); await openCard(P, tc); await P.locator(`${tile(t2)} .unsure`).click(); await P.waitForTimeout(300);
+        const e = await P.evaluate(([a, b]) => ({ there: document.querySelectorAll(a + ' .unsure, ' + a + ' .unsure-why').length, words: document.querySelector(a + ' .txt .wd').textContent, here: [...document.querySelectorAll(b + ' .unsure-why')].map(y => y.hidden).join(), twice: (ids => ids.length - new Set(ids).size)([...document.querySelectorAll('[id^="us-"]')].map(y => y.id)) }), [tile(t1), tile(t2)]);
+        expect(e.words === 'No notes here yet.' && !e.there && e.here === 'false' && !e.twice, at('a doubt is only about the wording it was given for, never the reviewer’s own words elsewhere (' + JSON.stringify(e) + ')'));
+        await typed(P, t2, 'Nothing here yet, so tap +.'); await P.click(act(t2, 'edit-done')); await P.waitForTimeout(1400); await openCard(P, tc); const f = await see();
+        expect(f.doubt.join('|') === 'here yet', at('their version of that wording that keeps the words keeps the doubt (' + JSON.stringify(f) + ')'));
       }, both);
     } else skipped.add('a one-pick card of wordings to edit');
   }

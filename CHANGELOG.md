@@ -24,6 +24,8 @@
 - On a phone, the third of three stills sits centred under the first two again.
 - The arrows in full screen stand on a dark ground of their own: over a white picture they could not be seen.
 - Two quick taps on a zoomed picture show it whole again on a phone; they only ever zoomed in.
+- An option's name stays beside its letter however far the line under it runs; with one long and one short line, the short one's name sat lower.
+- The header's "in progress" counts the same tasks as Work's switch and group: what is being checked was counted in it too, so one screen showed two figures. With nothing in progress, it says how many are being checked.
 - The focus ring around a card has the page's corner, and the clock that moves the times on is guarded like every other redraw.
 
 ## 0.10.1 (23 Dec 2026)

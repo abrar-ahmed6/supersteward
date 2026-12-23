@@ -3412,7 +3412,7 @@ def read_records(docs, rid, cards=(), published=None):
     page's lease, and records of a kind this version doesn't know, are left alone. A record that is damaged (a field
     written twice, a number no page could write: db_docs), or whose id the copy holds with two different bodies, is
     never read for any of its values; a damaged save of a draft keeps that draft from the chat (damaged)."""
-    out = {'drafts': {}, 'edits': {}, 'sends': {}, 'older': {}, 'rejected': [], 'mine': 0, 'damaged': set()}
+    out = {'drafts': {}, 'edits': {}, 'words': {}, 'sends': {}, 'older': {}, 'rejected': [], 'mine': 0, 'damaged': set()}
     sends, known, marks = {}, set(), {'try': {}, 'ok': {}, 'drop': {}}
     bodies, done = {}, set()
     for name, data, flat, *_ in docs:
@@ -3429,7 +3429,7 @@ def read_records(docs, rid, cards=(), published=None):
         if named and dround is None and '--' in rest.split('.')[0].replace('--send', '') and rest not in cards and not rest.startswith(('send.', 'lease.')):
             continue                                   # a longer round id's, as far as anyone can tell
         out['mine'] += 1
-        reads = kind in ('edit', *RECORD_KINDS) or kind is None and ('picks' in data or 'note' in data or 'notes' in data)
+        reads = kind in ('edit', 'words', *RECORD_KINDS) or kind is None and ('picks' in data or 'note' in data or 'notes' in data)
         if reads and not name.endswith('--lease.send'):
             if name in done:
                 continue                               # the same record twice in the copy is one record
@@ -3439,11 +3439,18 @@ def read_records(docs, rid, cards=(), published=None):
                 out['rejected'].append((name, why))
                 if kind == 'edit' and name.startswith(f'{rid}--edit.'):
                     out['damaged'].add(name[len(rid) + 7:].split('.')[0])
+                elif kind == 'words' and name.startswith(f'{rid}--words.'):
+                    out['damaged'].add(name[len(rid) + 8:])
                 continue
         if kind == 'edit':
             edit = read_edit(name, data, rid)
             if edit:
                 out['edits'].setdefault(edit[0], []).append(edit[1])
+            continue
+        if kind == 'words':
+            cid = data.get('card')
+            if data.get('v') == 3 and dround == rid and isinstance(cid, str) and name == f'{rid}--words.{cid}':
+                out['words'][cid] = data
             continue
         if name.endswith('--lease.send') or kind == 'lease' or (kind is not None and kind not in RECORD_KINDS):
             continue                                   # the page's lease while it posts, or a kind this version doesn't know
@@ -3563,6 +3570,16 @@ def missing_saves(doc, edits):
     holds = lambda w, e: w.get(e['by'], 0) >= e['n']
     mine = saves_of(doc or {})
     return [e for e in edits if not holds(mine, e) and not any(x is not e and holds(x['writes'], e) for x in edits)]
+
+
+def dropped_words(doc, words):
+    """Whether an older page saved this draft without the reviewer's own versions, which their words record still holds: it
+    never showed them, so they weren't taken back. (One on a wording picked there since is no loss: its own words are what
+    they saw.) The page puts them back when it is next opened; until then the draft isn't the whole of what they said."""
+    if doc.get('versioned') is True or not isinstance(words, dict) or not isinstance(words.get('versions'), dict):
+        return False
+    has = lambda d, k: isinstance(d.get('picks'), list) and k in d['picks']
+    return any(isinstance(t, str) and t.strip() and has(doc, k) and has(words, k) for k, t in words['versions'].items())
 
 
 def legacy_sent(doc, flat):
@@ -4738,6 +4755,9 @@ def cmd_answered(a):
         if missing_saves(doc, got['edits'].get(cid, [])) and news[cid][0] not in ('inconsistent', 'conflict'):
             news[cid] = ('joining', "another tab or device saved an edit this draft doesn't hold yet: ask them to open the page, which "
                                     'shows both, and choose')
+        elif dropped_words(doc, got['words'].get(cid)) and news[cid][0] not in ('inconsistent', 'conflict'):
+            news[cid] = ('joining', 'an older page saved it without their own words for the wording they picked: ask them to open the '
+                                    'page, which puts them back')
         if news[cid][0] == 'stop':
             die(f'published.json keeps no copy of card {cid} as published (signature {news[cid][1]}), so its saved answer can\'t be '
                 f'read as the reviewer saw it. Publish the page again and run supersteward.py published {a.dir}, then run this '

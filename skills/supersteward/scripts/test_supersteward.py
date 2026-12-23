@@ -2170,6 +2170,26 @@ class Versions(Folder):
         self.assertNotIn('w', self.saved()['answers'])
         self.assertIn("doesn't fit the card as published", out)
 
+    def words(self, versions, picks=('warm',)):
+        return {'id': 'r1--words.w', 'data': {'kind': 'words', 'v': 3, 'round': 'r1', 'card': 'w', 'by': 'v1', 'picks': list(picks), 'versions': versions}}
+
+    def test_v7b_a_draft_an_older_page_saved_without_their_words_is_never_used(self):
+        self.publish()
+        old = self.draft3('w', ['warm'], note='From the old page')          # says nothing of versions, so it can't have taken them back
+        for docs, used in (((old, self.words({'warm': self.MINE})), False),
+                           ((old, self.words({})), True),                    # taken back before it
+                           ((self.draft3('w', ['plain']), self.words({'plain': 'Theirs'})), True),        # picked there since, in the words shown there
+                           ((self.draft3('w', ['plain']), self.words({'plain': 'Theirs'}, ['plain'])), False),
+                           ((self.draft({'warm': self.MINE}), self.words({'warm': 'Older words'})), True)):
+            with self.subTest(docs=docs):
+                self.forget()
+                code, out = self.answered(*docs, self.draft3('a', ['x']), args=('--use-drafts',))
+                self.assertEqual(code, 0, out)
+                self.assertEqual('w' in self.saved()['answers'], used, out)
+                if not used:
+                    self.assertIn('an older page', out)
+                    self.assertIn('open the page', out)
+
     def test_v8_a_withdrawal_and_what_replaced_it_say_what_it_was(self):
         s1 = posted3('s1', {'w': self.edited({'warm': self.MINE})})
         was = {'sub': 's1', 'kind': 'answer', 'state': s1[0]['data']['entries']['w']['state'], 'card': self.snaps['w']}
