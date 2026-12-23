@@ -5262,7 +5262,7 @@
     const n = list.length > WHO_SHOWN + 1 ? WHO_SHOWN : list.length, hid = list.slice(n), hidUsd = hid.map(w => fig(w.usd));
     const agents = fig(S.agents) || list.length, T = partsOf(S.tokens), short = num(S.unread) > 0 || num(R.partial) > 0 || num(R.listMissing) > 0;
     // Its time is the round's own: agents work side by side, so theirs don't add up. Not said where it can't be so.
-    const time = prep === null ? null : !list.some(w => fig(w.minutes) > prep) ? { html: '<span class="v">' + esc(fmtMin(prep)) + '</span>', unit: 'to prepare' } : { html: '<span class="v" data-none>' + spoken('–', 'Not added up') + '</span>' };
+    const time = prep === null ? null : !list.some(w => fig(w.minutes) > prep) ? { html: '<span class="v">' + esc(fmtMin(prep)) + '</span><span class="vh"> to prepare</span>', unit: 'to prepare' } : { html: '<span class="v" data-none>' + spoken('–', 'Not added up') + '</span>' };
     const total = agents < 2 ? '' : tableOf('t-who t-sum', 'All agents together', heads, [{ name: '<b>Total</b> <small>' + esc(plural(agents, 'agent') + (short ? ' · ' + SHORT : '')) + '</small>', calls: calls !== null ? String(calls) : null,
       input: T ? fmtTok(sumOf(T) - T[3]) : null, output: T ? fmtTok(T[3]) : null, time, cost: all > 0 ? money(all) : null }]);
     return partOf('whodid', R, 'bot', 'Who did it', plural(agents, 'agent'), tableOf('t-who', 'What each agent took', heads, list.slice(0, n).map(row))
