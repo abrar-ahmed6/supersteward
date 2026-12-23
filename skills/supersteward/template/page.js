@@ -2271,6 +2271,7 @@
     if (act === 'unsure') return toggleUnsure(b);
     if (act === 'to-card') { ev.preventDefault(); toTab('review'); return goTo(b.dataset.key); }
     if (act === 'peek') return togglePeek(key, b);
+    if (act === 'more-skipped') return moreLeftOut(b);
     if (act === 'to-work') { ev.preventDefault(); closeFloat(); return toWork(b.dataset.id); }
     if (act === 'done-toggle') { doneOpen = !doneOpen; return renderWork(); }
     if (act === 'only' || act === 'only-all') return sift(act === 'only' ? b.dataset.k : '');
@@ -4902,6 +4903,22 @@
       + '<span class="bar"><span class="fill" style="width:' + pc(pr.d) + '"></span>' + (pr.f ? '<span class="fail" style="width:' + pc(pr.f) + '"></span>' : '') + '</span>'
       + '<span class="w-prog-t"><span' + figOf('prog:' + x.id + ':done', pr.d) + '>' + pr.d + '</span> of <span' + figOf('prog:' + x.id + ':total', pr.n) + '>' + pr.n + '</span> ' + esc(pr.of) + ' done' + (pr.f ? ' · <span class="f"><span' + figOf('prog:' + x.id + ':failed', pr.f) + '>' + pr.f + '</span> failed</span>' : '') + '</span></div>';
   };
+  // What a run didn't cover, as recorded: a list ("a real phone, Dark mode") is split where it is one, never inside
+  // brackets or a figure (1,000). Where the result is read, the first three are said, quietly; the rest are in Details.
+  // Nothing recorded, nothing said: the page never claims that everything was covered.
+  const LEFT_OUT_SHOWN = 3;
+  const leftOut = x => { const c = x.checks, s = c && typeof c === 'object' && num(c.run) && typeof c.skipped === 'string' ? c.skipped.trim() : ''; return s.split(s.includes(';') ? /;(?![^()]*\))/ : /,(?!\d)(?![^()]*\))/).map(v => v.trim().replace(/\.$/, '')).filter(Boolean); };
+  const listed = items => items.join(items.some(v => /,(?!\d)/.test(v)) ? '; ' : ', ');
+  const leftOutHtml = x => {
+    const all = leftOut(x), more = all.length - LEFT_OUT_SHOWN; if (!all.length) return '';
+    return '<span class="left-out">' + ic('dashed') + '<span>Not covered: ' + esc(listed(all.slice(0, LEFT_OUT_SHOWN))) + (more > 0 ? ' <button type="button" class="left-more" data-act="more-skipped" data-id="' + esc(x.id) + '">and ' + more + ' more' + whose('not covered in ' + x.title) + '</button>' : '') + '</span></span>';
+  };
+  // "and 2 more": the task's Details open at the rest of the list, on Work, from its row or from a card's look at it.
+  const moreLeftOut = b => {
+    const id = b.dataset.id, away = !!b.closest('.peek'); if (away) { closeFloat(); toWork(id); }
+    const row = $('#view-work .w[data-id="' + CSS.escape(id) + '"]'), d = row && $(':scope > details.more, :scope > .w-in > details.more', row), li = d && $('.ck-more', d); if (!li) return;
+    d.open = true; li.focus({ preventScroll: true }); li.scrollIntoView({ block: away ? 'center' : 'nearest', behavior: away || reduce.matches ? 'auto' : 'smooth' });
+  };
   // What was checked, apart from the agent's own summary, on work that says it is ready or done (being checked or done):
   // only what the record holds, the checks run (at which commit) and the evidence; with nothing recorded, it says so.
   const proofRow = (x, ck, stale) => {
@@ -4914,6 +4931,7 @@
       const facts = [str(ck.what), str(ck.where) ? 'on ' + str(ck.where) : '', !stale && rev ? (x.checksAt === 'head' ? 'at the latest commit ' : 'at ') + rev : ''].filter(Boolean);
       lines.push(esc(facts.length ? facts.join(', ') : head));      // the chip above says the result: here, what ran
       tone = !ok ? 'bad' : stale ? 'warn' : 'good';
+      const left = leftOutHtml(x); if (left) lines.splice(1, 0, left);      // right after the result
     } else if (ev) lines.push('Not checked');
     // Green only when the checks passed and the evidence holds too: evidence with no checks run is Not checked, amber,
     // as the row's chip and glyph say.
@@ -5049,11 +5067,14 @@
       const passed = num(ck.passed) || 0, ok = passed >= ck.run, ran = when(ck.at), str = (v, as) => (typeof v === 'string' && v.trim() ? esc(as ? v.trim() : capital(v.trim())) : '');
       const rev = shortRev(ck.rev), revHtml = stale ? 'Checked at <code>' + esc(rev || 'an earlier revision') + '</code>; branch has moved on'
         : rev ? (x.checksAt === 'head' ? 'At the latest commit ' : '') + '<code>' + esc(rev) + '</code>' : '';
+      // Said once: where What was checked shows the list, Details holds only what that row had to leave for it; with no such
+      // row it holds the whole list. Either way it is where "and 2 more" leads (ck-more).
+      const notCoveredRow = all => { if (x.status !== 'review' && x.status !== 'done') return ['dashed', 'Not covered', all, 'ck-more']; const rest = leftOut(x).slice(LEFT_OUT_SHOWN); return ['dashed', 'Not covered', rest.length ? 'Also ' + esc(listed(rest)) : '', 'ck-more']; };
       const rows = [['flask', 'Suite', str(ck.what, true)],      // a suite is often a command: never touched
          ['laptop', 'Where', str(ck.where)], [stale ? 'clock' : 'commit', 'Revision', revHtml], ['clock', 'Ran', ran ? stamp(ran, '', whenLong, 'ck:' + x.id, 'Ran ') : ''],
-        ['dashed', 'Not covered', str(ck.skipped)], ['out', 'Evidence', https(ck.url) ? '<a href="' + esc(ck.url) + '" target="_blank" rel="noopener">Open' + ICON.out + '</a>' : '']].filter(r => r[2]);
+        notCoveredRow(str(ck.skipped)), ['out', 'Evidence', https(ck.url) ? '<a href="' + esc(ck.url) + '" target="_blank" rel="noopener">Open' + ICON.out + '</a>' : '']].filter(r => r[2]);
       props.push([ok ? 'check' : 'x', 'Checks', (reopen && !(stale && ok) ? '' : '<p class="ck-head">' + (stale && ok ? chip(ic('seal'), ck.run === 1 ? '1 check passed' : 'All ' + ck.run.toLocaleString('en-US') + ' checks passed', 'warn', 'checks') : checksChip(ck)) + '</p>')
-        + (rows.length ? '<ul class="ck">' + rows.map(([i, k, v]) => '<li><span class="ck-k"' + saysOwn(v) + '>' + ic(i) + k + '</span><span class="ck-v">' + v + '</span></li>').join('') + '</ul>' : ''), ok && !stale ? 'good' : ok ? 'warn' : 'bad']);
+        + (rows.length ? '<ul class="ck">' + rows.map(([i, k, v, to]) => '<li' + (to ? ' class="' + to + '" tabindex="-1"' : '') + '><span class="ck-k"' + saysOwn(v) + '>' + ic(i) + k + '</span><span class="ck-v">' + v + '</span></li>').join('') + '</ul>' : ''), ok && !stale ? 'good' : ok ? 'warn' : 'bad']);
     }
     const ev = x.evidence && typeof x.evidence === 'object' ? EVIDENCE[x.evidence.state] : null;
     if (ev) props.push([ev[0], 'Evidence', esc(ev[1]) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : ''), ev[2]]);
@@ -5618,7 +5639,7 @@
   const peekRow = (label, html) => '<div class="pk-item"><p class="w-lbl">' + label + '</p><div class="md">' + html + '</div></div>';
   const peekHtml = x => {
     const ck = x.checks && typeof x.checks === 'object' && num(x.checks.run) ? x.checks : null, unchecked = !ck && (x.status === 'review' || x.status === 'done');
-    const checks = ck ? checksChip(ck, x.checksStale === true) : unchecked ? chip(gl('unchecked'), 'Not checked', 'warn', 'unchecked') : '';
+    const checks = ck ? checksChip(ck, x.checksStale === true) + leftOutHtml(x) : unchecked ? chip(gl('unchecked'), 'Not checked', 'warn', 'unchecked') : '';
     return '<div class="pk-top">' + gl(x.status === 'done' && unchecked ? 'unchecked' : STATUS[x.status] ? x.status : 'open') + '<p class="pk-t">' + esc(x.title) + '</p></div>'
       + (STATUS[x.status] ? '<p class="pk-st"><span class="st-lbl" data-tone="' + GROUP_TONE[x.status] + '">' + esc(STATUS[x.status]) + '</span></p>' : '')
       + nowLine(x) + (x.note ? peekRow('Where it stands', points(x.note)) : '') + (checks ? '<div class="w-chips">' + checks + '</div>' : '') + (x.next ? peekRow('Next', md(capital(x.next))) : '')

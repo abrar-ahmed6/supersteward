@@ -283,7 +283,7 @@
     "where": "this Mac",
     "rev": "9f3e2a1",
     "at": "2026-12-04T07:55+00:00",
-    "skipped": "Two real phones editing one note at once"
+    "skipped": "two real phones editing one note at once"
    },
    "findings": {
     "found": 5,
@@ -368,7 +368,7 @@
     "where": "iPhone 17 Simulator",
     "rev": "7d20c4e",
     "at": "2026-12-04T06:10+00:00",
-    "skipped": "A real phone"
+    "skipped": "a real phone"
    },
    "findings": {
     "found": 2,
@@ -411,7 +411,7 @@
     "what": "Supersteward’s page checks",
     "where": "Chromium at phone and desktop width",
     "at": "2026-12-01T10:00+00:00",
-    "skipped": "The claude.ai app itself"
+    "skipped": "the claude.ai app itself"
    },
    "findings": {
     "found": 7,
@@ -455,7 +455,7 @@
     "what": "Snapshot tests of the card list",
     "where": "iPhone 17 Simulator",
     "at": "2026-12-04T09:38+00:00",
-    "skipped": "A real phone"
+    "skipped": "a real phone"
    }
   },
   {
@@ -501,7 +501,7 @@
     "what": "Unit tests for the offline queue",
     "where": "iPhone 17 Simulator",
     "at": "2026-12-02T10:30+00:00",
-    "skipped": "A real phone"
+    "skipped": "a real phone"
    }
   }
  ]

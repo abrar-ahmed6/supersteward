@@ -1058,6 +1058,17 @@ details.steps{margin:4px 0 0}
 /* What was checked, apart from the summary: its shield in what the record shows (green checked and passing, amber
    stale or nothing checked, red failed), its words in the ink. */
 .w-proof > .i{color:var(--tone-mark)}
+/* What the run didn't cover: quiet, never a warning, the dashed mark where the row's dot would stand. In a card's look at
+   its task it stands beside the checks chip, in the second ink (the third is too faint on that fill). */
+.left-out{color:var(--ink-3);overflow-wrap:anywhere}
+.md > ul.w-pts > li:has(> .left-out)::before{content:none}
+.md .left-out > .i{position:absolute;left:2px;top:4px;width:14px;height:14px}
+.peek .left-out{display:flex;align-items:flex-start;gap:6px;min-width:0;color:var(--ink-2)}
+.peek .left-out > .i{flex:none;width:14px;height:18px}
+.peek .w-chips > .left-out{align-self:center}
+.left-more{position:relative;display:inline;margin:0;padding:0;border:0;border-radius:var(--r-bar);background:none;color:var(--accent-ink);font:inherit;text-decoration:underline 1px color-mix(in srgb,currentColor 40%,transparent);text-underline-offset:3px;white-space:nowrap;cursor:pointer}
+@media (pointer:coarse){.left-more::after{content:"";position:absolute;inset:-14px -6px}}
+.ck-more{border-radius:var(--r-chip);scroll-margin-block:96px}
 /* Where it stands (the owner's band, round 7): its icon and label on one solid strip in its status's text colour, the
    icon and words in the page's colour (4.5:1 or more, Light and Dark); its words under it in the ink at 500, from the
    band's edge. */

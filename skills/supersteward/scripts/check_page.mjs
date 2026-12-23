@@ -5529,6 +5529,73 @@ async function check() {
     const a1 = await see(), early = await q.evaluate(s => !!document.querySelector(s), row('new')); await touch('touchEnd'); await q.sleep(700); const a2 = await see(), then = await q.evaluate(s => !!document.querySelector(s), row('new')); await phone.close();
     expect(!early && then && a1[1] === a0[1] && Math.abs(a2[1] - a0[1]) <= .6, at('a record waits for the finger to lift, then nothing read has moved (' + JSON.stringify([a0, a1, early, a2, then]) + ')'));
   });
+  // What the checks did not cover, said where the result is read: quietly, right after it, three at most, the rest one tap
+  // away in Details. Nothing recorded, nothing said.
+  await flow('w-uncovered', 'all', FRESH_SEED, async (p, at, serve) => {
+    const c = cards.find(x => pickable(x) && !x.approval);
+    if (!c) return skipped.add('a card to look at what a task’s checks left out');
+    const piece = (id, status, skippedWords, more) => ({ id, title: 'Piece ' + id, status, updated: new Date().toISOString(), summary: 'What it delivered',
+      checks: { run: 4, passed: 4, what: 'Unit tests', where: 'Node 22', ...(skippedWords ? { skipped: skippedWords } : {}) }, ...more });
+    const work = [piece('few', 'review', 'a real phone, Dark mode'),
+      piece('many', 'review', 'a real phone; the app itself (web, desktop); Dark mode; a slow network; right-to-left text'),
+      piece('none', 'review', ''), piece('stk', 'stuck', 'a real phone'), piece('num', 'review', 'more than 1,000 notes, a real phone, Dark mode'),
+      ...['working', 'waiting', 'stuck'].map(s => piece('at-' + s, s, 'a real phone, Dark mode, a slow network, more than 1,000 notes, right-to-left text'))];
+    const linked = id => ({ ...DATA, cards: DATA.cards.map(x => ({ ...x, work: x.key === c.key ? id : '' })),
+      progress: { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
+    serve(linked('many')); await p.goto(base + '/?unc=1#work'); await p.waitForTimeout(900);
+    const look = () => p.evaluate(() => {
+      const probe = v => { const i = document.createElement('i'); i.style.color = 'var(' + v + ')'; document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; };
+      const txt = n => { if (!n) return ''; const d = n.cloneNode(true); d.querySelectorAll('.vh').forEach(v => v.remove()); return d.textContent.replace(/\s+/g, ' ').trim(); };
+      return { ink: probe('--ink-3'), warn: probe('--warn'), bad: probe('--bad'), rows: Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id]')].map(r => {
+        const own = s => r.querySelector(':is(:scope, :scope > .w-in)' + s), proof = own(' > .w-body > .w-proof'), unc = proof && proof.querySelector('.left-out');
+        const lines = proof ? [...proof.querySelectorAll('.md li, .md > p')].map(txt) : [];
+        return [r.dataset.id, { lines, unc: txt(unc), color: unc ? getComputedStyle(unc).color : '', icon: unc?.querySelector('use')?.getAttribute('href') || '',
+          more: txt(unc?.querySelector('[data-act="more-skipped"]')), details: [...(own(' > details.more')?.querySelectorAll('.ck > li') || [])].map(txt).filter(t => /covered/i.test(t)),
+          covered: /covered/i.test(txt(r)) }]; })) };
+    });
+    const g = await look(), R = g.rows;
+    expect(R.few && R.few.unc === 'Not covered: a real phone, Dark mode' && !R.few.more && R.few.lines[1] === R.few.unc && /^Unit tests/.test(R.few.lines[0]) && R.few.icon === '#i-dashed',
+      at('What was checked says what was not covered right after the result, with the dashed mark (' + JSON.stringify(R.few) + ')'));
+    expect(R.few && R.few.color === g.ink && R.few.color !== g.warn && R.few.color !== g.bad, at('in the quiet colour, never amber or red (' + JSON.stringify([R.few && R.few.color, g.ink]) + ')'));
+    expect(R.many && R.many.unc === 'Not covered: a real phone; the app itself (web, desktop); Dark mode and 2 more' && R.many.more === 'and 2 more',
+      at('a long list says its first three, a bracket kept whole, then how many more (' + JSON.stringify(R.many) + ')'));
+    expect(R.few && !R.few.details.length && R.many && R.many.details.join('|') === 'Not coveredAlso a slow network, right-to-left text',
+      at('Details does not say it twice: nothing for a short list, only the rest of a long one (' + JSON.stringify([R.few && R.few.details, R.many && R.many.details]) + ')'));
+    expect(R.none && !R.none.covered && !R.none.unc, at('nothing recorded as left out, nothing is said, and never that all was covered (' + JSON.stringify(R.none) + ')'));
+    expect(R.stk && R.stk.details.join('|') === 'Not coveredA real phone' && !R.stk.lines.length, at('work with no What was checked row keeps it in Details (' + JSON.stringify(R.stk) + ')'));
+    expect(R.num && R.num.unc === 'Not covered: more than 1,000 notes, a real phone, Dark mode' && !R.num.more && !R.num.details.length,
+      at('a figure’s own comma is not a list’s: it is said as written and counts once (' + JSON.stringify(R.num) + ')'));
+    const more = p.locator('#view-work .w[data-id="many"] [data-act="more-skipped"]');
+    await more.scrollIntoViewIfNeeded();
+    const box = await more.evaluate(b => { const r = b.getBoundingClientRect(), hit = dy => document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2 + dy) === b; return { up: hit(-21), down: hit(21) }; });
+    expect(box.up && box.down, at('and 2 more takes a 44 px tap (' + JSON.stringify(box) + ')'));
+    await layout(p, at, 'work', true);
+    expect(!(await sideways(p)), at('it fits at phone width'));
+    await p.screenshot({ path: join(out, 'w-uncovered.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'w-uncovered-dark.png'), fullPage: true }); await p.emulateMedia({ colorScheme: 'light' });
+    const opened = (id = 'many') => p.evaluate(id => { const r = document.querySelector('#view-work .w[data-id="' + id + '"]'), d = r.querySelector('details.more'), li = d.querySelector('.ck-more'), b = li?.getBoundingClientRect();
+      return { open: d.open, seen: !!b && b.height > 0 && b.top >= 0 && b.bottom <= innerHeight, focus: document.activeElement === li, says: li?.querySelector('.ck-v').textContent || '' }; }, id);
+    await more.tap(); await p.waitForTimeout(700);
+    const o = await opened();
+    expect(o.open && o.seen && o.focus, at('and 2 more opens Details at the rest of the list (' + JSON.stringify(o) + ')'));
+    // In the card's look at its task, beside the checks chip; its "and 2 more" goes to the task's Details.
+    await p.goto(base + '/?unc=2#review'); await p.waitForTimeout(900);
+    await openCard(p, c); await p.tap(`${sel(c)} [data-act="peek"]`); await p.waitForTimeout(400);
+    const pk = await p.locator(`${sel(c)} .peek`).evaluate(n => { const chips = n.querySelector('.w-chips'); const said = chips?.querySelector('.left-out')?.cloneNode(true); said?.querySelectorAll('.vh').forEach(v => v.remove()); return { beside: !!said && !!chips.querySelector('.chip.checks'), words: said ? said.textContent.replace(/\s+/g, ' ').trim() : '' }; });
+    expect(pk.beside && pk.words === 'Not covered: a real phone; the app itself (web, desktop); Dark mode and 2 more', at('the card’s look at its task says it beside the checks chip (' + JSON.stringify(pk) + ')'));
+    await p.screenshot({ path: join(out, 'w-uncovered-peek.png') });
+    await p.tap(`${sel(c)} .peek [data-act="more-skipped"]`); await p.waitForTimeout(900);
+    const o2 = await opened();
+    expect(await p.locator('#view-work').isVisible() && o2.open && o2.seen, at('from the card, and 2 more goes to the task and opens its Details there (' + JSON.stringify(o2) + ')'));
+    // A card mostly asks about a task under way or waiting, which has no What was checked row: there Details holds the whole list.
+    for (const [n, s] of ['working', 'waiting', 'stuck'].entries()) {
+      serve(linked('at-' + s)); await p.goto(base + '/?unc=' + (3 + n) + '#review'); await p.waitForTimeout(900);
+      await openCard(p, c); await p.tap(`${sel(c)} [data-act="peek"]`); await p.waitForTimeout(400);
+      await p.tap(`${sel(c)} .peek [data-act="more-skipped"]`); await p.waitForTimeout(900);
+      const o3 = await opened('at-' + s);
+      expect(o3.open && o3.seen && o3.focus && o3.says === 'A real phone, Dark mode, a slow network, more than 1,000 notes, right-to-left text', at('and so for a task that is ' + s + ', at its whole list (' + JSON.stringify(o3) + ')'));
+    }
+  });
   // Another host (references/hosts.md): the page runs on any host that gives it the adapter, finds that adapter before
   // the claude.ai runtime, and writes nothing of Claude's: Send, the receipts and every line it writes name the agent
   // the host says. Claude's own words in the round are renamed first, so what still says Claude is the page's. An

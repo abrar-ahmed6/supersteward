@@ -7155,7 +7155,7 @@ def main(argv=None):
     s.add_argument('--checks-where', help='where it ran (e.g. "iPhone 17 Simulator", "Chromium at phone width")')
     s.add_argument('--checks-rev', help='the revision the run covered: a commit, or HEAD for the commit in the work'"'"'s folder (--worktree), refused unless it is the branch'"'"'s latest and the folder is clean')
     s.add_argument('--checks-at', help='when it ran, as an ISO time (default: now, with a new --checks-run)')
-    s.add_argument('--checks-skipped', help='what the run didn’t cover (e.g. "a real phone", "Dark mode")')
+    s.add_argument('--checks-skipped', help='what the run didn’t cover, as a list (e.g. "a real phone, Dark mode"); the page says the first three')
     s.add_argument('--checks-url', help='an https:// link to the run’s evidence')
     s.add_argument('--evidence', choices=EVIDENCE_STATES, help='what the work rests on: verified (you ran, measured or filmed it), inferred (reasoned, not run) or unverified')
     s.add_argument('--evidence-how', help='how, in a few words (verified needs it, in the same command)')
