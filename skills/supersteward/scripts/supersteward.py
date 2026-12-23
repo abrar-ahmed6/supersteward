@@ -1202,8 +1202,13 @@ def share(v):
     return v if figure(v) is not None and v <= 100 else None
 
 
-# Work's figures, and which of them is a share.
-WORK_FIGURES = {'tokens': figure, 'minutes': figure, 'context': share}
+def planned(v):
+    """How long a piece of work is expected to take, in minutes: more than 0, else None. A plan of no time is no plan."""
+    return v if figure(v) else None
+
+
+# Work's figures, and which of them is a share or a plan.
+WORK_FIGURES = {'tokens': figure, 'minutes': figure, 'context': share, 'expect': planned}
 
 
 def figure_arg(kind, ok=figure):
@@ -1215,7 +1220,8 @@ def figure_arg(kind, ok=figure):
             v = None
         if ok(v) is None:
             most = ', and at most 100' if ok is share else ''
-            raise argparse.ArgumentTypeError(f'"{text}" is not a figure: give a number of 0 or more{most}, or leave it out when you couldn\'t read it')
+            raise argparse.ArgumentTypeError(f'"{text}" is not a plan: give the minutes it should take, more than 0, or leave it out' if ok is planned else
+                                             f'"{text}" is not a figure: give a number of 0 or more{most}, or leave it out when you couldn\'t read it')
         return v
     return parse
 
@@ -1226,7 +1232,7 @@ def unfigured(where, holder, keys, p, ok=figure):
     for k in keys:
         v = holder.get(k)
         if v is not None and ok(v) is None:
-            p.warn(f'{where}: {k} is {v!r}, which can\'t be a figure (not a number, infinite, below 0{", or above 100%" if ok is share else ""}): left out as not recorded')
+            p.warn(f'{where}: {k} is {v!r}, which can\'t be a figure (not a number, infinite, below 0{", or above 100%" if ok is share else ", or 0" if ok is planned else ""}): left out as not recorded')
 
 
 def not_finite(v, where):
@@ -1375,6 +1381,45 @@ def task_times(items, costs, r):
             if a and not (shut and (not z or z <= a)):
                 out.append((roots[i], a, z, not rid or (rid in order and order.index(rid) <= at)))
     return out
+
+
+def stretches(x, key, since):
+    """The stretches a piece's record kept under a key, and the one under way since the time given (its end None)."""
+    kept = [(parse_time(w[0]), parse_time(w[1])) for w in x[key] if isinstance(w, list) and len(w) == 2] if isinstance(x.get(key), list) else []
+    t = parse_time(since) if x.get('status') in NOW_STATUS else None
+    return [(a, z) for a, z in kept if a and z and z > a] + ([(t, None)] if t else [])
+
+
+def round_time(r, items, current, now):
+    """Where a round's time went, from its start to the answers, in whole minutes that add up to that span: working,
+    checking (only checks were going on), waiting (on the reviewer: published to answered) and none (no record covers it).
+    Every piece worked on in that time counts, whichever round it names, and the clock counts once: a minute with one piece
+    worked on and another checked is working. Once the page is published, it waits on the reviewer, whatever else goes on.
+    With no answers yet, the round under way is told up to then (waiting None: the page counts it on), or, not published,
+    up to now. None where the record can't say: a likely start, a time missing or out of order, or no stretch kept in
+    it. A piece finished before stretches were kept has none: it may have waited in between."""
+    start, published, answered = (parse_time(r.get(k)) for k in ('started', 'published', 'answered'))
+    end = published or (now if current and not answered else None)
+    if not start or not end or r.get('startedFrom') == 'answers' or not (answered or current):
+        return None
+    minute = lambda t: int(t.timestamp() // 60)
+    a, z, over = minute(start), minute(end), minute(answered) if answered else None
+    if z < a or (over is not None and over < z):
+        return None
+    clip = lambda spans: [(max(minute(s), a), min(minute(e) if e else z, z)) for s, e in spans]
+    pieces = [(clip(stretches(x, 'worked', x.get('resumed') or (None if isinstance(x.get('worked'), list) else x.get('started')))),
+               clip(stretches(x, 'checking', x.get('checkingSince')))) for x in items if isinstance(x, dict)]
+    cuts = sorted({a, z} | {t for w, c in pieces for s, e in w + c if s < e for t in (s, e)})
+    held = lambda spans, t: any(s <= t < e for s, e in spans)
+    got = {'working': 0, 'checking': 0}
+    for s, e in zip(cuts, cuts[1:]):
+        if any(held(w, s) and not held(c, s) for w, c in pieces):
+            got['working'] += e - s
+        elif any(held(c, s) for _, c in pieces):
+            got['checking'] += e - s
+    if not sum(got.values()):
+        return None
+    return {**got, 'waiting': over - z if over is not None else None, 'none': z - a - sum(got.values())}
 
 
 def round_tasks(r, items, shown=None):
@@ -1591,7 +1636,7 @@ def check_parents(items, p):
 
 
 WORK_FIELDS = ('id', 'title', 'status', 'round', 'who', 'model', 'effort', 'context', 'tokens', 'minutes', 'git', 'started',
-               'updated', 'ended', 'note', 'summary', 'next', 'reason', 'checks', 'findings', 'reopened', 'code', 'evidence',
+               'expect', 'updated', 'ended', 'note', 'summary', 'next', 'reason', 'checks', 'findings', 'reopened', 'code', 'evidence',
                'phase', 'step', 'since', 'waitingSince', 'progress', 'parent')
 
 
@@ -1664,7 +1709,12 @@ def work_links(x, root, repo, cache=None):
     in commits not pushed yet shows without a link, as only on this computer."""
     # How long it was worked on, in minutes, where the record kept each stretch: never the time it waited or was closed.
     kept = [(parse_time(w[0]), parse_time(w[1])) for w in x['worked'] if isinstance(w, list) and len(w) == 2] if isinstance(x.get('worked'), list) else None
+    # What its time so far is counted from, for a piece still worked on that says how long it should take.
+    on = x.get('resumed') if kept is not None else x.get('started')
+    on = on if x.get('status') in NOW_STATUS and planned(x.get('expect')) and parse_time(on) else None
     x = {k: x[k] for k in WORK_FIELDS if k in x}
+    if on:
+        x['onSince'] = on
     if kept is not None:
         x['active'] = round(sum((z - a).total_seconds() / 60 for a, z in kept if a and z and z > a), 1)
     if x.get('model'):
@@ -1911,7 +1961,7 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
         rid = rnd['id'] if current else r.get('round')
         rounds.append({**round_record(r, current, held.get(rid), sum(1 for x in logged if x.get('round') == rid) or None, detail=True, most=WHO_MAX if r is kept[-1] else WHO_OLD),
                        'decided': round_decided(saved[rid]) if rid in saved else None,
-                       'tasks': round_tasks(r, logged, {x['id'] for x in keep_work(logged)})})
+                       'tasks': round_tasks(r, logged, {x['id'] for x in keep_work(logged)}), 'time': round_time(r, logged, current, now or dt.datetime.now())})
     cache = {}
     shows = shows or {}
     # A figure that can't be true goes as none (load_work and load_costs say which).
@@ -6005,7 +6055,11 @@ def cmd_work(a):
     elif x is None:
         die(f'no work called {a.id}; add it first: supersteward.py work {a.dir} add --id {a.id} --title "..."')
     status = a.status or x['status']
-    was = {k: x.get(k) for k in ('status', 'ended', 'updated')}     # before this change, for when it was worked on (below)
+    was = {k: x.get(k) for k in ('status', 'ended', 'updated', 'phase')}     # before this change, for when it was worked on (below)
+    if a.expect is not None and (status in ('done', 'dropped') or (a.action != 'add' and was['status'] in ('done', 'dropped'))):
+        die('--expect says how long it should take, before the work is finished: a plan made afterwards is no plan. Nothing was changed.')
+    if a.expect is not None and not planned(round(a.expect, 1)):
+        die('--expect is the minutes it should take, a tenth of a minute at least. Nothing was changed.')
     if a.parent:
         if a.parent == a.id:
             die('--parent is the piece of work that started this one, not itself. Nothing was changed.')
@@ -6055,6 +6109,8 @@ def cmd_work(a):
             spans.append([x.pop('resumed', None) or x.get('started'), now_iso()])
         else:
             x['resumed'] = now_iso()
+    elif a.action == 'add' and status not in NOW_STATUS:
+        x['worked'] = []                             # logged as waiting, say: not worked on until it is
     if status in ('done', 'dropped'):                # when it finished: kept through later edits, the page's "Finished".
         if a.action == 'add' or x.get('status') != status:  # Only a change of status is a finish: a record finished
             x['ended'] = now_iso()                    # before `ended` existed stays without it, never dated by an edit.
@@ -6177,6 +6233,14 @@ def cmd_work(a):
     if status not in NOW_STATUS:
         for k in ('phase', 'step', 'since'):
             x.pop(k, None)
+    # The stretches it was being checked, kept the same way, for where a round's time went (round_time): the status review
+    # or the phase checking. One already under way in a record that didn't keep since when stays unknown.
+    checked = lambda st, ph: st == 'review' or (st in NOW_STATUS and ph == 'checking')
+    before, after = a.action != 'add' and checked(was['status'], was['phase']), checked(status, x.get('phase'))
+    if after and not before:
+        x['checkingSince'] = now_iso()
+    elif before and not after and x.get('checkingSince'):
+        x.setdefault('checking', []).append([x.pop('checkingSince'), now_iso()])
     # Since when it has waited on the reviewer: from the change that made it wait. A wait whose start was not kept has none.
     if status != 'waiting':
         x.pop('waitingSince', None)
@@ -6214,6 +6278,8 @@ def cmd_work(a):
         x['tokens'] = a.tokens
     if a.minutes is not None:
         x['minutes'] = round(a.minutes, 1)
+    if a.expect is not None:
+        x['expect'] = round(a.expect, 1)
     g = dict(x.get('git') or {})
     for key, val in (('branch', a.branch), ('worktree', a.worktree), ('base', a.base)):
         if val:
@@ -6692,6 +6758,11 @@ def cmd_example(a):
     copy_files(EXAMPLE, a.dir, ['config.json', 'round.json', 'costs.json', 'work.json'])
     shutil.copytree(os.path.join(EXAMPLE, 'rounds'), os.path.join(a.dir, 'rounds'), dirs_exist_ok=True)   # two answered rounds, for the record's counts
     write_gitignore(a.dir)
+    # This week's reading is of now, so the page shows whether the week lasts: one from a week gone by says nothing.
+    path, now = os.path.join(a.dir, 'costs.json'), dt.datetime.now(dt.timezone.utc)
+    costs = read_json(path, 'costs.json')
+    costs['weekly'].update(at=iso(now), resetsAt=iso(now.replace(minute=0) + dt.timedelta(days=2, hours=13)))
+    write_json(path, costs)
     media = os.path.join(a.dir, 'media')
     os.makedirs(media, exist_ok=True)
     W, H, D = EX_W, EX_H, 2.4
@@ -6873,6 +6944,7 @@ def main(argv=None):
     s.add_argument('--context', type=figure_arg(float, share), help='how full its context window is, in percent (get_usage)')
     s.add_argument('--tokens', type=figure_arg(int), help='tokens so far (from its task notification)')
     s.add_argument('--minutes', type=figure_arg(float), help='minutes so far')
+    s.add_argument('--expect', type=figure_arg(float, planned), help='how many minutes it should take: give it when the work starts (refused once it is finished)')
     s.add_argument('--branch', help='its git branch')
     s.add_argument('--worktree', help='its folder (a git worktree): relative to the repository, or absolute; stored relative')
     s.add_argument('--base', help='the branch it merges into (default: the repository’s default branch)')

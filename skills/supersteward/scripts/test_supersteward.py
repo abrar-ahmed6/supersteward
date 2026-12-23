@@ -2967,6 +2967,81 @@ class Work(Folder):
         p = H.Problems(); H.load_work(self.dir, p)
         self.assertTrue(any('waitingSince' in e for e in p.errors), p.errors)
 
+    def test_expect_is_a_plan_made_before_the_work_is_finished(self):
+        """How long a task was expected to take, in minutes: given while it is unfinished, kept through later edits and its
+        finish, and never made up afterwards."""
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'A fix', '--expect', '45')[0], 0)
+        self.assertEqual(self.item()['expect'], 45)
+        self.assertEqual(self.work('update', '--id', 'w1', '--expect', '50.25')[0], 0)
+        self.assertEqual(self.item()['expect'], 50.2, 'kept to a tenth, as minutes are')
+        for bad in ('0', '-5', 'nan', 'inf', 'soon', '0.01'):
+            with self.subTest(expect=bad):
+                code, out = self.work('update', '--id', 'w1', '--expect', bad)
+                self.assertNotEqual(code, 0, out)
+                self.assertEqual(self.item()['expect'], 50.2, 'nothing changed')
+        code, out = self.work('update', '--id', 'w1', '--status', 'done', '--expect', '60')
+        self.assertNotEqual(code, 0, 'a plan made as it finishes is no plan: ' + out)
+        self.assertIn('Nothing was changed', out)
+        self.assertEqual((self.item()['status'], self.item()['expect']), ('working', 50.2))
+        self.assertEqual(self.work('update', '--id', 'w1', '--status', 'done')[0], 0)
+        self.assertEqual(self.item()['expect'], 50.2, 'the plan stays with the finished work')
+        for args in (('update', '--id', 'w1', '--expect', '60'), ('add', '--id', 'w2', '--title', 'B', '--status', 'done', '--expect', '10'),
+                     ('update', '--id', 'w1', '--status', 'dropped', '--reason', 'Too slow', '--expect', '60')):
+            code, out = self.work(*args)
+            self.assertNotEqual(code, 0, out)
+            self.assertIn('before the work is finished', out)
+        self.assertEqual(self.item()['expect'], 50.2)
+
+    def test_expect_goes_to_the_page_with_what_the_time_so_far_is_counted_from(self):
+        at = lambda t: mock.patch.object(H, 'now_iso', lambda: f'2026-12-18T{t}+00:00')
+        shown = lambda: H.work_links(self.item(), None, None)
+        with at('10:00'):
+            self.assertEqual(self.work('add', '--id', 'w1', '--title', 'A fix', '--expect', '45')[0], 0)
+        self.assertEqual((shown()['expect'], shown()['onSince'], shown().get('active')), (45, '2026-12-18T10:00+00:00', None))
+        with at('10:20'):
+            self.work('update', '--id', 'w1', '--status', 'waiting')
+        self.assertEqual(('onSince' in shown(), shown()['active']), (False, 20), 'waiting on the reviewer is not work')
+        with at('11:00'):
+            self.work('update', '--id', 'w1', '--status', 'working')
+        self.assertEqual((shown()['onSince'], shown()['active']), ('2026-12-18T11:00+00:00', 20))
+        # A figure that can't be true, edited in by hand, is left out and named.
+        for bad in (0, -5, '45', True):
+            x = self.item(); x['expect'] = bad
+            with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+                json.dump({'items': [x]}, f)
+            p = H.Problems(); H.load_work(self.dir, p)
+            self.assertTrue(any('expect' in w for w in p.warnings), (bad, p.warnings))
+            self.assertIsNone(H.WORK_FIGURES['expect'](bad))
+
+    def test_when_it_was_being_checked_is_kept_as_when_it_was_worked_on_is(self):
+        """Being checked is the status review or the phase checking: each stretch from the change that began it to the one that
+        ended it. An older record that was already being checked doesn't say since when, so it says nothing."""
+        at = lambda t: mock.patch.object(H, 'now_iso', lambda: f'2026-12-18T{t}+00:00')
+        for t, *args in (('10:00', 'add', '--title', 'A'), ('10:10', 'update', '--phase', 'checking'), ('10:15', 'update', '--step', '`npm test`'),
+                         ('10:20', 'update', '--phase', 'editing'), ('10:30', 'update', '--status', 'review'), ('10:35', 'update', '--phase', 'checking'),
+                         ('10:40', 'update', '--status', 'waiting'), ('11:00', 'update', '--status', 'review'), ('11:10', 'update', '--status', 'done')):
+            with at(t):
+                code, out = self.work(args[0], '--id', 'w1', '--no-github', *args[1:])
+                self.assertEqual(code, 0, out)
+        x = self.item()
+        clock = lambda spans: [(a[11:16], z[11:16]) for a, z in spans]
+        self.assertEqual(clock(x['checking']), [('10:10', '10:20'), ('10:30', '10:40'), ('11:00', '11:10')])
+        self.assertEqual(clock(x['worked']), [('10:00', '10:40'), ('11:00', '11:10')])
+        self.assertNotIn('checkingSince', x)
+        self.assertFalse({'checking', 'checkingSince', 'worked'} & set(H.work_links(x, None, None)), 'the page gets what they come to, by round')
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'w1', 'title': 'Old', 'status': 'review', 'started': '2026-12-18T09:00+00:00'}]}, f)
+        self.assertEqual(self.work('update', '--id', 'w1', '--status', 'done')[0], 0)
+        self.assertNotIn('checking', self.item())
+
+    def test_work_logged_as_waiting_was_not_worked_on_until_it_is(self):
+        at = lambda t: mock.patch.object(H, 'now_iso', lambda: f'2026-12-18T{t}+00:00')
+        for t, *args in (('10:00', 'add', '--title', 'A', '--status', 'waiting'), ('12:00', 'update', '--note', 'Still waiting'),
+                         ('13:00', 'update', '--status', 'working'), ('13:30', 'update', '--status', 'done')):
+            with at(t):
+                self.assertEqual(self.work(args[0], '--id', 'w1', '--no-github', *args[1:])[0], 0)
+        self.assertEqual([(a[11:16], z[11:16]) for a, z in self.item()['worked']], [('13:00', '13:30')])
+
     def test_now_what_it_is_doing_and_real_progress(self):
         # What a piece is doing now, in one of a few stable words, with the step it is on and since when; and progress
         # only from real counts, with what they count. Nothing is guessed: a count past its total, or one with nothing
@@ -4567,6 +4642,62 @@ class Costs(Folder):
         with open(os.path.join(self.dir, 'out', 'progress.json'), encoding='utf-8') as f:
             x, = json.load(f)['work']
         self.assertEqual((x['active'], 'worked' in x), (40, False), 'the page says how long it was worked on, not how long it was open')
+
+    # --- where a round's time went: only from the stretches its record kept, to the minute, adding up to its span
+    def spans(self, *items, now='2026-12-18T15:00Z', current=False, **r):
+        r = {'started': '2026-12-18T10:00Z', 'published': '2026-12-18T12:00Z', 'answered': '2026-12-18T14:30Z', **r}
+        t = lambda hm: f'2026-12-18T{hm}Z'
+        items = [{'id': f't{i}', 'status': 'done', **{k: [[t(a), t(z)] for a, z in v] if isinstance(v, list) else t(v) if ':' in str(v) else v for k, v in x.items()}} for i, x in enumerate(items)]
+        return H.round_time({k: v for k, v in r.items() if v is not None}, items, current, H.parse_time(now))
+
+    def test_time_adds_up_to_the_rounds_span_and_says_what_no_record_covers(self):
+        got = self.spans({'worked': [('10:00', '11:00')], 'checking': [('10:40', '11:00')]}, {'worked': [('11:30', '11:45')]})
+        self.assertEqual(got, {'working': 55, 'checking': 20, 'waiting': 150, 'none': 45})
+        self.assertEqual(sum(got.values()), 270, 'from its start to the answers, to the minute')
+        self.assertEqual(sum(self.spans({'worked': [('10:00', '10:07')]}, started='2026-12-18T10:00:40Z', published='2026-12-18T12:00:20Z', answered='2026-12-18T14:30:59Z').values()), 270)
+
+    def test_time_counts_a_minute_once_and_working_before_being_checked(self):
+        """Two tasks at once are one stretch of the clock; one checked while another is being worked on counts as working,
+        so Being checked is the time only checks were going on."""
+        self.assertEqual(self.spans({'worked': [('10:00', '11:00')]}, {'worked': [('10:30', '11:30')]})['working'], 90)
+        got = self.spans({'worked': [('10:00', '11:00')], 'checking': [('10:00', '11:00')]}, {'worked': [('10:30', '11:30')]})
+        self.assertEqual((got['working'], got['checking']), (60, 30))
+        got = self.spans({'worked': [('10:00', '11:00')], 'checking': [('10:00', '11:00')]}, {'worked': [('10:30', '11:30')], 'checking': [('10:30', '11:30')]})
+        self.assertEqual((got['working'], got['checking']), (0, 90))
+
+    def test_time_after_it_was_published_is_waiting_on_the_reviewer_whatever_else_went_on(self):
+        got = self.spans({'worked': [('09:00', '10:30'), ('11:50', '14:00')]})
+        self.assertEqual(got, {'working': 40, 'checking': 0, 'waiting': 150, 'none': 80}, 'and only the round’s own time counts')
+
+    def test_time_of_work_still_going_runs_to_the_page_or_now(self):
+        on = {'status': 'working', 'started': '10:30'}
+        self.assertEqual(self.spans(on)['working'], 90)
+        self.assertEqual(self.spans({**on, 'status': 'review', 'checkingSince': '11:30'}), {'working': 60, 'checking': 30, 'waiting': 150, 'none': 30})
+        self.assertEqual(self.spans({**on, 'worked': [('10:00', '10:10')], 'resumed': '11:00'})['working'], 70)
+        self.assertEqual(self.spans(on, current=True, answered=None), {'working': 90, 'checking': 0, 'waiting': None, 'none': 30}, 'still waiting: the page counts on from there')
+        self.assertEqual(self.spans(on, current=True, answered=None, published=None, now='2026-12-18T11:00Z'), {'working': 30, 'checking': 0, 'waiting': None, 'none': 30})
+
+    def test_time_is_not_told_without_a_real_record_of_it(self):
+        work = {'worked': [('10:00', '11:00')]}
+        self.assertIsNotNone(self.spans(work))
+        self.assertIsNone(self.spans(work, startedFrom='answers'), 'a likely start is no start to count from')
+        self.assertIsNone(self.spans({'started': '10:00', 'ended': '11:00'}), 'finished, with no stretch kept: it may have waited in between')
+        self.assertIsNone(self.spans({'status': 'waiting', 'started': '10:00', 'updated': '11:00'}))
+        self.assertIsNone(self.spans({'worked': [('08:00', '09:00')]}), 'none of it in this round')
+        for gone in ({'started': None}, {'published': None}, {'answered': None}, {'published': '2026-12-18T09:00Z'}, {'answered': '2026-12-18T11:00Z'}):
+            self.assertIsNone(self.spans(work, **gone), gone)
+        for odd in ([('11:00', '10:00')], ):
+            self.assertIsNone(self.spans({'worked': odd}))
+        self.assertIsNone(self.spans({'worked': 'yesterday', 'checking': [['x']]} | {'checking': 3}))
+
+    def test_time_reaches_the_live_record_by_round(self):
+        at = lambda t: mock.patch.object(H, 'now_iso', lambda: f'2026-12-18T{t}+00:00')
+        for t, *args in (('10:00', 'add', '--title', 'A'), ('10:30', 'update', '--status', 'review'), ('10:50', 'update', '--status', 'done')):
+            with at(t):
+                self.ok('work', self.dir, args[0], '--id', 'a', '--no-github', *args[1:])
+        self.ok('cost', self.dir, 'published', '--at', '2026-12-18T11:00Z')
+        self.ok('cost', self.dir, 'answered', '--at', '2026-12-18T12:00Z')
+        self.assertEqual(self.rec()['time'], {'working': 30, 'checking': 20, 'waiting': 60, 'none': 70}, 'the round began at 9:00')
 
     def test_v81_a_helper_given_a_task_counts_there_whole_and_stays_there(self):
         self.tasks({'id': 'a', 'started': '2026-12-18T10:00Z', 'ended': '2026-12-18T10:30Z'}, {'id': 'b'})

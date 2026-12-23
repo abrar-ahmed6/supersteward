@@ -3493,6 +3493,131 @@ async function check() {
     await openCost(p, serve, [costRound(1), costRound(2, { usageStart: 50, usageEnd: 50 })], 'lim4'); const z = await bar();
     expect(z && z.segs.join() === 'was 0 50' && z.key.join(' / ') === 'Before this round 50% / This round 0% / Left 50%', at('a round that used none says 0%, and draws nothing for it (' + JSON.stringify(z) + ')'));
   });
+  // ----- 0.11: will the week last, where a round's time went, and the plan against what happened -----
+  // Work on a clock the check can move on (__jump), with the weekly reading given in hours: used, read ago, resets in.
+  const openWeek = async (p, serve, q, rounds, percent, ago, left, more) => {
+    const h = n => new Date(Date.now() + n * 36e5).toISOString();
+    serve({ ...DATA, progress: { ...PROGRESS, updated: h(-0.1), rounds, totals: { ...(PROGRESS.totals || {}), rounds: rounds.length }, weekly: percent === null ? null : { percent, at: h(-ago), ...(left === null ? {} : { resetsAt: h(left) }) }, budgets: {}, ...more } });
+    await p.goto(base + '/?clock=1&' + q + '=' + Math.random() + '#rounds'); await p.waitForTimeout(900);
+  };
+  const hoursAgo = n => new Date(Date.now() - n * 36e5).toISOString();
+  await flow('z-pace', 'all', FRESH_SEED, async (p, at, serve) => {
+    // A round of this week: used from 20 to 30%, answered an hour ago.
+    const R = more => costRound(2, { current: true, started: hoursAgo(20), published: hoursAgo(6), answered: hoursAgo(2), usageStart: 20, usageEnd: 30, ...more });
+    const see = q => (q || p).evaluate(() => {
+      const row = document.querySelector('#view-work .rd .stat[data-m="weekly"]'), s = row && row.querySelector('.wk-p'); if (!row) return null;
+      const bars = [...row.querySelectorAll('.wk-t')].map(t => { const W = t.getBoundingClientRect(), pc = x => Math.round((x - W.left) / W.width * 100); return [...t.querySelectorAll('i')].map(i => { const q = i.getBoundingClientRect(); return i.dataset.s + ' ' + pc(q.left) + ' ' + pc(q.right); }).join(); });
+      const hatch = row.querySelector('.wk-t [data-s=pace]');
+      return { say: s ? s.textContent.replace(/\s+/g, ' ').trim() : '', tone: s ? s.dataset.tone || '' : '', heard: !!s && !s.closest('[aria-hidden]'), basis: (b => { b?.querySelectorAll('.vh').forEach(v => v.remove()); return b ? b.textContent.replace(/\s+/g, ' ').trim() : ''; })(row.querySelector('.wk-b')?.cloneNode(true)), bars, keys: [...row.querySelectorAll('.wk-k li')].map(l => l.textContent.trim()), hatched: !!hatch && /repeating-linear-gradient/.test(getComputedStyle(hatch).backgroundImage), label: row.querySelector('.wk-t')?.getAttribute('aria-label') || '', others: document.querySelectorAll('#view-work .rd:not(:first-child) .wk-p').length, chip: [...document.querySelectorAll('#summary li')].map(l => l.textContent).find(t => /week/.test(t)) || '' };
+    });
+    const dayOf = (h, q) => (q || p).evaluate(n => { const t = new Date(Date.now() + n * 36e5), now = new Date(); return t.toDateString() === now.toDateString() ? 'today' : (t.toLocaleDateString('en-US', { weekday: 'long' }) === now.toLocaleDateString('en-US', { weekday: 'long' }) ? 'next ' : 'on ') + t.toLocaleDateString(undefined, { weekday: 'long' }); }, h);
+    // 40% in the first 96 hours is 70% over the week's 168.
+    await openWeek(p, serve, 'a', [costRound(1), R()], 40, 1, 71); let g = await see();
+    expect(g && g.say === `At this pace about 70% is used when it resets ${await dayOf(71)}.` && g.tone === '' && g.heard && !g.others, at('the newest round alone says how much of the week’s limit is used by its reset, at this pace (' + JSON.stringify(g) + ')'));
+    expect(g && g.bars.join('|') === 'was 0 20,now 20 30,since 30 40,pace 40 70' && g.hatched && g.keys.join(' / ') === 'Before this round 20% / This round 10% / Since then 10% / Left 60% / At this pace', at('the bar goes on from the last reading to where the pace ends, hatched and named (' + JSON.stringify(g && [g.bars, g.keys, g.hatched]) + ')'));
+    expect(g && g.basis === 'Worked out from the last reading: 40% after 4d of this week.' && g.label === 'The week’s limit: 20% used before this round, 10% in it, 10% since then, 60% left', at('it says what it rests on (' + JSON.stringify(g && [g.basis, g.label]) + ')'));
+    await p.locator('#view-work .rd .stat[data-m="weekly"]').first().scrollIntoViewIfNeeded(); await p.screenshot({ path: join(out, 'z-pace.png') });
+    expect(!(await sideways(p)), at('it fits at phone width')); await p.setViewportSize({ width: 320, height: 700 }); await p.waitForTimeout(200); expect(!(await sideways(p)), at('and at 320 px')); await p.setViewportSize({ width: 390, height: 844 });
+    // Near the end is amber; out before the reset is red, says when and by how much, and the bar stops at its end.
+    await openWeek(p, serve, 'b', [costRound(1), R({ usageEnd: 40 })], 54, 1, 71); g = await see();
+    expect(g && /^At this pace about 95% is used when it resets /.test(g.say) && g.tone === 'warn', at('from 90% it is amber (' + JSON.stringify(g) + ')'));
+    await openWeek(p, serve, 'c', [costRound(1), R({ usageEnd: 40 })], 80, 1, 71); g = await see();
+    expect(g && g.say === `At this pace it runs out ${await dayOf(23)}, 2 days before it resets.` && g.tone === 'bad' && g.bars[0].endsWith('since 40 80,pace 80 100') && /^80% of this week/.test(g.chip), at('out before the reset is red and says when, and the header keeps its own words (' + JSON.stringify(g) + ')'));
+    await p.locator('#view-work .rd .wk-b').first().scrollIntoViewIfNeeded(); await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'z-pace-dark.png') }); await p.emulateMedia({ colorScheme: 'light' });
+    await openWeek(p, serve, 'd', [costRound(1), R()], 97, 1, 3); g = await see();
+    expect(g && /^At this pace about 9[89]% is used when it resets /.test(g.say) && g.tone === 'warn', at('almost all of it is never called all of it (' + JSON.stringify(g && g.say) + ')'));
+    await openWeek(p, serve, 'd2', [costRound(1), R()], 100, 1, 30); g = await see();
+    expect(g && g.say === `All of it is used until it resets ${await dayOf(30)}.` && g.tone === 'bad' && !g.basis && !/pace/.test(g.bars.join()), at('used up is a fact, not a pace (' + JSON.stringify(g) + ')'));
+    // Never a guess: no reset known, an old reading, last week's, one too early in the week, or one older than the round's own.
+    for (const [why, ...w] of [['no reading', null, 0, 0], ['no reset time', 40, 1, null], ['a reading over a day old', 40, 25, 60], ['a week that has reset', 40, 1, -0.5], ['a reading from before this week began', 40, 20, 160], ['nothing used', 0, 1, 71], ['too early in the week', 9, 1, 150], ['a reading older than the round’s own', 25, 1, 71]]) {
+      await openWeek(p, serve, 'n', [costRound(1), R()], ...w); g = await see();
+      expect(g && !g.say && !/pace|since/.test(g.bars.join()) && g.bars.length === 1, at(why + ': no pace (' + JSON.stringify(g) + ')'));
+    }
+    await openWeek(p, serve, 'e', [costRound(1), R({ started: hoursAgo(10) })], 40, 1, 150); g = await see();
+    expect(g && /runs out/.test(g.say), at('10% of the limit is enough to go by before a day has passed (' + JSON.stringify(g && g.say) + ')'));
+    // A round under way in this week, and one whose own figures belong to an earlier week: the week then has a bar of its own.
+    await openWeek(p, serve, 'f', [costRound(1), R({ answered: null, usageEnd: null })], 40, 1, 71); g = await see();
+    expect(g && g.bars.join('|') === 'was 0 20,since 20 40,pace 40 70' && g.keys.join(' / ') === 'Before this round 20% / Since it began 20% / Left 60% / At this pace', at('a round under way says what was used since it began (' + JSON.stringify(g) + ')'));
+    await openWeek(p, serve, 'g', [costRound(1), R({ started: hoursAgo(200), usageStart: 90, usageEnd: 4 })], 40, 1, 71); g = await see();
+    expect(g && g.bars.join('|') === 'now 0 40,pace 40 70' && g.keys.join(' / ') === 'This week so far 40% / Left 60% / At this pace' && g.say, at('a round the week reset in shows this week apart (' + JSON.stringify(g) + ')'));
+    await openWeek(p, serve, 'h', [costRound(1), R({ usageStart: null, usageEnd: null })], 40, 1, 71); g = await see();
+    expect(g && g.say && g.bars.length === 1, at('a round with no weekly figures still says whether the week lasts (' + JSON.stringify(g) + ')'));
+    // The clock moves it on: the day it runs out becomes today, then has passed; a day after the reading it says nothing.
+    await openWeek(p, serve, 'i', [costRound(1), R({ usageEnd: 40 })], 73.4, 20, 90); const move = async h => { await p.evaluate(n => { window.__jump(n * 36e5); document.dispatchEvent(new Event('visibilitychange')); }, h); await p.waitForTimeout(300); return see(); };
+    const m0 = await see(), d0 = await dayOf(1.02), m1 = await move(1.5), m2 = await move(3);
+    expect(m0.say === `At this pace it runs out ${d0}, 4 days before it resets.`, at('it is worked out from when the reading was taken (' + m0.say + ')'));
+    expect(m1.say === 'At this pace it has run out by now, 4 days before it resets.' && !m2.say, at('and moves on with the clock, until the reading is a day old (' + JSON.stringify([m0.say, m1.say, m2.say]) + ')'));
+    // The weekday in the reader's language and time zone.
+    await openWeek(p, serve, 'j', [costRound(1), R()], 40, 1, 71);
+    await desk(at, async q => { await q.goto(base + '/#rounds'); await q.waitForTimeout(900); const d = await see(q), day = await dayOf(71, q);
+      expect(/tag|woch/i.test(day) && d.say.endsWith(' ' + day + '.'), at('the weekday is the reader’s own (' + JSON.stringify([d.say, day]) + ')')); await q.screenshot({ path: join(out, 'z-pace-desk.png'), fullPage: true }); }, { locale: 'de-DE', timezoneId: 'Pacific/Auckland' });
+  });
+  await flow('z-time', 'all', FRESH_SEED, async (p, at, serve) => {
+    const T = { working: 275, checking: 75, waiting: 915, none: 205 };
+    const R = (time, more) => costRound(2, { published: hoursAgo(20), started: hoursAgo(29.25), answered: hoursAgo(4.75), time, ...more });
+    const see = q => (q || p).evaluate(() => {
+      const row = document.querySelector('#view-work .rd .stat[data-m="time"]'), wait = !!document.querySelector('#view-work .rd').querySelector('.stat[data-m="wait"]'); if (!row) return { none: true, wait };
+      const txt = e => { const c = e.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return c.textContent.replace(/\s+/g, ' ').trim(); }, W = row.querySelector('.tw-b').getBoundingClientRect();
+      const parts = [...row.querySelectorAll('.tw-b > i')].map(i => ({ t: i.dataset.t, w: i.getBoundingClientRect().width, h: i.getBoundingClientRect().height, tap: parseFloat(getComputedStyle(i, '::after').height) || 0, fill: getComputedStyle(i).backgroundImage + getComputedStyle(i).backgroundColor }));
+      return { name: txt(row.querySelector('.stat-l b')), sub: txt(row.querySelector('.stat-l small')), value: txt(row.querySelector('.stat-v')), W: W.width, parts, fills: new Set(parts.map(x => x.fill)).size, hid: row.querySelector('.tw-b').getAttribute('aria-hidden'), rows: [...row.querySelectorAll('.tw-k > li')].map(l => ({ t: l.dataset.t, n: txt(l.querySelector('.n')), v: txt(l.querySelector('.v')), s: txt(l.querySelector('.s')), heard: l.querySelector('.v .vh')?.textContent || '' })), cmp: txt(row.querySelector('.cmp') || document.createElement('i')), wait };
+    });
+    await openCost(p, serve, [costRound(1), R(T)], 'time'); let g = await see();
+    const mins = v => { const q = /^(?:(\d+)d ?)?(?:(\d+)h ?)?(?:(\d+)m)?$/.exec(v.replace(/ /g, ' ')) || []; return (+q[1] || 0) * 1440 + (+q[2] || 0) * 60 + (+q[3] || 0); };
+    expect(g.name === 'Where the time went' && g.sub === 'From its start to your answers' && g.value === '24h 30m' && g.rows.map(r => r.n + ' ' + r.v + ' ' + r.s).join(' / ') === 'Working 4h 35m 19% / Being checked 1h 15m 5% / Waiting on you 15h 15m 62% / Nothing recorded 3h 25m 14%', at('each part of a round’s time has its name, time and share (' + JSON.stringify(g) + ')'));
+    const adds = q => q.rows.reduce((n, r) => n + mins(r.v), 0) === mins(q.value);
+    expect(adds(g) && g.rows.reduce((n, r) => n + parseInt(r.s, 10), 0) === 100, at('the times add up to the round’s span and the shares to 100 (' + g.value + ')'));
+    expect(g.rows[0].heard === '4 hours 35 minutes' && g.hid === 'true' && g.fills === 4, at('it is heard in full words, and no two parts look alike (' + JSON.stringify([g.rows[0].heard, g.fills]) + ')'));
+    expect(!g.wait && /Round 1: /.test(g.cmp), at('the wait is told once, still beside the round before (' + JSON.stringify([g.wait, g.cmp]) + ')'));
+    await p.locator('#view-work .rd .stat[data-m="time"]').first().scrollIntoViewIfNeeded(); await p.screenshot({ path: join(out, 'z-time.png') });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'z-time-dark.png') }); await p.emulateMedia({ colorScheme: 'light' });
+    // A part of a minute or two stays wide enough to see and to tap; a tap on it brings its line forward.
+    await openCost(p, serve, [costRound(1), R({ working: 2, checking: 1, waiting: 4000, none: 1 })], 'thin'); g = await see();
+    expect(g.parts.length === 4 && g.parts.every(x => x.w >= 8 && x.h >= 10 && x.tap >= 44) && Math.abs(g.parts.reduce((n, x) => n + x.w, 0) - g.W) <= 8 && adds(g) && g.rows[0].s === 'under 1%' && g.rows[2].s === 'over 99%', at('thin parts stay visible and can be touched (' + JSON.stringify(g) + ')'));
+    await p.locator('#view-work .rd .tw-b > [data-t=checking]').first().tap(); await p.waitForTimeout(250);
+    expect(await p.evaluate(() => { const li = t => getComputedStyle(document.querySelector('.rd .tw-k > [data-t=' + t + ']')).backgroundColor; return li('checking') !== li('working'); }), at('a tap on a part brings its line forward'));
+    expect(!(await sideways(p)), at('it fits at phone width')); await p.setViewportSize({ width: 320, height: 700 }); await p.waitForTimeout(200); expect(!(await sideways(p)), at('and at 320 px')); await p.setViewportSize({ width: 390, height: 844 });
+    // Nothing checked says nothing about checks; a round under way counts its wait on; not published, it stops at the last update.
+    await openCost(p, serve, [costRound(1), R({ working: 60, checking: 0, waiting: 60, none: 0 })], 'two'); g = await see();
+    expect(g.rows.map(r => r.t).join() === 'working,waiting' && g.parts.length === 2 && g.value === '2h', at('a part with no time isn’t listed (' + JSON.stringify(g.rows) + ')'));
+    await openCost(p, serve, [costRound(1), R({ working: 60, checking: 0, waiting: null, none: 15 }, { current: true, started: hoursAgo(4.25), published: hoursAgo(3), answered: null })], 'on'); g = await see();
+    expect(g.sub === 'From its start until now' && /^3h( 1m)?$/.test(g.rows[1].v) && g.rows[1].n === 'Waiting on you' && adds(g) && !g.wait, at('still waiting, it counts to now (' + JSON.stringify(g) + ')'));
+    await openCost(p, serve, [costRound(1), R({ working: 60, checking: 0, waiting: null, none: 15 }, { current: true, published: null, answered: null })], 'pre'); g = await see();
+    expect(g.sub === 'From its start to the last update' && g.value === '1h 15m' && g.rows.map(r => r.t).join() === 'working,none', at('before it is published nothing waits on the reviewer (' + JSON.stringify(g) + ')'));
+    // No record, or one that can't be true: no strip, and the wait stands as it always did.
+    for (const t of [undefined, null, { working: -5, checking: 0, waiting: 5, none: 5 }, { working: 5.5, checking: 0, waiting: 5, none: 5 }, { working: 5, checking: 0, waiting: null, none: 5 }, { working: 0, checking: 0, waiting: 5, none: 5 }]) {
+      await openCost(p, serve, [costRound(1), R(t)], 'no'); g = await see(); expect(g.none && g.wait, at('no strip for ' + JSON.stringify(t) + ' (' + JSON.stringify(g) + ')'));
+    }
+  });
+  await flow('z-plan', 'all', FRESH_SEED, async (p, at, serve) => {
+    const ago = m => new Date(Date.now() - m * 60e3).toISOString(), piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, round: 'r2', updated: ago(1), ...(status === 'done' ? { ended: ago(5) } : {}), who: { kind: 'subagent', name: id }, ...more });
+    const work = [piece('over', 'done', { minutes: 70, expect: 45 }), piece('under', 'done', { active: 30, expect: 60 }), piece('bare', 'done', { minutes: 20 }), piece('unknown', 'done', { expect: 30 }), piece('odd', 'done', { minutes: 20, expect: 0 }),
+      piece('live', 'working', { active: 5, onSince: ago(20), expect: 45 }), piece('held', 'waiting', { active: 12, expect: 30 }), piece('gone', 'dropped', { minutes: 40, expect: 20, reason: 'Too slow' })];
+    const rounds = [costRound(1), costRound(2)];
+    await openWeek(p, serve, 'plan', rounds, null, 0, 0, { work, totals: { work: work.length, rounds: 2 } });
+    const see = q => (q || p).evaluate(() => {
+      const txt = e => { if (!e) return ''; const c = e.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return c.textContent.replace(/\s+/g, ' ').trim(); };
+      const bar = b => { if (!b) return null; const w = s => { const e = b.querySelector(s); return e && getComputedStyle(e).display !== 'none' ? e.getBoundingClientRect().width : 0; }, W = b.getBoundingClientRect().width, e = getComputedStyle(b.querySelector('.pl-e')); return { real: Math.round((w('.pl-a') + w('.pl-o')) / W * 100), plan: Math.round(w('.pl-e') / W * 100), over: w('.pl-o') > 0, dash: e.borderTopStyle, hid: b.getAttribute('aria-hidden') }; };
+      return Object.fromEntries([...document.querySelectorAll('#view-work .did-l > li')].map(l => [l.dataset.id || l.querySelector('[data-id]')?.dataset.id, { t: txt(l.querySelector('.w-pl .wt')), heard: [...l.querySelectorAll('.w-pl .vh')].map(v => v.textContent).join('|'), took: txt(l.querySelector('.w-took')), bar: bar(l.querySelector('.w-pl .pl')), top: l.querySelector('.w-pl') && l.querySelector('.pl').getBoundingClientRect().top - l.querySelector('.w-pl .wt').getBoundingClientRect().bottom }]));
+    });
+    let g = await see();
+    expect(g.over && g.over.t === 'Took 1h 10m, expected 45m' && g.over.heard === 'Took 1 hour 10 minutes, expected 45 minutes' && !g.over.took && g.over.bar.over && g.over.bar.dash === 'dashed' && g.over.bar.hid === 'true', at('a finished task says how long it took beside its plan (' + JSON.stringify(g.over) + ')'));
+    expect(g.over.bar && g.over.bar.real === 100 && Math.abs(g.over.bar.plan - 64) <= 1 && Math.abs(g.under.bar.real - 43) <= 1 && Math.abs(g.under.bar.plan - 86) <= 1 && !g.under.bar.over && g.under.t === 'Took 30m, expected 1h', at('every bar in a list is on one scale (' + JSON.stringify([g.over.bar, g.under.bar]) + ')'));
+    expect(g.live && g.live.t === '25m so far, expected 45m' && Math.abs(g.live.bar.real - 36) <= 1 && g.held.t === '12m so far, expected 30m', at('work under way says how far into its plan it is (' + JSON.stringify([g.live, g.held]) + ')'));
+    expect(['bare', 'unknown', 'odd', 'gone'].every(k => g[k] && !g[k].t && !g[k].bar) && /Worked 20m/.test(g.bare.took) && /Worked 20m/.test(g.odd.took) && /Worked 40m/.test(g.gone.took), at('no plan, no time, or work that stopped: nothing about a plan (' + JSON.stringify([g.bare, g.unknown, g.odd, g.gone]) + ')'));
+    const amber = await p.evaluate(() => { const o = document.querySelector('.did .pl-o'), t = document.createElement('i'); t.style.color = 'var(--warn-mark)'; document.querySelector('.did').append(t); const w = getComputedStyle(t).color; t.remove(); return [getComputedStyle(o).backgroundColor, w, getComputedStyle(o.closest('.w-pl').querySelector('.wt')).color, getComputedStyle(document.querySelector('.did .w-sub')).color]; });
+    expect(amber[0] === amber[1] && amber[2] !== amber[1], at('past the plan is amber on the bar, and the words stay plain (' + JSON.stringify(amber) + ')'));
+    await p.locator('#view-work .did').first().scrollIntoViewIfNeeded(); await p.screenshot({ path: join(out, 'z-plan.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'z-plan-dark.png'), fullPage: true }); await p.emulateMedia({ colorScheme: 'light' });
+    expect(!(await sideways(p)), at('it fits at phone width')); await p.setViewportSize({ width: 320, height: 700 }); await p.waitForTimeout(200); expect(!(await sideways(p)), at('and at 320 px')); await p.setViewportSize({ width: 390, height: 844 });
+    // The clock moves the time so far on, words and bar, with nothing drawn again.
+    await p.evaluate(() => { document.querySelector('#view-work').dataset.kept = ''; document.querySelector('.did .w-pl').dataset.same = '1'; window.__jump(30 * 60e3); document.dispatchEvent(new Event('visibilitychange')); }); await p.waitForTimeout(300); g = await see();
+    expect(g.live.t === '55m so far, expected 45m' && g.live.bar.over && await p.locator('.did [data-same]').count() === 1, at('the time so far moves on by itself, its bar with it (' + JSON.stringify(g.live) + ')'));
+    // Behind Details, of a finished task opened in its round and of one under way.
+    await p.locator('#view-work .did .w[data-id="over"] > .w-fold').click(); await p.waitForTimeout(400);
+    const facts = await p.evaluate(() => Object.fromEntries(['over', 'live'].map(id => { const w = document.querySelector('#view-work .w[data-id="' + id + '"]'); w.querySelectorAll('details.more').forEach(d => { d.open = true; }); const li = [...w.querySelectorAll('.facts > li')].find(l => l.querySelector('.pl')); return [id, li ? li.querySelector('.k').textContent.trim() + ': ' + li.querySelector('.wt').textContent.replace(/\s+/g, ' ') : '']; })));
+    expect(/^Time: Took 1h 10m/.test(facts.over) && /^Time: 55m/.test(facts.live) && /expected 45m/.test(facts.live), at('Details says it too (' + JSON.stringify(facts) + ')'));
+    await desk(at, async q => { await q.goto(base + '/#rounds'); await q.waitForTimeout(900); const d = await see(q); expect(d.over.t === 'Took 1h 10m, expected 45m' && !(await sideways(q)), at('and on a desktop')); await q.screenshot({ path: join(out, 'z-plan-desk.png'), fullPage: true }); });
+  });
   // ----- 0.6 round 2: flows on the db and comments this check's server holds -----
   // They outlive reloads and are apart from each device's storage (?bare=1 takes that away); every device and tab of a
   // flow shares them; thread ids only go up; each post is logged with the send records the db held as it posted. A
