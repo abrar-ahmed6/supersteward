@@ -73,29 +73,54 @@
     return s.replace(/\u0000(\d+)\u0000/g, (m, i) => kept[+i]);
   };
   // What became of each note in a "What I heard from you" list (`- [done] **Topic.** Words`): its tone, its mark, its
-  // word and its word on the count chip. The colours are the page's own: done green, asking you amber (needs you), the rest grey.
-  const HEARD = { done: ['good', 'done', 'Done', 'done'], kept: ['neutral', 'i:check', 'Kept', 'kept'], later: ['neutral', 'later', 'Later', 'for later'],
-    answer: ['neutral', 'i:note', 'Answered', 'answered'], ask: ['warn', 'needs', 'Asking you', 'for you'] };
-  const HEARD_ITEM = /^\[(done|kept|later|answer|ask)\]\s+(.+)$/;
-  // The rows: the mark in its colour, the topic in bold, the words under it, and what became of it on a chip (the owner,
-  // round 6). Counts first: chips of each colour, or, once the list is long, switches that show only that kind (the
+  // word (on its switch, and on its row for a screen reader) and the same word in the counts. The colours are
+  // the page's own: done green, asking you amber (needs you), the rest grey.
+  const HEARD = { done: ['good', 'done', 'Done', 'done'], kept: ['neutral', 'i:check', 'Kept', 'kept'], later: ['neutral', 'later', 'Later', 'later'],
+    answer: ['neutral', 'i:note', 'Answered', 'answered'], ask: ['warn', 'needs', 'For you', 'for you'] };
+  const HEARD_ITEM = /^\[(done|kept|later|answer|ask)(?::([A-Za-z0-9._-]+))?\]\s+(.+)$/;     // "[ask:<card id>]" names its card
+  // The card that answers an asking line, and whether it has: then the line reads Answered.
+  const askCard = id => (id ? DATA.cards.find(c => c.id === id) : null);
+  const heardKind = (k, id) => { const c = k === 'ask' && askCard(id); return c && kindOf(c, get(c.key)) === 'answer' ? 'answer' : k; };
+  // The rows: the mark in its colour, the topic in bold and the words under it; what became of it is said once, by the
+  // mark (the owner, round 19), with its word for a screen reader. Counts first: chips of each colour, or, once the list is long, switches that show only that kind (the
   // owner, round 18), like Work's. No rule between rows, no button on a row: the card's note is where to say Claude heard
   // something wrong.
   // The counts in words, for the card's folded row: "4 done, 1 kept".
-  const heardCounts = line => { const n = {}; String(line || '').split('\n').forEach(l => { const m = /^- (.+)$/.exec(l.trim()), k = m && HEARD_ITEM.exec(m[1]); if (k) n[k[1]] = (n[k[1]] || 0) + 1; }); return Object.keys(HEARD).filter(k => n[k]).map(k => n[k] + ' ' + HEARD[k][3]).join(', '); };
+  const heardCounts = line => { const n = {}; String(line || '').split('\n').forEach(l => { const m = /^- (.+)$/.exec(l.trim()), x = m && HEARD_ITEM.exec(m[1]); if (x) { const k = heardKind(x[1], x[2]); n[k] = (n[k] || 0) + 1; } }); return Object.keys(HEARD).filter(k => n[k]).map(k => n[k] + ' ' + HEARD[k][3]).join(', '); };
   // A switch that shows only one kind of row, on Work and in What I heard from you: its mark, its word, its count.
   const switchHtml = (act, k, on, mark, word, n, tone) => '<button type="button" class="btn small" data-act="' + act + '" data-k="' + k + '"' + (tone ? ' data-tone="' + tone + '"' : '') + ' aria-pressed="' + on + '">' + mark + '<span>' + esc(word) + '</span> <span class="n">' + n + '</span></button>';
   const showingWords = (some, all, what) => 'Showing ' + (some === null ? 'all ' : some + ' of ') + plural(all, what);
-  const heardList = items => {
-    const rows = items.map(x => { const [, k, rest] = HEARD_ITEM.exec(x), t = /^\*\*(\S(?:.{0,198}?\S)?)\*\*\s*(.*)$/.exec(rest); return { k, topic: t ? t[1].replace(/[.:]$/, '') : '', text: t ? t[2] : rest }; });
-    const n = {}; rows.forEach(r => { n[r.k] = (n[r.k] || 0) + 1; });
-    const kinds = Object.keys(HEARD).filter(k => n[k]), mark = m => m.startsWith('i:') ? ic(m.slice(2)) : '<svg class="g" aria-hidden="true"><use href="#g-' + m + '"/></svg>';
-    const top = rows.length > 5 && kinds.length > 1
-      ? '<div class="only"><div class="only-r" role="group" aria-label="Show only">' + kinds.map(k => switchHtml('heard', k, false, mark(HEARD[k][1]), HEARD[k][2], n[k], HEARD[k][0])).join('') + '</div><p class="only-say" hidden><span></span> <button type="button" class="btn ghost small" data-act="heard-all">Show all</button></p></div>'
+  const heardMark = m => (m.startsWith('i:') ? ic(m.slice(2)) : '<svg class="g" aria-hidden="true"><use href="#g-' + m + '"/></svg>');
+  // Over the rows: how many of each kind, as chips or, once the list is long, as switches.
+  const heardTop = ks => {
+    const n = {}; ks.forEach(k => { n[k] = (n[k] || 0) + 1; });
+    const kinds = Object.keys(HEARD).filter(k => n[k]);
+    return ks.length > 5 && kinds.length > 1
+      ? '<div class="only"><div class="only-r" role="group" aria-label="Show only">' + kinds.map(k => switchHtml('heard', k, false, heardMark(HEARD[k][1]), HEARD[k][2], n[k], HEARD[k][0])).join('') + '</div><p class="only-say" hidden><span></span> <button type="button" class="btn ghost small" data-act="heard-all">Show all</button></p></div>'
       : '<ul class="summary h-sum" aria-label="What became of your notes">' + kinds.map(k => '<li data-tone="' + HEARD[k][0] + '"><b>' + n[k] + '</b> ' + HEARD[k][3] + '</li>').join('') + '</ul>';
-    return top + '<ul class="heard">' + rows.map(r => { const [tone, m, word] = HEARD[r.k];
-      return '<li data-h="' + r.k + '" data-tone="' + tone + '">' + mark(m) + (r.topic ? '<p class="h-t">' + mdInline(r.topic) + '</p>' : '') + '<span class="h-s">' + word + '</span>'
-        + (r.text ? '<div class="h-d">' + mdInline(r.text) + '</div>' : '') + '</li>'; }).join('') + '</ul>';
+  };
+  const heardList = items => {
+    const rows = items.map(x => { const [, k, ask, rest] = HEARD_ITEM.exec(x), t = /^\*\*(\S(?:.{0,198}?\S)?)\*\*\s*(.*)$/.exec(rest); return { k, ask: k === 'ask' && askCard(ask), topic: t ? t[1].replace(/[.:]$/, '') : '', text: t ? t[2] : rest }; });
+    return heardTop(rows.map(r => r.k)) + '<ul class="heard">' + rows.map(r => { const [tone, m, word] = HEARD[r.k];
+      // An asking line ends with the way to its card.
+      const go = r.ask ? ' <a class="h-go" href="#item-' + esc(r.ask.key) + '" data-act="goto" data-key="' + esc(r.ask.key) + '">Answer it</a>' : '';
+      return '<li data-h="' + r.k + '" data-tone="' + tone + '"' + (r.ask ? ' data-ask="' + esc(r.ask.id) + '"' : '') + '>' + heardMark(m) + (r.topic ? '<p class="h-t">' + mdInline(r.topic) + '</p>' : '') + '<span class="h-s vh">' + word + '</span>'
+        + (r.text || go ? '<div class="h-d">' + mdInline(r.text) + go + '</div>' : '') + '</li>'; }).join('') + '</ul>';
+  };
+  // The card an asking line names was answered, or its answer taken back: the line's mark, word, link and the counts
+  // follow, in place.
+  const syncHeard = key => {
+    const answered = itemsById.get(key); if (!answered) return;
+    for (const li of $$('#view-review ul.heard > li[data-ask="' + CSS.escape(answered.id) + '"]')) {
+      const k = heardKind('ask', answered.id); if (li.dataset.h === k) continue;
+      const [tone, m, word] = HEARD[k], list = li.parentElement, top = list.previousElementSibling, host = list.closest('.dec');
+      li.dataset.h = k; li.dataset.tone = tone; li.querySelector(':scope > svg').outerHTML = heardMark(m); $('.h-s', li).textContent = word; $('.h-go', li).hidden = k !== 'ask';
+      const pressed = $$('[data-act="heard"][aria-pressed="true"]', top).map(b => b.dataset.k), t = document.createElement('template');
+      t.innerHTML = heardTop($$(':scope > li', list).map(x => x.dataset.h)); top.replaceWith(t.content);
+      $$(':scope > li', list).forEach(x => { x.hidden = false; });
+      pressed.forEach(p => { const b = $('[data-act="heard"][data-k="' + p + '"]', list.previousElementSibling); if (b) siftHeard(b); });
+      syncFold(host.dataset.item);
+    }
   };
   // One pressed shows only its rows, more add theirs, none shows them all. For this visit only.
   const siftHeard = b => {
@@ -947,10 +972,12 @@
 
   // ---------- where it is in the code ----------
   // Each link opens the file at its line in a new tab; work that isn't pushed has no address yet and says so.
+  // A path that breaks only after a slash: each part is one box (page.css, .pn).
+  const pathBreaks = p => String(p).split('/').map((x, i, a) => '<span class="pn">' + esc(x) + (i < a.length - 1 ? '/' : '') + '</span>').join('<wbr>');
   const codeLink = c => {
     if (!c || typeof c.path !== 'string') return '';
     const at = num(c.line) ? ':' + c.line + (num(c.end) ? '–' + c.end : '') : '', label = c.label ? '<em>' + esc(c.label) + '</em>' : '';
-    const body = ICON.file + '<span class="p">' + esc(c.path) + (at ? '<span class="l">' + at + '</span>' : '') + '</span>' + label;
+    const body = ICON.file + '<span class="p">' + pathBreaks(c.path) + (at ? '<span class="l">' + at + '</span>' : '') + '</span>' + label;
     const url = https(c.url);
     return url ? '<li><a href="' + esc(url) + '" target="_blank" rel="noopener" title="Open in a new tab">' + body + ICON.out + '</a></li>'
       : '<li><span class="local">' + body + (c.local ? '<em>Only on this computer</em>' : '') + '</span></li>';
@@ -978,6 +1005,23 @@
       + '<div class="note-foot"><span class="dict"></span><span class="why" aria-live="polite"></span><span class="state" id="st-' + esc(id) + '"></span><button type="button" class="btn ghost small" data-act="tidy-undo" hidden>' + ic('undo') + '<span>Undo rewrite</span></button></div>'
       + '<div class="tidy" hidden></div></div>';
   };
+  // A card's film never starts by itself: its badge is a button of its own beside the picture's (one button never holds
+  // another), which plays it in place, once and without sound.
+  const filmBtn = (o, name) => '<button type="button" class="dur-b" data-act="film" data-name="' + esc(name) + '" aria-label="' + esc('Play ' + name) + '"><span class="dur">' + ICON.play + fmtDur(o.dur) + '</span></button>';
+  const syncFilm = v => {
+    const b = v.closest('.film')?.querySelector(':scope > .dur-b'); if (!b) return;
+    const on = !v.paused && !v.ended;
+    b.setAttribute('aria-label', (on ? 'Pause ' : 'Play ') + b.dataset.name + (v.ended ? ' again' : ''));
+    $('use', b).setAttribute('href', on ? '#i-pause' : '#i-play');
+  };
+  for (const e of ['play', 'pause', 'ended']) document.addEventListener(e, ev => { if (ev.target instanceof HTMLVideoElement) syncFilm(ev.target); }, true);
+  // One film plays at a time.
+  const playFilm = b => {
+    const v = $('video', b.parentElement); if (!v) return;
+    if (!v.paused && !v.ended) return v.pause();
+    $$('#view-review video').forEach(x => { if (x !== v) x.pause(); });
+    v.play().catch(e => { if (e?.name !== 'AbortError') toast('Couldn’t play this film. Tap the picture to open it full screen.'); });
+  };
   // A card's picks are a radio group on a "one" card and a group of checkboxes on a "many" card. Space or Enter picks
   // (they are buttons), and picking a chosen one again clears it. Each is named by its option, never by its state:
   // aria-checked says whether it's picked. A radio group is one stop in the Tab order (the chosen one, else the first),
@@ -992,8 +1036,11 @@
   // A radio ring on a one-answer card, a box on a many-answer card; picked, it fills with the accent and a check.
   const pickMark = (c, on) => (c.mode === 'many' ? (on ? 'box-on' : 'box') : (on ? 'picked' : 'pick'));
   const pickInner = (c, on) => gl(pickMark(c, on)) + '<span>' + (on ? 'Picked' : 'Pick') + '</span>';
+  // Pick is described by the words it would pick (on a card of wordings), where picking leads, and "Your version".
+  const wdId = (c, o) => 'wd-' + c.key + '.' + o.id;
+  const pickBy = (c, o, mine) => [o.type === 'text' ? esc(wdId(c, o)) : '', o.means ? toId(c, o) : '', mine ? yoursId(c, o) : ''].filter(Boolean).join(' ');
   const pickBtn = (c, o, on) => '<button type="button" class="btn small" data-act="pick" role="' + pickRole(c) + '" aria-checked="' + on + '" aria-label="' + esc('Pick ' + optName(c, o)) + '"' + sits(c.options.indexOf(o), c.options.length) + stop(c, o.id)
-    + toBy(c, o) + (canEdit(c.key) ? '' : ' disabled') + '>' + pickInner(c, on) + '</button>';
+    + (pickBy(c, o) ? ' aria-describedby="' + pickBy(c, o, versionOn(c, get(c.key), o)) + '"' : '') + (canEdit(c.key) ? '' : ' disabled') + '>' + pickInner(c, on) + '</button>';
   // The Tab stop moves to the radio given (the arrow keys), else to the chosen one, else stays where it was.
   const rove = (group, to) => {
     const rs = $$('[role="radio"]', group).filter(b => !b.closest('.tile[data-edit]')); if (!rs.length) return;      // Pick waits while its words are a field
@@ -1019,15 +1066,17 @@
   const kbd = i => '<span class="key" aria-hidden="true">' + LET(i) + '</span>';
   // A note on an option: beside Pick, an icon button named in words; with no Pick beside it, the words show too.
   const noteName = (o, has) => (has ? 'Your note on ' : 'Add a note on ') + (o.label || 'this');
+  // A card with one picture has one note box, the card's: its picture offers none of its own, unless one is saved on it.
+  const noteId = (c, o) => 'tn-' + c.key + '.' + o.id;
   const noteBtn = (c, o, has) => {
     const alone = !picksOnTiles(c);
-    return '<button type="button" class="btn ghost ' + (alone ? 'small' : 'icon') + ' note-btn" data-act="note-toggle" aria-expanded="' + has + '"' + (alone ? '' : ' aria-label="' + esc(noteName(o, has)) + '" title="' + esc(noteName(o, has)) + '"') + '>'
+    return '<button type="button" class="btn ghost ' + (alone ? 'small' : 'icon') + ' note-btn" data-act="note-toggle" aria-expanded="' + has + '" aria-controls="' + esc(noteId(c, o)) + '"' + (!has && o.type !== 'text' && c.options.length === 1 ? ' hidden' : '') + (alone ? '' : ' aria-label="' + esc(noteName(o, has)) + '" title="' + esc(noteName(o, has)) + '"') + '>'
       + ic('note') + (alone ? '<span>' + (has ? 'Note' : 'Add a note') + '</span>' : '') + '</button>';
   };
   // A note that arrived (saved elsewhere, or just written) opens its field, and its button says there's a note.
   const syncNoteBtn = (b, has) => {
     const t = b.closest('.tile'), c = t && itemsById.get(t.dataset.item), o = c && c.options.find(x => x.id === t.dataset.opt); if (!o) return;
-    b.setAttribute('aria-expanded', 'true');
+    b.setAttribute('aria-expanded', 'true'); if (has) b.hidden = false;
     if (b.hasAttribute('aria-label')) { b.setAttribute('aria-label', noteName(o, has)); b.title = noteName(o, has); } else { const w = $('span', b); if (w) w.textContent = has ? 'Note' : 'Add a note'; }
   };
   // A still or film's button says Loading picture or Loading film, in words and as busy, until it has loaded; then it is
@@ -1037,7 +1086,7 @@
   const mediaBtn = (act, attrs, name, what, film) => {
     const id = 'mw-' + (++mediaN), kind = film ? 'film' : 'picture';
     return '<button type="button" class="media" data-act="' + act + '"' + attrs + ' aria-label="' + esc(name) + '" data-name="' + esc(name) + '" data-what="' + esc(what || '') + '" data-kind="' + kind + '" aria-busy="true" aria-describedby="' + id + '">'
-      + '<span class="wait" id="' + id + '">Loading ' + kind + '…</span>';
+      + '<span class="wait" id="' + id + '">Loading ' + kind + '…</span><span class="zoom" aria-hidden="true">' + ic('scan') + '</span>';      // it opens larger (page.css: always on touch; with a mouse on hover and focus)
   };
   // ---------- the version sent back ----------
   // A card asked again after Needs changes, or after a pick with a note, holds the very picture or film that was judged
@@ -1076,7 +1125,7 @@
     tileEl.toggleAttribute('data-was', on);
     $$('.was-sw button', tileEl).forEach(b => b.setAttribute('aria-pressed', (b.dataset.on === '1') === on));
     box.setAttribute('aria-label', on ? 'Open ' + w.label + ' full screen' + w.drew + (w.type === 'video' ? ' (film, ' + fmtDur(w.dur) + ')' : '') : box.hasAttribute('data-failed') ? 'Couldn’t load this ' + box.dataset.kind + '. Try again' : box.dataset.name);
-    playOne();
+    if (on) $('video', box)?.pause();      // the new film never plays out of sight
   };
   const tile = (c, o) => {
     const s = get(c.key), on = s.picks.includes(o.id);
@@ -1085,20 +1134,21 @@
     // picture (often a side-by-side comparison) gets the whole row; a landscape one, two columns.
     const wide = o.type === 'text' ? '' : c.options.length === 1 ? ' solo' : o.w / o.h > 1.25 ? ' wide' : '';
     const body = o.type === 'text'
-      ? '<div class="txt"><span class="wd" data-v="' + esc(versionOn(c, s, o)) + '">' + wordsHtml(c, s, o) + '</span><span class="tick">' + ICON.tick + '</span></div>'
+      ? '<div class="txt"><span class="wd" id="' + esc(wdId(c, o)) + '" data-v="' + esc(versionOn(c, s, o)) + '">' + wordsHtml(c, s, o) + '</span><span class="tick">' + ICON.tick + '</span></div>'
       : mediaBtn('open', ' aria-haspopup="dialog" style="--ar:' + o.w + '/' + o.h + '"', 'Open ' + (o.label || 'this') + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(o.dur) + ')' : ''), o.label, o.type === 'video')
         + (o.type === 'video'
-          ? '<video muted loop playsinline preload="metadata" poster="' + esc(o.poster) + '" src="' + esc(o.src) + '"></video><span class="dur">' + ICON.play + fmtDur(o.dur) + '</span>'
+          ? '<video muted playsinline preload="metadata" poster="' + esc(o.poster) + '" src="' + esc(o.src) + '"></video>'
           : '<img loading="lazy" decoding="async" src="' + esc(o.src) + '" alt="' + esc(o.label) + '">')
-        + '<span class="tick">' + ICON.tick + '</span></button>' + wasSwitch(c, o);
+        + '<span class="tick">' + ICON.tick + '</span></button>';
+    const shown = o.type === 'text' ? body : (o.type === 'video' ? '<div class="film">' + body + filmBtn(o, optName(c, o)) + '</div>' : body) + wasSwitch(c, o);
     return '<figure class="tile' + wide + (o.type === 'text' ? ' text' : '') + '" data-item="' + esc(c.key) + '" data-opt="' + esc(o.id) + '"' + (on ? ' data-picked' : '') + (wide === ' solo' && o.h ? ' style="--solo-ar:' + (o.w / o.h).toFixed(3) + '"' : '') + '>'
-      + (wasOf(c, o) ? '<div class="was">' + body + '</div>' : body)
+      + (wasOf(c, o) ? '<div class="was">' + shown + '</div>' : shown)
       // One line under it: its letter when the pictures are what's picked, and its label (Claude's pick is said once,
       // in Claude's box above the options).
       // Always there, so the tiles of a row keep their rows: picture, caption, actions.
       + '<figcaption class="cap">' + (picksOnTiles(c) ? kbd(c.options.indexOf(o)) : '') + (o.label || o.means ? '<span class="label">' + esc(o.label) + toHtml(c, o) + '</span>' : '') + (editable(c, o) ? '<span class="yours" id="' + yoursId(c, o) + '"' + (versionOn(c, s, o) ? '' : ' hidden') + '></span>' : '') + '</figcaption>'
       + '<div class="tile-foot"><div class="row">' + (picksOnTiles(c) ? pickBtn(c, o, on) : '') + noteBtn(c, o, !!note) + (editable(c, o) ? editBtn(c, o) : '') + '</div>' + (editable(c, o) ? editFoot(c, s, o) : '')
-      + '<div class="tile-note"' + (note ? '' : ' hidden') + '>' + noteBlock(c, o, note) + '</div></div>'
+      + '<div class="tile-note" id="' + esc(noteId(c, o)) + '"' + (note ? '' : ' hidden') + '>' + noteBlock(c, o, note) + '</div></div>'
       + '</figure>';
   };
   // The words Claude is unsure of, marked where they stand in the card's line or a wording: each a button in the running
@@ -1405,13 +1455,15 @@
   // What a pick rests on, in one of three states, each a word and its own icon (never colour alone); a plain line from
   // an earlier round still shows as it was written.
   const EVIDENCE = { verified: ['shield', 'Verified', 'good'], inferred: ['scan', 'Inferred', 'neutral'], unverified: ['dashed', 'Not verified', 'neutral'] };
+  // The state's word, and where it holds when not everywhere: "Verified in Chrome only".
+  const evSays = e => EVIDENCE[e.state][1] + (e.where ? ' ' + e.where : '');
   const evidenceHtml = e => {
     if (!e) return '';
     if (typeof e === 'string') return '<span class="meta-i">' + ic('flask') + '<span>' + mdLine(e) + '</span></span>';
     const v = EVIDENCE[e.state]; if (!v) return '';
-    return '<span class="meta-i" data-ev="' + e.state + '" data-tone="' + v[2] + '">' + ic(v[0]) + '<span><b>' + esc(v[1]) + '</b>' + (e.how ? ': ' + mdLine(e.how) : '') + '</span></span>';
+    return '<span class="meta-i" data-ev="' + e.state + '" data-tone="' + v[2] + '">' + ic(v[0]) + '<span><b>' + esc(evSays(e)) + '</b>' + (e.how ? ': ' + mdLine(e.how) : '') + '</span></span>';
   };
-  const REVERSIBLE = { easy: 'Easy to change later', hard: 'Hard to undo' };
+  const REVERSIBLE = { hard: 'Hard to undo' };      // an easy one is not said (the owner, round 19)
   // What picking it leads to, in one line under its name: its description, never part of its name.
   const toId = (c, x) => 'to-' + esc(c.key) + '.' + esc(x.id);
   const toHtml = (c, x) => (x.means ? '<small class="leads" id="' + toId(c, x) + '"' + (c.choices.length ? ' aria-hidden="true"' : '') + '>' + esc(x.means) + '</small>' : '');
@@ -1442,11 +1494,22 @@
     if (kindOf(c, s) === 'later') return 'later';
     return t === REPLIED ? 'settled' : t.startsWith('Sent') || t === 'Accepted in chat' ? 'sent' : t === UNSENT || t === NO_REASON || t === 'Not saved' || t === 'Saving…' || t === ON_DEVICE ? 'draft' : recap(c) ? 'info' : 'open';
   };
+  // `from` quotes the reviewer: their words exactly as written, never formatted, with "You said:" before them unless they
+  // name themselves ("Your note in round 3: …"). A long quote shows its first words; a tap or Enter shows it whole.
+  const SELF_NAMED = /^(your?\b[^“"«:]{0,60}:)\s*/i, QUOTE_MAX = 60;
+  const fromHtml = from => {
+    const m = SELF_NAMED.exec(from), words = [...(m ? from.slice(m[0].length) : from)];
+    if (words.length <= QUOTE_MAX) return '<p class="from">' + ic('note') + '<span>' + esc(m ? from : 'You said: ' + from) + '</span></p>';
+    const head = (m ? m[1] : 'You said:') + ' ', first = words.slice(0, QUOTE_MAX - 10).join(''), at = first.lastIndexOf(' ');
+    const short = head + (at > 20 ? first.slice(0, at) : first).trimEnd() + '…';
+    return '<p class="from">' + ic('note') + '<button type="button" class="from-q" data-act="quote" aria-expanded="false" data-short="' + esc(short) + '" data-full="' + esc(head + words.join('')) + '"><span>' + esc(short) + '</span></button></p>';
+  };
+  const toggleQuote = b => { const on = b.getAttribute('aria-expanded') !== 'true'; b.setAttribute('aria-expanded', on); b.firstElementChild.textContent = on ? b.dataset.full : b.dataset.short; };
   const card = c => {
     const s = get(c.key), k = esc(c.key), st = cardState(c), same = DATA.cards.filter(d => d.title === c.title && codeLinks(d.code));     // those with a Details to tell apart
     const pickLabel = c.pick ? ((c.choices.find(x => x.id === c.pick) || c.options.find(x => x.id === c.pick) || {}).label || '') : '';
-    // How easy the decision is to change later, and what Claude's pick rests on: each an icon and its words.
-    const meta = [REVERSIBLE[c.reversible] ? '<span class="meta-i">' + ic(c.reversible === 'hard' ? 'lock' : 'undo') + '<span>' + esc(REVERSIBLE[c.reversible]) + '</span></span>' : '',
+    // Whether the decision is hard to undo, and what Claude's pick rests on: each an icon and its words.
+    const meta = [REVERSIBLE[c.reversible] ? '<span class="meta-i">' + ic('lock') + '<span>' + esc(REVERSIBLE[c.reversible]) + '</span></span>' : '',
       evidenceHtml(c.evidence),
       // What Claude does once it is answered (approved, on a verdict card): said before the reviewer answers. Plain words.
       c.action ? '<span class="meta-i" data-action>' + ic('next') + '<span>' + (c.approval ? 'Once approved: ' : 'Once you answer: ') + esc(c.action) + '</span></span>' : ''].filter(Boolean);
@@ -1464,8 +1527,7 @@
       + posLine(c, s)
       // What Claude replied to the answer that stands, first on the opened card (syncFold).
       + '<div class="said-back" hidden></div>'
-      // `from` quotes the reviewer: their words exactly as written, never formatted.
-      + (c.from ? '<p class="from">' + ic('note') + '<span>' + esc(c.from) + '</span></p>' : '')
+      + (c.from ? fromHtml(c.from) : '')
       // Asked before under the same id: what the reviewer said each time, oldest first, their words exactly as typed.
       // It informs; nothing in it is picked or sent (supersteward.py card_history).
       + ((c.earlier || []).length ? '<ul class="earlier" aria-label="Asked before">' + c.earlier.map(e => '<li class="from">' + ic('clock') + '<span><b>' + esc(e.round) + '</b>: ' + esc(e.outcome)
@@ -1476,15 +1538,16 @@
       // How easy it is to undo and what the pick rests on come before the options, so they inform the choice (T6).
       + metaHtml
       // The piece of work it belongs to, where it stands and a way to its row on Work (syncLinks), kept up as the work moves.
-      + (c.work ? '<div class="to-work" hidden></div>' : '')
+      // Said once for cards in a row that belong to the same task: on the first of them.
+      + (c.work && DATA.cards[order.get(c.key) - 1]?.work !== c.work ? '<div class="to-work" hidden></div>' : '')
       // Whether what the answer set going ran, has not run yet, or why it didn't: Claude's record, apart from the answer (runOf).
       + (c.action ? '<p class="claude-meta ran-line" hidden></p>' : '')
-      // Claude's suggestion, a quiet box never picked for the reviewer, sits right before the rows they pick from: after
-      // any pictures or films and their Add a note (the owner, round 4), before wordings, which are those rows.
-      + (wordRows ? claudeHtml : '')
+      // Claude's suggestion, a quiet box never picked for the reviewer, always stands right above the answers (the owner,
+      // round 19): above the pictures, films or wordings where those are picked, else right above the choices.
+      + (tilesPick ? claudeHtml : '')
       + (pair ? baSwitch(pairKey(c), pair) : '')
       + (c.options.length ? '<div class="opts' + (wordRows ? ' text' : pair ? ' two' : '') + '"' + (sliding ? ' data-slider' : '') + (tilesPick ? groupAttrs(c) : '') + '>' + (tilesPick ? howMany(c) : '') + c.options.map(o => tile(c, o)).join('') + '</div>' : '')
-      + (wordRows ? '' : claudeHtml)
+      + (tilesPick ? '' : claudeHtml)
       + (c.choices.length ? '<div class="choices"' + (c.mode === 'none' ? '' : groupAttrs(c)) + '>' + (c.mode === 'none' ? '' : howMany(c)) + c.choices.map((x, i) => choiceBtn(c, x, s.picks.includes(x.id), i)).join('') + '</div>' : '')
       // None of these and Decide later, and under them what was chosen, when it goes, and Undo while the card is open.
       + (pickable(c) ? '<div class="verdicts">' + (c.approval ? '' : verdictBtn('none', s, k)) + verdictBtn('later', s, k) + '<p class="v-note" hidden></p></div>' : '')
@@ -1538,26 +1601,16 @@
     list.forEach((ta, i) => { const [h, min] = hs[i]; ta.style.height = Math.min(240, Math.max(min, h)) + 'px'; ta.style.overflow = h > 240 ? 'auto' : 'hidden'; });
   };
 
-  // One film plays at a time, so a phone isn't decoding three at once: the one the reviewer pointed at or tapped, else
-  // the first that is mostly on screen. Never with Reduce Motion, and never while the page is hidden. Reduce Motion is
-  // followed as it changes, without a reload: turned on, the film stops; turned off, the one in view plays again.
-  let io = null, chosen = null;
-  const seen = new Set();
-  const playOne = () => {
-    const films = $$('#view-review video'), live = document.visibilityState === 'visible' && !cur && !reduce.matches;
-    const shows = v => seen.has(v) && !v.closest('[data-was]');
-    const pick = live ? (shows(chosen) ? chosen : films.find(shows) || null) : null;
-    films.forEach(v => { if (v === pick) v.play().catch(() => {}); else if (!v.paused) v.pause(); });
-  };
+  // A card's film plays only when its button is pressed (playFilm). Out of sight it stops, and Reduce Motion turned on
+  // meanwhile stops it too.
+  let io = null;
   const watchVideos = () => {
-    io?.disconnect(); seen.clear();
-    if (reduce.matches || !('IntersectionObserver' in window)) { $$('#view-review video').forEach(v => v.pause()); return; }
-    io = new IntersectionObserver(es => { es.forEach(e => { if (e.isIntersecting && e.intersectionRatio >= 0.6) seen.add(e.target); else seen.delete(e.target); }); playOne(); }, { threshold: [0, 0.6, 1] });
+    io?.disconnect();
+    if (!('IntersectionObserver' in window)) return;
+    io = new IntersectionObserver(es => es.forEach(e => { if (!e.isIntersecting) e.target.pause(); }));
     $$('#view-review video').forEach(v => io.observe(v));
   };
-  reduce.addEventListener('change', watchVideos);
-  const choose = el => { const v = el.closest('.tile')?.querySelector('video'); if (v && v !== chosen) { chosen = v; playOne(); } };
-  document.addEventListener('pointerover', ev => { if (ev.pointerType === 'mouse' && ev.target.closest?.('.tile .media')) choose(ev.target); });
+  reduce.addEventListener('change', () => { if (reduce.matches) $$('#view-review video').forEach(v => v.pause()); });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') { $$('video').forEach(v => v.pause()); saveNow(); leaveLook(); if (keepAt) writeSeen(); }
     else { watchVideos(); checkSend(); refreshAnswers(); watchSeen(document); safely(cameBack); }       // what another tab or device saved meanwhile joins in
@@ -1571,7 +1624,7 @@
     const was = document.body.dataset.view;
     if (was && was !== view) leave(was);
     for (const [k, el] of Object.entries(views)) el.hidden = k !== view;
-    $$('.tabs a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + view ? 'page' : 'false'));
+    $$('.tabs a').forEach(a => { if (a.getAttribute('href') === '#' + view) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
     document.body.dataset.view = view;
     if (view === 'work') { if (name === 'rounds') only.clear(); renderWork(); firstRounds(); if (name === 'rounds') $('#h-cost')?.scrollIntoView({ block: 'start' }); }
     bar.dataset.away = view === 'review' ? '' : '1'; renderBar();
@@ -2369,6 +2422,8 @@
       return;
     }
     if (act === 'was') return showWas(tileEl, b.dataset.on === '1');
+    if (act === 'film') return playFilm(b);
+    if (act === 'quote') return toggleQuote(b);
     if (act === 'open' && tileEl?.hasAttribute('data-was')) return openViewer(key, 'was:' + tileEl.dataset.opt, b);
     if ((act === 'open' || act === 'open-work') && b.hasAttribute('data-failed')) return retryMedia(b);
     if (act === 'media-retry') return retryMedia(b.closest('.ba, .frame'));
@@ -2429,7 +2484,7 @@
     // A folded card whose answer was taken back (Undo, or another tab), or that changed, opens whole again: never a
     // blank folded row, and never a change out of sight.
     if (el.hasAttribute('data-folded') && !foldable(c)) keepPlace(() => setFold(el, false));
-    syncFold(key); syncViewer();
+    syncFold(key); syncViewer(); syncHeard(key);
   };
   // Under None of these and Decide later: what was chosen, and whether it goes with the next send or when it went, with
   // Undo while it stands (V1, V2, V3), after a reload too.
@@ -2720,7 +2775,7 @@
       ta.readOnly = !can;
     } else { const w = $('.wd', t); if (w.dataset.v !== mine) { w.innerHTML = wordsHtml(c, s, o); w.dataset.v = mine; } }      // else a doubt opened in it stays open
     back.hidden = !mine && !ed; back.disabled = !can || (!mine && wording(ta && ta.value) === wording(o.text));
-    const by = [o.means ? toId(c, o) : '', mine ? yoursId(c, o) : ''].filter(Boolean).join(' ');       // Pick is heard with whose words it picks
+    const by = pickBy(c, o, mine);       // Pick is heard with the words it picks, and whose they are
     if (by) pb.setAttribute('aria-describedby', by); else pb.removeAttribute('aria-describedby');
   };
   const startEdit = t => {
@@ -2992,7 +3047,6 @@
   document.addEventListener('click', () => { if (clicked) enter(clicked); clicked = null; });
   let told = false;
   document.addEventListener('focusin', ev => {
-    if (ev.target.closest?.('.tile')) choose(ev.target);
     const el = ev.target.closest?.('#view-review > .dec');
     if (el && Date.now() - pointerAt > 400) enter(el.dataset.item);
     // Where voice could work but doesn't here, the first note written in says why, once.
@@ -3020,9 +3074,12 @@
     const t = $('[data-act="tidy"]', box);
     if (t) {
       const words = $('textarea', box).value.trim().split(/\s+/).filter(Boolean).length;
-      t.hidden = !(sampleState === 'on' || (sampleState === 'declined' && fixable())) || runs.has(box) || wait || viewOnly || behind.has(box.dataset.item);
-      const off = sampleState !== 'on' || words < 3, w = $('.why', box);
-      dim(t, off); t.title = off ? WHY[sampleState === 'on' ? 'few' : sampleState] || '' : '';
+      // Until the note has words (three, to be worth rewriting), and while a rewrite runs, it is unseen but keeps its
+      // room, so nothing jumps when it shows.
+      t.hidden = !(sampleState === 'on' || (sampleState === 'declined' && fixable())) || wait || viewOnly || behind.has(box.dataset.item);
+      t.classList.toggle('unseen', words < 3 || runs.has(box));
+      const off = sampleState !== 'on', w = $('.why', box);
+      dim(t, off); t.title = off ? WHY[sampleState] || '' : '';
       if (!off && w && w.dataset.for === 'tidy') { w.textContent = ''; delete w.dataset.for; }
     }
     const m = $('[data-act="mic"]', box);
@@ -3038,10 +3095,9 @@
     browser: (HOST && HOST.voiceWhere) || '',
     off: 'Voice is off. Allow it in this page’s Permissions menu, or in your browser.',
     declined: 'Improve needs your OK to use ' + AGENT + ': reload the page to be asked again.',
-    few: 'Write a few words first.',
   };
   const explain = b => {
-    const box = b.closest('.note'), what = b.dataset.act === 'mic' ? 'mic' : 'tidy', why = WHY[what === 'mic' ? dictState : sampleState === 'on' ? 'few' : sampleState];
+    const box = b.closest('.note'), what = b.dataset.act === 'mic' ? 'mic' : 'tidy', why = WHY[what === 'mic' ? dictState : sampleState];
     if (!box || !why) return;
     $$('.note .why').forEach(x => { x.textContent = ''; delete x.dataset.for; });
     const w = $('.why', box); w.textContent = why; w.dataset.for = what;
@@ -3098,7 +3154,8 @@
     const ta = $('textarea', box), panel = $('.tidy', box), note = ta.value.trim(); if (!note) return;
     const run = { ctl: new AbortController(), text: '', done: false, from: note, late: false }; runs.set(box, run);
     panel.hidden = false;
-    panel.innerHTML = '<p class="tidy-text is-wait" aria-live="polite">Improving…</p><div class="row"><button type="button" class="btn small primary" data-act="tidy-use" disabled>Use this</button><button type="button" class="btn ghost small" data-act="tidy-keep">Keep mine</button></div>';
+    say('Improving…');
+    panel.innerHTML = '<p class="tidy-text is-wait">Improving…</p><div class="row"><button type="button" class="btn small primary" data-act="tidy-use" disabled>Use this</button><button type="button" class="btn ghost small" data-act="tidy-keep">Keep mine</button></div>';
     if (focusIn) $('[data-act="tidy-keep"]', panel)?.focus({ preventScroll: true });
     syncTools(box);
     const out = $('.tidy-text', panel), ctx = about(box);
@@ -3123,12 +3180,12 @@
       if (res && res.truncated) { runs.delete(box); failWith('The rewrite was cut short. Your note is unchanged.', true); syncTools(box); return; }
       run.text = String((res && res.text) || '').trim(); run.done = true;
       if (!run.text) { runs.delete(box); failWith(AGENT + ' sent back no rewrite. Your note is unchanged.', true); syncTools(box); return; }
-      // Done: the changes, marked, replace the streamed words (no longer read out as they change), and how many is said once.
+      // Done: the changes, marked, replace the streamed words; the rewrite and how many changes are said once.
       const segs = wordDiff(note, run.text), [said, legend] = diffSum(segs);
-      out.classList.remove('is-wait'); out.removeAttribute('aria-live');
+      out.classList.remove('is-wait');
       if (segs) out.innerHTML = diffHtml(segs); else out.textContent = run.text;
       out.insertAdjacentHTML('beforebegin', '<p class="tidy-sum">' + (legend ? legend + '<span class="vh">' + esc(said) + '</span>' : esc(said)) + '</p>');
-      say('Rewrite ready. ' + said);
+      say('Rewrite ready. ' + said + ' ' + run.text);
       $('[data-act="tidy-use"]', panel).disabled = !run.text;
     } catch (e) {
       clearTimeout(timer);
@@ -4392,7 +4449,15 @@
   frame.tabIndex = -1;        // holds the keyboard while a still or film is tried again (retryMedia)
   const lbTitle = $('.lb-title b', lb), lbCount = $('.lb-title span', lb), lbPick = $('#lb-pick'), lbNote = $('#lb-note'), lbVid = $('.lb-vid', lb);
   const playBtn = $('#lb-play'), scrub = $('#lb-scrub'), timeEl = $('.lb-vid .t', lb);
-  const markBtn = $('#lb-mark'), unmarkBtn = $('#lb-unmark'), lbHint = $('.lb-hint', lb), hintHtml = lbHint.innerHTML;
+  const markBtn = $('#lb-mark'), unmarkBtn = $('#lb-unmark'), lbHint = $('.lb-hint', lb);
+  // The tips fit what is up: a still says only how to zoom; a film adds its keys (none on touch: page.css hides them).
+  const lbTouch = matchMedia('(pointer: coarse)');
+  const hintHtml = () => (lbTouch.matches ? 'Pinch or double-tap to zoom' : 'Pinch, scroll or double-click to zoom')
+    + (mediaEl?.tagName === 'VIDEO' ? '<span class="keys"> · ← → between options · , . step a frame · Esc closes</span>' : '');
+  // On a phone the arrows stand below the picture, at the ends of the row with its buttons; wider, beside the picture.
+  const narrow = matchMedia('(max-width: 560px)'), acts = $('.lb-acts', lb), navs = $$('.lb-nav', lb);
+  const placeNavs = () => { const [prev, next] = navs; if (narrow.matches) { acts.prepend(prev); acts.append(next); } else stage.append(prev, next); };
+  narrow.addEventListener('change', placeNavs); placeNavs();
   let marking = false, pen = null;     // Mark up pressed; the mark being drawn ({ id: its pointer, x: its points })
   const lbCmp = $('.lb-cmp', lb);      // one at a time, or the slider, for two stills of one size
   // With both pictures up nothing is offered that would have to guess which one is meant.
@@ -4457,7 +4522,7 @@
     const ok = canMark(), had = document.activeElement; if (!ok) { marking = false; pen = null; }
     markBtn.hidden = !ok; markBtn.setAttribute('aria-pressed', marking); stage.classList.toggle('marking', marking);
     unmarkBtn.hidden = !ok || !marksOn(cur.c.key, cur.opt).length;
-    lbHint.innerHTML = marking ? markHint() : cur.slid ? baHint() : ok && marksOn(cur.c.key, cur.opt).length ? (movedOn() ? markHint() : keptLine()) : hintHtml;
+    lbHint.innerHTML = marking ? markHint() : cur.slid ? baHint() : ok && marksOn(cur.c.key, cur.opt).length ? (movedOn() ? markHint() : keptLine()) : hintHtml();
     // A button that goes while it has focus (stepping to a film, or to a still without marks) hands it on in the viewer.
     if ((had === markBtn || had === unmarkBtn) && had.hidden) (!markBtn.hidden ? markBtn : [lbNote, lbPick, playBtn].find(b => !b.hidden && b.getClientRects().length) || $('#lb-close')).focus();
   };
@@ -4518,11 +4583,12 @@
   const momentNow = () => {
     const v = mediaEl; if (early?.v === v && early.k) return { ...early.k, playing: !v.paused, rate: v.playbackRate, held: held === v };
     const was = cutShort?.v === v && v.paused && v.currentTime >= v.duration - 0.05 ? cutShort : null;
+    if (v.ended && !was) return { t: 0, playing: true, rate: v.playbackRate, held: held === v };      // it played through: the next plays from its start
     return { t: was ? was.t : v.currentTime, playing: was ? was.playing : !v.paused, rate: v.playbackRate, held: held === v };
   };
   // A film shorter than the moment stands at its own end; the moment is kept for the step after it.
   const toMoment = (v, k) => {
-    const end = Math.max(0, v.duration - 0.03), past = k.t > v.duration + 0.02; v.currentTime = Math.min(end, k.t);      // a hair before it: a film that loops goes back to its start at the very end
+    const end = Math.max(0, v.duration - 0.03), past = k.t > v.duration + 0.02; v.currentTime = Math.min(end, k.t);      // a hair before it: at the very end a film would count as finished
     if (past) cutShort = { v, t: k.t, playing: k.playing };
     return !past;
   };
@@ -4561,7 +4627,7 @@
     if (!film) { el.alt = (o.label || '') + (o.drew || ''); el.draggable = false; el.src = o.src; el.decode().then(ready, ready); return; }
     // Its first picture is that very moment, so it is found before the film is put up. Some phones load no film that isn't
     // on the page: after a second and a half its own still goes up, and it finds its moment there.
-    Object.assign(el, { muted: true, loop: true, playsInline: true, preload: 'auto' });
+    Object.assign(el, { muted: true, playsInline: true, preload: 'auto' });
     el.addEventListener('loadeddata', () => { if (due !== me) return; keep.film = momentNow(); keep.at = toMoment(el, keep.film); el.addEventListener('seeked', ready, { once: true }); }, { once: true });
     el.addEventListener('error', ready, { once: true });
     // (The still lies behind it, at the film's shape: Safari drops a poster once told to play or seek, and has no shape yet.)
@@ -4580,7 +4646,7 @@
     lbCmp.hidden = !two; $$('[data-ba]', lbCmp).forEach(b => b.setAttribute('aria-pressed', (b.dataset.ba === '1') === !!both));
     z = { s: 1, x: 0, y: 0 }; apply();
     if (keep) frame.replaceChildren(keep.el); else frame.innerHTML = both ? slideHtml(pairKey(c), both) : o.type === 'video'
-      ? '<video src="' + esc(o.src) + '" poster="' + esc(o.poster) + '" playsinline muted loop></video>'
+      ? '<video src="' + esc(o.src) + '" poster="' + esc(o.poster) + '" playsinline muted></video>'
       : '<img src="' + esc(o.src) + '" alt="' + esc(o.label + (o.drew || '')) + '" draggable="false">';
     mediaEl = frame.firstElementChild; held = null;
     mediaClear(frame); frame.removeAttribute('data-ready'); frame.dataset.kind = o.type === 'video' ? 'film' : 'picture'; frame.dataset.what = both ? '' : o.label || '';
@@ -4622,9 +4688,13 @@
   // heard and reached with Tab. All go back when it closes: one toast and one queue either way. Moving a node starts
   // its animations again, so Undo's ring is set back to where it had drained.
   const lbBottom = $('.lb-bottom', lb), barSayEl = $('#barsay');
+  // The page behind an open viewer is inert: out of reach of a finger, the keyboard and a screen reader.
+  let behindViewer = [];
   const outlets = into => {
+    if (!into) { behindViewer.forEach(e => { e.inert = false; }); behindViewer = []; }
     if (into) { lb.append(barSayEl, sayEl); lbBottom.prepend(toastEl); } else lb.before(barSayEl, sayEl, toastEl);
     toastEl.style.setProperty('--d', (ringAt - Date.now()) + 'ms');
+    if (into) { behindViewer = [...document.body.children].filter(e => e !== lb && !e.inert && !e.matches('script')); behindViewer.forEach(e => { e.inert = true; }); }
   };
   // Back closes it, as it would a page: opening adds a step to the browser's history at the same address, and closing any
   // other way takes that step back out. A step left with nothing open (a reload, Forward) is passed over. The page's place
@@ -4659,7 +4729,7 @@
     if (row) opener = $(row + '[data-act="ba-full"]') || $(row + '[data-act="open-work"][data-opt="' + cur.opt + '"]') || opener;
     cancelAnimationFrame(raf); lb.classList.remove('on'); lb.hidden = true; frame.innerHTML = ''; mediaEl = null; cur = null; marking = false; pen = null; stage.classList.remove('marking'); outlets(false);
     document.documentElement.style.overflow = '';
-    opener?.focus({ preventScroll: true }); playOne();
+    opener?.focus({ preventScroll: true });
   };
   $('#lb-close').addEventListener('click', () => closeViewer());
   // Focus never goes behind the open viewer, whatever moves it there (Undo's return to its card, a card drawn again):
@@ -4689,14 +4759,15 @@
     const stamp = mediaEl?.tagName === 'VIDEO' && mediaEl.duration ? 'At ' + mediaEl.currentTime.toFixed(2) + ' s of ' + mediaEl.duration.toFixed(2) + ' s: ' : '';
     closeViewer();
     const t = document.querySelector('.tile[data-item="' + CSS.escape(id) + '"][data-opt="' + CSS.escape(opt) + '"]');
-    if (!t) return; const box = $('.tile-note', t); box.hidden = false; $('[data-act="note-toggle"]', t).setAttribute('aria-expanded', 'true');
+    if (!t) return; const tg = $('[data-act="note-toggle"]', t), own_ = !tg.hidden, box = own_ ? $('.tile-note', t) : $('.dec-body > .note', t.closest('.dec'));
+    if (own_) { box.hidden = false; tg.setAttribute('aria-expanded', 'true'); } else { box.dataset.open = ''; box.hidden = false; }
     const ta = $('textarea', box);
     if (stamp) {
       ta.value = (ta.value.trim() ? ta.value.replace(/\s*$/, '\n') : '') + stamp;
       ta.dispatchEvent(new Event('input', { bubbles: true }));
       ta.setSelectionRange(ta.value.length, ta.value.length);
     }
-    grow(ta); t.scrollIntoView({ block: 'center', behavior: reduce.matches ? 'auto' : 'smooth' }); ta.focus({ preventScroll: true });
+    grow(ta); (own_ ? t : box).scrollIntoView({ block: 'center', behavior: reduce.matches ? 'auto' : 'smooth' }); ta.focus({ preventScroll: true });
   });
   playBtn.addEventListener('click', () => { held = null; if (mediaEl?.tagName === 'VIDEO') mediaEl.paused ? mediaEl.play().catch(() => {}) : mediaEl.pause(); });
   scrub.addEventListener('input', () => { held = null; if (mediaEl?.tagName === 'VIDEO' && mediaEl.duration) { mediaEl.pause(); mediaEl.currentTime = scrub.value / 1000 * mediaEl.duration; sayWhere(null); } });
@@ -4993,12 +5064,15 @@
   // A commit's id as people say it: seven characters. A run named in words stays in words.
   const shortRev = r => { const t = String(r ?? '').trim(); return /^[0-9a-f]{8,40}$/i.test(t) ? t.slice(0, 7) : t; };
   // ---------- Copy says so on its own button ----------
-  // Its face holds both states, one over the other, so its width never changes. The words it is named by stay as they
-  // are (Copied is drawn by the style sheet, unread), and a screen reader is told Copied once.
+  // Its face holds both states, one over the other, so its width never changes. While it shows Copied it is named so
+  // (the word itself is drawn by the style sheet, unread), and a screen reader is told Copied once.
   const copyFace = (word, icon, cls) => '<span class="cp-i">' + ic(icon || 'copy') + ic('check') + '</span><span class="cp-w' + (cls ? ' ' + cls : '') + '"><span>' + word + '</span><span class="cp-done" aria-hidden="true"></span></span>';
   const copied = new WeakMap();      // by button: when its tick goes, and the timer that takes it
-  const unCopied = b => { clearTimeout(copied.get(b)?.timer); delete b.dataset.copied; };
-  const setTick = (b, ms, state = '') => { unCopied(b); b.dataset.copied = state; copied.set(b, { until: Date.now() + ms, timer: setTimeout(() => delete b.dataset.copied, ms) }); };
+  const unCopied = b => {
+    clearTimeout(copied.get(b)?.timer); delete b.dataset.copied;
+    if (b.dataset.called !== undefined) { if (b.dataset.called) b.setAttribute('aria-label', b.dataset.called); else b.removeAttribute('aria-label'); delete b.dataset.called; }
+  };
+  const setTick = (b, ms, state = '') => { unCopied(b); b.dataset.copied = state; b.dataset.called = b.getAttribute('aria-label') || ''; b.setAttribute('aria-label', 'Copied'); copied.set(b, { until: Date.now() + ms, timer: setTimeout(() => unCopied(b), ms) }); };
   const showCopied = b => { setTick(b, 1600); say('Copied'); };
   // Work drawn again meanwhile: the new button shows the tick for what is left of its time, without popping in twice.
   const ticksIn = root => $$('[data-copied]', root).map(b => [b.dataset.act, b.closest('.w')?.dataset.id, (copied.get(b)?.until || 0) - Date.now()]);
@@ -5149,7 +5223,7 @@
     } else if (ev) lines.push('Not checked');
     // Green only when the checks passed and the evidence holds too: evidence with no checks run is Not checked, grey,
     // as the row's chip and glyph say.
-    if (ev) { lines.push(esc(ev[1]) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : '')); if (tone !== 'bad') tone = ev[2] === 'good' && tone === 'good' ? 'good' : 'neutral'; }
+    if (ev) { lines.push(esc(evSays(x.evidence)) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : '')); if (tone !== 'bad') tone = ev[2] === 'good' && tone === 'good' ? 'good' : 'neutral'; }
     const why = failedLine(x); if (why) lines.splice(1, 0, why);      // right after the result
     if (!lines.length) lines.push(esc('Nothing checked or verified yet: the summary is ' + AGENT + '’s own account.'));
     return '<div class="w-row w-proof" data-tone="' + tone + '">' + ic('shield') + '<div class="w-c"><p class="w-lbl">What was checked</p><div class="md">'
@@ -5305,7 +5379,7 @@
         + (rows.length ? '<ul class="ck">' + rows.map(([i, k, v, to]) => '<li' + (to ? ' class="' + to + '" tabindex="-1"' : '') + '><span class="ck-k"' + saysOwn(v) + '>' + ic(i) + k + '</span><span class="ck-v">' + v + '</span></li>').join('') + '</ul>' : ''), ok && !stale ? 'good' : ok ? '' : 'bad']);
     }
     const ev = x.evidence && typeof x.evidence === 'object' ? EVIDENCE[x.evidence.state] : null;
-    if (ev) props.push([ev[0], 'Evidence', esc(ev[1]) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : ''), ev[2]]);
+    if (ev) props.push([ev[0], 'Evidence', esc(evSays(x.evidence)) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : ''), ev[2]]);
     if (fd && num(fd.found)) props.push(['list-checks', 'Review', esc(fd.found + ' found, ' + fixed + ' fixed'), '']);
     const plan = planHtml(x); if (plan) props.push(['timer', 'Time', plan]);
     if (tok) props.push(['coins', 'Tokens', spoken(fmtTok(tok), tokWords(tok)) + lvHtml(tokLv), tokLv ? (tokLv[0] === 'very' ? 'bad' : '') : '']);
@@ -6721,7 +6795,7 @@
     mediaClear(box); box.removeAttribute('data-ready'); box.setAttribute('data-retry', ''); box.querySelector('.fail')?.remove();
     if (tile) { box.setAttribute('aria-busy', 'true'); if (wait) box.setAttribute('aria-describedby', wait.id); box.setAttribute('aria-label', box.dataset.name || ''); box.setAttribute('aria-haspopup', 'dialog'); }
     // Full screen, a film tried again plays as one that opened does, unless Reduce Motion holds it (show).
-    if (m instanceof HTMLVideoElement) { m.load(); if (tile) playOne(); else if (m === mediaEl) { if (reduce.matches) held = m; else m.play().catch(() => {}); } }
+    if (m instanceof HTMLVideoElement) { m.load(); if (!tile && m === mediaEl) { if (reduce.matches) held = m; else m.play().catch(() => {}); } }
     else { const n = m.cloneNode(); m.replaceWith(n); if (m === mediaEl) mediaEl = n; }
   };
   document.addEventListener('load', ev => { if (ev.target instanceof HTMLImageElement) { fitSent(ev.target); mediaReady(ev.target); } }, true);
@@ -6799,7 +6873,7 @@
   const flat = t => clean(t).replace(/\s*\n\s*/g, ' ').trim();
   const codeText = k => (k && typeof k.path === 'string' ? 'Code: ' + k.path + (num(k.line) ? ':' + k.line + (num(k.end) ? '–' + k.end : '') : '') + (k.label ? ' (' + flat(k.label) + ')' : '')
     + (https(k.url) ? ' ' + k.url : k.local ? ', only on this computer' : '') : '');
-  const evText = e => (typeof e === 'string' ? (e.trim() ? 'Evidence: ' + flat(e) : '') : isObj(e) && EVIDENCE[e.state] ? 'Evidence: ' + EVIDENCE[e.state][1] + (e.how ? ': ' + flat(e.how) : '') : '');
+  const evText = e => (typeof e === 'string' ? (e.trim() ? 'Evidence: ' + flat(e) : '') : isObj(e) && EVIDENCE[e.state] ? 'Evidence: ' + evSays(e) + (e.how ? ': ' + flat(e.how) : '') : '');
   const handoffCard = c => {
     const s = get(c.key), held = heldOf(c.key), kind = kindOf(c, s), hs = headsOf(c.id), L = [];
     if (!verified) L.push('Answer not read yet');          // before the saved answers are read, the page can't say where any stands

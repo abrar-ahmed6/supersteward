@@ -372,6 +372,102 @@ class Folder(unittest.TestCase):
             return json.load(f)
 
 
+class Round19Cards(Folder):
+    """The owner's round 19: a film's still is never one flat colour, Verified says where, and an [ask] line names the
+    card that answers it."""
+    def build(self, **card):
+        with open(os.path.join(self.dir, 'round.json'), 'w', encoding='utf-8') as f:
+            json.dump({**ROUND, 'cards': [{'id': 'film', 'noPick': 'It is yours to call', 'kind': 'motion', 'mode': 'one', 'title': 'How a card arrives',
+                                           'line': 'It fades in.', 'options': [{'id': 'a', 'label': 'Fades', 'media': 'media/in.mp4', **card}]}]}, f)
+        p = H.Problems()
+        r = H.load_round(self.dir, H.load_config(self.dir, p), p)
+        return r['cards'][0]['options'][0], p
+
+    def film(self, graph):
+        if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+            self.skipTest('needs ffmpeg')
+        os.makedirs(os.path.join(self.dir, 'media'), exist_ok=True)
+        H.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', graph, '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+               '-movflags', '+faststart', os.path.join(self.dir, 'media', 'in.mp4')])
+
+    # White for a second and a half, then white with a black block in it.
+    FADE = 'color=white:s=120x200:d=1.5:r=10[a];color=white:s=120x200:d=1.5:r=10,drawbox=x=20:y=40:w=80:h=60:color=black:t=fill[b];[a][b]concat=n=2'
+
+    def lum(self, poster):
+        return H.flat_frame(os.path.join(self.dir, poster))
+
+    def test_a_flat_first_frame_takes_a_later_one(self):
+        self.film(self.FADE)
+        opt, p = self.build()
+        self.assertEqual(p.errors, [])
+        self.assertNotEqual(opt['poster'], 'media/in.poster.jpg')
+        self.assertFalse(self.lum(opt['poster']), opt['poster'])
+        self.assertFalse([w for w in p.warnings if 'flat' in w], p.warnings)
+        # An earlier answer's film is built again with the same still.
+        self.assertEqual(self.build()[0]['poster'], opt['poster'])
+
+    def test_the_authors_moment_wins_and_is_warned_about(self):
+        self.film(self.FADE)
+        opt, p = self.build(posterAt=0.5)
+        self.assertEqual(opt['poster'], 'media/in.poster-500.jpg')
+        self.assertTrue(any('media/in.mp4' in w and 'almost one flat colour' in w and 'posterAt' in w for w in p.warnings), p.warnings)
+
+    def test_a_film_flat_all_through_keeps_its_still_and_is_warned_about(self):
+        self.film('color=white:s=120x200:d=1:r=10')
+        opt, p = self.build()
+        self.assertEqual(opt['poster'], 'media/in.poster.jpg')
+        self.assertTrue(any('every frame' in w for w in p.warnings), p.warnings)
+
+    def test_a_short_flat_film_is_warned_about_never_refused(self):
+        # Ten frames a second for 0.6 s: there is no frame at 0.54 s.
+        self.film('color=white:s=120x200:d=0.6:r=10')
+        opt, p = self.build()
+        self.assertEqual((p.errors, opt['poster']), ([], 'media/in.poster.jpg'))
+        self.assertTrue(any('every frame' in w for w in p.warnings), p.warnings)
+
+    def test_small_marks_on_a_plain_ground_are_not_flat(self):
+        self.film('color=white:s=390x844:d=1:r=10,drawbox=x=30:y=60:w=120:h=14:color=black:t=fill')
+        opt, p = self.build()
+        self.assertEqual((opt['poster'], [w for w in p.warnings if 'flat' in w]), ('media/in.poster.jpg', []))
+
+    def test_evidence_says_where(self):
+        ev = lambda **e: self.problems_of({'state': 'verified', 'how': 'Seen at phone size', **e})
+        got, p = ev(where='in Chrome only')
+        self.assertEqual((got, p.errors), ({'state': 'verified', 'how': 'Seen at phone size', 'where': 'in Chrome only'}, []))
+        for bad in ('x' * 41, 'two\nlines', 7, 'on 80% of phones'):
+            got, p = ev(where=bad)
+            self.assertTrue(got is None and any('"where"' in e for e in p.errors), (bad, got, p.errors))
+        got, p = self.problems_of({'state': 'inferred', 'how': 'Read the code', 'where': 'in Chrome only'})
+        self.assertTrue(got is None and any('"where"' in e and 'verified' in e for e in p.errors), p.errors)
+        card = {'title': 'T', 'line': '', 'mode': 'one', 'options': [], 'choices': [], 'pick': None, 'evidence': {'state': 'verified', 'how': 'Seen'}}
+        wh = {**card, 'evidence': {**card['evidence'], 'where': 'in Chrome only'}}
+        self.assertEqual(H.card_sig(card), H.card_sig(wh), 'no part of the signature')
+
+    def problems_of(self, ev):
+        p = H.Problems()
+        return H.parse_evidence(ev, 'card', p), p
+
+    def test_an_asking_line_names_a_card_of_the_round(self):
+        def lint(line):
+            cards = [{'id': 'heard', 'kind': 'look', 'mode': 'none', 'title': 'What I heard from you', 'line': line, 'textOnly': 'Notes.'},
+                     {'id': 'header', 'kind': 'look', 'noPick': 'Yours', 'title': 'Header', 'line': 'Pick.', 'textOnly': 'Words.', 'choices': [{'id': 'a', 'label': 'A'}]}]
+            with open(os.path.join(self.dir, 'round.json'), 'w', encoding='utf-8') as f:
+                json.dump({**ROUND, 'cards': cards}, f)
+            p = H.Problems()
+            cfg = H.load_config(self.dir, p)
+            H.lint_round(cfg, H.load_round(self.dir, cfg, p), p)
+            return p
+        p = lint('- [ask:header] **Header.** Which one?')
+        self.assertEqual((p.errors, [w for w in p.warnings if '[ask]' in w]), ([], []))
+        p = lint('- [ask:footer] **Footer.** Which one?')
+        self.assertTrue(any('[ask:footer]' in e and 'no card' in e for e in p.errors), p.errors)
+        p = lint('- [ask] **Header.** Which one?')
+        self.assertEqual(p.errors, [])
+        self.assertTrue(any('give it a card of its own' in w for w in p.warnings), p.warnings)
+        p = lint('- [done:header] **Header.** Done.')
+        self.assertTrue(any('[done:header]' in e for e in p.errors), p.errors)
+
+
 class Hash(unittest.TestCase):
     def test_answer_hash_vectors(self):
         for state, want in VECTORS:
