@@ -430,6 +430,7 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 :is(.changed,.elsewhere,.conflict) > p{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);margin:0;color:var(--ink);font-size:15px;line-height:22px}
 :is(.changed,.elsewhere,.conflict) > p > .g{height:22px}
 :is(.changed,.elsewhere,.conflict) b{font-weight:600}
+.changed > .was-yours{display:block;margin:4px 0 0 var(--gut);overflow-wrap:anywhere;white-space:pre-wrap}
 .changed > .btn{margin:8px 0 0 var(--gut)}
 .conflict > .cfx{margin:12px 0 0 var(--gut)}
 .conflict > .cfx > p{margin:0;color:var(--ink);font-size:15px;line-height:22px;white-space:pre-line;overflow-wrap:anywhere}
@@ -519,6 +520,15 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .frame:focus{outline:none}
 @media (pointer:coarse){.lb-retry{min-height:44px}}
 .txt{position:relative;margin:0;padding:12px 40px 12px 16px;border:1px solid var(--line-soft);border-radius:var(--r-tile);background:var(--face);box-shadow:0 1px 2px var(--cast),0 6px 14px -6px var(--cast);font:16px/24px var(--serif);color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;transition:box-shadow .15s var(--ease),border-color .15s var(--ease)}
+/* The words that differ between two wordings, or that the reviewer changed: a quiet tint behind them, its corner a
+   meter's. It takes no room, so every word stays where it was. */
+.df{border-radius:var(--r-bar);background:var(--info-tint);box-decoration-break:clone;-webkit-box-decoration-break:clone}
+@media (forced-colors:active){.df{text-decoration:underline;text-underline-offset:3px}}
+/* A wording being edited: the field lies over its own words, which stay under it unseen and keep its size. */
+.tile[data-edit] .txt{background:light-dark(#f7f8fb,#1a1b1d);border-color:var(--line);box-shadow:inset 0 1px 3px var(--cast)}
+.tile[data-edit] .txt:has(> textarea:focus){border-color:var(--line-strong);box-shadow:0 0 0 2px var(--page),0 0 0 4px var(--accent)}
+.tile[data-edit] .wd{visibility:hidden}
+.txt textarea{position:absolute;inset:0;display:block;width:100%;height:100%!important;margin:0;padding:inherit;border:0;border-radius:inherit;outline:0;background:transparent;resize:none;overflow:hidden;font:inherit;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
 /* Picked: a gap in the page colour, then the accent ring, so it shows on any picture; the check sits on the picture's
    corner on a small solid chip, its corner concentric with the picture's (8 + 4 = 12). The others stay as they were. */
 .tile[data-picked] .media,.tile[data-picked] .txt{box-shadow:0 0 0 2px var(--page),0 0 0 4px var(--sel);border-color:transparent}
@@ -532,10 +542,16 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .cap{display:flex;align-items:center;gap:8px;min-width:0;min-height:20px;font-size:13px;line-height:18px;font-weight:500}
 .cap > .key{align-self:flex-start}
 .cap .label{min-width:0;padding:1px 0;overflow-wrap:anywhere}
+.yours{flex:none;height:20px;margin-left:auto;padding:0 6px;border-radius:var(--r-chip);background:var(--info-tint);color:var(--info);line-height:20px;white-space:nowrap}
 .tile-foot{display:flex;flex-direction:column;gap:8px;min-width:0}
 .tile .row{display:flex;gap:8px}
 .tile .row [data-act=pick]{flex:1}
 .tile .row .note-btn.small{margin-left:-12px}
+.tile .row [data-act=edit-done]{flex:1;background:var(--face);box-shadow:var(--lift)}
+.tile .row [data-act=edit-done]:hover{background:var(--face-2);box-shadow:var(--lift-2)}
+.tile-foot > .ed-back{align-self:flex-start;margin-left:-8px;padding-left:8px}
+.ed-msg{margin:0;color:var(--warn);font-size:13px;line-height:18px}
+.ed-msg:empty{margin-top:-8px}
 /* Claude's suggestion: its own quiet box, never picked for the reviewer: the pick, why in Claude's message type, and
    what it rests on. */
 .claude,.said-back{margin:16px 0 0;padding:10px 12px;border-radius:var(--r-tile);background:linear-gradient(color-mix(in srgb,var(--wc) 4%,var(--page)),color-mix(in srgb,var(--wc) 10%,var(--page)));box-shadow:inset 0 1px 0 var(--lit),0 0 0 1px color-mix(in srgb,var(--wc) 22%,transparent)}

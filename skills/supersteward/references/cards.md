@@ -43,7 +43,7 @@
 }
 ```
 
-A choice of words is a `text` card: the wordings are the options, shown in the serif Claude's own words use, picked the same way.
+A choice of words is a `text` card: the wordings are the options, shown in the serif Claude's own words use, picked the same way. Where two wordings are versions of each other (at least 40% of their words shared), the words that differ are tinted; of three or more, each is compared with the first, so put the one the others vary first. The reviewer can edit a wording in place (the pencil) instead of describing the change in a note: their version is then the answer (`references/answers.md`).
 
 ```json
 {
@@ -53,10 +53,10 @@ A choice of words is a `text` card: the wordings are the options, shown in the s
   "line": "The same picture sits above either wording. Pick the one that sounds like the app.",
   "options": [
     {"id": "plain", "label": "Plain", "text": "No notes yet.\nTap + to write your first one."},
-    {"id": "warm", "label": "Warmer", "text": "Nothing here yet.\nYour first note is one tap away."}
+    {"id": "warm", "label": "Warmer", "text": "Nothing here yet.\nTap + to write your first note."}
   ],
   "pick": "plain",
-  "why": "It says what to do in the fewest words.",
+  "why": "It's the shorter of the two, and still says what to do.",
   "reversible": "easy",
   "evidence": {"state": "inferred", "how": "Reasoned from the app's other messages; not tried with users"}
 }
@@ -97,7 +97,7 @@ A choice of words is a `text` card: the wordings are the options, shown in the s
 - **Every card with something to pick also offers None of these and Decide later.** You don't add them. They come after the options and before the note, your pick above the options, so the reviewer reads your view before turning every option down: two more rows like the options, each glyph where a letter goes, what each does said on hover and to a screen reader. Keep options honest, so None of these stays rare and means something.
 - **Sentence case, and no letters of your own.** Titles, labels, choices, code link labels, the round's title, and each paragraph and list item of a card's `line` start with a capital and keep the rest lowercase, as Claude's own interface does ("Fades and rises", not "fades and rises" or "Fades And Rises"). Names keep their own spelling (iPhone, macOS, GitHub, npm), and text that starts with a digit or a symbol is left alone. The page puts a letter key (A, B, C…, then AA after Z) in a column beside each option, so never start a label with one ("A: Slides up", "B. Warmer", "(C) Later"). `supersteward.py build` refuses a lowercase start or a letter prefix on a title, label, choice or link, and a lowercase start to a line's paragraph or list item (past bold or italics; a start in `code`, a quote, a version, a link or an abbreviation such as e.g. is left alone), and warns on Title Case; on `work.json` titles it only warns. `answered` and `sync` never check it, so a label's case never stops an answer being saved.
 - **Plain words.** Name things as the reviewer does. No internal names, ticket numbers or file paths in titles: paths go in `code`, where they're links. No eyebrow labels, step counters or lines that repeat the title: the page says where each card stands ("2 of 5") and, on a `many` card, how many are picked.
-- **Asked again?** Give a decision the same `id` when you bring it back in a later round: the record (`decisions` in `progress/now`) counts decisions asked again by their id, and the card shows under its title what the reviewer said each time before (the round, the outcome and their note). A card that only informs (`mode: "none"`, such as What I heard from you, which keeps its id every round) asks nothing, so it never shows this, and its notes never show on a later card under its id; they stay in their saved round.
+- **Asked again?** Give a decision the same `id` when you bring it back in a later round: the record (`decisions` in `progress/now`) counts decisions asked again by their id, and the card shows under its title what the reviewer said each time before (the round, the outcome, their version of a wording and their note). A card that only informs (`mode: "none"`, such as What I heard from you, which keeps its id every round) asks nothing, so it never shows this, and its notes never show on a later card under its id; they stay in their saved round.
 - **Keep the round short.** Ten cards or fewer is easy to answer in one sitting; the build warns past twenty. Order cards by how much the answer changes what you do next.
 - **A fresh look at every film before it says Verified.** You know what the film is meant to show, so you see it there. Before a film on a card says Verified, someone who didn't make it (a subagent or a new session, never you in this one) looks at its frames alone: the card's frame sheet, made by `supersteward.py sheets supersteward` after the films' last change, or the film itself (`references/media.md`), and nothing else, not the card's line, your pick or why, your notes or what you meant it to show. They say what moves, in what order, and anything that jumps, flashes, sits off its place or is cut off. Compare that with what the card says; where they differ, fix the film or the words and look again. Say so in `how` ("Filmed on the phone build; frames checked fresh-eye"). With no way to run that look, the film stays unverified ("Filmed on the phone build; frames not checked yet") and you say in chat that it's waiting for one.
 - **Never fake it.** A film is of the real build; a mock-up says it's a mock-up in its label and in its evidence. Don't round numbers into claims ("60 fps") you didn't measure.

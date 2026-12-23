@@ -135,8 +135,10 @@
   // card Claude changes later says what changed. kept: they kept their answer after such a change. conflict: another
   // answer saved elsewhere at the same time, waiting beside this one for the reviewer. cleared: the picks None of these
   // or Decide later cleared (Undo gives them back, after a reload too). rev: the answer's revision (see answers).
+  // versions: the reviewer's own words for a wording they edited (option id -> words): part of the answer while that
+  // wording is picked, kept here while it isn't, so picking it again gives them back.
   const state = dict();
-  const blank = () => ({ picks: [], verdict: '', notes: dict(), note: '', useNote: false, useNoteFor: null, seen: null, kept: false, conflict: null, cleared: null, legacySent: null, resolves: null, rev: 0, updatedAt: 0, writes: dict() });
+  const blank = () => ({ picks: [], verdict: '', notes: dict(), note: '', useNote: false, useNoteFor: null, seen: null, kept: false, conflict: null, cleared: null, legacySent: null, resolves: null, rev: 0, updatedAt: 0, writes: dict(), versions: dict() });
   const get = key => (has(state, key) ? state[key] : (state[key] = blank()));
   const omit = (o, k) => { const c = toDict(o); delete c[k]; return c; };
   // What the db holds for each card as this visit last read or wrote it, and when (a tick of `clock`): the version both
@@ -773,14 +775,14 @@
     + toBy(c, o) + (canEdit(c.key) ? '' : ' disabled') + '>' + pickInner(c, on) + '</button>';
   // The Tab stop moves to the radio given (the arrow keys), else to the chosen one, else stays where it was.
   const rove = (group, to) => {
-    const rs = $$('[role="radio"]', group); if (!rs.length) return;
+    const rs = $$('[role="radio"]', group).filter(b => !b.closest('.tile[data-edit]')); if (!rs.length) return;      // Pick waits while its words are a field
     const t = to || rs.find(b => b.getAttribute('aria-checked') === 'true') || rs.find(b => b.tabIndex === 0) || rs[0];
     rs.forEach(b => { b.tabIndex = b === t ? 0 : -1; });
   };
   document.addEventListener('keydown', ev => {
     if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
     const b = ev.target.closest?.('[role="radio"]'), g = b && b.closest('[role="radiogroup"]'); if (!g) return;
-    const rs = $$('[role="radio"]', g).filter(x => !x.disabled), i = rs.indexOf(b), k = ev.key;
+    const rs = $$('[role="radio"]', g).filter(x => !x.disabled && !x.closest('.tile[data-edit]')), i = rs.indexOf(b), k = ev.key;
     const j = k === 'ArrowRight' || k === 'ArrowDown' ? i + 1 : k === 'ArrowLeft' || k === 'ArrowUp' ? i - 1 : k === 'Home' ? 0 : k === 'End' ? rs.length - 1 : null;
     if (j === null || i < 0) return;
     ev.preventDefault();
@@ -818,7 +820,7 @@
     // picture (often a side-by-side comparison) gets the whole row; a landscape one, two columns.
     const wide = o.type === 'text' ? '' : c.options.length === 1 ? ' solo' : o.w / o.h > 1.25 ? ' wide' : '';
     const body = o.type === 'text'
-      ? '<div class="txt">' + esc(o.text) + '<span class="tick">' + ICON.tick + '</span></div>'
+      ? '<div class="txt"><span class="wd">' + wordsHtml(c, s, o) + '</span><span class="tick">' + ICON.tick + '</span></div>'
       : mediaBtn('open', ' aria-haspopup="dialog" style="--ar:' + o.w + '/' + o.h + '"', 'Open ' + (o.label || 'this') + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(o.dur) + ')' : ''), o.label, o.type === 'video')
         + (o.type === 'video'
           ? '<video muted loop playsinline preload="metadata" poster="' + esc(o.poster) + '" src="' + esc(o.src) + '"></video><span class="dur">' + ICON.play + fmtDur(o.dur) + '</span>'
@@ -829,10 +831,55 @@
       // One line under it: its letter when the pictures are what's picked, and its label (Claude's pick is said once,
       // in Claude's box above the options).
       // Always there, so the tiles of a row keep their rows: picture, caption, actions.
-      + '<figcaption class="cap">' + (picksOnTiles(c) ? kbd(c.options.indexOf(o)) : '') + (o.label || o.means ? '<span class="label">' + esc(o.label) + toHtml(c, o) + '</span>' : '') + '</figcaption>'
-      + '<div class="tile-foot"><div class="row">' + (picksOnTiles(c) ? pickBtn(c, o, on) : '') + noteBtn(c, o, !!note) + '</div>'
+      + '<figcaption class="cap">' + (picksOnTiles(c) ? kbd(c.options.indexOf(o)) : '') + (o.label || o.means ? '<span class="label">' + esc(o.label) + toHtml(c, o) + '</span>' : '') + (editable(c, o) ? '<span class="yours" id="' + yoursId(c, o) + '"' + (versionOn(c, s, o) ? '' : ' hidden') + '>Your version</span>' : '') + '</figcaption>'
+      + '<div class="tile-foot"><div class="row">' + (picksOnTiles(c) ? pickBtn(c, o, on) : '') + noteBtn(c, o, !!note) + (editable(c, o) ? editBtn(c, o) : '') + '</div>' + (editable(c, o) ? editFoot(c, s, o) : '')
       + '<div class="tile-note"' + (note ? '' : ' hidden') + '>' + noteBlock(c, o, note) + '</div></div>'
       + '</figure>';
+  };
+  // Edit, on a wording's tile, and what stands under it: Done in place of Pick while the words are a field (startEdit), Back
+  // to the original while they are the reviewer's, and one plain line when a version can't be one.
+  const yoursId = (c, o) => 'yv-' + esc(c.key) + '.' + esc(o.id);
+  const editBtn = (c, o) => '<button type="button" class="btn ghost icon" data-act="edit" aria-label="' + esc('Edit ' + optName(c, o)) + '" title="' + esc('Edit ' + optName(c, o)) + '"' + (canEdit(c.key) ? '' : ' disabled') + '>' + ic('pen') + '</button>';
+  const editFoot = (c, s, o) => '<div class="row ed-row" hidden><button type="button" class="btn small" data-act="edit-done">' + ic('check') + '<span>Done</span></button></div>'
+    + '<button type="button" class="btn ghost small ed-back" data-act="edit-back"' + (versionOn(c, s, o) ? '' : ' hidden') + (canEdit(c.key) ? '' : ' disabled') + '>' + ic('undo') + '<span>Back to the original</span></button>'
+    + '<p class="ed-msg" id="em-' + esc(c.key) + '.' + esc(o.id) + '"></p>';
+  // The words that differ between wordings of one line are tinted, so the eye goes to the choice: of two, each shows what
+  // the other lacks; of more, each is compared with the first, and the first shows what no other has; a version of the
+  // reviewer's is compared with the wording it came from. Capitals and punctuation count. Only between versions of each
+  // other (at least 40% of the words shared, in order): anywhere else nearly every word would be marked. Worked out once a
+  // card (wordDiff). The tint is drawn behind the words and never in anything read out, copied or sent.
+  const ALIKE = 0.4, marksOf = new WeakMap();
+  const changedWords = (from, to) => {
+    const segs = wordDiff(from, to); if (!segs) return null;
+    const a = [], b = []; let same = 0;
+    for (const x of segs) { if (x.same) x.same.forEach(() => { a.push(false); b.push(false); same++; }); else { x.del.forEach(() => a.push(true)); x.ins.forEach(() => b.push(true)); } }
+    return same && same >= ALIKE * Math.max(a.length, b.length) ? [a, b] : null;
+  };
+  const cardMarks = c => {
+    let m = marksOf.get(c); if (m) return m;
+    marksOf.set(c, m = new Map());
+    const [first, ...rest] = c.options.filter(o => o.type === 'text');
+    for (const o of rest) {
+      const d = changedWords(first.text, o.text); if (!d) continue;
+      m.set(o.id, d[1]); m.set(first.id, m.has(first.id) ? m.get(first.id).map((x, i) => x && d[0][i]) : d[0]);
+    }
+    return m;
+  };
+  // Neighbouring words that changed share one mark, on the same line of the wording.
+  const markWords = (text, on) => {
+    if (!on) return esc(text);
+    let h = '', open = false, i = 0, end = 0;
+    for (const m of text.matchAll(/(\s*)(\S+)/g)) {
+      const mark = on[i++];
+      if (open && (!mark || m[1].includes('\n'))) { h += '</span>'; open = false; }
+      h += esc(m[1]) + (mark && !open ? '<span class="df">' : '') + esc(m[2]);
+      open = mark; end = m.index + m[0].length;
+    }
+    return h + (open ? '</span>' : '') + esc(text.slice(end));
+  };
+  const wordsHtml = (c, s, o) => {
+    const mine = versionOn(c, s, o); if (!mine) return markWords(o.text, cardMarks(c).get(o.id));
+    const d = changedWords(o.text, mine); return markWords(mine, d && d[1]);
   };
   // After the options: None of these and Decide later, two more rows of the same kind, each glyph in a key tile where a
   // letter goes. They say only their names; what each does is said on hover and to a screen reader (the owner, 17 Dec:
@@ -857,6 +904,14 @@
   const optsOf = c => (c.choices.length ? c.choices : c.options);
   const validPicks = (c, s) => s.picks.filter(id => optsOf(c).some(x => x.id === id));
   const liveNotes = (c, s) => Object.fromEntries(c.options.filter(o => noteText(own(s.notes, o.id))).map(o => [o.id, own(s.notes, o.id)]));
+  // A wording that can be picked can be edited in place (startEdit): their words for it, or '' when they are the original's,
+  // which is no version at all. A version of a wording that is gone, or that Claude has since taken up, no longer counts.
+  // Their words are kept as the page and supersteward.py both hold them: no space around them, no control characters.
+  const WORDS_MAX = 2000;
+  const wording = t => String(t || '').replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, ' ').trim();
+  const editable = (c, o) => o.type === 'text' && picksOnTiles(c);
+  const versionOn = (c, s, o) => { const t = editable(c, o) ? own(s.versions || {}, o.id) || '' : ''; return t && t !== wording(o.text) ? t : ''; };
+  const liveVersions = (c, s) => toDict(Object.fromEntries(c.options.map(o => [o.id, versionOn(c, s, o)]).filter(([, t]) => t)));
   const anyNote = (c, s) => !!noteText(s.note) || Object.keys(liveNotes(c, s)).length > 0;
   // What a card's answer is: 'answer'; 'later' (Decide later); 'note' (notes on a card that asks for a pick, with no
   // pick: a note alone never answers it, R1); or '' (nothing yet). A card with nothing to pick is answered by its notes.
@@ -992,7 +1047,7 @@
       // Asked before under the same id: what the reviewer said each time, oldest first, their words exactly as typed.
       // It informs; nothing in it is picked or sent (supersteward.py card_history).
       + ((c.earlier || []).length ? '<ul class="earlier" aria-label="Asked before">' + c.earlier.map(e => '<li class="from">' + ic('clock') + '<span><b>' + esc(e.round) + '</b>: ' + esc(e.outcome)
-        + (e.note ? ', <span class="said">“' + esc(e.note) + '”</span>' : '') + '</span></li>').join('') + '</ul>' : '')
+        + (Array.isArray(e.versions) ? e.versions.map(t => ', <span class="said">“' + esc(t) + '”</span>').join('') : '') + (e.note ? ', <span class="said">“' + esc(e.note) + '”</span>' : '') + '</span></li>').join('') + '</ul>' : '')
       + (c.line ? '<div class="line md">' + linePoints(c.line) + '</div>' : '') + (c.live ? '<p class="live-note">' + mdLine(c.live) + '</p>' : '')
       // What changed since the reviewer answered (Claude's change), or on another device just before Send; filled in place.
       + '<div class="changed" role="note" hidden></div><div class="elsewhere" role="note" hidden></div><div class="conflict" role="note" hidden></div>'
@@ -1184,19 +1239,26 @@
   // test it against the vectors supersteward.py's tests hold. What an answer says, as canonical JSON (keys in UTF-16
   // order, strings exactly as JSON.stringify writes them, no separator inside free text): the picks, None of these or
   // Decide later, the note and the notes on options (a film's moment alone is no note: ASCII digits only, as in
-  // supersteward.py), whether the note is the answer (for the words it was given for), and the card it answered (its
-  // signature). Kept after a change, the revision, a conflict and the like are not part of it.
+  // supersteward.py), whether the note is the answer (for the words it was given for), their own version of a wording
+  // they picked, and the card it answered (its signature). Kept after a change, the revision, a conflict and the like are not part of it.
   const STAMPS = /At [0-9]+(?:\.[0-9]+)? s of [0-9]+(?:\.[0-9]+)? s:/g;
   const noteText = t => (typeof t === 'string' && t.replace(STAMPS, '').trim() ? t.trim() : '');
   const textHash = t => { let a = 5381, b = 2166136261; for (const ch of String(t)) { const cp = ch.codePointAt(0); a = (Math.imul(a, 33) + cp) >>> 0; b = Math.imul(b ^ cp, 16777619) >>> 0; } return a.toString(36) + '-' + b.toString(36); };
   const noteOk = s => s.useNote === true && !!noteText(s.note) && (s.useNoteFor == null || s.useNoteFor === textHash(noteText(s.note)));
+  // The reviewer's own versions of the wordings they picked: the only ones that are part of the answer.
+  const versionsOf = s => {
+    const vs = s.versions && typeof s.versions === 'object' ? s.versions : {}, out = Object.create(null);
+    for (const k of Object.keys(vs)) if (Array.isArray(s.picks) && s.picks.includes(k) && typeof vs[k] === 'string' && vs[k].trim()) out[k] = vs[k].trim();
+    return out;
+  };
+  const withVersions = s => { const versions = versionsOf(s); return Object.keys(versions).length ? { versions } : {}; };     // none: no field, so an answer without one is as it always was
   const canon = v => (Array.isArray(v) ? '[' + v.map(canon).join(',') + ']'
     : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}' : JSON.stringify(v));
   const hashed = (s, sig) => {
     const ns = s.notes && typeof s.notes === 'object' ? s.notes : {}, notes = Object.create(null);
     for (const k of Object.keys(ns)) { const t = noteText(ns[k]); if (t) notes[k] = t; }
     return { picks: [...new Set((Array.isArray(s.picks) ? s.picks : []).filter(x => typeof x === 'string'))].sort(), verdict: s.verdict === 'none' || s.verdict === 'later' ? s.verdict : '',
-      note: noteText(s.note), notes, useNote: noteOk(s), sig };
+      note: noteText(s.note), notes, useNote: noteOk(s), ...withVersions(s), sig };
   };
   const answerHash = s => textHash(canon(hashed(s, s.seen && typeof s.seen === 'object' && typeof s.seen.sig === 'string' ? s.seen.sig : '')));
   // An answer from before 0.6, which never said what card it answered, compares without it.
@@ -1205,15 +1267,17 @@
   const stable = v => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(q => [q, x[q]])) : x));
   // A record as the db may give it back: a field that holds nothing (null) and one left out are the same.
   const asKept = d => stable(JSON.parse(JSON.stringify(d ?? null), (k, v) => (v === null && k !== '' ? undefined : v)));
-  const bodySig = s => stable([answerHash(s), !!s.kept, s.conflict || null, s.cleared || null, s.useNoteFor ?? null, s.seen || null, s.legacySent || null, s.resolves || null]);
+  const bodySig = s => stable([answerHash(s), !!s.kept, s.conflict || null, s.cleared || null, s.useNoteFor ?? null, s.seen || null, s.legacySent || null, s.resolves || null, Object.keys(s.versions || {}).length ? s.versions : null]);
   const sameSetS = (a, b) => a.length === b.length && a.every(x => b.includes(x));
   // An answer (the picks, None of these or Decide later, the note as the answer) goes with the card it was given for, as
   // one thing: its picks mean what that card said. Two are the same answer only when their words were the same too.
   const sigOf = s => (s && s.seen && s.seen.sig) || '';
   const wordsOf = (sn, id) => own(sn.ch || {}, id) ?? own(sn.o || {}, id) ?? null;
   const sameWords = (a, b, id) => sigOf(a) === sigOf(b) || !a.seen || !b.seen || stable(wordsOf(a.seen, id)) === stable(wordsOf(b.seen, id));
-  const sameAnswer = (a, b) => sameSetS(a.picks, b.picks) && (a.verdict || '') === (b.verdict || '') && !!a.useNote === !!b.useNote && a.picks.every(id => sameWords(a, b, id));
-  const groupOf = s => ({ picks: [...s.picks], verdict: s.verdict || '', useNote: !!s.useNote, useNoteFor: s.useNoteFor ?? null, seen: s.seen || null, kept: !!s.kept });
+  const sameAnswer = (a, b) => sameSetS(a.picks, b.picks) && (a.verdict || '') === (b.verdict || '') && !!a.useNote === !!b.useNote && stable(versionsOf(a)) === stable(versionsOf(b)) && a.picks.every(id => sameWords(a, b, id));
+  const groupOf = s => ({ picks: [...s.picks], verdict: s.verdict || '', useNote: !!s.useNote, useNoteFor: s.useNoteFor ?? null, seen: s.seen || null, kept: !!s.kept, ...withVersions(s) });
+  // One side's answer taken whole: its versions of what it picks are the ones that hold; those kept on other wordings stay.
+  const takeVersions = (s, g) => { const v = toDict(s.versions); for (const id of g.picks) delete v[id]; return toDict({ ...v, ...versionsOf(g) }); };
   const noteSet = s => { const d = dict(); for (const [o, t] of Object.entries(s.notes || {})) if (noteText(t)) d[o] = noteText(t); return stable([noteText(s.note), d]); };
   // Whether a side said something since `was`: another answer, the same one given for another card, or other notes.
   const saidSince = (s, was) => !sameAnswer(s, was) || noteSet(s) !== noteSet(was) || !!s.kept !== !!was.kept || ((s.picks.length || s.verdict || s.useNote) && sigOf(s) !== sigOf(was));
@@ -1230,7 +1294,7 @@
   // chooses. Never by whose clock is later. Two sides that answered different versions of the card never join: unless
   // they say the very same, each keeps the card it was given for, and the reviewer chooses (R1).
   const merge3 = (key, was, mine, theirs) => {
-    const c = itemsById.get(key), out = { ...mine, picks: [...mine.picks], notes: toDict(mine.notes) };
+    const c = itemsById.get(key), out = { ...mine, picks: [...mine.picks], notes: toDict(mine.notes), versions: toDict(mine.versions) };
     const same = f => stable(mine[f] ?? null) === stable(was[f] ?? null), one = f => (same(f) ? theirs[f] ?? null : mine[f] ?? null);
     const cf = copyCf(one('conflict'));
     if (!same('conflict') && theirs.conflict && stable(theirs.conflict) !== stable(was.conflict || null) && stable(theirs.conflict) !== stable(mine.conflict || null)) {
@@ -1259,13 +1323,15 @@
         }
       }
     } else {
-      let join = false;
-      if (sameAnswer(mine, was) || sameAnswer(mine, theirs)) put_(theirs);
+      // Two versions of one wording never join: they are two answers.
+      const clash = id => { const [v0, v1, v2] = [was, mine, theirs].map(x => own(x.versions || {}, id) || ''); return v1 !== v2 && v1 !== v0 && v2 !== v0; };
+      let join = false, whole = null;
+      if (sameAnswer(mine, was) || sameAnswer(mine, theirs)) { put_(theirs); whole = theirs; }
       else if (!sameAnswer(theirs, was)) {
-        join = !!c && c.mode === 'many' && ![was, mine, theirs].some(x => x.verdict || x.useNote);
+        join = !!c && c.mode === 'many' && ![was, mine, theirs].some(x => x.verdict || x.useNote) && !mine.picks.some(id => theirs.picks.includes(id) && clash(id));
         if (join) out.picks = [...new Set([...mine.picks, ...theirs.picks])].filter(x => (mine.picks.includes(x) && theirs.picks.includes(x)) || !was.picks.includes(x));
-        else parkAnswer(cf, groupOf(theirs));
-      }
+        else { parkAnswer(cf, groupOf(theirs)); whole = mine; }
+      } else whole = mine;
       // Whether the note is the answer goes with the words it was given for: the side that changed those holds (R1).
       if (sameAnswer(mine, theirs)) { const u = stable([mine.useNote, mine.useNoteFor]) === stable([was.useNote, was.useNoteFor]) ? theirs : mine; out.useNote = !!u.useNote; out.useNoteFor = u.useNoteFor ?? null; }
       const pick3 = (n0, n1, n2, park) => {
@@ -1281,6 +1347,12 @@
         if (n.trim()) notes[o] = n;
       }
       out.notes = notes;
+      const vs = dict();
+      for (const o of new Set([...Object.keys(mine.versions || {}), ...Object.keys(theirs.versions || {})])) {
+        const [v0, v1, v2] = [was, mine, theirs].map(x => own(x.versions || {}, o) || ''), v = whole && out.picks.includes(o) ? own(whole.versions || {}, o) || '' : v1 === v0 ? v2 : v1;
+        if (v) vs[o] = v;
+      }
+      out.versions = vs;
       out.seen = (iSaid !== theySaid ? (iSaid ? mine.seen : theirs.seen) : one('seen')) || null;
       out.kept = !!one('kept'); out.cleared = one('cleared'); out.resolves = one('resolves');
     }
@@ -1309,6 +1381,7 @@
     if (s.verdict) body.verdict = s.verdict;
     if (s.useNote) { body.useNote = true; if (typeof s.useNoteFor === 'string') body.useNoteFor = s.useNoteFor; }
     if (s.kept) body.kept = true;
+    if (Object.keys(s.versions || {}).length) body.versions = s.versions;
     for (const f of ['seen', 'conflict', 'cleared', 'legacySent', 'resolves']) if (s[f]) body[f] = s[f];
     return body;
   };
@@ -1323,13 +1396,13 @@
     const str = t => (typeof t === 'string' ? t : '');
     const counts = o => { const d = dict(); for (const [k, n] of Object.entries(obj(o))) if (typeof n === 'number' && isFinite(n) && n > 0) d[k] = n; return d; };
     const cf = obj(v.conflict), conflict = {};
-    const group = g => ({ picks: list(g.picks), verdict: g.verdict === 'none' || g.verdict === 'later' ? g.verdict : '', useNote: g.useNote === true, useNoteFor: typeof g.useNoteFor === 'string' ? g.useNoteFor : null, seen: readSnap(g.seen), kept: g.kept === true });
+    const group = g => ({ picks: list(g.picks), verdict: g.verdict === 'none' || g.verdict === 'later' ? g.verdict : '', useNote: g.useNote === true, useNoteFor: typeof g.useNoteFor === 'string' ? g.useNoteFor : null, seen: readSnap(g.seen), kept: g.kept === true, ...withVersions({ picks: list(g.picks), versions: strs(g.versions) }) });
     if (isObj(cf.picks)) conflict.picks = group(cf.picks);
     if (Array.isArray(cf.also) && cf.also.some(isObj)) conflict.also = cf.also.filter(isObj).map(group);
     if (typeof cf.note === 'string') conflict.note = cf.note;
     if (Object.keys(obj(cf.notes)).length) { conflict.notes = dict(); for (const [k, t] of Object.entries(cf.notes)) if (typeof t === 'string') conflict.notes[k] = t; }
     const cl = obj(v.cleared);
-    const s = { ...blank(), picks: list(v.picks), verdict: v.verdict === 'none' || v.verdict === 'later' ? v.verdict : '', notes: strs(v.notes), note: str(v.note),
+    const s = { ...blank(), picks: list(v.picks), verdict: v.verdict === 'none' || v.verdict === 'later' ? v.verdict : '', notes: strs(v.notes), note: str(v.note), versions: strs(v.versions),
       useNote: v.useNote === true, useNoteFor: typeof v.useNoteFor === 'string' ? v.useNoteFor : null, seen: readSnap(v.seen), kept: v.kept === true, conflict: Object.keys(conflict).length ? conflict : null,
       cleared: Array.isArray(cl.picks) ? { picks: list(cl.picks) } : null, rev: Number.isInteger(v.rev) && v.rev > 0 ? v.rev : 0, updatedAt: num(v.updatedAt) || 0, writes: counts(v.writes),
       resolves: Array.isArray(v.resolves) && v.resolves.length && v.resolves.every(x => typeof x === 'string') ? [...v.resolves] : null };
@@ -1548,7 +1621,7 @@
   // card (a card no longer on the page is passed over, as before), what it was joined from, and the saves it came after.
   // One that isn't is set aside on its own; the others are used.
   const keptBody = (key, b) => keptObj(b) && (b.v === 2 || b.v === 3) && b.round === ROUND.id && typeof b.card === 'string' && (!cardKeys.has(key) || b.card === itemsById.get(key).id)
-    && Array.isArray(b.picks) && b.picks.every(x => typeof x === 'string') && allOf(b.notes, x => typeof x === 'string') && typeof b.note === 'string' && Number.isInteger(b.rev) && b.rev >= 0;
+    && Array.isArray(b.picks) && b.picks.every(x => typeof x === 'string') && allOf(b.notes, x => typeof x === 'string') && (b.versions === undefined || allOf(b.versions, x => typeof x === 'string')) && typeof b.note === 'string' && Number.isInteger(b.rev) && b.rev >= 0;
   const keptOk = (id, x) => keptObj(x) && typeof x.key === 'string' && typeof x.by === 'string' && !!x.by && id === x.key + '|' + x.by && keptBody(x.key, x.state)
     && (x.base === null || x.base === undefined || keptBody(x.key, x.base)) && (x.after === undefined || allOf(x.after, n => Number.isInteger(n) && n > 0));
   let stashHeld = dict();       // bad changes that couldn't be set aside: written back as they were, never used
@@ -1603,7 +1676,7 @@
   const fromHead = key => {
     const h = headOf(itemsById.get(key).id); if (!h || !h.state) return null;
     const st = h.state;
-    return { ...blank(), picks: [...st.picks], verdict: st.verdict || '', note: st.note || '', notes: toDict(st.notes || {}), useNote: st.useNote === true, kept: st.kept === true,
+    return { ...blank(), picks: [...st.picks], verdict: st.verdict || '', note: st.note || '', notes: toDict(st.notes || {}), useNote: st.useNote === true, kept: st.kept === true, versions: toDict(st.versions),
       seen: h.loose ? null : h.card ? snapOf(h.card) : null, rev: h.rev || 0 };
   };
   // `docs` read since `tick`: the sends' records first, then each card's saved answer joined with this visit's.
@@ -1722,6 +1795,9 @@
     if (act === 'open' && tileEl) return openViewer(key, tileEl.dataset.opt, b);
     if (act === 'pick' && tileEl) return pick(key, tileEl.dataset.opt);
     if (act === 'choose') return pick(key, b.dataset.choice);
+    if (act === 'edit' && tileEl) return startEdit(tileEl);
+    if (act === 'edit-done' && tileEl) return doneEdit(tileEl);
+    if (act === 'edit-back' && tileEl) return backToOriginal(tileEl);
     if (act === 'note-toggle' && tileEl) {
       const box = $('.tile-note', tileEl), open = box.hidden;
       box.hidden = !open; b.setAttribute('aria-expanded', open);
@@ -1738,6 +1814,7 @@
       const on = s.picks.includes(t.dataset.opt); t.toggleAttribute('data-picked', on);
       const pb = $('[data-act="pick"]', t), o = c.options.find(x => x.id === t.dataset.opt);
       if (pb && o) { pb.disabled = !canEdit(key); pb.setAttribute('aria-checked', on); setGlyph($('.g', pb), pickMark(c, on)); pb.lastElementChild.textContent = on ? 'Picked' : 'Pick'; }
+      if (o && editable(c, o)) syncWords(t, c, s, o);
     });
     $$('[role="radiogroup"]', el).forEach(g => rove(g));
     const pk = $('.dec-pos > .picked', el); if (pk) pk.textContent = picksWord(c, s);
@@ -1789,6 +1866,8 @@
     // What changed is a list, one change to a line (D2).
     else if (list) box.innerHTML = '<p>' + gl('changed') + '<span><b>Changed since you answered.</b>' + (fits ? '' : ' Your answer no longer fits it: answer again.') + '</span></p>'
       + '<ul>' + list.map(t => '<li>' + esc(t) + '</li>').join('') + '</ul>'
+      // Their version of a wording that is gone has no tile to stand on: it shows here until they answer again.
+      + Object.keys(s.versions).filter(id => !c.options.some(o => o.id === id)).map(id => '<p class="was-yours">Your version of “' + esc(((s.seen && s.seen.o && own(s.seen.o, id)) || [])[0] || id) + '”: “' + esc(s.versions[id]) + '”</p>').join('')
       + (canEdit(key) && fits ? '<button type="button" class="btn small" data-act="keep">' + ic('check') + '<span>Keep my answer</span></button>' : '');
     // Two different answers for the same card (saved here and elsewhere, or sent from two tabs): each shown in full, each
     // button saying what it keeps, and the card waits for the reviewer's choice (A5, C5).
@@ -1799,7 +1878,7 @@
     const full = t => (noteText(t) ? q(t) : 'no note');
     // Each answer in the words of the card it was given for, and said so where that isn't this one (R1).
     const older = sn => sn && sn.sig && sn.sig !== (c.sig || '') ? ', before the card changed:' : ':';
-    const ans = (st, note) => answerLineOf(asSeen(c, st.seen), { picks: st.picks, verdict: st.verdict, note: st.useNote ? note : '', notes: {}, useNote: !!st.useNote });
+    const ans = (st, note) => answerLineOf(asSeen(c, st.seen), { picks: st.picks, verdict: st.verdict, note: st.useNote ? note : '', notes: {}, useNote: !!st.useNote, ...withVersions(st) }, true);
     const row = (f, texts, btns, label) => '<div class="cfx" role="group" aria-label="' + esc(label) + '">' + texts.map(([w, t]) => '<p><b>' + esc(w) + '</b> <span>' + esc(t) + '</span></p>').join('')
       + '<div class="row">' + btns.map(([side, name, ghost, sub]) => '<button type="button" class="btn small' + (ghost ? ' ghost' : '') + '" data-act="conflict" data-field="' + esc(f) + '" data-side="' + side + '"' + (sub ? ' data-sub="' + esc(sub) + '"' : '') + '>' + esc(name) + '</button>').join('') + '</div></div>';
     if (hs) {
@@ -1834,14 +1913,14 @@
     if (field === 'head') {
       // Two answers that went: the one chosen is the answer, and it names every answer it chose between (`resolves`).
       const hs = headsOf(c.id), h = side === 'other' ? hs.find(y => y.sub === sub) : null; if (!hs.length) return;
-      if (h && h.state) { s.picks = [...h.state.picks]; s.verdict = h.state.verdict || ''; s.note = h.state.note || ''; s.notes = toDict(h.state.notes || {}); s.useNote = !!h.state.useNote; s.useNoteFor = null; s.cleared = null; s.kept = !!h.state.kept; if (h.card) s.seen = snapOf(h.card); }
+      if (h && h.state) { s.picks = [...h.state.picks]; s.verdict = h.state.verdict || ''; s.note = h.state.note || ''; s.notes = toDict(h.state.notes || {}); s.versions = takeVersions(s, h.state); s.useNote = !!h.state.useNote; s.useNoteFor = null; s.cleared = null; s.kept = !!h.state.kept; if (h.card) s.seen = snapOf(h.card); }
       s.resolves = hs.map(y => y.sub).sort();
       touch(key, false); showCard(key); save(key); focusTitle(key);
       return say(s.conflict ? 'Chosen. ' + conflictsLeft(s) + ' more to choose.' : 'Chosen.');
     }
     if (!x) return;
     const cf = copyCf(x);
-    if (field === 'picks' && cf.picks) { if (side === 'other') { const g = [cf.picks, ...(cf.also || [])][+sub || 0]; if (!g) return; Object.assign(s, { picks: [...g.picks], verdict: g.verdict || '', useNote: !!g.useNote, useNoteFor: g.useNoteFor ?? null, kept: !!g.kept, cleared: null }); if (g.seen) s.seen = g.seen; } delete cf.picks; delete cf.also; }
+    if (field === 'picks' && cf.picks) { if (side === 'other') { const g = [cf.picks, ...(cf.also || [])][+sub || 0]; if (!g) return; s.versions = takeVersions(s, g); Object.assign(s, { picks: [...g.picks], verdict: g.verdict || '', useNote: !!g.useNote, useNoteFor: g.useNoteFor ?? null, kept: !!g.kept, cleared: null }); if (g.seen) s.seen = g.seen; } delete cf.picks; delete cf.also; }
     else if (field === 'note' && typeof cf.note === 'string') { if (side === 'other') { s.note = cf.note; if (!noteText(s.note)) s.useNote = false; } else if (side === 'both') s.note = both(s.note, cf.note); delete cf.note; }
     else if (field.startsWith('opt:') && cf.notes && has(cf.notes, field.slice(4))) { const o = field.slice(4), v = side === 'other' ? cf.notes[o] : side === 'both' ? both(own(s.notes, o) || '', cf.notes[o]) : null; if (v !== null) s.notes = v.trim() ? { ...s.notes, [o]: v } : omit(s.notes, o); delete cf.notes[o]; if (!Object.keys(cf.notes).length) delete cf.notes; }
     s.notes = toDict(s.notes);
@@ -1860,7 +1939,7 @@
   const fitsNow = (c, s) => (c.mode !== 'one' || validPicks(c, s).length <= 1) && (pickable(c) || (!s.picks.length && !s.verdict));
   const keepAnswer = key => {
     const s = get(key), c = itemsById.get(key); if (!c || !canEdit(key) || !kindOf(c, s) || !fitsNow(c, s)) return;
-    s.picks = validPicks(c, s); s.notes = toDict(liveNotes(c, s)); s.seen = snapOf(c); s.kept = true;
+    s.picks = validPicks(c, s); s.notes = toDict(liveNotes(c, s)); s.versions = liveVersions(c, s); s.seen = snapOf(c); s.kept = true;
     showAnswer(key); save(key); focusTitle(key); say('Kept your answer for the card as it is now.');
   };
   // The reviewer deciding: what they answered is the card as it is now. A note (or a film's moment) that doesn't decide
@@ -1871,7 +1950,7 @@
     // a card that asks only for a note holds no pick, None of these or Decide later.
     if (c && decides) {
       s.seen = snapOf(c); s.kept = false;
-      s.picks = c.mode === 'one' ? validPicks(c, s).slice(0, 1) : validPicks(c, s); s.notes = toDict(liveNotes(c, s));
+      s.picks = c.mode === 'one' ? validPicks(c, s).slice(0, 1) : validPicks(c, s); s.notes = toDict(liveNotes(c, s)); s.versions = liveVersions(c, s);
       if (!pickable(c)) { s.picks = []; s.verdict = ''; s.useNote = false; s.useNoteFor = null; s.cleared = null; }
     }
     $$('.elsewhere', document.getElementById('item-' + key) || document.body).forEach(x => { x.hidden = true; });
@@ -1917,10 +1996,11 @@
   // card whose answer was sent, or is in a send still going (it may be in Comments), or that holds two answers to
   // choose between, is left as it is. Undo gives back each cleared answer the reviewer hasn't answered again since.
   const hasWords = t => !!noteText(t);
+  const holdsAny = s => s.picks.length > 0 || !!s.verdict || hasWords(s.note) || Object.values(s.notes).some(hasWords) || Object.keys(s.versions).length > 0;
   const clearKeys = () => {
     const rec = recovering(), going = new Set(rec ? rec.left.map(([cid]) => cid) : []);
     return DATA.cards.filter(c => { const s = get(c.key); return canEdit(c.key) && !going.has(c.id) && !headsOf(c.id).length && !s.conflict && !headsSplit(c.key)
-      && (s.picks.length > 0 || !!s.verdict || hasWords(s.note) || Object.values(s.notes).some(hasWords)); }).map(c => c.key);
+      && holdsAny(s); }).map(c => c.key);
   };
   const clearQ = n => 'Clear your answers on ' + plural(n, 'card') + '?';      // what it never touches is said once, under the button, and read with this
   // The cards the confirm named: Clear them clears those and no others, whatever arrives while it is open.
@@ -1959,9 +2039,9 @@
     if (!keys.length) { syncClear(); return toast('Nothing was cleared: those answers were sent or changed meanwhile.'); }
     // Undo gives each answer back as it was, with the card it was given against (seen) and whether it was kept: an
     // answer held because Claude changed its card stays held, never a fresh answer to today's card.
-    const was = new Map(keys.map(k => { const s = get(k); return [k, JSON.parse(JSON.stringify({ picks: s.picks, verdict: s.verdict || '', note: s.note || '', notes: s.notes, useNote: !!s.useNote, useNoteFor: s.useNoteFor || null, cleared: s.cleared || null, seen: s.seen || null, kept: !!s.kept }))]; }));
+    const was = new Map(keys.map(k => { const s = get(k); return [k, JSON.parse(JSON.stringify({ picks: s.picks, verdict: s.verdict || '', note: s.note || '', notes: s.notes, versions: s.versions, useNote: !!s.useNote, useNoteFor: s.useNoteFor || null, cleared: s.cleared || null, seen: s.seen || null, kept: !!s.kept }))]; }));
     for (const k of keys) {
-      const s = get(k); s.picks = []; s.verdict = ''; s.note = ''; s.notes = dict(); s.useNote = false; s.useNoteFor = null; s.cleared = null;
+      const s = get(k); s.picks = []; s.verdict = ''; s.note = ''; s.notes = dict(); s.versions = dict(); s.useNote = false; s.useNoteFor = null; s.cleared = null;
       touch(k); showCard(k); save(k);
     }
     toast('Cleared ' + plural(keys.length, 'answer') + '.' + (keys.length < named.length ? ' ' + (named.length - keys.length === 1 ? 'One was sent or changed meanwhile and stays as it is.' : named.length - keys.length + ' were sent or changed meanwhile and stay as they are.') : ''), () => undoClear(was));
@@ -1970,8 +2050,8 @@
     let n = 0;
     for (const [k, v] of was) {
       const s = get(k);
-      if (!canEdit(k) || s.picks.length || s.verdict || hasWords(s.note) || Object.values(s.notes).some(hasWords)) continue;     // answered again since: that newer answer stays
-      s.picks = [...v.picks]; s.verdict = v.verdict; s.note = v.note; s.notes = toDict(v.notes); s.useNote = v.useNote; s.useNoteFor = v.useNoteFor; s.cleared = v.cleared; s.seen = v.seen; s.kept = v.kept;
+      if (!canEdit(k) || holdsAny(s)) continue;     // answered again since: that newer answer stays
+      s.picks = [...v.picks]; s.verdict = v.verdict; s.note = v.note; s.notes = toDict(v.notes); s.versions = toDict(v.versions); s.useNote = v.useNote; s.useNoteFor = v.useNoteFor; s.cleared = v.cleared; s.seen = v.seen; s.kept = v.kept;
       touch(k, false); showCard(k); save(k); n++;
     }
     say(n ? (n === 1 ? 'One answer is back.' : n + ' answers are back.') : 'Nothing to give back: you answered those cards again.');
@@ -2000,6 +2080,103 @@
     showAnswer(key); save(key);
   });
 
+  // ---------- a wording edited in place ----------
+  // Edit turns a wording into a field over its own words, which stay under it unseen, so it is as large as they are and
+  // grows as they do. What is typed is the answer at once, as a note is (picked, and saved as they go): Done only closes
+  // the field. An empty version, or one too long, is none, and neither is one the same as the original: what stood
+  // before the change stands again, so nothing is left picked that they didn't write.
+  // had: the answer before the first change here; made: the answer that change left. Only while it still stands so does had come back.
+  const editors = new Map();
+  const wordsOn = t => { const c = itemsById.get(t.dataset.item), o = c && c.options.find(x => x.id === t.dataset.opt); return { key: c.key, c, o, s: get(c.key) }; };
+  const answerNow = (s, id) => JSON.parse(JSON.stringify({ picks: s.picks, verdict: s.verdict || '', useNote: !!s.useNote, useNoteFor: s.useNoteFor || null, seen: s.seen || null, kept: !!s.kept, cleared: s.cleared || null, words: own(s.versions, id) || '' }));
+  const standing = (s, id) => stable([s.picks, s.verdict || '', !!s.useNote, own(s.versions, id) || '']);
+  const setWords = (s, id, words) => { s.versions = words ? toDict({ ...s.versions, [id]: words }) : omit(s.versions, id); };
+  const giveBack = (key, id, { words, ...had }) => { const s = get(key); Object.assign(s, JSON.parse(JSON.stringify(had))); setWords(s, id, words); touch(key, false); };
+  // The words under the field keep its size: an end of line, or nothing at all, still takes its line.
+  const mirror = (t, v) => { $('.wd', t).textContent = v + (!v || v.endsWith('\n') ? '\u200b' : ''); };
+  const refusal = v => { const n = [...v].length; return !v ? 'It can’t be empty.' : n > WORDS_MAX ? 'That is ' + n.toLocaleString('en-US') + ' characters, and ' + WORDS_MAX.toLocaleString('en-US') + ' is the most.' : ''; };
+  const showRefusal = (t, why) => {
+    const { c, s, o } = wordsOn(t), ta = $('.txt textarea', t), stays = versionOn(c, s, o) ? 'your last version' : 'the original';
+    const msg = why ? why + (wording(ta && ta.value) ? ' Until it is shorter, ' : ' Until you write something, ') + stays + ' stays.' : '';
+    $('.ed-msg', t).textContent = msg; if (ta) { if (msg) ta.setAttribute('aria-invalid', 'true'); else ta.removeAttribute('aria-invalid'); }
+    return msg;
+  };
+  // A wording's tile as its answer stands. An open field follows the answer only when it changed elsewhere.
+  const syncWords = (t, c, s, o) => {
+    const mine = versionOn(c, s, o), ed = editors.get(t), can = canEdit(c.key), pb = $('[data-act="pick"]', t), back = $('[data-act="edit-back"]', t), ta = $('.txt textarea', t);
+    $('.yours', t).hidden = !mine; $('[data-act="edit"]', t).disabled = !can;
+    if (ed) {
+      const want = mine || wording(o.text);
+      if (want !== ed.want) { ed.want = want; ed.had = null; ta.value = want; mirror(t, want); showRefusal(t, ''); }
+      ta.readOnly = !can;
+    } else { const w = $('.wd', t), html = wordsHtml(c, s, o); if (w.innerHTML !== html) w.innerHTML = html; }
+    back.hidden = !mine && !ed; back.disabled = !can || (!mine && wording(ta && ta.value) === wording(o.text));
+    const by = [o.means ? toId(c, o) : '', mine ? yoursId(c, o) : ''].filter(Boolean).join(' ');       // Pick is heard with whose words it picks
+    if (by) pb.setAttribute('aria-describedby', by); else pb.removeAttribute('aria-describedby');
+  };
+  const startEdit = t => {
+    const { key, c, s, o } = wordsOn(t); if (editors.has(t) || !canEdit(key) || !editable(c, o)) return;
+    const v = versionOn(c, s, o) || wording(o.text), ta = document.createElement('textarea');
+    ta.value = v; ta.setAttribute('aria-label', 'Your version of ' + optName(c, o) + ', in “' + c.title + '”'); ta.setAttribute('aria-describedby', 'em-' + key + '.' + o.id);
+    editors.set(t, { want: v, had: null, made: '', told: false });
+    t.setAttribute('data-edit', ''); mirror(t, v); $('.txt', t).append(ta);
+    $('.tile-foot > .row', t).hidden = true; const row = $('.ed-row', t); row.hidden = false; row.append($('.ed-back', t));
+    showAnswer(key);
+    ta.focus({ preventScroll: true }); ta.setSelectionRange(v.length, v.length);
+  };
+  const closeEdit = t => {
+    const { key } = wordsOn(t), row = $('.ed-row', t);
+    editors.delete(t); t.removeAttribute('data-edit'); showRefusal(t, ''); $('.txt textarea', t).remove();
+    row.after($('.ed-back', t)); row.hidden = true; $('.tile-foot > .row', t).hidden = false;
+    showAnswer(key);
+  };
+  document.addEventListener('input', ev => {
+    const t = ev.target.closest('.tile[data-edit]'); if (!t || !ev.target.closest('.txt')) return;
+    const { key, c, s, o } = wordsOn(t), ed = editors.get(t), v = wording(ev.target.value), why = refusal(v), orig = wording(o.text), was = standing(s, o.id);
+    mirror(t, ev.target.value); if (!canEdit(key)) return;
+    if (!why && v !== orig) {
+      ed.had ||= answerNow(s, o.id);
+      setWords(s, o.id, v);
+      if (!s.picks.includes(o.id)) s.picks = c.mode === 'one' ? [o.id] : [...validPicks(c, s), o.id];
+      s.verdict = ''; s.useNote = false; s.useNoteFor = null; s.cleared = null;
+      touch(key); ed.made = standing(s, o.id);
+      if (!ed.told) { ed.told = true; say('Your version of “' + optName(c, o) + '” is picked.'); }
+    } else if (ed.had && standing(s, o.id) === ed.made && (why || !ed.had.words)) { giveBack(key, o.id, ed.had); ed.had = null; }
+    else if (!why && own(s.versions, o.id)) { setWords(s, o.id, ''); touch(key, s.picks.includes(o.id)); ed.had = null; }
+    ed.want = versionOn(c, s, o) || orig;
+    showAnswer(key); if (standing(s, o.id) !== was) save(key);
+    showRefusal(t, v ? why : '');       // emptied to write it anew: said only at Done
+  });
+  document.addEventListener('keydown', ev => {
+    const t = ev.key === 'Escape' && !ev.isComposing && ev.target.closest?.('.tile[data-edit]'); if (!t || !(ev.target.closest('.txt') || ev.target.closest('.ed-row'))) return;
+    ev.preventDefault(); ev.stopPropagation(); doneEdit(t);
+  });
+  const doneEdit = t => {
+    const { key, c, s, o } = wordsOn(t), ed = editors.get(t), ta = $('.txt textarea', t); if (!ed) return;
+    const why = canEdit(key) ? refusal(wording(ta.value)) : ''; if (why) { say(showRefusal(t, why)); ta.focus(); return; }
+    closeEdit(t);
+    const picked = ed.told && !!versionOn(c, get(key), o) && get(key).picks.includes(o.id);
+    $('[data-act="' + (picked ? 'pick' : 'edit') + '"]', t).focus({ preventScroll: true });
+    if (picked && c.mode === 'one') foldAfterPick(key, o.id);
+  };
+  // Back to the original, with Undo. Where the change was made in this very field and nothing else since, the answer
+  // before it comes back; a version made earlier leaves its wording picked, now in its own words.
+  const backToOriginal = t => {
+    const { key, c, s, o } = wordsOn(t), ed = editors.get(t), ta = $('.txt textarea', t), typed = ta && ta.value, had = answerNow(s, o.id); if (!canEdit(key)) return;
+    if (ed && ed.had && !ed.had.words && standing(s, o.id) === ed.made) giveBack(key, o.id, ed.had);
+    else if (had.words) { setWords(s, o.id, ''); touch(key, s.picks.includes(o.id)); }
+    const left = standing(s, o.id);
+    if (ed) { ed.want = wording(o.text); ed.had = null; ta.value = ed.want; mirror(t, ed.want); showRefusal(t, ''); }
+    showAnswer(key); save(key);
+    if (ed) ta.focus({ preventScroll: true }); else $('[data-act="edit"]', t).focus({ preventScroll: true });
+    toast('Back to the original of “' + optName(c, o) + '”.', () => {
+      if (!canEdit(key) || standing(get(key), o.id) !== left) return say('Not undone: this card was answered again since.');
+      if (ed && editors.get(t) === ed) { ta.value = typed; ta.dispatchEvent(new Event('input', { bubbles: true })); return ta.focus({ preventScroll: true }); }
+      if (!had.words) return;        // what was refused went with its field
+      giveBack(key, o.id, had); showCard(key); save(key); say('Your version is back.');
+    });
+  };
+
   // ---------- answered cards fold to one row ----------
   // A card folds once it has an answer or was left for later; never one that changed since it was answered, or whose
   // latest change hasn't saved.
@@ -2010,7 +2187,7 @@
   // An answer in a few words: what was chosen, then the note, with how many notes there are on options.
   const answerText = (c, s) => {
     const kind = kindOf(c, s), picks = validPicks(c, s);
-    const what = s.verdict === 'none' ? 'None of these' : kind === 'later' ? 'Left for later' : picks.map(id => labelOf(c, id)).join(', ');
+    const what = s.verdict === 'none' ? 'None of these' : kind === 'later' ? 'Left for later' : picks.map(id => { const o = c.options.find(x => x.id === id); return labelOf(c, id) + (o && versionOn(c, s, o) ? ', your version' : ''); }).join(', ');
     const note = noteText(s.note), on = Object.keys(liveNotes(c, s)).length;
     const words = note ? '“' + firstWords(note) + '”' : !what && on ? '“' + firstWords(Object.values(liveNotes(c, s))[0]) + '”' : '';
     const more = on && (note || what) ? plural(on, 'note') + ' on options' : '';
@@ -2078,10 +2255,11 @@
   // What was sent can change while the page is open: a second answer that arrives brings its chooser at once (R16).
   const syncFolds = () => DATA.cards.forEach(c => { syncFold(c.key); if (headsSplit(c.key) || choosers.has($('#item-' + CSS.escape(c.key) + ' .conflict'))) safely(() => syncChanged(c.key)); });
   let activeKey = null, pointerAt = 0;
-  // Being worked in: focus inside it, a note being dictated into, or a note being improved (running or shown).
+  // Being worked in: focus inside it, a note being dictated into, a note being improved (running or shown), or a wording
+  // open to edit.
   const busyIn = el => {
     const a = document.activeElement;
-    return (a && a !== document.body && el.contains(a)) || (busy && !!micTa && el.contains(micTa)) || [...runs.keys()].some(b => el.contains(b)) || $$('.tidy', el).some(p => !p.hidden);
+    return (a && a !== document.body && el.contains(a)) || (busy && !!micTa && el.contains(micTa)) || [...runs.keys()].some(b => el.contains(b)) || $$('.tidy', el).some(p => !p.hidden) || !!$('.tile[data-edit]', el);
   };
   // A card on screen folds and opens with a glide (180 ms), once the saved answers have settled in (as glyphs move): its
   // height and padding go from one state's to the other's, and page.css cuts what doesn't fit yet. Folding, the body is
@@ -2149,7 +2327,7 @@
   };
   // A one-pick card folds to its row a moment after the pick (the owner, round 8: it shouldn't wait for them to move on):
   // long enough to see the tick, at once with Reduce Motion. Only while that pick still stands and the card can fold,
-  // and never while something is being written in it (a note typed, dictated or improved) or it is open in the viewer.
+  // and never while something is being written in it (a note typed, dictated or improved, a wording edited) or it is open in the viewer.
   // Focus on the option picked goes to its folded row, never to nothing; focus the reviewer moved elsewhere stays.
   const foldAfterPick = (key, opt) => {
     clearTimeout(foldSoon[key]);
@@ -2160,7 +2338,7 @@
       // Focus still on the option picked (or on nothing) goes to the row; focus the reviewer moved to another control in
       // the card (None of these, the note, the microphone, Improve) keeps the card open under it.
       const pk = a && a.closest ? a.closest('[data-act="pick"], [data-act="choose"]') : null, onPick = !!pk && el.contains(pk) && (pk.dataset.choice || (pk.closest('.tile') || { dataset: {} }).dataset.opt) === opt;
-      if ((a && a !== document.body && el.contains(a) && !onPick) || (busy && !!micTa && el.contains(micTa)) || [...runs.keys()].some(b => el.contains(b)) || $$('.tidy', el).some(p => !p.hidden)) return;
+      if ((a && a !== document.body && el.contains(a) && !onPick) || (busy && !!micTa && el.contains(micTa)) || [...runs.keys()].some(b => el.contains(b)) || $$('.tidy', el).some(p => !p.hidden) || !!$('.tile[data-edit]', el)) return;
       keepPlace(() => setFold(el, true));
       if (onPick || !a || a === document.body) $('.fold button', el).focus({ preventScroll: true });
     }, reduce.matches ? 0 : 600);
@@ -2479,7 +2657,9 @@
   const readState = st => {
     if (!isObj(st) || !strList(st.picks) || !['', 'none', 'later'].includes(st.verdict ?? '') || typeof (st.note ?? '') !== 'string' || !isObj(st.notes ?? {})) return null;
     const notes = dict(); for (const [k, t] of Object.entries(st.notes || {})) { if (typeof t !== 'string') return null; notes[k] = t; }
-    return { picks: [...st.picks], verdict: st.verdict || '', note: st.note || '', notes, useNote: st.useNote === true, kept: st.kept === true };
+    // A version is of a wording it picks, as the page writes it: anything else makes the record damaged.
+    if (st.versions !== undefined && !(isObj(st.versions) && Object.values(st.versions).every(t => typeof t === 'string') && stable(st.versions) === stable(versionsOf(st)) && Object.keys(st.versions).length)) return null;
+    return { picks: [...st.picks], verdict: st.verdict || '', note: st.note || '', notes, useNote: st.useNote === true, kept: st.kept === true, ...withVersions(st) };
   };
   const pickableCard = k => k.mode !== 'none' && (k.options.length > 0 || k.choices.length > 0);
   // An entry adds up (C7): its answer fits the card it names, its kind is its answer's, its hash is its answer's.
@@ -2487,6 +2667,7 @@
     const ids = (k.choices.length ? k.choices : k.options).map(x => x.id);
     if (!st.picks.every(id => ids.includes(id)) || (k.mode === 'one' && st.picks.length > 1)) return false;
     if (k.mode === 'none' && (st.picks.length || st.verdict)) return false;
+    if (!Object.entries(versionsOf(st)).every(([id, t]) => !k.choices.length && k.options.some(o => o.id === id && o.type === 'text') && [...t].length <= WORDS_MAX && wording(t) === t)) return false;
     return Object.keys(st.notes).every(id => k.options.some(o => o.id === id));
   };
   const kindFits = (kind, st, k) => {
@@ -2536,7 +2717,7 @@
     const t = p.text.replace(/\n\n\((?:Part 2 follows|Parts 2 to [0-9]+ follow) in this thread\.\)\s*$/, ''), i = t.indexOf('\n\n'); return i < 0 ? t : t.slice(i + 2);
   }).join(''));
   const saidIn = (cid, e, text) => ['[' + cid + ']', ...(e.kind === 'withdrawn' ? [] : [...(e.state.verdict ? [e.state.verdict === 'none' ? 'None of these' : 'Decide later'] : []), ...e.state.picks.map(id => '“' + labelIn(e.card, id).trim() + '”')]),
-    noteText(e.state.note), ...Object.values(e.state.notes).map(noteText)].every(t => text.includes(says(t)));
+    noteText(e.state.note), ...Object.values(e.state.notes).map(noteText), ...Object.values(versionsOf(e.state))].every(t => text.includes(says(t)));
   // A send of 0.6's first build counted its parts and flagged its cards: the cards that went, only where the two agree
   // (supersteward.py: read_first_build); else null, and it says nothing.
   const firstBuildDone = r => {
@@ -2716,7 +2897,7 @@
   const settledOf = (c, s, h) => { const x = settledFor(c.id); return !!h && !!x && x.hash === h.hash && isSent(s, h) && headsOf(c.id).some(y => settles(x, y)); };
   // What one card's answer carries in a send: kind, revision, hash, the card it answered (its signature), the answers
   // it replaces, the answer exactly as saved, and the card as shown (B4).
-  const stateOf = s => ({ picks: [...s.picks], verdict: s.verdict || '', note: s.note, notes: Object.fromEntries(Object.entries(s.notes || {}).filter(([, t]) => typeof t === 'string' && t.trim())), useNote: noteOk(s), kept: !!s.kept });
+  const stateOf = s => ({ picks: [...s.picks], verdict: s.verdict || '', note: s.note, notes: Object.fromEntries(Object.entries(s.notes || {}).filter(([, t]) => typeof t === 'string' && t.trim())), useNote: noteOk(s), kept: !!s.kept, ...withVersions(s) });
   // Marks the reviewer drew on a card's stills in the viewer (Mark up): theirs alone. They stay on this page only while it
   // is open, never saved (not in the db, not on the device) and never copied (the hand-off leaves them out); they go
   // only with the card's answer, never a withdrawal, when the reviewer sends (`withMarks`: What goes, and the send), and
@@ -2761,12 +2942,17 @@
   const norm = t => clean(t).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/g, ' ').trim();   // words only: case and punctuation don't count
   const labelIn = (card, id) => { const x = (card.choices.length ? card.choices : card.options).find(o => o.id === id) || card.options.find(o => o.id === id); return x ? optLabel(x) : id; };
   const metaPickable = card => card.mode !== 'none' && (card.options.length > 0 || card.choices.length > 0);
-  const answerLineOf = (card, st) => {               // an answer in one line: what a send replaces, a change elsewhere
+  // What was picked, each wording they edited with their words after it: “Plain”; “Warmer”, edited: “…”.
+  const pickedWords = (card, st, words = t => t) => {
+    const vs = versionsOf(st);
+    return st.picks.map(id => q(labelIn(card, id)) + (has(vs, id) ? ', edited: ' + q(words(vs[id])) : '')).join(Object.keys(vs).length ? '; ' : ', ');
+  };
+  const answerLineOf = (card, st, whole) => {             // an answer in one line: what a send replaces, a change elsewhere
     if (!st) return 'an answer';
     const n = noteText(st.note);
     if (st.verdict === 'none') return 'None of these';
     if (st.verdict === 'later') return 'Decide later';
-    if (st.picks.length) return 'Picked ' + st.picks.map(id => q(labelIn(card, id))).join(', ');
+    if (st.picks.length) return 'Picked ' + pickedWords(card, st, whole ? undefined : t => firstWords(t, 12));
     if (n) return (metaPickable(card) && st.useNote ? 'Answered in a note: ' : 'Note: ') + q(firstWords(n, 12));
     return 'no answer';
   };
@@ -2782,7 +2968,7 @@
     if (e.kind === 'withdrawn') L.push('Withdrawn: you cleared the answer from ' + (e.was ? 'send ' + e.was.sub + ' (it was: ' + answerLineOf(e.was.card && Array.isArray(e.was.card.options) ? { choices: [], ...e.was.card } : card, e.was.state) + ').' : 'an earlier send.'));
     if (st.verdict === 'none') L.push('None of these');
     else if (st.verdict === 'later') L.push('Decide later');
-    else if (picks.length) L.push('Picked: ' + picks.map(id => q(labelIn(card, id))).join(', '));
+    else if (picks.length) L.push('Picked: ' + pickedWords(card, st));
     else if (note && !pk) L.push('Note: ' + q(st.note));
     else if (note && st.useNote) L.push('Answered in a note: ' + q(st.note));
     else if (note) L.push('Note (no pick yet): ' + q(st.note));

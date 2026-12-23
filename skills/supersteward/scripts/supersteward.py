@@ -1499,7 +1499,8 @@ def decided_media(d, costs, cfg, room=SHOWN_FILES):
             a = (data.get('answers') or {}).get(row['id'])
             shot = a.get('card') if isinstance(a, dict) and isinstance(a.get('card'), dict) else {}
             opts = [o for o in shot.get('options') or (cards.get(row['id']) or {}).get('options') or [] if isinstance(o, dict) and isinstance(o.get('id'), str)]
-            texts = [{'id': o['id'], 'text': index_safe(o['text'])} for o in opts if isinstance(o.get('text'), str) and o['id'] in row['picks']]
+            own = {p.get('id'): p['version'] for p in (a.get('picked') if isinstance(a, dict) else None) or [] if isinstance(p, dict) and isinstance(p.get('id'), str) and isinstance(p.get('version'), str)}
+            texts = [{'id': o['id'], 'text': index_safe(own.get(o['id']) or o['text'])} for o in opts if isinstance(o.get('text'), str) and o['id'] in row['picks']]
             media, lost = [], False
             for o in opts:
                 src = o.get('src')
@@ -1775,7 +1776,7 @@ def left_for_later(d, costs, here=()):
 
 def card_history(d, current=None, costs=None):
     """What the reviewer said each time a card was asked before this round, by card id, oldest first: the round's
-    title, the outcome and their note (keys and home folders removed). The page shows it on a card asked again under
+    title, the outcome, their note and their version of a wording (keys and home folders removed). The page shows it on a card asked again under
     the same id; nothing in it is picked or sent for them. A card that only informed (`mode: "none"`, such as What I
     heard from you, which keeps its id every round) asked nothing, so it is never history: its notes stay in its saved
     round and are never shown as what was said before on another round's card."""
@@ -1799,8 +1800,10 @@ def card_history(d, current=None, costs=None):
             if not a:
                 continue
             note = a.get('note') if isinstance(a.get('note'), str) else ''
+            own = [index_safe(p['version']) for p in a.get('picked') or [] if isinstance(p, dict) and isinstance(p.get('version'), str)]
             out.setdefault(r['id'], []).append({'round': index_safe(sm['title'] or rid), 'outcome': index_safe(r['outcome']),
-                                                'note': index_safe(note.strip())})
+                                                'note': index_safe(note.strip()),
+                                                **({'versions': own} if own else {})})
     return out
 
 
@@ -2563,7 +2566,7 @@ V3_FIELDS = {'send': {'kind', 'v', 'round', 'id', 'to', 'n', 'by', 'at', 'total'
              'drop': {'kind', 'v', 'round', 'send', 'by', 'at'},
              'part': {'text', 'cards'},
              'entry': {'kind', 'rev', 'hash', 'sig', 'supersedes', 'resolves', 'state', 'card', 'markup', 'was'},
-             'state': {'picks', 'verdict', 'note', 'notes', 'useNote', 'kept'},
+             'state': {'picks', 'verdict', 'note', 'notes', 'useNote', 'kept', 'versions'},
              'card': {'sig', 'title', 'line', 'mode', 'pick', 'work', 'options', 'choices', 'evidence', 'reversible', 'action'},
              'option': {'id', 'label', 'type', 'text', 'src', 'hash', 'means'},
              'choice': {'id', 'label', 'means'},
@@ -2650,10 +2653,21 @@ def note_ok(s):
     return s.get('useNote') is True and t != '' and (s.get('useNoteFor') is None or s.get('useNoteFor') == text_hash(t))
 
 
+def versions_of(s):
+    """The reviewer's own versions of the wordings they picked, as {'versions': {option id: their words}}, or {} when there
+    are none: an answer without one reads, and hashes, exactly as it did before there were any. One they wrote and
+    then didn't pick is no part of the answer."""
+    picks = s.get('picks') if isinstance(s.get('picks'), list) else []
+    vs = s.get('versions') if isinstance(s.get('versions'), dict) else {}
+    out = {k: v.strip(JS_SPACE) for k, v in vs.items() if k in picks and isinstance(v, str) and v.strip(JS_SPACE)}
+    return {'versions': out} if out else {}
+
+
 def answer_of(s):
     """What an answer says, as page.js reads it too: its picks (each once, in order), None of these or Decide later, the
-    note and the notes on options (a film's moment alone is no note), whether the note is the answer, and the card it
-    answered (its signature; empty for answers from pages that never recorded it)."""
+    note and the notes on options (a film's moment alone is no note), whether the note is the answer, their own version
+    of a wording they picked, and the card it answered (its signature; empty for answers from pages that never recorded
+    it)."""
     s = s if isinstance(s, dict) else {}
     picks = s.get('picks') if isinstance(s.get('picks'), list) else []
     notes = s.get('notes') if isinstance(s.get('notes'), dict) else {}
@@ -2661,6 +2675,7 @@ def answer_of(s):
     return {'picks': sorted({x for x in picks if isinstance(x, str)}, key=js_order),
             'verdict': s['verdict'] if s.get('verdict') in ('none', 'later') else '', 'note': note_text(s.get('note')),
             'notes': {k: note_text(v) for k, v in notes.items() if isinstance(k, str) and note_text(v)}, 'useNote': note_ok(s),
+            **versions_of(s),
             'sig': seen['sig'] if isinstance(seen, dict) and isinstance(seen.get('sig'), str) else ''}
 
 
@@ -2690,7 +2705,7 @@ def loose_hash(s):
 
 def state_hash(st, sig):
     """The fingerprint of an answer as a send keeps it: its state, and the card signature beside it."""
-    return answer_hash({**{k: st.get(k) for k in ('picks', 'verdict', 'note', 'notes', 'useNote')}, 'seen': {'sig': sig}})
+    return answer_hash({**{k: st.get(k) for k in ('picks', 'verdict', 'note', 'notes', 'useNote', 'versions')}, 'seen': {'sig': sig}})
 
 
 def clean_state(st, use_note=None):
@@ -2704,7 +2719,7 @@ def clean_state(st, use_note=None):
             'verdict': st['verdict'] if st.get('verdict') in ('none', 'later') else '', 'note': note,
             'notes': {k: note_text(v) for k, v in notes.items() if isinstance(k, str) and note_text(v)},
             'useNote': (st.get('useNote') is True and bool(note)) if use_note is None else bool(use_note and note),
-            'kept': st.get('kept') is True}
+            'kept': st.get('kept') is True, **versions_of(st)}
 
 
 def whole(x):
@@ -2730,7 +2745,11 @@ def read_state(x):
         return None, 'its note is not words'
     if x.get('verdict') not in (None, '', 'none', 'later'):
         return None, 'its verdict is not None of these or Decide later'
-    return clean_state(x), ''
+    st = clean_state(x)
+    # The page writes a version only of a wording it picks, without spaces at its ends: anything else, it didn't write.
+    if 'versions' in x and x['versions'] != st.get('versions'):
+        return None, 'its versions are not their words for the wordings it picks'
+    return st, ''
 
 
 def read_card(x, sig=None):
@@ -2855,6 +2874,14 @@ def fit_problem(card, st):
     ids = {o['id'] for o in card['options']}
     if any(k not in ids for k in st['notes']):
         return 'it has a note on an option the card does not have'
+    wordings = {o['id'] for o in card['options'] if o.get('type') == 'text'} if not card['choices'] else set()
+    for k, words in st.get('versions', {}).items():
+        if k not in wordings:
+            return 'it has a version of something that is not one of its wordings'
+        if len(words) > TEXT_MAX:
+            return f'its version of {one_line(k)} is longer than {TEXT_MAX} characters'
+        if re.search('[\x00-\x08\x0b-\x1f\x7f-\x9f]', words):
+            return f'its version of {one_line(k)} holds a control character'
     return ''
 
 
@@ -2919,6 +2946,7 @@ def unsaid(cid, e, text):
     if st['note']:
         want.append(('its note', st['note']))
     want += [('a note on an option', t) for t in st['notes'].values()]
+    want += [('their version of a wording', t) for t in st.get('versions', {}).values()]
     return next((what for what, t in want if says(t) not in text), '')
 
 
@@ -3433,14 +3461,22 @@ def first_words(t, n=12):
     return ' '.join(w[:n]) + ('…' if len(w) > n else '')
 
 
-def answer_words(card, st):
+def picked_words(card, st, say):
+    """What was picked, by its labels, each wording they edited with their words after it: “Plain”; “Warmer”, edited:
+    “…”. say: how their words are written (whole, or the first few)."""
+    vs = st.get('versions', {})
+    each = ['“' + one_line(pick_label(card, x)) + '”' + (', edited: ' + say(vs[x]) if x in vs else '') for x in st['picks']]
+    return ('; ' if vs else ', ').join(each)
+
+
+def answer_words(card, st, whole_version=False):
     """An answer in a few words, for "it was …", with the labels of the card it answered."""
     if st['verdict'] == 'none':
         return 'None of these'
     if st['verdict'] == 'later':
         return 'Decide later'
     if st['picks']:
-        return 'Picked ' + ', '.join('“' + one_line(pick_label(card, x)) + '”' for x in st['picks'])
+        return 'Picked ' + picked_words(card, st, lambda t: '“' + one_line(t if whole_version else first_words(t)) + '”')
     if st['note']:
         return ('Answered in a note' if st['useNote'] else 'a note') + ': “' + one_line(first_words(st['note'])) + '”'
     if st['notes']:
@@ -3449,8 +3485,8 @@ def answer_words(card, st):
 
 
 def full_words(card, st):
-    """The same with every note: two answers with one pick can differ only in what their notes ask for."""
-    out = [answer_words(card, st)]
+    """The same with every note, and their version of a wording whole: two answers with one pick can differ only there."""
+    out = [answer_words(card, st, True)]
     if st['note'] and (st['picks'] or st['verdict'] or len(st['note'].split()) > 12):
         out.append('with the note “' + one_line(st['note']) + '”')
     out += [f'on “{one_line(note_label(card, k))}”: “{one_line(t)}”' for k, t in st['notes'].items()]
@@ -3485,7 +3521,9 @@ def answer_lines(e, card, today=False):
         if st['verdict'] == 'none':
             lines.append('  None of these' + mine)
         elif st['picks']:
-            lines.append('  Picked: ' + ', '.join('“' + one_line(pick_label(card, x)) + '”' for x in st['picks']) + mine)
+            lines.append('  Picked: ' + picked_words(card, st, quoted) + mine)
+            if st.get('versions'):
+                lines.append('  Their own wording: use exactly these words.')
         elif st['useNote']:
             lines.append('  Answered in a note: ' + quoted(st['note']))
         if st['note'] and (st['verdict'] == 'none' or st['picks']):
@@ -3653,11 +3691,14 @@ def ran_of(heads):
     return None
 
 
-def picked_item(card, oid):
+def picked_item(card, oid, version=None):
+    """An option as a saved answer names it: a wording with its full text, and the reviewer's version of it beside that."""
     o = find_option(card, oid)
     x = {'id': oid, 'label': option_label(o) if o else oid}
     if o and o.get('type') == 'text':
         x['text'] = o['text']
+    if version:
+        x['version'] = version
     return x
 
 
@@ -3670,7 +3711,7 @@ def saved_answer(sub, e, card, also=()):
            'acceptedAt' if sub['source'] == 'chat' else 'sentAt': stamp(sub.get('at')), 'rev': e['rev'], 'hash': e['hash']}
     if e.get('part') is not None:
         out['part'] = e['part']
-    out['picked'] = [] if kind == 'withdrawn' or st['verdict'] else [picked_item(card, x) for x in st['picks']]
+    out['picked'] = [] if kind == 'withdrawn' or st['verdict'] else [picked_item(card, x, st.get('versions', {}).get(x)) for x in st['picks']]
     if st['verdict'] and kind != 'withdrawn':
         out['verdict'] = st['verdict']
     if st['note']:
@@ -3705,7 +3746,7 @@ def content_key(x):
     """What a saved answer says, by its words alone: to tell whether a summary from an older version still sums it up."""
     x = x if isinstance(x, dict) else {}
     notes = x.get('optionNotes') if isinstance(x.get('optionNotes'), dict) else {}
-    return (sorted(str(p.get('id')) for p in x.get('picked') or [] if isinstance(p, dict)),
+    return (sorted((str(p.get('id')), str(p.get('version') or '')) for p in x.get('picked') or [] if isinstance(p, dict)),
             x.get('verdict') if x.get('verdict') in ('none', 'later') else '', note_text(x.get('note')),
             sorted((str(k), note_text(v.get('note') if isinstance(v, dict) else v)) for k, v in notes.items()),
             x.get('withdrawn') is True)
@@ -4020,7 +4061,7 @@ def answer_marks(d, rid, card_ids=None):
         entries[cid] = []
         for s, e in sorted(items, key=lambda x: (x[0]['at'] or 0, x[0]['id'])):
             x = {'sub': s['id'], 'source': s['source'], **({'to': s['to']} if s.get('to') else {}), 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash'], 'kind': e['kind'], 'at': went_at(s, e),
-                 'supersedes': list(e['supersedes']), 'state': {k: e['state'][k] for k in ('picks', 'verdict', 'note', 'notes', 'useNote', 'kept')}}
+                 'supersedes': list(e['supersedes']), 'state': {k: e['state'][k] for k in ('picks', 'verdict', 'note', 'notes', 'useNote', 'kept', 'versions') if k in e['state']}}
             if e.get('resolves'):
                 x['resolves'] = list(e['resolves'])
             if e.get('card'):
@@ -4089,7 +4130,7 @@ def index_outcome(a):
         if a.get('verdict') == 'none':
             return 'None of these', 'answer'
         if picks:
-            labels = [str(p.get('label') or p.get('id') or '') for p in picks]
+            labels = [str(p.get('label') or p.get('id') or '') + (' (edited)' if p.get('version') else '') for p in picks]
             return 'Picked: ' + ', '.join(x for x in labels if x), 'answer'
         if a.get('useNote'):
             return 'Answered in a note', 'answer'

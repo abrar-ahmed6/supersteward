@@ -79,10 +79,12 @@ def ref_hash(s):
     use = s.get('useNote') is True and note != '' and (s.get('useNoteFor') is None or s.get('useNoteFor') == ref_h(note))
     seen = s.get('seen')
     utf16 = lambda x: x.encode('utf-16-be', 'surrogatepass')
+    vs = s.get('versions') if isinstance(s.get('versions'), dict) else {}
+    vs = {k: v.strip(JS_TRIM) for k, v in vs.items() if k in picks and isinstance(v, str) and v.strip(JS_TRIM)}
     return ref_h(ref_canon({'picks': sorted({x for x in picks if isinstance(x, str)}, key=utf16),
                             'verdict': s['verdict'] if s.get('verdict') in ('none', 'later') else '', 'note': note,
                             'notes': {k: ref_note(x) for k, x in notes.items() if isinstance(k, str) and ref_note(x)},
-                            'useNote': use, 'sig': seen['sig'] if isinstance(seen, dict) and isinstance(seen.get('sig'), str) else ''}))
+                            'useNote': use, **({'versions': vs} if vs else {}), 'sig': seen['sig'] if isinstance(seen, dict) and isinstance(seen.get('sig'), str) else ''}))
 
 
 def ref_loose(s):
@@ -102,6 +104,8 @@ VECTORS = [
       'useNote': False, 'seen': {'sig': 'q'}}, '1vhru2o-1707gky'),
     ({'picks': ['10', '2', '1'], 'verdict': 'none', 'note': '\U0001F600 x\u0001', 'notes': {'2': 'At ١ s of ٢ s:', '10': 'b'},
       'useNote': False, 'seen': {'sig': 'z'}}, '16jm5ma-17n7bhw'),
+    ({'picks': ['warm', 'plain'], 'verdict': '', 'note': '', 'notes': {}, 'useNote': False,
+      'versions': {'warm': '  Nothing here.\nYet \u2028', 'plain': ' ', 'gone': 'Not picked'}, 'seen': {'sig': 'w1'}}, 'jnwwhw-1kip92m'),
 ]
 
 
@@ -156,7 +160,7 @@ def words3(sid, i, entries, cids, rid='r1'):
         if st.get('verdict'):
             L.append('None of these' if st['verdict'] == 'none' else 'Decide later')
         elif st.get('picks'):
-            L.append('Picked: ' + ', '.join(f'“{label(x)}”' for x in st['picks']))
+            L.append('Picked: ' + ', '.join(f'“{label(x)}”' + (f', edited: “{st["versions"][x]}”' if x in (st.get('versions') or {}) else '') for x in st['picks']))
         L += [f'On “{label(k)}”: “{t}”' for k, t in st.get('notes', {}).items() if ref_note(t)]
         if ref_note(st.get('note')):
             L.append('Note: “' + ref_note(st['note']).replace('\n', '\n    ') + '”')
@@ -2060,6 +2064,138 @@ class Markup(Folder):
         self.forget()
         code, out = self.answered(posted3('s1', {'a': {**self.e3('a', 'answer', ['x']), 'markup': {'x': [[1, 2]]}}}))
         self.assertIn('r1--send.s1 is inconsistent', out, 'a choice is not a still')
+
+
+class Versions(Folder):
+    """A wording the reviewer edited in place (`versions`): their words for a wording they picked, part of the answer and
+    held to what a page can write, as everything else in a record is (references/answers.md)."""
+    WORDS = {'id': 'w', 'kind': 'text', 'mode': 'one', 'title': 'Card W', 'noPick': 'It is yours to call', 'options': [
+        {'id': 'plain', 'label': 'Plain', 'text': 'No notes yet.'}, {'id': 'warm', 'label': 'Warmer', 'text': 'Nothing here yet.\nTap + to start.'}]}
+    MANY = {**WORDS, 'id': 'n', 'mode': 'many', 'title': 'Card N'}
+    PICS = {'id': 'm', 'kind': 'look', 'mode': 'one', 'title': 'Card M', 'noPick': 'It is yours to call',
+            'options': [{'id': 'one', 'label': 'One', 'media': 'media/one.png'}, {'id': 'two', 'label': 'Two', 'media': 'media/two.png'}]}
+    MINE = 'Nothing here for now.\nTap + to start.'
+
+    def setUp(self):
+        super().setUp()
+        self.write_round(ROUND['cards'] + [self.WORDS, self.MANY, self.PICS])
+
+    def edited(self, versions, picks=('warm',), cid='w', **more):
+        e = self.e3(cid, 'answer', picks, **more)
+        e['state']['versions'] = versions
+        return rehash(e)
+
+    def draft(self, versions, picks=('warm',), **more):
+        d = self.draft3('w', picks, **more)
+        d['data']['versions'] = versions
+        d['data']['hash'] = ref_hash(d['data'])
+        return d
+
+    def test_v1_it_is_said_and_saved_beside_the_original(self):
+        e = self.edited({'warm': self.MINE}, note='Shorter if you can')
+        self.assertNotEqual(e['hash'], self.e3('w', 'answer', ['warm'], note='Shorter if you can')['hash'], 'other words are another answer')
+        code, out = self.answered(posted3('s1', {'w': e}))
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('inconsistent', out)
+        self.assertIn('  Picked: “Warmer”, edited: “Nothing here for now.\n    Tap + to start.”', out)
+        self.assertIn('Their own wording: use exactly these words.', out)
+        a = self.saved()['answers']['w']
+        self.assertEqual(a['picked'], [{'id': 'warm', 'label': 'Warmer', 'text': 'Nothing here yet.\nTap + to start.', 'version': self.MINE}])
+        self.assertEqual(self.sub('s1')['cards']['w']['state']['versions'], {'warm': self.MINE})
+        self.assertEqual(self.progress()['entries']['w'][0]['state']['versions'], {'warm': self.MINE}, 'the page gets it back')
+        # A copy of the db without that send, and a newer send: the saved round keeps the words.
+        code, out = self.answered(posted3('s2', {'a': self.e3('a', 'answer', ['x'])}, thread='t2', at=2000))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.saved()['answers']['w']['picked'][0]['version'], self.MINE)
+
+    def test_v2_an_answer_without_one_is_exactly_as_before(self):
+        code, out = self.answered(posted3('s1', {'w': self.e3('w', 'answer', ['warm'])}))
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('edited', out)
+        self.assertNotIn('version', self.saved()['answers']['w']['picked'][0])
+        self.assertNotIn('versions', self.sub('s1')['cards']['w']['state'])
+        self.assertNotIn('versions', self.progress()['entries']['w'][0]['state'])
+
+    def test_v3_several_picked_each_with_its_own_words(self):
+        code, out = self.answered(posted3('s1', {'n': self.edited({'warm': 'All quiet.'}, ['plain', 'warm'], 'n')}))
+        self.assertEqual(code, 0, out)
+        self.assertIn('  Picked: “Plain”; “Warmer”, edited: “All quiet.”', out)
+        self.assertEqual([p.get('version') for p in self.saved()['answers']['n']['picked']], [None, 'All quiet.'])
+
+    def test_v4_one_no_page_could_write_makes_the_send_inconsistent(self):
+        e = lambda v, picks=('warm',), cid='w': {'%s' % cid: self.edited(v, picks, cid)}
+        bad = {'not a record': e(['x']), 'nothing in it': e({}), 'no words': e({'warm': 7}), 'empty': e({'warm': ''}), 'only space': e({'warm': ' \n'}),
+               'space at its ends': e({'warm': ' All quiet.'}), 'too long': e({'warm': 'x' * 2001}), 'a control character': e({'warm': 'All\x07quiet'}),
+               'a carriage return': e({'warm': 'All\rquiet'}), 'not picked': e({'warm': 'All quiet.', 'plain': 'Quiet.'}), 'not on the card': e({'warm': 'All quiet.', 'gone': 'x'}),
+               'a picture': e({'one': 'All quiet.'}, ['one'], 'm'), 'a choice': e({'x': 'All quiet.'}, ['x'], 'a')}
+        for what, entries in bad.items():
+            with self.subTest(what):
+                self.forget()
+                code, out = self.answered(posted3('s1', entries), posted3('sc', {'c': self.e3('c', 'answer', note='Looks right')}, thread='tc'))
+                self.assertNotIn('Traceback', out)
+                self.assertIn('r1--send.s1 is inconsistent', out)
+                self.assertIn('version', out.split('r1--send.s1 is inconsistent')[1].split('\n')[0])
+                self.assertEqual(list(self.saved()['answers']), ['c'])
+        self.forget()
+        code, out = self.answered(posted3('s1', {'w': self.edited({'warm': 'x' * 1998 + '\t\U0001F600'})}))
+        self.assertNotIn('inconsistent', out, '2,000 characters, counted as the page counts them, and a tab, are fine')
+
+    def test_v5_its_words_have_to_be_in_the_comment_and_in_the_fingerprint(self):
+        s = posted3('s1', {'w': self.edited({'warm': self.MINE})})
+        s[0]['data']['parts'][0]['text'] = s[0]['data']['parts'][0]['text'].replace('for now', 'for ever')
+        code, out = self.answered(s)
+        self.assertIn('its comment does not say their version of a wording', out)
+        self.forget()
+        e = self.edited({'warm': self.MINE})
+        e['state']['versions'] = {'warm': 'Other words'}
+        code, out = self.answered(posted3('s1', {'w': e}))
+        self.assertIn('its hash is not the answer it holds', out)
+
+    def test_v6_two_versions_are_two_answers(self):
+        code, out = self.answered(posted3('s1', {'w': self.edited({'warm': 'One way.'})}), posted3('s2', {'w': self.edited({'warm': 'Another way.'})}, thread='t2', at=2000))
+        self.assertIn('Two different answers', out)
+        self.assertIn('One way.', out)
+        self.assertIn('Another way.', out)
+        self.assertEqual(self.saved()['answers']['w']['kind'], 'conflict')
+
+    def test_v7_a_draft_taken_in_chat_carries_it_and_leaves_unpicked_ones_behind(self):
+        self.publish()
+        code, out = self.answered(self.draft({'warm': self.MINE, 'plain': 'Never picked'}), args=('--use-drafts',))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.saved()['answers']['w']['picked'][0]['version'], self.MINE)
+        self.assertNotIn('Never picked', json.dumps(self.saved()))
+        self.forget()
+        code, out = self.answered(self.draft({'warm': 'x' * 2001}), self.draft3('a', ['x']), args=('--use-drafts',))
+        self.assertNotIn('w', self.saved()['answers'])
+        self.assertIn("doesn't fit the card as published", out)
+
+    def test_v8_a_withdrawal_and_what_replaced_it_say_what_it_was(self):
+        s1 = posted3('s1', {'w': self.edited({'warm': self.MINE})})
+        was = {'sub': 's1', 'kind': 'answer', 'state': s1[0]['data']['entries']['w']['state'], 'card': self.snaps['w']}
+        code, out = self.answered(s1, posted3('s2', {'w': self.e3('w', 'withdrawn', rev=2, supersedes=['s1'], was=was)}, thread='t2', at=2000))
+        self.assertEqual(code, 0, out)
+        self.assertIn('it was: Picked “Warmer”, edited: “Nothing here for now. Tap + to start.”', out)
+        self.assertNotIn('picked', {k for k, v in self.saved()['answers']['w'].items() if v and k == 'picked'})
+
+    def test_v9_the_index_says_edited_never_the_words_and_a_card_asked_again_shows_them(self):
+        code, out = self.answered(posted3('s1', {'w': self.edited({'warm': 'Mail it to sam@/' + 'Users/someone/x now'})}))
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.dir, 'rounds', 'index.md'), encoding='utf-8') as f:
+            text = f.read()
+        self.assertIn('Picked: Warmer (edited)', text)
+        self.assertNotIn('Mail it', text)
+        again = H.card_history(self.dir, 'r2')['w'][0]
+        self.assertEqual(again['outcome'], 'Picked: Warmer (edited)')
+        self.assertEqual(len(again['versions']), 1)
+        self.assertTrue(again['versions'][0].startswith('Mail it'))
+        self.assertNotIn('someone', again['versions'][0], 'home folders are taken out, as from a note')
+        self.assertNotIn('versions', H.card_history(self.dir, 'r2').get('a', [{}])[0])
+
+    def test_v10_what_you_decided_shows_the_words_that_were_chosen(self):
+        code, out = self.answered(posted3('s1', {'w': self.edited({'warm': self.MINE})}))
+        self.assertEqual(code, 0, out)
+        shown, _ = H.decided_media(self.dir, {}, H.load_config(self.dir, H.Problems()))
+        self.assertEqual(shown['r1']['w']['texts'], [{'id': 'warm', 'text': self.MINE}])
 
 
 class Progress(Folder):
