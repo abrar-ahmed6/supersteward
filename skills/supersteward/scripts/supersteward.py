@@ -67,6 +67,7 @@ WORK_STATUS = ('working', 'waiting', 'review', 'stuck', 'done', 'dropped')
 WORK_PHASES = ('reading', 'planning', 'editing', 'building', 'checking', 'reviewing')
 NOW_STATUS = ('working', 'review')
 STEP_MAX, PROGRESS_OF_MAX = 200, 40   # characters in the step it is on, and in what its progress counts
+STEPS_MAX = 6                         # ended steps a piece keeps, the newest
 WORK_MAX, ROUNDS_MAX = 60, 30     # what the live record holds at most (totals says how much there is)
 MONEY_NEAR = Decimal('0.8')       # Near budget from 80% of it, Over budget past it (as on the page)
 SOURCES = ('hand', 'notification', 'transcript', 'host')     # where a token figure was read
@@ -1118,6 +1119,30 @@ def check_checks(ck, where, p):
         p.error(f'{where}: checks "url" is an https:// address')
 
 
+def past_step(h):
+    """One ended step of a piece's history, held to the rules of the step under way."""
+    return (isinstance(h, dict) and h.get('phase') in WORK_PHASES and isinstance(h.get('step'), str) and bool(h['step'].strip())
+            and '\n' not in h['step'] and len(h['step']) <= STEP_MAX and (h.get('at') is None or bool(parse_time(h['at'])))
+            and (h.get('for') is None or figure(h['for']) is not None))
+
+
+def step_clock():
+    """Now, to the second: a step can take less than the minute other times are kept to."""
+    return dt.datetime.now().astimezone().isoformat(timespec='seconds')
+
+
+def ended_step(phase, step, began):
+    """A step that just ended, for the history: when it began and how many minutes it took, each only where the record
+    kept a start that can be true."""
+    h, t = {'phase': phase, 'step': step}, parse_time(began) if began else None
+    took = (parse_time(step_clock()) - t).total_seconds() / 60 if t else -1
+    if took >= 0:
+        h['at'] = began
+        if round(took, 2) > 0:
+            h['for'] = round(took, 2)
+    return h
+
+
 def check_now(x, where, p):
     """What a piece is doing now (a phase from WORK_PHASES, the step it is on, since when) and its progress: real counts
     of something named, never more done and failed than there are."""
@@ -1129,6 +1154,10 @@ def check_now(x, where, p):
     for k in ('since', 'waitingSince'):
         if x.get(k) is not None and not parse_time(x.get(k)):
             p.error(f'{where}: "{k}" is an ISO time, like 2026-12-04T07:40+00:00')
+    hist = x.get('steps')
+    if hist is not None and not (isinstance(hist, list) and len(hist) <= STEPS_MAX and all(past_step(h) for h in hist)):
+        p.error(f'{where}: "steps" is at most {STEPS_MAX} ended steps, each {{"phase": "editing", "step": "..."}} with "at" '
+                '(an ISO time) and "for" (minutes) when known')
     pr = x.get('progress')
     if pr is None:
         return
@@ -1592,7 +1621,7 @@ def check_parents(items, p):
 
 WORK_FIELDS = ('id', 'title', 'status', 'round', 'who', 'model', 'effort', 'context', 'tokens', 'minutes', 'git', 'started',
                'updated', 'ended', 'note', 'summary', 'next', 'reason', 'checks', 'findings', 'reopened', 'code', 'evidence',
-               'phase', 'step', 'since', 'waitingSince', 'progress', 'parent')
+               'phase', 'step', 'since', 'steps', 'waitingSince', 'progress', 'parent')
 
 
 def decision_stats(d):
@@ -6164,6 +6193,7 @@ def cmd_work(a):
         check_now({'step': a.step.strip()}, f'work "{a.id}"', p)
         if p.errors:
             die('; '.join(p.errors) + '. Nothing was changed.')
+    on_now = (x.get('phase'), x.get('step'))        # the step under way before this change
     if a.phase is not None and a.phase != x.get('phase'):
         for k in ('phase', 'step', 'since'):
             x.pop(k, None)
@@ -6177,6 +6207,19 @@ def cmd_work(a):
     if status not in NOW_STATUS:
         for k in ('phase', 'step', 'since'):
             x.pop(k, None)
+    # What it just did: a step that ends joins its history, the newest last. The same step said again is still under
+    # way, so its clock runs on. Finished or dropped work keeps none: its summary tells what came of it.
+    if (x.get('phase'), x.get('step')) != on_now:
+        if on_now[0] in WORK_PHASES and on_now[1]:
+            if not isinstance(x.get('steps', []), list):
+                die(f'"steps" of {a.id} in work.json isn’t a list; put it right first. Nothing was changed.')
+            x['steps'] = (x.get('steps', []) + [ended_step(*on_now, x.get('stepAt'))])[-STEPS_MAX:]
+        x.pop('stepAt', None)
+        if x.get('step'):
+            x['stepAt'] = step_clock()
+    if status in ('done', 'dropped'):
+        x.pop('steps', None)
+        x.pop('stepAt', None)
     # Since when it has waited on the reviewer: from the change that made it wait. A wait whose start was not kept has none.
     if status != 'waiting':
         x.pop('waitingSince', None)
@@ -6898,7 +6941,8 @@ def main(argv=None):
     s.add_argument('--reopened', type=int, help='times it came back after the reviewer approved it')
     s.add_argument('--phase', choices=WORK_PHASES + ('',), help='what it is doing now, while working or being checked: '
                    'reading, planning, editing, building, checking (Running checks) or reviewing; an empty value takes it off')
-    s.add_argument('--step', help='the step it is on now: a file, a command (in `backticks`) or a few words; empty takes it off')
+    s.add_argument('--step', help='the step it is on now: a file, a command (in `backticks`) or a few words; empty takes it off. '
+                   f'A step that ends is kept in its history, the last {STEPS_MAX}')
     s.add_argument('--progress-done', type=int, help='how many are done, from a real count (with --progress-total and --progress-of)')
     s.add_argument('--progress-total', type=int, help='how many there are in all')
     s.add_argument('--progress-of', help='what is counted, in a few words: "films", "steps"')

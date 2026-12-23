@@ -574,14 +574,14 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 
 /* ---------- Details: one disclosure everywhere: icon, label, what needs a look, a chevron last ---------- */
 details.more{margin:8px 0 0}
-.more summary,.files summary,.raw summary{display:flex;align-items:center;gap:4px;width:max-content;max-width:calc(100% + 8px);min-height:32px;margin-left:-8px;padding:0 8px;border-radius:var(--r);color:var(--ink-2);font-size:13px;line-height:18px;font-weight:500;list-style:none;cursor:pointer;transition:background-color .1s var(--ease),color .1s var(--ease)}
-.more summary:hover,.files summary:hover,.raw summary:hover{background:var(--fill);color:var(--ink)}
-.more summary::-webkit-details-marker,.files summary::-webkit-details-marker,.raw summary::-webkit-details-marker{display:none}
-.more summary > .i:first-child,.files summary > .i:first-child,.raw summary > .i:first-child{margin-right:4px;color:var(--ink-3)}
+.more summary,.files summary,.raw summary,.steps summary{display:flex;align-items:center;gap:4px;width:max-content;max-width:calc(100% + 8px);min-height:32px;margin-left:-8px;padding:0 8px;border-radius:var(--r);color:var(--ink-2);font-size:13px;line-height:18px;font-weight:500;list-style:none;cursor:pointer;transition:background-color .1s var(--ease),color .1s var(--ease)}
+.more summary:hover,.files summary:hover,.raw summary:hover,.steps summary:hover{background:var(--fill);color:var(--ink)}
+.more summary::-webkit-details-marker,.files summary::-webkit-details-marker,.raw summary::-webkit-details-marker,.steps summary::-webkit-details-marker{display:none}
+.more summary > .i:first-child,.files summary > .i:first-child,.raw summary > .i:first-child,.steps summary > .i:first-child{margin-right:4px;color:var(--ink-3)}
 .more summary .hint{margin-left:4px;color:var(--ink-3);font-weight:400}
-.more summary .chev,.files summary .chev,.raw summary .chev{width:12px;height:12px;color:var(--ink-3);transform:rotate(90deg);transition:transform .2s var(--ease)}
-.files[open] > summary .chev,.more[open] > summary .chev,.raw[open] > summary .chev{transform:rotate(-90deg)}
-@media (pointer:coarse){.files summary,.more summary,.raw summary{min-height:44px}}
+.more summary .chev,.files summary .chev,.raw summary .chev,.steps summary .chev{width:12px;height:12px;color:var(--ink-3);transform:rotate(90deg);transition:transform .2s var(--ease)}
+.files[open] > summary .chev,.more[open] > summary .chev,.raw[open] > summary .chev,.steps[open] > summary .chev{transform:rotate(-90deg)}
+@media (pointer:coarse){.files summary,.more summary,.raw summary,.steps summary{min-height:44px}}
 .more-body{padding:4px 0 0}
 .code{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0;padding:0;list-style:none}
 .code a,.code span.local{display:inline-flex;align-items:flex-start;gap:6px;max-width:100%;min-height:32px;padding:7px 12px 7px 8px;border-radius:var(--r);background:var(--fill-2);color:var(--ink-2);font:13px/18px var(--mono);text-decoration:none}
@@ -820,6 +820,14 @@ details.more{margin:8px 0 0}
 .w-now{display:flex;align-items:flex-start;gap:6px;margin:4px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
 .w-now > .i{flex:none;width:14px;height:18px;color:var(--tone-mark)}
 .w-now > span{min-width:0;overflow-wrap:anywhere}
+/* The steps that ended, folded under it: one line each, the phase quiet, the step in the ink's second shade, how long it
+   took at the end of the line; the list stands on the now line's words. */
+details.steps{margin:4px 0 0}
+.step-l{margin:0;padding:0 0 4px 20px;list-style:none;color:var(--ink-2);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
+.step-l > li{display:flex;align-items:baseline;gap:12px;padding:4px 0}
+.step-l .s-x{flex:1;min-width:0;overflow-wrap:anywhere}
+.step-l .s-ph,.step-l .s-t{color:var(--ink-3)}
+.step-l .s-t{flex:none;white-space:nowrap}
 .w-prog{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
 .w-prog .bar{display:flex;flex:none;width:120px;height:6px;overflow:hidden;border-radius:var(--r-bar);background:var(--fill-3)}
 .w-prog .fill{background:var(--info-mark)}
@@ -842,6 +850,28 @@ details.more{margin:8px 0 0}
 @media (pointer:coarse){.btn.to{min-height:44px;padding-block:13px}}
 .w-asks{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}
 .dec-body > .to-work{margin:12px 0 0}
+/* A card's task, looked at in place: a button beside its link, and the panel in the card or, under a resting mouse, over
+   the page (below Send, which it never covers). Its words hang from one edge, the title's. */
+.pk-line{display:flex;align-items:center;gap:4px;margin:0}
+.pk-a{display:contents}
+.pk-btn{flex:none;width:32px;height:32px}
+.pk-btn > .chev{width:12px;height:12px;transform:rotate(90deg);transition:transform .2s var(--ease)}
+.pk-btn[aria-expanded=true] > .chev{transform:rotate(-90deg)}
+@media (pointer:coarse){.pk-btn{width:44px;height:44px}}
+.peek{margin:8px 0 0;padding:12px 16px;border-radius:var(--r-tile);background:var(--fill);box-shadow:inset 0 0 0 1px var(--line-soft);font-size:13px;line-height:18px}
+.peek[hidden]{display:none}
+.peek-float{position:absolute;z-index:18;margin:0;overflow:auto;overscroll-behavior:contain;background:var(--pop);box-shadow:var(--shadow),inset 0 0 0 1px var(--line-soft)}
+.pk-top{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);align-items:start}
+.pk-top > .g{height:22px}
+.pk-t{margin:0;font-size:15px;line-height:22px;font-weight:600;overflow-wrap:anywhere}
+.peek > :not(.pk-top){margin-left:var(--gut)}
+.pk-st{margin-top:4px;margin-bottom:0}
+.peek > .w-now{margin-top:8px}
+.pk-row{margin-top:12px}
+.pk-row > .md{margin-top:2px;color:var(--ink);font-size:14px;line-height:22px;overflow-wrap:anywhere}
+.peek .w-lbl{color:var(--ink-2)}
+.peek .chip{height:auto;min-height:24px;white-space:normal}
+.peek > .pk-go{margin-top:12px}
 /* A task's own words as rows (the owner, round 4): its icon on the gutter, a small label, then Claude's words. Where it
    stands has its emphasis (the owner, round 5), its words in the ink at 500; its icon is a solid seal in its status's
    colour, the icon in the page's colour, and no rule (round 6: the rule and the icon as one element). Next is not an
@@ -1357,7 +1387,8 @@ button.dr{transition:background-color .1s var(--ease)}
   .enter .wbar > i{transform-origin:0 50%;animation:grow-x .32s var(--ease) .16s backwards}
   .enter .ring{animation:ring-in .32s var(--ease) .16s backwards}
   /* What a tap opens slides in, once: never again when a newer record draws it afresh (the page marks what the tap opened). */
-  [data-tapped] > :is(.part-b,.w-in,.more-body,.kids){animation:slide-in .18s var(--ease)}
+  [data-tapped] > :is(.part-b,.w-in,.more-body,.kids,.step-l,.peek){animation:slide-in .18s var(--ease)}
+  .peek-float{animation:slide-in .18s var(--ease)}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 /* High contrast (0.7). Forced colours (Windows) drop fills, tints and shadows, so what they drew gets a system-colour
@@ -1367,7 +1398,7 @@ button.dr{transition:background-color .1s var(--ease)}
 @media (forced-colors:active){
   .btn,.send,.tabs .pill,.seg{border:1px solid ButtonText}
   .seg button[aria-selected=true]{forced-color-adjust:none;background:Highlight;color:HighlightText}
-  .sendbar .inner,.whatgoes,.toast,.skip{border:1px solid CanvasText}
+  .sendbar .inner,.whatgoes,.toast,.skip,.peek{border:1px solid CanvasText}
   .nav[data-stuck]::before{border-bottom:1px solid CanvasText}
   .md > ul.w-pts > li::before,.w-note > .md > ul.w-pts > li::before{forced-color-adjust:none;background:CanvasText}
   .btn[aria-checked=true],.btn.opt[aria-checked=true],.btn.opt[aria-pressed=true]{forced-color-adjust:none;background:Highlight;color:HighlightText;border-color:Highlight;box-shadow:none}

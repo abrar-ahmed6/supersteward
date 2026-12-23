@@ -3493,6 +3493,166 @@ async function check() {
     await openCost(p, serve, [costRound(1), costRound(2, { usageStart: 50, usageEnd: 50 })], 'lim4'); const z = await bar();
     expect(z && z.segs.join() === 'was 0 50' && z.key.join(' / ') === 'Before this round 50% / This round 0% / Left 50%', at('a round that used none says 0%, and draws nothing for it (' + JSON.stringify(z) + ')'));
   });
+  // A card's task looked at in place, and the steps a piece of work just took.
+  const agoIso = m => new Date(Date.now() - m * 60e3).toISOString();
+  const workRec = (work, n = 0) => ({ ...PROGRESS, round: DATA.round.id, updated: new Date(Date.now() + n).toISOString(), seq: (PROGRESS.seq || 0) + n, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} });
+  await flow('z-peek', 'all', FRESH_SEED, async (p, at, serve) => {
+    const [a, b, c] = cards.filter(x => pickable(x) && !x.approval);
+    if (!c) return skipped.add('three cards to look at their tasks');
+    const lw = { id: 'lw', title: 'Header colours in Dark', status: 'waiting', waitingSince: agoIso(192), updated: agoIso(1), note: 'Needs your pick on the header card. The colours live in `src/theme/colors.ts`.', next: 'The colours you pick, in **every** screen.', checks: { run: 64, passed: 64, what: 'Unit tests', where: 'Node 22' } };
+    const lz = { id: 'lz', title: 'Film the new list animation on a phone, at real speed and at a quarter of it', status: 'working', phase: 'editing', step: '`src/list/motion.ts`', since: agoIso(3), updated: agoIso(1), next: 'The same film in Dark.' };
+    const data = { ...DATA, cards: DATA.cards.map(x => ({ ...x, work: x.key === a.key ? 'lw' : x.key === b.key ? 'lz' : x.key === c.key ? 'gone' : '' })), progress: workRec([lw, lz]) };
+    serve(data); await p.goto(base + '/?peek=1#review'); await p.waitForTimeout(1200);
+    // Everything the page says about the peeks: which are open, what they hold, where the link stands.
+    const look = (q, key) => q.evaluate(k => { const el = document.getElementById('item-' + k), box = el && el.querySelector('.to-work'), btn = box && box.querySelector('[data-act="peek"]'), panel = box && box.querySelector('.peek'), link = box && box.querySelector('a[data-act="to-work"]');
+      const txt = n => { if (!n) return ''; const d = n.cloneNode(true); d.querySelectorAll('.vh').forEach(v => v.remove()); return d.textContent.replace(/\s+/g, ' ').trim(); };
+      const r = n => (n ? n.getBoundingClientRect() : null), b = r(btn), q = r(panel);
+      return { has: !!btn && btn.checkVisibility(), name: btn?.getAttribute('aria-label') || '', exp: btn?.getAttribute('aria-expanded') || '', controls: !!panel && btn?.getAttribute('aria-controls') === panel.id, big: !!b && b.width >= 44 && b.height >= 44,
+        shown: !!panel && panel.checkVisibility(), text: txt(panel), glyph: panel?.querySelector('svg.g')?.dataset.s || '', code: txt(panel?.querySelector('.md code')), strong: txt(panel?.querySelector('.md strong')), go: !!panel?.querySelector('a[data-act="to-work"]'),
+        left: q ? Math.round(q.left) : 0, right: q ? Math.round(q.right) : 0, linkTop: link ? Math.round(link.getBoundingClientRect().top) : null, animation: panel ? getComputedStyle(panel).animationName : '',
+        focus: document.activeElement === btn ? 'btn' : document.activeElement === link ? 'link' : document.activeElement?.className || document.activeElement?.tagName }; }, key);
+    const open = () => p.evaluate(() => [...document.querySelectorAll('.peek')].filter(x => x.checkVisibility()).length);
+    const g0 = await look(p, a.key), gc = await look(p, c.key);
+    expect(g0.has && g0.exp === 'false' && g0.controls && g0.name === 'About Header colours in Dark' && g0.big && !g0.shown && !gc.has && await open() === 0,
+      at('beside a card’s link to its task, a button that shows the task here; none where the task isn’t on Work (' + JSON.stringify([g0, gc.has]) + ')'));
+    await p.locator(`${sel(a)} [data-act="peek"]`).scrollIntoViewIfNeeded(); const before = (await look(p, a.key)).linkTop;
+    await p.tap(`${sel(a)} [data-act="peek"]`); await p.waitForTimeout(400);
+    const g1 = await look(p, a.key);
+    expect(g1.shown && g1.exp === 'true' && g1.glyph === 'waiting' && ['Header colours in Dark', 'Needs you', 'Waiting on you for 3h 12m', 'Where it stands', 'Needs your pick on the header card.', 'All 64 checks passed', 'Next', 'The colours you pick, in every screen.', 'Open on Work'].every(w => g1.text.includes(w)),
+      at('a tap shows the task in the card: title, status, how long it has waited, where it stands, its checks and next step (' + JSON.stringify(g1) + ')'));
+    expect(g1.code === 'src/theme/colors.ts' && g1.strong === 'every' && g1.go && g1.linkTop === before, at('its words are Claude’s, set as on Work, and the card’s link keeps its place (' + JSON.stringify([g1.code, g1.strong, before, g1.linkTop]) + ')'));
+    await layout(p, at, 'review', true);
+    await p.emulateMedia({ forcedColors: 'active' }); await p.waitForTimeout(150);
+    const edge = await p.locator(`${sel(a)} .peek`).evaluate(n => getComputedStyle(n).borderTopWidth);
+    await p.emulateMedia({ forcedColors: 'none' });
+    expect(edge === '1px', at('in forced colours the panel keeps an edge (' + edge + ')'));
+    await p.screenshot({ path: join(out, 'z-peek.png') });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'z-peek-dark.png') }); await p.emulateMedia({ colorScheme: 'light' });
+    await p.locator(`${sel(b)} [data-act="peek"]`).scrollIntoViewIfNeeded(); const bt = (await look(p, b.key)).linkTop;
+    await p.tap(`${sel(b)} [data-act="peek"]`); await p.waitForTimeout(400);
+    const g2 = await look(p, b.key), g2a = await look(p, a.key);
+    expect(g2.shown && !g2a.shown && g2a.exp === 'false' && await open() === 1 && g2.linkTop === bt, at('one is open at a time, and what was tapped keeps its place (' + JSON.stringify([bt, g2.linkTop, g2a.shown]) + ')'));
+    expect(g2.text.includes('Editing for 3m · src/list/motion.ts') && g2.text.includes('In progress') && !g2.text.includes('Where it stands') && !g2.text.includes('checks'), at('a piece at work says what it is doing now; with no note or checks, nothing stands for them (' + JSON.stringify(g2.text) + ')'));
+    await p.evaluate(r => window.__write('progress', 'now', r), workRec([lw, { ...lz, status: 'review', phase: 'checking', step: 'the dark pass', since: agoIso(1), note: 'Films are up.' }], 1000)); await p.waitForTimeout(700);
+    const g3 = await look(p, b.key);
+    expect(g3.shown && ['Being checked', 'Running checks for 1m · the dark pass', 'Films are up.', 'Not checked'].every(w => g3.text.includes(w)) && g3.glyph !== g2.glyph, at('it follows the live record while open (' + JSON.stringify(g3.text) + ')'));
+    await p.evaluate(r => window.__write('progress', 'now', r), workRec([lw], 2000)); await p.waitForTimeout(700);
+    const g4 = await look(p, b.key);
+    expect(!g4.has && !g4.shown && await open() === 0, at('a task gone from Work takes its panel and button with it (' + JSON.stringify(g4) + ')'));
+    // By the keyboard: Enter opens, Escape closes and stays on the button.
+    await p.focus(`${sel(a)} [data-act="peek"]`); await p.keyboard.press('Enter'); await p.waitForTimeout(300);
+    const k1 = await look(p, a.key); await p.keyboard.press('Tab'); await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    const k2 = await look(p, a.key);
+    expect(k1.shown && k1.focus === 'btn' && !k2.shown && k2.focus === 'btn' && k2.exp === 'false', at('the keyboard opens it from the button and Escape closes it, back on the button (' + JSON.stringify([k1.focus, k2]) + ')'));
+    // Its own way to Work, and the card's link as before.
+    await p.tap(`${sel(a)} [data-act="peek"]`); await p.waitForTimeout(300); await p.tap(`${sel(a)} .peek [data-act="to-work"]`); await p.waitForTimeout(900);
+    const w1 = await p.evaluate(() => ({ hash: location.hash, focus: document.activeElement?.closest('.w')?.dataset.id || '' }));
+    await p.evaluate(() => { location.hash = '#review'; }); await p.waitForTimeout(500);
+    await p.tap(`${sel(a)} [data-act="peek"]`).catch(() => {}); await p.waitForTimeout(200);
+    await p.tap(`${sel(a)} .to-work a.to`); await p.waitForTimeout(900);
+    const w2 = await p.evaluate(() => ({ hash: location.hash, focus: document.activeElement?.closest('.w')?.dataset.id || '' }));
+    expect(w1.hash === '#work' && w1.focus === 'lw' && w2.hash === '#work' && w2.focus === 'lw', at('Open on Work and the card’s link both go to the task’s row (' + JSON.stringify([w1, w2]) + ')'));
+    // The narrowest screen, and Reduce Motion.
+    await p.evaluate(() => { location.hash = '#review'; }); await p.setViewportSize({ width: 320, height: 700 }); await p.emulateMedia({ reducedMotion: 'reduce' }); await p.waitForTimeout(400);
+    if (await open()) await p.tap(`${sel(a)} [data-act="peek"]`);
+    await p.tap(`${sel(a)} [data-act="peek"]`); await p.waitForTimeout(150);
+    const n = await look(p, a.key);
+    expect(n.shown && n.left >= 0 && n.right <= 320 && !(await sideways(p)) && n.animation === 'none', at('at 320 px it stays on the screen, and with Reduce Motion it is simply there (' + JSON.stringify([n.left, n.right, n.animation]) + ')'));
+    await p.emulateMedia({ reducedMotion: 'no-preference' });
+
+    // With a mouse, resting on the link shows it over the page.
+    await desk(at, async q => {
+      await q.goto(base + '/?peek=2#review'); await q.waitForTimeout(1200);
+      const float = () => q.evaluate(() => { const f = document.querySelector('.peek-float'); if (!f || !f.checkVisibility()) return null; const r = f.getBoundingClientRect(), bar = document.querySelector('.sendbar:not([hidden]) .inner'), s = bar && bar.getBoundingClientRect();
+        return { text: f.textContent.replace(/\s+/g, ' '), hidden: f.getAttribute('aria-hidden'), tabbed: [...f.querySelectorAll('a,button')].filter(x => x.tabIndex >= 0).length, left: r.left, right: r.right, top: r.top, bottom: r.bottom, send: s ? s.top : innerHeight, wide: document.documentElement.clientWidth, high: innerHeight, n: document.querySelectorAll('.peek-float').length, z: +getComputedStyle(f).zIndex, zs: +getComputedStyle(document.querySelector('.sendbar')).zIndex }; });
+      const mid = k => q.evaluate(k => { const r = document.querySelector('#item-' + CSS.escape(k) + ' .to-work a.to').getBoundingClientRect(); return { x: r.left + 40, y: r.top + r.height / 2, top: r.top, bottom: r.bottom }; }, k);
+      const below = () => q.evaluate(k => Math.round(document.querySelector('#item-' + CSS.escape(k) + ' .choices, #item-' + CSS.escape(k) + ' .opts, #item-' + CSS.escape(k) + ' .verdicts').getBoundingClientRect().top), a.key);
+      await q.evaluate(k => document.querySelector('#item-' + CSS.escape(k) + ' .to-work').scrollIntoView({ block: 'center' }), a.key);
+      const m = await mid(a.key), y0 = await below();
+      await q.mouse.move(m.x, m.y); await q.waitForTimeout(120); const early = await float(); await q.waitForTimeout(450);
+      const f = await float();
+      expect(!early && !!f && f.text.includes('Waiting on you for 3h 1') && f.text.includes('All 64 checks passed') && f.text.includes('Open on Work') && f.hidden === 'true' && f.tabbed === 0 && await below() === y0,
+        at('resting on the link for a moment shows the task over the page, moving nothing (' + JSON.stringify([early, f, y0, await below()]) + ')'));
+      await q.screenshot({ path: join(out, 'z-peek-hover.png') });
+      await q.emulateMedia({ colorScheme: 'dark' }); await q.waitForTimeout(200); await q.screenshot({ path: join(out, 'z-peek-hover-dark.png') }); await q.emulateMedia({ colorScheme: 'light' });
+      await q.mouse.move(f.left + 30, f.top + 30, { steps: 6 }); await q.waitForTimeout(500);
+      expect(!!await float(), at('the pointer can travel into it'));
+      await q.mouse.move(5, 5); await q.waitForTimeout(600);
+      expect(!await float(), at('leaving both closes it'));
+      await q.mouse.move(m.x, m.y); await q.waitForTimeout(550); await q.keyboard.press('Escape'); await q.waitForTimeout(100); await q.mouse.move(m.x + 3, m.y); await q.waitForTimeout(500);
+      expect(!await float(), at('Escape closes it, and it stays closed while the pointer rests'));
+      await q.mouse.move(5, 5); await q.waitForTimeout(100);
+      // Low on the screen it opens upward, never over Send.
+      await q.evaluate(() => scrollTo(0, 0)); await q.setViewportSize({ width: 1100, height: Math.round((await mid(a.key)).bottom) + 90 }); await q.waitForTimeout(300);
+      const low = await mid(a.key); await q.mouse.move(low.x, low.y); await q.waitForTimeout(550);
+      const fl = await float();
+      expect(!!fl && fl.bottom <= low.top && fl.bottom <= fl.send && fl.top >= 0 && fl.z < fl.zs, at('near the foot of the screen it opens above the link, clear of Send (' + JSON.stringify([fl, low]) + ')'));
+      // It follows the live record, and goes when its task does.
+      await q.evaluate(r => window.__write('progress', 'now', r), workRec([{ ...lw, status: 'stuck' }, lz], 1000)); await q.waitForTimeout(600);
+      const f2 = await float();
+      expect(!!f2 && f2.text.includes('Stuck') && !f2.text.includes('Waiting on you'), at('it follows the live record (' + JSON.stringify(f2 && f2.text) + ')'));
+      await q.evaluate(r => window.__write('progress', 'now', r), workRec([lz], 2000)); await q.waitForTimeout(600);
+      expect(!await float(), at('a task gone from Work takes it away'));
+      await q.evaluate(r => window.__write('progress', 'now', r), workRec([lw, lz], 3000)); await q.waitForTimeout(600); await q.mouse.move(5, 5); await q.setViewportSize({ width: 1100, height: 900 });
+      // One at a time: an open one in a card gives way to the one hovered, which keeps its place.
+      await q.click(`${sel(a)} [data-act="peek"]`); await q.waitForTimeout(300);
+      await q.evaluate(k => document.querySelector('#item-' + CSS.escape(k) + ' .to-work').scrollIntoView({ block: 'center' }), b.key); await q.waitForTimeout(200);
+      const mb = await mid(b.key); await q.mouse.move(mb.x, mb.y); await q.waitForTimeout(550);
+      const f3 = await float(), mb2 = await mid(b.key), inflow = await q.evaluate(() => [...document.querySelectorAll('.dec .peek')].filter(x => x.checkVisibility()).length);
+      expect(!!f3 && f3.n === 1 && !inflow && Math.abs(mb2.top - mb.top) < 2 && f3.text.includes('Film the new list'), at('one is open at a time, and the hovered link stays under the pointer (' + JSON.stringify([inflow, mb.top, mb2.top]) + ')'));
+      await q.setViewportSize({ width: 320, height: 640 }); await q.mouse.move(5, 5); await q.waitForTimeout(600);
+      await q.evaluate(k => document.querySelector('#item-' + CSS.escape(k) + ' .to-work').scrollIntoView({ block: 'center' }), b.key); await q.waitForTimeout(200);
+      const ms = await mid(b.key); await q.mouse.move(ms.x, ms.y); await q.waitForTimeout(550);
+      const f4 = await float();
+      expect(!!f4 && f4.left >= 0 && f4.right <= f4.wide && f4.top >= 0 && f4.bottom <= f4.send && !(await sideways(q)), at('in a window 320 px wide it stays on the screen (' + JSON.stringify(f4) + ')'));
+      await q.mouse.click(ms.x, ms.y); await q.waitForTimeout(900);
+      expect(await q.evaluate(() => location.hash === '#work' && document.activeElement?.closest('.w')?.dataset.id === 'lz') && !await float(), at('a click on the link still goes to Work, and nothing floats there'));
+    });
+  });
+  await flow('z-steps', 'all', FRESH_SEED, async (p, at, serve) => {
+    // The example as built: a task with four steps.
+    await p.goto(base + '/?steps=0#work'); await p.waitForTimeout(900);
+    const ex = await p.locator('#view-work details.steps > summary').first().textContent().catch(() => '');
+    expect((WORK.find(x => x.id === 'list-films')?.steps || []).length === 4 && ex.startsWith('Last 4 steps'), at('the example has a task with four steps (' + JSON.stringify(ex) + ')'));
+    const steps = [{ phase: 'reading', step: 'How a card is added now', at: agoIso(80), for: 6 }, { phase: 'planning', step: 'Three ways: **slide**, fade and spring', at: agoIso(70), for: 135 },
+      { phase: 'juggling', step: 'Not a phase', at: agoIso(65), for: 1 }, { phase: 'editing', step: '`src/list/motion.ts`', at: agoIso(60), for: 0.5 }, { phase: 'building', step: 'Builds for a phone, one for each of the three ways a card can arrive', at: agoIso(30) }, { phase: 'checking', step: 'A step with no time kept' }];
+    const piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: agoIso(1), who: { kind: 'subagent', name: id }, ...more });
+    const work = [piece('run', 'working', { phase: 'checking', step: 'Filming the spring', since: agoIso(4), steps }), piece('ask', 'waiting', { waitingSince: agoIso(20), steps: steps.slice(0, 1) }),
+      piece('stk', 'stuck', { steps: steps.slice(0, 2) }), piece('end', 'done', { ended: agoIso(1), steps }), piece('old', 'working', { phase: 'editing', since: agoIso(5) }), piece('odd', 'working', { steps: 'no' })];
+    // A first visit (nothing kept when the page opens), so what is there counts as seen.
+    await p.addInitScript(() => { if (!sessionStorage.getItem('first')) { sessionStorage.setItem('first', '1'); localStorage.clear(); } }); serve({ ...DATA, progress: workRec(work) }); await p.goto(base + '/?steps=1#review'); await p.waitForTimeout(900);
+    await p.evaluate(() => { location.hash = '#work'; }); await p.waitForTimeout(500); await openDone(p);
+    const read = () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id]')].map(r => { const d = r.querySelector(':scope > details.steps, :scope > .w-in > details.steps'), sum = d && d.querySelector('summary');
+      const txt = n => { if (!n) return ''; const c = n.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return c.textContent.replace(/\s+/g, ' ').trim(); };
+      return [r.dataset.id, d ? { open: d.open, sum: txt(sum), heard: sum.textContent.replace(/\s+/g, ' ').trim(), after: d.previousElementSibling?.className || '', big: sum.getBoundingClientRect().height >= 44,
+        lines: d.open ? [...d.querySelectorAll('li')].map(li => txt(li)) : [], code: txt(d.querySelector('li code')), strong: txt(d.querySelector('li strong')) } : null]; })));
+    const g = await read();
+    expect(!!g.run && !g.run.open && g.run.sum === 'Last 5 steps' && g.run.heard === 'Last 5 steps of Piece run' && g.run.after === 'w-now' && g.run.big,
+      at('under what it is doing now, a closed fold says how many steps it took before (' + JSON.stringify(g.run) + ')'));
+    expect(g.ask?.sum === 'Last step' && g.stk?.sum === 'Last 2 steps' && !g.end && !g.old && !g.odd, at('waiting and stuck work keep theirs; finished work, a record with none and a broken one show nothing (' + JSON.stringify([g.ask, g.stk, g.end, g.old, g.odd]) + ')'));
+    await p.tap('#view-work .w[data-id="run"] details.steps > summary'); await p.waitForTimeout(400);
+    const o = (await read()).run;
+    expect(o.open && o.lines.length === 5 && /^Running checks · A step with no time kept$/.test(o.lines[0]) && /^Building · Builds for a phone.*Began 30m ago$/.test(o.lines[1]) && /^Editing · src\/list\/motion\.ts ?30s$/.test(o.lines[2])
+      && /^Planning · Three ways: slide, fade and spring ?2h 15m$/.test(o.lines[3]) && /^Reading · How a card is added now ?6m$/.test(o.lines[4]) && o.code === 'src/list/motion.ts' && o.strong === 'slide',
+      at('open, one line each, the latest first: the phase, the step, how long it took or when it began, and neither when neither was kept (' + JSON.stringify(o) + ')'));
+    await p.screenshot({ path: join(out, 'z-steps.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'z-steps-dark.png'), fullPage: true }); await p.emulateMedia({ colorScheme: 'light' });
+    // A newer record draws Work again: the fold stays open, and a new step alone is never Updated.
+    await p.evaluate(r => window.__write('progress', 'now', r), workRec([{ ...work[0], step: 'The dark pass', steps: [...steps.slice(1), { phase: 'checking', step: 'Filming the spring', at: agoIso(4), for: 4 }] }, ...work.slice(1)], 1000)); await p.waitForTimeout(700);
+    const marks = () => p.evaluate(() => [...document.querySelectorAll('#view-work .w[data-id="run"] .new')].map(m => m.textContent));
+    const n = (await read()).run, m0 = await marks();
+    expect(n.open && n.lines[0].startsWith('Running checks · Filming the spring') && !m0.length, at('a newer record moves the steps on, the fold still open, and marks nothing Updated (' + JSON.stringify([n.lines[0], m0]) + ')'));
+    await p.evaluate(r => window.__write('progress', 'now', r), workRec([{ ...work[0], note: 'Films are up.' }, ...work.slice(1)], 2000)); await p.waitForTimeout(700);
+    expect((await marks()).join().includes('Updated'), at('the same page does mark a change of its words Updated'));
+    // By the keyboard it closes and opens, keeping the focus.
+    await p.focus('#view-work .w[data-id="run"] details.steps > summary'); await p.keyboard.press('Enter'); await p.waitForTimeout(200);
+    const c1 = (await read()).run; await p.keyboard.press('Enter'); await p.waitForTimeout(200);
+    expect(!c1.open && (await read()).run.open && await p.evaluate(() => !!document.activeElement?.closest('details.steps')), at('the keyboard folds and unfolds it'));
+    await layout(p, at, 'work', true);
+    await p.setViewportSize({ width: 320, height: 800 }); await p.waitForTimeout(300);
+    expect(!(await sideways(p)), at('the steps fit at 320 px'));
+    await p.screenshot({ path: join(out, 'z-steps-320.png'), fullPage: true });
+  });
   // ----- 0.6 round 2: flows on the db and comments this check's server holds -----
   // They outlive reloads and are apart from each device's storage (?bare=1 takes that away); every device and tab of a
   // flow shares them; thread ids only go up; each post is logged with the send records the db held as it posted. A
