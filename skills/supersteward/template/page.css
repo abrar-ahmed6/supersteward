@@ -923,6 +923,21 @@ details.more{margin:8px 0 0}
 :is(.group > .rows,.did-l) > .w:not([data-folded],[data-open]){margin:0 0 12px;padding:16px 16px 16px calc(var(--gut) + 16px);border:0;border-radius:var(--r-tile);background:linear-gradient(color-mix(in srgb,var(--wc) 2%,var(--page)),color-mix(in srgb,var(--wc) 6%,var(--page)));box-shadow:inset 0 1px 0 var(--lit),0 0 0 1px color-mix(in srgb,var(--wc) 20%,transparent),0 1px 1px var(--cast),0 8px 16px -8px var(--cast)}
 .group > .rows > .w:last-child{margin-bottom:0}
 @media (max-width:380px){:is(.group > .rows,.did-l) > .w:not([data-folded],[data-open]){padding-left:calc(var(--gut) + 12px);padding-right:12px}}
+/* Up next: flat and quiet, as a round's short rows; no card, since nothing there has started. */
+.up{position:relative;display:grid;grid-template-columns:var(--col) minmax(0,1fr);align-content:start;column-gap:var(--gap);padding:12px 0;border-top:1px solid var(--line-soft);font-size:15px;line-height:22px}
+.rows > .up:first-child{border-top:0}
+.up > .g{height:22px}
+.up > .w-title{grid-column:2;font-weight:500}
+.up-after{grid-column:2;justify-self:start;max-width:100%;margin-top:2px;border-radius:var(--r-chip);color:var(--ink-3);font-size:13px;line-height:18px;overflow-wrap:anywhere}
+.up-after b{color:var(--ink-2);font-weight:500;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
+.up-after:hover{text-decoration:none}
+.up-after:hover b{color:var(--ink);text-decoration-color:currentColor}
+/* A thumb's height, over the words above and the room below, so the row still grows with the lines. */
+@media (pointer:coarse){.up-after{position:relative}.up-after::after{content:"";position:absolute;inset:-14px 0}}
+.up[data-moving]{z-index:2;border-radius:var(--r);background-color:var(--page)}
+.group[data-group=queued] > .toggle{margin:10px 0 0 -12px}
+.pk-wait{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
+.pk-wait b{color:var(--ink-2);font-weight:500}
 .w-spent{color:var(--ink-2)}
 .w-spent b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 /* What a round did: a flat list of short rows, two lines each: the title with its share and its price, in columns that line

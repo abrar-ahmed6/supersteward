@@ -504,6 +504,28 @@
     "at": "2026-12-02T10:30+00:00",
     "skipped": "a real phone"
    }
+  },
+  {
+   "id": "dark-films",
+   "title": "Film the new list in Dark",
+   "status": "queued",
+   "after": "list-films"
+  },
+  {
+   "id": "search",
+   "title": "Search your notes",
+   "status": "queued"
+  },
+  {
+   "id": "share-list",
+   "title": "Share a list with a link",
+   "status": "queued"
+  },
+  {
+   "id": "sort-hand",
+   "title": "Sort a list by hand",
+   "status": "queued",
+   "after": "search"
   }
  ]
 }

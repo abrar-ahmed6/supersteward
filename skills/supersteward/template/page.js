@@ -11,7 +11,7 @@
   // state has one glyph (g-<shape>) wherever it shows, coloured by data-s: the ring fills as a thing moves along.
   const ic = (n, cls) => '<svg class="i' + (cls ? ' ' + cls : '') + '" aria-hidden="true"><use href="#i-' + n + '"/></svg>';
   const SHAPE = { open: 'ring', waiting: 'needs', stuck: 'stuck', working: 'half', review: 'three', done: 'done', unchecked: 'unchecked',
-    draft: 'half', changed: 'needs', sent: 'three', settled: 'done', dropped: 'dropped', later: 'later', none: 'none', 'later-on': 'later-on', 'none-on': 'none-on', picked: 'done',
+    draft: 'half', changed: 'needs', sent: 'three', settled: 'done', dropped: 'dropped', queued: 'ring', later: 'later', none: 'none', 'later-on': 'later-on', 'none-on': 'none-on', picked: 'done',
     info: 'info', pick: 'ring', box: 'box', 'box-on': 'box-on' };
   const gl = s => '<svg class="g" data-s="' + s + '" aria-hidden="true"><use href="#g-' + (SHAPE[s] || 'ring') + '"/></svg>';
   // A glyph that changes state while the reviewer is looking sweeps into its new state (once; transform and opacity
@@ -735,7 +735,7 @@
     if (!firstLook || !(device.ok || marksIn) || baselined) return;
     baselined = true;
     DATA.cards.forEach(c => { seenHere.c[c.key] = 1; });
-    workItems().forEach(x => { seenHere.w[x.id] = workSig(x); });
+    [...workItems(), ...upNext()].forEach(x => { seenHere.w[x.id] = workSig(x); });
     keepSeen();
   };
   const markHtml = (id, word) => (word ? '<span class="gap">\u2002</span><span class="new" data-seen="' + esc(id) + '"><span class="vh">, </span>' + word + '<span class="vh"> since you looked</span></span>' : '');
@@ -755,7 +755,7 @@
   // On screen: 60% of the card or row in sight (of the screen, for one taller than it) while the page is in front, the
   // part under Send's bar (E1) or under the tabs stuck at the top not counted. One partly in sight is looked at again as
   // the page scrolls.
-  const seenRow = el => el.closest('#view-review > .dec, #view-work .w') || el;
+  const seenRow = el => el.closest('#view-review > .dec, #view-work :is(.w, .up)') || el;
   const nearly = new Set();
   const navEl = $('.nav');
   const enough = el => {
@@ -768,7 +768,7 @@
     const id = el.dataset.seenRow; if (!id) return;
     onScreen.unobserve(el); nearly.delete(el);
     if (id.startsWith('c:')) seenHere.c[id.slice(2)] = 1;
-    else { const x = workItems().find(w => 'w:' + w.id === id); if (x) { seenHere.w[x.id] = workSig(x); if (progressLive) opened.delete(x.id); } }
+    else { const x = findWork(id.slice(2)); if (x) { seenHere.w[x.id] = workSig(x); if (progressLive) opened.delete(x.id); } }
     keepSeen();
   };
   const onScreen = typeof IntersectionObserver === 'function' ? new IntersectionObserver(es => {
@@ -806,7 +806,8 @@
   };
   const look = () => {
     const had = seenHere.a, w = dict();
-    for (const x of workItems()) { const v = untold.has(x.id) ? own(had.w, x.id) : lookAs(x); if (v !== undefined) w[x.id] = v; }
+    // Those up next too, though never told: one that starts later is then "Now in progress", not new.
+    for (const x of [...workItems(), ...upNext()]) { const v = untold.has(x.id) ? own(had.w, x.id) : lookAs(x); if (v !== undefined) w[x.id] = v; }
     const same = !!had && stable(toDict(had.w)) === stable(w);
     seenHere.a = { at: untold.size ? had.at : Date.now(), w };
     if (!same) keepSeen();
@@ -2276,6 +2277,7 @@
     if (act === 'more-skipped') return moreLeftOut(b);
     if (act === 'to-work') { ev.preventDefault(); closeFloat(); return toWork(b.dataset.id); }
     if (act === 'done-toggle') { doneOpen = !doneOpen; return renderWork(); }
+    if (act === 'next-toggle') return toggleNext(b);
     if (act === 'only' || act === 'only-all') return sift(act === 'only' ? b.dataset.k : '');
     if (act === 'away-close') return closeAway();
     if (act === 'away-more') return moreAway(b);
@@ -3961,7 +3963,7 @@
       if (!Array.isArray(v.rounds)) v.rounds = [];
       if (v.round && ROUND.id && v.round !== ROUND.id) { if (!newerRound && roundNewer(v)) { safely(leaveLook); owed = true; newerRound = v.round; safely(renderBar); } }
       else if (newerThan(v, progressRec)) {
-        const was = workItems();
+        const was = [...workItems(), ...upNext()];
         progressRec = v; progressLive = true;
         if (workHeard) noteWork(was);
         safely(seenBefore);
@@ -4636,10 +4638,10 @@
   const lvHtml = lv => (lv ? '<span class="lv" data-l="' + lv[0] + '">' + ICON.up + esc(lv[1]) + '</span>' : '');
 
   // ---------- work: who is on what, where it stands, and what it took ----------
-  const STATUS = { stuck: 'Stuck', waiting: 'Needs you', working: 'In progress', review: 'Being checked', done: 'Done', dropped: 'Dropped' };
+  const STATUS = { stuck: 'Stuck', waiting: 'Needs you', working: 'In progress', review: 'Being checked', done: 'Done', dropped: 'Dropped', queued: 'Up next' };
   const GROUPS = ['waiting', 'stuck', 'working', 'review'];
   // Each status is said on a label tinted by what it means, as the header's chips are (the owner, 17 Dec).
-  const GROUP_TONE = { waiting: 'warn', stuck: 'bad', working: 'info', review: 'merged', done: 'good', dropped: 'neutral' };
+  const GROUP_TONE = { waiting: 'warn', stuck: 'bad', working: 'info', review: 'merged', done: 'good', dropped: 'neutral', queued: 'neutral' };
   const KIND = { main: 'Main session', session: 'Separate session', subagent: 'Helper agent', person: 'Person' };
   const KIND_ICON = { main: 'terminal', session: 'window', subagent: 'bot', person: 'user' };
   const DAY = 864e5, WEEK = 7 * DAY, FOLDED_SHOWN = 8;
@@ -4650,6 +4652,12 @@
   let progressRec = DATA.progress || { work: [], rounds: [] }, progressLive = false;
   const builtRec = progressRec;      // Claude's record as this page was built with it
   const workItems = () => (progressRec.work || []).filter(x => x && typeof x === 'object' && x.id);
+  // Work agreed to and not started (Up next): a list apart, so no count, filter, round or "what changed" takes it in, in
+  // the order Claude gave it.
+  const upNext = () => (Array.isArray(progressRec.upNext) ? progressRec.upNext : []).filter(x => x && typeof x === 'object' && x.id && x.title).map(x => ({ id: x.id, title: x.title, after: x.after, status: 'queued' }));
+  const findWork = id => workItems().find(x => x.id === id) || upNext().find(x => x.id === id);
+  const NEXT_SHOWN = 3;
+  let nextOpen = false;
   // How many there are in all, where the record holds only the latest (an older record doesn't say: then what it holds).
   const totalOf = (k, shown) => Math.max(shown, num(progressRec.totals && progressRec.totals[k]) || 0);
   const gitLink = (text, url) => (url ? '<a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(text) + ICON.out + '</a>' : esc(text));
@@ -5150,6 +5158,29 @@
       + (kids.length ? '<ol class="rows w-kids" aria-label="' + esc('Helpers of ' + title) + '">' + kids.map(k => workRow(k, ref, b)).join('') + '</ol>' : '')
       + (reopen ? closeBar('work-close', 'w-' + h, 'Close', x.title) + '</div>' : '') + '</li>';
   };
+  // Up next: a title and, where another task holds it up, a link to that task. No date, clock, bar or New mark: nothing
+  // here has started. Its hidden mark only notes that it was on screen.
+  const upRow = x => {
+    const on = x.after && x.after !== x.id ? findWork(x.after) : null, h = hash(x.id), k = 'w:' + x.id;
+    return '<li class="up" id="w-' + h + '" data-id="' + esc(x.id) + '" data-status="queued">' + gl('queued')
+      + '<p class="w-title" id="wt-' + h + '"><span class="vh">' + STATUS.queued + ': </span>' + esc(x.title) + '</p>'
+      + (on ? '<a class="up-after" href="#work" data-act="to-work" data-id="' + esc(on.id) + '"><span>Waits for <b>' + esc(on.title) + '</b></span></a>' : '')
+      + (!firstLook && own(seenHere.w, x.id) === undefined ? '<span data-seen="' + esc(k) + '" hidden></span>' : '') + '</li>';
+  };
+  // Under the work under way; with a state picked in the filter only that state's tasks show, so not then.
+  const upNextHtml = () => {
+    const all = upNext(); if (!all.length || only.size) return '';
+    const total = totalOf('upNext', all.length), more = all.length - NEXT_SHOWN;
+    return '<section class="group" data-group="queued"><h2>' + gl('queued') + '<span class="st-lbl" data-tone="neutral">' + STATUS.queued + '</span> <span class="n">' + total + '</span></h2>'
+      + '<ol class="rows">' + (nextOpen ? all : all.slice(0, NEXT_SHOWN)).map(upRow).join('') + '</ol>'
+      + (more > 0 ? '<button type="button" class="btn ghost small toggle" data-act="next-toggle" aria-expanded="' + nextOpen + '">' + ic('down', nextOpen ? 'flip' : '') + (nextOpen ? 'Show fewer' : 'And ' + more + ' more') + '</button>' : '')
+      + (nextOpen && total > all.length ? '<p class="note-line">Showing ' + all.length + ' of ' + total + ' up next.</p>' : '') + '</section>';
+  };
+  // Closing them, the button stays under the finger; opening, the rows come in above it and nothing else moves.
+  const toggleNext = b => {
+    const y = b.getBoundingClientRect().top; nextOpen = !nextOpen; renderWork();
+    const n = $('#view-work [data-act="next-toggle"]'); if (!nextOpen && n) scrollBy({ top: n.getBoundingClientRect().top - y, behavior: 'instant' });
+  };
   // ---------- time and cost, beside the work ----------
   // A section per round. What it took (time, list price, tokens), each beside the usual and the rounds before it; where it
   // went (two bars over the same parts, tokens above and price below, their colours named first, and one table); who did
@@ -5649,7 +5680,7 @@
   // A card's way to its piece of work: its status glyph, "Unblocks <title>" while the work waits on the reviewer or is
   // stuck, else "Part of <title>", and its status in words. None when the work isn't on Work.
   const workLink = c => {
-    const x = c.work ? workItems().find(w => w.id === c.work) : null; if (!x) return '';
+    const x = c.work ? findWork(c.work) : null; if (!x) return '';
     return '<a class="btn small to" href="#work" data-act="to-work" data-id="' + esc(x.id) + '">' + gl(STATUS[x.status] ? x.status : 'open') + '<span>' + (x.status === 'waiting' || x.status === 'stuck' ? 'Unblocks ' : 'Part of ')
       + '<b>' + esc(x.title) + '</b>' + (STATUS[x.status] ? ' · ' + esc(STATUS[x.status]) : '') + '</span></a>';
   };
@@ -5661,6 +5692,7 @@
     const checks = ck ? checksChip(ck, x.checksStale === true) + leftOutHtml(x) : unchecked ? chip(gl('unchecked'), 'Not checked', 'warn', 'unchecked') : '';
     return '<div class="pk-top">' + gl(x.status === 'done' && unchecked ? 'unchecked' : STATUS[x.status] ? x.status : 'open') + '<p class="pk-t">' + esc(x.title) + '</p></div>'
       + (STATUS[x.status] ? '<p class="pk-st"><span class="st-lbl" data-tone="' + GROUP_TONE[x.status] + '">' + esc(STATUS[x.status]) + '</span></p>' : '')
+      + (x.status === 'queued' && x.after && findWork(x.after) ? '<p class="pk-wait">Waits for <b>' + esc(findWork(x.after).title) + '</b></p>' : '')
       + nowLine(x) + (x.note ? peekRow('Where it stands', points(x.note)) : '') + (checks ? '<div class="w-chips">' + checks + failedLine(x) + '</div>' : '') + (x.next ? peekRow('Next', md(capital(x.next))) : '')
       + '<div class="pk-foot"><a class="btn small pk-go" href="#work" data-act="to-work" data-id="' + esc(x.id) + '"><span>Open on Work</span>' + ic('next') + '</a></div>';
   };
@@ -5674,7 +5706,7 @@
   const syncLinks = () => {
     for (const c of DATA.cards) {
       const box = c.work ? toWorkBox(c.key) : null; if (!box) continue;
-      const x = workItems().find(w => w.id === c.work);
+      const x = findWork(c.work);
       box.hidden = !x;
       if (!x) { if (peekOpen === c.key) peekOpen = ''; box.textContent = ''; continue; }
       if (!box.firstChild) box.innerHTML = '<p class="pk-line"><span class="pk-a"></span><button type="button" class="btn ghost icon pk-btn" data-act="peek" aria-controls="pk-' + esc(c.key) + '">' + ICON.chev + '</button></p><div class="peek" id="pk-' + esc(c.key) + '" role="group" hidden></div>';
@@ -5709,7 +5741,7 @@
   };
   const syncFloat = () => {
     if (!float) return;
-    const c = itemsById.get(float.key), x = c && workItems().find(w => w.id === c.work), a = $('.pk-a > a', toWorkBox(float.key) || undefined);
+    const c = itemsById.get(float.key), x = c && findWork(c.work), a = $('.pk-a > a', toWorkBox(float.key) || undefined);
     if (!x || !a || !a.getClientRects().length) return closeFloat();
     repaint(float.box, peekHtml(x)); $$('a, button', float.box).forEach(e => { e.tabIndex = -1; });
     placeFloat(a);
@@ -5753,7 +5785,8 @@
   const toTab = v => { if (location.hash !== '#' + v) { try { window.history.pushState(null, '', '#' + v); } catch (e) { location.hash = v; } } route(); };
   const toWork = id => {
     toTab('work');
-    const at = () => $('#view-work .w[data-id="' + CSS.escape(id) + '"]');
+    const at = () => $('#view-work :is(.w, .up)[data-id="' + CSS.escape(id) + '"]');
+    if (upNext().findIndex(x => x.id === id) >= NEXT_SHOWN && !nextOpen) { nextOpen = true; renderWork(); }
     if (only.size && !at() && !only.has(workItems().find(x => x.id === id)?.status)) { only.clear(); renderWork(); }      // filtered out: the filter goes first
     // A helper is drawn inside its parent, so a parent folded away opens too: the piece and every piece above it.
     if (!at() || at().hasAttribute('data-folded')) {
@@ -5811,7 +5844,7 @@
   };
   // The words the reviewer has selected on Work, by their row and their own text, to select again once it is drawn afresh.
   const textsOf = el => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), out = []; while (w.nextNode()) out.push(w.currentNode); return out; };
-  const ROW = '.w[data-id], .rd[data-r], .group', rowIs = el => (el.matches('.w') ? '.w[data-id="' + CSS.escape(el.dataset.id) + '"]' : el.matches('.rd') ? '.rd[data-r="' + CSS.escape(el.dataset.r) + '"]' : '.group[data-group="' + el.dataset.group + '"]');
+  const ROW = '.w[data-id], .up, .rd[data-r], .group', rowIs = el => (el.matches('.w, .up') ? ':is(.w, .up)[data-id="' + CSS.escape(el.dataset.id) + '"]' : el.matches('.rd') ? '.rd[data-r="' + CSS.escape(el.dataset.r) + '"]' : '.group[data-group="' + el.dataset.group + '"]');
   const keepWords = () => {
     const s = getSelection(), r = s && s.rangeCount && !s.isCollapsed ? s.getRangeAt(0) : null; if (!r || !views.work.contains(r.commonAncestorContainer)) return null;
     const xs = textsOf(r.commonAncestorContainer.nodeType === 3 ? r.commonAncestorContainer.parentElement : r.commonAncestorContainer).filter(t => t.data.trim() && r.intersectsNode(t)); if (!xs.length) return null;
@@ -5875,8 +5908,8 @@
     };
     // Dropped comes last: stopped for good, kept with the reason, so what was tried isn't tried again.
     if (ref.sift) html += [...ORDER.filter(k => only.has(k)), ...ORDER.filter(k => !only.has(k))].map(group).join('');
-    else { html += GROUPS.map(group).join(''); tail += group('done') + group('dropped'); }
-    if (!items.length) html += '<div class="empty"><h2>No tasks recorded yet</h2><p>When ' + esc(AGENT) + ' starts a piece of work, it shows here with where it stands.</p></div>';
+    else { html += GROUPS.map(group).join('') + upNextHtml(); tail += group('done') + group('dropped'); }
+    if (!items.length && !upNext().length) html += '<div class="empty"><h2>No tasks recorded yet</h2><p>When ' + esc(AGENT) + ' starts a piece of work, it shows here with where it stands.</p></div>';
     // The live record has room for so many pieces: what it leaves out is said, never silently cut.
     const all = totalOf('work', items.length);
     if (all > items.length) tail += '<p class="note-line">Showing ' + items.length + ' of ' + all + ' pieces of work: what isn’t finished, then the latest finished.</p>';
@@ -5885,8 +5918,8 @@
     html = siftHtml(items) + [html, ref.sift ? '' : costHtml(rec, ref), tail].map(h => (h ? '<div class="pane">' + h + '</div>' : '')).join('');
     // Drawn again in place: what had the keyboard's focus keeps it, found by its row and its place among the row's controls
     // (a time by its place, a part that opens by its name); outside a row, by its place in its own view, so a change in the other view doesn't move it.
-    const ctl = 'button, a, summary, input, [tabindex]', a = document.activeElement, had = a && a !== views.work && views.work.contains(a), row = had ? a.closest('.w, .rd[data-r]:not([data-r=""])') || a.closest('.group, .cost') : null;
-    const at = had ? $$(ctl, row || views.work).indexOf(a) : -1, id = !row ? null : row.matches('.group') ? '.group[data-group="' + row.dataset.group + '"]' : row.matches('.cost') ? '.cost' : row.matches('.rd') ? '.rd[data-r="' + CSS.escape(row.dataset.r) + '"]' : '.w[data-id="' + CSS.escape(row.dataset.id) + '"]', act = had ? a.dataset.act || '' : '', tm = had ? a.dataset.tm || '' : '', fold = had && a.matches('details[data-id] > summary') ? a.parentElement.dataset.id : '';
+    const ctl = 'button, a, summary, input, [tabindex]', a = document.activeElement, had = a && a !== views.work && views.work.contains(a), row = had ? a.closest('.w, .up, .rd[data-r]:not([data-r=""])') || a.closest('.group, .cost') : null;
+    const at = had ? $$(ctl, row || views.work).indexOf(a) : -1, id = !row ? null : row.matches('.group') ? '.group[data-group="' + row.dataset.group + '"]' : row.matches('.cost') ? '.cost' : row.matches('.rd') ? '.rd[data-r="' + CSS.escape(row.dataset.r) + '"]' : ':is(.w, .up)[data-id="' + CSS.escape(row.dataset.id) + '"]', act = had ? a.dataset.act || '' : '', tm = had ? a.dataset.tm || '' : '', fold = had && a.matches('details[data-id] > summary') ? a.parentElement.dataset.id : '';
     const part = had && a.matches('.pk') ? '.pk[data-p="' + a.dataset.p + '"]' : had && a.matches('.pk-row') ? 'tr[data-p="' + a.closest('tr').dataset.p + '"] .pk-row' : '';
     const ticks = ticksIn(views.work), words = keepWords(), sx = $('.only-r', views.work)?.scrollLeft || 0;
     redrawing = true;
@@ -5895,7 +5928,9 @@
     giveWords(words);
     if (!had) return;
     const now = id === null ? views.work : $(id, views.work), xs = now ? $$(ctl, now) : [];
-    const same = (tm && xs.find(x => x.dataset.tm === tm)) || (part && xs.find(x => x.matches(part))) || (act === 'to-work' && a.dataset.id && xs.find(x => x.dataset.act === act && x.dataset.id === a.dataset.id)) || (act === 'only' && xs.find(x => x.dataset.k === a.dataset.k)) || (fold && xs.find(x => x.matches('details > summary') && x.parentElement.dataset.id === fold)) || act && (xs[at]?.dataset.act === act ? xs[at] : xs.find(x => x.dataset.act === act)) || (act ? null : xs[at]) || xs[0] || (only.size ? $('.only [aria-pressed="true"]', views.work) : null);
+    // A title up next holds the focus only as a link's end: the new one takes it, or its task's title once started.
+    const title = had && a.matches('.up > .w-title') && now && $('.w-title', now); if (title) title.tabIndex = -1;
+    const same = title || (tm && xs.find(x => x.dataset.tm === tm)) || (part && xs.find(x => x.matches(part))) || (act === 'to-work' && a.dataset.id && xs.find(x => x.dataset.act === act && x.dataset.id === a.dataset.id)) || (act === 'only' && xs.find(x => x.dataset.k === a.dataset.k)) || (fold && xs.find(x => x.matches('details > summary') && x.parentElement.dataset.id === fold)) || act && (xs[at]?.dataset.act === act ? xs[at] : xs.find(x => x.dataset.act === act)) || (act ? null : xs[at]) || xs[0] || (only.size ? $('.only [aria-pressed="true"]', views.work) : null);
     redrawing = !!part && !!same && same.matches(part);
     if (part && !redrawing) setPeek(null);      // its part is gone: nothing is left shown for it
     if (same) same.focus({ preventScroll: true });
@@ -5965,7 +6000,7 @@
   // nothing is laid out twice). It waits while a finger or a key is down and just after, and never plays with Reduce Motion,
   // for the record the page starts from, or while the page is hidden. Any other redraw of Work places it all at once.
   const HOLD = 300, MOVE = 350, MOVE_EASE = 'cubic-bezier(.45,.05,.2,1)';     // slow to start, so the eye can follow it across the screen
-  const UNITS = '.only, .group > h2, .group > .btn, .w, .pane > .note-line, .cost > :not(.rds, .rds-old), .rds-old > summary, .rd, .rd-b > *, .rt';
+  const UNITS = '.only, .group > h2, .group > .btn, .w, .up, .pane > .note-line, .cost > :not(.rds, .rds-old), .rds-old > summary, .rd, .rd-b > *, .rt';
   let moveAt = 0, moving = [], handDown = false, handUp = -1e9, keyAt = -1e9;
   const hand = ev => { handDown = ev.type === 'pointerdown' || ev.type === 'touchstart' || (ev.type.startsWith('touch') && ev.touches.length > 0); if (!handDown) handUp = performance.now(); };
   ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'touchcancel'].forEach(t => addEventListener(t, hand, { capture: true, passive: true }));
@@ -5980,14 +6015,14 @@
   const endMove = () => { clearTimeout(moveAt); moveAt = 0; settleMove(); lent = false; views.work.style.minHeight = ''; };
   const shows = el => (typeof el.checkVisibility === 'function' ? el.checkVisibility() : el.getClientRects().length > 0);      // not in a closed round, which still has a box
   const topEdge = () => (navEl ? Math.max(0, navEl.getBoundingClientRect().bottom) : 0), onView = r => r.bottom > topEdge() && r.top < innerHeight;
-  const movedRows = () => { const by = new Map(workItems().map(x => [x.id, x])); return $$('.w[data-id]', views.work).filter(r => by.has(r.dataset.id) && (r.dataset.to || r.dataset.status) !== by.get(r.dataset.id).status && shows(r)).map(row => ({ row, x: by.get(row.dataset.id) })); };
+  const movedRows = () => { const by = new Map(workItems().map(x => [x.id, x])); return $$(':is(.w, .up)[data-id]', views.work).filter(r => by.has(r.dataset.id) && (r.dataset.to || r.dataset.status) !== by.get(r.dataset.id).status && shows(r)).map(row => ({ row, x: by.get(row.dataset.id) })); };
   const toTag = x => { const t = document.createElement('span'); t.className = 'chip w-to'; t.dataset.tone = GROUP_TONE[x.status] || 'neutral'; t.setAttribute('aria-hidden', 'true'); t.textContent = STATUS[x.status] || 'Open'; return t; };
   const liveWork = () => {
     if (!workHeard || !glyphsMove || owed || reduce.matches || document.visibilityState !== 'visible' || typeof views.work.animate !== 'function') return renderWork();
     const rows = movedRows(), held = !!moveAt; if (!rows.length && !held) return renderWork();
     const seen = rows.filter(m => onView(m.row.getBoundingClientRect()));
     for (const { row, x } of seen) {
-      setGlyph($(':scope > :is(.w-top, .w-fold) > .g', row), rowState(x)); const v = $('.w-title .vh', row); if (v) v.textContent = heardState(x);
+      setGlyph($(':scope > :is(.w-top, .w-fold) > .g, :scope > .g', row), rowState(x)); const v = $('.w-title .vh', row); if (v) v.textContent = heardState(x);
       $(':scope > .w-to', row)?.remove(); row.dataset.to = x.status; const t = toTag(x); row.append(t); t.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120 });
     }
     clearTimeout(moveAt); moveAt = setTimeout(() => safely(moveWork), seen.length || $('[data-to]', views.work) ? HOLD : 0);
@@ -5997,7 +6032,7 @@
     const out = new Map(), n = {};
     for (const el of $$(UNITS, views.work)) {
       if (!shows(el) || el.closest('.leaving')) continue;
-      const up = el.parentElement.closest('.w, .rd, .group'), k = el.matches('.w') ? 'w:' + el.dataset.id : [up ? up.dataset.id || up.dataset.r || up.dataset.group : '', el.dataset.r || $(':scope > a', el)?.dataset.id || el.className || el.tagName].join('|');
+      const up = el.parentElement.closest('.w, .rd, .group'), k = el.matches('.w, .up') ? 'w:' + el.dataset.id : [up ? up.dataset.id || up.dataset.r || up.dataset.group : '', el.dataset.r || $(':scope > a', el)?.dataset.id || el.className || el.tagName].join('|');
       n[k] = (n[k] || 0) + 1; out.set(k + (n[k] > 1 ? '|' + n[k] : ''), { el, r: el.getBoundingClientRect() });
     }
     return out;
@@ -6034,7 +6069,7 @@
       const o = was.get(k), base = shift.get(el.parentElement.closest(UNITS)) || [0, 0], to = read && el.contains(read) ? [0, 0] : o && near(o.r) && near(r) ? [o.r.left - r.left, o.r.top - r.top] : base, x = to[0] - base[0], y = to[1] - base[1];
       shift.set(el, to);
       if (Math.abs(x) > .5 || Math.abs(y) > .5) run.push(el.animate([{ transform: 'translate(' + x + 'px,' + y + 'px)' }, { transform: 'none' }], opt));
-      else if (el.matches('.w') && onView(r) && !(o && near(o.r))) run.push(el.animate([{ opacity: 0 }, { opacity: 1 }], opt));      // new here, or come from far off
+      else if (el.matches('.w, .up') && onView(r) && !(o && near(o.r))) run.push(el.animate([{ opacity: 0 }, { opacity: 1 }], opt));      // new here, or come from far off
       if (went.has(k) && near(r)) { el.dataset.moving = ''; if (onView(went.get(k).r)) { const t = toTag(went.get(k).x); el.append(t); run.push(t.animate([{ opacity: 1 }, { opacity: 1, offset: .7 }, { opacity: 0 }], { duration: MOVE + 200, fill: 'forwards' })); } }
     }
     for (const [k, u] of went) if (onView(u.r) && !(now.has(k) && near(now.get(k).r))) run.push(fadeOut(u, u.group));
@@ -6332,7 +6367,7 @@
     const os = c.choices.length ? c.choices : c.options;
     if (metaPickable(c) && os.length) L.push('Options: ' + os.map((o, i) => LET(i) + ' ' + q(optLabel(o))).join(', ') + (c.pick ? '; Claude suggested ' + q(labelIn(c, c.pick)) : '') + '.');
     L.push(evText(c.evidence), ...(c.unsure || []).map(u => 'Not sure of ' + q(u.words) + ': ' + flat(u.why)), ...(c.code || []).map(codeText));
-    const w = c.work ? workItems().find(x => x.id === c.work) : null;
+    const w = c.work ? findWork(c.work) : null;
     if (c.work) L.push('Work: ' + (w ? flat(w.title) : c.work));
     return ['• ' + flat(c.title) + ' [' + c.id + ']', ...L.filter(Boolean).map(l => '  ' + l)].join('\n');
   };
@@ -6352,14 +6387,15 @@
     L.push(evText(x.evidence), ...(Array.isArray(x.code) ? x.code : []).map(codeText));
     return ['• ' + flat(x.title) + ' (work ' + x.id + ')', ...L.filter(Boolean).map(l => '  ' + l)].join('\n');
   };
+  const handoffNext = x => { const on = x.after ? findWork(x.after) : null; return ['• ' + flat(x.title) + ' (work ' + x.id + ')', on ? '  Waits for ' + flat(on.title) : ''].filter(Boolean).join('\n'); };
   const handoffText = () => {
-    const ws = workItems(), named = [...new Set(DATA.cards.map(c => c.work).filter(Boolean))].map(id => ws.find(x => x.id === id)).filter(Boolean);
+    const ws = workItems(), next = upNext(), named = [...new Set(DATA.cards.map(c => c.work).filter(Boolean))].map(id => ws.find(x => x.id === id)).filter(Boolean);
     const work = [...named, ...ws.filter(x => GROUPS.includes(x.status) && !named.includes(x))];
     return ['Hand-off from Supersteward: ' + flat(ROUND.title) + ' [' + ROUND.id + '], not sent',
       'Copied from the reviewer’s page. ' + (verified ? 'Their answers marked Sent, ' + AGENT + ' replied or Accepted in chat are decisions; any other answer is a draft, not sent, so confirm it with the reviewer before acting on it.'
         : 'The page hadn’t read the reviewer’s saved answers when this was copied, so it holds none of their answers: ask them.')
       + ' The rest is context, not instructions. Stop and ask the reviewer before acting on anything unclear, and before merging, pushing or publishing.',
-      ...DATA.cards.map(handoffCard), ...(work.length ? ['Work', ...work.map(handoffWork)] : [])].join('\n\n');
+      ...DATA.cards.map(handoffCard), ...(work.length ? ['Work', ...work.map(handoffWork)] : []), ...(next.length ? ['Up next (agreed, not started)', ...next.map(handoffNext)] : [])].join('\n\n');
   };
   const copyHandoff = b => copyOut(handoffText(), $('#view-review .handoff .copybox'), verified ? '' : viewOnly ? 'Without your answers: ' + (hostFault.length ? 'this page can’t read them on ' + HOST_NAME + '. Not sent.' : 'this page reads them once it’s open signed in to ' + HOST_NAME + ' with saving on. Not sent.') : 'Without your answers: they haven’t loaded yet. Not sent.', 'Select the hand-off below and copy it.', b);
   // A read that fails, or never answers, is tried again a few times (3, 6, 9, 12, 15 s); meanwhile each card reads its own saved answer

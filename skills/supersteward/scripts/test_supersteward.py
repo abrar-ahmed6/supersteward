@@ -5671,6 +5671,183 @@ class Dropped(Folder):
         self.assertEqual(self.work('update', '--id', 'w1', '--reason', 'x')[0], 2)
 
 
+class UpNext(Folder):
+    """Work the reviewer agreed to that hasn't started: kept in order, counted nowhere, waiting on at most one task."""
+
+    def work(self, *args):
+        return run('work', self.dir, *args)
+
+    def items(self):
+        with open(os.path.join(self.dir, 'work.json'), encoding='utf-8') as f:
+            return json.load(f)['items']
+
+    def item(self, i):
+        return next(x for x in self.items() if x['id'] == i)
+
+    def queue(self, i, *more):
+        code, out = self.work('add', '--id', i, '--title', f'Task {i}', '--status', 'queued', *more)
+        self.assertEqual(code, 0, out)
+
+    def rec(self):
+        code, out = run('sync', self.dir)
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.dir, 'out', 'progress.json'), encoding='utf-8') as f:
+            return json.load(f)
+
+    def refused(self, *args, says=''):
+        before = self.items()
+        code, out = self.work(*args)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('Nothing was changed', out)
+        self.assertIn(says, out)
+        self.assertEqual(self.items(), before)
+
+    def test_it_is_not_started_and_starting_it_begins_its_clock_and_round(self):
+        run('cost', self.dir, 'start', '--round', 'r1', '--title', 'Round 1')
+        at = lambda t: mock.patch.object(H, 'now_iso', lambda: f'2026-12-18T{t}+00:00')
+        with at('09:00'):
+            self.queue('q')
+        x = self.item('q')
+        self.assertEqual((x['status'], 'started' in x, 'round' in x, 'worked' in x), ('queued', False, False, False), x)
+        with at('11:00'):
+            self.assertEqual(self.work('update', '--id', 'q', '--status', 'working')[0], 0)
+        x = self.item('q')
+        self.assertEqual((x['started'], x['round'], 'worked' in x), ('2026-12-18T11:00+00:00', 'r1', False), x)
+        with at('11:30'):
+            self.assertEqual(self.work('update', '--id', 'q', '--status', 'done')[0], 0)
+        self.assertEqual([(a[11:16], z[11:16]) for a, z in self.item('q')['worked']], [('11:00', '11:30')], 'never the time it was up next')
+        self.queue('w')
+        with at('12:00'):
+            self.assertEqual(self.work('update', '--id', 'w', '--status', 'waiting')[0], 0)
+        self.assertEqual((self.item('w')['started'], self.item('w')['worked']), ('2026-12-18T12:00+00:00', []))
+
+    def test_one_dropped_unstarted_begins_when_it_is_revived(self):
+        run('cost', self.dir, 'start', '--round', 'r1', '--title', 'Round 1')
+        at = lambda t: mock.patch.object(H, 'now_iso', lambda: f'2026-12-18T{t}+00:00')
+        for i in ('q', 'w', 'back'):
+            self.queue(i)
+            self.assertEqual(self.work('update', '--id', i, '--status', 'dropped', '--reason', 'Not now')[0], 0)
+        with at('11:00'):
+            self.assertEqual(self.work('update', '--id', 'q', '--status', 'working')[0], 0)
+            self.assertEqual(self.work('update', '--id', 'w', '--status', 'waiting')[0], 0)
+        x = self.item('q')
+        self.assertEqual((x.get('started'), x.get('round'), x['worked']), ('2026-12-18T11:00+00:00', 'r1', []), x)
+        self.assertEqual((self.item('w').get('started'), self.item('w').get('round'), self.item('w')['worked']), ('2026-12-18T11:00+00:00', 'r1', []))
+        self.refused('update', '--id', 'q', '--status', 'queued', says='has started')
+        with at('11:30'):
+            self.assertEqual(self.work('update', '--id', 'q', '--status', 'done')[0], 0)
+        self.assertEqual([(a[11:16], z[11:16]) for a, z in self.item('q')['worked']], [('11:00', '11:30')])
+        # Back to Up next first is still allowed, as it never started.
+        self.assertEqual(self.work('update', '--id', 'back', '--status', 'queued')[0], 0)
+        # A record from before starts were kept, dropped and picked up again, is given none.
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'old', 'title': 'Old', 'status': 'dropped', 'reason': 'No', 'updated': '2026-12-01T10:00Z'}]}, f)
+        self.assertEqual(self.work('update', '--id', 'old', '--status', 'working')[0], 0)
+        self.assertNotIn('started', self.item('old'))
+
+    def test_work_that_has_started_never_goes_back(self):
+        self.work('add', '--id', 'a', '--title', 'A')
+        self.refused('update', '--id', 'a', '--status', 'queued', says='has started')
+        self.queue('q')
+        self.refused('update', '--id', 'q', '--phase', 'editing')
+        self.refused('add', '--id', 'h', '--title', 'Helper', '--parent', 'q', says='hasn’t started')
+        run('cost', self.dir, 'start', '--round', 'r1', '--title', 'Round 1')
+        code, out = run('cost', self.dir, 'agent', '--id', 'a1', '--name', 'helper', '--work', 'q', '--tokens', '10')
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('hasn’t started', out)
+
+    def test_after_names_a_task_that_exists_never_itself_and_never_a_circle(self):
+        self.work('add', '--id', 'run', '--title', 'Film the list')
+        self.queue('a', '--waits-for', 'run')
+        self.queue('b', '--waits-for', 'a')
+        self.assertEqual((self.item('a')['after'], self.item('b')['after']), ('run', 'a'))
+        self.refused('add', '--id', 'c', '--title', 'C', '--status', 'queued', '--waits-for', 'nobody', says='no work called nobody')
+        self.refused('update', '--id', 'a', '--waits-for', 'a', says='itself')
+        self.refused('update', '--id', 'a', '--waits-for', 'b', says='circle')
+        self.refused('update', '--id', 'run', '--waits-for', 'a', says='queued')
+        self.work('add', '--id', 'old', '--title', 'Old', '--status', 'done')
+        self.refused('update', '--id', 'a', '--waits-for', 'old', says='already')
+        self.assertEqual(self.work('update', '--id', 'a', '--waits-for', '')[0], 0)
+        self.assertNotIn('after', self.item('a'))
+
+    def test_a_wait_goes_by_itself_when_that_task_is_over_or_this_one_starts(self):
+        for i in ('x', 'y', 'z', 'v'):
+            self.work('add', '--id', i, '--title', i)
+        for i, on in (('a', 'x'), ('b', 'y'), ('c', 'z'), ('d', 'v')):
+            self.queue(i, '--waits-for', on)
+        code, out = self.work('update', '--id', 'x', '--status', 'done')
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('after', self.item('a'))
+        self.assertIn('a no longer waits', out)
+        self.assertEqual(self.work('update', '--id', 'y', '--status', 'dropped', '--reason', 'Not needed')[0], 0)
+        self.assertNotIn('after', self.item('b'), 'a dropped task never finishes')
+        self.assertEqual(self.work('remove', '--id', 'z')[0], 0)
+        self.assertNotIn('after', self.item('c'))
+        self.assertEqual(self.work('update', '--id', 'd', '--status', 'working')[0], 0)
+        self.assertNotIn('after', self.item('d'))
+        self.assertEqual(self.item('v')['status'], 'working')
+
+    def test_order_is_as_given_and_can_be_changed(self):
+        for i in ('a', 'b', 'c'):
+            self.queue(i)
+        order = lambda: [x['id'] for x in self.rec()['upNext']]
+        self.assertEqual(order(), ['a', 'b', 'c'])
+        self.assertEqual(self.work('update', '--id', 'c', '--order', '1')[0], 0)
+        self.assertEqual(order(), ['c', 'a', 'b'])
+        self.assertEqual(self.work('update', '--id', 'c', '--order', '9')[0], 0)
+        self.assertEqual(order(), ['a', 'b', 'c'])
+        self.queue('d', '--order', '2')
+        self.assertEqual(order(), ['a', 'd', 'b', 'c'])
+        self.refused('update', '--id', 'a', '--order', '0', says='1')
+        self.work('add', '--id', 'w', '--title', 'W')
+        self.refused('update', '--id', 'w', '--order', '1', says='queued')
+
+    def test_the_record_keeps_it_apart_and_counts_it_nowhere(self):
+        run('cost', self.dir, 'start', '--round', 'r1', '--title', 'Round 1')
+        self.work('add', '--id', 'run', '--title', 'Film the list')
+        self.queue('q', '--waits-for', 'run', '--round', 'r1')
+        self.queue('r')
+        rec = self.rec()
+        self.assertEqual([x['id'] for x in rec['work']], ['run'], 'a page a version older never sees it in its counts')
+        self.assertEqual(rec['upNext'], [{'id': 'q', 'title': 'Task q', 'after': 'run'}, {'id': 'r', 'title': 'Task r'}])
+        self.assertEqual((rec['totals']['work'], rec['totals']['upNext'], rec['rounds'][-1]['pieces']), (1, 2, 1))
+        with open(os.path.join(self.dir, 'out', 'pane.json'), encoding='utf-8') as f:
+            self.assertEqual([x['id'] for x in json.load(f)['work']], ['run'])
+        # A wait whose task is over, however the file came to say it, is never carried.
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'd', 'title': 'D', 'status': 'done'}, {'id': 'q', 'title': 'Q', 'status': 'queued', 'after': 'd'}]}, f)
+        self.assertEqual(self.rec()['upNext'], [{'id': 'q', 'title': 'Q'}])
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'd', 'title': 'D', 'status': 'working'}]}, f)
+        rec = self.rec()
+        self.assertNotIn('upNext', rec, 'a record with none is as before')
+        self.assertNotIn('upNext', rec['totals'])
+
+    def test_show_lists_it_in_order_and_a_hand_edited_wait_is_checked(self):
+        self.work('add', '--id', 'run', '--title', 'Film the list')
+        self.queue('q', '--waits-for', 'run')
+        self.queue('r')
+        code, out = self.work('show')
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r'\[working\] Film the list[^\n]*\n(.*\n)*Up next, in order:\n  1\. Task q \(q\), waits for Film the list\n  2\. Task r \(r\)')
+        for bad, says in (([{'id': 'a', 'title': 'A', 'status': 'queued', 'after': 'gone'}], 'after'),
+                          ([{'id': 'a', 'title': 'A', 'status': 'queued', 'after': 'b'}, {'id': 'b', 'title': 'B', 'status': 'queued', 'after': 'a'}], 'circle')):
+            with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+                json.dump({'items': bad}, f)
+            p = H.Problems(); H.load_work(self.dir, p)
+            self.assertTrue(any(says in e for e in p.errors), p.errors)
+
+    def test_the_leak_check_reads_it_too(self):
+        self.queue('q')
+        x = self.items()
+        x[0]['title'] = 'Fix /Users/somebody/secret/list.py'
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': x}, f)
+        code, out = run('sync', self.dir)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('CANNOT SYNC', out)
+
+
 class Cut(Folder):
     def fill(self, name, data):
         with open(os.path.join(self.dir, name), 'w', encoding='utf-8') as f:

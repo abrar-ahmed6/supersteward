@@ -94,7 +94,8 @@ const pagePath = join(dir, 'out', 'index.html');
 if (!existsSync(pagePath)) { console.log(`No page at ${pagePath}. Run: supersteward.py build ${positional[0]}`); process.exit(2); }
 const html = readFileSync(pagePath, 'utf8');
 const DATA = JSON.parse(html.match(/<script type="application\/json" id="rv-data">([\s\S]*?)<\/script>/)[1]);
-const PROGRESS = DATA.progress || { work: [], rounds: [] };
+// The base of a flow's own records: without the example's Up next, which each record that means to hold one gives itself.
+const { upNext: _, ...PROGRESS } = DATA.progress || { work: [], rounds: [] };
 // Claude's words as the page shows them, without their Markdown marks, to compare text with.
 const plainMd = t => String(t || '').replace(/`([^`\n]+)`/g, '$1').replace(/\[([^\]\n]+)\]\((https:\/\/[^\s)]+)\)/g, '$1').replace(/\*\*(?=\S)([^\n]*?\S)\*\*/g, '$1')
   .replace(/(^|[^\w*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?![\w*])/g, '$1$2').replace(/(^|[^\w])_(?=[^\s_])([^_\n]*?[^\s_])_(?!\w)/g, '$1$2');
@@ -4873,6 +4874,97 @@ async function check() {
     const shut = await browser.newContext({ viewport: { width: 390, height: 844 } }), q = await shut.newPage(), errs = []; q.on('pageerror', e => errs.push(e.message));
     await q.addInitScript(() => { Object.defineProperty(window, 'sessionStorage', { configurable: true, get() { throw new DOMException('The operation is insecure.', 'SecurityError'); } }); });
     await start('#work', q); await q.reload(); await q.waitForTimeout(900); await q.click('.tabs a[href="#review"]'); await q.waitForTimeout(300); expect(!errs.length && await q.isVisible('#view-review'), at('a page that may keep nothing works as before (' + errs.join(' / ') + ')')); await shut.close();
+  });
+  // Up next: work agreed to and not started, in order under the work under way. Quiet, and counted nowhere else.
+  await flow('w-next', 'all', FRESH_SEED, async (p, at, serve) => {
+    const c = cards.find(c => c.work && c.mode !== 'none');
+    if (!c) return skipped.add('card with its work, for Up next');
+    const ago = m => new Date(Date.now() - m * 60e3).toISOString(), piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(5), who: { kind: 'subagent', name: id }, ...more });
+    const work = [piece('ask', 'waiting'), piece('bad', 'stuck'), piece('run', 'working'), piece('two', 'working'), piece('tri', 'working'), piece('chk', 'review', { checks: { run: 1, passed: 1 } })];
+    const next = [{ id: 'q1', title: 'Film the list in Dark', after: 'run' }, { id: 'q2', title: 'Search in the list' }, { id: 'q3', title: 'Share a list with a link' }, { id: c.work, title: 'A widget for today' }, { id: 'q5', title: 'Sort the list by hand', after: 'q2' }];
+    let n = 0; const rec = (w, up, more) => ({ ...PROGRESS, rounds: [costRound(1)], work: w, upNext: up, totals: { work: w.length, rounds: 1, upNext: (up || []).length }, weekly: null, budgets: {}, updated: new Date(Date.now() + ++n * 1000).toISOString(), seq: (PROGRESS.seq || 0) + n * 1000, ...more });
+    const open = async (w, up, more, hash = '#work') => { const d = { ...DATA, progress: rec(w, up, more) }; serve(d); await p.goto(base + '/?u=' + ++n + hash); await p.waitForTimeout(900); };
+    const live = async (w, up) => { await p.evaluate(r => window.__write('progress', 'now', r), rec(w, up)); await p.waitForTimeout(1900); };
+    const look = () => p.evaluate(() => { const v = document.querySelector('#view-work'), vis = e => e.getClientRects().length > 0, g = v.querySelector('.group[data-group="queued"]'), text = e => { if (!e) return ''; const c = e.cloneNode(true); c.querySelectorAll('.vh').forEach(x => x.remove()); return c.textContent.replace(/\s+/g, ' ').trim(); };
+      const rows = g ? [...g.querySelectorAll('li[data-id]')].filter(vis) : [], b = g && g.querySelector('[data-act="next-toggle"]');
+      return { order: [...v.querySelectorAll('.group, section.cost')].map(e => e.dataset.group || 'rounds').join(), head: text(g && g.querySelector('h2 .st-lbl')), n: text(g && g.querySelector('h2 .n')),
+        rows: rows.map(r => r.dataset.id), says: rows.map(r => [text(r.querySelector('.w-title')), text(r.querySelector('.up-after'))].filter(Boolean).join(' ')), heard: rows.map(r => r.querySelector('.vh')?.textContent.trim() || ''), extra: g ? g.querySelectorAll('time, .w-age, .w-prog, .w-now, .w-chips, .new, .w-meta, .chip, details').length : 0,
+        inks: [...new Set(rows.map(r => r.querySelector('svg.g')).map(e => getComputedStyle(e).color + ' ' + e.dataset.s))], card: rows.some(r => getComputedStyle(r).boxShadow !== 'none'),
+        more: b ? text(b) + ' ' + b.getAttribute('aria-expanded') : '', tab: document.querySelector('#n-work').textContent, top: text(document.querySelector('#summary')), sw: [...v.querySelectorAll('[data-act="only"]')].map(text).join(' / '), focus: document.activeElement?.closest('[data-id]')?.dataset.id || document.activeElement?.dataset?.act || '' }; });
+    await open(work, next); const g0 = await look();
+    expect(g0.order === 'waiting,stuck,working,review,queued,rounds' && g0.head === 'Up next' && g0.n === '5', at('a quiet group, Up next, stands under the work under way and above the rounds (' + JSON.stringify([g0.order, g0.head, g0.n]) + ')'));
+    expect(g0.rows.join() === 'q1,q2,q3' && g0.more === 'And 2 more false', at('the first three show, in order, and “And 2 more” has the rest (' + JSON.stringify([g0.rows, g0.more]) + ')'));
+    expect(g0.says.join(' / ') === 'Film the list in Dark Waits for Piece run / Search in the list / Share a list with a link' && g0.heard.every(h => h === 'Up next:') && !g0.extra && g0.inks.length === 1 && !g0.card, at('a row is its title and what it waits for: no date, clock, bar, New mark, colour or card, and it is heard as Up next (' + JSON.stringify([g0.says, g0.heard, g0.extra, g0.inks, g0.card]) + ')'));
+    expect(g0.tab === '6' && /3 in progress/.test(g0.top) && g0.sw === 'Needs you 1 / Stuck 1 / In progress 3 / Being checked 1', at('it adds nothing to the tab, the header or the filter (' + JSON.stringify([g0.tab, g0.top, g0.sw]) + ')'));
+    await p.screenshot({ path: join(out, 'w-next.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'w-next-dark.png'), fullPage: true }); await p.emulateMedia({ colorScheme: 'light' });
+    const toggle = p.locator('#view-work [data-act="next-toggle"]'), yOf = () => toggle.evaluate(b => Math.round(b.getBoundingClientRect().top));
+    await toggle.scrollIntoViewIfNeeded(); await toggle.tap(); await p.waitForTimeout(400); const g1 = await look();
+    expect(g1.rows.join() === 'q1,q2,q3,' + c.work + ',q5' && g1.more === 'Show fewer true' && g1.focus === 'next-toggle' && g1.says[4] === 'Sort the list by hand Waits for Search in the list', at('a tap opens the rest (' + JSON.stringify([g1.rows, g1.more, g1.focus, g1.says[4]]) + ')'));
+    const y1 = await yOf(); await toggle.tap(); await p.waitForTimeout(400); const g2 = await look(), y2 = await yOf();
+    expect(g2.rows.join() === 'q1,q2,q3' && Math.abs(y2 - y1) <= 1, at('and closes them again, the button staying under the finger (' + JSON.stringify([g2.rows, y1, y2]) + ')'));
+    // What it waits for is a link to that task: under way, or further down Up next.
+    const on = () => p.evaluate(() => { const t = document.activeElement, r = t.getBoundingClientRect(); return (t.closest('[data-id]')?.dataset.id || '') + ' ' + t.matches('.w-title') + ' ' + (r.top >= 0 && r.bottom <= innerHeight); });
+    await p.locator('#view-work [data-id="q1"] a[data-act="to-work"]').tap(); await p.waitForTimeout(900);
+    expect(await on() === 'run true true', at('“Waits for” goes to that task (' + await on() + ')'));
+    await toggle.tap(); await p.waitForTimeout(300); await p.locator('#view-work [data-id="q5"] a[data-act="to-work"]').tap(); await p.waitForTimeout(900);
+    expect(await on() === 'q2 true true', at('one waiting on another in Up next goes to it there (' + await on() + ')'));
+    await live(work, [...next, { id: 'q7', title: 'Another one' }]);
+    expect(await on() === 'q2 true true', at('and a record that comes leaves the keyboard on it (' + await on() + ')'));
+    await open(work, next); await p.locator('#view-work [data-act="only"][data-k="working"]').tap(); await p.waitForTimeout(300); const g3 = await look();
+    expect(!g3.head && !g3.rows.length, at('with a state picked, only its tasks show (' + JSON.stringify([g3.order, g3.rows]) + ')'));
+    // A card names its task in Up next: its link says so and opens the fold to get there.
+    await open(work, next, {}, '#review'); await openCard(p, c);
+    const link = p.locator(`${sel(c)} .to-work .pk-a > a`), words = (await link.textContent().catch(() => '')).replace(/\s+/g, ' ').trim();
+    expect(words === 'Part of A widget for today · Up next', at('a card whose task is up next says so (' + JSON.stringify(words) + ')'));
+    await p.locator(`${sel(c)} .to-work .pk-btn`).tap(); await p.waitForTimeout(400);
+    const peek = await p.locator(`${sel(c)} .to-work .peek`).evaluate(e => e.textContent.replace(/\s+/g, ' ').trim()).catch(() => '');
+    expect(/^A widget for today ?Up next ?Open on Work$/.test(peek), at('its look from the card is its title, Up next and the way there (' + JSON.stringify(peek) + ')'));
+    await link.tap(); await p.waitForTimeout(900);
+    expect(await on() === c.work + ' true true', at('and the link opens Up next far enough to show it (' + await on() + ')'));
+    // The hand-off carries it, apart from the work under way.
+    await open(work, next, {}, '#review'); await p.click('#view-review [data-act="copy-handoff"]'); await p.waitForTimeout(400);
+    const hand = await p.evaluate(() => window.__copied || document.querySelector('#view-review .handoff .copybox')?.value || '');
+    expect(/\n\nUp next \(agreed, not started\)\n\n• Film the list in Dark \(work q1\)\n  Waits for Piece run\n\n• Search in the list \(work q2\)/.test(hand) && /\n  Work: A widget for today/.test(hand), at('Copy hand-off lists it in order with what each waits for (' + JSON.stringify(hand.slice(-600)) + ')'));
+    // A live record: one starts and glides into In progress, one is dropped, and nothing is left when none is up next.
+    await p.setViewportSize({ width: 390, height: 1500 }); await open(work, next);
+    const film = up => p.evaluate(([r, ms]) => new Promise(done => { const F = [], t0 = performance.now(); window.__write('progress', 'now', r);
+      const f = () => { const t = performance.now() - t0, e = [...document.querySelectorAll('#view-work .group [data-id="q2"]')].find(e => e.matches('li') && e.getClientRects().length); if (e) F.push(Math.round(e.getBoundingClientRect().top)); if (t < ms) requestAnimationFrame(f); else done(F); }; requestAnimationFrame(f); }), [rec(up[0], up[1]), 1600]);
+    const started = [...work, piece('q2', 'working', { title: 'Search in the list' })], left = next.filter(x => x.id !== 'q2');
+    const F = await film([started, left]), mid = F.filter(y => Math.abs(y - F[0]) > 2 && Math.abs(y - F.at(-1)) > 2).length;
+    await p.waitForTimeout(400); const g4 = await look(), at4 = await p.evaluate(() => { const r = document.querySelector('#view-work li[data-id="q2"]'); return [r.closest('.group').dataset.group, r.dataset.status, r.matches('.w'), r.querySelector('.new')?.textContent.replace(/,|since you looked/g, '').trim() || '', document.querySelectorAll('#view-work [data-moving], #view-work .w-to, #view-work .leaving').length].join(); });
+    expect(mid >= 4 && F.at(-1) < F[0], at('one that starts glides up into In progress (' + JSON.stringify([F[0], F.at(-1), mid]) + ')'));
+    expect(at4 === 'working,working,true,Updated,0' && g4.tab === '7' && g4.n === '4', at('there it is a task like any other, Updated, never New, and now counted (' + JSON.stringify([at4, g4.tab, g4.n]) + ')'));
+    await live([...started, piece('q3', 'dropped', { title: 'Share a list with a link', reason: 'Not wanted', ended: ago(0) })], left.filter(x => x.id !== 'q3'));
+    const g5 = await look(), drop = await p.evaluate(() => document.querySelector('#view-work li[data-id="q3"]')?.closest('.group')?.dataset.group);
+    expect(drop === 'dropped' && g5.rows.join() === 'q1,' + c.work + ',q5' && !g5.more, at('one dropped from Up next goes to Dropped, and three need no button (' + JSON.stringify([drop, g5.rows, g5.more]) + ')'));
+    await live(started, []); const g6 = await look(); await open(work); const g7 = await look();
+    expect(!g6.head && !g6.order.includes('queued') && !g7.order.includes('queued'), at('with nothing up next, and on a record without it, there is no group (' + JSON.stringify([g6.order, g7.order]) + ')'));
+    await open([], next); const g8 = await look(), empty = await p.locator('#view-work .empty').count();
+    expect(g8.head === 'Up next' && g8.rows.join() === 'q1,q2,q3' && g8.says[0] === 'Film the list in Dark' && !empty && g8.tab === '', at('with nothing under way it still stands, a wait on a task not on the page unsaid (' + JSON.stringify([g8.head, g8.rows, g8.says[0], empty, g8.tab]) + ')'));
+    // A narrow phone, a thumb, the keyboard.
+    await p.setViewportSize({ width: 320, height: 700 }); await open(work, [{ ...next[0], title: 'Film the list in Dark with a very long name that has to wrap onto two or three lines' }, ...next.slice(1)]);
+    const fit = await p.evaluate(() => [...document.querySelectorAll('#view-work .group[data-group="queued"] :is(a, button)')].filter(e => e.getClientRects().length).map(e => { const a = getComputedStyle(e, '::after'); return Math.round(e.getBoundingClientRect().height - (parseFloat(a.top) || 0) - (parseFloat(a.bottom) || 0)); }));
+    await p.locator('#view-work [data-act="next-toggle"]').focus(); await p.keyboard.press('Enter'); await p.waitForTimeout(300); const g9 = await look();
+    expect(!(await sideways(p)) && fit.length === 2 && fit.every(h => h >= 44) && g9.rows.length === 5 && g9.focus === 'next-toggle', at('at 320 px nothing scrolls sideways, its link and button are 44 px, and the keyboard opens it (' + JSON.stringify([fit, g9.rows.length, g9.focus]) + ')'));
+    await p.screenshot({ path: join(out, 'w-next-320.png'), fullPage: true });
+    // The task waited for may have a long title of its own: the row grows with it, and a thumb's 44 px lies over no other control.
+    const long = work.map(x => (x.id === 'run' ? { ...x, title: 'Film the new list animation on a phone in Light and Dark, with and without large text' } : x));
+    for (const width of [320, 390]) {
+      await p.setViewportSize({ width, height: 700 }); await open(long, next);
+      const w = await p.evaluate(() => { const a = document.querySelector('#view-work .up[data-id="q1"] .up-after'), row = a.closest('.up'); a.scrollIntoView({ block: 'center' });
+        const t = a.firstElementChild.getBoundingClientRect(), r = row.getBoundingClientRect(), mid = t.left + Math.min(40, t.width / 2), half = Math.max(t.height, 44) / 2 - 1, cy = (t.top + t.bottom) / 2;
+        return { lines: Math.round(t.height / 18), over: Math.round(t.bottom - (r.bottom - parseFloat(getComputedStyle(row).paddingBottom))), tap: [cy - half, cy + half].every(y => a.contains(document.elementFromPoint(mid, y))) }; });
+      expect(w.lines > 1 && w.over <= 0 && w.tap, at('at ' + width + ' px a wait that wraps stays inside its row and takes a thumb (' + JSON.stringify(w) + ')'));
+      await p.locator('#view-work .group[data-group="queued"]').screenshot({ path: join(out, 'w-next-wrap-' + width + '.png') });
+    }
+    await p.setViewportSize({ width: 390, height: 844 });
+    // While you were away: what is only up next is no news; one that started says it is now in progress.
+    const later = async (w, up, skew) => { await p.goto('about:blank'); serve({ ...DATA, progress: rec(w, up) }); await p.goto(base + '/?clock=1&u=' + ++n + '&skew=' + skew + '#work'); await p.waitForTimeout(1800); return p.evaluate(() => { const e = document.getElementById('away'); return e && e.getClientRects().length ? [...e.querySelectorAll('.aw-l a')].map(a => a.dataset.id + ': ' + a.querySelector('.aw-w').textContent).join() : ''; }); };
+    await later(work, next, 0); const quiet = await later(work, [...next, { id: 'q6', title: 'One more thing' }], 36e5);
+    expect(quiet === '', at('a task newly up next is not “what changed” (' + JSON.stringify(quiet) + ')'));
+    const news = await later([...work, piece('q1', 'working', { title: 'Film the list in Dark' })], next.slice(1), 72e5);
+    expect(news === 'q1: Now in progress', at('one that started since is told as now in progress (' + JSON.stringify(news) + ')'));
   });
   // ----- 0.6 round 2: flows on the db and comments this check's server holds -----
   // They outlive reloads and are apart from each device's storage (?bare=1 takes that away); every device and tab of a
@@ -12137,7 +12229,7 @@ async function check() {
           return out;
         });
         expect(w.rows > 0 && w.edges >= w.rows && !w.edge.length, at(`one left edge per row on Work: everything starts on the title’s words, the glyph hangs left (${w.rows} rows, ${w.edges} parts)` + (w.edge.length ? ': ' + w.edge.slice(0, 6).join(', ') : '')));
-        const lbl = await ev(() => { const TONE = { waiting: 'warn', stuck: 'bad', working: 'info', review: 'merged', done: 'good', dropped: 'neutral' }, page = getComputedStyle(document.body).backgroundColor;
+        const lbl = await ev(() => { const TONE = { waiting: 'warn', stuck: 'bad', working: 'info', review: 'merged', done: 'good', dropped: 'neutral', queued: 'neutral' }, page = getComputedStyle(document.body).backgroundColor;
           return [...document.querySelectorAll('#view-work .group[data-group]')].filter(vis).map(g => { const t = TONE[g.dataset.group], l = g.querySelector(':scope > h2 > .st-lbl'), c = l && getComputedStyle(l);
             return { g: g.dataset.group, ok: !!t && !!l && c.backgroundColor === colour('var(--' + t + '-tint)') && c.color === colour('var(--' + t + ')') && contrast(c.color, c.backgroundColor, page) >= 4.5 && rad(l, 'TopLeft') === 6 }; }); });
         expect(lbl.length > 0 && (!WORK.some(x => ['waiting', 'stuck', 'working'].includes(x.status)) || lbl.some(x => ['waiting', 'stuck', 'working'].includes(x.g))) && lbl.every(x => x.ok), at('each Work group says its status on a label tinted by what it means, as the header’s chips (' + lbl.map(x => x.g + (x.ok ? '' : ' OFF')).join(', ') + ')'));

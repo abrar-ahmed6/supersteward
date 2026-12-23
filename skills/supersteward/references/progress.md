@@ -9,7 +9,7 @@ One entry per thing being done: a feature, a fix, a set of films. Its fields:
 | Field | What it is | Where you get it |
 | --- | --- | --- |
 | `id`, `title` | A short id; what it is, in the reviewer's words | You |
-| `status` | `working` (the page says In progress), `waiting` (Needs you: it waits on the reviewer), `review` (Being checked), `stuck` (Stuck), `done` (Done), `dropped` (Dropped: stopped for good, with a `reason`). One word for each, everywhere on the page | You, as it moves |
+| `status` | `working` (the page says In progress), `waiting` (Needs you: it waits on the reviewer), `review` (Being checked), `stuck` (Stuck), `done` (Done), `dropped` (Dropped: stopped for good, with a `reason`), `queued` (Up next: agreed to and not started; below). One word for each, everywhere on the page | You, as it moves |
 | `parent` | The id of the piece of work that started this one: a helper sits under it, one level deep (a helper of a helper names the piece at the top). Removing the parent leaves its helpers on their own | You (`--parent list-films`; `--parent ""` takes it off) |
 | `who` | `kind`: `main` (this session), `session` (a separate Claude session), `subagent` (a helper agent), `person`; its `name`; for a helper, the `agent` type | You |
 | `model`, `effort` | e.g. `claude-opus-5-5` (shown as Opus 5.5) and `high` | A session's own: `get_session`. A helper's: what you started it with, or this session's |
@@ -31,6 +31,16 @@ One entry per thing being done: a feature, a fix, a set of films. Its fields:
 | `findings` | `{found, fixed}`: what a review found, and how much of it is fixed | The reviewer agent's report |
 | `reopened` | Times it came back after the reviewer approved it | You, when it happens |
 | `code` | Places in the code to look at, as on cards (`references/cards.md`), opening at the work's branch | You |
+
+## Up next
+
+Work the reviewer agreed to and that hasn't started is logged as `--status queued`, and shows under the work in progress in a quiet group, **Up next**: each task's title and, when another task holds it up, **Waits for <that task>**, a link to it. No date, clock, bar or New mark. The first three show; **And 4 more** opens the rest. Only what the reviewer agreed to goes here: your own ideas and plans stay out until they say yes (put a choice on a card instead).
+
+- **It counts nowhere**: not in the header, the Work tab's number, the filter's states (a state picked there hides it), a round's tasks, figures or cost, or **While you were away**, and it keeps no round open. It takes no agent's cost: mark it started first.
+- **Order** is the order given; `--order 1` moves a task to the front, `--order 3` to third place.
+- **`--waits-for <id>`** names one task it waits for (`after` in the record): one that is logged, not itself, not done or dropped, and never round in a circle. It goes by itself when that task is done, dropped or removed, or this one starts; `--waits-for ""` takes it off.
+- **Starting it** is an ordinary change of status (`--status working`): its clock and round begin then (also for one dropped from Up next and taken up again), and it glides into its group, marked Updated if it was seen up next. Dropped or done from Up next is told as for any work. Work that has started never goes back to Up next.
+- **The record** holds it apart from `work`, as `upNext` (60 at most; `totals.upNext` says how many), so a page from before it draws as it did. **Copy hand-off** lists it last; `out/pane.json` leaves it out.
 
 ## How a row reads
 
@@ -96,6 +106,8 @@ supersteward.py work supersteward update --id list-films --status review --token
     --code src/list/motion.ts:12 --next "Your pick, then the same film in Dark"
 supersteward.py work supersteward update --id list-films --phase checking --step '`npm test`' --progress-done 3 --progress-total 5 --progress-of films
 supersteward.py work supersteward add --id dark-films --title "Film the list in Dark" --kind subagent --parent list-films
+supersteward.py work supersteward add --id search --title "Search your notes" --status queued              (Up next; --waits-for <id>, --order 1)
+supersteward.py work supersteward update --id search --status working                                   (it starts)
 supersteward.py work supersteward refresh              (every piece of work's git state; --id X for just X, --no-github to skip pull requests)
 supersteward.py work supersteward show
 supersteward.py work supersteward remove --id list-films
@@ -139,7 +151,7 @@ Each record carries `seq`, a number that only goes up from one sync to the next,
 
 Every time on the page is in the reviewer's own clock (12- or 24-hour, from their browser's language) and time zone. Those in the header, each piece of work, checks, rounds, this week's limit and a card's sent answer carry their exact date, time and zone on hover; one that stands alone shows it in place on a tap, only there (another time at the same moment stays as it was), says it to a screen reader, and keeps it and the keyboard's focus through the page's redraws. The send bar's line ("Sent to Claude 4:05 PM."), the choice between two sent answers and the weekly-limit chip's reason give the time alone. Relative times ("3m ago") are brought up to date each minute and as soon as the page is looked at again. sync prints how many cards' latest answer was sent and how many were accepted in chat, separately, and warns when the record comes near the db's 256 KiB limit for one document: then keep fewer rounds or pieces of work, or shorter notes. Sync at the moments that matter: a piece of work starts, changes status, gets stuck or finishes; an agent's cost comes in; a round is published or answered; you reply to a send. Not on every small step.
 
-The record holds `work` (60 pieces at most: every unfinished one first, then those finished last), `rounds` (the last 30 rounds' time and cost; each round's `spent` holds where it went: tokens and list price by part, and a row per agent, at most 40 in the newest round and 8 in an older one, with `more` counting the rest; when the record nears what one db document takes, the oldest rounds give up their rows, never their figures), `totals` (how many of each there are in all; the page says "Showing 60 of 74 pieces of work"), `order` (every round id in order, uncapped, so the page can tell a round older than the one it shows), `weekly`, `budgets`, `decisions`, and for this round's cards `entries` (every answer Claude knows for each card, from the page, the chat or an older page, with what it replaced and the card as the reviewer saw it), `settled` (the answers whose send you replied to or resolved, by send, part, revision and fingerprint), `ran` (the answers whose action you recorded as run or not run) and `sigs` (each card as last published): `references/answers.md`, Where each answer stands.
+The record holds `work` (60 pieces at most: every unfinished one first, then those finished last), `upNext` (above), `rounds` (the last 30 rounds' time and cost; each round's `spent` holds where it went: tokens and list price by part, and a row per agent, at most 40 in the newest round and 8 in an older one, with `more` counting the rest; when the record nears what one db document takes, the oldest rounds give up their rows, never their figures), `totals` (how many of each there are in all; the page says "Showing 60 of 74 pieces of work"), `order` (every round id in order, uncapped, so the page can tell a round older than the one it shows), `weekly`, `budgets`, `decisions`, and for this round's cards `entries` (every answer Claude knows for each card, from the page, the chat or an older page, with what it replaced and the card as the reviewer saw it), `settled` (the answers whose send you replied to or resolved, by send, part, revision and fingerprint), `ran` (the answers whose action you recorded as run or not run) and `sigs` (each card as last published): `references/answers.md`, Where each answer stands.
 
 ## Levels
 
