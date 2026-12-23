@@ -1286,7 +1286,7 @@ async function check() {
     // stand once none waits (how many wait is Review's count, never a chip of its own).
     const glance = await p.evaluate(() => [...document.querySelectorAll('#summary li')].map(li => (li.querySelector('svg.g')?.dataset.s || li.querySelector('svg.i use')?.getAttribute('href') || '') + '|' + (li.dataset.tone || '') + '|' + li.textContent.trim()));
     const wantStuck = WORK.filter(x => x.status === 'stuck').length, wantMoving = WORK.filter(x => x.status === 'working').length, wantReview = wantMoving ? 0 : WORK.filter(x => x.status === 'review').length;
-    expect(!glance.some(g => /^waiting\||decisions? needs? you/.test(g)) && (!glance.length || /^(done\|good\|(All |No decisions waiting)|open\|\|No decisions in this round|later\|\|\d+ (decisions? )?left for later|stuck\||working\||review\||#i-gauge)/.test(glance[0])) && (!wantStuck || glance.some(g => g.startsWith('stuck|bad|' + wantStuck + ' stuck'))) && (!wantMoving || glance.some(g => g.startsWith('working|info|' + wantMoving + ' in progress'))) && (!wantReview || glance.some(g => g.startsWith('review|info|' + wantReview + ' being checked'))),
+    expect(!glance.some(g => /^waiting\||decisions? needs? you/.test(g)) && (!glance.length || /^(done\|good\|(All |No decisions waiting)|open\|\|No decisions in this round|later\|\|\d+ (decisions? )?left for later|stuck\||working\||review\||#i-gauge)/.test(glance[0])) && (!wantStuck || glance.some(g => g.startsWith('stuck|bad|' + wantStuck + ' stuck'))) && (!wantMoving || glance.some(g => g.startsWith('working|info|' + wantMoving + ' in progress'))) && (!wantReview || glance.some(g => g.startsWith('review|merged|' + wantReview + ' being checked'))),
       at('at a glance, each item has its glyph and colour, in words (' + glance.join(' / ') + ')'));
     // Clay is Claude's: only on Send and on Claude's mark.
     const clay = await p.evaluate(() => {
@@ -5061,11 +5061,16 @@ async function check() {
       }, data);
       // The same with every page that knows of versions closed: nothing on screen holds their words when the old page saves.
       if (data) await dbFlow('z-edit-old-closed', FRESH_SEED, async ({ open, doc, put, del, at, exportDb }) => {
-        const older = (n, more) => { const { versions, versioned, by, ...d } = doc('answers', tc.key), x = { ...d, ...more, rev: d.rev + 1, by: 'oldtab', writes: { ...d.writes, oldtab: n } }; x.hash = answerHashN(x); put('answers', tc.key, x); };
-        const noEdits = () => { for (const id of [...(dbOf(dbNow).colls.get('answers') || new Map()).keys()]) if (id.startsWith(DATA.round.id + '--edit.')) del('answers', id); };      // the old page clears those its own save holds
+        // As the last version before them saves: its edit record first (that stays), then the draft, then the edit records its own holds go.
+        const bareCf = cf => (cf ? JSON.parse(JSON.stringify(cf, (k, v) => (k === 'versions' ? undefined : v))) : cf), pre = DATA.round.id + '--edit.';
+        const older = (n, more) => {
+          const { versions, versioned, by, ...d } = doc('answers', tc.key), base = { ...d, conflict: bareCf(d.conflict) }, x = { ...base, ...more, rev: d.rev + 1, by: 'oldtab', writes: { ...d.writes, oldtab: n } }; if (!x.conflict) { delete x.conflict; delete base.conflict; } x.hash = answerHashN(x);
+          const { by: b, writes, ...st } = x; put('answers', pre + tc.id + '.oldtab.' + n, { kind: 'edit', v: 3, round: DATA.round.id, card: tc.id, by: 'oldtab', n, writes, state: st, base }); put('answers', tc.key, x);
+          for (const id of [...dbOf(dbNow).colls.get('answers').keys()]) if (id.startsWith(pre) && !id.endsWith('.oldtab.' + n)) del('answers', id);
+        };
         const L = await open();                                   // open since before they edited, so it never saw their words
         const P = await open(); await openCard(P, tc); await typed(P, t2, MINE); await P.click(act(t2, 'edit-done')); await P.waitForTimeout(1500); await P.context().close();
-        older(1, {}); noEdits();
+        older(1, {});
         const d = scratchCopy();
         try {
           rebuildIn(d, k => { const x = k.cards.find(x => x.id === tc.id); x.options[0].text = T1; x.options[1].text = T2; });
@@ -5073,10 +5078,21 @@ async function check() {
         } finally { rmSync(d, { recursive: true, force: true }); }
         await openCard(L, tc); await L.fill(`${sel(tc)} .dec-body > .note textarea`, 'Open all along'); await L.waitForTimeout(1500); const s0 = await state(L, t2), d0 = doc('answers', tc.key);
         expect(s0.words === MINE && s0.picked && is(d0, [t2.id], '', MINE) && d0.note === 'Open all along' && !d0.conflict, at('a page open since before their edit gets their words as it saves (' + JSON.stringify([s0, d0.note, answer(d0), d0.conflict]) + ')')); await L.context().close();
-        older(2, { note: 'Once more' }); noEdits(); const Q = await open(); await Q.waitForTimeout(1500); await openCard(Q, tc); const s1 = await state(Q, t2), d1 = doc('answers', tc.key);
+        older(2, { note: 'Once more' }); const Q = await open(); await Q.waitForTimeout(1500); await openCard(Q, tc); const s1 = await state(Q, t2), d1 = doc('answers', tc.key);
         expect(s1.words === MINE && s1.picked && is(d1, [t2.id], '', MINE) && d1.note === 'Once more' && !d1.conflict && d1.hash === answerHashN(d1), at('a page opened afterwards has their words back, and saves them (' + JSON.stringify([s1, d1.note, answer(d1), d1.conflict, d1.hash === answerHashN(d1)]) + ')'));
-        await Q.click(act(t2, 'edit-back')); await Q.waitForTimeout(1500); await Q.context().close(); older(3, { note: 'And again' }); noEdits(); const R = await open(); await R.waitForTimeout(1500); await openCard(R, tc); const s2 = await state(R, t2), d2 = doc('answers', tc.key);
+        await Q.click(act(t2, 'edit-back')); await Q.waitForTimeout(1500); await Q.context().close(); older(3, { note: 'And again' }); const R = await open(); await R.waitForTimeout(1500); await openCard(R, tc); const s2 = await state(R, t2), d2 = doc('answers', tc.key);
         expect(s2.words === T2 && !d2.versions && d2.note === 'And again', at('words they took back stay taken back (' + JSON.stringify([s2.words, answer(d2)]) + ')'));
+        // Taken back before the page that gave them back has saved: the same, and it is saved, so nothing brings them back.
+        await typed(R, t2, MINE); await R.click(act(t2, 'edit-done')); await R.waitForTimeout(1500); await R.context().close(); older(4, { note: 'Four' });
+        const S = await open('', null, {}, p => p.addInitScript(() => { window.__failWrites = true; })); await S.waitForTimeout(600); await openCard(S, tc); const s3 = await state(S, t2); await S.click(act(t2, 'edit-back')); await S.waitForTimeout(600); await S.evaluate(() => { window.__failWrites = false; }); await S.waitForTimeout(6000); await S.reload(); await S.waitForTimeout(1500); await openCard(S, tc);
+        const s4 = await state(S, t2), d3 = doc('answers', tc.key); expect(s3.words === MINE && s4.words === T2 && !d3.versions && d3.versioned === true && d3.note === 'Four', at('taken back while the page can’t save, they are gone once it can (' + JSON.stringify([s3.words, s4.words, d3.versioned, answer(d3)]) + ')'));
+        // None of these here, its Undo there: the pick comes back with their words.
+        await S.context().close(); const T = await open(); await openCard(T, tc); await typed(T, t2, MINE); await T.click(act(t2, 'edit-done')); await T.waitForTimeout(1500); await openCard(T, tc); await T.click(`${sel(tc)} [data-act="verdict"][data-v="none"]`); await T.waitForTimeout(1500); await T.context().close(); older(5, { picks: [t2.id], verdict: '', cleared: null });
+        const U = await open(); await U.waitForTimeout(1500); await openCard(U, tc); const s5 = await state(U, t2), d5 = doc('answers', tc.key); expect(s5.picked && s5.words === MINE && is(d5, [t2.id], '', MINE), at('a pick given back there has their words here (' + JSON.stringify([s5.words, answer(d5)]) + ')')); await U.context().close();
+        // Two different edits of one wording wait for their choice: an older page, to which they are the same, saves without it.
+        const A = await open(), B = await open(), OTHER = 'Nothing to see yet.'; await openCard(A, tc); await openCard(B, tc); await typed(A, t2, MINE + ' A'); await typed(B, t2, OTHER); await A.waitForTimeout(3000); await again(A); await again(B); await A.context().close(); await B.context().close();
+        const c0 = doc('answers', tc.key); older(6, { conflict: null, note: 'Six' }); const V = await open(); await V.waitForTimeout(1500); const cf = await V.locator(`${sel(tc)} .conflict`).textContent().catch(() => ''), d6 = doc('answers', tc.key);
+        expect(!!c0.conflict && !!d6.conflict && cf.includes(MINE.split('\n')[0]) && cf.includes(OTHER) && await sendOff(V), at('both edits are there to choose between again, and neither goes (' + JSON.stringify([c0.conflict, d6.versions, d6.conflict, cf.slice(0, 200)]) + ')'));
       }, data);
       // Changed words, words Claude is unsure of and the reviewer's own version, all on one wording.
       let both; try { both = rebuild(r => { const k = r.cards.find(k => k.id === tc.id); k.options[0].text = T1; k.options[1].text = T2; k.unsure = [{ words: 'here yet', why: 'It may read as an error' }]; }); } catch (e) { problems.push('z-edit-unsure: ' + e.message); }

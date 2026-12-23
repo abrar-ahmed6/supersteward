@@ -2170,18 +2170,23 @@ class Versions(Folder):
         self.assertNotIn('w', self.saved()['answers'])
         self.assertIn("doesn't fit the card as published", out)
 
-    def words(self, versions, picks=('warm',)):
-        return {'id': 'r1--words.w', 'data': {'kind': 'words', 'v': 3, 'round': 'r1', 'card': 'w', 'by': 'v1', 'picks': list(picks), 'versions': versions}}
+    def words(self, versions, picks=('warm',), n=1, by='v1', **more):
+        return {'id': f'r1--words.w.{by}.{n}', 'data': {'kind': 'words', 'v': 3, 'round': 'r1', 'card': 'w', 'by': by, 'n': n, 'writes': {by: n}, 'state': {'picks': list(picks), 'versions': versions, **more}, 'base': {}}}
 
     def test_v7b_a_draft_an_older_page_saved_without_their_words_is_never_used(self):
         self.publish()
         old = self.draft3('w', ['warm'], note='From the old page')          # says nothing of versions, so it can't have taken them back
-        for docs, used in (((old, self.words({'warm': self.MINE})), False),
-                           ((old, self.words({})), True),                    # taken back before it
-                           ((self.draft3('w', ['plain']), self.words({'plain': 'Theirs'})), True),        # picked there since, in the words shown there
-                           ((self.draft3('w', ['plain']), self.words({'plain': 'Theirs'}, ['plain'])), False),
-                           ((self.draft({'warm': self.MINE}), self.words({'warm': 'Older words'})), True)):
-            with self.subTest(docs=docs):
+        plain, warm = self.draft3('w', ['plain']), self.words({'warm': self.MINE})
+        other = {'picks': {'picks': ['warm'], 'versions': {'warm': 'Another way.'}}}
+        for why, docs, used in (('it lacks them', (old, warm), False),
+                                ('taken back before it', (old, warm, self.words({}, n=2)), True),
+                                ('taken back before it, the first landing late', (old, self.words({}, n=2), warm), True),
+                                ('picked there since, in the words shown there', (plain, self.words({'plain': 'Theirs'})), True),
+                                ('picked in both', (plain, self.words({'plain': 'Theirs'}, ['plain'])), False),
+                                ('its pick given back there', (old, self.words({'warm': self.MINE}, [], verdict='none', cleared={'picks': ['warm']})), False),
+                                ('two edits to choose between', (old, self.words({}, conflict=other)), False),
+                                ('a draft that knows of them', (self.draft({'warm': self.MINE}), self.words({'warm': 'Older words'})), True)):
+            with self.subTest(why):
                 self.forget()
                 code, out = self.answered(*docs, self.draft3('a', ['x']), args=('--use-drafts',))
                 self.assertEqual(code, 0, out)

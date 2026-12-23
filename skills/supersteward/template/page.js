@@ -1630,14 +1630,22 @@
   const parkAnswer = (cf, g) => { if (!cf.picks) cf.picks = g; else if (![cf.picks, ...(cf.also || [])].some(x => sameAnswer(x, g) && sigOf(x) === sigOf(g))) cf.also = [...(cf.also || []), g]; };
   const parkNote = (cf, o, t) => { if (o === null) cf.note = typeof cf.note === 'string' ? alsoNote(cf.note, t) : t; else { cf.notes ||= dict(); cf.notes[o] = has(cf.notes, o) ? alsoNote(cf.notes[o], t) : t; } };
   const copyCf = x => (x ? { ...x, ...(x.also ? { also: [...x.also] } : {}), ...(x.notes ? { notes: toDict(x.notes) } : {}) } : {});
-  // An older page still open drops their versions from whatever it saves. It never showed them, so it can't have taken them
-  // back: what `from` held stands, but for a wording picked there since, whose own words are what they saw. `from` is the
-  // card's words record where the db has one (see put), else what this side last held; once such a save was joined, only
-  // the latter, so words taken back here since stay taken back.
+  // An older page still open drops their versions from whatever it saves, and with them a choice between two answers that
+  // differ only there. It never showed them, so it can't have taken them back: what `from` held stands, but for a wording
+  // picked there since, whose own words are what they saw. (One whose pick None of these or Decide later took is no such
+  // wording: Undo there gives the pick back, and here its words.)
+  const groupsOf = cf => (cf ? [cf.picks, ...(cf.also || [])].filter(Boolean) : []);
   const unshown = (x, from) => {
     if (x.versioned) return x;
-    const left = Object.entries(from.versions || {}).filter(([id]) => !has(x.versions || {}, id) && (!x.picks.includes(id) || from.picks.includes(id)));
-    return left.length ? { ...x, versions: toDict({ ...x.versions, ...Object.fromEntries(left) }) } : x;
+    const like = (a, b) => sameAnswer({ ...a, versions: null }, { ...b, versions: null }), gs = groupsOf(from.conflict), here = groupsOf(x.conflict), same = like(x, from);
+    const took = !same && !here.length && gs.find(g => like(g, x));      // the other answer, chosen there: its words come with it
+    const held = { ...from.versions, ...(took ? versionsOf(took) : {}) }, picked = [...from.picks, ...((from.cleared && from.cleared.picks) || []), ...(took ? took.picks : [])];
+    const left = Object.entries(held).filter(([id]) => !has(x.versions || {}, id) && (!x.picks.includes(id) || picked.includes(id)));
+    const out = left.length ? { ...x, versions: toDict({ ...x.versions, ...Object.fromEntries(left) }) } : { ...x };
+    const back = here.map(h => { const g = gs.find(g => like(g, h)); return g ? { ...h, ...withVersions(g) } : h; });
+    for (const g of gs) if (!back.some(k => sameAnswer(k, g)) && (here.some(h => like(g, h)) || (same && like(g, from)))) back.push(g);
+    if (back.length) { const [picks, ...also] = back; out.conflict = tidyConflict({ ...x.conflict, picks, ...(also.length ? { also } : {}) }, out); }
+    return out;
   };
   // Two sides changed the same thing since the version both started from (`was`): a field only one side changed takes
   // that side's; picks on a card that takes several join; of two notes where one only carries on the other's words, the
@@ -1646,7 +1654,7 @@
   // chooses. Never by whose clock is later. Two sides that answered different versions of the card never join: unless
   // they say the very same, each keeps the card it was given for, and the reviewer chooses (R1).
   const merge3 = (key, was, mine, read) => {
-    const theirs = unshown(read, was.versioned && own(theirWords, key) || was), c = itemsById.get(key), out = { ...mine, picks: [...mine.picks], notes: toDict(mine.notes), versions: toDict(mine.versions), versioned: read.versioned };
+    const theirs = unshown(read, was), c = itemsById.get(key), out = { ...mine, picks: [...mine.picks], notes: toDict(mine.notes), versions: toDict(mine.versions), versioned: read.versioned };
     const same = f => stable(mine[f] ?? null) === stable(was[f] ?? null), one = f => (same(f) ? theirs[f] ?? null : mine[f] ?? null);
     const cf = copyCf(one('conflict'));
     if (!same('conflict') && theirs.conflict && stable(theirs.conflict) !== stable(was.conflict || null) && stable(theirs.conflict) !== stable(mine.conflict || null)) {
@@ -1807,12 +1815,13 @@
   // that lands late over a newer one, after its tab closed, then loses nothing: whoever reads the draft next finds the
   // edits it doesn't hold, and joins them (R2).
   const EDIT = ROUND.id + '--edit.', editId = (cid, by, n) => EDIT + cid + '.' + by + '.' + n;
-  // On a card of wordings, their versions also go in a record of their own ("<round>--words.<card>"), before the draft
-  // and again once they are taken back. An older page neither writes nor clears it, so a draft it saved without them
-  // still finds them, whoever opens the round next.
-  const WORDS = ROUND.id + '--words.', wordsId = key => WORDS + itemsById.get(key).id, worded = key => itemsById.get(key).options.some(o => editable(itemsById.get(key), o));
-  const theirWords = dict();         // by card, that record as last read or written here: { picks, versions }
-  const readWords = (key, x) => { if (isObj(x) && x.kind === 'words' && x.v === 3 && x.round === ROUND.id && x.card === itemsById.get(key).id) theirWords[key] = docState({ picks: x.picks, versions: x.versions }); };
+  // On a card of wordings they edited, each save also goes in a record older pages never read or clear
+  // ("<round>--words.<card>.<visit>.<n>", the edit record's fields), written once, before the draft. An older page's draft
+  // says it holds that save and yet lacks their versions: the newest of these gives them back, whoever opens the round
+  // next. Taking them back is a save too, so that is the newest then, and one that lands late is never newer.
+  const WORDS = ROUND.id + '--words.', wordsId = (cid, by, n) => WORDS + cid + '.' + by + '.' + n, worded = key => itemsById.get(key).options.some(o => editable(itemsById.get(key), o));
+  const hasVersions = s => [s, ...groupsOf(s.conflict)].some(x => Object.keys(x.versions || {}).length > 0);
+  const wordy = new Set(), wordsAt = dict(), wordsKept = dict();       // cards with such a record; what the newest hold, as last read; this visit's last
   const latest = dict(), kept = dict();                // per card: the last save begun, and this visit's last edit record the db took
   // Per card, the saves (of this visit, or of one this device kept) that the answer here came after, whether or not their
   // drafts landed. Until the db's record counts them all, their edit records would bring back words the reviewer has
@@ -1823,26 +1832,27 @@
     const writes = { ...(from.writes || {}) }; for (const [id, k] of Object.entries(own(after, key) || {})) writes[id] = Math.max(k, own(writes, id) || 0);
     const n = latest[key] = ++saves, cid = itemsById.get(key).id, body = { ...bodyOf(key, s), by: ME, writes: { ...writes, [ME]: n } };
     cameAfter(key, ME, n);
-    await store.put(editId(cid, ME, n), { kind: 'edit', v: 3, round: ROUND.id, card: cid, by: ME, n, writes: body.writes, state: bodyOf(key, s), base: bodyOf(key, from) });
+    const edit = { kind: 'edit', v: 3, round: ROUND.id, card: cid, by: ME, n, writes: body.writes, state: bodyOf(key, s), base: bodyOf(key, from) };
+    if (worded(key) && (hasVersions(s) || hasVersions(from))) wordy.add(key);          // before it is written: that write may land late
+    const words = wordy.has(key);
+    await Promise.all([store.put(editId(cid, ME, n), edit), words && store.put(wordsId(cid, ME, n), { ...edit, kind: 'words' })]);
     const was = own(kept, key) || 0; kept[key] = Math.max(was, n);
+    const wordsWas = own(wordsKept, key) || 0; if (words) wordsKept[key] = Math.max(wordsWas, n);
     if (latest[key] !== n) throw { code: 'superseded' };           // a newer save of the card began meanwhile: its words are newer
-    if (worded(key) && (has(theirWords, key) || [s, from].some(x => Object.keys(x.versions || {}).length))) {
-      const x = { kind: 'words', v: 3, round: ROUND.id, card: cid, by: ME, picks: s.picks, versions: s.versions };
-      await store.put(wordsId(key), x); readWords(key, x);
-      if (latest[key] !== n) throw { code: 'superseded' };
-    }
     await store.saveAnswer(key, body);
     drafted.add(key);
     if (n > (own(wrote, key) || 0)) { wrote[key] = n; setBase(key, docState(body), ++clock); unchecked.add(key); priorOf[key] = from; }
     if (was && was < n) store.remove(editId(cid, ME, was)).catch(() => {});       // the newer edit record holds it
+    if (words && wordsWas && wordsWas < n) store.remove(wordsId(cid, ME, wordsWas)).catch(() => {});
     return body.rev;
   };
-  // This round's edit records, by card, as read: those another one in the db holds are no longer needed, and go.
-  const readEdits = docs => {
-    const by = dict(), idOf = e => editId(e.card, e.by, e.n);
+  // This round's edit records, by card, as read: those another one in the db holds are no longer needed, and go. The
+  // words records the same way (`kind`).
+  const readEdits = (docs, kind = 'edit') => {
+    const by = dict(), pre = kind === 'edit' ? EDIT : WORDS, idOf = e => pre + e.card + '.' + e.by + '.' + e.n;
     for (const d of docs) {
       const x = d.data, id = String(d.id);
-      if (!id.startsWith(EDIT) || !isObj(x) || x.kind !== 'edit' || x.v !== 3 || x.round !== ROUND.id || typeof x.card !== 'string' || typeof x.by !== 'string' || !Number.isInteger(x.n) || x.n < 1 || !isObj(x.state) || !isObj(x.writes) || x.writes[x.by] !== x.n || idOf(x) !== id) continue;
+      if (!id.startsWith(pre) || !isObj(x) || x.kind !== kind || x.v !== 3 || x.round !== ROUND.id || typeof x.card !== 'string' || typeof x.by !== 'string' || !Number.isInteger(x.n) || x.n < 1 || !isObj(x.state) || !isObj(x.writes) || x.writes[x.by] !== x.n || idOf(x) !== id) continue;
       (by[x.card] ||= []).push({ id, by: x.by, n: x.n, sure: d.sure, base: docState(isObj(x.base) ? x.base : {}), state: { ...docState(x.state), writes: docState({ writes: x.writes }).writes } });
     }
     for (const cid of Object.keys(by)) {
@@ -1854,14 +1864,26 @@
   };
   // A draft as read, with every edit it doesn't hold joined in, from what each was made from.
   const withEdits = (key, draft, edits) => {
-    let cur = has(theirWords, key) ? unshown(draft, theirWords[key]) : draft;
+    let cur = draft;
     for (const e of edits || []) {
       if ((own(cur.writes, e.by) || 0) >= e.n) continue;
       const writes = dict(); for (const w of [cur.writes, e.state.writes]) for (const [id, n] of Object.entries(w)) writes[id] = Math.max(n, writes[id] || 0);
-      cur = { ...(holds(e.state, cur) ? unshown(e.state, cur) : merge3(key, e.base, cur, e.state).state), writes };
+      cur = { ...(holds(e.state, cur) ? { ...unshown(e.state, cur), versioned: cur.versioned } : merge3(key, e.base, cur, e.state).state), writes };
     }
     return cur;
   };
+  // What the card's newest words records hold (two made at once are joined as edits are), read with everything else.
+  const readWords = docs => {
+    const by = readEdits(docs, 'words');
+    for (const key of cardKeys) {
+      const [w, ...more] = (worded(key) && own(by, itemsById.get(key).id)) || []; if (!w) { delete wordsAt[key]; continue; }
+      wordy.add(key); wordsAt[key] = withEdits(key, w.state, more);
+    }
+  };
+  // A draft as read, an older page's made whole. That it was one is known here only: from here on it reads as one that
+  // knows of versions, and is saved as one (flush), so taking them back holds.
+  const whole = (key, x) => (x.versioned || !has(wordsAt, key) ? x : { ...unshown(x, wordsAt[key]), versioned: true });
+  const lacks = (key, x) => !x.versioned && has(wordsAt, key) && hasVersions(wordsAt[key]);
   // A save that timed out may still land, after a newer one (B11): for two minutes the card is read again every two
   // seconds, and a late landing of an older save of this visit is put right.
   const inDoubt = key => {
@@ -1944,10 +1966,10 @@
     writing[key] = true; clearTimeout(retry[key]); retry[key] = 0; clearTimeout(checks[key]);
     try {
       const tick = ++clock;
-      let read, there = false;
+      let read, raw, there = false;
       try {
         const d = await within(store.answer(key), 8000); if (d) drafted.add(key); there = !!d; read = d ? docState(d) : fromHead(key) || blank();
-        if (d && !read.versioned && worded(key)) readWords(key, await within(store.answer(wordsId(key)), 8000));      // an older page's: what it dropped
+        raw = read; if (!raw.versioned && worded(key)) { readWords(await within(store.roundAnswers(ROUND.id), 8000)); read = whole(key, raw); }      // an older page's: what it dropped
       }
       catch (e) {
         again[key] = false;
@@ -1971,7 +1993,7 @@
         state[key] = r.state; safely(() => showCard(key)); safely(renderBar); safely(renderSummary); arrivedSay(key, r);
         if (figs) safely(() => turnFigures(figs));
       }
-      if (bodySig(r.state) === bodySig(theirs) && counts(key, theirs.writes)) { savedOk(key, theirs.rev || 0); return; }
+      if (bodySig(r.state) === bodySig(theirs) && !lacks(key, raw) && counts(key, theirs.writes)) { savedOk(key, theirs.rev || 0); return; }
       setState(key, 'Saving…');
       try { savedOk(key, await within(put(key, r.state, theirs), 15000)); checkLater(key); }
       catch (e) { if (e && e.code === 'superseded') return; if (e && e.code === 'timeout') inDoubt(key); failed(key, e, r.state.rev); }
@@ -2058,18 +2080,18 @@
     readSends(docs.filter(d => String(d.id).startsWith(PRE)));
     const edits = readEdits(docs), saved = new Map(docs.filter(d => cardKeys.has(d.id)).map(d => [d.id, docState(d.data)]));
     const out = { changed: [], unsaved: [], met: [], arrived: [] };
+    readWords(docs);
     for (const key of cardKeys) {
       if ((own(known, key) || 0) > tick || writing[key]) continue;
       if (saved.has(key)) drafted.add(key);
-      if (worded(key)) readWords(key, docs.find(d => d.id === wordsId(key))?.data);
-      const es0 = (own(edits, itemsById.get(key).id) || []).filter(e => e.by !== ME && e.n > Math.max(own(own(after, key) || {}, e.by) || 0, own(own(keptAfter, key) || {}, e.by) || 0)), es = es0.length ? es0 : null, raw = saved.get(key) || (es ? blank() : fromHead(key) || blank()), read = es ? withEdits(key, raw, es) : raw;
+      const es0 = (own(edits, itemsById.get(key).id) || []).filter(e => e.by !== ME && e.n > Math.max(own(own(after, key) || {}, e.by) || 0, own(own(keptAfter, key) || {}, e.by) || 0)), es = es0.length ? es0 : null, raw = saved.get(key) || (es ? blank() : fromHead(key) || blank()), read = es ? withEdits(key, whole(key, raw), es) : whole(key, raw);
       if (es) drafted.add(key);
       const { r, theirs, older } = joinRead(key, read);
       if (older) continue;
       setBase(key, theirs, tick);
       if (bodySig(r.state) !== bodySig(get(key)) || r.state.rev !== get(key).rev) { state[key] = r.state; out.changed.push(key); }
       if (r.met) out.met.push(key); else if (r.arrived && loaded) out.arrived.push(key);
-      if (bodySig(r.state) !== bodySig(theirs) || (es && !holds(raw, read)) || !counts(key, theirs.writes)) out.unsaved.push(key);
+      if (bodySig(r.state) !== bodySig(theirs) || lacks(key, raw) || (es && !holds(raw, read)) || !counts(key, theirs.writes)) out.unsaved.push(key);
     }
     verified = true; slowLoad = false;
     return out;

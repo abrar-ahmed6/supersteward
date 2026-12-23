@@ -125,7 +125,7 @@ Every record is in the collection `answers`. Records of this version carry `"v":
 
 **An edit** (`<round>--edit.<card>.<tab>.<n>`, `kind: "edit"`), written once before each save of a draft: `card`, `by`, `n` (the tab's nth save), `writes` (the draft it was made on), `state` and `base`. The page joins an edit its card's draft doesn't hold. `--use-drafts` never takes a draft that lacks one: it says the page is still joining them, so the reviewer opens the page first.
 
-**Their words** (`<round>--words.<card>`, `kind: "words"`), on a card of wordings they edited: `card`, `by`, and the `picks` and `versions` of the last save, written before its draft and again (empty) when they take them back. Older pages neither write nor clear it, so a draft one of them saved without `versions` loses nothing: the page puts them back and saves them, and until it has, `--use-drafts` doesn't take that draft.
+**Their words** (`<round>--words.<card>.<tab>.<n>`, `kind: "words"`), on a card of wordings once they edited one: the same fields as that save's edit record, written with it, once, and never over another. Older pages don't read or clear it, so when one of them saves the draft without `versions` (or drops a choice between two answers that differ only there), the newest of these gives them back: the next page to read the draft shows them and saves them. Taking them back is a save too, so then that is the newest. Until a page has put them back, `--use-drafts` doesn't take the draft.
 
 **A send** (`<round>--send.<id>`, the id `s` and ten letters or digits), written once before any part posts:
 

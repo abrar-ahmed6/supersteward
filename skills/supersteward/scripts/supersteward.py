@@ -3440,7 +3440,7 @@ def read_records(docs, rid, cards=(), published=None):
                 if kind == 'edit' and name.startswith(f'{rid}--edit.'):
                     out['damaged'].add(name[len(rid) + 7:].split('.')[0])
                 elif kind == 'words' and name.startswith(f'{rid}--words.'):
-                    out['damaged'].add(name[len(rid) + 8:])
+                    out['damaged'].add(name[len(rid) + 8:].split('.')[0])
                 continue
         if kind == 'edit':
             edit = read_edit(name, data, rid)
@@ -3448,9 +3448,9 @@ def read_records(docs, rid, cards=(), published=None):
                 out['edits'].setdefault(edit[0], []).append(edit[1])
             continue
         if kind == 'words':
-            cid = data.get('card')
-            if data.get('v') == 3 and dround == rid and isinstance(cid, str) and name == f'{rid}--words.{cid}':
-                out['words'][cid] = data
+            save = read_edit(name, data, rid, 'words')
+            if save:
+                out['words'].setdefault(save[0], []).append({**save[1], 'state': data['state'] if isinstance(data.get('state'), dict) else {}})
             continue
         if name.endswith('--lease.send') or kind == 'lease' or (kind is not None and kind not in RECORD_KINDS):
             continue                                   # the page's lease while it posts, or a kind this version doesn't know
@@ -3554,13 +3554,13 @@ def saves_of(doc):
     return {k: n for k, n in w.items() if isinstance(k, str) and isint(n)} if isinstance(w, dict) else {}
 
 
-def read_edit(name, data, rid):
+def read_edit(name, data, rid, kind='edit'):
     """One save of a draft, as the page records it beside the draft (written once, before the draft is): (card, {by, n,
     writes}), or None. The page joins into a draft every save it doesn't hold; until it has, the draft isn't the whole
     of what the reviewer said."""
     cid, by, n, writes = data.get('card'), data.get('by'), data.get('n'), saves_of(data)
     if data.get('v') != 3 or data.get('round') != rid or not (isinstance(cid, str) and isinstance(by, str) and isint(n) and writes.get(by) == n) \
-            or name != f'{rid}--edit.{cid}.{by}.{n}':
+            or name != f'{rid}--{kind}.{cid}.{by}.{n}':
         return None
     return cid, {'by': by, 'n': n, 'writes': writes}
 
@@ -3572,14 +3572,27 @@ def missing_saves(doc, edits):
     return [e for e in edits if not holds(mine, e) and not any(x is not e and holds(x['writes'], e) for x in edits)]
 
 
-def dropped_words(doc, words):
-    """Whether an older page saved this draft without the reviewer's own versions, which their words record still holds: it
-    never showed them, so they weren't taken back. (One on a wording picked there since is no loss: its own words are what
-    they saw.) The page puts them back when it is next opened; until then the draft isn't the whole of what they said."""
-    if doc.get('versioned') is True or not isinstance(words, dict) or not isinstance(words.get('versions'), dict):
+def dropped_words(doc, words, card=None):
+    """Whether an older page saved this draft without the reviewer's own versions, which the newest of the card's words
+    records still hold: that page never showed them, so they weren't taken back. (One on a wording picked there since is no
+    loss: its own words are what they saw.) Nor did it keep a choice between two answers that differ only there. The page
+    puts them back when it is next opened; until then the draft isn't the whole of what they said. `card`: the card as
+    published, when known: one with no wordings to pick any more has no versions."""
+    if doc.get('versioned') is True or card and (card.get('choices') or not any(o.get('type') == 'text' for o in card.get('options') or [])):
         return False
-    has = lambda d, k: isinstance(d.get('picks'), list) and k in d['picks']
-    return any(isinstance(t, str) and t.strip() and has(doc, k) and has(words, k) for k, t in words['versions'].items())
+    told = lambda g: {k for k, t in g['versions'].items() if isinstance(t, str) and t.strip()} if isinstance(g, dict) and isinstance(g.get('versions'), dict) else set()
+    picks = lambda g: {k for k in g['picks'] if isinstance(k, str)} if isinstance(g, dict) and isinstance(g.get('picks'), list) else set()
+    for e in words:
+        st = e['state']
+        if any(x is not e and x['writes'].get(e['by'], 0) >= e['n'] for x in words):
+            continue                                   # a later save took it in
+        if (picks(doc) & (picks(st) | picks(st.get('cleared'))) & told(st)) - told(doc):
+            return True
+        cf = st.get('conflict') if isinstance(st.get('conflict'), dict) else {}
+        groups = [g for g in [cf.get('picks'), *(cf['also'] if isinstance(cf.get('also'), list) else [])] if isinstance(g, dict)]
+        if groups and any(told(g) for g in [st, *groups]):
+            return True
+    return False
 
 
 def legacy_sent(doc, flat):
@@ -4755,7 +4768,7 @@ def cmd_answered(a):
         if missing_saves(doc, got['edits'].get(cid, [])) and news[cid][0] not in ('inconsistent', 'conflict'):
             news[cid] = ('joining', "another tab or device saved an edit this draft doesn't hold yet: ask them to open the page, which "
                                     'shows both, and choose')
-        elif dropped_words(doc, got['words'].get(cid)) and news[cid][0] not in ('inconsistent', 'conflict'):
+        elif dropped_words(doc, got['words'].get(cid, []), (pub_cards.get(cid) or {}).get(ps) if ps else None) and news[cid][0] not in ('inconsistent', 'conflict'):
             news[cid] = ('joining', 'an older page saved it without their own words for the wording they picked: ask them to open the '
                                     'page, which puts them back')
         if news[cid][0] == 'stop':
