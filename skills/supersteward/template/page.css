@@ -932,6 +932,7 @@ details.more{margin:8px 0 0}
 .rd-b{padding:4px 0 32px}
 .rd-b > section{margin-top:32px}
 .cost .say{margin:0;color:var(--ink);font-size:14px;line-height:20px;text-wrap:pretty}
+.cost .vs{margin-top:4px;color:var(--ink-2)}
 .cost h3{margin:0;font-size:13px;line-height:20px;font-weight:600}
 .cost .sub-l{margin:2px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;text-wrap:pretty}
 .cost .gaps{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px;text-wrap:pretty}
@@ -1010,6 +1011,13 @@ details.more{margin:8px 0 0}
 .wbar i{flex:0 0 0;background:var(--hue)}
 .cost > details.more{margin-top:24px}
 .whodid > details.more{margin-top:4px}
+/* What was decided in a round: the decision, then what was chosen; under it on a narrow page. */
+.dl{margin:4px 0 0;padding:0;list-style:none}
+.dl li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:16px;padding:8px 0;border-top:1px solid var(--line-soft);font-size:13px;line-height:20px;overflow-wrap:anywhere}
+.decided > .dl > li:first-child{border-top:0}
+.dq{color:var(--ink-2)}
+.da{color:var(--ink);font-weight:600}
+.decided > details.more{margin-top:4px}
 /* What else was read: each its icon, its name and a line under it, its value on the right. */
 .stats{margin:4px 0 0;padding:0;list-style:none}
 .stat{display:grid;grid-template-columns:var(--col) minmax(0,1fr) auto;column-gap:var(--gap);align-items:start;padding:10px 0;border-top:1px solid var(--line-soft)}
@@ -1030,6 +1038,7 @@ details.more{margin:8px 0 0}
   .rd-c:is([data-c=tokens],[data-c=both]){grid-column:2/4}
   .rd-c[data-c=prep] .u{position:static;width:auto;height:auto;clip:auto}
   .rdo[open] > summary > .rd-c:not([data-c=list]){display:none}
+  .dl li{grid-template-columns:minmax(0,1fr)}
   .tiles{grid-template-columns:minmax(0,1fr)}
   .tile-c,.tile-c:first-child,.tile-c:last-child{padding:12px 0;border-left:0;border-top:1px solid var(--line-soft)}
   .tile-c:first-child{padding-top:0;border-top:0}
