@@ -384,6 +384,9 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 .fold-up .chev{width:12px;height:12px;stroke-width:3;transform:rotate(-90deg)}
 :has(> .fold-up:not([hidden])) > :is(h2.title,.w-top){padding-right:24px}
 @media (pointer:coarse){.fold-up{top:-9px;right:-16px;width:44px;height:44px}:has(> .fold-up:not([hidden])) > :is(h2.title,.w-top){padding-right:32px}}
+/* On a card, 12 px in: where the chevron sits in the folded tile. */
+.dec-body > .fold-up{right:2px}.dec-body:has(> .fold-up:not([hidden])) > h2.title{padding-right:36px}
+@media (pointer:coarse){.dec-body > .fold-up{right:-4px}.dec-body:has(> .fold-up:not([hidden])) > h2.title{padding-right:44px}}
 .from{display:flex;align-items:flex-start;gap:6px;margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
 /* Where a card stands, quiet under its title: "2 of 5" among the cards with something to pick, and on a many-pick card
    how many are picked. */
@@ -411,8 +414,13 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 :is(.changed,.conflict,.clear-confirm) .btn:not(.ghost):hover{background:var(--fill-2)}
 /* Folded once answered: the glyph, the decision and the answer, each whole (they wrap, never cut short), where it
    stands, a chevron. */
-.dec[data-folded]{padding:4px 0}
+.dec[data-folded]{padding:4px 0;border-top-color:transparent}
 .dec[data-folded]:first-child{padding-top:0}
+.dec[data-folded] + .clear-all{border-top-color:transparent}
+/* The folded row is pressed to open, so it is a raised tile, flush with the column, in a trace of its state's hue (the
+   owner, 23 Dec: Review was bland). */
+.dec[data-state=draft]{--wc:var(--info-mark)}.dec[data-state=sent]{--wc:var(--merged-mark)}.dec[data-state=settled]{--wc:var(--good-mark)}
+.dec[data-state=changed],.dec[data-alert]{--wc:var(--warn-mark)}
 /* Folding and opening glide (180 ms, set by the page): the card's height and padding go from one state's to the
    other's and what doesn't fit yet is cut, top and bottom only. Folding, the folded row lies over the card's top
    and comes in as the body goes; opening, the body shows from the top down. The page's scroll anchoring stays out of
@@ -420,8 +428,8 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 .dec[data-glide]{position:relative;overflow:hidden;overflow:visible clip}
 .dec[data-glide] > .fold{position:absolute;left:0;right:0;z-index:1}
 :root[data-glide],:root[data-glide] body{overflow-anchor:none}
-.fold button{display:grid;grid-template-columns:var(--col) minmax(0,1fr) fit-content(40%) 12px;column-gap:var(--gap);align-items:start;width:calc(100% + 16px);min-height:48px;margin:0 -8px;padding:8px;border:0;border-radius:var(--r);background:transparent;color:var(--ink);font-size:15px;line-height:22px;font-weight:400;text-align:left;transition:background-color .1s var(--ease)}
-.fold button:hover{background:var(--fill)}
+.fold button{display:grid;grid-template-columns:var(--col) minmax(0,1fr) fit-content(40%) 12px;column-gap:var(--gap);align-items:start;width:100%;min-height:48px;padding:12px;border:0;border-radius:var(--r-tile);background:linear-gradient(color-mix(in srgb,var(--wc) 5%,transparent),color-mix(in srgb,var(--wc) 9%,transparent)),var(--face);box-shadow:var(--lift);color:var(--ink);font-size:15px;line-height:22px;font-weight:400;text-align:left;transition:box-shadow .15s var(--ease)}
+@media (hover:hover){.fold button:hover{background:linear-gradient(color-mix(in srgb,var(--wc) 5%,transparent),color-mix(in srgb,var(--wc) 9%,transparent)),var(--face-2);box-shadow:var(--lift-2)}}
 .fold button > .g{height:22px}
 .fold-l{display:flex;flex-direction:column;min-width:0}
 .fold-t{font-weight:500;overflow-wrap:anywhere}
