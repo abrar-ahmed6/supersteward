@@ -1619,10 +1619,19 @@ def judged_media(d, o, cfg):
     return {**m, 'id': o['id'], 'label': index_safe(str(o.get('label') or ''))} if m and not q.errors else None
 
 
+def marks_sent(a, o):
+    """The marks the reviewer drew on this picture (o: an option of the answered card) and sent with that answer, for the
+    page to lay over it again. None where there are none, or they aren't that picture's or don't add up (markup_problem)."""
+    m = a['markup'].get(o['id']) if isinstance(a.get('markup'), dict) else None
+    if not (isinstance(m, dict) and m.get('src') == o['src']) or markup_problem({o['id']: m.get('strokes')}, {'options': [o]}):
+        return None
+    return m['strokes']
+
+
 def sent_back(d, rnd, costs, cfg, room):
     """What the reviewer last judged on each card of this round, when that answer asked for something: Needs changes, or a
     pick with a note. {card: {'round': its title, 'sentBack': Needs changes, 'picked': a picture itself was picked,
-    'options': {the option now: the picture or film then}}}, for the switch under a card's picture. The newest answer alone decides (Decide later, a note alone and one taken
+    'options': {the option now: the picture or film then, with the marks sent on it}}}, for the switch under a card's picture. The newest answer alone decides (Decide later, a note alone and one taken
     back say nothing): a card approved since, or whose file is gone or changed, shows as any other. It belongs to no answer
     and to no card's signature. room: how many files the artifact has left for them."""
     asks = {c['id']: [o for o in c['options'] if o['type'] != 'text'] for c in rnd['cards'] if c['mode'] != 'none'}
@@ -1646,7 +1655,8 @@ def sent_back(d, rnd, costs, cfg, room):
                 here = next((n for n in now if n['id'] == o['id']), now[0] if len(now) == len(judged) == 1 else None)
                 m = judged_media(d, o, cfg) if here and here.get('hash') != o.get('hash') else None
                 if m:
-                    got[here['id']] = m
+                    marks = marks_sent(a, o)
+                    got[here['id']] = {**m, 'marks': marks} if marks else m
             need = {m[k] for m in got.values() for k in ('src', 'poster') if m.get(k)}
             if got and len(files | need) <= room:
                 files |= need

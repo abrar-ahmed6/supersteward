@@ -2081,6 +2081,16 @@ class Markup(Folder):
         code, out = self.answered(s1 + posted3('s2', {'m': w}, thread='t2', at=2000))
         self.assertIn('r1--send.s2 is inconsistent', out)
 
+    def test_an_answer_sent_again_without_marks_has_none(self):
+        # It replaces the one before whole, so no marks come back on the version sent back either (references/cards.md).
+        s1 = posted3('s1', {'m': self.marked({'one': [[1, 2]]})})
+        self.assertEqual(self.answered(s1)[0], 0)
+        self.assertIn('markup', self.saved()['answers']['m'])
+        code, out = self.answered(s1 + posted3('s2', {'m': self.e3('m', 'answer', ['one'], note='Darker too.', rev=2, supersedes=['s1'])}, thread='t2', at=2000))
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.saved()['answers']['m']['send'], self.saved()['answers']['m']['note']), ('s2', 'Darker too.'))
+        self.assertNotIn('markup', self.saved()['answers']['m'])
+
     def test_marks_only_on_a_still(self):
         words = {'id': 't', 'kind': 'text', 'mode': 'one', 'title': 'Card T',
                  'options': [{'id': 'w', 'label': 'Words', 'text': 'plain words'}, {'id': 'v', 'label': 'Other', 'text': 'other words'}]}
@@ -4539,6 +4549,46 @@ class Costs(Folder):
         self.assertIsNone(was(v3), 'another file under the same name')
         os.remove(os.path.join(self.dir, 'media', 'list-2.png'))
         self.assertIsNone(was(v3), 'nor an older round’s in its place')
+
+    def test_the_version_sent_back_carries_the_marks_sent_with_that_answer_on_that_very_picture(self):
+        os.makedirs(os.path.join(self.dir, 'media'), exist_ok=True)
+        os.makedirs(os.path.join(self.dir, 'rounds'), exist_ok=True)
+
+        def still(name, colour):
+            f = os.path.join(self.dir, 'media', name + '.png')
+            H.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color={colour}:s=120x200', '-frames:v', '1', f])
+            return {'id': 'shot', 'label': 'The list', 'type': 'image', 'src': f'media/{name}.png', 'hash': H.sha1(f)[:12]}
+        v1, v2, v3 = still('list-1', 'red'), still('list-2', 'blue'), still('list-3', 'green')
+        cfg, costs = H.load_config(self.dir, H.Problems()), {'rounds': [{'round': r, 'agents': []} for r in ('r1', 'r2')]}
+        two = [[100, 200, 300, 400], [0, 1000]]
+
+        def marks(strokes, src=v1['src'], rid='r1', opts=(v1,), at='shot', now=v3):
+            """What the switch's picture carries once a round is answered with these marks (strokes None: none)."""
+            a = {'kind': 'answer', 'picked': [{'id': 'changes', 'label': 'Needs changes'}], 'note': 'Tighter.'}
+            if strokes is not None:
+                a['markup'] = {at: {'label': 'The list', 'src': src, 'strokes': strokes}}
+            with open(os.path.join(self.dir, 'rounds', rid + '-answered.json'), 'w', encoding='utf-8') as f:
+                json.dump({'id': rid, 'title': 'Round ' + rid[1:], 'answered': {'at': f'2026-12-1{rid[1:]}T09:00+00:00'},
+                           'cards': [{'id': 'list', 'title': 'The list', 'mode': 'one', 'options': list(opts), 'choices': [dict(x) for x in H.VERDICT_CHOICES]}], 'answers': {'list': a}}, f)
+            back = H.sent_back(self.dir, {'id': 'r3', 'cards': [{'id': 'list', 'mode': 'one', 'options': [now]}]}, costs, cfg, 400)
+            return back['list']['options'][now['id']].get('marks')
+        self.assertEqual(marks(two), two)
+        self.assertEqual(marks(two, now={**v3, 'id': 'renamed'}), two, 'one picture each: they stay with it, whatever its id now')
+        self.assertIsNone(marks(None))
+        self.assertIsNone(marks(two, src='media/another.png'), 'drawn on another picture')
+        self.assertIsNone(marks(two, at='other'), 'or on another option')
+        for bad in ([], 'x', {}, [[1]], [[1, 2, 3]], [[0, 1001]], [[-1, 0]], [[0.5, 1]], [[True, 1]], [[0, 0] * 65], [[1, 1]] * 25):
+            self.assertIsNone(marks(bad), f'marks that don’t add up: the picture alone ({str(bad)[:40]})')
+        with open(os.path.join(self.dir, 'rounds', 'r1-answered.json'), encoding='utf-8') as f:
+            whole = json.load(f)
+        for odd in ('x', {'shot': 'x'}, {'shot': {'strokes': two}}):
+            whole['answers']['list']['markup'] = odd
+            with open(os.path.join(self.dir, 'rounds', 'r1-answered.json'), 'w', encoding='utf-8') as f:
+                json.dump(whole, f)
+            back = H.sent_back(self.dir, {'id': 'r3', 'cards': [{'id': 'list', 'mode': 'one', 'options': [v3]}]}, costs, cfg, 400)
+            self.assertNotIn('marks', back['list']['options']['shot'], str(odd))
+        marks(two)
+        self.assertIsNone(marks(None, rid='r2', opts=(v2,)), 'the newest answer’s alone: never an older round’s')
 
     def test_the_version_sent_back_is_published_and_no_part_of_the_question(self):
         d = os.path.join(self.dir, 'ex')

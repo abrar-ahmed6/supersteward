@@ -1017,7 +1017,17 @@
   const wasOf = (c, o) => {
     const m = c.was && own(c.was.options, o.id); if (!m || (m.type !== 'image' && m.type !== 'video')) return null;
     const says = c.was.round + (c.was.sentBack ? ', sent back' : c.was.picked ? ', your pick' : ', as you saw it');
-    return { ...m, id: 'was:' + o.id, was: o.id, says, label: (c.options.length > 1 && o.label ? o.label + ' · ' : '') + says };
+    // The marks they sent on that very picture (checked as a send's are): there to look at, never the page's own (drawn).
+    const marks = m.type === 'image' && num(m.w) > 0 && num(m.h) > 0 && markupFits({ [o.id]: m.marks }, { options: [{ id: o.id, type: 'image' }] }) ? m.marks : null;
+    return { ...m, marks, drew: marks ? ', with the ' + (marks.length === 1 ? 'mark' : marks.length + ' marks') + ' you drew' : '', id: 'was:' + o.id, was: o.id, says, label: (c.options.length > 1 && o.label ? o.label + ' · ' : '') + says };
+  };
+  // Drawn as Mark up draws them. The drawing takes the picture's own shape and is fitted as the picture is (cover: the
+  // slider's fill their frame), so each mark lies where it was at any size, in a frame of another shape too. That shape is
+  // the loaded picture's: a photo a phone stored on its side is shown turned, and the build knows only its size as stored.
+  const sentMarks = (o, cover) => (o.marks ? '<svg class="marks" data-sent viewBox="0 0 ' + o.w + ' ' + o.h + '"' + (cover ? ' preserveAspectRatio="xMidYMid slice"' : '') + ' aria-hidden="true" focusable="false"><g transform="scale(' + o.w / 1000 + ' ' + o.h / 1000 + ')">' + o.marks.map(strokeSvg).join('') + '</g></svg>' : '');
+  const fitSent = img => {
+    const m = img.nextElementSibling, w = img.naturalWidth, h = img.naturalHeight; if (!w || !h || !m?.matches('svg[data-sent]')) return;
+    m.setAttribute('viewBox', '0 0 ' + w + ' ' + h); m.firstElementChild.setAttribute('transform', 'scale(' + w / 1000 + ' ' + h / 1000 + ')');
   };
   const wasSwitch = (c, o) => {
     const w = wasOf(c, o); if (!w) return '';
@@ -1029,14 +1039,14 @@
     const c = itemsById.get(tileEl.dataset.item), o = c.options.find(x => x.id === tileEl.dataset.opt), w = wasOf(c, o), box = $('.media', tileEl); if (!w || on === tileEl.hasAttribute('data-was')) return;
     tileEl.dataset.want = on ? '1' : '';
     if (on && !$('.was-p', box)) {
-      const i = new Image(); i.alt = w.label; i.src = w.type === 'video' ? w.poster : w.src;
+      const i = new Image(); i.alt = w.label + w.drew; i.src = w.type === 'video' ? w.poster : w.src;
       try { await i.decode(); } catch (e) { return toast('Couldn’t load the earlier ' + (w.type === 'video' ? 'film' : 'picture') + '. Try again in a moment.'); }
-      if (!$('.was-p', box)) { const p = document.createElement('span'); p.className = 'was-p'; p.append(i); if (w.type === 'video') p.insertAdjacentHTML('beforeend', '<span class="dur">' + ICON.play + fmtDur(w.dur) + '</span>'); $('.tick', box).before(p); }
+      if (!$('.was-p', box)) { const p = document.createElement('span'); p.className = 'was-p'; p.append(i); p.insertAdjacentHTML('beforeend', sentMarks(w)); fitSent(i); if (w.type === 'video') p.insertAdjacentHTML('beforeend', '<span class="dur">' + ICON.play + fmtDur(w.dur) + '</span>'); $('.tick', box).before(p); }
       if (tileEl.dataset.want !== '1') return;      // back to Now meanwhile
     }
     tileEl.toggleAttribute('data-was', on);
     $$('.was-sw button', tileEl).forEach(b => b.setAttribute('aria-pressed', (b.dataset.on === '1') === on));
-    box.setAttribute('aria-label', on ? 'Open ' + w.label + ' full screen' + (w.type === 'video' ? ' (film, ' + fmtDur(w.dur) + ')' : '') : box.hasAttribute('data-failed') ? 'Couldn’t load this ' + box.dataset.kind + '. Try again' : box.dataset.name);
+    box.setAttribute('aria-label', on ? 'Open ' + w.label + ' full screen' + w.drew + (w.type === 'video' ? ' (film, ' + fmtDur(w.dur) + ')' : '') : box.hasAttribute('data-failed') ? 'Couldn’t load this ' + box.dataset.kind + '. Try again' : box.dataset.name);
     playOne();
   };
   const tile = (c, o) => {
@@ -1128,7 +1138,7 @@
     const v = cutOf(k), second = nameIn(pair[1], 1);
     return '<div class="ba" role="group" data-pair="' + esc(k) + '" data-kind="picture" aria-label="' + esc(bothNames(pair) + ', one over the other') + '" style="--ar:' + (pair[0].w / pair[0].h).toFixed(4) + ';--x:' + (100 - v) + '%">'
       + '<input type="range" class="ba-range" data-act="ba-range" min="0" max="100" step="1" value="' + v + '" aria-label="' + esc('How much of ' + second + ' shows') + '" aria-valuetext="' + v + '%">'
-      + pair.map((o, i) => '<img class="ba-' + 'ab'[i] + '" loading="lazy" decoding="async" draggable="false" src="' + esc(o.src) + '" alt="' + esc(o.label) + '">').join('')
+      + pair.map((o, i) => '<img class="ba-' + 'ab'[i] + '" loading="lazy" decoding="async" draggable="false" src="' + esc(o.src) + '" alt="' + esc(o.label + (o.drew || '')) + '">' + sentMarks(o, true)).join('')      // the marks under the second picture, which covers them as it covers the first
       + '<span class="ba-line" aria-hidden="true"><span class="ba-grip">' + ic('prev') + ic('chev') + '</span></span>'
       + pair.map((o, i) => '<span class="ba-name ' + 'ab'[i] + '" aria-hidden="true">' + esc(nameIn(o, i)) + '</span>').join('')
       + '</div>';
@@ -4362,8 +4372,9 @@
   const markPts = x => { const p = []; for (let i = 0; i < x.length; i += 2) p.push(x[i] + ',' + x[i + 1]); if (p.length === 1) p.push(p[0]); return p.join(' '); };
   const strokeSvg = x => '<g data-stroke><polyline class="halo" points="' + markPts(x) + '"/><polyline points="' + markPts(x) + '"/></g>';
   const renderMarks = () => {
-    $$('svg.marks', frame).forEach(x => x.remove());
+    $$(':scope > svg.marks', frame).forEach(x => x.remove());
     if (!cur || cur.c.showWork || mediaEl?.tagName !== 'IMG') return;
+    const sent = sentMarks(cur.c.options.find(o => o.id === cur.opt)); if (sent) { frame.insertAdjacentHTML('beforeend', sent); return fitSent(mediaEl); }      // the version sent back
     const xs = marksOn(cur.c.key, cur.opt);
     if (xs.length || pen) frame.insertAdjacentHTML('beforeend', '<svg class="marks" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true" focusable="false">' + xs.map(strokeSvg).join('') + (pen ? strokeSvg(pen.x) : '') + '</svg>');
     syncMarking();
@@ -4455,7 +4466,7 @@
       if (due !== me || !cur) return; if (pen) { me.go = ready; return; }      // a mark being drawn is finished first, on the picture it is for
       keep.place = place || (keeps ? placeNow() : null); if (film) keep.film = keep.film || momentNow(); swap(keep);
     };
-    if (!film) { el.alt = o.label || ''; el.draggable = false; el.src = o.src; el.decode().then(ready, ready); return; }
+    if (!film) { el.alt = (o.label || '') + (o.drew || ''); el.draggable = false; el.src = o.src; el.decode().then(ready, ready); return; }
     // Its first picture is that very moment, so it is found before the film is put up. Some phones load no film that isn't
     // on the page: after a second and a half its own still goes up, and it finds its moment there.
     Object.assign(el, { muted: true, loop: true, playsInline: true, preload: 'auto' });
@@ -4478,7 +4489,7 @@
     z = { s: 1, x: 0, y: 0 }; apply();
     if (keep) frame.replaceChildren(keep.el); else frame.innerHTML = both ? slideHtml(pairKey(c), both) : o.type === 'video'
       ? '<video src="' + esc(o.src) + '" poster="' + esc(o.poster) + '" playsinline muted loop></video>'
-      : '<img src="' + esc(o.src) + '" alt="' + esc(o.label) + '" draggable="false">';
+      : '<img src="' + esc(o.src) + '" alt="' + esc(o.label + (o.drew || '')) + '" draggable="false">';
     mediaEl = frame.firstElementChild; held = null;
     mediaClear(frame); frame.removeAttribute('data-ready'); frame.dataset.kind = o.type === 'video' ? 'film' : 'picture'; frame.dataset.what = both ? '' : o.label || '';
     if (both) watchBa(frame);
@@ -4512,7 +4523,7 @@
   const step = d => {
     const list = media(cur.c), n = list.length; if (n < 2) return;
     const j = (list.findIndex(o => o.id === (due?.opt || cur.opt)) + d + n) % n;
-    turnTo(list[j], () => say((list[j].label || cur.c.title) + ', ' + (j + 1) + ' of ' + n));
+    turnTo(list[j], () => say((list[j].label || cur.c.title) + (list[j].drew || '') + ', ' + (j + 1) + ' of ' + n));
   };
   // While the viewer is open it is the page (a modal dialog), so what the page says goes inside it: both status lines
   // (the page's and the send bar's), and the toast with its Undo, just above the viewer's controls, where it is seen,
@@ -6364,7 +6375,7 @@
     if (m instanceof HTMLVideoElement) { m.load(); if (tile) playOne(); else if (m === mediaEl) { if (reduce.matches) held = m; else m.play().catch(() => {}); } }
     else { const n = m.cloneNode(); m.replaceWith(n); if (m === mediaEl) mediaEl = n; }
   };
-  document.addEventListener('load', ev => { if (ev.target instanceof HTMLImageElement) mediaReady(ev.target); }, true);
+  document.addEventListener('load', ev => { if (ev.target instanceof HTMLImageElement) { fitSent(ev.target); mediaReady(ev.target); } }, true);
   for (const e of ['loadedmetadata', 'loadeddata']) document.addEventListener(e, ev => { if (ev.target instanceof HTMLVideoElement) mediaReady(ev.target); }, true);
   document.addEventListener('error', ev => { const m = ev.target; if (m instanceof HTMLVideoElement || m instanceof HTMLImageElement) mediaFailed(m); }, true);
   // Glyphs move once the saved answers have settled in, so the page doesn't animate what it only now learned.

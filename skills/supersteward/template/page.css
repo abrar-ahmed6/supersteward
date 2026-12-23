@@ -641,7 +641,7 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .ba-name.a{left:6px}
 .ba-name.b{right:6px}
 .ba-name.gone{opacity:0}
-.ba:has(.fail) :is(img,.ba-line,.ba-name){visibility:hidden}
+.ba:has(.fail) :is(img,.marks,.ba-line,.ba-name){visibility:hidden}
 /* On the slider a card's tiles keep their captions and buttons, the first's on the left and the second's on the right. */
 .opts[data-slider]{margin-top:12px}
 .opts[data-slider] > .tile{grid-row:span 2}
@@ -1612,10 +1612,10 @@ details.steps{margin:4px 0 0}
 .lb-stage.zoomed{cursor:grab}.lb-stage.dragging{cursor:grabbing}
 .frame{position:relative;display:grid;place-items:center;max-width:100%;max-height:100%;transform-origin:center;will-change:transform}
 /* The reviewer's marks on a still: their colour, over a light edge so they show on any picture, the same width at any
-   zoom. They take no pointer: drawing goes to the stage. */
-.frame svg.marks{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
-.frame svg.marks polyline{fill:none;stroke:var(--sel);stroke-width:3px;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
-.frame svg.marks .halo{stroke:#fff;stroke-width:6px;opacity:.85}
+   zoom. They take no pointer: drawing goes to the stage. The ones sent lie on the version sent back too, as they were. */
+svg.marks{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+svg.marks polyline{fill:none;stroke:var(--sel);stroke-width:3px;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+svg.marks .halo{stroke:#fff;stroke-width:6px;opacity:.85}
 .frame:has(.fail) svg.marks{display:none}
 .lb-stage.marking{cursor:crosshair}
 /* The slider full screen: the same frame, as large as the stage leaves it, its drag the viewer's. */
