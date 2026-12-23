@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.7 (23 Dec 2026)
+
+- **What I heard from you no longer flashes its note box** while the page loads.
+- **Send shows ⌘↩ in Chrome on a Mac**, not Ctrl: Chrome calls the Mac "macOS", which the page didn't recognise.
+
 ## 0.7.6 (23 Dec 2026)
 
 - **Claude's reply is on the card.** An answer marked Claude replied shows what Claude replied, on its row and at the top of the opened card (`answered --replies`). Before, the words were only in Comments.
