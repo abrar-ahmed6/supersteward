@@ -1722,6 +1722,7 @@ svg.marks .halo{stroke:#fff;stroke-width:6px;opacity:.85}
 .lb-acts > .lb-row{flex:1;min-width:0}
 .lb-acts > .lb-nav{position:static;flex:none;width:44px;height:44px;background:rgba(255,255,255,.1);box-shadow:none;transform:none}
 .lb-acts > .lb-nav.next{order:1}
+@media (pointer:coarse){.lb-acts > .lb-nav{width:48px;height:48px}}
 .lb-hint{color:rgba(255,255,255,.5);font-size:13px;line-height:18px}
 @media (pointer:coarse){.lb-hint .keys{display:none}}
 

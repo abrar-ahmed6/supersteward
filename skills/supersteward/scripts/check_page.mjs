@@ -1299,7 +1299,7 @@ async function check() {
     // stand once none waits (how many wait is Review's count, never a chip of its own).
     const glance = await p.evaluate(() => [...document.querySelectorAll('#summary li')].map(li => (li.querySelector('svg.g')?.dataset.s || li.querySelector('svg.i use')?.getAttribute('href') || '') + '|' + (li.dataset.tone || '') + '|' + li.textContent.trim()));
     const wantStuck = WORK.filter(x => x.status === 'stuck').length, wantMoving = WORK.filter(x => x.status === 'working').length, wantReview = wantMoving ? 0 : WORK.filter(x => x.status === 'review').length;
-    expect(!glance.some(g => /^waiting\||decisions? needs? you/.test(g)) && (!glance.length || /^(done\|good\|(All |No decisions waiting)|open\|\|No decisions in this round|later\|\|\d+ (decisions? )?left for later|stuck\||working\||review\||#i-gauge)/.test(glance[0])) && (!wantStuck || glance.some(g => g.startsWith('stuck|bad|' + wantStuck + ' stuck'))) && (!wantMoving || glance.some(g => g.startsWith('working|info|' + wantMoving + ' in progress'))) && (!wantReview || glance.some(g => g.startsWith('review|merged|' + wantReview + ' being checked'))),
+    expect(!glance.some(g => /^waiting\||decisions? needs? you/.test(g)) && (!glance.length || /^(done\|good\|(All |No decisions waiting)|open\|\|No decisions in this round|later\|\|\d+ (decisions? )?left for later|stuck\||working\||review\||#i-gauge)/.test(glance[0])) && (!wantStuck || glance.some(g => g.startsWith('stuck|bad|' + wantStuck + ' stuck'))) && (!wantMoving || glance.some(g => g.startsWith('working||' + wantMoving + ' in progress'))) && (!wantReview || glance.some(g => g.startsWith('review||' + wantReview + ' being checked'))),
       at('at a glance, each item has its glyph and colour, in words (' + glance.join(' / ') + ')'));
     // Clay is Claude's: only on Send and on Claude's mark.
     const clay = await p.evaluate(() => {
@@ -2027,9 +2027,9 @@ async function check() {
     const ckWant = WORK.filter(x => shownNow.includes(x.id) && notChecked(x)).map(x => x.id).sort().join(), ckGot = (await saysNot()).sort().join();
     expect(ckGot === ckWant, at('a piece being checked or done says Not checked only where no checks were recorded (' + (ckGot || 'none') + ')'));
     // Linear's row: each piece's glyph is its state's (finished without checks: Not checked), and so is its group's.
-    const wg = await p.evaluate(() => ({ rows: Object.fromEntries([...document.querySelectorAll('#view-work .w')].map(w => [w.dataset.id, w.querySelector(':scope > .w-top > svg.g, :scope > .w-fold > svg.g')?.dataset.s || ''])),
+    const wg = await p.evaluate(() => ({ given: [...document.querySelectorAll('#view-work .w')].filter(w => /^You answered/.test(w.querySelector('.w-note .md, .w-top .vh')?.textContent || '')).map(w => w.dataset.id), rows: Object.fromEntries([...document.querySelectorAll('#view-work .w')].map(w => [w.dataset.id, w.querySelector(':scope > .w-top > svg.g, :scope > .w-fold > svg.g')?.dataset.s || ''])),
       groups: [...document.querySelectorAll('#view-work .group')].map(g => g.dataset.group + ':' + (g.querySelector(':scope > h2 > svg.g')?.dataset.s || '')) }));
-    const wrongGlyph = WORK.filter(x => x.id in wg.rows && wg.rows[x.id] !== (x.status === 'done' && notChecked(x) ? 'unchecked' : x.status)).map(x => x.id + ':' + wg.rows[x.id]);
+    const wrongGlyph = WORK.filter(x => x.id in wg.rows && wg.rows[x.id] !== (x.status === 'done' && notChecked(x) ? 'unchecked' : x.status === 'waiting' && wg.given.includes(x.id) ? 'working' : x.status)).map(x => x.id + ':' + wg.rows[x.id]);      // answered: Claude has it again
     expect(!wrongGlyph.length && wg.groups.every(g => g.split(':')[0] === g.split(':')[1]) && (wg.groups.length > 0) === (WORK.length > 0),
       at('each piece of work and each group carries its state’s glyph (' + wg.groups.join(', ') + ')' + (wrongGlyph.length ? ': wrong on ' + wrongGlyph.join(', ') : '')));
     // Its quiet line: who, the model, the repository and branch, then where it lives, its icon coloured by its state;
@@ -3492,7 +3492,7 @@ async function check() {
       const tile = document.querySelector(b + ' .tile'), bare = document.querySelectorAll(b + ' .tile')[1];
       return { rows: [...document.querySelectorAll(a + ' [data-act="choose"]')].map(row), tile: { says: of(tile.querySelector('[data-act="pick"]')), shown: tile.querySelector('.cap .leads')?.textContent || '', name: tile.querySelector('[data-act="pick"]').getAttribute('aria-label') }, bare: !!bare.querySelector('.leads') || !!by(bare.querySelector('[data-act="pick"]')) }; }, [sel(c), sel(w)]);
     const g = await look();
-    expect(g.rows[0].says === 'Ships today; the fix follows' && g.rows[1].says === LONG && g.rows.slice(0, 2).every(r => r.under && r.size === '13px' && r.hid === 'true'), at('a choice says where it leads under its name, heard as its description (' + JSON.stringify(g.rows) + ')'));
+    expect(g.rows[0].says === 'Ships today; the fix follows' && g.rows[1].says === LONG && g.rows.slice(0, 2).every(r => r.under && r.size === '15px' && r.hid === 'true')      /* a whole sentence, read on a phone */, at('a choice says where it leads under its name, heard as its description (' + JSON.stringify(g.rows) + ')'));
     expect(g.tile.says === 'Reads as a chat message' && g.tile.shown === g.tile.says && g.tile.name === 'Pick ' + (w.options[0].label || 'option 1') && !g.bare, at('an option says it under its label, never in its name, and one without says nothing (' + JSON.stringify([g.tile, g.bare]) + ')'));
     expect(!(await sideways(p)), at('a long one wraps at phone width'));
     await p.screenshot({ path: join(out, 'y-means.png'), fullPage: true });
@@ -8402,6 +8402,7 @@ async function check() {
   await dbFlow('x-arrows', FRESH_SEED, async ({ open, at }) => {
     if (!imgPair) return skipped.add('a picture with arrows over it');
     const P = await open(); await openCard(P, imgPair[0]); await P.click(`${tileSel(...imgPair)} [data-act="open"]`); await P.waitForTimeout(400);
+    await P.setViewportSize({ width: 1280, height: 900 }); await P.waitForTimeout(300);      // over the picture on a wide screen only
     const c = await P.evaluate(() => [...document.querySelectorAll('#viewer .lb-nav')].filter(b => b.checkVisibility()).map(b => {
       const cs = getComputedStyle(b), n = v => v.match(/[\d.]+/g).map(Number), bg = n(cs.backgroundColor), ink = n(cs.color), a = bg[3] ?? 1;
       const lum = q => q.slice(0, 3).map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((t, v, i) => t + v * [.2126, .7152, .0722][i], 0);
@@ -9851,17 +9852,17 @@ async function check() {
     const step = async (what, act) => { await P.evaluate(() => window.__readMoved()); if ((await act()) === false) return skipped.add('a control for “' + what + '” under Reduce Motion'); await P.waitForTimeout(300); const m = await P.evaluate(() => window.__readMoved()); if (m.length) moved.push(what + ': ' + m.join(', ')); };
     const shown = async s => { const l = P.locator(s + ':visible').first(); if (!(await l.count())) return null; await l.scrollIntoViewIfNeeded(); await P.waitForTimeout(150); return l; };
     const click = s => async () => { const l = await shown(s); if (!l) return false; await l.click(); };
-    // On from the start, then turned off: the film in view plays, without a reload.
+    // On from the start, then turned off: still no film starts by itself.
     await load('reduce');
     const a0 = await playing();
     expect(!a0.length, at('with Reduce Motion on from the start, no film plays (' + J(a0) + ')'));
     await motion('no-preference');
-    const a1 = await settle(['grid']);
-    expect(J(a1) === '["grid"]', at('Reduce Motion turned off while the page is open: the film in view plays at once, without a reload (' + J(a1) + ')'));
-    // Off from the start, then turned on: the film stops at once, and pointing at another starts nothing.
+    await P.waitForTimeout(400); const a1 = await playing();
+    expect(!a1.length, at('Reduce Motion turned off while the page is open: still no film starts by itself (' + J(a1) + ')'));
+    // Off from the start, then turned on: a film played by hand stops at once, and pointing at another starts nothing.
     await load('no-preference');
-    const b0 = await settle(['grid']);
-    expect(J(b0) === '["grid"]', at('with motion allowed, the film in view plays, one at a time (' + J(b0) + ')'));
+    const q0 = await playing(); await P.click(`${tileSel(vidCard, vos[0])} .dur-b`); const b0 = await settle(['grid']);
+    expect(!q0.length && J(b0) === '["grid"]', at('with motion allowed, no film starts by itself and Play plays that one (' + J([q0, b0]) + ')'));
     await motion('reduce');
     const b1 = await settle([]);
     expect(!b1.length, at('Reduce Motion turned on while a film plays: it stops at once (' + J(b1) + ')'));
@@ -11470,10 +11471,13 @@ async function check() {
       await P.locator(tileSel(cf, of) + ' .media').tap(); await P.waitForTimeout(1200);       // a tap, as on a phone (a mouse also picks the film)
       const f2 = await tileState(P, tileSel(cf, of) + ' .media'), fo = await P.evaluate(() => !document.querySelector('#viewer').hidden);
       expect(f2 && f2.loaded && !f2.failed && !f2.fail && /^Open .* full screen/.test(f2.name) && !fo, at('Try again loads the film in place (' + JSON.stringify({ f2, fo }) + ')'));
-      // and it plays there again, as a film on screen does (one at a time).
+      // and it waits there for Play, as any film does.
       const pl = await P.evaluate(() => { const vis = v => { const r = v.getBoundingClientRect(); return r.height > 0 && (Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)) / r.height >= 0.6; };
         const on = [...document.querySelectorAll('#view-review video')].filter(vis); return { reduce: matchMedia('(prefers-reduced-motion: reduce)').matches, on: on.length, playing: on.filter(v => !v.paused).map(v => (v.getAttribute('src') || '').split('/').pop()) }; });
-      expect(!pl.reduce && pl.on > 0 && pl.playing.length === 1 && pl.playing[0] === String(of.src).split('/').pop(), at('the film tried again is the one that plays while it is on screen (' + JSON.stringify({ ...pl, want: String(of.src).split('/').pop() }) + ')'));
+      expect(!pl.reduce && pl.on > 0 && !pl.playing.length, at('the film tried again stands still: none starts by itself (' + JSON.stringify(pl) + ')'));
+      await P.click(tileSel(cf, of) + ' .dur-b'); await P.waitForTimeout(300);
+      const by = await P.evaluate(() => [...document.querySelectorAll('#view-review video')].filter(v => !v.paused || v.ended).map(v => (v.getAttribute('src') || '').split('/').pop()));
+      expect(by.join() === String(of.src).split('/').pop(), at('and Play on it plays it (' + JSON.stringify(by) + ')'));
       // Loaded again, the still opens full screen; the next one there can't load, and is tried again there.
       await P.click(tileSel(cs, os) + ' .media'); await P.waitForTimeout(600);
       const v0 = await P.evaluate(() => !document.querySelector('#viewer').hidden);
@@ -13519,8 +13523,9 @@ async function check() {
             return { key, pics, picks, answers, claude: i('claude'), opts: i('opts'), sz: [fs(cl.querySelector('.suggest')), fs(cl.querySelector('.why'))], pad: [parseFloat(cs.paddingTop), parseFloat(cs.paddingBottom)] };
           }, c.key));
         }
-        const bad = out.filter(o => o.missing || (o.picks && o.claude > o.opts) || !o.answers || o.sz.some(x => x !== 13) || o.pad.some(x => x > 10));
-        expect(!bad.length, at(`Claude suggests sits right above the answers, above the pictures where they are picked, compact, its words 13 px (${out.length} cards` + (bad.length ? '; off: ' + JSON.stringify(bad[0]) : '') + ')'));
+        const read = (await ev(() => innerWidth)) <= 560 ? 15 : 13;      // whole sentences are 15 px on a phone (round 19)
+        const bad = out.filter(o => o.missing || (o.picks && o.claude > o.opts) || !o.answers || o.sz.some(x => x !== read) || o.pad.some(x => x > 10));
+        expect(!bad.length, at(`Claude suggests sits right above the answers, above the pictures where they are picked, compact, its words ${read} px (${out.length} cards` + (bad.length ? '; off: ' + JSON.stringify(bad[0]) : '') + ')'));
         const t = await ev(() => [...document.querySelectorAll('#view-review .dec-body')].filter(vis).map(b => { const h = b.querySelector(':scope > h2.title .tt'), l = b.querySelector(':scope > .line'); return h && l && vis(l) ? [parseFloat(getComputedStyle(h).fontSize), parseFloat(getComputedStyle(l).fontSize)] : null; }).filter(Boolean));
         expect(t.length > 0 && t.every(([h, l]) => l < h), at(`the line under each card’s title is smaller than the title (${t.length} cards: ${[...new Set(t.map(x => x.join('/')))].join(', ')})`));
         const look = sugg.find(c => c.options.some(o => o.type !== 'text'));
@@ -13568,7 +13573,8 @@ async function check() {
           at('above a long list, a switch for each kind with its count, in the word and the colour of its rows (' + JSON.stringify([r.sw, r.chips.length]) + ')'));
         else expect(!r.sw.length && r.chips.length === kinds.length && r.chips.every(c => /^\d+ \S/.test(c.t) && c.bg === c.tint && c.col === c.tone) && r.chips.reduce((n, c) => n + parseInt(c.t), 0) === want.length,
           at('above the rows, a chip for each kind with its count, on its colour’s tint (' + r.chips.map(c => c.t).join(', ') + '; ' + JSON.stringify(r.chips.find(c => c.bg !== c.tint || c.col !== c.tone) || '') + ')'));
-        expect(rs.every(x => x.ts === 14 && x.ds === 13 && x.under), at('the rows are compact: a 14 px topic, 13 px words running to the row’s end (' + JSON.stringify(rs.map(x => [x.ts, x.ds, x.under])) + ')'));
+        const words = (await ev(() => innerWidth)) <= 560 ? 15 : 13;
+        expect(rs.every(x => x.ts === 14 && x.ds === words && x.under), at('the rows are compact: a 14 px topic, ' + words + ' px words running to the row’s end (' + JSON.stringify(rs.map(x => [x.ts, x.ds, x.under])) + ')'));
         expect(!r.buttons && rs.every(x => !x.btn), at('no row carries a button of its own: the card’s note is where to correct what Claude heard (' + r.buttons + ')'));
         await p.locator(sel(heardCard)).scrollIntoViewIfNeeded().catch(() => {}); await shot('heard', sel(heardCard));
       });

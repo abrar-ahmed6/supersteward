@@ -4698,6 +4698,8 @@
     toastEl.style.setProperty('--d', (ringAt - Date.now()) + 'ms');
     if (into) { behindViewer = [...document.body.children].filter(e => e !== lb && !e.inert && !e.matches('script')); behindViewer.forEach(e => { e.inert = true; }); }
   };
+  // A toast's button goes as it is pressed, and nothing behind the viewer can take the focus it had: Close does.
+  toastEl.addEventListener('click', ev => { if (cur && ev.target.closest('.toast-act') && (!lb.contains(document.activeElement) || toastEl.contains(document.activeElement))) $('#lb-close').focus(); });
   // Back closes it, as it would a page: opening adds a step to the browser's history at the same address, and closing any
   // other way takes that step back out. A step left with nothing open (a reload, Forward) is passed over. The page's place
   // is held by hand while the step goes, or the browser would scroll back over a jump to a note. A frame may refuse all of it.
