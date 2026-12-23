@@ -533,7 +533,7 @@ function measure({ tab, scale, radii, phone }) {
     for (const m of tn.textContent.matchAll(UNIT)) { const r = document.createRange(); r.setStart(tn, m.index); r.setEnd(tn, m.index + m[0].length); const rs = rects(r); if (rs.length && lines(rs) > 1) out.split.push(m[0]); }
     if (OLD.test(tn.textContent)) out.spaced.push(tn.textContent.trim().slice(0, 40));
   }
-  for (const el of document.querySelectorAll('.mv-v, .mv-d, .stat-v, .cost .tb .v:not([data-none]), .w-age, .fold-s, .w-when, .chip, .tabs .n, .summary li, .lv, .dur')) {
+  for (const el of document.querySelectorAll('.mv-v, .mv-d, .stat-v, .cost .tb .v:not([data-none]), .w-age, .fold-s, .w-when > :first-child, .chip, .tabs .n, .summary li, .lv, .dur')) {
     if (!inScope(el) || !vis(el)) continue;
     const rs = [], w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n;
     while ((n = w.nextNode())) { if (!n.textContent.trim() || n.parentElement.closest('.vh')) continue; const r = document.createRange(); r.selectNodeContents(n); rs.push(...rects(r)); }
@@ -555,16 +555,18 @@ function measure({ tab, scale, radii, phone }) {
       [':scope > .dec-body > .claude-meta', 'i'], [':scope > .dec-body > .opts', 'b'], [':scope > .dec-body > .choices', 'b'], [':scope > .dec-body > .claude', 'b'], [':scope > .dec-body > :is(.changed, .elsewhere, .conflict)', 'b'],
       [':scope > .dec-body > .verdicts > .opt[data-v="none"]', 'b'], [':scope > .dec-body > .verdicts > .opt[data-v="later"]', 'b'], [':scope > .dec-body > .verdicts > .v-note', 't'], [':scope > .dec-body > .note > .note-l', 't'], [':scope > .dec-body > .note > .field', 'b'],
       [':scope > .dec-body > details.more > summary', 'i'], [':scope > .fold .fold-t', 't']]] },
-    work: { 'a piece of work': ['#view-work .group', [[':scope > h2 > .st-lbl', 'b'], [':scope > .rows > .w > .w-top > .w-title', 't'], [':scope > .rows > .w > .w-meta', 'i'], [':scope > .rows > .w > .w-now', 'i'], [':scope > .rows > .w > .w-prog', 'b'], [':scope > .rows > .w > .w-chips', 'b'], [':scope > .rows > .w > .w-roll', 'i'],
+    work: { 'a group of work': ['#view-work .group', [[':scope > h2 > .st-lbl', 'b'], [':scope > .rows > .w > .w-fold .w-title', 't']]],
+      'an open piece of work': ['#view-work .group:has(> .rows > .w:not([data-folded]))', [[':scope > .rows > .w > .w-top > .w-title', 't'], [':scope > .rows > .w > .w-meta', 'i'], [':scope > .rows > .w > .w-now', 'i'], [':scope > .rows > .w > .w-prog', 'b'], [':scope > .rows > .w > .w-chips', 'b'], [':scope > .rows > .w > .w-roll', 'i'],
       [':scope > .rows > .w > .w-body > .w-row:not(.w-next)', 'i'], [':scope > .rows > .w > .w-body > .w-next', 'b'], [':scope > .rows > .w > details.more > summary', 'i'],
-      [':scope > .rows > .w > .w-time', 'i'], [':scope > .rows > .w > .w-fold .w-title', 't']]] },
+      [':scope > .rows > .w > .w-time', 'i']]] },
   };
   const ink = el => { const g = [...el.querySelectorAll('.band, svg')].find(vis), c = firstChar(el); return Math.min(g ? g.getBoundingClientRect().left : Infinity, c ? c.left : Infinity); };
   for (const [kind, [rowSel, blocks]] of Object.entries(EDGES[tab] || {})) {
     const xs = [];
     for (const row of document.querySelectorAll(rowSel)) {
       if (!vis(row)) continue;
-      const left = row.getBoundingClientRect().left + row.clientLeft;     // from inside its border
+      // From inside its border; an open piece is a card, so from its words' gutter inside the card's own padding.
+      const card = kind === 'an open piece of work' && row.querySelector(':scope > .rows > .w:not([data-folded])'), left = card ? card.getBoundingClientRect().left + parseFloat(getComputedStyle(card).paddingLeft) - 24 : row.getBoundingClientRect().left + row.clientLeft;
       for (const [sel, how] of blocks) for (const el of row.querySelectorAll(sel)) {
         if (!vis(el)) continue;
         const x = how === 'b' ? el.getBoundingClientRect().left : how === 'i' ? ink(el) : (firstChar(el, how === 'ti' ? el.querySelector(':scope > svg') : null) || {}).left;
@@ -1994,7 +1996,7 @@ async function check() {
     }
     // Being checked or done with no checks recorded says Not checked on the row; a piece with checks says nothing extra.
     const notChecked = x => (x.status === 'review' || x.status === 'done') && !(x.checks && num(x.checks.run));
-    const saysNot = async () => p.evaluate(() => [...document.querySelectorAll('#view-work .w')].filter(w => /Not checked/.test(w.querySelector(':scope > .w-chips, :scope > .w-fold .w-when')?.textContent || '')).map(w => w.dataset.id));
+    const saysNot = async () => p.evaluate(() => [...document.querySelectorAll('#view-work .w')].filter(w => /Not checked/.test(w.querySelector(':scope > .w-chips, :scope > .w-fold :is(.w-when, .w-sub)')?.textContent || '')).map(w => w.dataset.id));
     const shownNow = await p.evaluate(() => [...document.querySelectorAll('#view-work .w')].map(w => w.dataset.id));
     const ckWant = WORK.filter(x => shownNow.includes(x.id) && notChecked(x)).map(x => x.id).sort().join(), ckGot = (await saysNot()).sort().join();
     expect(ckGot === ckWant, at('a piece being checked or done says Not checked only where no checks were recorded (' + (ckGot || 'none') + ')'));
@@ -2038,8 +2040,9 @@ async function check() {
       expect(await p.locator(`${row} details.files li:not(.more)`).count() === f.git.changes.list.length, at('the changed files open on request'));
     }
     if (oldDone.length) {
-      expect(await p.locator('#view-work .group[data-group="done"] .w[data-folded] .w-fold').count() === Math.min(oldDone.length, 8), at('finished work is folded to one row each'));
+      expect(await p.locator('#view-work :is(.group[data-group="done"], .did) .w[data-status="done"][data-folded] .w-fold').count() === oldDone.length, at('finished work is one row each, in its round or in Done'));
       const first = oldDone.slice().sort((a, b) => at0(b.updated) - at0(a.updated))[0];
+      await p.evaluate(id => { for (let d = document.querySelector('#view-work .w[data-id="' + id + '"]').closest('details'); d; d = d.parentElement.closest('details')) d.open = true; }, first.id);
       await p.click(`#view-work .w[data-id="${first.id}"] .w-fold`);
       expect(await p.locator(`#view-work .w[data-id="${first.id}"]:not([data-folded]) .w-title`).count() === 1, at('finished work opens on request'));
     }
@@ -2298,7 +2301,7 @@ async function check() {
     const shut = await p.evaluate(() => (document.querySelector('#view-work .w[data-id="c"][data-folded] .w-fold-m')?.textContent || '').trim());
     expect(/^Too slow on older phones/.test(shut), at('a dropped piece says why on its one line (' + JSON.stringify(shut) + ')'));
     await p.click('#view-work .w[data-id="c"] .w-fold');
-    const g = await p.evaluate(() => { const s = document.querySelector('#view-work [data-group="dropped"]'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : ''); const r = s && s.querySelector('[data-id="c"]'); return { last: [...document.querySelectorAll('#view-work .group')].pop()?.dataset.group, head: txt(s && s.querySelector('h2')), row: txt(r), bold: !!r && !!r.querySelector('.w-note strong, .w-note b'), alarm: !!r && !!r.querySelector('[data-tone="bad"], [data-tone="warn"]'), fold: txt(s && s.querySelector('[data-id="d"][data-folded]')), glyph: s && s.querySelector('svg.g')?.dataset.s, foot: txt(document.querySelector('#view-work > .note-line')), tab: document.querySelector('#n-work').textContent, top: txt(document.querySelector('#summary')) }; });
+    const g = await p.evaluate(() => { const s = document.querySelector('#view-work [data-group="dropped"]'), txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : ''); const r = s && s.querySelector('[data-id="c"]'); return { last: [...document.querySelectorAll('#view-work .group')].pop()?.dataset.group, head: txt(s && s.querySelector('h2')), row: txt(r), bold: !!r && !!r.querySelector('.w-note strong, .w-note b'), alarm: !!r && !!r.querySelector('[data-tone="bad"], [data-tone="warn"]'), fold: txt(s && s.querySelector('[data-id="d"][data-folded]')), glyph: s && s.querySelector('svg.g')?.dataset.s, foot: txt(document.querySelector('#view-work > .pane > .note-line')), tab: document.querySelector('#n-work').textContent, top: txt(document.querySelector('#summary')) }; });
     expect(g.last === 'dropped' && /^Dropped 2$/.test(g.head) && /Too slow on older phones/.test(g.row) && g.bold && !g.alarm && !/Not checked/.test(g.row) && g.glyph === 'dropped', at('dropped work stays, last, with its reason and no alarm (' + JSON.stringify(g) + ')'));
     expect(/Dropped .*9d ago|Dropped [A-Z]/.test(g.fold), at('dropped work folds to one line (' + JSON.stringify(g.fold) + ')'));
     expect(g.tab === '1' && /1 in progress/.test(g.top), at('dropped work is not counted as under way'));
@@ -5451,33 +5454,75 @@ async function check() {
       expect(g.n === 2 && Math.abs(g.end) <= .6 && g.widths[0] === g.widths[1], at('two ' + name + ' pictures end on the card’s right edge, the same width (' + JSON.stringify(g) + ')'));
     }
   });
-  // Work's two views behind one control (the owner, round 13): Tasks first, then Rounds and cost, one at a time; a tap or
-  // an arrow key changes it, the choice holds when Work is drawn again, #rounds opens on the rounds, and a card's way to
-  // its work always lands on Tasks. Finished work is one line until it is opened.
+  // Work is one list (the owner, 23 Dec: a cost only makes sense with the tasks): what isn't finished, each with what it
+  // has cost, then every round with what it did, each task's price and what they share, adding up to the round's; no task
+  // is told twice, and none is given a price nobody could tie to it.
   await dbFlow('v-panes', FRESH_SEED, async ({ open, at }) => {
-    const read = P => P.evaluate(() => { const v = document.querySelector('#view-work'), vis = e => !!e && e.checkVisibility();
-      const tabs = [...v.querySelectorAll('.seg [role=tab]')].map(b => { const q = document.getElementById(b.getAttribute('aria-controls')); return { t: b.textContent.trim(), on: b.getAttribute('aria-selected') === 'true', stop: b.tabIndex, shown: vis(q), h: b.getBoundingClientRect().height }; });
-      const fin = [...v.querySelectorAll('.w:is([data-status=done],[data-status=dropped])')].map(w => ({ id: w.dataset.id, folded: w.hasAttribute('data-folded') }));
-      return { tabs, tasks: vis(v.querySelector('.group')), rounds: vis(v.querySelector('section[data-k=cost]')), fin, tot: v.querySelector('.tot')?.textContent || '', focus: document.activeElement?.textContent.trim() || '' }; });
-    const is = (g, k) => g.tabs.length === 2 && g.tabs[0].t === 'Tasks' && g.tabs[1].t === 'Rounds and cost' && g.tabs.every((t, i) => t.on === (i === k) && t.shown === (i === k) && t.stop === (i === k ? 0 : -1)) && g.tasks === (k === 0) && g.rounds === (k === 1);
-    const to = async (p, h) => { await p.evaluate(x => { location.hash = x; }, h); await p.waitForTimeout(350); };
-    const P = await open(); await to(P, '#work'); const a = await read(P);
-    expect(is(a, 0), at('Work opens on Tasks, the rounds behind the second segment (' + JSON.stringify(a) + ')'));
-    const held = new Set(cards.filter(c => c.work && c.mode !== 'none').map(c => c.work));
-    expect(a.fin.length > 0 && a.fin.every(f => f.folded === !held.has(f.id)), at('finished and dropped work is one line each until opened, but for a piece a card here belongs to (' + JSON.stringify([a.fin, [...held]]) + ')'));
-    await P.click('#seg-rounds'); await P.waitForTimeout(250); const b = await read(P);
-    expect(is(b, 1), at('a tap shows the rounds instead (' + JSON.stringify(b.tabs) + ')'));
-    expect(/^(At least )?\$[\d,.]+ at list price for (all \d+ rounds|\d+ of \d+ rounds; the others have no price recorded)\.$/.test(b.tot), at('the rounds start with what they come to, and of how many (' + JSON.stringify(b.tot) + ')'));
-    await P.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, updated: new Date(Date.now() + 2000).toISOString(), seq: (PROGRESS.seq || 0) + 2000, work: [...PROGRESS.work, { id: 'came-later', title: 'Came later', status: 'done', updated: new Date().toISOString() }] }); await P.waitForTimeout(500);
-    expect(is(await read(P), 1) && await P.locator('#view-work .w[data-id="came-later"]').count() === 1, at('drawn again by a newer record, Work stays on the rounds'));
-    await P.focus('#seg-rounds'); await P.keyboard.press('ArrowLeft'); await P.waitForTimeout(200); const d = await read(P);
-    expect(is(d, 0) && d.focus === 'Tasks', at('an arrow key moves to the other view, with the focus (' + JSON.stringify([d.tabs, d.focus]) + ')'));
-    const R = await open(); await to(R, '#rounds'); const e = await read(R);
-    expect(is(e, 1) && e.tabs.every(t => t.h >= 44), at('#rounds opens on the rounds, each segment 44 px tall on touch (' + JSON.stringify(e.tabs) + ')'));
-    const wc = cards.find(c => c.work); if (!wc) return skipped.add('a card with its piece of work for the views');
-    await to(R, '#review'); await openCard(R, wc); await R.click(`${sel(wc)} [data-act="to-work"]`); await R.waitForTimeout(500);
-    expect(is(await read(R), 0), at('a card’s way to its work lands on Tasks, whichever view was last shown'));
+    const R = PROGRESS.rounds || [], last = R[R.length - 1], T = last && last.tasks, W = PROGRESS.work, over = x => /done|dropped/.test(x.status);
+    if (!T || !T.list.length) { expect(false, at('the example has a round whose tasks have their cost')); return; }
+    const read = P => P.evaluate(() => { const v = document.querySelector('#view-work'), vis = e => !!e && e.checkVisibility(), txt = e => (e ? e.textContent.replace(/\s+/g, ' ').trim() : '');
+      return { seg: v.querySelectorAll('[role=tab]').length, order: [...v.querySelectorAll('.group, section.cost')].map(e => e.dataset.group || 'rounds'), rounds: vis(v.querySelector('section.cost')), tot: txt(v.querySelector('.tot')),
+        full: [...v.querySelectorAll('.w')].map(w => w.dataset.id), spent: Object.fromEntries([...v.querySelectorAll('.group .w')].map(w => [w.dataset.id, txt(w.querySelector(':scope > .w-spent'))])),
+        rows: [...v.querySelectorAll('.rd')].map(r => ({ id: r.dataset.r, open: r.querySelector('.rdo').open, rows: [...r.querySelectorAll('.did-l > li')].map(l => ({ id: l.dataset.id || l.querySelector('a')?.dataset.id || '', name: txt(l.querySelector('.w-title')), cost: txt(l.querySelector('.w-cost .v')), bar: parseFloat(l.querySelector('.tbar > i')?.style.width) || 0 })), say: txt(r.querySelector('.did')) })) }; });
+    const P = await open('', { width: 1280, height: 900 }); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(400); const a = await read(P);
+    expect(a.seg === 0 && a.rounds && a.order.includes('rounds') && a.order.slice(0, a.order.indexOf('rounds')).every(g => !/done|dropped/.test(g)), at('Work is one list, unfinished work first, then the rounds, with no switch between them (' + JSON.stringify(a.order) + ')'));
+    expect(/^(At least )?\$[\d,.]+ at list price for (all \d+ rounds|\d+ of \d+ rounds; the others have no price recorded)\.$/.test(a.tot), at('the rounds start with what they come to, and of how many (' + JSON.stringify(a.tot) + ')'));
+    expect(new Set(a.full).size === a.full.length && W.every(x => a.full.includes(x.id)), at('every task is told once (' + a.full.join() + ')'));
+    const now = a.rows[0], usd = r => +(r.cost.match(/\$([\d.]+)/) || [0, 0])[1], sum = now.rows.reduce((n, r) => n + usd(r), 0);
+    expect(now.id === last.id && now.open && T.list.every(t => now.rows.some(r => r.id === t.id && usd(r) === t.usd && /^About/.test(r.cost) === t.about && r.bar > 0)), at('the round under way lists its tasks, each with its price, about where it was told from the time (' + JSON.stringify(now.rows) + ')'));
+    expect(Math.abs(sum - last.listUsd) < .005 && usd(now.rows.find(r => /^Shared/.test(r.name)) || { cost: '' }) === T.shared.usd, at('and what they share, together the round’s own price (' + sum.toFixed(2) + ' of ' + last.listUsd + ')'));
+    const live = W.find(x => !over(x) && T.list.some(t => t.id === x.id)), cost = T.list.find(t => t.id === live.id);
+    expect(a.spent[live.id].includes('$' + cost.usd.toFixed(2) + ' so far in '), at('an unfinished task says what it has cost so far (' + a.spent[live.id] + ')'));
+    const bare = a.rows.find(r => { const x = R.find(q => q.id === r.id); return x && !x.tasks && r.rows.length; });
+    if (bare) expect(/What each task cost wasn’t recorded/.test(bare.say) && bare.rows.every(r => !r.cost), at('a round whose tasks have no price says so once, never $0.00 (' + bare.say + ')')); else skipped.add('a round with tasks and no price for them');
+    await P.locator('#view-work .did').first().screenshot({ path: join(out, 'v-together.png') }).catch(() => {});
+    await P.click(`#view-work .did a[data-id="${live.id}"]`); await P.waitForTimeout(700);
+    expect(await P.evaluate(id => { const t = document.activeElement, w = t && t.closest('.group .w'), q = t.getBoundingClientRect(); return !!w && w.dataset.id === id && q.top >= 0 && q.bottom <= innerHeight; }, live.id), at('its row in the round goes to the task itself'));
+    const old = W.find(x => over(x) && x.round && x.round !== last.id && R.some(r => r.id === x.round));
+    if (old) {
+      await P.evaluate(id => { document.querySelector('#view-work .rd[data-r="' + id + '"] summary').click(); }, old.round); await P.waitForTimeout(300); await P.click(`#view-work .w[data-id="${old.id}"] .w-fold`); await P.waitForTimeout(300);
+      expect(await P.evaluate(id => { const w = document.querySelector('#view-work .w[data-id="' + id + '"]'); return w.checkVisibility() && !w.hasAttribute('data-folded') && !!w.querySelector('.w-body') && !!w.closest('.rd'); }, old.id), at('a finished task opens in full inside its round'));
+    }
+    // Most of it shared: that comes first. Nothing tied to any round: finished tasks no round tells stand under them.
+    const mostly = { ...last, tasks: { list: T.list.slice(0, 1).map(t => ({ ...t, usd: 1 })), older: { n: 2, usd: .5, tokens: 10 }, shared: { usd: +(last.listUsd - 1.5).toFixed(2), tokens: 10 } } };
+    await P.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, updated: new Date(Date.now() + 2000).toISOString(), seq: (PROGRESS.seq || 0) + 2000, rounds: [...R.slice(0, -1), mostly], work: [...W, { id: 'came-later', title: 'Came later', status: 'done', updated: new Date().toISOString() }] }); await P.waitForTimeout(500);
+    const b = await read(P);
+    expect(/^Shared/.test(b.rows[0].rows[0].name) && b.rows[0].rows.some(r => r.name === '2 more tasks' && r.cost === '$0.50'), at('when most of a round is shared, that is said first, and tasks no longer listed are still counted (' + JSON.stringify(b.rows[0].rows) + ')'));
+    expect(b.order.slice(-1)[0] === 'done' && b.order.indexOf('rounds') < b.order.indexOf('done') && b.full.includes('came-later'), at('finished work in no round stands after them (' + b.order.join() + ')'));
+    // A helper on its own while the task it helps is finished: its cost is that task's, never called shared. And the
+    // keyboard stays on a task's row when a newer record puts the rows in another order.
+    const kidW = [...W.map(x => (x.id === live.id ? { ...x, status: 'done', ended: new Date().toISOString() } : x)), { id: 'kid', title: 'Its helper', status: 'working', round: last.id, parent: live.id, updated: new Date().toISOString() }];
+    await P.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, updated: new Date(Date.now() + 4000).toISOString(), seq: (PROGRESS.seq || 0) + 4000, work: kidW }); await P.waitForTimeout(500);
+    const kid = await P.evaluate(() => document.querySelector('#view-work .did a[data-id="kid"]')?.closest('li').textContent.replace(/\s+/g, ' ') || '');
+    expect(/Its cost counts with/.test(kid) && !/shared/i.test(kid), at('a helper standing on its own says its cost counts with the task it helps (' + JSON.stringify(kid) + ')'));
+    const flip = T.list.filter(t => !over(W.find(x => x.id === t.id) || { status: 'done' })), mover = flip[flip.length - 1];
+    await P.focus(`#view-work .did a[data-id="kid"]`); const swap = { ...last, tasks: { ...T, list: T.list.map(t => (t.id === mover.id ? { ...t, usd: 3 } : t)).reverse() } };
+    await P.evaluate(() => document.querySelector('#view-work .did a').focus()); const on = await P.evaluate(() => document.activeElement.dataset.id);
+    await P.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, updated: new Date(Date.now() + 6000).toISOString(), seq: (PROGRESS.seq || 0) + 6000, work: kidW, rounds: [...R.slice(0, -1), { ...swap, tasks: { ...swap.tasks, list: swap.tasks.list.map(t => (t.id === on ? { ...t, usd: .01 } : t)) } }] }); await P.waitForTimeout(500);
+    expect(await P.evaluate(() => document.activeElement?.dataset.id) === on, at('the keyboard stays on the same task when the rows change order (' + on + ')'));
+    const H = await open(); await H.evaluate(() => { location.hash = '#rounds'; }); await H.waitForTimeout(500);
+    expect(await H.evaluate(() => { const q = document.querySelector('#h-cost').getBoundingClientRect(); return q.top >= 0 && q.top < innerHeight / 2; }), at('#rounds lands on the rounds'));
+    const wc = cards.find(c => c.work); if (!wc) return skipped.add('a card with its piece of work for Work');
+    await H.evaluate(() => { location.hash = '#review'; }); await H.waitForTimeout(300); await openCard(H, wc); await H.click(`${sel(wc)} [data-act="to-work"]`); await H.waitForTimeout(700);
+    expect(await H.evaluate(id => document.activeElement?.closest('.w')?.dataset.id === id, wc.work), at('a card’s way to its work lands on the task'));
   }, null, { stub: { panes: true } });
+  // Light or Dark (the owner, 23 Dec: no toggle to be seen): a switch in the header, 44 px to the touch; the choice holds on
+  // the device and when the host sets its own again; picking the look it would have had follows the host again.
+  await dbFlow('v-look', FRESH_SEED, async ({ open, tab, at }) => {
+    const read = p => p.evaluate(() => { const b = document.querySelector('#look'), q = b.getBoundingClientRect(), a = getComputedStyle(b, '::after'), h = document.querySelector('.head h1'), r = document.createRange(); r.selectNodeContents(h); return { seen: b.checkVisibility(), role: b.getAttribute('role'), name: b.getAttribute('aria-label'), dark: b.getAttribute('aria-checked') === 'true', page: getComputedStyle(document.body).backgroundColor, tall: q.height - parseFloat(a.top) - parseFloat(a.bottom), over: Math.max(...[...r.getClientRects()].map(x => x.right)) > q.left, theme: document.documentElement.dataset.theme || '', kept: localStorage.getItem('supersteward.look') }; });
+    const DARK = 'rgb(31, 31, 31)', LIGHT = 'rgb(255, 255, 255)';
+    for (const [w, h] of [[320, 700], [390, 844], [1280, 900]]) { const p = await open('', { width: w, height: h }, { colorScheme: 'dark' }), g = await read(p); expect(g.seen && g.role === 'switch' && g.name === 'Dark look' && g.dark && g.page === DARK && g.tall >= 44 && !g.over, at(w + ' px: the switch shows in the header, on for Dark, clear of the title (' + JSON.stringify(g) + ')')); }
+    const P = await open('', { width: 390, height: 844 }, { colorScheme: 'dark' });
+    await P.click('#look'); await P.waitForTimeout(250); const a = await read(P); expect(a.page === LIGHT && !a.dark && a.kept === 'light', at('a tap turns the page Light (' + JSON.stringify(a) + ')'));
+    await P.screenshot({ path: join(out, 'v-look.png') }).catch(() => {});
+    const Q = await tab(P), b = await read(Q); expect(b.page === LIGHT && !b.dark, at('and it is Light the next time (' + JSON.stringify(b) + ')'));
+    await P.evaluate(() => { document.documentElement.dataset.theme = 'dark'; }); await P.waitForTimeout(150); expect((await read(P)).page === LIGHT, at('the choice holds when the host sets its own look again'));
+    await P.focus('#look'); await P.keyboard.press('Space'); await P.waitForTimeout(250); const c = await read(P); expect(c.page === DARK && c.dark && c.kept === null, at('back to the host’s look, the page follows it again (' + JSON.stringify(c) + ')'));
+    await P.evaluate(() => { document.documentElement.dataset.theme = 'light'; }); await P.waitForTimeout(150); const d = await read(P); expect(d.page === LIGHT && !d.dark, at('and changes with it (' + JSON.stringify(d) + ')'));
+    // Picked Dark, then the host goes Dark too: the page follows it, so Light is a choice of its own, and kept.
+    await P.click('#look'); await P.evaluate(() => { document.documentElement.dataset.theme = 'dark'; }); await P.waitForTimeout(150); await P.click('#look'); await P.waitForTimeout(150);
+    const e = await read(P); expect(e.page === LIGHT && e.kept === 'light', at('a choice made after the host changed is kept (' + JSON.stringify(e) + ')'));
+  });
   // What a finished piece's one line must still say, and what must not fold (the reviews of 0.7.3): checks that failed and
   // findings to fix keep their colour; a piece a card here belongs to stays in reach, as a helper too; a piece with no date
   // says none; a total says which rounds it covers; and a newer record leaves the keyboard on the control it was on.
@@ -5499,7 +5544,7 @@ async function check() {
     await send(P, 4, { work: [...others, { id: 'lead-done', title: 'Its lead', status: 'done', ended: now, updated: now }, { ...linked, parent: 'lead-done' }] });
     const kid = await row(linked.id); expect(kid && kid.seen && kid.card && kid.lead === 'lead-done', at('as a helper of finished work too (' + JSON.stringify(kid) + ')'));
     const many = Array.from({ length: 30 }, (_, i) => ({ ...R[i % R.length], id: 'n' + i, title: 'Number ' + i })); await send(P, 6, { rounds: many, totals: { ...PROGRESS.totals, rounds: 42 } });
-    await P.click('#seg-rounds'); await P.waitForTimeout(250); const tot = await P.locator('#view-work .tot').textContent();
+    const tot = await P.locator('#view-work .tot').textContent();
     expect(/newest 30 rounds/.test(tot) && !/all 30/.test(tot), at('with more rounds than the record holds, the total says it covers the newest (' + JSON.stringify(tot) + ')'));
     const more = '#view-work details[data-id="cost:rounds"] > summary'; await P.focus(more); await send(P, 8, { rounds: many.map((r, i) => (i === 29 ? { ...r, agents: Array.from({ length: 14 }, (_, k) => ({ ...((R.find(q => (q.agents || []).length) || {}).agents || [{}])[0], id: 'a' + k, name: 'Agent ' + k })), agentCount: 14 } : r)), totals: { ...PROGRESS.totals, rounds: 42 }, work: [...others, linked, ...extra] });
     const f = await P.evaluate(q => ({ same: document.activeElement === document.querySelector(q), on: document.activeElement?.textContent.trim().slice(0, 60), drawn: !!document.querySelector('#view-work .w[data-id="bad-done"]') }), more);
@@ -7965,7 +8010,7 @@ async function check() {
     if (!(PROGRESS.work || []).length) return skipped.add('work for focus kept in Work');
     const P = await open(); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(500);
     const mark = () => P.evaluate(() => { const a = document.activeElement; return a && a.closest('#view-work') ? [(a.closest('.w') || { dataset: {} }).dataset.id || '', a.tagName, a.dataset.act || '', a.getAttribute('href') || ''].join('|') : 'nothing'; });
-    const n = await P.evaluate(() => { const xs = [...document.querySelectorAll('#view-work .w :is(button, a, summary)')].filter(x => x.getClientRects().length); if (!xs.length) return 0; xs[xs.length - 1].focus(); return xs.length; });
+    const n = await P.evaluate(() => { const xs = [...document.querySelectorAll('#view-work .w :is(button, a, summary)')].filter(x => x.checkVisibility()); if (!xs.length) return 0; xs[xs.length - 1].focus(); return xs.length; });
     const was = await mark();
     put('progress', 'now', { ...PROGRESS, updated: new Date(Date.now() + 60000).toISOString(), seq: (PROGRESS.seq || 0) + 60000, work: PROGRESS.work.map(w => ({ ...w, title: w.title + ' ' })) }); await P.waitForTimeout(1000);
     const now = await mark();
@@ -8835,7 +8880,7 @@ async function check() {
     try {
       const scan = () => p.evaluate(() => {
         const vis = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
-        const SEL = '.facts .v, .facts .k, .ck-v, .ck-k, .ck-head, .w-meta > *, .w-when, .w-fold-m, .w-lbl, .st-lbl, .chip, .summary li, .dec-pos, .fold-s, .clear-why, .audience, .v-note, .note-foot .state, .code em, .w-c > .md > :first-child, .w-note > .md > :first-child, .w-pts > li, .tidy-msg, .cap .label, .opt .l, .meta-i, .suggest, .w-age, .upd';
+        const SEL = '.facts .v, .facts .k, .ck-v, .ck-k, .ck-head, .w-meta > *, .w-when, .w-sub, .w-fold-m, .w-lbl, .st-lbl, .chip, .summary li, .dec-pos, .fold-s, .clear-why, .audience, .v-note, .note-foot .state, .code em, .w-c > .md > :first-child, .w-note > .md > :first-child, .w-pts > li, .tidy-msg, .cap .label, .opt .l, .meta-i, .suggest, .w-age, .upd';
         const out = { n: 0, bad: [] };
         for (const el of document.querySelectorAll(SEL)) {
           if (!vis(el) || el.closest('.w-git, .fold-a, .from, textarea, .h-d')) continue;
@@ -9359,7 +9404,7 @@ async function check() {
         const parts = r.shadow.split(/,(?![^(]*\))/).map(x => x.trim()), spread = x => { const px = x.match(/(-?[\d.]+)px/g) || []; return px.length >= 4 ? parseFloat(px[3]) : NaN; };
         expect(parts.length === 2 && parts.some(x => x.startsWith(r.page) && spread(x) === 2) && parts.some(x => x.startsWith(r.sel) && spread(x) === 4), at('a picked film or picture has a 2 px gap in the page colour, then a 2 px ring, so it shows on any picture (' + r.shadow + ')'));
         expect(r.op === '1' && r.solid && r.w <= 20 && r.top >= 2 && r.top <= 8 && Math.abs(r.top - r.right) <= 0.5 && Math.abs(r.rm - (r.rt + r.top)) <= 1, at(`the check sits on the picture’s corner on a small solid chip, concentric with it (${r.w} px, ${r.top.toFixed(1)} in, ${r.rt} + ${r.top.toFixed(1)} vs ${r.rm})`));
-        expect(r.others.length > 0 && r.others.every(x => x.op === '1/1' && x.f === 'none/none' && x.sh === 'none') && r.own === 'none/1', at(`a pick lifts or lights; it never darkens the choice or fades the ${r.others.length} others`));
+        expect(r.others.length > 0 && r.others.every(x => x.op === '1/1' && x.f === 'none/none' && !x.sh.includes(r.sel)) && r.own === 'none/1', at(`a pick lifts or lights; it never darkens the choice or fades the ${r.others.length} others`));
         await shot('films-picked', sel(vk));
       });
 
@@ -9804,7 +9849,7 @@ async function check() {
             return { pads: cs.map(c => [parseFloat(getComputedStyle(c).paddingLeft), parseFloat(getComputedStyle(c).paddingRight)]), gaps: cs.slice(1).map((c, i) => { const a = cs[i].getBoundingClientRect(), b = c.getBoundingClientRect(); return Math.abs(a.top - b.top) < 1 ? Math.round((b.left - a.right) * 10) / 10 : null; }).filter(x => x !== null) }; });
           return { panels: panels.length, soft: panels.filter(u => bg(u) && parseFloat(getComputedStyle(u).borderTopLeftRadius) >= 8).length, facts: facts.length, iconed: facts.filter(li => li.querySelector(':scope > .k > svg')).length,
             ck: ck.length, ckRows, ink: colour('var(--ink)'), ink2: colour('var(--ink-2)'), bodies, chipRows,
-            ages: [...document.querySelectorAll('#view-work .w-age, #view-work .w-when')].filter(vis).map(e => e.textContent.trim()) };
+            ages: [...document.querySelectorAll('#view-work .w-age, #view-work .w-when, #view-work .w .w-sub')].filter(vis).map(e => e.textContent.trim()) };
         });
         expect(wd.panels > 0 && wd.soft === wd.panels && wd.facts > 0 && wd.iconed === wd.facts, at(`Details is a soft panel of rows, each with its icon and label (${wd.soft} of ${wd.panels} panels soft, ${wd.iconed} of ${wd.facts} rows with icons)`));
         expect(wd.ck > 0 && wd.ckRows.every(rs => rs.length >= 3 && rs.every(r => r.icon && r.k && r.v && (r.col === wd.ink || r.col === wd.ink2))), at(`Checks shows its result, then a row for each fact about the run, each with its icon and label, in the ink, not one block (${wd.ck} checks: ` + wd.ckRows.map(rs => rs.map(r => r.k).join('/')).join('; ') + ')'));
@@ -9844,7 +9889,7 @@ async function check() {
         if (!(await fr.count())) throw new Error('no finished task folded to a row');
         const id = await fr.evaluate(b => b.closest('.w').dataset.id);
         expect(await fr.getAttribute('aria-controls') === await fr.evaluate(b => b.closest('.w').id) && await fr.getAttribute('aria-expanded') === 'false', at('a folded finished task is a toggle: aria-expanded and aria-controls'));
-        const fw = await fr.evaluate(b => ({ when: (b.querySelector('.w-when')?.textContent || '').trim(), meta: (b.querySelector('.w-fold-m')?.textContent || '').trim() }));
+        const fw = await fr.evaluate(b => ({ when: (b.querySelector('.w-when, .w-sub')?.textContent || '').trim(), meta: (b.querySelector('.w-fold-m')?.textContent || '').trim() }));
         expect(/^(Finished|Dropped) [A-Z][a-z]{2} \d{1,2}(, \d{4})?, \d{1,2}:\d{2}/.test(fw.when) && fw.meta.length > 0, at('a folded finished task says when it finished, by date and time, and who did it and where it went (' + JSON.stringify(fw) + ')'));
         await fr.click(); await p.waitForTimeout(300);
         const row = `#view-work .w[data-id="${id}"]`, up = p.locator(`${row} > .fold-up`);

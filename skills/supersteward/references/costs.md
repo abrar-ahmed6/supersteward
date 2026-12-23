@@ -33,12 +33,22 @@ Work gives every round a section after the work, with its time and cost inside i
 - **Thinking** is part of the output, not added to it: a round's thinking is shown with its share of the output of the same calls, and the rest of that output is the visible answer and tool calls. It is in the new tokens and the list price already.
 - The main session is in no task notification. Log its transcript, or say that only the weekly limit's change covers it.
 
+## What each task cost
+
+Each call read from a transcript is tied to the piece of work it was made in, and Work shows the sum beside the task. Only two things tie a cost, and nothing is split by a guess:
+
+- **The agent did that piece**: `cost … agent --id <agentId> --work <work id>` counts the whole agent there. Give it for every helper that worked on one task.
+- **The time**: a call made while exactly one piece was being worked on counts there, shown as About. The record keeps the stretches it was worked on (`worked`), as `work … update --status` changes it: the time it waited, was stuck or was closed isn't its own. A piece carried over keeps taking its time in later rounds. One finished with no finish time, or with times out of order, takes none.
+
+A helper's own piece counts with the piece it helps. What is left is the round's shared cost. So add a piece with `work … add` when you start it and mark it done when you finish it: a piece logged afterwards has no time to be told by. `add` puts it in the round under way (one already answered is over) unless `--round` says otherwise. The figures are read again with the newest two rounds, at each `build` and `sync`.
+
 ## Commands
 
 ```
 supersteward.py cost supersteward start [--round r2] [--title "Round 2"] [--usage 39]
 supersteward.py cost supersteward agent --name "film the list" --tokens 246000 --minutes 52 --model "Opus 5.5" --effort high
 supersteward.py cost supersteward transcript --file <session>.jsonl --file <session>/subagents
+supersteward.py cost supersteward agent --id a1b2c3 --work list-films
 supersteward.py cost supersteward answered --usage 45
 supersteward.py cost supersteward usage --usage 45 --resets 2026-12-16T00:00Z
 supersteward.py cost supersteward break --round r5 --text "Switched to Opus 5.5"

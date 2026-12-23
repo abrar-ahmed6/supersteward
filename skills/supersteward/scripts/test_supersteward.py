@@ -4381,6 +4381,89 @@ class Costs(Folder):
                 self.assertEqual(self.rec()['partial'], 1)
                 self.assertIn('at least', self.ok('cost', self.dir, 'show'))
 
+    # --- what each task cost: the session's calls tied to the piece of work they were made in
+    def tasks(self, *items):
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'title': x['id'], 'status': 'done', **x} for x in items]}, f)
+
+    def main_file(self):
+        return self.transcript('0123abcd-1111', *[said('s', f'm{i}', used(out=out), at=f'2026-12-18T{t}:00.000Z')
+                                                  for i, (t, out) in enumerate((('10:05', 1000), ('10:25', 2000), ('10:45', 4000), ('11:30', 8000)))])
+
+    def test_v81_a_call_belongs_to_the_one_task_open_when_it_was_made_and_the_rest_is_shared(self):
+        self.tasks({'id': 'a', 'started': '2026-12-18T10:00Z', 'ended': '2026-12-18T10:30Z'},
+                   {'id': 'b', 'started': '2026-12-18T10:20Z', 'ended': '2026-12-18T10:50Z'})
+        self.ok('cost', self.dir, 'transcript', '--file', self.main_file())
+        r = self.rec()
+        self.assertEqual({t['id']: (t['tokens'], t['about']) for t in r['tasks']['list']}, {'a': (1000, True), 'b': (4000, True)})
+        self.assertEqual(r['tasks']['shared']['tokens'], 10000, 'two tasks open at once, and none open, are never split by a guess')
+        self.assertEqual(round(sum(t['usd'] for t in r['tasks']['list']) + r['tasks']['shared']['usd'], 2), r['listUsd'])
+
+    def test_v81_a_helpers_time_counts_with_the_task_it_helps(self):
+        self.tasks({'id': 'a', 'started': '2026-12-18T10:00Z', 'ended': '2026-12-18T10:30Z'},
+                   {'id': 'a1', 'parent': 'a', 'started': '2026-12-18T10:20Z', 'ended': '2026-12-18T10:50Z'})
+        self.ok('cost', self.dir, 'transcript', '--file', self.main_file())
+        self.assertEqual([(t['id'], t['tokens']) for t in self.rec()['tasks']['list']], [('a', 7000)])
+
+    def test_v81_a_task_takes_time_only_where_it_was_worked_on(self):
+        """A later round's task, one with no finish time or times out of order, and one waiting since 10:10 take nothing."""
+        self.tasks({'id': 'later', 'round': 'r2', 'started': '2026-12-18T10:20Z', 'ended': '2026-12-18T10:30Z'},
+                   {'id': 'undated', 'started': '2026-12-18T10:00Z'}, {'id': 'odd', 'started': '2026-12-18T11:00Z', 'ended': '2026-12-18T10:00Z'},
+                   {'id': 'held', 'status': 'waiting', 'started': '2026-12-18T10:00Z', 'updated': '2026-12-18T10:10Z'},
+                   {'id': 'on', 'status': 'working', 'started': '2026-12-18T11:00Z', 'updated': '2026-12-18T11:01Z'})
+        self.ok('cost', self.dir, 'transcript', '--file', self.main_file())
+        self.assertEqual({t['id']: t['tokens'] for t in self.rec()['tasks']['list']}, {'held': 1000, 'on': 8000})
+
+    def test_v81_a_task_carried_over_keeps_its_cost_and_one_open_beside_another_is_never_charged_alone(self):
+        self.ok('cost', self.dir, 'start', '--round', 'r2', '--at', '2026-12-18T10:20Z')
+        self.tasks({'id': 'a', 'round': 'r1', 'status': 'working', 'started': '2026-12-18T10:00Z'},
+                   {'id': 'b', 'round': 'r2', 'started': '2026-12-18T10:40Z', 'ended': '2026-12-18T11:00Z'})
+        self.ok('cost', self.dir, 'transcript', '--round', 'r2', '--file', self.main_file())
+        got = H.round_tasks(self.costs()['rounds'][1], [{'id': 'a'}, {'id': 'b'}])
+        self.assertEqual(([(t['id'], t['tokens']) for t in got['list']], got['shared']['tokens']), ([('a', 10000)], 4000))
+
+    def test_v81_the_time_a_task_waited_or_was_closed_is_not_its_own(self):
+        at = lambda t: mock.patch.object(H, 'now_iso', lambda: f'2026-12-18T{t}+00:00')
+        for t, *args in (('10:00', 'add', '--title', 'A', '--status', 'working'), ('10:10', 'update', '--status', 'done'), ('10:40', 'update', '--status', 'working'),
+                         ('10:50', 'update', '--status', 'waiting'), ('11:10', 'update', '--note', 'Still waiting'), ('11:20', 'update', '--status', 'review'), ('11:40', 'update', '--status', 'done')):
+            with at(t):
+                self.ok('work', self.dir, args[0], '--id', 'a', '--no-github', *args[1:])
+        with open(os.path.join(self.dir, 'work.json'), encoding='utf-8') as f:
+            got = [(a.strftime('%H:%M'), z.strftime('%H:%M')) for _, a, z, _ in H.task_times(json.load(f)['items'], self.costs(), self.costs()['rounds'][0])]
+        self.assertEqual(got, [('10:00', '10:10'), ('10:40', '10:50'), ('11:20', '11:40')])
+        self.rec()
+        with open(os.path.join(self.dir, 'out', 'progress.json'), encoding='utf-8') as f:
+            x, = json.load(f)['work']
+        self.assertEqual((x['active'], 'worked' in x), (40, False), 'the page says how long it was worked on, not how long it was open')
+
+    def test_v81_a_helper_given_a_task_counts_there_whole_and_stays_there(self):
+        self.tasks({'id': 'a', 'started': '2026-12-18T10:00Z', 'ended': '2026-12-18T10:30Z'}, {'id': 'b'})
+        path = self.transcript('agent-a1', said('s', 'h1', used(out=500), at='2026-12-18T10:05:00.000Z'))
+        self.ok('cost', self.dir, 'transcript', '--file', path)
+        self.ok('cost', self.dir, 'agent', '--id', 'a1', '--work', 'b')
+        self.ok('cost', self.dir, 'transcript', '--file', path)
+        self.assertEqual([(t['id'], t['tokens'], t['about']) for t in self.rec()['tasks']['list']], [('b', 500, False)])
+        code, out = run('cost', self.dir, 'agent', '--id', 'a1', '--work', 'nope')
+        self.assertNotEqual(code, 0, out)
+
+    def test_v81_a_round_with_nothing_tied_says_so_and_a_removed_task_goes_back_to_shared(self):
+        self.ok('cost', self.dir, 'agent', '--name', 'a', '--tokens', '10')
+        self.assertIsNone(self.rec()['tasks'])
+        r = {'agents': [{'id': 'session-1', 'tokens': 30, 'price': {'usd': 3.0}, 'tasks': {'gone': {'tokens': 10, 'usd': 1.0}, 'a': {'tokens': 5, 'usd': .5}}}]}
+        got = H.round_tasks(r, [{'id': 'a'}], {'a'})
+        self.assertEqual((got['list'][0]['usd'], got['shared']), (.5, {'usd': 2.5, 'tokens': 25}))
+        got = H.round_tasks(r, [{'id': 'a'}, {'id': 'gone'}], {'a'})
+        self.assertEqual((got['older'], got['shared']['usd']), ({'n': 1, 'usd': 1.0, 'tokens': 10}, 1.5), 'a task the page has no room for is still counted')
+
+    def test_v81_a_new_task_belongs_to_the_round_under_way(self):
+        self.ok('work', self.dir, 'add', '--id', 'n', '--title', 'New', '--status', 'working', '--no-github')
+        with open(os.path.join(self.dir, 'work.json'), encoding='utf-8') as f:
+            self.assertEqual(json.load(f)['items'][-1]['round'], self.costs()['rounds'][-1]['round'])
+        self.ok('cost', self.dir, 'answered')
+        self.ok('work', self.dir, 'add', '--id', 'm', '--title', 'Next round’s', '--no-github')
+        with open(os.path.join(self.dir, 'work.json'), encoding='utf-8') as f:
+            self.assertNotIn('round', json.load(f)['items'][-1], 'a round already answered is over')
+
     # --- tokens logged without being asked: build and sync read the session's own transcript
     SID = '0123abcd-1111-2222-3333-444455556666'
 

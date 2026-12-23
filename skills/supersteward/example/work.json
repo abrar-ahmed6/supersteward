@@ -374,6 +374,72 @@
     "found": 7,
     "fixed": 7
    }
+  },
+  {
+   "id": "card-spacing",
+   "title": "Even space between the cards",
+   "status": "done",
+   "round": "r4",
+   "who": {
+    "kind": "main",
+    "name": "Main session"
+   },
+   "model": "Opus 5.5",
+   "effort": "high",
+   "minutes": 22,
+   "git": {
+    "repo": "you/example-app",
+    "host": "GitHub",
+    "base": "main",
+    "branch": "agent/card-spacing",
+    "exists": false,
+    "merged": true
+   },
+   "started": "2026-12-04T09:16+00:00",
+   "updated": "2026-12-04T09:38+00:00",
+   "ended": "2026-12-04T09:38+00:00",
+   "summary": "The cards stand 12 points apart on every phone.",
+   "checks": {
+    "run": 18,
+    "passed": 18,
+    "what": "Snapshot tests of the card list",
+    "where": "iPhone 17 Simulator",
+    "at": "2026-12-04T09:38+00:00",
+    "skipped": "A real phone"
+   }
+  },
+  {
+   "id": "offline-edit",
+   "title": "Edits made offline are kept",
+   "status": "done",
+   "round": "r3",
+   "who": {
+    "kind": "main",
+    "name": "Main session"
+   },
+   "model": "Opus 5.5",
+   "effort": "high",
+   "minutes": 74,
+   "git": {
+    "repo": "you/example-app",
+    "host": "GitHub",
+    "base": "main",
+    "branch": "agent/offline-edit",
+    "exists": false,
+    "merged": true
+   },
+   "started": "2026-12-02T09:00+00:00",
+   "updated": "2026-12-02T10:30+00:00",
+   "ended": "2026-12-02T10:30+00:00",
+   "summary": "An edit made with no connection waits on the phone and goes when it is back.",
+   "checks": {
+    "run": 26,
+    "passed": 26,
+    "what": "Unit tests for the offline queue",
+    "where": "iPhone 17 Simulator",
+    "at": "2026-12-02T10:30+00:00",
+    "skipped": "A real phone"
+   }
   }
  ]
 }

@@ -51,6 +51,15 @@
   --shadow-1:0 1px 2px rgba(0,0,0,.06),0 0 0 1px var(--line-soft),inset 0 1px 0 rgba(255,255,255,.7);
   --next-bg:linear-gradient(rgba(255,255,255,.4),rgba(255,255,255,0) 45%) #eef2f7;
   --shadow-next:0 0 0 1px rgba(23,43,77,.09),0 1px 1px rgba(23,43,77,.08),0 6px 16px -6px rgba(23,43,77,.16),inset 0 1px 0 #fff;
+  /* Depth, one light from above (the owner, 23 Dec): what can be pressed or stands on the page has a face that darkens a
+     little downward, a light along its top, a hairline edge and a soft contact shadow; what is typed into is pressed in.
+     A surface takes a hue of its own by --wc. */
+  --wc:light-dark(#5d6776,#a9b3c2);--lit:light-dark(rgba(255,255,255,.85),rgba(255,255,255,.09));--cast:light-dark(rgba(23,43,77,.12),rgba(0,0,0,.45));
+  --edge:light-dark(rgba(23,43,77,.13),rgba(255,255,255,.12));--edge-2:light-dark(rgba(23,43,77,.22),rgba(255,255,255,.2));
+  --face:linear-gradient(light-dark(#ffffff,#31343a),light-dark(#f3f5f9,#292b30));--face-2:linear-gradient(light-dark(#ffffff,#393c43),light-dark(#eceff5,#303238));
+  --lift:inset 0 1px 0 var(--lit),0 0 0 1px var(--edge),0 1px 2px var(--cast),0 4px 8px -4px var(--cast);
+  --lift-2:inset 0 1px 0 var(--lit),0 0 0 1px var(--edge-2),0 2px 4px var(--cast),0 8px 16px -6px var(--cast);
+  --press:inset 0 1px 3px var(--cast),0 0 0 1px var(--edge-2);
   --r-chip:6px;--r:8px;--r-tile:12px;--r-float:16px;--r-full:999px;
   --col:16px;--gap:8px;--gut:24px;
   --out:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 7h10v10M7 17 17 7'/%3E%3C/svg%3E");
@@ -130,6 +139,17 @@ a.chip:hover{background:var(--fill);color:var(--ink);text-decoration:none}
 .wrap{max-width:768px;margin:0 auto;padding:max(32px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) 32px max(24px,env(safe-area-inset-left))}
 body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 .head h1{margin:0;font:500 30px/36px var(--serif);letter-spacing:-.01em;text-wrap:balance}
+/* Light or Dark: a switch at the title's right, its thumb over the look that shows, sun or moon. */
+.head{position:relative}
+.head h1{padding-right:76px}
+.look{position:absolute;top:4px;right:0;display:grid;place-items:center;padding:0;border:0;border-radius:var(--r-full);background:none}
+.look::after{content:"";position:absolute;inset:-8px -2px}
+.look-t{position:relative;display:grid;grid-template-columns:28px 28px;place-items:center;width:60px;height:28px;padding:0 2px;border-radius:var(--r-full);background:var(--fill-2);box-shadow:inset 0 1px 3px var(--cast),inset 0 0 0 1px var(--line-soft)}
+.look-t .i{position:relative;z-index:1;width:14px;height:14px;stroke-width:2.57;color:var(--ink-3);transition:color .15s var(--ease)}
+.look-t > i{position:absolute;left:2px;top:2px;width:28px;height:24px;border-radius:var(--r-full);background:var(--face);box-shadow:var(--lift);transition:transform .2s var(--ease)}
+.look[aria-checked=true] .look-t > i{transform:translateX(28px)}
+.look[aria-checked=false] .i:first-child,.look[aria-checked=true] .i:nth-child(2){color:var(--ink)}
+@media (forced-colors:active){.look-t{border:1px solid ButtonText}.look-t > i{border:2px solid Highlight}}
 /* One meta row under the title, phones and wide screens alike: when the page last heard from Claude (the exact time on
    hover or a tap); the clock turns green while updates are live, amber once the figures are over a day old. */
 .head .meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:8px 0 0;font-size:13px;line-height:18px;color:var(--ink-3);font-variant-numeric:tabular-nums}
@@ -315,9 +335,12 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 .ghost:hover,.ghost:active{background:var(--fill-2);color:var(--ink)}
 .icon{width:36px;height:36px;padding:0;border-radius:var(--r)}
 @media (pointer:coarse){.btn,.btn.small{min-height:44px}.icon{width:44px;height:44px}.tabs a{height:44px}}
+/* The buttons a card is answered with stand on it. */
+.btn[data-act=pick]{background:var(--face);box-shadow:var(--lift)}
+.btn[data-act=pick]:hover{background:var(--face-2);box-shadow:var(--lift-2)}
 /* A pick: a radio ring on a one-answer card, a box on a many-answer card; picked, it fills with the accent and a check. */
 .btn[data-act=pick] .g{color:var(--ink-3)}
-.btn[aria-checked=true]{background:var(--sel-tint);color:var(--accent-ink);box-shadow:inset 0 0 0 1px var(--sel)}
+.btn[aria-checked=true],.btn[data-act=pick][aria-checked=true]{background:var(--sel-tint);color:var(--accent-ink);box-shadow:inset 0 0 0 1px var(--sel)}
 .btn[aria-checked=true]:hover{background:var(--sel-tint)}
 .btn[aria-checked=true] .g{color:var(--sel)}
 /* An option's letter (A, B, C…): a key in a column of its own, as Claude's own question cards give theirs; picked, it
@@ -327,9 +350,12 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 /* Choices, and None of these: one option to a row, its letter (or its glyph) on the left, its words beside it. The row's
    corner is its key's plus the gap around the key (--in), so the two stay concentric on touch too. */
 .choices{display:flex;flex-direction:column;gap:8px;margin-top:16px}
-.btn.opt{--in:6px;justify-content:flex-start;align-items:flex-start;gap:8px;width:100%;height:auto;min-height:36px;padding:var(--in) 12px var(--in) var(--in);border-radius:calc(var(--r-chip) + var(--in));background:transparent;box-shadow:inset 0 0 0 1px var(--line);font-size:15px;line-height:22px;text-align:left;white-space:normal}
-.btn.opt:hover{background:var(--fill)}
-.btn.opt[aria-checked=true],.btn.opt[aria-pressed=true]{background:var(--sel-tint);color:var(--accent-ink);box-shadow:inset 0 0 0 2px var(--sel)}
+.btn.opt{--in:6px;justify-content:flex-start;align-items:flex-start;gap:8px;width:100%;height:auto;min-height:36px;padding:var(--in) 12px var(--in) var(--in);border-radius:calc(var(--r-chip) + var(--in));background:var(--face);box-shadow:var(--lift);font-size:15px;line-height:22px;text-align:left;white-space:normal}
+.btn.opt:hover{background:var(--face-2);box-shadow:var(--lift-2)}
+.btn.opt:active{box-shadow:var(--press)}
+/* Picked is the strongest thing on the card: the accent's own ring, a tint that deepens downward and a little of its light. */
+.btn.opt[aria-checked=true],.btn.opt[aria-pressed=true]{background:linear-gradient(color-mix(in srgb,var(--sel) 7%,var(--page)),color-mix(in srgb,var(--sel) 15%,var(--page)));color:var(--accent-ink);box-shadow:inset 0 0 0 2px var(--sel),0 1px 2px var(--cast),0 6px 14px -6px color-mix(in srgb,var(--sel) 45%,transparent)}
+.opt > .key,.tile .cap .key{box-shadow:inset 0 1px 0 var(--lit),0 0 0 1px var(--edge)}
 .opt > .key,.tile .cap .key{min-width:24px;height:24px}
 .tile .cap:has(> .key){padding-left:6px}
 .opt > .key.gk > .g{width:16px;height:16px}
@@ -446,7 +472,7 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
   /* Three options on a phone: the third sits centred under the first two, not left behind. */
   .opts:not(.text) > .tile:last-child:nth-child(odd):not(.wide):not(.solo){grid-column:1/-1;justify-self:center;width:calc(50% - 6px)}
 }
-.media{position:relative;display:block;align-self:start;width:100%;padding:0;border:1px solid var(--line-soft);border-radius:var(--r-tile);background:var(--fill);overflow:hidden;aspect-ratio:var(--ar);transition:box-shadow .15s var(--ease),border-color .15s var(--ease)}
+.media{position:relative;display:block;align-self:start;width:100%;padding:0;border:1px solid var(--line-soft);border-radius:var(--r-tile);background:var(--fill);box-shadow:0 1px 2px var(--cast),0 6px 14px -6px var(--cast);overflow:hidden;aspect-ratio:var(--ar);transition:box-shadow .15s var(--ease),border-color .15s var(--ease)}
 .tile.solo .media{aspect-ratio:var(--solo-ar,var(--ar));max-height:78vh}
 .media video,.media img{display:block;width:100%;height:100%;object-fit:contain}
 .media:hover{border-color:var(--line)}
@@ -462,7 +488,7 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 .frame .fail{color:rgba(255,255,255,.7)}
 .frame:focus{outline:none}
 @media (pointer:coarse){.lb-retry{min-height:44px}}
-.txt{position:relative;margin:0;padding:12px 40px 12px 16px;border:1px solid var(--line-soft);border-radius:var(--r-tile);background:var(--raised);font:16px/24px var(--serif);color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;transition:box-shadow .15s var(--ease),border-color .15s var(--ease)}
+.txt{position:relative;margin:0;padding:12px 40px 12px 16px;border:1px solid var(--line-soft);border-radius:var(--r-tile);background:var(--face);box-shadow:0 1px 2px var(--cast),0 6px 14px -6px var(--cast);font:16px/24px var(--serif);color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;transition:box-shadow .15s var(--ease),border-color .15s var(--ease)}
 /* Picked: a gap in the page colour, then the accent ring, so it shows on any picture; the check sits on the picture's
    corner on a small solid chip, its corner concentric with the picture's (8 + 4 = 12). The others stay as they were. */
 .tile[data-picked] .media,.tile[data-picked] .txt{box-shadow:0 0 0 2px var(--page),0 0 0 4px var(--sel);border-color:transparent}
@@ -482,7 +508,8 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 .tile .row .note-btn.small{margin-left:-12px}
 /* Claude's suggestion: its own quiet box, never picked for the reviewer: the pick, why in Claude's message type, and
    what it rests on. */
-.claude,.said-back{margin:16px 0 0;padding:8px 12px;border-radius:var(--r-tile);background:var(--fill)}
+.claude,.said-back{margin:16px 0 0;padding:10px 12px;border-radius:var(--r-tile);background:linear-gradient(color-mix(in srgb,var(--wc) 4%,var(--page)),color-mix(in srgb,var(--wc) 10%,var(--page)));box-shadow:inset 0 1px 0 var(--lit),0 0 0 1px color-mix(in srgb,var(--wc) 22%,transparent)}
+.claude{--wc:var(--clay)}
 .suggest{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);margin:0;color:var(--ink-2);font-size:13px;line-height:18px;overflow-wrap:anywhere}
 .suggest > .i{height:18px;color:var(--clay)}
 .suggest b{color:var(--ink);font-weight:600}
@@ -548,7 +575,7 @@ details.more{margin:8px 0 0}
    microphone and Improve, are controls (8), sitting 4 px in from the box's edge (3 px of padding and its 1 px border),
    so at the corner they share, the two curves are concentric: 8 + 4 = 12; 44 px tall on touch, the same 4 px in.
    Focus: a 2 px ring 2 px out, fading in over 100 ms. */
-.field{display:flex;align-items:flex-end;gap:4px;padding:3px 3px 3px 15px;background:var(--raised);border:1px solid var(--line);border-radius:var(--r-tile);transition:border-color .1s var(--ease),box-shadow .1s var(--ease)}
+.field{display:flex;align-items:flex-end;gap:4px;padding:3px 3px 3px 15px;background:light-dark(#f7f8fb,#1a1b1d);border:1px solid var(--line);border-radius:var(--r-tile);box-shadow:inset 0 1px 3px var(--cast);transition:border-color .1s var(--ease),box-shadow .1s var(--ease)}
 .field:has(> textarea:focus){border-color:var(--line-strong);box-shadow:0 0 0 2px var(--page),0 0 0 4px var(--accent)}
 .field textarea{flex:1;display:block;height:40px;min-height:40px;max-height:240px;margin:0;padding:8px 0;border:0;outline:0;background:transparent;resize:none;overflow:hidden;font:16px/24px var(--sans);color:var(--ink)}
 .field textarea::placeholder{color:var(--ink-3)}
@@ -695,24 +722,45 @@ details.more{margin:8px 0 0}
 /* ---------- work: a row as Claude lists its tasks: the glyph in its column; the title, how fresh, and everything else
    on the title's words: one quiet line of who, the model, the repository and branch (as Claude's composer shows them)
    and where the work lives; chips only for what needs a look; Claude's words; Details ---------- */
-/* Work's two views: a segmented control a step quieter than the tabs above it, an outline and one filled segment, their
-   corners concentric (6 + 2 = 8). */
-.seg{display:flex;gap:2px;width:max-content;max-width:100%;margin:0 0 24px;padding:2px;border-radius:var(--r);box-shadow:inset 0 0 0 1px var(--line)}
-.seg button{height:32px;padding:0 12px;border:0;border-radius:var(--r-chip);background:transparent;color:var(--ink-2);font-size:13px;line-height:18px;font-weight:500;white-space:nowrap;cursor:pointer;transition:background-color .1s var(--ease),color .1s var(--ease)}
-.seg button:hover{color:var(--ink)}
-.seg button[aria-selected=true]{background:var(--fill-2);color:var(--ink)}
-@media (pointer:coarse){.seg button{height:44px}}
-@keyframes pane-in{from{opacity:0}}
-.pane.fade{animation:pane-in .16s var(--ease)}
+/* Work is one list: what isn't finished, then the rounds with what each did and cost, then what no round tells. */
+.pane + .pane{margin-top:40px}
 .group{margin-top:32px}
 .group:first-child{margin-top:0}
-.group h2{display:grid;grid-template-columns:var(--col) auto auto;justify-content:start;align-items:center;column-gap:var(--gap);margin:0;padding-bottom:8px;border-bottom:1px solid var(--line);font-size:13px;line-height:24px;font-weight:600;color:var(--ink)}
+.group h2{display:grid;grid-template-columns:var(--col) auto auto;justify-content:start;align-items:center;column-gap:var(--gap);margin:0;padding-bottom:8px;font-size:13px;line-height:24px;font-weight:600;color:var(--ink)}
 .group h2 .n{color:var(--ink-3);font-weight:500;font-variant-numeric:tabular-nums}
 /* Each group's status on a label tinted by what it means, as the header's chips are. */
 .st-lbl{display:inline-flex;align-items:center;height:24px;padding:0 8px;border-radius:var(--r-chip);background:var(--tone-tint);color:var(--tone);font-size:13px;line-height:16px;font-weight:600}
 .rows{margin:0;padding:0;list-style:none}
 .w{position:relative;padding:16px 0 16px var(--gut);border-top:1px solid var(--line-soft)}
 .rows > .w:first-child{border-top:0}
+/* A task that is open stands on the page as a card of its own, tinted by where it is; its helpers lie flat inside it. */
+.group{--wc:var(--neutral-mark)}
+.group[data-group=waiting]{--wc:var(--warn-mark)}.group[data-group=stuck]{--wc:var(--bad-mark)}.group[data-group=working]{--wc:var(--info-mark)}.group[data-group=review]{--wc:var(--merged-mark)}
+:is(.group > .rows,.did-l) > .w:not([data-folded]){margin:0 0 12px;padding:16px 16px 16px calc(var(--gut) + 16px);border:0;border-radius:var(--r-tile);background:linear-gradient(color-mix(in srgb,var(--wc) 2%,var(--page)),color-mix(in srgb,var(--wc) 6%,var(--page)));box-shadow:inset 0 1px 0 var(--lit),0 0 0 1px color-mix(in srgb,var(--wc) 20%,transparent),0 1px 1px var(--cast),0 8px 16px -8px var(--cast)}
+.group > .rows > .w:last-child{margin-bottom:0}
+:is(.group > .rows,.did-l) > .w:not([data-folded]) > .fold-up{right:4px}
+@media (max-width:380px){:is(.group > .rows,.did-l) > .w:not([data-folded]){padding-left:calc(var(--gut) + 12px);padding-right:12px}}
+.w-spent{color:var(--ink-2)}
+.w-spent b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+/* What a round did: a flat list under its figures. A row's price stands at its end over its share of the round. */
+.did-l{margin:8px 0 0;padding:0;list-style:none}
+.did-l + .more{margin-top:0}
+.rt + .rt,.rt + .w[data-folded],.w[data-folded] + .rt{border-top:1px solid var(--line-soft)}
+.rt{padding:4px 0}
+.rt > :is(a,div){display:grid;grid-template-columns:var(--col) minmax(0,1fr) 12px;column-gap:var(--gap);align-items:start;width:calc(100% + 16px);min-height:44px;margin:0 -8px;padding:8px;border-radius:var(--r);color:var(--ink);font-size:15px;line-height:22px;transition:background-color .1s var(--ease)}
+.rt > a:hover{background:var(--fill);text-decoration:none}
+.rt > * > :is(.g,.i:first-child){height:22px}
+.rt > div > .i{color:var(--ink-3)}
+.rt .w-title{font-weight:500}
+.rt .chev{width:12px;height:22px;stroke-width:3;color:var(--ink-3)}
+.w-cost{display:grid;justify-items:end;gap:4px;align-self:start;grid-column:2;grid-row:1/3;color:var(--ink);font-size:13px;line-height:22px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
+.w-cost[data-none]{color:var(--ink-3);font-weight:400}
+.w-sub{grid-column:1;color:var(--ink-3);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
+.w-sub > *{white-space:nowrap}
+.w-sub > .chip{margin-left:8px;vertical-align:middle}
+.tbar{display:block;width:88px;height:6px;border-radius:var(--r-full);background:var(--fill-2);box-shadow:inset 0 1px 2px var(--cast)}
+.tbar > i{display:block;height:100%;min-width:3px;border-radius:inherit;background:linear-gradient(color-mix(in srgb,var(--wc) 78%,#fff),var(--wc))}
+@media (forced-colors:active){.tbar{border:1px solid CanvasText}.tbar > i{forced-color-adjust:none;background:CanvasText}}
 .w-top{display:grid;grid-template-columns:var(--col) minmax(0,1fr) auto;column-gap:var(--gap);align-items:start;margin-left:calc(-1 * var(--gut))}
 .w-top > .g{height:22px}
 .w-title{margin:0;font-size:15px;line-height:22px;font-weight:600;overflow-wrap:anywhere}
@@ -826,7 +874,7 @@ details.more{margin:8px 0 0}
 .w-fold .w-title{flex:initial;min-width:0;overflow:hidden;font-weight:500;text-overflow:ellipsis;white-space:nowrap}
 .w-when{flex:none;display:inline-flex;align-items:center;gap:8px;color:var(--ink-3);font-size:13px;line-height:18px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .w-fold > .chev{width:12px;height:22px;stroke-width:3;color:var(--ink-3)}
-@media (max-width:560px){.w-fold-l{grid-template-columns:minmax(0,1fr)}.w-fold-m{white-space:normal}.w-when{flex-wrap:wrap;row-gap:4px}}
+@media (max-width:560px){.w-fold-l:not(:has(> .w-cost)){grid-template-columns:minmax(0,1fr)}.tbar{width:56px}.w-fold-l:has(> .w-cost) .w-title{white-space:normal}.w-fold-m{white-space:normal}.w-when{flex-wrap:wrap;row-gap:4px}}
 /* Details: property rows, as Linear's: a label column with its icon, then the value; no rules between them. */
 .facts{margin:8px 0 0;padding:6px 12px;border-radius:var(--r-tile);background:var(--fill);list-style:none}
 .facts > li{display:grid;grid-template-columns:104px minmax(0,1fr);column-gap:12px;align-items:start;min-height:32px;padding:6px 0}
@@ -909,8 +957,6 @@ details.more{margin:8px 0 0}
 .cost{
   --p-read:light-dark(#8390a5,#7f8da3);--p-write:light-dark(#5d4c95,#9553a4);--p-input:light-dark(#844b17,#a35c42);--p-output:light-dark(#af537f,#dd7b9b);
   --p-rest:var(--ink-3);--on-p:light-dark(#fff,#111);
-  /* Light falls from above on everything raised here: a hairline, a light along the top, a soft shadow in the page's navy. */
-  --wc:light-dark(#5d6776,#a9b3c2);--lit:light-dark(rgba(255,255,255,.85),rgba(255,255,255,.09));--cast:light-dark(rgba(23,43,77,.12),rgba(0,0,0,.45));
 }
 /* The three figures' own quiet hues, none of them a part's or a status's. */
 .cost [data-m=prep]{--wc:light-dark(#3a747b,#7fb4b9)}.cost [data-m=list]{--wc:light-dark(#7d6650,#c4a98c)}.cost [data-m=tokens]{--wc:light-dark(#56679a,#9dabd6)}
@@ -922,16 +968,16 @@ details.more{margin:8px 0 0}
 .sec{margin-top:32px}
 .sec:first-child{margin-top:0}
 .sec h2.vh{font-size:13px;font-weight:600}
-.sec h2:not(.vh){display:grid;grid-template-columns:var(--col) auto;justify-content:start;align-items:center;column-gap:var(--gap);margin:0;padding-bottom:8px;border-bottom:1px solid var(--line);font-size:13px;line-height:24px;font-weight:600;color:var(--ink)}
+.sec h2:not(.vh){display:grid;grid-template-columns:var(--col) auto;justify-content:start;align-items:center;column-gap:var(--gap);margin:0;padding-bottom:8px;font-size:13px;line-height:24px;font-weight:600;color:var(--ink)}
 .sec h2 > .i{color:var(--ink-3)}
 /* The rounds, a section each: closed, their headings line up in columns (name, time, tokens, price, a chevron); open, a
    round's own time and cost sit under its heading, on the heading's edge, and the heading's figures step out: the round
    says them larger, just below. */
 .rdo > summary{position:relative;isolation:isolate;display:grid;grid-template-columns:minmax(0,1fr) 88px 144px 88px 16px;column-gap:16px;align-items:start}
 .rds{margin:0;padding:0;list-style:none}
-.rd + .rd,.cost > details.more .rd{border-top:1px solid var(--line-soft)}
+.rd + .rd{margin-top:8px}
 .rdo[open] > summary > .rd-c{visibility:hidden}
-.rdo > summary{padding:12px 0;border-radius:var(--r-chip);cursor:pointer;list-style:none}
+.rdo > summary{padding:12px;border-radius:var(--r-tile);background:var(--face);box-shadow:var(--lift);cursor:pointer;list-style:none;transition:box-shadow .15s var(--ease)}
 .rdo > summary::-webkit-details-marker{display:none}
 .rd-n{display:block;color:var(--ink);font-size:15px;line-height:22px;font-weight:600;overflow-wrap:anywhere}
 .rd-t{min-width:0}
@@ -941,16 +987,14 @@ details.more{margin:8px 0 0}
 .rd-c[data-c=both]{grid-column:span 2}
 .rd-c > .i{width:13px;height:13px;margin-right:6px;color:var(--ink-3);vertical-align:-2px}
 .rd-c > .wbar > span{margin-left:auto}
-/* Pointing at a round: a soft ground under its heading. */
-.rdo > summary::before{content:"";position:absolute;z-index:-1;inset:0 -12px;border-radius:var(--r);background:var(--fill);opacity:0;transition:opacity .15s var(--ease)}
-@media (hover:hover){.rdo > summary:hover::before{opacity:1}}
-.cost > .tot{margin:0 0 8px;color:var(--ink-2)}
+@media (hover:hover){.rdo > summary:hover{background:var(--face-2);box-shadow:var(--lift-2)}}
+.cost > .say.tot{margin:0 0 12px;color:var(--ink-2)}
 .tot b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 .rd-c .v[data-none]{color:var(--ink-3);font-weight:400}
 .rd-c:not([data-c=tokens]) .u{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .rdo > summary > .chev{justify-self:end;width:12px;height:22px;stroke-width:3;color:var(--ink-3);transition:transform .16s var(--ease)}
 .rdo[open] > summary > .chev{transform:rotate(90deg)}
-.rd-b{padding:4px 0 32px}
+.rd-b{padding:16px 0 32px}
 .rd-b > section{margin-top:32px}
 .cost .say{margin:0;color:var(--ink);font-size:14px;line-height:20px;text-wrap:pretty}
 .cost .vs{margin-top:4px;color:var(--ink-2)}

@@ -160,6 +160,8 @@ ICONS = {
     'repeat': '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
     'next': '<path d="m15 10 5 5-5 5"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/>',
     'play': '<path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/>',
+    'sun': '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+    'moon': '<path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/>',
     'pause': '<path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="currentColor" stroke="none"/>',
     # Stop, on the microphone while it listens: a filled square, as play and pause are filled.
     'stop': '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>',
@@ -1306,6 +1308,70 @@ def round_spent(r, most=None):
             'who': who[:most or WHO_MAX], 'more': max(len(who) - (most or WHO_MAX), 0)}
 
 
+def task_roots(items):
+    """Each piece of work's id and the piece it counts with: a helper's own piece counts with the one it helps."""
+    ids = {x['id']: x for x in items if isinstance(x, dict) and x.get('id')}
+    return {i: x['parent'] if isinstance(x.get('parent'), str) and x['parent'] in ids else i for i, x in ids.items()}
+
+
+def task_times(items, costs, r):
+    """When each piece of work was being worked on, as (piece, from, to, whether round r can take it): each stretch the
+    record kept (`worked`, and the one under way since `resumed`); where it kept none, from its start to its finish, to its
+    last update while it waits or is stuck, or still going (None). One with no start, finished with no finish, or with
+    times out of order has none. A piece that names a later round takes nothing from this one, but its time still counts
+    as time with another task open."""
+    order = [x.get('round') for x in costs.get('rounds') or [] if isinstance(x, dict)]
+    roots, by, out = task_roots(items), {x['id']: x for x in items if isinstance(x, dict) and x.get('id')}, []
+    at = order.index(r.get('round')) if r.get('round') in order else len(order)
+    for i, x in by.items():
+        rid, active = x.get('round') or by[roots[i]].get('round'), x.get('status') in NOW_STATUS
+        kept = [w for w in x['worked'] if isinstance(w, list) and len(w) == 2] if isinstance(x.get('worked'), list) else None
+        end = x.get('ended') if x.get('status') in ('done', 'dropped') else x.get('updated')
+        spans = [(a, z, True) for a, z in kept or ()] + ([(x.get('resumed') or x.get('started'), None, False)] if active else [(x.get('started'), end, True)] if kept is None else [])
+        for a, z, shut in spans:
+            a, z = parse_time(a), parse_time(z)
+            if a and not (shut and (not z or z <= a)):
+                out.append((roots[i], a, z, not rid or (rid in order and order.index(rid) <= at)))
+    return out
+
+
+def round_tasks(r, items, shown=None):
+    """What each piece of work took of a round's tokens and list price: an agent given to a piece (cost ... --work) counts
+    there whole; any other, by the calls it made while exactly one piece was being worked on (about, as times are). The
+    rest is shared, never split by a guess, and it all adds up to the round's list price, to the cent. None when nothing
+    is tied to a piece. Pieces the page has no room for (not in shown) are counted together (older)."""
+    roots, got = task_roots(items), {}
+    for a in [a for a in r.get('agents') or [] if isinstance(a, dict)]:
+        whole = roots.get(a.get('work')) if isinstance(a.get('work'), str) else None
+        usd, tokens = price_of(a), a.get('tokens') if figure(a.get('tokens')) is not None else None
+        if whole:
+            part = [(whole, usd, tokens, False)]
+        else:
+            part = [(roots[i], money_or_none(t.get('usd')) if usd is not None else None, t.get('tokens') if isint(t.get('tokens')) else None, True)
+                    for i, t in (a['tasks'].items() if isinstance(a.get('tasks'), dict) else ()) if i in roots and isinstance(t, dict)]
+            # Parts that come to more than the whole can't be true: the agent stays shared.
+            if sum((u or 0 for _, u, _, _ in part), Decimal(0)) > (usd or 0) + Decimal('0.001') or sum(n or 0 for _, _, n, _ in part) > (tokens or 0):
+                part = []
+        for i, u, n, about in part:
+            g = got.setdefault(i, {'usd': None, 'tokens': None, 'about': False})
+            g['usd'] = g['usd'] if u is None else (g['usd'] or Decimal(0)) + u
+            g['tokens'] = g['tokens'] if n is None else (g['tokens'] or 0) + n
+            g['about'] = g['about'] or about
+    if not got:
+        return None
+    f = round_figures(r)
+    usd = {i: g['usd'] for i, g in got.items() if g['usd'] is not None}
+    cent = share_cents({**usd, '': max(f['listUsd'] - sum(usd.values(), Decimal(0)), Decimal(0))}, cents(f['listUsd'])) if f['listUsd'] is not None else {}
+    each = {i: {**g, 'usd': cent.get(i)} for i, g in got.items()}
+    away = [g for i, g in each.items() if shown is not None and i not in shown]
+    add = lambda k: sum(g[k] for g in away if g[k] is not None) if any(g[k] is not None for g in away) else None
+    told = [g['tokens'] for g in got.values() if g['tokens'] is not None]
+    return {'list': [{'id': i, 'usd': money_json(g['usd']) if g['usd'] is not None else None, 'tokens': g['tokens'], 'about': g['about']}
+                     for i, g in each.items() if shown is None or i in shown],
+            'older': {'n': len(away), 'usd': money_json(add('usd')) if add('usd') is not None else None, 'tokens': add('tokens')} if away else None,
+            'shared': {'usd': money_json(cent['']) if cent else None, 'tokens': max(f['tokens'] - sum(told), 0) if f['tokens'] is not None else None}}
+
+
 def round_figures(r):
     """What a costs.json round adds up to: wall times, agents, tokens, the weekly limit, money."""
     started, published, answered = (parse_time(r.get(k)) for k in ('started', 'published', 'answered'))
@@ -1505,7 +1571,11 @@ def work_links(x, root, repo, cache=None):
     """A piece of work as the page shows it: its changed files and its own code links. A file links to the host only
     where the host has it: at the commit the remote holds for the branch (or the base, once merged), so a file added
     in commits not pushed yet shows without a link, as only on this computer."""
+    # How long it was worked on, in minutes, where the record kept each stretch: never the time it waited or was closed.
+    kept = [(parse_time(w[0]), parse_time(w[1])) for w in x['worked'] if isinstance(w, list) and len(w) == 2] if isinstance(x.get('worked'), list) else None
     x = {k: x[k] for k in WORK_FIELDS if k in x}
+    if kept is not None:
+        x['active'] = round(sum((z - a).total_seconds() / 60 for a, z in kept if a and z and z > a), 1)
     if x.get('model'):
         x['model'] = friendly_model(x['model'])
     at_commit = checks_commit(x.get('checks'), x.get('git'))
@@ -1749,7 +1819,8 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
         current = r.get('round') in (rnd['id'], rnd['title'])
         rid = rnd['id'] if current else r.get('round')
         rounds.append({**round_record(r, current, held.get(rid), sum(1 for x in logged if x.get('round') == rid) or None, detail=True, most=WHO_MAX if r is kept[-1] else WHO_OLD),
-                       'decided': round_decided(saved[rid]) if rid in saved else None})
+                       'decided': round_decided(saved[rid]) if rid in saved else None,
+                       'tasks': round_tasks(r, logged, {x['id'] for x in keep_work(logged)})})
     cache = {}
     shows = shows or {}
     # A figure that can't be true goes as none (load_work and load_costs say which).
@@ -2029,7 +2100,7 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
         # template keeps them).
         'n_waiting': str(waiting or ''), 'css': re.sub(r'/\*.*?\*/\s*', '', piece('page.css'), flags=re.S), 'data': data_json,
         'js': re.sub(r'^[ \t]*//[^\n]*\n', '', piece('page.js'), flags=re.M), 'sprite': sprite(),
-        **{f'icon_{k}': icon(k) for k in ('send', 'x', 'prev', 'chev', 'down', 'play', 'inbox', 'layers', 'check', 'note', 'pen', 'undo')},
+        **{f'icon_{k}': icon(k) for k in ('send', 'x', 'prev', 'chev', 'down', 'play', 'inbox', 'layers', 'check', 'note', 'pen', 'undo', 'sun', 'moon')},
     }
     page = re.sub(r'\{\{(\w+)\}\}', lambda m: fills[m.group(1)], piece('page.html'))
 
@@ -4887,7 +4958,7 @@ def log_agent(r, new):
         return
     if old.get('source') == 'transcript' and new.get('source') != 'transcript':
         print(f'{new["id"]} was read from its transcript, which holds the whole run; kept that figure')
-        new = {k: v for k, v in new.items() if k in ('name', 'model', 'effort')}
+        new = {k: v for k, v in new.items() if k in ('name', 'model', 'effort', 'work')}
     old.update(new)
 
 
@@ -5146,7 +5217,7 @@ def helper_name(path):
         return None
 
 
-def log_transcripts(a, costs, r, quiet=False):
+def log_transcripts(a, costs, r, quiet=False, work=()):
     """cost transcript: each file's own agent, or the session itself, read from what Claude Code kept of every call.
     Returns how many it logged (None when it couldn't read the round); quiet (build and sync reading without being asked)
     leaves out the files with nothing in the round's time, and says why a round can't be read instead of stopping."""
@@ -5179,7 +5250,10 @@ def log_transcripts(a, costs, r, quiet=False):
             return None
         die(why)
     prices = read_json(os.path.join(HERE, 'prices.json'), 'prices.json')
-    seen, logged = set(), 0
+    seen, logged, times = set(), 0, task_times(work, costs, r)
+    def open_then(t):                 # the one piece being worked on at that time, else none
+        on = {i: own for i, s, e, own in times if t and s <= t and (not e or t < e)}
+        return next(iter(on)) if len(on) == 1 and all(on.values()) else None
     for why_not in missed:
         print(f'warning: time and cost: {r.get("round")}\'s figures are at least what is shown: {why_not}')
     # What a folder couldn't give is said on the round until a read of that same folder gets it all. Each is kept by a mark
@@ -5249,13 +5323,13 @@ def log_transcripts(a, costs, r, quiet=False):
             values = [v for v in values if v]
             return {v: values.count(v) for v in sorted(set(values), key=lambda v: (-values.count(v), v))}
         models, efforts = count([c['model'] and model_name(c['model']) for c in calls]), count([c['effort'] for c in own])
-        times = [c['at'] for c in calls if c['at']]
+        spans = [c['at'] for c in calls if c['at']]
         name = a.name
         if helper and not name:
             name = helper_name(path)
         entry = {'id': ident, 'name': name or ('Helper agent' if helper else 'Main session'),
                  'tokens': total['input'] + total['write5m'] + total['write1h'] + total['output'],
-                 'minutes': round((max(times) - min(times)).total_seconds() / 60, 1) if helper and times else None,
+                 'minutes': round((max(spans) - min(spans)).total_seconds() / 60, 1) if helper and spans else None,
                  'model': model_name(most), 'effort': a.effort or next((c['effort'] for c in reversed(own) if c['effort']), None),
                  'models': models, 'efforts': {a.effort: len(own)} if a.effort else efforts, 'effortUnknown': 0 if a.effort else len(own) - sum(efforts.values()),
                  'source': 'transcript', 'usage': {'calls': len(own), **total}, 'cache': cache_of([c for c in own if not c.get('advisor')], compactions)}
@@ -5273,8 +5347,19 @@ def log_transcripts(a, costs, r, quiet=False):
             entry['price'] = {'usd': money_json(sum((v[k] for v in each for k in PARTS), Decimal(0)).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)),
                               'parts': {**{k: fine(sum(v[k] for v in each)) for k in PARTS}, **({'thinking': fine(sum(thought))} if thought else {})},
                               'id': sorted(by), 'asOf': prices['asOf']}
+        # What each piece of work took of it: the calls made while it was the only one being worked on.
+        tied = {}
+        for c, v in zip(calls, each):
+            i = open_then(c['at'])
+            if i:
+                t = tied.setdefault(i, {'tokens': 0, 'usd': Decimal(0)})
+                t['tokens'] += c['input'] + c['write5m'] + c['write1h'] + c['output']
+                t['usd'] += sum(v[k] for k in PARTS) if v else 0
+        if tied:
+            entry['tasks'] = {i: {'tokens': t['tokens'], **({} if bare else {'usd': money_json(t['usd'].quantize(Decimal('0.0001'), rounding=ROUND_DOWN))})} for i, t in tied.items()}
         if before is not None:
             before.pop('short', None)
+            before.pop('tasks', None)
         if before is not None and bare:
             before.pop('price', None)
         if before is not None and not a.name:
@@ -5350,7 +5435,7 @@ def cost_auto_transcripts(d, costs):
         print('Time and cost: ' + why + '.')
         return
     a = argparse.Namespace(file=files, name=None, id=None, effort=None)
-    logged = [log_transcripts(a, costs, r, quiet=True) for r in rounds[-2:]]
+    logged = [log_transcripts(a, costs, r, quiet=True, work=load_work(d)['items']) for r in rounds[-2:]]
     if any(logged):
         write_json(os.path.join(d, 'costs.json'), costs)
     elif None not in logged:
@@ -5448,6 +5533,11 @@ def cmd_cost(a):
     else:
         if r is None:
             die(f'no time and cost entry for {rid}; start it first: supersteward.py cost {a.dir} start --round {rid}')
+        if a.work is not None:
+            if a.action != 'agent':
+                die('--work goes with agent: the piece of work that agent did, whole')
+            if a.work not in task_roots(load_work(d)['items']):
+                die(f'no work called {a.work}; log it first: supersteward.py work {a.dir} add --id {a.work} --title "..."')
         if a.action == 'agent':
             if not (a.name or a.id):
                 die('an agent needs --name (what it did); give --tokens too, unless you could not read them')
@@ -5455,9 +5545,9 @@ def cmd_cost(a):
                 die(f'{rid}\'s agents are read from transcripts, and one with no id may be one of them, counted twice: give --id '
                     '(the agentId a helper\'s result gives), or --source host for an agent outside this session')
             log_agent(r, {'id': a.id, 'name': a.name, 'tokens': a.tokens, 'minutes': round(a.minutes, 1) if a.minutes is not None else None,
-                          'model': a.model, 'effort': a.effort, 'source': (a.source or 'notification') if a.tokens is not None else None})
+                          'model': a.model, 'effort': a.effort, 'work': a.work, 'source': (a.source or 'notification') if a.tokens is not None else None})
         elif a.action == 'transcript':
-            if not log_transcripts(a, costs, r):
+            if not log_transcripts(a, costs, r, work=load_work(d)['items']):
                 die('nothing to log from there', 1)
         elif a.action == 'break':
             if a.text is None:
@@ -5806,10 +5896,15 @@ def cmd_work(a):
         if not ID.match(a.id) or not a.title:
             die('a new piece of work needs an --id (letters, digits, - and _) and a --title in plain words')
         x = {'id': a.id, 'title': a.title, 'status': a.status or 'working', 'started': now_iso()}
+        # The round under way is the one it is done in, unless --round says otherwise; one already answered is over.
+        rounds = [r for r in cost_load(d)['rounds'] if isinstance(r, dict)]
+        if a.round is None and rounds and rounds[-1].get('round') and not rounds[-1].get('answered'):
+            x['round'] = rounds[-1]['round']
         items.append(x)
     elif x is None:
         die(f'no work called {a.id}; add it first: supersteward.py work {a.dir} add --id {a.id} --title "..."')
     status = a.status or x['status']
+    was = {k: x.get(k) for k in ('status', 'ended', 'updated')}     # before this change, for when it was worked on (below)
     if a.parent:
         if a.parent == a.id:
             die('--parent is the piece of work that started this one, not itself. Nothing was changed.')
@@ -5851,6 +5946,14 @@ def cmd_work(a):
         x['parent'] = a.parent
     elif a.parent == '':
         x.pop('parent', None)
+    # The stretches it was worked on, so the time it waited or was closed is never read as its own (task_times).
+    on = was['status'] in NOW_STATUS
+    if a.action != 'add' and on != (status in NOW_STATUS):
+        spans = x.setdefault('worked', [] if on else [[x.get('started'), was['ended'] or was['updated']]])
+        if on:
+            spans.append([x.pop('resumed', None) or x.get('started'), now_iso()])
+        else:
+            x['resumed'] = now_iso()
     if status in ('done', 'dropped'):                # when it finished: kept through later edits, the page's "Finished".
         if a.action == 'add' or x.get('status') != status:  # Only a change of status is a finish: a record finished
             x['ended'] = now_iso()                    # before `ended` existed stays without it, never dated by an edit.
@@ -6634,6 +6737,7 @@ def main(argv=None):
     s.add_argument('--file', action='append', help='with transcript: a Claude Code transcript (.jsonl) or a folder of them; repeat for more')
     s.add_argument('--minutes', type=figure_arg(float), help='agent minutes, from its task notification')
     s.add_argument('--model', help='agent model, e.g. "Opus 5.5"')
+    s.add_argument('--work', help='with agent: the id of the piece of work it did, so its whole cost counts there')
     s.add_argument('--effort', help='agent effort: low, medium, high, xhigh or max')
     s.add_argument('--usd', type=money_arg, help='money spent on the round, where you know it (an exact decimal amount)')
     s.add_argument('--text', help='a note on the round; with break, why the usual starts again')

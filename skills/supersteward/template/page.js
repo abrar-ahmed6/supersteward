@@ -318,6 +318,28 @@
     };
     return { ok: !!s, get: k => safe(x => read(x, k)), set: (k, v) => safe(x => x.setItem(k, v)), drop: k => safe(x => { x.removeItem(k); if (k.startsWith(KEY)) x.removeItem(LEGACY + k.slice(KEY.length)); }) };
   })();
+  // ---------- Light and Dark ----------
+  // The page follows claude.ai (or the device) until the reviewer picks the other look with the switch; picking the look it
+  // would have had anyway follows again. The choice stays on this device, and holds when the host sets its own again.
+  (() => {
+    const root = document.documentElement, b = $('#look'), sys = matchMedia('(prefers-color-scheme: dark)'), ok = t => t === 'light' || t === 'dark';
+    let pick = device.get('supersteward.look'), host = root.dataset.themeWas || (ok(pick) && root.dataset.theme === pick ? '' : root.dataset.theme || ''); if (!ok(pick)) pick = null;
+    delete root.dataset.themeWas;
+    const base = () => (ok(host) ? host : sys.matches ? 'dark' : 'light'), now = () => pick || base();
+    // Every change it sees is the host's: its own writes are taken back out.
+    const mo = new MutationObserver(() => { host = root.dataset.theme || ''; draw(); });
+    const draw = () => {
+      const want = pick || host; if ((root.dataset.theme || '') !== want) { if (want) root.dataset.theme = want; else delete root.dataset.theme; mo.takeRecords(); }
+      const dark = now() === 'dark'; b.setAttribute('aria-checked', dark); b.title = 'Switch to ' + (dark ? 'Light' : 'Dark');
+    };
+    b.addEventListener('click', () => {
+      const next = now() === 'dark' ? 'light' : 'dark'; pick = next === base() ? null : next;
+      if (pick) device.set('supersteward.look', pick); else device.drop('supersteward.look');
+      draw();
+    });
+    mo.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+    sys.addEventListener('change', draw); draw(); b.hidden = false;
+  })();
   // What the page kept (here, and on the page: its seen marks) is held to the shape the page writes before anything
   // uses it: storage can be cut short or edited, and a host's store can hand back anything. One that doesn't hold is set
   // aside: never used, its text kept as it was under 'supersteward.aside.<its name>' on this device (the newest of each),
@@ -1057,8 +1079,7 @@
     for (const [k, el] of Object.entries(views)) el.hidden = k !== view;
     $$('.tabs a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + view ? 'page' : 'false'));
     document.body.dataset.view = view;
-    if (name === 'rounds') pane = 'rounds';
-    if (view === 'work') { renderWork(); firstRounds(); }
+    if (view === 'work') { renderWork(); firstRounds(); if (name === 'rounds') $('#h-cost')?.scrollIntoView({ block: 'start' }); }
     bar.dataset.away = view === 'review' ? '' : '1'; renderBar();
     placePill(!!was && was !== view); bandEdges();
     // The new tab's content fades in from 8 px toward where the reviewer is going (the tabs' order); the tab left goes
@@ -1666,7 +1687,6 @@
     if (act === 'goto') { ev.preventDefault(); return goTo(b.dataset.key); }
     if (act === 'to-card') { ev.preventDefault(); toTab('review'); return goTo(b.dataset.key); }
     if (act === 'to-work') { ev.preventDefault(); return toWork(b.dataset.id); }
-    if (act === 'pane') return showPane(b.dataset.pane);
     if (act === 'done-toggle') { doneOpen = !doneOpen; return renderWork(); }
     if (act === 'work-open' || act === 'work-close') {
       const id = b.closest('.w').dataset.id; if (act === 'work-open') openWork.add(id); else openWork.delete(id); renderWork();
@@ -3966,7 +3986,24 @@
   // model; a row of chips (where it lives in git, checks, review findings, Not checked, an alarm when it runs high);
   // what it delivered, where it stands and what's next, in Claude's message type; and "Worked 2h 15m", which opens the
   // property rows (Details).
-  const workRow = (x, ref, b) => {
+  // How long it took: the time worked where it was logged, else the stretches the record kept, else from start to finish.
+  const took = x => { const m = fig(x.minutes), on = fig(x.active), a = when(x.started), z = when(x.ended); return m ? 'Worked ' + fmtMin(m) : on !== null ? (on >= 1 ? 'Took ' + fmtMin(on) : '') : a && z && z - a >= 60e3 ? 'Took ' + fmtMin((z - a) / 60e3) : ''; };
+  // What a task took of a round, in words; one told from when it was worked on says about. With a price for the round and
+  // none for the task, it is in the shared part, never 0.
+  const costWords = (t, R) => (t && fig(t.usd) !== null ? (t.about ? 'About ' : '') + priceOf(fig(t.usd), fig(t.tokens)) : t && fig(t.tokens) !== null ? (t.about ? 'About ' : '') + fmtTok(fig(t.tokens)) + ' tokens' : tasksOf(R) ? 'In the shared cost' : '');
+  const tasksOf = R => (R && R.tasks && typeof R.tasks === 'object' && Array.isArray(R.tasks.list) ? R.tasks : null);
+  // Its price at a row's end, over its share of the round as a bar in one neutral colour.
+  const costCell = (t, R) => {
+    const w = costWords(t, R), all = fig(R.listUsd), v = t ? fig(t.usd) : null; if (!w) return '';
+    return '<span class="w-cost"' + (t ? '' : ' data-none') + '><span class="vh">Cost: </span><span class="v">' + esc(w) + '</span>' + (v > 0 && all > 0 ? '<span class="tbar" aria-hidden="true"><i style="width:' + Math.min(100, v / all * 100).toFixed(1) + '%"></i></span>' : '') + '</span>';
+  };
+  // Everything a task has cost, over every round that recorded some of it.
+  const spentLine = (x, ref) => {
+    const got = ref.cost.get(x.id) || [], usd = got.map(g => fig(g.t.usd)).filter(v => v !== null), toks = got.map(g => fig(g.t.tokens)).filter(v => v !== null); if (!usd.length && !toks.length) return '';
+    const over = x.status === 'done' || x.status === 'dropped', about = got.some(g => g.t.about) ? 'About ' : '';
+    return '<p class="w-meta w-spent"><span>' + ic('dollar') + '<span><b>' + esc(about + (usd.length ? priceOf(sumOf(usd), sumOf(toks)) : fmtTok(sumOf(toks)) + ' tokens')) + '</b>' + (over ? '' : ' so far') + (got.length > 1 ? ' over ' + got.length + ' rounds' : ' in ' + esc(rName(got[0].R))) + '</span></span></p>';
+  };
+  const workRow = (x, ref, b, R) => {
     const who = x.who || {}, g = x.git || {}, ch = g.changes && typeof g.changes === 'object' ? g.changes : null;
     const upd = when(x.updated), tok = fig(x.tokens), min = fig(x.minutes), ctx = share(x.context), done = x.status === 'done', over = done || x.status === 'dropped';
     const nth = (ref.nth.get(x.title) || 0) + 1, title = x.title + twin(nth, ref.titles.get(x.title) || 0); if (!foldsUp(x)) ref.nth.set(x.title, nth);
@@ -3995,7 +4032,7 @@
       const wrong = (ran && good < ran ? chip(ic('x'), ran - good + ' of ' + plural(ran, 'check') + ' failed', 'bad', 'checks') : '') + (open > 0 ? chip(ic('scan'), plural(open, 'finding') + ' to fix', 'warn', 'findings') : '');
       const brief = [x.status === 'dropped' && x.reason ? plainOf(mdLine(x.reason)) : '', plainOf(placeOf(g)), !ran || good < ran ? '' : x.checksStale === true ? 'Checked at ' + (shortRev(ck.rev) || 'an earlier revision') + '; branch has moved on' : ran === 1 ? '1 check passed' : 'All ' + ran + ' checks passed', team.length ? plural(team.length, 'helper') : '', lead ? 'Helper of ' + lead.title : ''].filter(Boolean);
       return '<li class="w" id="w-' + hash(x.id) + '" data-id="' + esc(x.id) + '" data-status="' + x.status + '" data-folded><button type="button" class="w-fold" data-act="work-open" aria-expanded="false" aria-controls="w-' + hash(x.id) + '">' + glyph
-        + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title">' + heard + esc(x.title) + '</span>' + mark + '</span><span class="w-when">' + (end ? stamp(end, done ? 'Finished ' : 'Dropped ', dateAt(end)) : upd ? stamp(upd, STATUS[x.status] + ' · updated ', dateAt(upd)) : '') + notChecked + '</span>' + (wrong ? '<span class="w-fold-x">' + wrong + '</span>' : '')
+        + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title">' + heard + esc(x.title) + '</span>' + mark + '</span>' + (R ? costCell(ref.costIn(x.id, R), R) : '') + '<span class="' + (R ? 'w-sub' : 'w-when') + '">' + (end ? stamp(end, done ? 'Finished ' : 'Dropped ', dateAt(end)) : upd ? stamp(upd, STATUS[x.status] + ' · updated ', dateAt(upd)) : '') + (R && took(x) ? (fin ? ' · ' : '') + '<span>' + esc(took(x)) + '</span>' : '') + notChecked + '</span>' + (wrong ? '<span class="w-fold-x">' + wrong + '</span>' : '')
         + (brief.length ? '<span class="w-fold-m">' + brief.map(esc).join(' · ') + '</span>' : '') + '</span>' + ICON.chev + '</button></li>';
     }
     const meta = [lead ? '<span class="w-of">' + ic('layers') + esc('Helper of ' + lead.title) + '</span>' : '', KIND[who.kind] ? '<span>' + ic(KIND_ICON[who.kind]) + esc(KIND[who.kind]) + '</span>' : '', x.model ? '<span>' + ic('cpu') + esc(prettyModel(x.model)) + '</span>' : '', gitPart(g), placeOf(g), closedPr(g)].filter(Boolean);
@@ -4085,7 +4122,7 @@
     return '<li class="w" id="w-' + h + '" data-id="' + esc(x.id) + '" data-status="' + esc(x.status) + '">'
       + '<div class="w-top">' + glyph + '<p class="w-title" id="wt-' + h + '">' + heard + esc(x.title) + mark + '</p>' + (upd ? '<span class="w-age">' + stamp(upd, '', whenShort, 'w:' + x.id, 'Updated ') + '</span>' : '') + '</div>'
       + (reopen ? foldUp('work-close', 'w-' + h, 'wt-' + h, true) : '')
-      + (meta.length ? '<p class="w-meta">' + meta.join('') + '</p>' : '')
+      + (meta.length ? '<p class="w-meta">' + meta.join('') + '</p>' : '') + spentLine(x, ref)
       + nowLine(x) + progBar(x, title)
       + (chipRow.length ? '<div class="w-chips">' + chipRow.join('') + '</div>' : '')
       + (team.length ? rollUp(team) : '')
@@ -4323,9 +4360,31 @@
       + (n < list.length ? details('cost:decided-' + hash(R.id), ul(list.slice(n)), { label: plural(list.length - n, 'more decision'), icon: 'inbox' }) : '')
       + (more ? '<p class="gaps">' + (list.length ? plural(more, 'more decision') : plural(more, 'decision')) + (more === 1 ? ' isn’t' : ' aren’t') + ' listed here.</p>' : '') + '</section>';
   };
+  // What a round did: its tasks, each with what it cost, dearest first; a finished one opens in place, one still going is a
+  // short row that goes to it above, so nothing is told twice and the prices still add up to the round's. What can't be
+  // tied to one task is a row of its own, first when it is most of the round.
+  const TASKS_SHOWN = 8;
+  const didHtml = (R, ref, b) => {
+    const T = tasksOf(R), all = fig(R.listUsd), list = ref.inRound(R), price = x => { const t = ref.costIn(x.id, R), v = t && fig(t.usd); return v === null || v === undefined ? -1 : v; };
+    if (!list.length && !T) return '';
+    list.sort((p, q) => price(q) - price(p) || ref.byTime(p, q));
+    const going = x => '<li class="rt"><a href="#work" data-act="to-work" data-id="' + esc(x.id) + '">' + gl(STATUS[x.status] ? x.status : 'open') + '<span class="w-fold-l"><span class="w-title">' + esc(x.title) + '</span>' + (ref.lead.has(x.id) && !ref.costIn(x.id, R) ? '' : costCell(ref.costIn(x.id, R), R)) + '<span class="w-sub">' + esc((STATUS[x.status] || 'Open') + (ref.home(x) ? ', told in ' + ref.home(x) : '') + (ref.lead.has(x.id) && T && !ref.costIn(x.id, R) ? '. Its cost counts with ' + ref.lead.get(x.id).title : '')) + '</span></span>' + ICON.chev + '</a></li>';
+    const flat = (icon, name, sub, t) => '<li class="rt" data-flat><div>' + ic(icon) + '<span class="w-fold-l"><span class="w-title">' + esc(name) + '</span>' + costCell(t, R) + '<span class="w-sub">' + esc(sub) + '</span></span></div></li>';
+    const rows = list.map(x => (R.id && ref.homeId(x) === R.id ? workRow(x, ref, b, R) : going(x)));
+    if (T && T.older && num(T.older.n)) rows.push(flat('layers', plural(T.older.n, 'more task'), 'Not listed on this page any more', T.older));
+    const sh = T && T.shared && typeof T.shared === 'object' ? T.shared : null, v = sh ? fig(sh.usd) : null, some = v !== null ? v > 0 : sh && fig(sh.tokens) > 0;
+    const shared = some ? flat('repeat', 'Shared by the whole round', 'Planning, talking with you, and time with several tasks open or none', sh) : '', first = shared && v !== null && all > 0 && v > all / 2;
+    const n = rows.length > TASKS_SHOWN + 1 ? TASKS_SHOWN : rows.length, id = 'h-did-' + hash(R.id), ol = xs => '<ol class="rows did-l">' + xs.join('') + '</ol>';
+    const about = T && T.list.some(t => t && t.about);
+    return '<section class="did" aria-labelledby="' + id + '"><h3 id="' + id + '">' + well('layers') + 'What it did</h3>'
+      + (T ? '' : '<p class="sub-l">What each task cost wasn’t recorded' + (all !== null ? ', only the whole round’s ' + esc(money(all)) : '') + '.</p>')
+      + ol([first ? shared : '', ...rows.slice(0, n), !first && n === rows.length ? shared : ''])
+      + (n < rows.length ? details('cost:tasks-' + hash(R.id), ol(rows.slice(n)), { label: plural(rows.length - n, 'more task'), icon: 'layers' }) + (first ? '' : ol([shared])) : '')
+      + (T ? '<p class="gaps">' + esc('Each bar is a share of the round’s list price.' + (about ? ' About: told from when the task was worked on.' : '')) + '</p>' : '') + '</section>';
+  };
   // One round's own section, open: what it took beside the rounds before it, where it went, who did it, then its limits
   // and waiting. It speaks for itself alone: a figure another round lacks is said in that round's section.
-  const roundBody = (rounds, M, now) => {
+  const roundBody = (rounds, M, now, ref, b) => {
     const R = rounds[0], era = sinceBreak(rounds).length, rows = [], tiles = {}, where = whereHtml(R), who = whoHtml(R);
     for (const m of M) {
       const vals = rounds.map(m.f), tile = TILES.includes(m.key), v = vals[0], why = m.why ? m.why(R) : '';
@@ -4343,11 +4402,11 @@
     }
     const am = R.autoMode && typeof R.autoMode === 'object' ? AUTO[R.autoMode.server] : null, read = am && when(R.autoMode.at);
     if (am) rows.push(statRow('auto', 'shield', 'Auto mode server', esc(am[2]) + (read ? ' · ' + stamp(read, 'Read ', sentWhen(read)) : ''), am[0], am[1]));
-    return '<p class="say">' + esc(whatMoved(rounds, M)) + '</p>' + vsBefore(R, rounds[1], M) + '<ul class="tiles">' + TILES.map(k => tiles[k]).join('') + '</ul>' + decidedHtml(R) + where + who
+    return '<p class="say">' + esc(whatMoved(rounds, M)) + '</p>' + vsBefore(R, rounds[1], M) + '<ul class="tiles">' + TILES.map(k => tiles[k]).join('') + '</ul>' + didHtml(R, ref, b) + decidedHtml(R) + where + who
       + (rows.length ? '<section class="also" aria-labelledby="h-also-' + hash(R.id) + '"><h3 id="h-also-' + hash(R.id) + '">' + well('clock') + 'Limits and waiting</h3><ul class="stats">' + rows.join('') + '</ul></section>' : '');
   };
   const wordOf = (m, r) => (m.why && m.why(r) ? 'No figure' : r.current && !m.done(r) ? 'Not yet' : 'Not recorded');
-  // The rounds, in Work's second view: a section each, newest first and open, its time, tokens and price in its heading, so the
+  // The rounds, under the unfinished tasks: a section each, newest first and open, its time, tokens and price in its heading, so the
   // rounds read as one table while closed. Time and cost live in the round they belong to (the owner, round 12).
   const ROUNDS_SHOWN = 6;
   // All of them in one sentence, before the list: what they come to, and of how many, so a total never hides a gap.
@@ -4356,7 +4415,7 @@
     if (!has.length) return plural(kept.length, 'round') + ', no price recorded.';
     return '<b>' + (short ? 'At least ' : '') + esc(m.fmt(sumOf(has))) + '</b> at list price for ' + (has.length === kept.length ? (total > kept.length ? 'the newest ' : 'all ') + kept.length + ' rounds.' : has.length + ' of ' + (total > kept.length ? 'the newest ' : '') + kept.length + ' rounds; the others have no price recorded.');
   };
-  const costHtml = rec => {
+  const costHtml = (rec, ref) => {
     const kept = (rec.rounds || []).filter(r => r && typeof r === 'object');
     if (!kept.length) return '';
     const all = kept.slice().reverse(), M = roundMeasures(rec.budgets || {}), now = Date.now(), by = k => M.find(m => m.key === k), total = totalOf('rounds', kept.length);
@@ -4370,16 +4429,16 @@
     };
     const MARK = { prep: 'clock', tokens: 'coins' };
     const row = (r, i) => {
-      const id = 'round:' + String(r.id || i), open = detailsState.has(id) ? detailsState.get(id) : i === 0, t = when(r.started), n = fig(r.agentCount);
-      const sub = [t ? stamp(t, '', day(t)) : '', n ? plural(n, 'agent') : '', num(r.partial) > 0 ? SHORT : ''].filter(Boolean).join(' · ');
+      const id = 'round:' + String(r.id || i), open = detailsState.has(id) ? detailsState.get(id) : i === 0 || ref.inRound(r).some(x => ref.homeId(x) === r.id && !foldsUp(x) && !openWork.has(x.id)), t = when(r.started), n = fig(r.agentCount);
+      const did = ref.inRound(r).length, sub = [t ? stamp(t, '', day(t)) : '', did ? plural(did, 'task') : '', n ? plural(n, 'agent') : '', num(r.partial) > 0 ? SHORT : ''].filter(Boolean).join(' · ');
       const cell = ([k, u]) => { const m = by(k), v = m.f(r); return '<span class="rd-c" data-c="' + k + '">' + (v !== null && MARK[k] ? ic(MARK[k]) : '') + '<span class="v"' + (v === null ? ' data-none' : '') + '>' + esc(v !== null ? m.fmt(v) : wordOf(m, r)) + '</span><span class="u"> ' + (v === null && k === 'tokens' ? '' : esc(u)) + '</span>' + (k === 'list' ? mini(r) : '') + '</span>'; };
       // Neither recorded: said once, across both.
       const bare = !r.current && by('tokens').f(r) === null && by('list').f(r) === null && wordOf(by('tokens'), r) === wordOf(by('list'), r);
       return '<li class="rd" data-r="' + esc(r.id || '') + '"><details class="rdo" data-id="' + esc(id) + '" data-was="' + (open ? 'open' : 'closed') + '"' + (open ? ' open' : '') + '><summary><span class="rd-t" data-c="name"><b class="rd-n">' + esc(rName(r)) + '</b> <small>' + sub + '</small></span>'
-        + (bare ? cell(COLS[0]) + '<span class="rd-c" data-c="both"><span class="v" data-none>Tokens and price not recorded</span></span>' : COLS.map(cell).join('')) + ICON.chev + '</summary><div class="rd-b">' + roundBody(all.slice(i, i + 6), M, now) + '</div></details></li>';
+        + (bare ? cell(COLS[0]) + '<span class="rd-c" data-c="both"><span class="v" data-none>Tokens and price not recorded</span></span>' : COLS.map(cell).join('')) + ICON.chev + '</summary><div class="rd-b">' + roundBody(all.slice(i, i + 6), M, now, ref, rec.budgets || {}) + '</div></details></li>';
     };
     const list = all.map(row), shown = list.length > ROUNDS_SHOWN + 1 ? ROUNDS_SHOWN : list.length;
-    return '<section class="sec cost" data-k="cost" aria-labelledby="h-cost"><h2 id="h-cost" class="vh">Rounds</h2>' + (kept.length > 1 ? '<p class="say tot">' + totalLine(kept, by('list'), total) + '</p>' : '')
+    return '<section class="sec cost" data-k="cost" aria-labelledby="h-cost"><h2 id="h-cost">' + ic('layers') + '<span>Rounds</span></h2>' + (kept.length > 1 ? '<p class="say tot">' + totalLine(kept, by('list'), total) + '</p>' : '')
       + '<ol class="rds">' + list.slice(0, shown).join('') + '</ol>'
       + (shown < list.length ? details('cost:rounds', '<ol class="rds">' + list.slice(shown).join('') + '</ol>', { label: plural(list.length - shown, 'earlier round'), icon: 'list-checks' }) : '')
       + (total > kept.length ? '<p class="note-line">Showing ' + kept.length + ' of ' + total + ' rounds.</p>' : '')
@@ -4402,7 +4461,7 @@
   // a finished one Work leaves out while older work is folded away, and a helper's folded parent.
   const toTab = v => { if (location.hash !== '#' + v) { try { window.history.pushState(null, '', '#' + v); } catch (e) { location.hash = v; } } route(); };
   const toWork = id => {
-    toTab('work'); showPane('tasks');
+    toTab('work');
     const at = () => $('#view-work .w[data-id="' + CSS.escape(id) + '"]');
     // A helper is drawn inside its parent, so a parent folded away opens too: the piece and every piece above it.
     if (!at() || at().hasAttribute('data-folded')) {
@@ -4411,6 +4470,8 @@
       openWork.add(id); renderWork();
     }
     const row = at(), t = row && $('.w-title', row); if (!t) return;
+    // Finished work sits in its round: a round, or a fold in it, that is closed opens first.
+    for (let d = row.parentElement.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
     t.tabIndex = -1; row.scrollIntoView({ block: 'start', behavior: reduce.matches ? 'auto' : 'smooth' }); t.focus({ preventScroll: true });
   };
   // Before and after scrolling sideways on a narrow screen: the one the keyboard reaches comes whole into view, its ring
@@ -4425,34 +4486,14 @@
       if (to !== at) s.scrollTo({ left: Math.max(0, to), behavior: reduce.matches ? 'auto' : 'smooth' });
     });
   });
-  // Work's two views behind one control (the owner, round 13): the tasks, and the rounds with their time and cost. Tasks
-  // first on every visit; the choice holds while the page is open, and #rounds opens on the rounds. With no round
-  // recorded there is nothing to choose, so no control.
-  let pane = 'tasks';
-  const PANES = [['tasks', 'Tasks'], ['rounds', 'Rounds and cost']];
-  const panes = (tasks, rounds) => {
-    if (!rounds) return tasks;
-    const body = { tasks, rounds };
-    return '<div class="seg" role="tablist" aria-label="Work">' + PANES.map(([k, n]) => '<button type="button" role="tab" id="seg-' + k + '" data-act="pane" data-pane="' + k + '" aria-controls="pane-' + k + '" aria-selected="' + (pane === k) + '" tabindex="' + (pane === k ? 0 : -1) + '">' + n + '</button>').join('') + '</div>'
-      + PANES.map(([k]) => '<div class="pane" id="pane-' + k + '" role="tabpanel" aria-labelledby="seg-' + k + '"' + (pane === k ? '' : ' hidden') + '>' + body[k] + '</div>').join('');
-  };
-  // A round's figures play in once: when the reviewer opens it, or first shows the rounds. Never when Work redraws.
+  // A round's figures play in once: when the reviewer opens it, or first scrolls to one. Never when Work redraws.
   const playIn = d => { if (!d || reduce.matches) return; d.classList.add('enter'); setTimeout(() => d.classList.remove('enter'), 800); };
-  let roundsSeen = false;
-  const firstRounds = () => { if (roundsSeen || pane !== 'rounds' || document.body.dataset.view !== 'work') return; const d = $('.rdo[open]', views.work); if (d) { roundsSeen = true; playIn(d); } };
-  const showPane = k => {
-    if (!PANES.some(([x]) => x === k)) return;
-    const was = pane; pane = k;
-    $$('.seg [role=tab]', views.work).forEach(b => { const on = b.dataset.pane === k; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; });
-    PANES.forEach(([x]) => { const el = $('#pane-' + x, views.work); if (!el) return; el.hidden = x !== k; el.classList.toggle('fade', x === k && was !== k && !reduce.matches); });
-    firstRounds();
+  let roundsSeen = null;
+  const firstRounds = () => {
+    const d = $('.rdo[open]', views.work); if (roundsSeen === true || !d) return;
+    if (!('IntersectionObserver' in window)) { roundsSeen = true; return; }
+    roundsSeen?.disconnect(); roundsSeen = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { roundsSeen.disconnect(); roundsSeen = true; playIn($('.rdo[open]', views.work)); } }); roundsSeen.observe(d);
   };
-  views.work.addEventListener('keydown', ev => {
-    const b = ev.target.closest('.seg [role=tab]'); if (!b || ev.altKey || ev.ctrlKey || ev.metaKey) return;
-    const i = PANES.findIndex(([k]) => k === b.dataset.pane), n = PANES.length, j = { ArrowRight: (i + 1) % n, ArrowLeft: (i + n - 1) % n, Home: 0, End: n - 1 }[ev.key];
-    if (j === undefined) return;
-    ev.preventDefault(); showPane(PANES[j][0]); $('#seg-' + PANES[j][0], views.work)?.focus();
-  });
   const renderWork = () => {
     const rec = progressRec, b = rec.budgets || {}, items = workItems();
     const byTime = (p, q) => (when(q.ended) || when(q.updated) || 0) - (when(p.ended) || when(p.updated) || 0);   // finished work by when it finished
@@ -4471,43 +4512,52 @@
     items.forEach(x => { const q = helperOf(x); if (!q) return; if (!helperOf(q)) ref.team.set(q.id, [...(ref.team.get(q.id) || []), x]); if (!parentOf(x)) ref.lead.set(x.id, q); });
     const tops = items.filter(x => !parentOf(x));
     // Done: one row each (the first few shown), the latest first; opened, a piece shows in full.
-    const done = tops.filter(x => x.status === 'done').sort(byTime);
+    // What each task cost, by round, and the round a finished one is told in: the one it names, else the last that recorded
+    // some of its cost. Work is one list (the owner, 23 Dec): what isn't finished, then each round with what it did.
+    const rounds = (rec.rounds || []).filter(r => r && typeof r === 'object'), over = x => !going(x);
+    ref.cost = new Map(); rounds.forEach(R => (tasksOf(R) ? tasksOf(R).list : []).forEach(t => { if (t && typeof t === 'object') ref.cost.set(t.id, [...(ref.cost.get(t.id) || []), { R, t }]); }));
+    ref.costIn = (id, R) => (ref.cost.get(id) || []).find(g => g.R === R)?.t || null;
+    ref.homeId = x => { if (!over(x)) return null; const named = rounds.find(r => r.id && r.id === x.round), last = (ref.cost.get(x.id) || []).slice(-1)[0]; return named ? named.id : last ? last.R.id : null; };
+    ref.home = x => { const r = rounds.find(q => q.id && q.id === ref.homeId(x)); return r ? rName(r) : ''; };
+    ref.inRound = R => tops.filter(x => ref.homeId(x) === R.id && R.id || (!over(x) && x.round && x.round === R.id) || ref.costIn(x.id, R));
+    const apart = x => !ref.homeId(parentOf(x) || x);
+    const done = tops.filter(x => x.status === 'done' && apart(x)).sort(byTime);
     const away = new Set(); let folded = 0;
     for (const x of done) if (foldsUp(x) && ++folded > FOLDED_SHOWN && !doneOpen) [x, ...(ref.kids.get(x.id) || [])].forEach(y => away.add(y.id));
     // Each title counted over the rows drawn open (a folded row has no Details, and its helpers aren't drawn), so rows
     // that share one are told apart in the order they're drawn.
     const hidden = x => away.has(x.id) || foldsUp(x) || (!!parentOf(x) && hidden(parentOf(x)));
     items.forEach(x => { if (!hidden(x)) ref.titles.set(x.title, (ref.titles.get(x.title) || 0) + 1); });
-    let html = '';
-    // Every group counts every piece in its state, helpers too wherever they sit, as the header and the tab do: finished
-    // and dropped work the same way as work still going.
-    const inState = k => items.filter(x => x.status === k).length;
+    let html = '', tail = '';
+    // Every group counts every piece in its state, helpers too wherever they sit, as the header and the tab do; finished
+    // and dropped work counts here what no round tells.
+    const inState = k => items.filter(x => x.status === k && (going(x) || apart(x))).length, noRound = rounds.length ? ', in no round' : '';
     for (const k of GROUPS) {
       const list = tops.filter(x => x.status === k).sort(byTime), n = inState(k);
       if (list.length) html += '<section class="group" data-group="' + k + '"><h2>' + gl(k) + '<span class="st-lbl" data-tone="' + GROUP_TONE[k] + '">' + esc(STATUS[k]) + '</span> <span class="n">' + n + '</span></h2><ol class="rows">' + list.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
     }
     const rows = done.map(x => (away.has(x.id) ? '' : workRow(x, ref, b))).join('');
-    if (done.length) html += '<section class="group" data-group="done"><h2>' + gl('done') + '<span class="st-lbl" data-tone="good">Done</span> <span class="n">' + inState('done') + '</span></h2>'
+    if (done.length) tail += '<section class="group" data-group="done"><h2>' + gl('done') + '<span class="st-lbl" data-tone="good">Done' + noRound + '</span> <span class="n">' + inState('done') + '</span></h2>'
       + '<ol class="rows">' + rows + '</ol>'
       + (folded > FOLDED_SHOWN ? '<button type="button" class="btn ghost small toggle" data-act="done-toggle" aria-expanded="' + doneOpen + '">' + ic('down', doneOpen ? 'flip' : '') + (doneOpen ? 'Show fewer' : 'Show ' + (folded - FOLDED_SHOWN) + ' more') + '</button>' : '') + '</section>';
     // Dropped: stopped for good, kept with the reason, so what was tried isn't tried again.
-    const dropped = tops.filter(x => x.status === 'dropped').sort(byTime);
-    if (dropped.length) html += '<section class="group" data-group="dropped"><h2>' + gl('dropped') + '<span class="st-lbl" data-tone="neutral">Dropped</span> <span class="n">' + inState('dropped') + '</span></h2><ol class="rows">' + dropped.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
+    const dropped = tops.filter(x => x.status === 'dropped' && apart(x)).sort(byTime);
+    if (dropped.length) tail += '<section class="group" data-group="dropped"><h2>' + gl('dropped') + '<span class="st-lbl" data-tone="neutral">Dropped' + noRound + '</span> <span class="n">' + inState('dropped') + '</span></h2><ol class="rows">' + dropped.map(x => workRow(x, ref, b)).join('') + '</ol></section>';
     if (!items.length) html += '<div class="empty"><h2>No tasks recorded yet</h2><p>When ' + esc(AGENT) + ' starts a piece of work, it shows here with where it stands.</p></div>';
     // The live record has room for so many pieces: what it leaves out is said, never silently cut.
     const all = totalOf('work', items.length);
-    if (all > items.length) html += '<p class="note-line">Showing ' + items.length + ' of ' + all + ' pieces of work: what isn’t finished, then the latest finished.</p>';
+    if (all > items.length) tail += '<p class="note-line">Showing ' + items.length + ' of ' + all + ' pieces of work: what isn’t finished, then the latest finished.</p>';
     // A round open on the screen is being read: it stays open when a newer one arrives and opens too.
     $$('.rdo[open]', views.work).forEach(d => { const q = d.getBoundingClientRect(); if (q.height && q.bottom > 0 && q.top < innerHeight) detailsState.set(d.dataset.id, true); });
-    html = panes(html, costHtml(rec));
+    html = [html, costHtml(rec, ref), tail].map(h => (h ? '<div class="pane">' + h + '</div>' : '')).join('');
     // Drawn again in place: what had the keyboard's focus keeps it, found by its row and its place among the row's controls
     // (a time by its place, a part that opens by its name); outside a row, by its place in its own view, so a change in the other view doesn't move it.
-    const ctl = 'button, a, summary, [tabindex]', a = document.activeElement, had = a && a !== views.work && views.work.contains(a), row = had ? a.closest('.w, .rd[data-r]:not([data-r=""])') || a.closest('.pane') : null;
-    const at = had ? $$(ctl, row || views.work).indexOf(a) : -1, id = !row ? null : row.matches('.pane') ? '#' + row.id : row.matches('.rd') ? '.rd[data-r="' + CSS.escape(row.dataset.r) + '"]' : '.w[data-id="' + CSS.escape(row.dataset.id) + '"]', act = had ? a.dataset.act || '' : '', tm = had ? a.dataset.tm || '' : '', fold = had && a.matches('details[data-id] > summary') ? a.parentElement.dataset.id : '';
+    const ctl = 'button, a, summary, [tabindex]', a = document.activeElement, had = a && a !== views.work && views.work.contains(a), row = had ? a.closest('.w, .rd[data-r]:not([data-r=""])') || a.closest('.group, .cost') : null;
+    const at = had ? $$(ctl, row || views.work).indexOf(a) : -1, id = !row ? null : row.matches('.group') ? '.group[data-group="' + row.dataset.group + '"]' : row.matches('.cost') ? '.cost' : row.matches('.rd') ? '.rd[data-r="' + CSS.escape(row.dataset.r) + '"]' : '.w[data-id="' + CSS.escape(row.dataset.id) + '"]', act = had ? a.dataset.act || '' : '', tm = had ? a.dataset.tm || '' : '', fold = had && a.matches('details[data-id] > summary') ? a.parentElement.dataset.id : '';
     unwatchSeen(views.work); views.work.innerHTML = html; watchSeen(views.work); schedule();
     if (!had) return;
     const now = id === null ? views.work : $(id, views.work), xs = now ? $$(ctl, now) : [];
-    const same = (tm && xs.find(x => x.dataset.tm === tm)) || (fold && xs.find(x => x.matches('details > summary') && x.parentElement.dataset.id === fold)) || act && (xs[at]?.dataset.act === act ? xs[at] : xs.find(x => x.dataset.act === act)) || (act ? null : xs[at]) || xs[0];
+    const same = (tm && xs.find(x => x.dataset.tm === tm)) || (act === 'to-work' && a.dataset.id && xs.find(x => x.dataset.act === act && x.dataset.id === a.dataset.id)) || (fold && xs.find(x => x.matches('details > summary') && x.parentElement.dataset.id === fold)) || act && (xs[at]?.dataset.act === act ? xs[at] : xs.find(x => x.dataset.act === act)) || (act ? null : xs[at]) || xs[0];
     if (same) same.focus({ preventScroll: true });
   };
 
