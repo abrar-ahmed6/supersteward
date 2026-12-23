@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 (24 Dec 2026)
 
 - **A choice can say what it leads to**, in one line under its name (`means` on an option or a choice). It is part of what you answer, so a change to it opens the card again.
 - **Work that needs you says for how long**: "Waiting on you for 3h 12m", counted from when it began to wait.
