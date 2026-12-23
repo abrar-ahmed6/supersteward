@@ -8211,6 +8211,7 @@ async function check() {
   await dbFlow('x-arrows', FRESH_SEED, async ({ open, at }) => {
     if (!imgPair) return skipped.add('a picture with arrows over it');
     const P = await open(); await openCard(P, imgPair[0]); await P.click(`${tileSel(...imgPair)} [data-act="open"]`); await P.waitForTimeout(400);
+    await P.setViewportSize({ width: 1280, height: 900 }); await P.waitForTimeout(300);      // over the picture on a wide screen only
     const c = await P.evaluate(() => [...document.querySelectorAll('#viewer .lb-nav')].filter(b => b.checkVisibility()).map(b => {
       const cs = getComputedStyle(b), n = v => v.match(/[\d.]+/g).map(Number), bg = n(cs.backgroundColor), ink = n(cs.color), a = bg[3] ?? 1;
       const lum = q => q.slice(0, 3).map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((t, v, i) => t + v * [.2126, .7152, .0722][i], 0);
@@ -9660,17 +9661,17 @@ async function check() {
     const step = async (what, act) => { await P.evaluate(() => window.__readMoved()); if ((await act()) === false) return skipped.add('a control for “' + what + '” under Reduce Motion'); await P.waitForTimeout(300); const m = await P.evaluate(() => window.__readMoved()); if (m.length) moved.push(what + ': ' + m.join(', ')); };
     const shown = async s => { const l = P.locator(s + ':visible').first(); if (!(await l.count())) return null; await l.scrollIntoViewIfNeeded(); await P.waitForTimeout(150); return l; };
     const click = s => async () => { const l = await shown(s); if (!l) return false; await l.click(); };
-    // On from the start, then turned off: the film in view plays, without a reload.
+    // On from the start, then turned off: still no film starts by itself.
     await load('reduce');
     const a0 = await playing();
     expect(!a0.length, at('with Reduce Motion on from the start, no film plays (' + J(a0) + ')'));
     await motion('no-preference');
-    const a1 = await settle(['grid']);
-    expect(J(a1) === '["grid"]', at('Reduce Motion turned off while the page is open: the film in view plays at once, without a reload (' + J(a1) + ')'));
-    // Off from the start, then turned on: the film stops at once, and pointing at another starts nothing.
+    await P.waitForTimeout(400); const a1 = await playing();
+    expect(!a1.length, at('Reduce Motion turned off while the page is open: still no film starts by itself (' + J(a1) + ')'));
+    // Off from the start, then turned on: a film played by hand stops at once, and pointing at another starts nothing.
     await load('no-preference');
-    const b0 = await settle(['grid']);
-    expect(J(b0) === '["grid"]', at('with motion allowed, the film in view plays, one at a time (' + J(b0) + ')'));
+    const q0 = await playing(); await P.click(`${tileSel(vidCard, vos[0])} .dur-b`); const b0 = await settle(['grid']);
+    expect(!q0.length && J(b0) === '["grid"]', at('with motion allowed, no film starts by itself and Play plays that one (' + J([q0, b0]) + ')'));
     await motion('reduce');
     const b1 = await settle([]);
     expect(!b1.length, at('Reduce Motion turned on while a film plays: it stops at once (' + J(b1) + ')'));
@@ -11278,10 +11279,13 @@ async function check() {
       await P.locator(tileSel(cf, of) + ' .media').tap(); await P.waitForTimeout(1200);       // a tap, as on a phone (a mouse also picks the film)
       const f2 = await tileState(P, tileSel(cf, of) + ' .media'), fo = await P.evaluate(() => !document.querySelector('#viewer').hidden);
       expect(f2 && f2.loaded && !f2.failed && !f2.fail && /^Open .* full screen/.test(f2.name) && !fo, at('Try again loads the film in place (' + JSON.stringify({ f2, fo }) + ')'));
-      // and it plays there again, as a film on screen does (one at a time).
+      // and it waits there for Play, as any film does.
       const pl = await P.evaluate(() => { const vis = v => { const r = v.getBoundingClientRect(); return r.height > 0 && (Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)) / r.height >= 0.6; };
         const on = [...document.querySelectorAll('#view-review video')].filter(vis); return { reduce: matchMedia('(prefers-reduced-motion: reduce)').matches, on: on.length, playing: on.filter(v => !v.paused).map(v => (v.getAttribute('src') || '').split('/').pop()) }; });
-      expect(!pl.reduce && pl.on > 0 && pl.playing.length === 1 && pl.playing[0] === String(of.src).split('/').pop(), at('the film tried again is the one that plays while it is on screen (' + JSON.stringify({ ...pl, want: String(of.src).split('/').pop() }) + ')'));
+      expect(!pl.reduce && pl.on > 0 && !pl.playing.length, at('the film tried again stands still: none starts by itself (' + JSON.stringify(pl) + ')'));
+      await P.click(tileSel(cf, of) + ' .dur-b'); await P.waitForTimeout(300);
+      const by = await P.evaluate(() => [...document.querySelectorAll('#view-review video')].filter(v => !v.paused || v.ended).map(v => (v.getAttribute('src') || '').split('/').pop()));
+      expect(by.join() === String(of.src).split('/').pop(), at('and Play on it plays it (' + JSON.stringify(by) + ')'));
       // Loaded again, the still opens full screen; the next one there can't load, and is tried again there.
       await P.click(tileSel(cs, os) + ' .media'); await P.waitForTimeout(600);
       const v0 = await P.evaluate(() => !document.querySelector('#viewer').hidden);
