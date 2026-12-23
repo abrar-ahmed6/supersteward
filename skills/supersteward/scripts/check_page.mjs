@@ -4816,7 +4816,7 @@ async function check() {
     await p.locator(sel(rc) + ' .heard a').click(); await p.waitForTimeout(900);
     expect(await p.evaluate(s => { const r = document.querySelector(s).getBoundingClientRect(); return r.top < innerHeight * .6 && r.bottom > 0 && document.querySelector(s).contains(document.activeElement); }, sel(target)), at('the link goes to that card'));
     await pickIn(p, target, target.options[0]); await p.waitForTimeout(900); const b = await look(), B = b.rows[2];
-    expect(B.h === 'answer' && B.word === 'Answered' && B.mark === '#i-note' && B.tone === 'merged' && !B.link && b.chips === '1 done / 1 later / 1 answered', at('answered, the line’s mark and count say so (' + JSON.stringify(b) + ')'));
+    expect(B.h === 'answer' && B.word === 'Answered' && B.mark === '#i-note' && B.tone === 'neutral' && !B.link && b.chips === '1 done / 1 later / 1 answered', at('answered, the line’s mark and count say so (' + JSON.stringify(b) + ')'));
     await openCard(p, target); await pickIn(p, target, target.options[0]); await p.waitForTimeout(900);
     const c = await look(); expect(c.rows[2].h === 'ask' && c.rows[2].link === 'Answer it' && c.chips === a.chips, at('taken back, it asks again (' + JSON.stringify(c) + ')'));
   });
@@ -4843,7 +4843,7 @@ async function check() {
     await p.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => {} } }));
     const copy = p.locator('#view-review [data-act="copy-handoff"]'), name = () => copy.evaluate(b => b.getAttribute('aria-label') || [...b.querySelectorAll('.cp-w > span:not([aria-hidden])')].map(x => x.textContent).join(''));
     const n0 = await name(); await copy.click(); await rest(200); const n1 = await name(); await rest(2000); const n2 = await name();
-    expect(n0 === 'Copy hand-off' && n1 === 'Copied' && n2 === n0, at('a Copy button is named Copied while it shows Copied (' + JSON.stringify([n0, n1, n2]) + ')'));
+    expect(n0 === 'Copy as text' && n1 === 'Copied' && n2 === n0, at('a Copy button is named Copied while it shows Copied (' + JSON.stringify([n0, n1, n2]) + ')'));
   });
   // Details on a phone: each label above its value, and a path breaks only after a slash.
   await flow('y19c-details', 'all', FRESH_SEED, async (p, at, serve) => {
@@ -11694,7 +11694,8 @@ async function check() {
       const ctl = c.choices.length ? `${sel(c)} [data-act="choose"][data-choice="${last.id}"]` : `${tileSel(c, last)} [data-act="pick"]`;
       await P.evaluate(s => { const b = document.querySelector(s); scrollBy({ top: b.getBoundingClientRect().top - innerHeight * .55, behavior: 'instant' }); }, ctl); await P.waitForTimeout(300);
       const top0 = await P.evaluate(s => document.querySelector(s).getBoundingClientRect().top, sel(c));
-      await P.evaluate(s => { const t = document.querySelector(s + ' h2.title') || document.querySelector(s); window.__ys = []; const t0 = performance.now(), f = () => { window.__ys.push([Math.round(t.getBoundingClientRect().top * 10) / 10, document.querySelector('.dec[data-glide]') ? 1 : 0]); if (performance.now() - t0 < 1500) requestAnimationFrame(f); }; requestAnimationFrame(f); }, sel(nx));
+      await P.evaluate(s => { const t = document.querySelector(s + ' h2.title') || document.querySelector(s); window.__ys = []; const t0 = performance.now(), ch = new MessageChannel(), f = () => { ch.port2.postMessage(0); if (performance.now() - t0 < 1500) requestAnimationFrame(f); };      // read once the frame is drawn: the page scrolls in it too
+        ch.port1.onmessage = () => window.__ys.push([Math.round(t.getBoundingClientRect().top * 10) / 10, document.querySelector('.dec[data-glide]') ? 1 : 0]); requestAnimationFrame(f); }, sel(nx));
       await P.click(ctl); await P.waitForTimeout(1600);
       const g = await P.evaluate(([a, b]) => { const r = s => document.querySelector(s).getBoundingClientRect(), nav = Math.max(0, r('.nav').bottom), t = document.querySelector(b + ' h2.title').getBoundingClientRect(), bar = document.querySelector('#sendbar'), ys = window.__ys; let back = 0; const from = ys.findIndex(y => y[1]); for (let i = Math.max(1, from); from >= 0 && i < ys.length; i++) back = Math.max(back, ys[i][0] - ys[i - 1][0]);
         return { folded: document.querySelector(a).hasAttribute('data-folded'), row: Math.round(r(a).top - nav), title: Math.round(t.top - nav), end: Math.round((bar.hidden ? innerHeight : bar.getBoundingClientRect().top) - t.bottom), back: Math.round(back * 10) / 10, ys: ys.map(y => y.join(':')).filter((y, i, a) => y !== a[i - 1]).join(' ') }; }, [sel(c), sel(nx)]);
@@ -11816,6 +11817,27 @@ async function check() {
       expect(g.edge && g.solid && g.blur === 'none' && Math.abs(g.left) <= 1 && Math.abs(g.end) <= 1, at(tag + ': the bar is solid, across the bottom edge, in line with the page (' + JSON.stringify(g) + ')'));
       await P.evaluate(() => scrollTo(0, 900)); await P.waitForTimeout(300); await P.screenshot({ path: join(out, 'y19a-bar-' + tag + '.png') });
     }
+  });
+  // On a phone whole sentences are read at 15 px, labels stay small, and the page ends just under its last button.
+  await dbFlow('y19a-phone', FRESH_SEED, async ({ open, at }) => {
+    const P = await open(), c = cards.find(x => x.mode === 'one' && pickable(x) && !x.approval);
+    const small = () => P.evaluate(() => {
+      document.querySelectorAll('.view:not([hidden]) details').forEach(d => { d.open = true; });
+      // A sentence: six words or more that end one, or a line of the card's own words. Not Details, a round's rows, or a chart.
+      const seen = {}; for (const e of document.querySelectorAll('.view:not([hidden]) :is(p, div, small, span, li)')) {
+        const t = [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim(), all = e.textContent.replace(/\s+/g, ' ').trim();
+        if (!t || !e.getClientRects().length || e.closest('.vh, .facts, .steps, .raw, .rows .w-fold-x, .stats .stat-l, table, summary, .to-work, .w-meta, .w-now, .w-asks')) continue;
+        if (all.split(' ').length >= 6 && /[.!?]$/.test(all) && parseFloat(getComputedStyle(e).fontSize) < 15) seen[(e.className || e.parentElement.className) + ': ' + all.slice(0, 50)] = parseFloat(getComputedStyle(e).fontSize); }
+      return seen; });
+    for (const tab of ['review', 'work']) { await P.evaluate(t => { location.hash = '#' + t; }, tab); await P.waitForTimeout(500); const s = await small();
+      expect(!Object.keys(s).length, at(tab + ': every whole sentence is at least 15 px (' + JSON.stringify(s).slice(0, 700) + ')')); }
+    await P.evaluate(() => { location.hash = '#review'; }); await P.waitForTimeout(400);
+    const sizes = await P.evaluate(() => Object.fromEntries(['.suggest', '.claude-meta', '.from', '.heard .h-d', '.leads', '.note-l', '.dec-pos'].map(q => [q, document.querySelector('#view-review ' + q)]).filter(x => x[1]).map(([q, e]) => [q, parseFloat(getComputedStyle(e).fontSize)])));
+    expect(Object.entries(sizes).every(([q, v]) => v === (q === '.note-l' || q === '.dec-pos' ? 13 : 15)) && Object.keys(sizes).length > 4, at('Claude’s words and theirs at 15 px, labels at 13 (' + JSON.stringify(sizes) + ')'));
+    const foot = () => P.evaluate(() => { scrollTo({ top: 1e6, behavior: 'instant' }); const bar = document.querySelector('#sendbar'), end = Math.max(...[...document.querySelectorAll('#view-review :is(button, p, textarea)')].filter(e => e.getClientRects().length).map(e => e.getBoundingClientRect().bottom)); return Math.round((bar.hidden ? innerHeight : bar.getBoundingClientRect().top) - end); });
+    await openCard(P, c); await pickIn(P, c, firstOf(c)); await P.waitForTimeout(1300); const f = await foot();
+    expect(f >= 8 && f <= 40, at('the page ends just above the bar: ' + f + ' px under its last button'));
+    await P.screenshot({ path: join(out, 'y19a-phone-end.png') });
   });
   // One colour, one meaning (the owner, round 19): blue is the reviewer's pick, amber needs them, green is done, red is
   // stuck or failed, and the rest is grey. Every coloured thing on both tabs is looked at, charts aside.

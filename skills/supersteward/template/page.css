@@ -1790,6 +1790,12 @@ svg.marks .halo{stroke:#fff;stroke-width:6px;opacity:.85}
   .wrap{padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 32px max(16px,env(safe-area-inset-left))}
   .head h1{font-size:28px;line-height:34px}
   .dec .line{font-size:15px;line-height:22px}
+  /* Whole sentences are read at 15 px here; labels, figures and times stay small (the owner, round 19). An icon beside
+     one stands as tall as its line. */
+  :is(.from,.claude-meta,.suggest,.leads,.unsure-why,.fold-a,.fold-r,.fold-n,.v-note,.card-st,.ed-msg,.tidy-msg,.rb-s,.rb-open,.w-why,.wk-p,.wk-b,.lane-s,.note-line),
+  :is(.claude,.said-back) .why,.heard .h-d,.whatgoes > p,.cost :is(.gaps,p.sub-l),.w-c > .md,.w-note > .md{font-size:15px;line-height:22px}
+  :is(.from,.meta-i,.suggest,.unsure-why,.left-out) > .i{height:22px}
+  .card-st > .g{margin-top:3px}
   /* Each label above its value, and a name never broken in the middle: a path breaks after a slash (page.js, pathBreaks),
      and only a part longer than the line itself breaks inside. */
   .facts > li,.ck > li{grid-template-columns:minmax(0,1fr);row-gap:4px}
