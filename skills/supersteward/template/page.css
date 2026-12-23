@@ -1109,7 +1109,7 @@ details.more{margin:8px 0 0}
 .pbar + .flow-c{margin-top:6px}
 .pbar{display:flex;gap:2px;height:28px;margin-top:6px;filter:drop-shadow(0 1px 1px var(--cast))}
 .ribs + .pbar{margin-top:0}
-.pbar > span{container-type:inline-size;position:relative;flex:0 0 0;display:flex;align-items:center;overflow:visible;background:linear-gradient(var(--sheen,rgba(255,255,255,.18)),transparent 60%) var(--hue);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(0,0,0,.14);color:var(--on-p);transition:background-color .15s var(--ease),color .15s var(--ease)}
+.pbar > span{container-type:inline-size;position:relative;flex:0 0 0;display:flex;align-items:center;overflow:visible;background:linear-gradient(var(--sheen,rgba(255,255,255,.18)),transparent 60%) var(--hue);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(0,0,0,.14);color:var(--on-p)}
 .pbar > span:first-child{border-radius:var(--r-chip) 0 0 var(--r-chip)}.pbar > span:last-child{border-radius:0 var(--r-chip) var(--r-chip) 0}
 .pbar > :is([data-p=write],[data-p=input]){--sheen:rgba(255,255,255,.07)}.pbar > [data-p=output]{--sheen:light-dark(rgba(255,255,255,.03),rgba(255,255,255,.18))}
 .pbar b{padding-left:8px;font-size:13px;line-height:18px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -1130,6 +1130,10 @@ details.more{margin:8px 0 0}
 .rl-d[data-dir=down]::before{top:100%}
 /* One part at a time (data-on, set by page.js): the panel's figure says it, it stands out in the key, both bars and the
    table (data-lit), and the rest steps back. Fills fade; words turn to the third ink, which still reads. */
+@media (hover:hover){
+  /* Only while pointed at: Safari left a part that always fades in its old colour when Light and Dark were switched. */
+  .where:hover .pbar > span{transition:background-color .15s var(--ease),color .15s var(--ease)}
+}
 .where[data-on]{--rib:.08}
 .where[data-on] .pbar > span:not([data-lit]){background:color-mix(in srgb,var(--hue) 35%,var(--page));--on-p:var(--ink)}
 .where[data-on] .rib[data-lit]{--rib:.45}

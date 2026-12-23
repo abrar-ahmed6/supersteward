@@ -3517,6 +3517,8 @@ async function check() {
     const g = await look(p), said = await readout(p);
     expect(said === OUT && g.on === 'output' && g.pressed.includes('output'), at('a tap on the key makes the panel’s figure that part (' + JSON.stringify([said, g.on, g.pressed]) + ')'));
     expect(Object.entries(g.bars).every(([k, c]) => (k.endsWith(':output') ? c === whole.bars[k] : c !== whole.bars[k])), at('its piece of each bar stands out and the others step back (' + JSON.stringify(g.bars) + ')'));
+    const slow = await p.evaluate(s => [...document.querySelectorAll(s + ' .pbar > span')].filter(x => getComputedStyle(x).transitionDuration !== '0s').length, W('r3'));
+    expect(!slow, at('with no pointer on the panel the pieces carry no transition: a kept part would hold the old theme’s colour through one (' + slow + ' do)'));
     expect(g.rows.output !== whole.rows.output && g.rows.read !== whole.rows.read && g.rows.read !== g.rows.output && g.rows.thinking === whole.rows.thinking, at('its row is lifted, the others quieten, and thinking, a part of it, stays as it was (' + JSON.stringify(g.rows) + ')'));
     expect(g.key.output === 1 && g.key.read < 0.6 && g.key.write < 0.6, at('in the key the others’ colours step back (' + JSON.stringify(g.key) + ')'));
     const contrast = () => p.evaluate(s => {
