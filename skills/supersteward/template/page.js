@@ -5969,7 +5969,7 @@
     if (TILES.includes(m.key) && !isOver(R)) return B && !R.break && wholeOf(m, B) && m.f(B) > 0 ? { html: '<span class="mv-b">' + esc(rName(B) + ': ' + m.fmt(m.f(B))) + '</span>', same: true, useB: true } : null;
     const useB = B && !R.break && wholeOf(m, B) && (m.pts || m.f(B) > 0) && alike(m, R, B), b = useB ? m.f(B) : m.pts ? 0 : usualOf(rounds.slice(0, era), m);
     if (!(b > 0) && !useB) return null;
-    const run = !m.done(R), d = a - b, q = b > 0 ? a / b : 1, same = m.pts ? Math.abs(d) < 2 : q >= .9 && q <= 1.1, up = d > 0;
+    const run = !TILES.includes(m.key) && !m.done(R), d = a - b, q = b > 0 ? a / b : 1, same = m.pts ? Math.abs(d) < 2 : q >= .9 && q <= 1.1, up = d > 0;
     if (run && (m.pts || same || !up)) return null;         // a share can still go either way
     const by = m.pts ? plural(Math.round(Math.abs(d)), 'point') : byOf(q);
     const base = (useB ? rName(B) + ': ' : 'Usual: ') + m.fmt(b);

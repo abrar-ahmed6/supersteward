@@ -2429,9 +2429,12 @@ async function check() {
       parts: [...(s ? s.querySelectorAll('.t-parts tbody tr') : [])].map(tr => ({ p: tr.dataset.p, ...cells(tr) })), who: [...(s ? s.querySelectorAll('.t-who:not(.t-sum) tbody tr') : [])].map(tr => ({ ...cells(tr), folded: !!tr.closest('details') })),
       bars: { tokens: wide('tokens'), cost: wide('cost') }, flow: s?.querySelector('.flow')?.getAttribute('aria-label') || '', where: txt(s && s.querySelector('.where')), whoText: txt(s && s.querySelector('.whodid')) };
   });
+  // A round's other parts start closed (round 19): the checks of what they hold open them first.
+  const openParts = q => q.evaluate(() => document.querySelectorAll('#view-work .rd .part > details.fold-p').forEach(d => { d.open = true; })).then(() => q.waitForTimeout(150));
   const openCost = async (p, serve, rounds, q) => {
     serve({ ...DATA, progress: { ...PROGRESS, rounds, totals: { ...(PROGRESS.totals || {}), rounds: rounds.length }, weekly: null, budgets: {} } });
     await p.goto(base + '/?' + q + '=' + Math.random() + '#rounds'); await p.waitForTimeout(900);
+    await openParts(p);
     return costOf(p);
   };
   // The section names no assistant, in its words or its labels: the page may be another host's (x-host sees only the
@@ -2458,7 +2461,7 @@ async function check() {
     expect((await costOf(p)).open.join() === 'true,false,false,false,false', at('the next visit starts with the newest round open again'));
     expect(!!c.tokens && c.tokens.value === '900k' && c.tokens.bars === 4 && c.tokens.now === 1 && /^The last 5 rounds, 1 without a figure/.test(c.tokens.spark),
       at('tokens: this round’s figure, and a column for each round that has one, none drawn for a round without (' + JSON.stringify(c.tokens) + ')'));
-    expect(!!c.weekly && c.weekly.value === 'Not yet' && !/Round \d/.test(c.weekly.text), at('the weekly limit: not yet for a round still going, and nothing about another round (' + JSON.stringify(c.weekly) + ')'));
+    expect(!!c.weekly && c.weekly.value === 'This round: not yet' && !/Round \d/.test(c.weekly.text), at('the weekly limit: not yet for a round still going, and nothing about another round (' + JSON.stringify(c.weekly) + ')'));
     expect(!!c.prep && c.prep.value === '2h 24m' && !!c.list && c.list.value === '$10.00' && /not your bill/.test(c.list.text), at('time to prepare and the list price, with what the list price is (' + JSON.stringify([c.prep, c.list]) + ')'));
     expect(!c.values.some(v => /^(0|0%|0m|\$0\.00)$/.test(v)), at('no missing figure shows as 0 (' + JSON.stringify(c.values) + ')'));
     expect(c.rounds.length === 5 && /^Round 5\b/.test(c.rounds[0].name) && /^Round 1\b/.test(c.rounds[4].name) && c.rounds[3].tokens === '–Tokens: not recorded' && c.rounds[0].prep === '2h 24m' && c.rounds[4].list === '$2.00',
@@ -2476,7 +2479,7 @@ async function check() {
     // usual or a budget.
     const slow = g => [costRound(1), costRound(2), costRound(3), costRound(4, { current: true, started: new Date(Date.now() - 4 * 864e5).toISOString(), startedGuessed: g })];
     c = await openCost(p, serve, slow(false), 'slow');
-    expect(!!c.prep && /Over 10×, worse for you\. Round 3: 2h 24m/.test(c.prep.text), at('a recorded start far from the usual is marked (' + JSON.stringify(c.prep) + ')'));
+    expect(!!c.prep && /Up over 10 times\. Round 3: 2h 24m/.test(c.prep.text), at('a recorded start far from the usual is marked (' + JSON.stringify(c.prep) + ')'));
     c = await openCost(p, serve, slow(true), 'guessed');
     expect(!!c.prep && /from when the last answers came in/i.test(c.prep.text) && !/usual|budget/i.test(c.prep.text),
       at('a start taken from the last answers says so and is never marked (' + JSON.stringify(c.prep) + ')'));
@@ -2519,7 +2522,7 @@ async function check() {
     c = await openCost(p, serve, last(null, { spent: spent({ thinkingUsd: null }) }), 'think-none');
     expect(c.parts.some(x => x.p === 'thinking' && x.tokens === 'Not recorded' && x.cost === 'Not recorded'), at('no thinking read says Not recorded, never 0 (' + JSON.stringify(c.parts) + ')'));
     c = await openCost(p, serve, last(think({})), 'think-old');
-    expect(!!c.think && c.think.value === '48k' && /62% of 77k output tokens/.test(c.think.text) && !c.parts.length, at('a record from before the parts were kept still says its thinking (' + JSON.stringify(c.think) + ')'));
+    expect(!!c.think && c.think.value === '48k' && /62% of 77k written tokens/.test(c.think.text) && !c.parts.length, at('a record from before the parts were kept still says its thinking (' + JSON.stringify(c.think) + ')'));
     c = await openCost(p, serve, last(null), 'nothink');
     expect(c.on && !c.think && !c.parts.length, at('no thinking read and no parts: no row for either (' + JSON.stringify(c.values) + ')'));
   });
@@ -2538,7 +2541,7 @@ async function check() {
     // The owner, round 12: every colour is named where the bars are, before them, and on a part wide enough to hold its name.
     const key = await p.evaluate(() => { const w = document.querySelector('.cost .where'), k = w.querySelector('.hues'), f = w.querySelector('.flow'); return { names: k ? [...k.querySelectorAll('li')].map(li => li.querySelector('.sw')?.dataset.p + ':' + li.textContent.trim()).join() : '', first: !!k && k.getBoundingClientRect().bottom <= f.getBoundingClientRect().top + 1,
       same: !!k && [...k.querySelectorAll('.sw:not([data-p=thinking])')].every(x => { const b = f.querySelector('.pbar [data-p="' + x.dataset.p + '"]'); return !b || getComputedStyle(b).backgroundColor === getComputedStyle(x).backgroundColor; }), named: [...f.querySelectorAll('.pbar b em')].filter(e => e.getClientRects().length).map(e => e.textContent.trim()) }; });
-    expect(key.names === 'read:Cache reads,write:Cache writes,input:Uncached input,output:Output,thinking:Thinking' && key.first && key.same && key.named.includes('Cache reads'), at('a key above the bars names every colour drawn, and a wide part carries its name (' + JSON.stringify(key) + ')'));
+    expect(key.names === 'read:Read again,write:Saved to read again,input:Read for the first time,output:Written,thinking:Thinking' && key.first && key.same && key.named.includes('Read again'), at('a key above the bars names every colour drawn, and a wide part carries its name (' + JSON.stringify(key) + ')'));
     // The owner, 23 Dec: a bar as wide as the page under each agent said one small figure. The share sits under the price, in
     // room the row has anyway: the same small track in every row, and no row taller than its own words.
     for (const w of [320, 390, 1280]) {
@@ -2549,7 +2552,7 @@ async function check() {
         at(w + ': each agent’s share of the round’s cost is a small bar and its figure under the price, adding no height to its row (' + JSON.stringify(shares) + ')'));
     }
     await p.setViewportSize({ width: 390, height: 844 });
-    expect(/Tokens/.test(c.flow) && /Cache reads 95%/.test(c.flow) && /Cost/.test(c.flow) && /Cache reads 30%/.test(c.flow), at('the chart is a picture named with every share (' + c.flow + ')'));
+    expect(/Tokens/.test(c.flow) && /Read again 95%/.test(c.flow) && /Cost/.test(c.flow) && /Read again 30%/.test(c.flow), at('the chart is a picture named with every share (' + c.flow + ')'));
     expect(c.who.length === 3 && c.who[0].name.startsWith('Main session') && /Opus 5\.5 and Sonnet 5\.5/.test(c.who[0].name) && /High and medium effort/.test(c.who[0].name) && c.who[0].calls === '148' && c.who[0].output === '50k' && c.who[0].cost === '$4.00',
       at('one row per agent, the main session first, with its models, efforts, calls, tokens and cost (' + JSON.stringify(c.who[0]) + ')'));
     expect(/^Helper 2/.test(c.who[1].name) && c.who[1].time === '52m' && /^Helper 1/.test(c.who[2].name) && /3 agents/.test(c.whoText), at('helpers go by number, the dearest first, with the time each took (' + JSON.stringify(c.who.slice(1)) + ')'));
@@ -2606,7 +2609,7 @@ async function check() {
     expect(some.tokens === '120' && some.cost === 'Under 1¢' && nil.tokens === '0' && nil.cost === '$0.00', at('thinking that cost under a cent says so, never $0.00 (' + JSON.stringify([some, nil]) + ')'));
     // The bars' name holds every share they draw, what wasn't split included, and never 0% of a part that has tokens.
     c = await openCost(p, serve, rounds({ usd: { read: 1, write: 1.5, input: 0, output: 0.5 }, rest: 3 }), 'said');
-    expect(/Cost: Cache reads 17%, Cache writes 25%, Uncached input under 1%, Output 8%, Not split 50%$/.test(c.flow) && /Uncached input under 1%, Output under 1%\. Cost/.test(c.flow) && !/\b0%/.test(c.flow),
+    expect(/Cost: Read again 17%, Saved to read again 25%, Read for the first time under 1%, Written 8%, Not split 50%$/.test(c.flow) && /Read for the first time under 1%, Written under 1%\. Cost/.test(c.flow) && !/\b0%/.test(c.flow),
       at('the chart’s spoken shares include what wasn’t split and add up, a part that has tokens never 0% (' + c.flow + ')'));
     // Pointing at a part fades the other parts' fill, never their words: every share printed stays readable.
     // A pointer's own context: the phone's one has no hover, so nothing would fade there.
@@ -3281,7 +3284,7 @@ async function check() {
     const toCard = () => p.evaluate(() => Object.fromEntries(['lw', 'lz'].map(id => [id, [...document.querySelectorAll('#view-work .w[data-id="' + id + '"] [data-act="to-card"]')].filter(l => l.checkVisibility())
       .map(l => ({ key: l.dataset.key, text: l.textContent.replace(/\s+/g, ' ').trim(), href: l.getAttribute('href'), glyph: l.querySelector('svg.g')?.dataset.s || '' }))])));
     const r1 = await toCard();
-    expect(r1.lw.length === 1 && r1.lw[0].key === a.key && r1.lw[0].text.includes(aTitle) && /^Needs your pick/.test(r1.lw[0].text) && r1.lw[0].glyph === 'open' && r1.lw[0].href === '#item-' + a.key && !r1.lz.length,
+    expect(r1.lw.length === 1 && r1.lw[0].key === a.key && r1.lw[0].text === aTitle && await p.locator('#view-work .w[data-id="lw"] .w-pick > .w-lbl').textContent() === 'Needs your pick:' && r1.lw[0].glyph === 'open' && r1.lw[0].href === '#item-' + a.key && !r1.lz.length,
       at('the row names the decision it waits on, with where it stands; work no card names has none (' + JSON.stringify(r1) + ')'));
     const ww = await whole('work');
     expect(!ww.length && !(await sideways(p)), at('the links fit at phone width, long titles whole (' + JSON.stringify(ww) + ')'));
@@ -3311,8 +3314,8 @@ async function check() {
     const w3 = await p.evaluate(() => ({ hash: location.hash, focus: document.activeElement?.matches('.w-title') ? document.activeElement.closest('.w')?.dataset.id || '' : 'not-title:' + (document.activeElement?.className || document.activeElement?.tagName || '') }));
     expect(hid && w3.hash === '#work' && w3.focus === 'gone', at('a card’s link reaches finished work folded out of sight, its title focused (' + JSON.stringify({ hid, ...w3 }) + ')'));
     // A helper of finished work folded to one row isn't drawn until its parent opens: the link opens the parent and
-    // lands on the helper, its title focused.
-    await p.evaluate(r => window.__write('progress', 'now', r), rec([piece('lw', 'waiting'), piece('par', 'done', { updated: day(9), ended: day(9) }), piece('gone', 'done', { parent: 'par', updated: day(9), ended: day(9) })], 4000)); await p.waitForTimeout(700);
+    // lands on the helper, its title focused. (A finished helper with a question open is under Needs you instead.)
+    await p.evaluate(r => window.__write('progress', 'now', r), rec([piece('lw', 'waiting'), piece('par', 'done', { updated: day(9), ended: day(9) }), piece('gone', 'dropped', { parent: 'par', updated: day(9), ended: day(9), reason: 'Not needed' })], 4000)); await p.waitForTimeout(700);
     await p.evaluate(() => { location.hash = '#review'; }); await p.waitForTimeout(500);
     await p.click(`${sel(b)} [data-act="to-work"]`); await p.waitForTimeout(900);
     const w4 = await p.evaluate(() => { const par = document.querySelector('#view-work .w[data-id="par"]'); return { hash: location.hash, parentOpen: !!par && !par.hasAttribute('data-folded'), under: !!(par && par.querySelector('.w[data-id="gone"]')),
@@ -3542,7 +3545,7 @@ async function check() {
     await openCost(p, serve, [costRound(1), costRound(2, { usageStart: 96, usageEnd: 3 })], 'lim2'); const r = await bar();
     expect(r && r.none, at('a week that reset during the round draws no bar (' + JSON.stringify(r) + ')'));
     await openCost(p, serve, [costRound(1), costRound(2, { current: true, answered: null, usageStart: 41, usageEnd: null })], 'lim3'); const o = await bar();
-    expect(o && o.value === 'Not yet' && o.segs.join() === 'was 0 41' && o.key.join(' / ') === 'Before this round 41%' && o.label === 'The week’s limit: 41% used before this round', at('a round under way shows where the week stood when it began, and never what is left: that isn’t known (' + JSON.stringify(o) + ')'));
+    expect(o && o.value === 'This round: not yet' && o.segs.join() === 'was 0 41' && o.key.join(' / ') === 'Before this round 41%' && o.label === 'The week’s limit: 41% used before this round', at('a round under way shows where the week stood when it began, and never what is left: that isn’t known (' + JSON.stringify(o) + ')'));
     await openCost(p, serve, [costRound(1), costRound(2, { usageStart: 50, usageEnd: 50 })], 'lim4'); const z = await bar();
     expect(z && z.segs.join() === 'was 0 50' && z.key.join(' / ') === 'Before this round 50% / This round 0% / Left 50%', at('a round that used none says 0%, and draws nothing for it (' + JSON.stringify(z) + ')'));
   });
@@ -3612,7 +3615,7 @@ async function check() {
       const row = document.querySelector('#view-work .rd .stat[data-m="time"]'), wait = !!document.querySelector('#view-work .rd').querySelector('.stat[data-m="wait"]'); if (!row) return { none: true, wait };
       const txt = e => { const c = e.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return c.textContent.replace(/\s+/g, ' ').trim(); }, W = row.querySelector('.tw-b').getBoundingClientRect();
       const parts = [...row.querySelectorAll('.tw-b > i')].map(i => ({ t: i.dataset.t, w: i.getBoundingClientRect().width, h: i.getBoundingClientRect().height, tap: parseFloat(getComputedStyle(i, '::after').height) || 0, fill: getComputedStyle(i).backgroundImage + getComputedStyle(i).backgroundColor }));
-      return { name: txt(row.querySelector('.stat-l b')), sub: txt(row.querySelector('.stat-l small')), value: txt(row.querySelector('.stat-v')), W: W.width, parts, fills: new Set(parts.map(x => x.fill)).size, hid: row.querySelector('.tw-b').getAttribute('aria-hidden'), rows: [...row.querySelectorAll('.tw-k > li')].map(l => ({ t: l.dataset.t, n: txt(l.querySelector('.n')), v: txt(l.querySelector('.v')), s: txt(l.querySelector('.s')), heard: l.querySelector('.v .vh')?.textContent || '' })), cmp: txt(row.querySelector('.cmp') || document.createElement('i')), wait };
+      return { name: txt(row.querySelector('.stat-l b')), sub: txt(row.querySelector('.stat-l small')), value: txt(row.querySelector('.stat-v')), W: W.width, parts, fills: new Set(parts.map(x => x.fill)).size, hid: row.querySelector('.tw-b').getAttribute('aria-hidden'), rows: [...row.querySelectorAll('.tw-k > li[data-t]')].map(l => ({ t: l.dataset.t, n: txt(l.querySelector('.n')), v: txt(l.querySelector('.v')), s: txt(l.querySelector('.s')), heard: l.querySelector('.v .vh')?.textContent || '' })), cmp: txt(row.querySelector('.cmp') || document.createElement('i')), wait };
     });
     const held = q => q.rows.find(r => r.t === 'waiting') || { v: '', s: '', heard: '' };
     await openCost(p, serve, [costRound(1), R(T)], 'time'); let g = await see();
@@ -3636,20 +3639,20 @@ async function check() {
     await openCost(p, serve, [costRound(1), R({ working: 60, checking: 0, waiting: null, none: 15 }, { current: true, started: hoursAgo(4.25), published: hoursAgo(3), answered: null })], 'on'); g = await see();
     expect(g.sub === 'From its start until now' && /^3h( 1m)?$/.test(held(g).v) && held(g).n === 'Waiting on you' && adds(g) && !g.wait, at('still waiting, it counts to now (' + JSON.stringify(g) + ')'));
     // Left open, "until now" stays true: a phone coming back to the page, and the minute passing while it is looked at.
-    const strip = () => p.evaluate(() => { const row = document.querySelector('#view-work .rd .stat[data-m="time"]'); return { grow: [...row.querySelectorAll('.tw-b > i')].map(i => i.dataset.t + ' ' + i.style.flexGrow).join(), same: row.dataset.same === '1' && row.querySelector('.tw-k > li').dataset.same === '1' }; });
+    const strip = () => p.evaluate(() => { const row = document.querySelector('#view-work .rd .stat[data-m="time"]'); return { grow: [...row.querySelectorAll('.tw-b > i')].map(i => i.dataset.t + ' ' + i.style.flexGrow).join(), same: row.dataset.same === '1' && row.querySelector('.tw-k > li[data-t]').dataset.same === '1' }; });
     const still = { current: true, cache: null, started: hoursAgo(4.25), published: new Date(Math.floor(Date.now() / 60e3) * 60e3 - 3 * 36e5).toISOString(), answered: null };
     // A new day draws Work again, so the same elements are asked for only within one.
     const newDay = ms => new Date().toDateString() !== new Date(Date.now() + ms).toDateString();
     const later = async ms => { await p.evaluate(n => { window.__jump(n); document.dispatchEvent(new Event('visibilitychange')); }, ms); await p.waitForTimeout(300); return see(); };
     await openWeek(p, serve, 'on2', [costRound(1), R({ working: 60, checking: 0, waiting: null, none: 15 }, still)], null, 0, 0);
-    await p.evaluate(() => { const row = document.querySelector('#view-work .rd .stat[data-m="time"]'); row.dataset.same = '1'; row.querySelector('.tw-k > li').dataset.same = '1'; });
+    await p.evaluate(() => { const row = document.querySelector('#view-work .rd .stat[data-m="time"]'); row.dataset.same = '1'; row.querySelector('.tw-k > li[data-t]').dataset.same = '1'; });
     const g0 = await see(); g = await later(25 * 60e3); let q = await strip(); const near = (v, m) => mins(v) >= m && mins(v) <= m + 1;
     expect(near(held(g0).v, 180) && near(held(g).v, 205) && near(g.value, 280) && adds(g) && held(g).heard.startsWith('3 hours 2') && q.grow === 'working 60,none 15,waiting ' + mins(held(g).v) && (q.same || newDay(25 * 60e3)), at('the wait moves on with the clock, in place (' + JSON.stringify([held(g0), g, q]) + ')'));
     g = await later(8 * 36e5); q = await strip();
     expect(near(held(g).v, 685) && adds(g) && g.rows.reduce((n, r) => n + parseInt(r.s, 10), 0) === 100 && parseInt(held(g).s, 10) === 90 && q.grow === 'working 60,none 15,waiting ' + mins(held(g).v), at('and after a night away, its shares with it (' + JSON.stringify([g, q]) + ')'));
     // Its comparison with the round before (a wait of 9h 36m) comes once it runs longer, and moves with it.
     const c1 = g.cmp; g = await later(12 * 36e5);
-    expect(!g0.cmp && /19%.*Round 1: 9h 36m/.test(c1) && /2\.4×.*Round 1: 9h 36m/.test(g.cmp), at('and its comparison with the round before (' + JSON.stringify([g0.cmp, c1, g.cmp]) + ')'));
+    expect(!g0.cmp && /19%.*Round 1: 9h 36m/.test(c1) && /1[34]\d%.*Round 1: 9h 36m/.test(g.cmp), at('and its comparison with the round before (' + JSON.stringify([g0.cmp, c1, g.cmp]) + ')'));
     const was = mins(held(g).v); await p.evaluate(() => { const D = new Date(); window.__jump(60e3 - D.getSeconds() * 1e3 - D.getMilliseconds() - 1500); document.dispatchEvent(new Event('visibilitychange')); }); await p.waitForTimeout(300);
     const before = mins(held(await see()).v); await p.waitForTimeout(3000); g = await see();
     expect(before >= was && mins(held(g).v) === before + 1 && adds(g), at('looked at, it moves by itself as the minute turns (' + JSON.stringify([was, before, held(g).v]) + ')'));
@@ -3764,9 +3767,9 @@ async function check() {
       expect(/\$4\.00 a task/.test(o.each) && !/ in Round/.test(o.each) && o.bill === 1, at(tag + 'its cost says what a task came to, and once that it is no bill (' + JSON.stringify([o.each, o.bill]) + ')'));
       const share = { one: 50, two: 25, three: 0.6, late: 12.5, shared: 11.9 };
       expect(o.rows.length === 5 && o.rows.every(r => r.pie !== null && Math.abs(r.pie - share[r.id]) < 0.2 && r.pieW >= 12 && r.pieW <= 20) && one(o.rows.map(r => r.pieX)), at(tag + 'each task’s share of the round is a small pie, filled as far, all in one line (' + JSON.stringify(o.rows.map(r => [r.id, r.pie, r.pieX])) + ')'));
-      expect(o.rows.every(r => !/of the round|Cost/.test(r.eyes) && / of the round/.test(r.heard) && /\d%/.test(r.eyes)) && o.rows[0].eyes.replace(/ /g, '') === '50%~$8.00' && /About \$8\.00/.test(o.rows[0].heard) && one(o.rows.map(r => r.end)), at(tag + 'beside it only the figure and the price, ~ for an estimate, the rest for a screen reader, the prices ending in one line (' + JSON.stringify(o.rows.map(r => [r.eyes, r.heard, r.end])) + ')'));
+      expect(o.rows.every(r => !/of the round|Cost/.test(r.eyes) && / of the round/.test(r.heard) && /\d%/.test(r.eyes)) && o.rows[0].eyes.replace(/\s/g, '') === '50%about$8.00' && /about \$8\.00/.test(o.rows[0].heard) && one(o.rows.map(r => r.end)), at(tag + 'beside it only the figure and the price, “about” for an estimate, the rest for a screen reader, the prices ending in one line (' + JSON.stringify(o.rows.map(r => [r.eyes, r.heard, r.end])) + ')'));
       const short = o.rows.filter(r => r.id !== 'two');
-      expect(o.rows.every(r => r.title === 14 && r.sub === 12) && short.every(r => r.h <= (w === 320 ? 112 : w < 560 ? 92 : 60)), at(tag + 'a closed task is a compact row in smaller words (' + JSON.stringify(o.rows.map(r => [r.id, r.h, r.title, r.sub])) + ')'));
+      expect(o.rows.every(r => r.title === 14 && r.sub === 13) && short.every(r => r.h <= (w === 320 ? 116 /* its second line is 13 px */ : w < 560 ? 92 : 60)), at(tag + 'a closed task is a compact row in smaller words (' + JSON.stringify(o.rows.map(r => [r.id, r.h, r.title, r.sub])) + ')'));
       expect(o.rows.filter(r => /one|two|three/.test(r.id)).every(r => r.icons >= 5) && o.rows[0].chip === '2,444 checks passed' && o.rows.find(r => r.id === 'three').chip === '3 of 12 checks failed', at(tag + 'its icons stay: its state, its share, its time, its checks and its arrow (' + JSON.stringify(o.rows.map(r => [r.icons, r.chip])) + ')'));
       expect(o.chips.length >= 3 && o.chips.every(c => (c.border ? 1 : 0) + c.spread === 1 && (!c.img || !c.border || c.origin === 'border-box')), at(tag + 'a chip with a meaning has one outline, not two (' + JSON.stringify(o.chips[0]) + ')'));
       const all = Object.values(S.tokens).reduce((a, b) => a + b, 0) - S.tokens.output;
@@ -3775,7 +3778,7 @@ async function check() {
     }
     // A dearer round of cheaper tasks says so: red alone would tell half of it.
     const pair = async (a, b) => { const w2 = [task('p0', 'r1'), ...Array.from({ length: 3 }, (_, i) => task('q' + i, 'r2'))]; await openWeek(p, serve, 'each', [costRound(1, { listUsd: a }), costRound(2, { listUsd: b })], null, 0, 0, { work: w2, totals: { work: 4, rounds: 2 } }); return p.evaluate(() => document.querySelector('.rd[data-r="r2"] .tile-c[data-m=list] .tc-s').textContent.replace(/\s+/g, ' ')); };
-    const turned = await pair(9, 15), same = await pair(9, 30); expect(/\$5\.00 a task, \$9\.00 in Round 1/.test(turned) && /\$10\.00 a task(?!,)/.test(same), at('a dearer round of cheaper tasks says so (' + JSON.stringify([turned, same]) + ')'));
+    const turned = await pair(9, 15), same = await pair(9, 30); expect(/\$5\.00 a task, \$9\.00 in Round 1/.test(turned) && /\$10\.00 a task, \$9\.00 in Round 1, up 11%, worse for you/.test(same), at('a dearer round of cheaper tasks says so (' + JSON.stringify([turned, same]) + ')'));
     await p.setViewportSize({ width: 1280, height: 900 }); await show(p, rounds);
     // Opened, a task is all it was.
     await p.locator('.did .w[data-id="one"] > .w-fold').click(); await p.waitForTimeout(400);
@@ -4369,8 +4372,8 @@ async function check() {
     partRound(3, { read: 900000, write: 40000, input: 20000, output: 40000 }, { read: 5.2, write: 3.2, input: 1.33, output: 3.42 }, 1.5, { current: true, answered: null, usageEnd: null, thinking: { tokens: 24000, output: 40000, agents: 3, missing: 0, calls: 0 } })];
   const ago = d => new Date(Date.now() - d * 864e5).toISOString();
   await flow('z-parts', 'all', FRESH_SEED, async (p, at, serve) => {
-    const W = r => '.cost .rd[data-r="' + r + '"] .where', OUT = 'Output, $3.42, 26% of the price, 4% of the tokens';
-    const WHOLE = 'All parts, $13.15. Cache reads cost the most: 40% of the cost, from 90% of the tokens.';
+    const W = r => '.cost .rd[data-r="' + r + '"] .where', OUT = 'Written, $3.42, 26% of the price, 4% of the tokens';
+    const WHOLE = 'All parts, $13.15. Read again cost the most: 40% of the cost, from 90% of the tokens.';
     // The panel's figure: the one line shown of those it holds, so its height never changes.
     const readout = (q, r = 'r3') => q.evaluate(s => { const v = [...document.querySelectorAll(s + ' .wf > div')].filter(d => getComputedStyle(d).visibility === 'visible'); return v.length === 1 ? [...v[0].children].map(c => c.textContent).join('') : v.length + ' shown'; }, W(r));
     const look = (q, r = 'r3') => q.evaluate(s => { const w = document.querySelector(s); return {
@@ -4421,11 +4424,11 @@ async function check() {
     await p.tap(W('r3') + ' .t-parts tr[data-p=write]', { position: { x: 250, y: 20 } }); await p.waitForTimeout(200);
     const row = await readout(p);
     await p.keyboard.press('Escape'); await p.waitForTimeout(200);
-    expect(bar === 'Cache reads, $5.20, 40% of the price, 90% of the tokens' && row === 'Cache writes, $3.20, 24% of the price, 4% of the tokens' && await readout(p) === WHOLE,
+    expect(bar === 'Read again, $5.20, 40% of the price, 90% of the tokens' && row === 'Saved to read again, $3.20, 24% of the price, 4% of the tokens' && await readout(p) === WHOLE,
       at('a tap on a piece of a bar or on a table row picks that part, and Esc returns to the whole (' + JSON.stringify([bar, row, await readout(p)]) + ')'));
     await p.tap(W('r3') + ' .t-parts tr[data-p=thinking]', { position: { x: 250, y: 16 } }); await p.waitForTimeout(200);
     const th = await readout(p), tl = await look(p);
-    expect(th === 'Thinking, $1.50, 11% of the price, 2% of the tokens, counted in Output' && tl.bars['cost:output'] === whole.bars['cost:output'] && tl.bars['cost:read'] !== whole.bars['cost:read'], at('thinking says it is counted in output, whose piece of the bar holds it (' + JSON.stringify(th) + ')'));
+    expect(th === 'Thinking, $1.50, 11% of the price, 2% of the tokens, counted in Written' && tl.bars['cost:output'] === whole.bars['cost:output'] && tl.bars['cost:read'] !== whole.bars['cost:read'], at('thinking says it is counted in output, whose piece of the bar holds it (' + JSON.stringify(th) + ')'));
     await p.keyboard.press('Escape'); await p.waitForTimeout(200);
     // Touch targets: each key button and each row is 44 px for a thumb.
     const small = await p.evaluate(s => [...document.querySelectorAll(s + ' :is(.hues .pk, .wsw button)')].filter(b => { b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; return [-21, 21].some(d => document.elementFromPoint(x, y + d)?.closest('button') !== b); }).map(b => b.textContent.trim())
@@ -4439,7 +4442,7 @@ async function check() {
     await p.tap(W('r3') + ' .wsw button:first-child'); await p.waitForTimeout(400);
     const was = await spots(), prior = await readout(p);
     const cells = await p.evaluate(s => Object.fromEntries([...document.querySelectorAll(s + ' .t-parts tbody tr')].map(tr => [tr.dataset.p, tr.querySelector('[data-c=cost] .v').textContent])), W('r3'));
-    expect(prior === 'Round 2, Output, $1.20, 30% of the price, 8% of the tokens' && cells.output === '$1.20' && cells.read === '$1.20' && was.hint === '650k tokens' && was.buttons === 'Round 2:true,Round 3:false' && (await look(p)).on === 'output',
+    expect(prior === 'Round 2, Written, $1.20, 30% of the price, 8% of the tokens' && cells.output === '$1.20' && cells.read === '$1.20' && was.hint === '650k tokens' && was.buttons === 'Round 2:true,Round 3:false' && (await look(p)).on === 'output',
       at('the round before shows in the same panel, said, with the part kept (' + JSON.stringify([prior, cells, was]) + ')'));
     expect(was.sw === own.sw && was.bars === own.bars && was.table === own.table && was.at === own.at, at('its bars and figures change where they are; the page doesn’t move (' + JSON.stringify([own, was]) + ')'));
     await p.locator(W('r3')).screenshot({ path: join(out, 'z-parts-before.png') });
@@ -4448,15 +4451,15 @@ async function check() {
     // A newer record keeps the part and the round shown.
     const later = PART_ROUNDS(); later[2] = partRound(3, { read: 900000, write: 40000, input: 20000, output: 40000 }, { read: 5.2, write: 3.2, input: 1.33, output: 3.6 }, 1.5, { current: true, answered: null, usageEnd: null, thinking: later[2].thinking });
     await p.evaluate(rec => window.__write('progress', 'now', rec), { ...PROGRESS, rounds: later, totals: { ...(PROGRESS.totals || {}), rounds: 3 }, weekly: null, budgets: {}, updated: new Date(Date.now() + 5000).toISOString(), seq: (PROGRESS.seq || 0) + 5000 }); await p.waitForTimeout(700);
-    expect(await readout(p) === 'Round 2, Output, $1.20, 30% of the price, 8% of the tokens', at('a newer record keeps the round shown and the part (' + JSON.stringify(await readout(p)) + ')'));
+    expect(await readout(p) === 'Round 2, Written, $1.20, 30% of the price, 8% of the tokens', at('a newer record keeps the round shown and the part (' + JSON.stringify(await readout(p)) + ')'));
     await p.tap(W('r3') + ' .wsw button:last-child'); await p.waitForTimeout(400);
-    expect(await readout(p) === 'Output, $3.60, 27% of the price, 4% of the tokens', at('one tap goes back, to the newest figures (' + JSON.stringify(await readout(p)) + ')'));
+    expect(await readout(p) === 'Written, $3.60, 27% of the price, 4% of the tokens', at('one tap goes back, to the newest figures (' + JSON.stringify(await readout(p)) + ')'));
     await p.keyboard.press('Escape'); await p.waitForTimeout(200);
     await p.tap('.cost .rd[data-r="r2"] > details > summary'); await p.waitForTimeout(500);
     expect(await p.locator(W('r2') + ' .wsw').count() === 0 && await p.locator(W('r2') + ' .wf').count() === 1, at('a round whose round before has no parts recorded offers no other round'));
     for (const w of [320, 390]) {
       await p.setViewportSize({ width: w, height: 700 }); await p.tap(W('r3') + ' .hues .pk[data-p=write]'); await p.waitForTimeout(250);
-      expect(!(await sideways(p)) && /^Cache writes, \$3\.20/.test(await readout(p)), at(w + ' px: nothing goes sideways with a part picked'));
+      expect(!(await sideways(p)) && /^Saved to read again, \$3\.20/.test(await readout(p)), at(w + ' px: nothing goes sideways with a part picked'));
       await p.locator(W('r3')).screenshot({ path: join(out, 'z-parts-' + w + '-picked.png') }); await p.keyboard.press('Escape');
     }
     await p.setViewportSize({ width: 390, height: 844 });
@@ -4468,19 +4471,19 @@ async function check() {
       await d.mouse.move(2, 2); await d.waitForTimeout(250); const left = await readout(d);
       await d.hover(W('r3') + ' .t-parts tr[data-p=read] td[data-c=tokens]'); await d.waitForTimeout(200); const onRow = await readout(d);
       await d.hover(W('r3') + ' .hues .pk[data-p=write]'); await d.waitForTimeout(200); const onKey = await readout(d);
-      expect(over === OUT && left === WHOLE && /^Cache reads, /.test(onRow) && /^Cache writes, /.test(onKey), at('pointing at a part anywhere shows it, and leaving returns to the whole (' + JSON.stringify([over, left, onRow, onKey]) + ')'));
+      expect(over === OUT && left === WHOLE && /^Read again, /.test(onRow) && /^Saved to read again, /.test(onKey), at('pointing at a part anywhere shows it, and leaving returns to the whole (' + JSON.stringify([over, left, onRow, onKey]) + ')'));
       await d.click(seg); await d.mouse.move(2, 2); await d.waitForTimeout(250); const kept = await readout(d);
       await d.hover(W('r3') + ' .t-parts tr[data-p=read] td[data-c=tokens]'); await d.waitForTimeout(200); const peek = await readout(d);
       await d.mouse.move(2, 2); await d.waitForTimeout(200); const again = await readout(d);
       await d.click(seg); await d.waitForTimeout(250); const off = await readout(d);
       await d.mouse.move((await d.locator(seg).boundingBox()).x + 3, (await d.locator(seg).boundingBox()).y + 4); await d.waitForTimeout(200); const still = await readout(d);
-      expect(kept === OUT && /^Cache reads/.test(peek) && again === OUT && off === WHOLE && still === WHOLE, at('a click keeps a part, pointing at another shows it for as long, and a second click returns (' + JSON.stringify([kept, peek, again, off, still]) + ')'));
+      expect(kept === OUT && /^Read again/.test(peek) && again === OUT && off === WHOLE && still === WHOLE, at('a click keeps a part, pointing at another shows it for as long, and a second click returns (' + JSON.stringify([kept, peek, again, off, still]) + ')'));
       await d.locator(W('r3')).screenshot({ path: join(out, 'z-parts-1100.png') });
       // The keyboard: every part, at its key and its row, heard with its figures.
       await d.locator(W('r3') + ' > details > summary').focus();
       const seen = [], tabTo = async want => { for (let i = 0; i < 25; i++) { await d.keyboard.press('Tab'); const a = await d.evaluate(() => { const e = document.activeElement; return { at: e.matches('.pk') ? 'key:' + e.dataset.p : e.matches('.pk-row') ? 'row:' + e.closest('tr').dataset.p : '', name: e.getAttribute('aria-label') || '' }; }); if (a.at) seen.push(a); if (a.at === want) return a; } return null; };
       const k = await tabTo('key:read'), sh = await readout(d);
-      expect(!!k && k.name === 'Cache reads, $5.20, 40% of the price, 90% of the tokens' && sh === k.name, at('a part reached by the keyboard shows, and is named with its figures (' + JSON.stringify([k, sh]) + ')'));
+      expect(!!k && k.name === 'Read again, $5.20, 40% of the price, 90% of the tokens' && sh === k.name, at('a part reached by the keyboard shows, and is named with its figures (' + JSON.stringify([k, sh]) + ')'));
       await tabTo('key:thinking'); await d.keyboard.press('Tab'); await d.waitForTimeout(150); const gone = await readout(d);
       const r = await tabTo('row:output'), rowSays = await readout(d);
       expect(['read', 'write', 'input', 'output', 'thinking'].every(k => seen.some(x => x.at === 'key:' + k)) && !!r && r.name === OUT && rowSays === OUT, at('every part is reached at its key, and at its row too (' + JSON.stringify([seen.map(x => x.at), gone, rowSays]) + ')'));
@@ -4500,7 +4503,7 @@ async function check() {
       await beat(); const shown = [await readout(d), await spotAt()];
       await d.keyboard.press('Enter'); await d.keyboard.press('Escape'); const freed = await readout(d);
       await beat(); const after = [await readout(d), await spotAt()];
-      expect(/^Cache writes, /.test(shown[0]) && shown[1] === 'write' && freed === WHOLE && after[0] === WHOLE && after[1] === 'write', at('Esc lets a part go for good: a live record doesn’t bring it back, and one the keyboard is showing stays (' + JSON.stringify([shown, freed, after]) + ')'));
+      expect(/^Saved to read again, /.test(shown[0]) && shown[1] === 'write' && freed === WHOLE && after[0] === WHOLE && after[1] === 'write', at('Esc lets a part go for good: a live record doesn’t bring it back, and one the keyboard is showing stays (' + JSON.stringify([shown, freed, after]) + ')'));
       await d.evaluate(() => document.activeElement.blur()); await d.click(seg); await d.click(seg); await d.waitForTimeout(150); const loose = await readout(d);
       await beat(); const after2 = await readout(d);
       expect(loose === WHOLE && after2 === WHOLE, at('nor one a second click let go, with the pointer still on it (' + JSON.stringify([loose, after2]) + ')'));
@@ -4537,7 +4540,7 @@ async function check() {
     bare[2] = { ...PART_ROUNDS()[2], listUsd: null, spent: spent({ tokens: { read: 900000, write: 40000, input: 20000, output: 40000 }, usd: null, thinkingUsd: null }) };
     await openCost(p, serve, bare, 'parts-nousd'); await p.tap(W('r3') + ' .hues .pk[data-p=output]'); await p.waitForTimeout(200);
     const nousd = await readout(p);
-    expect(/^Output, at least \$3\.42, /.test(least) && nousd === 'Output, 40k tokens, price not recorded, 4% of the tokens', at('a figure read in part says at least; a price not recorded says so (' + JSON.stringify([least, nousd]) + ')'));
+    expect(/^Written, at least \$3\.42, /.test(least) && nousd === 'Written, 40k tokens, price not recorded, 4% of the tokens', at('a figure read in part says at least; a price not recorded says so (' + JSON.stringify([least, nousd]) + ')'));
   });
   const rollRec = (o, seq) => {
     const started = ago(1), R = costRound(2, { current: true, answered: null, usageStart: 40, usageEnd: null, started, published: new Date(Date.parse(started) + (o.prep || 60) * 60e3).toISOString(),
@@ -5296,7 +5299,7 @@ async function check() {
     // Working 10 to 60, 70 to 108 and 130 to 150; only checks 60 to 65 and the minute after 150; published at 160, answered at 220.
     const R = (lanes, more, time) => costRound(2, { started: iso(T0), published: iso(T0 + 160 * 6e4), answered: iso(T0 + 220 * 6e4), time: { working: 108, checking: 6, waiting: 60, none: 46, ...time }, lanes, ...more });
     const rec = (r, w) => ({ ...PROGRESS, rounds: [costRound(1), r], work: w || work, totals: { ...(PROGRESS.totals || {}), rounds: 2, work: (w || work).length }, weekly: null, budgets: {} });
-    let n = 0, seq = 2e6; const open = async (r, w, q = p, ms = 900) => { serve({ ...DATA, progress: rec(r, w) }); await q.goto(base + '/?clock=1&ln=' + ++n + '#rounds'); await q.waitForTimeout(ms); };
+    let n = 0, seq = 2e6; const open = async (r, w, q = p, ms = 900) => { serve({ ...DATA, progress: rec(r, w) }); await q.goto(base + '/?clock=1&ln=' + ++n + '#rounds'); await q.waitForTimeout(ms); await openParts(q); };
     const L = list => ({ list, more: 0 });
     const see = (q = p) => q.evaluate(() => {
       const row = document.querySelector('#view-work .rd .stat[data-m="lanes"]'), strip = document.querySelector('#view-work .rd .tw-b'); if (!row) return { none: true, strip: !!strip };
@@ -5437,7 +5440,7 @@ async function check() {
     const wd = await p.evaluate(t => new Date(t).toLocaleDateString(undefined, { weekday: 'short' }), D0 + 24 * 36e5); expect(g.ticks.length >= 2 && g.ticks.length <= 4 && g.ticks.every(t => t.d) && g.ticks.some(t => t.d === wd) && apart(g.ticks), at('a round over more than a day names the day (' + JSON.stringify(g.ticks.map(t => [t.w, t.d])) + ')'));
     // Its times are written as the strip writes them, and heard with their day.
     await open(R(L([{ id: 'a', working: [[0, 1605]] }, { id: 'c', working: [[1700, 1800]] }]), { started: iso(D0), published: iso(D0 + 1800 * 6e4), answered: iso(D0 + 2100 * 6e4) }, { working: 1705, checking: 0, waiting: 300, none: 95 })); g = await see();
-    const strip26 = await p.evaluate(() => [...document.querySelectorAll('#view-work .rd .tw-k .v > [aria-hidden]')].map(e => e.textContent.replace(/\s/g, ' '))), dhm = m => p.evaluate(t => { const d = new Date(t); return d.toLocaleDateString(undefined, { weekday: 'short' }) + ' ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); }, D0 + m * 6e4), [e0, e1, e2, e3] = await Promise.all([0, 1605, 1800, 2100].map(dhm));
+    const strip26 = await p.evaluate(() => [...document.querySelectorAll('#view-work .rd .tw-k > li[data-t] .v > [aria-hidden]')].map(e => e.textContent.replace(/\s/g, ' '))), dhm = m => p.evaluate(t => { const d = new Date(t); return d.toLocaleDateString(undefined, { weekday: 'short' }) + ' ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); }, D0 + m * 6e4), [e0, e1, e2, e3] = await Promise.all([0, 1605, 1800, 2100].map(dhm));
     expect(strip26[0] === '28h 25m' && g.rows[0].m === '26h 45m' && g.say.endsWith('“Checkout redesign”, 26h 45m.'), at('past a day its times keep their minutes, as the strip’s do (' + JSON.stringify([strip26, g.rows[0].m, g.say]) + ')'));
     expect(g.rows[0].hear === 'Checkout redesign: 26 hours 45 minutes, worked on ' + e0 + ' to ' + e1 && g.hear === 'When each task ran, from ' + e0 + '. It waited on you from ' + e2 + ' to ' + e3.replace(/^\S+ /, e3.split(' ')[0] === e2.split(' ')[0] ? '' : '$&'), at('and each clock time is heard with its day (' + JSON.stringify([g.rows[0].hear, g.hear]) + ')'));
     // Where the clocks changed during the round, a round time is still the one the clock showed.
@@ -8792,14 +8795,14 @@ async function check() {
     const boxes = id => P.evaluate(i => { const e = document.querySelector('#view-work .rd[data-r="' + i + '"]'); e.querySelector('details.rdo').open = true;
       return ['prep', 'list', 'tokens'].map(k => { const c = e.querySelector('.tile-c[data-m="' + k + '"] .cmp'), b = c && c.querySelector('.mv'); return b ? [...b.childNodes].filter(q => !q.classList?.contains('vh')).map(q => q.textContent).join('').trim() + ' ' + b.dataset.d + ' ' + b.dataset.tone + ' | ' + c.querySelector('.mv-b').textContent : ''; }).join('; '); }, id);
     const t1 = await said(2, { published: '2026-12-01T11:30:00Z', tokens: 800, listUsd: 10.4 });
-    expect(t1 === '2.5× more bad | Round 8: 1h; About the same same neutral | Round 8: $10.00; 20% less good | Round 8: 1k', at('each figure says how it compares with the round before, red where worse and green where better (' + t1 + ')'));
+    expect(t1 === '150% more neutral | Round 8: 1h; About the same same neutral | Round 8: $10.00; 20% less neutral | Round 8: 1k', at('each figure says how it compares with the round before, in grey (' + t1 + ')'));
     const first = await boxes('was'); expect(first === '; ; ', at('the first round has none before it, and says nothing (' + first + ')'));
     const t2 = await said(4, { tokens: null, listMissing: 1, startedGuessed: true }); expect(t2 === '; ; ', at('a figure missing, in part or guessed is never compared (' + t2 + ')'));
-    const t3 = await said(6, { current: true, published: null, started: new Date().toISOString(), tokens: 500, listUsd: 15 }); expect(t3 === '; 50% more bad | Round 8: $10.00; ', at('a round still going says only what is already more (' + t3 + ')'));
-    const t5 = await said(7, { listUsd: 1660, tokens: 1900 }); expect(/; Over 10× more bad \| Round 8: \$10\.00; 90% more bad/.test(t5), at('a very large change is not given a number (' + t5 + ')'));
+    const t3 = await said(6, { current: true, answered: null, published: null, started: new Date().toISOString(), tokens: 500, listUsd: 15 }); expect(t3 === '; ; ', at('a round still going compares none of its three figures (' + t3 + ')'));
+    const t5 = await said(7, { listUsd: 1660, tokens: 1900 }); expect(/; over 10 times more neutral \| Round 8: \$10\.00; 90% more neutral/.test(t5), at('a very large change is not given a number (' + t5 + ')'));
     const t4 = await said(8, { listUsd: 99, break: 'Changed models' }); expect(t4 === '; ; ', at('after a new start for comparing, the round before isn’t compared (' + t4 + ')'));
     const c1 = await said(9, { cache: { read: 960, written: 40, input: 0 } }, { cache: { read: 800, written: 200, input: 0 } });
-    const cb = await P.evaluate(() => { const b = document.querySelector('#view-work .rd[data-r="is"] .stat[data-m=cache] .mv'); return b && [b.dataset.d, b.dataset.tone]; }); expect(cb && cb.join() === 'more,good', at('more read from the cache is good (' + JSON.stringify([cb, c1]) + ')'));
+    const cb = await P.evaluate(() => { const b = document.querySelector('#view-work .rd[data-r="is"] .stat[data-m=cache] .mv'); return b && [b.dataset.d, b.dataset.tone]; }); expect(cb && cb.join() === 'more,neutral', at('more read from the cache is said in grey (' + JSON.stringify([cb, c1]) + ')'));
     const key = await (async () => { await send(10, pair({ listUsd: 99, break: 'Changed models.' })); return P.locator('#view-work .rd[data-r="is"] .keyline').textContent(); })();
     expect(key.trim() === 'Earlier rounds aren’t compared (Changed models).', at('and it says why, in a line (' + key + ')'));
   }, null, { stub: { panes: true } });
@@ -8814,7 +8817,7 @@ async function check() {
     const b = await go(4, [45, 10, 20, 43]); expect(/Usual \$20\.00/.test(b.text) && b.line && b.hover.join() === 'Round 1: $45.00,Round 2: $10.00,Round 3: $20.00,Round 4: $43.00', at('three do, this round left out; each bar says its round and figure (' + JSON.stringify(b) + ')'));
     // Only whole figures make a usual, and one that is only part of a round is never said to be under it.
     const parts = await go(5, [[10, { partial: 1 }], [11, { partial: 1 }], [12, { partial: 1 }], 50]); expect(!/Usual/.test(parts.text), at('rounds only partly recorded make no usual (' + JSON.stringify(parts.text) + ')'));
-    const c = await go(6, [900, 10, 20, 12]); expect(c.past.join() === '$900' && c.key && !b.past.length && !b.key, at('one round far past the rest fades out at the top under its own figure, so the others can be read, and the page says so (' + JSON.stringify(c) + ')'));
+    const c = await go(6, [900, 10, 20, 12]); expect(c.past.join() === '$900' && !c.key && !b.past.length && !b.key, at('one round far past the rest fades out at the top under its own figure, so the others can be read, with no key under the figures (' + JSON.stringify(c) + ')'));
   });
   // All a round holds is inside its one edge.
   await dbFlow('v-block', FRESH_SEED, async ({ open, at }) => {
@@ -8961,7 +8964,7 @@ async function check() {
     expect(/^(At least )?\$[\d,.]+ at list price, (all \d+|\d+ of \d+) rounds$/.test(a.tot), at('the rounds start with what they come to, and of how many (' + JSON.stringify(a.tot) + ')'));
     expect(new Set(a.full).size === a.full.length && W.every(x => a.full.includes(x.id)), at('every task is told once (' + a.full.join() + ')'));
     const now = a.rows[0], usd = r => +(r.cost.match(/\$([\d.]+)/) || [0, 0])[1], sum = now.rows.reduce((n, r) => n + usd(r), 0);
-    expect(now.id === last.id && now.open && T.list.every(t => now.rows.some(r => r.id === t.id && usd(r) === t.usd && /^About/.test(r.cost) === t.about && r.share > 0 && r.bold >= 600)), at('the round under way lists its tasks, each with what it cost, in bold, about where it was told from the time, and its share (' + JSON.stringify(now.rows) + ')'));
+    expect(now.id === last.id && now.open && T.list.every(t => now.rows.some(r => r.id === t.id && usd(r) === t.usd && /^about/.test(r.cost) === t.about && r.share > 0 && r.bold >= 600)), at('the round under way lists its tasks, each with what it cost, in bold, about where it was told from the time, and its share (' + JSON.stringify(now.rows) + ')'));
     expect(Math.abs(sum - last.listUsd) < .005 && usd(now.rows.find(r => /^Shared/.test(r.name)) || { cost: '' }) === T.shared.usd, at('and what they share, together the round’s own price (' + sum.toFixed(2) + ' of ' + last.listUsd + ')'));
     const live = W.find(x => !over(x) && T.list.some(t => t.id === x.id)), cost = T.list.find(t => t.id === live.id);
     expect(a.spent[live.id].includes('$' + cost.usd.toFixed(2) + ' so far in '), at('an unfinished task says what it has cost so far (' + a.spent[live.id] + ')'));
@@ -9078,7 +9081,7 @@ async function check() {
     const none = await row('no-date'); expect(none && none.folded && !/19(69|70)/.test(none.text), at('a finished piece with no date says none, never one it made up (' + JSON.stringify(none) + ')'));
     const own = await row(linked.id); expect(own && !own.folded && own.card, at('a finished piece a card here belongs to stays open, its card in reach (' + JSON.stringify(own) + ')'));
     await send(P, 4, { work: [...others, { id: 'lead-done', title: 'Its lead', status: 'done', ended: now, updated: now }, { ...linked, parent: 'lead-done' }] });
-    const kid = await row(linked.id); expect(kid && kid.seen && kid.card && kid.lead === 'lead-done', at('as a helper of finished work too (' + JSON.stringify(kid) + ')'));
+    const kid = await row(linked.id); expect(kid && kid.seen && kid.card && !kid.lead, at('as a helper of finished work it is listed under Needs you (' + JSON.stringify(kid) + ')'));
     const many = Array.from({ length: 30 }, (_, i) => ({ ...R[i % R.length], id: 'n' + i, title: 'Number ' + i })); await send(P, 6, { rounds: many, totals: { ...PROGRESS.totals, rounds: 42 } });
     const tot = await P.locator('#view-work .tot').textContent();
     expect(/newest 30 rounds/.test(tot) && !/all 30/.test(tot), at('with more rounds than the record holds, the total says it covers the newest (' + JSON.stringify(tot) + ')'));
@@ -12639,9 +12642,9 @@ async function check() {
         const r = await p.evaluate(() => {
           const vis = el => el.getClientRects().length > 0;
           const parts = [];
-          for (const row of document.querySelectorAll('#view-work .w:not([data-folded])')) for (const md of row.querySelectorAll('.w-sum > .w-c > .md, .w-note > .md')) {
+          for (const row of document.querySelectorAll('#view-work .w:not([data-folded])')) for (const md of row.querySelectorAll('.w-sum > .w-c > .md, .w-note > .w-c > .md')) {
             if (!vis(md)) continue;
-            const label = md.closest('.w-note') ? (md.parentElement.querySelector('.band span') || {}).textContent : 'Summary';
+            const label = md.closest('.w-note') ? (md.closest('.w-note').querySelector('.w-lbl') || {}).textContent : 'Summary';
             const ch = (() => { const pr = document.createElement('span'); pr.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;font:' + getComputedStyle(md).font; pr.textContent = '0'.repeat(100); document.body.append(pr); const w = pr.getBoundingClientRect().width / 100; pr.remove(); return w; })();
             const blocks = [...md.querySelectorAll(':scope > p, :scope > ul > li, :scope > ol > li')].map(b => Math.round(b.getBoundingClientRect().height / parseFloat(getComputedStyle(b).lineHeight)));
             parts.push({ id: row.dataset.id, label, lead: !!md.querySelector(':scope > p.w-lead:first-child'), rows: md.querySelectorAll(':scope > ul.w-pts > li').length, blocks, measure: Math.round(md.getBoundingClientRect().width / ch * 10) / 10, fs: getComputedStyle(md).fontSize });
@@ -12671,7 +12674,7 @@ async function check() {
     try {
       const scan = () => p.evaluate(() => {
         const vis = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
-        const SEL = '.facts .v, .facts .k, .ck-v, .ck-k, .ck-head, .w-meta > *, .w-sub, .w-fold-m, .w-lbl, .st-lbl, .chip, .summary li, .dec-pos, .fold-s, .clear-why, .audience, .v-note, .note-foot .state, .code em, .w-c > .md > :first-child, .w-note > .md > :first-child, .w-pts > li, .tidy-msg, .cap .label, .opt .l, .meta-i, .suggest, .w-age, .upd';
+        const SEL = '.facts .v, .facts .k, .ck-v, .ck-k, .ck-head, .w-meta > *, .w-sub, .w-fold-m, .w-lbl, .st-lbl, .chip, .summary li, .dec-pos, .fold-s, .clear-why, .audience, .v-note, .note-foot .state, .code em, .w-c > .md > :first-child, .w-note > .w-c > .md > :first-child, .w-pts > li, .tidy-msg, .cap .label, .opt .l, .meta-i, .suggest, .w-age, .upd';
         const out = { n: 0, bad: [] };
         for (const el of document.querySelectorAll(SEL)) {
           if (!vis(el) || el.closest('.w-git, .fold-a, .from, textarea, .h-d')) continue;
@@ -13659,19 +13662,17 @@ async function check() {
         // ink at 600 and its words in the ink.
         const sn = await ev(() => {
           const page = getComputedStyle(document.body).backgroundColor;
-          const ns = [...document.querySelectorAll('#view-work .w:not([data-folded]) .w-note')].filter(vis).map(n => { const md = n.querySelector(':scope > .md, :scope > .w-c > .md'), w = getComputedStyle(md), se = n.querySelector(':scope > .band'), ss = se && getComputedStyle(se), g = se && se.querySelector('svg');
-            const br = se && se.getBoundingClientRect(), mr = md.getBoundingClientRect();
-            return { rule: parseFloat(getComputedStyle(n).borderLeftWidth), band: !!se && vis(se), h: br ? Math.round(br.height) : 0, label: se ? se.textContent.trim() : '', bg: ss ? ss.backgroundColor : '', tone: n.dataset.tone ? colour('var(--' + n.dataset.tone + ')') : 'none',
-              glyph: g ? getComputedStyle(g).color : '', words: ss ? ss.color : '', page, ratio: ss ? Math.min(contrast(ss.color, ss.backgroundColor, page), g ? contrast(getComputedStyle(g).color, ss.backgroundColor, page) : 0) : 0,
-              under: !!br && mr.top >= br.bottom - 0.5 && Math.abs(mr.left - br.left) <= 0.5, col: w.color, fw: +w.fontWeight }; });
+          const ns = [...document.querySelectorAll('#view-work .w:not([data-folded]) .w-note')].filter(vis).map(n => { const md = n.querySelector(':scope > .md, :scope > .w-c > .md'), w = getComputedStyle(md), l = n.querySelector('.w-lbl'), ls = l && getComputedStyle(l);
+            return { rule: parseFloat(getComputedStyle(n).borderLeftWidth), label: l ? l.textContent.trim() : '', filled: !!ls && ls.backgroundColor !== 'rgba(0, 0, 0, 0)', col: w.color, fw: +w.fontWeight }; });
           const xs = [...document.querySelectorAll('#view-work .w:not([data-folded]) .w-next')].filter(vis).map(n => { const cs = getComputedStyle(n), l = getComputedStyle(n.querySelector('.w-lbl')), i = getComputedStyle(n.querySelector(':scope > .i')), w = getComputedStyle(n.querySelector('.md'));
             const card = n.closest('.w'), behind = getComputedStyle(card).backgroundColor !== 'rgba(0, 0, 0, 0)' ? getComputedStyle(card).backgroundColor : page;
             const lit = (/rgba?\([^)]*\)/.exec(cs.backgroundImage) || ['rgba(0, 0, 0, 0)'])[0], top = 'rgb(' + over(lit, cs.backgroundColor).map(Math.round).join(', ') + ')';
             return { bg: cs.backgroundColor, img: cs.backgroundImage, behind, top, topRatio: Math.round(contrast(top, behind, page) * 1000) / 1000, footRatio: Math.round(contrast(cs.backgroundColor, behind, page) * 1000) / 1000, shadow: cs.boxShadow, ring: /(^|,\s*)(rgba?\([^)]*\)\s+)?0px 0px 0px 1px/.test(cs.boxShadow), under: /0px [1-9]\d*px [1-9]\d*px/.test(cs.boxShadow), rad: parseFloat(cs.borderTopLeftRadius), pad: parseFloat(cs.paddingLeft), lc: l.color, lw: +l.fontWeight, ic: i.color, col: w.color }; });
           return { ns, xs, ink: colour('var(--ink)'), raised: colour('var(--raised)'), fill: colour('var(--fill-2)'), accent: colour('var(--accent-ink)') };
         });
-        expect(sn.ns.length > 0 && sn.ns.every(n => n.rule === 0 && n.band && n.h === 24 && ['Where it stands', 'Why it stopped'].includes(n.label) && n.bg === n.tone && n.glyph === n.page && n.words === n.page && n.ratio >= 4.5 && n.under && n.col === sn.ink && n.fw >= 500),
-          at('Where it stands: a band in its status’s colour, its icon and label in the page’s colour at 4.5:1 or more; its words under it from the band’s edge, in the ink at 500 (' + JSON.stringify(sn.ns.slice(0, 2)) + ')'));
+        // Round 19: plain small text, like Summary beside it; no filled label, in any state.
+        expect(sn.ns.length > 0 && sn.ns.every(n => n.rule === 0 && !n.filled && ['Where it stands', 'Why it stopped'].includes(n.label) && n.col === sn.ink && n.fw >= 500),
+          at('Where it stands: plain small text, no filled label; its words in the ink at 500 (' + JSON.stringify(sn.ns.slice(0, 2)) + ')'));
         expect(sn.xs.length > 0 && sn.xs.every(n => n.bg !== n.behind && n.topRatio >= 1.06 && n.footRatio >= 1.1 && n.bg !== sn.fill && n.bg !== sn.raised && /gradient/.test(n.img) && n.ring && n.under && n.rad >= 8 && n.pad >= 8 && n.lc === sn.ink && n.lw >= 600 && n.ic === sn.accent && n.col === sn.ink),
           at('Next stands out: a lifted tile on a faint tint, not the card’s white and not grey, lit along its top, a shadow all round its edge and under it, its arrow in the accent, “Next” in the ink at 600, its words in the ink (' + JSON.stringify(sn.xs.slice(0, 2)) + ')'));
         expect(wd.bodies.length > 0 && !flat.length, at(`a task’s own words are rows, each with its icon and label (${wd.bodies.length} tasks: ` + [...new Set(wd.bodies.flatMap(b => b.map(r => r.lbl)))].join(', ') + (flat.length ? '; off: ' + JSON.stringify(flat[0]) : '') + ')'));
@@ -13747,19 +13748,19 @@ async function check() {
             // A task title is 15; the New or Updated word beside it is a scanned word, 13 (0.7's marks in 0.6's scale).
             // The three large figures and nothing else: the number and its cents 28, its unit 18; one with no figure is words, 13.
             const big = el.closest('.cost .tiles .tc-f .stat-v:not([data-none])');
-            const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.matches('.rd-c .v:not([data-none])') ? (innerWidth > 560 ? '18px' : '16px') : el.matches('.btn.end, .btn.end *, .w-cost .v, .w-cost .v *') || (el.closest(':is(.w-fold, .rt) .w-title') && !el.closest('.new')) ? '14px' : el.closest('.w-fold-x, .tshare, .w-cost[data-none]') ? '12px' : el.matches('.rd-n, .lead, .lead b, .part > details > summary > h3') ? '15px' : el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
+            const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.matches('.rd-c .v:not([data-none])') ? (innerWidth > 560 ? '18px' : '16px') : el.matches('.btn.end, .btn.end *, .w-cost .v, .w-cost .v *') || (el.closest(':is(.w-fold, .rt) .w-title') && !el.closest('.new')) ? '14px' : el.matches('.rd-n, .lead, .lead b, .part > details > summary > h3') ? '15px' : el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .w-c > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
             if (fs !== want) out.bad[name(el)] = fs + ' (want ' + want + ')';
           }
           return { ...out, big: document.querySelectorAll('.cost .tiles .tc-f .stat-v:not([data-none])').length };
         });
         const ty = await sizes();
-        expect(ty.n > 20 && !Object.keys(ty.bad).length, at(`${tag}: Work's words are 18, or 16 on a phone (a closed round's figures), 15 (titles, what a round came to), 14 (a finished task's row and its price, Summary, Where it stands, Next, Close), 12 (that row's second line, its share) or 13 (the rest), and its ${ty.big} large figures 28 with units 18, nothing else (${ty.n} measured)` + (Object.keys(ty.bad).length ? ': ' + Object.entries(ty.bad).slice(0, 10).map(([k, v]) => k + ' ' + v).join(', ') : '')));
+        expect(ty.n > 20 && !Object.keys(ty.bad).length, at(`${tag}: Work's words are 18, or 16 on a phone (a closed round's figures), 15 (titles, what a round came to), 14 (a finished task's row and its price, Summary, Where it stands, Next, Close), 13 (the rest, a finished task's second line and share among them), and its ${ty.big} large figures 28 with units 18, nothing else (${ty.n} measured)` + (Object.keys(ty.bad).length ? ': ' + Object.entries(ty.bad).slice(0, 10).map(([k, v]) => k + ' ' + v).join(', ') : '')));
         // Every part of a round is headed the same way (the owner, 23 Dec: one had another font).
         const heads = await p.evaluate(() => [...document.querySelectorAll('.cost .part > details > summary > h3')].map(h => getComputedStyle(h).fontSize + ' ' + getComputedStyle(h).fontWeight));
         expect(heads.length >= 3 && heads.every(h => h === '15px 600'), at(`${tag}: the headings of a round’s parts are all 15 at 600 (${heads.join(', ')})`));
         // The exception is as narrow as it says: any other size in the section, the figures' own included, is caught.
         const missed = [];
-        for (const css of ['.tc-f .stat-v{font-size:24px!important}', '.tc-f .stat-v i:not(.c){font-size:16px!important}', '.tc-f .stat-v i.c{font-size:18px!important}', '.rd-c .v{font-size:15px!important}', '.w-fold-x .w-sub{font-size:13px!important}', '.cost h3{font-size:14px!important}', '.did .w-cost .v{font-size:13px!important}',
+        for (const css of ['.tc-f .stat-v{font-size:24px!important}', '.tc-f .stat-v i:not(.c){font-size:16px!important}', '.tc-f .stat-v i.c{font-size:18px!important}', '.rd-c .v{font-size:15px!important}', '.w-fold-x .w-sub{font-size:12px!important}', '.cost h3{font-size:14px!important}', '.did .w-cost .v{font-size:13px!important}',
           '.cost .sub-l{font-size:14px!important}', '.tc-l{font-size:14px!important}', '.tc-s{font-size:14px!important}', '.flow-c b{font-size:28px!important}', '.pbar b{font-size:18px!important}', '.tb td .v{font-size:14px!important}', '.stat > .stat-v{font-size:28px!important}']) {
           const tag2 = await p.addStyleTag({ content: css }), r = await sizes(); await tag2.evaluate(x => x.remove());
           if (!Object.keys(r.bad).length) missed.push(css);
