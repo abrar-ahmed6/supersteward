@@ -3480,7 +3480,7 @@ async function check() {
     };
     const go = async (p, q) => { await p.goto(base + '/' + (q ? '?' + q : '') + '#review'); await p.waitForTimeout(1100); return p; };
     // A device: its own storage and clock; the flow's db and comments.
-    const open = async (q = '', vp = null, more = {}) => { const ctx = await browser.newContext({ ...(vp ? { viewport: vp } : { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }), ...more }); ctxs.push(ctx); const p = await ctx.newPage(); watch(p, 'device ' + (++n)); return go(p, q); };
+    const open = async (q = '', vp = null, more = {}, before = null) => { const ctx = await browser.newContext({ ...(vp ? { viewport: vp } : { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }), ...more }); ctxs.push(ctx); const p = await ctx.newPage(); watch(p, 'device ' + (++n)); if (before) await before(p); return go(p, q); };
     // Another tab of a device (it shares that device's storage).
     const tab = async (p, q = '') => { const x = await p.context().newPage(); watch(x, 'tab ' + (++n)); return go(x, q); };
     const db = () => dbOf(dbName);
@@ -4165,6 +4165,11 @@ async function check() {
       const P = await open('', { width: 1280, height: 900 });
       const none = await P.evaluate(s => (document.querySelector(s + ' .claude') || { innerText: '' }).innerText.replace(/\s+/g, ' ').trim(), sel(c2));
       expect(/no suggestion/i.test(none) && none.includes(why), at('a card with no suggestion says so and why, where the suggestion goes (' + JSON.stringify(none) + ')'));
+      // While the saved answers load too: never the button and the note at once, nor a note that goes once they arrive.
+      const L = await open('', { width: 1280, height: 900 }, {}, async p => { await p.addInitScript(() => { window.__recap = []; const see = () => { const el = document.querySelector('[data-act="add-note"]'), n = el && el.closest('.dec').querySelector('.dec-body > .note'); if (n && n.getClientRects().length) window.__recap.push(1); requestAnimationFrame(see); }; see(); Object.defineProperty(navigator, 'userAgentData', { value: { platform: 'macOS' } }); }); });
+      const seen = await L.evaluate(() => ({ note: window.__recap.length, keys: document.querySelector('#send [data-k]').dataset.k }));
+      expect(seen.note === 0, at('while the page loads, the recap never draws its note box (' + JSON.stringify(seen) + ')'));
+      expect(seen.keys === '⌘↩', at('Chrome on a Mac, which calls itself macOS, shows ⌘ on Send (' + JSON.stringify(seen) + ')'));
       const r0 = await look(P, rc);
       expect(!r0.field && !!r0.add && r0.head === 'info', at('What I heard from you keeps its note behind a button, and its mark never says it waits for an answer (' + JSON.stringify(r0) + ')'));
       await P.locator(sel(c2)).screenshot({ path: join(out, 'v-replies-no-suggestion.png') }); await P.locator(sel(rc)).screenshot({ path: join(out, 'v-replies-recap.png') });

@@ -719,7 +719,7 @@
   // Saved, or Not saved and why (setState).
   const noteBlock = (c, o, value) => {
     const key = c.key, wait = !ready && cardKeys.has(key), ro = wait || viewOnly, id = 'nt-' + key + (o ? '.' + o.id : ''), ask = o ? 'Add a note' : noteAsks(c, get(key));
-    return '<div class="note" data-item="' + esc(key) + '"' + (o ? ' data-opt="' + esc(o.id) + '"' : '') + '>'
+    return '<div class="note"' + (!o && recap(c) && !noteText(value) ? ' hidden' : '') + ' data-item="' + esc(key) + '"' + (o ? ' data-opt="' + esc(o.id) + '"' : '') + '>'
       + '<label class="note-l" for="' + esc(id) + '">' + (o ? 'Your note on ' + esc(optName(c, o)) + '<span class="vh">, in “' + esc(c.title) + '”</span>' : 'Your note<span class="vh"> on “' + esc(c.title) + '”</span>') + '</label>'
       + '<div class="field"><textarea id="' + esc(id) + '" rows="1" data-ask="' + esc(ask) + '" placeholder="' + esc(viewOnly ? '' : wait ? 'Loading your answers…' : ask) + '" aria-describedby="ask-' + esc(id) + ' st-' + esc(id) + '"' + (ro ? ' readonly' : '') + '>' + esc(value) + '</textarea>'
       + '<div class="tools"><button type="button" class="btn ghost small" data-act="tidy" hidden>' + ICON.wand + 'Improve</button>'
@@ -3407,7 +3407,7 @@
   // there, Send the rest, Send as it is now) it does nothing: uncertain delivery never posts again without a deliberate
   // press (answers.md). Send shows the keys where there is a keyboard (page.css), and names them to screen readers
   // (aria-keyshortcuts), only while they work (renderBar).
-  if (sendKeys) sendKeys.dataset.k = /Mac|iPhone|iPad/.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '') ? '⌘↩' : 'Ctrl ↩';      // drawn by page.css, so Send's own text stays its words
+  if (sendKeys) sendKeys.dataset.k = /mac|iphone|ipad/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '') ? '⌘↩' : 'Ctrl ↩';      // drawn by page.css, so Send's own text stays its words
   document.addEventListener('keydown', ev => {
     if (ev.key !== 'Enter' || !(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey || ev.isComposing || ev.defaultPrevented) return;
     if (bar.hidden || sendBtn.hidden || !$('#viewer').hidden || barPrimary !== 'send' || recovering()) return;
