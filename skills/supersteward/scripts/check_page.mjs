@@ -3423,6 +3423,139 @@ async function check() {
     const w2 = await writeWhen(p, 'answers', c.key, x => x.data.kept === true);
     expect(!!w2 && w2.data.kept === true && w2.data.seen && w2.data.seen.sig === 'changed-sig' && !(await p.locator(`${sel(c)} .changed`).isVisible().catch(() => false)) && await need() === n0, at('Keep my answer clears the mark and saves the answer against the card as it is now'));
   });
+  // ----- 0.11: answers from the keyboard, where a choice leads, how long work has waited, the week's limit as a bar -----
+  // A desktop page of its own on what the flow serves.
+  const desk = async (at, fn, more) => {
+    const ctx = await browser.newContext({ viewport: { width: 1100, height: 900 }, ...more }), p = await ctx.newPage(); p.setDefaultTimeout(8000);
+    p.on('pageerror', e => problems.push(at('page error: ' + e.message)));
+    try { await fn(p); } finally { await ctx.close().catch(() => {}); }
+  };
+  await flow('y-keys', 'all', FRESH_SEED, async (_, at, serve) => {
+    serve(null);
+    await desk(at, async p => {
+      await p.goto(base + '/#review'); await p.waitForTimeout(1200);
+      const one = cards.find(c => c.mode === 'one' && c.choices.length >= 2), many = cards.find(c => c.mode === 'many'), tiles = cards.find(c => c.mode === 'one' && !c.choices.length && c.options.length >= 2);
+      if (!one || !many || !tiles) return skipped.add('cards to answer from the keyboard');
+      const st = c => p.evaluate(s => { const el = document.querySelector(s); return { on: [...el.querySelectorAll('[aria-checked="true"]')].map(b => b.dataset.choice || b.closest('.tile').dataset.opt), v: el.querySelector('[data-act="verdict"][aria-pressed="true"]')?.dataset.v || '' }; }, sel(c));
+      const focus = () => p.evaluate(() => { const a = document.activeElement, d = a.closest?.('.dec'); return { card: d?.dataset.item || '', in: a.matches('h2.title') ? 'title' : a.matches('.fold button') ? 'row' : a.dataset.act || a.tagName }; });
+      const cards0 = await p.evaluate(() => [...document.querySelectorAll('#view-review > .dec')].map(d => d.dataset.item));
+      // Nothing answers while no card has the focus.
+      await p.keyboard.press('a'); await p.keyboard.press('l'); await p.waitForTimeout(200);
+      const none = await p.evaluate(() => document.querySelectorAll('#view-review [aria-checked="true"], #view-review [data-act="verdict"][aria-pressed="true"]').length);
+      expect(none === 0, at('with no card in focus, no letter answers anything (' + none + ')'));
+      // A click on a card's words puts the focus on it; J and K go to the next and the previous card and stop at the ends.
+      await p.locator(`${sel(tiles)} .line`).first().click(); const f0 = await focus();
+      expect(f0.card === tiles.key && f0.in === 'title', at('a click on a card’s words focuses the card (' + JSON.stringify(f0) + ')'));
+      await p.focus('#item-' + cards0[0] + ' h2.title');
+      const walk = []; for (const k of ['k', 'j', 'j', 'k']) { await p.keyboard.press(k); await p.waitForTimeout(150); walk.push(cards0.indexOf((await focus()).card)); }
+      expect(walk.join() === '0,1,2,1', at('J and K go to the next and the previous card, and stop at the first (' + walk + ')'));
+      for (let i = 0; i < cards0.length + 1; i++) await p.keyboard.press('j');
+      expect(cards0.indexOf((await focus()).card) === cards0.length - 1, at('J stops at the last card'));
+      const ring = await p.evaluate(() => { const c = getComputedStyle(document.activeElement); return c.outlineStyle + ' ' + c.outlineWidth; });
+      expect(ring === 'solid 2px', at('the card reached by a key shows the focus (' + ring + ')'));
+      // Letters pick, as a press of the button does: B, then A lets B go, A again clears it; on a many-pick card each toggles.
+      const go = c => p.focus(`${sel(c)} h2.title`);
+      const ids = c => (c.choices.length ? c.choices : c.options).map(x => x.id);
+      await go(many); await p.keyboard.press('a'); await p.keyboard.press('b'); const m1 = await st(many); await p.keyboard.press('a'); const m2 = await st(many);
+      expect(m1.on.join() === ids(many).slice(0, 2).join() && m2.on.join() === ids(many)[1], at('letters add and take away on a card that takes several (' + JSON.stringify([m1, m2]) + ')'));
+      await go(one); await p.keyboard.press('b'); const o1 = await st(one); await p.keyboard.press('Shift+A'); const o2 = await st(one); await p.keyboard.press('a'); const o3 = await st(one);
+      expect(o1.on.join() === ids(one)[1] && o2.on.join() === ids(one)[0] && !o3.on.length, at('B picks, A lets B go, and A again clears it (' + JSON.stringify([o1, o2, o3]) + ')'));
+      await p.keyboard.press('n'); const n1 = await st(one); await p.keyboard.press('l'); const l1 = await st(one); await p.keyboard.press('l'); const l2 = await st(one);
+      expect(n1.v === 'none' && l1.v === 'later' && l2.v === '', at('N is None of these, L is Decide later, and L again takes it back (' + [n1.v, l1.v, l2.v] + ')'));
+      // Never while writing, with a modifier, held down, or for a letter no option has.
+      await p.focus(`${sel(one)} > .dec-body > .note textarea`); await p.keyboard.type('a jolly banal note'); const w = await st(one), text = await p.inputValue(`${sel(one)} > .dec-body > .note textarea`);
+      expect(!w.on.length && !w.v && text === 'a jolly banal note', at('a note is only words (' + JSON.stringify([w, text]) + ')'));
+      await go(one); for (const k of ['Control+a', 'Alt+b', 'i']) await p.keyboard.press(k);
+      await p.evaluate(s => document.querySelector(s + ' h2.title').dispatchEvent(new KeyboardEvent('keydown', { key: 'a', repeat: true, bubbles: true })), sel(one));
+      const x = await st(one); expect(!x.on.length && !x.v, at('a modifier, a key held down or a letter with no option does nothing (' + JSON.stringify(x) + ')'));
+      // A one-pick card folds after a letter as after a tap, with the focus on its row; there letters do nothing, J goes on.
+      await p.fill(`${sel(one)} > .dec-body > .note textarea`, ''); await go(tiles); await p.keyboard.press('b'); await p.waitForTimeout(1300);
+      const f1 = await focus(), shut = await folded(p, tiles); await p.keyboard.press('a'); const s1 = await st(tiles); await p.keyboard.press('j'); await p.waitForTimeout(150); const f2 = await focus();
+      expect(shut && f1.card === tiles.key && f1.in === 'row' && s1.on.join() === ids(tiles)[1] && cards0.indexOf(f2.card) === cards0.indexOf(tiles.key) + 1, at('a card answered by a letter folds and keeps the focus on its row, where letters do nothing and J goes on (' + JSON.stringify([shut, f1, s1, f2]) + ')'));
+      await p.keyboard.press('k'); await p.waitForTimeout(150); const f3 = await focus();
+      expect(f3.card === tiles.key && f3.in === 'row' && await folded(p, tiles), at('K goes back to an answered card without opening it (' + JSON.stringify(f3) + ')'));
+      // Said where it can be found: once on the page, and to a screen reader on each control.
+      const said = await p.evaluate(s => { const e = document.querySelector('.key-line'), el = document.querySelector(s); return { line: e && e.getClientRects().length ? e.textContent.replace(/\s+/g, ' ').trim() : '', n: document.querySelectorAll('.key-line').length,
+        keys: [...el.querySelectorAll('[aria-keyshortcuts]')].map(b => b.getAttribute('aria-keyshortcuts')).join() }; }, sel(one));
+      expect(said.n === 1 && /pick/.test(said.line) && /Decide later/i.test(said.line) && said.keys === ids(one).map((_, i) => 'ABCDEFGHI'[i]).join() + ',N,L', at('the keys are said once, and on each control (' + JSON.stringify(said) + ')'));
+      await p.screenshot({ path: join(out, 'y-keys.png'), fullPage: true });
+      // On a card with so many options that one is lettered L or N, those keys do nothing: they would mean two things.
+      const data = JSON.parse(JSON.stringify(DATA)), d = data.cards.find(x => x.key === one.key); d.choices = Array.from({ length: 14 }, (_, i) => ({ id: 'c' + i, label: 'Choice ' + (i + 1) })); d.pick = 'c0'; d.sig = 'keys-14';
+      serve(data); await p.goto(base + '/?k14=1#review'); await p.waitForTimeout(1200); await go(one);
+      const w0 = await st(one); await p.keyboard.press('l'); await p.keyboard.press('n'); const w1 = await st(one), named = await p.evaluate(s => [...document.querySelectorAll(s + ' [data-act="verdict"]')].filter(b => b.hasAttribute('aria-keyshortcuts')).length, sel(one));
+      expect(JSON.stringify(w0) === JSON.stringify(w1) && named === 0, at('with an option lettered L and one lettered N, those keys answer nothing, and no button says they do (' + JSON.stringify([w0, w1, named]) + ')'));
+      // A page that can't save says nothing about answering from the keyboard.
+      serve(null); await p.goto(base + '/?ro=1#review'); await p.waitForTimeout(1200); await p.evaluate(() => { window.__denyWrites = true; });
+      await openCard(p, many); await p.locator(`${sel(many)} [data-act="pick"]`).last().click(); await p.locator('.readonly').waitFor(); await p.waitForTimeout(300);
+      expect(await p.locator('.key-line').isHidden(), at('a page that can’t save doesn’t offer the keys'));
+    });
+  });
+  await flow('y-keys-touch', 'all', FRESH_SEED, async (p, at) => {
+    expect(await p.locator('.key-line').count() === 1 && await p.locator('.key-line').isHidden(), at('a phone, with no keys, isn’t told about them'));
+  });
+  await flow('y-means', 'all', FRESH_SEED, async (p, at, serve) => {
+    const c = cards.find(c => c.mode === 'one' && c.choices.length >= 2 && !c.approval), w = cards.find(c => c.options.length >= 2 && !c.choices.length && c.mode !== 'none');
+    if (!c || !w) return skipped.add('cards to say where a choice leads');
+    const LONG = 'Two more days, and no note is lost on any phone, old or new, wherever you are', data = JSON.parse(JSON.stringify(DATA));
+    const d = data.cards.find(x => x.key === c.key), e = data.cards.find(x => x.key === w.key);
+    d.choices[0].means = 'Ships today; the fix follows'; d.choices[1].means = LONG; e.options[0].means = 'Reads as a chat message'; d.sig = 'means-1'; e.sig = 'means-2';
+    serve(data); await p.reload(); await p.waitForTimeout(1200);
+    const look = () => p.evaluate(([a, b]) => { const by = x => x.getAttribute('aria-describedby') || '', of = b => { const t = document.getElementById(by(b)); return t ? t.textContent : ''; };
+      const row = b => { const t = b.querySelector('.leads'), l = b.querySelector('.l'), cs = t && getComputedStyle(t); return { says: of(b), under: !!t && t.getBoundingClientRect().top >= l.getBoundingClientRect().top + 20, size: cs ? cs.fontSize : '', hid: t ? t.getAttribute('aria-hidden') : '' }; };
+      const tile = document.querySelector(b + ' .tile'), bare = document.querySelectorAll(b + ' .tile')[1];
+      return { rows: [...document.querySelectorAll(a + ' [data-act="choose"]')].map(row), tile: { says: of(tile.querySelector('[data-act="pick"]')), shown: tile.querySelector('.cap .leads')?.textContent || '', name: tile.querySelector('[data-act="pick"]').getAttribute('aria-label') }, bare: !!bare.querySelector('.leads') || !!by(bare.querySelector('[data-act="pick"]')) }; }, [sel(c), sel(w)]);
+    const g = await look();
+    expect(g.rows[0].says === 'Ships today; the fix follows' && g.rows[1].says === LONG && g.rows.slice(0, 2).every(r => r.under && r.size === '13px' && r.hid === 'true'), at('a choice says where it leads under its name, heard as its description (' + JSON.stringify(g.rows) + ')'));
+    expect(g.tile.says === 'Reads as a chat message' && g.tile.shown === g.tile.says && g.tile.name === 'Pick ' + (w.options[0].label || 'option 1') && !g.bare, at('an option says it under its label, never in its name, and one without says nothing (' + JSON.stringify([g.tile, g.bare]) + ')'));
+    expect(!(await sideways(p)), at('a long one wraps at phone width'));
+    await p.screenshot({ path: join(out, 'y-means.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'y-means-dark.png'), fullPage: true }); await p.emulateMedia({ colorScheme: 'light' });
+    // The answer goes with it, and a new one after the answer opens the card again and says so.
+    await pickIn(p, c, c.choices[0]);
+    const rec = await writeWhen(p, 'answers', c.key, x => !!x.data.seen);
+    expect(!!rec && rec.data.seen.t && rec.data.seen.t[c.choices[0].id] === 'Ships today; the fix follows', at('an answer keeps where its choices led (' + JSON.stringify(rec && rec.data.seen) + ')'));
+    d.choices[0].means = 'Ships on Monday'; delete d.choices[1].means; d.sig = 'means-3'; serve(data); await p.reload(); await p.waitForTimeout(1300);
+    const notice = await p.locator(`${sel(c)} .changed`).textContent().catch(() => '');
+    expect(!(await folded(p, c)) && notice.includes('What “' + c.choices[0].label + '” leads to is now: Ships on Monday.') && notice.includes('“' + c.choices[1].label + '” no longer says what it leads to.'), at('a new line under a choice opens the card and says so (' + JSON.stringify(notice) + ')'));
+  });
+  await flow('y-waiting', 'all', FRESH_SEED, async (p, at, serve) => {
+    const ago = m => new Date(Date.now() - m * 60e3).toISOString(), piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(1), who: { kind: 'subagent', name: id }, ...more });
+    const work = [piece('ask', 'waiting', { waitingSince: ago(192) }), piece('old', 'waiting'), piece('odd', 'waiting', { waitingSince: ago(-90) }), piece('run', 'working', { waitingSince: ago(50) })];
+    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {} } });
+    await p.goto(base + '/?w=1#work'); await p.waitForTimeout(900);
+    const got = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id]')].map(r => { const n = r.querySelector('.w-now'), c = n && n.cloneNode(true); if (c) c.querySelectorAll('.vh').forEach(v => v.remove()); return [r.dataset.id, n ? { t: c.textContent.replace(/\s+/g, ' ').trim(), tone: n.dataset.tone, since: !!n.querySelector('[data-since]') } : null]; })));
+    expect(got.ask && got.ask.t === 'Waiting on you for 3h 12m' && got.ask.tone === 'warn' && got.ask.since, at('work that needs you says for how long, and keeps counting (' + JSON.stringify(got.ask) + ')'));
+    expect(!got.old && !got.odd && !got.run, at('with no start kept, one in the future, or work under way, it says nothing (' + JSON.stringify(got) + ')'));
+    expect(!(await sideways(p)), at('it fits at phone width')); await p.screenshot({ path: join(out, 'y-waiting.png'), fullPage: true });
+    // Once every card it waits on was answered and sent, it waits on the reviewer no longer, whatever the record still says.
+    const c = cards.find(c => c.mode === 'one' && c.options.length && !c.choices.length && c.work); if (!c) return skipped.add('card with its work, for how long it waits');
+    const own = cards.filter(x => x.work === c.work && x.mode !== 'none');
+    serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work: [piece(c.work, 'waiting', { waitingSince: ago(60) })], totals: { work: 1, rounds: 0 }, weekly: null, budgets: {} } });
+    await p.goto(base + '/?w=2#work'); await p.waitForTimeout(900); const shown = () => p.locator('#view-work .w-now').isVisible().catch(() => false), s0 = await shown();
+    await p.evaluate(() => { location.hash = '#review'; }); await p.waitForTimeout(400);
+    for (const x of own) { await openCard(p, x); await pickIn(p, x, firstOf(x)); }
+    await p.waitForTimeout(1300); await p.evaluate(() => { location.hash = '#work'; }); await p.waitForTimeout(400); const s1 = await shown();
+    await p.evaluate(() => { location.hash = '#review'; }); await p.waitForTimeout(400); await p.click('#send'); await p.waitForTimeout(1800);
+    await p.evaluate(() => { location.hash = '#work'; }); await p.waitForTimeout(400); const s2 = await shown(), ask = await p.locator('#view-work .w-asks').textContent().catch(() => '');
+    expect(s0 && s1 && !s2 && /^Answered: /.test(ask.trim()), at('it says how long until the answers are sent, and then no longer (' + JSON.stringify([s0, s1, s2, ask]) + ')'));
+  });
+  await flow('y-limit', 'all', FRESH_SEED, async (p, at, serve) => {
+    const bar = () => p.evaluate(() => { const r = document.querySelector('#view-work .rd .stat[data-m="weekly"]'), b = r && r.querySelector('.wk'); if (!b) return r ? { none: true } : null;
+      const t = b.querySelector('.wk-t'), W = t.getBoundingClientRect(), pc = e => { const q = e.getBoundingClientRect(); return [Math.round((q.left - W.left) / W.width * 100), Math.round((q.right - W.left) / W.width * 100)]; };
+      return { segs: [...t.querySelectorAll('i')].map(i => [i.dataset.s, ...pc(i)].join(' ')), marks: [...t.querySelectorAll('u')].map(u => pc(u)[0]), inks: new Set([...t.querySelectorAll('i'), t, b].map(i => getComputedStyle(i).backgroundColor)).size, label: t.getAttribute('aria-label'), role: t.getAttribute('role'), key: [...b.querySelectorAll('.wk-k li')].map(l => l.textContent.trim()), value: r.querySelector('.stat-v').textContent, ring: !!r.querySelector('.ring') }; });
+    await openCost(p, serve, [costRound(1), costRound(2, { usageStart: 52, usageEnd: 71 })], 'lim'); const g = await bar();
+    expect(g && g.role === 'img' && g.segs.join() === 'was 0 52,now 52 71' && g.marks.join() === '75,90' && g.inks === 4 && g.value === '19%' && !g.ring, at('the week’s limit is one bar: what was used before, what this round added, and the marks where the page warns (' + JSON.stringify(g) + ')'));
+    expect(g && g.key.join(' / ') === 'Before this round 52% / This round 19% / Left 29%' && g.label === 'The week’s limit: 52% used before this round, 19% in it, 29% left', at('its parts are named with their figures, in words too (' + JSON.stringify(g && [g.key, g.label]) + ')'));
+    await p.locator('#view-work .rd .stat[data-m="weekly"]').first().scrollIntoViewIfNeeded(); await p.screenshot({ path: join(out, 'y-limit.png') });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'y-limit-dark.png') }); await p.emulateMedia({ colorScheme: 'light' });
+    expect(!(await sideways(p)), at('the bar fits at phone width'));
+    await openCost(p, serve, [costRound(1), costRound(2, { usageStart: 96, usageEnd: 3 })], 'lim2'); const r = await bar();
+    expect(r && r.none, at('a week that reset during the round draws no bar (' + JSON.stringify(r) + ')'));
+    await openCost(p, serve, [costRound(1), costRound(2, { current: true, answered: null, usageStart: 41, usageEnd: null })], 'lim3'); const o = await bar();
+    expect(o && o.value === 'Not yet' && o.segs.join() === 'was 0 41' && o.key.join(' / ') === 'Before this round 41%' && o.label === 'The week’s limit: 41% used before this round', at('a round under way shows where the week stood when it began, and never what is left: that isn’t known (' + JSON.stringify(o) + ')'));
+    await openCost(p, serve, [costRound(1), costRound(2, { usageStart: 50, usageEnd: 50 })], 'lim4'); const z = await bar();
+    expect(z && z.segs.join() === 'was 0 50' && z.key.join(' / ') === 'Before this round 50% / This round 0% / Left 50%', at('a round that used none says 0%, and draws nothing for it (' + JSON.stringify(z) + ')'));
+  });
   // ----- 0.6 round 2: flows on the db and comments this check's server holds -----
   // They outlive reloads and are apart from each device's storage (?bare=1 takes that away); every device and tab of a
   // flow shares them; thread ids only go up; each post is logged with the send records the db held as it posted. A

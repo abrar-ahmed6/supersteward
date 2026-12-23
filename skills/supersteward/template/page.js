@@ -770,7 +770,7 @@
   const pickMark = (c, on) => (c.mode === 'many' ? (on ? 'box-on' : 'box') : (on ? 'picked' : 'pick'));
   const pickInner = (c, on) => gl(pickMark(c, on)) + '<span>' + (on ? 'Picked' : 'Pick') + '</span>';
   const pickBtn = (c, o, on) => '<button type="button" class="btn small" data-act="pick" role="' + pickRole(c) + '" aria-checked="' + on + '" aria-label="' + esc('Pick ' + optName(c, o)) + '"' + sits(c.options.indexOf(o), c.options.length) + stop(c, o.id)
-    + (canEdit(c.key) ? '' : ' disabled') + '>' + pickInner(c, on) + '</button>';
+    + optKey(c.options.indexOf(o)) + toBy(c, o) + (canEdit(c.key) ? '' : ' disabled') + '>' + pickInner(c, on) + '</button>';
   // The Tab stop moves to the radio given (the arrow keys), else to the chosen one, else stays where it was.
   const rove = (group, to) => {
     const rs = $$('[role="radio"]', group); if (!rs.length) return;
@@ -789,6 +789,32 @@
   const picksOnTiles = c => c.mode !== 'none' && !c.choices.length;
   const LET = i => (i > 25 ? LET(Math.floor(i / 26) - 1) : '') + String.fromCharCode(65 + i % 26);
   const kbd = i => '<span class="key" aria-hidden="true">' + LET(i) + '</span>';
+  // Answering from the keyboard: A to I pick the option with that letter, N is None of these, L is Decide later, and J and K
+  // go to the next and the previous card. Only while the focus is in a card (a click on its words puts it there), so a key
+  // meant for something else never answers one; never while writing, with a modifier or held down. A key presses the card's
+  // own button, so it says, saves and undoes the same. From the tenth option on, a letter would mean two things: those are
+  // picked by hand, and on a card whose options are lettered as far as L or N, that key answers nothing.
+  const KEYED = 9, shortcut = k => ' aria-keyshortcuts="' + k + '"', optKey = i => (i < KEYED ? shortcut(LET(i)) : '');
+  const VERDICT_KEY = { none: 'N', later: 'L' }, verdictKey = (c, v) => (c && optsOf(c).length > VERDICT_KEY[v].charCodeAt(0) - 65 ? '' : VERDICT_KEY[v]);
+  document.addEventListener('keydown', ev => {
+    if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.repeat || ev.isComposing || ev.defaultPrevented || !/^[a-ln]$/i.test(ev.key)) return;
+    const el = ev.target.closest?.('#view-review > .dec'), k = ev.key.toLowerCase();
+    if (!el || cur || ev.target.closest('.note, input, textarea, select')) return;
+    if (k === 'j' || k === 'k') {
+      const all = $$('#view-review > .dec').filter(d => d.getClientRects().length), to = all[all.indexOf(el) + (k === 'j' ? 1 : -1)];
+      ev.preventDefault();
+      if (to) goTo(to.dataset.item, false); else say(k === 'j' ? 'This is the last card.' : 'This is the first card.');
+      return;
+    }
+    if (el.hasAttribute('data-folded')) return;
+    const b = k === 'l' || k === 'n' ? $('[data-act="verdict"][aria-keyshortcuts="' + k.toUpperCase() + '"]', el) : $$('[data-act="pick"], [data-act="choose"]', el)[k.charCodeAt(0) - 97];
+    if (!b || b.disabled) return;
+    ev.preventDefault(); b.focus({ preventScroll: true }); b.scrollIntoView({ block: 'nearest' }); b.click();
+  });
+  document.addEventListener('click', ev => {
+    const el = ev.target.closest?.('#view-review > .dec:not([data-folded])');
+    if (el && document.activeElement === document.body && matchMedia('(any-hover:hover)').matches && !String(getSelection())) $('h2.title', el).focus({ preventScroll: true });
+  });
   // A note on an option: beside Pick, an icon button named in words; with no Pick beside it, the words show too.
   const noteName = (o, has) => (has ? 'Your note on ' : 'Add a note on ') + (o.label || 'this');
   const noteBtn = (c, o, has) => {
@@ -829,7 +855,7 @@
       // One line under it: its letter when the pictures are what's picked, and its label (Claude's pick is said once,
       // in Claude's box above the options).
       // Always there, so the tiles of a row keep their rows: picture, caption, actions.
-      + '<figcaption class="cap">' + (picksOnTiles(c) ? kbd(c.options.indexOf(o)) : '') + (o.label ? '<span class="label">' + esc(o.label) + '</span>' : '') + '</figcaption>'
+      + '<figcaption class="cap">' + (picksOnTiles(c) ? kbd(c.options.indexOf(o)) : '') + (o.label || o.means ? '<span class="label">' + esc(o.label) + toHtml(c, o) + '</span>' : '') + '</figcaption>'
       + '<div class="tile-foot"><div class="row">' + (picksOnTiles(c) ? pickBtn(c, o, on) : '') + noteBtn(c, o, !!note) + '</div>'
       + '<div class="tile-note"' + (note ? '' : ' hidden') + '>' + noteBlock(c, o, note) + '</div></div>'
       + '</figure>';
@@ -840,8 +866,8 @@
   const VERDICT = { none: 'None of these', later: 'Decide later' };
   const VERDICT_D = { none: 'None of them works; say why in your note.', later: 'Keep it open; ' + esc(AGENT) + ' won’t act on it yet.' };     // HTML: AGENT escaped
   const verdictBtn = (v, s, k) => {
-    const on = s.verdict === v, id = 'v' + v[0] + '-' + k;
-    return '<button type="button" class="btn opt verdict" data-act="verdict" data-v="' + v + '" aria-pressed="' + on + '" aria-label="' + VERDICT[v] + '" aria-describedby="' + id + '" title="' + VERDICT_D[v] + '"' + (canEdit(k) ? '' : ' disabled') + '>'
+    const on = s.verdict === v, id = 'v' + v[0] + '-' + k, sk = verdictKey(itemsById.get(k), v);
+    return '<button type="button" class="btn opt verdict" data-act="verdict" data-v="' + v + '" aria-pressed="' + on + '" aria-label="' + VERDICT[v] + '" aria-describedby="' + id + '"' + (sk ? shortcut(sk) : '') + ' title="' + VERDICT_D[v] + '"' + (canEdit(k) ? '' : ' disabled') + '>'
       + '<span class="key gk">' + gl(on ? v + '-on' : v) + '</span><span class="l">' + VERDICT[v] + '</span><span class="vh" id="' + id + '">' + VERDICT_D[v] + '</span></button>';
   };
   const pickable = c => c.mode !== 'none' && (c.options.length > 0 || c.choices.length > 0);
@@ -874,7 +900,7 @@
   // Claude's pick), and only a real change there counts.
   const qNorm = t => String(t || '').normalize('NFC').replace(/\s+/g, ' ').trim();     // the words as written: marks count (C6)
   const evKey = e => (!e ? '' : typeof e === 'string' ? 'text:' + e : (e.state || '') + ':' + (e.how || ''));
-  const snapOf = c => ({ sig: c.sig || '', q: hash(qNorm(c.title) + '\u0001' + qNorm(c.line)), m: c.mode, p: c.pick || '', e: evKey(c.evidence), r: c.reversible || '', a: c.action || '',
+  const snapOf = c => ({ sig: c.sig || '', q: hash(qNorm(c.title) + '\u0001' + qNorm(c.line)), m: c.mode, p: c.pick || '', e: evKey(c.evidence), r: c.reversible || '', a: c.action || '', t: Object.fromEntries([...c.options, ...c.choices].filter(x => x.means).map(x => [x.id, x.means])),
     o: Object.fromEntries(c.options.map(x => [x.id, [x.label || '', hash([x.type || '', x.hash || x.src || '', x.text || ''].join('\u0001'))]])),
     ch: Object.fromEntries(c.choices.map(x => [x.id, x.label || ''])) });
   const readSnap = v => {
@@ -882,7 +908,8 @@
     const str = t => (typeof t === 'string' ? t : ''), o = dict();
     for (const [k, a] of Object.entries(v.o && typeof v.o === 'object' ? v.o : {})) if (Array.isArray(a)) o[k] = [str(a[0]), str(a[1])];
     const s = { sig: v.sig, q: str(v.q), p: str(v.p), o };
-    if (typeof v.m === 'string') { s.m = v.m; s.e = str(v.e); s.r = str(v.r); s.a = str(v.a); s.ch = dict(); for (const [k, x] of Object.entries(v.ch && typeof v.ch === 'object' ? v.ch : {})) s.ch[k] = str(x); }
+    if (typeof v.m === 'string') { s.m = v.m; s.e = str(v.e); s.r = str(v.r); s.a = str(v.a); s.ch = dict(); for (const [k, x] of Object.entries(v.ch && typeof v.ch === 'object' ? v.ch : {})) s.ch[k] = str(x);
+      s.t = dict(); for (const [k, x] of Object.entries(v.t && typeof v.t === 'object' ? v.t : {})) s.t[k] = str(x); }
     return s;
   };
   const EV_WORD = { verified: 'Verified', inferred: 'Inferred', unverified: 'Not verified' };
@@ -905,6 +932,11 @@
       for (const id of Object.keys(nc)) if (!has(wc, id)) out.push('Choice ' + name(nc, id) + ' added.');
       for (const id of Object.keys(wc)) if (!has(nc, id)) out.push('Choice ' + name(wc, id) + ' removed.');
       for (const id of Object.keys(nc)) if (has(wc, id) && wc[id] !== nc[id]) out.push('Choice ' + name(wc, id) + ' is now ' + name(nc, id) + '.');
+    }
+    // What an option leads to, on an option that was there before: one added or removed is said above.
+    if (v2) for (const [id, v] of Object.entries({ ...now.o, ...now.ch })) {
+      const had = has(was.t || {}, id) ? was.t[id] : '', has2 = has(now.t, id) ? now.t[id] : '';
+      if (had !== has2 && (has(was.o, id) || has(was.ch, id))) out.push(has2 ? 'What ' + name({ [id]: v }, id) + ' leads to is now: ' + has2 + '.' : name({ [id]: v }, id) + ' no longer says what it leads to.');
     }
     const all = sn => { const d = dict(); for (const [k, v] of Object.entries(sn.o || {})) d[k] = v; for (const [k, v] of Object.entries(sn.ch || {})) d[k] = [v]; return d; };
     const W = all(was), N = v2 ? all(now) : no;
@@ -930,8 +962,12 @@
     return '<span class="meta-i" data-ev="' + e.state + '" data-tone="' + v[2] + '">' + ic(v[0]) + '<span><b>' + esc(v[1]) + '</b>' + (e.how ? ': ' + mdLine(e.how) : '') + '</span></span>';
   };
   const REVERSIBLE = { easy: 'Easy to change later', hard: 'Hard to undo' };
+  // What picking it leads to, in one line under its name: its description, never part of its name.
+  const toId = (c, x) => 'to-' + esc(c.key) + '.' + esc(x.id);
+  const toHtml = (c, x) => (x.means ? '<small class="leads" id="' + toId(c, x) + '"' + (c.choices.length ? ' aria-hidden="true"' : '') + '>' + esc(x.means) + '</small>' : '');
+  const toBy = (c, x) => (x.means ? ' aria-describedby="' + toId(c, x) + '"' : '');
   const choiceBtn = (c, x, on, i) => '<button type="button" class="btn opt" data-act="choose" data-choice="' + esc(x.id) + '"' + (c.mode === 'none' ? '' : ' role="' + pickRole(c) + '" aria-checked="' + on + '"' + sits(i, c.choices.length) + stop(c, x.id))
-    + (c.mode === 'none' || !canEdit(c.key) ? ' disabled' : '') + '>' + kbd(i) + '<span class="l">' + esc(x.label) + '</span>'
+    + (c.mode === 'none' ? '' : optKey(i)) + toBy(c, x) + (c.mode === 'none' || !canEdit(c.key) ? ' disabled' : '') + '>' + kbd(i) + '<span class="l">' + esc(x.label) + toHtml(c, x) + '</span>'
     // Chosen, the row says so in a tick and a word, not by its fill alone (heard through aria-checked, so hidden here).
     + (c.mode === 'none' ? '' : '<span class="sel-w" aria-hidden="true">' + ICON.tick + '<span>Selected</span></span>') + '</button>';
   // Where a card stands, under its title: its place among the cards with something to pick ("2 of 5", "Decision 2 of 5"
@@ -1011,6 +1047,8 @@
   };
   const views = { review: $('#view-review'), work: $('#view-work') };
   // Clear all my answers, at the end of Review: a quiet control, its confirm drawn by the page (see clearAll).
+  // The keys, said once, where there are keys to press (page.css hides it on a phone).
+  const KEY_LINE = '<p class="key-line"><span>Click a card, then</span>' + [['A B', 'pick'], ['N', VERDICT.none], ['L', VERDICT.later], ['J K', 'next and back']].map(([k, w]) => '<span>' + k.split(' ').map(x => '<kbd class="key">' + x + '</kbd>').join(' ') + ' ' + w + '</span>').join('') + '</p>';
   const CLEAR_HTML = '<div class="clear-all" hidden><button type="button" class="btn act" data-act="clear-all" aria-expanded="false" aria-controls="clear-confirm" aria-describedby="clear-why" title="Start this page over. Anything you’ve sent, or started to send, stays.">' + ic('eraser') + '<span class="act-t">Clear all my answers</span></button><span id="clear-why" class="vh">Start this page over. Anything you’ve sent, or started to send, stays.</span>'
     + '<div id="clear-confirm" class="clear-confirm" role="group" aria-labelledby="clear-q" aria-describedby="clear-why" hidden><p id="clear-q"></p><div class="row"><button type="button" class="btn danger" data-act="clear-yes">Clear them</button><button type="button" class="btn ghost" data-act="clear-no">Keep them</button></div></div></div>';
   // The whole round as text to paste into any chat (copyHandoff): offered under the decisions, whatever the page can
@@ -1020,7 +1058,7 @@
   const renderItems = () => {
     unwatchSeen(views.review);
     // Who can read the answers is said before anything is written (T8).
-    views.review.innerHTML = DATA.cards.length ? '<p class="audience">' + ic('user') + '<span>People who can open this page can read your saved answers.</span></p>' + DATA.cards.map(card).join('') + CLEAR_HTML
+    views.review.innerHTML = DATA.cards.length ? '<p class="audience">' + ic('user') + '<span>People who can open this page can read your saved answers.</span></p>' + (DATA.cards.some(pickable) ? KEY_LINE : '') + DATA.cards.map(card).join('') + CLEAR_HTML
       : '<div class="empty"><h2>Nothing to decide yet</h2><p>When ' + esc(AGENT) + ' adds decisions, open this page again to see them.</p></div>';     // the top line says there are none (E2)
     views.review.insertAdjacentHTML('beforeend', DATA.cards.length ? handoff() : '');
     $$('#view-review .new').forEach(m => { m.hidden = true; });       // shown once the saved answers say the card has none
@@ -2150,9 +2188,11 @@
       // Focus still on the option picked (or on nothing) goes to the row; focus the reviewer moved to another control in
       // the card (None of these, the note, the microphone, Improve) keeps the card open under it.
       const pk = a && a.closest ? a.closest('[data-act="pick"], [data-act="choose"]') : null, onPick = !!pk && el.contains(pk) && (pk.dataset.choice || (pk.closest('.tile') || { dataset: {} }).dataset.opt) === opt;
-      if ((a && a !== document.body && el.contains(a) && !onPick) || (busy && !!micTa && el.contains(micTa)) || [...runs.keys()].some(b => el.contains(b)) || $$('.tidy', el).some(p => !p.hidden)) return;
+      // The title is where a click on the card's words puts it: no control, so it counts as nowhere.
+      const nowhere = !a || a === document.body || a === $('h2.title', el);
+      if ((!nowhere && el.contains(a) && !onPick) || (busy && !!micTa && el.contains(micTa)) || [...runs.keys()].some(b => el.contains(b)) || $$('.tidy', el).some(p => !p.hidden)) return;
       keepPlace(() => setFold(el, true));
-      if (onPick || !a || a === document.body) $('.fold button', el).focus({ preventScroll: true });
+      if (onPick || nowhere) $('.fold button', el).focus({ preventScroll: true });
     }, reduce.matches ? 0 : 600);
   };
   // The card the reviewer works in: where they click, or where keyboard focus goes. Moving to another card folds the
@@ -2449,9 +2489,10 @@
   const str = t => (typeof t === 'string' ? t : '');
   // The card as the reviewer saw it (contract §2): every send entry carries it, and every reader uses it, never today's
   // card (B4, C10). An option's label for messages: its label, else a wording's first line, else its id.
+  const leads = x => (x.means ? { means: x.means } : {});
   const snapshot = c => ({ sig: c.sig || '', title: c.title, line: c.line || '', mode: c.mode, pick: c.pick || '', work: c.work || '',
-    options: c.options.map(o => (o.type === 'text' ? { id: o.id, label: o.label || '', type: 'text', text: o.text } : { id: o.id, label: o.label || '', type: o.type, src: o.src, hash: o.hash || '' })),
-    choices: c.choices.map(x => ({ id: x.id, label: x.label || '' })), evidence: c.evidence ?? null, reversible: c.reversible || '', ...(c.action ? { action: c.action } : {}) });
+    options: c.options.map(o => (o.type === 'text' ? { id: o.id, label: o.label || '', type: 'text', text: o.text, ...leads(o) } : { id: o.id, label: o.label || '', type: o.type, src: o.src, hash: o.hash || '', ...leads(o) })),
+    choices: c.choices.map(x => ({ id: x.id, label: x.label || '', ...leads(x) })), evidence: c.evidence ?? null, reversible: c.reversible || '', ...(c.action ? { action: c.action } : {}) });
   const optLabel = x => (x.label || (x.type === 'text' && typeof x.text === 'string' && x.text.trim() ? x.text.trim().split('\n')[0].trim() : '') || x.id);
   // A card in the words an answer was given for (its `seen`), where they differ from today's: for showing that answer.
   const asSeen = (c, sn) => {
@@ -2492,7 +2533,8 @@
   const asked = k => {
     const byName = xs => xs.map(x => JSON.stringify(x)).sort(), ev = k.evidence;
     return JSON.stringify([plain(k.title), plain(k.line), k.mode, byName(k.options.map(o => [o.id, plain(o.label), o.type || '', o.hash || (o.type === 'text' ? plain(o.text) : o.src || '')])),
-      byName(k.choices.map(x => [x.id, plain(x.label)])), k.pick || '', isObj(ev) ? [ev.state, plain(ev.how)] : plain(ev), k.reversible || '', ...(k.action ? [plain(k.action)] : [])]);
+      byName(k.choices.map(x => [x.id, plain(x.label)])), k.pick || '', isObj(ev) ? [ev.state, plain(ev.how)] : plain(ev), k.reversible || '', ...(k.action ? [plain(k.action)] : []),
+      ...[byName([...k.options, ...k.choices].filter(x => x.means).map(x => [x.id, plain(x.means)]))].filter(m => m.length).map(m => ({ means: m }))]);
   };
   const sameAsked = (a, b) => asked(a) === asked(b);
   // Marks drawn on a card's stills, as a send entry holds them (supersteward.py: markup_problem): {still's option id:
@@ -3087,12 +3129,13 @@
   // click on the decision already in place, with nothing gliding, arms nothing (a scrollbar drag fires none of those).
   let unland = () => {}, scrolledAt = 0;
   addEventListener('scroll', () => { scrolledAt = performance.now(); }, { passive: true });
-  const goTo = key => {
+  // To a card, opened if it is folded; the keyboard passing by (open false) leaves a folded one as it is, on its row.
+  const goTo = (key, open = true) => {
     unland(); closeWhat(); const el = document.getElementById('item-' + key); if (!el) return;
-    if (el.hasAttribute('data-folded')) unfold(el);
+    if (open && el.hasAttribute('data-folded')) unfold(el);
     const smooth = !reduce.matches, off = () => el.getBoundingClientRect().top - (parseFloat(getComputedStyle(el).scrollMarginTop) || 0) - (parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0);   // where scrollIntoView puts its top
     const still = Math.abs(off()) <= 1 && performance.now() - scrolledAt > 150;
-    el.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' }); $('.dec-body h2', el)?.focus({ preventScroll: true });
+    el.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' }); $(el.hasAttribute('data-folded') ? '.fold button' : '.dec-body h2', el)?.focus({ preventScroll: true });
     if (!smooth || still) return;
     const USER = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
     let timer = 0;
@@ -3961,11 +4004,17 @@
   // What a piece is doing now (the record's phase, in one stable word), for how long, and the step it is on: only while it
   // is in progress or being checked, and only a phase the page knows. No phase, no line: nothing spins in its place.
   const PHASE = { reading: 'Reading', planning: 'Planning', editing: 'Editing', building: 'Building', checking: 'Running checks', reviewing: 'Reviewing' };
+  // Work that needs the reviewer says for how long, from when it began to wait (the record's waitingSince); with none kept,
+  // nothing, and nothing once every card it waits on was answered and sent: then it waits on Claude.
+  const asksOf = x => DATA.cards.filter(c => c.work === x.id && c.mode !== 'none');
+  const allAnswered = x => { const asks = asksOf(x); return asks.length > 0 && asks.every(c => ['sent', 'settled'].includes(cardState(c))); };
+  const sinceLine = (icon, tone, word, t, rest) => '<p class="w-now" data-tone="' + tone + '">' + ic(icon) + '<span>' + esc(word) + (t !== null ? ' for <span data-since="' + t + '">' + spoken(fmtMin((Date.now() - t) / 60e3), minWords((Date.now() - t) / 60e3)) + '</span>' : '') + rest + '</span></p>';
   const nowLine = x => {
+    if (x.status === 'waiting') { const t = when(x.waitingSince); return t !== null && Date.now() >= t && !allAnswered(x) ? sinceLine('clock', 'warn', 'Waiting on you', t, '') : ''; }
     if (!['working', 'review'].includes(x.status) || !Object.hasOwn(PHASE, x.phase)) return '';
-    const t = when(x.since), m = t !== null && Date.now() >= t ? (Date.now() - t) / 60e3 : null;
+    const t = when(x.since);
     const step = typeof x.step === 'string' && x.step.trim() ? ' · ' + mdLine(x.step.trim()) : '';
-    return '<p class="w-now" data-tone="info">' + ic('gauge') + '<span>' + esc(PHASE[x.phase]) + (m !== null ? ' for <span data-since="' + t + '">' + spoken(fmtMin(m), minWords(m)) + '</span>' : '') + step + '</span></p>';
+    return sinceLine('gauge', 'info', PHASE[x.phase], t !== null && Date.now() >= t ? t : null, step);
   };
   // How far it has got, from the record's real counts only, with what they count: a still bar, done and failed apart,
   // heard as a progress bar with its values. Counts that can't be true (more done than there are) are no counts.
@@ -4137,7 +4186,7 @@
     const chipRow = chips.filter(Boolean);
     // The decisions this piece waits on (cards whose `work` is it), each saying where it stands and taking the reviewer
     // to its card.
-    const asks = DATA.cards.filter(c => c.work === x.id && c.mode !== 'none');
+    const asks = asksOf(x);
     const asksHtml = asks.length ? '<p class="w-asks">' + asks.map(c => '<a class="btn small to" href="#item-' + esc(c.key) + '" data-act="to-card" data-key="' + esc(c.key) + '">' + askHtml(c) + '</a>').join('') + '</p>' : '';
     const body = (x.summary ? wRow('w-sum', 'file', 'Summary', points(x.summary)) : '') + proofRow(x, ck, stale) + (x.status === 'dropped' && x.reason ? wRow('w-note', 'x', 'Why it stopped', points(x.reason), 'neutral') : '')
       + (x.note ? wRow('w-note', 'note', 'Where it stands', points(x.note), GROUP_TONE[x.status] || 'neutral') : '') + (x.next ? wRow('w-next', 'next', 'Next', md(capital(x.next))) : '');
@@ -4281,8 +4330,18 @@
   };
   // A share of a whole as a small ring, beside the figure that says it.
   const ring = q => '<svg class="ring" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><circle class="on" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="' + Math.max(0, Math.min(100, q)).toFixed(1) + ' 100"/></svg>';
-  const statRow = (key, icon, name, sub, value, tone, none, mark) => '<li class="stat" data-m="' + key + '">' + hi(icon) + '<div class="stat-l"><b>' + esc(name) + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>'
-    + '<span class="stat-v"' + (tone ? ' data-tone="' + tone + '"' : '') + (none ? ' data-none' : '') + '>' + (mark || '') + esc(value) + '</span></li>';
+  // The week's limit as one bar: what was used before the round, what the round added and what it left (neither is known
+  // while it is under way), and a mark where the page starts to warn (75 and 90%, as the header's chip does). Nothing when it reset.
+  const WARN_AT = [75, 90];
+  const weekBar = R => {
+    const u0 = share(R.usageStart), u1 = share(R.usageEnd); if (u0 === null || (u1 !== null && u1 < u0)) return '';
+    const p = v => Math.round(v * 10) / 10 + '%', part = u1 === null ? null : u1 - u0, seg = (s, from, w) => (w > 0 ? '<i data-s="' + s + '" style="left:' + from + '%;width:' + w + '%"></i>' : '');
+    const key = [['was', 'Before this round', u0], ...(part === null ? [] : [['now', 'This round', part], ['left', 'Left', 100 - u1]])];
+    return '<div class="wk"><div class="wk-t" role="img" aria-label="' + esc('The week’s limit: ' + p(u0) + ' used before this round' + (part === null ? '' : ', ' + p(part) + ' in it, ' + p(100 - u1) + ' left')) + '">' + seg('was', 0, u0) + seg('now', u0, part) + WARN_AT.map(w => '<u style="left:' + w + '%"></u>').join('') + '</div>'
+      + '<ul class="wk-k" aria-hidden="true">' + key.map(([k, n, v]) => '<li><i data-s="' + k + '"></i>' + n + ' <b>' + p(v) + '</b></li>').join('') + '</ul></div>';
+  };
+  const statRow = (key, icon, name, sub, value, tone, none, mark, under) => '<li class="stat" data-m="' + key + '">' + hi(icon) + '<div class="stat-l"><b>' + esc(name) + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>'
+    + '<span class="stat-v"' + (tone ? ' data-tone="' + tone + '"' : '') + (none ? ' data-none' : '') + '>' + (mark || '') + esc(value) + '</span>' + (under || '') + '</li>';
   // A big figure: its unit and its cents step back, so the number is what is read first.
   const bigFig = v => esc(v).replace(/(\d)([a-zA-Z]+)/g, '$1<i>$2</i>').replace(/(\.\d\d)$/, '<i class="c">$1</i>');
   const tileOf = (m, name, sub, chart, value, none) => '<li class="tile-c" data-m="' + m.key + '"><p class="tc-l">' + hi(m.icon) + '<span>' + esc(name || m.name) + '</span></p>'
@@ -4463,7 +4522,7 @@
         if (v === null && !R.current && !why) { gone.push(m.key === 'list' ? 'cost' : m.key === 'tokens' ? 'tokens' : 'time to prepare'); continue; }
         tiles[m.key] = tileOf(m, m.key === 'tokens' && cacheShare(R) !== null ? 'New tokens' : '', parts.map(x => '<span>' + x + '</span>').join(' '), svg, value, v === null);
       }
-      else rows.push(statRow(m.key, m.icon, m.name, (cmp ? parts.shift() : '') + parts.join(' · '), value, '', v === null, v !== null && ['cache', 'weekly'].includes(m.key) ? ring(v) : ''));
+      else rows.push(statRow(m.key, m.icon, m.name, (cmp ? parts.shift() : '') + parts.join(' · '), value, '', v === null, v !== null && m.key === 'cache' ? ring(v) : '', m.key === 'weekly' ? weekBar(R) : ''));
     }
     const am = R.autoMode && typeof R.autoMode === 'object' ? AUTO[R.autoMode.server] : null, read = am && when(R.autoMode.at);
     if (am) rows.push(statRow('auto', 'shield', 'Auto mode server', esc(am[2]) + (read ? ' · ' + stamp(read, 'Read ', sentWhen(read)) : ''), am[0], am[1]));
@@ -4513,7 +4572,11 @@
   const ASK_WORD = { open: 'Needs your pick', draft: 'Answered, not sent yet', later: 'Left for later', changed: 'Changed since you answered' };
   const askHtml = c => { const st = cardState(c); return gl(st) + '<span>' + esc(ASK_WORD[st] || 'Answered') + ': <b>' + esc(c.title) + '</b></span>'; };
   // An answer that arrives while Work shows (another tab or device) moves the row's word on in place.
-  const syncAsk = key => { const c = itemsById.get(key); if (c) $$('#view-work [data-act="to-card"][data-key="' + CSS.escape(key) + '"]').forEach(a => paint(a, askHtml(c))); };
+  const syncAsk = key => {
+    const c = itemsById.get(key); if (!c) return;
+    $$('#view-work [data-act="to-card"][data-key="' + CSS.escape(key) + '"]').forEach(a => paint(a, askHtml(c)));
+    const x = c.work && workItems().find(w => w.id === c.work), n = x && x.status === 'waiting' && $('#view-work .w[data-id="' + CSS.escape(x.id) + '"] > .w-now'); if (n) n.hidden = allAnswered(x);
+  };
   // A card's way to its piece of work: its status glyph, "Unblocks <title>" while the work waits on the reviewer or is
   // stuck, else "Part of <title>", and its status in words. None when the work isn't on Work.
   const workLink = c => {

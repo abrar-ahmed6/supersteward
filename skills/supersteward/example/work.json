@@ -78,6 +78,7 @@
    "id": "dark-header",
    "title": "Header colours in Dark",
    "status": "waiting",
+   "waitingSince": "2026-12-04T11:10+00:00",
    "round": "r4",
    "who": {
     "kind": "session",

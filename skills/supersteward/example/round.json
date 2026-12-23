@@ -128,11 +128,13 @@
    "choices": [
     {
      "id": "friday",
-     "label": "Ship on Friday"
+     "label": "Ship on Friday",
+     "means": "Testers get it now; a note can still be lost"
     },
     {
      "id": "wait",
-     "label": "Wait for the fix"
+     "label": "Wait for the fix",
+     "means": "Two more days; the fix is tried on a phone first"
     }
    ],
    "pick": "wait",

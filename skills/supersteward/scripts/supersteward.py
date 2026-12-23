@@ -525,6 +525,17 @@ def lint_line(where, text, p):
             first(i[t.end():] if t else i, 'the list item')
 
 
+def lint_owner_only(where, what, text, p):
+    """What a card says an answer sets going or leads to is never a merge, push or publish."""
+    if acts_for_owner(text):
+        p.error(f'{where}: its {what} "{text}" would merge, push or publish. An answer on the page never sets that going: '
+                f'{OWNER_ONLY_RUN}. Take it off the card, or name a step an answer can set going (like "Deploy to the '
+                'test server"), and ask for the merge, push or publish in chat')
+    elif OWNER_ONLY_ACTION.search(text):
+        p.warn(f'{where}: {what} "{text}" names a merge, push or publish. If it would do one, take it off: an answer on the '
+               f'page never sets that going, {OWNER_ONLY_RUN}')
+
+
 def lint_round(cfg, rnd, p):
     """Sentence case on what the page shows as a heading, a title, an option, a choice or a link, no action that
     merges, pushes or publishes, and a suggestion (or why there is none) on every card to pick from. Only build runs it: answered and sync read the same files, and neither may ever stop an
@@ -539,14 +550,7 @@ def lint_round(cfg, rnd, p):
     for c in rnd['cards']:
         where = f'card "{c["id"]}"'
         lint_case(f'{where}: the title', c['title'], p)
-        act = c.get('action') or ''
-        if acts_for_owner(act):
-            p.error(f'{where}: its "action" "{act}" would merge, push or publish. An answer on the page never sets that going: '
-                    f'{OWNER_ONLY_RUN}. Take "action" off the card, or name a step an answer can set going (like "Deploy to the '
-                    'test server"), and ask for the merge, push or publish in chat')
-        elif OWNER_ONLY_ACTION.search(act):
-            p.warn(f'{where}: "action" "{act}" names a merge, push or publish. If it would do one, take it off: an answer on the '
-                   f'page never sets that going, {OWNER_ONLY_RUN}')
+        lint_owner_only(where, '"action"', c.get('action') or '', p)
         lint_line(where, c['line'], p)
         # A card to pick from carries Claude's suggestion or says why it has none: never silently neither.
         if c['mode'] != 'none' and not c.get('approval') and not c.get('pick') and not c.get('noPick'):
@@ -556,6 +560,9 @@ def lint_round(cfg, rnd, p):
             lint_case(f'{where}: the label of option "{o["id"]}"', o.get('label'), p)
         for ch in c['choices']:
             lint_case(f'{where}: the label of choice "{ch["id"]}"', ch['label'], p)
+        for o in c['options'] + c['choices']:
+            lint_case(f'{where}: "means" of "{o["id"]}"', o.get('means'), p)
+            lint_owner_only(where, f'"means" of "{o["id"]}",', o.get('means') or '', p)
         for e in c['code']:
             lint_case(f'{where}: the label of code link "{e["path"]}"', e.get('label'), p)
 
@@ -745,6 +752,18 @@ def parse_code(entry, where, p):
     return {k: v for k, v in {**e, 'path': path}.items() if v is not None}
 
 
+def means_of(o, where, p):
+    """What picking an option or choice leads to, as one short line under it ({'means': …}), or {} when it says nothing."""
+    m = o.get('means')
+    if m is None:
+        return {}
+    if not isinstance(m, str) or not m.strip() or '\n' in m or len(m.strip()) > EVIDENCE_MAX:
+        p.error(f'{where}: "means" of "{o["id"]}" is one short plain line, at most {EVIDENCE_MAX} characters: what picking it leads '
+                'to, like "Two more days; no note is lost"')
+        return {}
+    return {'means': m.strip()}
+
+
 def acts_for_owner(action):
     """Whether a card's action would merge, push or publish, rather than only name something merged, pushed or published."""
     return bool(OWNER_ONLY_ACTION.search(OWNER_ONLY_MENTION.sub(' ', action)))
@@ -811,14 +830,14 @@ def load_round(d, cfg, p, check_media=True):
                 elif len(text) > TEXT_MAX:
                     p.error(f'{where}: option "{o["id"]}" has {len(text)} characters of text; keep a wording under {TEXT_MAX} (a passage, not a document)')
                 else:
-                    opts.append({'id': o['id'], 'label': str(o.get('label') or ''), 'type': 'text', 'text': text.strip('\n')})
+                    opts.append({'id': o['id'], 'label': str(o.get('label') or ''), 'type': 'text', 'text': text.strip('\n'), **means_of(o, where, p)})
                 continue
             if o.get('text') is not None:
                 p.error(f'{where}: option "{o["id"]}" has "text"; words to compare go on a card of kind "text"')
                 continue
             m = media_for(d, o, kind, where, cfg, p, check_media)
             if m:
-                opts.append({'id': o['id'], 'label': str(o.get('label') or ''), **m})
+                opts.append({'id': o['id'], 'label': str(o.get('label') or ''), **m, **means_of(o, where, p)})
         sheet = os.path.join(d, 'out', 'sheets', cid + '.png')
         if check_media and os.path.isfile(sheet):     # a film made again after its sheet: the sheet shows the old one
             newer = [o['src'] for o in opts if o.get('type') == 'video' and os.path.getmtime(inside(d, o['src'])) > os.path.getmtime(sheet)]
@@ -834,7 +853,7 @@ def load_round(d, cfg, p, check_media=True):
                 p.error(f'{where}: choice id "{ch["id"]}" is used twice')
                 continue
             choice_ids.add(ch['id'])
-            choices.append({'id': ch['id'], 'label': str(ch['label'])})
+            choices.append({'id': ch['id'], 'label': str(ch['label']), **means_of(ch, where, p)})
         approval = mode == 'verdict'
         if approval:
             # Approve or Needs changes: the page gives both, and nothing is suggested, so the work is looked at before
@@ -848,6 +867,8 @@ def load_round(d, cfg, p, check_media=True):
             p.error(f'{where}: mode "none" has nothing to pick; remove its choices or use mode "one"')
         if mode != 'none' and not choices and not options:
             p.error(f'{where}: there is nothing to pick; add choices, or use mode "none" for a card that only takes a note')
+        if any(o.get('means') for o in opts) and (mode == 'none' or choices):
+            p.error(f'{where}: "means" says what picking something leads to: put it on what is picked here (' + ('nothing is' if mode == 'none' else 'the choices') + ')')
         pick = None if approval else c.get('pick', c.get('mine'))
         why = str(c.get('why', c.get('mineWhy')) or '').strip()
         if pick:
@@ -1026,8 +1047,8 @@ def card_sig(c):
     """The decision a card asks, as a short fingerprint: the question (title and line, by their words), how many answers
     it takes, each option by id with its label, its kind and its content (a picture or film by its content's hash, so a
     renamed file is the same and a new film under the old name is not; a wording by its words), each choice, Claude's
-    pick, what the pick rests on, how easy it is to undo and what Claude does once it is answered (only when the card says:
-    a card without one keeps the signature it had). Not the why, code links, the from line or the live line, and
+    pick, what the pick rests on, how easy it is to undo, what Claude does once it is answered and what each option leads to
+    (these two only when the card says: a card without them keeps the signature it had). Not the why, code links, the from line or the live line, and
     not the order of options: new words there are no new decision. An answer keeps the fingerprint it was given against,
     so the page can say when the card changed after it."""
     ev = c.get('evidence')
@@ -1038,6 +1059,9 @@ def card_sig(c):
             [ev['state'], plain(ev.get('how'))] if isinstance(ev, dict) else plain(ev), c.get('reversible') or '']
     if c.get('action'):
         body.append(plain(c['action']))
+    leads = sorted([x['id'], plain(x['means'])] for x in c['options'] + c['choices'] if x.get('means'))
+    if leads:
+        body.append({'means': leads})
     return hashlib.sha1(json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode('utf-8')).hexdigest()[:12]
 
 
@@ -1053,18 +1077,20 @@ def snapshot_sig(shot):
 def card_snapshot(c):
     """A built card as the reviewer's page shows it (references/answers.md, the card snapshot): its signature, question,
     mode, Claude's pick, the id of the piece of work it belongs to, each option (a wording with its full text, a picture
-    or film by its file and content hash), each choice, what the pick rests on, how easy it is to undo and what Claude
-    does once it is answered (when it says). Every answer
+    or film by its file and content hash) and each choice, with what it leads to when it says, what the pick rests on,
+    how easy it is to undo and what Claude does once it is answered (when it says). Every answer
     the page sends carries this copy, and
     published.json keeps it for each signature published, so an answer keeps its meaning when Claude later relabels or
     removes an option. page.js builds the identical object from the same built card."""
+    to = lambda o: {'means': o['means']} if o.get('means') else {}
+
     def opt(o):
         if o.get('type') == 'text':
-            return {'id': o['id'], 'label': o.get('label') or '', 'type': 'text', 'text': o.get('text') or ''}
-        return {'id': o['id'], 'label': o.get('label') or '', 'type': o.get('type'), 'src': o.get('src') or '', 'hash': o.get('hash') or ''}
+            return {'id': o['id'], 'label': o.get('label') or '', 'type': 'text', 'text': o.get('text') or '', **to(o)}
+        return {'id': o['id'], 'label': o.get('label') or '', 'type': o.get('type'), 'src': o.get('src') or '', 'hash': o.get('hash') or '', **to(o)}
     return {'sig': c['sig'], 'title': c['title'], 'line': c.get('line') or '', 'mode': c['mode'], 'pick': c.get('pick') or '',
             'work': c.get('work') or '',
-            'options': [opt(o) for o in c['options']], 'choices': [{'id': x['id'], 'label': x.get('label') or ''} for x in c['choices']],
+            'options': [opt(o) for o in c['options']], 'choices': [{'id': x['id'], 'label': x.get('label') or '', **to(x)} for x in c['choices']],
             'evidence': c.get('evidence') if c.get('evidence') is not None else None, 'reversible': c.get('reversible') or '',
             **({'action': c['action']} if c.get('action') else {})}
 
@@ -1100,8 +1126,9 @@ def check_now(x, where, p):
     st = x.get('step')
     if st is not None and (not isinstance(st, str) or not st.strip() or '\n' in st or len(st) > STEP_MAX):
         p.error(f'{where}: "step" is one plain line of at most {STEP_MAX} characters')
-    if x.get('since') is not None and not parse_time(x.get('since')):
-        p.error(f'{where}: "since" is an ISO time, like 2026-12-04T07:40+00:00')
+    for k in ('since', 'waitingSince'):
+        if x.get(k) is not None and not parse_time(x.get(k)):
+            p.error(f'{where}: "{k}" is an ISO time, like 2026-12-04T07:40+00:00')
     pr = x.get('progress')
     if pr is None:
         return
@@ -1565,7 +1592,7 @@ def check_parents(items, p):
 
 WORK_FIELDS = ('id', 'title', 'status', 'round', 'who', 'model', 'effort', 'context', 'tokens', 'minutes', 'git', 'started',
                'updated', 'ended', 'note', 'summary', 'next', 'reason', 'checks', 'findings', 'reopened', 'code', 'evidence',
-               'phase', 'step', 'since', 'progress', 'parent')
+               'phase', 'step', 'since', 'waitingSince', 'progress', 'parent')
 
 
 def decision_stats(d):
@@ -2538,8 +2565,8 @@ V3_FIELDS = {'send': {'kind', 'v', 'round', 'id', 'to', 'n', 'by', 'at', 'total'
              'entry': {'kind', 'rev', 'hash', 'sig', 'supersedes', 'resolves', 'state', 'card', 'markup', 'was'},
              'state': {'picks', 'verdict', 'note', 'notes', 'useNote', 'kept'},
              'card': {'sig', 'title', 'line', 'mode', 'pick', 'work', 'options', 'choices', 'evidence', 'reversible', 'action'},
-             'option': {'id', 'label', 'type', 'text', 'src', 'hash'},
-             'choice': {'id', 'label'},
+             'option': {'id', 'label', 'type', 'text', 'src', 'hash', 'means'},
+             'choice': {'id', 'label', 'means'},
              'was': {'sub', 'kind', 'state', 'card'}}
 V2_STATUS = ('pending', 'posted', 'dropped')          # send records of an earlier 0.6 build (v2): still read
 R1_STATUS = ('sending', 'sent', 'cut', 'failed')      # send records of the first 0.6 build: read as an older page's sends
@@ -2727,6 +2754,8 @@ def read_card(x, sig=None):
                 y.update(type='text', text=txt(o.get('text')))
             elif options and o.get('type') in ('image', 'video'):
                 y.update(type=o['type'], src=txt(o.get('src')), hash=txt(o.get('hash')))
+            if txt(o.get('means')):
+                y['means'] = o['means']
             out.append(y)
         return out
     options, choices = items(x.get('options'), True), items(x.get('choices'), False)
@@ -6148,6 +6177,11 @@ def cmd_work(a):
     if status not in NOW_STATUS:
         for k in ('phase', 'step', 'since'):
             x.pop(k, None)
+    # Since when it has waited on the reviewer: from the change that made it wait. A wait whose start was not kept has none.
+    if status != 'waiting':
+        x.pop('waitingSince', None)
+    elif a.action == 'add' or was['status'] != 'waiting':
+        x['waitingSince'] = now_iso()
     # How far it has got, from real counts only: what is counted, how many there are, how many are done (and failed).
     if a.clear_progress:
         x.pop('progress', None)

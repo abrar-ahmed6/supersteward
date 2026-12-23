@@ -107,11 +107,12 @@ VECTORS = [
 
 def ref_snapshot(c):
     """A built card as the reviewer's page shows it (contract §2): what every send entry keeps as its card."""
-    opt = lambda o: ({'id': o['id'], 'label': o.get('label') or '', 'type': 'text', 'text': o['text']} if o['type'] == 'text'
-                     else {'id': o['id'], 'label': o.get('label') or '', 'type': o['type'], 'src': o['src'], 'hash': o.get('hash') or ''})
+    to = lambda o: {'means': o['means']} if o.get('means') else {}
+    opt = lambda o: ({'id': o['id'], 'label': o.get('label') or '', 'type': 'text', 'text': o['text'], **to(o)} if o['type'] == 'text'
+                     else {'id': o['id'], 'label': o.get('label') or '', 'type': o['type'], 'src': o['src'], 'hash': o.get('hash') or '', **to(o)})
     return {'sig': c['sig'], 'title': c['title'], 'line': c.get('line') or '', 'mode': c['mode'], 'pick': c.get('pick') or '',
             'work': c.get('work') or '', 'options': [opt(o) for o in c['options']],
-            'choices': [{'id': x['id'], 'label': x.get('label') or ''} for x in c['choices']],
+            'choices': [{'id': x['id'], 'label': x.get('label') or '', **to(x)} for x in c['choices']],
             'evidence': c.get('evidence'), 'reversible': c.get('reversible') or '',
             **({'action': c['action']} if c.get('action') else {})}
 
@@ -2518,6 +2519,68 @@ class Cards(Folder):
         self.assertEqual(H.read_card(snap)['work'], 'list-films')
 
 
+class Means(Folder):
+    """What picking an option leads to (its "means"): one short line under it, part of what the reviewer answers."""
+    build_round = Cards.build_round
+    linted = lambda self, card: (lambda r, p: (H.lint_round(H.load_config(self.dir, H.Problems()), r, p), p)[1])(*self.build_round([card]))
+    CARD = dict(ROUND['cards'][0], choices=[{'id': 'x', 'label': 'X', 'means': 'Ships Friday; the fix follows'}, {'id': 'y', 'label': 'Y'}])
+
+    def test_m1_it_builds_counts_in_the_signature_and_goes_with_the_card(self):
+        r, p = self.build_round([dict(self.CARD)])
+        self.assertFalse(p.errors, p.errors)
+        c = r['cards'][0]
+        self.assertEqual(c['choices'], [{'id': 'x', 'label': 'X', 'means': 'Ships Friday; the fix follows'}, {'id': 'y', 'label': 'Y'}])
+        bare = self.build_round([dict(ROUND['cards'][0])])[0]['cards'][0]
+        self.assertEqual(bare['choices'], [{'id': 'x', 'label': 'X'}, {'id': 'y', 'label': 'Y'}], 'a card without one is as before')
+        self.assertNotEqual(c['sig'], bare['sig'], 'where a choice leads is part of the decision')
+        self.assertEqual(H.card_snapshot(c), ref_snapshot(c))
+        self.assertEqual(H.snapshot_sig(H.read_card(H.card_snapshot(c))), c['sig'], 'the copy a send keeps gives its signature back')
+        moved = self.build_round([dict(self.CARD, choices=[{'id': 'x', 'label': 'X'}, {'id': 'y', 'label': 'Y', 'means': 'Ships Friday; the fix follows'}])])[0]['cards'][0]
+        self.assertNotEqual(c['sig'], moved['sig'], 'the same line under another choice is another decision')
+
+    def test_m2_a_wording_takes_one_too(self):
+        card = {'id': 'w', 'kind': 'text', 'title': 'What it says', 'noPick': 'It is yours to call',
+                'options': [{'id': 'a', 'label': 'Plain', 'text': 'No notes yet.', 'means': 'Reads the same in every language'}, {'id': 'b', 'label': 'Warmer', 'text': 'Nothing here yet.'}]}
+        r, p = self.build_round([card])
+        self.assertFalse(p.errors, p.errors)
+        c = r['cards'][0]
+        self.assertEqual([o.get('means') for o in c['options']], ['Reads the same in every language', None])
+        self.assertEqual(H.card_snapshot(c), ref_snapshot(c))
+        self.assertEqual(H.snapshot_sig(H.read_card(H.card_snapshot(c))), c['sig'])
+
+    def test_m3_it_is_one_short_line(self):
+        for bad in ('', 'Ships Friday\nand announce', 'x' * 81, ['Ships'], 7):
+            for where in ('choices', 'options'):
+                with self.subTest(means=bad, where=where):
+                    card = dict(ROUND['cards'][0], choices=[{'id': 'x', 'label': 'X', 'means': bad}]) if where == 'choices' else \
+                        {'id': 'w', 'kind': 'text', 'title': 'T', 'noPick': 'Yours', 'options': [{'id': 'a', 'label': 'A', 'text': 'A', 'means': bad}]}
+                    r, p = self.build_round([card])
+                    self.assertTrue(any('"means"' in e and 'one short plain line' in e for e in p.errors), p.errors)
+
+        shown = {'options': [{'id': 'o', 'label': 'O', 'media': 'media/a.png', 'means': 'Ships Friday'}]}
+        for card in (dict(ROUND['cards'][0], **shown), dict(ROUND['cards'][2], **shown)):
+            r, p = self.build_round([card])
+            self.assertTrue(any('put it on what is picked' in e for e in p.errors), 'a picture that is only shown leads nowhere: ' + repr(p.errors))
+
+    def test_m4_it_never_promises_a_merge_push_or_publish_and_starts_with_a_capital(self):
+        card = lambda m: dict(ROUND['cards'][0], choices=[{'id': 'x', 'label': 'X', 'means': m}, {'id': 'y', 'label': 'Y'}])
+        p = self.linted(card('Merges the branch today'))
+        self.assertTrue(any('card "a"' in e and 'Merges the branch today' in e and 'own words in chat' in e for e in p.errors), (p.errors, p.warnings))
+        p = self.linted(card('Goes on the merged build'))
+        self.assertFalse(p.errors, p.errors)
+        self.assertTrue(any('"means"' in w for w in p.warnings), p.warnings)
+        self.assertTrue(any('"means"' in e or 'means' in e for e in self.linted(card('ships Friday')).errors), 'sentence case, as every line on the page')
+        p = self.linted(card('Ships Friday'))
+        self.assertFalse(p.errors or p.warnings, (p.errors, p.warnings))
+
+    def test_m5_a_send_that_holds_one_is_read_back(self):
+        self.write_round([dict(self.CARD), *ROUND['cards'][1:]])
+        code, out = self.answered(posted3('s1', {'a': self.e3('a', 'answer', ['x'])}))
+        self.assertEqual(code, 0, out)
+        self.assertIn('Picked: “X”', out)
+        self.assertNotIn('not what a page writes', out)
+
+
 class Verdict(Folder):
     """A verdict card (mode "verdict"): finished work to approve or send back, one tap each (references/cards.md)."""
     build_round = Cards.build_round
@@ -2876,6 +2939,33 @@ class Work(Folder):
         self.assertEqual(self.work('add', '--id', 'w2', '--title', 'Done at once', '--status', 'done')[0], 0)
         with open(os.path.join(self.dir, 'work.json'), encoding='utf-8') as f:
             self.assertTrue([y for y in json.load(f)['items'] if y['id'] == 'w2'][0].get('ended'), 'added as done: finished now')
+
+    def test_waiting_since_is_when_it_began_to_wait(self):
+        # How long a piece has waited on the reviewer: from the change that made it wait, kept through later edits, gone
+        # once it no longer waits, and never guessed for a record that didn't keep it.
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'Films')[0], 0)
+        self.assertNotIn('waitingSince', self.item())
+        self.assertEqual(self.work('update', '--id', 'w1', '--status', 'waiting')[0], 0)
+        self.assertTrue(H.parse_time(self.item().get('waitingSince')), self.item())
+        x = self.item(); x['waitingSince'] = '2026-12-01T10:00:00+00:00'
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [x]}, f)
+        self.assertEqual(self.work('update', '--id', 'w1', '--status', 'waiting', '--note', 'Two answers to go')[0], 0)
+        self.assertEqual(self.item()['waitingSince'], '2026-12-01T10:00:00+00:00', 'still the same wait')
+        self.assertEqual(self.work('update', '--id', 'w1', '--status', 'working')[0], 0)
+        self.assertNotIn('waitingSince', self.item())
+        self.assertEqual(self.work('update', '--id', 'w1', '--status', 'waiting')[0], 0)
+        self.assertNotEqual(self.item()['waitingSince'], '2026-12-01T10:00:00+00:00', 'waiting again is a new wait')
+        x = self.item(); del x['waitingSince']
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [x]}, f)
+        self.assertEqual(self.work('update', '--id', 'w1', '--note', 'Still waiting')[0], 0)
+        self.assertNotIn('waitingSince', self.item(), 'a wait whose start was never kept stays without one')
+        self.assertIn('waitingSince', H.WORK_FIELDS, 'it goes into the live record')
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'w1', 'title': 'Films', 'status': 'waiting', 'waitingSince': 'yesterday'}]}, f)
+        p = H.Problems(); H.load_work(self.dir, p)
+        self.assertTrue(any('waitingSince' in e for e in p.errors), p.errors)
 
     def test_now_what_it_is_doing_and_real_progress(self):
         # What a piece is doing now, in one of a few stable words, with the step it is on and since when; and progress
