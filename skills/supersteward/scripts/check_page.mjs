@@ -725,8 +725,8 @@ async function check() {
   // A message with a button, made as a reviewer makes one: a wording edited, then left with Escape. Null with no wording.
   const wordCard = cards.find(c => c.mode !== 'none' && !c.choices.length && c.options.some(o => o.type === 'text')) || null, wordOpt = wordCard && wordCard.options.find(o => o.type === 'text');
   let wordsN = 0;
-  const startWords = async p => { await openCard(p, wordCard); const t = tileSel(wordCard, wordOpt); await p.click(`${t} [data-act="edit"]`); await p.fill(`${t} .txt textarea`, 'Words for a message, ' + ++wordsN); };
-  const undoToast = async p => { await startWords(p); await p.keyboard.press('Escape'); };
+  const startWords = async (p, o = wordOpt) => { await openCard(p, wordCard); const t = tileSel(wordCard, o); await p.click(`${t} [data-act="edit"]`); await p.fill(`${t} .txt textarea`, 'Words for a message, ' + ++wordsN); };
+  const undoToast = async (p, o = wordOpt) => { await startWords(p, o); await p.keyboard.press('Escape'); };
   const fillNote = async (p, c, text) => { await openCard(p, c); await p.fill(noteTa(c), text); };
   // The Send bar (0.6): its words say what it knows; Send stays focusable when it can't send, with the reason beside it.
   const SEND = '#send:not([aria-disabled="true"])';
@@ -4970,7 +4970,7 @@ async function check() {
       const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), q = await phone.newPage(); q.on('pageerror', e => problems.push(at('page error: ' + e.message)));
       const many = [...work, ...[1, 2, 3, 4, 5, 6].map(i => piece('r' + i, 'review'))]; await start(many, { width: 390, height: 844 }, q);
       const cdp = await phone.newCDPSession(q), touch = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: y ? [{ x: 180, y }] : [] }), says = many.map(x => (x.id === 'c' ? { ...x, note: 'New words' } : x));
-      const under = await q.evaluate(() => { window.__row = document.elementFromPoint(180, 650).closest('.w'); return window.__row?.dataset.id; }); await touch('touchStart', 650); for (let y = 640; y > 400; y -= 20) { await touch('touchMove', y); await q.waitForTimeout(16); }
+      const [under, y0] = await q.evaluate(() => { for (let y = 650; y > 560; y -= 10) { const w = document.elementFromPoint(180, y)?.closest('.w'); if (w) { window.__row = w; return [w.dataset.id, y]; } } return ['', 650]; }); await touch('touchStart', y0); for (let y = y0 - 10; y > 400; y -= 20) { await touch('touchMove', y); await q.waitForTimeout(16); }
       await q.evaluate(r => window.__write('progress', 'now', r), rec(says)); await q.waitForTimeout(300); const cut = await q.evaluate(() => !window.__row.isConnected); await touch('touchMove', 380); await touch('touchEnd'); await q.waitForTimeout(500);
       await q.evaluate(r => window.__write('progress', 'now', r), rec(as({ c: 'waiting' }, says))); await q.waitForTimeout(3000);
       const where = await q.evaluate(() => document.querySelector('#view-work .w[data-id="c"]').closest('.group').dataset.group); await phone.close();
@@ -10506,18 +10506,22 @@ async function check() {
   }
   // P3: a toast that comes in the moment between two others waits its turn: none replaces another within a second.
   await dbFlow('r3-toast', FRESH_SEED, async ({ open, at }) => {
-    if (!wordCard) return skipped.add('a wording for toasts');
-    // Three edits taken back, each with the only way back to its words: such a message keeps its whole time.
+    const [w1, w2] = wordCard ? wordCard.options.filter(o => o.type === 'text') : []; if (!w2) return skipped.add('two wordings for toasts');
+    // Edits of two wordings taken back, each with the only way back to its words: such a message keeps its whole time.
     const P = await open();
     await P.evaluate(() => { const t = document.getElementById('toast'); window.__shows = []; new MutationObserver(() => window.__shows.push(performance.now())).observe(t, { childList: true }); });
-    await undoToast(P); await P.waitForTimeout(300);
-    await undoToast(P); await P.waitForTimeout(300);           // waits its turn
-    await startWords(P);
+    await undoToast(P, w1); await P.waitForTimeout(300);
+    await undoToast(P, w2); await P.waitForTimeout(300);           // waits its turn
+    await startWords(P, w1);
     // The moment the first goes (the pause before the second shows), a third comes.
-    await P.evaluate(s3 => { const t = document.getElementById('toast'), mo = new MutationObserver(() => { if (!t.classList.contains('on')) { mo.disconnect(); document.querySelector(s3)?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); } }); mo.observe(t, { attributes: true, attributeFilter: ['class'] }); }, `${tileSel(wordCard, wordOpt)} .txt textarea`);
+    await P.evaluate(s3 => { const t = document.getElementById('toast'), mo = new MutationObserver(() => { if (!t.classList.contains('on')) { mo.disconnect(); document.querySelector(s3)?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); } }); mo.observe(t, { attributes: true, attributeFilter: ['class'] }); }, `${tileSel(wordCard, w1)} .txt textarea`);
     await P.waitForTimeout(17500);
     const times = await P.evaluate(() => window.__shows), gaps = times.slice(1).map((t, i) => Math.round(t - times[i]));
     expect(times.length >= 3 && gaps.every(g => g >= 1000), at('P3: a toast that arrives as another leaves waits its turn: none replaces another within a second of showing (' + JSON.stringify(gaps) + ')'));
+    // The same wording edited and taken back twice: one message, whose button is for the newest words.
+    const Q = await open(); await undoToast(Q, w1); await Q.waitForTimeout(300); await undoToast(Q, w1); const last = 'Words for a message, ' + wordsN; await Q.waitForTimeout(400);
+    await Q.click('#toast.on .toast-act'); await Q.waitForTimeout(500); const words = await Q.locator(`${tileSel(wordCard, w1)} .wd`).textContent();
+    expect(words === last, at('the same wording taken back twice: Bring it back gives the newest words (' + JSON.stringify([words, last]) + ')'));
   });
   // E2: What will be sent, drawn again while a link in it has focus, keeps focus on that link.
   await dbFlow('r3-focus-what', FRESH_SEED, async ({ open, doc, put, at }) => {

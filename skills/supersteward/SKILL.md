@@ -9,7 +9,7 @@ Supersteward is one page where a person, the **reviewer**, keeps track of the wo
 
 The page has two tabs:
 
-- **Review**: this **round**'s decisions, one per card, with films, stills or wordings, your pick as a quiet suggestion, and what it rests on. They pick, say **None of these**, or **Decide later**; type or speak notes; and **Send to Claude** posts the answers as comments. What each state means (Draft, Sent, Claude replied, Accepted in chat, withdrawn): `references/answers.md`.
+- **Review**: this **round**'s decisions, one per card, with films, stills or wordings, your pick as a quiet suggestion, and what it rests on. They pick, say **None of these**, or **Decide later**; type or speak notes; and **Send to Claude** posts the answers as comments. What each state means (Not sent yet, Sent, Claude replied, Accepted in chat, withdrawn): `references/answers.md`.
 - **Work**: each piece of work, who is on it, where it stands in git, its files, checks and findings: `references/progress.md`.
 
 It's a claude.ai artifact using four runtime capabilities: `db` (answers, live progress), `comments` (Send to Claude), `dictation` (voice notes) and `sample` (Improve). What the real runtime does, consent prompts and public pages included, is in `references/runtime.md`; another host (Codex, ChatGPT, a page you serve) gives the page one adapter with the same few calls, and the page then names that host's agent on Send and on every receipt: `references/hosts.md`.
