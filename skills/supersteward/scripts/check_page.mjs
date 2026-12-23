@@ -3430,69 +3430,6 @@ async function check() {
     p.on('pageerror', e => problems.push(at('page error: ' + e.message)));
     try { await fn(p); } finally { await ctx.close().catch(() => {}); }
   };
-  await flow('y-keys', 'all', FRESH_SEED, async (_, at, serve) => {
-    serve(null);
-    await desk(at, async p => {
-      await p.goto(base + '/#review'); await p.waitForTimeout(1200);
-      const one = cards.find(c => c.mode === 'one' && c.choices.length >= 2), many = cards.find(c => c.mode === 'many'), tiles = cards.find(c => c.mode === 'one' && !c.choices.length && c.options.length >= 2);
-      if (!one || !many || !tiles) return skipped.add('cards to answer from the keyboard');
-      const st = c => p.evaluate(s => { const el = document.querySelector(s); return { on: [...el.querySelectorAll('[aria-checked="true"]')].map(b => b.dataset.choice || b.closest('.tile').dataset.opt), v: el.querySelector('[data-act="verdict"][aria-pressed="true"]')?.dataset.v || '' }; }, sel(c));
-      const focus = () => p.evaluate(() => { const a = document.activeElement, d = a.closest?.('.dec'); return { card: d?.dataset.item || '', in: a.matches('h2.title') ? 'title' : a.matches('.fold button') ? 'row' : a.dataset.act || a.tagName }; });
-      const cards0 = await p.evaluate(() => [...document.querySelectorAll('#view-review > .dec')].map(d => d.dataset.item));
-      // Nothing answers while no card has the focus.
-      await p.keyboard.press('a'); await p.keyboard.press('l'); await p.waitForTimeout(200);
-      const none = await p.evaluate(() => document.querySelectorAll('#view-review [aria-checked="true"], #view-review [data-act="verdict"][aria-pressed="true"]').length);
-      expect(none === 0, at('with no card in focus, no letter answers anything (' + none + ')'));
-      // A click on a card's words puts the focus on it; J and K go to the next and the previous card and stop at the ends.
-      await p.locator(`${sel(tiles)} .line`).first().click(); const f0 = await focus();
-      expect(f0.card === tiles.key && f0.in === 'title', at('a click on a card’s words focuses the card (' + JSON.stringify(f0) + ')'));
-      await p.focus('#item-' + cards0[0] + ' h2.title');
-      const walk = []; for (const k of ['k', 'j', 'j', 'k']) { await p.keyboard.press(k); await p.waitForTimeout(150); walk.push(cards0.indexOf((await focus()).card)); }
-      expect(walk.join() === '0,1,2,1', at('J and K go to the next and the previous card, and stop at the first (' + walk + ')'));
-      for (let i = 0; i < cards0.length + 1; i++) await p.keyboard.press('j');
-      expect(cards0.indexOf((await focus()).card) === cards0.length - 1, at('J stops at the last card'));
-      const ring = await p.evaluate(() => { const c = getComputedStyle(document.activeElement); return c.outlineStyle + ' ' + c.outlineWidth + (c.borderTopLeftRadius === getComputedStyle(document.documentElement).getPropertyValue('--r').trim() ? ', a control’s corner' : ', corner ' + c.borderTopLeftRadius); });
-      expect(ring === 'solid 2px, a control’s corner', at('the card reached by a key shows the focus, with a control’s corner (' + ring + ')'));
-      // Letters pick, as a press of the button does: B, then A lets B go, A again clears it; on a many-pick card each toggles.
-      const go = c => p.focus(`${sel(c)} h2.title`);
-      const ids = c => (c.choices.length ? c.choices : c.options).map(x => x.id);
-      await go(many); await p.keyboard.press('a'); await p.keyboard.press('b'); const m1 = await st(many); await p.keyboard.press('a'); const m2 = await st(many);
-      expect(m1.on.join() === ids(many).slice(0, 2).join() && m2.on.join() === ids(many)[1], at('letters add and take away on a card that takes several (' + JSON.stringify([m1, m2]) + ')'));
-      await go(one); await p.keyboard.press('b'); const o1 = await st(one); await p.keyboard.press('Shift+A'); const o2 = await st(one); await p.keyboard.press('a'); const o3 = await st(one);
-      expect(o1.on.join() === ids(one)[1] && o2.on.join() === ids(one)[0] && !o3.on.length, at('B picks, A lets B go, and A again clears it (' + JSON.stringify([o1, o2, o3]) + ')'));
-      await p.keyboard.press('n'); const n1 = await st(one); await p.keyboard.press('l'); const l1 = await st(one); await p.keyboard.press('l'); const l2 = await st(one);
-      expect(n1.v === 'none' && l1.v === 'later' && l2.v === '', at('N is None of these, L is Decide later, and L again takes it back (' + [n1.v, l1.v, l2.v] + ')'));
-      // Never while writing, with a modifier, held down, or for a letter no option has.
-      await p.focus(`${sel(one)} > .dec-body > .note textarea`); await p.keyboard.type('a jolly banal note'); const w = await st(one), text = await p.inputValue(`${sel(one)} > .dec-body > .note textarea`);
-      expect(!w.on.length && !w.v && text === 'a jolly banal note', at('a note is only words (' + JSON.stringify([w, text]) + ')'));
-      await go(one); for (const k of ['Control+a', 'Alt+b', 'i']) await p.keyboard.press(k);
-      await p.evaluate(s => document.querySelector(s + ' h2.title').dispatchEvent(new KeyboardEvent('keydown', { key: 'a', repeat: true, bubbles: true })), sel(one));
-      const x = await st(one); expect(!x.on.length && !x.v, at('a modifier, a key held down or a letter with no option does nothing (' + JSON.stringify(x) + ')'));
-      // A one-pick card folds after a letter as after a tap, with the focus on its row; there letters do nothing, J goes on.
-      await p.fill(`${sel(one)} > .dec-body > .note textarea`, ''); await go(tiles); await p.keyboard.press('b'); await p.waitForTimeout(1300);
-      const f1 = await focus(), shut = await folded(p, tiles); await p.keyboard.press('a'); const s1 = await st(tiles); await p.keyboard.press('j'); await p.waitForTimeout(150); const f2 = await focus();
-      expect(shut && f1.card === tiles.key && f1.in === 'row' && s1.on.join() === ids(tiles)[1] && cards0.indexOf(f2.card) === cards0.indexOf(tiles.key) + 1, at('a card answered by a letter folds and keeps the focus on its row, where letters do nothing and J goes on (' + JSON.stringify([shut, f1, s1, f2]) + ')'));
-      await p.keyboard.press('k'); await p.waitForTimeout(150); const f3 = await focus();
-      expect(f3.card === tiles.key && f3.in === 'row' && await folded(p, tiles), at('K goes back to an answered card without opening it (' + JSON.stringify(f3) + ')'));
-      // Said where it can be found: once on the page, and to a screen reader on each control.
-      const said = await p.evaluate(s => { const e = document.querySelector('.key-line'), el = document.querySelector(s); return { line: e && e.getClientRects().length ? e.textContent.replace(/\s+/g, ' ').trim() : '', n: document.querySelectorAll('.key-line').length,
-        keys: [...el.querySelectorAll('[aria-keyshortcuts]')].map(b => b.getAttribute('aria-keyshortcuts')).join() }; }, sel(one));
-      expect(said.n === 1 && /pick/.test(said.line) && /Decide later/i.test(said.line) && said.keys === ids(one).map((_, i) => 'ABCDEFGHI'[i]).join() + ',N,L', at('the keys are said once, and on each control (' + JSON.stringify(said) + ')'));
-      await p.screenshot({ path: join(out, 'y-keys.png'), fullPage: true });
-      // On a card with so many options that one is lettered L or N, those keys do nothing: they would mean two things.
-      const data = JSON.parse(JSON.stringify(DATA)), d = data.cards.find(x => x.key === one.key); d.choices = Array.from({ length: 14 }, (_, i) => ({ id: 'c' + i, label: 'Choice ' + (i + 1) })); d.pick = 'c0'; d.sig = 'keys-14';
-      serve(data); await p.goto(base + '/?k14=1#review'); await p.waitForTimeout(1200); await go(one);
-      const w0 = await st(one); await p.keyboard.press('l'); await p.keyboard.press('n'); const w1 = await st(one), named = await p.evaluate(s => [...document.querySelectorAll(s + ' [data-act="verdict"]')].filter(b => b.hasAttribute('aria-keyshortcuts')).length, sel(one));
-      expect(JSON.stringify(w0) === JSON.stringify(w1) && named === 0, at('with an option lettered L and one lettered N, those keys answer nothing, and no button says they do (' + JSON.stringify([w0, w1, named]) + ')'));
-      // A page that can't save says nothing about answering from the keyboard.
-      serve(null); await p.goto(base + '/?ro=1#review'); await p.waitForTimeout(1200); await p.evaluate(() => { window.__denyWrites = true; });
-      await openCard(p, many); await p.locator(`${sel(many)} [data-act="pick"]`).last().click(); await p.locator('.readonly').waitFor(); await p.waitForTimeout(300);
-      expect(await p.locator('.key-line').isHidden(), at('a page that can’t save doesn’t offer the keys'));
-    });
-  });
-  await flow('y-keys-touch', 'all', FRESH_SEED, async (p, at) => {
-    expect(await p.locator('.key-line').count() === 1 && await p.locator('.key-line').isHidden(), at('a phone, with no keys, isn’t told about them'));
-  });
   await flow('y-means', 'all', FRESH_SEED, async (p, at, serve) => {
     const c = cards.find(c => c.mode === 'one' && c.choices.length >= 2 && !c.approval), w = cards.find(c => c.options.length >= 2 && !c.choices.length && c.mode !== 'none');
     if (!c || !w) return skipped.add('cards to say where a choice leads');

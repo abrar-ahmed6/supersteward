@@ -290,10 +290,6 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 /* Who can read the answers (under the last decision), and why nothing can be changed when signed out: each an icon
    on the column and its words on the gutter. */
 .audience{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);margin:0 0 8px;color:var(--ink-3);font-size:13px;line-height:18px}
-.key-line{display:none}
-kbd.key{font-family:inherit}
-@media (hover:hover) and (pointer:fine){.key-line{display:flex;flex-wrap:wrap;gap:6px 16px;margin:12px 0 0;color:var(--ink-2);font-size:13px;line-height:20px}}
-.viewonly ~ .key-line{display:none}
 .audience > .i{height:18px}
 .viewonly{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);margin:0 0 24px;padding:12px 16px;border-radius:var(--r-tile);background:var(--fill-2);color:var(--ink);font-size:15px;line-height:22px}
 .viewonly > .i{height:22px;color:var(--ink-2)}

@@ -770,7 +770,7 @@
   const pickMark = (c, on) => (c.mode === 'many' ? (on ? 'box-on' : 'box') : (on ? 'picked' : 'pick'));
   const pickInner = (c, on) => gl(pickMark(c, on)) + '<span>' + (on ? 'Picked' : 'Pick') + '</span>';
   const pickBtn = (c, o, on) => '<button type="button" class="btn small" data-act="pick" role="' + pickRole(c) + '" aria-checked="' + on + '" aria-label="' + esc('Pick ' + optName(c, o)) + '"' + sits(c.options.indexOf(o), c.options.length) + stop(c, o.id)
-    + optKey(c.options.indexOf(o)) + toBy(c, o) + (canEdit(c.key) ? '' : ' disabled') + '>' + pickInner(c, on) + '</button>';
+    + toBy(c, o) + (canEdit(c.key) ? '' : ' disabled') + '>' + pickInner(c, on) + '</button>';
   // The Tab stop moves to the radio given (the arrow keys), else to the chosen one, else stays where it was.
   const rove = (group, to) => {
     const rs = $$('[role="radio"]', group); if (!rs.length) return;
@@ -789,32 +789,6 @@
   const picksOnTiles = c => c.mode !== 'none' && !c.choices.length;
   const LET = i => (i > 25 ? LET(Math.floor(i / 26) - 1) : '') + String.fromCharCode(65 + i % 26);
   const kbd = i => '<span class="key" aria-hidden="true">' + LET(i) + '</span>';
-  // Answering from the keyboard: A to I pick the option with that letter, N is None of these, L is Decide later, and J and K
-  // go to the next and the previous card. Only while the focus is in a card (a click on its words puts it there), so a key
-  // meant for something else never answers one; never while writing, with a modifier or held down. A key presses the card's
-  // own button, so it says, saves and undoes the same. From the tenth option on, a letter would mean two things: those are
-  // picked by hand, and on a card whose options are lettered as far as L or N, that key answers nothing.
-  const KEYED = 9, shortcut = k => ' aria-keyshortcuts="' + k + '"', optKey = i => (i < KEYED ? shortcut(LET(i)) : '');
-  const VERDICT_KEY = { none: 'N', later: 'L' }, verdictKey = (c, v) => (c && optsOf(c).length > VERDICT_KEY[v].charCodeAt(0) - 65 ? '' : VERDICT_KEY[v]);
-  document.addEventListener('keydown', ev => {
-    if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.repeat || ev.isComposing || ev.defaultPrevented || !/^[a-ln]$/i.test(ev.key)) return;
-    const el = ev.target.closest?.('#view-review > .dec'), k = ev.key.toLowerCase();
-    if (!el || cur || ev.target.closest('.note, input, textarea, select')) return;
-    if (k === 'j' || k === 'k') {
-      const all = $$('#view-review > .dec').filter(d => d.getClientRects().length), to = all[all.indexOf(el) + (k === 'j' ? 1 : -1)];
-      ev.preventDefault();
-      if (to) goTo(to.dataset.item, false); else say(k === 'j' ? 'This is the last card.' : 'This is the first card.');
-      return;
-    }
-    if (el.hasAttribute('data-folded')) return;
-    const b = k === 'l' || k === 'n' ? $('[data-act="verdict"][aria-keyshortcuts="' + k.toUpperCase() + '"]', el) : $$('[data-act="pick"], [data-act="choose"]', el)[k.charCodeAt(0) - 97];
-    if (!b || b.disabled) return;
-    ev.preventDefault(); b.focus({ preventScroll: true }); b.scrollIntoView({ block: 'nearest' }); b.click();
-  });
-  document.addEventListener('click', ev => {
-    const el = ev.target.closest?.('#view-review > .dec:not([data-folded])');
-    if (el && document.activeElement === document.body && matchMedia('(any-hover:hover)').matches && !String(getSelection())) $('h2.title', el).focus({ preventScroll: true });
-  });
   // A note on an option: beside Pick, an icon button named in words; with no Pick beside it, the words show too.
   const noteName = (o, has) => (has ? 'Your note on ' : 'Add a note on ') + (o.label || 'this');
   const noteBtn = (c, o, has) => {
@@ -866,8 +840,8 @@
   const VERDICT = { none: 'None of these', later: 'Decide later' };
   const VERDICT_D = { none: 'None of them works; say why in your note.', later: 'Keep it open; ' + esc(AGENT) + ' won’t act on it yet.' };     // HTML: AGENT escaped
   const verdictBtn = (v, s, k) => {
-    const on = s.verdict === v, id = 'v' + v[0] + '-' + k, sk = verdictKey(itemsById.get(k), v);
-    return '<button type="button" class="btn opt verdict" data-act="verdict" data-v="' + v + '" aria-pressed="' + on + '" aria-label="' + VERDICT[v] + '" aria-describedby="' + id + '"' + (sk ? shortcut(sk) : '') + ' title="' + VERDICT_D[v] + '"' + (canEdit(k) ? '' : ' disabled') + '>'
+    const on = s.verdict === v, id = 'v' + v[0] + '-' + k;
+    return '<button type="button" class="btn opt verdict" data-act="verdict" data-v="' + v + '" aria-pressed="' + on + '" aria-label="' + VERDICT[v] + '" aria-describedby="' + id + '" title="' + VERDICT_D[v] + '"' + (canEdit(k) ? '' : ' disabled') + '>'
       + '<span class="key gk">' + gl(on ? v + '-on' : v) + '</span><span class="l">' + VERDICT[v] + '</span><span class="vh" id="' + id + '">' + VERDICT_D[v] + '</span></button>';
   };
   const pickable = c => c.mode !== 'none' && (c.options.length > 0 || c.choices.length > 0);
@@ -967,7 +941,7 @@
   const toHtml = (c, x) => (x.means ? '<small class="leads" id="' + toId(c, x) + '"' + (c.choices.length ? ' aria-hidden="true"' : '') + '>' + esc(x.means) + '</small>' : '');
   const toBy = (c, x) => (x.means ? ' aria-describedby="' + toId(c, x) + '"' : '');
   const choiceBtn = (c, x, on, i) => '<button type="button" class="btn opt" data-act="choose" data-choice="' + esc(x.id) + '"' + (c.mode === 'none' ? '' : ' role="' + pickRole(c) + '" aria-checked="' + on + '"' + sits(i, c.choices.length) + stop(c, x.id))
-    + (c.mode === 'none' ? '' : optKey(i)) + toBy(c, x) + (c.mode === 'none' || !canEdit(c.key) ? ' disabled' : '') + '>' + kbd(i) + '<span class="l">' + esc(x.label) + toHtml(c, x) + '</span>'
+    + toBy(c, x) + (c.mode === 'none' || !canEdit(c.key) ? ' disabled' : '') + '>' + kbd(i) + '<span class="l">' + esc(x.label) + toHtml(c, x) + '</span>'
     // Chosen, the row says so in a tick and a word, not by its fill alone (heard through aria-checked, so hidden here).
     + (c.mode === 'none' ? '' : '<span class="sel-w" aria-hidden="true">' + ICON.tick + '<span>Selected</span></span>') + '</button>';
   // Where a card stands, under its title: its place among the cards with something to pick ("2 of 5", "Decision 2 of 5"
@@ -1047,8 +1021,6 @@
   };
   const views = { review: $('#view-review'), work: $('#view-work') };
   // Clear all my answers, at the end of Review: a quiet control, its confirm drawn by the page (see clearAll).
-  // The keys, said once, where there are keys to press (page.css hides it on a phone).
-  const KEY_LINE = '<p class="key-line"><span>Click a card, then</span>' + [['A B', 'pick'], ['N', VERDICT.none], ['L', VERDICT.later], ['J K', 'next and back']].map(([k, w]) => '<span>' + k.split(' ').map(x => '<kbd class="key">' + x + '</kbd>').join(' ') + ' ' + w + '</span>').join('') + '</p>';
   const CLEAR_HTML = '<div class="clear-all" hidden><button type="button" class="btn act" data-act="clear-all" aria-expanded="false" aria-controls="clear-confirm" aria-describedby="clear-why" title="Start this page over. Anything you’ve sent, or started to send, stays.">' + ic('eraser') + '<span class="act-t">Clear all my answers</span></button><span id="clear-why" class="vh">Start this page over. Anything you’ve sent, or started to send, stays.</span>'
     + '<div id="clear-confirm" class="clear-confirm" role="group" aria-labelledby="clear-q" aria-describedby="clear-why" hidden><p id="clear-q"></p><div class="row"><button type="button" class="btn danger" data-act="clear-yes">Clear them</button><button type="button" class="btn ghost" data-act="clear-no">Keep them</button></div></div></div>';
   // The whole round as text to paste into any chat (copyHandoff): offered under the decisions, whatever the page can
@@ -1058,7 +1030,7 @@
   const renderItems = () => {
     unwatchSeen(views.review);
     // Who can read the answers is said before anything is written (T8).
-    views.review.innerHTML = DATA.cards.length ? '<p class="audience">' + ic('user') + '<span>People who can open this page can read your saved answers.</span></p>' + (DATA.cards.some(pickable) ? KEY_LINE : '') + DATA.cards.map(card).join('') + CLEAR_HTML
+    views.review.innerHTML = DATA.cards.length ? '<p class="audience">' + ic('user') + '<span>People who can open this page can read your saved answers.</span></p>' + DATA.cards.map(card).join('') + CLEAR_HTML
       : '<div class="empty"><h2>Nothing to decide yet</h2><p>When ' + esc(AGENT) + ' adds decisions, open this page again to see them.</p></div>';     // the top line says there are none (E2)
     views.review.insertAdjacentHTML('beforeend', DATA.cards.length ? handoff() : '');
     $$('#view-review .new').forEach(m => { m.hidden = true; });       // shown once the saved answers say the card has none
@@ -2188,11 +2160,9 @@
       // Focus still on the option picked (or on nothing) goes to the row; focus the reviewer moved to another control in
       // the card (None of these, the note, the microphone, Improve) keeps the card open under it.
       const pk = a && a.closest ? a.closest('[data-act="pick"], [data-act="choose"]') : null, onPick = !!pk && el.contains(pk) && (pk.dataset.choice || (pk.closest('.tile') || { dataset: {} }).dataset.opt) === opt;
-      // The title is where a click on the card's words puts it: no control, so it counts as nowhere.
-      const nowhere = !a || a === document.body || a === $('h2.title', el);
-      if ((!nowhere && el.contains(a) && !onPick) || (busy && !!micTa && el.contains(micTa)) || [...runs.keys()].some(b => el.contains(b)) || $$('.tidy', el).some(p => !p.hidden)) return;
+      if ((a && a !== document.body && el.contains(a) && !onPick) || (busy && !!micTa && el.contains(micTa)) || [...runs.keys()].some(b => el.contains(b)) || $$('.tidy', el).some(p => !p.hidden)) return;
       keepPlace(() => setFold(el, true));
-      if (onPick || nowhere) $('.fold button', el).focus({ preventScroll: true });
+      if (onPick || !a || a === document.body) $('.fold button', el).focus({ preventScroll: true });
     }, reduce.matches ? 0 : 600);
   };
   // The card the reviewer works in: where they click, or where keyboard focus goes. Moving to another card folds the
@@ -3129,13 +3099,12 @@
   // click on the decision already in place, with nothing gliding, arms nothing (a scrollbar drag fires none of those).
   let unland = () => {}, scrolledAt = 0;
   addEventListener('scroll', () => { scrolledAt = performance.now(); }, { passive: true });
-  // To a card, opened if it is folded; the keyboard passing by (open false) leaves a folded one as it is, on its row.
-  const goTo = (key, open = true) => {
+  const goTo = key => {
     unland(); closeWhat(); const el = document.getElementById('item-' + key); if (!el) return;
-    if (open && el.hasAttribute('data-folded')) unfold(el);
+    if (el.hasAttribute('data-folded')) unfold(el);
     const smooth = !reduce.matches, off = () => el.getBoundingClientRect().top - (parseFloat(getComputedStyle(el).scrollMarginTop) || 0) - (parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0);   // where scrollIntoView puts its top
     const still = Math.abs(off()) <= 1 && performance.now() - scrolledAt > 150;
-    el.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' }); $(el.hasAttribute('data-folded') ? '.fold button' : '.dec-body h2', el)?.focus({ preventScroll: true });
+    el.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' }); $('.dec-body h2', el)?.focus({ preventScroll: true });
     if (!smooth || still) return;
     const USER = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
     let timer = 0;
