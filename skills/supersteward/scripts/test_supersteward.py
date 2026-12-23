@@ -4464,8 +4464,9 @@ class SentenceCase(Folder):
             self.assertEqual([e for e in p.errors + p.warnings if 'sentence case' in e or 'letter' in e or 'Title Case' in e], [], name)
         p = H.Problems()
         rnd = H.load_round(os.path.join(SKILL, 'example'), cfg, p, check_media=False)
-        self.assertTrue(rnd['cards'] and rnd['cards'][0]['options'], 'the example has a card with options')
-        rnd['cards'][0]['options'][0]['label'] = rnd['cards'][0]['options'][0]['label'].lower()
+        opts = next((c['options'] for c in rnd['cards'] if c['options']), None)
+        self.assertTrue(opts, 'the example has a card with options')
+        opts[0]['label'] = opts[0]['label'].lower()
         H.lint_round(cfg, rnd, p)
         self.assertEqual(len([e for e in p.errors if 'sentence case' in e]), 1, p.errors)
 
