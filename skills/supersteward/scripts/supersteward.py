@@ -1594,6 +1594,61 @@ def asked_of(cards):
     return sum(1 for c in cards if isinstance(c, dict) and c.get('mode', 'one') != 'none') if isinstance(cards, list) else None
 
 
+def poster_seen(path):
+    """The moment a film's still was taken at when its card was built, from the one still kept beside it; the record doesn't
+    hold it. More than one, or none, and the default stands."""
+    stem = os.path.splitext(path)[0]
+    at = [m for m in (re.match(r'.*\.poster-(\d+)\.jpg$', f) for f in glob.glob(glob.escape(stem) + '.poster-*.jpg')) if m]
+    return {'posterAt': int(at[0].group(1)) / 1000} if len(at) == 1 and not os.path.exists(stem + '.poster.jpg') else {}
+
+
+def judged_media(d, o, cfg):
+    """A picture or film as an earlier answer kept it (o: an option of that card), as a card holds one. None unless the folder
+    still holds the very file the answer was given on (its hash, kept with the answer): another one would say the reviewer
+    judged something they never saw."""
+    path, q = inside(d, o['src']), Problems()
+    if not (path and os.path.isfile(path) and isinstance(o.get('hash'), str) and sha1(path)[:12] == o['hash']):
+        return None
+    m = media_for(d, {'id': o['id'], 'media': o['src'], **poster_seen(path)}, None, 'an earlier decision', cfg, q)
+    return {**m, 'id': o['id'], 'label': index_safe(str(o.get('label') or ''))} if m and not q.errors else None
+
+
+def sent_back(d, rnd, costs, cfg, room):
+    """What the reviewer last judged on each card of this round, when that answer asked for something: Needs changes, or a
+    pick with a note. {card: {'round': its title, 'sentBack': Needs changes, 'picked': a picture itself was picked,
+    'options': {the option now: the picture or film then}}}, for the switch under a card's picture. The newest answer alone decides (Decide later, a note alone and one taken
+    back say nothing): a card approved since, or whose file is gone or changed, shows as any other. It belongs to no answer
+    and to no card's signature. room: how many files the artifact has left for them."""
+    asks = {c['id']: [o for o in c['options'] if o['type'] != 'text'] for c in rnd['cards'] if c['mode'] != 'none'}
+    out, files = {}, set()
+    for rid, data in reversed(archived_rounds(d, costs)):
+        sm = round_summary(data)
+        for row in sm['rows']:
+            if row['cat'] not in ('answer', 'conflict') or row['informs'] or not asks.get(row['id']):
+                continue
+            now, a = asks.pop(row['id']), data['answers'][row['id']]
+            notes, saved = a.get('optionNotes') if isinstance(a.get('optionNotes'), dict) else {}, a.get('card') if isinstance(a.get('card'), dict) else {}
+            whole = row['verdict'] == 'changes' or bool(str(a.get('note') or '').strip())
+            told = row['picks'] if whole else [i for i in row['picks'] if i in notes]
+            if row['cat'] == 'conflict' or not told:
+                continue
+            opts = saved.get('options') or next((c.get('options') for c in data.get('cards') or [] if isinstance(c, dict) and c.get('id') == row['id']), None) or []
+            opts = [o for o in opts if isinstance(o, dict) and isinstance(o.get('id'), str) and isinstance(o.get('src'), str)]
+            judged = [o for o in opts if o['id'] in told] or [o for o in opts if row['picks'] and not any(q['id'] in row['picks'] for q in opts)]
+            got = {}
+            for o in judged:
+                here = next((n for n in now if n['id'] == o['id']), now[0] if len(now) == len(judged) == 1 else None)
+                m = judged_media(d, o, cfg) if here and here.get('hash') != o.get('hash') else None
+                if m:
+                    got[here['id']] = m
+            need = {m[k] for m in got.values() for k in ('src', 'poster') if m.get(k)}
+            if got and len(files | need) <= room:
+                files |= need
+                out[row['id']] = {'round': index_safe(sm['title'] or rid), 'sentBack': row['verdict'] == 'changes',
+                                  'picked': any(o['id'] in told for o in judged), 'options': got}
+    return out
+
+
 def round_record(r, current, asked=None, pieces=None, detail=False, most=None):
     """One costs.json round, as the page draws it, with how much it held (decisions asked, pieces of work), so a big round
     is seen as a big one. Its agents are counted, and with detail listed (the newest round's more than an
@@ -2242,6 +2297,8 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
     # What the artifact must hold, checked against its 512-file cap before anything is written.
     own = [o for c in rnd['cards'] for o in c['options']] + [m for s in shows.values() for m in s.values()]
     refs = {}
+    back = sent_back(d, rnd, costs, cfg, ARTIFACT_MAX_FILES - 1 - len({o[k] for o in own for k in ('src', 'poster') if o.get(k)}))
+    own += [m for x in back.values() for m in x['options'].values()]
     for o in own:
         for key in ('src', 'poster'):
             if o.get(key):
@@ -2266,6 +2323,7 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
         ref = c.get('ref') or ((wg.get('base') or base_ref) if merged else wg.get('branch')) or base_ref
         pushed = (True if merged else bool(wg.get('pushed'))) if wg.get('branch') and not c.get('ref') else None
         cards.append({**{k: v for k, v in c.items() if k != 'ref'}, **({'earlier': said[c['id']]} if said.get(c['id']) and c.get('mode', 'one') != 'none' else {}),
+                      **({'was': back[c['id']]} if c['id'] in back else {}),
                       'code': [resolve_code(e, root, repo, e.get('ref') or ref, None if e.get('ref') else pushed, link_cache) for e in c.get('code') or []]})
     data = {'round': {'id': rnd['id'], 'title': rnd['title']}, 'agent': cfg['agent'], 'cards': cards, 'progress': progress}
     check_leaks(d, {**data, 'title': cfg['title'], 'subtitle': rnd['subtitle'], 'update': rnd.get('update'), 'links': cfg['links']}, cfg, p,
@@ -4323,7 +4381,9 @@ def round_summary(data):
         if repl:
             states.append('supersedes send ' + ', '.join(one_line(x) for x in repl))
             counts['supersedes'] += 1
-        rows.append({'id': cid, 'title': card_title, 'outcome': outcome, 'cat': cat, 'work': work, 'states': states, 'verdict': verdict})
+        rows.append({'id': cid, 'title': card_title, 'outcome': outcome, 'cat': cat, 'work': work, 'states': states, 'verdict': verdict,
+                     'picks': [i for i in ids if isinstance(i, str)] if cat == 'answer' else [],
+                     'informs': (shot.get('mode') or saved.get('mode')) == 'none'})
     return {'title': one_line(data.get('title') or ''), 'rows': rows, 'counts': counts}
 
 
@@ -6879,10 +6939,10 @@ def example_screen(header=None, gap=20, pad=20, x0=0, top=None):
     return ','.join(boxes)
 
 
-def example_spacing(x0_right):
+def example_spacing(x0_right, tight=10):
     """The spacing still's two halves: the same cards, the same padding and the same height. Only the gap between the
     cards differs (24 points on the left, 10 on the right), so the picture asks about spacing and nothing else."""
-    return example_screen(gap=24), example_screen(gap=10, x0=x0_right)
+    return example_screen(gap=24), example_screen(gap=tight, x0=x0_right)
 
 
 def cmd_example(a):
@@ -6930,6 +6990,7 @@ def cmd_example(a):
         'header-green': f'color=c={paper}:s={W}x{H},{screen(header="0x1F9D55")}',
         'header-violet': f'color=c={paper}:s={W}x{H},{screen(header="0x7C5CFF")}',
         'spacing': f'color=c=0xE4E4E9:s={2 * W + 40}x{H},' + ','.join(example_spacing(W + 40)),
+        'spacing-r3': f'color=c=0xE4E4E9:s={2 * W + 40}x{H},' + ','.join(example_spacing(W + 40, 2)),     # as it was sent back in round 3
     }
     for name, graph in stills.items():
         out = os.path.join(media, name + '.png')
@@ -6938,6 +6999,14 @@ def cmd_example(a):
         except RuntimeError as e:
             die(f'could not make {name}.png: {e}')
         print(f'wrote {show(out)}')
+    # Round 3's answers on pictures hold the very files they were given on, so a card asked again can show what was sent back.
+    path = os.path.join(a.dir, 'rounds', 'r3-answered.json')
+    with open(path, encoding='utf-8') as f:
+        saved = json.load(f)
+    for o in (o for c in saved['cards'] for o in c.get('options') or []):
+        if o.get('src'):
+            o['hash'] = sha1(os.path.join(a.dir, o['src']))[:12]
+    write_json(path, saved)
     print(f'\nExample ready. Its films and pictures are mock-ups drawn here, not captures of an app. Build it with: supersteward.py build {a.dir}')
 
 

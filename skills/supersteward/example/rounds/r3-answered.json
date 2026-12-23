@@ -63,6 +63,30 @@
    ],
    "pick": "no",
    "why": "it still loses a note in one case."
+  },
+  {
+   "id": "spacing",
+   "kind": "look",
+   "mode": "one",
+   "title": "List spacing: comfortable and compact",
+   "options": [
+    {
+     "id": "both",
+     "label": "Comfortable | compact",
+     "type": "image",
+     "src": "media/spacing-r3.png"
+    }
+   ],
+   "choices": [
+    {
+     "id": "approve",
+     "label": "Approve"
+    },
+    {
+     "id": "changes",
+     "label": "Needs changes"
+    }
+   ]
   }
  ],
  "answered": {
@@ -97,6 +121,15 @@
      "label": "Not yet"
     }
    ]
+  },
+  "spacing": {
+   "picked": [
+    {
+     "id": "changes",
+     "label": "Needs changes"
+    }
+   ],
+   "note": "Compact runs together. Give it a little more air."
   }
  }
 }

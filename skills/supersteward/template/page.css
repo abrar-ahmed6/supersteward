@@ -601,6 +601,20 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .tile .row{display:flex;gap:8px}
 .tile .row [data-act=pick]{flex:1}
 .tile .row .note-btn.small{margin-left:-12px}
+/* The version sent back, over the new one in the same frame; its switch stands right under them. On a narrow tile a long
+   name takes two lines rather than being cut. */
+.was{display:grid;gap:8px;align-content:start;justify-items:start;min-width:0}
+.was-p{position:absolute;inset:0}
+.tile[data-was] .media > :is(img,video,.dur,.fail),.tile:not([data-was]) .was-p,.tile[data-was] .was-p ~ .tick{visibility:hidden}
+/* The outline is only ever around what was picked, never the earlier one. */
+.tile[data-was][data-was][data-picked] .media{border-color:var(--line-soft);box-shadow:0 1px 2px var(--cast)}
+@media (forced-colors:active){.tile[data-was][data-was][data-picked] .media:not(:focus-visible){outline:0}}
+.was-sw{max-width:100%}
+.seg.was-sw button{height:auto;text-wrap:balance;min-width:0;min-height:28px;padding-block:4px;white-space:normal;overflow-wrap:anywhere}
+@media (pointer:coarse){.seg.was-sw button{min-height:44px;min-width:44px}}
+.seg.was-sw button:first-child{flex:none;white-space:nowrap}
+@media (max-width:560px){.tile:not(.solo) .seg.was-sw button{padding-inline:8px}}
+.opts[data-slider] .was{display:none}
 /* Two stills of one size, compared: the switch, a small track like the tabs', and one frame both lie in, the second
    over the first and cut off at the line. The frame has the stills' own shape, so nothing is cropped; a tall one is
    held to what the screen can show at once. Sideways is the line's, up and down the page's. */

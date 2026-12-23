@@ -4379,6 +4379,96 @@ class Costs(Folder):
         self.assertNotIn('decided', self.rec(0))
         self.assertNotIn('Choice A', json.dumps(self.rec(0)))
 
+    def test_the_version_sent_back_is_the_very_file_judged_and_only_the_newest(self):
+        """A card asked again shows the picture its newest answer was about, when that answer asked for something."""
+        os.makedirs(os.path.join(self.dir, 'media'), exist_ok=True)
+        os.makedirs(os.path.join(self.dir, 'rounds'), exist_ok=True)
+
+        def still(name, colour, size='120x200'):
+            f = os.path.join(self.dir, 'media', name + '.png')
+            H.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color={colour}:s={size}', '-frames:v', '1', f])
+            return {'id': 'shot', 'label': 'The list', 'type': 'image', 'src': f'media/{name}.png', 'hash': H.sha1(f)[:12]}
+        v1, v2, v3 = still('list-1', 'red'), still('list-2', 'blue'), still('list-3', 'green')
+        ways = [dict(x) for x in H.VERDICT_CHOICES]
+        cfg, costs = H.load_config(self.dir, H.Problems()), {'rounds': [{'round': r, 'agents': []} for r in ('r1', 'r2', 'r3')]}
+
+        def saved(rid, at, opts, answer, **card):
+            with open(os.path.join(self.dir, 'rounds', rid + '-answered.json'), 'w', encoding='utf-8') as f:
+                json.dump({'id': rid, 'title': 'Round ' + rid[1:], 'answered': {'at': at},
+                           'cards': [{'id': 'list', 'title': 'The list', 'mode': 'one', 'options': opts, 'choices': ways, **card}], 'answers': {'list': answer}}, f)
+
+        def was(*opts, mode='one', room=400):
+            return H.sent_back(self.dir, {'id': 'r4', 'cards': [{'id': 'list', 'mode': mode, 'options': list(opts)}]}, costs, cfg, room).get('list')
+        no = {'kind': 'answer', 'picked': [{'id': 'changes', 'label': 'Needs changes'}], 'note': 'Tighter.'}
+        yes = {'kind': 'answer', 'picked': [{'id': 'approve', 'label': 'Approve'}]}
+        self.assertIsNone(was(v2), 'never asked before')
+        saved('r1', '2026-12-10T09:00+00:00', [v1], no)
+        got = was(v2)
+        self.assertEqual((got['round'], got['sentBack'], got['options']['shot']['src']), ('Round 1', True, 'media/list-1.png'))
+        self.assertEqual(was({**v2, 'id': 'renamed'})['options']['renamed']['src'], 'media/list-1.png', 'one picture each: the same one, whatever its id')
+        self.assertIsNone(was(v1), 'the same file again is no other version')
+        self.assertIsNone(was(v2, mode='none'))
+        self.assertIsNone(was(v2, room=0), 'past the room the page has left')
+        saved('r2', '2026-12-12T09:00+00:00', [v2], no)
+        self.assertEqual(was(v3)['options']['shot']['src'], 'media/list-2.png', 'the newest, never an older one')
+        saved('r3', '2026-12-14T09:00+00:00', [v2], {'kind': 'later'})
+        self.assertEqual(was(v3)['round'], 'Round 2', 'left for later says nothing about it')
+        saved('r3', '2026-12-14T09:00+00:00', [v2], yes)
+        self.assertIsNone(was(v3), 'approved since: nothing was sent back')
+        # A pick among several, with a note: the one picked alone, and only where the note is.
+        two = [{**v1, 'id': 'a', 'label': 'A'}, {**v2, 'id': 'b', 'label': 'B'}]
+        now = [{**v3, 'id': 'a'}, {**v3, 'id': 'b'}]
+        saved('r3', '2026-12-14T09:00+00:00', two, {'kind': 'answer', 'picked': [{'id': 'b', 'label': 'B'}], 'note': 'A little darker.'}, choices=[])
+        got = was(*now)
+        self.assertEqual((got['sentBack'], got['picked'], {k: m['src'] for k, m in got['options'].items()}), (False, True, {'b': 'media/list-2.png'}))
+        saved('r3', '2026-12-14T09:00+00:00', two, {'kind': 'answer', 'picked': [{'id': 'b', 'label': 'B'}], 'optionNotes': {'a': {'label': 'A', 'note': 'Too red.'}}}, choices=[])
+        self.assertIsNone(was(*now), 'a note on another option asks nothing of the one picked')
+        # Answered in the card's own words, about the picture: neither sent back nor picked, for the words may be No.
+        own = [{'id': 'y', 'label': 'Yes, use it'}, {'id': 'n', 'label': 'No, not this'}]
+        saved('r3', '2026-12-14T09:00+00:00', [v2], {'kind': 'answer', 'picked': [own[1]], 'note': 'Too loud.'}, choices=own)
+        got = was(v3)
+        self.assertEqual((got['sentBack'], got['picked'], list(got['options'])), (False, False, ['shot']))
+        saved('r3', '2026-12-14T09:00+00:00', [v2], {**yes, 'note': 'Tighter next time.'})
+        self.assertEqual((was(v3)['sentBack'], was(v3)['picked']), (False, False), 'approved with a note: not a pick of a picture either')
+        # The file changed or gone since: nothing, rather than a picture they never saw.
+        saved('r3', '2026-12-14T09:00+00:00', [v2], no)
+        shutil.copy(os.path.join(self.dir, 'media', 'list-1.png'), os.path.join(self.dir, 'media', 'list-2.png'))
+        self.assertIsNone(was(v3), 'another file under the same name')
+        os.remove(os.path.join(self.dir, 'media', 'list-2.png'))
+        self.assertIsNone(was(v3), 'nor an older round’s in its place')
+
+    def test_the_version_sent_back_is_published_and_no_part_of_the_question(self):
+        d = os.path.join(self.dir, 'ex')
+        run('example', d)
+        data = json.loads(re.search(r'id="rv-data">(.*?)</script>', self.page_of(d), re.S).group(1))
+        c = next(c for c in data['cards'] if c.get('was'))
+        m = next(iter(c['was']['options'].values()))
+        with open(os.path.join(d, 'out', 'publish.json'), encoding='utf-8') as f:
+            plan = json.load(f)
+        self.assertIn(m['src'], plan['keep'], 'its file goes up with the page')
+        self.assertNotIn(m['src'], json.dumps(plan['cards']), 'and is no part of what the answer is about')
+        with open(os.path.join(d, 'rounds', 'r3-answered.json'), encoding='utf-8') as f:
+            saved = json.load(f)
+        os.remove(os.path.join(d, m['src']))
+        data = json.loads(re.search(r'id="rv-data">(.*?)</script>', self.page_of(d), re.S).group(1))
+        again = next(x for x in data['cards'] if x['id'] == c['id'])
+        self.assertEqual((again.get('was'), again['sig']), (None, c['sig']), 'with it or without, the same question')
+        self.assertTrue(saved['answers'][c['id']]['note'])
+
+    def page_of(self, d):
+        code, out = run('build', d)
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(d, 'out', 'index.html'), encoding='utf-8') as f:
+            return f.read()
+
+    def test_r21_an_earlier_films_still_is_the_one_its_card_showed(self):
+        film = os.path.join(self.dir, 'a.mp4')
+        self.assertEqual(H.poster_seen(film), {})
+        open(os.path.join(self.dir, 'a.poster-1200.jpg'), 'w').close()
+        self.assertEqual(H.poster_seen(film), {'posterAt': 1.2})
+        open(os.path.join(self.dir, 'a.poster-300.jpg'), 'w').close()
+        self.assertEqual(H.poster_seen(film), {}, 'two stills: which one it was is not known')
+
     def test_r21_ultra_is_an_effort(self):
         self.ok('cost', self.dir, 'agent', '--name', 'x', '--tokens', '5', '--effort', 'ultra')
         self.assertIn('ultra', json.dumps(self.rec()))

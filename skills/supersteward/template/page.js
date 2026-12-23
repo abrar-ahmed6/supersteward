@@ -999,6 +999,35 @@
     return '<button type="button" class="media" data-act="' + act + '"' + attrs + ' aria-label="' + esc(name) + '" data-name="' + esc(name) + '" data-what="' + esc(what || '') + '" data-kind="' + kind + '" aria-busy="true" aria-describedby="' + id + '">'
       + '<span class="wait" id="' + id + '">Loading ' + kind + '…</span>';
   };
+  // ---------- the version sent back ----------
+  // A card asked again after Needs changes, or after a pick with a note, holds the very picture or film that was judged
+  // (supersteward.py's sent_back): a switch under the new one shows it in its place, for looking only. It is no part of the
+  // answer or the card's signature.
+  const wasOf = (c, o) => {
+    const m = c.was && own(c.was.options, o.id); if (!m || (m.type !== 'image' && m.type !== 'video')) return null;
+    const says = c.was.round + (c.was.sentBack ? ', sent back' : c.was.picked ? ', your pick' : ', as you saw it');
+    return { ...m, id: 'was:' + o.id, was: o.id, says, label: (c.options.length > 1 && o.label ? o.label + ' · ' : '') + says };
+  };
+  const wasSwitch = (c, o) => {
+    const w = wasOf(c, o); if (!w) return '';
+    return '<div class="seg was-sw" role="group" aria-label="' + esc('Version of ' + (o.label || 'this') + ' shown') + '">' + [['', 'Now'], ['1', w.says]].map(([v, t]) => '<button type="button" data-act="was" data-on="' + v + '" aria-pressed="' + !v + '">' + esc(t) + '</button>').join('') + '</div>';
+  };
+  // The earlier one lies over the new one, inside its frame, so nothing moves; put up once it has loaded. A film shows its
+  // poster: it plays full screen. The new film stops while it is out of sight.
+  const showWas = async (tileEl, on) => {
+    const c = itemsById.get(tileEl.dataset.item), o = c.options.find(x => x.id === tileEl.dataset.opt), w = wasOf(c, o), box = $('.media', tileEl); if (!w || on === tileEl.hasAttribute('data-was')) return;
+    tileEl.dataset.want = on ? '1' : '';
+    if (on && !$('.was-p', box)) {
+      const i = new Image(); i.alt = w.label; i.src = w.type === 'video' ? w.poster : w.src;
+      try { await i.decode(); } catch (e) { return toast('Couldn’t load the earlier ' + (w.type === 'video' ? 'film' : 'picture') + '. Try again in a moment.'); }
+      if (!$('.was-p', box)) { const p = document.createElement('span'); p.className = 'was-p'; p.append(i); if (w.type === 'video') p.insertAdjacentHTML('beforeend', '<span class="dur">' + ICON.play + fmtDur(w.dur) + '</span>'); $('.tick', box).before(p); }
+      if (tileEl.dataset.want !== '1') return;      // back to Now meanwhile
+    }
+    tileEl.toggleAttribute('data-was', on);
+    $$('.was-sw button', tileEl).forEach(b => b.setAttribute('aria-pressed', (b.dataset.on === '1') === on));
+    box.setAttribute('aria-label', on ? 'Open ' + w.label + ' full screen' + (w.type === 'video' ? ' (film, ' + fmtDur(w.dur) + ')' : '') : box.hasAttribute('data-failed') ? 'Couldn’t load this ' + box.dataset.kind + '. Try again' : box.dataset.name);
+    playOne();
+  };
   const tile = (c, o) => {
     const s = get(c.key), on = s.picks.includes(o.id);
     const note = own(s.notes, o.id) || '';
@@ -1011,9 +1040,9 @@
         + (o.type === 'video'
           ? '<video muted loop playsinline preload="metadata" poster="' + esc(o.poster) + '" src="' + esc(o.src) + '"></video><span class="dur">' + ICON.play + fmtDur(o.dur) + '</span>'
           : '<img loading="lazy" decoding="async" src="' + esc(o.src) + '" alt="' + esc(o.label) + '">')
-        + '<span class="tick">' + ICON.tick + '</span></button>';
+        + '<span class="tick">' + ICON.tick + '</span></button>' + wasSwitch(c, o);
     return '<figure class="tile' + wide + (o.type === 'text' ? ' text' : '') + '" data-item="' + esc(c.key) + '" data-opt="' + esc(o.id) + '"' + (on ? ' data-picked' : '') + (wide === ' solo' && o.h ? ' style="--solo-ar:' + (o.w / o.h).toFixed(3) + '"' : '') + '>'
-      + body
+      + (wasOf(c, o) ? '<div class="was">' + body + '</div>' : body)
       // One line under it: its letter when the pictures are what's picked, and its label (Claude's pick is said once,
       // in Claude's box above the options).
       // Always there, so the tiles of a row keep their rows: picture, caption, actions.
@@ -1082,7 +1111,7 @@
   const cutOf = k => (lineAt.has(k) ? lineAt.get(k) : 50);
   const nameIn = (o, i) => o.label || 'option ' + (i + 1);
   const bothNames = pair => nameIn(pair[0], 0) + ' and ' + nameIn(pair[1], 1);
-  const pairKey = c => (c.showWork ? 'w:' + c.showWork : 'c:' + c.key);
+  const pairKey = c => (c.over ? 'o:' + c.key + '/' + c.over : c.showWork ? 'w:' + c.showWork : 'c:' + c.key);
   const pairFor = k => pairOf(((k[0] === 'w' ? showOf(workItems().find(x => x.id === k.slice(2))) : itemsById.get(k.slice(2))) || {}).options);
   const slideHtml = (k, pair) => {
     const v = cutOf(k), second = nameIn(pair[1], 1);
@@ -1465,7 +1494,8 @@
   const seen = new Set();
   const playOne = () => {
     const films = $$('#view-review video'), live = document.visibilityState === 'visible' && !cur && !reduce.matches;
-    const pick = live ? (seen.has(chosen) ? chosen : films.find(v => seen.has(v)) || null) : null;
+    const shows = v => seen.has(v) && !v.closest('[data-was]');
+    const pick = live ? (shows(chosen) ? chosen : films.find(shows) || null) : null;
     films.forEach(v => { if (v === pick) v.play().catch(() => {}); else if (!v.paused) v.pause(); });
   };
   const watchVideos = () => {
@@ -2190,6 +2220,8 @@
       const row = $('#view-work .w[data-id="' + CSS.escape(id) + '"] .w-fold'); if (row) { row.focus({ preventScroll: true }); if (act === 'work-close') underNav(row); }
       return;
     }
+    if (act === 'was') return showWas(tileEl, b.dataset.on === '1');
+    if (act === 'open' && tileEl?.hasAttribute('data-was')) return openViewer(key, 'was:' + tileEl.dataset.opt, b);
     if ((act === 'open' || act === 'open-work') && b.hasAttribute('data-failed')) return retryMedia(b);
     if (act === 'media-retry') return retryMedia(b.closest('.ba, .frame'));
     if (act === 'ba-view') return setView(b.closest('.ba-sw'), b.dataset.on === '1');
@@ -2200,6 +2232,8 @@
     }
     if (act === 'open-work') return openViewer('', b.dataset.opt, b, showOf(workItems().find(x => x.id === b.closest('.w').dataset.id)));
     if (act === 'open' && tileEl) return openViewer(key, tileEl.dataset.opt, b);
+    // The answer is to the new version: given with the earlier one on show, it brings the new one back.
+    if (act === 'pick' || act === 'choose') $$('#item-' + CSS.escape(key) + ' .tile[data-was]').forEach(t => (act === 'choose' || t === tileEl) && showWas(t, false));
     if (act === 'pick' && tileEl) return pick(key, tileEl.dataset.opt);
     if (act === 'choose') return pick(key, b.dataset.choice);
     if (act === 'edit' && tileEl) return startEdit(tileEl);
@@ -4139,17 +4173,27 @@
   const syncViewer = () => {
     if (!cur) return;
     const c = cur.c;
-    if (c.showWork || cur.slid) { lbPick.hidden = lbNote.hidden = true; syncMarking(); return; }       // before and after, or both pictures at once: there to look at
+    if (c.showWork || cur.slid || cur.opt.startsWith('was:')) { lbPick.hidden = lbNote.hidden = true; syncMarking(); return; }       // before and after, or both pictures at once: there to look at
     const s = get(cur.id), on = s.picks.includes(cur.opt);
     lbPick.hidden = viewOnly || !canWrite || behind.has(c.key) || c.mode === 'none' || c.choices.length > 0; lbNote.hidden = viewOnly || !canWrite || behind.has(c.key);
     lbPick.setAttribute('aria-pressed', on); lbPick.innerHTML = gl(pickMark(c, on)) + (on ? 'Picked' : 'Pick this');
     syncMarking();
   };
+  // Full screen, the version sent back is a step after the new one, never an option: no Pick, note or Mark up.
+  const withWas = c => (c.was ? { ...c, over: '', options: c.options.flatMap(o => [o, wasOf(c, o)].filter(Boolean)) } : c);
+  // The two stills the slider lays over each other: a card's own two; else, or on the earlier one, the two versions. `over`
+  // names those by their option, so that slider keeps a place and a switch of its own (pairKey).
+  const pairAt = (c, opt) => {
+    const os = c.options, now = os.filter(q => !q.was), mine = pairOf(now), at = os.find(q => q.id === opt), w = at && (at.was ? at : !mine && os.find(q => q.was === at.id));
+    const two = w ? pairOf([{ ...w, label: w.says }, { ...now.find(q => q.id === w.was), label: 'Now' }]) : mine;
+    if ('over' in c) c.over = w && two ? w.was : '';
+    return two;
+  };
   // ---------- mark-up on a still (drawn: the marks, where they live and where they go) ----------
   // Mark up is offered on a card's still the reviewer can answer; never on a film or on Work's pictures. Pressed, a
   // drag on the picture draws a mark, in the reviewer's colour, over the picture at any zoom (two fingers still zoom);
   // Undo mark takes the last back. It starts unpressed each time the viewer opens, so a swipe steps as before.
-  const canMark = () => !!cur && !cur.c.showWork && mediaEl?.tagName === 'IMG' && !viewOnly && canWrite && !behind.has(cur.c.key);
+  const canMark = () => !!cur && !cur.opt.startsWith('was:') && !cur.c.showWork && mediaEl?.tagName === 'IMG' && !viewOnly && canWrite && !behind.has(cur.c.key);
   // While marking, the hint says where the marks will go: with the answer about to go, once the card is answered, or
   // (an answer already sent, or only cleared) only with a changed answer.
   const markHint = () => {
@@ -4278,7 +4322,7 @@
   const show = keep => {
     clearTimeout(due?.slow); due = null;
     const c = cur.c, list = media(c), i = list.findIndex(o => o.id === cur.opt), o = list[i];
-    const two = pairOf(list), both = cur.slid ? two : null;
+    const two = pairAt(c, cur.opt), both = cur.slid ? two : null;
     lbCmp.hidden = !two; $$('[data-ba]', lbCmp).forEach(b => b.setAttribute('aria-pressed', (b.dataset.ba === '1') === !!both));
     z = { s: 1, x: 0, y: 0 }; apply();
     if (keep) frame.replaceChildren(keep.el); else frame.innerHTML = both ? slideHtml(pairKey(c), both) : o.type === 'video'
@@ -4347,8 +4391,8 @@
   // It opens a card's media by the card's key, or what a piece of work shows (c, from showOf), held as it was when opened.
   // Opened from the slider's Full screen, it opens on the slider; else as the viewer was last left for that pair.
   const openViewer = (id, opt, from, c = itemsById.get(id), slider = false) => {
-    if (!c) return;
-    cur = { id, opt, c, slid: !!pairOf(media(c)) && (slider || !!viewerSlid.get(pairKey(c))) }; opener = from; marking = false; pen = null;
+    if (!c) return; c = withWas(c);
+    cur = { id, opt, c, slid: !!pairAt(c, opt) && (slider || !!viewerSlid.get(pairKey(c))) }; opener = from; marking = false; pen = null;
     $$('.view video').forEach(v => v.pause());
     outlets(true); lb.hidden = false; requestAnimationFrame(() => lb.classList.add('on'));
     document.documentElement.style.overflow = 'hidden';
