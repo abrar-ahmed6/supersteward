@@ -12,6 +12,11 @@
 - **What goes reads your answers back**: each one in a plain sentence with your note whole, marks counted, what it replaces, and Change beside it; what is held or not answered yet is named at the end.
 - **Look at a card's task without leaving Review**: a button beside its link shows where it stands, what it is doing or how long it has waited, its checks and next step; with a mouse, resting on the link shows the same.
 - **See what an agent just did**: each task keeps its last six steps, in a fold under what it is doing now, with how long each took where that is known. A step that holds a key or a home folder is refused when it is given, and `work --clear-steps` takes the history off.
+- **Two stills of one size can be compared with a slider** (a look card's two options, or Work's before and after), on the page and full screen. Side by side stays first, and a pair now stands in two equal columns at every width.
+- **Every Copy button turns into a tick saying Copied**, keeping its width; the message at the foot no longer repeats it.
+- **Wordings that are versions of each other show the words that differ** in a quiet tint, so the eye goes to the choice.
+- **Edit a wording in place**: the pencil turns its words into a field, and what you write is your answer, saved, sent and kept beside the original, with Back to the original and Undo.
+- On a phone, the third of three stills sits centred under the first two again.
 - The focus ring around a card has the page's corner, and the clock that moves the times on is guarded like every other redraw.
 
 ## 0.10.1 (23 Dec 2026)

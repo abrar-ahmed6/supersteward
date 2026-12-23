@@ -166,11 +166,11 @@
     {
      "id": "warm",
      "label": "Warmer",
-     "text": "Nothing here yet.\nYour first note is one tap away."
+     "text": "Nothing here yet.\nTap + to write your first note."
     }
    ],
    "pick": "plain",
-   "why": "It says what to do in the fewest words.",
+   "why": "It's the shorter of the two, and still says what to do.",
    "reversible": "easy",
    "evidence": {
     "state": "inferred",
