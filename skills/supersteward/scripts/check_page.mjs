@@ -1261,9 +1261,9 @@ async function check() {
         // Meaning: each text colour on the page and on its own tint (chips), each mark (icons, glyphs) on the page; the
         // white inside a filled glyph or the check badge; Claude's mark; inline code; neutral chips; the suggestion.
         ['--good', '--good-tint', 4.5], ['--warn', '--warn-tint', 4.5], ['--bad', '--bad-tint', 4.5], ['--info', '--page', 4.5], ['--info', '--info-tint', 4.5],
-        ['--merged', '--page', 4.5], ['--merged', '--merged-tint', 4.5], ['--accent-ink', '--sel-tint', 4.5], ['--page', '--accent-ink', 4.5], ['--ink-2', '--fill-2', 4.5], ['--ink-2', '--fill', 4.5], ['--ink', '--code-bg', 7],
-        ['--good-mark', '--page', 3], ['--warn-mark', '--page', 3], ['--bad-mark', '--page', 3], ['--info-mark', '--page', 3], ['--merged-mark', '--page', 3], ['--neutral-mark', '--page', 3],
-        ['--good-mark', '--good-tint', 3], ['--warn-mark', '--warn-tint', 3], ['--bad-mark', '--bad-tint', 3], ['--info-mark', '--info-tint', 3], ['--merged-mark', '--merged-tint', 3],
+        ['--accent-ink', '--sel-tint', 4.5], ['--page', '--accent-ink', 4.5], ['--ink-2', '--fill-2', 4.5], ['--ink-2', '--fill', 4.5], ['--ink', '--code-bg', 7],
+        ['--good-mark', '--page', 3], ['--warn-mark', '--page', 3], ['--bad-mark', '--page', 3], ['--info-mark', '--page', 3], ['--neutral-mark', '--page', 3],
+        ['--good-mark', '--good-tint', 3], ['--warn-mark', '--warn-tint', 3], ['--bad-mark', '--bad-tint', 3], ['--info-mark', '--info-tint', 3],
         ['--sel', '--page', 3], ['#ffffff', '--sel', 3], ['#ffffff', '--good-mark', 3], ['#ffffff', '--bad-mark', 3], ['--clay', '--page', 3], ['--page', '--ink', 3]]
         .map(([a, b, need]) => { const bg = ground(b); return [a, b, need, +ratio(over(rgba(a), bg), bg).toFixed(2)]; });
       probe.remove();
@@ -1288,7 +1288,7 @@ async function check() {
       for (const g of document.querySelectorAll('svg.g[data-s]')) { (shapes[g.dataset.s] ||= new Set()).add(g.querySelector('use').getAttribute('href')); if (g.getClientRects().length) colours[g.dataset.s] = getComputedStyle(g).color; }
       const probe = document.createElement('i'); document.body.appendChild(probe);
       const rgb = v => { probe.style.color = 'var(' + v + ')'; return getComputedStyle(probe).color; };
-      const want = { waiting: rgb('--warn-mark'), stuck: rgb('--bad-mark'), working: rgb('--info-mark'), draft: rgb('--info-mark'), changed: rgb('--warn-mark'), sent: rgb('--merged-mark'), settled: rgb('--good-mark'), done: rgb('--good-mark'), open: rgb('--neutral-mark'), later: rgb('--neutral-mark'), none: rgb('--neutral-mark'), 'none-on': rgb('--sel'), 'later-on': rgb('--ink') };
+      const want = { waiting: rgb('--warn-mark'), stuck: rgb('--bad-mark'), working: rgb('--neutral-mark'), review: rgb('--neutral-mark'), unchecked: rgb('--neutral-mark'), draft: rgb('--info-mark'), changed: rgb('--warn-mark'), sent: rgb('--neutral-mark'), settled: rgb('--good-mark'), done: rgb('--good-mark'), open: rgb('--neutral-mark'), later: rgb('--neutral-mark'), none: rgb('--neutral-mark'), 'none-on': rgb('--sel'), 'later-on': rgb('--ink') };
       probe.remove();
       return { mixed: Object.entries(shapes).filter(([, v]) => v.size !== 1).map(([k]) => k), off: Object.entries(colours).filter(([k, c]) => want[k] && want[k] !== c).map(([k]) => k), seen: Object.keys(colours) };
     });
@@ -2033,9 +2033,9 @@ async function check() {
     // Its quiet line: who, the model, the repository and branch, then where it lives, its icon coloured by its state;
     // chips only for what needs a look, each with its icon.
     const metaRow = await p.evaluate(s => [...document.querySelectorAll(s)].map(w => { const place = w.querySelector(':is(:scope, :scope > .w-in) > .w-meta > .place'); return { id: w.dataset.id, chips: w.querySelectorAll(':is(:scope, :scope > .w-in) > .w-chips > .chip').length, icons: [...w.querySelectorAll(':is(:scope, :scope > .w-in) > .w-chips > .chip')].every(c => c.querySelector(':scope > svg')), place: place ? place.dataset.tone || 'neutral' : '' }; }), inFlight);
-    const placeTone = g => { const pr = g.pr && num(g.pr.number) ? g.pr : null; return (pr && pr.state === 'MERGED') || g.merged === true ? 'merged' : pr && pr.state === 'OPEN' ? 'good' : g.folder === 'gone' || g.exists === false ? 'neutral' : !g.pushed && (num(g.ahead) || num(g.dirty)) ? 'warn' : g.pushed ? (num(g.dirty) ? 'warn' : 'info') : g.newCommits === 0 ? 'neutral' : ''; };
+    const placeTone = g => ((g.pr && num(g.pr.number)) || g.merged === true || g.folder === 'gone' || g.exists === false || g.pushed || num(g.ahead) || num(g.dirty) || g.newCommits === 0 ? 'neutral' : '');
     const offPlace = metaRow.filter(r => { const x = WORK.find(w => w.id === r.id); return !r.icons || (x && x.git && (x.git.branch || x.git.worktree) && r.place !== placeTone(x.git)); }).map(r => r.id + ':' + r.place);
-    expect(!offPlace.length, at('each row’s chips carry an icon, and where the work lives is coloured by its state on the quiet line' + (offPlace.length ? ': ' + offPlace.join(', ') : '')));
+    expect(!offPlace.length, at('each row’s chips carry an icon, and where the work lives stands on the quiet line in grey' + (offPlace.length ? ': ' + offPlace.join(', ') : '')));
     const ran = activeWork.filter(x => x.checks && num(x.checks.run));
     expect(await p.locator(`${inFlight} details.more .facts li`, { hasText: /checks? (passed|failed)/ }).count() === ran.length, at(`checks show on the ${ran.length} pieces that ran them, in Details`));
     const failing = activeWork.filter(x => x.checks && num(x.checks.run) && (num(x.checks.passed) || 0) < x.checks.run);
@@ -2636,7 +2636,7 @@ async function check() {
       }
       await d.mouse.move(2, 2); await d.waitForTimeout(350);
       expect(seen.n >= 20 && seen.faded === 5 && !weak.length, at(cs + ': while pointing at a part, every share printed in the bars stays at 4.5:1 or more (' + seen.n + ' measured' + (weak.length ? '; ' + weak.join(', ') : '') + ')'));
-      // The parts are not the page's status colours: none reads as Needs you (amber), In progress (blue) or any other.
+      // The parts are not the page's status colours: none reads as Needs you (amber), your pick (blue) or any other.
       const near = await d.evaluate(() => {
         const cost = document.querySelector('.cost'), probe = document.createElement('i'); cost.append(probe);
         const cv = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
@@ -2645,7 +2645,7 @@ async function check() {
           const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b), m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b), s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
           return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s]; };
         const apart = (a, b) => 100 * Math.hypot(...a.map((v, i) => v - b[i])), parts = ['--p-write', '--p-input', '--p-output'], out = [];
-        for (const k of parts) for (const [st, least] of [['--warn-mark', 14], ['--info-mark', 14], ['--good-mark', 10], ['--bad-mark', 10], ['--merged-mark', 10]]) { const d = apart(lab(k), lab(st)); if (d < least) out.push(k + ' ' + st + ' ' + d.toFixed(1)); }
+        for (const k of parts) for (const [st, least] of [['--warn-mark', 14], ['--info-mark', 14], ['--good-mark', 10], ['--bad-mark', 10]]) { const d = apart(lab(k), lab(st)); if (d < least) out.push(k + ' ' + st + ' ' + d.toFixed(1)); }
         for (const k of parts) for (const j of ['--p-read', ...parts]) if (j !== k && apart(lab(k), lab(j)) < 15) out.push(k + ' ' + j + ' ' + apart(lab(k), lab(j)).toFixed(1));
         probe.remove(); return out;
       });
@@ -2705,7 +2705,7 @@ async function check() {
   await flow('v-automode', 'all', FRESH_SEED, async (p, at, serve) => {
     const at0 = new Date(Date.now() - 3600e3).toISOString();
     let c = await openCost(p, serve, [costRound(1), costRound(2, { current: true, autoMode: { server: 'disabled', at: at0 } })], 'auto');
-    expect(!!c.auto && c.auto.value === 'Disabled' && c.auto.tone === 'warn' && /Auto mode server/.test(c.auto.text) && /billed as token usage/.test(c.auto.text), at('Disabled says the classifier requests are billed, in amber (' + JSON.stringify(c.auto) + ')'));
+    expect(!!c.auto && c.auto.value === 'Disabled' && !c.auto.tone && /Auto mode server/.test(c.auto.text) && /billed as token usage/.test(c.auto.text), at('Disabled says the classifier requests are billed, in grey (' + JSON.stringify(c.auto) + ')'));
     const named = await namesClaude(p);
     expect(!named.length, at('the auto mode row names no assistant (' + JSON.stringify(named) + ')'));
     c = await openCost(p, serve, [costRound(1), costRound(2, { current: true, autoMode: { server: 'enabled', at: at0 } })], 'auto-on');
@@ -2733,15 +2733,15 @@ async function check() {
     })));
     let got = await read();
     expect(got.fresh.chip === 'All 3 checks passed' && got.fresh.tone === 'good' && got.fresh.green && !got.fresh.stale, at('checks at the branch head stay green (' + JSON.stringify(got.fresh) + ')'));
-    expect(got.old.chip === 'Checked at 9f3e2a1; branch has moved on' && got.old.tone === 'warn' && got.old.stale && !got.old.green, at('stale green checks drop the ✓ for “Checked at <rev>; branch has moved on” (' + JSON.stringify(got.old) + ')'));
+    expect(got.old.chip === 'Checked at 9f3e2a1; branch has moved on' && got.old.tone === 'neutral' && got.old.stale && !got.old.green, at('stale green checks drop the ✓ for “Checked at <rev>; branch has moved on” (' + JSON.stringify(got.old) + ')'));
     expect(got['old-failed'].chip === '2 of 3 checks failed' && got['old-failed'].tone === 'bad', at('a stale failing run stays red, never green (' + JSON.stringify(got['old-failed']) + ')'));
     await p.evaluate(() => { document.querySelector('#view-work :is(.w[data-id="old"], .w[data-id="old"] > .w-in) > details.more').open = true; document.querySelector('#view-work :is(.w[data-id="old-failed"], .w[data-id="old-failed"] > .w-in) > details.more').open = true; });
     const details = await p.evaluate(() => Object.fromEntries(['old', 'old-failed'].map(id => [id, (document.querySelector(`#view-work :is(.w[data-id="${id}"], .w[data-id="${id}"] > .w-in) > details.more .facts`)?.textContent || '').replace(/\s+/g, ' ').trim()])));
     expect(/Checked at 9f3e2a1; branch has moved on/.test(details.old) && !/Revision 9f3e2a1/.test(details.old), at('Details says the run is stale and at which revision (' + details.old + ')'));
     expect(/Checked at 9f3e2a1; branch has moved on/.test(details['old-failed']) && /2 of 3 checks failed/.test(details['old-failed']), at('Details keeps the failing tally beside the stale line (' + details['old-failed'] + ')'));
-    // Insights is gone (the owner, round 4); a stale pass is never green in Details either: its result is amber.
+    // Insights is gone (the owner, round 4); a stale pass is never green in Details either: its result is grey.
     const heads = await p.evaluate(() => Object.fromEntries(['old', 'old-failed'].map(id => [id, document.querySelector(`#view-work :is(.w[data-id="${id}"], .w[data-id="${id}"] > .w-in) > details.more .ck-head > .chip`)?.dataset.tone || ''])));
-    expect(heads.old === 'warn' && heads['old-failed'] === 'bad', at('in Details a stale pass is amber, never green, and a stale failure stays red (' + JSON.stringify(heads) + ')'));
+    expect(heads.old === 'neutral' && heads['old-failed'] === 'bad', at('in Details a stale pass is grey, never green, and a stale failure stays red (' + JSON.stringify(heads) + ')'));
     serve({ ...DATA, progress: { ...PROGRESS, rounds: [], work, totals: { work: 3, rounds: 0 }, weekly: null, budgets: {} } });
     await p.goto(base + '/?stale=3#work'); await p.waitForTimeout(900);
     // The same fact in a live record from the db, without a republish.
@@ -2750,7 +2750,7 @@ async function check() {
       rounds: [], work: [...work, live], totals: { work: 4, rounds: 0 }, weekly: null, budgets: {} });
     await p.waitForTimeout(500);
     const liveRow = await p.evaluate(() => { const row = document.querySelector('#view-work .w[data-id="live-old"]'), chip = row && row.querySelector(':is(:scope, :scope > .w-in) > .w-chips .chip.checks'); return { chip: chip ? chip.textContent.replace(/\s+/g, ' ').trim() : '', tone: chip ? chip.dataset.tone || '' : '', green: !!chip && !!chip.querySelector('svg use[href="#i-seal"]') }; });
-    expect(liveRow.chip === 'Checked at 1111111; branch has moved on' && liveRow.tone === 'warn' && !liveRow.green, at('a live record with checksStale shows the stale state too (' + JSON.stringify(liveRow) + ')'));
+    expect(liveRow.chip === 'Checked at 1111111; branch has moved on' && liveRow.tone === 'neutral' && !liveRow.green, at('a live record with checksStale shows the stale state too (' + JSON.stringify(liveRow) + ')'));
     await p.screenshot({ path: join(out, 'k-checks-stale.png'), fullPage: true });
   });
   // Changed files say how each changed: a letter in its own column (A, M, D, R), its word heard and on hover, a renamed
@@ -2909,7 +2909,7 @@ async function check() {
           fail: fail && track ? Math.round(fail.getBoundingClientRect().width / track.getBoundingClientRect().width * 100) : 0 } : null }];
     })));
     await openDone(p); const got = await read();
-    expect(got.run && got.run.now === 'Running checks for 12m · node check_page.mjs --only k-now' && got.run.code === 'node check_page.mjs --only k-now' && got.run.tone === 'info',
+    expect(got.run && got.run.now === 'Running checks for 12m · node check_page.mjs --only k-now' && got.run.code === 'node check_page.mjs --only k-now' && got.run.tone === 'neutral',
       at('a piece at work says what it is doing in a stable word, for how long, and the step it is on (' + JSON.stringify(got.run) + ')'));
     expect(got.rev && got.rev.now === 'Reviewing for 2h 30m' && !got.rev.bar, at('a piece being checked says its phase too, and shows no bar without counts (' + JSON.stringify(got.rev) + ')'));
     expect(got.stk && got.stk.now === '' && got.stk.bar && got.stk.bar.words === '1 of 4 steps done', at('a stuck piece says no phase, but its real counts stay (' + JSON.stringify(got.stk) + ')'));
@@ -3154,13 +3154,13 @@ async function check() {
     const row = id => got[id] || {};
     expect(Object.values(got).every(g => !g.inSum) && ['claim', 'ok', 'stale', 'fail', 'inf'].every(id => row(id).after && row(id).label === 'What was checked'),
       at('what was checked is a row of its own, right under the summary, never inside it (' + JSON.stringify(got) + ')'));
-    expect(row('claim').proof === 'Nothing checked or verified yet: the summary is Claude’s own account.' && row('claim').tone === 'warn', at('nothing recorded says so (' + JSON.stringify(row('claim')) + ')'));
+    expect(row('claim').proof === 'Nothing checked or verified yet: the summary is Claude’s own account.' && row('claim').tone === 'neutral', at('nothing recorded says so (' + JSON.stringify(row('claim')) + ')'));
     expect(row('ok').proof === 'Unit tests, on Node 22, at the latest commit 4c1e9b2 | Verified: Filmed on the phone build' && row('ok').tone === 'good',
       at('checks and verified evidence, from the record (' + JSON.stringify(row('ok')) + ')'));
-    expect(row('stale').proof === 'Unit tests, on Node 22' && row('stale').tone === 'warn' && /Checked at 9f3e2a1; branch has moved on/.test(row('stale').chips), at('checks from before the branch moved on say so in the chip, amber (' + JSON.stringify(row('stale')) + ')'));
+    expect(row('stale').proof === 'Unit tests, on Node 22' && row('stale').tone === 'neutral' && /Checked at 9f3e2a1; branch has moved on/.test(row('stale').chips), at('checks from before the branch moved on say so in the chip, grey (' + JSON.stringify(row('stale')) + ')'));
     expect(row('fail').proof === 'Unit tests, on Node 22' && row('fail').tone === 'bad' && /2 of 5 checks failed/.test(row('fail').chips), at('failed checks are red (' + JSON.stringify(row('fail')) + ')'));
-    expect(row('inf').proof === 'Not checked | Inferred: Read the code' && row('inf').tone === 'warn', at('reasoning alone is not a check (' + JSON.stringify(row('inf')) + ')'));
-    expect(row('vfy').proof === 'Not checked | Verified: Filmed on the phone build' && row('vfy').tone === 'warn', at('verified evidence with no checks run stays amber, as its Not checked chip (' + JSON.stringify(row('vfy')) + ')'));
+    expect(row('inf').proof === 'Not checked | Inferred: Read the code' && row('inf').tone === 'neutral', at('reasoning alone is not a check (' + JSON.stringify(row('inf')) + ')'));
+    expect(row('vfy').proof === 'Not checked | Verified: Filmed on the phone build' && row('vfy').tone === 'neutral', at('verified evidence with no checks run stays grey, as its Not checked chip (' + JSON.stringify(row('vfy')) + ')'));
     expect(row('wip').proof === '' && !row('wip').after, at('work in progress claims nothing, so has no such row (' + JSON.stringify(row('wip')) + ')'));
     await layout(p, at, 'work', true);
     expect(!(await sideways(p)), at('what was checked fits at phone width'));
@@ -3567,14 +3567,14 @@ async function check() {
     expect(g && g.basis === 'Worked out from the last reading: 40% after 4d of this week.' && g.label === 'The week’s limit: 20% used before this round, 10% in it, 10% since then, 60% left', at('it says what it rests on (' + JSON.stringify(g && [g.basis, g.label]) + ')'));
     await p.locator('#view-work .rd .stat[data-m="weekly"]').first().scrollIntoViewIfNeeded(); await p.screenshot({ path: join(out, 'z-pace.png') });
     expect(!(await sideways(p)), at('it fits at phone width')); await p.setViewportSize({ width: 320, height: 700 }); await p.waitForTimeout(200); expect(!(await sideways(p)), at('and at 320 px')); await p.setViewportSize({ width: 390, height: 844 });
-    // Near the end is amber; out before the reset is red, says when and by how much, and the bar stops at its end.
+    // Near the end is plain; out before the reset is red, says when and by how much, and the bar stops at its end.
     await openWeek(p, serve, 'b', [costRound(1), R({ usageEnd: 40 })], 54, 1, 71); g = await see();
-    expect(g && /^At this pace about 95% is used when it resets /.test(g.say) && g.tone === 'warn', at('from 90% it is amber (' + JSON.stringify(g) + ')'));
+    expect(g && /^At this pace about 95% is used when it resets /.test(g.say) && !g.tone, at('from 90% it stays plain: nothing is asked of the reviewer (' + JSON.stringify(g) + ')'));
     await openWeek(p, serve, 'c', [costRound(1), R({ usageEnd: 40 })], 80, 1, 71); g = await see();
     expect(g && g.say === `At this pace it runs out ${await dayOf(23)}, 2 days before it resets.` && g.tone === 'bad' && g.bars[0].endsWith('since 40 80,pace 80 100') && /^80% of this week/.test(g.chip), at('out before the reset is red and says when, and the header keeps its own words (' + JSON.stringify(g) + ')'));
     await p.locator('#view-work .rd .wk-b').first().scrollIntoViewIfNeeded(); await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'z-pace-dark.png') }); await p.emulateMedia({ colorScheme: 'light' });
     await openWeek(p, serve, 'd', [costRound(1), R()], 97, 1, 3); g = await see();
-    expect(g && /^At this pace about 9[89]% is used when it resets /.test(g.say) && g.tone === 'warn', at('almost all of it is never called all of it (' + JSON.stringify(g && g.say) + ')'));
+    expect(g && /^At this pace about 9[89]% is used when it resets /.test(g.say) && !g.tone, at('almost all of it is never called all of it (' + JSON.stringify(g && g.say) + ')'));
     await openWeek(p, serve, 'd2', [costRound(1), R()], 100, 1, 30); g = await see();
     expect(g && g.say === `All of it is used until it resets ${await dayOf(30)}.` && g.tone === 'bad' && !g.basis && !/pace/.test(g.bars.join()), at('used up is a fact, not a pace (' + JSON.stringify(g) + ')'));
     // Never a guess: no reset known, an old reading, last week's, one too early in the week, or one older than the round's own.
@@ -3588,7 +3588,7 @@ async function check() {
     await openWeek(p, serve, 'f', [costRound(1), R({ answered: null, usageEnd: null })], 40, 1, 71); g = await see();
     expect(g && g.bars.join('|') === 'was 0 20,since 20 40,pace 40 70' && g.keys.join(' / ') === 'Before this round 20% / Since it began 20% / Left 60% / At this pace', at('a round under way says what was used since it began (' + JSON.stringify(g) + ')'));
     await openWeek(p, serve, 'g', [costRound(1), R({ started: hoursAgo(200), usageStart: 90, usageEnd: 4 })], 40, 1, 71); g = await see();
-    expect(g && g.bars.join('|') === 'now 0 40,pace 40 70' && g.keys.join(' / ') === 'This week so far 40% / Left 60% / At this pace' && g.say, at('a round the week reset in shows this week apart (' + JSON.stringify(g) + ')'));
+    expect(g && g.bars.join('|') === 'now 0 40,pace 40 70' && g.keys.join(' / ') === 'This week: 40% / Left 60% / At this pace' && g.say, at('a round the week reset in shows this week apart (' + JSON.stringify(g) + ')'));
     await openWeek(p, serve, 'h', [costRound(1), R({ usageStart: null, usageEnd: null })], 40, 1, 71); g = await see();
     expect(g && g.say && g.bars.length === 1, at('a round with no weekly figures still says whether the week lasts (' + JSON.stringify(g) + ')'));
     // The clock moves it on: the day it runs out becomes today, then has passed; a day after the reading it says nothing.
@@ -3675,8 +3675,8 @@ async function check() {
     expect(g.over.bar && g.over.bar.real === 100 && Math.abs(g.over.bar.plan - 64) <= 1 && Math.abs(g.under.bar.real - 43) <= 1 && Math.abs(g.under.bar.plan - 86) <= 1 && !g.under.bar.over && g.under.t === 'Took 30m, expected 1h', at('every bar in a list is on one scale (' + JSON.stringify([g.over.bar, g.under.bar]) + ')'));
     expect(g.live && g.live.t === '25m so far at the last update, expected 45m' && Math.abs(g.live.bar.real - 36) <= 1 && g.held.t === '12m so far, expected 30m', at('work under way says how far into its plan it is (' + JSON.stringify([g.live, g.held]) + ')'));
     expect(['bare', 'unknown', 'odd', 'gone'].every(k => g[k] && !g[k].t && !g[k].bar) && g.bare.took === '20m' && g.odd.took === '20m' && g.gone.took === '40m', at('no plan, no time, or work that stopped: nothing about a plan (' + JSON.stringify([g.bare, g.unknown, g.odd, g.gone]) + ')'));
-    const amber = await p.evaluate(() => { const o = document.querySelector('.did .pl-o'), t = document.createElement('i'); t.style.color = 'var(--warn-mark)'; document.querySelector('.did').append(t); const w = getComputedStyle(t).color; t.remove(); return [getComputedStyle(o).backgroundColor, w, getComputedStyle(o.closest('.w-pl').querySelector('.wt')).color, getComputedStyle(document.querySelector('.did .w-sub')).color]; });
-    expect(amber[0] === amber[1] && amber[2] !== amber[1], at('past the plan is amber on the bar, and the words stay plain (' + JSON.stringify(amber) + ')'));
+    const amber = await p.evaluate(() => { const o = document.querySelector('.did .pl-o'), t = document.createElement('i'); t.style.color = 'var(--ink)'; document.querySelector('.did').append(t); const w = getComputedStyle(t).color; t.remove(); return [getComputedStyle(o).backgroundColor, w, getComputedStyle(o.closest('.w-pl').querySelector('.wt')).color, getComputedStyle(document.querySelector('.did .w-sub')).color]; });
+    expect(amber[0] === amber[1] && amber[2] !== amber[1], at('past the plan is darker on the bar, and the words stay plain (' + JSON.stringify(amber) + ')'));
     await p.locator('#view-work .did').first().scrollIntoViewIfNeeded(); await p.screenshot({ path: join(out, 'z-plan.png'), fullPage: true });
     await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'z-plan-dark.png'), fullPage: true }); await p.emulateMedia({ colorScheme: 'light' });
     expect(!(await sideways(p)), at('it fits at phone width')); await p.setViewportSize({ width: 320, height: 700 }); await p.waitForTimeout(200); expect(!(await sideways(p)), at('and at 320 px')); await p.setViewportSize({ width: 390, height: 844 });
@@ -8638,7 +8638,7 @@ async function check() {
         const over = (t, u) => u.slice(0, 3).map((v, i) => t[i] * t[3] + v * (1 - t[3]));
         const lum = c => { const q = c.map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2]; };
         const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
-        const page = px(getComputedStyle(document.body).backgroundColor), o = document.querySelector('.cost .rdo[open]'), weak = [];
+        const page = px(getComputedStyle(document.body).backgroundColor), o = document.querySelector('.cost .rdo[open]'), weak = []; o.querySelectorAll('.fold-p').forEach(d => { d.open = true; });
         // Every colour a gradient passes through, laid over the element's own fill and the page.
         const grounds = el => { const c = getComputedStyle(el), base = over(px(c.backgroundColor), page), stops = c.backgroundImage.match(/(?:rgba?|color|oklch|oklab)\([^()]*\)/g) || []; return stops.length ? stops.map(x => over(px(x), base)) : [base]; };
         const read = (t, el) => { for (const g of grounds(el)) { const r = ratio(over(px(getComputedStyle(t).color), g), g); if (r < 4.5) weak.push((t.className || t.tagName) + ' ' + t.textContent.slice(0, 16) + ' ' + r.toFixed(2)); } };
@@ -8956,12 +8956,12 @@ async function check() {
       expect(/^Sent to Claude \d{1,2}:\d\d\s[AP]M$/.test(fs.text) && /GMT\+5:30/.test(fs.title || ''), at('a sent answer’s time follows the reviewer’s clock and says its exact moment (' + JSON.stringify(fs) + ')'));
     } else skipped.add('a one-pick card for the sent time');
     expect(!u0.old, at('fresh figures aren’t marked old (' + JSON.stringify(u0) + ')'));
-    // Figures over a day old say so in the header, beside their time, in words and with the clock in amber.
+    // Figures over a day old say so in the header, beside their time, in words, with the clock no longer green.
     serve({ ...DATA, progress: { ...DATA.progress, updated: new Date(Date.now() - 3 * 864e5).toISOString() } });
     const Q = await open('', null, T);
     const o = await Q.evaluate(() => { const u = document.querySelector('.meta .upd'), i = u && u.querySelector('.i'); const probe = document.createElement('i'); probe.style.color = 'var(--warn-mark)'; document.body.appendChild(probe); const warn = getComputedStyle(probe).color; probe.remove();
       return { text: (u?.textContent || '').trim(), old: !!u?.hasAttribute('data-old'), amber: !!i && getComputedStyle(i).color === warn }; });
-    expect(o.old && /^Not updated since /.test(o.text) && o.amber, at('figures over a day old are marked old in the header (' + JSON.stringify(o) + ')'));
+    expect(o.old && /^Not updated since /.test(o.text) && !o.amber, at('figures over a day old are marked old in the header (' + JSON.stringify(o) + ')'));
     // On the narrowest phone, every time tapped open fits: inside the screen, and a Work row's title keeps most of its
     // line rather than breaking a word to a line beside a long exact time.
     serve(FIX);
@@ -11514,6 +11514,12 @@ async function check() {
     await P.click('#send'); await P.waitForTimeout(1800); const z = await look();
     expect(z.bar === 'All ' + N + ' sent. Nothing else needs you.' && z.top === 'Nothing now.' && z.mark === '#i-check' && z.send === 'Sent' && z.off === 'true' && z.page === title, at('all sent, the bar and the top say nothing else needs them (' + JSON.stringify(z) + ')'));
     await P.screenshot({ path: join(out, 'y19a-left-none.png') });
+    // A task that waits on them with no question of its own is still theirs: the top, the bar and the browser tab say so.
+    const mine = n => [...PROGRESS.work, ...Array.from({ length: n }, (_, i) => ({ id: 'y19t' + i, title: 'Merge the release ' + i, status: 'waiting', updated: new Date().toISOString(), waitingSince: new Date().toISOString(), note: 'It waits for your word in chat.', who: { kind: 'subagent', name: 'x' } }))];
+    const tell = (n, k) => P.evaluate(x => window.__write('progress', 'now', x), { ...PROGRESS, work: mine(n), updated: new Date(Date.now() + k * 1000).toISOString(), seq: (PROGRESS.seq || 0) + k * 1000 }).then(() => P.waitForTimeout(900));
+    await tell(1, 1); const y = await look();
+    expect(y.top === '1 task on Work needs you.' && y.mark === '#g-needs' && y.bar === 'All ' + N + ' sent. 1 task on Work needs you.' && y.tab === '' && y.page === '(1) ' + title, at('with every answer sent, a task that waits on them is not called nothing (' + JSON.stringify(y) + ')'));
+    await tell(2, 2); await openCard(P, c1); if (!c1.approval && c1.mode === 'one') { await P.click(`${sel(c1)} [data-act="verdict"][data-v="later"]`); await P.waitForTimeout(300); const v = await look(); expect(v.top === '1 answer left, for later, and 2 tasks on Work.' && v.page.startsWith('(3) '), at('beside answers that are left, it is said after them (' + JSON.stringify(v) + ')')); }
   });
   // Needs changes with no reason is never called ready or saved: the folded row, What will be sent and the bar say the
   // reason is missing, and Send asks once, with a way to write it and a way to send all the same.
@@ -11587,6 +11593,42 @@ async function check() {
         return { edge: !!band, solid: !!band && solid(band), blur: !!band && (c(band).backdropFilter || 'none'), same: !!band && c(band).backgroundColor === page, left: Math.round(i.querySelector('p').getBoundingClientRect().left - document.querySelector('.head h1').getBoundingClientRect().left), end: Math.round(document.querySelector('#view-review').getBoundingClientRect().right - document.querySelector('#send').getBoundingClientRect().right) }; });
       expect(g.edge && g.solid && g.blur === 'none' && Math.abs(g.left) <= 1 && Math.abs(g.end) <= 1, at(tag + ': the bar is solid, across the bottom edge, in line with the page (' + JSON.stringify(g) + ')'));
       await P.evaluate(() => scrollTo(0, 900)); await P.waitForTimeout(300); await P.screenshot({ path: join(out, 'y19a-bar-' + tag + '.png') });
+    }
+  });
+  // One colour, one meaning (the owner, round 19): blue is the reviewer's pick, amber needs them, green is done, red is
+  // stuck or failed, and the rest is grey. Every coloured thing on both tabs is looked at, charts aside.
+  await dbFlow('y19a-colours', FRESH_SEED, async ({ open, at }) => {
+    const x = cards.find(c => c.mode === 'one' && pickable(c) && c.options.length > 1); if (!x) return skipped.add('a one-pick card');
+    for (const colorScheme of ['light', 'dark']) {
+      const P = await open('', { width: 1280, height: 900 }, { colorScheme });
+      if (colorScheme === 'light') { await openCard(P, x); await P.click(`${tileSel(x, optsOf(x)[0])} [data-act="pick"]`); await P.waitForTimeout(900); }
+      for (const tab of ['review', 'work']) {
+        await P.evaluate(t => { location.hash = '#' + t; }, tab); await P.waitForTimeout(500);
+        const stray = await P.evaluate(() => {
+          document.querySelectorAll('.view:not([hidden]) details, #view-work details').forEach(d => { d.open = true; });
+          const cv = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+          const name = c => { cv.clearRect(0, 0, 1, 1); cv.fillStyle = c; cv.fillRect(0, 0, 1, 1); const [r, g, b, a] = cv.getImageData(0, 0, 1, 1).data; if (a < 12) return '';
+            const M = Math.max(r, g, b), m = Math.min(r, g, b), d = M - m; if (d < 48) return '';
+            const h = (M === r ? ((g - b) / d + 6) % 6 : M === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60;
+            return h < 20 || h > 340 ? 'red' : h < 60 ? 'amber' : h < 170 ? 'green' : h < 225 ? 'blue' : 'violet'; };
+          const MAY = { amber: '[data-tone=warn], .g[data-s=waiting], .g[data-s=changed], .unsure, #n-review, .changed, .elsewhere, .conflict, .dec[data-alert], .dec[data-state=changed]',
+            red: '[data-tone=bad], .g[data-s=stuck], .lv[data-l=very], .fail, .f, .del, .st[data-st=deleted], [data-run=failed], .danger',
+            green: '[data-tone=good], .g[data-s=done], .g[data-s=settled], .upd[data-on], .add, .st[data-st=added], .w-prog[data-all], [data-run=ran], .dec[data-state=settled]',
+            blue: 'a, .md a, [aria-pressed=true], [data-picked], .g:is([data-s=picked], [data-s=draft], [data-s=box-on], [data-s=none-on]), .tick, .yours[data-on], .dec[data-state=draft], :focus-visible', violet: '' };
+          const CHART = '.sum, .where, .tiles, .tw, .lanes, .wk, .t-who, .effs, .share, .wbar, .rib, .pbar, .cols, .sw, .media, .frame, .shot, .ba, .stat, img, video, .sendbar, .i:has([href="#i-claude"], [href="#i-codex"])';
+          const out = {};
+          for (const el of document.querySelectorAll('.head *, .nav *, .view:not([hidden]) *')) {
+            if (!el.getClientRects().length || el.closest(CHART)) continue;
+            const cs = getComputedStyle(el), svg = el.closest('svg'), seen = [];
+            if (svg) { if (el !== svg) continue; seen.push(cs.color); }
+            else { seen.push(cs.backgroundColor); if ([...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) seen.push(cs.color); }
+            for (const c of seen) { const n = name(c); if (!n) continue; if (n !== 'violet' && el.closest(MAY[n])) continue; const k = n + ' ' + el.tagName.toLowerCase() + '.' + (el.getAttribute('class') || '') + (svg ? el.firstElementChild?.getAttribute('href') + ' in ' + el.parentElement.className : ''); out[k] = (out[k] || 0) + 1; }
+          }
+          return out;
+        });
+        expect(!Object.keys(stray).length, at(colorScheme + ', ' + tab + ': every colour means what it means everywhere else, and the rest is grey (' + JSON.stringify(stray).slice(0, 700) + ')'));
+        await P.screenshot({ path: join(out, 'y19a-colours-' + tab + '-' + colorScheme + '.png'), fullPage: true });
+      }
     }
   });
   await dbFlow('y19a-edit', FRESH_SEED, async ({ open, doc, at }) => {
@@ -12798,7 +12840,7 @@ async function check() {
         // A chip with no status (left for later, the week's limit) is filled too, in the neutral tint, so one row never
         // mixes filled and outlined chips; a chip that says why on hover lights the whole chip, edge to edge.
         const off = hd.chips.filter(c => (c.tone ? (c.bg !== c.tint || c.text !== c.tc || c.icon !== c.mark || c.ratio < 4.5) : c.bg !== hd.neutral) || parseFloat(c.bw) > 0 || !c.fill);
-        expect(hd.chips.length > 0 && hd.chips.some(c => c.tone) && !off.length, at(`status chips are tinted by what they mean, as in 0.5.2: Stuck red, In progress blue, the week's limit amber once most is used, words 4.5:1 on the tint (${hd.chips.length} chips, lowest ${Math.min(...hd.chips.filter(c => c.tone).map(c => c.ratio)).toFixed(2)}:1` + (off.length ? '; off: ' + JSON.stringify(off[0]) : '') + ')'));
+        expect(hd.chips.length > 0 && hd.chips.some(c => c.tone) && !off.length, at(`status chips are tinted by what they mean, as in 0.5.2: Stuck red, the rest grey, words 4.5:1 on the tint (${hd.chips.length} chips, lowest ${Math.min(...hd.chips.filter(c => c.tone).map(c => c.ratio)).toFixed(2)}:1` + (off.length ? '; off: ' + JSON.stringify(off[0]) : '') + ')'));
         const warn = hd.chips.filter(c => c.tone === 'warn' || c.tone === 'bad');
         expect(warn.length > 0 && warn.every(c => c.why.length > 12), at(`a chip that warns says why on hover (${warn.length}: ` + warn.map(c => c.why).join(' | ').slice(0, 120) + ')'));
         if (warn.length) {
@@ -12831,9 +12873,9 @@ async function check() {
         await p.evaluate(() => { location.hash = '#work'; }); await p.waitForTimeout(400);
         await p.evaluate(() => document.querySelectorAll('#view-work details.more').forEach(d => { d.open = true; })); await p.waitForTimeout(150);
         const po = await ev(() => {
-          const RANK = ['bad', 'warn'];
+          const RANK = ['bad'];
           const rows = [...document.querySelectorAll('#view-work .facts > li')].filter(vis).map(li => { const ins = [...li.querySelectorAll(':scope > .v [data-tone], :scope > .v .lv')], i = li.querySelector(':scope > .k > svg');
-            const tones = ins.map(e => e.dataset.tone || (e.dataset.l === 'very' ? 'bad' : e.dataset.l === 'high' ? 'warn' : '')).filter(Boolean), worst = RANK.find(t => tones.includes(t)) || tones[0] || li.dataset.tone || '';
+            const tones = ins.map(e => e.dataset.tone || (e.dataset.l === 'very' ? 'bad' : '')).filter(Boolean), worst = RANK.find(t => tones.includes(t)) || tones[0] || li.dataset.tone || '';
             return { k: li.querySelector(':scope > .k').textContent.trim(), tone: li.dataset.tone || '', worst, icon: i ? getComputedStyle(i).color : '', want: li.dataset.tone ? colour('var(--' + li.dataset.tone + '-mark)') : '',
               words: ins.filter(e => !e.matches('.chip')).map(e => getComputedStyle(e).color), marks: ins.filter(e => e.classList.contains('ln')).map(e => getComputedStyle(e, '::before').content).filter(x => x !== 'none' && x !== 'normal').length }; }).filter(r => r.worst || r.tone);
           const outs = [...document.querySelectorAll('svg.i.out')].filter(vis).map(s => { const c = getComputedStyle(s); return [Math.round(s.getBoundingClientRect().width), Math.round(s.getBoundingClientRect().height), c.color, c.opacity].join(' '); });
@@ -13312,7 +13354,7 @@ async function check() {
           return out;
         });
         expect(w.rows > 0 && w.edges >= w.rows && !w.edge.length, at(`one left edge per row on Work: everything starts on the title’s words, the glyph hangs left (${w.rows} rows, ${w.edges} parts)` + (w.edge.length ? ': ' + w.edge.slice(0, 6).join(', ') : '')));
-        const lbl = await ev(() => { const TONE = { waiting: 'warn', stuck: 'bad', working: 'info', review: 'merged', done: 'good', dropped: 'neutral', queued: 'neutral' }, page = getComputedStyle(document.body).backgroundColor;
+        const lbl = await ev(() => { const TONE = { waiting: 'warn', stuck: 'bad', working: 'neutral', review: 'neutral', done: 'good', dropped: 'neutral', queued: 'neutral' }, page = getComputedStyle(document.body).backgroundColor;
           return [...document.querySelectorAll('#view-work .group[data-group]')].filter(vis).map(g => { const t = TONE[g.dataset.group], l = g.querySelector(':scope > h2 > .st-lbl'), c = l && getComputedStyle(l);
             return { g: g.dataset.group, ok: !!t && !!l && c.backgroundColor === colour('var(--' + t + '-tint)') && c.color === colour('var(--' + t + ')') && contrast(c.color, c.backgroundColor, page) >= 4.5 && rad(l, 'TopLeft') === 6 }; }); });
         expect(lbl.length > 0 && (!WORK.some(x => ['waiting', 'stuck', 'working'].includes(x.status)) || lbl.some(x => ['waiting', 'stuck', 'working'].includes(x.g))) && lbl.every(x => x.ok), at('each Work group says its status on a label tinted by what it means, as the header’s chips (' + lbl.map(x => x.g + (x.ok ? '' : ' OFF')).join(', ') + ')'));

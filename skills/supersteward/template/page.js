@@ -73,10 +73,9 @@
     return s.replace(/\u0000(\d+)\u0000/g, (m, i) => kept[+i]);
   };
   // What became of each note in a "What I heard from you" list (`- [done] **Topic.** Words`): its tone, its mark, its
-  // word and its word on the count chip. The colours are the page's own: done green, kept grey, later blue (queued, like
-  // work in progress), answered purple (Claude's reply, like a send), asking you amber (needs you).
-  const HEARD = { done: ['good', 'done', 'Done', 'done'], kept: ['neutral', 'i:check', 'Kept', 'kept'], later: ['info', 'later', 'Later', 'for later'],
-    answer: ['merged', 'i:note', 'Answered', 'answered'], ask: ['warn', 'needs', 'Asking you', 'for you'] };
+  // word and its word on the count chip. The colours are the page's own: done green, asking you amber (needs you), the rest grey.
+  const HEARD = { done: ['good', 'done', 'Done', 'done'], kept: ['neutral', 'i:check', 'Kept', 'kept'], later: ['neutral', 'later', 'Later', 'for later'],
+    answer: ['neutral', 'i:note', 'Answered', 'answered'], ask: ['warn', 'needs', 'Asking you', 'for you'] };
   const HEARD_ITEM = /^\[(done|kept|later|answer|ask)\]\s+(.+)$/;
   // The rows: the mark in its colour, the topic in bold, the words under it, and what became of it on a chip (the owner,
   // round 6). Counts first: chips of each colour, or, once the list is long, switches that show only that kind (the
@@ -1405,7 +1404,7 @@
   const changedOf = c => { const s = get(c.key); return storedKind(c, s) ? changesOf(c, s) : null; };
   // What a pick rests on, in one of three states, each a word and its own icon (never colour alone); a plain line from
   // an earlier round still shows as it was written.
-  const EVIDENCE = { verified: ['shield', 'Verified', 'good'], inferred: ['scan', 'Inferred', 'info'], unverified: ['dashed', 'Not verified', 'warn'] };
+  const EVIDENCE = { verified: ['shield', 'Verified', 'good'], inferred: ['scan', 'Inferred', 'neutral'], unverified: ['dashed', 'Not verified', 'neutral'] };
   const evidenceHtml = e => {
     if (!e) return '';
     if (typeof e === 'string') return '<span class="meta-i">' + ic('flask') + '<span>' + mdLine(e) + '</span></span>';
@@ -2865,7 +2864,7 @@
     // clock; Ran and Didn't run in their tone, with Claude's reason.
     if (rl) {
       const done = run && (run.ran || run.why !== undefined);
-      const html = !run ? '' : '<span class="meta-i"' + (done ? ' data-tone="' + (run.ran ? 'good' : 'warn') + '"' : '') + '>' + ic(!done ? 'clock' : run.ran ? 'check' : 'x') + '<span><b>' + esc(run.word) + '</b>' + (run.why ? ': ' + esc(run.why) : '') + (run.part ? '<span class="ran-part">Already changed: ' + esc(run.part) + '</span>' : '') + '</span></span>';
+      const html = !run ? '' : '<span class="meta-i"' + (done ? ' data-tone="' + (run.ran ? 'good' : 'bad') + '"' : '') + '>' + ic(!done ? 'clock' : run.ran ? 'check' : 'x') + '<span><b>' + esc(run.word) + '</b>' + (run.why ? ': ' + esc(run.why) : '') + (run.part ? '<span class="ran-part">Already changed: ' + esc(run.part) + '</span>' : '') + '</span></span>';
       rl.hidden = !html; if (rl.innerHTML !== html) rl.innerHTML = html;
     }
     if (sw) sw.textContent = (word ? ', ' + word : '') + (run ? ', ' + run.word : '');
@@ -3829,7 +3828,7 @@
     else if (n) { g = 'draft'; msg = avail ? [ready_, why].filter(Boolean).join(' ') : off; can = avail; what = 'What will be sent'; loud = false; plain = avail && !why; }
     else if (why) { g = 'waiting'; msg = why; loud = false; }
     else {
-      const lp = lastPosted(), xs = leftFor(), left = xs.length, tail = left ? left + ' left.' : 'Nothing else needs you.';
+      const lp = lastPosted(), xs = leftFor(), left = xs.length, tail = left ? left + ' left.' : tasksForYou() ? tasksSay(tasksForYou()) : 'Nothing else needs you.';
       plain = !lp || lp.t <= backAt;      // a send confirmed since the return is the newer news
       next = lp || DATA.cards.some(c => headsOf(c.id).length) ? nextFor() : null;
       if (lp) {
@@ -4829,7 +4828,7 @@
   const STATUS = { stuck: 'Stuck', waiting: 'Needs you', working: 'In progress', review: 'Being checked', done: 'Done', dropped: 'Dropped', queued: 'Up next' };
   const GROUPS = ['waiting', 'stuck', 'working', 'review'];
   // Each status is said on a label tinted by what it means, as the header's chips are (the owner, 17 Dec).
-  const GROUP_TONE = { waiting: 'warn', stuck: 'bad', working: 'info', review: 'merged', done: 'good', dropped: 'neutral', queued: 'neutral' };
+  const GROUP_TONE = { waiting: 'warn', stuck: 'bad', working: 'neutral', review: 'neutral', done: 'good', dropped: 'neutral', queued: 'neutral' };
   const KIND = { main: 'Main session', session: 'Separate session', subagent: 'Helper agent', person: 'Person' };
   const KIND_ICON = { main: 'terminal', session: 'window', subagent: 'bot', person: 'user' };
   const DAY = 864e5, WEEK = 7 * DAY, FOLDED_SHOWN = 8;
@@ -4856,18 +4855,18 @@
     const at = ' class="' + cls + '"' + (tone ? ' data-tone="' + tone + '"' : ''), inner = icon + '<span>' + html + '</span>';
     return url ? '<a' + at + ' href="' + esc(url) + '" target="_blank" rel="noopener">' + inner + ICON.out + '</a>' : '<span' + at + '>' + inner + '</span>';
   };
-  // Where a piece of work lives, in a few plain words, its icon coloured by its state: merged (violet), waiting to merge
-  // (green, its pull request's number and link), on GitHub (blue), only on this computer (amber).
+  // Where a piece of work lives, in a few plain words: merged, waiting to merge (its pull request's number and link), on
+  // GitHub, only on this computer. All of it in grey: none of it asks the reviewer for anything.
   // The same place in words (the hand-off says it): its icon, words, tone, and the pull request it names, with its link.
   const placeFact = g => {
     if (!g || !(g.branch || g.worktree)) return null;
     const host = g.host || 'the server', pr = g.pr && num(g.pr.number) ? g.pr : null, url = pr ? https(pr.url) : '';
-    if ((pr && pr.state === 'MERGED') || g.merged === true) return { icon: 'merge', text: 'Merged into ' + (g.base || 'main'), tone: 'merged', pr, url };
-    if (pr && pr.state === 'OPEN') return { icon: 'pr', text: 'Waiting to merge', tone: 'good', pr, url };
+    if ((pr && pr.state === 'MERGED') || g.merged === true) return { icon: 'merge', text: 'Merged into ' + (g.base || 'main'), tone: '', pr, url };
+    if (pr && pr.state === 'OPEN') return { icon: 'pr', text: 'Waiting to merge', tone: '', pr, url };
     if (g.folder === 'gone') return { icon: 'x', text: 'Its folder is gone', tone: '' };
     if (g.exists === false) return { icon: 'branch', text: 'Branch not found', tone: '' };
-    if (!g.pushed && (num(g.ahead) || num(g.dirty))) return { icon: 'laptop', text: 'Only on this computer', tone: 'warn' };
-    if (g.pushed) return { icon: 'cloud', text: 'On ' + host + (num(g.dirty) ? ', with changes only on this computer' : ''), tone: num(g.dirty) ? 'warn' : 'info' };
+    if (!g.pushed && (num(g.ahead) || num(g.dirty))) return { icon: 'laptop', text: 'Only on this computer', tone: '' };
+    if (g.pushed) return { icon: 'cloud', text: 'On ' + host + (num(g.dirty) ? ', with changes only on this computer' : ''), tone: '' };
     if (g.newCommits === 0) return { icon: 'dashed', text: 'No changes yet', tone: '' };
     return null;
   };
@@ -4884,13 +4883,13 @@
     const merged = (pr && pr.state === 'MERGED') || g.merged === true;
     if (g.folder === 'gone') out.push(['', esc('Its folder is gone')]);
     if (g.exists === false && !merged) out.push(['', esc('Branch not found')]);
-    if (num(g.dirty)) out.push(['warn', esc(plural(g.dirty, 'change') + ' not committed yet')]);
-    if (merged) out.push(['merged', gitLink('Merged into ' + base + (pr ? ' (PR #' + pr.number + ')' : ''), prUrl)]);
-    else if (pr && pr.state === 'OPEN') out.push(['good', gitLink('Waiting to merge (PR #' + pr.number + ')', prUrl)]);
+    if (num(g.dirty)) out.push(['', esc(plural(g.dirty, 'change') + ' not committed yet')]);
+    if (merged) out.push(['', gitLink('Merged into ' + base + (pr ? ' (PR #' + pr.number + ')' : ''), prUrl)]);
+    else if (pr && pr.state === 'OPEN') out.push(['', gitLink('Waiting to merge (PR #' + pr.number + ')', prUrl)]);
     else if (pr && pr.state === 'CLOSED') out.push(['bad', gitLink('PR #' + pr.number + ' closed without merging', prUrl)]);
     if (!merged && g.exists !== false) {
-      if (num(g.ahead) && !g.pushed) out.push(['warn', esc(plural(g.ahead, 'commit') + ' only on this computer')]);
-      else if (g.pushed && !(pr && pr.state === 'OPEN')) out.push(['info', esc('On ' + host)]);
+      if (num(g.ahead) && !g.pushed) out.push(['', esc(plural(g.ahead, 'commit') + ' only on this computer')]);
+      else if (g.pushed && !(pr && pr.state === 'OPEN')) out.push(['', esc('On ' + host)]);
       if (num(g.behind)) out.push(['', esc(g.behind + ' behind ' + host)]);
       if (g.newCommits === 0 && !num(g.dirty)) out.push(['', esc('No changes yet')]);
     }
@@ -5052,7 +5051,7 @@
     const hi = list.filter(([, lv]) => lv).sort((p, q) => (p[1][0] === 'very' ? 0 : 1) - (q[1][0] === 'very' ? 0 : 1)); if (!hi.length) return '';
     const same = hi.every(([, lv]) => lv[1] === hi[0][1][1]), name = (n, i) => (i ? n.toLowerCase() : n);
     const text = same ? andList(hi.map(([n], i) => name(n, i))) + ' ' + hi[0][1][1].toLowerCase() : hi.map(([n, lv], i) => name(n, i) + ' ' + lv[1].toLowerCase()).join(', ');
-    return chip(ICON.up, esc(text), hi[0][1][0] === 'very' ? 'bad' : 'warn', 'alarm');
+    return chip(ICON.up, esc(text), hi[0][1][0] === 'very' ? 'bad' : 'neutral', 'alarm');
   };
   // What a piece is doing now (the record's phase, in one stable word), for how long, and the step it is on: only while it
   // is in progress or being checked, and only a phase the page knows. No phase, no line: nothing spins in its place.
@@ -5087,7 +5086,7 @@
     const step = typeof x.step === 'string' && x.step.trim() ? ' · ' + mdLine(x.step.trim()) : '';
     const quiet = quietSince(x);
     if (quiet !== null) return '<p class="w-now" data-tone="neutral">' + ic('clock') + '<span>' + PHASE[x.phase] + ', last heard from ' + stamp(quiet, '', heardWhen) + step + '</span></p>';
-    return sinceLine('gauge', 'info', PHASE[x.phase], t !== null && Date.now() >= t ? t : null, step);
+    return sinceLine('gauge', 'neutral', PHASE[x.phase], t !== null && Date.now() >= t ? t : null, step);
   };
   // What it just did: the steps that ended, in a fold under the line on what it does now, the latest first. Real records
   // only: how long each took where that is kept, else when it began, else neither. Finished work has its summary.
@@ -5139,18 +5138,18 @@
   const proofRow = (x, ck, stale) => {
     if (x.status !== 'review' && x.status !== 'done') return '';
     const ev = x.evidence && typeof x.evidence === 'object' ? EVIDENCE[x.evidence.state] : null, lines = [];
-    let tone = 'warn';
+    let tone = 'neutral';
     if (ck && num(ck.run)) {
       const passed = Math.min(num(ck.passed) || 0, ck.run), ok = passed >= ck.run, str = v => (typeof v === 'string' && v.trim() ? v.trim() : ''), rev = shortRev(ck.rev);
       const head = stale && ok ? 'Checked at ' + (rev || 'an earlier revision') + '; branch has moved on' : ok ? 'All ' + ck.run + ' checks passed' : (ck.run - passed) + ' of ' + plural(ck.run, 'check') + ' failed';
       const facts = [str(ck.what), str(ck.where) ? 'on ' + str(ck.where) : '', !stale && rev ? (x.checksAt === 'head' ? 'at the latest commit ' : 'at ') + rev : ''].filter(Boolean);
       lines.push(esc(facts.length ? facts.join(', ') : head));      // the chip above says the result: here, what ran
-      tone = !ok ? 'bad' : stale ? 'warn' : 'good';
+      tone = !ok ? 'bad' : stale ? 'neutral' : 'good';
       const left = leftOutHtml(x); if (left) lines.splice(1, 0, left);      // right after the result
     } else if (ev) lines.push('Not checked');
-    // Green only when the checks passed and the evidence holds too: evidence with no checks run is Not checked, amber,
+    // Green only when the checks passed and the evidence holds too: evidence with no checks run is Not checked, grey,
     // as the row's chip and glyph say.
-    if (ev) { lines.push(esc(ev[1]) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : '')); if (tone !== 'bad') tone = ev[2] === 'good' && tone === 'good' ? 'good' : 'warn'; }
+    if (ev) { lines.push(esc(ev[1]) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : '')); if (tone !== 'bad') tone = ev[2] === 'good' && tone === 'good' ? 'good' : 'neutral'; }
     const why = failedLine(x); if (why) lines.splice(1, 0, why);      // right after the result
     if (!lines.length) lines.push(esc('Nothing checked or verified yet: the summary is ' + AGENT + '’s own account.'));
     return '<div class="w-row w-proof" data-tone="' + tone + '">' + ic('shield') + '<div class="w-c"><p class="w-lbl">What was checked</p><div class="md">'
@@ -5217,7 +5216,7 @@
   const checksChip = (ck, stale, short) => {
     const run = num(ck.run), good = Math.min(num(ck.passed) || 0, run), n = v => v.toLocaleString('en-US');
     return good < run ? chip(ic('seal-x'), n(run - good) + ' of ' + n(run) + (run === 1 ? ' check' : ' checks') + ' failed', 'bad', 'checks')
-      : stale ? chip(ic('clock'), 'Checked at ' + esc(shortRev(ck.rev) || 'an earlier revision') + '; branch has moved on', 'warn', 'checks stale')
+      : stale ? chip(ic('clock'), 'Checked at ' + esc(shortRev(ck.rev) || 'an earlier revision') + '; branch has moved on', 'neutral', 'checks stale')
         : chip(ic('seal'), run === 1 ? '1 check passed' : (short ? '' : 'All ') + n(run) + ' checks passed', 'good', 'checks');
   };
   // Being checked or done with no checks recorded: said wherever the piece shows, never looking finished.
@@ -5238,7 +5237,7 @@
     // Its status, as its glyph shows it, heard before its title (the glyph is drawn, not heard; the group's heading is
     // far away on a long list).
     const heard = '<span class="vh">' + esc(heardState(x)) + '</span>';
-    const notChecked = unchecked ? chip(gl('unchecked'), 'Not checked', 'warn', 'unchecked') : '';
+    const notChecked = unchecked ? chip(gl('unchecked'), 'Not checked', 'neutral', 'unchecked') : '';
     // When it finished (or was dropped): `ended`, kept through later edits. A record without it says only when it was last
     // updated, never "Finished" on the time of an edit.
     const end = over ? when(x.ended) : null, fin = end || upd;
@@ -5249,7 +5248,7 @@
     // thumb). A piece a card on Review belongs to stays open.
     const head = () => {
       const fd = x.findings && typeof x.findings === 'object' ? x.findings : null, open = fd && num(fd.found) ? fd.found - (num(fd.fixed) || 0) : 0, plan = planHtml(x, true), t = plan ? '' : took(x);
-      const marks = (ck && num(ck.run) ? checksChip(ck, x.checksStale === true, true) + (reopen && x.status === 'done' ? '' : failedLine(x)) : notChecked) + (open > 0 ? chip(ic('scan'), plural(open, 'finding') + ' to fix', 'warn', 'findings') : '');
+      const marks = (ck && num(ck.run) ? checksChip(ck, x.checksStale === true, true) + (reopen && x.status === 'done' ? '' : failedLine(x)) : notChecked) + (open > 0 ? chip(ic('scan'), plural(open, 'finding') + ' to fix', 'neutral', 'findings') : '');
       const brief = [ref.sift && !R ? ref.home(x) : '', x.status === 'dropped' && x.reason ? plainOf(mdLine(x.reason)) : '', plainOf(placeOf(g)), team.length ? plural(team.length, 'helper') : '', lead ? 'Helper of ' + lead.title : ''].filter(Boolean);
       return '<button type="button" class="w-fold" data-act="' + (reopen ? 'work-close' : 'work-open') + '" aria-expanded="' + reopen + '" aria-controls="w-' + h + '">' + glyph
         + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title" id="wt-' + h + '">' + heard + esc(x.title) + '</span>' + mark + '</span>' + (R ? costCell(ref.costIn(x.id, R), R) : '')
@@ -5265,10 +5264,10 @@
     // An opened finished task's heading says these already.
     if (!reopen) {
       if (ck && num(ck.run)) chips.push(checksChip(ck, stale) + (x.status === 'review' || x.status === 'done' ? '' : failedLine(x)));      // else What was checked says why
-      if (fd && num(fd.found)) chips.push(open > 0 ? chip(ic('scan'), plural(open, 'finding') + ' to fix', 'warn', 'findings') : chip(ic('scan'), plural(fd.found, 'finding') + ' fixed', 'good', 'findings'));
+      if (fd && num(fd.found)) chips.push(open > 0 ? chip(ic('scan'), plural(open, 'finding') + ' to fix', 'neutral', 'findings') : chip(ic('scan'), plural(fd.found, 'finding') + ' fixed', 'good', 'findings'));
       chips.push(notChecked);
     }
-    chips.push(num(x.reopened) ? chip(ic('reopen'), esc('Reopened ' + plural(x.reopened, 'time')), 'warn', 'reopened') : '');
+    chips.push(num(x.reopened) ? chip(ic('reopen'), esc('Reopened ' + plural(x.reopened, 'time')), 'neutral', 'reopened') : '');
     const tokLv = tok ? level(tok, ref.usualTok, b.workTokens) : null, minLv = min ? level(min, ref.usualMin, b.workMinutes) : null;
     chips.push(alarmChip([['Time', minLv], ['Tokens', tokLv]]));
     if (ctx !== null && ctx >= 90 && !over) chips.push(chip(ic('memory'), 'Memory ' + Math.round(ctx) + '% full', 'bad', 'memory'));
@@ -5282,7 +5281,7 @@
     if (cm) props.push(['commit', 'Commit', cm]);
     const facts = gitFacts(g);
     // Each fact on a line in the ink; the row's icon takes the worst of their colours (the design review, round 7).
-    const gitTone = ['bad', 'warn'].find(t => facts.some(f => f[0] === t)) || (facts.find(f => f[0]) || [''])[0];
+    const gitTone = facts.some(f => f[0] === 'bad') ? 'bad' : '';
     if (facts.length) props.push(['merge', 'Git', facts.map(([t, h]) => '<span class="ln"' + (t ? ' data-tone="' + t + '"' : '') + '>' + h + '</span>').join(''), gitTone]);
     if (ch && num(ch.files)) {
       const text = esc(plural(ch.files, 'file')) + ' ' + addDel(num(ch.added) || 0, num(ch.removed) || 0), kc = kindCounts(ch);
@@ -5291,7 +5290,7 @@
     }
     if (ck && num(ck.run)) {
       // The result, then one row for each fact about the run, each with its icon (the owner, round 4: never one block). A run
-      // at an older commit than the branch head says so on its Revision row, and its result is amber, never green. A
+      // at an older commit than the branch head says so on its Revision row, and its result is grey, never green. A
       // revision reads short; a run at the branch's latest commit says so.
       const passed = num(ck.passed) || 0, ok = passed >= ck.run, ran = when(ck.at), str = (v, as) => (typeof v === 'string' && v.trim() ? esc(as ? v.trim() : capital(v.trim())) : '');
       const rev = shortRev(ck.rev), revHtml = stale ? 'Checked at <code>' + esc(rev || 'an earlier revision') + '</code>; branch has moved on'
@@ -5302,20 +5301,20 @@
       const rows = [['flask', 'Suite', str(ck.what, true)],      // a suite is often a command: never touched
          ['laptop', 'Where', str(ck.where)], [stale ? 'clock' : 'commit', 'Revision', revHtml], ['clock', 'Ran', ran ? stamp(ran, '', whenLong, 'ck:' + x.id, 'Ran ') : ''],
         notCoveredRow(str(ck.skipped)), ['out', 'Evidence', https(ck.url) ? '<a href="' + esc(ck.url) + '" target="_blank" rel="noopener">Open' + ICON.out + '</a>' : '']].filter(r => r[2]);
-      props.push([ok ? 'check' : 'x', 'Checks', (reopen && !(stale && ok) ? '' : '<p class="ck-head">' + (stale && ok ? chip(ic('seal'), ck.run === 1 ? '1 check passed' : 'All ' + ck.run.toLocaleString('en-US') + ' checks passed', 'warn', 'checks') : checksChip(ck)) + '</p>')
-        + (rows.length ? '<ul class="ck">' + rows.map(([i, k, v, to]) => '<li' + (to ? ' class="' + to + '" tabindex="-1"' : '') + '><span class="ck-k"' + saysOwn(v) + '>' + ic(i) + k + '</span><span class="ck-v">' + v + '</span></li>').join('') + '</ul>' : ''), ok && !stale ? 'good' : ok ? 'warn' : 'bad']);
+      props.push([ok ? 'check' : 'x', 'Checks', (reopen && !(stale && ok) ? '' : '<p class="ck-head">' + (stale && ok ? chip(ic('seal'), ck.run === 1 ? '1 check passed' : 'All ' + ck.run.toLocaleString('en-US') + ' checks passed', 'neutral', 'checks') : checksChip(ck)) + '</p>')
+        + (rows.length ? '<ul class="ck">' + rows.map(([i, k, v, to]) => '<li' + (to ? ' class="' + to + '" tabindex="-1"' : '') + '><span class="ck-k"' + saysOwn(v) + '>' + ic(i) + k + '</span><span class="ck-v">' + v + '</span></li>').join('') + '</ul>' : ''), ok && !stale ? 'good' : ok ? '' : 'bad']);
     }
     const ev = x.evidence && typeof x.evidence === 'object' ? EVIDENCE[x.evidence.state] : null;
     if (ev) props.push([ev[0], 'Evidence', esc(ev[1]) + (x.evidence.how ? ': ' + mdLine(x.evidence.how) : ''), ev[2]]);
-    if (fd && num(fd.found)) props.push(['list-checks', 'Review', esc(fd.found + ' found, ' + fixed + ' fixed'), open > 0 ? 'warn' : '']);
+    if (fd && num(fd.found)) props.push(['list-checks', 'Review', esc(fd.found + ' found, ' + fixed + ' fixed'), '']);
     const plan = planHtml(x); if (plan) props.push(['timer', 'Time', plan]);
-    if (tok) props.push(['coins', 'Tokens', spoken(fmtTok(tok), tokWords(tok)) + lvHtml(tokLv), tokLv ? (tokLv[0] === 'very' ? 'bad' : 'warn') : '']);
+    if (tok) props.push(['coins', 'Tokens', spoken(fmtTok(tok), tokWords(tok)) + lvHtml(tokLv), tokLv ? (tokLv[0] === 'very' ? 'bad' : '') : '']);
     // The piece and its helpers together: time and tokens, each only when every one of them has its figure.
     if (team.length) {
       const all = [x, ...team], sum = k => (all.every(y => fig(y[k]) !== null) ? all.reduce((a, y) => a + fig(y[k]), 0) : null), m = sum('minutes'), t = sum('tokens');
       if (m !== null || t !== null) props.push(['layers', 'With helpers', [m !== null ? spoken(fmtMin(m), minWords(m)) : '', t !== null ? spoken(fmtTok(t) + ' tokens', tokWords(t) + ' tokens') : ''].filter(Boolean).join(' · ')]);
     }
-    if (ctx !== null && !over) props.push(['memory', 'Memory', esc(Math.round(ctx) + '% full'), ctx >= 90 ? 'bad' : ctx >= 70 ? 'warn' : '']);
+    if (ctx !== null && !over) props.push(['memory', 'Memory', esc(Math.round(ctx) + '% full'), ctx >= 90 ? 'bad' : '']);
     if (end) props.push(['clock', done ? 'Finished' : 'Dropped', stamp(end, '', whenLong, 'end:' + x.id, done ? 'Finished ' : 'Dropped ')]);
     if (upd && (!end || Math.abs(upd - end) > 60e3)) props.push(['pen', 'Updated', stamp(upd, '', whenLong, 'upd:' + x.id, 'Updated ')]);
     const files = ch && Array.isArray(ch.list) ? ch.list.filter(f => f && typeof f.path === 'string') : [];
@@ -5469,7 +5468,7 @@
   // The Auto mode server row, as /status shows it: Enabled while the server's checks decide; Disabled once the session
   // makes its own classifier requests, billed as token usage.
   const AUTO = { enabled: ['Enabled', '', 'The server’s checks decide this session’s actions: no classifier requests of its own'],
-    disabled: ['Disabled', 'warn', 'The session makes its own classifier requests, billed as token usage'], off: ['Off', '', 'The session isn’t in auto mode'] };
+    disabled: ['Disabled', '', 'The session makes its own classifier requests, billed as token usage'], off: ['Off', '', 'The session isn’t in auto mode'] };
   // A heading's or a figure's icon: bare, in its part's colour, never in a box (the owner, 23 Dec).
   const hi = (n, mark) => '<span class="hi"' + (mark ? ' data-mark="' + mark + '"' : '') + ' aria-hidden="true">' + ic(n) + '</span>';
   // A part of a round: its heading is a bar as wide as the part, which opens and closes it on a tap anywhere along it; what
@@ -5498,7 +5497,7 @@
     const line = (tone, html) => '<p class="wk-p"' + (tone ? ' data-tone="' + tone + '"' : '') + '>' + html + '.</p>';
     if (P.p >= 100) return line('bad', 'All of it is used until it resets ' + weekday(P.end));
     const h = Math.round((P.end - P.out) / 36e5), gap = h < 1 ? 'less than an hour' : h < 24 ? plural(h, 'hour') : plural(Math.round((P.end - P.out) / DAY), 'day'), q = Math.min(99, Math.round(P.to));
-    return (P.out < P.end ? line('bad', 'At this pace it ' + (P.out <= Date.now() ? 'has run out by now' : 'runs out ' + weekday(P.out)) + ', ' + gap + ' before it resets') : line(q >= 90 ? 'warn' : '', 'At this pace about ' + q + '% is used when it resets ' + weekday(P.end)))
+    return (P.out < P.end ? line('bad', 'At this pace it ' + (P.out <= Date.now() ? 'has run out by now' : 'runs out ' + weekday(P.out)) + ', ' + gap + ' before it resets') : line('', 'At this pace about ' + q + '% is used when it resets ' + weekday(P.end)))
       + '<p class="wk-b">Worked out from the last reading: ' + pcOf(P.p) + ' after ' + spoken(fmtMin(P.gone / 60e3), minWords(P.gone / 60e3)) + ' of this week.</p>';
   };
   // The week's limit as one bar: what was used before the round, what the round added and what it left (neither is known
@@ -6045,7 +6044,7 @@
   const peekRow = (label, html) => '<div class="pk-item"><p class="w-lbl">' + label + '</p><div class="md">' + html + '</div></div>';
   const peekHtml = x => {
     const ck = x.checks && typeof x.checks === 'object' && num(x.checks.run) ? x.checks : null, unchecked = !ck && (x.status === 'review' || x.status === 'done');
-    const checks = ck ? checksChip(ck, x.checksStale === true) + leftOutHtml(x) : unchecked ? chip(gl('unchecked'), 'Not checked', 'warn', 'unchecked') : '';
+    const checks = ck ? checksChip(ck, x.checksStale === true) + leftOutHtml(x) : unchecked ? chip(gl('unchecked'), 'Not checked', 'neutral', 'unchecked') : '';
     return '<div class="pk-top">' + gl(rowState(x)) + '<p class="pk-t">' + esc(x.title) + '</p></div>'
       + (STATUS[x.status] ? '<p class="pk-st"><span class="st-lbl" data-tone="' + GROUP_TONE[listAs(x)] + '">' + esc(statusWord(x)) + '</span></p>' : '')
       + (x.status === 'queued' && x.after && findWork(x.after) ? '<p class="pk-wait">Waits for <b>' + esc(findWork(x.after).title) + '</b></p>' : '')
@@ -6456,17 +6455,19 @@
   // the first not looked at yet; those left for later come last.
   const leftFor = () => DATA.cards.filter(c => c.mode !== 'none' && !answered(c));
   const nextFor = () => { const xs = leftFor(); return xs.find(c => !deferred(c)) || xs[0] || null; };
+  // A task that waits on the reviewer with no question to count it by is said in words, and counts in the browser's tab.
+  const tasksSay = n => plural(n, 'task') + ' on Work need' + (n === 1 ? 's' : '') + ' you.';
   // The header's Needs you, kept true: Claude's own words stand while nothing is answered, after how many answers it
   // asks for; then the page says what is left, that only Send is, or that nothing is.
   const drawNeeds = () => {
     const li = $('.head .update [data-u="needs"]'); if (!li || !ready) return;
     const asks = DATA.cards.filter(c => c.mode !== 'none'), xs = leftFor(), n = xs.length, later = xs.filter(deferred).length, words = $('.u-w', li), num_ = $('.u-n', li); if (!asks.length) return;
-    const fresh = n === asks.length && !later, going = outgoing().length > 0 || DATA.cards.some(c => pending(c.key));
-    const t = fresh ? plural(n, 'answer') + '.' : n ? plural(n, 'answer') + ' left' + (!later ? '' : later === n ? (n === 1 ? ', for later' : ', all for later') : ', ' + later + ' for later') + '.'
-      : going ? (canSend === 'available' && leases ? 'Your answers are ready to send.' : 'Your answers are saved.') : 'Nothing now.';
+    const tasks = tasksForYou(), fresh = n === asks.length && !later, going = outgoing().length > 0 || DATA.cards.some(c => pending(c.key));
+    const t = fresh ? plural(n, 'answer') + '.' : n ? plural(n, 'answer') + ' left' + (!later ? '' : later === n ? (n === 1 ? ', for later' : ', all for later') : ', ' + later + ' for later') + (tasks ? ', and ' + plural(tasks, 'task') + ' on Work' : '') + '.'
+      : going ? (canSend === 'available' && leases ? 'Your answers are ready to send.' : 'Your answers are saved.') : tasks ? tasksSay(tasks) : 'Nothing now.';
     if (num_.textContent !== t) num_.textContent = t;
     words.hidden = !fresh;
-    const calm = !n && !going, u = $('svg use', li), href = calm ? '#i-check' : '#g-needs';
+    const calm = !n && !going && !tasks, u = $('svg use', li), href = calm ? '#i-check' : '#g-needs';
     if (u.getAttribute('href') !== href) $('svg', li).outerHTML = calm ? ic('check') : gl('waiting');
   };
   // All sent: every answered card's answer that stands is a send from this page of the draft's exact revision; answers
@@ -6495,12 +6496,12 @@
     else out.push('<li data-tone="good">' + gl('done') + '<span>' + (!asks.length ? 'No decisions waiting' : outgoing().length || DATA.cards.some(c => pending(c.key)) ? 'All decisions answered' : sentWord(asks)) + '</span></li>');
     if (count('stuck')) out.push(whyLi('bad', gl('stuck') + '<span>' + n('sum:stuck', count('stuck')) + ' stuck</span>', AGENT + ' can’t go on with ' + (count('stuck') === 1 ? 'this task' : 'these tasks') + ' without help. See Work.'));
     // The same count as Work's switch and group; with nothing in progress, what is being checked, in its own words.
-    if (count('working')) out.push('<li data-tone="info">' + gl('working') + '<span>' + n('sum:working', count('working')) + ' in progress</span></li>');
-    else if (count('review')) out.push('<li data-tone="merged">' + gl('review') + '<span>' + n('sum:review', count('review')) + ' being checked</span></li>');
-    if (wk !== null) { const html = ic('gauge') + '<span><b' + figOf('week', wk) + '>' + Math.round(wk) + '%</b> of this week’s limit</span>'; out.push(wk >= 75 ? whyLi(wk >= 90 ? 'bad' : 'warn', html, (wk >= 90 ? 'Almost all' : 'Most') + ' of this week’s usage limit is used' + (resets ? '; it resets ' + new Date(resets).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '') + '.') : '<li>' + html + '</li>'); }
+    if (count('working')) out.push('<li>' + gl('working') + '<span>' + n('sum:working', count('working')) + ' in progress</span></li>');
+    else if (count('review')) out.push('<li>' + gl('review') + '<span>' + n('sum:review', count('review')) + ' being checked</span></li>');
+    if (wk !== null) { const html = ic('gauge') + '<span><b' + figOf('week', wk) + '>' + Math.round(wk) + '%</b> of this week’s limit</span>'; out.push(wk >= 75 ? whyLi(wk >= 90 ? 'bad' : 'neutral', html, (wk >= 90 ? 'Almost all' : 'Most') + ' of this week’s usage limit is used' + (resets ? '; it resets ' + new Date(resets).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '') + '.') : '<li>' + html + '</li>'); }
     $('#summary').innerHTML = out.join('');
     const tab = (id, v) => { const e = $('#' + id); e.textContent = v || ''; e.dataset.fig = id; e.dataset.v = v; };
-    tab('n-review', open + later); document.title = (open + later ? '(' + (open + later) + ') ' : '') + TITLE;
+    tab('n-review', open + later); const yours = open + later + tasksForYou(); document.title = (yours ? '(' + yours + ') ' : '') + TITLE;
     drawNeeds();
     tab('n-work', items.filter(x => x.status !== 'done' && x.status !== 'dropped').length);
     fillStrip();                                    // after the tabs' counts, which set the room it has
@@ -6537,7 +6538,7 @@
       return;
     }
     const had = !!document.activeElement?.matches?.('.upd [data-act="relive"]');
-    // Figures over a day old say so, in words and with the clock in amber: the newest record Claude wrote is that old.
+    // Figures over a day old say so, in words, and the clock is grey again: the newest record Claude wrote is that old.
     // Within the hour, how long ago; after it, the date and time, never "yesterday" (the owner, round 4).
     const upd = when(progressRec.updated), old = !!upd && Date.now() - upd > DAY;
     const lead = old ? (progressLive ? 'Live, not updated since ' : 'Not updated since ') : progressLive ? 'Live, updated ' : 'Updated ';

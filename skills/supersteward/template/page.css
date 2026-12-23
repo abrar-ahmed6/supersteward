@@ -1,6 +1,6 @@
 /* Supersteward. Claude's own app language, measured on claude.ai: neutral surfaces and hairlines, the system sans, a serif
    for the page title, Claude's message typography for Claude's words, and its semantic colours (success, warning,
-   danger, info, violet) on tinted chips. One family of outline icons beside words, and one status glyph per state that
+   danger, info) on tinted chips. One family of outline icons beside words, and one status glyph per state that
    fills as a thing moves along. Clay only on Send and Claude's mark.
    The scales (0.5.1). Type: 13 meta and chips, 14 tabs and buttons, 15 body and rows, 16 section headings and fields,
    18 a decision, 28 a figure, 30 the title (28 on phones); nothing else, no half sizes. Work (round 9) uses three:
@@ -37,13 +37,13 @@
   --accent:light-dark(#257de0,#338ced);--accent-ink:light-dark(#1757ac,#6aabf1);
   /* Selection: an accent ring and a solid check badge. */
   --sel:light-dark(#257de0,#338ced);--sel-tint:light-dark(rgba(37,125,224,.1),rgba(37,125,224,.16));
-  /* Meaning. Each has its text colour (4.5:1 on the page and on its tint), its mark for icons and glyphs (3:1 on the
+  /* Meaning, one each (round 19): blue is the reviewer's pick, amber needs them, green is done, red is stuck or failed;
+     whatever else a thing is, it is grey. Each has its text colour (4.5:1 on the page and on its tint), its mark for icons and glyphs (3:1 on the
      page and on its tint) and its tint for chips. Colour always comes with a word or a shape. */
   --good:light-dark(#006c10,#53c556);--good-mark:light-dark(#10a122,#37a14b);--good-tint:light-dark(rgba(16,161,34,.11),rgba(16,161,34,.14));
   --warn:light-dark(#895902,#e49c06);--warn-mark:light-dark(#b57800,#e49c06);--warn-tint:light-dark(rgba(251,179,21,.14),rgba(251,179,21,.16));
   --bad:light-dark(#a42528,#f49090);--bad-mark:light-dark(#dc3c3d,#e5484d);--bad-tint:light-dark(rgba(220,60,61,.1),rgba(220,60,61,.14));
   --info:light-dark(#1757ac,#6aabf1);--info-mark:light-dark(#257de0,#6aabf1);--info-tint:light-dark(rgba(37,125,224,.1),rgba(37,125,224,.14));
-  --merged:light-dark(#6042cd,#b796ff);--merged-mark:light-dark(#8e6bd9,#b796ff);--merged-tint:light-dark(rgba(120,94,232,.1),rgba(120,94,232,.14));
   --neutral:var(--ink-2);--neutral-mark:var(--ink-3);--neutral-tint:var(--fill-2);
   --panel:light-dark(#ffffff,#242527);
   --shadow:0 8px 24px rgba(0,0,0,.08),0 2px 6px rgba(0,0,0,.05);
@@ -105,10 +105,8 @@ svg{flex:none}
 .g{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;color:var(--neutral-mark)}
 .g[data-s=waiting],.g[data-s=changed]{color:var(--warn-mark)}
 .g[data-s=stuck]{color:var(--bad-mark)}
-.g[data-s=working],.g[data-s=draft]{color:var(--info-mark)}
-.g[data-s=review],.g[data-s=sent]{color:var(--merged-mark)}
+.g[data-s=draft]{color:var(--info-mark)}
 .g[data-s=done],.g[data-s=settled]{color:var(--good-mark)}
-.g[data-s=unchecked]{color:var(--warn-mark)}
 .g[data-s=picked],.g[data-s=box-on]{color:var(--sel)}
 .g[data-s=later-on]{color:var(--ink);--g-on:var(--page)}
 .g[data-s=none-on]{color:var(--sel);--g-on:var(--page)}
@@ -155,8 +153,6 @@ a.chip:hover{background:var(--fill);color:var(--ink);text-decoration:none}
 [data-tone=good]{--tone:var(--good);--tone-mark:var(--good-mark);--tone-tint:var(--good-tint)}
 [data-tone=warn]{--tone:var(--warn);--tone-mark:var(--warn-mark);--tone-tint:var(--warn-tint)}
 [data-tone=bad]{--tone:var(--bad);--tone-mark:var(--bad-mark);--tone-tint:var(--bad-tint)}
-[data-tone=info]{--tone:var(--info);--tone-mark:var(--info-mark);--tone-tint:var(--info-tint)}
-[data-tone=merged]{--tone:var(--merged);--tone-mark:var(--merged-mark);--tone-tint:var(--merged-tint)}
 [data-tone=neutral]{--tone:var(--neutral);--tone-mark:var(--neutral-mark);--tone-tint:var(--neutral-tint)}
 .chip[data-tone]{border-color:color-mix(in srgb,var(--tone-mark) 24%,transparent);background:linear-gradient(color-mix(in srgb,var(--tone-mark) 9%,var(--page)),color-mix(in srgb,var(--tone-mark) 17%,var(--page))) border-box;box-shadow:0 1px 2px var(--cast);color:var(--tone);font-weight:600}
 .chip[data-tone] .num{color:inherit}
@@ -179,7 +175,7 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 .look[aria-checked=false] .i:first-child,.look[aria-checked=true] .i:nth-child(2){color:var(--ink)}
 @media (forced-colors:active){.look-t{border:1px solid ButtonText}.look-t > i{border:2px solid Highlight}}
 /* One meta row under the title, phones and wide screens alike: when the page last heard from Claude (the exact time on
-   hover or a tap); the clock turns green while updates are live, amber once the figures are over a day old. */
+   hover or a tap); the clock turns green while updates are live. */
 .head .meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:8px 0 0;font-size:13px;line-height:18px;color:var(--ink-3);font-variant-numeric:tabular-nums}
 /* The round: words, not a badge (the owner, round 5: less generic, more intentional; round 6: more prominent). It leads
    the line under the title, in the page's own sans, in the ink at 600, word and number alike (round 7: a serif kicker
@@ -190,7 +186,7 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 .head .meta:not(:has(> :not([hidden]))){display:none}
 .upd > .i{width:14px;height:14px;color:var(--ink-3)}
 .upd[data-on] > .i{color:var(--good-mark)}
-.upd[data-old] > .i{color:var(--warn-mark)}
+.upd[data-old] > .i{color:var(--ink-3)}
 /* A time that stands alone: its own words, a dotted underline to say a tap shows the exact time (and its zone) in
    place, with a 44 px reach on touch. */
 .tm{position:relative;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:inherit;text-decoration:underline dotted;text-decoration-color:var(--line-strong);text-underline-offset:3px}
@@ -417,7 +413,7 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .opt[aria-pressed=true] > .key{background:var(--accent-ink);color:var(--page)}
 .opt[aria-pressed=true] > .key .g{color:var(--page);--g-on:var(--accent-ink)}
 .opt > .l{min-width:0;padding-top:1px;overflow-wrap:anywhere}
-/* Words Claude is unsure of: a dashed line under them in Not verified's amber, solid while their why is open. On touch the
+/* Words Claude is unsure of: a dashed line under them in amber (they need the reviewer's eye), solid while their why is open. On touch the
    line above and below lend them some reach, short of the next line's own middle. */
 .unsure{cursor:pointer;border-radius:var(--r-bar);text-decoration:underline dashed 1.5px var(--warn-mark);text-decoration-skip-ink:none;text-underline-offset:4px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
 .unsure[aria-expanded=true]{text-decoration-style:solid}
@@ -500,7 +496,7 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .dec[data-folded]:first-child{padding-top:0}
 /* The folded row is pressed to open, so it is a raised tile, flush with the column, in a trace of its state's hue (the
    owner, 23 Dec: Review was bland). */
-.dec[data-state=draft]{--wc:var(--info-mark)}.dec[data-state=sent]{--wc:var(--merged-mark)}.dec[data-state=settled]{--wc:var(--good-mark)}
+.dec[data-state=draft]{--wc:var(--info-mark)}.dec[data-state=settled]{--wc:var(--good-mark)}
 .dec[data-state=changed],.dec[data-alert]{--wc:var(--warn-mark)}
 /* Folding and opening glide (180 ms, set by the page): the card's height and padding go from one state's to the
    other's and what doesn't fit yet is cut, top and bottom only. Folding, the folded row lies over the card's top
@@ -524,12 +520,11 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .fold-r:empty{display:none}
 .fold-r b{color:var(--ink);font-weight:600}
 .fold-n[data-run=ran]{color:var(--good)}
-.fold-n[data-run=failed]{color:var(--warn)}
+.fold-n[data-run=failed]{color:var(--bad)}
 .fold-s{color:var(--ink-3);font-size:13px;line-height:22px;font-weight:500;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .fold-s:empty{display:none}
 .dec[data-state=draft] .fold-s{color:var(--info)}
 .dec[data-state=changed] .fold-s,.dec[data-alert] .fold-s{color:var(--warn)}
-.dec[data-state=sent] .fold-s{color:var(--merged)}
 .dec[data-state=settled] .fold-s{color:var(--good)}
 .fold button > .chev{grid-column:4;grid-row:1;margin:-3px -4px -3px 0}
 /* A receipt takes at most 40% of the row, wrapping beyond it; on a phone it goes under the decision, which keeps the row. */
@@ -538,9 +533,9 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
   .fold button > .fold-s{grid-column:2;grid-row:2;text-align:left;line-height:18px}
   .fold button > .chev{grid-column:3;grid-row:1}
 }
-/* New since you looked: a small accent badge after a title. Its margins are drawn in, so it never makes a title's line
+/* New since you looked: a small grey badge after a title. Its margins are drawn in, so it never makes a title's line
    taller (a line a fraction taller puts every row under it off whole pixels, and a tap's edge with it). */
-.new{display:inline-flex;align-items:center;height:20px;margin:-4px 0;padding:0 6px;border-radius:var(--r-chip);background:var(--info-tint);color:var(--info);font-size:13px;line-height:16px;font-weight:500;letter-spacing:0;white-space:nowrap;vertical-align:middle}
+.new{display:inline-flex;align-items:center;height:20px;margin:-4px 0;padding:0 6px;border-radius:var(--r-chip);background:var(--fill-3);color:var(--ink-2);font-size:13px;line-height:16px;font-weight:500;letter-spacing:0;white-space:nowrap;vertical-align:middle}
 .w-fold .new{flex:none}
 .gap{font-size:16px;line-height:0;user-select:none}     /* 8 px before a mark: a space, so a mark that wraps starts at the edge of its words */
 /* The options: a grid whose tiles share their rows (subgrid), so captions and Pick line up across a row. A row with fewer
@@ -583,7 +578,7 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .txt{position:relative;margin:0;padding:12px 40px 12px 16px;border:1px solid var(--line-soft);border-radius:var(--r-tile);background:var(--face);box-shadow:0 1px 2px var(--cast),0 6px 14px -6px var(--cast);font:16px/24px var(--serif);color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;transition:box-shadow .15s var(--ease),border-color .15s var(--ease)}
 /* The words that differ between two wordings, or that the reviewer changed: a quiet tint behind them, its corner a
    meter's. It takes no room, so every word stays where it was. */
-.df{border-radius:var(--r-bar);background:var(--info-tint);box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.df{border-radius:var(--r-bar);background:var(--fill-3);box-decoration-break:clone;-webkit-box-decoration-break:clone}
 @media (forced-colors:active){.df{text-decoration:underline;text-underline-offset:3px}}
 /* A wording being edited: the field lies over its own words, which stay under it unseen and keep its size. */
 .tile[data-edit] .txt{background:light-dark(#f7f8fb,#1a1b1d);border-color:var(--line);box-shadow:inset 0 1px 3px var(--cast)}
@@ -883,8 +878,6 @@ details.more{margin:8px 0 0}
 .clear-all[hidden] + .handoff{margin-top:24px}
 .btn.act{justify-content:flex-start;gap:10px;width:100%;height:48px;padding:0 16px;border-radius:var(--r-tile);background:var(--face);box-shadow:var(--lift);font-size:15px;line-height:20px;font-weight:600;transition:box-shadow .15s var(--ease),transform .1s var(--ease)}
 .btn.act :is(.i,.cp-i > .i){width:18px;height:18px;color:var(--wc)}
-.clear-all .act{--wc:light-dark(#a2553f,#d99a83)}
-.handoff .act{--wc:light-dark(#3a747b,#7fb4b9)}
 @media (hover:hover){.btn.act:not([aria-disabled=true]):hover{background:var(--face-2);box-shadow:var(--lift-2)}}
 .btn.act[aria-disabled=true]{background:transparent;box-shadow:0 0 0 1px var(--line-soft);color:var(--ink-3);cursor:default}
 .btn.act[aria-disabled=true]{--wc:var(--ink-3)}
@@ -938,7 +931,7 @@ details.more{margin:8px 0 0}
 .rows > .w:first-child{border-top:0}
 /* A task that is open stands on the page as a card of its own, tinted by where it is; its helpers lie flat inside it. */
 .group{--wc:var(--neutral-mark)}
-.group[data-group=waiting],.w[data-to=waiting]{--wc:var(--warn-mark)}.group[data-group=stuck],.w[data-to=stuck]{--wc:var(--bad-mark)}.group[data-group=working],.w[data-to=working]{--wc:var(--info-mark)}.group[data-group=review],.w[data-to=review]{--wc:var(--merged-mark)}.w[data-to=done]{--wc:var(--good-mark)}.w[data-to=dropped]{--wc:var(--neutral-mark)}
+.group[data-group=waiting],.w[data-to=waiting]{--wc:var(--warn-mark)}.group[data-group=stuck],.w[data-to=stuck]{--wc:var(--bad-mark)}.w[data-to=done]{--wc:var(--good-mark)}.w[data-to]:not([data-to=waiting],[data-to=stuck],[data-to=done]){--wc:var(--neutral-mark)}
 :is(.group > .rows,.did-l) > .w:not([data-folded],[data-open]){margin:0 0 12px;padding:16px 16px 16px calc(var(--gut) + 16px);border:0;border-radius:var(--r-tile);background:linear-gradient(color-mix(in srgb,var(--wc) 2%,var(--page)),color-mix(in srgb,var(--wc) 6%,var(--page)));box-shadow:inset 0 1px 0 var(--lit),0 0 0 1px color-mix(in srgb,var(--wc) 20%,transparent),0 1px 1px var(--cast),0 8px 16px -8px var(--cast)}
 .group > .rows > .w:last-child{margin-bottom:0}
 @media (max-width:380px){:is(.group > .rows,.did-l) > .w:not([data-folded],[data-open]){padding-left:calc(var(--gut) + 12px);padding-right:12px}}
@@ -983,7 +976,7 @@ details.more{margin:8px 0 0}
 .w-took{display:inline-flex;align-items:center;gap:4px}
 .w-took .i{width:13px;height:13px}
 /* The plan against what happened: the real time as a bar, the time it was expected to take as a dashed outline behind it.
-   What went past the plan is amber, never red: a plan is a guess, not a promise. */
+   What went past the plan is darker, never red: a plan is a guess, not a promise. */
 .w-pl{display:block;color:var(--ink-3);font-size:13px;line-height:18px;font-weight:400;font-variant-numeric:tabular-nums}
 /* In a row it is one line with the rest: its words, then its bar, short. */
 .w-fold-x > .w-pl{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;font-size:13px}
@@ -995,8 +988,8 @@ details.more{margin:8px 0 0}
 .pl > i{position:absolute;box-sizing:border-box}
 .pl-e{inset:0 auto 0 0;width:var(--e);border:1px dashed var(--ink-3);border-radius:var(--r-bar)}
 .pl-a,.pl-o{top:3px;bottom:3px}
-.pl-a{left:0;width:min(var(--m),var(--e));min-width:3px;border-radius:var(--r-bar);background:var(--info-mark)}
-.pl-o{display:none;left:var(--e);width:calc(var(--m) - var(--e));min-width:3px;border-radius:0 var(--r-bar) var(--r-bar) 0;background:var(--warn-mark)}
+.pl-a{left:0;width:min(var(--m),var(--e));min-width:3px;border-radius:var(--r-bar);background:var(--neutral-mark)}
+.pl-o{display:none;left:var(--e);width:calc(var(--m) - var(--e));min-width:3px;border-radius:0 var(--r-bar) var(--r-bar) 0;background:var(--ink)}
 .pl[data-over] > .pl-a{border-radius:var(--r-bar) 0 0 var(--r-bar)}
 .pl[data-over] > .pl-o{display:block}
 .facts .w-pl{color:inherit;line-height:20px}
@@ -1017,8 +1010,8 @@ details.more{margin:8px 0 0}
 @media (pointer:coarse){.w-meta a{position:relative}.w-meta a::after{content:"";position:absolute;inset:-13px -4px;z-index:1}}     /* 44 px to the touch, over words, never another control */
 .w-meta a:hover{color:var(--ink)}
 .w-chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}
-/* What it is doing now: one line under who, in the quiet line's type, its icon in the info colour. How far it has got: a
-   still bar from real counts (no spinner, nothing that moves by itself), done in blue (green once all are), failed in red,
+/* What it is doing now: one line under who, in the quiet line's type. How far it has got: a
+   still bar from real counts (no spinner, nothing that moves by itself), done in grey (green once all are), failed in red,
    its words beside it. */
 .w-now{display:flex;align-items:flex-start;gap:6px;margin:4px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
 .w-now > .i{flex:none;width:14px;height:18px;color:var(--tone-mark)}
@@ -1033,7 +1026,7 @@ details.steps{margin:4px 0 0}
 .step-l .s-t{flex:none;white-space:nowrap}
 .w-prog{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
 .w-prog .bar{display:flex;flex:none;width:120px;height:6px;overflow:hidden;border-radius:var(--r-bar);background:var(--fill-3)}
-.w-prog .fill{background:var(--info-mark)}
+.w-prog .fill{background:var(--neutral-mark)}
 .w-prog[data-all] .fill{background:var(--good-mark)}
 .w-prog .fail{background:var(--bad-mark)}
 .w-prog .f{color:var(--bad)}
@@ -1091,7 +1084,7 @@ details.steps{margin:4px 0 0}
 .w-c > .md,.w-note > .md{font-size:14px;line-height:22px}
 .w-c > .md{margin-top:2px;color:var(--ink)}
 .w-sum > .w-c > .md{color:var(--ink-2)}
-/* What was checked, apart from the summary: its shield in what the record shows (green checked and passing, amber
+/* What was checked, apart from the summary: its shield in what the record shows (green checked and passing, grey
    stale or nothing checked, red failed), its words in the ink. */
 .w-proof > .i{color:var(--tone-mark)}
 /* What the run didn't cover: quiet, never a warning, the dashed mark where the row's dot would stand. In a card's look at
@@ -1124,7 +1117,7 @@ details.steps{margin:4px 0 0}
    with a shadow all round its edge from the research's raised token (a 1 px perimeter and a 1 px contact shadow) and a
    soft one under it. */
 .w-next{padding:10px 12px;border-radius:var(--r-tile);background:var(--next-bg);box-shadow:var(--shadow-next)}
-.w-next > .i{color:var(--accent-ink)}
+.w-next > .i{color:var(--ink-2)}
 .w-next .w-lbl{color:var(--ink);font-weight:600}
 /* Before and after side by side at one size. On a narrow screen each keeps a size that can be seen (up to 200 px, and
    under three quarters of the row so the other peeks in) and the pair scrolls sideways inside its row: no scrollbar
@@ -1206,7 +1199,7 @@ details.steps{margin:4px 0 0}
 .add{color:var(--good)}.del{color:var(--bad)}
 .add.z,.del.z{color:var(--ink-3)}
 .lv{display:inline-flex;align-items:center;gap:4px;margin-left:4px;font-size:13px;line-height:18px;font-weight:500;white-space:nowrap}
-.lv[data-l=high] > .i{color:var(--warn-mark)}.lv[data-l=very] > .i{color:var(--bad-mark)}
+.lv[data-l=very] > .i{color:var(--bad-mark)}
 /* What a thing holds (the files a change touched): folded under its count; open, each hangs from a 1 px hairline, an L
    from the trunk under the count's icon, the trunk running on beside all but the last. One level, never a box. */
 .files{margin:8px 0 0}
@@ -1231,7 +1224,7 @@ details.steps{margin:4px 0 0}
 @media (pointer:coarse){.files .kids > li{min-height:44px}.files .kids > li::after{height:22px}.files li .p > a{position:relative}.files li .p > a::after{content:"";position:absolute;inset:-12px 0}}
 /* How each file changed: one letter in its own column, toned by kind (its word is heard and shown on hover). */
 .files li .st{flex:none;width:16px;margin-right:-4px;text-align:center;font-weight:600;color:var(--ink-3)}
-.files li .st[data-st=added]{color:var(--good)}.files li .st[data-st=deleted]{color:var(--bad)}.files li .st[data-st=renamed]{color:var(--info)}.files li .st[data-st=modified]{color:var(--ink-2)}
+.files li .st[data-st=added]{color:var(--good)}.files li .st[data-st=deleted]{color:var(--bad)}.files li .st:is([data-st=renamed],[data-st=modified]){color:var(--ink-2)}
 .files li.more{color:var(--ink-3);font-family:var(--sans)}
 .toggle{margin-top:8px}
 .i.flip{transform:rotate(180deg)}
@@ -1313,8 +1306,6 @@ details.steps{margin:4px 0 0}
 .fold-p > summary > h3:last-of-type + .chev{margin-left:auto}
 @media (hover:hover){.fold-p > summary:hover{background:var(--fill)}}
 .part-b{padding:0 16px 16px}
-/* Each part's own quiet hue, on its icon; none is a status's or a token part's. */
-.rd-b > .did{--wc:light-dark(#56679a,#9dabd6)}.rd-b > .where{--wc:light-dark(#7a5a86,#bfa3c9)}.rd-b > .whodid{--wc:light-dark(#8a5a48,#d0a593)}.rd-b > .also{--wc:light-dark(#5d6776,#a9b3c2)}
 .lead{margin-block:0 4px;color:var(--ink-2);font-size:15px;line-height:22px;text-wrap:pretty}
 .lead b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 /* How a figure moved: a small box, its direction and by how much, green or red by whether that is good for the reviewer. */
