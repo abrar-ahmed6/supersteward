@@ -4957,8 +4957,8 @@ async function check() {
     await p.screenshot({ path: join(out, 'w-next.png'), fullPage: true });
     await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'w-next-dark.png'), fullPage: true }); await p.emulateMedia({ colorScheme: 'light' });
     const toggle = p.locator('#view-work [data-act="next-toggle"]'), yOf = () => toggle.evaluate(b => Math.round(b.getBoundingClientRect().top));
-    await toggle.scrollIntoViewIfNeeded(); await toggle.tap(); await p.waitForTimeout(400); const g1 = await look();
-    expect(g1.rows.join() === 'q1,q2,q3,' + c.work + ',q5' && g1.more === 'Show fewer true' && g1.focus === 'next-toggle' && g1.says[4] === 'Sort the list by hand Waits for Search in the list', at('a tap opens the rest (' + JSON.stringify([g1.rows, g1.more, g1.focus, g1.says[4]]) + ')'));
+    await toggle.scrollIntoViewIfNeeded(); await toggle.tap(); await p.waitForTimeout(400); const g1 = await look();      // Safari never focuses a button that is tapped
+    expect(g1.rows.join() === 'q1,q2,q3,' + c.work + ',q5' && g1.more === 'Show fewer true' && (ENGINE === 'webkit' || g1.focus === 'next-toggle') && g1.says[4] === 'Sort the list by hand Waits for Search in the list', at('a tap opens the rest (' + JSON.stringify([g1.rows, g1.more, g1.focus, g1.says[4]]) + ')'));
     const y1 = await yOf(); await toggle.tap(); await p.waitForTimeout(400); const g2 = await look(), y2 = await yOf();
     expect(g2.rows.join() === 'q1,q2,q3' && Math.abs(y2 - y1) <= 1, at('and closes them again, the button staying under the finger (' + JSON.stringify([g2.rows, y1, y2]) + ')'));
     // What it waits for is a link to that task: under way, or further down Up next.
@@ -4981,7 +4981,7 @@ async function check() {
     await link.tap(); await p.waitForTimeout(900);
     expect(await on() === c.work + ' true true', at('and the link opens Up next far enough to show it (' + await on() + ')'));
     // The hand-off carries it, apart from the work under way.
-    await open(work, next, {}, '#review'); await p.click('#view-review [data-act="copy-handoff"]'); await p.waitForTimeout(400);
+    await open(work, next, {}, '#review'); await p.evaluate(() => { window.__copied = null; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__copied = t; } } }); }); await p.click('#view-review [data-act="copy-handoff"]'); await p.waitForTimeout(400);
     const hand = await p.evaluate(() => window.__copied || document.querySelector('#view-review .handoff .copybox')?.value || '');
     expect(/\n\nUp next \(agreed, not started\)\n\n• Film the list in Dark \(work q1\)\n  Waits for Piece run\n\n• Search in the list \(work q2\)/.test(hand) && /\n  Work: A widget for today/.test(hand), at('Copy hand-off lists it in order with what each waits for (' + JSON.stringify(hand.slice(-600)) + ')'));
     // A live record: one starts and glides into In progress, one is dropped, and nothing is left when none is up next.
