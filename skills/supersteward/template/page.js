@@ -5964,9 +5964,9 @@
   const byOf = q => { const p = Math.round(Math.abs(q - 1) * 100); return p > 999 ? 'over 10 times' : p + '%'; };
   const cmpOf = (rounds, m, era) => {
     const R = rounds[0], B = rounds[1], a = m.f(R); if (!m.better || !wholeOf(m, R)) return null;
-    // The round's three figures follow one rule: none is compared until the round is over (answered, or a newer one
-    // begun), as its tokens and cost grow until then.
-    if (TILES.includes(m.key) && !isOver(R)) return null;
+    // The round's three figures follow one rule: until the round is over (answered, or a newer one begun) they still
+    // grow, so each gives the last round's figure beside its own and says neither more nor less.
+    if (TILES.includes(m.key) && !isOver(R)) return B && !R.break && wholeOf(m, B) && m.f(B) > 0 ? { html: '<span class="mv-b">' + esc(rName(B) + ': ' + m.fmt(m.f(B))) + '</span>', same: true, useB: true } : null;
     const useB = B && !R.break && wholeOf(m, B) && (m.pts || m.f(B) > 0) && alike(m, R, B), b = useB ? m.f(B) : m.pts ? 0 : usualOf(rounds.slice(0, era), m);
     if (!(b > 0) && !useB) return null;
     const run = !m.done(R), d = a - b, q = b > 0 ? a / b : 1, same = m.pts ? Math.abs(d) < 2 : q >= .9 && q <= 1.1, up = d > 0;

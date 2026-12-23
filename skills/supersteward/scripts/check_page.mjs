@@ -5715,7 +5715,7 @@ async function check() {
       const rd = id => v.querySelector('.rd[data-r="' + id + '"]'), tile = (id, k) => rd(id)?.querySelector('.tile-c[data-m="' + k + '"]');
       const parts = id => [...rd(id).querySelectorAll('.fold-p')].map(d => d.closest('.part').classList[1] + ' ' + d.open);
       return { head: W(v.querySelector('.group[data-group="done"] h2')), tot: W(v.querySelector('.cost > .tot')), parts: parts('r5'), older: parts('r4'),
-        cmp: ['r5', 'r4'].map(id => ['prep', 'list', 'tokens'].map(k => !!tile(id, k)?.querySelector('.cmp'))), tones: [...v.querySelectorAll('.mv')].map(e => e.dataset.tone), moved: [...v.querySelectorAll('.mv:not([data-d=same])')].map(e => e.textContent),
+        cmp: ['r5', 'r4'].map(id => ['prep', 'list', 'tokens'].map(k => /Round \d: \S/.test(tile(id, k)?.querySelector('.cmp')?.textContent || ''))), moves: ['r5', 'r4'].map(id => ['prep', 'list', 'tokens'].map(k => !!tile(id, k)?.querySelector('.mv'))), tones: [...v.querySelectorAll('.mv')].map(e => e.dataset.tone), moved: [...v.querySelectorAll('.mv:not([data-d=same])')].map(e => e.textContent),
         each: ['r4', 'r5'].map(id => { const e = tile(id, 'list')?.querySelector('.each'); return e ? [e.dataset.tone, e.textContent] : null; }),
         keys: [...v.querySelectorAll('.keyline')].map(W).join(' '), all: v.textContent, week: W(rd('r5').querySelector('.stat[data-m="weekly"] .stat-v')), bar: W(rd('r5').querySelector('.wk-k')) };
     }, y19Words.toString());
@@ -5723,7 +5723,7 @@ async function check() {
     expect(g.head === 'Done earlier 1', at('1: finished work no round tells is “Done earlier” (' + JSON.stringify(g.head) + ')'));
     expect(g.tot === '$124.00 at list price, all 5 rounds', at('2: with every round priced the total says all, never “At least” (' + JSON.stringify(g.tot) + ')'));
     expect(g.parts.join() === 'did true,where false,whodid false,also false' && g.older.join() === g.parts.join(), at('9: a round opens to its figures and What it did; the rest start closed (' + JSON.stringify([g.parts, g.older]) + ')'));
-    expect(JSON.stringify(g.cmp) === '[[false,false,false],[true,true,true]]', at('10: the three figures compare together: none while the round is open, all once it is over (' + JSON.stringify(g.cmp) + ')'));
+    expect(JSON.stringify(g.cmp) === '[[true,true,true],[true,true,true]]' && JSON.stringify(g.moves) === '[[false,false,false],[true,true,true]]', at('10: the three figures go together: the last round’s beside each while the round is open, how much it changed once it is over (' + JSON.stringify([g.cmp, g.moves]) + ')'));
     expect(g.tones.length && g.tones.every(t => t === 'neutral') && g.moved.some(t => /Over 10 times|over 10 times/.test(t)) && g.moved.some(t => /Down 75%\./.test(t)) && !g.moved.some(t => /for you|×/.test(t)), at('7, 8: a round’s totals say their change in grey, in percent, without better or worse (' + JSON.stringify([g.tones, g.moved]) + ')'));
     expect(g.each[0] && g.each[0][0] === 'bad' && /\$50\.00 a task, \$2\.00 in Round 3.*up over 10 times, worse for you/.test(g.each[0][1]) && !g.each[1], at('8: only what a task cost has a colour and says worse for you, once the round is over (' + JSON.stringify(g.each) + ')'));
     expect(!g.keys && !g.all.includes('~') && /about \$/.test(g.all), at('7: no keys under the figures and no “~”: an estimate says “about” (' + JSON.stringify(g.keys) + ')'));
