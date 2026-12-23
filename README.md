@@ -24,7 +24,7 @@ Agents work fast and ask a lot. The questions get buried in the chat, "done" is 
 - **Answers that arrive.** Tap, type or speak a note, and send everything at once. Claude acts only on what you sent, never on drafts.
 - **Work you can check.** Who is on what, where it lives in git, and what the checks really found. Work with nothing checked says **Not checked**.
 - **Cost you can follow.** What each round took in time, tokens and list price, task by task. Green when it's better for you than last time, red when it's worse.
-- **Decisions you can look back on.** Every round keeps what you decided. Tap one to see the picture or film you picked.
+- **Decisions you can look back on.** A decision that comes back shows what you answered the last time.
 
 <table>
   <tr>

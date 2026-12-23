@@ -2217,12 +2217,6 @@ class Versions(Folder):
         self.assertNotIn('someone', again['versions'][0], 'home folders are taken out, as from a note')
         self.assertNotIn('versions', H.card_history(self.dir, 'r2').get('a', [{}])[0])
 
-    def test_v10_what_you_decided_shows_the_words_that_were_chosen(self):
-        code, out = self.answered(posted3('s1', {'w': self.edited({'warm': self.MINE})}))
-        self.assertEqual(code, 0, out)
-        shown, _ = H.decided_media(self.dir, {}, H.load_config(self.dir, H.Problems()))
-        self.assertEqual(shown['r1']['w']['texts'], [{'id': 'warm', 'text': self.MINE}])
-
 
 class Progress(Folder):
     def test_sync_writes_entries_settled_sigs_and_every_round_in_order(self):
@@ -4373,76 +4367,21 @@ class Costs(Folder):
         self.assertEqual((len(old['spent']['who']), old['spent']['more'], old['agentCount'], new['agentCount']), (8, 12, 20, 55))
         self.assertEqual((len(new['spent']['who']), new['spent']['more']), (40, 15))
 
-    def test_r14_a_round_carries_what_was_decided_in_it_and_never_a_notes_words(self):
+    def test_r26_what_was_decided_isnt_told_on_work(self):
+        """The owner took What you decided off Work: neither the live record nor the page carries it. Review's own cards still say their earlier answers."""
         os.makedirs(os.path.join(self.dir, 'rounds'), exist_ok=True)
-        card = lambda i, **k: {'id': i, 'title': f'Card {i}', 'mode': 'one', 'choices': [{'id': 'a', 'label': 'Choice A'}, {'id': 'b', 'label': 'Choice B'}], **k}
-        saved = {'id': 'r0', 'title': 'Round 0', 'cards': [card('one'), card('two'), card('three'), card('four'), card('five'), card('info', mode='none'), card('path', title='Keep /Users/' + 'someone/x?')],
-                 'answered': {'at': '2026-12-17T09:00+00:00'},
-                 'answers': {'one': {'kind': 'answer', 'picked': [{'id': 'a', 'label': 'Choice A'}, {'id': 'b', 'label': 'Choice B'}], 'note': 'private words'}, 'two': {'kind': 'later'},
-                             'three': {'kind': 'withdrawn'}, 'four': {'kind': 'answer', 'verdict': 'none'}, 'info': {'kind': 'note', 'note': 'private words'},
-                             'path': {'kind': 'answer', 'useNote': True, 'note': 'private words'}}}
+        saved = {'id': 'r0', 'title': 'Round 0', 'answered': {'at': '2026-12-17T09:00+00:00'}, 'cards': [{'id': 'one', 'title': 'Card one', 'mode': 'one', 'choices': [{'id': 'a', 'label': 'Choice A'}]}],
+                 'answers': {'one': {'kind': 'answer', 'picked': [{'id': 'a', 'label': 'Choice A'}]}}}
         with open(os.path.join(self.dir, 'rounds', 'r0-answered.json'), 'w', encoding='utf-8') as f:
             json.dump(saved, f)
         with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
             json.dump({'rounds': [{'round': 'r0', 'title': 'Round 0', 'agents': []}, {'round': 'r1', 'title': 'Round 1', 'agents': []}]}, f)
-        got = self.rec(0)['decided']
-        self.assertEqual([(x['title'], x['outcome']) for x in got['list'][:3]], [('Card one', 'Choice A, Choice B'), ('Card two', 'Decide later'), ('Card four', 'None of these')])
-        self.assertEqual((len(got['list']), got['list'][3]['outcome'], got['more']), (4, 'Answered in a note', 0))
-        self.assertNotIn('/Users/', json.dumps(got))
-        self.assertNotIn('private words', json.dumps(got))
-        self.assertIsNone(self.rec(1)['decided'], 'a round with nothing read back yet has none')
-
-    def test_r21_a_decision_on_pictures_shows_the_very_files_it_was_given_on(self):
-        """What you decided opens what was picked; a picture changed or gone since would say they chose what they never saw."""
-        media = os.path.join(self.dir, 'media')
-        os.makedirs(media, exist_ok=True)
-        os.makedirs(os.path.join(self.dir, 'rounds'), exist_ok=True)
-        opts = []
-        for i, colour in enumerate(('red', 'blue')):
-            f = os.path.join(media, f'old-{colour}.png')
-            H.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color={colour}:s=120x200', '-frames:v', '1', f])
-            opts.append({'id': colour, 'label': colour.title(), 'type': 'image', 'src': f'media/old-{colour}.png', 'hash': H.sha1(f)[:12]})
-        words = [{'id': 'w1', 'label': 'Long', 'type': 'text', 'text': 'Nothing here yet.'}, {'id': 'w2', 'label': 'Short', 'type': 'text', 'text': 'Empty.'}]
-        saved = {'id': 'r0', 'title': 'Round 0', 'answered': {'at': '2026-12-17T09:00+00:00'},
-                 'cards': [{'id': 'look', 'title': 'Look', 'mode': 'one', 'options': opts}, {'id': 'words', 'title': 'Words', 'mode': 'one', 'options': words}],
-                 'answers': {'look': {'kind': 'answer', 'picked': [{'id': 'blue', 'label': 'Blue'}]}, 'words': {'kind': 'answer', 'picked': [{'id': 'w1', 'label': 'Long'}]}}}
-        with open(os.path.join(self.dir, 'rounds', 'r0-answered.json'), 'w', encoding='utf-8') as f:
-            json.dump(saved, f)
-        costs = {'rounds': [{'round': 'r0', 'title': 'Round 0', 'agents': []}]}
-        cfg = H.load_config(self.dir, H.Problems())
-        shown, gone = H.decided_media(self.dir, costs, cfg)
-        self.assertEqual(([o['src'] for o in shown['r0']['look']['options']], gone), (['media/old-red.png', 'media/old-blue.png'], 0))
-        self.assertEqual(shown['r0']['words'], {'texts': [{'id': 'w1', 'text': 'Nothing here yet.'}]}, 'only the wording picked')
-        few, gone = H.decided_media(self.dir, costs, cfg, room=1)
-        self.assertEqual((few['r0'].get('look'), gone), (None, 1), 'past the room the page has left: words only, and counted, never a build that fails')
-        blue = os.path.join(media, 'old-blue.png')
-        shutil.copy(os.path.join(media, 'old-red.png'), blue)
-        shown, gone = H.decided_media(self.dir, costs, cfg)
-        self.assertEqual((shown['r0'].get('look'), gone), (None, 1), 'another file under the same name is never shown')
-        os.remove(blue)
-        self.assertEqual(H.decided_media(self.dir, costs, cfg)[1], 1)
-
-    def test_r21_an_earlier_films_still_is_the_one_its_card_showed(self):
-        film = os.path.join(self.dir, 'a.mp4')
-        self.assertEqual(H.poster_seen(film), {})
-        open(os.path.join(self.dir, 'a.poster-1200.jpg'), 'w').close()
-        self.assertEqual(H.poster_seen(film), {'posterAt': 1.2})
-        open(os.path.join(self.dir, 'a.poster-300.jpg'), 'w').close()
-        self.assertEqual(H.poster_seen(film), {}, 'two stills: which one it was is not known')
+        self.assertNotIn('decided', self.rec(0))
+        self.assertNotIn('Choice A', json.dumps(self.rec(0)))
 
     def test_r21_ultra_is_an_effort(self):
         self.ok('cost', self.dir, 'agent', '--name', 'x', '--tokens', '5', '--effort', 'ultra')
         self.assertIn('ultra', json.dumps(self.rec()))
-
-    def test_r14_a_record_near_the_dbs_limit_gives_up_the_oldest_decisions_after_the_agents_and_counts_them(self):
-        big = lambda: {'list': [{'title': 'word ' * 60, 'outcome': 'word ' * 60} for _ in range(20)], 'more': 0}
-        spent = lambda: {'who': [{'kind': 'main'}], 'more': 0}
-        rec = H.fit_agents({'rounds': [{'spent': spent(), 'decided': big()} for _ in range(30)], 'pad': 'x' * int(H.DB_DOC_MAX * 0.5)})
-        left = [len(r['decided']['list']) for r in rec['rounds']]
-        self.assertEqual((left[0], left[-1], left), (0, 20, sorted(left)))
-        self.assertTrue(all(len(r['decided']['list']) + r['decided']['more'] == 20 for r in rec['rounds']))
-        self.assertTrue(all(not r['spent']['who'] for r in rec['rounds'][:-1]), 'the agents go first')
-        self.assertLessEqual(len(json.dumps(rec, separators=(',', ':'))), H.DB_DOC_MAX * 0.75)
 
     def test_r13_a_record_near_the_dbs_limit_drops_the_oldest_rounds_agents_first_and_no_figure(self):
         agents = lambda r: [{'id': f'agent-{r}-{i}', 'name': 'x', 'tokens': 10 + i, 'minutes': 1, 'model': 'Opus 5.5'} for i in range(20)]
