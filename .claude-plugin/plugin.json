@@ -1,6 +1,6 @@
 {
   "name": "supersteward",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Supersteward keeps you in the loop with your agents on one page in Claude's own look, with its icons, status glyphs, semantic colour and message typography: decisions with films, pictures or wordings, Claude's pick and links to the code; None of these and Decide later; notes typed or spoken, improved by Claude and sent back in one go; and the work in progress with its git state, changed files, checks and review findings.",
   "author": {
     "name": "abrar-ahmed6",

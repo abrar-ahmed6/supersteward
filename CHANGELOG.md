@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1 (23 Dec 2026)
+
+- **Answered cards in Review are raised tiles**, each with a trace of its state's colour, instead of flat rows with lines between. They sit flush with the column and lift under the pointer.
+
 ## 0.8.0 (23 Dec 2026)
 
 - **Work is one list: tasks and their cost together.** What isn't finished comes first, each task with what it has cost so far. Then each round shows what it did, with every task's price and share. The switch between Tasks and Rounds and cost is gone.

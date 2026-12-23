@@ -570,7 +570,9 @@ function measure({ tab, scale, radii, phone }) {
       for (const [sel, how] of blocks) for (const el of row.querySelectorAll(sel)) {
         if (!vis(el)) continue;
         const x = how === 'b' ? el.getBoundingClientRect().left : how === 'i' ? ink(el) : (firstChar(el, how === 'ti' ? el.querySelector(':scope > svg') : null) || {}).left;
-        if (typeof x === 'number' && isFinite(x)) xs.push([sel.replace(':scope > ', '').replace(/^\.rows > \.w > /, ''), Math.round((x - left) * 10) / 10]);
+        // A decision's folded row is a raised tile: its words are measured inside the tile's padding.
+        const inset = sel.endsWith('.fold .fold-t') ? parseFloat(getComputedStyle(el.closest('button')).paddingLeft) : 0;
+        if (typeof x === 'number' && isFinite(x)) xs.push([sel.replace(':scope > ', '').replace(/^\.rows > \.w > /, ''), Math.round((x - left - inset) * 10) / 10]);
       }
     }
     if (xs.length) out.edges[kind] = xs;
@@ -5442,6 +5444,21 @@ async function check() {
         return { out: [...new Set(out)], n, use: !!document.querySelector('.note-use:not([hidden]) .btn') }; });
       expect(off.n.l > 20 && off.n.r > 12 && off.use && !off.out.length, at(vp.width + ' px: everything on a card shares one left and one right edge (' + JSON.stringify(off) + ')'));
       await P.locator(sel(c)).screenshot({ path: join(out, 'v-edges-' + vp.width + '.png') }).catch(() => {});
+    }
+  });
+  // An answered card's folded row is a raised tile (the owner, 23 Dec: Review was bland): a face, an edge and a shadow, flush
+  // with the column, apart from the next one, no line between, with a hue of its state's own; under the pointer it lifts.
+  await dbFlow('v-tiles', SEED, async ({ open, at }) => {
+    for (const [w, h, colorScheme] of [[1280, 900, 'dark'], [390, 844, 'light']]) {
+      const P = await open('', { width: w, height: h }, { colorScheme }); await P.waitForTimeout(700);
+      const read = () => P.evaluate(() => { const v = document.querySelector('#view-review').getBoundingClientRect(), rows = [...document.querySelectorAll('#view-review > .dec[data-folded]')].filter(d => d.checkVisibility());
+        return rows.map(d => { const b = d.querySelector('.fold button'), q = b.getBoundingClientRect(), s = getComputedStyle(b), n = d.nextElementSibling?.matches('.dec[data-folded]') && d.nextElementSibling.querySelector('.fold button').getBoundingClientRect();
+          return { state: d.dataset.state, face: s.backgroundImage.includes('gradient'), lift: s.boxShadow, l: Math.round(q.left - v.left), r: Math.round(v.right - q.right), gap: n ? Math.round(n.top - q.bottom) : null, line: getComputedStyle(d).borderTopColor }; }); });
+      const g = await read();
+      expect(g.length > 0 && g.every(x => x.face && x.lift !== 'none' && x.line === 'rgba(0, 0, 0, 0)' && (x.gap === null || x.gap >= 8)), at(w + ' px: each folded card is a raised tile, with no line between (' + JSON.stringify(g) + ')'));
+      expect(g.length > 0 && g.every(x => x.l === 0 && x.r === 0), at(w + ' px: flush with the column on both sides'));
+      if (w > 1000) { const b = P.locator('#view-review > .dec[data-folded] .fold button').first(), was = g[0]?.lift; await b.hover().catch(() => {}); await P.waitForTimeout(300); expect((await read())[0]?.lift !== was, at('and lifts under the pointer')); }
+      await P.screenshot({ path: join(out, 'v-tiles-' + w + '.png'), fullPage: true }).catch(() => {});
     }
   });
   // Two pictures, tall or wide, or two wordings, fill the card's row too: no empty column beside them.
