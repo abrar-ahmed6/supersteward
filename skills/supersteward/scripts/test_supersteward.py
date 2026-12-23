@@ -4100,6 +4100,13 @@ class Example(unittest.TestCase):
                            for b in boxes if int(b['y']) >= t[0]})
         self.assertEqual(in_cards(left), in_cards(right), 'the same cards, the same size, the same padding')
 
+    def test_decided_without_asking_is_a_short_note_card(self):
+        c = next(c for c in self.round()['cards'] if c['id'] == 'decided')
+        self.assertEqual((c['title'], c['mode']), ('Decided without asking', 'none'))
+        items = c['line'].split('\n')
+        self.assertTrue(1 <= len(items) <= 5 and all(x.startswith('- ') and (', ' in x or ': ' in x) for x in items),
+                        f'at most five, each one line with its why: {items}')
+
     def test_t3_t4_no_unsupported_claims(self):
         r = self.round()
         ship = next(c for c in r['cards'] if c['id'] == 'ship')

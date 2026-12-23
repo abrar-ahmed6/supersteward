@@ -1270,7 +1270,7 @@
   // A verdict card (built from mode "verdict"): finished work, Approve or Needs changes, one tap each. The two cover every
   // answer, so it offers no None of these and no note as the answer; Decide later stays. Needs changes asks for the note.
   const CHANGES = 'changes';
-  const noteAsks = (c, s) => (c.approval && s.picks.includes(CHANGES) ? 'What needs to change?' : s.verdict === 'none' && !s.note.trim() ? 'What would work better? (optional)' : c.mode === 'none' ? 'Anything to change?' : 'Add a note');
+  const noteAsks = (c, s) => (c.approval && s.picks.includes(CHANGES) ? 'What needs to change?' : s.verdict === 'none' && !s.note.trim() ? 'What would work better? (optional)' : c.mode === 'none' ? (c.id === 'decided' ? 'Something to change?' : 'Anything to change?') : 'Add a note');
   // What counts: the moment a film note starts with is no note on its own (N3, noteText with the answer hash below);
   // picks and notes on options that are gone from the card no longer count (R5).
   const optsOf = c => (c.choices.length ? c.choices : c.options);

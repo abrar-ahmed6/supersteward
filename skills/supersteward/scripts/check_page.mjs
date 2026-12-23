@@ -6108,6 +6108,45 @@ async function check() {
     expect(/^Running checks for 4h/.test(again) && a2 && /^Running checks for 4h/.test(a2.now) && a2.clock && a2.plan === '3h 10m so far at the last update, expected 2h',
       at('a new record starts it counting again, on Work and in the card (' + JSON.stringify([again, a2]) + ')'));
   });
+  // What Claude settled on its own (references/cards.md): a card with nothing to pick that asks for no answer; the note
+  // corrects Claude, and reads back like any other.
+  await dbFlow('w-alone', FRESH_SEED, async ({ open, doc, recs, at, exportDb }) => {
+    const c = cards.find(k => k.id === 'decided');
+    if (!c) return expect(false, at('the example has a “Decided without asking” card'));
+    const items = String(c.line || '').split('\n').filter(Boolean), asks = cards.filter(pickable).length;
+    expect(c.mode === 'none' && c.title === 'Decided without asking' && !c.options.length && !c.choices.length && items.length >= 1 && items.length <= 5 && items.every(l => /^- \S.*, /.test(l) || /^- \S.*: /.test(l)),
+      at('it has nothing to pick and lists at most five things, each one line with its why (' + JSON.stringify([c.mode, items]) + ')'));
+    const P = await open(), tab = () => P.evaluate(() => (document.querySelector('.tabs .n') || {}).textContent || '');
+    const look = () => P.locator(sel(c)).evaluate(el => ({ li: [...el.querySelectorAll('.line li')].filter(x => x.getClientRects().length).length, cut: [...el.querySelectorAll('.line li, h2')].filter(x => x.scrollWidth > x.clientWidth + 1).length, pos: el.querySelectorAll('.dec-pos').length }));
+    const of = await P.evaluate(() => [...document.querySelectorAll('#view-review .dec-pos .at')].map(x => x.textContent.replace(/\s+/g, ' ').split(' of ')[1]));
+    expect(await tab() === String(asks) && of.length === asks && of.every(n => parseInt(n, 10) === asks), at('it counts as no open decision (' + JSON.stringify([await tab(), asks, of]) + ')'));
+    for (const [w, h] of [[390, 844], [320, 720]]) {
+      await P.setViewportSize({ width: w, height: h }); await P.waitForTimeout(250); await P.locator(sel(c)).scrollIntoViewIfNeeded(); await P.waitForTimeout(150);
+      const v = await look();
+      expect(v.li === items.length && !v.cut && !v.pos && !(await sideways(P)), at('it draws whole at ' + w + ' px (' + JSON.stringify(v) + ')'));
+      await P.locator(sel(c)).screenshot({ path: join(out, 'w-alone-' + w + '.png') });
+    }
+    await P.setViewportSize({ width: 390, height: 844 }); await P.emulateMedia({ colorScheme: 'dark' }); await P.waitForTimeout(250);
+    await P.locator(sel(c)).screenshot({ path: join(out, 'w-alone-dark.png') }); await P.emulateMedia({ colorScheme: 'light' });
+    await openCard(P, c);
+    const asked = await P.evaluate(s => { const t = document.querySelector(s); return ((t.labels[0] && t.labels[0].textContent) || '') + ' | ' + t.placeholder; }, noteTa(c));
+    expect(/Something to change\?/.test(asked) && !/Anything to change\?/.test(asked), at('its note asks what to change (' + JSON.stringify(asked) + ')'));
+    const NOTE = 'Keep the old name, but say so in the release note.';
+    await fillNote(P, c, NOTE); await P.waitForTimeout(1300);
+    expect((doc('answers', c.key) || {}).note === NOTE && await tab() === String(asks), at('a note on it saves, and still no decision is counted (' + await tab() + ')'));
+    await P.click('#what'); await P.waitForTimeout(200); const goes = await P.locator('#whatgoes').textContent(); await P.keyboard.press('Escape'); await P.waitForTimeout(150);
+    expect(goes.includes(c.title) && goes.includes(NOTE), at('What goes reads the note back (' + JSON.stringify(goes.slice(0, 200)) + ')'));
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1800);
+    const m = (await log(P)).sent[0] || '', said = (blocksOf(m)[c.id] || []).join('\n');
+    expect(said.includes('Note: “' + NOTE + '”') && recs().some(r => r.entries[c.id] && r.entries[c.id].state.note === NOTE), at('the note goes in the comment, under its card (' + JSON.stringify(said) + ')'));
+    const d = scratchCopy();
+    try {
+      const a = py('answered', d, '--db', exportDb(d), '--no-cost'), got = a.ok ? JSON.parse(readFileSync(join(d, 'rounds', DATA.round.id + '-answered.json'), 'utf8')).answers[c.id] : null;
+      expect(a.ok && got && got.note === NOTE && !(got.picked || []).length, at('supersteward.py answered reads it back (' + JSON.stringify(got || a.out.slice(-300)) + ')'));
+    } finally { rmSync(d, { recursive: true, force: true }); }
+    await P.reload(); await P.waitForTimeout(2400); await openCard(P, c);
+    expect(await P.locator(noteTa(c)).inputValue() === NOTE, at('and the page reads it back after a reload'));
+  });
   // B2: the record of a send is saved before anything posts; a part that posts while its record can't be saved is
   // recorded on the next visit from this device's receipt.
   await dbFlow('p1-record', FRESH_SEED, async ({ open, recs, at }) => {
