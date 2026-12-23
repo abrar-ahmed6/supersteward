@@ -1,7 +1,7 @@
 {
   "name": "supersteward",
-  "version": "0.8.1",
-  "description": "Supersteward keeps you in the loop with your agents on one page in Claude's own look, with its icons, status glyphs, semantic colour and message typography: decisions with films, pictures or wordings, Claude's pick and links to the code; None of these and Decide later; notes typed or spoken, improved by Claude and sent back in one go; and the work in progress with its git state, changed files, checks and review findings.",
+  "version": "0.9.0",
+  "description": "One page between you and your AI agents. They bring you decisions as pictures, films or wordings, with their pick and why; you tap, type or speak, and send it all in one go. The same page shows the work in progress with its checks, and what each round cost, task by task, beside the last one. For anyone who builds with agents, technical or not.",
   "author": {
     "name": "abrar-ahmed6",
     "url": "https://github.com/abrar-ahmed6"

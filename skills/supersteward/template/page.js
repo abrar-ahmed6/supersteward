@@ -25,6 +25,8 @@
   };
   document.addEventListener('animationend', ev => { if (ev.target.classList && ev.target.classList.contains('anim')) ev.target.classList.remove('anim'); });
   const ICON = { chev: ic('chev', 'chev'), tick: ic('check'), mic: ic('mic'), wand: ic('wand'), sparkle: ic('sparkle'), play: ic('play'), pause: ic('pause'), out: ic('out', 'out'), file: ic('file'), up: ic('up', 'tri') };
+  // The maker's mark for a model or an agent by its name, where the page has one; '' for any other.
+  const markOf = n => (/claude|opus|sonnet|haiku|fable|mythos/i.test(String(n || '')) ? 'claude' : /codex|gpt|openai|\bo\d/i.test(String(n || '')) ? 'codex' : '');
   // ---------- Claude's words: a small, safe Markdown ----------
   // Everything is escaped first; then only these come back: **bold**, *italic* or _italic_, `code`, https links (in a
   // new tab), lists (- or 1.), > quotes and line breaks. Anything else stays as typed. The reviewer's own words never
@@ -264,6 +266,7 @@
   // them) and where a send lands. A host gives them; a page on no host takes the agent named at build (config "agent").
   const named = (k, d) => (HOST ? HOST[k] : given && shortName(given[k]) ? given[k] : d);
   const AGENT = named('agent', shortName(DATA.agent) ? DATA.agent : 'Claude'), HOST_NAME = named('name', AGENT), CHANNEL = (HOST && HOST.channel) || 'the thread';
+  const SAYS = ic(markOf(AGENT) || 'sparkle');       // beside what the agent says: its maker's mark, or a sparkle for any other
   const SEND_TO = 'Send to ' + AGENT;
   // A send record of a page from before hosts were named (no `to`) came from claude.ai, the only host then.
   const sentTo = h => (h && shortName(h.to) ? h.to : 'Claude');
@@ -676,7 +679,7 @@
     workItems().forEach(x => { seenHere.w[x.id] = workSig(x); });
     keepSeen();
   };
-  const markHtml = (id, word) => (word ? '<span class="new" data-seen="' + esc(id) + '"><span class="vh">, </span>' + word + '<span class="vh"> since you looked</span></span>' : '');
+  const markHtml = (id, word) => (word ? '<span class="gap">\u2002</span><span class="new" data-seen="' + esc(id) + '"><span class="vh">, </span>' + word + '<span class="vh"> since you looked</span></span>' : '');
   const cardMark = c => {
     if (firstLook) return '';
     const k = 'c:' + c.key;
@@ -960,8 +963,8 @@
       c.action ? '<span class="meta-i" data-action>' + ic('next') + '<span>' + (c.approval ? 'Once approved: ' : 'Once you answer: ') + esc(c.action) + '</span></span>' : ''].filter(Boolean);
     const tilesPick = picksOnTiles(c), metaHtml = meta.length ? '<p class="claude-meta">' + meta.join('') + '</p>' : '';
     const wordRows = c.options.length > 0 && c.options.every(o => o.type === 'text');
-    const claudeHtml = c.pick && c.why ? '<div class="claude"><p class="suggest">' + ICON.sparkle + '<span>' + esc(AGENT) + ' suggests <b>' + esc(pickLabel || c.pick) + '</b></span></p><div class="why md">' + md(sentence(c.why)) + '</div></div>'
-      : c.noPick ? '<div class="claude"><p class="suggest">' + ICON.sparkle + '<span><b>No suggestion</b> from ' + esc(AGENT) + '</span></p><div class="why">' + esc(sentence(c.noPick)) + '</div></div>' : '';
+    const claudeHtml = c.pick && c.why ? '<div class="claude"><p class="suggest">' + SAYS + '<span>' + esc(AGENT) + ' suggests <b>' + esc(pickLabel || c.pick) + '</b></span></p><div class="why md">' + md(sentence(c.why)) + '</div></div>'
+      : c.noPick ? '<div class="claude"><p class="suggest">' + SAYS + '<span><b>No suggestion</b> from ' + esc(AGENT) + '</span></p><div class="why">' + esc(sentence(c.noPick)) + '</div></div>' : '';
     return '<article class="dec" id="item-' + k + '" data-item="' + k + '" data-state="' + st + '">'
       // Folded once answered: the decision, the answer and where it stands on one row; opening it shows the card again.
       + '<h2 class="fold" hidden><button type="button" data-act="unfold" aria-expanded="false" aria-controls="body-' + k + '">' + gl(st) + '<span class="fold-l"><span class="fold-t">' + esc(c.title) + '</span><span class="fold-a"></span><span class="fold-n"></span><span class="fold-r"></span></span><span class="fold-s"></span>' + ICON.chev + '</button></h2>'
@@ -1005,13 +1008,11 @@
   };
   const views = { review: $('#view-review'), work: $('#view-work') };
   // Clear all my answers, at the end of Review: a quiet control, its confirm drawn by the page (see clearAll).
-  const CLEAR_HTML = '<div class="clear-all" hidden><button type="button" class="btn" data-act="clear-all" aria-expanded="false" aria-controls="clear-confirm" aria-describedby="clear-why">' + ic('x') + '<span>Clear all my answers</span></button>'
-    + '<p id="clear-why" class="clear-why">Answers you’ve sent, or started to send, stay as they are.</p>'
+  const CLEAR_HTML = '<div class="clear-all" hidden><button type="button" class="btn act" data-act="clear-all" aria-expanded="false" aria-controls="clear-confirm" aria-label="Clear all my answers" aria-describedby="clear-why"><span class="well" aria-hidden="true">' + ic('eraser') + '</span><span class="act-w"><span class="act-t">Clear all my answers</span><span id="clear-why" class="clear-why">Start this page over. Anything you’ve sent, or started to send, stays.</span></span></button>'
     + '<div id="clear-confirm" class="clear-confirm" role="group" aria-labelledby="clear-q" aria-describedby="clear-why" hidden><p id="clear-q"></p><div class="row"><button type="button" class="btn danger" data-act="clear-yes">Clear them</button><button type="button" class="btn ghost" data-act="clear-no">Keep them</button></div></div></div>';
   // The whole round as text to paste into any chat (copyHandoff): offered under the decisions, whatever the page can
   // save or send. Copying sends nothing; where the clipboard is refused, the text shows here, selected.
-  const handoff = () => '<div class="handoff"><button type="button" class="btn small" data-act="copy-handoff">' + ic('copy') + '<span>Copy hand-off</span></button>'
-    + '<p class="hint">Answers, evidence, branches and checks as text, to paste into any chat. Copying sends nothing.</p>'
+  const handoff = () => '<div class="handoff"><button type="button" class="btn act" data-act="copy-handoff" aria-label="Copy hand-off" aria-describedby="handoff-why"><span class="well" aria-hidden="true">' + ic('copy') + '</span><span class="act-w"><span class="act-t">Copy hand-off</span><span id="handoff-why" class="hint">Carry this into any chat: your answers, the evidence, branches and checks as text. Nothing is sent.</span></span></button>'
     + '<textarea class="copybox" readonly hidden aria-label="Hand-off"></textarea></div>';
   const renderItems = () => {
     unwatchSeen(views.review);
@@ -1695,6 +1696,10 @@
     }
     if ((act === 'open' || act === 'open-work') && b.hasAttribute('data-failed')) return retryMedia(b);
     if (act === 'media-retry') return retryMedia(b.closest('.frame'));
+    if (act === 'open-decided') {
+      const R = (progressRec.rounds || []).find(q => q && q.id === b.dataset.round), x = R && R.decided && (R.decided.list || []).find(q => q && q.id === b.dataset.card), v = x && shownOf(R, x).view;
+      return v ? openViewer('', b.dataset.opt, b, v) : undefined;
+    }
     if (act === 'open-work') return openViewer('', b.dataset.opt, b, showOf(workItems().find(x => x.id === b.closest('.w').dataset.id)));
     if (act === 'open' && tileEl) return openViewer(key, tileEl.dataset.opt, b);
     if (act === 'pick' && tileEl) return pick(key, tileEl.dataset.opt);
@@ -2034,7 +2039,7 @@
     const where = back && (headOf(c.id) || {}).source === 'chat' ? 'in your chat' : 'in Comments';
     const fr = $('.fold-r', el), sb = $('.said-back', el);
     if (fr) { const h = !back ? '' : words ? '<b>' + esc(AGENT) + ':</b> ' + esc(words) : esc(AGENT) + '’s reply is ' + where; if (fr.innerHTML !== h) fr.innerHTML = h; }
-    if (sb) { const h = !back ? '' : '<p class="suggest">' + ICON.sparkle + '<span><b>' + esc(REPLIED) + '</b></span></p><div class="why">' + (words ? esc(words) : 'The reply is ' + where + '.') + '</div>'; sb.hidden = !back; if (sb.innerHTML !== h) sb.innerHTML = h; }
+    if (sb) { const h = !back ? '' : '<p class="suggest">' + SAYS + '<span><b>' + esc(REPLIED) + '</b></span></p><div class="why">' + (words ? esc(words) : 'The reply is ' + where + '.') + '</div>'; sb.hidden = !back; if (sb.innerHTML !== h) sb.innerHTML = h; }
     const na = $('.note-add', el), nb = $('.dec-body > .note', el);
     if (na && nb) { if (noteText(s.note)) nb.dataset.open = ''; const open = 'open' in nb.dataset; na.hidden = open || !canEdit(key); nb.hidden = !open; }
     const hd = word.startsWith('Sent ') && !readyOf(key) ? headOf(c.id) : null, fh = hd ? timed(word, hd.at) : esc(word);
@@ -3466,7 +3471,7 @@
   const syncViewer = () => {
     if (!cur) return;
     const c = cur.c;
-    if (c.showWork) { lbPick.hidden = lbNote.hidden = true; syncMarking(); return; }       // before and after: there to look at
+    if (c.showWork || c.showRound) { lbPick.hidden = lbNote.hidden = true; syncMarking(); return; }       // before and after: there to look at
     const s = get(cur.id), on = s.picks.includes(cur.opt);
     lbPick.hidden = viewOnly || !canWrite || behind.has(c.key) || c.mode === 'none' || c.choices.length > 0; lbNote.hidden = viewOnly || !canWrite || behind.has(c.key);
     lbPick.setAttribute('aria-pressed', on); lbPick.innerHTML = gl(pickMark(c, on)) + (on ? 'Picked' : 'Pick this');
@@ -3476,7 +3481,7 @@
   // Mark up is offered on a card's still the reviewer can answer; never on a film or on Work's pictures. Pressed, a
   // drag on the picture draws a mark, in the reviewer's colour, over the picture at any zoom (two fingers still zoom);
   // Undo mark takes the last back. It starts unpressed each time the viewer opens, so a swipe steps as before.
-  const canMark = () => !!cur && !cur.c.showWork && mediaEl?.tagName === 'IMG' && !viewOnly && canWrite && !behind.has(cur.c.key);
+  const canMark = () => !!cur && !cur.c.showWork && !cur.c.showRound && mediaEl?.tagName === 'IMG' && !viewOnly && canWrite && !behind.has(cur.c.key);
   // While marking, the hint says where the marks will go: with the answer about to go, once the card is answered, or
   // (an answer already sent, or only cleared) only with a changed answer.
   const markHint = () => {
@@ -3497,7 +3502,7 @@
   const strokeSvg = x => '<g data-stroke><polyline class="halo" points="' + markPts(x) + '"/><polyline points="' + markPts(x) + '"/></g>';
   const renderMarks = () => {
     $$('svg.marks', frame).forEach(x => x.remove());
-    if (!cur || cur.c.showWork || mediaEl?.tagName !== 'IMG') return;
+    if (!cur || cur.c.showWork || cur.c.showRound || mediaEl?.tagName !== 'IMG') return;
     const xs = marksOn(cur.c.key, cur.opt);
     if (xs.length || pen) frame.insertAdjacentHTML('beforeend', '<svg class="marks" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true" focusable="false">' + xs.map(strokeSvg).join('') + (pen ? strokeSvg(pen.x) : '') + '</svg>');
     syncMarking();
@@ -3542,7 +3547,9 @@
     mediaEl = frame.firstElementChild; held = null;
     mediaClear(frame); frame.removeAttribute('data-ready'); frame.dataset.kind = o.type === 'video' ? 'film' : 'picture'; frame.dataset.what = o.label || '';
     lbTitle.textContent = (o.label || c.title);
-    lbCount.textContent = c.title + (list.length > 1 ? ' · ' + (i + 1) + ' of ' + list.length : '');
+    // What was decided, said on the picture it was about: the one picked, or the answer given to all of them.
+    const said = !c.showRound ? '' : c.picks.includes(o.id) ? ' · You picked this' : list.some(q => c.picks.includes(q.id)) ? ' · Not picked' : ' · You said: ' + c.said;
+    lbCount.textContent = c.title + (list.length > 1 ? ' · ' + (i + 1) + ' of ' + list.length : '') + said;
     $('.lb-nav.prev', lb).hidden = $('.lb-nav.next', lb).hidden = list.length < 2;
     lbVid.hidden = o.type !== 'video'; $('.lb-rates', lb).hidden = o.type !== 'video';
     cancelAnimationFrame(raf); if (o.type === 'video') raf = requestAnimationFrame(tick);
@@ -3594,6 +3601,7 @@
     if (!cur) return;
     // A Work row may have been drawn again meanwhile: focus goes to the picture last shown, found afresh.
     if (cur.c.showWork) opener = $('#view-work .w[data-id="' + CSS.escape(cur.c.showWork) + '"] [data-act="open-work"][data-opt="' + cur.opt + '"]') || opener;
+    if (cur.c.showRound && !opener?.isConnected) opener = $$('#view-work [data-act="open-decided"]').find(b => b.dataset.round + '/' + b.dataset.card === cur.c.showRound) || opener;
     cancelAnimationFrame(raf); lb.classList.remove('on'); lb.hidden = true; frame.innerHTML = ''; mediaEl = null; cur = null; marking = false; pen = null; stage.classList.remove('marking'); outlets(false);
     document.documentElement.style.overflow = '';
     opener?.focus(); playOne();
@@ -3713,7 +3721,7 @@
   stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
 
   // ---------- numbers: levels against the usual, or a budget ----------
-  // A figure is Above usual past 1.3 times the usual (the median of three or more), and Far above usual past twice
+  // A figure is Above usual past 1.3 times the usual (the median of three earlier rounds or more), and Far above usual past twice
   // it; with a budget set, Near budget past 80% of it and Over budget past it. Colour always comes with words. A figure
   // nobody recorded is null, and never counts as 0; a real 0 is a figure like any other.
   const median = xs => { const v = xs.filter(x => x !== null && x >= 0).sort((a, b) => a - b); if (v.length < 3) return 0; const m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
@@ -3723,6 +3731,10 @@
     if (!usual) return null;
     const r = val / usual; return r > 2 ? ['very', 'Far above usual'] : r > 1.3 ? ['high', 'Above usual'] : null;
   };
+  // The effort a model ran at: a small meter beside its word, a step per level; Max and Ultra have a colour of their own.
+  const EFF = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' }, EFF_KEYS = Object.keys(EFF);
+  const effMeter = e => '<span class="eff" data-e="' + e + '" aria-hidden="true">' + EFF_KEYS.map((k, i) => '<i' + (i <= EFF_KEYS.indexOf(e) ? ' class="on"' : '') + '></i>').join('') + '</span>';
+  const effHtml = (es, tail) => '<span class="effs">' + es.map((e, i) => '<span class="ef">' + effMeter(e) + esc(i ? EFF[e].toLowerCase() : EFF[e]) + '</span>').join(' <span class="ef-and">and</span> ') + ' effort' + (tail || '') + '</span>';
   const lvHtml = lv => (lv ? '<span class="lv" data-l="' + lv[0] + '">' + ICON.up + esc(lv[1]) + '</span>' : '');
 
   // ---------- work: who is on what, where it stands, and what it took ----------
@@ -4032,7 +4044,7 @@
       const wrong = (ran && good < ran ? chip(ic('x'), ran - good + ' of ' + plural(ran, 'check') + ' failed', 'bad', 'checks') : '') + (open > 0 ? chip(ic('scan'), plural(open, 'finding') + ' to fix', 'warn', 'findings') : '');
       const brief = [x.status === 'dropped' && x.reason ? plainOf(mdLine(x.reason)) : '', plainOf(placeOf(g)), !ran || good < ran ? '' : x.checksStale === true ? 'Checked at ' + (shortRev(ck.rev) || 'an earlier revision') + '; branch has moved on' : ran === 1 ? '1 check passed' : 'All ' + ran + ' checks passed', team.length ? plural(team.length, 'helper') : '', lead ? 'Helper of ' + lead.title : ''].filter(Boolean);
       return '<li class="w" id="w-' + hash(x.id) + '" data-id="' + esc(x.id) + '" data-status="' + x.status + '" data-folded><button type="button" class="w-fold" data-act="work-open" aria-expanded="false" aria-controls="w-' + hash(x.id) + '">' + glyph
-        + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title">' + heard + esc(x.title) + '</span>' + mark + '</span>' + (R ? costCell(ref.costIn(x.id, R), R) : '') + '<span class="' + (R ? 'w-sub' : 'w-when') + '">' + (end ? stamp(end, done ? 'Finished ' : 'Dropped ', dateAt(end)) : upd ? stamp(upd, STATUS[x.status] + ' · updated ', dateAt(upd)) : '') + (R && took(x) ? (fin ? ' · ' : '') + '<span>' + esc(took(x)) + '</span>' : '') + notChecked + '</span>' + (wrong ? '<span class="w-fold-x">' + wrong + '</span>' : '')
+        + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title">' + heard + esc(x.title) + '</span>' + mark + '</span>' + (R ? costCell(ref.costIn(x.id, R), R) : '') + '<span class="' + (R ? 'w-sub' : 'w-when') + '">' + (end ? stamp(end, done ? 'Finished ' : 'Dropped ', dateAt(end)) : upd ? stamp(upd, STATUS[x.status] + ' · updated ', dateAt(upd)) : '') + (R && took(x) ? (fin ? ' · ' : '') + '<span>' + esc(took(x)) + '</span>' : '') + (notChecked ? '<span class="gap">\u2002</span>' + notChecked : '') + '</span>' + (wrong ? '<span class="w-fold-x">' + wrong + '</span>' : '')
         + (brief.length ? '<span class="w-fold-m">' + brief.map(esc).join(' · ') + '</span>' : '') + '</span>' + ICON.chev + '</button></li>';
     }
     const meta = [lead ? '<span class="w-of">' + ic('layers') + esc('Helper of ' + lead.title) + '</span>' : '', KIND[who.kind] ? '<span>' + ic(KIND_ICON[who.kind]) + esc(KIND[who.kind]) + '</span>' : '', x.model ? '<span>' + ic('cpu') + esc(prettyModel(x.model)) + '</span>' : '', gitPart(g), placeOf(g), closedPr(g)].filter(Boolean);
@@ -4055,7 +4067,7 @@
     // Details: Linear's property rows, a label with its icon, then the value.
     const props = [];
     if (who.name) props.push([KIND_ICON[who.kind] || 'user', 'Agent', '<code>' + esc(who.name) + '</code>']);
-    if (x.model || x.effort) props.push(['cpu', 'Model', esc(capital([prettyModel(x.model), x.effort ? x.effort + ' effort' : ''].filter(Boolean).join(', ')))]);
+    if (x.model || x.effort) props.push([markOf(x.model) || 'cpu', 'Model', [x.model ? esc(capital(prettyModel(x.model))) : '', x.effort ? (Object.hasOwn(EFF, x.effort) ? effHtml([x.effort]) : esc(capital(x.effort) + ' effort')) : ''].filter(Boolean).join(', ')]);
     if (g.branch) props.push(['branch', 'Branch', '<code>' + esc(g.branch) + '</code>']);
     const cm = g.branch ? commitRow(g, x.id) : '';
     if (cm) props.push(['commit', 'Commit', cm]);
@@ -4140,15 +4152,19 @@
   // went (two bars over the same parts, tokens above and price below, their colours named first, and one table); who did
   // it (a row per agent, under a neutral label); then what else was read. A figure nobody recorded is never 0: it
   // says Not recorded, Not yet (a round still going) or why it has none.
-  // The last rounds as columns from zero, oldest to newest, the newest in full ink. Only with three rounds or more that have
-  // a figure; a round without one leaves its place empty: a mark there would read as 0.
-  // The usual, where there is one, is a dashed line across them at its own height.
-  const cols = (vals, usual) => {
+  // The last rounds as columns from zero, oldest to newest, the newest in full ink; each says its round and figure on hover.
+  // Only with three rounds or more that have a figure; a round without one leaves its place empty: a mark there would read
+  // as 0. The usual, where there is one, is a dashed line across them at its own height. One round far past all the others
+  // (over four times the next) would flatten them to nothing, so its column is cut, with a gap drawn across it.
+  const cols = (vals, usual, names, fmt) => {
     const ys = vals.filter(v => v !== null); if (ys.length < 3) return '';
-    const W = 7, G = 3, H = 32, hi = Math.max(...ys, usual || 0) || 1, none = vals.length - ys.length, w = vals.length * (W + G) - G;
-    return '<svg class="cols" viewBox="0 0 ' + w + ' ' + H + '" width="' + w + '" height="' + H + '" role="img" aria-label="The last ' + vals.length + ' rounds' + (none ? ', ' + none + ' without a figure' : '') + '">'
-      + (usual > 0 ? '<line x1="0" x2="' + w + '" y1="' + (H - H * usual / hi).toFixed(1) + '" y2="' + (H - H * usual / hi).toFixed(1) + '"/>' : '')
-      + vals.map((v, i) => { if (v === null) return ''; const h = Math.max(1.5, H * v / hi); return '<rect' + (i === vals.length - 1 ? ' class="now"' : '') + ' x="' + i * (W + G) + '" y="' + (H - h).toFixed(1) + '" width="' + W + '" height="' + h.toFixed(1) + '" rx="' + Math.min(2, h / 2) + '"/>'; }).join('') + '</svg>';
+    const by = ys.slice().sort((a, b) => b - a), cut = by[1] > 0 && by[0] > 4 * by[1], hi = (cut ? Math.max(by[1], usual || 0) * 1.5 : Math.max(by[0], usual || 0)) || 1;
+    const W = 8, G = 4, H = 36, none = vals.length - ys.length, w = vals.length * (W + G) - G;
+    return '<svg class="cols" viewBox="0 0 ' + w + ' ' + H + '" width="' + w + '" height="' + H + '" role="img" aria-label="' + esc('The last ' + vals.length + ' rounds' + (none ? ', ' + none + ' without a figure' : '') + ': ' + vals.map((v, i) => (v === null ? '' : names[i] + ' ' + fmt(v))).filter(Boolean).join(', ')) + '">'
+      + vals.map((v, i) => { if (v === null) return ''; const off = cut && v === by[0], h = off ? H : Math.max(1.5, H * v / hi), x = i * (W + G);
+        return '<g><title>' + esc(names[i] + ': ' + fmt(v)) + '</title><rect class="hit" x="' + (x - G / 2) + '" y="0" width="' + (W + G) + '" height="' + H + '"/><rect class="col' + (i === vals.length - 1 ? ' now' : '') + '" x="' + x + '" y="' + (H - h).toFixed(1) + '" width="' + W + '" height="' + h.toFixed(1) + '" rx="' + Math.min(2, h / 2) + '"/>'
+          + (off ? '<path class="cut" d="M' + (x - 1) + ' 11l' + (W + 2) + '-4"/>' : '') + '</g>'; }).join('')
+      + (usual > 0 ? '<line x1="0" x2="' + w + '" y1="' + (H - H * usual / hi).toFixed(1) + '" y2="' + (H - H * usual / hi).toFixed(1) + '"/>' : '') + '</svg>';
   };
   const money = v => '$' + v.toFixed(2);
   // The share of a round's input read from the prompt cache, where its transcripts were read.
@@ -4176,35 +4192,43 @@
     // An agent read only in part, or transcripts that couldn't be read: at least too.
     const short = r => (num(r.partial) > 0 ? SHORT : '');
     return [
-      { key: 'prep', name: 'Time to prepare', icon: 'clock', f: prep, why: before('started', 'published', 'it shows as published before it started'), fmt: fmtMin, budget: (b.roundHours || 0) * 60, guess: r => r.startedGuessed === true, note: r => (r.startedGuessed === true ? 'Counted from when the last answers came in' : r.current && !when(r.published) ? 'So far' : ''), done: r => !!when(r.published), more: 'took longer to prepare', less: 'was quicker to prepare' },
+      { key: 'prep', better: 'less', name: 'Time to prepare', icon: 'clock', f: prep, why: before('started', 'published', 'it shows as published before it started'), fmt: fmtMin, budget: (b.roundHours || 0) * 60, guess: r => r.startedGuessed === true, note: r => (r.startedGuessed === true ? 'Counted from when the last answers came in' : r.current && !when(r.published) ? 'So far' : ''), done: r => !!when(r.published), more: 'took longer to prepare', less: 'was quicker to prepare' },
       { key: 'wait', name: 'Waiting on you', icon: 'user', f: wait, why: before('published', 'answered', 'it shows as answered before it was published'), fmt: fmtMin, budget: 0, unmarked: true, note: r => (r.current && when(r.published) && !when(r.answered) ? 'Still waiting' : ''), done: r => !!when(r.answered) },
-      { key: 'tokens', name: 'Tokens', icon: 'coins', f: r => fig(r.tokens), fmt: fmtTok, budget: b.roundTokens || 0, note: r => { const c = r.cache && typeof r.cache === 'object' ? fig(r.cache.read) : null; return [c ? fmtTok(c) + ' more read from the cache' : '', least(r.tokensMissing, 'not recorded'), short(r)].filter(Boolean).join(' · '); }, done: r => !r.current, more: 'used more tokens', less: 'used fewer tokens' },
-      { key: 'weekly', name: 'Weekly limit used', icon: 'gauge', f: pts, why: r => (share(r.usageStart) !== null && share(r.usageEnd) !== null && r.usageEnd < r.usageStart ? 'the weekly limit reset during it' : ''), fmt: v => Math.round(v * 10) / 10 + '%', budget: b.roundPoints || 0, note: () => '', done: r => share(r.usageEnd) !== null, more: 'used more of the weekly limit', less: 'used less of the weekly limit' },
-      { key: 'usd', name: 'Money', icon: 'dollar', f: r => fig(r.usd), fmt: money, budget: b.roundUsd || 0, note: () => '', done: r => !r.current, more: 'cost more', less: 'cost less' },
-      { key: 'list', name: 'At list price', icon: 'dollar', f: r => fig(r.listUsd), fmt: money, budget: 0, unmarked: true, about: 'On the API; not what you paid', note: r => [least(r.listMissing, 'not priced'), short(r)].filter(Boolean).join(' · '), done: r => !r.current },
+      { key: 'tokens', better: 'less', name: 'Tokens', icon: 'coins', f: r => fig(r.tokens), fmt: fmtTok, budget: b.roundTokens || 0, note: r => { const c = r.cache && typeof r.cache === 'object' ? fig(r.cache.read) : null; return [c ? fmtTok(c) + ' more read from the cache' : '', least(r.tokensMissing, 'not recorded'), short(r)].filter(Boolean).join(' · '); }, done: r => !r.current, more: 'used more tokens', less: 'used fewer tokens' },
+      { key: 'weekly', better: 'less', name: 'Weekly limit used', icon: 'gauge', f: pts, why: r => (share(r.usageStart) !== null && share(r.usageEnd) !== null && r.usageEnd < r.usageStart ? 'the weekly limit reset during it' : ''), fmt: v => Math.round(v * 10) / 10 + '%', budget: b.roundPoints || 0, note: () => '', done: r => share(r.usageEnd) !== null, more: 'used more of the weekly limit', less: 'used less of the weekly limit' },
+      { key: 'usd', better: 'less', name: 'Money', icon: 'dollar', f: r => fig(r.usd), fmt: money, budget: b.roundUsd || 0, note: () => '', done: r => !r.current, more: 'cost more', less: 'cost less' },
+      { key: 'list', better: 'less', name: 'At list price', icon: 'dollar', f: r => fig(r.listUsd), fmt: money, budget: 0, unmarked: true, about: 'What the API would charge, not your bill', note: r => [least(r.listMissing, 'not priced'), short(r)].filter(Boolean).join(' · '), done: r => !r.current },
       // Thinking (from the same transcripts), beside the cost: shown, never marked; more of it isn't worse in itself.
       { key: 'think', name: 'Thinking', icon: 'sparkle', f: r => { const t = thinkOf(r); return t ? fig(t.tokens) : null; }, fmt: fmtTok, budget: 0, unmarked: true, about: 'Hidden reasoning, counted in the output tokens', note: thinkNote, done: r => !r.current },
       // The prompt cache (from the transcripts the costs read): its share is shown, never marked.
-      { key: 'cache', name: 'Prompt cache', icon: 'layers', f: cacheShare, fmt: v => Math.round(v) + '%', budget: 0, unmarked: true, note: () => '', done: () => true },
+      { key: 'cache', better: 'more', pts: true, name: 'Prompt cache', icon: 'layers', f: cacheShare, fmt: v => Math.round(v) + '%', budget: 0, unmarked: true, note: () => '', done: r => !r.current },
     ];
   };
   // After a break (Claude changed models, say) older rounds say nothing about the usual: only those since are compared.
   const sinceBreak = rounds => { const i = rounds.findIndex(r => r.break); return i < 0 ? rounds : rounds.slice(0, i + 1); };
   const rName = r => String(r.title || r.id || 'A round');
-  // What moved: the newest round against the usual (the median of three or more rounds), in one plain sentence. A figure
-  // still running counts only once it's above usual: it can only grow. With fewer than three rounds, it says so.
+  // The usual is the median of the rounds before this one, three or more of them with a figure: with the round itself among
+  // them, it was often its own usual (the owner, 23 Dec). A likely start is never weighed.
+  // Nor is a figure that is only part of what the round took, or, for tokens, one counted the other way (with cache reads
+  // told apart, or not): a usual made of those would call a whole round dear, or cheap, for nothing.
+  const PARTIAL = { tokens: 'tokensMissing', list: 'listMissing', cache: '' };
+  const wholeOf = (m, r) => m.f(r) !== null && !(m.guess && m.guess(r)) && !(Object.hasOwn(PARTIAL, m.key) && (num(r.partial) > 0 || num(r[PARTIAL[m.key]]) > 0));
+  const alike = (m, p, q) => m.key !== 'tokens' || (cacheShare(p) !== null) === (cacheShare(q) !== null);
+  const usualOf = (rounds, m) => median(rounds.slice(1).map(r => (wholeOf(m, r) && alike(m, r, rounds[0]) ? m.f(r) : null)));
+  // What moved: the newest round against the usual, in one plain sentence. A figure still running counts only once it's
+  // above usual: it can only grow. With fewer than three rounds before it, it says so.
   const MOVED = Math.log(1.15);              // within 15% of usual hasn't moved
   const whatMoved = (all, measures) => {
     const rounds = sinceBreak(all), from = rounds[rounds.length - 1], cut = from.break ? rName(from) + ' starts a new comparison (' + String(from.break).replace(/[.\s]+$/, '') + '). ' : '';
-    const M = measures.filter(m => !m.unmarked), R = rounds[0], n = rounds.filter(r => M.some(m => m.f(r) !== null)).length, top = [];
+    const M = measures.filter(m => !m.unmarked), R = rounds[0], n = rounds.slice(1).filter(r => M.some(m => m.f(r) !== null)).length, top = [];
     let underWay = false, compared = 0;
     if (n >= 3) {
       for (const m of M) {
         // A likely start (taken from the last answers) is never weighed: the work may have begun days later.
-        const vals = rounds.map(r => (m.guess && m.guess(r) ? null : m.f(r))), v = vals[0], usual = median(vals);
-        // Nothing moved is said only of a figure three rounds have, this one among them (a day's worth is no usual).
-        if (v === null || !usual || vals.filter(x => x !== null).length < 3) continue;
+        const v = m.guess && m.guess(R) ? null : m.f(R), usual = usualOf(rounds, m);
+        if (v === null || !usual) continue;
         compared++; const r = v / usual;
+        if (r < 1 && !wholeOf(m, R)) { compared--; continue; }          // at least this much: it says nothing when it is under
         if (r < 1 && !m.done(R)) { underWay = true; continue; }
         if (Math.abs(Math.log(r)) >= MOVED) top.push({ m, r });
       }
@@ -4212,8 +4236,8 @@
     }
     // In the round's own section, so it doesn't name the round again.
     const hasR = M.some(m => m.f(R) !== null);
-    return n < 3 && cut ? cut + 'Comparing takes three rounds.' : n >= 3 && !hasR ? (R.current ? 'No figures yet.' : 'No figures recorded.') : n < 3 ? 'Too early to compare: that takes three rounds.'
-      : !compared ? 'Too few recorded rounds to compare.' : top.length ? 'This round ' + andList(top.map(x => (x.r > 1 ? x.m.more : x.m.less))) + ' than usual.'
+    return n < 3 && cut ? cut + 'A usual takes three earlier rounds.' : n >= 3 && !hasR ? (R.current ? 'No figures yet.' : 'No figures recorded.') : n < 3 ? 'Too early for a usual: that takes three earlier rounds.'
+      : !compared ? 'Too few earlier rounds have figures to say what is usual.' : top.length ? 'This round ' + andList(top.map(x => (x.r > 1 ? x.m.more : x.m.less))) + ' than usual.'
       : underWay ? 'Still going: nothing has moved far from usual so far.' : 'Nothing moved far from usual.';
   };
   // The likely cause of a cache miss, read off its transcript (supersteward.py's cache_of).
@@ -4231,7 +4255,7 @@
   const AUTO = { enabled: ['Enabled', '', 'The server’s checks decide this session’s actions: no classifier requests of its own'],
     disabled: ['Disabled', 'warn', 'The session makes its own classifier requests, billed as token usage'], off: ['Off', '', 'The session isn’t in auto mode'] };
   // An icon in a small raised well: beside a heading, a figure, a row or an agent.
-  const well = n => '<span class="well" aria-hidden="true">' + ic(n) + '</span>';
+  const well = (n, mark) => '<span class="well"' + (mark ? ' data-mark="' + mark + '"' : '') + ' aria-hidden="true">' + ic(n) + '</span>';
   // A share of a whole as a small ring, beside the figure that says it.
   const ring = q => '<svg class="ring" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><circle class="on" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="' + Math.max(0, Math.min(100, q)).toFixed(1) + ' 100"/></svg>';
   const statRow = (key, icon, name, sub, value, tone, none, mark) => '<li class="stat" data-m="' + key + '">' + well(icon) + '<div class="stat-l"><b>' + esc(name) + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>'
@@ -4245,7 +4269,7 @@
   const NOREC = '<span class="v" data-none>Not recorded</span>';
   const SKIP = {};           // a column the cell before it spans
   const tableOf = (cls, label, heads, rows) => '<table class="tb ' + cls + '" role="table" aria-label="' + esc(label) + '"><thead role="rowgroup"><tr role="row">'
-    + heads.map(([k, h]) => '<th role="columnheader" scope="col" data-h="' + k + '">' + esc(h) + '</th>').join('') + '</tr></thead><tbody role="rowgroup">'
+    + heads.map(([k, h, i]) => '<th role="columnheader" scope="col" data-h="' + k + '">' + (i ? ic(i) : '') + esc(h) + '</th>').join('') + '</tr></thead><tbody role="rowgroup">'
     + rows.map(r => '<tr role="row"' + (r.attr || '') + '>' + heads.map(([k, h], i) => (r[k] === SKIP ? '' : i ? '<td role="cell" data-c="' + k + '"' + (r[k]?.span ? ' colspan="' + r[k].span + '" aria-colspan="' + r[k].span + '" style="grid-column:span ' + r[k].span + '"' : '') + '>' + (r[k] === null || r[k] === undefined ? NOREC : r[k].html || '<span class="v">' + esc(r[k]) + '</span>') + '<span class="u" aria-hidden="true">' + esc(r[k]?.unit || h) + '</span></td>'
       : '<th role="rowheader" scope="row" data-c="name">' + r[k] + '</th>')).join('') + '</tr>').join('') + '</tbody></table>';
   const plainV = v => ({ html: '<span class="v" data-none>' + esc(v) + '</span>' });
@@ -4296,29 +4320,29 @@
     rows.push({ attr: ' data-p="thinking"', name: name('thinking', 'Thinking', tk !== null && fig(th.output) ? pctOf(tk, th.output) + ' of the output' : 'Part of the output'), tokens: tk !== null ? fmtTok(tk) : null, cost: tu !== null ? priceOf(tu, tk) : null });
     if (rest) rows.push({ attr: ' data-p="rest"', name: name('rest', 'Not split', 'Priced before the parts were kept'), tokens: plainV('In the parts above'), cost: money(rest) });
     return '<section class="where" aria-labelledby="h-where-' + hash(R.id) + '"><h3 id="h-where-' + hash(R.id) + '">' + well('scan') + 'Where it went</h3>' + (lead ? '<p class="sub-l">' + lead + '</p>' : '') + key + flow
-      + tableOf('t-parts', 'Tokens and list price by part', [['name', 'Part'], ['tokens', 'Tokens'], ['cost', 'List price']], rows) + (gaps.length ? '<p class="gaps">' + esc(gaps.join(' · ')) + '</p>' : '') + '</section>';
+      + tableOf('t-parts', 'Tokens and list price by part', [['name', 'Part'], ['tokens', 'Tokens', 'coins'], ['cost', 'List price', 'dollar']], rows) + (gaps.length ? '<p class="gaps">' + esc(gaps.join(' · ')) + '</p>' : '') + '</section>';
   };
   // Who did it. Agents go by a neutral label (the record holds no names), each with its models and the effort its calls ran
   // at, and a bar as long as its price beside the dearest one's, split into the same parts.
   const WHO_SHOWN = 5;
-  const EFF = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
   const whoHtml = R => {
     const S = R.spent && typeof R.spent === 'object' ? R.spent : null, list = (S && Array.isArray(S.who) ? S.who : []).filter(w => w && typeof w === 'object' && (w.kind === 'main' || w.kind === 'helper'));
     // The live record had no room for this round's agents: their number and calls stay.
     if (!list.length) return S && fig(S.more) > 0 ? '<section class="whodid"><h3>' + well('bot') + 'Who did it</h3><p class="sub-l">' + plural(fig(S.more), 'agent') + (fig(S.calls) !== null ? ' made ' + (num(S.unread) > 0 || num(R.partial) > 0 ? 'at least ' : '') + plural(fig(S.calls), 'call') : '') + '. Only later rounds list each agent.</p></section>' : '';
     const dear = Math.max(...list.map(w => fig(w.usd) || 0)), calls = fig(S.calls), more = fig(S.more) || 0;
     const row = w => {
-      const label = w.kind === 'main' ? 'Main session' + (w.n > 1 ? ' ' + w.n : '') : 'Helper ' + (num(w.n) || ''), models = (Array.isArray(w.models) ? w.models : []).filter(m => typeof m === 'string' && m), effs = (Array.isArray(w.efforts) ? w.efforts : []).filter(e => Object.hasOwn(EFF, e)).map(e => EFF[e]);
-      const eff = effs.length ? andList(effs.map((e, i) => (i ? e.toLowerCase() : e))) + ' effort' + (num(w.effortUnknown) > 0 ? ' (' + plural(w.effortUnknown, 'call') + ' not recorded)' : '') : 'Effort not recorded';
+      const label = w.kind === 'main' ? 'Main session' + (w.n > 1 ? ' ' + w.n : '') : 'Helper ' + (num(w.n) || ''), models = (Array.isArray(w.models) ? w.models : []).filter(m => typeof m === 'string' && m), effs = (Array.isArray(w.efforts) ? w.efforts : []).filter(e => Object.hasOwn(EFF, e));
+      const eff = effs.length ? effHtml(effs, num(w.effortUnknown) > 0 ? ' (' + plural(w.effortUnknown, 'call') + ' not recorded)' : '') : 'Effort not recorded';
+      const mk = [...new Set(models.map(markOf))], own = mk.length === 1 && mk[0] ? mk[0] : '';     // agents on two makers' models keep the neutral icon
       const v = partsOf(w.parts), usd = fig(w.usd), min = fig(w.minutes), n = (x, f) => (fig(x) !== null ? f(x) : null);
       const bar = v && usd > 0 && dear > 0 ? '<span class="wbar" aria-hidden="true"><span style="width:' + (usd / dear * 100).toFixed(2) + '%">' + PARTS.map(([k], i) => (v[i] > 0 ? '<i data-p="' + k + '" style="flex-grow:' + (v[i] / sumOf(v) * 1000).toFixed(2) + '"></i>' : '')).join('') + '</span></span>' : '';
-      const o = { name: well(w.kind === 'main' ? 'terminal' : 'bot') + '<b>' + esc(label) + '</b> <small>' + esc((models.length ? andList(models) : 'Model not recorded') + ' · ' + eff) + '</small>' + bar, calls: n(w.calls, String), input: n(w.input, fmtTok), output: n(w.output, fmtTok),
+      const o = { name: well(own || (w.kind === 'main' ? 'terminal' : 'bot'), own) + '<b>' + esc(label) + '</b> <small>' + esc(models.length ? andList(models) : 'Model not recorded') + ' · ' + eff + '</small>' + bar, calls: n(w.calls, String), input: n(w.input, fmtTok), output: n(w.output, fmtTok),
         time: min !== null ? fmtMin(min) : w.session === true ? plainV('Whole round') : null, cost: usd === null ? null : priceOf(usd, fig(w.output)) };
       // No transcript read: its calls and tokens are one gap, said once.
       if (o.calls === null && o.input === null && o.output === null) Object.assign(o, { calls: { html: NOREC, span: 3, unit: 'Calls, input and output' }, input: SKIP, output: SKIP });
       return o;
     };
-    const heads = [['name', 'Agent'], ['calls', 'Calls'], ['input', 'Input'], ['output', 'Output'], ['time', 'Time'], ['cost', 'List price']];
+    const heads = [['name', 'Agent'], ['calls', 'Calls', 'repeat'], ['input', 'Input', 'arrow-in'], ['output', 'Output', 'arrow-out'], ['time', 'Time', 'clock'], ['cost', 'List price', 'dollar']];
     const n = list.length > WHO_SHOWN + 1 ? WHO_SHOWN : list.length, hid = list.slice(n), hidUsd = hid.map(w => fig(w.usd));
     return '<section class="whodid" aria-labelledby="h-who-' + hash(R.id) + '"><h3 id="h-who-' + hash(R.id) + '">' + well('bot') + 'Who did it</h3><p class="sub-l">' + esc(plural(fig(S.agents) || list.length, 'agent') + (calls !== null ? ' made ' + (num(S.unread) > 0 || num(R.partial) > 0 ? 'at least ' : '') + plural(calls, 'call') : '') + '.' + (dear > 0 && list.some(w => partsOf(w.parts)) ? ' Each bar is that agent’s list price, in the same colours.' : '')) + '</p>'
       + tableOf('t-who', 'What each agent took', heads, list.slice(0, n).map(row))
@@ -4326,36 +4350,44 @@
       + (more ? '<p class="gaps">' + (more === 1 ? '1 more agent isn’t' : more + ' more agents aren’t') + ' listed; the figures above count ' + (more === 1 ? 'it' : 'them') + '.</p>' : '') + '</section>';
   };
   const TILES = ['prep', 'list', 'tokens'];
-  // How a round compares with the one before it, in one sentence (the owner, round 14): only figures both rounds recorded
-  // whole, never a guessed start, and nothing across a new start for comparing. Within a tenth is about the same. A
-  // figure still running can only grow, so it is said only once it is already more.
-  const vsBefore = (R, B, M) => {
-    if (!B || R.break) return '';
-    const cached = r => cacheShare(r) !== null, out = { same: [], more: [] };
-    const NAMES = { prep: ['time to prepare', n => n + ' more time to prepare', n => n + ' less time to prepare'], list: ['list price', n => n + ' more at list price', n => n + ' less at list price'],
-      tokens: [cached(R) ? 'new tokens' : 'tokens', n => n + ' more ' + NAMES.tokens[0], n => n + ' fewer ' + NAMES.tokens[0]] };
-    for (const k of ['prep', 'list', 'tokens']) {
-      const m = M.find(x => x.key === k), a = m.f(R), b = m.f(B), whole = r => !(m.guess && m.guess(r)) && (k === 'prep' || !(num(r.partial) > 0 || num(k === 'list' ? r.listMissing : r.tokensMissing) > 0));
-      if (a === null || !(b > 0) || !whole(R) || !whole(B) || (k === 'tokens' && cached(R) !== cached(B))) continue;
-      const q = a / b, [name, more, less] = NAMES[k], run = !m.done(R);
-      if (q >= 1.95) out.more.push((q >= 9.95 ? 'more than 10' : Math.round(q * 10) / 10) + ' times the ' + name);
-      else if (q > 1.1) out.more.push(more(Math.round((q - 1) * 100) + '%'));
-      else if (run) continue;
-      else if (q < .9) out.more.push(less(Math.round((1 - q) * 100) + '%'));
-      else out.same.push([name, out.more.push('')]);
-    }
-    // Figures about the same are said together, where the first of them stands.
-    // Each opens with its direction, a small mark in the quiet ink: more isn't bad in itself.
-    const says = out.more.map(x => (x ? '<span class="mv"' + (/ less | fewer /.test(x) ? ' data-d="less"' : '') + '>' + ICON.up + '</span>' + esc(x) : '')); if (out.same.length) { says[out.same[0][1] - 1] = esc('about the same ' + andList(out.same.map(x => x[0]))); }
-    const list = says.filter(Boolean); if (!list.length) return '';
-    return '<p class="say vs">' + esc((R.current ? 'So far, compared' : 'Compared') + ' with ' + rName(B) + ': ') + andList(list) + '.' + '</p>';
+  // How a figure compares with the round before it (the owner, rounds 14 and 23 Dec): a small box with its direction and by
+  // how much, green where the change is good for the reviewer and red where it isn't, then what it is compared with. Less
+  // time, fewer tokens and a lower price are good; a larger share read from the cache is good. Only figures both rounds
+  // recorded whole are compared, never a guessed start; where the round before can't be, the usual is, and it is named.
+  // Within a tenth is about the same. A figure still running can only grow, so it is said only once it is already more; a share, not at all.
+  const cmpOf = (rounds, m, era) => {
+    const R = rounds[0], B = rounds[1], a = m.f(R); if (!m.better || !wholeOf(m, R)) return null;
+    const useB = B && !R.break && wholeOf(m, B) && (m.pts || m.f(B) > 0) && alike(m, R, B), b = useB ? m.f(B) : m.pts ? 0 : usualOf(rounds.slice(0, era), m);
+    if (!(b > 0) && !useB) return null;
+    const run = !m.done(R), d = a - b, q = b > 0 ? a / b : 1, same = m.pts ? Math.abs(d) < 2 : q >= .9 && q <= 1.1, up = d > 0;
+    if (run && (m.pts || same || !up)) return null;         // a share can still go either way
+    const by = m.pts ? plural(Math.round(Math.abs(d)), 'point') : q >= 1.95 ? (q >= 9.95 ? 'Over 10' : Math.round(q * 10) / 10) + '×' : Math.round(Math.abs(q - 1) * 100) + '%';
+    const good = (m.better === 'more') === up, base = (useB ? rName(B) + ': ' : 'Usual: ') + m.fmt(b);
+    return { up, q, html: '<span class="mv" data-d="' + (same ? 'same' : up ? 'more' : 'less') + '" data-tone="' + (same ? 'neutral' : good ? 'good' : 'bad') + '">' + (same ? 'About the same' : ICON.up + '<span class="vh">' + (up ? 'Up' : 'Down') + (/^\d.*×$/.test(by) ? ' to ' : ' ') + '</span>' + by + '<span class="vh">, ' + (good ? 'better' : 'worse') + ' for you.</span>') + '</span> <span class="mv-b">' + esc(base) + '</span>', same, useB };
   };
   // What the reviewer decided in a round, as Claude read it back: each decision and its outcome, never a note's words.
+  // Under it, what the answer was about: a decision on pictures or films is a button with the one picked (or the first one
+  // judged), which opens them full screen, on the page; one on wordings shows the wording picked. The pictures come from the
+  // page's own copy (supersteward.py's decided_media), checked to be the very files answered on; never from the round's
+  // cards, which may have changed since.
   const DECIDED_SHOWN = 5;
+  const shownOf = (R, x) => {
+    const k = ((DATA.shown || {})[R.id] || {})[x.id], picks = Array.isArray(x.picks) ? x.picks : [];
+    const options = ((k && k.options) || []).filter(o => (o.type === 'image' || o.type === 'video') && typeof o.src === 'string' && num(o.w) > 0 && num(o.h) > 0);
+    const texts = ((k && k.texts) || []).map(o => String(o.text || '')).filter(Boolean);
+    return { texts, view: options.length ? { showRound: R.id + '/' + x.id, title: x.title, options, said: x.outcome, picks } : null };
+  };
   const decidedHtml = R => {
     const D = R.decided && typeof R.decided === 'object' ? R.decided : null, list = (D && Array.isArray(D.list) ? D.list : []).filter(x => x && typeof x.title === 'string' && typeof x.outcome === 'string'), more = D ? fig(D.more) || 0 : 0;
     if (!list.length && !more) return '';
-    const id = 'h-dec-' + hash(R.id), n = list.length > DECIDED_SHOWN + 1 ? DECIDED_SHOWN : list.length, ul = xs => (xs.length ? '<ul class="dl">' + xs.map(x => '<li>' + ic('check') + '<span class="dq">' + esc(x.title) + '</span><span class="da">' + esc(x.outcome) + '</span></li>').join('') + '</ul>' : '');
+    const li = x => {
+      const { texts, view } = shownOf(R, x), o = view && (view.options.find(q => view.picks.includes(q.id)) || view.options[0]), n = view ? view.options.length : 0;
+      return '<li>' + ic('check') + '<span class="dq">' + esc(x.title) + (texts.length ? '<q class="dt">' + texts.map(esc).join('</q><q class="dt">') + '</q>' : '') + '</span>'
+        + (view ? '<button type="button" class="da-b" data-act="open-decided" data-round="' + esc(R.id) + '" data-card="' + esc(x.id) + '" data-opt="' + esc(o.id) + '" aria-haspopup="dialog" aria-label="' + esc(x.outcome + '. See what you ' + (view.picks.includes(o.id) ? 'picked' : 'looked at') + (n > 1 ? ', 1 of ' + n : '') + ': ' + x.title) + '">'
+          + '<span class="da-p"><img loading="lazy" decoding="async" src="' + esc(o.type === 'video' ? o.poster : o.src) + '" alt="">' + (o.type === 'video' ? ICON.play : '') + '</span><span class="da-t">' + esc(x.outcome) + '</span>' + ic('expand') + '</button>'
+          : '<span class="da">' + esc(x.outcome) + '</span>') + '</li>';
+    };
+    const id = 'h-dec-' + hash(R.id), n = list.length > DECIDED_SHOWN + 1 ? DECIDED_SHOWN : list.length, ul = xs => (xs.length ? '<ul class="dl">' + xs.map(li).join('') + '</ul>' : '');
     return '<section class="decided" aria-labelledby="' + id + '"><h3 id="' + id + '">' + well('list-checks') + 'What you decided</h3>' + ul(list.slice(0, n))
       + (n < list.length ? details('cost:decided-' + hash(R.id), ul(list.slice(n)), { label: plural(list.length - n, 'more decision'), icon: 'inbox' }) : '')
       + (more ? '<p class="gaps">' + (list.length ? plural(more, 'more decision') : plural(more, 'decision')) + (more === 1 ? ' isn’t' : ' aren’t') + ' listed here.</p>' : '') + '</section>';
@@ -4386,24 +4418,34 @@
   // and waiting. It speaks for itself alone: a figure another round lacks is said in that round's section.
   const roundBody = (rounds, M, now, ref, b) => {
     const R = rounds[0], era = sinceBreak(rounds).length, rows = [], tiles = {}, where = whereHtml(R), who = whoHtml(R);
+    let price = null, green = false, red = false, chart = false, cutAny = false;
     for (const m of M) {
       const vals = rounds.map(m.f), tile = TILES.includes(m.key), v = vals[0], why = m.why ? m.why(R) : '';
       if ((!tile && (R.current ? !vals.some(x => x !== null) : v === null && !why)) || (m.key === 'think' && where)) continue;
       // A likely start (sync took it from the last answers) is shown, never weighed against the usual or a budget.
-      const weighed = vals.map((x, i) => (m.guess && m.guess(rounds[i]) ? null : x)), guessed = weighed[0] === null && v !== null;
-      const usual = m.unmarked && m.key !== 'list' ? 0 : median(weighed.slice(0, era)), lv = m.unmarked || guessed || v === null ? null : level(v, usual, m.budget);
-      const line = tile && usual > 0 && !guessed && v !== null && !m.budget && vals.filter(x => x !== null).length >= 3;
-      const parts = [lvHtml(lv), guessed ? '' : usual && v !== null && !m.budget ? (line ? '<i class="uk" aria-hidden="true"></i>' : '') + esc('Usual ' + m.fmt(usual)) : m.budget && v !== null ? esc('Budget ' + m.fmt(m.budget)) : '', v !== null ? esc(m.note(R)) : '', m.about && v !== null ? esc(m.about) : '',
-        ...(m.key === 'cache' ? cacheWords(R, now) : []), why ? esc(why[0].toUpperCase() + why.slice(1) + '.') : ''].filter(Boolean);
+      const guessed = v !== null && !!m.guess && m.guess(R), usual = (m.unmarked && m.key !== 'list') || guessed ? 0 : usualOf(rounds.slice(0, era), m);
+      const lv = m.unmarked || guessed || v === null || !(m.budget > 0) ? null : level(v, 0, m.budget), cmp = v === null ? null : cmpOf(rounds, m, era), line = tile && usual > 0;
+      if (m.key === 'list') price = cmp;
+      if (cmp && !cmp.same) /data-tone="good"/.test(cmp.html) ? green = true : red = true;
+      const parts = [cmp ? '<span class="cmp">' + cmp.html + '</span>' : '', m.budget && v !== null ? [lvHtml(lv), esc('Budget ' + m.fmt(m.budget))].filter(Boolean).join(' · ') : '', usual && v !== null && (!cmp || cmp.useB) ? (line && !m.budget ? '<i class="uk" aria-hidden="true"></i>' : '') + esc('Usual ' + m.fmt(usual)) : '',
+        v !== null ? esc(m.note(R)) : '', m.about && v !== null ? esc(m.about) : '', ...(m.key === 'cache' ? cacheWords(R, now) : []), why ? esc(why[0].toUpperCase() + why.slice(1) + '.') : ''].filter(Boolean);
       const value = v !== null ? m.fmt(v) : wordOf(m, R);
       // Its own comparison first, then what the figure holds, a line each. With cache reads known, the figure is the new tokens.
-      if (tile) { const cmp = lv && parts.length > 1 ? [parts[0] + ' · ' + parts[1], ...parts.slice(2)] : parts; tiles[m.key] = tileOf(m, m.key === 'tokens' && cacheShare(R) !== null ? 'New tokens' : '', cmp.map(x => '<span>' + x + '</span>').join(' '), cols(vals.slice().reverse(), line ? usual : 0), value, v === null); }
-      else rows.push(statRow(m.key, m.icon, m.name, parts.join(' · '), value, '', v === null, v !== null && ['cache', 'weekly'].includes(m.key) ? ring(v) : ''));
+      if (tile) {
+        const svg = cols(vals.slice().reverse(), line ? usual : 0, rounds.map(rName).reverse(), m.fmt); if (svg) chart = true; if (/class="cut"/.test(svg)) cutAny = true;
+        tiles[m.key] = tileOf(m, m.key === 'tokens' && cacheShare(R) !== null ? 'New tokens' : '', parts.map(x => '<span>' + x + '</span>').join(' '), svg, value, v === null);
+      }
+      else rows.push(statRow(m.key, m.icon, m.name, (cmp ? parts.shift() : '') + parts.join(' · '), value, '', v === null, v !== null && ['cache', 'weekly'].includes(m.key) ? ring(v) : ''));
     }
     const am = R.autoMode && typeof R.autoMode === 'object' ? AUTO[R.autoMode.server] : null, read = am && when(R.autoMode.at);
     if (am) rows.push(statRow('auto', 'shield', 'Auto mode server', esc(am[2]) + (read ? ' · ' + stamp(read, 'Read ', sentWhen(read)) : ''), am[0], am[1]));
-    return '<p class="say">' + esc(whatMoved(rounds, M)) + '</p>' + vsBefore(R, rounds[1], M) + '<ul class="tiles">' + TILES.map(k => tiles[k]).join('') + '</ul>' + didHtml(R, ref, b) + decidedHtml(R) + where + who
-      + (rows.length ? '<section class="also" aria-labelledby="h-also-' + hash(R.id) + '"><h3 id="h-also-' + hash(R.id) + '">' + well('clock') + 'Limits and waiting</h3><ul class="stats">' + rows.join('') + '</ul></section>' : '');
+    // The round in a line, its figures the loudest: how many tasks, for how much, and what one came to.
+    const n = ref.inRound(R).length, usd = fig(R.listUsd), sum = n && usd > 0 ? '<p class="lead"><b>' + plural(n, 'task') + '</b> for <b>' + (num(R.partial) > 0 || num(R.listMissing) > 0 ? 'at least ' : '') + esc(money(usd)) + '</b> at list price' + (n > 1 && !(num(R.partial) > 0 || num(R.listMissing) > 0) ? ', <b>' + esc(money(usd / n)) + '</b> each on average' : '') + (R.current && !when(R.answered) ? ' so far' : '') + '.</p>' : '';
+    const key = [red && green ? 'Green is better for you, red is worse.' : red ? 'Red is worse for you.' : green ? 'Green is better for you.' : '', chart ? 'Bars: the last ' + rounds.length + ' rounds' + (cutAny ? '; a cut one runs off the scale' : '') + '.' : ''].filter(Boolean).join(' ');
+    // The price beside the round before it, in words, with how many tasks each bought: 4 times the price for 7 tasks is no waste.
+    const nB = rounds[1] ? ref.inRound(rounds[1]).length : 0, vs = !price || !price.useB || price.same ? '' : '<p class="say vs">Its price is <b>' + (price.up && price.q >= 1.95 ? (price.q >= 9.95 ? 'over 10' : Math.round(price.q * 10) / 10) + ' times' : Math.round(Math.abs(price.q - 1) * 100) + '% ' + (price.up ? 'above' : 'below')) + '</b> ' + esc(rName(rounds[1])) + '’s' + (n && nB ? ', for ' + plural(n, 'task') + ' against ' + nB : '') + '.</p>';
+    return sum + '<p class="say">' + esc(whatMoved(rounds, M)) + '</p>' + vs + '<ul class="tiles">' + TILES.map(k => tiles[k]).join('') + '</ul>' + (key ? '<p class="gaps keyline">' + esc(key) + '</p>' : '') + didHtml(R, ref, b) + decidedHtml(R) + where + who
+      + (rows.length ? '<section class="also" aria-labelledby="h-also-' + hash(R.id) + '"><h3 id="h-also-' + hash(R.id) + '">' + well('gauge') + 'Limits and waiting</h3><ul class="stats">' + rows.join('') + '</ul></section>' : '');
   };
   const wordOf = (m, r) => (m.why && m.why(r) ? 'No figure' : r.current && !m.done(r) ? 'Not yet' : 'Not recorded');
   // The rounds, under the unfinished tasks: a section each, newest first and open, its time, tokens and price in its heading, so the

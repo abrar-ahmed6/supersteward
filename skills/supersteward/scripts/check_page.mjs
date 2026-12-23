@@ -1285,12 +1285,12 @@ async function check() {
       const probe = document.createElement('i'); document.body.appendChild(probe);
       const set = new Set(['#d97757', '#ba5b3c', '#a64d32'].map(v => { probe.style.color = v; return getComputedStyle(probe).color; })); probe.remove();
       return [...document.querySelectorAll('body *')].filter(el => el.getClientRects().length).filter(el => { const cs = getComputedStyle(el); return set.has(cs.backgroundColor) || set.has(cs.borderTopColor) && parseFloat(cs.borderTopWidth) > 0 || (set.has(cs.color) && (el.closest('svg') || [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()))); })
-        .filter(el => !el.closest('#send') && !el.closest('svg.i')?.querySelector('use[href="#i-sparkle"]')).map(el => el.tagName.toLowerCase() + '.' + (el.getAttribute('class') || ''));
+        .filter(el => !el.closest('#send') && !el.closest('svg.i')?.querySelector('use[href="#i-sparkle"], use[href="#i-claude"]')).map(el => el.tagName.toLowerCase() + '.' + (el.getAttribute('class') || ''));
     });
     expect(!clay.length, at('clay shows only on Send and on Claude’s mark' + (clay.length ? ': ' + [...new Set(clay)].slice(0, 5).join(', ') : '')));
-    // Claude's suggestion is its own quiet chip with Claude's mark (never the logo), not a control, and never picked.
+    // Claude's suggestion is its own quiet chip with Claude's own mark (the owner, 23 Dec), not a control, and never picked.
     for (const c of cards.filter(c => c.pick && c.why)) {
-      const sg = await p.locator(`${sel(c)} .claude .suggest`).evaluate(el => ({ text: el.textContent.trim(), mark: !!el.querySelector('svg.i use[href="#i-sparkle"]'), control: !!el.closest('button, a, [role="button"], [role="radio"], [role="checkbox"]') })).catch(() => null);
+      const sg = await p.locator(`${sel(c)} .claude .suggest`).evaluate(el => ({ text: el.textContent.trim(), mark: !!el.querySelector('svg.i use[href="#i-claude"]'), control: !!el.closest('button, a, [role="button"], [role="radio"], [role="checkbox"]') })).catch(() => null);
       const label = (c.choices.find(x => x.id === c.pick) || c.options.find(x => x.id === c.pick) || {}).label || c.pick;
       expect(!!sg && sg.mark && !sg.control && sg.text === 'Claude suggests ' + label, at(`card ${c.id}: Claude’s pick is a quiet chip, “Claude suggests ${label}”, with Claude’s mark, not a control`));
     }
@@ -2392,7 +2392,7 @@ async function check() {
     const row = k => {
       const r = s && s.querySelector(':is(.stat, .tile-c)[data-m="' + k + '"]'), sp = r && r.querySelector('svg.cols');
       return r ? { text: txt(r), value: txt(r.querySelector('.stat-v')), tone: r.querySelector('.stat-v')?.dataset.tone || '', spark: sp ? sp.getAttribute('aria-label') : '',
-        bars: r.querySelectorAll('svg.cols rect').length, now: r.querySelectorAll('svg.cols rect.now').length } : null;
+        bars: r.querySelectorAll('svg.cols rect.col').length, now: r.querySelectorAll('svg.cols rect.now').length } : null;
     };
     const cells = tr => Object.fromEntries([...tr.querySelectorAll('[data-c]')].map(td => { const q = td.cloneNode(true); q.querySelectorAll('.u').forEach(u => u.remove()); return [td.dataset.c, txt(q)]; }));
     const wide = b => [...(s ? s.querySelectorAll('.flow [data-b="' + b + '"] > [data-p]') : [])].map(x => [x.dataset.p, x.getBoundingClientRect().width]);
@@ -2432,7 +2432,7 @@ async function check() {
     expect(!!c.tokens && c.tokens.value === '900k' && c.tokens.bars === 4 && c.tokens.now === 1 && /^The last 5 rounds, 1 without a figure/.test(c.tokens.spark),
       at('tokens: this round’s figure, and a column for each round that has one, none drawn for a round without (' + JSON.stringify(c.tokens) + ')'));
     expect(!!c.weekly && c.weekly.value === 'Not yet' && !/Round \d/.test(c.weekly.text), at('the weekly limit: not yet for a round still going, and nothing about another round (' + JSON.stringify(c.weekly) + ')'));
-    expect(!!c.prep && c.prep.value === '2h 24m' && !!c.list && c.list.value === '$10.00' && /not what you paid/.test(c.list.text), at('time to prepare and the list price, with what the list price is (' + JSON.stringify([c.prep, c.list]) + ')'));
+    expect(!!c.prep && c.prep.value === '2h 24m' && !!c.list && c.list.value === '$10.00' && /not your bill/.test(c.list.text), at('time to prepare and the list price, with what the list price is (' + JSON.stringify([c.prep, c.list]) + ')'));
     expect(!c.values.some(v => /^(0|0%|0m|\$0\.00)$/.test(v)), at('no missing figure shows as 0 (' + JSON.stringify(c.values) + ')'));
     expect(c.rounds.length === 5 && /^Round 5\b/.test(c.rounds[0].name) && /^Round 1\b/.test(c.rounds[4].name) && c.rounds[3].tokens === 'Not recorded' && c.rounds[0].prep === '2h 24m' && c.rounds[4].list === '$2.00',
       at('each round’s heading gives its time, tokens and price, newest first; one without its tokens says so, never 0 (' + JSON.stringify(c.rounds) + ')'));
@@ -2450,7 +2450,7 @@ async function check() {
     // usual or a budget, or named in the sentence on what moved.
     const slow = g => [costRound(1), costRound(2), costRound(3), costRound(4, { current: true, started: new Date(Date.now() - 4 * 864e5).toISOString(), startedGuessed: g })];
     c = await openCost(p, serve, slow(false), 'slow');
-    expect(!!c.prep && /above usual/i.test(c.prep.text) && /longer to prepare/.test(c.say), at('a recorded start far from the usual is marked (' + JSON.stringify([c.prep, c.say]) + ')'));
+    expect(!!c.prep && /Over 10×, worse for you\. Round 3: 2h 24m/.test(c.prep.text) && /longer to prepare/.test(c.say), at('a recorded start far from the usual is marked (' + JSON.stringify([c.prep, c.say]) + ')'));
     c = await openCost(p, serve, slow(true), 'guessed');
     expect(!!c.prep && /from when the last answers came in/i.test(c.prep.text) && !/usual|budget/i.test(c.prep.text) && !/prepare/.test(c.say),
       at('a start taken from the last answers says so and is never marked (' + JSON.stringify([c.prep, c.say]) + ')'));
@@ -4706,7 +4706,7 @@ async function check() {
     const sent0 = (await log(P)).sent.length;
     const place = await P.evaluate(() => { const b = document.querySelector('#view-review [data-act="copy-handoff"]'); if (!b) return null;
       const r = b.getBoundingClientRect(), decs = [...document.querySelectorAll('#view-review > .dec')], last = decs[decs.length - 1];
-      return { label: b.textContent.trim(), shown: r.width > 0 && r.height > 0, inBar: !!b.closest('#sendbar'), afterCards: !!last && !!(last.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) }; });
+      return { label: b.getAttribute('aria-label'), shown: r.width > 0 && r.height > 0, inBar: !!b.closest('#sendbar'), afterCards: !!last && !!(last.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) }; });
     expect(!!place && place.label === 'Copy hand-off' && place.shown && !place.inBar && place.afterCards,
       at('Review offers Copy hand-off under the decisions, outside the send bar (' + JSON.stringify(place) + ')'));
     if (!place) return;
@@ -5353,24 +5353,95 @@ async function check() {
     const P = await open(); await P.evaluate(() => { location.hash = '#rounds'; }); await P.waitForTimeout(350);
     const send = (n, rounds) => P.evaluate(x => window.__write('progress', 'now', x), { ...PROGRESS, updated: new Date(Date.now() + n * 1000).toISOString(), seq: (PROGRESS.seq || 0) + n * 1000, rounds }).then(() => P.waitForTimeout(500));
     const read = id => P.evaluate(i => { const e = document.querySelector('#view-work .rd[data-r="' + i + '"]'); if (!e) return null; e.querySelector('details.rdo').open = true;
-      const s = e.querySelector('.decided'); return { vs: e.querySelector('.vs')?.textContent || '', rows: s ? [...s.querySelectorAll('li')].map(l => [l.querySelector('.dq').textContent, l.querySelector('.da').textContent]) : [], more: s?.querySelector('details.more > summary')?.textContent.trim() || '', wide: !!s && [...s.querySelectorAll('li > *')].some(x => x.checkVisibility() && x.scrollWidth > x.clientWidth + 1) }; }, id);
+      const s = e.querySelector('.decided'); return { vs: e.querySelector('.vs')?.textContent || '', rows: s ? [...s.querySelectorAll('li')].map(l => [l.querySelector('.dq').firstChild.textContent, l.querySelector('.da, .da-t').textContent]) : [], more: s?.querySelector('details.more > summary')?.textContent.trim() || '', wide: !!s && [...s.querySelectorAll('li > *')].some(x => x.checkVisibility() && x.scrollWidth > x.clientWidth + 1) }; }, id);
     const last = had[had.length - 1], a = await read(last.id);
     expect(a && JSON.stringify(a.rows) === JSON.stringify(last.decided.list.map(x => [x.title, x.outcome])), at('a round shows each decision and what was decided, as the record holds it (' + JSON.stringify([a, last.decided]) + ')'));
     const base = { started: '2026-12-01T09:00:00Z', published: '2026-12-01T10:00:00Z', current: false, startedGuessed: false, tokensMissing: 0, listMissing: 0, partial: 0, tokens: 1000, listUsd: 10, cache: null, spent: null, decided: null, break: null };
     const pair = (x, y = {}) => [{ ...R[0], ...base, id: 'was', title: 'Round 8', ...y }, { ...R[0], ...base, id: 'is', title: 'Round 9', ...x }];
-    const said = async (n, x, y) => { await send(n, pair(x, y)); return (await read('is')).vs; };
+    // Each figure's box: which way, by how much, green when that is good for the reviewer and red when it isn't, and what it
+    // is compared with. Less time, fewer tokens and a lower price are good.
+    const said = async (n, x, y) => { await send(n, pair(x, y)); return boxes('is'); };
+    const boxes = id => P.evaluate(i => { const e = document.querySelector('#view-work .rd[data-r="' + i + '"]'); e.querySelector('details.rdo').open = true;
+      return ['prep', 'list', 'tokens'].map(k => { const c = e.querySelector('.tile-c[data-m="' + k + '"] .cmp'), b = c && c.querySelector('.mv'); return b ? [...b.childNodes].filter(q => !q.classList?.contains('vh')).map(q => q.textContent).join('').trim() + ' ' + b.dataset.d + ' ' + b.dataset.tone + ' | ' + c.querySelector('.mv-b').textContent : ''; }).join('; '); }, id);
+    const words = id => P.evaluate(i => document.querySelector('#view-work .rd[data-r="' + i + '"] .vs')?.textContent || '', id);
     const t1 = await said(2, { published: '2026-12-01T11:30:00Z', tokens: 800, listUsd: 10.4 });
-    expect(t1 === 'Compared with Round 8: 2.5 times the time to prepare, about the same list price and 20% fewer tokens.', at('a round says in words how it compares with the one before (' + t1 + ')'));
-    const first = (await read('was')).vs; expect(first === '', at('the first round has none before it, and says nothing (' + first + ')'));
-    const t2 = await said(4, { tokens: null, listMissing: 1, startedGuessed: true }); expect(t2 === '', at('a figure missing, in part or guessed is never compared (' + t2 + ')'));
-    const t3 = await said(6, { current: true, published: null, started: new Date().toISOString(), tokens: 500, listUsd: 15 }); expect(t3 === 'So far, compared with Round 8: 50% more at list price.', at('a round still going says only what is already more (' + t3 + ')'));
-    const t5 = await said(7, { listUsd: 1660, tokens: 1900 }); expect(t5 === 'Compared with Round 8: about the same time to prepare, more than 10 times the list price and 90% more tokens.', at('a very large change is not given a number (' + t5 + ')'));
-    const t4 = await said(8, { listUsd: 99, break: 'Changed models' }); expect(t4 === '', at('after a new start for comparing, the round before isn’t compared (' + t4 + ')'));
+    expect(t1 === '2.5× more bad | Round 8: 1h; About the same same neutral | Round 8: $10.00; 20% less good | Round 8: 1k', at('each figure says how it compares with the round before, red where worse and green where better (' + t1 + ')'));
+    const first = await boxes('was'); expect(first === '; ; ', at('the first round has none before it, and says nothing (' + first + ')'));
+    const t2 = await said(4, { tokens: null, listMissing: 1, startedGuessed: true }); expect(t2 === '; ; ', at('a figure missing, in part or guessed is never compared (' + t2 + ')'));
+    const t3 = await said(6, { current: true, published: null, started: new Date().toISOString(), tokens: 500, listUsd: 15 }); expect(t3 === '; 50% more bad | Round 8: $10.00; ', at('a round still going says only what is already more (' + t3 + ')'));
+    const t5 = await said(7, { listUsd: 1660, tokens: 1900 }); expect(/; Over 10× more bad \| Round 8: \$10\.00; 90% more bad/.test(t5), at('a very large change is not given a number (' + t5 + ')'));
+    const w5 = await words('is'); expect(/^Its price is over 10 times Round 8’s/.test(w5), at('and the price is said in words too (' + w5 + ')'));
+    const t4 = await said(8, { listUsd: 99, break: 'Changed models' }); expect(t4 === '; ; ', at('after a new start for comparing, the round before isn’t compared (' + t4 + ')'));
+    const c1 = await said(9, { cache: { read: 960, written: 40, input: 0 } }, { cache: { read: 800, written: 200, input: 0 } });
+    const cb = await P.evaluate(() => { const b = document.querySelector('#view-work .rd[data-r="is"] .stat[data-m=cache] .mv'); return b && [b.dataset.d, b.dataset.tone]; }); expect(cb && cb.join() === 'more,good', at('more read from the cache is good (' + JSON.stringify([cb, c1]) + ')'));
     const many = Array.from({ length: 12 }, (_, i) => ({ title: 'A decision with a long name that has to wrap on a phone, number ' + i, outcome: 'A long choice that wraps as well ' + i }));
     await send(10, pair({ decided: { list: many, more: 3 } })); const m = await read('is');
     expect(m.rows.length === 12 && /7 more decisions/.test(m.more) && !m.wide, at('a long list shows five, the rest a tap away, nothing cut (' + JSON.stringify([m.rows.length, m.more, m.wide]) + ')'));
     expect(/3 more decisions aren’t listed/.test(await P.locator('#view-work .rd[data-r="is"] .decided').textContent()), at('and says when the record held more'));
   }, null, { stub: { panes: true } });
+  // The usual is the rounds before this one, never this one among them: with three priced rounds, the newest was its own usual.
+  await dbFlow('v-usual', FRESH_SEED, async ({ open, at }) => {
+    const R = PROGRESS.rounds || []; if (!R.length) { expect(false, at('the example has a round')); return; }
+    const P = await open(), base = { ...R[0], decided: null, partial: 0, listMissing: 0, tokensMissing: 0, break: null, current: false, startedGuessed: false, tasks: null };
+    await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(300);
+    const go = async (n, usd) => { await P.evaluate(x => window.__write('progress', 'now', x), { ...PROGRESS, updated: new Date(Date.now() + n * 1000).toISOString(), seq: (PROGRESS.seq || 0) + n * 1000, rounds: usd.map((v, i) => ({ ...base, id: 'u' + i, title: 'Round ' + (i + 1), listUsd: Array.isArray(v) ? v[0] : v, ...(Array.isArray(v) ? v[1] : {}) })) }); await P.waitForTimeout(500);
+      return P.evaluate(() => { const t = document.querySelector('.rdo[open] .tile-c[data-m=list]'); return { text: t.querySelector('.tc-s').textContent, line: !!t.querySelector('.cols line'), cols: t.querySelectorAll('.cols .col').length, cut: t.querySelectorAll('.cols .cut').length, hover: [...t.querySelectorAll('.cols title')].map(x => x.textContent) }; }); };
+    const a = await go(2, [45, 10, 43]); expect(!/Usual/.test(a.text) && !a.line && a.cols === 3, at('two rounds before it make no usual (' + JSON.stringify(a) + ')'));
+    const b = await go(4, [45, 10, 20, 43]); expect(/Usual \$20\.00/.test(b.text) && b.line && b.hover.join() === 'Round 1: $45.00,Round 2: $10.00,Round 3: $20.00,Round 4: $43.00', at('three do, this round left out; each bar says its round and figure (' + JSON.stringify(b) + ')'));
+    // Only whole figures make a usual, and one that is only part of a round is never said to be under it.
+    const parts = await go(5, [[10, { partial: 1 }], [11, { partial: 1 }], [12, { partial: 1 }], 50]); expect(!/Usual/.test(parts.text), at('rounds only partly recorded make no usual (' + JSON.stringify(parts.text) + ')'));
+    const c = await go(6, [900, 10, 20, 12]); expect(c.cut === 1, at('one round far past the rest is drawn cut, so the others can be read (' + JSON.stringify(c) + ')'));
+  });
+  // What was decided on a picture opens it full screen, on the page; and all a round holds is inside its one edge.
+  await dbFlow('v-decided-pic', FRESH_SEED, async ({ open, serve, at }) => {
+    const R = PROGRESS.rounds || [], c = cards.find(x => x.options.length > 1 && x.options.every(o => o.type === 'image')) || cards.find(x => x.options.length > 1 && x.options.every(o => o.type !== 'text')), w = cards.find(x => x.options.some(o => o.type === 'text'));
+    if (!R.length || !c || !w) { expect(false, at('the example has a round, a card on pictures and one on wordings')); return; }
+    const pick = c.options[1], word = w.options.find(o => o.type === 'text');
+    const rounds = [{ ...R[0], id: 'old', title: 'Round 1', current: false, decided: { list: [{ id: c.id, title: 'Which look?', outcome: pick.label, picks: [pick.id] }, { id: w.id, title: 'Which words?', outcome: word.label, picks: [word.id] }, { id: 'none', title: 'Neither?', outcome: 'None of these', picks: [] }], more: 0 } }];
+    // A round still on the page, its card changed since the answer: the words alone, never the new picture as the one picked.
+    serve({ ...DATA, shown: {}, progress: { ...PROGRESS, rounds: [{ ...rounds[0], id: DATA.round.id }] } });
+    const Q = await open(); await Q.evaluate(() => { location.hash = '#work'; }); await Q.waitForTimeout(400);
+    const bare = await Q.evaluate(() => { document.querySelector('.rdo').open = true; return [document.querySelectorAll('.da-b').length, document.querySelectorAll('.whatdec .dt, .dt').length, document.querySelectorAll('.da').length]; });
+    expect(bare.join() === '0,0,3', at('a picture that isn’t the one answered on is never shown as picked: the words are (' + bare + ')'));
+    serve({ ...DATA, shown: { old: { [c.id]: { options: c.options }, [w.id]: { texts: [{ id: word.id, text: word.text }] } } }, progress: { ...PROGRESS, rounds } });
+    for (const [vw, vh] of [[1280, 900], [390, 844]]) {
+      const P = await open('', { width: vw, height: vh }); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(500);
+      const g = await P.evaluate(() => { const d = document.querySelector('.rd[data-r=old] .rdo'); d.open = true; const q = d.getBoundingClientRect(), ks = [...d.querySelectorAll('.rd-b > *')].map(x => x.getBoundingClientRect()).filter(x => x.width);
+        return { edge: getComputedStyle(d).boxShadow !== 'none', inside: ks.every(k => k.left > q.left && k.right < q.right && k.bottom < q.bottom), pics: d.querySelectorAll('.da-b').length, words: [...d.querySelectorAll('.dt')].map(x => x.textContent), plain: d.querySelectorAll('.da').length, side: document.documentElement.scrollWidth > innerWidth }; });
+      expect(g.edge && g.inside && !g.side, at(vw + ' px: an open round is one block, everything it holds inside its edge (' + JSON.stringify(g) + ')'));
+      expect(g.pics === 1 && g.plain === 2 && g.words.join() === word.text, at(vw + ' px: only a decision on pictures is a button; one on wordings shows the wording picked'));
+      const b = P.locator('.rd[data-r=old] .da-b'); await b.scrollIntoViewIfNeeded(); await b.click(); await P.waitForTimeout(300);
+      const v = await P.evaluate(() => ({ open: !document.querySelector('#viewer').hidden, src: document.querySelector('#viewer .frame').firstElementChild?.getAttribute('src'), where: document.querySelector('#lb-where').textContent, pick: !document.querySelector('#lb-pick').hidden, hash: location.hash }));
+      expect(v.open && v.src === pick.src && /You picked this/.test(v.where) && !v.pick && v.hash === '#work', at(vw + ' px: it opens the one picked, on the page, says so and can’t change the answer (' + JSON.stringify(v) + ')'));
+      await P.screenshot({ path: join(out, 'v-decided-pic-' + vw + '.png') }).catch(() => {});
+      await P.keyboard.press('ArrowRight'); await P.waitForTimeout(150); const o2 = await P.locator('#lb-where').textContent(); expect(/Not picked/.test(o2), at('the others say they weren’t picked (' + o2 + ')'));
+      await P.keyboard.press('Escape'); await P.waitForTimeout(200); expect(await P.evaluate(() => document.activeElement?.matches('.da-b')), at('closed, focus is back on the decision'));
+    }
+  });
+  // A mark that wraps under its title starts at the title's own left edge, never a gap in.
+  await dbFlow('v-wrap', FRESH_SEED, async ({ open, at }) => {
+    const n = new Set(), off = [];
+    for (const vw of [320, 340, 360, 375, 390, 412, 430]) {
+      const P = await open('', { width: vw, height: 844 }); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(300);
+      // Work that arrives while the page is open is New; titles of many lengths, so that some marks wrap at every width.
+      await P.evaluate(x => window.__write('progress', 'now', x), { ...PROGRESS, updated: new Date(Date.now() + 1000).toISOString(), seq: (PROGRESS.seq || 0) + 1000 + vw, work: Array.from({ length: 14 }, (_, i) => ({ ...PROGRESS.work[0], id: 'wrap-' + i, cards: [], title: 'Words of a title that go on '.repeat(2).slice(0, 18 + i * 2).trim() })) }); await P.waitForTimeout(500);
+      for (const r of await P.evaluate(() => { document.querySelectorAll('.rdo').forEach(d => { d.open = true; }); return [...document.querySelectorAll('#view-work .new, #view-work .w-sub > .chip')].filter(e => e.getClientRects().length).map(e => { const p = e.parentElement, b = e.getBoundingClientRect(), t = p.getBoundingClientRect(), left = t.left + parseFloat(getComputedStyle(p).paddingLeft), inline = getComputedStyle(p).display !== 'flex'; return { t: e.textContent.slice(0, 12), wrapped: inline && b.top - t.top > 14 && b.left - left < 10, off: b.left - left }; }); })) if (r.wrapped) { n.add(vw + r.t); if (Math.abs(r.off) > 0.5) off.push(vw + ' ' + r.t + ' ' + r.off.toFixed(1)); }
+    }
+    expect(n.size > 0 && !off.length, at('a mark that wraps starts at its title’s left edge (' + n.size + ' wrapped; off: ' + off.slice(0, 5).join(', ') + ')'));
+  });
+  // Effort is a meter with its word, a step per level; Max and Ultra in colours of their own; an agent carries its maker's mark.
+  await dbFlow('v-effort', FRESH_SEED, async ({ open, serve, at }) => {
+    const R = (PROGRESS.rounds || []).find(r => r.spent && (r.spent.who || []).length); if (!R) { expect(false, at('the example has a round with agents')); return; }
+    const es = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], who = es.map((e, i) => ({ ...R.spent.who[0], kind: 'helper', n: i + 1, efforts: [e], effortUnknown: 0, models: [i % 2 ? 'GPT-5.5 Codex' : 'Opus 5.6'] }));
+    serve({ ...DATA, progress: { ...PROGRESS, rounds: [{ ...R, spent: { ...R.spent, who } }] } });
+    for (const cs of ['light', 'dark']) {
+      const P = await open('', { width: 1280, height: 900 }, { colorScheme: cs }); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(500);
+      const g = await P.evaluate(() => { document.querySelector('.rdo').open = true; return [...document.querySelectorAll('.t-who tbody tr')].map(t => ({ on: t.querySelectorAll('.eff .on').length, word: t.querySelector('.ef').textContent, hue: getComputedStyle(t.querySelector('.eff .on:last-of-type, .eff .on')).backgroundColor, mark: t.querySelector('.well use').getAttribute('href') })); });
+      expect(g.length === 6 && g.map(x => x.on).join() === '1,2,3,4,5,6' && g.map(x => x.word).join() === 'Low,Medium,High,Extra high,Max,Ultra', at(cs + ': a step per level, its word beside it (' + JSON.stringify(g) + ')'));
+      expect(new Set(g.map(x => x.hue)).size === 6 && g.every((x, i) => x.mark === (i % 2 ? '#i-codex' : '#i-claude')), at(cs + ': each level its own colour, each agent its maker’s mark'));
+      await P.locator('.whodid').first().screenshot({ path: join(out, 'v-effort-' + cs + '.png') }).catch(() => {});
+    }
+  });
   // Rounds and cost, drawn with depth (the owner, 23 Dec): raised figures, an icon in a small well for every heading, figure and
   // agent, small charts only from recorded figures, and motion that plays once when a round opens, never when Work redraws.
   await dbFlow('v-depth', FRESH_SEED, async ({ open, at }) => {
@@ -5393,7 +5464,7 @@ async function check() {
         const tiles = [...o.querySelectorAll('.tile-c')], raised = el => { const c = getComputedStyle(el); return /gradient/.test(c.backgroundImage) && c.boxShadow !== 'none'; };
         tiles.forEach(t => t.querySelectorAll('.tc-l span, .stat-v, .stat-v i, .tc-s > span').forEach(x => { if (x.textContent.trim()) read(x, t); }));
         o.querySelectorAll('.pbar > span > b').forEach(b => { if (b.getClientRects().length) read(b, b.parentElement); });
-        o.querySelectorAll('.da').forEach(b => read(b, b));
+        o.querySelectorAll('.da, .da-b').forEach(b => read(b, b)); o.querySelectorAll('.mv').forEach(b => { const t = b.closest('.tile-c'); if (t) for (const g of grounds(t)) { const q = over(px(getComputedStyle(b).backgroundColor), g), r = ratio(over(px(getComputedStyle(b).color), q), q); if (r < 4.5) weak.push('mv ' + b.textContent.slice(0, 12) + ' ' + r.toFixed(2)); } });
         const icons = [...document.querySelectorAll('.cost .well')].map(w => { const g = grounds(w), c = px(getComputedStyle(w.querySelector('svg')).color); return Math.min(...g.map(x => ratio(over(c, x), x))); });
         const bare = s => [...o.querySelectorAll(s)].filter(x => !x.querySelector('.well svg use')).length;
         return { weak, tiles: tiles.length, raised: tiles.filter(raised).length, icon: Math.min(...icons), wells: icons.length, bare: [bare('.tile-c'), bare('.rd-b > section > h3'), bare('.stat'), bare('.t-who tbody th')] };
@@ -5406,9 +5477,9 @@ async function check() {
     await send(2, [{ ...base, id: 'a', listUsd: 5 }, { ...base, id: 'b', listUsd: null, spent: null }, { ...base, id: 'c', listUsd: 20 }, { ...base, id: 'd', listUsd: 10 }, { ...base, id: 'e', listUsd: 8 }]);
     const w = await P.evaluate(() => Object.fromEntries([...document.querySelectorAll('.cost .rd')].map(r => { const b = r.querySelector('summary .wbar'), f = b && b.firstElementChild; return [r.dataset.r, b ? Math.round(f.getBoundingClientRect().width / b.getBoundingClientRect().width * 100) : null]; })));
     expect(w.c === 100 && w.d === 50 && w.a === 25 && w.b === null, at('each round’s small bar is as long as its price beside the dearest one’s, and one with no price has none (' + JSON.stringify(w) + ')'));
-    const g = await P.evaluate(() => { const s = document.querySelector('.cost .rdo[open] .stat[data-m=cache]'), r = s && s.querySelector('.ring .on'), l = document.querySelector('.cost .rdo[open] .tile-c[data-m=list]'), y = l.querySelector('.cols line'), now = [...l.querySelectorAll('.cols rect')]; return { ring: r && parseFloat(r.getAttribute('stroke-dasharray')), said: s && parseFloat(s.querySelector('.stat-v').textContent), line: y && +y.getAttribute('y1'), key: !!l.querySelector('.uk') && /Usual/.test(l.querySelector('.uk').parentElement.textContent), n: now.length }; });
+    const g = await P.evaluate(() => { const s = document.querySelector('.cost .rdo[open] .stat[data-m=cache]'), r = s && s.querySelector('.ring .on'), l = document.querySelector('.cost .rdo[open] .tile-c[data-m=list]'), y = l.querySelector('.cols line'), now = [...l.querySelectorAll('.cols rect.col')]; return { ring: r && parseFloat(r.getAttribute('stroke-dasharray')), said: s && parseFloat(s.querySelector('.stat-v').textContent), line: y && +y.getAttribute('y1'), key: !!l.querySelector('.uk') && /Usual/.test(l.querySelector('.uk').parentElement.textContent), n: now.length }; });
     expect(g.ring !== null && Math.abs(g.ring - g.said) <= 0.5, at('the cache’s ring is filled as far as its figure says (' + JSON.stringify(g) + ')'));
-    expect(g.line !== null && Math.abs(g.line - (32 - 32 * 9 / 20)) < 0.1 && g.key, at('the usual is a line across the columns, at its own height, and named (' + JSON.stringify(g) + ')'));
+    expect(g.line !== null && Math.abs(g.line - (36 - 36 * 10 / 20)) < 0.1 && g.key, at('the usual is a line across the columns, at its own height, and named (' + JSON.stringify(g) + ')'));
     // Motion: once, when the reviewer opens a round; only what is cheap to draw; none when Work redraws, none with Reduce Motion.
     const opened = id => P.evaluate(async i => {
       const d = document.querySelector('.cost .rd[data-r="' + i + '"] details.rdo'); if (d.open) d.querySelector('summary').click(); await new Promise(r => setTimeout(r, 60)); d.querySelector('summary').click(); await new Promise(r => setTimeout(r, 60));
@@ -8597,7 +8668,7 @@ async function check() {
   }
   // ---------- round 10 (the owner's round 9 note, and the independent review of round 9) ----------
   // Clear all my answers lines up with the cards above it (the owner: "isn't aligned with the above page elements"): its
-  // button, its words and its confirm start on the cards' words (the gutter); the confirm is as wide as a card's note
+  // tile and its confirm are as wide as the cards; its words start after its mark, as a card's do after its
   // box; it opens after the same rule and 32 px as a card; its words are 13 (scanned) and 15 (the question); its buttons
   // are the page's buttons (14 px, a control's corner, 36 px tall, 44 on touch) and its confirm a card's corner (12). At
   // 1280 Light, 390 Dark and 320 Light, with screenshots of it and of a card's note box.
@@ -8623,20 +8694,20 @@ async function check() {
         const dec = decs.find(d => !d.hasAttribute('data-folded') && vis(d.querySelector('.dec-body > .note'))), body = dec.querySelector('.dec-body');
         const gut = R(body).left + parseFloat(cs(body).paddingLeft), note = R(dec.querySelector('.dec-body > .note'));
         const rule = el => cs(el).borderTopWidth + ' ' + cs(el).borderTopColor;
-        return { gut: Math.round(gut * 10) / 10, note: [note.left, note.right].map(x => Math.round(x * 10) / 10), btn: Math.round(R(btn).left * 10) / 10, why: Math.round(R(why).left * 10) / 10,
+        return { col: [Math.min(...decs.map(d => R(d).left)), Math.max(...decs.map(d => R(d).right))].map(x => Math.round(x * 10) / 10), gut: Math.round(gut * 10) / 10, note: [note.left, note.right].map(x => Math.round(x * 10) / 10), btn: Math.round(R(btn).left * 10) / 10, why: Math.round(R(why).left * 10) / 10,
           cf: [R(cf).left, R(cf).right].map(x => Math.round(x * 10) / 10), pad: cs(box).paddingTop, decPad: open_.length ? cs(open_[0]).paddingTop : '', rule: rule(box), decRule: rule(decs[decs.length - 1]),
-          whyFs: cs(why).fontSize, q: cs(q).fontSize + ' ' + cs(q).lineHeight, cfR: cs(cf).borderTopLeftRadius, said: (box.textContent.match(/stay as they are/g) || []).length, cfWhy: (cf.getAttribute('aria-describedby') || '').split(' ').includes('clear-why'),
+          whyFs: cs(why).fontSize, q: cs(q).fontSize + ' ' + cs(q).lineHeight, cfR: cs(cf).borderTopLeftRadius, said: (box.textContent.match(/sent, or started to send, stays/g) || []).length, cfWhy: (cf.getAttribute('aria-describedby') || '').split(' ').includes('clear-why'),
           bs: [...box.querySelectorAll('button')].filter(vis).map(b => ({ t: b.textContent.trim(), fs: cs(b).fontSize, r: cs(b).borderTopLeftRadius, h: Math.round(R(b).height) })) };
       });
       const tag = w + ' px ' + scheme, H = touch ? 44 : 36;
-      expect(Math.abs(m.btn - m.gut) <= 0.5 && Math.abs(m.why - m.gut) <= 0.5 && Math.abs(m.cf[0] - m.gut) <= 0.5 && Math.abs(m.note[0] - m.gut) <= 0.5 && Math.abs(m.cf[1] - m.note[1]) <= 1,
-        at(tag + ': Clear all, its words and its confirm start on the cards’ words, and the confirm is as wide as a card’s note box (' + JSON.stringify({ gut: m.gut, btn: m.btn, why: m.why, cf: m.cf, note: m.note }) + ')'));
-      expect(m.pad === m.decPad && m.pad === '32px' && m.rule === m.decRule,
-        at(tag + ': it opens after the same rule and space as a card (' + JSON.stringify({ pad: m.pad, decPad: m.decPad, rule: m.rule, decRule: m.decRule }) + ')'));
+      expect(Math.abs(m.btn - m.col[0]) <= 0.5 && Math.abs(m.why - m.btn - 56) <= 0.5 && Math.abs(m.cf[0] - m.col[0]) <= 0.5 && Math.abs(m.cf[1] - m.col[1]) <= 1,
+        at(tag + ': Clear all is a tile as wide as the cards, its words after its mark, and its confirm as wide (' + JSON.stringify({ col: m.col, btn: m.btn, why: m.why, cf: m.cf, note: m.note }) + ')'));
+      expect(m.pad === '24px' && m.rule === m.decRule,
+        at(tag + ': it opens after a card’s rule, 24 px down (' + JSON.stringify({ pad: m.pad, decPad: m.decPad, rule: m.rule, decRule: m.decRule }) + ')'));
       // What it never touches is said once, under the button (the review of round 10), and read with the confirm.
       expect(m.said === 1 && m.cfWhy, at(tag + ': what Clear all never touches is said once, and read with its confirm (' + JSON.stringify({ said: m.said, cfWhy: m.cfWhy }) + ')'));
-      expect(m.whyFs === '13px' && m.q === '15px 22px' && m.cfR === '12px' && m.bs.length === 3 && m.bs.every(b => b.fs === '14px' && b.r === '8px' && b.h === H),
-        at(tag + ': its words 13 and 15 px, its buttons the page’s (14 px, an 8 px corner, ' + H + ' px tall), its confirm a card’s corner (' + JSON.stringify({ whyFs: m.whyFs, q: m.q, cfR: m.cfR, bs: m.bs }) + ')'));
+      expect(m.whyFs === '13px' && m.q === '15px 22px' && m.cfR === '12px' && m.bs.length === 3 && m.bs[0].fs === '15px' && m.bs[0].r === '12px' && m.bs[0].h >= 44 && m.bs.slice(1).every(b => b.fs === '14px' && b.r === '8px' && b.h === H),
+        at(tag + ': its words 13 and 15 px, its tile a card’s corner, its confirm’s buttons the page’s (14 px, an 8 px corner, ' + H + ' px tall), its confirm a card’s corner (' + JSON.stringify({ whyFs: m.whyFs, q: m.q, cfR: m.cfR, bs: m.bs }) + ')'));
       if (!touch) { await P.mouse.move(2, 2); await P.waitForTimeout(200); }
       await P.locator('#view-review .clear-all').screenshot({ path: join(out, `r10-clear-${w}-${scheme}.png`) }).catch(() => {});
       await P.screenshot({ path: join(out, `r10-clear-page-${w}-${scheme}.png`) }).catch(() => {});
@@ -9932,7 +10003,7 @@ async function check() {
     }
   }
   // ---------- round 9 (the owner's round 8 answers): one type scale in Work, one corner scale, concentric, more motion ----------
-  // (a) Work's words come in three sizes by role: 15 the task titles, 14 Claude's words a reader reads (Summary, Where it
+  // (a) Work's words come in three sizes by role: 15 the task titles and what a round came to, 14 Claude's words a reader reads (Summary, Where it
   // stands, Next; code in them 13; Time and cost's line on what moved and its headings), 13 everything scanned; the one
   // exception is Time and cost's three large figures, 28 with their units 18; nothing else, at 1280 and 390, Light. (b) Every corner on the
   // page is a token (0, 6 chips, 8 controls, 12 cards, 16 floating surfaces, 24 the note box) or a capsule or circle; in
@@ -9965,13 +10036,13 @@ async function check() {
             // A task title is 15; the New or Updated word beside it is a scanned word, 13 (0.7's marks in 0.6's scale).
             // The three large figures and nothing else: the number and its cents 28, its unit 18; one with no figure is words, 13.
             const big = el.closest('.cost .tiles .tc-f .stat-v:not([data-none])');
-            const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.matches('.cost :is(.say, .say b)') ? '14px' : el.matches('.rd-n') ? '15px' : el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
+            const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.matches('.cost :is(.say, .say b, .dt)') ? '14px' : el.matches('.rd-n, .lead, .lead b') ? '15px' : el.closest('.w-title') && !el.closest('.new') ? '15px' : el.closest('.w-c > .md, .w-note > .md, .w-next .md') && !el.closest('code') ? '14px' : '13px';
             if (fs !== want) out.bad[name(el)] = fs + ' (want ' + want + ')';
           }
           return { ...out, big: document.querySelectorAll('.cost .tiles .tc-f .stat-v:not([data-none])').length };
         });
         const ty = await sizes();
-        expect(ty.n > 20 && !Object.keys(ty.bad).length, at(`${tag}: Work's words are 15 (task and round titles), 14 (Summary, Where it stands, Next, Time and cost’s lead) or 13 (the rest, Time and cost’s headings included), and its ${ty.big} large figures 28 with units 18, nothing else (${ty.n} measured)` + (Object.keys(ty.bad).length ? ': ' + Object.entries(ty.bad).slice(0, 10).map(([k, v]) => k + ' ' + v).join(', ') : '')));
+        expect(ty.n > 20 && !Object.keys(ty.bad).length, at(`${tag}: Work's words are 15 (task and round titles, what a round came to), 14 (Summary, Where it stands, Next, what moved, a wording picked) or 13 (the rest, Time and cost’s headings included), and its ${ty.big} large figures 28 with units 18, nothing else (${ty.n} measured)` + (Object.keys(ty.bad).length ? ': ' + Object.entries(ty.bad).slice(0, 10).map(([k, v]) => k + ' ' + v).join(', ') : '')));
         // A sub-heading sits under the section's title (13): the same size, at 600, never above it.
         const heads = await p.evaluate(() => [...document.querySelectorAll('.cost .rd-b > section > h3, #view-work section[data-k="cost"] h2:not(.vh)')].map(h => getComputedStyle(h).fontSize + ' ' + getComputedStyle(h).fontWeight));
         expect(heads.length >= 3 && heads.every(h => h === '13px 600'), at(`${tag}: Time and cost’s sub-headings are all 13 at 600 (${heads.join(', ')})`));

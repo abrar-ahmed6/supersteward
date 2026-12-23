@@ -416,7 +416,6 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
    stands, a chevron. */
 .dec[data-folded]{padding:4px 0;border-top-color:transparent}
 .dec[data-folded]:first-child{padding-top:0}
-.dec[data-folded] + .clear-all{border-top-color:transparent}
 /* The folded row is pressed to open, so it is a raised tile, flush with the column, in a trace of its state's hue (the
    owner, 23 Dec: Review was bland). */
 .dec[data-state=draft]{--wc:var(--info-mark)}.dec[data-state=sent]{--wc:var(--merged-mark)}.dec[data-state=settled]{--wc:var(--good-mark)}
@@ -451,10 +450,6 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 .dec[data-state=sent] .fold-s{color:var(--merged)}
 .dec[data-state=settled] .fold-s{color:var(--good)}
 .fold button > .chev{grid-column:4;grid-row:1;width:12px;height:22px;stroke-width:3;color:var(--ink-3)}
-/* Copy hand-off, under the decisions: a quiet button and one line saying what it copies, on the cards' words, as Clear
-   all is (the owner, round 11). */
-.handoff{margin:32px 0 0 var(--gut)}
-.handoff > .hint{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
 /* A receipt takes at most 40% of the row, wrapping beyond it; on a phone it goes under the decision, which keeps the row. */
 @media (max-width:560px){
   .fold button{grid-template-columns:var(--col) minmax(0,1fr) 12px}
@@ -463,8 +458,9 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 }
 /* New since you looked: a small accent badge after a title. Its margins are drawn in, so it never makes a title's line
    taller (a line a fraction taller puts every row under it off whole pixels, and a tap's edge with it). */
-.new{display:inline-flex;align-items:center;height:20px;margin:-4px 0 -4px 8px;padding:0 6px;border-radius:var(--r-chip);background:var(--info-tint);color:var(--info);font-size:13px;line-height:16px;font-weight:500;letter-spacing:0;white-space:nowrap;vertical-align:middle}
+.new{display:inline-flex;align-items:center;height:20px;margin:-4px 0;padding:0 6px;border-radius:var(--r-chip);background:var(--info-tint);color:var(--info);font-size:13px;line-height:16px;font-weight:500;letter-spacing:0;white-space:nowrap;vertical-align:middle}
 .w-fold .new{flex:none}
+.gap{font-size:16px;line-height:0;user-select:none}     /* 8 px before a mark: a space, so a mark that wraps starts at the edge of its words */
 /* The options: a grid whose tiles share their rows (subgrid), so captions and Pick line up across a row. A row with fewer
    tiles than it has room for gives them the whole width (auto-fit), so it ends on the card's edge. */
 .opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:16px 12px;margin-top:16px}
@@ -520,6 +516,7 @@ svg.i.out{flex:none;width:12px;height:12px;stroke-width:3;color:var(--ink-3);tra
 .claude{--wc:var(--clay)}
 .suggest{display:grid;grid-template-columns:var(--col) minmax(0,1fr);column-gap:var(--gap);margin:0;color:var(--ink-2);font-size:13px;line-height:18px;overflow-wrap:anywhere}
 .suggest > .i{height:18px;color:var(--clay)}
+.suggest > .i:has([href='#i-codex']){color:var(--ink)}
 .suggest b{color:var(--ink);font-weight:600}
 :is(.claude,.said-back) .why{margin:2px 0 0 var(--gut);color:var(--ink-2);font-size:13px;line-height:18px}
 .said-back{margin-bottom:12px}
@@ -704,14 +701,25 @@ details.more{margin:8px 0 0}
 /* Not sending the rest of a send cut short: a quiet link at the end of What's left, out of the bar's way (the owner,
    round 8): words in the second ink, underlined, no fill, 44 px to tap on a touch screen, kept at the panel's foot. */
 .whatgoes > p.drop-rest{position:sticky;bottom:-12px;margin:4px -16px -12px;padding:0 16px 4px;background:var(--pop)}     /* in view however long the list: no scrolling to find it */
-/* Clear all my answers, at the end of Review (round 10, the owner: aligned with what's above it): after the same rule
-   and 32 px as a card, on the cards' words; the page's own button, what it never touches said under it in the scan size,
-   and its confirm a quiet panel as wide as a card's note box, the safe choice focused (the owner, round 8). Clear them
-   says what it does in the danger colour. */
-.clear-all{margin:0;padding:32px 0 0 var(--gut);border-top:1px solid var(--line-soft);font-size:15px;line-height:22px}
-.clear-why{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px}
-.clear-all .btn[aria-disabled=true]{opacity:.45;cursor:default}
-.clear-all .btn[aria-disabled=true]:hover{background:var(--fill-2)}
+/* The page's two last actions, Clear all my answers and Copy hand-off: raised tiles flush with the cards above (the owner,
+   23 Dec), each its icon in a well, its name and, in the same tile, what it does and never does. The whole tile is the
+   button; its words lie over it. Clear's confirm is a quiet panel under it, the safe choice focused (the owner, round 8). */
+.clear-all{margin:0;padding:24px 0 0}
+.dec:not([data-folded]) + .clear-all{border-top:1px solid var(--line-soft)}
+.handoff{margin:8px 0 0}
+.clear-all[hidden] + .handoff{margin-top:24px}
+.btn.act{display:grid;grid-template-columns:32px minmax(0,1fr);column-gap:12px;align-items:center;justify-content:stretch;width:100%;height:auto;min-height:0;padding:12px;border-radius:var(--r-tile);background:var(--face);box-shadow:var(--lift);font-size:15px;line-height:20px;font-weight:600;text-align:left;white-space:normal;transition:box-shadow .15s var(--ease),transform .1s var(--ease)}
+.btn.act .well{width:32px;height:32px;border-radius:var(--r)}
+.btn.act .well .i{width:16px;height:16px;color:inherit}
+.act-w{display:grid;gap:2px;min-width:0}
+.act-w > :last-child{color:var(--ink-2);font-size:13px;line-height:18px;font-weight:400;text-wrap:pretty}
+.clear-all .act{--wc:light-dark(#a2553f,#d99a83)}
+.handoff .act{--wc:light-dark(#3a747b,#7fb4b9)}
+@media (hover:hover){.btn.act:not([aria-disabled=true]):hover{background:var(--face-2);box-shadow:var(--lift-2)}}
+.btn.act[aria-disabled=true]{background:transparent;box-shadow:0 0 0 1px var(--line-soft);color:var(--ink-3);cursor:default}
+.btn.act[aria-disabled=true] .well{--wc:var(--ink-3);box-shadow:none}
+.btn.act[aria-disabled=true] .act-w > :last-child{color:var(--ink-3)}
+.handoff > .copybox{margin-top:8px}
 .clear-confirm{margin:16px 0 0;padding:16px;border-radius:var(--r-tile);background:var(--fill)}
 .clear-confirm > p{margin:0;color:var(--ink);font-size:15px;line-height:22px}
 .clear-confirm .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
@@ -765,7 +773,7 @@ details.more{margin:8px 0 0}
 .w-cost[data-none]{color:var(--ink-3);font-weight:400}
 .w-sub{grid-column:1;color:var(--ink-3);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
 .w-sub > *{white-space:nowrap}
-.w-sub > .chip{margin-left:8px;vertical-align:middle}
+.w-sub > .chip{vertical-align:middle}
 .tbar{display:block;width:88px;height:6px;border-radius:var(--r-full);background:var(--fill-2);box-shadow:inset 0 1px 2px var(--cast)}
 .tbar > i{display:block;height:100%;min-width:3px;border-radius:inherit;background:linear-gradient(color-mix(in srgb,var(--wc) 78%,#fff),var(--wc))}
 @media (forced-colors:active){.tbar{border:1px solid CanvasText}.tbar > i{forced-color-adjust:none;background:CanvasText}}
@@ -781,6 +789,7 @@ details.more{margin:8px 0 0}
 .w-meta > *{display:inline-flex;align-items:center;gap:6px;min-width:0}
 .w-meta .i{width:14px;height:14px;stroke-width:2.57}
 .w-git > span{overflow-wrap:anywhere}
+.w-meta > .w-git{align-items:flex-start}.w-git > .i{margin-top:2px}     /* a long branch wraps: its mark stays by the first line */
 .w-meta [data-tone] > .i:first-child{color:var(--tone-mark)}
 .w-meta [data-tone]{color:var(--ink-2)}
 .w-meta a{color:var(--ink-2)}
@@ -985,6 +994,10 @@ details.more{margin:8px 0 0}
 .rds{margin:0;padding:0;list-style:none}
 .rd + .rd{margin-top:8px}
 .rdo[open] > summary > .rd-c{visibility:hidden}
+/* Open, a round is one block (the owner, 23 Dec): an edge runs from its heading round everything it holds, on a ground of
+   its own, and each part of it is a panel, so where the round ends and where each part does is seen, not read. */
+.rdo[open]{border-radius:var(--r-tile);background:light-dark(#f1f3f7,#28292d);box-shadow:0 0 0 1px light-dark(rgba(23,43,77,.24),rgba(255,255,255,.24)),0 1px 2px var(--cast),0 12px 24px -12px var(--cast)}
+.rdo[open] > summary{border-radius:var(--r-tile) var(--r-tile) 0 0;box-shadow:inset 0 1px 0 var(--lit),0 1px 0 var(--edge-2)}
 .rdo > summary{padding:12px;border-radius:var(--r-tile);background:var(--face);box-shadow:var(--lift);cursor:pointer;list-style:none;transition:box-shadow .15s var(--ease)}
 .rdo > summary::-webkit-details-marker{display:none}
 .rd-n{display:block;color:var(--ink);font-size:15px;line-height:22px;font-weight:600;overflow-wrap:anywhere}
@@ -1002,18 +1015,27 @@ details.more{margin:8px 0 0}
 .rd-c:not([data-c=tokens]) .u{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .rdo > summary > .chev{justify-self:end;width:12px;height:22px;stroke-width:3;color:var(--ink-3);transition:transform .16s var(--ease)}
 .rdo[open] > summary > .chev{transform:rotate(90deg)}
-.rd-b{padding:16px 0 32px}
-.rd-b > section{margin-top:32px}
+.rd-b{padding:16px}
+.rd:has(> .rdo[open]) + .rd,.rd + .rd:has(> .rdo[open]){margin-top:16px}
+.rd-b > section{margin-top:12px;padding:16px;border-radius:var(--r);background:linear-gradient(color-mix(in srgb,var(--wc) 7%,var(--page)),color-mix(in srgb,var(--wc) 2%,var(--page)) 72px)}
+/* Each part's own quiet hue, on its well and the top of its panel, with no edge of its own (Fable: boxes in boxes); none is a status's or a token part's. */
+.rd-b > .did{--wc:light-dark(#56679a,#9dabd6)}.rd-b > .decided{--wc:light-dark(#3a747b,#7fb4b9)}.rd-b > .where{--wc:light-dark(#7a5a86,#bfa3c9)}.rd-b > .whodid{--wc:light-dark(#8a5a48,#d0a593)}.rd-b > .also{--wc:light-dark(#5d6776,#a9b3c2)}
+.lead{margin:0 0 4px;color:var(--ink-2);font-size:15px;line-height:22px;text-wrap:pretty}
+.rd-b > .vs{color:var(--ink-2)}
+.vs b{color:var(--ink);font-weight:600}
+.lead b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 .cost .say{margin:0;color:var(--ink);font-size:14px;line-height:20px;text-wrap:pretty}
-.cost .vs{margin-top:4px;color:var(--ink-2)}
-.mv{display:inline-block;margin-right:4px;color:var(--ink-3)}
-.mv .i{vertical-align:0}
-.mv[data-d=less]{transform:rotate(180deg);margin:0 4px 0 0}
+/* How a figure moved: a small box, its direction and by how much, green or red by whether that is good for the reviewer. */
+.cmp{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px}
+.mv{display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border-radius:var(--r-chip);background:var(--tone-tint);color:var(--tone);font-size:13px;line-height:18px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mv .i{flex:none}
+.mv[data-d=less] .i{transform:rotate(180deg)}
+.mv-b{font-variant-numeric:tabular-nums}
 .cost h3{display:flex;align-items:center;gap:8px;margin:0;font-size:13px;line-height:20px;font-weight:600}
 .cost .sub-l{margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;text-wrap:pretty}
 .cost .gaps{margin:8px 0 0;color:var(--ink-3);font-size:13px;line-height:18px;text-wrap:pretty}
 .tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0 0;padding:0;list-style:none}
-.tile-c{padding:12px;border-radius:var(--r-tile);
+.tile-c{display:flex;flex-direction:column;padding:12px;border-radius:var(--r);
   background:linear-gradient(color-mix(in srgb,var(--wc) 3%,var(--page)),color-mix(in srgb,var(--wc) 10%,var(--page)));
   box-shadow:inset 0 1px 0 var(--lit),0 0 0 1px color-mix(in srgb,var(--wc) 18%,transparent),0 1px 1px var(--cast),0 8px 16px -8px var(--cast)}
 .tc-l{display:flex;align-items:center;gap:8px;margin:0;color:var(--ink-2);font-size:13px;line-height:18px}
@@ -1022,11 +1044,16 @@ details.more{margin:8px 0 0}
 .tc-f .stat-v i{margin-left:1px;line-height:1;color:var(--ink-2);font-size:18px;font-style:normal;letter-spacing:0}
 .tc-f .stat-v i.c{margin-left:0;color:var(--ink-2);font-size:28px;letter-spacing:-.02em}
 .tc-f .stat-v[data-none]{font-size:13px;letter-spacing:0}
-.tc-s{margin:4px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;text-wrap:pretty}
+.tc-s{display:grid;gap:4px;margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:18px;text-wrap:pretty}
 .tc-s > span{display:block}
+.tc-s .cmp{color:var(--ink)}
 .tc-s .lv{margin-left:0;color:var(--ink)}
-.cols{margin-bottom:5px;overflow:visible;fill:color-mix(in srgb,var(--wc) 34%,var(--page))}
+.cols{flex:none;overflow:visible;fill:color-mix(in srgb,var(--wc) 38%,var(--page))}
 .cols .now{fill:var(--wc)}
+.cols .hit{fill:transparent}
+.cols .cut{stroke:color-mix(in srgb,var(--wc) 8%,var(--page));stroke-width:3;fill:none}
+@media (hover:hover){.cols g:hover .col:not(.now){fill:color-mix(in srgb,var(--wc) 70%,var(--page))}}
+.cost .keyline{margin-top:12px}
 .cols line{stroke:var(--ink-2);stroke-width:1;stroke-dasharray:2 2}
 .uk{display:inline-block;width:12px;margin-right:6px;border-top:1px dashed var(--ink-2);vertical-align:4px}
 /* Where it went. Its key comes first: a swatch and a name for each colour the bars draw. */
@@ -1047,6 +1074,7 @@ details.more{margin:8px 0 0}
 .pbar b{padding-left:8px;font-size:13px;line-height:18px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .pbar em{display:none;font-style:normal;font-weight:500}
 @container (min-width:136px){.pbar em{display:inline}}
+@container (min-width:96px){.pbar [data-p=output] em{display:inline}}
 .pbar .in{position:absolute;left:0;bottom:0;height:5px;background:repeating-linear-gradient(135deg,var(--on-p) 0 2px,transparent 2px 4px);opacity:.6}
 .ribs{position:relative;height:44px}
 .ribs.none{height:12px}
@@ -1083,7 +1111,19 @@ details.more{margin:8px 0 0}
 .t-parts tr[data-p=thinking] th{padding-left:18px}
 .t-parts tr[data-p=thinking] :is(b,td){color:var(--ink-2);font-weight:400}
 .sw[data-p=thinking]{background:repeating-linear-gradient(135deg,var(--hue) 0 2px,transparent 2px 4px)}
-.t-who tr{grid-template-columns:minmax(0,1fr) 40px 52px 52px 80px 72px}
+.t-who tr{grid-template-columns:minmax(0,1fr) 52px 56px 64px 80px 80px}
+.tb thead th > .i{width:12px;height:12px;margin-right:4px;vertical-align:-1.5px}
+.well[data-mark=claude]{--wc:light-dark(#c15f3c,#d97757)}.well[data-mark=codex]{--wc:light-dark(#3f4753,#d5dae2)}
+/* Effort: six steps rising, as many lit as its level; a word always beside it. Up to Extra high one quiet blue, deeper as
+   it rises; Max is amber clay, Ultra runs violet to rose. */
+.effs{display:inline}
+.ef{display:inline-flex;align-items:baseline;gap:5px;white-space:nowrap}
+.eff{display:inline-flex;align-items:flex-end;gap:2px;height:12px}
+.eff i{width:3px;background:light-dark(#c3c9d3,#4d5159)}
+.eff i:nth-child(1){height:3px}.eff i:nth-child(2){height:5px}.eff i:nth-child(3){height:7px}.eff i:nth-child(4){height:9px}.eff i:nth-child(5){height:11px}.eff i:nth-child(6){height:12px}
+.eff .on{background:var(--ef)}
+.eff[data-e=low]{--ef:light-dark(#7588a3,#8ea3c2)}.eff[data-e=medium]{--ef:light-dark(#4f77ad,#84a9dc)}.eff[data-e=high]{--ef:light-dark(#2f66b3,#6fa2ea)}.eff[data-e=xhigh]{--ef:light-dark(#3552b8,#8c9bf5)}.eff[data-e=max]{--ef:light-dark(#b8591f,#ee9a5c)}
+.eff[data-e=ultra] .on:nth-child(-n+2){background:light-dark(#6d49c9,#a78bfa)}.eff[data-e=ultra] .on:nth-child(n+3):nth-child(-n+4){background:light-dark(#9a3fb5,#cf86ee)}.eff[data-e=ultra] .on:nth-child(n+5){background:light-dark(#c23b86,#f07fb6)}
 .wbar{display:block;margin-top:8px}
 .wbar{height:6px;border-radius:var(--r-full);background:var(--fill-2);box-shadow:inset 0 1px 1px var(--cast)}
 .wbar > span{display:flex;gap:1px;height:6px;min-width:6px;overflow:hidden;border-radius:var(--r-full)}
@@ -1100,6 +1140,16 @@ details.more{margin:8px 0 0}
 .dl .i{justify-self:center;width:14px;height:20px;color:var(--ink-3)}
 /* An outcome is said, not pressed: a flat chip, never raised like a button. */
 .da{justify-self:end;padding:0 8px;border-radius:var(--r-chip);background:color-mix(in srgb,var(--wc) 11%,var(--page));color:var(--ink);font-weight:600;text-wrap:balance}
+/* One that was about a picture is pressed to see it: raised, the picture small in it. */
+.da-b{justify-self:end;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;max-width:100%;min-height:44px;margin:-2px 0;padding:4px 12px 4px 4px;border:0;border-radius:var(--r-tile);background:var(--face);box-shadow:var(--lift);color:var(--ink);font-size:13px;line-height:18px;font-weight:600;text-align:left;transition:box-shadow .15s var(--ease)}
+@media (hover:hover){.da-b:hover{background:var(--face-2);box-shadow:var(--lift-2)}}
+.da-p{position:relative;display:grid;place-items:center;width:56px;height:36px;overflow:hidden;border-radius:var(--r);background:var(--fill-2)}
+.da-p img{width:100%;height:100%;object-fit:cover;object-position:top}
+.da-p::after{content:"";position:absolute;inset:0;border-radius:inherit;background:light-dark(transparent,rgba(20,20,20,.28));box-shadow:inset 0 0 0 1px var(--edge)}
+.da-p .i{position:absolute;width:14px;height:14px;padding:3px;box-sizing:content-box;border-radius:var(--r-full);background:rgba(0,0,0,.6);color:#fff}
+.dl .da-b > .i{width:12px;height:12px}
+.dl li:has(.da-b){align-items:center}
+.dt{display:block;margin-top:2px;color:var(--ink);font-family:var(--serif);font-size:14px;line-height:20px;quotes:"“" "”"}
 .decided > details.more{margin-top:4px}
 /* What else was read: each its icon, its name and a line under it, its value on the right. */
 .stats{margin:8px 0 0;padding:0;list-style:none}
@@ -1123,10 +1173,17 @@ details.more{margin:8px 0 0}
   .rd-c[data-c=prep] .u{position:static;width:auto;height:auto;clip:auto}
   .rdo[open] > summary > .rd-c:not([data-c=list]){display:none}
   .dl li{grid-template-columns:24px minmax(0,1fr);row-gap:4px}
-  .da{grid-column:2;justify-self:start}
+  .da,.da-b{grid-column:2;justify-self:start}
   .rd-c > .wbar{display:none}
   .tiles{grid-template-columns:minmax(0,1fr);gap:8px}
   .tc-f{margin-top:2px}
+  .rd-b{padding:12px 8px 8px}
+  .tb thead th > .i{display:none}
+  /* A task's title has the whole row; its price and its bar are a line of their own under it. */
+  .did .w-fold-l:has(> .w-cost){grid-template-columns:minmax(0,1fr)}
+  .did .w-cost{grid-column:1;grid-row:auto;order:1;display:flex;align-items:center;gap:8px;line-height:18px;margin-top:2px}
+  .rd-b > :is(.lead,.say,.keyline){margin-left:4px;margin-right:4px}
+  .rd-b > section{padding:12px}
   .pbar b.wide{display:none}
   .t-parts tr{grid-template-columns:minmax(0,1fr) 64px 72px}
   .t-parts .pn{display:block}

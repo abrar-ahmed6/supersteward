@@ -2,11 +2,13 @@
 
 **One page between you and your AI agents.** A steward runs a house for its owner: keeps the work going, keeps the books, and brings the owner only the decisions that are theirs to make. Supersteward does that for you and your AI agents. They bring you decisions to make, show you what they're working on, and tell you what it's costing, all on one page that works on your phone and looks at home in Claude.
 
-It's for anyone building with Claude, technical or not. You don't run any commands: Claude does the setup and keeps the page up to date. You look, tap and talk.
+**Who it's for:** anyone who builds by handing work to agents and still wants the last word. Vibe coders and founders who don't read diffs. Product managers and owners who decide what ships. Design engineers who judge by looking. Engineers running several agents at once.
+
+You don't run any commands: Claude does the setup and keeps the page up to date. You look, tap and talk.
 
 <table align="center">
   <tr>
-    <td><img src="docs/round.webp" width="280" alt="A film of one round on a phone: two decisions picked, Send to Claude, then Work and what the round cost"></td>
+    <td><img src="docs/round.webp" width="280" alt="A film of one round on a phone: two decisions picked, Send to Claude, then Work, what the round cost beside the one before it, and an earlier decision opened to see what was picked"></td>
   </tr>
 </table>
 
@@ -19,7 +21,8 @@ Agents work fast and ask a lot. The questions get buried in the chat, "done" is 
 - **Decisions you can see.** One card each, with a film for anything that moves and a picture for anything about looks. Claude says which it would pick and why, and never picks for you.
 - **Answers that arrive.** Tap, type or speak a note, and send everything at once. Claude acts only on what you sent, never on drafts.
 - **Work you can check.** Who is on what, where it lives in git, and what the checks really found. Work with nothing checked says **Not checked**.
-- **Cost you can follow.** What each round took in time, tokens and list price, beside the usual.
+- **Cost you can follow.** What each round took in time, tokens and list price, task by task. Green when it's better for you than last time, red when it's worse.
+- **Decisions you can look back on.** Every round keeps what you decided. Tap one to see the picture or film you picked.
 
 <table>
   <tr>
@@ -123,11 +126,11 @@ On the computer Claude works on (Claude checks with `supersteward.py doctor`, an
 
 ## Licence
 
-MIT: see [LICENSE](LICENSE). Supersteward is an independent project. It isn't made or endorsed by Anthropic, and Claude is Anthropic's trademark.
+MIT: see [LICENSE](LICENSE). Supersteward is an independent project. It isn't made or endorsed by Anthropic, and Claude is Anthropic's trademark. The Claude and Codex marks belong to Anthropic and OpenAI, and stand on the page only to say whose agent did the work.
 
 ## Credits
 
-Most of the page's icons are drawn from [Lucide](https://lucide.dev) (ISC licence); a few of those come to Lucide from [Feather](https://feathericons.com) (MIT licence). The status glyphs and Claude's sparkle are Supersteward's own.
+Most of the page's icons are drawn from [Lucide](https://lucide.dev) (ISC licence); a few of those come to Lucide from [Feather](https://feathericons.com) (MIT licence). The status glyphs are Supersteward's own. The drawing of Claude's mark comes from [Simple Icons](https://simpleicons.org) (CC0) and of Codex's from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT, Copyright (c) 2023 LobeHub, on the terms of the MIT licence below).
 
 > ISC License. Copyright (c) 2026 Lucide Icons and Contributors. Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies. THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 

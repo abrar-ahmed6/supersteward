@@ -3818,6 +3818,48 @@ class Costs(Folder):
         self.assertNotIn('private words', json.dumps(got))
         self.assertIsNone(self.rec(1)['decided'], 'a round with nothing read back yet has none')
 
+    def test_r21_a_decision_on_pictures_shows_the_very_files_it_was_given_on(self):
+        """What you decided opens what was picked; a picture changed or gone since would say they chose what they never saw."""
+        media = os.path.join(self.dir, 'media')
+        os.makedirs(media, exist_ok=True)
+        os.makedirs(os.path.join(self.dir, 'rounds'), exist_ok=True)
+        opts = []
+        for i, colour in enumerate(('red', 'blue')):
+            f = os.path.join(media, f'old-{colour}.png')
+            H.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color={colour}:s=120x200', '-frames:v', '1', f])
+            opts.append({'id': colour, 'label': colour.title(), 'type': 'image', 'src': f'media/old-{colour}.png', 'hash': H.sha1(f)[:12]})
+        words = [{'id': 'w1', 'label': 'Long', 'type': 'text', 'text': 'Nothing here yet.'}, {'id': 'w2', 'label': 'Short', 'type': 'text', 'text': 'Empty.'}]
+        saved = {'id': 'r0', 'title': 'Round 0', 'answered': {'at': '2026-12-17T09:00+00:00'},
+                 'cards': [{'id': 'look', 'title': 'Look', 'mode': 'one', 'options': opts}, {'id': 'words', 'title': 'Words', 'mode': 'one', 'options': words}],
+                 'answers': {'look': {'kind': 'answer', 'picked': [{'id': 'blue', 'label': 'Blue'}]}, 'words': {'kind': 'answer', 'picked': [{'id': 'w1', 'label': 'Long'}]}}}
+        with open(os.path.join(self.dir, 'rounds', 'r0-answered.json'), 'w', encoding='utf-8') as f:
+            json.dump(saved, f)
+        costs = {'rounds': [{'round': 'r0', 'title': 'Round 0', 'agents': []}]}
+        cfg = H.load_config(self.dir, H.Problems())
+        shown, gone = H.decided_media(self.dir, costs, cfg)
+        self.assertEqual(([o['src'] for o in shown['r0']['look']['options']], gone), (['media/old-red.png', 'media/old-blue.png'], 0))
+        self.assertEqual(shown['r0']['words'], {'texts': [{'id': 'w1', 'text': 'Nothing here yet.'}]}, 'only the wording picked')
+        few, gone = H.decided_media(self.dir, costs, cfg, room=1)
+        self.assertEqual((few['r0'].get('look'), gone), (None, 1), 'past the room the page has left: words only, and counted, never a build that fails')
+        blue = os.path.join(media, 'old-blue.png')
+        shutil.copy(os.path.join(media, 'old-red.png'), blue)
+        shown, gone = H.decided_media(self.dir, costs, cfg)
+        self.assertEqual((shown['r0'].get('look'), gone), (None, 1), 'another file under the same name is never shown')
+        os.remove(blue)
+        self.assertEqual(H.decided_media(self.dir, costs, cfg)[1], 1)
+
+    def test_r21_an_earlier_films_still_is_the_one_its_card_showed(self):
+        film = os.path.join(self.dir, 'a.mp4')
+        self.assertEqual(H.poster_seen(film), {})
+        open(os.path.join(self.dir, 'a.poster-1200.jpg'), 'w').close()
+        self.assertEqual(H.poster_seen(film), {'posterAt': 1.2})
+        open(os.path.join(self.dir, 'a.poster-300.jpg'), 'w').close()
+        self.assertEqual(H.poster_seen(film), {}, 'two stills: which one it was is not known')
+
+    def test_r21_ultra_is_an_effort(self):
+        self.ok('cost', self.dir, 'agent', '--name', 'x', '--tokens', '5', '--effort', 'ultra')
+        self.assertIn('ultra', json.dumps(self.rec()))
+
     def test_r14_a_record_near_the_dbs_limit_gives_up_the_oldest_decisions_after_the_agents_and_counts_them(self):
         big = lambda: {'list': [{'title': 'word ' * 60, 'outcome': 'word ' * 60} for _ in range(20)], 'more': 0}
         spent = lambda: {'who': [{'kind': 'main'}], 'more': 0}
