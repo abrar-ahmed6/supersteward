@@ -3255,6 +3255,36 @@ class Work(Folder):
             self.assertTrue(any('expect' in w for w in p.warnings), (bad, p.warnings))
             self.assertIsNone(H.WORK_FIGURES['expect'](bad))
 
+    def test_time_up_to_when_a_task_was_last_heard_from_is_kept_beside_its_time_up_to_the_record(self):
+        """The page says a task under way has gone quiet; its running time then stops where the task, or a helper of it, was
+        last heard from, so the record carries that figure too, only where it is less than the time up to the record."""
+        ago = lambda m: (dt.datetime.now().astimezone() - dt.timedelta(minutes=m)).isoformat(timespec='seconds')
+        piece = lambda wid, heard, **more: {'id': wid, 'title': wid, 'status': 'working', 'expect': 60, 'worked': [],
+                                            'resumed': ago(300), 'updated': ago(heard), **more}
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [piece('silent', 180), piece('led', 180), piece('help', 60, parent='led'), piece('fresh', 0),
+                                 piece('end', 180, status='done', worked=[[ago(300), ago(200)]], ended=ago(200))]}, f)
+        code, out = run('sync', self.dir)
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.dir, 'out', 'progress.json'), encoding='utf-8') as f:
+            got = {x['id']: x for x in json.load(f)['work']}
+        near = lambda a, b: self.assertLess(abs(a - b), 1.0, f'{a} is about {b}')
+        near(got['silent']['active'], 300)
+        near(got['silent']['activeHeard'], 120)
+        near(got['led']['activeHeard'], 240)          # its helper was heard from after it was
+        for wid in ('fresh', 'end'):
+            self.assertNotIn('activeHeard', got[wid], 'nothing to take off')
+
+    def test_time_up_to_when_a_task_was_last_heard_from_leaves_out_a_wait_answered_after_it(self):
+        """Last heard from while the page waited, and answered later: up to then the wait was still open, and it is the
+        reviewer's, as it is in the time up to the record."""
+        t = lambda c: dt.datetime.fromisoformat('2026-12-18T' + c + ':00+00:00')
+        x = {'id': 'w1', 'title': 'A fix', 'status': 'working', 'expect': 45, 'worked': [], 'resumed': t('10:00').isoformat()}
+        got = H.work_links(x, None, None, None, [(t('11:00'), t('13:00'))], t('16:00'), t('12:55'))
+        self.assertEqual((got['active'], got['activeHeard']), (240, 60))
+        got = H.work_links(x, None, None, None, [(t('11:00'), t('12:00'))], t('16:00'), t('12:55'))
+        self.assertEqual((got['active'], got['activeHeard']), (300, 115), 'one answered before it is left out whole')
+
     def test_when_it_was_being_checked_is_kept_as_when_it_was_worked_on_is(self):
         """Being checked is the status review or the phase checking: each stretch from the change that began it to the one that
         ended it. An older record that was already being checked doesn't say since when, so it says nothing."""

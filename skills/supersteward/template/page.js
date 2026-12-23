@@ -551,7 +551,9 @@
   // A time's words: shown short and heard in full; inside a time you can tap, shown as they are (the button is named).
   const agoHtml = (text, plain) => plain || agoWords(text) === text ? esc(text) : spoken(text, agoWords(text));
   const nameTm = (x, now) => { if (agoWords(now) !== now) x.setAttribute('aria-label', ($('.vh', x)?.textContent || '') + agoWords(now)); else x.removeAttribute('aria-label'); };
-  const AGO = { s: whenShort, l: whenLong };
+  // How long since a quiet task was heard from: hours and days ago, past a week the date.
+  const heardWhen = t => since(t) || dateAt(t);
+  const AGO = { s: whenShort, l: whenLong, h: heardWhen };
   const stamp = (ms, lead, rel, place, hid) => {
     const ago = typeof rel === 'function' ? Object.keys(AGO).find(k => AGO[k] === rel) : '';
     if (typeof rel === 'function') rel = rel(ms);
@@ -4867,11 +4869,20 @@
   const asksOf = x => DATA.cards.filter(c => c.work === x.id && c.mode !== 'none');
   const allAnswered = x => { const asks = asksOf(x); return asks.length > 0 && asks.every(c => ['sent', 'settled'].includes(cardState(c))); };
   const sinceLine = (icon, tone, word, t, rest) => '<p class="w-now" data-tone="' + tone + '">' + ic(icon) + '<span>' + esc(word) + (t !== null ? ' for <span data-since="' + t + '">' + spoken(fmtMin((Date.now() - t) / 60e3), minWords((Date.now() - t) / 60e3)) + '</span>' : '') + rest + '</span></p>';
+  // Claude syncs at moments that matter, not at every step (references/progress.md), so some silence is ordinary: after
+  // two hours a running clock would only be a guess.
+  const QUIET_AFTER = 2 * 3600e3;
+  // When a task under way, or any helper of it, was last heard from; null where no record says.
+  const heardAt = x => { const at = [x, ...workItems().filter(k => k.parent === x.id)].map(y => when(y.updated)).filter(t => t !== null); return at.length ? Math.max(...at) : null; };
+  // The one place that decides a task has gone quiet: since when, or null. Never for work that waits, is stuck or is over.
+  const quietSince = x => { if (x.status !== 'working' && x.status !== 'review') return null; const t = heardAt(x); return t !== null && Date.now() - t >= QUIET_AFTER ? t : null; };
   const nowLine = x => {
     if (x.status === 'waiting') { const t = when(x.waitingSince); return t !== null && Date.now() >= t && !allAnswered(x) ? sinceLine('clock', 'warn', 'Waiting on you', t, '') : ''; }
     if (!['working', 'review'].includes(x.status) || !Object.hasOwn(PHASE, x.phase)) return '';
     const t = when(x.since);
     const step = typeof x.step === 'string' && x.step.trim() ? ' · ' + mdLine(x.step.trim()) : '';
+    const quiet = quietSince(x);
+    if (quiet !== null) return '<p class="w-now" data-tone="neutral">' + ic('clock') + '<span>' + PHASE[x.phase] + ', last heard from ' + stamp(quiet, '', heardWhen) + step + '</span></p>';
     return sinceLine('gauge', 'info', PHASE[x.phase], t !== null && Date.now() >= t ? t : null, step);
   };
   // What it just did: the steps that ended, in a fold under the line on what it does now, the latest first. Real records
@@ -4957,8 +4968,12 @@
     const heard = (m, w) => spoken(fmtMin(m), minWords(m)) + w, bar = at => '<span class="pl" aria-hidden="true" data-e="' + e + '" ' + at + '><i class="pl-e"></i><i class="pl-a"></i><i class="pl-o"></i></span>';
     const box = (words, at) => '<span class="w-pl"><span class="wl">' + (icon ? ic('timer') : '') + '<span class="wt">' + words + '</span></span>' + bar(at) + '</span>';
     if (x.status === 'done') { const t = tookOf(x); return t ? box(spoken('Took ' + fmtMin(t[1]) + ', expected ' + fmtMin(e), 'Took ' + minWords(t[1]) + ', expected ' + minWords(e)), 'data-m="' + t[1] + '"') : ''; }
-    const m = fig(x.minutes), on = fig(x.active), now = m || on || 0, going = !m && on !== null && (x.status === 'working' || x.status === 'review');
-    return going || now >= 1 ? box(heard(now, '') + ' so far' + (going ? ' at the last update' : '') + ', expected ' + heard(e, ''), 'data-m="' + now + '"') : '';
+    // A quiet task's time stops where it was last heard from (quietSince), as its clock does.
+    const m = fig(x.minutes), quiet = quietSince(x), on = fig(quiet !== null && fig(x.activeHeard) !== null ? x.activeHeard : x.active), now = m || on || 0;
+    // Only a time known to end there is said to: an older record, made while the task was already silent, has only its own.
+    const then = quiet !== null && (fig(x.activeHeard) !== null || (when(progressRec.updated) ?? Infinity) - quiet < 60e3), upTo = then ? ' when last heard from' : ' at the last update';
+    const going = !m && on !== null && (x.status === 'working' || x.status === 'review');
+    return (quiet !== null ? now >= 1 : going || now >= 1) ? box(heard(now, '') + ' so far' + (going ? upTo : '') + ', expected ' + heard(e, ''), 'data-m="' + now + '"') : '';
   };
   // Every plan's bar in one list is drawn to one scale, the longest time in it.
   const fitPlans = () => {
@@ -6142,6 +6157,7 @@
     const now = Date.now(), at = [], u = when(progressRec.updated), r = progressRec.weekly ? when(progressRec.weekly.resetsAt) : null, m = new Date(now);
     if (u) at.push(u + DAY + 1);
     if (r) at.push(r + 1);
+    for (const x of workItems()) { const t = x.status === 'working' || x.status === 'review' ? heardAt(x) : null; if (t !== null) at.push(t + QUIET_AFTER); }      // a clock stops
     const P = paceOf(); if (P) at.push(when(progressRec.weekly.at) + DAY + 1, P.out + 1);      // the pace has run out, or its reading is too old to go by
     const R = (progressRec.rounds || []).filter(q => q && typeof q === 'object').pop(), w = R && R.current && R.cache && typeof R.cache === 'object' ? when(R.cache.warmUntil) : null;
     if (w) at.push(w + 1);              // the prompt cache's Warm until turns to Cold since

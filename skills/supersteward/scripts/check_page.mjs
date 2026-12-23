@@ -3660,7 +3660,7 @@ async function check() {
     expect(!(await sideways(p)), at('it fits at phone width')); await p.setViewportSize({ width: 320, height: 700 }); await p.waitForTimeout(200); expect(!(await sideways(p)), at('and at 320 px')); await p.setViewportSize({ width: 390, height: 844 });
     // Nothing says a task left in progress was still worked on after the last update: its time stands there, whatever the clock does.
     await p.evaluate(() => { document.querySelector('.did .w-pl').dataset.same = '1'; window.__jump(12 * 36e5); document.dispatchEvent(new Event('visibilitychange')); }); await p.waitForTimeout(300); g = await see();
-    expect(g.live.t === '25m so far at the last update, expected 45m' && !g.live.bar.over && Math.abs(g.live.bar.real - 36) <= 1, at('left overnight, a task in progress never grows past its plan by itself (' + JSON.stringify(g.live) + ')'));
+    expect(g.live.t === '25m so far when last heard from, expected 45m' && !g.live.bar.over && Math.abs(g.live.bar.real - 36) <= 1, at('left overnight, a task in progress never grows past its plan by itself, and says it has gone quiet (' + JSON.stringify(g.live) + ')'));
     // Behind Details, of a finished task opened in its round and of one under way.
     await p.locator('#view-work .did .w[data-id="over"] > .w-fold').click(); await p.waitForTimeout(400);
     const facts = await p.evaluate(() => Object.fromEntries(['over', 'live'].map(id => { const w = document.querySelector('#view-work .w[data-id="' + id + '"]'); w.querySelectorAll('details.more').forEach(d => { d.open = true; }); const li = [...w.querySelectorAll('.facts > li')].find(l => l.querySelector('.pl')); return [id, li ? li.querySelector('.k').textContent.trim() + ': ' + li.querySelector('.wt').textContent.replace(/\s+/g, ' ') : '']; })));
@@ -5787,6 +5787,66 @@ async function check() {
     const d4 = doc('answers', tc.key), b4 = await barText(p);
     expect(/^One change hasn’t saved\./.test(b3) && /^Not saved/.test(st3) && open3 && !!d4 && d4.note === 'Third words' && await state() === 'Saved' && !/hasn’t saved/.test(b4),
       at('B11: a read that fails before saving leaves the change unsaved, in the bar and on its open card, until it saves (' + JSON.stringify([b3, st3, b4]) + ')'));
+  });
+  // A task not heard from for two hours stops its running clock and says since when, plainly and in grey, everywhere a
+  // running time stood for it; a helper heard from keeps it going, and a new record starts the count again.
+  await flow('w-quiet', 'all', FRESH_SEED, async (p, at, serve) => {
+    const c = cards.find(x => pickable(x) && !x.approval);
+    if (!c) return skipped.add('a card to look at a quiet task');
+    const now = Date.now(), ago = m => new Date(now - m * 60e3).toISOString();
+    const piece = (id, status, heard, more) => ({ id, title: 'Piece ' + id, status, updated: ago(heard), ...more });
+    const running = heard => ({ phase: 'checking', since: ago(240), step: 'the dark pass' });
+    const work = [piece('a', 'working', 180, { ...running(), expect: 120, active: 185, activeHeard: 65, steps: [{ phase: 'building', step: 'A phone build', at: ago(230), for: 12 }] }),
+      piece('b', 'working', 118, { phase: 'editing', since: ago(130) }),
+      piece('c', 'working', 300, running()), piece('c1', 'done', 10, { parent: 'c', checks: { run: 1, passed: 1 }, ended: ago(10) }),
+      piece('d', 'review', 300, running()), piece('d1', 'working', 185, { parent: 'd' }),
+      piece('e', 'waiting', 1560, { waitingSince: ago(1560) }), piece('f', 'stuck', 300, { phase: 'editing', since: ago(300) }),
+      piece('n', 'review', 180), piece('o', 'working', 190, { ...running(), expect: 120, active: 400 })];
+    const rec = (w, n = 0) => ({ ...PROGRESS, round: DATA.round.id, updated: new Date(now + n).toISOString(), seq: (PROGRESS.seq || 0) + n, rounds: [], work: w, totals: { work: w.length, rounds: 0 }, weekly: null, budgets: {} });
+    serve({ ...DATA, cards: DATA.cards.map(x => ({ ...x, work: x.key === c.key ? 'a' : '' })), progress: rec(work) });
+    await p.clock.install({ time: now });
+    await p.goto(base + '/?quiet=1#work'); await p.waitForTimeout(1200);
+    const look = () => p.evaluate(() => { const probe = v => { const i = document.createElement('i'); i.style.color = 'var(' + v + ')'; document.body.append(i); const k = getComputedStyle(i).color; i.remove(); return k; };
+      const txt = n => { if (!n) return ''; const d = n.cloneNode(true); d.querySelectorAll('.vh').forEach(v => v.remove()); return d.textContent.replace(/\s+/g, ' ').trim(); };
+      return { grey: probe('--ink-3'), warn: probe('--warn-mark'), rows: Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id]')].map(r => {
+        const own = s => r.querySelector(':is(:scope, :scope > .w-in)' + s), line = own(' > .w-now'), more = own(' > details.more');
+        return [r.dataset.id, { now: txt(line), heard: line?.querySelector('.vh')?.textContent || '', tone: line?.dataset.tone || '', icon: line ? getComputedStyle(line.querySelector('.i')).color : '',
+          clock: !!line?.querySelector('[data-since]'), plan: txt(more?.querySelector('.w-pl .wt')), steps: txt(own(' > details.steps')), amber: !!line && line.matches('[data-tone="warn"], [data-tone="bad"]') }]; })) }; });
+    const g = await look(), R = g.rows;
+    expect(R.a && R.a.now === 'Running checks, last heard from 3h ago · the dark pass' && !R.a.clock && R.a.heard === '3 hours ago',
+      at('a task not heard from for 3h says so in place of its running clock, heard in words (' + JSON.stringify(R.a) + ')'));
+    expect(R.a && R.a.tone === 'neutral' && !R.a.amber && R.a.icon === g.grey && g.grey !== g.warn, at('in grey, never amber (' + JSON.stringify([R.a && R.a.tone, R.a && R.a.icon, g.grey]) + ')'));
+    expect(R.a && R.a.plan === '1h 5m so far when last heard from, expected 2h', at('its time beside the plan stops where it was last heard from (' + JSON.stringify(R.a && R.a.plan) + ')'));
+    expect(R.o && /^Running checks, last heard from 3h ago/.test(R.o.now) && R.o.plan === '6h 40m so far at the last update, expected 2h',
+      at('a record that doesn’t say how much of it came before the silence never calls the whole of it that (' + JSON.stringify(R.o) + ')'));
+    expect(R.a && R.a.steps && !/\bfor \d|so far/.test(R.a.steps), at('its last steps show no running time (' + JSON.stringify(R.a && R.a.steps) + ')'));
+    expect(R.b && R.b.now === 'Editing for 2h 10m' && R.b.clock, at('under two hours the clock runs (' + JSON.stringify(R.b) + ')'));
+    expect(R.c && /^Running checks for 4h/.test(R.c.now) && R.d && R.d.now === 'Running checks, last heard from 3h ago · the dark pass',
+      at('a helper heard from keeps its task counting; with every one quiet, the latest of them is named (' + JSON.stringify([R.c, R.d]) + ')'));
+    expect(R.e && /^Waiting on you for 1d/.test(R.e.now) && R.f && R.f.now === '' && R.n && R.n.now === '', at('never on work waiting on the reviewer or stuck, and none where no clock stood (' + JSON.stringify([R.e, R.f, R.n]) + ')'));
+    await layout(p, at, 'work', true);
+    expect(!(await sideways(p)), at('it fits at phone width'));
+    await p.screenshot({ path: join(out, 'w-quiet.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'w-quiet-dark.png'), fullPage: true }); await p.emulateMedia({ colorScheme: 'light' });
+    // The two hours pass with the page open and no new record: the clock stops by itself.
+    await p.clock.fastForward('03:00'); await p.waitForTimeout(600);
+    const l = (await look()).rows.b;
+    expect(l && l.now === 'Editing, last heard from 2h ago' && !l.clock, at('it goes quiet as the two hours pass, with no new record (' + JSON.stringify(l) + ')'));
+    // The same words in the card's look at its task.
+    await p.goto(base + '/?quiet=2#review'); await p.waitForTimeout(1200);
+    await openCard(p, c); await p.tap(`${sel(c)} [data-act="peek"]`); await p.waitForTimeout(400);
+    const pk = () => p.locator(`${sel(c)} .peek .w-now`).evaluate(n => { const d = n.cloneNode(true); d.querySelectorAll('.vh').forEach(v => v.remove()); return d.textContent.replace(/\s+/g, ' ').trim(); });
+    const first = await pk();
+    expect(first === 'Running checks, last heard from 3h ago · the dark pass', at('the card’s look at its task agrees (' + JSON.stringify(first) + ')'));
+    await p.screenshot({ path: join(out, 'w-quiet-peek.png') });
+    // A new record for it: it counts again.
+    const later = await p.evaluate(() => Date.now());
+    await p.evaluate(r => window.__write('progress', 'now', r), rec(work.map(x => (x.id === 'a' ? { ...x, updated: new Date(later).toISOString(), active: 190, activeHeard: undefined } : x)), later - now + 1000)); await p.waitForTimeout(900);
+    const again = await pk();
+    await p.click('a[href="#work"]:has(#n-work)'); await p.waitForTimeout(600);
+    const a2 = (await look()).rows.a;
+    expect(/^Running checks for 4h/.test(again) && a2 && /^Running checks for 4h/.test(a2.now) && a2.clock && a2.plan === '3h 10m so far at the last update, expected 2h',
+      at('a new record starts it counting again, on Work and in the card (' + JSON.stringify([again, a2]) + ')'));
   });
   // B2: the record of a send is saved before anything posts; a part that posts while its record can't be saved is
   // recorded on the next visit from this device's receipt.

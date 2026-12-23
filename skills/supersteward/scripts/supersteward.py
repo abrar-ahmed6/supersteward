@@ -1799,7 +1799,7 @@ def worked_minutes(spans, waits, now):
     return round(max(total.total_seconds(), 0) / 60, 1)
 
 
-def work_links(x, root, repo, cache=None, waits=(), now=None):
+def work_links(x, root, repo, cache=None, waits=(), now=None, heard=None):
     """A piece of work as the page shows it: its changed files and its own code links. A file links to the host only
     where the host has it: at the commit the remote holds for the branch (or the base, once merged), so a file added
     in commits not pushed yet shows without a link, as only on this computer."""
@@ -1811,6 +1811,13 @@ def work_links(x, root, repo, cache=None, waits=(), now=None):
     if kept is not None or (plan and on):
         spans = [(a, z) for a, z in kept or () if a and z and z > a]
         x['active'] = worked_minutes(spans + ([(on, None)] if plan and on else []), waits if plan else (), now or dt.datetime.now().astimezone())
+        # Beside it, the same up to when the task was last heard from (heard): where the page finds it quiet, the silence
+        # isn't known to be work.
+        if plan and on and heard:
+            # An answer that came after it hadn't come yet: up to then that wait was still open.
+            then = worked_minutes(spans + [(on, None)], [(p, q if q and q <= heard else None) for p, q in waits], heard)
+            if then < x['active'] - 0.5:
+                x['activeHeard'] = then
     if x.get('model'):
         x['model'] = friendly_model(x['model'])
     at_commit = checks_commit(x.get('checks'), x.get('git'))
@@ -2060,8 +2067,15 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
                        'tasks': round_tasks(r, logged, {x['id'] for x in keep_work(logged)}), 'time': round_time(r, logged, current, at)})
     cache = {}
     shows = shows or {}
+    # When each task, or a helper of it, was last heard from: the latest of their updates.
+    heard = {}
+    for x in logged:
+        t = parse_time(x.get('updated'))
+        for key in (x['id'], x.get('parent')) if t else ():
+            if isinstance(key, str) and (key not in heard or t > heard[key]):
+                heard[key] = t
     # A figure that can't be true goes as none (load_work and load_costs say which).
-    items = [{**{k: v for k, v in work_links(x, root, repo, cache, waits, at).items() if k not in WORK_FIGURES or WORK_FIGURES[k](v) is not None},
+    items = [{**{k: v for k, v in work_links(x, root, repo, cache, waits, at, heard.get(x['id'])).items() if k not in WORK_FIGURES or WORK_FIGURES[k](v) is not None},
               **({'show': shows[x['id']]} if x['id'] in shows else {})} for x in keep_work(logged)]
     weekly = costs.get('weekly') if isinstance(costs.get('weekly'), dict) else None
     weekly = {**weekly, 'percent': share(weekly.get('percent'))} if weekly else None
