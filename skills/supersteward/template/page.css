@@ -197,7 +197,10 @@ body[data-view=review] .wrap{padding-bottom:calc(var(--bar-h,0px) + 24px)}
 .tm::after{content:"";position:absolute;inset:-8px -4px}
 .tm:hover{text-decoration-color:currentColor}
 @media (pointer:coarse){.tm::after{inset:-13px -4px}}
-/* Live updates stopped: the words, and Reconnect beside them (a text button with a 44 px reach on touch). */
+/* Live updates stopped: the words, and Reconnect after them as they run, on the next line where there is no room (a text
+   button with a 44 px reach on touch). */
+.upd:has(> .relive){display:inline-block}
+.head .meta:has(.relive){column-gap:8px}      /* beside the round's name on a phone too, so the header keeps its height */
 .relive{position:relative;padding:0;border:0;background:none;color:var(--accent-ink);font-weight:500}
 .relive::after{content:"";position:absolute;inset:-8px -6px}
 .relive:hover{text-decoration:underline;text-underline-offset:2px}

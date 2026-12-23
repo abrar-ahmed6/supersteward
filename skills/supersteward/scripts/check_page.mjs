@@ -170,7 +170,7 @@ function runtime(seed, which, serve, opts) {
   // (a tab that is going away).
   let held = []; window.__releaseWrites = () => { window.__holdWrites = false; const h = held; held = []; h.forEach(r => r()); };
   const never = () => new Promise(() => {});
-  const listeners = new Set(); let n = 0;
+  const listeners = new Set(); let n = 0; window.__watches = [];
   const coll = c => (opts.db ? remote(c) : lasting ? shared(c) : (stores[c] ||= new Map()));
   // __cachedReads: the db answers from this device's cache (metadata.fromCache), as it does offline.
   const meta = () => ({ fromCache: !!window.__cachedReads, hasPendingWrites: false });
@@ -203,8 +203,13 @@ function runtime(seed, which, serve, opts) {
       return run(c, q);
     },
     onSnapshot: (next, err) => {
-      if (c === 'progress' && window.__watchFails) { setTimeout(() => err && err({ code: 'unavailable', message: 'still no connection' }), 200); return () => {}; }
-      const l = { c, q, next, err }; listeners.add(l); setTimeout(() => next(run(c, q)), 20); return () => listeners.delete(l);
+      // Each try at the live progress line, in order (__watches): when it began, whether it still stands, and how to make it
+      // speak late. __watchFails: tries are refused (a string: with that code). __watchHangs: they never answer.
+      const w = c === 'progress' ? { at: Date.now(), on: true, next: d => next({ docs: [snap('now', d)], metadata: meta() }), err } : {};
+      if (c === 'progress') window.__watches.push(w);
+      if (c === 'progress' && window.__watchFails) { const code = typeof window.__watchFails === 'string' ? window.__watchFails : 'unavailable'; setTimeout(() => { w.on = false; if (err) err({ code, message: 'still no connection' }); }, 200); return () => { w.on = false; }; }
+      if (c === 'progress' && window.__watchHangs) return () => { w.on = false; };
+      const l = { c, q, next, err, w }; listeners.add(l); setTimeout(() => next(run(c, q)), 20); return () => { w.on = false; listeners.delete(l); };
     },
   });
   const ref = (c, id) => ({
@@ -327,7 +332,7 @@ function runtime(seed, which, serve, opts) {
   window.__write = (c, id, data) => { coll(c).set(id, clone(data)); notify(c); };     // another tab or device writing to the db
   window.__wipe = (c, id) => { coll(c).delete(id); notify(c); };                         // a doc gone from the db
   // The live progress record's connection drops: every listener on it hears an error, once.
-  window.__breakWatch = () => listeners.forEach(l => { if (l.c === 'progress') { listeners.delete(l); l.err && l.err({ code: 'unavailable', message: 'the connection dropped' }); } });
+  window.__breakWatch = (code = 'unavailable') => listeners.forEach(l => { if (l.c === 'progress') { listeners.delete(l); if (l.w) l.w.on = false; l.err && l.err({ code, message: 'the connection dropped' }); } });
   window.__doc = (c, id) => { const v = coll(c).get(id); return v !== undefined ? clone(v) : null; };
   window.__docs = c => [...coll(c).entries()].map(([id, v]) => [id, clone(v)]);
   if (opts.db) { let ver = sx('ver', {}); setInterval(() => { let v; try { v = sx('ver', {}); } catch (e) { return; } if (v !== ver) { ver = v; listeners.forEach(l => { if (heard(l)) setTimeout(() => l.next(run(l.c, l.q)), 5); }); } }, 120); }
@@ -3350,11 +3355,11 @@ async function check() {
         && JSON.stringify(e2.supersedes) === JSON.stringify([sub1]) && e2.rev === draft2.rev && e2.hash === draft2.hash,
         at('S9: the withdrawal goes as its own line, naming the send it takes back and what it said, and is recorded as one, replacing that send, at the revision saved'));
     } else skipped.add('two pickable cards for a withdrawal');
-    await p.evaluate(() => window.__breakWatch()); await p.waitForTimeout(300);
+    // A short drop passes unseen (flow w-relive); one that lasts is said.
+    await p.evaluate(() => { window.__watchFails = true; window.__breakWatch(); }); await p.waitForTimeout(4600);
     expect(/Live updates stopped/.test((await p.locator('.upd:not([hidden])').allTextContents()).join(' ')) && await p.locator('[data-act="relive"]').first().isVisible().catch(() => false), at('A7: when live updates stop, the page says so and offers to start them again'));
     // A7: a try that fails keeps the failure on screen and says so; Reconnect keeps its place while it tries.
     const said = () => p.evaluate(() => document.getElementById('say')?.textContent || '');
-    await p.evaluate(() => { window.__watchFails = true; });
     const rl = p.locator('.upd:not([hidden]) [data-act="relive"]').first();
     await rl.focus(); await p.keyboard.press('Enter'); await p.waitForTimeout(60);
     const trying = [(await rl.textContent().catch(() => '')) || '', await rl.getAttribute('aria-disabled').catch(() => null), await rl.evaluate(b => b === document.activeElement).catch(() => false)];
@@ -5931,7 +5936,7 @@ async function check() {
     // escapes it uncaught, the saved answers still load, and a live line that throws says live updates stopped and
     // offers Reconnect.
     for (const k of ['watchProgress', 'leases', 'seenMarks', 'line.connect', 'can']) {
-      const T = await open('hostthrow=' + k); await T.waitForTimeout(2500);
+      const T = await open('hostthrow=' + k); await T.waitForTimeout(k === 'watchProgress' ? 5500 : 2500);      // a live line says it stopped once that lasts
       const got = await T.evaluate(() => ({ calls: { ...(window.__hostCalls || {}) }, escaped: window.__escaped.slice(0, 3), bar: (document.querySelector('#sendbar') || {}).textContent || '',
         upd: [...document.querySelectorAll('.upd:not([hidden])')].map(x => x.textContent).join(' | '), relive: !!document.querySelector('.upd:not([hidden]) [data-act="relive"]') }));
       const live = k !== 'watchProgress' || (/Live updates stopped/.test(got.upd) && got.relive);
@@ -6191,6 +6196,90 @@ async function check() {
     await draw(o1, 1); const g1 = await big(); await P.locator('#baracts button', { hasText: 'Keep them' }).click(); await draw(o2, 1); const g2 = await big(); await P.screenshot({ path: join(out, 'w-draw-leave-long.png') });
     expect(g1.msg === 'Reload loses 1 mark you drew on 1 picture.' && g2.msg === 'Reload loses 2 marks you drew on 2 pictures.' && Math.max(g1.part, g2.part) <= 45, at('long names are counted, not listed, and the bar leaves the page in view at 320 by 568 (' + JSON.stringify([g1, g2]) + ')'));
     serve(null);
+  });
+  // ----- live updates that dropped come back by themselves: tried again with growing waits, never while hidden or offline,
+  // never two at once; said once when it lasts and once when it is over. The page's clock is the check's. -----
+  await flow('w-relive', 'all', FRESH_SEED, async (p, at, serve) => {
+    const T0 = Date.now(), piece = (id, more) => ({ id, title: 'Piece ' + id, status: 'working', updated: new Date(T0 - 3e5).toISOString(), note: 'Where ' + id + ' stands. ' + 'It goes on from there. '.repeat(5), ...more });
+    const base0 = PROGRESS.seq || 0, work = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map(i => piece(i));
+    const rec = (n, more = []) => ({ ...PROGRESS, round: DATA.round.id, rounds: [], work: [...more.map(i => piece(i)), ...work], totals: { work: work.length + more.length, rounds: 0 }, weekly: null, budgets: {}, updated: new Date(T0 + n).toISOString(), seq: base0 + n });
+    serve({ ...DATA, progress: rec(0) });
+    await p.clock.install({ time: T0 });
+    const run = ms => p.clock.runFor(ms);
+    const start = async (hash = '#work') => {
+      await p.goto(base + '/?relive=' + Math.random() + hash); await run(1500);
+      await p.evaluate(r => window.__write('progress', 'now', r), rec(1000)); await run(300);
+      await p.evaluate(() => { window.__said = []; const s = document.getElementById('say'); new MutationObserver(() => { const t = s.textContent.trim(); if (t) window.__said.push(t); }).observe(s, { childList: true, characterData: true, subtree: true });
+        window.__lines = []; const u = document.querySelector('.upd'); new MutationObserver(() => window.__lines.push(u.textContent.trim())).observe(u, { childList: true, characterData: true, subtree: true }); });
+    };
+    const look = () => p.evaluate(() => ({ line: [...document.querySelectorAll('.upd:not([hidden])')].map(x => x.textContent.replace(/\s+/g, ' ').trim()).join(' | '), button: !!document.querySelector('.upd [data-act="relive"]'), said: window.__said.filter(t => /ive updates/.test(t)), lines: window.__lines,
+      tries: window.__watches.length, on: window.__watches.filter(w => w.on).length, starts: window.__watches.map(w => w.at), head: document.querySelector('.head').offsetHeight, rows: [...document.querySelectorAll('#view-work .w[data-id]')].map(r => r.dataset.id).join(''), touched: window.__log.writes.filter(w => w.c !== 'seen').length + window.__log.sent.length + window.__log.replies.length + window.__log.deletes.length }));
+    const drop = (fails, code) => p.evaluate(([f, c]) => { window.__watchFails = f; window.__breakWatch(c || undefined); }, [fails, code]);
+    const fails = f => p.evaluate(f => { window.__watchFails = f; }, f);
+    const write = r => p.evaluate(r => window.__write('progress', 'now', r), r);
+    const show = v => p.evaluate(v => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (v ? 'visible' : 'hidden') }); document.dispatchEvent(new Event('visibilitychange')); }, v);
+    const STOPPED = 'Live updates stopped. Trying again…';
+    // A short drop: tried again after about two seconds, and nobody notices.
+    await start(); const a0 = await look(); await drop(false); await run(1400); const a1 = await look(); await run(1700); const a2 = await look();
+    expect(a1.tries === a0.tries && a2.tries === a0.tries + 1 && a2.on === 1, at('a live line that drops is tried again by itself after about two seconds (' + JSON.stringify([a0.tries, a1.tries, a2.tries, a2.on]) + ')'));
+    await run(6000); const a3 = await look();
+    expect(/^Live, updated/.test(a3.line) && !a3.said.length && !a3.lines.some(l => /stopped/.test(l)), at('a short drop passes unseen and unheard (' + JSON.stringify([a3.line, a3.said, a3.lines]) + ')'));
+    await write(rec(2000, ['new'])); await run(2000);
+    expect((await look()).rows.includes('new'), at('and what comes after it arrives live'));
+    // One that lasts: said once, calmly, with Reconnect; the waits grow to a minute and stay there.
+    await start(); const b0 = await look(); await drop(true); await run(3000); const b1 = await look(); await run(2500); const b2 = await look();
+    expect(!/stopped/.test(b1.line) && b2.line.startsWith(STOPPED) && b2.button, at('for the first few seconds nothing is said; then it says so, that it is trying, and keeps Reconnect (' + JSON.stringify([b1.line, b2.line]) + ')'));
+    await p.screenshot({ path: join(out, 'w-relive.png') });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.screenshot({ path: join(out, 'w-relive-dark.png') }); await p.emulateMedia({ colorScheme: 'light' });
+    expect(!(await sideways(p)) && b2.head === b0.head, at('the line fits at phone width, and the header keeps its height (' + JSON.stringify([b0.head, b2.head]) + ')'));
+    await run(260e3); const b3 = await look(), at0 = b3.starts.slice(b0.tries), gaps = at0.slice(1).map((t, i) => (t - at0[i]) / 1000), want = [5, 15, 30, 60, 60];
+    expect(gaps.length >= 5 && want.every((w, i) => gaps[i] > w * .75 && gaps[i] < w * 1.25 + .5), at('the waits grow: 2, 5, 15, 30, then every 60 seconds (' + JSON.stringify(gaps) + ')'));
+    expect(b3.said.length === 1 && /^Live updates stopped/.test(b3.said[0]) && b3.line.startsWith(STOPPED), at('a screen reader hears it stopped once, not each try (' + JSON.stringify(b3.said) + ')'));
+    // Back: the line goes, Work catches up, it is heard once, and the waits begin again from the first.
+    await write(rec(3000, ['late'])); await fails(false); await run(76e3); const b4 = await look();
+    expect(/^Live, updated/.test(b4.line) && !b4.button && b4.rows.includes('late') && b4.said.length === 2 && b4.said[1] === 'Live updates are back.' && b4.on === 1, at('when it works the line goes, Work is brought up to date and it is heard once (' + JSON.stringify([b4.line, b4.rows, b4.said, b4.on]) + ')'));
+    await drop(true); await run(1400); const b5 = await look(); await run(1300); const b6 = await look();
+    expect(b5.tries === b4.tries && b6.tries === b4.tries + 1, at('one that worked begins the waits again (' + JSON.stringify([b4.tries, b5.tries, b6.tries]) + ')'));
+    expect(b6.touched === a0.touched, at('nothing is ever saved, posted or removed by it (' + b6.touched + ')'));
+    // An old listener is stopped before the next begins, a late word from it is ignored, and an older record changes nothing.
+    await fails(false); await run(7000); const c0 = await look();
+    await p.evaluate(([late, old]) => { const w = window.__watches; w[w.length - 3].next(late); if (w[0].err) w[0].err({ code: 'unavailable' }); w[w.length - 1].next(old); }, [rec(9e6, ['ghost']), rec(500, ['past'])]); await run(6000);
+    const c1 = await look();
+    expect(c0.on === 1 && !/ghost|past/.test(c1.rows) && c1.rows.includes('late') && /^Live, updated/.test(c1.line) && c1.tries === c0.tries, at('a late word from an old listener is ignored, and an older record never replaces the newer (' + JSON.stringify([c0.on, c1.rows, c1.line]) + ')'));
+    // Hidden: nothing is tried or said; back on the tab it is tried at once.
+    await start(); await show(false); await drop(true); const d0 = await look(); await run(300e3); const d1 = await look();
+    expect(d1.tries === d0.tries && !d1.said.length, at('never while the tab is hidden (' + (d1.tries - d0.tries) + ' tries in 5 minutes, ' + JSON.stringify(d1.said) + ')'));
+    await fails(false); await show(true); await run(300); const d2 = await look();
+    expect(d2.tries === d0.tries + 1 && d2.on === 1 && !/stopped/.test(d2.line) && !d2.said.length, at('back on the tab it is tried at once, unseen when that works (' + JSON.stringify([d2.tries - d0.tries, d2.line, d2.said]) + ')'));
+    // Offline: the same, and it doesn't claim to be trying; when the internet is back it is tried at once, once, though
+    // the tab comes back at that same moment.
+    await p.context().setOffline(true); await p.waitForTimeout(200); await drop(true); const e0 = await look(); await run(300e3); const e1 = await look();
+    expect(e1.tries === e0.tries && /^Live updates stopped\./.test(e1.line) && !/Trying/.test(e1.line) && e1.said.length === 1, at('never without a network, and it says only that they stopped (' + JSON.stringify([e1.tries - e0.tries, e1.line, e1.said]) + ')'));
+    await p.evaluate(() => { window.__watchFails = false; window.__watchHangs = true; }); await p.context().setOffline(false); await p.waitForTimeout(200); await show(true); await show(true); await run(3000); const e2 = await look();
+    expect(e2.tries === e0.tries + 1 && e2.on === 1 && e2.line.startsWith(STOPPED), at('when the internet is back it is tried at once, and never twice at the same time (' + JSON.stringify([e2.tries - e0.tries, e2.on, e2.line]) + ')'));
+    // A try that never answers: Reconnect starts afresh, and is there again when that one doesn't answer either.
+    const press = () => p.evaluate(() => { const b = document.querySelector('.upd [data-act="relive"]'); b.focus(); b.click(); return [b.textContent, b.getAttribute('aria-disabled')]; });
+    const f0 = await press(); await run(1000); const f1 = await look(); await run(12e3); const f2 = await look();
+    expect(f0[0] === 'Reconnecting…' && f0[1] === 'true' && f1.tries === e2.tries + 1 && f1.on === 1 && /Reconnect$/.test(f2.line) && f2.said.pop() === 'Live updates are still stopped.', at('Reconnect tries at once, with the old try stopped, and can be pressed again when nothing answers (' + JSON.stringify([f0, f1.tries - e2.tries, f1.on, f2.line]) + ')'));
+    // What only this device remembers is no sign that the line is back.
+    await p.evaluate(() => { window.__watchHangs = false; window.__cachedReads = true; }); await press(); await run(1000); const g0 = await look();
+    await p.evaluate(() => { window.__cachedReads = false; }); await write(rec(4000)); await run(1000); const g1 = await look(), foc = await p.evaluate(() => !!document.activeElement && document.activeElement.classList.contains('upd'));
+    expect(/stopped/.test(g0.line) && /^Live, updated/.test(g1.line) && foc, at('a copy kept on this device is not the line coming back; the line itself is, and the focus goes to it (' + JSON.stringify([g0.line, g1.line, foc]) + ')'));
+    // What trying can't mend is said at once, as before, and left to the reader.
+    for (const code of ['not_granted', 'revoked', 'capability_disabled']) {
+      await start(); await drop(true, code); const h0 = await look(); await run(400); const h1 = await look(); await show(false); await show(true); await run(300e3); const h2 = await look();
+      expect(/^Live updates stopped\. Reconnect$/.test(h1.line) && h2.tries === h0.tries && h2.line === h1.line && h2.said.join() === 'Live updates stopped. Reconnect to try again.', at(code + ' is not tried again by itself (' + JSON.stringify([h1.line, h2.tries - h0.tries, h2.said]) + ')'));
+      await fails(false); await press(); await run(500); expect(/^Live, updated/.test((await look()).line), at(code + ': Reconnect still tries, once'));
+    }
+    // Nothing read moves as the line comes and goes, at the narrowest width, where it takes a second row; nor on Review.
+    await p.setViewportSize({ width: 320, height: 640 });
+    for (const [hash, s] of [['#work', '#view-work .w[data-id="d"] .w-note'], ['#review', sel(cards[1] || cards[0]) + ' h2']]) {
+      await start(hash); await p.evaluate(s => scrollBy({ top: document.querySelector(s).getBoundingClientRect().top - 200, behavior: 'instant' }), s); await run(500);
+      const top = () => p.evaluate(s => Math.round(document.querySelector(s).getBoundingClientRect().top * 10) / 10, s), y0 = await top(), hh = () => p.evaluate(() => document.querySelector('.head').offsetHeight), t0 = await hh();
+      await drop(true); await run(5000); const y1 = await top(), t1 = await hh(), wide = await sideways(p), l1 = (await look()).line; await fails(false); await run(9000); const y2 = await top(), l2 = (await look()).line;
+      expect(l1.startsWith(STOPPED) && /^Live, updated/.test(l2) && t1 > t0 && Math.abs(y1 - y0) <= .6 && Math.abs(y2 - y0) <= .6 && !wide, at(hash + ': nothing read moves as the line comes and goes at 320 px (' + JSON.stringify([t0, t1, y0, y1, y2, wide]) + ')'));
+    }
+    await p.evaluate(() => scrollTo(0, 0)); await drop(true); await run(5000); await p.screenshot({ path: join(out, 'w-relive-320.png') });
   });
   // B1, B11: a send records the revision and hash of what was saved; a save that lands late never confirms a newer edit;
   // a read that fails before a save leaves the change unsaved.
@@ -9925,14 +10014,14 @@ async function check() {
     const same = await improve();
     expect(!same.del.length && !same.ins.length && /No changes/.test(same.seen) && same.now === theirs, at('a rewrite that changes nothing says so (' + JSON.stringify(same) + ')'));
   });
-  // E2: losing live updates is said at once; on Reconnect, focus goes to the line that shows (at 1024 px, beside the tabs).
+  // E2: losing live updates is said once it lasts; on Reconnect, focus goes to the line that shows (at 1024 px, beside the tabs).
   await dbFlow('r3-reconnect', FRESH_SEED, async ({ open, at }) => {
     const W = await open('', { width: 1024, height: 800 });
-    await W.evaluate(() => window.__breakWatch()); await W.waitForTimeout(400);
-    const said = ((await W.locator('#say').textContent()) || '').trim();
+    await W.evaluate(() => { window.__watchFails = true; window.__breakWatch(); }); await W.waitForTimeout(4600);
+    const said = ((await W.locator('#say').textContent()) || '').trim(); await W.evaluate(() => { window.__watchFails = false; });
     await W.locator('.upd [data-act="relive"]:visible').first().focus(); await W.keyboard.press('Enter'); await W.waitForTimeout(800);
     const f = await W.evaluate(() => { const a = document.activeElement; return !!a && a.classList.contains('upd') && a.getClientRects().length > 0; });
-    expect(/^Live updates stopped/.test(said) && f, at('E2: losing live updates is said at once, and on Reconnect focus goes to the line that shows (' + JSON.stringify({ said, visibleFocus: f }) + ')'));
+    expect(/^Live updates stopped/.test(said) && f, at('E2: losing live updates that stay lost is said, and on Reconnect focus goes to the line that shows (' + JSON.stringify({ said, visibleFocus: f }) + ')'));
   });
   // D1: a Decide later held back (the card holds two answers) never says it goes with the next send.
   {

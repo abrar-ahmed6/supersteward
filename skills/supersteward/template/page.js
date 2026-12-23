@@ -241,10 +241,10 @@
         return snap && snap.exists ? copy(snap.data()) : null;
       },
       // The live progress record (supersteward.py sync puts it in "progress", document "now"), each time it changes.
-      // fn(record), fn({}) when the line works but holds no record yet (a Reconnect that worked), or fn(null, error) once
-      // the live line drops.
+      // fn(record), fn({}) when the line works but holds no record yet (a try that worked), or fn(null, error) once
+      // the live line drops. Third, whether it is only this device's copy: that says nothing of the line.
       watchProgress: fn => {
-        try { return db.collection('progress').onSnapshot(snap => { const d = snap.docs.find(x => x.id === 'now'); fn(d ? copy(d.data()) : {}); }, e => fn(null, e || {})); } catch (e) { fn(null, e || {}); return null; }
+        try { return db.collection('progress').onSnapshot(snap => { const d = snap.docs.find(x => x.id === 'now'); fn(d ? copy(d.data()) : {}, null, !!(snap.metadata && snap.metadata.fromCache)); }, e => fn(null, e || {})); } catch (e) { fn(null, e || {}); return null; }
       },
     };
     // Send's line: the page's Comments, which reach the Claude session that published it.
@@ -2307,7 +2307,7 @@
     if (act === 'copy-handoff') return copyHandoff(b);
     if (act === 'copy-commit') return copyCommit(b);
     if (act === 'copy-raw') return copyRaw(b);
-    if (act === 'relive') return liveTrying ? undefined : startProgressLive();
+    if (act === 'relive') return liveAsked ? undefined : startProgressLive(true);
     if (act === 'exact') return toggleExact(b);
     if (act === 'goto') { ev.preventDefault(); return goTo(b.dataset.key); }
     if (act === 'unsure') return toggleUnsure(b);
@@ -6220,38 +6220,90 @@
   };
   // The live record (supersteward.py sync puts it in db "progress", document "now"); the copy built into the page until then.
   // When the record was last brought up to date: on the header's line, under the title, on every screen.
-  let liveBroken = false, liveTrying = false, liveStop = null;
-  // Reconnect keeps its place (and focus) while it tries: it says so, and only a record that arrives ends the failure.
+  // The live line drops (liveDown): it is tried again by itself, after about 2, 5, 15 and 30 seconds and then every 60,
+  // and at once when the internet or the reader comes back; never while the tab is hidden or there is no network, and
+  // never two tries at once. Nothing is said for the first seconds, so a short drop passes unseen; then the line says it
+  // (liveBroken) until the line is back. It only reads.
+  const LIVE_WAITS = [2, 5, 15, 30, 60], LIVE_HUSH = 4000, LIVE_STUCK = 10000;
+  // Trying again can't mend these: they are said at once and left to Reconnect.
+  const LIVE_OVER = [...DENIED, 'revoked', 'capability_disabled', 'capability_removed', 'invalid_argument', 'transform_error'];
+  let liveDown = false, liveBroken = false, liveOver = false, liveTryAt = 0, liveAsked = false, liveTries = 0, liveGen = 0, liveStop = null;      // liveTryAt: when the try under way began; liveAsked: by Reconnect
+  let liveTimer = 0, liveHush = 0, liveDraw = 0;
+  const online = () => navigator.onLine !== false, onTab = () => document.visibilityState === 'visible';
+  // Reconnect keeps its place (and focus) while it tries: it says so, and only a line that works ends the failure. The
+  // words may take a second row in the header: with the page scrolled, what is being read keeps its place.
   const renderLive = () => {
+    const turns = liveBroken !== !!$('.upd [data-act="relive"]'), view = views[document.body.dataset.view], y0 = turns && scrollY > 1 ? view.getBoundingClientRect().top : null;
+    drawLiveLine();
+    if (y0 !== null) scrollBy({ top: view.getBoundingClientRect().top - y0, behavior: 'instant' });
+  };
+  const drawLiveLine = () => {
     if (liveBroken) {
+      const words = 'Live updates stopped.' + (!liveOver && !liveAsked && online() ? ' Trying again…' : '');
       $$('.upd').forEach(el => {
-        if (!$('[data-act="relive"]', el)) el.innerHTML = '<span>Live updates stopped.</span> <button type="button" class="relive" data-act="relive">Reconnect</button>';
-        const bb = $('[data-act="relive"]', el); bb.textContent = liveTrying ? 'Reconnecting…' : 'Reconnect'; bb.setAttribute('aria-disabled', String(liveTrying));
+        if (!$('[data-act="relive"]', el)) el.innerHTML = '<span></span> <button type="button" class="relive" data-act="relive"></button>';
+        const w = el.firstChild, bb = $('[data-act="relive"]', el); if (w.textContent !== words) w.textContent = words;
+        bb.textContent = liveAsked ? 'Reconnecting…' : 'Reconnect'; bb.setAttribute('aria-disabled', String(liveAsked));
         el.hidden = false; el.removeAttribute('data-on'); el.removeAttribute('data-old');
       });
       return;
     }
+    const had = !!document.activeElement?.matches?.('.upd [data-act="relive"]');
     // Figures over a day old say so, in words and with the clock in amber: the newest record Claude wrote is that old.
     // Within the hour, how long ago; after it, the date and time, never "yesterday" (the owner, round 4).
     const upd = when(progressRec.updated), old = !!upd && Date.now() - upd > DAY;
     const lead = old ? (progressLive ? 'Live, not updated since ' : 'Not updated since ') : progressLive ? 'Live, updated ' : 'Updated ';
     $$('.upd').forEach(el => { paint(el, upd ? ic('clock') + stamp(upd, lead, whenShort, 'upd') : ''); el.hidden = !upd; el.toggleAttribute('data-on', progressLive); el.toggleAttribute('data-old', old); });
+    if (had) { const u = $$('.upd:not([hidden])').find(x => x.getClientRects().length); if (u) { u.tabIndex = -1; u.focus({ preventScroll: true }); } }
     schedule();
   };
   const rerender = live => { drawRecord(live === true); safely(syncFolds); safely(renderBar); DATA.cards.forEach(c => safely(() => syncVNote(c.key))); edgeAt = Infinity; schedule(); };
-  const startProgressLive = () => {
-    if (typeof liveStop === 'function') { try { liveStop(); } catch (e) {} }
-    const wasBroken = liveBroken, focused = !!document.activeElement && !!document.activeElement.matches && document.activeElement.matches('[data-act="relive"]');
-    if (liveBroken) { liveTrying = true; renderLive(); }
-    liveStop = store.watchProgress(v => {
+  // The line changes by itself only once a finger or a key has let go, as a record does on Work.
+  const showLive = () => { clearTimeout(liveDraw); if (handsOn()) liveDraw = setTimeout(showLive, 50); else safely(renderLive); };
+  const stopLive = () => { const f = liveStop; liveStop = null; if (typeof f === 'function') { try { f(); } catch (e) {} } };
+  const tryLive = () => {
+    if (!liveDown || liveOver || !onTab() || !online() || (liveTryAt && Date.now() - liveTryAt < LIVE_STUCK)) return;
+    startProgressLive(false);
+  };
+  const liveSoon = () => {
+    clearTimeout(liveTimer);
+    liveTimer = setTimeout(() => { if (!onTab() || !online()) return; liveTries++; tryLive(); }, 1000 * LIVE_WAITS[Math.min(liveTries, LIVE_WAITS.length - 1)] * (.85 + Math.random() * .3));
+  };
+  const hushLive = () => {
+    clearTimeout(liveHush);
+    if (liveDown && !liveBroken) liveHush = setTimeout(() => { if (liveDown && !liveBroken && onTab()) sayStopped(); }, LIVE_HUSH);
+  };
+  const sayStopped = () => { liveBroken = true; showLive(); say('Live updates stopped.' + (liveOver ? ' Reconnect to try again.' : online() ? ' Trying again.' : '')); };
+  // The reader is back on the tab, or (`fresh`) the internet is: called where the page already listens for both.
+  const liveAgain = fresh => { if (!liveDown) return; if (fresh) { liveTries = 0; if (liveBroken) showLive(); } if (!liveBroken) hushLive(); tryLive(); };
+  const liveLost = e => {
+    const asked = liveAsked, first = !liveDown;
+    liveGen++; stopLive(); clearTimeout(liveTimer); liveDown = true; liveTryAt = 0; liveAsked = false; liveOver = LIVE_OVER.includes(e && e.code);
+    if (liveBroken) { if (asked) renderLive(); else showLive(); } else if (liveOver) sayStopped(); else if (first) hushLive();
+    if (asked) say('Live updates are still stopped.');
+    if (!liveOver) liveSoon();
+  };
+  const liveBack = () => {
+    const said = liveBroken, asked = liveAsked;
+    liveDown = liveBroken = liveOver = liveAsked = false; liveTryAt = liveTries = 0; clearTimeout(liveTimer); clearTimeout(liveHush);
+    if (said) { if (asked) renderLive(); else showLive(); say('Live updates are back.'); }
+  };
+  // One listener at a time: the old one is stopped before the next begins, and a late word from it is nobody's. One that
+  // has not answered stands (the host keeps at it), but Reconnect can be pressed again.
+  const startProgressLive = asked => {
+    const gen = ++liveGen; stopLive(); clearTimeout(liveTimer);
+    if (liveDown) {
+      liveTryAt = Date.now(); liveAsked = asked === true;
+      if (liveAsked) { renderLive(); setTimeout(() => { if (gen === liveGen && liveAsked) { liveAsked = false; renderLive(); say('Live updates are still stopped.'); } }, LIVE_STUCK); }
+    }
+    const stop = store.watchProgress((v, e, copied) => {
+      if (gen !== liveGen) return;
       if (!liveDone) setTimeout(() => { liveDone = true; safely(comeBack); });     // after this record is in
-      if (!v) { const first = !liveBroken; liveBroken = true; liveTrying = false; progressLive = false; renderLive(); say(wasBroken ? 'Live updates are still stopped.' : first ? 'Live updates stopped. Reconnect to try again.' : 'Live updates are still stopped.'); return; }
-      if (liveBroken) {
-        liveBroken = false; liveTrying = false; renderLive(); say('Live updates are back.');
-        if (focused) { const u = $$('.upd:not([hidden])').find(x => x.getClientRects().length); if (u) { u.tabIndex = -1; u.focus({ preventScroll: true }); } }
-      }
+      if (!v) return liveLost(e);
+      if (liveDown && !copied) liveBack();
       applyProgress(v); workHeard = true;
     });
+    if (gen === liveGen) liveStop = stop; else if (typeof stop === 'function') { try { stop(); } catch (e) {} }
   };
   // Relative times move on in place ("just now", "3m ago", past the hour a date): each time's words change where it
   // stands, so no list is drawn again for them and nothing the reviewer opened, turned or focused moves. A turned time
@@ -6517,7 +6569,7 @@
   const netGone = () => {
     clearTimeout(netTimer); netGen++; netTries = 0; net = 'off';
     for (const key of cardKeys) if (unsaved.has(key) || pending(key)) setState(key, '');
-    keepOffline(); safely(renderBar); for (const key of cardKeys) safely(() => syncFold(key));
+    keepOffline(); safely(renderBar); for (const key of cardKeys) safely(() => syncFold(key)); if (liveBroken) safely(renderLive);
   };
   const lookBack = async () => {
     if (net !== 'off') return;
@@ -6547,8 +6599,8 @@
     bar.dataset.fade = ''; netTimer = setTimeout(done, 400);
   };
   addEventListener('offline', netGone);
-  addEventListener('online', () => { netTries = 0; lookBack(); });
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && navigator.onLine !== false) lookBack(); });
+  addEventListener('online', () => { netTries = 0; lookBack(); liveAgain(true); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; if (navigator.onLine !== false) lookBack(); liveAgain(false); });
   if (navigator.onLine === false) netGone();
   store.connect().then(async ok => {
     // Signed out: read-only, also when that is learned after the fields opened for writing (A1).
