@@ -2087,7 +2087,7 @@ class Versions(Folder):
 
     def draft(self, versions, picks=('warm',), **more):
         d = self.draft3('w', picks, **more)
-        d['data']['versions'] = versions
+        d['data'].update(versions=versions, versioned=True)       # as the page writes it
         d['data']['hash'] = ref_hash(d['data'])
         return d
 

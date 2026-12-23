@@ -136,9 +136,10 @@
   // answer saved elsewhere at the same time, waiting beside this one for the reviewer. cleared: the picks None of these
   // or Decide later cleared (Undo gives them back, after a reload too). rev: the answer's revision (see answers).
   // versions: the reviewer's own words for a wording they edited (option id -> words): part of the answer while that
-  // wording is picked, kept here while it isn't, so picking it again gives them back.
+  // wording is picked, kept here while it isn't, so picking it again gives them back. versioned: written by a page that
+  // knows of them (false only as read from one that doesn't: see unshown).
   const state = dict();
-  const blank = () => ({ picks: [], verdict: '', notes: dict(), note: '', useNote: false, useNoteFor: null, seen: null, kept: false, conflict: null, cleared: null, legacySent: null, resolves: null, rev: 0, updatedAt: 0, writes: dict(), versions: dict() });
+  const blank = () => ({ picks: [], verdict: '', notes: dict(), note: '', useNote: false, useNoteFor: null, seen: null, kept: false, conflict: null, cleared: null, legacySent: null, resolves: null, rev: 0, updatedAt: 0, writes: dict(), versions: dict(), versioned: true });
   const get = key => (has(state, key) ? state[key] : (state[key] = blank()));
   const omit = (o, k) => { const c = toDict(o); delete c[k]; return c; };
   // What the db holds for each card as this visit last read or wrote it, and when (a tick of `clock`): the version both
@@ -1287,14 +1288,21 @@
   const parkAnswer = (cf, g) => { if (!cf.picks) cf.picks = g; else if (![cf.picks, ...(cf.also || [])].some(x => sameAnswer(x, g) && sigOf(x) === sigOf(g))) cf.also = [...(cf.also || []), g]; };
   const parkNote = (cf, o, t) => { if (o === null) cf.note = typeof cf.note === 'string' ? alsoNote(cf.note, t) : t; else { cf.notes ||= dict(); cf.notes[o] = has(cf.notes, o) ? alsoNote(cf.notes[o], t) : t; } };
   const copyCf = x => (x ? { ...x, ...(x.also ? { also: [...x.also] } : {}), ...(x.notes ? { notes: toDict(x.notes) } : {}) } : {});
+  // An older page still open drops their versions from whatever it saves. It never showed them, so it can't have taken them
+  // back: what `from` held stands, but for a wording picked there since, whose own words are what they saw.
+  const unshown = (x, from) => {
+    if (x.versioned) return x;
+    const left = Object.entries(from.versions || {}).filter(([id]) => !has(x.versions || {}, id) && (!x.picks.includes(id) || from.picks.includes(id)));
+    return left.length ? { ...x, versions: toDict({ ...x.versions, ...Object.fromEntries(left) }) } : x;
+  };
   // Two sides changed the same thing since the version both started from (`was`): a field only one side changed takes
   // that side's; picks on a card that takes several join; of two notes where one only carries on the other's words, the
   // longer stays. Anything else is two different answers: this side's stays in place (nothing moves under the
   // reviewer's cursor), the db's waits beside it (`conflict`), the card shows both, and it can't go until the reviewer
   // chooses. Never by whose clock is later. Two sides that answered different versions of the card never join: unless
   // they say the very same, each keeps the card it was given for, and the reviewer chooses (R1).
-  const merge3 = (key, was, mine, theirs) => {
-    const c = itemsById.get(key), out = { ...mine, picks: [...mine.picks], notes: toDict(mine.notes), versions: toDict(mine.versions) };
+  const merge3 = (key, was, mine, read) => {
+    const theirs = unshown(read, was), c = itemsById.get(key), out = { ...mine, picks: [...mine.picks], notes: toDict(mine.notes), versions: toDict(mine.versions), versioned: read.versioned };
     const same = f => stable(mine[f] ?? null) === stable(was[f] ?? null), one = f => (same(f) ? theirs[f] ?? null : mine[f] ?? null);
     const cf = copyCf(one('conflict'));
     if (!same('conflict') && theirs.conflict && stable(theirs.conflict) !== stable(was.conflict || null) && stable(theirs.conflict) !== stable(mine.conflict || null)) {
@@ -1323,12 +1331,15 @@
         }
       }
     } else {
-      // Two versions of one wording never join: they are two answers.
-      const clash = id => { const [v0, v1, v2] = [was, mine, theirs].map(x => own(x.versions || {}, id) || ''); return v1 !== v2 && v1 !== v0 && v2 !== v0; };
+      // Two versions of one wording never join, nor does one side's edit of a wording the other took its pick from: they
+      // are two answers.
+      const ver = (x, id) => own(x.versions || {}, id) || '', edited = (x, id) => x.picks.includes(id) && ver(x, id) !== ver(was, id);
+      const clash = id => (edited(mine, id) && edited(theirs, id) && ver(mine, id) !== ver(theirs, id))
+        || (was.picks.includes(id) && ((edited(mine, id) && !theirs.picks.includes(id)) || (edited(theirs, id) && !mine.picks.includes(id))));
       let join = false, whole = null;
       if (sameAnswer(mine, was) || sameAnswer(mine, theirs)) { put_(theirs); whole = theirs; }
       else if (!sameAnswer(theirs, was)) {
-        join = !!c && c.mode === 'many' && ![was, mine, theirs].some(x => x.verdict || x.useNote) && !mine.picks.some(id => theirs.picks.includes(id) && clash(id));
+        join = !!c && c.mode === 'many' && ![was, mine, theirs].some(x => x.verdict || x.useNote) && ![...mine.picks, ...theirs.picks].some(clash);
         if (join) out.picks = [...new Set([...mine.picks, ...theirs.picks])].filter(x => (mine.picks.includes(x) && theirs.picks.includes(x)) || !was.picks.includes(x));
         else { parkAnswer(cf, groupOf(theirs)); whole = mine; }
       } else whole = mine;
@@ -1360,7 +1371,7 @@
     out.conflict = tidyConflict(cf, out);
     out.writes = theirs.writes; out.updatedAt = Math.max(mine.updatedAt || 0, theirs.updatedAt || 0);
     // The db's answer keeps its rev; this side's own change, already past the db's, keeps its own; a new join goes past both.
-    out.rev = bodySig(out) === bodySig(theirs) ? theirs.rev || 0
+    out.rev = bodySig(out) === bodySig(read) ? theirs.rev || 0
       : bodySig(out) === bodySig(mine) && (mine.rev || 0) > (theirs.rev || 0) ? mine.rev : Math.max(mine.rev || 0, theirs.rev || 0) + 1;
     return { state: out, arrived: bodySig(out) !== bodySig(mine) && !out.conflict, met: !!out.conflict && stable(out.conflict) !== stable(mine.conflict || null) };
   };
@@ -1382,6 +1393,7 @@
     if (s.useNote) { body.useNote = true; if (typeof s.useNoteFor === 'string') body.useNoteFor = s.useNoteFor; }
     if (s.kept) body.kept = true;
     if (Object.keys(s.versions || {}).length) body.versions = s.versions;
+    if (c.options.some(o => editable(c, o))) body.versioned = true;
     for (const f of ['seen', 'conflict', 'cleared', 'legacySent', 'resolves']) if (s[f]) body[f] = s[f];
     return body;
   };
@@ -1402,7 +1414,7 @@
     if (typeof cf.note === 'string') conflict.note = cf.note;
     if (Object.keys(obj(cf.notes)).length) { conflict.notes = dict(); for (const [k, t] of Object.entries(cf.notes)) if (typeof t === 'string') conflict.notes[k] = t; }
     const cl = obj(v.cleared);
-    const s = { ...blank(), picks: list(v.picks), verdict: v.verdict === 'none' || v.verdict === 'later' ? v.verdict : '', notes: strs(v.notes), note: str(v.note), versions: strs(v.versions),
+    const s = { ...blank(), picks: list(v.picks), verdict: v.verdict === 'none' || v.verdict === 'later' ? v.verdict : '', notes: strs(v.notes), note: str(v.note), versions: strs(v.versions), versioned: v.versioned === true,
       useNote: v.useNote === true, useNoteFor: typeof v.useNoteFor === 'string' ? v.useNoteFor : null, seen: readSnap(v.seen), kept: v.kept === true, conflict: Object.keys(conflict).length ? conflict : null,
       cleared: Array.isArray(cl.picks) ? { picks: list(cl.picks) } : null, rev: Number.isInteger(v.rev) && v.rev > 0 ? v.rev : 0, updatedAt: num(v.updatedAt) || 0, writes: counts(v.writes),
       resolves: Array.isArray(v.resolves) && v.resolves.length && v.resolves.every(x => typeof x === 'string') ? [...v.resolves] : null };
@@ -1491,7 +1503,7 @@
     for (const e of edits || []) {
       if ((own(cur.writes, e.by) || 0) >= e.n) continue;
       const writes = dict(); for (const w of [cur.writes, e.state.writes]) for (const [id, n] of Object.entries(w)) writes[id] = Math.max(n, writes[id] || 0);
-      cur = { ...(holds(e.state, cur) ? e.state : merge3(key, e.base, cur, e.state).state), writes };
+      cur = { ...(holds(e.state, cur) ? unshown(e.state, cur) : merge3(key, e.base, cur, e.state).state), writes };
     }
     return cur;
   };
@@ -2083,15 +2095,28 @@
   // ---------- a wording edited in place ----------
   // Edit turns a wording into a field over its own words, which stay under it unseen, so it is as large as they are and
   // grows as they do. What is typed is the answer at once, as a note is (picked, and saved as they go): Done only closes
-  // the field. An empty version, or one too long, is none, and neither is one the same as the original: what stood
-  // before the change stands again, so nothing is left picked that they didn't write.
-  // had: the answer before the first change here; made: the answer that change left. Only while it still stands so does had come back.
+  // the field. An empty version is none, and neither is one the same as the original: what stood before the change stands
+  // again, so nothing is left picked that they didn't write. One too long is none either, and the last that fitted stays.
+  // had: the answer before the first change here; made: the answer that change left. had comes back only while made still
+  // stands and hasn't gone (canGive): an answer given another way since, or sent, is what stood before the next change.
   const editors = new Map();
   const wordsOn = t => { const c = itemsById.get(t.dataset.item), o = c && c.options.find(x => x.id === t.dataset.opt); return { key: c.key, c, o, s: get(c.key) }; };
   const answerNow = (s, id) => JSON.parse(JSON.stringify({ picks: s.picks, verdict: s.verdict || '', useNote: !!s.useNote, useNoteFor: s.useNoteFor || null, seen: s.seen || null, kept: !!s.kept, cleared: s.cleared || null, words: own(s.versions, id) || '' }));
   const standing = (s, id) => stable([s.picks, s.verdict || '', !!s.useNote, own(s.versions, id) || '']);
   const setWords = (s, id, words) => { s.versions = words ? toDict({ ...s.versions, [id]: words }) : omit(s.versions, id); };
+  const wentOut = key => {
+    const cid = itemsById.get(key).id, h = answerHash(get(key)), rec = recovering();
+    return headsOf(cid).some(x => x.hash === h) || (!!rec && rec.left.some(([id, e]) => id === cid && e.hash === h));
+  };
+  const canGive = (ed, key, id) => !!ed && !!ed.had && standing(get(key), id) === ed.made && !wentOut(key);
   const giveBack = (key, id, { words, ...had }) => { const s = get(key); Object.assign(s, JSON.parse(JSON.stringify(had))); setWords(s, id, words); touch(key, false); };
+  // The original's words again: the answer before the change here (`had`) where it was another one; a wording that was
+  // theirs already, or that went as theirs, stays picked, now in its own words.
+  const dropWords = (key, id, had) => {
+    const s = get(key);
+    if (had && !(had.words && had.picks.includes(id))) giveBack(key, id, { ...had, words: '' });
+    else if (own(s.versions, id)) { setWords(s, id, ''); touch(key, s.picks.includes(id)); }
+  };
   // The words under the field keep its size: an end of line, or nothing at all, still takes its line.
   const mirror = (t, v) => { $('.wd', t).textContent = v + (!v || v.endsWith('\n') ? '\u200b' : ''); };
   const refusal = v => { const n = [...v].length; return !v ? 'It can’t be empty.' : n > WORDS_MAX ? 'That is ' + n.toLocaleString('en-US') + ' characters, and ' + WORDS_MAX.toLocaleString('en-US') + ' is the most.' : ''; };
@@ -2101,13 +2126,18 @@
     $('.ed-msg', t).textContent = msg; if (ta) { if (msg) ta.setAttribute('aria-invalid', 'true'); else ta.removeAttribute('aria-invalid'); }
     return msg;
   };
-  // A wording's tile as its answer stands. An open field follows the answer only when it changed elsewhere.
+  // A wording's tile as its answer stands. An open field follows the answer only when it changed elsewhere, and never over
+  // words still too long to be saved: they are nowhere else.
   const syncWords = (t, c, s, o) => {
     const mine = versionOn(c, s, o), ed = editors.get(t), can = canEdit(c.key), pb = $('[data-act="pick"]', t), back = $('[data-act="edit-back"]', t), ta = $('.txt textarea', t);
     $('.yours', t).hidden = !mine; $('[data-act="edit"]', t).disabled = !can;
     if (ed) {
       const want = mine || wording(o.text);
-      if (want !== ed.want) { ed.want = want; ed.had = null; ta.value = want; mirror(t, want); showRefusal(t, ''); }
+      if (want !== ed.want) {
+        const now = wording(ta.value), why = now && refusal(now); ed.want = want; ed.had = null;
+        if (!why) { ta.value = want; mirror(t, want); }
+        showRefusal(t, why);
+      }
       ta.readOnly = !can;
     } else { const w = $('.wd', t), html = wordsHtml(c, s, o); if (w.innerHTML !== html) w.innerHTML = html; }
     back.hidden = !mine && !ed; back.disabled = !can || (!mine && wording(ta && ta.value) === wording(o.text));
@@ -2135,14 +2165,16 @@
     const { key, c, s, o } = wordsOn(t), ed = editors.get(t), v = wording(ev.target.value), why = refusal(v), orig = wording(o.text), was = standing(s, o.id);
     mirror(t, ev.target.value); if (!canEdit(key)) return;
     if (!why && v !== orig) {
-      ed.had ||= answerNow(s, o.id);
+      if (!canGive(ed, key, o.id)) ed.had = answerNow(s, o.id);
       setWords(s, o.id, v);
       if (!s.picks.includes(o.id)) s.picks = c.mode === 'one' ? [o.id] : [...validPicks(c, s), o.id];
       s.verdict = ''; s.useNote = false; s.useNoteFor = null; s.cleared = null;
       touch(key); ed.made = standing(s, o.id);
       if (!ed.told) { ed.told = true; say('Your version of “' + optName(c, o) + '” is picked.'); }
-    } else if (ed.had && standing(s, o.id) === ed.made && (why || !ed.had.words)) { giveBack(key, o.id, ed.had); ed.had = null; }
-    else if (!why && own(s.versions, o.id)) { setWords(s, o.id, ''); touch(key, s.picks.includes(o.id)); ed.had = null; }
+    } else if (!v || !why) {
+      const had = canGive(ed, key, o.id) ? ed.had : null; ed.had = null;
+      if (v) dropWords(key, o.id, had); else if (had) giveBack(key, o.id, had);
+    }
     ed.want = versionOn(c, s, o) || orig;
     showAnswer(key); if (standing(s, o.id) !== was) save(key);
     showRefusal(t, v ? why : '');       // emptied to write it anew: said only at Done
@@ -2159,19 +2191,20 @@
     $('[data-act="' + (picked ? 'pick' : 'edit') + '"]', t).focus({ preventScroll: true });
     if (picked && c.mode === 'one') foldAfterPick(key, o.id);
   };
-  // Back to the original, with Undo. Where the change was made in this very field and nothing else since, the answer
-  // before it comes back; a version made earlier leaves its wording picked, now in its own words.
+  // Back to the original (dropWords), with Undo, which brings back the version and, while its field is open, what was in it.
   const backToOriginal = t => {
     const { key, c, s, o } = wordsOn(t), ed = editors.get(t), ta = $('.txt textarea', t), typed = ta && ta.value, had = answerNow(s, o.id); if (!canEdit(key)) return;
-    if (ed && ed.had && !ed.had.words && standing(s, o.id) === ed.made) giveBack(key, o.id, ed.had);
-    else if (had.words) { setWords(s, o.id, ''); touch(key, s.picks.includes(o.id)); }
+    const before = canGive(ed, key, o.id) ? ed.had : null; dropWords(key, o.id, before);
     const left = standing(s, o.id);
     if (ed) { ed.want = wording(o.text); ed.had = null; ta.value = ed.want; mirror(t, ed.want); showRefusal(t, ''); }
     showAnswer(key); save(key);
     if (ed) ta.focus({ preventScroll: true }); else $('[data-act="edit"]', t).focus({ preventScroll: true });
     toast('Back to the original of “' + optName(c, o) + '”.', () => {
       if (!canEdit(key) || standing(get(key), o.id) !== left) return say('Not undone: this card was answered again since.');
-      if (ed && editors.get(t) === ed) { ta.value = typed; ta.dispatchEvent(new Event('input', { bubbles: true })); return ta.focus({ preventScroll: true }); }
+      if (ed && editors.get(t) === ed) {
+        giveBack(key, o.id, had); ed.had = before; save(key);
+        ta.value = typed; ta.dispatchEvent(new Event('input', { bubbles: true })); return ta.focus({ preventScroll: true });
+      }
       if (!had.words) return;        // what was refused went with its field
       giveBack(key, o.id, had); showCard(key); save(key); say('Your version is back.');
     });
@@ -3529,6 +3562,7 @@
     const off = only ? keys.filter(k => !goesAs(k) || askedFor(k) !== only.get(k)) : [];
     if (off.length) { stopped = { keys: off, why: 'An answer changed on another device. Check it, then send.' }; renderBar(); return focusCard(off[0]); }
     sending = 'checking'; halt(''); stopped = null; $$('#view-review .elsewhere').forEach(x => { x.hidden = true; }); closeWhat(); renderBar();
+    for (const [t, ed] of editors) if (keys.includes(t.dataset.item)) ed.had = null;      // what is in an open field is going: emptying it now takes nothing back
     let lease = '';
     try {
       // An answer saved before this version said which card it answered: it is this card, as shown now.
