@@ -16,6 +16,8 @@
 - **Every Copy button turns into a tick saying Copied**, keeping its width; the message at the foot no longer repeats it.
 - **Wordings that are versions of each other show the words that differ** in a quiet tint, so the eye goes to the choice.
 - **Edit a wording in place**: the pencil turns its words into a field, and what you write is your answer, saved, sent and kept beside the original, with Back to the original and Undo.
+- **Where it went, one part at a time**: point at, tap or reach a part by keyboard to see its price and shares, with the same part standing out in the key, the bars and the table, and switch to the round before with the part kept.
+- **A figure that a live update changes turns over to its new value**, only the digits that changed; nothing turns on load, off screen or with Reduce Motion.
 - On a phone, the third of three stills sits centred under the first two again.
 - The focus ring around a card has the page's corner, and the clock that moves the times on is guarded like every other redraw.
 

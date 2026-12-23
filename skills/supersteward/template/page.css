@@ -423,11 +423,13 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 :is(.fold button,.w-fold,.rdo > summary,.fold-p > summary) > .chev,.fold-up .chev{box-sizing:border-box;width:28px;height:28px;padding:5px;color:var(--ink-2);transform:rotate(90deg);transition:transform .2s var(--ease),color .1s var(--ease)}
 :is(.w-fold[aria-expanded=true],.rdo[open] > summary,.fold-p[open] > summary) > .chev,.fold-up .chev{transform:rotate(-90deg)}
 @media (hover:hover){:is(.fold button,.w-fold,.rdo > summary,.fold-p > summary):hover > .chev,.fold-up:hover .chev{color:var(--ink)}}
-.btn.end{width:100%;height:40px;margin:16px 0 0;color:var(--ink-2);background:var(--fill-2)}
+.btn.end{width:100%;height:auto;min-height:40px;margin:16px 0 0;padding-block:8px;white-space:normal;text-wrap:balance;color:var(--ink-2);background:var(--fill-2)}
 .btn.end > .chev{width:14px;height:14px;transform:rotate(-90deg)}
 @media (hover:hover){.w[data-open] > .w-fold:hover{background:none}}
 @media (hover:hover){.btn.end:hover{background:var(--fill-3);color:var(--ink)}}
-@media (pointer:coarse){.btn.end{height:44px}}
+.btn.end > span{min-width:0;overflow-wrap:anywhere}      /* a round's title is anyone's words, of any length */
+.btn.end > .chev{flex:none}
+@media (pointer:coarse){.btn.end{min-height:44px}}
 :has(> .fold-up:not([hidden])) > :is(h2.title,.w-top){padding-right:24px}
 @media (pointer:coarse){.fold-up{top:-9px;right:-16px;width:44px;height:44px}:has(> .fold-up:not([hidden])) > :is(h2.title,.w-top){padding-right:32px}}
 /* On a card, 12 px in: where the chevron sits in the folded tile. */
@@ -1231,10 +1233,11 @@ details.steps{margin:4px 0 0}
 .cost .keyline{margin-top:12px}
 .uk{display:inline-block;width:12px;margin-right:6px;border-top:1px dashed var(--ink-2);vertical-align:4px}
 /* Where it went. Its key comes first: a swatch and a name for each colour the bars draw. */
-.hues{display:flex;flex-wrap:wrap;gap:6px 16px;margin:16px 0 0;padding:0;list-style:none;color:var(--ink-2);font-size:13px;line-height:18px}
-.hues li{display:flex;align-items:center;gap:6px}
+.hues{display:flex;flex-wrap:wrap;gap:4px 0;margin:12px -8px 0;padding:0;list-style:none;color:var(--ink-2);font-size:13px;line-height:18px}
+.hues li{display:flex;align-items:center}
+.hues li[data-gone]{visibility:hidden}
 .hues .sw{margin:0}
-.hues + .flow{margin-top:14px}
+.hues + .flow{margin-top:9px}
 .flow{margin:16px 0 0}
 .flow-c{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0;color:var(--ink-2);font-size:13px;line-height:18px}
 .flow-c b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
@@ -1252,16 +1255,56 @@ details.steps{margin:4px 0 0}
 .pbar .in{position:absolute;left:0;bottom:0;height:5px;background:repeating-linear-gradient(135deg,var(--on-p) 0 2px,transparent 2px 4px);opacity:.6}
 .ribs{position:relative;height:44px}
 .ribs.none{height:12px}
+.ribs.none.tall{height:44px}
 .rib{position:absolute;inset:0;background:var(--hue);opacity:var(--rib,.16);transition:opacity .15s var(--ease)}
-/* Pointing at a part, in a bar, a ribbon or its row, brings it forward in all of them. The others' fill fades, never their
-   words, which turn to the ink. */
+/* A figure turning to a new value (page.js): each changed digit slides out of its place as the new one slides in, up for
+   more and down for less, clipped to its own box. The old one is drawn, never read. */
+[data-fig]{font-variant-numeric:tabular-nums}
+.rl{display:inline-block;clip-path:inset(0 -.1em)}
+.rl-d{position:relative;display:inline-block}
+.rl-d::before{content:attr(data-o);content:attr(data-o) / "";position:absolute;left:0;right:0;top:-100%;text-align:center}
+.rl-d[data-dir=down]::before{top:100%}
+/* One part at a time (data-on, set by page.js): the panel's figure says it, it stands out in the key, both bars and the
+   table (data-lit), and the rest steps back. Fills fade; words turn to the third ink, which still reads. */
 @media (hover:hover){
   /* Only while pointed at: Safari left a part that always fades in its old colour when Light and Dark were switched. */
   .where:hover .pbar > span{transition:background-color .15s var(--ease),color .15s var(--ease)}
-  .where:has(:is(.flow,tbody) [data-p]:hover){--rib:.08}
-  .where:has([data-p=read]:hover) .pbar > span:not([data-p=read]),.where:has([data-p=write]:hover) .pbar > span:not([data-p=write]),.where:has([data-p=input]:hover) .pbar > span:not([data-p=input]),.where:has(:is([data-p=output],[data-p=thinking]):hover) .pbar > span:not([data-p=output]){background:color-mix(in srgb,var(--hue) 35%,var(--page));--on-p:var(--ink)}
-  .where:has([data-p=read]:hover) .rib[data-p=read],.where:has([data-p=write]:hover) .rib[data-p=write],.where:has([data-p=input]:hover) .rib[data-p=input],.where:has(:is([data-p=output],[data-p=thinking]):hover) .rib[data-p=output]{--rib:.45}
 }
+.where[data-on]{--rib:.08}
+.where[data-on] .pbar > span:not([data-lit]){background:color-mix(in srgb,var(--hue) 35%,var(--page));--on-p:var(--ink)}
+.where[data-on] .rib[data-lit]{--rib:.45}
+.where[data-on] .hues .pk:not([data-lit],[data-kin]){color:var(--ink-3)}
+.where[data-on] .hues .pk:not([data-lit],[data-kin]) .sw{opacity:.35}
+.where .hues .pk[data-lit]{background:var(--fill-2);color:var(--ink)}
+.where[data-on] .t-parts tbody tr:not([data-lit],[data-kin]) :is(b,.pk-row,td,td .v){color:var(--ink-3)}
+.where[data-on] .t-parts tbody tr:not([data-lit],[data-kin]) .sw{opacity:.35}
+.where .t-parts tbody tr[data-lit]::before{content:"";position:absolute;inset:0 -8px;z-index:-1;border-radius:var(--r);background:var(--fill-2)}
+.where .t-parts tbody tr[data-p=thinking][data-lit]::before{inset:-4px -8px 0}
+.where .t-parts tbody tr[data-lit] small{color:var(--ink-2)}      /* the third ink is under 4.5:1 on the fill */
+.where .t-parts tbody :is(tr[data-lit],tr[data-lit] + tr){border-top-color:transparent}
+.where .t-parts{isolation:isolate}
+.where .t-parts tbody tr{position:relative;cursor:pointer}
+.where :is(.pbar > span,.rib){cursor:pointer}
+.where[data-on=thinking] .pbar [data-p=output] > .in{opacity:1}
+/* The panel's figure: the whole or one part, a line or two, all laid on one another so the tallest sets the height and
+   picking never moves what is under it. The round before and this one sit beside it, or over it on a narrow screen; their
+   titles are anyone's words, so a long one is cut short and never takes the figure's room or the page's width. */
+.wtop{display:grid;gap:12px}
+.wsw{display:grid;grid-template-columns:repeat(2,minmax(0,max-content));justify-self:start;min-width:0;max-width:100%}      /* the same switch as .seg, its two names cut short where they are long */
+.wsw button{display:flex;align-items:center;gap:4px;min-width:0}
+.wsw button > span{overflow:hidden;text-overflow:ellipsis}
+.wsw .i{flex:none;width:14px;height:14px;color:var(--ink-3)}
+@media (min-width:620px){.wtop:has(.wsw){grid-template-columns:minmax(0,1fr) fit-content(50%);align-items:start}.wtop > .wsw{grid-column:2;grid-row:1}}
+.wf{display:grid;min-width:0}
+.wf > div{grid-area:1/1;align-self:start;visibility:hidden}
+.wf > [data-cur]{visibility:visible}
+.wf .lead{margin:0;overflow-wrap:anywhere}
+.wf-r{margin-right:4px}
+.wf-r::after{content:" ·";content:" ·" / ""}
+.pk{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:0 8px;border:0;border-radius:var(--r-chip);background:none;color:inherit;font:inherit;font-variant-numeric:tabular-nums}
+.pk-row{display:inline;padding:0;border:0;border-radius:var(--r-chip);background:none;color:inherit;font:inherit;text-align:left}
+@media (hover:hover){.pk:hover{background:var(--fill)}}
+@media (pointer:coarse){.where .pk{position:relative;min-height:32px}.where .pk::after{content:"";position:absolute;inset:-6px 0}.where .hues{row-gap:12px}.where .t-parts tbody tr{min-height:44px}.where .t-parts tr[data-p=thinking]{padding-top:8px}.where .pk-row::after{content:"";position:absolute;inset:0}}
 /* The section's tables, one shape: a grid of columns, figures on their right edges in tabular figures. */
 .tb,.tb :is(thead,tbody){display:block;width:100%}
 .tb{margin:12px 0 0;border-spacing:0}
@@ -1524,6 +1567,10 @@ button.dr{transition:background-color .1s var(--ease)}
   @keyframes rib-in{from{opacity:0}}
   .enter .wbar > i{transform-origin:0 50%;animation:grow-x .32s var(--ease) .16s backwards}
   .enter .ring{animation:ring-in .32s var(--ease) .16s backwards}
+  .rl-d{animation:roll-up .4s var(--ease) both}
+  .rl-d[data-dir=down]{animation-name:roll-down}
+  @keyframes roll-up{from{transform:translateY(100%)}}
+  @keyframes roll-down{from{transform:translateY(-100%)}}
   /* What a tap opens slides in, once: never again when a newer record draws it afresh (the page marks what the tap opened). */
   [data-tapped] > :is(.part-b,.w-in,.more-body,.kids,.step-l,.peek){animation:slide-in .18s var(--ease)}
   .peek-float{animation:slide-in .18s var(--ease)}
@@ -1536,6 +1583,7 @@ button.dr{transition:background-color .1s var(--ease)}
 @media (forced-colors:active){
   .btn,.send,.tabs .pill,.seg{border:1px solid ButtonText}
   .seg button[aria-pressed=true],.lb .seg button[aria-pressed=true]{forced-color-adjust:none;background:Highlight;color:HighlightText}
+  .where .pk[data-lit],.where .t-parts tbody tr[data-lit]{outline:2px solid Highlight}
   .sendbar .inner,.whatgoes,.toast,.skip,.peek{border:1px solid CanvasText}
   .peek-float > .pk-foot::before{display:none}
   .nav[data-stuck]::before{border-bottom:1px solid CanvasText}
