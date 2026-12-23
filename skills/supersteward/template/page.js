@@ -786,6 +786,11 @@
     ev.preventDefault();
     const to = rs[(j + rs.length) % rs.length]; rove(g, to); to.focus();
   });
+  // Words Claude is unsure of are a button in running text: Enter and Space press them, as they do any button.
+  document.addEventListener('keydown', ev => {
+    if ((ev.key !== 'Enter' && ev.key !== ' ') || ev.altKey || ev.ctrlKey || ev.metaKey || !ev.target.matches?.('[data-act="unsure"]')) return;
+    ev.preventDefault(); if (!ev.repeat) ev.target.click();
+  });
   const picksOnTiles = c => c.mode !== 'none' && !c.choices.length;
   const LET = i => (i > 25 ? LET(Math.floor(i / 26) - 1) : '') + String.fromCharCode(65 + i % 26);
   const kbd = i => '<span class="key" aria-hidden="true">' + LET(i) + '</span>';
@@ -818,7 +823,7 @@
     // picture (often a side-by-side comparison) gets the whole row; a landscape one, two columns.
     const wide = o.type === 'text' ? '' : c.options.length === 1 ? ' solo' : o.w / o.h > 1.25 ? ' wide' : '';
     const body = o.type === 'text'
-      ? '<div class="txt">' + esc(o.text) + '<span class="tick">' + ICON.tick + '</span></div>'
+      ? '<div class="txt">' + markUnsure(c, o.text, esc(o.text)) + '<span class="tick">' + ICON.tick + '</span></div>'
       : mediaBtn('open', ' aria-haspopup="dialog" style="--ar:' + o.w + '/' + o.h + '"', 'Open ' + (o.label || 'this') + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(o.dur) + ')' : ''), o.label, o.type === 'video')
         + (o.type === 'video'
           ? '<video muted loop playsinline preload="metadata" poster="' + esc(o.poster) + '" src="' + esc(o.src) + '"></video><span class="dur">' + ICON.play + fmtDur(o.dur) + '</span>'
@@ -833,6 +838,49 @@
       + '<div class="tile-foot"><div class="row">' + (picksOnTiles(c) ? pickBtn(c, o, on) : '') + noteBtn(c, o, !!note) + '</div>'
       + '<div class="tile-note"' + (note ? '' : ' hidden') + '>' + noteBlock(c, o, note) + '</div></div>'
       + '</figure>';
+  };
+  // The words Claude is unsure of, marked where they stand in the card's line or a wording: each a button in the running
+  // text (a real button would never wrap with it), named with its why, which opens under its own paragraph. Found in what
+  // was drawn, so Markdown round or in the words' place never matters. The build refuses words that can't be found; if
+  // one still isn't, its doubt stands under the words in full, never dropped. Each why names its words: several may be open.
+  const markUnsure = (c, src, html) => {
+    const xs = (c.unsure || []).map((u, i) => [u, i]).filter(([u]) => src.includes(u.words)).sort(([a], [b]) => src.indexOf(a.words) - src.indexOf(b.words)); if (!xs.length) return html;
+    const t = document.createElement('template'), same = w => w.replace(/\u2212/g, '-'); t.innerHTML = html;
+    // The k-th place (from 0) these words are drawn, never inside another doubt's why.
+    const find = (x, k) => {
+      const walk = document.createTreeWalker(t.content, NodeFilter.SHOW_TEXT); let n;
+      while ((n = walk.nextNode())) if (!n.parentElement?.closest('.unsure-why')) for (let at = same(n.data).indexOf(x); at >= 0; at = same(n.data).indexOf(x, at + x.length)) if (!k--) return [n, at];
+      return null;
+    };
+    const last = new Map();                        // a paragraph's doubts open in the order they are read
+    for (const [u, i] of xs) {
+      const id = 'us-' + c.key + '.' + i, w = same(u.words), up = w.charAt(0).toUpperCase() + w.slice(1), y = document.createElement('div');
+      y.className = 'unsure-why'; y.id = id; y.hidden = true;
+      y.innerHTML = ic(EVIDENCE.unverified[0]) + '<span><b>Not sure of “' + esc(u.words) + '”</b>: ' + esc(sentence(u.why)) + '</span>';
+      // A clause that starts a row is drawn with a capital: then it is the one with as many such before it as in the source.
+      const got = find(w, 0) || find(up, same(src.slice(0, src.indexOf(u.words))).replace(/\]\([^)]*\)/g, ']').split(up).length - 1);
+      if (!got) { y.hidden = false; t.content.append(y); continue; }
+      const [n, at] = got;
+      const hit = n.splitText(at); hit.splitText(w.length);
+      const b = document.createElement('span'); b.className = 'unsure';
+      for (const [k, v] of Object.entries({ role: 'button', tabindex: '0', 'data-act': 'unsure', 'aria-expanded': 'false', 'aria-controls': id, 'aria-label': u.words + ', not sure: ' + u.why })) b.setAttribute(k, v);
+      hit.replaceWith(b); b.append(hit);
+      // Under its paragraph: inside a list's item or What I heard's words, after a paragraph, at the end of a wording.
+      const box = b.closest('.h-d') || b.closest('li'), p = b.closest('p, blockquote'), under = last.get(box || p);
+      if (under) under.after(y); else if (box) box.append(y); else if (p) p.after(y); else t.content.append(y);
+      last.set(box || p, y);
+    }
+    return t.innerHTML;
+  };
+  // Opens or shuts one doubt, growing in its place, so only what is under it moves; at once with Reduce Motion.
+  const toggleUnsure = b => {
+    const y = document.getElementById(b.getAttribute('aria-controls')), on = b.getAttribute('aria-expanded') !== 'true'; if (!y) return;
+    b.setAttribute('aria-expanded', on); y.getAnimations().forEach(a => a.cancel());
+    if (on) y.hidden = false;
+    if (reduce.matches) { y.hidden = !on; return; }
+    const cs = getComputedStyle(y), shut = { height: '0px', marginTop: '0px', opacity: 0, overflow: 'hidden' }, open = { height: cs.height, marginTop: cs.marginTop, opacity: 1, overflow: 'hidden' };
+    const a = y.animate(on ? [shut, open] : [open, shut], { duration: 180, easing: 'cubic-bezier(.2,0,0,1)' });
+    if (!on) a.onfinish = () => { y.hidden = true; };
   };
   // After the options: None of these and Decide later, two more rows of the same kind, each glyph in a key tile where a
   // letter goes. They say only their names; what each does is said on hover and to a screen reader (the owner, 17 Dec:
@@ -869,12 +917,13 @@
   };
   // The card as the reviewer saw it when they answered, and what Claude changed in it since: the question, how many
   // answers it takes, each option (its words, and its picture, film or wording by content) and choice, Claude's pick,
-  // the evidence, how easy it is to undo and what Claude does once it is answered. Answers saved before 0.6 carry no
+  // the evidence, how easy it is to undo, what Claude does once it is answered, where each option leads and the words
+  // Claude is unsure of. Answers saved before 0.6 carry no
   // signature and give no signal; those of 0.6's first build say what they knew (the question, the options and
   // Claude's pick), and only a real change there counts.
   const qNorm = t => String(t || '').normalize('NFC').replace(/\s+/g, ' ').trim();     // the words as written: marks count (C6)
   const evKey = e => (!e ? '' : typeof e === 'string' ? 'text:' + e : (e.state || '') + ':' + (e.how || ''));
-  const snapOf = c => ({ sig: c.sig || '', q: hash(qNorm(c.title) + '\u0001' + qNorm(c.line)), m: c.mode, p: c.pick || '', e: evKey(c.evidence), r: c.reversible || '', a: c.action || '', t: Object.fromEntries([...c.options, ...c.choices].filter(x => x.means).map(x => [x.id, x.means])),
+  const snapOf = c => ({ sig: c.sig || '', q: hash(qNorm(c.title) + '\u0001' + qNorm(c.line)), m: c.mode, p: c.pick || '', e: evKey(c.evidence), r: c.reversible || '', a: c.action || '', t: Object.fromEntries([...c.options, ...c.choices].filter(x => x.means).map(x => [x.id, x.means])), ...(c.unsure ? { u: Object.fromEntries(c.unsure.map(u => [u.words, u.why])) } : {}),
     o: Object.fromEntries(c.options.map(x => [x.id, [x.label || '', hash([x.type || '', x.hash || x.src || '', x.text || ''].join('\u0001'))]])),
     ch: Object.fromEntries(c.choices.map(x => [x.id, x.label || ''])) });
   const readSnap = v => {
@@ -883,7 +932,8 @@
     for (const [k, a] of Object.entries(v.o && typeof v.o === 'object' ? v.o : {})) if (Array.isArray(a)) o[k] = [str(a[0]), str(a[1])];
     const s = { sig: v.sig, q: str(v.q), p: str(v.p), o };
     if (typeof v.m === 'string') { s.m = v.m; s.e = str(v.e); s.r = str(v.r); s.a = str(v.a); s.ch = dict(); for (const [k, x] of Object.entries(v.ch && typeof v.ch === 'object' ? v.ch : {})) s.ch[k] = str(x);
-      s.t = dict(); for (const [k, x] of Object.entries(v.t && typeof v.t === 'object' ? v.t : {})) s.t[k] = str(x); }
+      s.t = dict(); for (const [k, x] of Object.entries(v.t && typeof v.t === 'object' ? v.t : {})) s.t[k] = str(x);
+      if (v.u && typeof v.u === 'object') { s.u = dict(); for (const [k, x] of Object.entries(v.u)) s.u[k] = str(x); } }
     return s;
   };
   const EV_WORD = { verified: 'Verified', inferred: 'Inferred', unverified: 'Not verified' };
@@ -918,6 +968,12 @@
     if (v2 && was.e !== now.e) out.push(evWord(was.e) !== evWord(now.e) ? 'The evidence is now ' + evWord(now.e) + ' (it was ' + evWord(was.e) + ').' : AGENT + '’s evidence changed.');
     if (v2 && was.r !== now.r) out.push(now.r === 'hard' ? 'It is now hard to undo.' : now.r === 'easy' ? 'It is now easy to change later.' : 'It no longer says how easy it is to undo.');
     if (v2 && (was.a || '') !== now.a) out.push(now.a ? 'What ' + AGENT + ' does once it is answered is now: ' + now.a + '.' : 'It no longer says what ' + AGENT + ' does once it is answered.');
+    // What Claude is unsure of: a doubt added, its why changed, or one it no longer has.
+    if (v2) {
+      const wu = was.u || {}, nu = now.u || {};
+      for (const [w, y] of Object.entries(nu)) if (!has(wu, w)) out.push(AGENT + ' is now not sure of “' + w + '”: ' + sentence(y)); else if (wu[w] !== y) out.push('Why ' + AGENT + ' is not sure of “' + w + '” is now: ' + sentence(y));
+      for (const w of Object.keys(wu)) if (!has(nu, w)) out.push(AGENT + ' no longer marks “' + w + '” as not sure.');
+    }
     return out.length ? out : v2 ? ['The card changed.'] : null;
   };
   // A card Claude changed after it was answered (or left for later): its answer as saved counts here, even when the
@@ -993,7 +1049,7 @@
       // It informs; nothing in it is picked or sent (supersteward.py card_history).
       + ((c.earlier || []).length ? '<ul class="earlier" aria-label="Asked before">' + c.earlier.map(e => '<li class="from">' + ic('clock') + '<span><b>' + esc(e.round) + '</b>: ' + esc(e.outcome)
         + (e.note ? ', <span class="said">“' + esc(e.note) + '”</span>' : '') + '</span></li>').join('') + '</ul>' : '')
-      + (c.line ? '<div class="line md">' + linePoints(c.line) + '</div>' : '') + (c.live ? '<p class="live-note">' + mdLine(c.live) + '</p>' : '')
+      + (c.line ? '<div class="line md">' + markUnsure(c, c.line, linePoints(c.line)) + '</div>' : '') + (c.live ? '<p class="live-note">' + mdLine(c.live) + '</p>' : '')
       // What changed since the reviewer answered (Claude's change), or on another device just before Send; filled in place.
       + '<div class="changed" role="note" hidden></div><div class="elsewhere" role="note" hidden></div><div class="conflict" role="note" hidden></div>'
       // How easy it is to undo and what the pick rests on come before the options, so they inform the choice (T6).
@@ -1703,6 +1759,7 @@
     if (act === 'relive') return liveTrying ? undefined : startProgressLive();
     if (act === 'exact') return toggleExact(b);
     if (act === 'goto') { ev.preventDefault(); return goTo(b.dataset.key); }
+    if (act === 'unsure') return toggleUnsure(b);
     if (act === 'to-card') { ev.preventDefault(); toTab('review'); return goTo(b.dataset.key); }
     if (act === 'to-work') { ev.preventDefault(); return toWork(b.dataset.id); }
     if (act === 'done-toggle') { doneOpen = !doneOpen; return renderWork(); }
@@ -2462,7 +2519,7 @@
   const leads = x => (x.means ? { means: x.means } : {});
   const snapshot = c => ({ sig: c.sig || '', title: c.title, line: c.line || '', mode: c.mode, pick: c.pick || '', work: c.work || '',
     options: c.options.map(o => (o.type === 'text' ? { id: o.id, label: o.label || '', type: 'text', text: o.text, ...leads(o) } : { id: o.id, label: o.label || '', type: o.type, src: o.src, hash: o.hash || '', ...leads(o) })),
-    choices: c.choices.map(x => ({ id: x.id, label: x.label || '', ...leads(x) })), evidence: c.evidence ?? null, reversible: c.reversible || '', ...(c.action ? { action: c.action } : {}) });
+    choices: c.choices.map(x => ({ id: x.id, label: x.label || '', ...leads(x) })), evidence: c.evidence ?? null, reversible: c.reversible || '', ...(c.action ? { action: c.action } : {}), ...(c.unsure ? { unsure: c.unsure.map(u => ({ words: u.words, why: u.why })) } : {}) });
   const optLabel = x => (x.label || (x.type === 'text' && typeof x.text === 'string' && x.text.trim() ? x.text.trim().split('\n')[0].trim() : '') || x.id);
   // A card in the words an answer was given for (its `seen`), where they differ from today's: for showing that answer.
   const asSeen = (c, sn) => {
@@ -2504,7 +2561,8 @@
     const byName = xs => xs.map(x => JSON.stringify(x)).sort(), ev = k.evidence;
     return JSON.stringify([plain(k.title), plain(k.line), k.mode, byName(k.options.map(o => [o.id, plain(o.label), o.type || '', o.hash || (o.type === 'text' ? plain(o.text) : o.src || '')])),
       byName(k.choices.map(x => [x.id, plain(x.label)])), k.pick || '', isObj(ev) ? [ev.state, plain(ev.how)] : plain(ev), k.reversible || '', ...(k.action ? [plain(k.action)] : []),
-      ...[byName([...k.options, ...k.choices].filter(x => x.means).map(x => [x.id, plain(x.means)]))].filter(m => m.length).map(m => ({ means: m }))]);
+      ...[byName([...k.options, ...k.choices].filter(x => x.means).map(x => [x.id, plain(x.means)]))].filter(m => m.length).map(m => ({ means: m })),
+      ...(Array.isArray(k.unsure) && k.unsure.length ? [{ unsure: byName(k.unsure.map(u => [plain(u && u.words), plain(u && u.why)])) }] : [])]);
   };
   const sameAsked = (a, b) => asked(a) === asked(b);
   // Marks drawn on a card's stills, as a send entry holds them (supersteward.py: markup_problem): {still's option id:
@@ -3046,13 +3104,38 @@
   const whatHeight = () => { const h = whatBox.hidden || bar.hidden ? 0 : Math.ceil(whatBox.getBoundingClientRect().height) + 8; toastEl.style.setProperty('--what-h', h + 'px'); };
   const whatWatch = typeof ResizeObserver === 'function' ? new ResizeObserver(whatHeight) : null;
   if (whatWatch) whatWatch.observe(whatBox);
-  // What goes (S10), and What's left of a send cut short: each card and exactly the lines the message carries for it,
-  // from the same builder as the comment, with the real number of parts. Redrawn while open, as answers change.
+  // What goes (S10), and What's left of a send cut short: a read-back. Each answer in one plain sentence the reviewer can
+  // check at a glance: what they said, their notes in their own words and whole, and marks on a picture counted. The
+  // comment's own lines (linesOf) are written for Claude; both are made from the same entry, so neither says more than
+  // the other. Redrawn while open, as answers change.
   let whatHtml = '', dropAsk = false;
-  const whatItems = list => '<ul>' + list.map(([cid, e, now]) => { const c = byId.get(cid); return '<li><a href="#item-' + esc(c ? c.key : cid) + '" data-act="goto" data-key="' + esc(c ? c.key : '') + '">' + esc(e.card.title) + '</a>'
-    + linesOf(e).map(l => '<span>' + esc(l) + '</span>').join('') + (now ? '<span class="now">' + esc(now) + '</span>' : '') + '</li>'; }).join('') + '</ul>';
+  const saidOf = (card, st, kind, markup) => {
+    const pk = metaPickable(card), b = t => '<b>' + esc(clean(t)) + '</b>', quoted = t => '“' + esc(clean(t).trim()) + '”', note = noteText(st.note), more = [];
+    const asAnswer = !!note && pk && st.useNote && !st.verdict && !st.picks.length;
+    if (note && !asAnswer) more.push('your note ' + quoted(st.note));
+    for (const o of card.options) {
+      const t = own(st.notes, o.id), m = isObj(markup) && Array.isArray(markup[o.id]) ? markup[o.id].length : 0;
+      if (noteText(t)) more.push('a note on ' + esc(clean(optLabel(o))) + ' ' + quoted(t));
+      if (m) more.push(plural(m, 'mark') + ' on ' + esc(clean(optLabel(o))));
+    }
+    const head = kind === 'withdrawn' ? 'You took your answer back' : st.verdict === 'none' ? b(VERDICT.none) : st.verdict === 'later' ? b(VERDICT.later) : st.picks.length ? andList(st.picks.map(id => b(labelIn(card, id))))
+      : asAnswer ? b('Your note is the answer') + ': ' + quoted(st.note) : pk ? 'Nothing picked' : '';
+    const t = head ? head + (more.length ? ', with ' + andList(more) : '') : andList(more), line = t.charAt(0).toUpperCase() + t.slice(1);
+    return (line || 'No answer') + (/[.!?…]”?$/.test(line.replace(/<[^>]*>/g, '')) ? '' : '.');
+  };
+  const readBack = e => saidOf(e.card, e.state, e.kind, e.markup) + (e.state.kept ? ' You kept it after the card changed.' : '');
+  const oldSaid = e => (!e.was ? '' : e.was.kind === 'withdrawn' ? 'You had taken your last answer back.' : (e.kind === 'withdrawn' ? 'You had sent: ' : 'Replaces what you sent: ') + saidOf(e.was.card && Array.isArray(e.was.card.options) ? { choices: [], ...e.was.card } : e.card, e.was.state, ''));
+  // The decision and Change are one link, as wide as the list: one thing to tap, one stop for Tab, and heard with the answer.
+  // What's left of a send already began says no Change: changing the card doesn't change what that send holds.
+  const whatItems = (list, going) => '<ul>' + list.map(([cid, e, now]) => { const c = byId.get(cid), was = oldSaid(e), id = 'rb-' + esc(cid);
+    return '<li><a href="#item-' + esc(c ? c.key : cid) + '" data-act="goto" data-key="' + esc(c ? c.key : '') + '" aria-describedby="' + id + (was ? ' ' + id + '.was' : '') + (now ? ' ' + id + '.now' : '') + '"><span class="rb-t">' + esc(e.card.title) + '</span>' + (going ? ' <span class="rb-go">Change</span>' : '') + '</a>'
+      + '<div class="rb-a" id="' + id + '">' + readBack(e) + '</div>' + (was ? '<div class="rb-s" id="' + id + '.was">' + was + '</div>' : '') + (now ? '<div class="rb-s now" id="' + id + '.now">' + now + '</div>' : '') + '</li>'; }).join('') + '</ul>';
+  // What doesn't go, on a line each at the end: cards held until the reviewer looks, and those not answered yet.
+  const notGoing = (cs, word) => (cs.length ? '<div class="rb-open"><span>' + cs.length + ' ' + word + ':</span> ' + cs.map(c => '<a href="#item-' + esc(c.key) + '" data-act="goto" data-key="' + esc(c.key) + '">' + esc(c.title) + '</a>').join('<span class="rb-c">, </span>') + '</div>' : '');
+  // As the header counts them (a note alone answers nothing), less those read back above or held.
+  const unanswered = c => pickable(c) && !heldOf(c.key) && !goesAs(c.key) && !answered(c) && !deferred(c) && !headsOf(c.id).some(h => h.kind === 'answer' || h.kind === 'later');
   // What becomes of a card that is left: how it reads now, or why it waits.
-  const nowOf = (cid, e) => { const c = byId.get(cid), now = nowIfChanged(cid, e); return [now ? 'Your answer now: ' + now : '', c && heldOf(c.key) ? 'Held until you choose or check this card.' : ''].filter(Boolean).join(' '); };
+  const nowOf = (cid, e) => { const c = byId.get(cid), s = c && get(c.key), now = nowIfChanged(cid, e); return [now ? 'Your answer now: ' + saidOf(asSeen(c, s.seen), stateOf(s), kindOf(c, s) || 'withdrawn') : '', c && heldOf(c.key) ? 'Held until you choose or check this card.' : ''].filter(Boolean).join(' '); };
   const renderWhat = () => {
     if (whatBox.hidden) return;
     const rec = recovering();
@@ -3069,7 +3152,8 @@
     else {
       const list = outgoing().map(k => [itemsById.get(k).id, entryFor(k, '', true)]); if (!list.length) return closeWhat();
       const parts = messages(list, nextSub).length;
-      html = whatItems(list) + (parts > 1 ? '<p>It goes in ' + parts + ' parts.</p>' : '');
+      html = whatItems(list, true) + notGoing(DATA.cards.filter(c => heldOf(c.key)), 'held until you look') + notGoing(DATA.cards.filter(unanswered), 'not answered')
+        + (parts > 1 ? '<p>It goes in ' + parts + ' parts.</p>' : '');
     }
     if (html === whatHtml) return;
     // Drawn again in place: a link in it that had focus keeps it (E2).
@@ -5012,7 +5096,7 @@
     if (c.line) L.push('Asked: ' + clean(c.line).trim().replace(/\s*\n\s*/g, '\n    '));          // its lines kept, indented as a note's are
     const os = c.choices.length ? c.choices : c.options;
     if (metaPickable(c) && os.length) L.push('Options: ' + os.map((o, i) => LET(i) + ' ' + q(optLabel(o))).join(', ') + (c.pick ? '; Claude suggested ' + q(labelIn(c, c.pick)) : '') + '.');
-    L.push(evText(c.evidence), ...(c.code || []).map(codeText));
+    L.push(evText(c.evidence), ...(c.unsure || []).map(u => 'Not sure of ' + q(u.words) + ': ' + flat(u.why)), ...(c.code || []).map(codeText));
     const w = c.work ? workItems().find(x => x.id === c.work) : null;
     if (c.work) L.push('Work: ' + (w ? flat(w.title) : c.work));
     return ['• ' + flat(c.title) + ' [' + c.id + ']', ...L.filter(Boolean).map(l => '  ' + l)].join('\n');

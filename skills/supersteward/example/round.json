@@ -139,6 +139,12 @@
    ],
    "pick": "wait",
    "why": "Two days is cheap, and a sync bug costs trust.",
+   "unsure": [
+    {
+     "words": "two more days",
+     "why": "My estimate from reading the code; nobody has tried the fix yet"
+    }
+   ],
    "reversible": "hard",
    "evidence": {
     "state": "unverified",
