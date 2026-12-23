@@ -2088,7 +2088,7 @@ def fit_agents(rec):
 def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None, now=None):
     """Everything the page draws from the record: work in flight, each round's time and cost, this week's limit, budgets and
     the answered rounds; and for Review, every answer Claude knows for each card with what it replaced (entries), the
-    cards whose latest answer Claude replied to (settled), those whose action Claude recorded as run or not (ran) and each card's signature as published (sigs; a build passes
+    cards whose latest answer Claude replied to (settled), those left for later with words from Claude (told), those whose action Claude recorded as run or not (ran) and each card's signature as published (sigs; a build passes
     its own). shows is each piece's checked before and after, by id; now, the build's own clock. The page shows this as built, and the same record from the db (supersteward.py sync) when its seq is
     greater."""
     root = git(['rev-parse', '--show-toplevel'], d)
@@ -2125,13 +2125,13 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
     weekly = costs.get('weekly') if isinstance(costs.get('weekly'), dict) else None
     weekly = {**weekly, 'percent': share(weekly.get('percent'))} if weekly else None
     updated = at.isoformat(timespec='seconds')
-    entries, settled, _, _, ran = answer_marks(d, rnd['id'], card_ids)
+    entries, settled, _, _, ran, told = answer_marks(d, rnd['id'], card_ids)
     # published: sigs say how the cards were published, so none of them means every card went, not that nobody knows.
     published = sigs is not None or read_published(d).get('round') == rnd['id']
     return fit_agents({'seq': next_seq(d, now), 'updated': updated, 'round': rnd['id'], 'rounds': rounds[-ROUNDS_MAX:], 'order': round_order(costs, rnd),
             'totals': {'work': len(logged), 'rounds': len(rounds), **({'upNext': len(queued)} if queued else {})}, 'work': items,
             **({'upNext': queued[:WORK_MAX]} if queued else {}), 'weekly': weekly, 'budgets': cfg['budgets'], 'decisions': decision_stats(d), 'entries': entries,
-            'settled': settled, 'ran': ran, 'sigs': published_sigs(d, rnd['id']) if sigs is None else sigs, 'published': published, 'note': str(costs.get('note') or '')})
+            'settled': settled, 'told': told, 'ran': ran, 'sigs': published_sigs(d, rnd['id']) if sigs is None else sigs, 'published': published, 'note': str(costs.get('note') or '')})
 
 
 def pane_record(d, rnd, cards, progress, now=None):
@@ -3750,7 +3750,8 @@ def answer_lines(e, card, today=False):
         if st['note']:
             lines.append('  Note: ' + quoted(st['note']))
     elif kind == 'later':
-        lines.append('  Decide later: not an answer yet; nothing to act on.')
+        lines.append('  Decide later: not an answer yet; nothing to act on.'
+                     + (' If their note asks something, answer what it asks in your reply and leave the decision open.' if st['note'] else ''))
         if st['note']:
             lines.append('  Also: ' + quoted(st['note']))
     elif not pickable(card) and not st['picks'] and not st['verdict']:
@@ -3858,16 +3859,18 @@ def latest_of(heads):
     return None
 
 
-def settled_of(heads):
+def settled_of(heads, later=False):
     """{sub, part, rev, hash, and reply (its words, when recorded)} while Claude's reply to the send holding the card's
-    latest answer is for exactly that answer; never for Decide later, and never while two different answers stand."""
+    latest answer is for exactly that answer; never for Decide later, and never while two different answers stand.
+    later: for a Decide later instead, only a reply with words, which answers what its note asked and settles nothing."""
     top = latest_of(heads)
-    if not top or top[1]['kind'] == 'later':
+    if not top or (top[1]['kind'] == 'later') != later:
         return None
     # The same answer may stand in two sends (two tabs): a reply to either settles it.
     for s, e in [top] + [x for x in heads if x is not top]:
         r = e.get('reply')
-        if isinstance(r, dict) and r.get('status') in ('replied', 'resolved') and (r.get('part'), r.get('rev'), r.get('hash')) == (e.get('part'), e['rev'], e['hash']):
+        if isinstance(r, dict) and r.get('status') in ('replied', 'resolved') and (r.get('part'), r.get('rev'), r.get('hash')) == (e.get('part'), e['rev'], e['hash']) \
+                and (r.get('text') or not later):
             return {'sub': s['id'], 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash'], **({'reply': r['text']} if r.get('text') else {})}
     return None
 
@@ -4287,15 +4290,15 @@ def answer_marks(d, rid, card_ids=None):
     """From rounds/<round>-answered.json, for the page: every answer Claude knows for each card (sent, accepted in chat,
     or sent from an older page), with what it replaced; the cards whose latest answer Claude replied to or resolved; and
     how many cards' latest answer was sent and how many accepted in chat; and the cards whose latest answer Claude
-    recorded as run, or as failed to run (ran_of). (entries, settled, counts, old, ran): old is True when the file is
-    from an earlier version and says nothing here until answered reads it again."""
+    recorded as run, or as failed to run (ran_of); and those left for later with words from Claude (told). (entries,
+    settled, counts, old, ran, told): old is True when the file is from an earlier version and says nothing here until answered reads it again."""
     counts = {'sent': 0, 'chat': 0}
     data, _ = read_saved(os.path.join(d, 'rounds', f'{rid}-answered.json'))
     if data is None:
-        return {}, {}, counts, False, {}
+        return {}, {}, counts, False, {}, {}
     if not (isinstance(data, dict) and isinstance(data.get('answered'), dict) and data['answered'].get('v') == 3):
-        return {}, {}, counts, True, {}
-    entries, settled, ran = {}, {}, {}
+        return {}, {}, counts, True, {}, {}
+    entries, settled, ran, told = {}, {}, {}, {}
     for cid, items in entries_by_card(archived_subs(data)).items():
         if card_ids is not None and cid not in card_ids:
             continue
@@ -4314,9 +4317,12 @@ def answer_marks(d, rid, card_ids=None):
             settled[cid] = mark
         if run:
             ran[cid] = run
+        answer = settled_of(heads, True)
+        if answer:
+            told[cid] = answer
         if top:
             counts['chat' if top[0]['source'] == 'chat' else 'sent'] += 1
-    return entries, settled, counts, False, ran
+    return entries, settled, counts, False, ran, told
 
 
 # ---------------------------------------------------------------- the round index and lessons
@@ -4876,7 +4882,7 @@ def cmd_answered(a):
 
     # Settling: one send, named by --send, --thread or both (then both must match), and only the answers this copy of
     # the records confirms in it (an older copy settles only what it held).
-    newly, reopened, not_marked, wordless, named = [], [], [], [], None
+    newly, reopened, not_marked, wordless, unanswered, named = [], [], [], [], [], None
     if a.replies and a.status not in ('replied', 'resolved'):
         die('--replies goes with --status replied (or resolved), for the send you replied to. Nothing was changed.')
     if a.status:
@@ -4916,7 +4922,8 @@ def cmd_answered(a):
             die(f"send {one_line(named['id'])} isn't in this copy of the records, so what it holds can't be checked: save the db_query "
                 'result for collection "answers" again, as it came, and run this again. Nothing was changed.')
         said = read_replies(a.replies, named['cards'], named['id']) if a.replies else {}
-        was_settled = {cid: settled_of(hs) for cid, hs in heads.items()}
+        said_on = lambda: {cid: settled_of(hs) or settled_of(hs, True) for cid, hs in heads.items()}
+        was_settled = said_on()
         for cid, e in named['cards'].items():
             if a.status == 'open':
                 e.pop('reply', None)
@@ -4927,9 +4934,11 @@ def cmd_answered(a):
                 e['reply'] = {'status': a.status, 'part': e.get('part'), 'rev': e['rev'], 'hash': e['hash'], **({'text': words} if words else {})}
                 if not words and e['kind'] not in ('later', 'withdrawn'):
                     wordless.append(cid)
+                elif not words and e['kind'] == 'later' and e['state']['note']:
+                    unanswered.append(cid)
             else:
                 not_marked.append(cid)
-        now_settled = {cid: settled_of(hs) for cid, hs in heads.items()}
+        now_settled = said_on()
         newly = in_order(cid for cid, m in now_settled.items() if m and m != was_settled.get(cid))
         reopened = in_order(cid for cid, m in was_settled.items() if m and not now_settled.get(cid))
 
@@ -5059,11 +5068,16 @@ def cmd_answered(a):
     if wordless:
         print(f'The page has no words of yours for {", ".join(in_order(wordless))}: it says only where your reply is. Run this again '
               'with --replies <file>, {"<card id>": "what you replied, in a sentence or two"}, so the reviewer reads it on the card.')
+    if unanswered:
+        print(f'Their note on a Decide later has no reply from you on the page: {", ".join(in_order(unanswered))}. If it asks something, '
+              'answer it with --replies <file>: the card shows your words and stays left for later.')
     if reopened:
         print(f'Open again on the page once you sync: {", ".join(reopened)}. Run: supersteward.py sync {a.dir}, then db_write "progress/now".')
     if a.status in ('replied', 'resolved') and not newly:
         print("Nothing new to mark settled: that send's answers were settled before, were replaced by a later send, or were left for later.")
-    waiting_reply = sorted({s['id'] for cid, (s, e) in latest.items() if e['kind'] != 'later' and not settled_of(heads[cid])})
+    # A Decide later waits too while its note, which may ask something, has no reply marked at all.
+    waiting_reply = sorted({s['id'] for cid, (s, e) in latest.items() if (e['kind'] != 'later' and not settled_of(heads[cid]))
+                            or (e['kind'] == 'later' and e['state']['note'] and not any(x.get('reply') for _, x in heads[cid]))})
     if made and made in waiting_reply:
         print(f'After you reply in chat, run this again with --send {made} --status replied, then sync: the page then shows those answers as {cfg["agent"]} replied.')
         waiting_reply.remove(made)
@@ -6668,7 +6682,7 @@ def cmd_sync(a):
     check_leaks(d, pane, cfg, p, secret_values(a.secrets) if a.secrets else None)
     refuse_not_finite(rec, 'the record', p)
     p.stop_if_any('CANNOT SYNC')
-    _, _, counts, old, _ = answer_marks(d, rnd['id'], ids)
+    _, _, counts, old, _, _ = answer_marks(d, rnd['id'], ids)
     write_round_index(d, costs)
     if old:
         print(f'warning: rounds/{rnd["id"]}-answered.json is from an earlier Supersteward, so nothing shows as sent or settled from it; '

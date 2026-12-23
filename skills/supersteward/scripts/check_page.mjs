@@ -5688,6 +5688,70 @@ async function check() {
       expect(o3.open && o3.seen && o3.focus && o3.says === 'A real phone, Dark mode, a slow network, more than 1,000 notes, right-to-left text', at('and so for a task that is ' + s + ', at its whole list (' + JSON.stringify(o3) + ')'));
     }
   });
+  // ----- what would help after Decide later: every question a note asks stands above its field, as its label, and stays -----
+  await dbFlow('w-later-note', FRESH_SEED, async ({ open, recs, doc, at, put, exportDb }) => {
+    const c = cards.find(k => k.choices.length === 2 && pickable(k)), other = cards.find(k => k !== c && k.choices.length && pickable(k)), heard = cards.find(k => k.mode === 'none' && k.id === 'heard') || noneCard;
+    if (!c || !other) return skipped.add('two cards with choices for the question on a note');
+    const LATER = 'What would help you decide? (optional)', NONE = 'What would work better? (optional)';
+    // The note as it shows: the words of its label, the field's own grey text, its name for a screen reader, and where
+    // the field stands under its label.
+    const note = (P, k) => P.evaluate(s => { const box = document.querySelector(s), l = box.querySelector('.note-l'), ta = box.querySelector('textarea'), f = box.querySelector('.field'), shown = l.cloneNode(true); shown.querySelectorAll('.vh').forEach(x => x.remove());
+      const desc = (ta.getAttribute('aria-describedby') || '').split(' ').map(i => document.getElementById(i)?.textContent || '').join(' ').trim(), lr = l.getBoundingClientRect(), fr = f.getBoundingClientRect();
+      return { shown: shown.textContent, name: ta.labels[0]?.textContent || '', ph: ta.placeholder, desc, lines: Math.round(lr.height / parseFloat(getComputedStyle(l).lineHeight)), gap: Math.round(fr.top - lr.top), h: Math.round(fr.height), cut: l.scrollWidth > l.clientWidth }; }, noteBox(k));
+    const P = await open(); await openCard(P, c);
+    const before = await note(P, c);
+    expect(before.shown === 'Your note' && before.ph === 'Add a note', at('a note that asks nothing keeps its label and grey text (' + JSON.stringify(before) + ')'));
+    await P.click(`${sel(c)} [data-act="verdict"][data-v="later"]`); await P.waitForTimeout(400);
+    const a = await note(P, c);
+    expect(a.shown === LATER && a.ph === '' && a.name.startsWith(LATER) && a.name.includes('your note on “' + c.title + '”') && !a.desc.includes('decide') && a.lines === 1 && !a.cut, at('after Decide later the note asks what would help, above the field, as its label (' + JSON.stringify(a) + ')'));
+    expect(a.gap === before.gap && a.h === before.h, at('the question takes the room the label had, so nothing hops (' + JSON.stringify([before.gap, before.h, a.gap, a.h]) + ')'));
+    expect(!(await P.evaluate(s => document.activeElement === document.querySelector(s), noteTa(c))), at('Decide later asks nothing of the keyboard: focus stays'));
+    await P.screenshot({ path: join(out, 'w-later-note.png') });
+    await P.fill(noteTa(c), 'What would the wait cost the testers?'); await P.waitForTimeout(1500);
+    const b = await note(P, c), d1 = doc('answers', c.key);
+    expect(b.shown === LATER && d1 && d1.verdict === 'later' && d1.note === 'What would the wait cost the testers?', at('the question stays while they type, and the words save with Decide later (' + JSON.stringify([b.shown, d1 && d1.note]) + ')'));
+    await P.reload(); await P.waitForTimeout(1800); await openCard(P, c);
+    const r = await note(P, c);
+    expect(r.shown === LATER && r.ph === '', at('after a reload the question is there, the field’s grey text still empty (' + JSON.stringify(r) + ')'));
+    // Empty is fine: nothing is required. None of these keeps its own question while words are typed; a card with nothing
+    // to pick asks its own once its note is opened.
+    await openCard(P, other); await P.click(`${sel(other)} [data-act="verdict"][data-v="none"]`); await P.waitForTimeout(300);
+    const n0 = await note(P, other); await P.fill(noteTa(other), 'A third spacing'); await P.waitForTimeout(400); const n1 = await note(P, other);
+    expect(n0.shown === NONE && n1.shown === NONE && n0.ph === '' && n0.name.startsWith(NONE), at('None of these asks what would work better, above the field, also once typed (' + JSON.stringify([n0.shown, n1.shown]) + ')'));
+    if (heard) { await openCard(P, heard); const h = await note(P, heard); expect(h.shown === 'Anything to change?' && h.ph === '', at('a card with nothing to pick asks its question above its note (' + JSON.stringify(h) + ')')); }
+    // At the narrowest width the question is whole, and the page doesn't scroll sideways.
+    await openCard(P, c); await P.setViewportSize({ width: 320, height: 640 }); await P.waitForTimeout(200);
+    const w = await note(P, c); expect(!w.cut && !(await sideways(P)), at('the question is whole at 320 px (' + JSON.stringify(w) + ')')); await P.setViewportSize({ width: 390, height: 844 }); await P.waitForTimeout(200);
+    // Sent, it is Decide later with their words beside it, and the decision stays open.
+    await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);
+    const m = (await log(P)).sent[0] || '', lines = blocksOf(m)[c.id] || [];
+    expect(lines.includes('Decide later') && lines.includes('Also: “What would the wait cost the testers?”'), at('the question goes with Decide later (' + JSON.stringify(lines) + ')'));
+    const e = entOf(recs()[0] && recs()[0].rec, c.id);
+    expect(!!e && e.kind === 'later', at('the send keeps it as left for later, not as an answer (' + JSON.stringify(e && e.kind) + ')'));
+    // Claude answers the question: the words reach the card, which stays left for later and open.
+    const REPLY = 'The wait costs them one more week without it.', d = scratchCopy();
+    try {
+      let x = py('build', d); if (x.ok) x = py('answered', d, '--db', exportDb(d), '--no-cost');
+      const sid = subOf(m);
+      writeFileSync(join(d, 'replies.json'), JSON.stringify({ [c.id]: REPLY }));
+      if (x.ok) x = py('answered', d, '--db', exportDb(d), '--send', sid, '--status', 'replied', '--replies', join(d, 'replies.json'), '--no-cost');
+      const s = x.ok ? py('sync', d) : x;
+      if (!s.ok) problems.push(at('supersteward.py answered or sync failed: ' + tailOf(s)));
+      else {
+        put('progress', 'now', progNow(d)); await P.waitForTimeout(1500);
+        const shows = () => P.evaluate(q => { const el = document.querySelector(q), r = el.querySelector('.fold-r'), b = el.querySelector('.said-back');
+          return { folded: el.hasAttribute('data-folded'), row: r && r.getClientRects().length ? r.textContent : '', back: b && !b.hidden ? b.textContent : '', word: el.querySelector('.st-word').textContent, state: el.dataset.state }; }, sel(c));
+        const f = await shows(); await openCard(P, c); const o = await shows();
+        expect((f.folded ? f.row : f.back).includes(REPLY) && o.back.includes(REPLY) && o.back.includes('Claude replied'), at('Claude’s answer to the question shows on the card (' + JSON.stringify([f, o]) + ')'));
+        expect(o.state === 'later' || o.state === 'sent', at('and the card is not settled by it (' + JSON.stringify(o.state) + ')'));
+        expect(!/replied/i.test(o.word), at('it reads as sent, not as settled (' + JSON.stringify(o.word) + ')'));
+        await P.screenshot({ path: join(out, 'w-later-note-reply.png') });
+      }
+    } finally { rmSync(d, { recursive: true, force: true }); }
+    // Taken back, the note is a note again.
+    await openCard(P, c); await P.click(`${sel(c)} [data-act="verdict"][data-v="later"]`); await P.waitForTimeout(400);
+    const u = await note(P, c); expect(u.shown === 'Your note' && u.ph === 'Add a note', at('taken back, the note asks nothing again (' + JSON.stringify(u) + ')'));
+  });
   // Another host (references/hosts.md): the page runs on any host that gives it the adapter, finds that adapter before
   // the claude.ai runtime, and writes nothing of Claude's: Send, the receipts and every line it writes name the agent
   // the host says. Claude's own words in the round are renamed first, so what still says Claude is the page's. An
@@ -9025,8 +9089,8 @@ async function check() {
     expect(!shown.none && shown.later && !shown.suggest && !shown.useNote, at('a verdict card offers Decide later, not None of these, Use my note as the answer or a suggestion of Claude’s (' + JSON.stringify(shown) + ')'));
     // One tap: Needs changes, and the note is where the reviewer is, asking what needs to change.
     await P.click(`${sel(c)} [data-act="choose"][data-choice="changes"]`); await P.waitForTimeout(200);
-    const after = await P.evaluate(([s, ta]) => ({ on: [...document.querySelectorAll(s + ' [data-act="choose"]')].map(b => b.getAttribute('aria-checked')), focused: document.activeElement === document.querySelector(ta), ph: document.querySelector(ta)?.placeholder || '' }), [sel(c), noteTa(c)]);
-    expect(JSON.stringify(after.on) === '["false","true"]' && after.focused && after.ph === 'What needs to change?', at('one tap on Needs changes picks it and takes focus to the note, which asks what needs to change (' + JSON.stringify(after) + ')'));
+    const after = await P.evaluate(([s, ta]) => ({ on: [...document.querySelectorAll(s + ' [data-act="choose"]')].map(b => b.getAttribute('aria-checked')), focused: document.activeElement === document.querySelector(ta), ask: document.querySelector(ta)?.labels[0]?.textContent || '' }), [sel(c), noteTa(c)]);
+    expect(JSON.stringify(after.on) === '["false","true"]' && after.focused && after.ask.startsWith('What needs to change?'), at('one tap on Needs changes picks it and takes focus to the note, which asks what needs to change (' + JSON.stringify(after) + ')'));
     await P.keyboard.type('The empty state is too loud'); await P.waitForTimeout(1500);
     await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1500);
     const m = (await log(P)).sent[0] || '', lines = blocksOf(m)[c.id] || [], r = recs().find(x => x.sub === subOf(m)), e = r && r.entries[c.id];
@@ -9034,8 +9098,8 @@ async function check() {
     expect(!!e && JSON.stringify(e.card.choices) === '[{"id":"approve","label":"Approve"},{"id":"changes","label":"Needs changes"}]' && e.card.mode === 'one', at('the send keeps the verdict card as the reviewer saw it (' + JSON.stringify(e && e.card) + ')'));
     // One tap the other way: Approve replaces Needs changes; the note stays the reviewer's.
     await openCard(P, c); await P.click(`${sel(c)} [data-act="choose"][data-choice="approve"]`); await P.waitForTimeout(200);
-    const ok = await P.evaluate(([s, ta]) => ({ on: [...document.querySelectorAll(s + ' [data-act="choose"]')].map(b => b.getAttribute('aria-checked')), ph: document.querySelector(ta)?.placeholder || '', note: document.querySelector(ta)?.value || '' }), [sel(c), noteTa(c)]);
-    expect(JSON.stringify(ok.on) === '["true","false"]' && ok.ph === 'Add a note' && ok.note === 'The empty state is too loud', at('one tap on Approve replaces Needs changes and keeps the note (' + JSON.stringify(ok) + ')'));
+    const ok = await P.evaluate(([s, ta]) => ({ on: [...document.querySelectorAll(s + ' [data-act="choose"]')].map(b => b.getAttribute('aria-checked')), ph: document.querySelector(ta)?.placeholder || '', ask: document.querySelector(ta)?.labels[0]?.textContent || '', note: document.querySelector(ta)?.value || '' }), [sel(c), noteTa(c)]);
+    expect(JSON.stringify(ok.on) === '["true","false"]' && ok.ph === 'Add a note' && ok.ask.startsWith('Your note') && ok.note === 'The empty state is too loud', at('one tap on Approve replaces Needs changes and keeps the note (' + JSON.stringify(ok) + ')'));
   });
   // An approval is a decision, apart from whether what it sets going ran. A card can say what Claude does once it is
   // answered (action); once the answer went, its row says Recorded, not run until Claude records the run (supersteward.py

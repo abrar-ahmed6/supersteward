@@ -540,6 +540,31 @@ class Records(Folder):
         self.assertEqual(code, 0, out)
         self.assertEqual(self.progress()['settled']['a']['reply'], 'Kept as it is. It ships soon.', 'resolving keeps the words')
 
+    def test_a_reply_to_a_decide_later_reaches_the_page_and_settles_nothing(self):
+        docs = [send3('s1', {'a': self.e3('a', 'later', verdict='later', note='What would B cost?'), 'b': self.e3('b', 'later', verdict='later')}),
+                try3('s1', 0), ok3('s1', 0)]
+        code, out = self.answered(*docs)
+        self.assertEqual(code, 0, out)
+        self.assertIn('answer what it asks in your reply', out)
+        self.assertIn('Waiting for your reply: send s1', out)
+        code, out = self.answered(*docs, args=('--send', 's1', '--status', 'replied'))
+        self.assertEqual(code, 0, out)
+        self.assertIn('Their note on a Decide later has no reply from you on the page: a.', out)
+        self.assertNotIn('Waiting for your reply', out)
+        f = os.path.join(self.dir, 'replies.json')
+        with open(f, 'w', encoding='utf-8') as h:
+            json.dump({'a': 'About two hours.'}, h)
+        code, out = self.answered(*docs, args=('--send', 's1', '--status', 'replied', '--replies', f))
+        self.assertEqual(code, 0, out)
+        self.assertIn('replied, on the page, once you sync: a.', out)
+        self.assertNotIn('has no reply from you', out)
+        got = self.progress()
+        self.assertEqual(got['settled'], {}, 'Decide later never settles')
+        self.assertEqual((set(got['told']), got['told']['a']['reply'], got['told']['a']['sub']), ({'a'}, 'About two hours.', 's1'))
+        code, out = self.answered(*docs, args=('--send', 's1', '--status', 'open'))
+        self.assertIn('Open again on the page once you sync: a.', out)
+        self.assertEqual(self.progress()['told'], {})
+
     def test_v3_two_tabs_posting_one_part_are_read_once(self):
         docs = [send3('s1', {'a': self.e3('a', 'answer', ['x'])}), try3('s1', 0, 'vB'), try3('s1', 0, 'vA'),
                 ok3('s1', 0, 'vB', 'tB'), ok3('s1', 0, 'vA', 'tA')]

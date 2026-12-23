@@ -925,18 +925,21 @@
 
   // ---------- decisions ----------
   const fmtDur = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
-  // A note has a label you can see above it, which stays while typing (the placeholder only asks), and which names, to a
-  // screen reader, the decision and the option it is for. It is described by what its placeholder asks, when that is
-  // more than "Add a note" (a verdict card's "What needs to change?" is heard on focus), and by its state: Saving…,
-  // Saved, or Not saved and why (setState).
+  // A note has a label you can see above it, which stays while typing, and which names, to a screen reader, the decision
+  // and the option it is for. Where the note asks something ("What needs to change?"), the question is that label: it
+  // stays while they type, and the field's own grey text is empty. It is described by its state: Saving…, Saved, or Not
+  // saved and why (setState).
+  // What this card's note asks whatever is in it, or nothing: Decide later asks what would help, the rest is noteAsks.
+  const questionOf = (c, s) => { const q = s.verdict === 'later' ? 'What would help you decide? (optional)' : noteAsks(c, { ...s, note: '' }); return q === 'Add a note' ? '' : q; };
+  const noteLabel = (c, o, ask) => (o ? 'Your note on ' + esc(optName(c, o)) + '<span class="vh">, in “' + esc(c.title) + '”</span>'
+    : ask ? esc(ask) + '<span class="vh">, your note on “' + esc(c.title) + '”</span>' : 'Your note<span class="vh"> on “' + esc(c.title) + '”</span>');
   const noteBlock = (c, o, value) => {
-    const key = c.key, wait = !ready && cardKeys.has(key), ro = wait || viewOnly, id = 'nt-' + key + (o ? '.' + o.id : ''), ask = o ? 'Add a note' : noteAsks(c, get(key));
+    const key = c.key, wait = !ready && cardKeys.has(key), ro = wait || viewOnly, id = 'nt-' + key + (o ? '.' + o.id : ''), ask = o ? '' : questionOf(c, get(key)), hint = ask ? '' : 'Add a note';
     return '<div class="note"' + (!o && recap(c) && !noteText(value) ? ' hidden' : '') + ' data-item="' + esc(key) + '"' + (o ? ' data-opt="' + esc(o.id) + '"' : '') + '>'
-      + '<label class="note-l" for="' + esc(id) + '">' + (o ? 'Your note on ' + esc(optName(c, o)) + '<span class="vh">, in “' + esc(c.title) + '”</span>' : 'Your note<span class="vh"> on “' + esc(c.title) + '”</span>') + '</label>'
-      + '<div class="field"><textarea id="' + esc(id) + '" rows="1" data-ask="' + esc(ask) + '" placeholder="' + esc(viewOnly ? '' : wait ? 'Loading your answers…' : ask) + '" aria-describedby="ask-' + esc(id) + ' st-' + esc(id) + '"' + (ro ? ' readonly' : '') + '>' + esc(value) + '</textarea>'
+      + '<label class="note-l" for="' + esc(id) + '">' + noteLabel(c, o, ask) + '</label>'
+      + '<div class="field"><textarea id="' + esc(id) + '" rows="1" data-ask="' + esc(hint) + '" placeholder="' + esc(viewOnly ? '' : wait ? 'Loading your answers…' : hint) + '" aria-describedby="st-' + esc(id) + '"' + (ro ? ' readonly' : '') + '>' + esc(value) + '</textarea>'
       + '<div class="tools"><button type="button" class="btn ghost small" data-act="tidy" hidden>' + ICON.wand + 'Improve</button>'
       + '<button type="button" class="btn ghost icon mic" data-act="mic" aria-label="Speak your note" title="Speak your note" hidden' + (wait ? ' disabled' : '') + '>' + ICON.mic + '</button></div></div>'
-      + '<span class="vh" id="ask-' + esc(id) + '">' + (ask === 'Add a note' ? '' : esc(ask)) + '</span>'
       + '<div class="partial" aria-live="polite"></div>'
       + '<div class="note-foot"><span class="dict"></span><span class="why" aria-live="polite"></span><span class="state" id="st-' + esc(id) + '"></span><button type="button" class="btn ghost small" data-act="tidy-undo" hidden>' + ic('undo') + '<span>Undo rewrite</span></button></div>'
       + '<div class="tidy" hidden></div></div>';
@@ -2330,9 +2333,8 @@
     $$('[data-act="verdict"]', el).forEach(x => { const on = s.verdict === x.dataset.v; x.disabled = !canEdit(key); x.setAttribute('aria-pressed', on); setGlyph($('.g', x), on ? x.dataset.v + '-on' : x.dataset.v); });
     syncVNote(key);
     const nt = $('.dec-body > .note textarea', el);
-    // What the note asks, as its placeholder and, beyond "Add a note", in its description: on a verdict card, focus taken
-    // there by Needs changes is heard as the question.
-    if (nt && canEdit(key)) { const ask = noteAsks(c, s), d = document.getElementById('ask-' + nt.id); nt.placeholder = nt.dataset.ask = ask; if (d) d.textContent = ask === 'Add a note' ? '' : ask; }
+    // What the note asks, as its label: on a verdict card, focus taken there by Needs changes is heard as the question.
+    if (nt && canEdit(key)) { const ask = questionOf(c, s), l = nt.labels[0], h = noteLabel(c, null, ask); nt.placeholder = nt.dataset.ask = ask ? '' : 'Add a note'; if (l && l.innerHTML !== h) l.innerHTML = h; }
     // A note on a card that asks for a pick: the offer to make it the answer, while nothing is picked (R1). It answers
     // only for the words it was given for: changed elsewhere, it is offered again.
     const nu = $('.note-use', el), nb = nu && $('[data-act="use-note"]', nu);
@@ -2760,7 +2762,9 @@
     const run = runOf(c, s), fn = $('.fold-n', el), rl = $('.ran-line', el);
     if (fa) fa.textContent = answerText(c, s) || (recap(c) ? heardCounts(c.line) : '');
     // Claude's reply to this very answer, in its words; one marked replied without them says where it is.
-    const back = word === REPLIED ? settledFor(c.id) : null, words = back && typeof back.reply === 'string' ? back.reply.trim() : '';
+    // A Decide later has words too when Claude answered what its note asked: shown, and the card stays left for later.
+    const asked = kindOf(c, s) === 'later' && (word.startsWith('Sent ') || word === 'Accepted in chat') && settledOf(c, s, headOf(c.id), 'told');
+    const back = word === REPLIED ? settledFor(c.id) : asked ? settledFor(c.id, 'told') : null, words = back && typeof back.reply === 'string' ? back.reply.trim() : '';
     const where = back && (headOf(c.id) || {}).source === 'chat' ? 'in your chat' : 'in Comments';
     const fr = $('.fold-r', el), sb = $('.said-back', el);
     if (fr) { const h = !back ? '' : words ? '<b>' + esc(AGENT) + ':</b> ' + esc(words) : esc(AGENT) + '’s reply is ' + where; if (fr.innerHTML !== h) fr.innerHTML = h; }
@@ -3422,10 +3426,10 @@
   };
   // Settled (contract §6): Claude replied to or resolved the very send, part, revision and answer that stands, and the
   // draft is that answer; never by time, and never for Decide later, which Claude doesn't act on.
-  const settledFor = cid => { const m = progressRec.settled, x = isObj(m) ? own(m, cid) : null; return isObj(x) && typeof x.sub === 'string' && typeof x.hash === 'string' && Number.isInteger(x.rev) ? x : null; };
+  const settledFor = (cid, from = 'settled') => { const m = progressRec[from], x = isObj(m) ? own(m, cid) : null; return isObj(x) && typeof x.sub === 'string' && typeof x.hash === 'string' && Number.isInteger(x.rev) ? x : null; };
   // The same answer may stand in two sends (two tabs): a reply to either settles it.
   const settles = (x, h) => x.sub === h.sub && (x.part ?? null) === (h.part ?? null) && x.rev === h.rev && x.hash === h.hash;
-  const settledOf = (c, s, h) => { const x = settledFor(c.id); return !!h && !!x && x.hash === h.hash && isSent(s, h) && headsOf(c.id).some(y => settles(x, y)); };
+  const settledOf = (c, s, h, from) => { const x = settledFor(c.id, from); return !!h && !!x && x.hash === h.hash && isSent(s, h) && headsOf(c.id).some(y => settles(x, y)); };
   // What one card's answer carries in a send: kind, revision, hash, the card it answered (its signature), the answers
   // it replaces, the answer exactly as saved, and the card as shown (B4).
   const stateOf = s => ({ picks: [...s.picks], verdict: s.verdict || '', note: s.note, notes: Object.fromEntries(Object.entries(s.notes || {}).filter(([, t]) => typeof t === 'string' && t.trim())), useNote: noteOk(s), kept: !!s.kept, ...withVersions(s) });
