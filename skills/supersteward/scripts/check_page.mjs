@@ -4648,6 +4648,216 @@ async function check() {
     await open(kinds.slice(0, 5)); const few = await look(); await open(Array(8).fill('done')); const one = await look();
     expect(!few.sw.length && few.chips === '3 done / 1 for later / 1 answered' && !one.sw.length && one.chips === '8 done', at('five notes, or all of one kind, keep plain counts: there is nothing to filter (' + JSON.stringify([few, one]) + ')'));
   });
+  // Films never start by themselves (the owner, round 19): a still poster, a button on its badge, one at a time, once.
+  await flow('y19c-films', 'all', FRESH_SEED, async (p, at, serve) => {
+    const c = cards.find(x => x.options.filter(o => o.type === 'video').length >= 2); if (!c) return skipped.add('card with two films');
+    const [F, G] = c.options, rest = (ms = 350) => p.waitForTimeout(ms);
+    await openCard(p, c); await p.locator(tileSel(c, F)).scrollIntoViewIfNeeded(); await rest(900);
+    const still = await p.evaluate(() => [...document.querySelectorAll('#view-review video')].map(v => [v.paused, v.currentTime, v.loop, v.autoplay, !!v.poster, getComputedStyle(v).visibility]));
+    expect(still.length >= 2 && still.every(([paused, t, loop, auto, poster, vis]) => paused && t === 0 && !loop && !auto && poster && vis === 'visible'), at('no film starts by itself or loops: each shows its poster (' + JSON.stringify(still) + ')'));
+    const see = o => p.evaluate(t => { const e = document.querySelector(t), v = e.querySelector('video'), b = e.querySelector('button.dur-b'), r = b && b.getBoundingClientRect(), m = e.querySelector('.media').getBoundingClientRect();
+      return { name: b?.getAttribute('aria-label') || '', w: r ? Math.round(r.width) : 0, h: r ? Math.round(r.height) : 0, at: r ? [Math.round(r.left - m.left), Math.round(m.bottom - r.bottom)] : [], text: (b?.textContent || '').trim(), icon: b?.querySelector('use')?.getAttribute('href') || '', nested: !!b?.parentElement.closest('button'), paused: v.paused, ended: v.ended, t: +v.currentTime.toFixed(2), d: +v.duration.toFixed(2), viewer: !document.querySelector('#viewer').hidden }; }, tileSel(c, o));
+    const badge = o => p.locator(tileSel(c, o) + ' button.dur-b'), a = await see(F);
+    if (!expect(a.name === 'Play ' + F.label && a.w >= 44 && a.h >= 44 && a.at.every(n => n >= -1 && n <= 4) && /^\d:\d\d$/.test(a.text) && a.icon === '#i-play' && !a.nested, at('the badge at the bottom left is a button of its own, 44 px, named Play and the film (' + JSON.stringify(a) + ')'))) return;
+    await badge(F).click(); await rest(500); const b = await see(F);
+    expect(!b.paused && b.t > 0 && !b.viewer && b.name === 'Pause ' + F.label && b.icon === '#i-pause', at('it plays the film in place and is Pause meanwhile (' + JSON.stringify(b) + ')'));
+    await p.screenshot({ path: join(out, 'y19c-films-playing.png') });
+    await badge(G).click(); await rest(400); const [f2, g2] = [await see(F), await see(G)];
+    expect(f2.paused && f2.name === 'Play ' + F.label && !g2.paused, at('only one film plays at a time (' + JSON.stringify([f2, g2]) + ')'));
+    await badge(G).click(); await rest(200); const g3 = await see(G);
+    expect(g3.paused && g3.t > 0 && g3.name === 'Play ' + G.label, at('Pause stops it where it is (' + JSON.stringify(g3) + ')'));
+    await badge(G).focus(); await p.keyboard.press('Enter'); await p.waitForFunction(t => document.querySelector(t + ' video').ended, tileSel(c, G), { timeout: 8000 }).catch(() => {}); await rest(600); const g4 = await see(G);
+    expect(g4.ended && g4.paused && Math.abs(g4.t - g4.d) < 0.1 && g4.name === 'Play ' + G.label + ' again', at('by keyboard too; at the end it stands on its last frame and is Play again (' + JSON.stringify(g4) + ')'));
+    await badge(G).click(); await rest(300); const g5 = await see(G);
+    expect(!g5.paused && g5.t < g4.d - 0.3, at('Play again starts it over (' + JSON.stringify(g5) + ')'));
+    await p.evaluate(() => scrollTo(0, document.documentElement.scrollHeight)); await rest(600);
+    expect((await see(G)).paused, at('out of sight it stops'));
+    await p.locator(tileSel(c, F)).scrollIntoViewIfNeeded(); await rest(); await p.locator(tileSel(c, F) + ' .media').click({ position: { x: 60, y: 60 } }); await rest(700);
+    const v = () => p.evaluate(() => { const v = document.querySelector('#viewer video'); return v && { paused: v.paused, loop: v.loop, ended: v.ended, t: +v.currentTime.toFixed(2), label: document.querySelector('#lb-play').getAttribute('aria-label') }; }), v1 = await v();
+    expect(!!v1 && !v1.paused && !v1.loop, at('the rest of the picture opens full screen, where it plays, without looping (' + JSON.stringify(v1) + ')'));
+    await p.waitForFunction(() => document.querySelector('#viewer video').ended, null, { timeout: 8000 }).catch(() => {}); await rest(300); const v2 = await v();
+    expect(v2.ended && v2.paused && v2.label === 'Play', at('once: at its end it stands there (' + JSON.stringify(v2) + ')'));
+    await p.click('#viewer .lb-nav.next'); await rest(900); const v3 = await v();
+    expect(!v3.paused && v3.t < 1.5, at('a step from a finished film plays the next one from its start (' + JSON.stringify(v3) + ')'));
+  });
+  // The full-screen viewer: nothing of the page shows through, its tips fit what is up, on a phone its arrows stand below
+  // the picture, and the page behind it is out of reach.
+  await flow('y19c-viewer', 'all', FRESH_SEED, async (p, at, serve) => {
+    const film = cards.find(x => x.options.filter(o => o.type === 'video').length >= 2), still = cards.find(x => x.options.filter(o => o.type === 'image').length >= 3); if (!film || !still) return skipped.add('films and stills for the viewer');
+    const rest = (ms = 450) => p.waitForTimeout(ms), open = async (q, c) => { await openCard(q, c); await q.locator(tileSel(c, c.options[0]) + ' .media').click({ position: { x: 60, y: 60 } }); await q.waitForTimeout(600); };
+    const look = q => q.evaluate(() => { const lb = document.querySelector('#viewer'), r = e => e.getBoundingClientRect(), pic = r(lb.querySelector('.frame img, .frame video')), n = [...lb.querySelectorAll('.lb-nav')].map(r), pick = r(lb.querySelector('#lb-pick')), hint = lb.querySelector('.lb-hint');
+      const seen = [...hint.querySelectorAll('*'), hint].filter(e => !e.children.length && e.getClientRects().length).map(e => e.textContent).join('');
+      return { bg: getComputedStyle(lb).backgroundColor, hint: hint.innerText.replace(/\s+/g, ' ').trim(), below: n.every(b => b.top >= pic.bottom - 1), row: n.every(b => Math.abs((b.top + b.height / 2) - (pick.top + pick.height / 2)) <= 4), apart: n.every(b => b.right <= pick.left || b.left >= pick.right), big: n.every(b => b.width >= 44 && b.height >= 44), side: n.every(b => b.top < pic.bottom && b.bottom > pic.top), inert: [document.querySelector('.wrap').inert, document.querySelector('#sendbar').inert, !!document.querySelector('.skip')?.inert], wide: document.documentElement.scrollWidth > innerWidth + 1 }; });
+    const solid = bg => /^rgb\(/.test(bg);
+    await open(p, still); const s = await look(p);
+    expect(solid(s.bg), at('the viewer’s background is solid (' + s.bg + ')'));
+    expect(s.hint === 'Pinch or double-tap to zoom', at('on touch a still says how to zoom, and nothing of scroll, double-click or keys (' + JSON.stringify(s.hint) + ')'));
+    expect(s.below && s.row && s.apart && s.big && !s.wide, at('on a phone the arrows stand below the picture, in the row with its buttons (' + JSON.stringify(s) + ')'));
+    expect(s.inert.every(Boolean), at('the page behind is inert (' + s.inert + ')'));
+    await p.screenshot({ path: join(out, 'y19c-viewer-phone.png') });
+    for (const w of [320, 560]) { await p.setViewportSize({ width: w, height: 700 }); await rest(); const x = await look(p); expect(x.below && x.row && x.apart && !x.wide, at(w + ' px: the arrows keep their row (' + JSON.stringify(x) + ')')); }
+    await p.setViewportSize({ width: 390, height: 844 }); await p.emulateMedia({ colorScheme: 'dark' }); await rest(); const d = await look(p);
+    expect(solid(d.bg), at('solid in Dark too (' + d.bg + ')')); await p.screenshot({ path: join(out, 'y19c-viewer-phone-dark.png') });
+    await p.click('#lb-close'); await rest();
+    expect(await p.evaluate(() => ![...document.body.children].some(e => e.inert)), at('closed, the page is in reach again'));
+    await open(p, film); const f = await look(p);
+    expect(f.hint === 'Pinch or double-tap to zoom', at('a film on touch says the same (' + JSON.stringify(f.hint) + ')'));
+    await p.click('#lb-close'); await rest();
+    const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 } }), q = await ctx.newPage(); q.setDefaultTimeout(8000);
+    q.on('pageerror', e => problems.push(at('page error: ' + e.message)));
+    await q.goto(base + '/#review'); await q.waitForTimeout(900);
+    await open(q, still); const ds = await look(q);
+    expect(ds.hint === 'Pinch, scroll or double-click to zoom' && ds.side, at('with a mouse a still says how to zoom only, and the arrows stay beside the picture (' + JSON.stringify(ds) + ')'));
+    await q.screenshot({ path: join(out, 'y19c-viewer-desk.png') });
+    await q.click('#lb-close'); await q.waitForTimeout(400); await open(q, film); const df = await look(q);
+    expect(/^Pinch, scroll or double-click to zoom · .*step a frame.*Esc closes$/.test(df.hint), at('a film adds the frame and play keys (' + JSON.stringify(df.hint) + ')'));
+    await ctx.close();
+  });
+  // Pictures on a card: the sign that one opens larger, one note box for one picture, three on a phone, the suggestion
+  // right above the answers, and before and after one under the other on a phone.
+  await flow('y19c-pictures', 'all', FRESH_SEED, async (p, at, serve) => {
+    const three = cards.find(x => x.options.length === 3 && x.options.every(o => o.type === 'image')), one = cards.find(x => x.options.length === 1 && x.options[0].type === 'image' && x.choices.length), film = cards.find(x => x.options.some(o => o.type === 'video'));
+    if (!three || !one || !film) return skipped.add('cards of three stills, one still and films');
+    const rest = (ms = 350) => p.waitForTimeout(ms);
+    const sign = (q, c) => q.evaluate(s => { const m = document.querySelector(s + ' .media'), z = m.querySelector('.zoom'); if (!z) return null; const a = z.getBoundingClientRect(), b = m.getBoundingClientRect(), d = m.parentElement.querySelector('.dur-b'), k = d && d.getBoundingClientRect();
+      return { shown: getComputedStyle(z).opacity, right: Math.round(b.right - a.right), foot: Math.round(b.bottom - a.bottom), clear: !k || a.left >= k.right || a.top >= k.bottom, icon: z.querySelector('use')?.getAttribute('href'), hidden: !!z.querySelector('svg[aria-hidden]') }; }, sel(c));
+    await openCard(p, three); const t = await sign(p, three); await openCard(p, film); const tf = await sign(p, film);
+    expect(!!t && !!tf && [t, tf].every(x => +x.shown === 1 && x.right >= 0 && x.right <= 8 && x.foot >= 0 && x.foot <= 8 && x.clear && x.hidden), at('on touch a picture and a film show a sign in their bottom right corner that they open larger (' + JSON.stringify([t, tf]) + ')'));
+    await openCard(p, one);
+    const notes = c => p.evaluate(s => ({ tile: [...document.querySelectorAll(s + ' .tile .note-btn')].filter(e => e.getClientRects().length).length, card: [...document.querySelectorAll(s + ' .dec-body > .note')].filter(e => e.getClientRects().length).length }), sel(c));
+    const n1 = await notes(one), n3 = await notes(three);
+    expect(n1.tile === 0 && n1.card === 1 && n3.tile === 3, at('a card with one picture has one note box; several pictures keep theirs (' + JSON.stringify([n1, n3]) + ')'));
+    await p.locator(sel(one)).screenshot({ path: join(out, 'y19c-pictures-one.png') });
+    await p.locator(tileSel(one, one.options[0]) + ' .media').click({ position: { x: 40, y: 40 } }); await rest(600); await p.click('#lb-note'); await rest(700);
+    const to = await p.evaluate(() => { const a = document.activeElement; return [a.tagName, !!a.closest('.tile'), a.closest('[data-item]')?.dataset.item]; });
+    expect(to[0] === 'TEXTAREA' && !to[1] && to[2] === one.key, at('full screen, Add a note goes to that one box (' + JSON.stringify(to) + ')'));
+    await p.evaluate(([k, c, id, o]) => window.__write('answers', k, { round: id, card: c, picks: [], notes: { [o]: 'Saved on the picture' }, note: '', updatedAt: Date.now() }), [one.key, one.id, DATA.round.id, one.options[0].id]); await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await rest(1200); await openCard(p, one);
+    const n2 = await notes(one), v2 = await p.inputValue(tileSel(one, one.options[0]) + ' textarea');
+    expect(n2.tile === 1 && v2 === 'Saved on the picture' && await p.locator(tileSel(one, one.options[0]) + ' textarea').isVisible(), at('a note already saved on the picture shows as before (' + JSON.stringify([n2, v2]) + ')'));
+    // Three on a phone: the third stands under the first, at its width, its label and Pick lined up as theirs.
+    await openCard(p, three);
+    const boxes = await p.evaluate(s => [...document.querySelectorAll(s + ' .tile')].map(t => ['.media', '.cap', '[data-act="pick"]'].map(q => { const r = t.querySelector(q).getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width), Math.round(r.top)]; })), sel(three));
+    const [x, y, z] = boxes;
+    expect(z[0][2] > x[0][2] && [0, 1, 2].every(i => Math.abs(z[i][0] - x[i][0]) <= 1) && Math.abs(z[0][1] - x[0][1]) <= 1 && Math.abs(z[2][1] - x[2][1]) <= 1 && x[0][2] === y[0][2], at('of three pictures on a phone the third lines up with the first (' + JSON.stringify(boxes) + ')'));
+    await p.locator(sel(three)).screenshot({ path: join(out, 'y19c-pictures-three.png') });
+    // Claude's suggestion, or that there is none, right above the answers: above the pictures where they are picked.
+    const above = (q, c) => q.evaluate(s => { const b = document.querySelector(s + ' > .dec-body'), cl = b.querySelector(':scope > .claude'), next = cl && cl.nextElementSibling; return { next: next ? next.className.split(' ')[0] : null, say: cl?.querySelector('.suggest span').textContent }; }, sel(c));
+    const u1 = await above(p, three), u2 = await above(p, one);
+    expect(['opts', 'ba-sw'].includes(u1.next) && u2.next === 'choices', at('the suggestion stands right above the answers (' + JSON.stringify([u1, u2]) + ')'));
+    const data = JSON.parse(JSON.stringify(DATA)), m = data.cards.find(k => k.key === three.key); delete m.pick; m.why = ''; m.noPick = 'It is a matter of taste'; m.sig = 'np-1';
+    const two = JSON.parse(JSON.stringify(m)); two.id = 'two-up'; two.key = data.round.id + '--two-up'; two.title = 'Two to compare'; two.options = two.options.slice(0, 2); two.sig = 'np-2'; data.cards.push(two);
+    const work = [{ id: 'same', title: 'Piece same', status: 'review', updated: new Date().toISOString(), summary: 'What it delivered', show: { before: three.options[0], after: three.options[1] } }];
+    data.progress = { ...PROGRESS, rounds: [], work, totals: { work: 1, rounds: 0 }, weekly: null, budgets: {} };
+    serve(data); await p.goto(base + '/?pi=1#review'); await p.waitForTimeout(900);
+    const u3 = await above(p, m); expect(['opts', 'ba-sw'].includes(u3.next) && /No suggestion/.test(u3.say), at('the “No suggestion” line likewise (' + JSON.stringify(u3) + ')'));
+    const stacked = (q, s) => q.evaluate(s => { const g = document.querySelector(s), r = [...g.querySelectorAll('.media')].map(e => e.getBoundingClientRect()), w = g.getBoundingClientRect().width; return { under: r[1].top >= r[0].bottom, left: Math.abs(r[1].left - r[0].left) <= 1, full: r.every(x => x.width >= w - 12), sizes: r.map(x => Math.round(x.width) + 'x' + Math.round(x.height)), wide: document.documentElement.scrollWidth > innerWidth + 1 }; }, s);
+    await openCard(p, two); await p.locator(sel(two)).scrollIntoViewIfNeeded(); await rest(); const c1 = await stacked(p, sel(two) + ' .opts');
+    expect(c1.under && c1.left && c1.full && !c1.wide, at('on a phone two stills compared on a card stand one under the other, each at full width (' + JSON.stringify(c1) + ')'));
+    await p.locator(sel(two)).screenshot({ path: join(out, 'y19c-pictures-two.png') });
+    await p.click(sel(two) + ' [data-act="ba-view"][data-on="1"]'); await rest();
+    const sl = await p.evaluate(s => ({ ba: !!document.querySelector(s + ' .ba')?.getClientRects().length, picks: [...document.querySelectorAll(s + ' [data-act="pick"]')].map(b => Math.round(b.getBoundingClientRect().top)) }), sel(two));
+    expect(sl.ba && sl.picks[0] === sl.picks[1], at('the slider keeps working, the two Picks side by side under it (' + JSON.stringify(sl) + ')'));
+    await p.evaluate(() => { location.hash = '#work'; }); await rest(700); await p.evaluate(() => document.querySelectorAll('#view-work details').forEach(d => { d.open = true; })); await rest();
+    const c2 = await stacked(p, '#view-work .w-show'); expect(c2.under && c2.left && c2.full && !c2.wide, at('and the two stills on a Work row (' + JSON.stringify(c2) + ')'));
+    await p.locator('#view-work .w[data-id="same"]').screenshot({ path: join(out, 'y19c-pictures-work.png') });
+    const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 } }), q = await ctx.newPage(); q.setDefaultTimeout(8000);
+    await q.goto(base + '/?pi=2#review'); await q.waitForTimeout(900); await openCard(q, three);
+    await q.locator(sel(three) + ' .media').first().scrollIntoViewIfNeeded(); await q.mouse.move(2, 2); await q.waitForTimeout(300); const h0 = await sign(q, three);
+    await q.locator(sel(three) + ' .media').first().hover(); await q.waitForTimeout(300); const h1 = await sign(q, three);
+    await q.mouse.move(2, 2); await q.locator(sel(three) + ' .media').first().focus(); await q.keyboard.press('Shift+Tab'); await q.keyboard.press('Tab'); await q.waitForTimeout(300); const h2 = await sign(q, three);
+    expect(+h0.shown === 0 && +h1.shown === 1 && +h2.shown === 1, at('with a mouse the sign shows on hover and on focus (' + JSON.stringify([h0.shown, h1.shown, h2.shown]) + ')'));
+    await ctx.close();
+  });
+  // What a card says: one link to its task for a run of cards, only Hard to undo, the reviewer's words said to be
+  // theirs and a long quote folded, where Verified was, and a wording heard with its Pick.
+  await flow('y19c-words', 'all', FRESH_SEED, async (p, at, serve) => {
+    const words = cards.find(x => x.options.length >= 2 && x.options.every(o => o.type === 'text')), work = DATA.progress?.work || [], x = work.find(w => w.status === 'waiting') || work[0];
+    if (!words || !x) return skipped.add('card of wordings and a task');
+    const data = JSON.parse(JSON.stringify(DATA)), base_ = data.cards.find(c => c.key === words.key);
+    const LONG_Q = 'the empty list reads like an error, and I want it to sound friendly without being silly or long', NAMED_Q = 'Your note in round 3: “new items just pop in”';
+    const card = (id, more) => ({ ...JSON.parse(JSON.stringify(base_)), id, key: data.round.id + '--' + id, title: 'Card ' + id, work: x.id, reversible: 'easy', sig: 'w-' + id, ...more });
+    data.cards = [card('a1', { from: LONG_Q, evidence: { state: 'verified', where: 'in Chrome only', how: 'Seen at phone size' } }), card('a2', { from: NAMED_Q, reversible: 'hard' }), card('b1', { work: '' }), card('a3', { from: 'Make it calm' })];
+    serve(data); await p.goto(base + '/?wd=1#review'); await p.waitForTimeout(900);
+    const S = id => '#item-' + data.round.id + '--' + id;
+    const read = () => p.evaluate(ids => ids.map(s => { const d = document.querySelector(s), f = d.querySelector(':scope > .dec-body > .from'), q = f && f.querySelector('[data-act="quote"]'); return { link: [...d.querySelectorAll('.to-work .to')].filter(e => e.getClientRects().length).length, meta: [...d.querySelectorAll(':scope > .dec-body > .claude-meta:not(.ran-line) .meta-i')].map(e => e.textContent), from: f ? f.querySelector('span').innerText.replace(/\s+/g, ' ').trim() : '', quote: q ? { exp: q.getAttribute('aria-expanded'), h: Math.round(q.getBoundingClientRect().height) } : null }; }), ['a1', 'a2', 'b1', 'a3'].map(S));
+    const r = await read();
+    expect(r.map(c => c.link).join() === '1,0,0,1', at('the link to the task shows on the first of cards in a row for it, not on the next (' + r.map(c => c.link) + ')'));
+    expect(!r.some(c => c.meta.some(m => /Easy to change/.test(m))) && r[1].meta.includes('Hard to undo'), at('only Hard to undo is said (' + JSON.stringify(r.map(c => c.meta)) + ')'));
+    expect(r[0].meta.includes('Verified in Chrome only: Seen at phone size'), at('Verified says where (' + JSON.stringify(r[0].meta) + ')'));
+    expect(/^You said: the empty list reads .*…$/.test(r[0].from) && r[0].from.length <= 75 && LONG_Q.startsWith(r[0].from.slice(10, -1)) && r[0].quote?.exp === 'false' && r[0].quote.h >= 44 && r[1].from === NAMED_Q && !r[1].quote && r[3].from === 'You said: Make it calm' && !r[3].quote, at('their words say they are theirs, a long quote shows its first words (' + JSON.stringify(r.map(c => [c.from, c.quote])) + ')'));
+    await p.click(S('a1') + ' [data-act="quote"]'); await p.waitForTimeout(200); const o = (await read())[0];
+    expect(o.from === 'You said: ' + LONG_Q && o.quote.exp === 'true', at('a tap shows the rest in place, the words unchanged (' + JSON.stringify(o) + ')'));
+    await p.focus(S('a1') + ' [data-act="quote"]'); await p.keyboard.press('Enter'); await p.waitForTimeout(200);
+    expect((await read())[0].quote.exp === 'false', at('Enter folds it again'));
+    await p.locator(S('a1')).screenshot({ path: join(out, 'y19c-words.png') });
+    const heard = () => p.evaluate(s => [...document.querySelectorAll(s + ' [data-act="pick"]')].map(b => (b.getAttribute('aria-describedby') || '').split(' ').map(i => document.getElementById(i)?.textContent || '').join(' ').replace(/\s+/g, ' ').trim()), S('a2'));
+    const w0 = await heard(), flat = t => t.replace(/\s+/g, ' ').trim();
+    expect(base_.options.every((o, i) => w0[i].startsWith(flat(o.text))), at('Pick is described by the words it would pick (' + JSON.stringify(w0) + ')'));
+    const T = S('a2') + ` .tile[data-opt="${base_.options[0].id}"]`;
+    await p.click(T + ' [data-act="edit"]'); await p.fill(T + ' .txt textarea', 'My own words here.'); await p.click(T + ' [data-act="edit-done"]'); await p.waitForTimeout(500);
+    expect((await heard())[0].startsWith('My own words here.'), at('edited, by the edited ones (' + JSON.stringify(await heard()) + ')'));
+  });
+  // A line marked [ask:<card>] in What I heard ends with a way to that card, and reads answered once it is; a state is
+  // said once per line, its word kept for a screen reader.
+  await flow('y19c-heard', 'all', FRESH_SEED, async (p, at, serve) => {
+    const rc = DATA.cards.find(c => c.mode === 'none' && /^- \[/m.test(c.line || '')), target = DATA.cards.find(c => c.mode === 'many' && c.options.length >= 2); if (!rc || !target) return skipped.add('What I heard and a card to answer');
+    const line = 'Notes.\n- [done] **One.** Done it.\n- [later] **Two.** Next time.\n- [ask:' + target.id + '] **Three.** Which colour?\n';
+    serve({ ...DATA, cards: [...DATA.cards.filter(c => c !== rc), { ...rc, line, sig: 'h-1' }] }); await p.goto(base + '/?he=1#review'); await p.waitForTimeout(900);
+    const look = () => p.evaluate(s => { const b = document.querySelector(s + ' .line'), t = e => (e?.textContent || '').replace(/\s+/g, ' ').trim(); return { rows: [...b.querySelectorAll('ul.heard > li')].map(li => { const w = li.querySelector('.h-s'), a = li.querySelector('a'); return { h: li.dataset.h, tone: li.dataset.tone, word: t(w), seen: w.getBoundingClientRect().width > 2, mark: li.querySelector(':scope > svg use').getAttribute('href'), link: a && a.getClientRects().length ? t(a) : '', end: !!a && t(li.querySelector('.h-d')).endsWith(t(a)) }; }), chips: [...b.querySelectorAll('.h-sum li')].map(t).join(' / ') }; }, sel(rc));
+    const a = await look(), R = a.rows[2];
+    expect(a.chips === '1 done / 1 later / 1 for you' && a.rows.map(r => r.word).join() === 'Done,Later,For you' && a.rows.every(r => !r.seen), at('a state is said once per line: its mark, its word kept for a screen reader, one word for each (' + JSON.stringify(a) + ')'));
+    expect(R.h === 'ask' && R.link === 'Answer it' && R.end && !a.rows[0].link, at('the asking line ends with Answer it (' + JSON.stringify(R) + ')'));
+    await p.locator(sel(rc)).screenshot({ path: join(out, 'y19c-heard.png') });
+    await p.locator(sel(rc) + ' .heard a').click(); await p.waitForTimeout(900);
+    expect(await p.evaluate(s => { const r = document.querySelector(s).getBoundingClientRect(); return r.top < innerHeight * .6 && r.bottom > 0 && document.querySelector(s).contains(document.activeElement); }, sel(target)), at('the link goes to that card'));
+    await pickIn(p, target, target.options[0]); await p.waitForTimeout(900); const b = await look(), B = b.rows[2];
+    expect(B.h === 'answer' && B.word === 'Answered' && B.mark === '#i-note' && B.tone === 'merged' && !B.link && b.chips === '1 done / 1 later / 1 answered', at('answered, the line’s mark and count say so (' + JSON.stringify(b) + ')'));
+    await openCard(p, target); await pickIn(p, target, target.options[0]); await p.waitForTimeout(900);
+    const c = await look(); expect(c.rows[2].h === 'ask' && c.rows[2].link === 'Answer it' && c.chips === a.chips, at('taken back, it asks again (' + JSON.stringify(c) + ')'));
+  });
+  // Small things a screen reader, and a thumb, meet: Improve only once there are words and nothing jumping, a rewrite
+  // said once, a note's toggle naming what it opens, Copied as the button's name, and no aria-current on the other tab.
+  await flow('y19c-reader', 'all', FRESH_SEED, async (p, at, serve) => {
+    const c = cards.find(x => x.options.filter(o => o.type === 'image').length >= 3); if (!c) return skipped.add('card of three stills');
+    const rest = (ms = 350) => p.waitForTimeout(ms), O = c.options[0], T = tileSel(c, O);
+    await openCard(p, c);
+    expect(await p.evaluate(() => [...document.querySelectorAll('.tabs a')].map(a => a.getAttribute('aria-current')).join('|')) === 'page|', at('the tab that isn’t current carries no aria-current'));
+    const tg = p.locator(T + ' [data-act="note-toggle"]'), ctl = await tg.getAttribute('aria-controls');
+    expect(!!ctl && await p.evaluate(([t, id]) => document.querySelector(t + ' .tile-note').id === id, [T, ctl]), at('a note’s toggle names what it opens (' + ctl + ')'));
+    await tg.click(); await rest();
+    const see = box => p.evaluate(b => { const n = document.querySelector(b), t = n.querySelector('[data-act="tidy"]'), f = n.querySelector('.field').getBoundingClientRect(), ta = n.querySelector('textarea').getBoundingClientRect(); return { shown: !!t && t.getClientRects().length > 0 && getComputedStyle(t).visibility === 'visible', op: t && getComputedStyle(t).opacity, off: t?.getAttribute('aria-disabled'), box: [f.width, f.height, ta.width, ta.height].map(Math.round).join() }; }, box);
+    for (const [where, box] of [['a picture’s note', T + ' .note'], ['a card’s note', noteBox(c)]]) {
+      const ta = p.locator(box + ' textarea'); await ta.click(); const e = await see(box); await ta.fill('Two words'); await rest(150); const f = await see(box); await ta.fill('Two words more'); await rest(150); const g = await see(box);
+      expect(!e.shown && !f.shown && g.shown && g.op === '1' && !g.off && e.box === g.box, at(where + ': Improve shows only once it has words, at full strength, and nothing jumps (' + JSON.stringify([e, f, g]) + ')'));
+    }
+    await p.evaluate(() => { window.__said = []; const s = document.querySelector('#say'); new MutationObserver(() => { if (s.textContent) window.__said.push(s.textContent); }).observe(s, { childList: true, characterData: true, subtree: true });
+      window.__live = []; const o = new MutationObserver(ms => { for (const m of ms) { const el = (m.target.nodeType === 3 ? m.target.parentElement : m.target); const l = el?.closest?.('.tidy [aria-live], .tidy[aria-live]'); if (l) window.__live.push(l.textContent); } }); o.observe(document.querySelector('#view-review'), { childList: true, characterData: true, subtree: true }); });
+    await p.click(noteBox(c) + ' [data-act="tidy"]'); await p.locator(noteBox(c) + ' [data-act="tidy-use"]:not([disabled])').waitFor({ timeout: 6000 }); await rest(400);
+    const said = await p.evaluate(() => [window.__said, window.__live]);
+    expect(said[0].filter(t => /^Improving…/.test(t)).length === 1 && said[0].filter(t => /Tidied: Two words more/.test(t)).length === 1 && said[0].length === 2 && !said[1].length, at('a rewrite is said twice in all: Improving…, then the result (' + JSON.stringify(said) + ')'));
+    await p.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => {} } }));
+    const copy = p.locator('#view-review [data-act="copy-handoff"]'), name = () => copy.evaluate(b => b.getAttribute('aria-label') || [...b.querySelectorAll('.cp-w > span:not([aria-hidden])')].map(x => x.textContent).join(''));
+    const n0 = await name(); await copy.click(); await rest(200); const n1 = await name(); await rest(2000); const n2 = await name();
+    expect(n0 === 'Copy hand-off' && n1 === 'Copied' && n2 === n0, at('a Copy button is named Copied while it shows Copied (' + JSON.stringify([n0, n1, n2]) + ')'));
+  });
+  // Details on a phone: each label above its value, and a path breaks only after a slash.
+  await flow('y19c-details', 'all', FRESH_SEED, async (p, at, serve) => {
+    const c = cards[0], long = 'sources/components/collection-views/transitions/CardTransitions.tsx';
+    const data = JSON.parse(JSON.stringify(DATA)); data.cards[0].code = [{ path: long, line: 12, label: 'The card' }, { path: '.claude/worktrees/list-films-second-attempt/src/list/CardList.tsx' }]; data.cards[0].sig = 'd-1';
+    serve(data); await p.goto(base + '/?de=1#review'); await p.waitForTimeout(900);
+    const broken = () => p.evaluate(() => { const bad = []; for (const el of document.querySelectorAll('.facts .v, .code .p, .facts .k')) { if (!el.getClientRects().length) continue; const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n, prev = '', top = null; const g = document.createRange(); while ((n = walk.nextNode())) { if (n.parentElement.closest('.vh')) continue; prev = ''; for (let i = 0; i < n.data.length; i++) { g.setStart(n, i); g.setEnd(n, i + 1); const r = g.getClientRects()[0]; if (!r || !r.width) { prev = n.data[i]; continue; } if (top !== null && r.top - top > 6 && /[A-Za-z0-9._-]/.test(prev) && /[A-Za-z0-9._-]/.test(n.data[i])) bad.push(el.textContent.slice(0, 60) + ' @' + prev + '|' + n.data[i]); top = r.top; prev = n.data[i]; } } } return bad.slice(0, 5); });
+    for (const w of [390, 320]) {
+      await p.setViewportSize({ width: w, height: 800 }); await p.evaluate(() => { location.hash = '#review'; }); await p.waitForTimeout(300); await openCard(p, c); await p.evaluate(() => document.querySelectorAll('#view-review details.more').forEach(d => { d.open = true; })); await p.waitForTimeout(300);
+      const a = await broken(); expect(!a.length && !(await sideways(p)), at(w + ' px: a card’s code paths break only after a slash (' + JSON.stringify(a) + ')'));
+      if (w === 390) await p.locator(sel(c) + ' details.more').screenshot({ path: join(out, 'y19c-details-card.png') });
+      await p.evaluate(() => { location.hash = '#work'; }); await p.waitForTimeout(600); await p.evaluate(() => document.querySelectorAll('#view-work .w-fold[aria-expanded="false"]').forEach(b => b.click())); await p.waitForTimeout(300); await p.evaluate(() => document.querySelectorAll('#view-work details').forEach(d => { d.open = true; })); await p.waitForTimeout(400);
+      const f = await p.evaluate(() => [...document.querySelectorAll('.facts > li, .ck > li')].filter(li => li.getClientRects().length).map(li => { const k = li.children[0].getBoundingClientRect(), v = li.children[1].getBoundingClientRect(); return v.top >= k.bottom - 1 && Math.abs(v.left - k.left) <= 2; }));
+      const b = await broken();
+      expect(f.length > 5 && f.every(Boolean), at(w + ' px: in Work’s Details each label stands above its value (' + f.filter(Boolean).length + ' of ' + f.length + ')'));
+      expect(!b.length && !(await sideways(p)), at(w + ' px: and no name is broken in the middle (' + JSON.stringify(b) + ')'));
+      if (w === 390) await p.locator('#view-work .w:has(details.more[open] .facts)').first().screenshot({ path: join(out, 'y19c-details-work.png') });
+    }
+  });
   // Work's tasks by state: switches above the list, never kept, and nothing pressed ends in an empty page.
   await flow('z-filter', 'all', FRESH_SEED, async (p, at, serve) => {
     const ago = m => new Date(Date.now() - m * 60e3).toISOString(), piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(5), who: { kind: 'subagent', name: id }, ...more });
