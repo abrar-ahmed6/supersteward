@@ -6,37 +6,45 @@
    "id": "header",
    "kind": "look",
    "mode": "many",
-   "title": "Header colour: warmer options",
-   "choices": [
+   "title": "Header colour: calmer options",
+   "pick": "blue",
+   "why": "it reads as an accent.",
+   "options": [
     {
-     "id": "amber",
-     "label": "Amber"
+     "id": "violet",
+     "label": "Violet",
+     "type": "image",
+     "src": "media/header-violet.png"
     },
     {
      "id": "blue",
-     "label": "Blue"
+     "label": "Blue",
+     "type": "image",
+     "src": "media/header-blue.png"
     }
-   ],
-   "pick": "blue",
-   "why": "it reads as an accent."
+   ]
   },
   {
    "id": "empty",
    "kind": "look",
    "mode": "one",
-   "title": "The empty list",
-   "choices": [
+   "title": "Words for the empty list",
+   "pick": "plain",
+   "why": "it says what to do next.",
+   "options": [
     {
-     "id": "picture",
-     "label": "A picture"
+     "id": "plain",
+     "label": "Says what to do",
+     "type": "text",
+     "text": "Nothing here yet. Add your first note and it shows up at the top."
     },
     {
-     "id": "text",
-     "label": "Text only"
+     "id": "short",
+     "label": "Short",
+     "type": "text",
+     "text": "No notes yet."
     }
-   ],
-   "pick": "picture",
-   "why": "an empty list shouldn't feel broken."
+   ]
   },
   {
    "id": "sync-ship",
@@ -76,8 +84,8 @@
   "empty": {
    "picked": [
     {
-     "id": "picture",
-     "label": "A picture"
+     "id": "plain",
+     "label": "Says what to do"
     }
    ],
    "note": "Keep it small."

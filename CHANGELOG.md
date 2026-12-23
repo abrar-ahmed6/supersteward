@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.0 (23 Dec 2026)
+
+- **An open round is one bordered block**, with a panel for each part: what it did, what you decided, where it went, who did it, limits and waiting.
+- **Each figure says how it compares in a small coloured box**, such as "▲ 4.4× Round 13: $9.76": green when that is better for you, red when it is worse, whichever way it went. The price is said in words too, with how many tasks each round bought.
+- **The usual no longer counts the round itself.** With three priced rounds, the newest was its own usual. It now takes three earlier rounds. One very long round no longer flattens the other bars.
+- **What you decided shows what you chose.** A decision on pictures or films opens them on the page, the one you picked first; one on wordings shows the wording.
+- **Claude's and Codex's marks stand beside their agents, and effort is a six-step meter**, Max and Ultra in colours of their own (`--effort ultra`).
+- **Clear all my answers and Copy hand-off are two tiles** that line up with the cards, each saying what it does.
+- A mark that wraps under its title, such as New, starts at the title's own left edge.
+- The README's film and pictures show the page as it is now, and it says who Supersteward is for.
+
 ## 0.8.1 (23 Dec 2026)
 
 - **Answered cards in Review are raised tiles**, each with a trace of its state's colour, instead of flat rows with lines between. They sit flush with the column and lift under the pointer.

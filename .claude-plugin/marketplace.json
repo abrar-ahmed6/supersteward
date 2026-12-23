@@ -8,7 +8,7 @@
     {
       "name": "supersteward",
       "source": "./",
-      "description": "Supersteward keeps you in the loop with your agents on one page in Claude's own look: decisions with films, pictures, Claude's pick and links to the code; notes sent back to Claude; and the work with its git state, changed files and checks."
+      "description": "One page between you and your AI agents: decisions as pictures, films or wordings, the work with its checks, and what each round cost."
     },
     {
       "name": "supersteward-pane",

@@ -70,7 +70,7 @@ WORK_MAX, ROUNDS_MAX = 60, 30     # what the live record holds at most (totals s
 MONEY_NEAR = Decimal('0.8')       # Near budget from 80% of it, Over budget past it (as on the page)
 SOURCES = ('hand', 'notification', 'transcript', 'host')     # where a token figure was read
 WHO_KINDS = ('main', 'session', 'subagent', 'person')
-EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
+EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max', 'ultra')
 MODES = ('one', 'many', 'none')
 # A verdict card (round.json's mode "verdict") asks for one of these, one tap each: finished work, approved or sent back
 # with a note. It is built as a one-pick card with these choices, so no record, fingerprint or snapshot holds "verdict".
@@ -114,6 +114,9 @@ def bare_verified(text):
 # chevrons, arrows, clock, code, lock, play and terminal come to Lucide from Feather, MIT): the README carries both
 # notices. They sit once in the page as symbols (i-<name>, 24 units) and are drawn with <use>.
 ICONS = {
+    # The makers' own marks, only beside their agents (the README's Credits say whose they are and where the drawings come from).
+    'claude': '<path fill="currentColor" stroke="none" d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/>',
+    'codex': '<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M8.086.457a6.105 6.105 0 013.046-.415c1.333.153 2.521.72 3.564 1.7a.117.117 0 00.107.029c1.408-.346 2.762-.224 4.061.366l.063.03.154.076c1.357.703 2.33 1.77 2.918 3.198.278.679.418 1.388.421 2.126a5.655 5.655 0 01-.18 1.631.167.167 0 00.04.155 5.982 5.982 0 011.578 2.891c.385 1.901-.01 3.615-1.183 5.14l-.182.22a6.063 6.063 0 01-2.934 1.851.162.162 0 00-.108.102c-.255.736-.511 1.364-.987 1.992-1.199 1.582-2.962 2.462-4.948 2.451-1.583-.008-2.986-.587-4.21-1.736a.145.145 0 00-.14-.032c-.518.167-1.04.191-1.604.185a5.924 5.924 0 01-2.595-.622 6.058 6.058 0 01-2.146-1.781c-.203-.269-.404-.522-.551-.821a7.74 7.74 0 01-.495-1.283 6.11 6.11 0 01-.017-3.064.166.166 0 00.008-.074.115.115 0 00-.037-.064 5.958 5.958 0 01-1.38-2.202 5.196 5.196 0 01-.333-1.589 6.915 6.915 0 01.188-2.132c.45-1.484 1.309-2.648 2.577-3.493.282-.188.55-.334.802-.438.286-.12.573-.22.861-.304a.129.129 0 00.087-.087A6.016 6.016 0 015.635 2.31C6.315 1.464 7.132.846 8.086.457zm-.804 7.85a.848.848 0 00-1.473.842l1.694 2.965-1.688 2.848a.849.849 0 001.46.864l1.94-3.272a.849.849 0 00.007-.854l-1.94-3.393zm5.446 6.24a.849.849 0 000 1.695h4.848a.849.849 0 000-1.696h-4.848z"/>',
     'inbox': '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11"/>',
     'layers': '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/>',
     'gauge': '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
@@ -160,6 +163,10 @@ ICONS = {
     'repeat': '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
     'next': '<path d="m15 10 5 5-5 5"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/>',
     'play': '<path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/>',
+    'eraser': '<path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7M5 11l9 9"/>',
+    'expand': '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
+    'arrow-in': '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
+    'arrow-out': '<path d="M12 15V3M7 8l5-5 5 5M5 21h14"/>',
     'sun': '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
     'moon': '<path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/>',
     'pause': '<path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="currentColor" stroke="none"/>',
@@ -1427,9 +1434,51 @@ def round_decided(data):
     """What the reviewer decided in one saved round, for Work: each decision's title as it was asked and its outcome, in the
     cards' order, Decide later among them. Never a note's words; a card that only informed, a note that isn't an answer, a
     withdrawn answer and two different answers are no decision. Keys and home folders are removed. None when nothing was."""
-    rows = [{'title': index_safe(r['title']), 'outcome': index_safe(re.sub(r'^Picked: (?=.)', '', r['outcome']))}
+    rows = [{'id': r['id'], 'title': index_safe(r['title']), 'outcome': index_safe(re.sub(r'^Picked: (?=.)', '', r['outcome'])), 'picks': r['picks']}
             for r in round_summary(data)['rows'] if r['cat'] in ('answer', 'later') and not r['informs']]
     return {'list': rows[:DECIDED_MAX], 'more': max(0, len(rows) - DECIDED_MAX)} if rows else None
+
+
+SHOWN_FILES = 160       # pictures and films of earlier decisions the page carries, the newest rounds' first (ARTIFACT_MAX_FILES caps the whole)
+
+
+def decided_media(d, costs, cfg, here):
+    """What the reviewer was looking at for each decision of the earlier rounds, for What you decided on Work: {round: {card:
+    {'options': [...], 'texts': [...]}}}, options as a card holds them. The page carries it, not the live record, which has no
+    room. A picture shows only while the folder still holds the very file the answer was given on (its hash, kept with the
+    answer): another one would say the reviewer chose something they never saw. Returns it with how many decisions had
+    pictures that can't be shown. The round on the page (here) is left out: its cards are there."""
+    out, files, gone = {}, set(), 0
+    for rid, data in reversed(archived_rounds(d, costs)):
+        if rid == here:
+            continue
+        cards = {c['id']: c for c in data.get('cards') or [] if isinstance(c, dict) and isinstance(c.get('id'), str)}
+        for row in (round_decided(data) or {'list': []})['list']:
+            a = (data.get('answers') or {}).get(row['id'])
+            shot = a.get('card') if isinstance(a, dict) and isinstance(a.get('card'), dict) else {}
+            opts = [o for o in shot.get('options') or (cards.get(row['id']) or {}).get('options') or [] if isinstance(o, dict) and isinstance(o.get('id'), str)]
+            texts = [{'id': o['id'], 'text': index_safe(o['text'])} for o in opts if isinstance(o.get('text'), str) and o['id'] in row['picks']]
+            media, lost = [], False
+            for o in opts:
+                src = o.get('src')
+                if not isinstance(src, str):
+                    continue
+                path, q = inside(d, src), Problems()
+                same = path and os.path.isfile(path) and isinstance(o.get('hash'), str) and sha1(path)[:12] == o['hash']
+                m = media_for(d, {'id': o['id'], 'media': src}, None, 'an earlier decision', cfg, q) if same else None
+                if not m or q.errors:
+                    lost = True
+                    break
+                media.append({**m, 'id': o['id'], 'label': index_safe(str(o.get('label') or ''))})
+            need = {m[k] for m in media for k in ('src', 'poster') if m.get(k)}
+            if lost or len(files | need) > SHOWN_FILES:
+                gone += 1
+                media = []
+            else:
+                files |= need
+            if media or texts:
+                out.setdefault(rid, {})[row['id']] = {**({'options': media} if media else {}), **({'texts': texts} if texts else {})}
+    return out, gone
 
 
 def round_record(r, current, asked=None, pieces=None, detail=False, most=None):
@@ -2056,7 +2105,10 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
 
     # What the artifact must hold, checked against its 512-file cap before anything is written.
     refs = {}
-    for o in [o for c in rnd['cards'] for o in c['options']] + [m for s in shows.values() for m in s.values()]:
+    shown, unshown = decided_media(d, costs, cfg, rnd['id'])
+    if unshown and into is None:
+        print(f'What you decided shows words only for {unshown} earlier decision{"" if unshown == 1 else "s"}: the pictures changed, are gone, or are past the {SHOWN_FILES} the page carries.')
+    for o in [o for c in rnd['cards'] for o in c['options']] + [m for s in shows.values() for m in s.values()] + [m for r in shown.values() for c in r.values() for m in c.get('options') or []]:
         for key in ('src', 'poster'):
             if o.get(key):
                 refs[o[key]] = os.path.join(d, o[key])
@@ -2081,7 +2133,7 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
         pushed = (True if merged else bool(wg.get('pushed'))) if wg.get('branch') and not c.get('ref') else None
         cards.append({**{k: v for k, v in c.items() if k != 'ref'}, **({'earlier': said[c['id']]} if said.get(c['id']) and c.get('mode', 'one') != 'none' else {}),
                       'code': [resolve_code(e, root, repo, e.get('ref') or ref, None if e.get('ref') else pushed, link_cache) for e in c.get('code') or []]})
-    data = {'round': {'id': rnd['id'], 'title': rnd['title']}, 'agent': cfg['agent'], 'cards': cards, 'progress': progress}
+    data = {'round': {'id': rnd['id'], 'title': rnd['title']}, 'agent': cfg['agent'], 'cards': cards, 'progress': progress, 'shown': shown}
     check_leaks(d, {**data, 'title': cfg['title'], 'subtitle': rnd['subtitle'], 'update': rnd.get('update'), 'links': cfg['links']}, cfg, p,
                 secret_values(secrets) if secrets else None)
     refuse_not_finite(data, 'the page data', p)
@@ -4063,6 +4115,7 @@ def round_summary(data):
             states.append('supersedes send ' + ', '.join(one_line(x) for x in repl))
             counts['supersedes'] += 1
         rows.append({'id': cid, 'title': card_title, 'outcome': outcome, 'cat': cat, 'work': work, 'states': states, 'verdict': verdict,
+                     'picks': [i for i in ids if isinstance(i, str)] if cat == 'answer' else [],
                      'informs': (shot.get('mode') or saved.get('mode')) == 'none'})
     return {'title': one_line(data.get('title') or ''), 'rows': rows, 'counts': counts}
 
@@ -6628,6 +6681,14 @@ def cmd_example(a):
         except RuntimeError as e:
             die(f'could not make {name}.png: {e}')
         print(f'wrote {show(out)}')
+    # Round 3's decision on pictures holds the very files it was given on, so What you decided can open them.
+    path = os.path.join(a.dir, 'rounds', 'r3-answered.json')
+    with open(path, encoding='utf-8') as f:
+        saved = json.load(f)
+    for o in (o for c in saved['cards'] for o in c.get('options') or []):
+        if o.get('src'):
+            o['hash'] = sha1(os.path.join(a.dir, o['src']))[:12]
+    write_json(path, saved)
     print(f'\nExample ready. Its films and pictures are mock-ups drawn here, not captures of an app. Build it with: supersteward.py build {a.dir}')
 
 
@@ -6738,7 +6799,7 @@ def main(argv=None):
     s.add_argument('--minutes', type=figure_arg(float), help='agent minutes, from its task notification')
     s.add_argument('--model', help='agent model, e.g. "Opus 5.5"')
     s.add_argument('--work', help='with agent: the id of the piece of work it did, so its whole cost counts there')
-    s.add_argument('--effort', help='agent effort: low, medium, high, xhigh or max')
+    s.add_argument('--effort', help='agent effort: low, medium, high, xhigh, max or ultra')
     s.add_argument('--usd', type=money_arg, help='money spent on the round, where you know it (an exact decimal amount)')
     s.add_argument('--text', help='a note on the round; with break, why the usual starts again')
     s.add_argument('--server', choices=AUTO_MODE, help='with auto-mode: the Auto mode server row of /status (off: the session isn\'t in auto mode)')
