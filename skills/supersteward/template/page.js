@@ -3958,12 +3958,11 @@
       if (!Array.isArray(v.rounds)) v.rounds = [];
       if (v.round && ROUND.id && v.round !== ROUND.id) { if (!newerRound && roundNewer(v)) { safely(leaveLook); owed = true; newerRound = v.round; safely(renderBar); } }
       else if (newerThan(v, progressRec)) {
-        const was = workItems(), figs = workHeard ? figsNow() : null;      // the first record is the page opening
+        const was = workItems();
         progressRec = v; progressLive = true;
         if (workHeard) noteWork(was);
         safely(seenBefore);
-        noteSigs(v); if (loaded) takeHeads(); safely(() => rerender(true)); safely(freshAway);
-        if (figs) safely(() => turnFigures(figs));      // a task about to glide turns its own as it goes (moveWork)
+        noteSigs(v); if (loaded) takeHeads(); safely(() => rerender(true));
         if (looking && document.visibilityState === 'visible') safely(look);
       }
     }
@@ -5864,7 +5863,62 @@
     // A task that finished into a closed round can't hold the focus: the round's heading takes it.
     let shut = null; if (same && document.activeElement !== same) for (let d = same.closest('details:not([open])'); d; d = d.parentElement.closest('details:not([open])')) shut = d;
     if (shut) $('summary', shut).focus({ preventScroll: true });
+    if (words && getSelection().isCollapsed) giveWords(words);      // Safari lets go of a selection as the focus moves
   };
+  // ---------- what is read stays where it is ----------
+  // Work drawn again because something came, never because of a tap: the words at the top of the screen are found again by
+  // their row and by their own text, and the page is scrolled to where they stood. When they are gone, or their task has
+  // moved to another group, the next words down hold the place. At the very top the page stays there, so what is new shows.
+  const boxOf = t => { const r = document.createRange(); r.selectNodeContents(t); return r.getBoundingClientRect(); };
+  // The texts in an element, passing over whole any part that skip names: a page of work holds thousands.
+  const textsBut = (el, skip) => {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, x => (x.nodeType === 3 ? (x.data.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT) : skip(x) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP)), out = [];
+    while (w.nextNode()) out.push(w.currentNode); return out;
+  };
+  const ownTexts = row => textsBut(row || views.work, e => e.matches(ROW));
+  const wayTo = row => { const way = []; for (let r = row; r && views.work.contains(r); r = r.parentElement.closest(ROW)) way.unshift(rowIs(r)); return way.join(' '); };
+  const wordsNow = () => {
+    // A round's heading that sticks under the tabs covers what is behind it, and says nothing of where the page is.
+    const heads = $$('.rdo[open] > summary', views.work).filter(e => { const cs = getComputedStyle(e); return shows(e) && cs.position === 'sticky' && e.getBoundingClientRect().top <= parseFloat(cs.top) + .5; });
+    const top = Math.max(topEdge(), ...heads.map(e => e.getBoundingClientRect().bottom)), out = [], rows = new Map();
+    const passed = e => { const r = e.getBoundingClientRect(); return (r.height > 0 && (r.bottom <= top || r.top > 2 * innerHeight)) || e.matches('.vh, .leaving, .w-to, svg') || heads.includes(e) || (e.matches('details:not([open]) > :not(summary)')); };
+    for (const t of [...textsBut(awayEl, passed), ...textsBut(views.work, passed)]) {
+      const r = boxOf(t); if (r.width <= 1 || r.bottom < top + 12 || !shows(t.parentElement)) continue;      // less than a line of it in sight isn't being read
+      const row = t.parentElement.closest(ROW); if (!rows.has(row)) rows.set(row, { way: wayTo(row), all: ownTexts(row) });
+      const { way, all } = rows.get(row); out.push({ t, y: r.top, way, data: t.data, nth: all.filter(x => x.data === t.data).indexOf(t) });
+    }
+    // Scrolled past the header, a group's heading or the row of states only stands over the task being read, and a new task
+    // lands between them: the words of whatever else is on the screen hold first.
+    const over = k => (k.t.parentElement.closest('.only, .group > h2, .group > .btn') ? 1 : k.y >= innerHeight ? 2 : 0);
+    return navEl.hasAttribute('data-stuck') || navEl.getBoundingClientRect().bottom <= 0 ? out.sort((a, b) => over(a) - over(b)) : out;
+  };
+  const wordsAgain = k => {
+    if (k.t.isConnected) return k.t;
+    const row = k.way ? $(k.way, views.work) : null; if (k.way && !row) return null;
+    const all = ownTexts(row), t = all.filter(x => x.data === k.data)[k.nth] || all.find(x => x.data.startsWith(k.data) && k.data.length > 20);      // or the same words, gone on
+    return t && shows(t.parentElement) ? t : null;
+  };
+  // Returns the words that held, once found again.
+  const holdPlace = draw => {
+    if (views.work.hidden || scrollY < 1) { draw(); return null; }
+    const was = wordsNow(); let k = null, t = null; anchorOff(was, true);
+    try {
+      draw(); for (k of was) if ((t = wordsAgain(k))) break;
+      for (let n = 0; t && n < 3; n++) {
+        const d = boxOf(t).top - k.y; if (Math.abs(d) < .1) break;
+        // Less under them than there was: the end of the page is held off until the reader scrolls away from it.
+        const short = scrollY + d + innerHeight - document.documentElement.scrollHeight; if (short > 0) { lent = true; views.work.style.minHeight = views.work.offsetHeight + Math.ceil(Math.max(short, d + innerHeight - $('.wrap').getBoundingClientRect().bottom)) + 'px'; }
+        scrollBy({ top: d, behavior: 'instant' });
+      }
+    } finally { anchorOff(was, false); }
+    return t;
+  };
+  let lent = false;
+  addEventListener('scroll', () => {
+    if (!lent || views.work.hidden) return;
+    const v = views.work, r = v.getBoundingClientRect(), need = Math.max(0, r.height - Math.max(0, document.documentElement.scrollHeight - innerHeight - scrollY)), own = v.lastElementChild ? v.lastElementChild.getBoundingClientRect().bottom - r.top : 0;
+    if (need <= own) { lent = false; v.style.minHeight = ''; } else v.style.minHeight = need + 'px';
+  }, { passive: true });
   // ---------- a task that changes state while the reviewer looks ----------
   // A live record that moves a task: its glyph, its heard word and a small label change where it stands, long enough to be
   // seen; then Work is drawn afresh, as ever, and everything glides from where it was to where it is (transforms only, so
@@ -5883,7 +5937,7 @@
   const handsOn = () => { const t = performance.now(); return handDown || t - Math.max(handUp, scrolledAt) < 150 || t - keyAt < 600; };
   // A glide that has ended leaves nothing behind, and leaves alone a change already waiting to go after it.
   const settleMove = () => { const run = moving; moving = []; run.forEach(a => a.cancel()); $$('.leaving, .w:not([data-to]) > .w-to', views.work).forEach(e => e.remove()); $$('[data-moving]', views.work).forEach(e => e.removeAttribute('data-moving')); anchorOff(views.work, false); };
-  const endMove = () => { clearTimeout(moveAt); moveAt = 0; settleMove(); };
+  const endMove = () => { clearTimeout(moveAt); moveAt = 0; settleMove(); lent = false; views.work.style.minHeight = ''; };
   const shows = el => (typeof el.checkVisibility === 'function' ? el.checkVisibility() : el.getClientRects().length > 0);      // not in a closed round, which still has a box
   const topEdge = () => (navEl ? Math.max(0, navEl.getBoundingClientRect().bottom) : 0), onView = r => r.bottom > topEdge() && r.top < innerHeight;
   const movedRows = () => { const by = new Map(workItems().map(x => [x.id, x])); return $$('.w[data-id]', views.work).filter(r => by.has(r.dataset.id) && (r.dataset.to || r.dataset.status) !== by.get(r.dataset.id).status && shows(r)).map(row => ({ row, x: by.get(row.dataset.id) })); };
@@ -5891,7 +5945,6 @@
   const liveWork = () => {
     if (!workHeard || !glyphsMove || owed || reduce.matches || document.visibilityState !== 'visible' || typeof views.work.animate !== 'function') return renderWork();
     const rows = movedRows(), held = !!moveAt; if (!rows.length && !held) return renderWork();
-    if (handsOn()) { clearTimeout(moveAt); moveAt = setTimeout(() => safely(liveWork), 50); return; }
     const seen = rows.filter(m => onView(m.row.getBoundingClientRect()));
     for (const { row, x } of seen) {
       setGlyph($(':scope > :is(.w-top, .w-fold) > .g', row), rowState(x)); const v = $('.w-title .vh', row); if (v) v.textContent = heardState(x);
@@ -5917,21 +5970,28 @@
     [el, ...$$('*', el)].forEach(e => { e.removeAttribute('id'); e.removeAttribute('data-id'); e.removeAttribute('data-seen'); }); $('.rows', g).append(el); views.work.prepend(g);
     const a = g.animate([{ opacity: 1 }, { opacity: 0 }], { duration: MOVE, fill: 'forwards' }); a.finished.then(() => g.remove(), () => {}); return a;
   };
+  // The record as it is now, on screen. With Work open it waits while a finger or button is down, a key was just pressed or
+  // the page is scrolling, and moves nothing that is being read; the header's lines and the away panel go with it.
+  let drawAt = 0, drawLive = false;
+  const drawRecord = live => {
+    clearTimeout(drawAt); drawAt = 0; drawLive = drawLive || (live && workHeard);      // the first record is the page opening
+    if (!views.work.hidden && handsOn()) { drawAt = setTimeout(() => safely(() => drawRecord(false)), 50); return; }
+    const as = drawLive, figs = as ? figsNow() : null; drawLive = false;
+    holdPlace(() => { if (!views.work.hidden) safely(as ? liveWork : renderWork); safely(renderSummary); safely(syncLinks); renderLive(); safely(freshAway); });
+    if (figs) safely(() => turnFigures(figs));      // a task about to glide turns its own as it goes (moveWork)
+  };
   const moveWork = () => {
-    if (views.work.hidden || reduce.matches || document.visibilityState !== 'visible') return renderWork();
+    if (views.work.hidden || reduce.matches || document.visibilityState !== 'visible') return holdPlace(renderWork);
     if (handsOn()) { moveAt = setTimeout(() => safely(moveWork), 50); return; }
     const by = new Map(workItems().map(x => [x.id, x])), was = unitsOf(), H = innerHeight, near = r => r.top < 1.5 * H && r.bottom > -.5 * H, sel = getSelection();
     const went = new Map([...was].filter(([k, u]) => k.startsWith('w:') && by.has(u.el.dataset.id) && by.get(u.el.dataset.id).status !== u.el.dataset.status).map(([k, u]) => [k, { ...u, x: by.get(u.el.dataset.id), group: u.el.closest('.group')?.dataset.group || '' }]));
     // One that finishes while it is being read (its Details opened, the focus or a selection in it) stays open.
     for (const { el, x } of went.values()) if ((x.status === 'done' || x.status === 'dropped') && (detailsState.get('w:' + x.id) === true || el.contains(document.activeElement) || (sel && !sel.isCollapsed && el.contains(sel.anchorNode)))) openWork.add(x.id);
-    // What is on the screen stays there when only things off it moved: then the page moves by as much as they did.
-    const still = [...was].filter(([k, u]) => onView(u.r) && !went.has(k)), lead = [...went.values()].some(u => onView(u.r)) ? null : (still.find(([, u]) => u.r.top >= topEdge() - 1) || still.pop() || [])[0];
-    const figs = figsNow(); renderWork(); anchorOff(views.work, true);
-    let now = unitsOf(); const d = lead && now.has(lead) ? now.get(lead).r.top - was.get(lead).r.top : 0;
-    if (Math.abs(d) > .5) { scrollBy({ top: d, behavior: 'instant' }); now = unitsOf(); }
+    const figs = figsNow(), read = holdPlace(renderWork); anchorOff(views.work, true);
+    const now = unitsOf();
     const shift = new Map(), run = [], opt = { duration: MOVE, easing: MOVE_EASE, fill: 'backwards' };
     for (const [k, { el, r }] of now) {
-      const o = was.get(k), base = shift.get(el.parentElement.closest(UNITS)) || [0, 0], to = o && near(o.r) && near(r) ? [o.r.left - r.left, o.r.top - r.top] : base, x = to[0] - base[0], y = to[1] - base[1];
+      const o = was.get(k), base = shift.get(el.parentElement.closest(UNITS)) || [0, 0], to = read && el.contains(read) ? [0, 0] : o && near(o.r) && near(r) ? [o.r.left - r.left, o.r.top - r.top] : base, x = to[0] - base[0], y = to[1] - base[1];
       shift.set(el, to);
       if (Math.abs(x) > .5 || Math.abs(y) > .5) run.push(el.animate([{ transform: 'translate(' + x + 'px,' + y + 'px)' }, { transform: 'none' }], opt));
       else if (el.matches('.w') && onView(r) && !(o && near(o.r))) run.push(el.animate([{ opacity: 0 }, { opacity: 1 }], opt));      // new here, or come from far off
@@ -6006,7 +6066,7 @@
     $$('.upd').forEach(el => { paint(el, upd ? ic('clock') + stamp(upd, lead, whenShort, 'upd') : ''); el.hidden = !upd; el.toggleAttribute('data-on', progressLive); el.toggleAttribute('data-old', old); });
     schedule();
   };
-  const rerender = live => { if (!views.work.hidden) safely(live === true ? liveWork : renderWork); safely(renderSummary); safely(syncFolds); safely(renderBar); DATA.cards.forEach(c => safely(() => syncVNote(c.key))); safely(syncLinks); renderLive(); edgeAt = Infinity; schedule(); };
+  const rerender = live => { drawRecord(live === true); safely(syncFolds); safely(renderBar); DATA.cards.forEach(c => safely(() => syncVNote(c.key))); edgeAt = Infinity; schedule(); };
   const startProgressLive = () => {
     if (typeof liveStop === 'function') { try { liveStop(); } catch (e) {} }
     const wasBroken = liveBroken, focused = !!document.activeElement && !!document.activeElement.matches && document.activeElement.matches('[data-act="relive"]');

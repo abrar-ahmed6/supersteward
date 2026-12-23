@@ -4165,7 +4165,8 @@ async function check() {
       await d.emulateMedia({ colorScheme: 'dark' }); await d.waitForTimeout(200); await d.screenshot({ path: join(out, 'z-slider-desk-dark.png') });
       await d.keyboard.press('ArrowRight'); expect(await val() === 37, at('after a click the arrows carry on from there (' + await val() + ')'));
     });
-    // A live record drawn while the line is being dragged: the drag carries on, with a mouse and with a finger.
+    // A live record that comes while the line is being dragged: the drag carries on, with a mouse and with a finger, and it
+    // is drawn once they let go, the line where they left it.
     const news = (page, n) => page.evaluate(rec => window.__write('progress', 'now', rec), { ...data.progress, updated: new Date(Date.now() + n * 9000).toISOString(), seq: (PROGRESS.seq || 0) + n * 9000, work: work.map(x => (x.id === 'lone' ? { ...x, title: 'Piece lone, news ' + n } : x)) });
     const midDrag = async (page, n, down, move, lift) => {
       await page.goto(base + '/?ba=drag' + n + '#work'); await page.waitForTimeout(900); await page.click(row + ' [data-act="ba-view"][data-on="1"]'); await page.waitForTimeout(400);
@@ -4175,20 +4176,20 @@ async function check() {
       // A move reaches the page with its next frame, which a busy machine may draw late: the line is read once it is there.
       const line = async want => { let v = await val(); for (let i = 0; i < 40 && Math.abs(v - want) > 1; i++) { await page.waitForTimeout(25); v = await val(); } return v; };
       await down(q.x + q.width * 0.6, y); await move(q.x + q.width * 0.4, y); const before = await line(60);
-      await news(page, n); await page.waitForTimeout(600); const drawn = await page.evaluate(() => !window.__was.isConnected);
-      await move(q.x + q.width * 0.25, y); await move(q.x + q.width * 0.1, y); const after = await line(90); await lift();
-      return { before, drawn, after };
+      const isDrawn = () => page.evaluate(() => !window.__was.isConnected); await news(page, n); await page.waitForTimeout(600); const early = await isDrawn();
+      await move(q.x + q.width * 0.25, y); await move(q.x + q.width * 0.1, y); const after = await line(90); await lift(); await page.waitForTimeout(700);
+      return { before, early, after, drawn: await isDrawn(), kept: await val() === after };
     };
     await desk(at, async d => {
       const m = await midDrag(d, 2, async (x, y) => { await d.mouse.move(x, y); await d.mouse.down(); }, (x, y) => d.mouse.move(x, y, { steps: 4 }), () => d.mouse.up());
-      expect(m.before === 60 && m.drawn && m.after === 90, at('a live record drawn during a mouse drag doesn’t end it (' + JSON.stringify(m) + ')'));
+      expect(m.before === 60 && !m.early && m.after === 90 && m.drawn && m.kept, at('a live record that comes during a mouse drag doesn’t end it, and is drawn after it (' + JSON.stringify(m) + ')'));
       const q = await d.locator(row + ' .ba').boundingBox(); await d.mouse.move(q.x + q.width / 2, q.y + q.height / 2); const left = await d.locator(row + ' .ba input').inputValue();
       expect(left === String(m.after), at('and letting go ends it (' + left + ')'));
     });
     if (cdp) {
       const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts });
       const m = await midDrag(p, 3, (x, y) => touch('touchStart', [{ x, y }]), async (x, y) => { await touch('touchMove', [{ x: x + 12, y }]); await p.sleep(16); await touch('touchMove', [{ x, y }]); await p.sleep(16); }, () => touch('touchEnd', []));
-      expect(Math.abs(m.before - 60) <= 1 && m.drawn && Math.abs(m.after - 90) <= 1, at('nor a finger’s (' + JSON.stringify(m) + ')'));
+      expect(Math.abs(m.before - 60) <= 1 && !m.early && Math.abs(m.after - 90) <= 1 && m.drawn && m.kept, at('nor a finger’s (' + JSON.stringify(m) + ')'));
     } else chromiumOnly.add('z-slider: a live record during a finger’s drag');
     // Side by side is side by side at every width, whatever the stills' shape; three stills on a phone put the third
     // centred under the first two.
@@ -4690,7 +4691,7 @@ async function check() {
     await start(work, tall, p); await p.mouse.move(200, 20); await p.mouse.down(); const F5 = await film(p, as({ b: 'review' }), 900); await p.mouse.up(); await p.waitForTimeout(1500);
     const waited = read(F5, 'b'), after = await p.evaluate(() => document.querySelector('#view-work .w[data-id="b"]').closest('.group').dataset.group);
     expect(!waited.word && !waited.go && after === 'review', at('with a pointer down nothing moves until it is let go (' + JSON.stringify([waited, after]) + ')'));
-    // A record that only changes words draws the row again under the scrolling finger: the lift is still heard.
+    // A record that only changes words waits for the scrolling finger, too; its lift is heard, and the next change moves.
     if (AX) {
       const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), q = await phone.newPage(); q.on('pageerror', e => problems.push(at('page error: ' + e.message)));
       const many = [...work, ...[1, 2, 3, 4, 5, 6].map(i => piece('r' + i, 'review'))]; await start(many, { width: 390, height: 844 }, q);
@@ -4699,7 +4700,7 @@ async function check() {
       await q.evaluate(r => window.__write('progress', 'now', r), rec(says)); await q.waitForTimeout(300); const cut = await q.evaluate(() => !window.__row.isConnected); await touch('touchMove', 380); await touch('touchEnd'); await q.waitForTimeout(500);
       await q.evaluate(r => window.__write('progress', 'now', r), rec(as({ c: 'waiting' }, says))); await q.waitForTimeout(3000);
       const where = await q.evaluate(() => document.querySelector('#view-work .w[data-id="c"]').closest('.group').dataset.group); await phone.close();
-      expect(under && cut && where === 'waiting', at('a finger whose row was drawn again under it is heard to lift, and the next change moves (' + JSON.stringify([under, cut, where]) + ')'));
+      expect(under && !cut && where === 'waiting', at('a row is never drawn again under a finger, whose lift is heard, and the next change moves (' + JSON.stringify([under, cut, where]) + ')'));
     }
     // Off screen it is placed, and what is read keeps its place on the screen.
     await start([...work, ...[1, 2, 3, 4, 5, 6].map(i => piece('r' + i, 'review'))], { width: 390, height: 700 }, p); await p.evaluate(() => { document.querySelector('#view-work .w[data-id="r4"]').scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400);
@@ -5459,6 +5460,74 @@ async function check() {
     await p.addInitScript(() => { const no = () => { throw new DOMException('The operation is insecure.', 'SecurityError'); }; history.pushState = no; history.back = no; Object.defineProperty(history, 'state', { get: no }); });
     await p.goto(base + '/?wb=2#review'); await p.waitForTimeout(900); await openCard(p, c); await open(o1); await rest(); const s0 = await p.locator('#viewer').isVisible(); await p.click('#lb-close'); await rest();
     expect(s0 && !(await p.locator('#viewer').isVisible()) && await p.evaluate(() => document.body.dataset.view) === 'review', at('where the frame refuses history, it opens and closes as before'));
+  });
+  // A live record never moves what is being read on Work: the thing at the top of the screen stays to the pixel, measured
+  // on every frame, whatever the record changed.
+  await flow('w-hold', 'all', FRESH_SEED, async (p0, at, serve) => {
+    const T0 = Date.now(), ago = m => new Date(T0 - m * 60e3).toISOString(), piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(5), who: { kind: 'subagent', name: id }, note: 'Where ' + id + ' stands. ' + 'It goes on from there. '.repeat(5), summary: 'What ' + id + ' does.', model: 'claude-opus-5-5', effort: 'high', git: { branch: 'try/' + id }, ...more });
+    const work = [piece('a', 'waiting'), piece('b', 'stuck'), ...[1, 2, 3, 4, 5, 6].map(i => piece('r' + i, 'working')), piece('e', 'review', { checks: { run: 1, passed: 1 } }), piece('old', 'done', { round: 'c1', ended: ago(900), checks: { run: 3, passed: 3 } }), piece('kid', 'done', { round: 'c2', ended: ago(800), checks: { run: 3, passed: 3 } })];
+    const rounds = [costRound(1, { id: 'c1' }), costRound(2, { id: 'c2' }), costRound(3, { id: 'c3', current: true })], but = (id, m) => work.map(x => (x.id === id ? { ...x, ...m } : x));
+    let n = 0; const rec = (w = work, rs = rounds, more) => ({ ...PROGRESS, rounds: rs, work: w, totals: { work: w.length, rounds: rs.length }, weekly: null, budgets: {}, updated: new Date(Date.now() + ++n * 1000).toISOString(), seq: (PROGRESS.seq || 0) + n * 1000, ...more });
+    const row = id => '#view-work .w[data-id="' + id + '"]';
+    const run = async (q, say) => {
+      const start = async (w = work, rs = rounds) => { serve({ ...DATA, progress: rec(w, rs) }); await q.goto('about:blank'); await q.goto(base + '/?h=' + ++n + '#work'); await q.waitForTimeout(1500); };
+      const read = async (s, y) => { await q.evaluate(([s, y]) => scrollBy({ top: document.querySelector(s).getBoundingClientRect().top - y, behavior: 'instant' }), [s, y]); await q.sleep(260); };
+      // Every frame from the record on: where the thing read stands, how far the page is scrolled, and what the record changed.
+      const film = (s, r, ms = 1300) => q.evaluate(([s, rs, ms]) => new Promise(done => {
+        const F = [], t0 = performance.now(), seen = () => { const e = document.querySelector(s); return e && e.getClientRects().length ? Math.round(e.getBoundingClientRect().top * 100) / 100 : null; }; F.push([0, seen(), Math.round(scrollY)]);
+        rs.forEach((r, i) => setTimeout(() => window.__write('progress', 'now', r), i * 200)); const f = () => { const t = performance.now() - t0; F.push([Math.round(t), seen(), Math.round(scrollY)]); if (t < ms) requestAnimationFrame(f); else done(F); }; requestAnimationFrame(f); }), [s, [].concat(r), ms]);
+      const off = F => (F.some(f => f[1] === null) ? 'gone' : Math.round(Math.max(...F.map(f => Math.abs(f[1] - F[0][1]))) * 100) / 100), still = F => F.length > 8 && off(F) <= .6, sum = F => JSON.stringify([off(F), F[0], F[F.length - 1]]);
+      const has = s => q.evaluate(s => !!document.querySelector(s), s), text = s => q.evaluate(s => (document.querySelector(s) || {}).textContent || '', s);
+      const newer = r => ({ ...r, updated: new Date(Date.now() + ++n * 1000).toISOString(), seq: (PROGRESS.seq || 0) + n * 1000 });      // than the page just opened
+      const holds = async (what, s, y, r, came, first, before) => { await start(...(first || [])); if (before) await before(); await read(s, y); const F = await film(s, [].concat(r).map(newer)), ok = await came(); expect(ok && still(F), at(say + what + ' (' + sum(F) + (ok ? '' : ', and the record did not show') + ')')); return F; };
+      const words = row('r3') + ' .w-note';
+      await holds('a task that arrives above', words, 90, rec([piece('new', 'waiting'), ...work]), () => has(row('new')));
+      await holds('words above that grew longer', words, 90, rec(but('r1', { note: 'A great deal more to say. '.repeat(30) })), async () => (await text(row('r1'))).includes('A great deal more'));
+      await holds('the very words read grew longer, half of them past the top', words, 30, rec(but('r3', { note: work[4].note + ' And more came after it, some lines long.'.repeat(6) })), async () => (await text(words)).includes('And more came'));
+      await holds('a longer summary over the words read, in the same task', words, 80, rec(but('r3', { summary: 'What r3 does, said at far greater length than it was. '.repeat(6) })), async () => (await text(row('r3'))).includes('far greater length'));
+      await holds('a round above that closed as a newer one began', '.rd[data-r="c1"] .rd-b > :nth-child(3)', 160, rec(work, [...rounds.map(r => ({ ...r, current: false })), costRound(4, { id: 'c4', current: true })]), () => q.evaluate(() => !!document.querySelector('.rd[data-r="c4"] > details[open]') && !document.querySelector('.rd[data-r="c3"] > details[open]')), null, async () => { await q.evaluate(() => { document.querySelector('.rd[data-r="c1"] > details').open = true; }); await q.waitForTimeout(300); });
+      await holds('the row of states that appears, and a stuck task in the header', words, 90, rec([...but('a', { status: 'stuck' }), piece('five', 'waiting'), piece('six', 'waiting')]), async () => await has('.only') && await has(row('six')), [work.filter(x => ['r1', 'r2', 'r3'].includes(x.id)).concat(piece('a', 'working'), piece('e', 'working')), []]);
+      await holds('a task above that finished', words, 90, rec(but('r1', { status: 'done', round: 'c3', ended: ago(0) })), async () => !(await has('.group[data-group="working"] ' + row('r1').slice(11))));
+      await holds('a task below that moved up over it', words, 90, rec(but('e', { status: 'waiting' })), () => has('.group[data-group="waiting"] .w[data-id="e"]'));
+      await holds('two records, one while the first still glides', words, 90, [rec(but('e', { status: 'waiting' })), rec([piece('new', 'stuck'), ...but('e', { status: 'waiting' }).map(x => (x.id === 'r1' ? { ...x, status: 'review' } : x))])], async () => await has(row('new')) && await has('.group[data-group="review"] .w[data-id="r1"]'));
+      // Only the row of states or a group's heading stands over the task read: a new one that lands between them moves nothing.
+      for (const [what, s] of [['the row of states', ''], ['its group’s heading', '#view-work .group[data-group="waiting"] > h2']]) {
+        await start(); if (s) await read(s, await q.evaluate(() => { scrollTo(0, 400); return document.querySelector('.nav').getBoundingClientRect().bottom + 4; })); else { await q.evaluate(() => { const e = document.querySelector('.nav'); scrollTo(0, Math.ceil(e.getBoundingClientRect().top - parseFloat(getComputedStyle(e).top))); }); await q.sleep(260); }
+        const F = await film(row('a') + ' .w-title', newer(rec([piece('new', 'waiting'), ...work]))), above = await q.evaluate(([a, b]) => { const e = document.querySelector(a); return !!e && e.getBoundingClientRect().top < document.querySelector(b).getBoundingClientRect().top; }, [row('new'), row('a')]);
+        expect(above && still(F), at(say + 'a task that arrives between ' + what + ' and the task read (' + sum(F) + ')'));
+      }
+      // The one at the top leaves: what follows it stays, and what was above it closes up.
+      await start(); await read(row('r3'), 74); const F1 = await film(row('r4') + ' .w-title', rec(but('r3', { status: 'waiting' })));
+      expect(await has('.group[data-group="waiting"] .w[data-id="r3"]') && still(F1), at(say + 'when the task at the top is the one that moves, the next one stays (' + sum(F1) + ')'));
+      // Details open, the focus in them and words selected.
+      await start(); await q.click(row('r3') + ' > details.more > summary'); await q.waitForTimeout(500); const branch = row('r3') + ' > details.more dl'; const deep = await has(branch) ? branch : row('r3') + ' > details.more > :nth-child(2)';
+      await read(deep, 60); await q.evaluate(s => { const t = document.querySelector(s).firstChild, w = t.nodeType === 3 ? t : document.createTreeWalker(t, NodeFilter.SHOW_TEXT).nextNode(); getSelection().setBaseAndExtent(w, 0, w, 5); }, words);
+      const F2 = await film(deep, rec([piece('new', 'waiting'), ...but('r3', { summary: 'What r3 does, said at far greater length than it was. '.repeat(6) }).map(x => (x.id === 'r1' ? { ...x, status: 'review' } : x))])), kept = await q.evaluate(s => ({ open: document.querySelector(s + ' > details.more').open, on: document.activeElement.closest('.w')?.dataset.id, sel: getSelection().toString(), in: getSelection().anchorNode?.parentElement?.closest('.w')?.dataset.id }), row('r3'));
+      expect(await has(row('new')) && still(F2) && kept.open && kept.on === 'r3' && kept.sel === 'Where' && kept.in === 'r3', at(say + 'with Details open, the focus and a selection, all of it stays (' + sum(F2) + ' ' + JSON.stringify(kept) + ')'));
+      // One state shown alone: a match arrives above and the counts change; then the list gets too short to hold the place without help.
+      await start(); await q.evaluate(() => document.querySelector('[data-act="only"][data-k="working"]').click()); await q.waitForTimeout(300); await read(row('r4') + ' .w-note', 90); const F3 = await film(row('r4') + ' .w-note', rec([piece('new', 'working', { updated: ago(0) }), ...work]));
+      expect(await has(row('new')) && still(F3) && /7/.test(await text('[data-act="only"][data-k="working"] .n')), at(say + 'with one state shown, a match above and its count (' + sum(F3) + ')'));
+      await q.evaluate(() => scrollTo(0, document.documentElement.scrollHeight)); await q.sleep(260); const lead = await q.evaluate(() => { const top = document.querySelector('.nav').getBoundingClientRect().bottom, e = [...document.querySelectorAll('#view-work .w[data-id]')].find(e => e.getBoundingClientRect().top >= top); return e.dataset.id; });
+      const gone = work.filter(x => x.status === 'working' && x.id !== lead).slice(-2).map(x => x.id), F4 = await film(row(lead) + ' .w-title', rec([piece('new', 'working', { updated: ago(0) }), ...work].map(x => (gone.includes(x.id) ? { ...x, status: 'review' } : x))));
+      expect(!(await has(row(gone[0]))) && still(F4), at(say + 'at the very end of the page, tasks that left under it (' + lead + ', ' + gone + ' ' + sum(F4) + ')'));
+      await q.evaluate(() => scrollTo(0, 0)); await q.waitForTimeout(400); const pad = await q.evaluate(() => { const v = document.querySelector('#view-work'); return Math.round(v.getBoundingClientRect().bottom - v.lastElementChild.getBoundingClientRect().bottom); }); expect(pad < 60, at(say + 'the room it was held with goes as the reader scrolls away (' + pad + ')'));
+      // At the very top the page stays at the top, and the new task shows.
+      await start(); const F5 = await film('.head h1', rec([piece('new', 'waiting', { updated: ago(0) }), ...work])); expect(F5.every(f => f[2] === 0) && await has(row('new')), at(say + 'at the very top it stays there (' + sum(F5) + ')'));
+      return { start, read, film, still, sum, has, text, words };
+    };
+    await run(p0, 'nothing read moves: ');
+    const wide = await browser.newContext({ viewport: { width: 1100, height: 700 }, reducedMotion: 'reduce' }), w = await wide.newPage(); w.on('pageerror', e => problems.push(at('page error: ' + e.message)));
+    await run(w, 'with Reduce Motion, on a wide screen: '); await wide.close();
+    // Never under a finger, moving or still: whatever the record changed waits for it to lift, then takes its place with nothing moved.
+    if (!AX) { chromiumOnly.add('a record while a finger is down'); return; }
+    const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), q = await phone.newPage(); q.on('pageerror', e => problems.push(at('page error: ' + e.message)));
+    serve({ ...DATA, progress: rec() }); await q.goto(base + '/?h=' + ++n + '#work'); await q.waitForTimeout(1500);
+    const cdp = await phone.newCDPSession(q), touch = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: y ? [{ x: 180, y }] : [] });
+    await touch('touchStart', 700); for (let y = 690; y >= 100; y -= 15) { await touch('touchMove', y); await q.sleep(16); }
+    const see = () => q.evaluate(() => { const top = document.querySelector('.nav').getBoundingClientRect().bottom, e = window.__top && document.querySelector(window.__top) || [...document.querySelectorAll('#view-work .w .w-title')].find(e => e.getBoundingClientRect().top >= top); window.__top = '#view-work .w[data-id="' + e.closest('.w').dataset.id + '"] .w-title'; return [e.closest('.w').dataset.id, Math.round(e.getBoundingClientRect().top * 10) / 10]; });
+    await q.sleep(400); const a0 = await see(); await q.evaluate(r => window.__write('progress', 'now', r), rec([piece('new', 'waiting'), ...work.map(x => (x.id === 'r1' ? { ...x, note: x.note.repeat(3) } : x))])); await q.sleep(900);
+    const a1 = await see(), early = await q.evaluate(s => !!document.querySelector(s), row('new')); await touch('touchEnd'); await q.sleep(700); const a2 = await see(), then = await q.evaluate(s => !!document.querySelector(s), row('new')); await phone.close();
+    expect(!early && then && a1[1] === a0[1] && Math.abs(a2[1] - a0[1]) <= .6, at('a record waits for the finger to lift, then nothing read has moved (' + JSON.stringify([a0, a1, early, a2, then]) + ')'));
   });
   // Another host (references/hosts.md): the page runs on any host that gives it the adapter, finds that adapter before
   // the claude.ai runtime, and writes nothing of Claude's: Send, the receipts and every line it writes name the agent
