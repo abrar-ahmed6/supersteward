@@ -1518,11 +1518,13 @@
   const route = () => {
     const name = (location.hash || '#review').slice(1), view = views[ALIAS[name] || name] ? ALIAS[name] || name : 'review';
     const was = document.body.dataset.view;
+    if (was && was !== view) leave(was);
     for (const [k, el] of Object.entries(views)) el.hidden = k !== view;
     $$('.tabs a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + view ? 'page' : 'false'));
     document.body.dataset.view = view;
     if (view === 'work') { if (name === 'rounds') only.clear(); renderWork(); firstRounds(); if (name === 'rounds') $('#h-cost')?.scrollIntoView({ block: 'start' }); }
     bar.dataset.away = view === 'review' ? '' : '1'; renderBar();
+    if (was && was !== view && name !== 'rounds') arrive(view, document.getElementById(name));
     placePill(!!was && was !== view); bandEdges();
     // The new tab's content fades in from 8 px toward where the reviewer is going (the tabs' order); the tab left goes
     // at once.
@@ -1532,6 +1534,67 @@
     }
   };
   addEventListener('hashchange', route);
+  // Each tab keeps the reader's place while the other shows: what stood at the top of the screen (a card, a task, a round's
+  // part, and the words in it), so whatever changed above it meanwhile, it stands there again. Kept by name, as Work is
+  // drawn afresh each time it opens. One not seen yet opens at its top, right under the tabs.
+  const PLACES = 'supersteward.places', places = new Map();
+  const landmarks = view => (view === 'work' ? [...unitsOf()].map(([k, u]) => [k, u.el]) : $$('#view-review > [id]').filter(shows).map(el => [el.id, el]));
+  const linesIn = el => $$('p, li, h2, h3, h4, dt, dd, tr, figure, button, summary', el).filter(shows);
+  let past = null;            // where the stuck tabs end, for a reader scrolled past their own place: between the tabs the page is too short to tell
+  const placeIn = view => {
+    const top = topEdge(); past = views[view].parentElement.getBoundingClientRect().top < top ? top : null;
+    if (scrollY < 1) return [];
+    // Passed: less than a line of it is in sight, or only the bare foot of a task.
+    const passed = (el, r) => r.bottom <= top + 12 || (r.top < top && el.matches('.w') && !linesIn(el).some(e => e.getBoundingClientRect().bottom > top + 12));
+    const all = landmarks(view).map(([k, el]) => { const r = el.getBoundingClientRect(); return { k, el, r, gone: passed(el, r) }; });
+    // The innermost thing that reaches over the edge, then what holds it, then what follows on, then what came before.
+    const near = [...all.filter(u => u.r.top < top && !u.gone).reverse(), ...all.filter(u => u.r.top >= top), ...all.filter(u => u.r.top < top && u.gone).reverse()];
+    // With the header gone, a group's heading or the row of states only stands over the task being read, and a new task
+    // lands between them: whatever else is on the screen comes first.
+    const nav = navEl.getBoundingClientRect(), late = u => (u.el.matches('.only, .group > h2, .group > .btn') ? 1 : u.r.top >= innerHeight || u.gone ? 2 : 0);
+    if (navEl.hasAttribute('data-stuck') || nav.bottom <= 0) near.sort((a, b) => late(a) - late(b));
+    const list = near.slice(0, 40).map(u => ({ k: u.k, y: u.r.top })); if (!near.length || near[0].r.top >= top) return list;
+    const ws = linesIn(near[0].el), at = ws.findLast(e => { const r = e.getBoundingClientRect(); return r.top < top && r.bottom > top; }) || ws.find(e => e.getBoundingClientRect().top >= top), same = at && ws.filter(e => e.textContent === at.textContent);
+    return at ? [{ ...list[0], words: at.textContent, nth: same.indexOf(at), wy: at.getBoundingClientRect().top }, ...list.slice(1)] : list;
+  };
+  // A step Back or Forward scrolls the page for itself before the address is heard to change: the place is taken first.
+  let left = null;
+  const leave = view => { places.set(view, left || placeIn(view)); left = null; };
+  addEventListener('popstate', () => {
+    const was = document.body.dataset.view, name = (location.hash || '#review').slice(1), to = views[ALIAS[name] || name] ? ALIAS[name] || name : 'review';
+    left = was && was !== to ? placeIn(was) : null;
+  });
+  const arrive = (view, to) => {
+    const kept = places.get(view), by = d => { if (Math.abs(d) > .5) scrollBy({ top: d, behavior: 'instant' }); }, main = views[view].parentElement;
+    barHeight();      // Send's room at the end of Review comes back before the page is scrolled into it
+    if (view === 'review') growAll($$('.note textarea', views.review));      // a note that came while Review was hidden takes its room now
+    if (to && views[view].contains(to)) to.scrollIntoView({ block: 'start', behavior: 'instant' });
+    else if (kept && !kept.length) scrollTo({ top: 0, behavior: 'instant' });
+    else {
+      const here = kept && new Map(landmarks(view)), p = kept && kept.find(q => here.has(q.k)), el = p && here.get(p.k), at = p && p.words !== undefined && linesIn(el).filter(e => e.textContent === p.words)[p.nth];
+      if (el) {
+        by(at ? at.getBoundingClientRect().top - p.wy : el.getBoundingClientRect().top - p.y);
+        if (el.getBoundingClientRect().bottom <= topEdge()) underNav(el);      // folded meanwhile: under the tabs, never above them
+      } else if (past !== null) { by(main.getBoundingClientRect().top - past - 99); by(navEl.getBoundingClientRect().bottom - past); }      // clear of the tabs first, so they stand in their own place when measured
+    }
+    stick();
+  };
+  // Loaded again, the browser goes back to a number of pixels, which holds something else once anything above it changed,
+  // and Safari to where the page was up to a second before. So both places are kept for that load, and only for it.
+  addEventListener('pagehide', () => {
+    const view = document.body.dataset.view; places.set(view, placeIn(view));
+    try { sessionStorage.setItem(PLACES, JSON.stringify([...places].map(([v, l]) => [v, l.map(({ k, y }) => ({ k, y }))]))); } catch (e) {}
+  });
+  const comeAgain = () => {
+    let kept = null; try { kept = JSON.parse(sessionStorage.getItem(PLACES)); sessionStorage.removeItem(PLACES); } catch (e) {}
+    if (!Array.isArray(kept) || performance.getEntriesByType('navigation')[0]?.type === 'navigate') return;
+    kept.forEach(([v, l]) => { if (views[v] && Array.isArray(l)) places.set(v, l); });
+    const view = document.body.dataset.view; if (!places.has(view)) return;
+    try { window.history.scrollRestoration = 'manual'; } catch (e) {}
+    arrive(view); if (typeof ResizeObserver !== 'function') return;
+    // The marks, the answers and Claude's record come a moment later and change what is above: held until the reader moves.
+    const until = performance.now() + 3000, ro = new ResizeObserver(() => { if (touched || performance.now() > until || document.body.dataset.view !== view) ro.disconnect(); else arrive(view); }); ro.observe(views[view]);
+  };
   views.review.parentElement.addEventListener('animationend', ev => { if (ev.target.classList.contains('view')) ev.target.classList.remove('fade'); });
   // The tabs' pill sits under the tab shown and slides to the next (transform only: it moves, and scales from the old
   // tab's width to the new one's). Placed again when the row or any tab changes size (fonts loading, a count changing:
@@ -6021,6 +6084,7 @@
 
   // ---------- start ----------
   renderItems(); route(); renderLive();      // the first look's baseline waits for the page's marks (takeMarks)
+  comeAgain();
   asideUp = true; sayAside();
   setTimeout(() => { liveDone = true; safely(comeBack); }, 8000);
   marksLate = setTimeout(() => { if (!marksIn && !viewOnly) takeMarks(null); }, 8000);      // a db that never connects holds nothing up

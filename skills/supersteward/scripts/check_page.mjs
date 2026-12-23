@@ -4784,6 +4784,95 @@ async function check() {
     await p.emulateMedia({ reducedMotion: 'reduce' }); await p.waitForTimeout(150); await open(moves, F); await next('ArrowRight', 700); const h = await film(); await p.emulateMedia({ reducedMotion: 'no-preference' }); await p.waitForTimeout(500); const h2 = await film();
     expect(h.paused && h.t === 0 && !h2.paused, at('a film Reduce Motion holds still stays held after a step, and plays once the setting is off (' + JSON.stringify([h, h2]) + ')'));
   });
+  // Each tab keeps the reader's place: what stood at the top of the screen, not a number of pixels.
+  await flow('w-tabs', 'all', FRESH_SEED, async (p, at, serve) => {
+    const ago = m => new Date(Date.now() - m * 60e3).toISOString(), cs = cards.slice(0, 6), piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(5), who: { kind: 'subagent', name: id }, note: 'Where ' + id + ' stands. '.repeat(6), ...more });
+    if (cs.length < 4) return skipped.add('four cards to keep a place among');
+    const work = [piece('a', 'waiting'), ...[1, 2, 3, 4, 5, 6, 7, 8].map(i => piece('r' + i, 'working'))].map((x, i) => (i === 3 ? { ...x, id: DATA.cards.find(c => c.work)?.work || x.id } : x));
+    let n = 0; const rec = w => ({ ...PROGRESS, rounds: [costRound(1), costRound(2)].map((r, i) => ({ ...r, id: 'c' + (i + 1) })), work: w, totals: { work: w.length, rounds: 2 }, weekly: null, budgets: {}, updated: new Date(Date.now() + ++n * 1000).toISOString(), seq: (PROGRESS.seq || 0) + n * 1000 });
+    const start = async (hash = '#review', q = p) => { serve({ ...DATA, progress: rec(work) }); await q.goto('about:blank'); await q.goto(base + '/?t=' + ++n + hash); await q.waitForTimeout(1500); };
+    const card = c => '#item-' + c.key, row = id => '#view-work .w[data-id="' + id + '"]', body = s => p.evaluate(s => document.querySelector(s).getBoundingClientRect().height, s);
+    const put = async (s, y) => { await p.evaluate(([s, y]) => scrollBy({ top: document.querySelector(s).getBoundingClientRect().top - y, behavior: 'instant' }), [s, y]); await p.waitForTimeout(250); };
+    const top = s => p.evaluate(s => Math.round(document.querySelector(s).getBoundingClientRect().top * 10) / 10, s), y = () => p.evaluate(() => Math.round(scrollY));
+    const nav = () => p.evaluate(() => { const v = [...document.querySelectorAll('.view')].find(e => !e.hidden), n = document.querySelector('.nav'), m = document.querySelector('main'); return { nav: Math.round(n.getBoundingClientRect().top), under: Math.round(m.getBoundingClientRect().top - n.getBoundingClientRect().bottom), stuck: n.hasAttribute('data-stuck'), view: v.id }; });
+    // Goes to a tab, and films it: from the first frame that shows it, where one thing stands and how far the page is scrolled.
+    const to = (how, s) => p.evaluate(([how, s]) => new Promise(done => {
+      const F = [], t0 = performance.now(), want = how.tab || how.view; const f = () => { if (document.body.dataset.view === want && !document.querySelector('#view-' + want).hidden) { const e = s && document.querySelector(s); F.push([Math.round(scrollY * 10) / 10, e ? Math.round(e.getBoundingClientRect().top * 10) / 10 : 0]); } if (performance.now() - t0 < 700) requestAnimationFrame(f); else done(F); };
+      if (how.tab) document.querySelector('.tabs a[href="#' + how.tab + '"]').click(); else history.go(how.go); requestAnimationFrame(f); }), [how, s]);
+    const held = (F, want) => F.length > 5 && F.every(f => Math.abs(f[1] - want) <= 1) && new Set(F.map(f => f[0])).size === 1;
+    // One not seen yet opens at its top, right under the tabs, which stay under the thumb.
+    await start(); const C = card(cs[2]), inside = Math.max(-300, 200 - await body(C)); await put(C, inside); const c0 = await top(C), n0 = await nav();
+    const F1 = await to({ tab: 'work' }), n1 = await nav();
+    expect(n0.stuck && n1.stuck && n1.nav === n0.nav && n1.under >= 0 && n1.under <= 24 && new Set(F1.map(f => f[0])).size === 1, at('a tab not seen yet opens at its top, and the tabs stay where they are (' + JSON.stringify([n0, n1]) + ')'));
+    // Each keeps its own place: by its tab, and by a step Back and Forward.
+    await put(row('r5'), 150); const r0 = await top(row('r5')), F2 = await to({ tab: 'review' }, C);
+    expect(held(F2, c0), at('back on Review, what stood at the top stands there at once, with no scroll to see (' + JSON.stringify([c0, F2[0], F2[F2.length - 1]]) + ')'));
+    const F3 = await to({ tab: 'work' }, row('r5')); expect(held(F3, r0), at('and Work keeps its own (' + JSON.stringify([r0, F3[0], F3[F3.length - 1]]) + ')'));
+    await put(row('r7'), 210); const r1 = await top(row('r7')), F4 = await to({ view: 'review', go: -1 }, C); await put(card(cs[1]), 120); const c1 = await top(card(cs[1])), F5 = await to({ view: 'work', go: 1 }, row('r7')), F6 = await to({ view: 'review', go: -1 }, card(cs[1]));
+    expect(held(F4, c0) && held(F5, r1) && held(F6, c1), at('a step Back and Forward too, from wherever each was left (' + JSON.stringify([c0, F4.slice(-1), r1, F5.slice(-1), c1, F6.slice(-1)]) + ')'));
+    // What changed above it meanwhile moves nothing: a task arrived and one grew longer; a card above folded or grew.
+    await p.evaluate(r => window.__write('progress', 'now', r), rec([piece('new', 'waiting'), piece('new2', 'stuck'), ...work.map(x => (x.id === 'r1' ? { ...x, note: x.note.repeat(3) } : x))])); await p.waitForTimeout(500);
+    const F7 = await to({ tab: 'work' }, row('r7')); expect(await p.locator(row('new2')).count() === 1 && held(F7, r1), at('tasks that arrived above it move nothing (' + JSON.stringify([r1, F7[0], F7[F7.length - 1]]) + ')'));
+    await p.evaluate(s => { document.querySelector(s).style.paddingTop = '161px'; }, card(cs[0])); const F8 = await to({ tab: 'review' }, card(cs[1]));
+    expect(held(F8, c1), at('nor does a card above that grew (' + JSON.stringify([c1, F8[0], F8[F8.length - 1]]) + ')'));
+    // Its own row gone from the list: the next one keeps its place. A card folded meanwhile shows under the tabs, not above them.
+    await p.evaluate(r => window.__write('progress', 'now', r), rec(work.filter(x => x.id !== 'r5'))); await p.waitForTimeout(300); await to({ tab: 'work' }); await put(row('r6'), 74); const s7 = await top(row('r7'));
+    await to({ tab: 'review' }); await p.evaluate(r => window.__write('progress', 'now', r), rec(work.filter(x => x.id !== 'r6'))); await p.waitForTimeout(300);
+    const F9 = await to({ tab: 'work' }, row('r7')); expect(held(F9, s7), at('when what stood at the top is gone, the next thing keeps its place (' + JSON.stringify([s7, F9[0]]) + ')'));
+    await to({ tab: 'review' }); await put(C, inside); await to({ tab: 'work' }); await p.evaluate(s => { const e = document.querySelector(s); [...e.children].forEach(x => { x.style.display = 'none'; }); e.style.height = '48px'; }, C);
+    const Fa = await to({ tab: 'review' }, C), na = await nav(); expect(Fa.length && Fa[0][1] >= 60 && Fa[0][1] <= 100, at('a card that folded meanwhile shows right under the tabs (' + JSON.stringify([Fa[0], na]) + ')'));
+    // The very end is a place, though Send's own room at the end of Review is only there while Review shows.
+    for (const up of [0, 40]) {
+      await start(); if (!await p.isVisible('#sendbar')) { skipped.add('Send’s bar over the end of Review'); break; }
+      await p.evaluate(u => scrollTo(0, document.documentElement.scrollHeight - innerHeight - u), up); await p.waitForTimeout(250); const e0 = await y(); await to({ tab: 'work' }); const Fe = await to({ tab: 'review' }); await p.waitForTimeout(200);
+      expect(Fe.length > 5 && Fe.every(f => Math.abs(f[0] - e0) <= 1) && Math.abs(await y() - e0) <= 1, at('Review left ' + (up || 'right') + (up ? ' px above' : ' at') + ' its end opens there (' + JSON.stringify([e0, Fe[0], Fe[Fe.length - 1]]) + ')'));
+    }
+    // With only the row of states or a group's heading above it, the task under them is what was being read.
+    for (const [what, s] of [['the row of states', '#view-work .only'], ['its group’s heading', '#view-work .group[data-group="waiting"] > h2']]) {
+      await start(); await to({ tab: 'work' }); await put(s, await p.evaluate(() => { scrollTo(0, 400); return document.querySelector('.nav').getBoundingClientRect().bottom + 4; })); const t0 = await top(row('a')), up = (await nav()).stuck; await to({ tab: 'review' });
+      await p.evaluate(r => window.__write('progress', 'now', r), rec([piece('new', 'waiting'), ...work])); await p.waitForTimeout(300); const Fg = await to({ tab: 'work' }, row('a'));
+      expect(up && await top(row('new')) < await top(row('a')) && held(Fg, t0), at('a task that arrived between ' + what + ' and the task read moves nothing (' + JSON.stringify([t0, Fg[0], Fg[Fg.length - 1]]) + ')'));
+    }
+    // Nor does the bare foot of the task before it count: only what still has a line in sight.
+    const two = [piece('w0', 'waiting', { updated: ago(9) }), piece('a', 'waiting', { updated: ago(2) }), ...work.slice(1)], mid = { updated: ago(4) };
+    await start(); await p.evaluate(r => window.__write('progress', 'now', r), rec(two)); await p.waitForTimeout(300); await to({ tab: 'work' });
+    const pair = await p.evaluate(() => [...document.querySelectorAll('#view-work .group[data-group="waiting"] .w[data-id]')].map(e => e.dataset.id)), [first, read] = pair;
+    await p.evaluate(() => scrollTo(0, 400)); await p.evaluate(s => { const w = document.querySelector(s), words = [...w.querySelectorAll('p, li, dt, dd, button, summary')].filter(e => e.checkVisibility()).map(e => e.getBoundingClientRect().bottom); scrollBy({ top: Math.max(...words) + 1 - document.querySelector('.nav').getBoundingClientRect().bottom, behavior: 'instant' }); }, row(first)); await p.waitForTimeout(250);
+    const b0 = await top(row(read)), foot = await p.evaluate(s => document.querySelector(s).getBoundingClientRect().bottom - document.querySelector('.nav').getBoundingClientRect().bottom, row(first)); await to({ tab: 'review' }); await p.evaluate(r => window.__write('progress', 'now', r), rec([two[0], piece('new', 'waiting', mid), ...two.slice(1)])); await p.waitForTimeout(300);
+    const Fh = await to({ tab: 'work' }, row(read)), order = await p.evaluate(() => [...document.querySelectorAll('#view-work .group[data-group="waiting"] .w[data-id]')].map(e => e.dataset.id));
+    expect(foot > 12 && order[1] === 'new' && held(Fh, b0), at('nor does one that arrived after a task with only its bare foot in sight (' + JSON.stringify([pair, order, foot, b0, Fh[0], Fh[Fh.length - 1]]) + ')'));
+    // The very top is a place too.
+    await start('#work'); await put(row('r6'), 100); await to({ tab: 'review' }); await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(200); await to({ tab: 'work' }); const Fb = await to({ tab: 'review' }); expect(Fb.every(f => f[0] === 0), at('a tab left at the very top opens there (' + JSON.stringify(Fb[0]) + ')'));
+    // A link to a card, a task or the rounds wins over the place.
+    const linked = cards.find(c => c.work && work.some(x => x.id === c.work));
+    if (linked) {
+      await to({ tab: 'work' }); await put(row('r7'), 100); await to({ tab: 'review' }); await p.evaluate(s => document.querySelector(s + ' [data-act="to-work"]').click(), card(linked)); await p.waitForTimeout(1500);
+      const t = await top(row(linked.work)); expect(t >= 60 && t <= 130 && await y() > 0, at('a card’s link to its task lands on the task (' + t + ')'));
+      await p.evaluate(s => document.querySelector(s + ' [data-act="to-card"]').click(), row(linked.work)); await p.waitForTimeout(1500);
+      const k = await top(card(linked)); expect(k >= 60 && k <= 130, at('and a task’s link to its card on the card (' + k + ')'));
+    } else skipped.add('a card with a task, for its links');
+    await p.evaluate(() => { location.hash = '#rounds'; }); await p.waitForTimeout(700); const rd = await top('#h-cost'); expect(rd >= 0 && rd < 400 && (await nav()).view === 'view-work', at('#rounds lands on the rounds (' + rd + ')'));
+    await to({ tab: 'review' }); await to({ tab: 'work' }); await p.evaluate(h => { location.hash = h; }, card(cs[3])); await p.waitForTimeout(700); const lk = await top(card(cs[3])); expect(lk >= 60 && lk <= 130, at('an address that names a card lands on it (' + lk + ')'));
+    // A place further down than the other tab is long: nothing pulls it back once the browser has put its own scroll back.
+    await start(); await to({ tab: 'work' }); const far = row('r8'); await put(far, 90); const f0 = await top(far); await to({ tab: 'review' }); await p.evaluate(() => { document.querySelectorAll('#view-review > .dec').forEach((e, i) => { if (i) e.style.display = 'none'; }); }); await p.waitForTimeout(100); await to({ view: 'work', go: -1 }); await to({ tab: 'review' });
+    await p.evaluate(r => window.__write('progress', 'now', r), rec([piece('top', 'waiting'), ...work])); await p.waitForTimeout(300); const Fc = await to({ view: 'work', go: -1 }, far); await p.waitForTimeout(500);
+    expect(held(Fc, f0) && Math.abs(await top(far) - f0) <= 1, at('Back to a place further down than the other tab reaches (' + JSON.stringify([f0, Fc[0], Fc[Fc.length - 1]]) + ')'));
+    // Loaded again, both are kept for this visit; opened afresh, neither. (With a mouse: this browser forgets it stands in
+    // for a phone as a page unloads, which no phone does.)
+    const desk = await browser.newContext({ viewport: { width: 390, height: 844 } }), d = await desk.newPage(); d.on('pageerror', e => problems.push(at('page error: ' + e.message)));
+    const on = (s, y) => d.evaluate(([s, y]) => { const e = document.querySelector(s); if (y !== undefined) scrollBy({ top: e.getBoundingClientRect().top - y, behavior: 'instant' }); return Math.round(e.getBoundingClientRect().top * 10) / 10; }, [s, y]), tab = async v => { await d.evaluate(v => document.querySelector('.tabs a[href="#' + v + '"]').click(), v); await d.waitForTimeout(300); };
+    await start('#review', d); const c2 = await on(C, Math.max(-300, 200 - await d.evaluate(s => document.querySelector(s).getBoundingClientRect().height, C))); await tab('work'); const r2 = await on(row('r6'), 130);
+    // The page that opens holds what came meanwhile: a task above, and words longer than they were.
+    serve({ ...DATA, progress: rec([piece('late', 'waiting'), ...work.map(x => (x.id === 'r1' ? { ...x, note: x.note.repeat(3) } : x))]) }); await d.reload(); await d.waitForTimeout(1600);
+    const r3 = await on(row('r6')), late = await d.locator(row('late')).count(), kept = await d.evaluate(() => Object.keys(sessionStorage).filter(k => /^supersteward\./.test(k))); await tab('review'); const c3 = await on(C);
+    expect(late === 1 && Math.abs(r3 - r2) <= 1 && Math.abs(c3 - c2) <= 1, at('after a reload both tabs are where they were, whatever came above (' + JSON.stringify([r2, r3, c2, c3]) + ')'));
+    expect(!kept.length, at('what was kept for the reload is used once (' + JSON.stringify(kept) + ')'));
+    await start('#work', d); await tab('review'); expect(await d.evaluate(() => scrollY) === 0, at('a page opened afresh remembers no place')); await desk.close();
+    // A frame that may keep nothing still works, and forgets the places at a reload.
+    const shut = await browser.newContext({ viewport: { width: 390, height: 844 } }), q = await shut.newPage(), errs = []; q.on('pageerror', e => errs.push(e.message));
+    await q.addInitScript(() => { Object.defineProperty(window, 'sessionStorage', { configurable: true, get() { throw new DOMException('The operation is insecure.', 'SecurityError'); } }); });
+    await start('#work', q); await q.reload(); await q.waitForTimeout(900); await q.click('.tabs a[href="#review"]'); await q.waitForTimeout(300); expect(!errs.length && await q.isVisible('#view-review'), at('a page that may keep nothing works as before (' + errs.join(' / ') + ')')); await shut.close();
+  });
   // ----- 0.6 round 2: flows on the db and comments this check's server holds -----
   // They outlive reloads and are apart from each device's storage (?bare=1 takes that away); every device and tab of a
   // flow shares them; thread ids only go up; each post is logged with the send records the db held as it posted. A
