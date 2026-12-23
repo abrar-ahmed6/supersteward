@@ -1225,13 +1225,13 @@
       + pair.map((o, i) => '<span class="ba-name ' + 'ab'[i] + '" aria-hidden="true">' + esc(nameIn(o, i)) + '</span>').join('')
       + '</div>';
   };
-  // Side by side comes first. On the slider a drag moves the line, so the picture itself no longer opens full screen:
+  // Both comes first: side by side, or one under the other on a phone. On the slider a drag moves the line, so the picture itself no longer opens full screen:
   // a button beside the switch does.
   const fullBtn = pair => '<button type="button" class="btn ghost small" data-act="ba-full" aria-haspopup="dialog">' + ic('scan') + '<span>Full screen<span class="vh">: ' + esc(bothNames(pair)) + '</span></span></button>';
   const baSwitch = (k, pair) => {
     const on = !!slid.get(k);
     return '<div class="ba-sw" data-pair="' + esc(k) + '"><span class="seg" role="group" aria-label="' + esc('Compare ' + bothNames(pair)) + '">'
-      + [['', 'Side by side'], ['1', 'Slider']].map(([v, w]) => '<button type="button" data-act="ba-view" data-on="' + v + '" aria-pressed="' + (!!v === on) + '">' + w + '</button>').join('') + '</span>'
+      + [['', 'Both'], ['1', 'Slider']].map(([v, w]) => '<button type="button" data-act="ba-view" data-on="' + v + '" aria-pressed="' + (!!v === on) + '">' + w + '</button>').join('') + '</span>'
       + (on ? fullBtn(pair) : '') + '</div>' + (on ? slideHtml(k, pair) : '');
   };
   // A name fades once the line covers its side. Measured, as a name is as long as its label.

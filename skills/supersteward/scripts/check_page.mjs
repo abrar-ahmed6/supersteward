@@ -4066,11 +4066,11 @@ async function check() {
     expect(o0.cards.join() === pair.key && o0.rows.join() === 'same' && !o0.frames, at('the switch is offered only for two stills of one size, never films, other sizes or one alone, and no frame is made before it is asked for (' + JSON.stringify(o0) + ')'));
     await p.locator(card + ' .ba-sw').evaluate(e => e.scrollIntoView({ block: 'center' })); await p.waitForTimeout(200);
     const a = await look(card);
-    expect(a.pressed.join() === 'Side by side:true,Slider:false' && a.media === 2 && a.targets.length === 2 && a.targets.every(h => h >= 44), at('side by side comes first, each part 44 px to the touch (' + JSON.stringify([a.pressed, a.targets]) + ')'));
+    expect(a.pressed.join() === 'Both:true,Slider:false' && a.media === 2 && a.targets.length === 2 && a.targets.every(h => h >= 44), at('side by side comes first, each part 44 px to the touch (' + JSON.stringify([a.pressed, a.targets]) + ')'));
     const slider = root => p.click(root + ' [data-act="ba-view"][data-on="1"]'), side = root => p.click(root + ' [data-act="ba-view"][data-on=""]');
     await slider(card); await p.waitForTimeout(500);
     const b = await look(card);
-    expect(b.pressed.join() === 'Side by side:false,Slider:true' && b.swTop === a.swTop && b.media === 0 && b.picks === 2 && !b.picked, at('the slider takes the pictures’ place and nothing else: the switch stays where it was, both Pick buttons stay, nothing is picked (' + JSON.stringify([a.swTop, b.swTop, b.media, b.picks, b.picked]) + ')'));
+    expect(b.pressed.join() === 'Both:false,Slider:true' && b.swTop === a.swTop && b.media === 0 && b.picks === 2 && !b.picked, at('the slider takes the pictures’ place and nothing else: the switch stays where it was, both Pick buttons stay, nothing is picked (' + JSON.stringify([a.swTop, b.swTop, b.media, b.picks, b.picked]) + ')'));
     expect(b.frame && b.frame.w >= b.frame.room - 2 && Math.abs(b.frame.ratio - still.w / still.h) < 0.01 && b.src.join() === [pair.options[0].src, pair.options[1].src].join(), at('one frame at the card’s width holds both, at their own shape (' + JSON.stringify([b.frame, b.src]) + ')'));
     expect(b.value === 50 && b.line === 50 && /inset\(0px 0px 0px 50%\)/.test(b.clip) && b.label === 'How much of ' + B + ' shows' && b.text === '50%', at('the line starts half way, and a screen reader hears how much of the second shows (' + JSON.stringify([b.value, b.line, b.clip, b.label, b.text]) + ')'));
     expect(/pan-y/.test(b.pan) && b.names.map(n => n.t).join() === [A, B].join() && b.names[0].left <= 8 && b.names[1].right <= 8 && b.names.every(n => n.top <= 8 && n.shown === 1), at('the two names sit in the top corners, and up and down still scrolls (' + JSON.stringify([b.pan, b.names]) + ')'));
@@ -4147,7 +4147,7 @@ async function check() {
     // Side by side again, and from a picture the viewer opens one at a time, offering the slider and keeping it.
     await side(card); await p.waitForTimeout(400);
     const c1 = await look(card);
-    expect(c1.media === 2 && !c1.frame && c1.pressed[0] === 'Side by side:true', at('side by side brings the two pictures back (' + JSON.stringify([c1.media, c1.pressed]) + ')'));
+    expect(c1.media === 2 && !c1.frame && c1.pressed[0] === 'Both:true', at('side by side brings the two pictures back (' + JSON.stringify([c1.media, c1.pressed]) + ')'));
     const reopen = async n => { await p.click(card + ' [data-act="open"] >> nth=' + n); await p.waitForTimeout(400); return view(); }, shut = async () => { await p.keyboard.press('Escape'); await p.waitForTimeout(200); };
     const o1 = await reopen(1); await p.click('#viewer [data-ba=""]'); await p.waitForTimeout(300); await shut();
     const o2 = await reopen(0); await p.click('#viewer [data-ba="1"]'); await p.waitForTimeout(300); await shut();
