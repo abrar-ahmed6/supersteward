@@ -3493,6 +3493,108 @@ async function check() {
     await openCost(p, serve, [costRound(1), costRound(2, { usageStart: 50, usageEnd: 50 })], 'lim4'); const z = await bar();
     expect(z && z.segs.join() === 'was 0 50' && z.key.join(' / ') === 'Before this round 50% / This round 0% / Left 50%', at('a round that used none says 0%, and draws nothing for it (' + JSON.stringify(z) + ')'));
   });
+  // Work's tasks by state: switches above the list, never kept, and nothing pressed ends in an empty page.
+  await flow('z-filter', 'all', FRESH_SEED, async (p, at, serve) => {
+    const ago = m => new Date(Date.now() - m * 60e3).toISOString(), piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(5), who: { kind: 'subagent', name: id }, ...more });
+    const work = [piece('ask', 'waiting'), piece('bad', 'stuck'), piece('run', 'working'), piece('kid', 'done', { parent: 'run', checks: { run: 2, passed: 2 } }), piece('two', 'working'), piece('chk', 'review', { checks: { run: 1, passed: 1 } }),
+      piece('old', 'done', { round: 'c1', ended: ago(900), checks: { run: 3, passed: 3 } }), piece('free', 'done', { ended: ago(800), checks: { run: 3, passed: 3 } }), piece('was', 'dropped', { parent: 'old', reason: 'Too slow', ended: ago(700) })];
+    let n = 0; const rec = w => ({ ...PROGRESS, rounds: [costRound(1), costRound(2)].map((r, i) => ({ ...r, id: 'c' + (i + 1) })), work: w, totals: { work: w.length, rounds: 2 }, weekly: null, budgets: {}, updated: new Date(Date.now() + ++n * 1000).toISOString(), seq: (PROGRESS.seq || 0) + n * 1000 });
+    const open = async w => { serve({ ...DATA, progress: rec(w) }); await p.goto(base + '/?f=' + ++n + '#work'); await p.waitForTimeout(900); }, live = async w => { await p.evaluate(r => window.__write('progress', 'now', r), rec(w)); await p.waitForTimeout(1900); };
+    const look = () => p.evaluate(() => { const v = document.querySelector('#view-work'), vis = e => e.getClientRects().length > 0, sw = [...v.querySelectorAll('[data-act="only"]')];
+      return { sw: sw.map(b => b.textContent.replace(/\s+/g, ' ').trim() + (b.getAttribute('aria-pressed') === 'true' ? ' on' : '')), glyphs: sw.map(b => b.querySelector('.g')?.dataset.s).join(), rows: [...v.querySelectorAll('.w[data-id]')].filter(vis).map(r => r.dataset.id), groups: [...v.querySelectorAll('.group')].map(g => g.querySelector('h2').textContent.replace(/\s+/g, ' ').trim()),
+        rounds: !!v.querySelector('.cost'), says: (v.querySelector('.only-say')?.textContent || '').replace(/\s+/g, ' ').trim(), focus: document.activeElement?.dataset?.k || document.activeElement?.dataset?.act || document.activeElement?.tagName, first: !!v.querySelector('.only') && v.querySelector('.only').compareDocumentPosition(v.querySelector('.w') || v.querySelector('.only-say')) === 4 }; });
+    const tap = async k => { await p.click(`#view-work [data-act="only"][data-k="${k}"]`); await p.waitForTimeout(150); }, said = () => p.locator('#say').textContent();
+    await open(work); const g0 = await look();
+    expect(g0.sw.join(' / ') === 'Needs you 1 / Stuck 1 / In progress 2 / Being checked 1 / Done 3 / Dropped 1' && g0.glyphs === 'waiting,stuck,working,review,done,dropped' && g0.first && g0.rounds, at('above the list, a switch for each state that has tasks, in the page’s order, with its glyph and count, none on (' + JSON.stringify(g0) + ')'));
+    await tap('stuck'); const g1 = await look(), s1 = await said();
+    expect(g1.rows.join() === 'bad' && g1.sw[1] === 'Stuck 1 on' && !g1.rounds && g1.focus === 'stuck' && s1 === 'Showing 1 of 9 tasks' && g1.says.startsWith('Showing 1 of 9 tasks'), at('one pressed shows only its tasks, says how many, and keeps the focus (' + JSON.stringify([g1, s1]) + ')'));
+    await tap('waiting'); const g2 = await look();
+    expect(g2.rows.join() === 'ask,bad' && (await said()) === 'Showing 2 of 9 tasks', at('more than one can be on (' + JSON.stringify(g2) + ')'));
+    await tap('waiting'); await tap('stuck'); const g3 = await look();
+    expect(g3.rows.join() === g0.rows.join() && g3.rounds && !g3.says && (await said()) === 'Showing all 9 tasks', at('none on shows everything, as before (' + JSON.stringify([g3.rows, g0.rows, g3.says]) + ')'));
+    // Finished tasks leave their closed rounds and stand in a list; a match inside a parent shows the parent.
+    await tap('done'); const g4 = await look();
+    expect(['old', 'free', 'run', 'kid'].every(k => g4.rows.includes(k)) && !g4.rows.includes('two') && g4.groups[0] === 'Done 3' && !g4.rounds, at('Done lists the finished tasks, those of closed rounds too, and the piece a finished helper sits under (' + JSON.stringify(g4) + ')'));
+    await p.screenshot({ path: join(out, 'z-filter-done.png'), fullPage: true });
+    await tap('done'); await tap('dropped'); const g5 = await look();
+    expect(g5.rows.includes('was') && g5.groups[0] === 'Dropped 1', at('a dropped helper of a folded piece stands on its own, never hidden inside it (' + JSON.stringify(g5) + ')'));
+    // A link to a task that is filtered out turns the filter off first.
+    await p.evaluate(() => { const a = document.createElement('a'); a.href = '#work'; a.dataset.act = 'to-work'; a.dataset.id = 'ask'; a.id = 'probe-link'; document.body.append(a); a.click(); a.remove(); }); await p.waitForTimeout(900);
+    const g6 = await look(), on6 = await p.evaluate(() => document.activeElement?.closest('.w')?.dataset.id);
+    expect(!g6.sw.some(t => / on$/.test(t)) && on6 === 'ask', at('a link to a task that is filtered out turns the filter off and goes there (' + JSON.stringify([g6.sw, on6]) + ')'));
+    // Live records move the counts; a state that empties while pressed says so, with a way back.
+    await tap('stuck'); await live(work.map(x => (x.id === 'bad' ? { ...x, status: 'working' } : x))); const g7 = await look();
+    expect(g7.sw[1] === 'Stuck 0 on' && g7.sw[2] === 'In progress 3' && !g7.rows.length && g7.says.startsWith('Nothing is stuck now') && /Nothing is stuck now/.test(await said()), at('a state that empties while pressed says so (' + JSON.stringify([g7, await said()]) + ')'));
+    await p.screenshot({ path: join(out, 'z-filter-none.png') });
+    await p.click('#view-work [data-act="only-all"]'); await p.waitForTimeout(150); const g8 = await look();
+    expect(g8.rows.includes('bad') && !g8.sw.some(t => / on$|Stuck/.test(t)) && !['BODY', 'HTML'].includes(g8.focus), at('and Show all brings every task back, the focus with it (' + JSON.stringify(g8) + ')'));
+    // It fits a narrow phone, its targets a thumb, by keyboard too; and it is gone on the next visit.
+    await p.setViewportSize({ width: 320, height: 700 }); await p.waitForTimeout(200);
+    const fit = await p.evaluate(() => [...document.querySelectorAll('#view-work [data-act="only"]')].map(b => Math.round(b.getBoundingClientRect().height))), last = p.locator('#view-work [data-act="only"]').last(); await last.focus(); await p.keyboard.press('Space'); await p.waitForTimeout(400);
+    const seen = await p.evaluate(() => { const a = document.activeElement, r = a.getBoundingClientRect(); return a.dataset.k + ' ' + a.getAttribute('aria-pressed') + ' ' + (r.left >= 0 && r.right <= innerWidth); });
+    expect(!(await sideways(p)) && fit.every(h => h >= 44) && seen === 'dropped true true', at('at 320 px the row scrolls on its own, 44 px tall, and the switch the keyboard is on stays whole and in sight after a press (' + JSON.stringify([fit, seen]) + ')'));
+    await p.screenshot({ path: join(out, 'z-filter-320.png') }); await p.setViewportSize({ width: 390, height: 844 });
+    await p.reload(); await p.waitForTimeout(900); expect(!(await look()).sw.some(t => / on$/.test(t)), at('it isn’t kept past the visit'));
+    await open(work.slice(0, 5)); const few = await look(); await open(work.slice(0, 3).concat([4, 5, 6].map(i => piece('w' + i, 'working'))).map(x => ({ ...x, status: 'working' }))); const one = await look();
+    expect(!few.sw.length && !one.sw.length, at('with five tasks, or all in one state, there is nothing to filter (' + JSON.stringify([few.sw, one.sw]) + ')'));
+  });
+  // A task that changes state on screen: its word and glyph first, where it stands, then a glide to its new place.
+  await flow('z-glide', 'all', FRESH_SEED, async (p, at, serve) => {
+    const ago = m => new Date(Date.now() - m * 60e3).toISOString(), piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(5), who: { kind: 'subagent', name: id }, note: 'Where ' + id + ' stands', model: 'claude-opus-5-5', effort: 'high', git: { branch: 'try/' + id }, ...more });
+    const work = [piece('a', 'waiting'), piece('b', 'waiting'), piece('c', 'working'), piece('d', 'working'), piece('e', 'review', { checks: { run: 1, passed: 1 } })], as = (m, w = work) => w.map(x => (m[x.id] ? { ...x, status: m[x.id] } : x));
+    let n = 0; const rec = w => ({ ...PROGRESS, rounds: [], work: w, totals: { work: w.length, rounds: 0 }, weekly: null, budgets: {}, updated: new Date(Date.now() + ++n * 1000).toISOString(), seq: (PROGRESS.seq || 0) + n * 1000 });
+    const start = async (w, vp, q) => { serve({ ...DATA, progress: rec(w) }); await q.setViewportSize(vp); await q.goto(base + '/?g=' + ++n + '#work'); await q.waitForTimeout(1600); };
+    // Every frame: where each row stands, the state its glyph shows, its word, the page's scroll and how much is drawn.
+    const film = (q, w, ms = 1500) => q.evaluate(([r, ms]) => new Promise(done => {
+      const F = [], t0 = performance.now(); window.__write('progress', 'now', r);
+      const f = () => { const t = performance.now() - t0, rows = {}; for (const e of document.querySelectorAll('#view-work .group .w[data-id]')) { const b = e.getBoundingClientRect(); if (b.height) rows[e.dataset.id] = [Math.round(b.top * 10) / 10, e.querySelector('.g')?.dataset.s, e.querySelector(':scope > .w-to')?.textContent || '']; }
+        F.push({ t: Math.round(t), y: scrollY, rows, n: document.querySelectorAll('#view-work .w-title').length, act: document.activeElement?.closest?.('.w')?.dataset.id || '' }); if (t < ms) requestAnimationFrame(f); else done(F); }; requestAnimationFrame(f); }), [rec(w), ms]);
+    const read = (F, id) => { const A = F.map(f => [f.t, ...(f.rows[id] || [])]), y0 = A[0][1], yz = A[A.length - 1][1], word = A.find(r => r[2] !== A[0][2]), go = A.find(r => r.length > 1 && Math.abs(r[1] - y0) > .6), rest = [...A].reverse().find(r => r.length < 2 || Math.abs(r[1] - yz) > .6), mid = A.filter(r => r.length > 1 && Math.abs(r[1] - y0) > 1 && Math.abs(r[1] - yz) > 1).length;
+      const way = Math.sign(yz - y0), back = A.some((r, i) => i && r.length > 1 && A[i - 1].length > 1 && (r[1] - A[i - 1][1]) * way < -.6), leap = Math.max(0, ...A.map((r, i) => (i && r.length > 1 && A[i - 1].length > 1 && r[0] - A[i - 1][0] < 40 ? Math.abs(r[1] - A[i - 1][1]) : 0)));
+      return { from: y0, to: yz, word: word && word[0], says: word && word[3], go: go && go[0], rest: rest && rest[0], mid, back, leap: Math.round(leap), gone: A.some(r => r.length < 2) }; };
+    const whole = F => Math.min(...F.map(f => f.n)) >= Math.min(F[0].n, F[F.length - 1].n) && new Set(F.map(f => f.y)).size === 1;
+    const tall = { width: 390, height: 1500 };
+    await start(work, tall, p); const F1 = await film(p, as({ a: 'working' })), a = read(F1, 'a'), b = read(F1, 'b'), e = read(F1, 'e');
+    expect(a.says === 'In progress' && a.go - a.word >= 220 && a.go - a.word <= 520, at('its word and glyph change where it stands, and are there to be seen before it moves (' + JSON.stringify(a) + ')'));
+    expect([a, b].every(r => r.mid >= 5 && !r.back && !r.gone && r.leap < Math.abs(r.to - r.from) * .6 && r.rest - r.go >= 200 && r.rest - r.go <= 620), at('then it glides to its place while the others make room, one way, with no leap (' + JSON.stringify([a, b]) + ')'));
+    expect(whole(F1) && F1.filter(f => f.t > a.rest + 60).every(f => ['a', 'b', 'c', 'd', 'e'].every(k => Math.abs(f.rows[k][0] - F1[F1.length - 1].rows[k][0]) < .1)), at('no blank frame, no scroll, and no hop after it settles'));
+    const left = await p.evaluate(() => ({ moving: document.querySelectorAll('#view-work [data-moving], #view-work .w-to, #view-work .leaving').length, hold: document.documentElement.hasAttribute('data-glide'), order: [...document.querySelectorAll('#view-work .group .w')].map(r => r.closest('.group').dataset.group + ':' + r.dataset.id).join() }));
+    expect(!left.moving && !left.hold && left.order === 'waiting:b,working:a,working:c,working:d,review:e', at('nothing is left over, and it stands in its group (' + JSON.stringify(left) + ')'));
+    // Two in one record leave together.
+    await start(work, tall, p); const F2 = await film(p, as({ a: 'review', c: 'waiting' })), two = [read(F2, 'a'), read(F2, 'c')];
+    expect(Math.abs(two[0].go - two[1].go) <= 50 && Math.abs(two[0].word - two[1].word) <= 50 && whole(F2), at('changes in one record move together (' + JSON.stringify(two) + ')'));
+    // One that comes while the last is still gliding goes after it: neither is lost, nor left half way.
+    await start(work, tall, p); await p.evaluate(([a, b]) => { window.__write('progress', 'now', a); setTimeout(() => window.__write('progress', 'now', b), 450); }, [rec(as({ a: 'working' })), rec(as({ a: 'working', b: 'review' }))]); await p.sleep(1900);
+    const both = await p.evaluate(() => [...document.querySelectorAll('#view-work .group .w')].map(r => r.closest('.group').dataset.group + ':' + r.dataset.id).join() + ' ' + document.querySelectorAll('#view-work [data-moving], #view-work .w-to, #view-work .leaving').length);
+    expect(both === 'working:a,working:c,working:d,review:b,review:e 0', at('a change that comes during a glide goes after it (' + both + ')'));
+    // Its Details, the focus inside it and the words selected in another row stay through the move.
+    await start(work, tall, p); await p.click('#view-work .w[data-id="a"] > details.more > summary'); await p.waitForTimeout(500);
+    await p.evaluate(() => { const t = document.querySelector('#view-work .w[data-id="d"] .w-note .md').querySelector('p').firstChild; getSelection().setBaseAndExtent(t, 0, t, 7); });
+    const F3 = await film(p, as({ a: 'working' })), kept = await p.evaluate(() => ({ open: document.querySelector('#view-work .w[data-id="a"] > details.more').open, on: document.activeElement.tagName + ' ' + document.activeElement.closest('.w')?.dataset.id, sel: getSelection().toString(), where: getSelection().anchorNode?.parentElement?.closest('.w')?.dataset.id }));
+    expect(kept.open && kept.on === 'SUMMARY a' && kept.sel === 'Where d' && kept.where === 'd' && whole(F3), at('open Details, the focus and a selection stay (' + JSON.stringify(kept) + ')'));
+    // A piece finished while its Details are being read stays open where it goes.
+    const F4 = await film(p, as({ a: 'done' })), done = await p.evaluate(() => { const w = document.querySelector('#view-work .w[data-id="a"]'); return { open: w.hasAttribute('data-open') && !!w.querySelector('details.more[open]'), group: w.closest('.group')?.dataset.group, on: document.activeElement.closest('.w')?.dataset.id }; });
+    expect(done.open && done.group === 'done' && done.on === 'a' && whole(F4), at('one finished while it is read stays open (' + JSON.stringify(done) + ')'));
+    // One that finishes into a closed round fades where it stood while the others close up; the round's heading takes the focus.
+    const told = w => ({ ...rec(w), rounds: [costRound(1), costRound(2)].map((r, i) => ({ ...r, id: 'c' + (i + 1) })) }), inC1 = work.map(x => (x.id === 'b' ? { ...x, round: 'c1' } : x));
+    serve({ ...DATA, progress: told(inC1) }); await p.goto(base + '/?g=' + ++n + '#work'); await p.waitForTimeout(1600); await p.focus('#view-work .w[data-id="b"] > details.more > summary');
+    const half = p.waitForFunction(() => { const g = document.querySelector('#view-work .leaving'); return g && g.inert && !g.querySelector('[id], [data-id]') && g.textContent.includes('Piece b'); }, null, { polling: 'raf' }).then(() => true, () => false);
+    await p.evaluate(r => window.__write('progress', 'now', r), told(inC1.map(x => (x.id === 'b' ? { ...x, status: 'done' } : x)))); const faded = await half; await p.waitForTimeout(1200);
+    const gone = await p.evaluate(() => ({ on: document.activeElement.closest('.rd')?.dataset.r + ' ' + document.activeElement.tagName, left: document.querySelectorAll('#view-work .leaving').length, open: !!document.querySelector('.rd[data-r="c1"] > details[open]') }));
+    expect(faded && gone.on === 'c1 SUMMARY' && !gone.left && !gone.open, at('one that finishes into a closed round fades where it stood, and the round’s heading takes the focus (' + JSON.stringify([faded, gone]) + ')'));
+    // Never under a finger or while a key is typed: it waits for the end, then plays whole.
+    await start(work, tall, p); await p.mouse.move(200, 20); await p.mouse.down(); const F5 = await film(p, as({ b: 'review' }), 900); await p.mouse.up(); await p.waitForTimeout(1500);
+    const waited = read(F5, 'b'), after = await p.evaluate(() => document.querySelector('#view-work .w[data-id="b"]').closest('.group').dataset.group);
+    expect(!waited.word && !waited.go && after === 'review', at('with a pointer down nothing moves until it is let go (' + JSON.stringify([waited, after]) + ')'));
+    // Off screen it is placed, and what is read keeps its place on the screen.
+    await start([...work, ...[1, 2, 3, 4, 5, 6].map(i => piece('r' + i, 'review'))], { width: 390, height: 700 }, p); await p.evaluate(() => { document.querySelector('#view-work .w[data-id="r4"]').scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400);
+    const F6 = await film(p, [...as({ a: 'done' }), ...[1, 2, 3, 4, 5, 6].map(i => piece('r' + i, 'review'))]), far = F6.map(f => f.rows.r4[0]);
+    expect(Math.max(...far) - Math.min(...far) < 1.5, at('a change far above the screen moves nothing on it (' + JSON.stringify([Math.min(...far), Math.max(...far), F6[0].y, F6[F6.length - 1].y]) + ')'));
+    // Reduce Motion: placed at once.
+    const calm = await browser.newContext({ viewport: tall, reducedMotion: 'reduce' }), q = await calm.newPage(); q.on('pageerror', e => problems.push(at('page error: ' + e.message)));
+    await start(work, tall, q); const F7 = await film(q, as({ a: 'working' }), 700), r = read(F7, 'a'); await calm.close();
+    expect(r.go && r.mid === 0 && !r.says, at('with Reduce Motion it is placed at once (' + JSON.stringify(r) + ')'));
+  });
   // ----- 0.6 round 2: flows on the db and comments this check's server holds -----
   // They outlive reloads and are apart from each device's storage (?bare=1 takes that away); every device and tab of a
   // flow shares them; thread ids only go up; each post is logged with the send records the db held as it posted. A
@@ -3580,6 +3682,54 @@ async function check() {
     catch (e) { problems.push(at('stopped part-way: ' + String(e && e.message || e).split('\n').slice(0, 3).join(' / '))); if (last) await last.screenshot({ path: join(out, name + '-stopped.png') }).catch(() => {}); }
     for (const ctx of ctxs) await ctx.close().catch(() => {});
   };
+  // While you were away: what changed since the reviewer last looked, on any device, said once at the top of both tabs.
+  // (Here, not beside the other two: it needs a db that two devices share.)
+  {
+    const T0 = Date.now(), ago = m => new Date(T0 - m * 60e3).toISOString(), piece = (id, status, more) => ({ id, title: 'Piece ' + id, status, updated: ago(300), who: { kind: 'subagent', name: id }, ...more });
+    const rec = (n, work) => ({ ...PROGRESS, rounds: [], work, totals: { work: work.length, rounds: 0 }, weekly: null, budgets: {}, updated: new Date(T0 + n * 1000).toISOString(), seq: (PROGRESS.seq || 0) + n * 1000 });
+    const ok = { checks: { run: 4, passed: 4 } }, w0 = [piece('a', 'working', ok), piece('b', 'working'), piece('c', 'waiting'), piece('d', 'review', ok), piece('e', 'working'), piece('f', 'done', ok), piece('g', 'working', ok), piece('h', 'working')], put_ = (w, m) => w.map(x => (m[x.id] ? { ...x, ...m[x.id] } : x));
+    await dbFlow('z-away', { ...FRESH_SEED, progress: { now: rec(1, w0) } }, async ({ open, at, doc, put }) => {
+      const HR = 3600e3, panel = P => P.evaluate(() => { const e = document.getElementById('away'); if (!e || !e.getClientRects().length) return null; const t = x => (x ? x.textContent.replace(/\s+/g, ' ').trim() : ''), vis = x => x.getClientRects().length > 0, v = [...document.querySelectorAll('.view')].find(vis);
+        return { head: t(e.querySelector('h2')), since: t(e.querySelector('.aw-t')), counts: [...e.querySelectorAll('.aw-n li')].map(l => l.dataset.k + ' ' + t(l)), lines: [...e.querySelectorAll('a[data-act="to-work"]')].filter(vis).map(a => a.dataset.id + ': ' + t(a.querySelector('.aw-w'))), more: t(e.querySelector('[data-act="away-more"]')), above: e.getBoundingClientRect().bottom <= v.getBoundingClientRect().top + 1, size: Math.min(...[...e.querySelectorAll('a, button')].filter(vis).map(b => b.getBoundingClientRect().height)) }; });
+      const hear = P => P.addInitScript(() => { window.__said = []; addEventListener('DOMContentLoaded', () => { for (const id of ['say', 'toast']) { const s = document.getElementById(id); if (s) new MutationObserver(() => { const t = s.textContent.trim(); if (t) window.__said.push(t); }).observe(s, { childList: true, characterData: true, subtree: true }); } }); });
+      const said = P => P.evaluate(() => window.__said.filter(t => /while you were away/i.test(t))), again = async (P, skew, hash = '#review') => { await P.goto('about:blank'); await P.goto(base + '/?clock=1&skew=' + skew + hash); await P.waitForTimeout(1800); };
+      const A = await open('clock=1'); await hear(A);
+      expect(!(await panel(A)), at('a first visit says nothing'));
+      // What changes while the reviewer looks is never told later.
+      const w1 = put_(w0, { h: { status: 'stuck', note: 'Changed while they looked' } }); await A.evaluate(() => { location.hash = '#review'; }); put('progress', 'now', rec(2, w1)); await A.waitForTimeout(2500);
+      const kept = doc('seen', 'marks'); expect(!!kept && !!kept.c && !!kept.w && !!kept.a && kept.a.at > 0, at('when they last looked is kept with the marks of what was seen, no store of its own (' + JSON.stringify(kept && Object.keys(kept)) + ')'));
+      await again(A, 2 * HR); expect(!(await panel(A)), at('opened again with nothing new, it says nothing, not even what changed under their eyes'));
+      const last = await A.evaluate(() => Date.now()); await A.goto('about:blank');
+      const w2 = put_(w1, { a: { status: 'done' }, b: { status: 'waiting' }, c: { note: 'More to say' }, d: { checks: { run: 4, passed: 3 } }, e: { status: 'stuck' }, g: { status: 'done', checks: { run: 4, passed: 2 } } }).concat([piece('n', 'working')]);
+      put('progress', 'now', rec(3, w2)); await again(A, 5 * HR); const g = await panel(A), hm = await A.evaluate(t => { const d = new Date(t), h = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); return d.toDateString() === new Date().toDateString() ? h : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + ', ' + h; }, last);
+      expect(g && g.head === 'While you were away' && [hm].some(h => g.since === 'since ' + h) && g.above, at('opened again after changes, a panel above the tab says so, and since when (' + JSON.stringify([g && g.head, g && g.since, hm, g && g.above]) + ')'));
+      expect(g && g.counts.join(' / ') === 'waiting 1 needs you / stuck 1 stuck / working 1 in progress / done 2 done / updated 2 updated', at('it counts what changed in the page’s own words (' + JSON.stringify(g && g.counts) + ')'));
+      expect(g && g.lines.join(' / ') === 'b: Now needs you / c: Updated / e: Now stuck / g: Done, checks failed / d: Checks failed' && g.more === 'And 2 more' && g.size >= 44, at('five lines at most, the ones that need the reviewer first, each with what changed (' + JSON.stringify(g && [g.lines, g.more, g.size]) + ')'));
+      const s = await said(A); expect(s.length === 1 && /^While you were away, since .+: 1 needs you, 1 stuck, 1 in progress, 2 done, 2 updated\.$/.test(s[0]), at('it is said once to a screen reader (' + JSON.stringify(s) + ')'));
+      await A.screenshot({ path: join(out, 'z-away.png') }); await A.emulateMedia({ colorScheme: 'dark' }); await A.waitForTimeout(200); await A.screenshot({ path: join(out, 'z-away-dark.png') }); await A.emulateMedia({ colorScheme: 'light' });
+      await A.click('[data-act="away-more"]'); await A.waitForTimeout(400); const g2 = await panel(A);
+      expect(g2 && g2.lines.length === 7 && g2.lines.slice(5).join(' / ') === 'a: Done / n: New, in progress' && g2.more === 'Show fewer', at('the rest on a tap (' + JSON.stringify(g2 && [g2.lines, g2.more]) + ')'));
+      await A.click('#away a[data-id="e"]'); await A.waitForTimeout(1200); const to = await A.evaluate(() => [document.body.dataset.view, document.activeElement.closest('.w')?.dataset.id].join());
+      expect(to === 'work,e' && !!(await panel(A)), at('a line goes to its task on Work, and the panel is above both tabs (' + to + ')'));
+      await A.evaluate(() => scrollTo(0, 0)); await A.click('[data-act="away-close"]'); await A.waitForTimeout(300);
+      expect(!(await panel(A)) && await A.evaluate(() => document.activeElement !== document.body), at('one tap closes it, and the keyboard keeps a place'));
+      // Told once: not on the next opening, nor on another device.
+      await A.waitForTimeout(2500); await again(A, 8 * HR); expect(!(await panel(A)), at('closed, it stays closed'));
+      const B = await open('clock=1&skew=' + 9 * HR); await B.waitForTimeout(600); expect(!(await panel(B)), at('and another device doesn’t tell it again'));
+      // An open tab, away for ten minutes and then for longer.
+      const show = (P, v) => P.evaluate(v => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (v ? 'visible' : 'hidden') }); document.dispatchEvent(new Event('visibilitychange')); }, v);
+      await A.goto('about:blank'); await B.evaluate(() => { window.__said = []; for (const id of ['say', 'toast']) { const s = document.getElementById(id); new MutationObserver(() => { const t = s.textContent.trim(); if (t) window.__said.push(t); }).observe(s, { childList: true, characterData: true, subtree: true }); } });
+      await show(B, false); put('progress', 'now', rec(4, put_(w2, { n: { status: 'review' } }))); await B.waitForTimeout(700); await B.evaluate(() => window.__jump(10 * 60e3)); await show(B, true); await B.waitForTimeout(1200);
+      expect(!(await panel(B)), at('ten minutes away is not away'));
+      const mid = await B.evaluate(() => { const e = [...document.querySelectorAll('#view-review > .dec')][2]; e.scrollIntoView({ block: 'start', behavior: 'instant' }); return e.dataset.item; }), top = () => B.evaluate(k => Math.round(document.querySelector('[data-item="' + k + '"]').getBoundingClientRect().top), mid); await B.waitForTimeout(300); const t0 = await top();
+      await show(B, false); put('progress', 'now', rec(5, put_(w2, { n: { status: 'done' }, c: { status: 'dropped', note: 'More to say' } }))); await B.waitForTimeout(700); await B.evaluate(() => window.__jump(45 * 60e3)); await show(B, true); await B.waitForTimeout(1500);
+      const g3 = await panel(B), t1 = await top(), s3 = await said(B);
+      expect(g3 && g3.counts.join(' / ') === 'done 1 done / dropped 1 dropped' && g3.lines.join(' / ') === 'n: Done, not checked / c: Dropped' && !g3.more, at('an open tab come back to after half an hour says what changed (' + JSON.stringify(g3) + ')'));
+      expect(Math.abs(t1 - t0) <= 1 && s3.length === 1, at('what they were reading keeps its place, and it is said once (' + JSON.stringify([t0, t1, s3]) + ')'));
+      await B.click('#toast .toast-act'); await B.waitForTimeout(900); expect(await B.evaluate(() => document.getElementById('away').contains(document.activeElement) && document.querySelector('#away h2').getBoundingClientRect().top >= 0), at('and Show takes them up to it'));
+      await B.setViewportSize({ width: 320, height: 700 }); await B.waitForTimeout(200); expect(!(await sideways(B)), at('it fits at 320 px')); await B.screenshot({ path: join(out, 'z-away-320.png') });
+    });
+  }
   const oneOf = () => cards.find(c => c.mode === 'one' && pickable(c) && (c.choices.length || c.options.length) >= 2);
   const optsOf = c => (c.choices.length ? c.choices : c.options);
   const foldWord = (p, c) => p.evaluate(s => document.querySelector(s)?.textContent || '', `${sel(c)} .fold-s`);
