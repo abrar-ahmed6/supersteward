@@ -12158,6 +12158,20 @@ async function check() {
     put('progress', 'now', { ...PROGRESS, work: PROGRESS.work.map(w => (w.id === c.work ? { ...w, updated: new Date(Date.now() + 5000).toISOString() } : w)), updated: new Date(Date.now() + 6000).toISOString(), seq: (PROGRESS.seq || 0) + 1 }); await P.waitForTimeout(1500); const l2 = await label();
     expect(l2.startsWith('Where it stands'), at('and not once Claude has written since (' + JSON.stringify(l2) + ')'));
   });
+  // A task that stops waiting shortens the line at the top, sometimes by a whole row: that goes with the task's glide,
+  // so nothing jumps when the record arrives, nor under a finger that is down.
+  await dbFlow('y19s-top', FRESH_SEED, async ({ open, put, at }) => {
+    const P = await open('', { width: 390, height: 1300 }); let n = 0; await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(400);
+    const rec = k => put('progress', 'now', { ...PROGRESS, rounds: [], work: [0, 1, 2].map(i => ({ id: 't' + i, title: 'Task ' + i, status: i < k ? 'waiting' : 'working', note: 'Where it is', updated: new Date().toISOString() })), updated: new Date(Date.now() + ++n * 1000).toISOString(), seq: (PROGRESS.seq || 0) + n });
+    const film = (k, ms) => Promise.all([P.evaluate(ms => new Promise(done => { const F = [], t0 = performance.now(), f = () => { const t = performance.now() - t0; F.push([Math.round(t), Math.round(document.querySelector('.head .update').getBoundingClientRect().height), ...['t0', 't1', 't2'].map(id => Math.round(document.querySelector('#view-work .w[data-id="' + id + '"]')?.getBoundingClientRect().top ?? -1))]); if (t < ms) requestAnimationFrame(f); else done(F); }; requestAnimationFrame(f); }), ms), P.waitForTimeout(150).then(() => rec(k))]).then(x => x[0]);
+    const steps = F => F.slice(1).map((r, i) => Math.max(...[2, 3, 4].map(c => Math.abs(r[c] - F[i][c])))), says = () => P.evaluate(() => document.querySelector('.head .update .u-n').textContent);
+    rec(1); await P.waitForTimeout(1600); const s1 = await says(), F = await film(0, 1500), s0 = await says(), hs = [F[0][1], F[F.length - 1][1]];
+    if (hs[0] === hs[1]) skipped.add('a line at the top that loses a row with its task');
+    const word = F.findIndex(r => r[1] !== hs[0]), go = F.findIndex((r, i) => i && steps(F)[i - 1] > 0);
+    expect(/1 task on Work/.test(s1) && !/task/.test(s0) && F[go][0] > 350 && (word < 0 || Math.abs(F[word][0] - F[go][0]) < 60) && Math.max(...steps(F)) < 60, at('the line at the top changes as the task goes, and nothing jumps before (' + JSON.stringify([s1, s0, hs, word < 0 ? null : F[word][0], F[go]?.[0], Math.max(...steps(F))]) + ')'));
+    rec(1); await P.waitForTimeout(1600); await P.mouse.move(200, 900); await P.mouse.down(); const G = await film(0, 900), held = await says(); await P.mouse.up(); await P.waitForTimeout(1500);
+    expect(Math.max(...steps(G)) === 0 && G.every(r => r[1] === G[0][1]) && held === s1 && (await says()) === s0, at('under a finger that is down nothing moves, the line at the top neither, until it lifts (' + JSON.stringify([Math.max(...steps(G)), held]) + ')'));
+  });
   // The picture viewer on a phone: the three actions share one row, the arrows stand at the ends of the tip's line. With
   // a keyboard, Shift and an arrow move a zoomed picture; the arrows alone still compare. A film that won't start says so.
   await dbFlow('y19s-viewer', FRESH_SEED, async ({ open, at }) => {

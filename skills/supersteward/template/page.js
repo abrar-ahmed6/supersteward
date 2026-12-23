@@ -6579,13 +6579,14 @@
     if (figs) safely(() => turnFigures(figs));      // a task about to glide turns its own as it goes (moveWork)
   };
   const moveWork = () => {
-    if (views.work.hidden || reduce.matches || document.visibilityState !== 'visible') return holdPlace(renderWork);
+    const draw = () => { renderWork(); safely(drawNeeds); };
+    if (views.work.hidden || reduce.matches || document.visibilityState !== 'visible') return holdPlace(draw);
     if (handsOn()) { moveAt = setTimeout(() => safely(moveWork), 50); return; }
     const by = new Map(workItems().map(x => [x.id, x])), was = unitsOf(), H = innerHeight, near = r => r.top < 1.5 * H && r.bottom > -.5 * H, sel = getSelection();
     const went = new Map([...was].filter(([k, u]) => k.startsWith('w:') && by.has(u.el.dataset.id) && listAs(by.get(u.el.dataset.id)) !== u.el.dataset.status).map(([k, u]) => [k, { ...u, x: by.get(u.el.dataset.id), group: u.el.closest('.group')?.dataset.group || '' }]));
     // One that finishes while it is being read (its Details opened, the focus or a selection in it) stays open.
     for (const { el, x } of went.values()) if ((x.status === 'done' || x.status === 'dropped') && (detailsState.get('w:' + x.id) === true || el.contains(document.activeElement) || (sel && !sel.isCollapsed && el.contains(sel.anchorNode)))) openWork.add(x.id);
-    const figs = figsNow(), read = holdPlace(renderWork); anchorOff(views.work, true);
+    const figs = figsNow(), read = holdPlace(draw); anchorOff(views.work, true);
     const now = unitsOf();
     const shift = new Map(), run = [], opt = { duration: MOVE, easing: MOVE_EASE, fill: 'backwards' };
     for (const [k, { el, r }] of now) {
@@ -6626,19 +6627,23 @@
   // The header's Needs you, kept true: Claude's own words stand while nothing is answered, after how many answers it
   // asks for; then the page says what is left, that only Send is, or that nothing is. It says ready or saved only where
   // the bar would: never while a change waits to be saved, or a send isn't finished.
+  // With Work open, a task's move waits for its glide, or for a finger to lift: its count here goes with it, so the line
+  // never grows or shrinks over a list that hasn't moved yet.
+  let needsYou = { n: 0, say: '' };
   const drawNeeds = () => {
     const li = $('.head .update [data-u="needs"]'); if (!li || !ready) return;
+    if (views.work.hidden || !(drawAt || moveAt)) needsYou = { n: tasksForYou(), say: tasksSay() };
     const asks = DATA.cards.filter(c => c.mode !== 'none'), xs = leftFor(), n = xs.length, later = xs.filter(deferred).length, words = $('.u-w', li), num_ = $('.u-n', li);
-    const tasks = tasksForYou(), more = tasks ? ', and ' + plural(tasks, 'task') + ' on Work' : '', fresh = n === asks.length && !later, wait = DATA.cards.some(c => pending(c.key)), going = outgoing().length > 0 || wait, half = !sending && !!recovering(), held = DATA.cards.filter(c => c.mode === 'none' && heldOf(c.key)).length;
-    const t = !asks.length ? (tasks ? tasksSay() : '') : fresh ? plural(n, 'answer') + more + '.' : n ? plural(n, 'answer') + ' left' + (!later ? '' : later === n ? (n === 1 ? ', for later' : ', all for later') : ', ' + later + ' for later') + more + '.'
-      : sending ? 'Sending your answers.' : half ? 'Your last send isn’t finished.' : held ? (held === 1 ? 'One note has' : held + ' notes have') + ' two versions.' : !going ? tasksSay() || 'Nothing now.' : unsaved.size || offline() || (wait && !(canSend === 'available' && leases)) ? 'All answered, not all saved yet.' : canSend === 'available' && leases && !movedOn() ? 'Your answers are ready to send.' : 'Your answers are saved.';
+    const tasks = needsYou.n, more = tasks ? ', and ' + plural(tasks, 'task') + ' on Work' : '', fresh = n === asks.length && !later, wait = DATA.cards.some(c => pending(c.key)), going = outgoing().length > 0 || wait, half = !sending && !!recovering(), held = DATA.cards.filter(c => c.mode === 'none' && heldOf(c.key)).length;
+    const t = !asks.length ? (tasks ? needsYou.say : '') : fresh ? plural(n, 'answer') + more + '.' : n ? plural(n, 'answer') + ' left' + (!later ? '' : later === n ? (n === 1 ? ', for later' : ', all for later') : ', ' + later + ' for later') + more + '.'
+      : sending ? 'Sending your answers.' : half ? 'Your last send isn’t finished.' : held ? (held === 1 ? 'One note has' : held + ' notes have') + ' two versions.' : !going ? needsYou.say || 'Nothing now.' : unsaved.size || offline() || (wait && !(canSend === 'available' && leases)) ? 'All answered, not all saved yet.' : canSend === 'available' && leases && !movedOn() ? 'Your answers are ready to send.' : 'Your answers are saved.';
     if (num_.textContent !== t) num_.textContent = t;
     words.hidden = !fresh;
     // While a question waits, the words are the way to it.
     const go = $('.u-go', li), to = nextFor();
     if (to && !go) { const a = document.createElement('a'); a.className = 'u-go'; a.dataset.act = 'to-card'; num_.before(a); a.append(num_, ' ', words); } else if (!to && go) go.replaceWith(...go.childNodes);
     if (to) { const a = $('.u-go', li); a.href = '#item-' + to.key; a.dataset.key = to.key; a.title = 'Go to ' + to.title; }
-    const calm = !!asks.length && !n && !going && !sending && !half && !held && !tasksSay(), u = $('svg use', li), href = calm ? '#i-check' : '#g-needs';
+    const calm = !!asks.length && !n && !going && !sending && !half && !held && !needsYou.say, u = $('svg use', li), href = calm ? '#i-check' : '#g-needs';
     if (u.getAttribute('href') !== href) $('svg', li).outerHTML = calm ? ic('check') : gl('waiting');
   };
   // All sent: every answered card's answer that stands is a send from this page of the draft's exact revision; answers
