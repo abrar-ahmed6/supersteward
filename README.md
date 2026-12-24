@@ -8,6 +8,8 @@
 
 You don't run any commands: Claude does the setup and keeps the page up to date. You look, tap and talk.
 
+[Install](#install) · [The guide](docs/guide.md) · [What changed](CHANGELOG.md) · [Latest release](https://github.com/abrar-ahmed6/supersteward/releases/latest)
+
 <table align="center">
   <tr>
     <td><img src="docs/round.webp" width="280" alt="A film of one round on a phone: two decisions picked, Send to Claude, then Work, what the round took and cost, and an earlier round opened to see what it did"></td>
@@ -20,9 +22,10 @@ You don't run any commands: Claude does the setup and keeps the page up to date.
 
 Agents work fast and ask a lot. The questions get buried in the chat, "done" is hard to check, and nobody can say what it cost. Supersteward puts all three on one page:
 
-- **Decisions you can see.** One card each, with a film for anything that moves and a picture for anything about looks. Claude says which it would pick and why, and never picks for you.
-- **Answers that arrive.** Tap, type or speak a note, and send everything at once. Claude acts only on what you sent, never on drafts.
-- **Work you can check.** Who is on what, where it lives in git, and what the checks really found. Work with nothing checked says **Not checked**.
+- **Decisions you can see.** One card each, with a film for anything that moves and a picture for anything about looks, in full screen when you want to look closer. Claude says which it would pick and why, and never picks for you.
+- **Answers that arrive.** Tap, type or speak a note, and send everything at once. What you leave for later stays out of your way. Claude acts only on what you sent, never on drafts.
+- **Notes that come back.** The next round starts with what Claude heard from you and what became of each note: done, kept, later or answered.
+- **Work you can check.** What needs you stands first, with its question and what it has cost so far. Then what was done, what the checks really found and what they didn't cover. Work with nothing checked says **Not checked**.
 - **Cost you can follow.** What each round took in time, tokens and list price, task by task, and how it moved since the round before.
 - **Decisions you can look back on.** A decision that comes back shows what you answered the last time.
 
@@ -41,6 +44,23 @@ Agents work fast and ask a lot. The questions get buried in the chat, "done" is 
     <td>What only you can decide.</td>
     <td>What is being done, and its proof.</td>
     <td>What each round did, and what it took.</td>
+  </tr>
+</table>
+
+The same page on a laptop, light or dark as your device is:
+
+<table>
+  <tr>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/laptop-review-dark.png"><img src="docs/laptop-review-light.png" alt="Review on a laptop: which header colours could work, what was answered in the two rounds before, Claude's suggestion with its why, and a picture of each colour"></picture></td>
+  </tr>
+  <tr>
+    <td>A decision: what you said the last times, what Claude suggests and why, and a picture of each option.</td>
+  </tr>
+  <tr>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/laptop-round-dark.png"><img src="docs/laptop-round-light.png" alt="A round on a laptop: its time to prepare, tokens and cost beside the rounds before, then each task with its state, its share of the round and its price"></picture></td>
+  </tr>
+  <tr>
+    <td>A round: what it took beside the ones before, then each task with its share and its price.</td>
   </tr>
 </table>
 
@@ -97,7 +117,7 @@ claude plugin update supersteward@supersteward
 1. **Claude makes the cards**: one decision each, with its pick, why, and links to the code.
 2. **You answer when it suits you**, on your phone or computer, and tap **Send to Claude**.
 3. **Claude does the work** and keeps Work true while it goes: who, where, what was checked, what it cost.
-4. **Claude replies on the page** and starts the next round when it needs you again.
+4. **Claude replies on the page**, and starts the next round when it needs you again.
 
 Merging, pushing, publishing and secrets never come from the page: only from your own words in chat.
 

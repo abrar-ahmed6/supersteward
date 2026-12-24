@@ -1,7 +1,8 @@
 {
   "name": "supersteward",
+  "displayName": "Supersteward",
   "version": "0.17.0",
-  "description": "Claude asks. You tap. Decisions come to one page as pictures, films or wordings, with Claude's pick and why; you tap, type or speak, and send it all in one go. The same page shows the work in progress with its checks, and what each round cost, task by task, beside the last one. For anyone who builds with agents, technical or not.",
+  "description": "Claude asks. You tap. Decisions come to one page as pictures, films or wordings, with Claude's pick and why; you tap, type or speak, on your phone or laptop, and send it all in one go. The same page says what became of your notes, shows the work with its checks, what needs you first, and what each round cost, task by task. For anyone who builds with agents, technical or not.",
   "author": {
     "name": "abrar-ahmed6",
     "url": "https://github.com/abrar-ahmed6"
@@ -15,6 +16,8 @@
     "feedback",
     "progress",
     "decisions",
+    "approvals",
+    "human in the loop",
     "agents",
     "git",
     "code links",

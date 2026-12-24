@@ -10,6 +10,7 @@
 - **Keyboard and screen reader**: Tab stops at every *Pick* under pictures and films, and a screen reader hears how many answers are ready to send.
 - **Shorter ways**: *Approve* and *Needs changes* work in full screen, *Next question* stays beside Send while others are open, and *1 stuck* at the top goes to the task.
 - **Small things in their place**: who can read your answers stays at the foot of *What will be sent*, which has a title; *Shared by the whole round* is one line on a phone; the timeline's footnote has the size of its labels; nothing shows above the tabs at 125% zoom; *Pick* sits in one place on a phone; every empty note box says *Add a note*.
+- **The README shows the page as it is now**, on a laptop too, in light or dark as yours is; the guide no longer says the page has no mark of Claude's; the plugin goes by *Supersteward* in lists, and the pane has its icon (pane 0.7.1).
 
 ## 0.16.0 (24 Dec 2026)
 
