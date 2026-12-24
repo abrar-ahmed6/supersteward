@@ -15,7 +15,7 @@ window.superstewardHost = {
   id: 'my-host',              // for the host's own use
   name: 'Codex',              // the host, where the reviewer signs in ("open this page signed in to Codex")
   agent: 'Codex',             // who reads the answers: "Send to Codex", "Sent to Codex 08:14", "Codex suggests"
-  channel: 'the Codex thread',// where a send lands, when it may not have: "Check the Codex thread before trying again"
+  channel: 'the Codex thread',// where a send lands, when it may not have: "Check the Codex thread first"
   store: { … },               // below
   line: { … },                // optional: no line, no Send (answers stay drafts, and the bar says why)
   dictation: () => …,         // optional: resolves to the voice capability (claude.ai's shape), or null

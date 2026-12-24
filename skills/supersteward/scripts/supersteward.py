@@ -193,14 +193,15 @@ ICONS = {
 }
 # Status glyphs, Supersteward's own (g-<shape>, 16 units, 1.5 px): one per state, coloured by the state, used everywhere
 # that state shows. The ring fills as a thing moves along: empty (open), half (in progress, answered), three quarters
-# (being checked, sent), a full disc with a check (done, settled). Needs you has a dot at its centre, Stuck an
-# exclamation mark, You answered an arrow, Not checked a dashed ring round its check, Decide later a clock, None of these a slash (each filled
+# (being checked), a full disc with a check (done, settled). Sent is the whole ring with a plain check: gone, not yet
+# answered. Needs you has a dot at its centre, Stuck an exclamation mark, You answered an arrow, Not checked a dashed ring round its check, Decide later a clock, None of these a slash (each filled
 # once pressed).
 GLYPHS = {
     'ring': '<circle cx="8" cy="8" r="6.25"/>',
     'needs': '<circle cx="8" cy="8" r="6.25"/><circle cx="8" cy="8" r="2.6" fill="currentColor" stroke="none"/>',
     'half': '<circle cx="8" cy="8" r="6.25"/><path d="M8 4.25a3.75 3.75 0 0 1 0 7.5z" fill="currentColor" stroke="none"/>',
     'three': '<circle cx="8" cy="8" r="6.25"/><path d="M8 4.25a3.75 3.75 0 1 1-3.75 3.75H8z" fill="currentColor" stroke="none"/>',
+    'sent': '<circle cx="8" cy="8" r="6.25"/><path d="m5.3 8.2 1.85 1.85 3.55-3.8"/>',
     'done': '<circle cx="8" cy="8" r="7" fill="currentColor" stroke="none"/><path d="m5.1 8.2 1.95 1.95 3.85-4.1" stroke="#fff" stroke-width="1.6"/>',
     'stuck': '<circle cx="8" cy="8" r="7" fill="currentColor" stroke="none"/><path d="M8 4.6v4.1" stroke="#fff" stroke-width="1.7"/><circle cx="8" cy="11.2" r="1" fill="#fff" stroke="none"/>',
     'unchecked': '<circle cx="8" cy="8" r="6.25" stroke-dasharray="2.75 2.16" stroke-linecap="butt"/><path d="m5.4 8.15 1.75 1.75 3.35-3.6"/>',

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.17.0 (25 Dec 2026)
+
+- **Finishing feels finished.** A question left for later no longer counts as left, and *Next question* doesn't go back to it: the bar says *3 sent, 1 left for later*, and the count at the top takes you to each in turn. Every card that went folds, its note open or not, unless you have gone into it since, and what you are reading stays where it is. An answer that went has a sign of its own, a ring with a tick, and the *Sent* button shows no shortcut.
+- **The counts agree.** A task with a question open stands once, under Needs you, whatever its state, with that state beside its title. A note without a pick counts as open in the list too. When you change an answer you sent, the top says *Ready to send*, no longer that all is done, and after a send cut short *Send not finished*. A task answered in part says how much is left, and one whose questions you all put off no longer waits for you. A round's timeline no longer counts its tasks differently from the round, and the last round's cost shows once.
+- **What I heard from you also folds once you answer or send**, read or not.
+- **Plainer words**: *Tokens*, *Reused*, *Full record*, *A guess*, *Needed for*. A task shows what it needs and what it cost before what was done. When a send can't be confirmed, the buttons are *I found it* and *Send again*, and the bar says which one could post twice. No suggestion is one quiet line.
+- **What you can press looks it**: links to a question or a task, and *Close Round*, are raised; *Clear all my answers* shows only when there is something to clear; *Decide later* lights like any other choice; the links in a sentence take a full thumb; the note and pencil under an option have words.
+- **Keyboard and screen reader**: Tab stops at every *Pick* under pictures and films, and a screen reader hears how many answers are ready to send.
+- **Shorter ways**: *Approve* and *Needs changes* work in full screen, *Next question* stays beside Send while others are open, and *1 stuck* at the top goes to the task.
+- **Small things in their place**: who can read your answers stays at the foot of *What will be sent*, which has a title; *Shared by the whole round* is one line on a phone; the timeline's footnote has the size of its labels; nothing shows above the tabs at 125% zoom; *Pick* sits in one place on a phone; every empty note box says *Add a note*.
+
 ## 0.16.0 (24 Dec 2026)
 
 - **What I heard from you folds to one line once you have read it**, with its counts (*Your 7 notes: 2 done, 1 kept, 1 later*), on your other devices too, so the first question is what you see. Each note has to have had its moment on screen: scrolling past it, or sending, doesn't count as reading. Anything new in it opens it again.
