@@ -741,6 +741,8 @@ async function check() {
   // The bar's words, without What will be sent beside them (on a page before 0.6, the whole line).
   const barText = p => p.evaluate(() => ((document.querySelector('#barmsg') || document.querySelector('#sendbar p') || {}).textContent || '').trim());
   const sendOff = async p => (await p.locator('#send').getAttribute('aria-disabled')) === 'true';
+  // Nothing can go: Send is off, or, with a card that holds it, the button only leads there.
+  const sendHeld = async p => (await sendOff(p)) || /^Show (it|the first)$/.test((await p.locator('#send span').innerText()).trim());
   // How long each toast stayed, measured on the page as it shows and goes (§D: never one look just before it is due to go).
   const watchToasts = p => p.evaluate(() => { const t = document.getElementById('toast'), text = () => (t.firstChild ? t.firstChild.textContent : ''); window.__toastLog = []; let on = t.classList.contains('on') ? { at: performance.now(), msg: text() } : null;
     new MutationObserver(() => { const now = t.classList.contains('on'); if (now && !on) on = { at: performance.now(), msg: text() }; else if (!now && on) { window.__toastLog.push({ msg: on.msg, ms: Math.round(performance.now() - on.at) }); on = null; } }).observe(t, { attributes: true, attributeFilter: ['class'] }); });
@@ -2746,7 +2748,7 @@ async function check() {
       return [id, { chip: chip ? chip.textContent.replace(/\s+/g, ' ').trim() : '', tone: chip ? chip.dataset.tone || '' : '', stale: !!chip && chip.classList.contains('stale'), green: !!chip && !!chip.querySelector('svg use[href="#i-seal"]') }];
     })));
     let got = await read();
-    expect(got.fresh.chip === 'All 3 checks passed' && got.fresh.tone === 'good' && got.fresh.green && !got.fresh.stale, at('checks at the branch head stay green (' + JSON.stringify(got.fresh) + ')'));
+    expect(got.fresh.chip === '3 checks passed' && got.fresh.tone === 'good' && got.fresh.green && !got.fresh.stale, at('checks at the branch head stay green (' + JSON.stringify(got.fresh) + ')'));
     expect(got.old.chip === 'Checked at 9f3e2a1; branch has moved on' && got.old.tone === 'neutral' && got.old.stale && !got.old.green, at('stale green checks drop the ✓ for “Checked at <rev>; branch has moved on” (' + JSON.stringify(got.old) + ')'));
     expect(got['old-failed'].chip === '2 of 3 checks failed' && got['old-failed'].tone === 'bad', at('a stale failing run stays red, never green (' + JSON.stringify(got['old-failed']) + ')'));
     await p.evaluate(() => { document.querySelector('#view-work :is(.w[data-id="old"], .w[data-id="old"] > .w-in) > details.more').open = true; document.querySelector('#view-work :is(.w[data-id="old-failed"], .w[data-id="old-failed"] > .w-in) > details.more').open = true; });
@@ -5910,7 +5912,7 @@ async function check() {
       const q = await P.locator(F + ' img').boundingBox(); await P.mouse.move(q.x + 30, q.y + 30); await P.mouse.down(); await P.mouse.move(q.x + 60, q.y + 90, { steps: 4 }); await P.mouse.up(); await rest(200); const f2 = await see(F); await P.keyboard.press('+'); await P.keyboard.press('+'); await rest(200); const z = await see(F); await P.keyboard.press('0'); await rest(150);
       expect(f.n === n && f.off < 1.5 && f.name === said + drew && !k && f2.n === n && z.n === n && z.off < 2.5, at(width + ' px: full screen they are on it too, zoomed as well, with nothing to draw, undo or pick (' + JSON.stringify([f.n, f.off, f.name, k, f2.n, z.off]) + ')'));
       await P.keyboard.press('ArrowLeft'); await rest(500); const now = await see(F), k2 = await ctl(); await P.keyboard.press('ArrowRight'); await rest(500); const heard = await P.locator('#say').textContent(), back = await see(F);
-      expect(now.n === 0 && now.src === o.src && k2.includes('#lb-mark') && !k2.includes('#lb-unmark') && back.n === n && heard === said + drew + ', 2 of 2', at(width + ' px: a step to the new one has none, and the way back says them (' + JSON.stringify([now.n, k2, back.n, heard]) + ')'));
+      expect(now.n === 0 && now.src === o.src && k2.includes('#lb-mark') && !k2.includes('#lb-unmark') && back.n === n && heard === said + ', 2 of 2' + drew, at(width + ' px: a step to the new one has none, and the way back says them (' + JSON.stringify([now.n, k2, back.n, heard]) + ')'));
       // On the slider they are on their own picture only: under the line's other side, the new picture covers them.
       if (await P.locator('#viewer .lb-cmp').isVisible()) { await P.click('#viewer [data-ba="1"]'); await rest(); const s = await P.evaluate(() => { const b = document.querySelector('#viewer .ba'), i = b.querySelector('.ba-a').getBoundingClientRect(), m = b.querySelector('svg.marks'), r = m && m.getBoundingClientRect(); return { n: b.querySelectorAll('svg.marks').length, order: [...b.children].map(x => x.getAttribute('class')).join(' '), same: !!r && ['left', 'top', 'width', 'height'].every(k => Math.abs(r[k] - i[k]) < 1) }; });
         expect(s.n === 1 && s.same && s.order.includes('ba-a marks ba-b'), at('on the slider they are on the earlier picture, and the new one covers them (' + JSON.stringify(s) + ')')); if (width === 390) await P.screenshot({ path: join(out, 'w-marks-back-slider.png') }); await P.click('#viewer [data-ba=""]'); await rest(450); }
@@ -6090,7 +6092,7 @@ async function check() {
         await P.click(act(t2, 'edit-done')); await P.waitForTimeout(1300);
         const later = JSON.parse(JSON.stringify(data)), lc = later.cards.find(k => k.key === tc.key); lc.options[1].text = 'Nothing here so far.\nTap + to write your first note.'; lc.sig = 'later-1';
         serve(later); await P.reload(); await P.waitForTimeout(1500); await openCard(P, tc); const s12 = await state(P, t2), ch = await P.locator(`${sel(tc)} .changed`).textContent();
-        expect(s12.words === MINE + ' Go on.' && s12.yours && s12.picked && /has a new wording/.test(ch) && !(await sendOff(P)) === false, at('on a card changed since, their words are kept and held until they look (' + JSON.stringify([s12, ch]) + ')'));
+        expect(s12.words === MINE + ' Go on.' && s12.yours && s12.picked && /has a new wording/.test(ch) && await sendHeld(P), at('on a card changed since, their words are kept and held until they look (' + JSON.stringify([s12, ch]) + ')'));
         await P.click(`${sel(tc)} [data-act="keep"]`); await P.waitForTimeout(1400); const d12 = doc('answers', tc.key);
         expect(d12.versions[t2.id] === MINE + ' Go on.' && d12.kept === true && d12.seen.sig === 'later-1', at('Keep my answer keeps them for the card as it is now (' + JSON.stringify(d12.versions) + ')'));
         // Its option gone, their words are still shown.
@@ -6106,7 +6108,7 @@ async function check() {
         const back = async P => { await P.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' }); document.dispatchEvent(new Event('visibilitychange')); }); await P.waitForTimeout(1600); };
         await back(A); await back(B);
         const cf = await B.locator(`${sel(tc)} .conflict`).textContent().catch(() => ''), d = doc('answers', tc.key);
-        expect(cf.includes('one”') && cf.includes('two”') && !!d.conflict && await sendOff(B), at('two versions of one wording are two answers saved, both shown whole, and neither goes (' + JSON.stringify([cf, d.versions, d.conflict]) + ')'));
+        expect(cf.includes('one”') && cf.includes('two”') && !!d.conflict && await sendHeld(B), at('two versions of one wording are two answers saved, both shown whole, and neither goes (' + JSON.stringify([cf, d.versions, d.conflict]) + ')'));
         const mine = (await B.inputValue(field(t2)).catch(async () => (await state(B, t2)).words)); await B.click(`${sel(tc)} .conflict [data-act="conflict"][data-side="other"]`); await B.waitForTimeout(1500);
         const now = await state(B, t2), d2 = doc('answers', tc.key), other = long(/one$/.test(mine) ? 'two' : 'one');
         expect(d2.versions[t2.id] === other && !d2.conflict && d2.hash === answerHashN(d2) && (now.open ? await B.inputValue(field(t2)) : now.words) === other, at('the other one chosen is the answer, on the page and in the db (' + JSON.stringify([d2.versions, now]) + ')'));
@@ -6141,7 +6143,7 @@ async function check() {
         const later = JSON.parse(JSON.stringify(data)), lc = later.cards.find(k => k.key === tc.key); lc.options[0].text = 'Nothing so far.\nTap + to write your first one.'; lc.sig = 'later-1';
         serve(later); await P.reload(); await P.waitForTimeout(1500); await openCard(P, tc); const held = () => P.evaluate(s => !document.querySelector(s + ' .changed').hidden, sel(tc)), h0 = await held(), d0 = doc('answers', tc.key);
         await P.click(act(t2, 'edit')); await P.fill(field(t2), MINE); await P.waitForTimeout(1300); await P.keyboard.press('Escape'); await P.waitForTimeout(1500); const h1 = await held(), d1 = doc('answers', tc.key);
-        expect(h0 && h1 && d1.seen.sig === d0.seen.sig && is(d1, [t2.id], '') && await sendOff(P), at('an answer held because its card changed is still held after an edit taken back with Escape (' + JSON.stringify([h0, h1, d0.seen.sig, d1.seen.sig, await barText(P)]) + ')'));
+        expect(h0 && h1 && d1.seen.sig === d0.seen.sig && is(d1, [t2.id], '') && await sendHeld(P), at('an answer held because its card changed is still held after an edit taken back with Escape (' + JSON.stringify([h0, h1, d0.seen.sig, d1.seen.sig, await barText(P)]) + ')'));
         const over = 'Long words. '.repeat(200), wd = async () => (await state(P, t2)).words, bring = () => P.locator('#toast.on .toast-act').click({ timeout: 2500 }).then(() => true, () => false);
         await P.click(act(t2, 'edit')); await P.fill(field(t2), MINE); await P.waitForTimeout(1000); await P.fill(field(t2), over); await P.waitForTimeout(500); await P.keyboard.press('Escape'); await P.waitForTimeout(500);
         const w1 = await wd(), got = await bring(); await P.waitForTimeout(1300); const inField = await P.inputValue(field(t2)).catch(() => null), d2 = doc('answers', tc.key);
@@ -6261,7 +6263,7 @@ async function check() {
           const edit = async () => { await A.click(act(t2, 'edit')); await A.fill(field(t2), words); await A.click(act(t2, 'edit-done')); }, other = async () => { await B.click(act(t2, 'pick')); await B.click(act(t1, 'pick')); };
           if (editFirst) { await edit(); await A.waitForTimeout(1300); await other(); } else { await other(); await B.waitForTimeout(1300); await edit(); }
           await A.waitForTimeout(2500); await again(A); await again(B); const d = doc('answers', tc.key), cf = await A.locator(`${sel(tc)} .conflict`).textContent().catch(() => '');
-          expect(!!d.conflict && cf.includes(words) && cf.includes('“' + t1.label + '”') && await sendOff(A), at('edited on one device, un-picked on another (' + (editFirst ? 'the edit' : 'the other') + ' saved first): both are shown to choose between, and neither goes (' + JSON.stringify([d.picks, d.versions, d.conflict, cf]) + ')'));
+          expect(!!d.conflict && cf.includes(words) && cf.includes('“' + t1.label + '”') && await sendHeld(A), at('edited on one device, un-picked on another (' + (editFirst ? 'the edit' : 'the other') + ' saved first): both are shown to choose between, and neither goes (' + JSON.stringify([d.picks, d.versions, d.conflict, cf]) + ')'));
           await A.click(`${sel(tc)} .conflict [data-act="conflict"][data-side="${d.picks.includes(t2.id) ? 'this' : 'other'}"]`); await A.waitForTimeout(1500); const d2 = doc('answers', tc.key);
           expect(!d2.conflict && is(d2, [t2.id], '', words), at('the edited wording chosen is the answer (' + answer(d2) + ')'));
         }
@@ -6315,7 +6317,7 @@ async function check() {
         // Two different edits of one wording wait for their choice: an older page, to which they are the same, saves without it.
         const A = await open(), B = await open(), OTHER = 'Nothing to see yet.'; await openCard(A, tc); await openCard(B, tc); await typed(A, t2, MINE + ' A'); await typed(B, t2, OTHER); await A.waitForTimeout(3000); await again(A); await again(B); await A.context().close(); await B.context().close();
         const c0 = doc('answers', tc.key); older(6, { conflict: null, note: 'Six' }); const V = await open(); await V.waitForTimeout(1500); const cf = await V.locator(`${sel(tc)} .conflict`).textContent().catch(() => ''), d6 = doc('answers', tc.key);
-        expect(!!c0.conflict && !!d6.conflict && cf.includes(MINE.split('\n')[0]) && cf.includes(OTHER) && await sendOff(V), at('both edits are there to choose between again, and neither goes (' + JSON.stringify([c0.conflict, d6.versions, d6.conflict, cf.slice(0, 200)]) + ')'));
+        expect(!!c0.conflict && !!d6.conflict && cf.includes(MINE.split('\n')[0]) && cf.includes(OTHER) && await sendHeld(V), at('both edits are there to choose between again, and neither goes (' + JSON.stringify([c0.conflict, d6.versions, d6.conflict, cf.slice(0, 200)]) + ')'));
       }, data);
       // Changed words, words Claude is unsure of and the reviewer's own version, all on one wording.
       let both; try { both = rebuild(r => { const k = r.cards.find(k => k.id === tc.id); k.options[0].text = T1; k.options[1].text = T2; k.unsure = [{ words: 'here yet', why: 'It may read as an error' }]; }); } catch (e) { problems.push('z-edit-unsure: ' + e.message); }
@@ -8256,7 +8258,7 @@ async function check() {
     const wpart = text.slice(text.indexOf('\nWork\n'));
     const bad = wsOf.filter(w => { const g = w.git || {}, ck = w.checks;
       return !wpart.includes(w.title) || (g.branch && !wpart.includes(g.branch)) || (g.pr && g.pr.url && !wpart.includes(g.pr.url))
-        || (ck && ck.run && !wpart.includes((ck.passed >= ck.run ? 'All ' + ck.run + ' checks passed' : ck.passed + ' of ' + ck.run + ' checks passed'))) || (ck && ck.what && !wpart.includes(ck.what)); }).map(w => w.id);
+        || (ck && ck.run && !wpart.includes((ck.passed >= ck.run ? ' ' + ck.run + ' checks passed' : ck.passed + ' of ' + ck.run + ' checks passed'))) || (ck && ck.what && !wpart.includes(ck.what)); }).map(w => w.id);
     expect(text.includes('\nWork\n') && wsOf.length > 0 && !bad.length && !/\/Users\/|\/home\//.test(text), at('the work the cards belong to follows, each with its branch, pull request and checks, and no absolute path (' + JSON.stringify({ missing: bad, work: wpart.slice(0, 300) }) + ')'));
     const sent = (await log(P)).sent.length - sent0, wordAfter = await foldWord(P, hc);
     expect(sent === 0 && wordBefore === wordAfter && ticked === 1 && !/Copied/.test(toastNow) && /not sent$/i.test(text.split('\n')[0]), at('copying sends nothing, changes no card, the button says Copied and the text says it was not sent (' + JSON.stringify({ sent, wordBefore, wordAfter, ticked, toastNow }) + ')'));
@@ -12444,6 +12446,12 @@ async function check() {
     expect((await log(W)).sent.length > 0 && marks() === 2, at('every question answered and sent without reading it, it isn’t marked read (' + marks() + ')')); await W.context().close();
     give(list(3, ' with a picture'), { options: im.slice(0, 1) }); const V = await open('', { width: 1280, height: 760 }); await real(V, 5000); const low = marks(); await V.evaluate(s => document.querySelector(s + ' .media').scrollIntoView({ block: 'end', behavior: 'instant' }), sel(c)); await V.evaluate(() => scrollBy({ top: 160, behavior: 'instant' })); await real(V, 3500);
     expect(low === 2 && marks() === 3, at('a picture under the list counts too: not read until it was in sight (' + JSON.stringify([low, marks()]) + ')'));
+    await V.context().close();
+    give(list(3, ' behind a film')); const B = await open('', { width: 1280, height: 1100 }), m0 = marks(), pic = cards.find(x => x.options.some(o => o.type === 'image' || o.type === 'video')), shot = pic.options.find(o => o.type === 'image' || o.type === 'video'); await B.evaluate(s => document.querySelector(s).click(), tileSel(pic, shot) + ' [data-act="open"]'); await real(B, 4000);
+    const behind = marks(); await B.keyboard.press('Escape'); await B.evaluate(() => scrollTo({ top: 0, behavior: 'instant' })); await real(B, 4500); expect(m0 === 3 && behind === 3 && marks() === 4, at('behind an opened picture nothing is read; once it is closed, it is (' + JSON.stringify([m0, behind, marks()]) + ')')); await B.context().close();
+    const two = cards.flatMap(x => x.options.filter(o => o.type === 'image' && o.w && o.h)), pair = two.map((a, i) => [a, two.slice(i + 1).find(b => b.w === a.w && b.h === a.h && b.id !== a.id)]).find(p => p[1]);
+    if (!pair) skipped.add('two pictures of one size'); else { give(list(2, ' on a slider'), { options: pair }); const D = await open('', { width: 1280, height: 1000 }); await D.click(sel(c) + ' .ba-sw button >> nth=1'); await real(D, 2500); await D.evaluate(s => document.querySelector(s + ' .ba').scrollIntoView({ block: 'center', behavior: 'instant' }), sel(c)); await real(D, 3500);
+      expect(marks() === 5, at('two pictures on the slider count as seen there (' + marks() + ')')); await D.context().close(); }
     // A note on it that hasn't saved: no arrow to fold it by, or it would open again by itself.
     give(list(4, ' and a note')); const N = await open('', LAP); await N.click(sel(c) + ' [data-act="add-note"]'); await N.evaluate(() => { window.__failWrites = true; }); await N.keyboard.type('This is wrong'); await N.waitForTimeout(2500); expect(!(await N.locator(sel(c) + ' .fold-up').isVisible()), at('while its note hasn’t saved, it offers no folding'));
     await N.evaluate(() => { window.__failWrites = false; }); await N.click('[data-act="bar-retry"]').catch(() => {}); await N.waitForTimeout(1500); expect(await N.locator(sel(c) + ' .fold-up').isVisible(), at('saved, it does again'));
@@ -12476,7 +12484,7 @@ async function check() {
       await P.click(b); await P.waitForTimeout(700); const f = await P.evaluate(s => { const a = document.activeElement, e = document.querySelector(s); return { ta: a.tagName === 'TEXTAREA' && a.closest('.dec') === e, open: !e.hasAttribute('data-folded') }; }, sel(c)); expect(f.ta && f.open, at(who + ': one tap, and the note is being written (' + JSON.stringify(f) + ')'));
       await P.keyboard.type('A little slower'); await P.waitForTimeout(1200); await P.click(sel(c) + ' .fold-up'); await P.waitForTimeout(500); expect(!(await P.locator(b).isVisible()), at(who + ': with a note written it is gone'));
       await openCard(P, c); await P.fill(noteTa(c), ''); await P.waitForTimeout(1200); await P.click(sel(c) + ' .fold-up'); await P.waitForTimeout(500); expect(await P.locator(b).isVisible(), at(who + ': the note taken out, it is back'));
-      if (vp && vp.width > 1000) { put('progress', 'now', { ...PROGRESS, round: 'r99', order: [...(PROGRESS.order || []), 'r99'], updated: new Date(Date.now() + 5000).toISOString(), seq: (PROGRESS.seq || 0) + 1 }); await P.waitForTimeout(1600); expect(/newer round/.test(await barText(P)) && !(await P.locator(b).isVisible()), at('with a newer round to load, nothing more can go from here, and it is gone (' + await barText(P) + ')')); }
+      if (vp && vp.width > 1000) { await P.focus(b); put('progress', 'now', { ...PROGRESS, round: 'r99', order: [...(PROGRESS.order || []), 'r99'], updated: new Date(Date.now() + 5000).toISOString(), seq: (PROGRESS.seq || 0) + 1 }); await P.waitForTimeout(1600); expect(/newer round/.test(await barText(P)) && !(await P.locator(b).isVisible()), at('with a newer round to load, nothing more can go from here, and it is gone (' + await barText(P) + ')')); expect(await P.evaluate(s => document.activeElement === document.querySelector(s + ' .fold button'), sel(c)), at('the focus it had goes to its row')); }
       if (!vp) { await P.locator(SEND).click(); await P.waitForTimeout(2200); expect(!(await P.locator(b).isVisible()), at('sent, it is gone: the answer went as it was')); }
       await P.context().close(); db().colls.delete('answers'); put('progress', 'now', { ...PROGRESS, updated: new Date(Date.now() + 9000).toISOString(), seq: (PROGRESS.seq || 0) + 9 });
     }
@@ -12499,7 +12507,9 @@ async function check() {
     expect(mine.includes('You answered') && mine.includes('Checks: ' + x.checks.run + ' checks passed') && !/All \d/.test(copied), at('Copy as text says the same: You answered, and the count without All (' + JSON.stringify(mine.slice(0, 220)) + ')'));
     { const rec = recs()[0].rec, settled = Object.fromEntries(xs.map(c => [c.id, { sub: rec.id, part: 0, rev: rec.entries[c.id].rev, hash: rec.entries[c.id].hash, reply: 'Picked up.' }])); put('progress', 'now', { ...PROGRESS, settled, updated: new Date(Date.now() + 3000).toISOString(), seq: (PROGRESS.seq || 0) + 1 }); await P.waitForTimeout(1600); const d = await st();
       expect(d.group === 'given' && !d.says.includes('Waiting for Claude to pick up') && d.says.includes('Claude replied to your answer. No news on this task since.'), at('once Claude replied, it no longer waits to be picked up (' + JSON.stringify(d) + ')')); }
-    put('progress', 'now', { ...PROGRESS, work: PROGRESS.work.map(w => (w.id === x.id ? { ...w, status: 'working', updated: new Date(Date.now() + 5000).toISOString() } : w)), updated: new Date(Date.now() + 6000).toISOString(), seq: (PROGRESS.seq || 0) + 2 }); await P.waitForTimeout(1600); const b = await st();
+    put('progress', 'now', { ...PROGRESS, work: PROGRESS.work.map(w => (w.id === x.id ? { ...w, note: 'Blue is too dim in Dark. I need your word on a darker one.', updated: new Date(Date.now() + 4000).toISOString() } : w)), updated: new Date(Date.now() + 4500).toISOString(), seq: (PROGRESS.seq || 0) + 2 }); await P.waitForTimeout(1600); const again = await st(), needs = await P.evaluate(() => document.querySelector('.head .update [data-u="needs"]').innerText.replace(/\s+/g, ' '));
+    expect(again.group === 'waiting' && again.says.includes('I need your word on a darker one.') && !/pick up your answer|No news/.test(again.says) && /1 task on Work/.test(needs), at('Claude wrote again and it still waits: it needs you once more, in Claude’s new words, and the header counts it (' + JSON.stringify([again, needs]) + ')'));
+    put('progress', 'now', { ...PROGRESS, work: PROGRESS.work.map(w => (w.id === x.id ? { ...w, status: 'working', updated: new Date(Date.now() + 5000).toISOString() } : w)), updated: new Date(Date.now() + 6000).toISOString(), seq: (PROGRESS.seq || 0) + 3 }); await P.waitForTimeout(1600); const b = await st();
     expect(b.group === 'working' && b.next !== 'Next, as planned before your answer', at('once Claude has written, it is in progress (' + JSON.stringify(b) + ')'));
   });
   // Under Needs you a stuck task with a question comes first, naming the question.
@@ -12519,6 +12529,14 @@ async function check() {
       await P.click('#view-work .group[data-group="done"] li.w [data-act="work-open"]'); await P.waitForTimeout(500); const o = await r(); expect(o.rows > a.rows && o.line.startsWith('12 of 13 tasks, the latest ' + o.rows + ' shown'), at('a row opened, the count is still what is drawn (' + JSON.stringify(o) + ')'));
       await P.click('#view-work [data-act="done-toggle"]'); await P.waitForTimeout(400); const b = await r(); expect(b.line.startsWith('12 of 13 tasks') && !b.line.includes('latest') && b.rows === 12, at('all drawn, it says only how many (' + JSON.stringify(b) + ')'));
       await P.click('#view-work [data-act="only-all"]'); await P.waitForTimeout(400); expect(!(await r()).line, at('Clear filter shows every task again'));
+    }, { ...DATA, progress: { ...PROGRESS, work, totals: { work: work.length, rounds: 0 }, rounds: [] } });
+  }
+  {
+    const now = Date.now(), done = (id, i, more) => ({ id, title: 'Finished ' + id, status: 'done', round: DATA.round.id, updated: new Date(now - i * 6e5).toISOString(), ended: new Date(now - i * 6e5).toISOString(), checks: { run: 2, passed: 2 }, ...more }), work = [...Array.from({ length: 12 }, (_, i) => done('ck' + i, i)), ...[0, 1, 2].map(i => done('ckh' + i, i, { parent: 'ck' + i })), { id: 'ckw', title: 'Under way', status: 'working', updated: new Date(now).toISOString() }];
+    await dbFlow('y22-filter-kids', FRESH_SEED, async ({ open, at }) => {
+      const P = await open(); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(700); await P.click('#view-work [data-act="only"][data-k="done"]'); await P.waitForTimeout(500);
+      const r = await P.evaluate(() => { const v = document.querySelector('#view-work'); return { line: v.querySelector('.only-say').innerText.replace(/\s+/g, ' ').trim(), rows: [...v.querySelectorAll('.group[data-group="done"] li.w')].filter(e => e.checkVisibility()).length }; });
+      expect(r.rows > 0 && r.line.startsWith('15 of 16 tasks, the latest ' + r.rows + ' shown'), at('a helper inside a folded row isn’t counted as shown (' + JSON.stringify(r) + ')'));
     }, { ...DATA, progress: { ...PROGRESS, work, totals: { work: work.length, rounds: 0 }, rounds: [] } });
   }
   // Raised means it can be pressed: no card, row, picture, box or part has a shadow or a shine; buttons, the tabs' and

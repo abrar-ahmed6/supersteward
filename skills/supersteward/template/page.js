@@ -824,9 +824,9 @@
   let readTimer = 0, readAt = 0;
   const clearOf = el => { const r = el.getBoundingClientRect(); return r.height > 0 && r.bottom <= innerHeight - (bar.hidden ? 0 : Math.max(0, barH)) + 1 && r.bottom > topEdge(); };
   const readOn = () => {
-    const now = performance.now(), dt = readAt ? Math.min(now - readAt, 2 * READ_STEP) : 0; let on = false; readTimer = readAt = 0;
+    const now = performance.now(), dt = readAt && $('#viewer').hidden ? Math.min(now - readAt, 2 * READ_STEP) : 0; let on = false; readTimer = readAt = 0;      // behind an opened picture nothing is read
     if (document.visibilityState === 'visible') for (const [key, { each, rows }] of unread) {
-      const c = itemsById.get(key), row = isRead(c) ? null : [...rows.keys()].find(el => el.isConnected && clearOf(el));
+      const c = itemsById.get(key), row = isRead(c) ? null : [...rows.keys()].find(el => el.isConnected && clearOf(el.matches('.opts[data-slider] .media') ? $('.ba', el.closest('.opts').parentElement) || el : el));
       if (isRead(c)) { rows.forEach((_, el) => endSight.unobserve(el)); unread.delete(key); }
       if (!row) continue;
       on = true; const had = rows.get(row) + dt; rows.set(row, had);
@@ -3070,7 +3070,8 @@
     if (hd) $$('.note[data-item="' + CSS.escape(key) + '"] .state').forEach(e => { if (e.textContent !== 'Saved') return; e.textContent = 'Sent'; syncTools(e.closest('.note')); });      // an open card's note says it went
     el.toggleAttribute('data-alert', st === 'changed' || unsaved.has(key));
     // While the answer can still go with one, and has none yet.
-    const fq = $('.fold-note', el); if (fq) fq.hidden = !(canEdit(key) && !movedOn() && readyOf(key) && !noteText(s.note) && !Object.values(s.notes || {}).some(noteText));
+    const fq = $('.fold-note', el), fqOn = document.activeElement === fq; if (fq) fq.hidden = !(canEdit(key) && !movedOn() && readyOf(key) && !noteText(s.note) && !Object.values(s.notes || {}).some(noteText));
+    if (fq && fqOn && fq.hidden && el.hasAttribute('data-folded')) $('.fold button', el).focus({ preventScroll: true });
     const fu = $('.fold-up', el); if (fu) fu.hidden = !foldable(c, true);
     if (el.dataset.state !== st) { el.dataset.state = st; $$('.fold button > .g, .dec-body > h2.title > .g', el).forEach(g => setGlyph(g, st)); }
   };
@@ -5304,7 +5305,9 @@
   // A task's questions still open: its cards on Review not yet answered and sent. A note alone answers nothing.
   const openAsks = x => asksOf(x).filter(c => { const st = cardState(c); return st !== 'settled' && !(st === 'sent' && (answered(c) || deferred(c))); });
   const allAnswered = x => asksOf(x).length > 0 && !openAsks(x).length;
-  const youAnswered = x => x.status === 'waiting' && allAnswered(x);
+  // Once Claude has written the task again after the last of those answers, its own word stands: still waiting, it needs them.
+  const wroteSince = x => Date.parse(x.updated || '') > Math.max(...asksOf(x).map(c => (headOf(c.id) || {}).at || 0));
+  const youAnswered = x => x.status === 'waiting' && allAnswered(x) && !wroteSince(x);
   // Where a task is listed: one that waited and has every answer is You answered until Claude's record says it went on (an
   // answer sent is no sign that anyone picked it up); a finished one with a question open needs the reviewer until it is
   // answered (only once the saved answers are in: before that nothing is known).
@@ -5312,8 +5315,8 @@
   // A stuck task with a question open is listed under Needs you as well.
   const stuckAsks = x => x.status === 'stuck' && openAsks(x).length > 0;
   const statusWord = x => STATUS[listAs(x)] || 'Open';
-  // The waiting tasks that need the reviewer and have no question on Review to count them by (the header's).
-  const tasksForYou = () => workItems().filter(x => x.status === 'waiting' && !asksOf(x).length).length;
+  // The waiting tasks that need the reviewer and have no open question on Review to count them by (the header's).
+  const tasksForYou = () => workItems().filter(x => x.status === 'waiting' && !youAnswered(x) && !openAsks(x).length).length;
   const sinceLine = (icon, tone, word, t, rest) => '<p class="w-now" data-tone="' + tone + '">' + ic(icon) + '<span>' + esc(word) + (t !== null ? ' for <span data-since="' + t + '">' + spoken(fmtMin((Date.now() - t) / 60e3), minWords((Date.now() - t) / 60e3)) + '</span>' : '') + rest + '</span></p>';
   // Claude syncs at moments that matter, not at every step (references/progress.md), so some silence is ordinary: after
   // two hours a running clock would only be a guess.
@@ -6532,10 +6535,10 @@
     const done = inGroup('done');
     const away = new Set(); let folded = 0;
     for (const x of done) if (foldsUp(x) && ++folded > FOLDED_SHOWN && !doneOpen) [x, ...(ref.kids.get(x.id) || [])].forEach(y => away.add(y.id));
-    doneDrawn = away.size ? items.filter(x => isIn(x, 'done') && !away.has(x.id)).length : 0;
     // Each title counted over the rows drawn open (a folded row has no Details, and its helpers aren't drawn), so rows
     // that share one are told apart in the order they're drawn.
     const hidden = x => away.has(x.id) || foldsUp(x) || (!!parentOf(x) && hidden(parentOf(x)));
+    doneDrawn = away.size ? items.filter(x => isIn(x, 'done') && !away.has(x.id) && !(parentOf(x) && hidden(parentOf(x)))).length : 0;
     items.forEach(x => { if (!hidden(x)) ref.titles.set(x.title, (ref.titles.get(x.title) || 0) + 1); });
     let html = '', tail = ''; unfilled.clear();
     // Every group counts every piece in its state, helpers too wherever they sit, as the header and the tab do; finished
