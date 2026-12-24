@@ -6423,15 +6423,17 @@
     // Finished work sits in its round: a round, or a fold in it, that is closed opens first.
     for (let d = row.parentElement.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
     const round = row.closest('.rdo'); if (round) sizeHead($(':scope > summary', round));
-    t.tabIndex = -1; row.scrollIntoView({ block: 'start', behavior: reduce.matches ? 'auto' : 'smooth' }); t.focus({ preventScroll: true });
+    t.tabIndex = -1; glideTo(row); t.focus({ preventScroll: true });
   };
+  // Opening a tab first puts it back where it was left; Safari's engine drops a smooth scroll begun in that same frame.
+  const glideTo = el => { const go = () => el.scrollIntoView({ block: 'start', behavior: reduce.matches ? 'auto' : 'smooth' }); if (reduce.matches) go(); else requestAnimationFrame(() => requestAnimationFrame(go)); };
   const toRound = id => {
     toTab('work');
     const at = () => $('#view-work .rd[data-r="' + CSS.escape(id) + '"]'); if (!at() && only.size) { only.clear(); renderWork(); }
     const li = at(), d = li && $(':scope > .rdo', li), head = d && $(':scope > summary', d); if (!head) return;
     for (let x = li.closest('details'); x; x = x.parentElement.closest('details')) x.open = true;
     d.open = true; fillRound(d.dataset.id); sizeHead(head);
-    li.scrollIntoView({ block: 'start', behavior: reduce.matches ? 'auto' : 'smooth' }); head.focus({ preventScroll: true });
+    glideTo(li); head.focus({ preventScroll: true });
   };
   // Before and after scrolling sideways on a narrow screen: the one the keyboard reaches comes whole into view, its ring
   // too (a browser leaves one already partly in view where it is). After the focus has settled: Safari's engine reveals

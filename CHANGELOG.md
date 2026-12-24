@@ -12,6 +12,7 @@
 - **What a run of checks didn't cover is said right beside its result**, and neither the page nor *Copy as text* says *All* of a count.
 - **A stuck task that asks you something comes first under Needs you** and names its question.
 - **A question about a round links to that round** on Work, and the round links back (`aboutRound` on a card).
+- **In Safari, a link to a task or a round goes there**: when Work had been left lower down, it opened but stayed where it was.
 - **Pictures and films say what they show** to someone who can't see them: `alt` on an option, `--before-alt` and `--after-alt` on a piece of work. `build` names each one that has none.
 - **On a phone** a wording is its words and one row under them, a film's speeds stand beside play, and *What will be sent* takes a full thumb on the smallest screens. A wording stays where it is while you edit it.
 - **The Done filter says how many it shows** (*12 of 13 tasks, the latest 8 shown*), and its button says *Clear filter*.
