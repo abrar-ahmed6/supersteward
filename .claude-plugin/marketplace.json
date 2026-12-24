@@ -8,7 +8,7 @@
     {
       "name": "supersteward",
       "source": "./",
-      "description": "Claude asks. You tap. One page with your decisions as pictures, films or wordings, the work with its checks, and what each round cost."
+      "description": "Claude asks. You tap. One page with your decisions as pictures, films or wordings, what became of your notes, the work with its checks, and what each round cost."
     },
     {
       "name": "supersteward-pane",

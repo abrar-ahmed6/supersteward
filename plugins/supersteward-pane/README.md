@@ -5,7 +5,7 @@ An optional, read-only pane beside the chat in Claude Code: a glance at your Sup
 It shows:
 
 - **Decisions**: this round's cards on the review page, each with where your answer stands as Claude has read it (No answer read yet, Sent to Claude, Accepted in chat, Claude replied, Left for later, Withdrawn, Two answers, or Changed since you answered when Claude changed the card after you answered it) and what you decided ("Picked: Warm", "None of these"). Never your notes' words. An answer you have just sent from the page shows here once Claude has read it: until then its card says **No answer read yet**, not that you didn't send it.
-- **Work**: each piece of work with its status (Needs you, Stuck, In progress, Being checked, Done), what needs you first.
+- **Work**: each piece of work with its status as Claude last recorded it (Needs you, Stuck, In progress, Being checked, Done), what needs you first. The page also lists a task with an open question under Needs you, whatever its status.
 - **Time and cost** for the round: agent tokens, agent time, money, the list price and this week's limit. A figure nobody recorded says **Not recorded**, never 0, and the weekly limit says **Not read since it reset** once its week is over.
 - **Open the review page ↗**, a link to the page itself, once it is published.
 

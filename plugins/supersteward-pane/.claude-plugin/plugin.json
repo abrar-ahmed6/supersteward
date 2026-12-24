@@ -1,7 +1,7 @@
 {
   "name": "supersteward-pane",
   "displayName": "Supersteward pane",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "A read-only pane beside the chat with your Supersteward decisions (sent and settled), the work and the cost, and a link that opens the review page. Answers still go only through the page.",
   "author": {
     "name": "abrar-ahmed6",
@@ -10,6 +10,7 @@
   "homepage": "https://github.com/abrar-ahmed6/supersteward",
   "repository": "https://github.com/abrar-ahmed6/supersteward",
   "license": "MIT",
+  "icon": "./.claude-plugin/icon.png",
   "keywords": ["supersteward", "pane", "review", "progress", "cost"],
   "types": "./types/index.d.ts",
   "userConfig": {
