@@ -1789,10 +1789,10 @@
   // How wide the browser really draws the small text, in the size it would have (--s in page.css: the columns that hold it
   // follow). Safari can keep all text above a size of the reader's choosing, and an extension can set it larger or wider.
   // Its words come from page.css; in the page's own letters they are 12.2 sizes wide. Times measured in other letters
-  // (laneWide) are measured again.
+  // (laneWide) are measured again, and what is being read stays where it is.
   if (typeof ResizeObserver === 'function') { const g = document.createElement('i'), root = document.documentElement.style; let was = 0; g.className = 'gauge'; g.setAttribute('aria-hidden', 'true'); document.body.append(g);
     new ResizeObserver(es => { const w = es[es.length - 1].contentRect.width / 12.2, now = w > 13.3 ? w.toFixed(2) + 'px' : ''; if (now === was) return;
-      root.setProperty('--s', now); if (now || was) { laneWide.anew(); safely(renderWork); } was = now; }).observe(g); }
+      if (now || was) holdPlace(() => { root.setProperty('--s', now); laneWide.anew(); if (!views.work.hidden) safely(renderWork); }); was = now; }).observe(g); }
   bandEdges(); stuckAt = requestAnimationFrame(stick);
   // A redraw that meets data it can't draw leaves what's shown, never the step that called it (a save, a send).
   const safely = fn => { try { fn(); } catch (e) { if (window.console) console.warn('Supersteward: could not draw', e); } };

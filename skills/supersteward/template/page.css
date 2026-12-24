@@ -1214,6 +1214,7 @@ details.steps{margin:4px 0 0}
 .ck{margin:6px 0 0;padding:0;list-style:none}
 .ck:first-child{margin-top:0}
 .ck > li{display:grid;grid-template-columns:calc(var(--s)*8) minmax(0,1fr);column-gap:8px;align-items:start;padding:3px 0}
+.ck:first-child > li:first-child{padding-top:0}      /* no result over it: it starts on its name's line */
 .ck-k{display:flex;align-items:center;gap:8px;height:18px;color:var(--ink-3);white-space:nowrap}
 .ck-v{color:var(--ink-2);overflow-wrap:anywhere}
 /* Why a check failed: a plain line of its own right under the red chip, before anything else said there; in What was
@@ -1312,9 +1313,10 @@ details.steps{margin:4px 0 0}
 /* The rounds, a section each: closed, a round is its name and three figures, in columns; each column's icons stand in one
    line and its figures begin in one, all on the row's middle. Open, the heading's figures step out: the round says them
    larger, just below. */
-.rdo > summary{container:rdh/inline-size;position:relative;isolation:isolate;display:grid;font-size:var(--s);grid-template-columns:minmax(0,1fr) 104px 124px 104px 24px;column-gap:16px;align-items:center}
+.rdo > summary{--f:max(18px,var(--s));position:relative;isolation:isolate;display:grid;grid-template-columns:minmax(0,1fr) calc(24px + var(--f)*4.4445) calc(24px + var(--f)*3 + var(--s)*3.5385) calc(24px + var(--f)*4.4445) 24px;column-gap:16px;align-items:center}
 .tot{margin:0 0 8px var(--gut);color:var(--ink-2);font-size:13px;line-height:18px;text-wrap:balance}
-.rds{margin:0;padding:0;list-style:none}
+.rds{container:rds/inline-size;margin:0;padding:0;list-style:none;font-size:var(--s)}
+.rds > .rd{font-size:15px}
 .rd + .rd{margin-top:8px}
 .rdo[open] > summary > .rd-c{visibility:hidden}
 /* The rounds before the newest few, behind one line. */
@@ -1425,9 +1427,9 @@ details.steps{margin:4px 0 0}
 .pbar > :is([data-p=write],[data-p=input]){--sheen:rgba(255,255,255,.07)}.pbar > [data-p=output]{--sheen:light-dark(rgba(255,255,255,.03),rgba(255,255,255,.18))}
 .pbar b{padding-left:8px;font-size:13px;line-height:18px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .pbar em{display:none;font-style:normal;font-weight:500}
-@container (min-width:10.4em){.pbar [data-p=read] em{display:inline}}
-@container (min-width:13.5em){.pbar em{display:inline}}      /* the longest name and its share, whole */
-@container (min-width:6.9em){.pbar [data-p=output] em{display:inline}}
+@container (min-width:10.462em){.pbar [data-p=read] em{display:inline}}
+@container (min-width:13.539em){.pbar em{display:inline}}      /* the longest name and its share, whole */
+@container (min-width:7.385em){.pbar [data-p=output] em{display:inline}}
 .pbar .in{position:absolute;left:0;bottom:0;height:5px;background:repeating-linear-gradient(135deg,var(--on-p) 0 2px,transparent 2px 4px);opacity:.6}
 .ribs{position:relative;height:44px}
 .ribs.none{height:12px}
@@ -1470,7 +1472,7 @@ details.steps{margin:4px 0 0}
 .wsw button{display:flex;align-items:center;gap:4px;min-width:0}
 .wsw button > span{overflow:hidden;text-overflow:ellipsis}
 .wsw .i{flex:none;width:14px;height:14px;color:var(--ink-3)}
-@media (min-width:620px){.wtop:has(.wsw){grid-template-columns:minmax(0,1fr) fit-content(50%);align-items:start}.wtop > .wsw{grid-column:2;grid-row:1}}
+@media (min-width:620px){.wtop:has(.wsw){grid-template-columns:minmax(0,1fr) fit-content(60%);align-items:start}.wtop > .wsw{grid-column:2;grid-row:1}}
 .wf{display:grid;min-width:0}
 .wf > div{grid-area:1/1;align-self:start;visibility:hidden}
 .wf > [data-cur]{visibility:visible}
@@ -1584,7 +1586,7 @@ details.steps{margin:4px 0 0}
 .tw-b > i{position:relative;flex:1 1 0;min-width:8px;border-radius:var(--r-bar);background:var(--tw);transition:opacity .15s var(--ease)}
 .tw-b > i::after{content:"";position:absolute;inset:-16px -1px;height:44px}
 .tw-k{margin:12px 0 0;padding:0;list-style:none;color:var(--ink-2);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
-.tw-k > li{display:grid;grid-template-columns:10px minmax(0,1fr) auto calc(var(--s)*4.923);column-gap:8px;align-items:start;margin:0 -8px;padding:4px 8px;border-radius:var(--r-chip);transition:background-color .15s var(--ease)}
+.tw-k > li{display:grid;grid-template-columns:10px minmax(min-content,1fr) auto minmax(min-content,calc(var(--s)*4.923));column-gap:8px;align-items:start;margin:0 -8px;padding:4px 8px;border-radius:var(--r-chip);transition:background-color .15s var(--ease)}
 .tw-k i{width:10px;height:10px;margin-top:4px;border-radius:var(--r-bar);background:var(--tw)}
 .tw-k .v{color:var(--ink);font-weight:600;text-align:right;white-space:nowrap}
 .tw-k .s{text-align:right;white-space:nowrap}
@@ -1672,13 +1674,20 @@ details.steps{margin:4px 0 0}
   .t-who th > .hi{top:12px}
 }
 @container tb (max-width:18em){.t-who tr{grid-template-columns:repeat(2,minmax(0,1fr))}.t-parts tbody th{grid-column:1/-1}.t-parts tbody td:nth-of-type(1){grid-column:2}}
-@media (max-width:560px){
-  /* A closed round: its name and what it held on one line, its three figures even under it. */
+/* A closed round with little room: its figures stand closer, without their word. With less, its name and what it held have
+   one line, and the three figures stand even under it. */
+@container rds (max-width:50em){
+  .rdo > summary{grid-template-columns:minmax(0,1fr) calc(24px + var(--f)*3.778) calc(24px + var(--f)*3.1) calc(24px + var(--f)*4.2) 24px;column-gap:12px}
+}
+@container rds (max-width:530px) or (max-width:32.5em){
   .rdo > summary{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) minmax(0,1fr);gap:4px 8px}
   .rd-t{grid-column:1/4;grid-row:1;display:flex;flex-wrap:wrap;align-items:baseline;column-gap:8px;padding-right:32px}
   .rdo > summary > .chev{grid-column:3;grid-row:1;align-self:start;justify-self:end;margin:-3px -4px -3px 0}
   .rd-c{grid-row:2;column-gap:6px}
   .rdo[open] > summary > .rd-c{display:none}
+}
+@container rds (max-width:25em) or ((max-width:50em) and (not ((max-width:530px) or (max-width:32.5em)))){.rd-c .u{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}}
+@media (max-width:560px){
   .w-fold-t{display:block}
   .rd-b{--in:8px;padding:12px var(--in) 4px}
   .tb thead th > .i{display:none}
@@ -1695,8 +1704,8 @@ details.steps{margin:4px 0 0}
 /* Under 375 px three figures of 18 don't fit side by side: they take the next size down. */
 @media (max-width:374px){.files li .d{position:absolute;width:1px;height:1px;clip:rect(0 0 0 0)}     /* no room for the folder: a scrap of it would read as part of the name */
   .tiles > .tile-c{grid-template-columns:minmax(0,1fr) 132px;column-gap:12px}.rd-c .u{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.rd-c{font-size:15px;line-height:22px}.rdo > summary{grid-template-columns:minmax(0,1.1fr) minmax(0,.87fr) minmax(0,1.1fr)}}
-@media (min-width:561px){@container rdh (max-width:50em){.rd-c .u{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}}}
-@media (min-width:561px) and (max-width:680px){.rdo > summary{grid-template-columns:minmax(0,1fr) 92px 76px 88px 24px;column-gap:12px}}
+/* Larger letters on a phone: two figures side by side, the price under them. */
+@container rds (max-width:18em){.rdo > summary{grid-template-columns:repeat(2,minmax(0,1fr))}.rd-t{grid-column:1/-1}.rdo > summary > .chev{grid-column:2}.rd-c[data-c=list]{grid-row:3}}
 @media (forced-colors:active){
   .pbar > span,.rib,.sw,.tw-b > i,.tw-k i,.lane-l > i,.lane-w,.wk-t > i,.wk-k i,.pl > i{forced-color-adjust:none}
   .col,.wbar > i{forced-color-adjust:none;background:GrayText}.bc.now .col,.wbar > i{background:CanvasText}.ring .on{stroke:CanvasText}

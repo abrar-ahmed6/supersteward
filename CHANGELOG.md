@@ -2,7 +2,7 @@
 
 ## 0.15.2 (24 Dec 2026)
 
-- **Larger letters no longer break Work**: where a browser draws small text larger or wider than the page asks (Safari can keep all text above a size you choose, and an extension or a style sheet can too), the columns of a round follow the letters. Figures stay on one line and clear of each other, and where there is no room for the columns, tiles, tasks and agents stack as they do on a phone. In a narrow window at normal letters, an agent's effort no longer runs into its figures.
+- **Larger letters no longer break Work**: where a browser draws small text larger or wider than the page asks (Safari can keep all text above a size you choose, and an extension or a style sheet can too), the columns of a round follow the letters. Figures stay on one line and clear of each other, and where there is no room for the columns, tiles, tasks, agents and closed rounds stack as they do on a phone. In a narrow window at normal letters, an agent's effort no longer runs into its figures.
 
 ## 0.15.1 (24 Dec 2026)
 
