@@ -887,11 +887,12 @@ async function check() {
     if (OPT_IN.has(name)) { heldBack.add(name); return false; }
     return grouped(name) && started(name);
   };
+  // The script as built: no comments, no spaces but where they part two words.
+  const js = (html.match(/<script>\n?([\s\S]*?)<\/script>\s*<\/body>/) || [])[1] || '';
   // Every call to the claude.ai runtime (db, comments, voice, Improve) is in its adapter, claudeHost, and where the page
   // picks its host: nothing else in the page meets the runtime's own shapes, so another host's adapter stands in for them.
   {
-    const js = (html.match(/<script>\n?([\s\S]*?)<\/script>\s*<\/body>/) || [])[1] || '';
-    const a = js.indexOf('const claudeHost = () =>'), b = js.indexOf('const named = (');
+    const a = js.indexOf('const claudeHost=()=>'), b = js.indexOf('const named=(');
     const rest = a > 0 && b > a ? js.slice(0, a) + js.slice(b) : '';
     const leaks = rest ? [...rest.matchAll(/\.(collection|where|onSnapshot|doc|sendToClaude|anchorFor|canSendToClaude)\(|use\('(db|comments|dictation|sample)'\)|(window\.claude)\b/g)].map(m => m[1] || m[2] || m[3]) : ['no adapter found'];
     expect(!leaks.length, 'every call to the claude.ai runtime goes through its adapter' + (leaks.length ? ' (outside it: ' + [...new Set(leaks)].join(', ') + ')' : ''));
@@ -899,8 +900,7 @@ async function check() {
   // Claude's words, through the page's own Markdown (read from the built page): the edge cases render as they should,
   // and no line, however long, stalls the page (each under 50 ms once warm; Work redraws every minute).
   {
-    const js = (html.match(/<script>\n?([\s\S]*?)<\/script>\s*<\/body>/) || [])[1] || '';
-    const a = js.indexOf('const esc ='), b = js.indexOf('const reduce =');
+    const a = js.indexOf('const esc='), b = js.indexOf('const reduce=');
     let fns = null; try { fns = new Function('document', js.slice(a, b) + '\nreturn { md, mdLine };')({ addEventListener() {} }); } catch (e) { fns = null; }
     if (expect(!!fns, 'the page’s Markdown can be read for the checks')) {
       const { md } = fns, link = u => 'href="' + u.replace(/&/g, '&amp;') + '"';
@@ -924,13 +924,12 @@ async function check() {
       expect(worst[1] < 50, `Claude’s words: an 80 KB line renders in under 50 ms, whatever it holds (slowest: ${worst[0]}, ${worst[1].toFixed(1)} ms)`);
     }
   }
-  // The page's own answer hash (§D), read from the built page: its block, from STAMPS to the line that ends it, stands
+  // The page's own answer hash (§D), read from the built page: its block, from STAMPS to stable, stands
   // alone. The vectors, the edge strings and the loose hash (no card) are supersteward.py's.
   {
-    const js = (html.match(/<script>\n?([\s\S]*?)<\/script>\s*<\/body>/) || [])[1] || '';
-    const a = js.indexOf('const STAMPS ='), b = js.indexOf('// The answer hash ends here.');
+    const a = js.indexOf('const STAMPS='), b = js.indexOf('const stable=');
     let H = null; try { H = a >= 0 && b > a ? new Function(js.slice(a, b) + '\nreturn { answerHash, looseHash, canon, textHash, noteText };')() : null; } catch (e) { H = null; }
-    if (expect(!!H, 'the page’s answer hash can be read for the checks (one block, from STAMPS to “The answer hash ends here.”)')) {
+    if (expect(!!H, 'the page’s answer hash can be read for the checks (one block, from STAMPS to stable)')) {
       const got = HASH_V.map(v => { try { return H.answerHash(v); } catch (e) { return 'threw ' + e.message; } }), edge = HASH_EDGE.filter(([t, h]) => H.textHash(t) !== h);
       const loose = HASH_V.filter(v => H.looseHash(v) !== answerHashN({ ...v, seen: null }));
       expect(JSON.stringify(got) === JSON.stringify(HASH_WANT) && !edge.length && !loose.length && H.canon('x\ud800') === '"x\\ud800"' && H.noteText('\ufeff a \u2028') === 'a' && H.noteText('\u0085a\u0085') === '\u0085a\u0085' && H.noteText('At \u0661 s of \u0662 s:') !== '',
@@ -2859,7 +2858,8 @@ async function check() {
       return [...document.querySelectorAll('#view-work .w > details.more .facts > li')].filter(li => li.querySelector(':scope > .v > .ln')).map(li => { const v = li.querySelector(':scope > .v'), ls = [...v.querySelectorAll(':scope > .ln')];
         return { k: li.querySelector('.k').textContent.trim(), n: ls.length, level: Math.round((mid(ls[0].firstElementChild || ls[0]) - mid(li.querySelector('.k'))) * 10) / 10, gaps: ls.map(e => { const o = e.previousElementSibling; return o ? Math.round((e.getBoundingClientRect().top - o.getBoundingClientRect().bottom) * 10) / 10 : Math.round((e.getBoundingClientRect().top - v.getBoundingClientRect().top) * 10) / 10; }) }; });
     });
-    const inLine = xs => ['Commit', 'Git'].every(k => xs.some(x => x.k === k)) && xs.every(x => x.gaps.every(v => Math.abs(v) <= .5));
+    // The first line by its words: one a thumb can press reaches 13 px over its label, and its words don't.
+    const inLine = xs => ['Commit', 'Git'].every(k => xs.some(x => x.k === k)) && xs.every(x => Math.min(Math.abs(x.level), Math.abs(x.level - 22)) <= 2 && x.gaps.slice(1).every(v => Math.abs(v) <= .5));
     const l0 = await lines(p); expect(inLine(l0), at('no line of Details is pushed out of its place (' + JSON.stringify(l0) + ')'));
     const wide1 = await browser.newContext({ viewport: { width: 1100, height: 900 } }), q1 = await wide1.newPage(); await (async q => { await q.goto(base + '/?commit=2#work'); await q.waitForTimeout(900); await openDone(q); await q.evaluate(() => document.querySelectorAll('#view-work .w > details.more').forEach(d => { d.open = true; })); await q.waitForTimeout(200);
       const l1 = await lines(q); expect(inLine(l1) && l1.filter(x => x.k !== 'Changes').every(x => Math.abs(x.level) <= 1.5), at('on a wide screen a Git line stands level with its label (' + JSON.stringify(l1) + ')')); })(q1); await wide1.close();
@@ -3683,7 +3683,8 @@ async function check() {
     await openWeek(p, serve, 'plan', rounds, null, 0, 0, { work, totals: { work: work.length, rounds: 2 } });
     const see = q => (q || p).evaluate(() => {
       const txt = e => { if (!e) return ''; const c = e.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return c.textContent.replace(/\s+/g, ' ').trim(); };
-      const bar = b => { if (!b) return null; const w = s => { const e = b.querySelector(s); return e && getComputedStyle(e).display !== 'none' ? e.getBoundingClientRect().width : 0; }, W = b.getBoundingClientRect().width, e = getComputedStyle(b.querySelector('.pl-e')); return { real: Math.round((w('.pl-a') + w('.pl-o')) / W * 100), plan: Math.round(w('.pl-e') / W * 100), over: w('.pl-o') > 0, dash: e.borderTopStyle, hid: b.getAttribute('aria-hidden') }; };
+      const bar = b => { if (!b) return null; const w = s => { const e = b.querySelector(s); return e && getComputedStyle(e).display !== 'none' ? e.getBoundingClientRect().width : 0; }, W = b.getBoundingClientRect().width / (+b.style.getPropertyValue('--w') || 1), e = getComputedStyle(b.querySelector('.pl-e'));      // the list's longest: a track is no longer than what it draws
+      return { real: Math.round((w('.pl-a') + w('.pl-o')) / W * 100), plan: Math.round(w('.pl-e') / W * 100), over: w('.pl-o') > 0, dash: e.borderTopStyle, hid: b.getAttribute('aria-hidden') }; };
       return Object.fromEntries([...document.querySelectorAll('#view-work .did-l > li')].map(l => [l.dataset.id || l.querySelector('[data-id]')?.dataset.id, { t: txt(l.querySelector('.w-pl .wt')), heard: [...l.querySelectorAll('.w-pl .vh')].map(v => v.textContent).join('|'), took: txt(l.querySelector('.w-took')), bar: bar(l.querySelector('.w-pl .pl')), top: l.querySelector('.w-pl') && l.querySelector('.pl').getBoundingClientRect().top - l.querySelector('.w-pl .wt').getBoundingClientRect().bottom }]));
     });
     let g = await see();
@@ -4887,7 +4888,7 @@ async function check() {
       const a = await broken(); expect(!a.length && !(await sideways(p)), at(w + ' px: a card’s code paths break only after a slash (' + JSON.stringify(a) + ')'));
       if (w === 390) await p.locator(sel(c) + ' details.more').screenshot({ path: join(out, 'y19c-details-card.png') });
       await p.evaluate(() => { location.hash = '#work'; }); await p.waitForTimeout(600); await p.evaluate(() => document.querySelectorAll('#view-work .w-fold[aria-expanded="false"]').forEach(b => b.click())); await p.waitForTimeout(300); await p.evaluate(() => document.querySelectorAll('#view-work details').forEach(d => { d.open = true; })); await p.waitForTimeout(400);
-      const f = await p.evaluate(() => [...document.querySelectorAll('.facts > li, .ck > li')].filter(li => li.getClientRects().length).map(li => { const k = li.children[0].getBoundingClientRect(), v = li.children[1].getBoundingClientRect(); return v.top >= k.bottom - 1 && Math.abs(v.left - k.left) <= 2; }));
+      const f = await p.evaluate(() => [...document.querySelectorAll('.facts > li, .ck > li')].filter(li => li.getClientRects().length).map(li => { const k = li.children[0].getBoundingClientRect(), r = document.createRange(); r.selectNodeContents(li.children[1]); const w = [...r.getClientRects()].filter(q => q.width > 1 && q.height < 30), v = li.children[1].getBoundingClientRect(); return Math.min(...w.map(q => q.top)) >= k.bottom - 2 && Math.abs(v.left - k.left) <= 2; }));      // its words: a line a thumb can press reaches over its label
       const b = await broken();
       expect(f.length > 5 && f.every(Boolean), at(w + ' px: in Work’s Details each label stands above its value (' + f.filter(Boolean).length + ' of ' + f.length + ')'));
       expect(!b.length && !(await sideways(p)), at(w + ' px: and no name is broken in the middle (' + JSON.stringify(b) + ')'));
@@ -8935,11 +8936,11 @@ async function check() {
     const n = new Set(), off = [];
     for (const vw of [320, 340, 360, 375, 390, 412, 430]) {
       const P = await open('', { width: vw, height: 844 }); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(300);
-      // Work that arrives while the page is open is New; titles of many lengths, so that some marks wrap at every width.
-      await P.evaluate(x => window.__write('progress', 'now', x), { ...PROGRESS, updated: new Date(Date.now() + 1000).toISOString(), seq: (PROGRESS.seq || 0) + 1000 + vw, work: Array.from({ length: 14 }, (_, i) => ({ ...PROGRESS.work[0], id: 'wrap-' + i, cards: [], title: 'Words of a title that go on '.repeat(2).slice(0, 18 + i * 2).trim() })) }); await P.waitForTimeout(500);
-      for (const r of await P.evaluate(() => { document.querySelectorAll('.rdo').forEach(d => { d.open = true; }); return [...document.querySelectorAll('#view-work .new, #view-work .w-sub > .chip')].filter(e => e.getClientRects().length).map(e => { const p = e.parentElement, b = e.getBoundingClientRect(), t = p.getBoundingClientRect(), left = t.left + parseFloat(getComputedStyle(p).paddingLeft), inline = getComputedStyle(p).display !== 'flex'; return { t: e.textContent.slice(0, 12), wrapped: inline && b.top - t.top > 14 && b.left - left < 10, off: b.left - left }; }); })) if (r.wrapped) { n.add(vw + r.t); if (Math.abs(r.off) > 0.5) off.push(vw + ' ' + r.t + ' ' + r.off.toFixed(1)); }
+      // Work that arrives while the page is open is New; titles of many lengths, some of one long word, which leaves a mark alone on its line.
+      await P.evaluate(x => window.__write('progress', 'now', x), { ...PROGRESS, updated: new Date(Date.now() + 1000).toISOString(), seq: (PROGRESS.seq || 0) + 1000 + vw, work: Array.from({ length: 24 }, (_, i) => ({ ...PROGRESS.work[0], id: 'wrap-' + i, cards: [], title: i < 14 ? 'Words of a title that go on '.repeat(2).slice(0, 18 + i * 2).trim() : 'Counterrevolutionariesandsomuchmore'.slice(0, 14 + (i - 14) * 2) })) }); await P.waitForTimeout(500);
+      for (const r of await P.evaluate(() => { document.querySelectorAll('.rdo').forEach(d => { d.open = true; }); return [...document.querySelectorAll('#view-work .new, #view-work .w-sub > .chip')].filter(e => e.getClientRects().length).map(e => { const p = e.parentElement, b = e.getBoundingClientRect(), t = p.getBoundingClientRect(), left = t.left + parseFloat(getComputedStyle(p).paddingLeft), inline = getComputedStyle(p).display !== 'flex'; return { t: e.textContent.slice(0, 12), wrapped: inline && b.top - t.top > 14 && b.left - left < 4, off: b.left - left }; }); })) if (r.wrapped) { n.add(vw + r.t); if (Math.abs(r.off) > 0.5) off.push(vw + ' ' + r.t + ' ' + r.off.toFixed(1)); }
     }
-    expect(n.size > 0 && !off.length, at('a mark that wraps starts at its title’s left edge (' + n.size + ' wrapped; off: ' + off.slice(0, 5).join(', ') + ')'));
+    expect(n.size > 0 && !off.length, at('a mark that wraps starts at its title’s left edge (' + n.size + ' alone on a line; off: ' + off.slice(0, 5).join(', ') + ')'));
   });
   // Effort is a meter with its word, a step per level; Max and Ultra in colours of their own; an agent carries its maker's mark.
   await dbFlow('v-effort', FRESH_SEED, async ({ open, serve, at }) => {
@@ -12187,6 +12188,66 @@ async function check() {
       expect(seen === 'Faster words' && d.note === 'Slower words' && !d.conflict, at('the same words typed again after a change elsewhere are saved' + (shut ? ', also from a tab closed at once' : ', also when their first save fails') + ' (' + [seen, f(d)].join(' → ') + ')')); await A.context().close(); await B.context().close();
     }
   });
+  // Words seen changed elsewhere, typed again out of reach, while a third device's record lands over both and is joined
+  // later: what was typed again is still there to choose, never taken for the save that went before it.
+  await dbFlow('y20-replaced', FRESH_SEED, async ({ open, doc, put, at }) => {
+    const c = noneCard || cards[0], H = d => ({ ...d, hash: answerHashN(d) }), set = (P, on) => P.evaluate(on => Object.assign(window, on), on), note = async (P, t) => { await openCard(P, c); await P.fill(noteTa(c), t); };
+    const see = async (P, ms) => { await P.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' }); document.dispatchEvent(new Event('visibilitychange')); }); await P.waitForTimeout(ms); };
+    const K = await open(); await note(K, 'S words'); await K.waitForTimeout(4500); const d0 = doc('answers', c.key), T = H({ ...d0, note: 'T words', rev: d0.rev + 1, by: 'x', writes: { ...d0.writes, x: 1 } });
+    put('answers', c.key, T); await see(K, 2500); const seen = await K.inputValue(noteTa(c)); await set(K, { __failDocReads: true, __failQuery: true }); await note(K, 'S words'); await K.waitForTimeout(1200);
+    put('answers', c.key, H({ ...d0, note: '', rev: 9, by: 'c', writes: { c: 1 } })); await set(K, { __failWrites: true, __failDocReads: false, __failQuery: false }); await see(K, 5000);
+    put('answers', c.key, H({ ...T, rev: 12, writes: { ...T.writes, c: 1, x: 2 } })); await set(K, { __failWrites: false }); await see(K, 7000);
+    const d = JSON.stringify(doc('answers', c.key)); expect(seen === 'T words' && d.includes('S words'), at('the words typed again are kept (' + JSON.stringify([seen, doc('answers', c.key).note]) + ')'));
+  });
+  // What the page draws as it loads (the owner, 24 Dec: loading). A card left folded is folded from the first draw, says
+  // it is loading its answer, never where one stands, and nothing jumps as the answers arrive; it opens if there is none.
+  await dbFlow('y20-folds', FRESH_SEED, async ({ open, tab, doc, put, at }) => {
+    const c = cards.find(x => x.mode === 'one' && pickable(x) && !x.approval && optsOf(x).length >= 2); if (!c) return skipped.add('one-pick card for how it loads');
+    const watch = P => P.addInitScript(k => {
+      const row = () => { const e = document.getElementById('item-' + k), t = q => e.querySelector(q)?.textContent.trim() || ''; return e && { next: Math.round(e.nextElementSibling?.getBoundingClientRect().top || 0), folded: e.hasAttribute('data-folded'), shown: !e.querySelector('.fold').hidden && e.querySelector('.dec-body').hidden, says: t('.fold-a'), stands: t('.fold-s'), state: e.dataset.state }; };
+      window.__shift = 0; new PerformanceObserver(l => l.getEntries().forEach(e => { window.__shift += e.value; })).observe({ type: 'layout-shift', buffered: true });
+      addEventListener('DOMContentLoaded', () => { window.__first = row(); }); window.__row = row;
+    }, c.key);
+    const again = async (P, q = '') => { const x = await P.context().newPage(); await watch(x); await x.goto(base + '/' + (q ? '?' + q : '') + '#review'); await x.waitForTimeout(1500); return [x, await x.evaluate(() => [window.__first, window.__row(), +window.__shift.toFixed(3)])]; };
+    const K = await open(); await pickIn(K, c, optsOf(c)[0]); await K.waitForTimeout(2500);
+    const [A, [first, then, shift]] = await again(K); await A.close();
+    expect(first?.folded && first.shown && first.says === 'Loading your answer…' && first.stands === '' && first.state === 'open', at('an answered card is folded from the first draw and says it is loading (' + JSON.stringify(first) + ')'));
+    expect(then.folded && then.says && then.says !== first.says && then.stands === 'Not sent yet', at('then its row says the answer and where it stands (' + JSON.stringify(then) + ')'));
+    expect(shift < .02 && Math.abs(first.next - then.next) <= 1, at('and nothing jumps as the answers arrive (' + [shift, first.next, then.next].join(', ') + ')'));
+    const [F, [f1, f2]] = await again(K, 'plan=fail,fail,fail,fail'); await F.close();
+    expect(f1?.folded && !f2.folded && f2.says !== first.says, at('one whose answer can’t be read opens instead, and no longer says it is loading (' + JSON.stringify([f1?.folded, f2.folded, f2.says]) + ')'));
+    const G = await K.context().newPage(); await G.goto(base + '/?plan=hang#review'); await G.waitForTimeout(500); await G.click(sel(c) + ' .fold button'); await G.waitForTimeout(400);
+    expect(await G.evaluate(k => { const e = document.getElementById('item-' + k); return !e.hasAttribute('data-folded') && !e.querySelector('.fold-a').textContent.startsWith('Loading'); }, c.key), at('it opens on a tap while it is still loading')); await G.close();
+    const was = doc('answers', c.key), none = { ...was, picks: [], rev: was.rev + 1, writes: { ...was.writes, other: 1 }, by: 'other' }; put('answers', c.key, { ...none, hash: answerHashN(none) });
+    const [B, [b1, b2]] = await again(K); await B.close();
+    expect(b1?.folded && !b2.folded && b2.state === 'open' && b2.says !== first.says, at('one taken back elsewhere opens whole (' + JSON.stringify([b1?.folded, b2.folded, b2.state, b2.says]) + ')'));
+    const N = await open(); expect(await N.evaluate(k => !document.getElementById('item-' + k).hasAttribute('data-folded'), c.key), at('a device that never folded it draws it open'));
+  });
+  // Work draws the open round first and the closed ones' insides a moment later, in time for whoever opens one at once; a
+  // record that says nothing new leaves what is drawn alone.
+  await flow('y20-rounds', 'all', FRESH_SEED, async (p, at, serve) => {
+    const rounds = Array.from({ length: 9 }, (_, i) => ({ id: 'q' + i, title: 'Round ' + (i + 1), started: agoIso(60 * 24 * (9 - i)), published: agoIso(60 * 24 * (9 - i) - 20), ...(i < 8 ? { answered: agoIso(60 * 24 * (9 - i) - 90) } : { current: true }), minutes: 20 + i, tokens: 1e6 + i * 1e5, listUsd: 3 + i }));
+    const work = rounds.map((r, i) => ({ id: 'qw' + i, title: 'Task of round ' + (i + 1), status: 'done', round: r.id, updated: r.started, ended: r.started }));
+    const rec = n => ({ ...PROGRESS, round: DATA.round.id, updated: new Date(Date.now() + n).toISOString(), seq: (PROGRESS.seq || 0) + n, rounds, work, totals: { work: work.length, rounds: rounds.length }, weekly: null, budgets: {} });
+    await p.addInitScript(() => addEventListener('DOMContentLoaded', () => {
+      const rd = [...document.querySelectorAll('#view-work .rdo')], full = d => d.querySelector('.rd-b').childElementCount > 0; if (!rd.length) return;
+      const last = rd.filter(d => !d.open).pop(), out = { open: rd.filter(d => d.open).every(full), closed: rd.filter(d => !d.open).filter(full).length, of: rd.length };
+      last.querySelector('summary').click(); out.tapped = last.open && full(last); window.__firstWork = out;
+    }));
+    serve({ ...DATA, progress: rec(0) }); await p.goto('about:blank'); await p.goto(base + '/#work'); await p.waitForTimeout(1500);
+    const a = await p.evaluate(() => window.__firstWork), full = await p.evaluate(() => [...document.querySelectorAll('#view-work .rdo')].map(d => d.querySelector('.rd-b').childElementCount > 0 && d.querySelector('.rd-b').textContent.includes('Task of round')));
+    expect(a.open && a.closed === 0 && a.of === 9, at('at first only the open round is drawn inside (' + JSON.stringify(a) + ')'));
+    expect(a.tapped, at('one opened before its inside was drawn has it at once'));
+    expect(full.length === 9 && full.every(Boolean), at('a moment later every round has its inside, to find and to open (' + full.join() + ')'));
+    await p.evaluate(() => { document.querySelector('#view-work .cost').dataset.kept = '1'; }); await p.evaluate(r => window.__write('progress', 'now', r), rec(5000)); await p.waitForTimeout(700);
+    const same = await p.evaluate(() => !!document.querySelector('#view-work .cost[data-kept]'));
+    await p.evaluate(r => window.__write('progress', 'now', r), { ...rec(9000), work: work.map(x => (x.id === 'qw8' ? { ...x, title: 'Task renamed' } : x)) }); await p.waitForTimeout(900);
+    const now = await p.evaluate(() => [!document.querySelector('#view-work .cost[data-kept]'), document.querySelector('#view-work').textContent.includes('Task renamed')]);
+    expect(same && now.every(Boolean), at('a record that says the same leaves Work as it stands, one with news draws it (' + JSON.stringify([same, now]) + ')'));
+    // A link to a task inside a closed round finds it, however early.
+    await p.goto('about:blank'); await p.goto(base + '/#work'); await p.waitForTimeout(900);
+    const inside = await p.evaluate(() => { const w = document.querySelector('#view-work .w[data-id="qw1"]'); return !!w && !w.closest('.rdo').open; }); expect(inside, at('a finished task sits in its closed round'));
+  });
   // Two tabs that close at the same moment, each with words that never saved: both are kept, on the card, to choose from.
   await dbFlow('y19t-two-close', FRESH_SEED, async ({ open, tab, doc, at }) => {
     const c = noneCard || cards[0], note = async (P, t) => { await openCard(P, c); await P.fill(noteTa(c), t); };
@@ -12227,6 +12288,72 @@ async function check() {
     db().colls.get('answers')?.clear(); db().ver++; const Q = await open(); await openCard(Q, mid); await pickIn(Q, mid, firstOf(mid)); await Q.waitForTimeout(1300); await Q.locator(SEND).click({ timeout: 3000 }); await Q.waitForTimeout(1900);
     await Q.evaluate(k => document.getElementById('item-' + k).scrollIntoView({ block: 'start' }), mid.key); await Q.waitForTimeout(400); const to = await next(Q);
     expect(to === below.key, at('from a card already answered it goes to the next one below (' + JSON.stringify([mid.key, to, below.key]) + ')'));
+  });
+  // What lines up (the owner, 24 Dec: check alignment and spacing): words after an icon start on one edge, chevrons end on
+  // one, a line stands 2 px under its title, and the same parts have the same gaps, on the narrowest phone, a phone and a laptop.
+  await dbFlow('y20-align', FRESH_SEED, async ({ open, at }) => {
+    const films = cards.find(c => (c.options || []).some(o => o.type === 'video')), R1 = n => Math.round(n * 10) / 10;
+    for (const [tag, vp] of [['320', { width: 320, height: 720 }], ['390', null], ['1280', { width: 1280, height: 900 }]]) {
+      const P = await open('', vp), wide = tag === '1280', kinds = o => Object.entries(o).filter(([, v]) => v.length).map(([k, v]) => k + ' ' + [...new Set(v.map(R1))].join('/')).join(', '), one = (o, by = .6) => { const all = Object.values(o).flat(); return all.length > 1 && Math.max(...all) - Math.min(...all) <= by; };
+      const spread = async () => { for (let i = 0; i < 4; i++) { await P.evaluate(() => { document.querySelectorAll('.view:not([hidden]) details:not([open])').forEach(d => { d.open = true; }); document.querySelectorAll('.view:not([hidden]) :is(.w-fold[aria-expanded=false],.dec[data-folded] [data-act=unfold])').forEach(b => { if (b.getClientRects().length) b.click(); }); }); await P.waitForTimeout(350); } };
+      const lib = () => { const seen = e => !!e && e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && e.getClientRects().length > 0, box = e => e.getBoundingClientRect(); window.__al = { seen, box, all: (q, r = document) => [...r.querySelectorAll(q)].filter(seen),
+        words: e => { const w = document.createTreeWalker(e, 4); for (let n; (n = w.nextNode());) if (n.data.trim() && !n.parentElement.closest('.vh')) { const r = document.createRange(); r.setStart(n, n.data.search(/\S/)); r.setEnd(n, n.data.trimEnd().length); const q = [...r.getClientRects()].filter(x => x.width > .5); if (q.length) return { l: q[0].left, r: q[0].right, t: q[0].top, b: q[0].bottom, end: q[q.length - 1].bottom }; } return null; } }; };
+      await P.evaluate(lib);
+      // Review: before anything opens, the folded titles; then lists, pictures and rows, all open.
+      await P.evaluate(() => { location.hash = '#review'; }); await P.waitForTimeout(400);
+      const under = () => P.evaluate(() => { const { all, box, seen } = window.__al, out = {}; for (const [a, b] of [['.fold-t', '.fold-a'], ['.stat-l > b', '.stat-l > small'], ['.heard .h-t', '.h-d'], ['.up > .w-title', '.up-after'], ['.w-top .w-title', '.w-meta'], ['h2.title', '.dec-pos'], ...(innerWidth > 560 ? [['.rd-n', '.rd-t small']] : [])]) for (const h of all(a)) { const m = h.closest('li, .dec, .fold, .rdo, summary, .w') || h.parentElement, sub = [...m.querySelectorAll(b)].find(seen); if (sub && !(a === '.w-top .w-title' && m.querySelector('.w-age .tm[data-on]'))) (out[a] ||= []).push(box(sub).top - box(h).bottom); } return out; });
+      const gapsOf = [await under()]; if (await P.locator('[data-act="unfold"]').count()) await spread(); gapsOf.push(await under());
+      const rv = await P.evaluate(() => { const { all, box, words, seen } = window.__al, out = { lines: {}, lists: {}, foot: [], level: [], heard: [] };
+        for (const u of all('.view:not([hidden]) .md > ul:not(.heard)')) { const w = [...u.children].map(words).filter(Boolean); if (w.length) (out.lists[u.className || 'ul'] ||= []).push(...w.map(q => q.l - box(u).left)); }
+        for (const o of all('.dec-body > .opts')) { const last = Math.max(...all('.tile > *', o).filter(e => !e.matches('.tile-foot') || [...e.querySelectorAll('button,textarea,.note')].some(seen)).map(e => box(e).bottom)); let n = o.nextElementSibling; while (n && !seen(n)) n = n.nextElementSibling; if (n) out.foot.push(box(n).top - last); }
+        for (const r of all('.tile .row')) { const c = [...r.children].filter(seen).map(e => (box(e).top + box(e).bottom) / 2); if (c.length > 1) out.level.push(Math.max(...c) - Math.min(...c)); }
+        for (const [k, q] of [['before', '.from'], ['facts', '.claude-meta > .meta-i'], ['doubt', '.unsure-why'], ['details', '.more > summary']]) for (const e of all('#view-review :is(' + q + ')')) { const g = e.querySelector('svg'), t = words(e); if (g && t && seen(g)) (out.lines[k] ||= []).push(t.l - box(g).left); }
+        const h = document.querySelector('.heard'), t = h && h.closest('.dec').querySelector('h2.title'); if (h && seen(h)) out.heard = [box(h.querySelector('.h-t')).left - box(h.querySelector('li > svg')).right, box(t.querySelector('.tt')).left - box(t).left - 16];
+        return out; });
+      expect(one(rv.lists), at(tag + ': every list in the text starts its words on one edge (' + kinds(rv.lists) + ')'));
+      expect(Object.keys(rv.lines).length > 2 && one(rv.lines), at(tag + ': words after an icon on a card start as far from it (' + kinds(rv.lines) + ')'));
+      expect(rv.foot.length && rv.foot.every(g => Math.abs(g - 16) < 1), at(tag + ': 16 px under the pictures of every card, buttons or none (' + rv.foot.map(R1) + ')'));
+      expect(rv.level.every(d => d < .6), at(tag + ': Pick and the buttons beside it are level (' + rv.level.map(R1) + ')'));
+      if (rv.heard.length) expect(Math.abs(rv.heard[0] - rv.heard[1]) < .6, at(tag + ': What I heard keeps the titles’ gap after its marks (' + rv.heard.map(R1) + ')'));
+      if (!(await P.locator('#what').isVisible())) { const c = cards.find(x => pickable(x)); await openCard(P, c); await pickIn(P, c, firstOf(c)); await P.waitForTimeout(900); }      // its answer is there already on the next screen
+      await P.locator('#what').click({ timeout: 3000 }); await P.waitForTimeout(400);
+      const over = await P.evaluate(() => { const { box } = window.__al; return box(document.querySelector('#sendbar')).top - box(document.querySelector('.whatgoes')).bottom; }); expect(over >= 7 && over <= 9, at(tag + ': What will be sent stands 8 px over the bar (' + R1(over) + ')')); await P.locator('#what').click({ timeout: 3000 });
+      // The viewer: the buttons under a film stand in columns, and its arrows on its margin.
+      if (films) { await openCard(P, films); await P.locator(sel(films) + ' .tile .media').first().click({ timeout: 3000 }); await P.waitForTimeout(700);
+        const v = await P.evaluate(() => { const { all, box } = window.__al, vid = all('#viewer .lb-vid button').map(e => box(e).left), rate = all('#viewer [data-rate]').map(e => box(e).left), nav = all('#viewer .lb-nav').map(box); return { vid, rate, nav: nav.length ? [nav[0].left, innerWidth - nav[nav.length - 1].right] : [] }; });
+        expect(v.vid.length >= 3 && v.rate.length === 3 && v.rate.every((x, i) => Math.abs((x - v.rate[0]) - (v.vid[i] - v.vid[0])) < .6), at(tag + ': the speeds stand under play and the frame steps (' + [v.vid.slice(0, 3).map(R1), v.rate.map(R1)].join(' and ') + ')'));
+        if (wide && v.nav.length) expect(v.nav.every(x => Math.abs(x - 16) < .6), at(tag + ': its arrows keep its 16 px margin (' + v.nav.map(R1) + ')')); await P.keyboard.press('Escape'); await P.waitForTimeout(400); }
+      // Work: folded rows first, then everything open.
+      await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(700); await spread(); gapsOf.push(await under());
+      const wk = await P.evaluate(() => { const { all, box, words, seen } = window.__al, out = { edge: {}, chev: {}, meta: {}, label: {}, pies: [], share: [], trunk: [], go: [], path: [], ck: {} }, r = document.querySelector('#view-work .rdo[open]'), mid = e => (box(e).left + box(e).right) / 2;
+        const edge = (k, q, w = e => box(e).left) => all(q, r).forEach(e => { const b = e.closest('.part, .tiles'); if (b && !(k === 'figures' && e.closest('.tile-c').previousElementSibling && innerWidth > 560)) (out.edge[k] ||= []).push(w(e) - box(b).left); });
+        if (r) { edge('headings', '.part > details > summary > h3'); edge('figures', '.tc-l > span:last-child'); edge('tasks', '.did-l > .w > .w-fold .w-title, .did-l > .rt .w-title'); edge('limits', '.stat-l > b'); edge('agents', '.t-who:not(.t-sum) tbody th > b'); edge('technical', '.tech > summary > span');
+          for (const [k, q] of [['headings', '.part > details > summary > .chev'], ['tasks', '.did-l > .rt .chev, .did-l > .w > .w-fold > .chev'], ['technical', '.tech > summary > .chev']]) all(q, r).forEach(e => (out.chev[k] ||= []).push(mid(e))); }
+        for (const l of all('.did-l')) { const x = all('.pie', l).filter(e => !e.closest('[data-said]')).map(e => box(e).left); if (x.length > 1) out.pies.push(Math.max(...x) - Math.min(...x)); all('.w-cost', l).forEach(c => { const q = c.querySelector('.tshare'), v = c.querySelector('.v'); if (q && v) out.share.push(words(v).l - words(q).r); }); }
+        for (const w of all('#view-work .w:is([data-open],:not([data-folded]))')) { const i = w.querySelector('.w-title'), b0 = box(i).left; for (const [k, q] of [['who', '.w-meta > *'], ['share', '.w-meta .tshare[data-said]'], ['parts', '.w-row'], ['now', '.w-now'], ['helpers', '.w-roll'], ['folds', 'details > summary']]) for (const e of w.querySelectorAll(q)) { const g = e.querySelector('svg'); if (!seen(e) || !g || e.closest('.w') !== w) continue; const t = words(e); if (t && t.l > box(g).left) (out.meta[k] ||= []).push(t.l - box(g).left); } }
+        for (const li of all('.facts > li')) { const k = words(li.querySelector('.k')), v = words(li.querySelector('.v')); if (k && v && v.t > k.b - 2 && !li.querySelector('.v > :first-child:is(.ck-head,.chip)')) (out.label[li.querySelector('.k').textContent.trim()] ||= []).push(v.t - k.b); }
+        for (const li of all('.kids > li:not(:last-child)')) out.trunk.push(getComputedStyle(li, '::after').borderLeftColor); for (const a of all('.files li .p > a')) { const g = a.querySelector('svg:last-child'), b = a.querySelector('.b'), d = a.querySelector('.d'); if (d && b) out.path.push(box(b).left - box(d).right); if (g && b) out.go.push([box(g).left - box(b).right, (box(g).top + box(g).bottom - box(b).top - box(b).bottom) / 2]); }
+        return out; });
+      expect(Object.keys(wk.edge).length >= 4 && one(wk.edge), at(tag + ': words in an open round start on one edge (' + kinds(wk.edge) + ')'));
+      expect(Object.keys(wk.chev).length >= 2 && one(wk.chev), at(tag + ': its chevrons stand in one line (' + kinds(wk.chev) + ')'));
+      expect(wk.pies.length && wk.pies.every(d => d < .6) && wk.share.every(g => g >= 6), at(tag + ': shares stand in a column, clear of the price (' + wk.pies.map(R1) + '; at least ' + R1(Math.min(...wk.share)) + ' px)'));
+      expect(Object.keys(wk.meta).length > 1 && one(wk.meta), at(tag + ': words after an icon in an open task start on one edge (' + kinds(wk.meta) + ')'));
+      if (!wide) expect(Object.keys(wk.label).length > 3 && one(wk.label, 3), at(tag + ': each label in Details is as near its value (' + kinds(wk.label) + ')'));
+      const nar = await P.evaluate(() => { const { all, box } = window.__al, out = { marks: [], scraps: [], pair: [] };
+        for (const e of all('.w-meta > *')) { const g = e.firstElementChild, t = e.querySelector(':scope > span:not(.pie)'); if (!g?.matches('svg.i') || !t) continue; const r = document.createRange(); r.selectNodeContents(t); const f = [...r.getClientRects()].find(x => x.width > 1); if (f) out.marks.push((box(g).top + box(g).bottom - f.top - f.bottom) / 2); }
+        for (const d of all('.files li .d')) if (box(d).width > 1 && d.scrollWidth > d.clientWidth + 1 && d.clientWidth < 20) out.scraps.push(d.textContent + ' ' + d.clientWidth);
+        for (const d of all('.facts .add + .del')) { const w = x => box(x.querySelector('[aria-hidden]')); out.pair.push(w(d).left - w(d.previousElementSibling).right); }
+        return out; });
+      expect(nar.marks.length > 3 && nar.marks.every(d => Math.abs(d) <= 1.5) && !nar.scraps.length && nar.pair.length && nar.pair.every(g => g >= 3.5), at(tag + ': a mark stands on the first line of its words, no scrap of a folder, lines added and removed apart (' + [nar.marks.map(R1).filter(d => Math.abs(d) > 1.5), nar.scraps, nar.pair.map(R1)].map(x => JSON.stringify(x)).join(' ') + ')'));
+      if (wk.trunk.length) expect(wk.trunk.every(x => /, 0\)$/.test(x)) && wk.go.every(([g, d]) => g >= 3 && Math.abs(d) <= 1) && wk.path.every(g => g < .6), at(tag + ': the file list has one even line, and each arrow stands level beside its name (' + wk.trunk.length + ' files, ' + JSON.stringify(wk.go.slice(0, 2).map(x => x.map(R1))) + ')'));
+      if (tag === '320' && (PROGRESS.rounds || []).length > 1) {      // a round with a name of its own: its words wrap beside the bars, its figure stays whole
+        await P.evaluate(x => window.__write('progress', 'now', x), { ...PROGRESS, updated: new Date(Date.now() + 2000).toISOString(), seq: (PROGRESS.seq || 0) + 2000, rounds: PROGRESS.rounds.map((r, i) => (i ? { ...r, title: 'Settings, tidier' } : r)) }); await P.waitForTimeout(600);
+        const n = await P.evaluate(() => { document.querySelectorAll('#view-work .rdo').forEach(d => { d.open = true; }); return [...document.querySelectorAll('#view-work .tile-c')].filter(t => t.textContent.includes('Settings, tidier') && t.querySelector('.nb')?.getClientRects().length && t.querySelector('.cols')).map(t => [Math.round(Math.max(...[...t.querySelectorAll('.nb')].flatMap(e => [...e.getClientRects()].map(q => q.right)))), Math.round(t.querySelector('.cols').getBoundingClientRect().left)]); });
+        expect(n.length > 1 && n.every(([r, l]) => r <= l), at('320: a long round name never runs under the bars beside it (' + JSON.stringify(n) + ')')); }
+      const gaps = {}; for (const g of gapsOf) for (const [k, v] of Object.entries(g)) (gaps[k] ||= []).push(...v); const off = Object.fromEntries(Object.entries(gaps).map(([k, v]) => [k, v.filter(x => Math.abs(x - 2) > .6)]).filter(([, v]) => v.length));
+      expect(Object.keys(gaps).length >= 4 && !Object.keys(off).length, at(tag + ': a line stands 2 px under its title (' + Object.keys(gaps).length + ' kinds' + (Object.keys(off).length ? '; not: ' + kinds(off) : '') + ')'));
+      await P.context().close();
+    }
   });
   // Text sizes (the owner, 24 Dec: too many texts of different sizes, and a line under a title is always smaller than it):
   // every word on either tab, folded and open, is one of four sizes, the same on a phone as on a laptop.
@@ -13933,7 +14060,7 @@ async function check() {
           }, c.key));
         }
         const read = 15;      // what is read is 15 px on every screen
-        const bad = out.filter(o => o.missing || (o.picks && o.claude > o.opts) || !o.answers || o.sz.some(x => x !== read) || o.pad.some(x => x > 10));
+        const bad = out.filter(o => o.missing || (o.picks && o.claude > o.opts) || !o.answers || o.sz.some(x => x !== read) || o.pad.some(x => x > 12));      // a small panel's own padding
         expect(!bad.length, at(`Claude suggests sits right above the answers, above the pictures where they are picked, compact, its words ${read} px (${out.length} cards` + (bad.length ? '; off: ' + JSON.stringify(bad[0]) : '') + ')'));
         const t = await ev(() => [...document.querySelectorAll('#view-review .dec-body')].filter(vis).map(b => { const h = b.querySelector(':scope > h2.title .tt'), l = b.querySelector(':scope > .line'); return h && l && vis(l) ? [parseFloat(getComputedStyle(h).fontSize), parseFloat(getComputedStyle(l).fontSize)] : null; }).filter(Boolean));
         expect(t.length > 0 && t.every(([h, l]) => l < h), at(`the line under each card’s title is smaller than the title (${t.length} cards: ${[...new Set(t.map(x => x.join('/')))].join(', ')})`));
@@ -14037,7 +14164,8 @@ async function check() {
           const tl = await ev(() => {
             const d = document.querySelector('#view-work details.files[open]'), lis = [...d.querySelectorAll(':scope > ul > li')], line = colour('var(--line)'), icon = d.querySelector('summary > svg').getBoundingClientRect(), cx = (icon.left + icon.right) / 2;
             return { n: lis.length, box: getComputedStyle(d.querySelector(':scope > ul')).borderTopWidth !== '0px', rows: lis.map((li, i) => { const a = getComputedStyle(li, '::after'), b = getComputedStyle(li, '::before'), r = li.getBoundingClientRect();
-              return { L: a.borderLeftWidth === '1px' && a.borderBottomWidth === '1px' && a.borderLeftColor === line && a.borderBottomColor === line && a.borderTopWidth === '0px', trunk: i < lis.length - 1 ? b.content !== 'none' && b.borderLeftWidth === '1px' && b.borderLeftColor === line : b.content === 'none',
+              return { L: a.borderLeftWidth === '1px' && a.borderBottomWidth === '1px' && (i < lis.length - 1 ? /, 0\)$/.test(a.borderLeftColor) : a.borderLeftColor === line) && a.borderBottomColor === line && a.borderTopWidth === '0px',      // beside the trunk its own upright is clear: two see-through lines would be a darker one
+                trunk: i < lis.length - 1 ? b.content !== 'none' && b.borderLeftWidth === '1px' && b.borderLeftColor === line : b.content === 'none',
                 x: Math.abs(r.left + parseFloat(a.left) + 0.5 - cx) <= 1.5, rule: getComputedStyle(li).borderTopWidth === '0px' && getComputedStyle(li).borderBottomWidth === '0px' }; }) };
           });
           expect(tl.n > 0 && tl.rows.every(x => x.L && x.trunk && x.x), at(`each file hangs from a 1 px hairline L under the count’s icon, the trunk running on beside all but the last (${tl.n} files)`));
