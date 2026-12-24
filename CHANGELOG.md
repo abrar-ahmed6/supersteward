@@ -4,6 +4,10 @@
 
 - **The page opens faster, most of all on a phone**: the page file is about a sixth smaller, large screenshots go up at about half the weight with nothing to see, and closed rounds in What it cost are drawn after the rest of Work, or at once when you open one.
 - **Answered questions stay folded as the page opens** on a device you used before, instead of folding under your eyes when your answers arrive.
+- **Everything lines up**: words after an icon start at one distance from it wherever a line begins with one, and in an open round every row's words share one edge and every arrow one line. The shares and the prices stand in columns.
+- **Even spacing**: a line stands as close to its title everywhere, the gap under pictures is the same with buttons or without, and What will be sent no longer touches the Send bar.
+- **Words that belong together stay together**: *Usual $19.15*, *Round 4* and *Needs you* never break across two lines, and titles on a phone break evenly.
+- **On the smallest phones** the Send button is a little narrower, so its words beside it have room, and a changed file shows its name whole or cut at its end, never a scrap of its folder.
 - **Words you type again after another device changed them are kept to choose from**, even when a save failed and a third device wrote in between.
 
 ## 0.15.0 (24 Dec 2026)

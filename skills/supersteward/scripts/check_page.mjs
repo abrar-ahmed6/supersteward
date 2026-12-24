@@ -12213,12 +12213,12 @@ async function check() {
     expect(then.folded && then.says && then.says !== first.says && then.stands === 'Not sent yet', at('then its row says the answer and where it stands (' + JSON.stringify(then) + ')'));
     expect(shift < .02 && Math.abs(first.next - then.next) <= 1, at('and nothing jumps as the answers arrive (' + [shift, first.next, then.next].join(', ') + ')'));
     const [F, [f1, f2]] = await again(K, 'plan=fail,fail,fail,fail'); await F.close();
-    expect(f1?.folded && !f2.folded, at('one whose answer can’t be read opens instead (' + JSON.stringify([f1?.folded, f2.folded]) + ')'));
+    expect(f1?.folded && !f2.folded && f2.says !== first.says, at('one whose answer can’t be read opens instead, and no longer says it is loading (' + JSON.stringify([f1?.folded, f2.folded, f2.says]) + ')'));
     const G = await K.context().newPage(); await G.goto(base + '/?plan=hang#review'); await G.waitForTimeout(500); await G.click(sel(c) + ' .fold button'); await G.waitForTimeout(400);
-    expect(await G.evaluate(k => !document.getElementById('item-' + k).hasAttribute('data-folded'), c.key), at('it opens on a tap while it is still loading')); await G.close();
+    expect(await G.evaluate(k => { const e = document.getElementById('item-' + k); return !e.hasAttribute('data-folded') && !e.querySelector('.fold-a').textContent.startsWith('Loading'); }, c.key), at('it opens on a tap while it is still loading')); await G.close();
     const was = doc('answers', c.key), none = { ...was, picks: [], rev: was.rev + 1, writes: { ...was.writes, other: 1 }, by: 'other' }; put('answers', c.key, { ...none, hash: answerHashN(none) });
     const [B, [b1, b2]] = await again(K); await B.close();
-    expect(b1?.folded && !b2.folded && b2.state === 'open', at('one taken back elsewhere opens whole (' + JSON.stringify([b1?.folded, b2.folded, b2.state]) + ')'));
+    expect(b1?.folded && !b2.folded && b2.state === 'open' && b2.says !== first.says, at('one taken back elsewhere opens whole (' + JSON.stringify([b1?.folded, b2.folded, b2.state, b2.says]) + ')'));
     const N = await open(); expect(await N.evaluate(k => !document.getElementById('item-' + k).hasAttribute('data-folded'), c.key), at('a device that never folded it draws it open'));
   });
   // Work draws the open round first and the closed ones' insides a moment later, in time for whoever opens one at once; a
@@ -12286,6 +12286,68 @@ async function check() {
     db().colls.get('answers')?.clear(); db().ver++; const Q = await open(); await openCard(Q, mid); await pickIn(Q, mid, firstOf(mid)); await Q.waitForTimeout(1300); await Q.locator(SEND).click({ timeout: 3000 }); await Q.waitForTimeout(1900);
     await Q.evaluate(k => document.getElementById('item-' + k).scrollIntoView({ block: 'start' }), mid.key); await Q.waitForTimeout(400); const to = await next(Q);
     expect(to === below.key, at('from a card already answered it goes to the next one below (' + JSON.stringify([mid.key, to, below.key]) + ')'));
+  });
+  // What lines up (the owner, 24 Dec: check alignment and spacing): words after an icon start on one edge, chevrons end on
+  // one, a line stands 2 px under its title, and the same parts have the same gaps, on the narrowest phone, a phone and a laptop.
+  await dbFlow('y20-align', FRESH_SEED, async ({ open, at }) => {
+    const films = cards.find(c => (c.options || []).some(o => o.type === 'video')), R1 = n => Math.round(n * 10) / 10;
+    for (const [tag, vp] of [['320', { width: 320, height: 720 }], ['390', null], ['1280', { width: 1280, height: 900 }]]) {
+      const P = await open('', vp), wide = tag === '1280', kinds = o => Object.entries(o).filter(([, v]) => v.length).map(([k, v]) => k + ' ' + [...new Set(v.map(R1))].join('/')).join(', '), one = (o, by = .6) => { const all = Object.values(o).flat(); return all.length > 1 && Math.max(...all) - Math.min(...all) <= by; };
+      const spread = async () => { for (let i = 0; i < 4; i++) { await P.evaluate(() => { document.querySelectorAll('.view:not([hidden]) details:not([open])').forEach(d => { d.open = true; }); document.querySelectorAll('.view:not([hidden]) :is(.w-fold[aria-expanded=false],.dec[data-folded] [data-act=unfold])').forEach(b => { if (b.getClientRects().length) b.click(); }); }); await P.waitForTimeout(350); } };
+      const lib = () => { const seen = e => !!e && e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && e.getClientRects().length > 0, box = e => e.getBoundingClientRect(); window.__al = { seen, box, all: (q, r = document) => [...r.querySelectorAll(q)].filter(seen),
+        words: e => { const w = document.createTreeWalker(e, 4); for (let n; (n = w.nextNode());) if (n.data.trim() && !n.parentElement.closest('.vh')) { const r = document.createRange(); r.setStart(n, n.data.search(/\S/)); r.setEnd(n, n.data.trimEnd().length); const q = [...r.getClientRects()].filter(x => x.width > .5); if (q.length) return { l: q[0].left, r: q[0].right, t: q[0].top, b: q[0].bottom, end: q[q.length - 1].bottom }; } return null; } }; };
+      await P.evaluate(lib);
+      // Review: before anything opens, the folded titles; then lists, pictures and rows, all open.
+      await P.evaluate(() => { location.hash = '#review'; }); await P.waitForTimeout(400);
+      const under = () => P.evaluate(() => { const { all, box, seen } = window.__al, out = {}; for (const [a, b] of [['.fold-t', '.fold-a'], ['.stat-l > b', '.stat-l > small'], ['.heard .h-t', '.h-d'], ['.up > .w-title', '.up-after'], ['.w-top .w-title', '.w-meta'], ['h2.title', '.dec-pos'], ...(innerWidth > 560 ? [['.rd-n', '.rd-t small']] : [])]) for (const h of all(a)) { const m = h.closest('li, .dec, .fold, .rdo, summary, .w') || h.parentElement, sub = [...m.querySelectorAll(b)].find(seen); if (sub && !(a === '.w-top .w-title' && m.querySelector('.w-age .tm[data-on]'))) (out[a] ||= []).push(box(sub).top - box(h).bottom); } return out; });
+      const gapsOf = [await under()]; if (await P.locator('[data-act="unfold"]').count()) await spread(); gapsOf.push(await under());
+      const rv = await P.evaluate(() => { const { all, box, words, seen } = window.__al, out = { lines: {}, lists: {}, foot: [], level: [], heard: [] };
+        for (const u of all('.view:not([hidden]) .md > ul:not(.heard)')) { const w = [...u.children].map(words).filter(Boolean); if (w.length) (out.lists[u.className || 'ul'] ||= []).push(...w.map(q => q.l - box(u).left)); }
+        for (const o of all('.dec-body > .opts')) { const last = Math.max(...all('.tile > *', o).filter(e => !e.matches('.tile-foot') || [...e.querySelectorAll('button,textarea,.note')].some(seen)).map(e => box(e).bottom)); let n = o.nextElementSibling; while (n && !seen(n)) n = n.nextElementSibling; if (n) out.foot.push(box(n).top - last); }
+        for (const r of all('.tile .row')) { const c = [...r.children].filter(seen).map(e => (box(e).top + box(e).bottom) / 2); if (c.length > 1) out.level.push(Math.max(...c) - Math.min(...c)); }
+        for (const [k, q] of [['before', '.from'], ['facts', '.claude-meta > .meta-i'], ['doubt', '.unsure-why'], ['details', '.more > summary']]) for (const e of all('#view-review :is(' + q + ')')) { const g = e.querySelector('svg'), t = words(e); if (g && t && seen(g)) (out.lines[k] ||= []).push(t.l - box(g).left); }
+        const h = document.querySelector('.heard'), t = h && h.closest('.dec').querySelector('h2.title'); if (h && seen(h)) out.heard = [box(h.querySelector('.h-t')).left - box(h.querySelector('li > svg')).right, box(t.querySelector('.tt')).left - box(t).left - 16];
+        return out; });
+      expect(one(rv.lists), at(tag + ': every list in the text starts its words on one edge (' + kinds(rv.lists) + ')'));
+      expect(Object.keys(rv.lines).length > 2 && one(rv.lines), at(tag + ': words after an icon on a card start as far from it (' + kinds(rv.lines) + ')'));
+      expect(rv.foot.length && rv.foot.every(g => Math.abs(g - 16) < 1), at(tag + ': 16 px under the pictures of every card, buttons or none (' + rv.foot.map(R1) + ')'));
+      expect(rv.level.every(d => d < .6), at(tag + ': Pick and the buttons beside it are level (' + rv.level.map(R1) + ')'));
+      if (rv.heard.length) expect(Math.abs(rv.heard[0] - rv.heard[1]) < .6, at(tag + ': What I heard keeps the titles’ gap after its marks (' + rv.heard.map(R1) + ')'));
+      if (!(await P.locator('#what').isVisible())) { const c = cards.find(x => pickable(x)); await openCard(P, c); await pickIn(P, c, firstOf(c)); await P.waitForTimeout(900); }      // its answer is there already on the next screen
+      await P.locator('#what').click({ timeout: 3000 }); await P.waitForTimeout(400);
+      const over = await P.evaluate(() => { const { box } = window.__al; return box(document.querySelector('#sendbar')).top - box(document.querySelector('.whatgoes')).bottom; }); expect(over >= 7 && over <= 9, at(tag + ': What will be sent stands 8 px over the bar (' + R1(over) + ')')); await P.locator('#what').click({ timeout: 3000 });
+      // The viewer: the buttons under a film stand in columns, and its arrows on its margin.
+      if (films) { await openCard(P, films); await P.locator(sel(films) + ' .tile .media').first().click({ timeout: 3000 }); await P.waitForTimeout(700);
+        const v = await P.evaluate(() => { const { all, box } = window.__al, vid = all('#viewer .lb-vid button').map(e => box(e).left), rate = all('#viewer [data-rate]').map(e => box(e).left), nav = all('#viewer .lb-nav').map(box); return { vid, rate, nav: nav.length ? [nav[0].left, innerWidth - nav[nav.length - 1].right] : [] }; });
+        expect(v.vid.length >= 3 && v.rate.length === 3 && v.rate.every((x, i) => Math.abs((x - v.rate[0]) - (v.vid[i] - v.vid[0])) < .6), at(tag + ': the speeds stand under play and the frame steps (' + [v.vid.slice(0, 3).map(R1), v.rate.map(R1)].join(' and ') + ')'));
+        if (wide && v.nav.length) expect(v.nav.every(x => Math.abs(x - 16) < .6), at(tag + ': its arrows keep its 16 px margin (' + v.nav.map(R1) + ')')); await P.keyboard.press('Escape'); await P.waitForTimeout(400); }
+      // Work: folded rows first, then everything open.
+      await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(700); await spread(); gapsOf.push(await under());
+      const wk = await P.evaluate(() => { const { all, box, words, seen } = window.__al, out = { edge: {}, chev: {}, meta: {}, label: {}, pies: [], share: [], trunk: [], go: [], path: [], ck: {} }, r = document.querySelector('#view-work .rdo[open]'), mid = e => (box(e).left + box(e).right) / 2;
+        const edge = (k, q, w = e => box(e).left) => all(q, r).forEach(e => { const b = e.closest('.part, .tiles'); if (b && !(k === 'figures' && e.closest('.tile-c').previousElementSibling && innerWidth > 560)) (out.edge[k] ||= []).push(w(e) - box(b).left); });
+        if (r) { edge('headings', '.part > details > summary > h3'); edge('figures', '.tc-l > span:last-child'); edge('tasks', '.did-l > .w > .w-fold .w-title, .did-l > .rt .w-title'); edge('limits', '.stat-l > b'); edge('agents', '.t-who:not(.t-sum) tbody th > b'); edge('technical', '.tech > summary > span');
+          for (const [k, q] of [['headings', '.part > details > summary > .chev'], ['tasks', '.did-l > .rt .chev, .did-l > .w > .w-fold > .chev'], ['technical', '.tech > summary > .chev']]) all(q, r).forEach(e => (out.chev[k] ||= []).push(mid(e))); }
+        for (const l of all('.did-l')) { const x = all('.pie', l).filter(e => !e.closest('[data-said]')).map(e => box(e).left); if (x.length > 1) out.pies.push(Math.max(...x) - Math.min(...x)); all('.w-cost', l).forEach(c => { const q = c.querySelector('.tshare'), v = c.querySelector('.v'); if (q && v) out.share.push(words(v).l - words(q).r); }); }
+        for (const w of all('#view-work .w:is([data-open],:not([data-folded]))')) { const i = w.querySelector('.w-title'), b0 = box(i).left; for (const [k, q] of [['who', '.w-meta > *'], ['share', '.w-meta .tshare[data-said]'], ['parts', '.w-row'], ['now', '.w-now'], ['helpers', '.w-roll'], ['folds', 'details > summary']]) for (const e of w.querySelectorAll(q)) { const g = e.querySelector('svg'); if (!seen(e) || !g || e.closest('.w') !== w) continue; const t = words(e); if (t && t.l > box(g).left) (out.meta[k] ||= []).push(t.l - box(g).left); } }
+        for (const li of all('.facts > li')) { const k = words(li.querySelector('.k')), v = words(li.querySelector('.v')); if (k && v && v.t > k.b - 2 && !li.querySelector('.v > :first-child:is(.ck-head,.chip)')) (out.label[li.querySelector('.k').textContent.trim()] ||= []).push(v.t - k.b); }
+        for (const li of all('.kids > li:not(:last-child)')) out.trunk.push(getComputedStyle(li, '::after').borderLeftColor); for (const a of all('.files li .p > a')) { const g = a.querySelector('svg:last-child'), b = a.querySelector('.b'), d = a.querySelector('.d'); if (d && b) out.path.push(box(b).left - box(d).right); if (g && b) out.go.push([box(g).left - box(b).right, (box(g).top + box(g).bottom - box(b).top - box(b).bottom) / 2]); }
+        return out; });
+      expect(Object.keys(wk.edge).length >= 4 && one(wk.edge), at(tag + ': words in an open round start on one edge (' + kinds(wk.edge) + ')'));
+      expect(Object.keys(wk.chev).length >= 2 && one(wk.chev), at(tag + ': its chevrons stand in one line (' + kinds(wk.chev) + ')'));
+      expect(wk.pies.length && wk.pies.every(d => d < .6) && wk.share.every(g => g >= 6), at(tag + ': shares stand in a column, clear of the price (' + wk.pies.map(R1) + '; at least ' + R1(Math.min(...wk.share)) + ' px)'));
+      expect(Object.keys(wk.meta).length > 1 && one(wk.meta), at(tag + ': words after an icon in an open task start on one edge (' + kinds(wk.meta) + ')'));
+      if (!wide) expect(Object.keys(wk.label).length > 3 && one(wk.label, 3), at(tag + ': each label in Details is as near its value (' + kinds(wk.label) + ')'));
+      const nar = await P.evaluate(() => { const { all, box } = window.__al, out = { marks: [], scraps: [], pair: [] };
+        for (const e of all('.w-meta > *')) { const g = e.firstElementChild, t = e.querySelector(':scope > span:not(.pie)'); if (!g?.matches('svg.i') || !t) continue; const r = document.createRange(); r.selectNodeContents(t); const f = [...r.getClientRects()].find(x => x.width > 1); if (f) out.marks.push((box(g).top + box(g).bottom - f.top - f.bottom) / 2); }
+        for (const d of all('.files li .d')) if (box(d).width > 1 && d.scrollWidth > d.clientWidth + 1 && d.clientWidth < 20) out.scraps.push(d.textContent + ' ' + d.clientWidth);
+        for (const d of all('.facts .add + .del')) { const w = x => box(x.querySelector('[aria-hidden]')); out.pair.push(w(d).left - w(d.previousElementSibling).right); }
+        return out; });
+      expect(nar.marks.length > 3 && nar.marks.every(d => Math.abs(d) <= 1.5) && !nar.scraps.length && nar.pair.length && nar.pair.every(g => g >= 3.5), at(tag + ': a mark stands on the first line of its words, no scrap of a folder, lines added and removed apart (' + [nar.marks.map(R1).filter(d => Math.abs(d) > 1.5), nar.scraps, nar.pair.map(R1)].map(x => JSON.stringify(x)).join(' ') + ')'));
+      if (wk.trunk.length) expect(wk.trunk.every(x => /, 0\)$/.test(x)) && wk.go.every(([g, d]) => g >= 3 && Math.abs(d) <= 1) && wk.path.every(g => g < .6), at(tag + ': the file list has one even line, and each arrow stands level beside its name (' + wk.trunk.length + ' files, ' + JSON.stringify(wk.go.slice(0, 2).map(x => x.map(R1))) + ')'));
+      const gaps = {}; for (const g of gapsOf) for (const [k, v] of Object.entries(g)) (gaps[k] ||= []).push(...v); const off = Object.fromEntries(Object.entries(gaps).map(([k, v]) => [k, v.filter(x => Math.abs(x - 2) > .6)]).filter(([, v]) => v.length));
+      expect(Object.keys(gaps).length >= 4 && !Object.keys(off).length, at(tag + ': a line stands 2 px under its title (' + Object.keys(gaps).length + ' kinds' + (Object.keys(off).length ? '; not: ' + kinds(off) : '') + ')'));
+      await P.context().close();
+    }
   });
   // Text sizes (the owner, 24 Dec: too many texts of different sizes, and a line under a title is always smaller than it):
   // every word on either tab, folded and open, is one of four sizes, the same on a phone as on a laptop.

@@ -512,6 +512,8 @@
   document.addEventListener('visibilitychange', () => formats.clear());
   const day = ms => inFormat(new Date(ms), { day: 'numeric', month: 'short' });
   const num = x => (typeof x === 'number' && isFinite(x) ? x : null);
+  // A short label with its figure ("Round 18: $33.52") never breaks between the two; a long one may.
+  const tied = s => (s.length > 24 ? s : s.replace(/ /g, '\u00a0'));
   // A figure read off the host (tokens, minutes): a number of 0 or more. Below 0 it can't be
   // true, so it is no figure, never shown as 0.
   const fig = x => (num(x) !== null && x >= 0 ? x : null);
@@ -1000,7 +1002,7 @@
   // saved and why (setState).
   // What this card's note asks whatever is in it, or nothing: Decide later asks what would help, the rest is noteAsks.
   const questionOf = (c, s) => { const q = s.verdict === 'later' ? 'What would help you decide? (optional)' : noteAsks(c, { ...s, note: '' }); return q === 'Add a note' ? '' : q; };
-  const noteLabel = (c, o, ask) => (o ? 'Your note on ' + esc(optName(c, o)) + '<span class="vh">, in “' + esc(c.title) + '”</span>'
+  const noteLabel = (c, o, ask) => (o ? 'Your note<span class="note-on"> on ' + esc(optName(c, o)) + '</span><span class="vh">, in “' + esc(c.title) + '”</span>'
     : ask ? esc(ask) + '<span class="vh">, your note on “' + esc(c.title) + '”</span>' : 'Your note<span class="vh"> on “' + esc(c.title) + '”</span>');
   const noteBlock = (c, o, value) => {
     const key = c.key, wait = !ready && cardKeys.has(key), ro = wait || viewOnly, id = 'nt-' + key + (o ? '.' + o.id : ''), ask = o ? '' : questionOf(c, get(key)), hint = ask ? '' : 'Add a note';
@@ -2989,7 +2991,7 @@
   const dropHeld = () => {
     if (!heldFolds.size) return;
     const keys = [...heldFolds]; heldFolds.clear();
-    keepPlace(() => { for (const key of keys) if (foldable(itemsById.get(key))) syncFold(key); else setFold(document.getElementById('item-' + key), false); });
+    keepPlace(() => { for (const key of keys) { if (!foldable(itemsById.get(key))) setFold(document.getElementById('item-' + key), false); syncFold(key); } });
   };
   const syncFold = key => {
     const c = itemsById.get(key), el = document.getElementById('item-' + key); if (!c || !el) return;
@@ -3044,7 +3046,7 @@
   const setFold = (el, on) => {
     const c = itemsById.get(el.dataset.item); if (!c) return;
     clearTimeout(foldSoon[c.key]);      // folded or opened meanwhile, by the reviewer or by moving on: a waiting fold is over
-    if (!on) heldFolds.delete(c.key);
+    if (!on && heldFolds.delete(c.key)) syncFold(c.key);
     const fold = $('.fold', el), body = $('.dec-body', el), run = glides.get(el), was = el.hasAttribute('data-folded');
     if (run && was === on) { if (on) syncFold(c.key); return; }      // already gliding there
     const r = was !== on && (glyphsMove || run) && !reduce.matches && typeof el.animate === 'function' ? el.getBoundingClientRect() : null;
@@ -4762,7 +4764,7 @@
     mediaClear(frame); frame.removeAttribute('data-ready'); frame.dataset.kind = o.type === 'video' ? 'film' : 'picture'; frame.dataset.what = both ? '' : o.label || '';
     if (both) watchBa(frame);
     lbTitle.textContent = both ? bothNames(both) : (o.label || c.title);
-    atLine = c.title + (list.length > 1 && !both ? ' · ' + (i + 1) + ' of ' + list.length : ''); sayLine();
+    atLine = c.title + (list.length > 1 && !both ? ' · ' + tied((i + 1) + ' of ' + list.length) : ''); sayLine();
     $('.lb-nav.prev', lb).hidden = $('.lb-nav.next', lb).hidden = list.length < 2 || !!both;
     lbVid.hidden = o.type !== 'video'; $('.lb-rates', lb).hidden = o.type !== 'video';
     cancelAnimationFrame(raf); if (o.type === 'video') raf = requestAnimationFrame(tick);
@@ -5379,7 +5381,7 @@
   const fitPlans = root => {
     const lists = new Map();
     for (const el of $$('.pl', root)) { const k = el.closest('.did, .pane'), e = +el.dataset.e, m = +el.dataset.m; lists.set(k, [...(lists.get(k) || []), [el, e, m]]); }
-    lists.forEach(xs => { const top = Math.max(...xs.map(([, e, m]) => Math.max(e, m))), pc = v => (v / top * 100).toFixed(2) + '%'; xs.forEach(([el, e, m]) => { el.style.setProperty('--e', pc(e)); el.style.setProperty('--m', pc(m)); el.toggleAttribute('data-over', m > e); }); });
+    lists.forEach(xs => { const top = Math.max(...xs.map(([, e, m]) => Math.max(e, m))), pc = v => (v / top * 100).toFixed(2) + '%'; xs.forEach(([el, e, m]) => { const w = el.closest('.w-fold-x') ? Math.max(e, m) / top : 1; el.style.setProperty('--w', w.toFixed(3)); el.style.setProperty('--e', pc(e / w)); el.style.setProperty('--m', pc(m / w)); el.toggleAttribute('data-over', m > e); }); });
   };
   // What a task took of a round, in words; one told from when it was worked on says about. With a price for the round and
   // none for the task, it is in the shared part, never 0.
@@ -5403,7 +5405,7 @@
     const got = ref.cost.get(x.id) || [], usd = got.map(g => fig(g.t.usd)).filter(v => v !== null), toks = got.map(g => fig(g.t.tokens)).filter(v => v !== null); if (!usd.length && !toks.length) return '';
     const over = x.status === 'done' || x.status === 'dropped', about = got.some(g => g.t.about) ? 'About ' : '';
     const one = R ? got.find(g => g.R === R) : got.length === 1 ? got[0] : null;
-    return '<p class="w-meta w-spent"><span>' + ic('tag') + '<span>Cost <b' + figOf('spent:' + x.id, usd.length ? sumOf(usd) : sumOf(toks)) + '>' + esc(about.toLowerCase() + (usd.length ? priceOf(sumOf(usd), sumOf(toks)) : fmtTok(sumOf(toks)) + ' tokens')) + '</b>' + (over ? '' : ' so far') + (got.length > 1 ? ' over ' + got.length + ' rounds' : ' in ' + esc(rName(got[0].R))) + '</span></span>' + (one ? shareOf(one.t, one.R, true) : '') + '</p>';
+    return '<p class="w-meta w-spent"><span>' + ic('tag') + '<span>Cost <b' + figOf('spent:' + x.id, usd.length ? sumOf(usd) : sumOf(toks)) + '>' + esc(about.toLowerCase() + (usd.length ? priceOf(sumOf(usd), sumOf(toks)) : fmtTok(sumOf(toks)) + ' tokens')) + '</b>' + (over ? '' : ' so far') + (got.length > 1 ? ' over ' + got.length + '\u00a0rounds' : ' in ' + esc(tied(rName(got[0].R)))) + '</span></span>' + (one ? shareOf(one.t, one.R, true) : '') + '</p>';
   };
   // Why a check failed, in the one line the record gives, only beside a run with a failure. No line, nothing more.
   const failedWhy = ck => (ck && typeof ck === 'object' && num(ck.run) && (num(ck.passed) || 0) < ck.run && typeof ck.why === 'string' ? ck.why.trim() : '');
@@ -6089,13 +6091,13 @@
     const R = rounds[0], B = rounds[1], a = m.f(R); if (!m.better || !wholeOf(m, R)) return null;
     // The round's three figures follow one rule: until the round is over (answered, or a newer one begun) they still
     // grow, so each gives the last round's figure beside its own and says neither more nor less.
-    if (TILES.includes(m.key) && !isOver(R)) return B && !R.break && wholeOf(m, B) && m.f(B) > 0 ? { html: '<span class="mv-b">' + esc(rName(B) + ': ' + m.fmt(m.f(B))) + '</span>', same: true, useB: true } : null;
+    if (TILES.includes(m.key) && !isOver(R)) return B && !R.break && wholeOf(m, B) && m.f(B) > 0 ? { html: '<span class="mv-b">' + esc(tied(rName(B) + ': ' + m.fmt(m.f(B)))) + '</span>', same: true, useB: true } : null;
     const useB = B && !R.break && wholeOf(m, B) && (m.pts || m.f(B) > 0) && alike(m, R, B), b = useB ? m.f(B) : m.pts ? 0 : usualOf(rounds.slice(0, era), m);
     if (!(b > 0) && !useB) return null;
     const run = !TILES.includes(m.key) && !m.done(R), d = a - b, q = b > 0 ? a / b : 1, same = m.pts ? Math.abs(d) < 2 : q >= .9 && q <= 1.1, up = d > 0;
     if (run && (m.pts || same || !up)) return null;         // a share can still go either way
     const by = m.pts ? plural(Math.round(Math.abs(d)), 'point') : byOf(q);
-    const base = (useB ? rName(B) + ': ' : 'Usual: ') + m.fmt(b);
+    const base = tied((useB ? rName(B) + ': ' : 'Usual: ') + m.fmt(b));
     // A round's totals say how they changed in grey; only what a task cost says whether that is good (eachOf).
     return { html: '<span class="mv" data-d="' + (same ? 'same' : up ? 'more' : 'less') + '" data-tone="neutral">' + (same ? 'About the same' : ICON.up + '<span class="vh">' + (up ? 'Up' : 'Down') + ' </span>' + by + '<span class="vh">.</span>') + '</span> <span class="mv-b">' + esc(base) + '</span>', same, useB };
   };
@@ -6130,7 +6132,7 @@
     const turn = b && (a.usd > b.usd) !== (a.each > b.each), q = b ? a.each / b.each : 1, up = q > 1;
     const clear = !!b && isOver(R) && Math.abs(q - 1) >= 0.1 - 1e-9;
     if (a.n < 2 && !turn && !clear) return '';
-    const words = esc(money(a.each) + ' a task' + (isOver(R) ? '' : ' so far') + (turn || clear ? '; ' + rName(B) + ': ' + money(b.each) : ''));
+    const words = esc(money(a.each) + ' a task' + (isOver(R) ? '' : ' so far') + (turn || clear ? '; ' + tied(rName(B) + ': ' + money(b.each)) : ''));
     return clear ? '<span class="each" data-d="' + (up ? 'more' : 'less') + '" data-tone="' + (up ? 'bad' : 'good') + '">' + ICON.up + '<span>' + words + '<span class="vh">, ' + (up ? 'up ' : 'down ') + byOf(q) + ', ' + (up ? 'worse' : 'better') + ' for you</span></span></span>' : words;
   };
   const roundBody = (rounds, M, now, ref, b, pace) => {
@@ -6142,7 +6144,7 @@
       // A likely start (sync took it from the last answers) is shown, never weighed against the usual or a budget.
       const guessed = v !== null && !!m.guess && m.guess(R), usual = (m.unmarked && m.key !== 'list') || guessed ? 0 : usualOf(rounds.slice(0, era), m);
       const lv = m.unmarked || guessed || v === null || !(m.budget > 0) ? null : level(v, 0, m.budget), cmp = v === null ? null : cmpOf(rounds, m, era), line = tile && usual > 0;
-      const parts = [cmp ? '<span class="cmp">' + cmp.html + '</span>' : '', m.budget && v !== null ? [lvHtml(lv), esc('Budget ' + m.fmt(m.budget))].filter(Boolean).join(' · ') : '', usual && v !== null && (!cmp || cmp.useB) ? (line && !m.budget && vals.filter(q => q !== null).length > 2 ? '<i class="uk" aria-hidden="true"></i>' : '') + esc('Usual ' + m.fmt(usual)) : '',
+      const parts = [cmp ? '<span class="cmp">' + cmp.html + '</span>' : '', m.budget && v !== null ? [lvHtml(lv), esc('Budget ' + m.fmt(m.budget))].filter(Boolean).join(' · ') : '', usual && v !== null && (!cmp || cmp.useB) ? (line && !m.budget && vals.filter(q => q !== null).length > 2 ? '<i class="uk" aria-hidden="true"></i>' : '') + esc(tied('Usual ' + m.fmt(usual))) : '',
         v !== null ? esc(m.note(R)) : '', m.key === 'list' ? eachOf(R, R.break ? null : rounds[1], ref) : '', m.about && v !== null ? esc(m.about) : '', ...(m.key === 'cache' ? cacheWords(R, now) : []), why ? esc(why[0].toUpperCase() + why.slice(1) + '.') : ''].filter(Boolean);
       const week = m.key === 'weekly' ? weekBar(R, pace) : '';
       // Beside the week's own percentage, a round with no reading says whose "not yet" it is.
@@ -6251,7 +6253,7 @@
   const workLink = c => {
     const x = c.work ? findWork(c.work) : null; if (!x) return '';
     return '<a class="btn small to" href="#work" data-act="to-work" data-id="' + esc(x.id) + '">' + gl(STATUS[listAs(x)] ? listAs(x) : 'open') + '<span>' + (x.status === 'waiting' && !youAnswered(x) || x.status === 'stuck' ? 'Unblocks ' : 'Part of ')
-      + '<b>' + esc(x.title) + '</b>' + (STATUS[x.status] ? ' · ' + esc(statusWord(x)) : '') + '</span></a>';
+      + '<b>' + esc(x.title) + '</b>' + (STATUS[x.status] ? ' · ' + esc(tied(statusWord(x))) : '') + '</span></a>';
   };
   // The task looked at without leaving the card: its state, what it does now or how long it has waited, where it stands,
   // its checks, what is next, and a way to its row. From the live record, so it moves as Work does.
