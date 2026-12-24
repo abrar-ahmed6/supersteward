@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.1 (25 Dec 2026)
+
+- **A trim.** Styles and code that nothing used are gone, with a check that keeps it so, and the plugins' icons are a third of their size, so installing brings 0.6 MB less (pane 0.7.2). The page looks and works as in 0.17.0.
+
 ## 0.17.0 (25 Dec 2026)
 
 - **Finishing feels finished.** A question left for later no longer counts as left, and *Next question* doesn't go back to it: the bar says *3 sent, 1 left for later*, and the count at the top takes you to each in turn. Every card that went folds, its note open or not, unless you have gone into it since, and what you are reading stays where it is. An answer that went has a sign of its own, a ring with a tick, and the *Sent* button shows no shortcut.

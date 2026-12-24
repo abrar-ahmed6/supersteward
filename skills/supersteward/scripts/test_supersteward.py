@@ -8,6 +8,7 @@ Needs Python 3.9+ (and ffmpeg only for the two checks that run a build). The rec
 writes them (references/answers.md): drafts, sends, attempts, confirmations and drops, with the answer hash and the card
 snapshot computed here by a second copy of each rule.
 """
+import collections
 import contextlib
 import copy
 import datetime as dt
@@ -3832,15 +3833,15 @@ class Work(Folder):
         self.assertTrue(any('how' in e for e in p.errors) and any('https' in e for e in p.errors), p.errors)
         self.assertTrue(any('w2' in e for e in p.errors), 'a plain "Verified" on work is refused too: ' + repr(p.errors))
 
-    def test_s5_checks_stale_compares_a_commit_like_rev_with_the_branch_head(self):
+    def test_s5_checks_commit_compares_a_commit_like_rev_with_the_branch_head(self):
         head = '4c1e9b2' + 'a' * 33
-        self.assertFalse(H.checks_stale({'rev': '4c1e9b2'}, {'head': head}), 'a short sha matching the branch head')
-        self.assertFalse(H.checks_stale({'rev': head.upper()}, {'head': head}), 'a full sha, in any case')
-        self.assertTrue(H.checks_stale({'rev': '9f3e2a1'}, {'head': head}), 'another commit')
-        self.assertTrue(H.checks_stale({'rev': head}, {'head': '0' * 40}), 'the branch moved on')
+        self.assertEqual(H.checks_commit({'rev': '4c1e9b2'}, {'head': head}), 'head', 'a short sha matching the branch head')
+        self.assertEqual(H.checks_commit({'rev': head.upper()}, {'head': head}), 'head', 'a full sha, in any case')
+        self.assertEqual(H.checks_commit({'rev': '9f3e2a1'}, {'head': head}), 'older', 'another commit')
+        self.assertEqual(H.checks_commit({'rev': head}, {'head': '0' * 40}), 'older', 'the branch moved on')
         for rev, git in (({'rev': '4c1e9b2'}, {}), ({'rev': 'main'}, {'head': head}), ({'rev': '4c1e9b2-dirty'}, {'head': head}),
                          ({'rev': '4c1e9b2'}, {'head': 'not-a-sha'}), ({}, {'head': head}), (None, {'head': head})):
-            self.assertFalse(H.checks_stale(rev, git), f'not comparable, so unknown, never stale: {rev!r} {git!r}')
+            self.assertIsNone(H.checks_commit(rev, git), f'not comparable, so unknown, never stale: {rev!r} {git!r}')
 
     def git(self, *args):
         return H.run(['git', '-C', self.dir, *args])
@@ -7429,6 +7430,36 @@ class TypeScale(unittest.TestCase):
             found += re.findall(r"([^{}]+)\{[^{}]*font-size:(\d+px)", css[i:j])
         found = [(sel.strip(), size) for sel, size in found if sel.strip() != "#barmsg > .m1" and sel.strip() != "#barmsg"]     # on a very short screen the bar is one line
         self.assertEqual(found, [], "a size of its own on a phone")
+
+
+class Unused(unittest.TestCase):
+    """What nothing uses is taken out, so what is left can be trusted to matter."""
+
+    @staticmethod
+    def read(*parts):
+        with open(os.path.join(os.path.dirname(os.path.dirname(PATH)), *parts), encoding='utf-8') as f:
+            return f.read()
+
+    @staticmethod
+    def once(names, text):
+        n = collections.Counter(re.findall(r'[\w$]+', text))
+        return sorted(x for x in names if n[x] < 2)
+
+    def test_every_class_in_the_styles_is_put_on_something(self):
+        css = re.sub(r'/\*.*?\*/', '', self.read('template', 'page.css'), flags=re.S)
+        used = self.read('template', 'page.js') + self.read('template', 'page.html') + self.read('scripts', 'supersteward.py')
+        selectors = re.sub(r'\{[^{}]*\}', '{}', css)
+        named = set(re.findall(r'\.(-?[a-zA-Z_][\w-]*)', selectors)) - {'ba-b'}       # built from its letter in page.js
+        self.assertGreater(len(named), 300)
+        self.assertEqual(sorted(named - set(re.findall(r'[\w-]+', used))), [])
+
+    def test_every_name_in_the_scripts_is_used(self):
+        py, js = self.read('scripts', 'supersteward.py'), self.read('template', 'page.js')
+        names = re.findall(r'^(?:def (\w+)|([A-Z][A-Z0-9_]+) *=)', py, flags=re.M)
+        self.assertEqual(self.once([a or b for a, b in names], py), [])
+        names = set(re.findall(r'(?:const|let|function)\s+([A-Za-z_$][\w$]*)', js))
+        self.assertGreater(len(names), 500)
+        self.assertEqual(self.once(names, js), [])
 
 
 if __name__ == '__main__':

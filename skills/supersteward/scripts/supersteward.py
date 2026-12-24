@@ -1384,10 +1384,6 @@ def fmt_tokens(n):
     return str(int(n))
 
 
-def fmt_when(t):
-    return f'{t.day} {t.strftime("%b")}, {t.strftime("%H:%M")}'
-
-
 def figure(v):
     """A figure read off the host (tokens, minutes, a share of the weekly limit): a finite number of 0 or more, else None.
     Not a number, infinity or below 0 can't be true: it is not recorded, never 0."""
@@ -2209,11 +2205,6 @@ def checks_commit(checks, g):
     if not (commit.match(rev) and commit.match(head)):
         return None
     return 'head' if head[:len(rev)] == rev or rev[:len(head)] == head else 'older'
-
-
-def checks_stale(checks, g):
-    """Whether a recorded check run's commit-like rev is behind the branch head: a visible fact on the page."""
-    return checks_commit(checks, g) == 'older'
 
 
 def shown_there(d, work):
@@ -3119,7 +3110,6 @@ V3_FIELDS = {'send': {'kind', 'v', 'round', 'id', 'to', 'n', 'by', 'at', 'total'
              'was': {'sub', 'kind', 'state', 'card'}}
 V2_STATUS = ('pending', 'posted', 'dropped')          # send records of an earlier 0.6 build (v2): still read
 R1_STATUS = ('sending', 'sent', 'cut', 'failed')      # send records of the first 0.6 build: read as an older page's sends
-REPLIES = ('open', 'replied', 'resolved')
 PART_RANK = {'unsent': 0, 'unknown': 1, 'uncertain': 2, 'dropped': 3, 'confirmed': 4}    # a later copy only moves a part up
 STAMPS = re.compile(r'At [0-9]+(?:\.[0-9]+)? s of [0-9]+(?:\.[0-9]+)? s:')   # a film's moment (ASCII digits, as JavaScript's \d)
 JS_SPACE = (' \t\n\r\x0b\x0c\xa0              '

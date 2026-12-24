@@ -3830,7 +3830,6 @@
   // Plain text for Comments (P2): every kind of line break a line break, direction controls dropped, other controls a space.
   const clean = t => String(t ?? '').replace(/\r\n?|[\u2028\u2029\u0085]/g, '\n').replace(/[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/g, '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, ' ');
   const q = t => '“' + clean(t).trim().replace(/\n/g, '\n    ') + '”';
-  const norm = t => clean(t).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/g, ' ').trim();   // words only: case and punctuation don't count
   const labelIn = (card, id) => { const x = (card.choices.length ? card.choices : card.options).find(o => o.id === id) || card.options.find(o => o.id === id); return x ? optLabel(x) : id; };
   const metaPickable = card => card.mode !== 'none' && (card.options.length > 0 || card.choices.length > 0);
   // What was picked, each wording they edited with their words after it: “Plain”; “Warmer”, edited: “…”.
