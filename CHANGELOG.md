@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.2 (24 Dec 2026)
+
+- **Larger letters no longer break Work**: where a browser draws small text larger or wider than the page asks (Safari can keep all text above a size you choose, and an extension or a style sheet can too), the columns of a round follow the letters. Figures stay on one line and clear of each other, and where there is no room for the columns, tiles, tasks and agents stack as they do on a phone. In a narrow window at normal letters, an agent's effort no longer runs into its figures.
+
 ## 0.15.1 (24 Dec 2026)
 
 - **The page opens faster, most of all on a phone**: the page file is about an eighth smaller, large screenshots go up lighter with nothing to see (a plain one at half the weight, one with many colours a tenth to a third less, point for point the same), and closed rounds in What it cost are drawn after the rest of Work, or at once when you open one.

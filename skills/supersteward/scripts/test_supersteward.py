@@ -7302,6 +7302,8 @@ class TypeScale(unittest.TestCase):
 
     def test_only_four_sizes(self):
         spare = {".gap": "16px", ".tile[data-edit] .txt,.field textarea": "16px"}     # a space with no words in it; a field on a touch screen, where an iPhone zooms the page into anything smaller
+        # The small text as wide as it is really drawn, only on what holds no words of its own: what stacks by its room.
+        spare.update(dict.fromkeys([".did-l", ".rdo > summary", ".tiles", ".pbar > span", ".tb"], "var(--s)"))
         found = [(sel, size) for sel, size, _ in self.rules() if size and size != "inherit" and size not in self.SCALE and spare.get(sel) != size]
         self.assertEqual(found, [], "text sizes outside 28, 18, 15 and 13")
         self.assertEqual({size for _, size, _ in self.rules() if size in self.SCALE}, set(self.SCALE))
