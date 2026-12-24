@@ -1786,6 +1786,13 @@
   // neither its width nor its height (a fixed 20 px: with every item left out it would otherwise collapse, and Safari's
   // engine reports the loop), so a fit never sets off another.
   if (typeof ResizeObserver === 'function') { const s = document.querySelector('.nav .strip'); if (s) new ResizeObserver(fitStrip).observe(s); }
+  // How wide the browser really draws the small text, in the size it would have (--s in page.css: the columns that hold it
+  // follow). Safari can keep all text above a size of the reader's choosing, and an extension can set it larger or wider.
+  // Its words come from page.css: the longest a figure's column holds, so it fits in any letters; 5.93 sizes wide in the
+  // page's own. Times measured in other letters (laneWide) are measured again, and what is being read stays where it is.
+  if (typeof ResizeObserver === 'function') { const g = document.createElement('i'), root = document.documentElement.style; let was = 0; g.className = 'gauge'; g.setAttribute('aria-hidden', 'true'); document.body.append(g);
+    new ResizeObserver(es => { const w = es[es.length - 1].contentRect.width / 5.93, now = w > 13.3 ? w.toFixed(2) + 'px' : ''; if (now === was) return;
+      if (now || was) holdPlace(() => { root.setProperty('--s', now); laneWide.anew(); if (!views.work.hidden) safely(renderWork); }); was = now; }).observe(g); }
   bandEdges(); stuckAt = requestAnimationFrame(stick);
   // A redraw that meets data it can't draw leaves what's shown, never the step that called it (a save, a send).
   const safely = fn => { try { fn(); } catch (e) { if (window.console) console.warn('Supersteward: could not draw', e); } };
@@ -5794,14 +5801,14 @@
   // past the break. A round over more than a day names the day.
   const PHONE = 271, SMALL = 214, CLEAR = 8, HANG = 28;
   const laneWide = (() => {
-    const seen = new Map();
-    return words => {
+    const seen = new Map(), wide = words => {
       if (!seen.has(words)) {
         const e = document.createElement('div'); e.className = 'lane-x'; e.setAttribute('aria-hidden', 'true'); e.style.cssText = 'position:fixed;top:0;left:0;visibility:hidden;white-space:nowrap'; e.textContent = words;
         document.body.append(e); seen.set(words, Math.ceil(e.getBoundingClientRect().width)); e.remove();
       }
       return seen.get(words);
     };
+    wide.anew = () => seen.clear(); return wide;
   })();
   const laneDate = (L, m) => new Date(L.t0 + m * 60e3), laneDay = (L, m) => (L.to < 6 * 1440 ? laneDate(L, m).toLocaleDateString(undefined, { weekday: 'short' }) : day(+laneDate(L, m)));
   const laneTicks = L => {
