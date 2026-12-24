@@ -4214,7 +4214,86 @@ class RoundIndex(Folder):
         self.assertIn('See notes/todo.md and https://example.com/a/b', showed[1])
 
 
+class Described(Folder):
+    """What a card's picture shows, in words (`alt`), and the round of Work a question is about (`aboutRound`)."""
+    build_round = Cards.build_round
+
+    def card(self, alt=None, **more):
+        os.makedirs(os.path.join(self.dir, 'media'), exist_ok=True)
+        with open(os.path.join(self.dir, 'media', 'a.png'), 'wb') as f:
+            f.write(b'x')
+        o = {'id': 'o', 'label': 'O', 'media': 'media/a.png', **({} if alt is None else {'alt': alt})}
+        return {**ROUND['cards'][0], 'options': [o], **more}
+
+    def test_a1_it_goes_with_the_picture_and_changes_no_answer(self):
+        r, p = self.build_round([self.card('The list in Light.')])
+        self.assertFalse(p.errors, p.errors)
+        c, bare = r['cards'][0], self.build_round([self.card()])[0]['cards'][0]
+        self.assertEqual(c['options'][0]['alt'], 'The list in Light.')
+        self.assertNotIn('alt', bare['options'][0])
+        self.assertEqual(c['sig'], bare['sig'], 'it describes what is asked, never changes it')
+        self.assertEqual(H.card_snapshot(c), H.card_snapshot(bare))
+
+    def test_a2_it_is_one_plain_line_for_a_picture(self):
+        for bad in ('', 'Two\nlines', 'x' * 201, 7):
+            with self.subTest(bad):
+                self.assertTrue(any('"alt"' in e for e in self.build_round([self.card(bad)])[1].errors))
+        words = {'id': 'w', 'kind': 'text', 'title': 'T', 'noPick': 'Yours', 'options': [{'id': 'a', 'label': 'A', 'text': 'A', 'alt': 'Words'}]}
+        self.assertTrue(any('"alt"' in e for e in self.build_round([words])[1].errors), 'words need none')
+
+    def test_a3_the_build_names_a_picture_nobody_described(self):
+        if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+            self.skipTest('needs ffmpeg')
+        said = lambda *a: [w for w in self.pictured(*a).warnings if 'nothing says what' in w]
+        self.assertEqual(said('The list in Light.'), [])
+        self.assertEqual(len(said()), 1)
+        self.assertIn('"o" shows', said()[0])
+
+    def pictured(self, *alt):
+        card = self.card(*alt)
+        H.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=red:s=60x90', '-frames:v', '1', os.path.join(self.dir, 'media', 'a.png')])
+        return self.build_round([card], check_media=True)[1]
+
+    def test_b1_a_question_about_a_round_names_one_work_shows(self):
+        if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+            self.skipTest('build checks for ffmpeg')
+        with open(os.path.join(self.dir, 'costs.json'), 'w', encoding='utf-8') as f:
+            json.dump({'rounds': [{'round': 'r0', 'title': 'Round 0', 'minutes': 20}]}, f)
+        put = lambda about: self.write_round([{**ROUND['cards'][0], 'aboutRound': about}])
+        put('r0')
+        code, out = run('build', self.dir)
+        self.assertEqual(code, 0, out)
+        put('r9')
+        code, out = run('build', self.dir)
+        self.assertNotEqual(code, 0)
+        self.assertIn('"aboutRound" "r9" is not a round Work shows', out)
+        for bad in ('', 3):
+            self.assertTrue(any('"aboutRound"' in e for e in self.build_round([{**ROUND['cards'][0], 'aboutRound': bad}])[1].errors), bad)
+
+    def test_b2_it_is_no_part_of_the_question(self):
+        c = self.build_round([{**ROUND['cards'][0], 'aboutRound': 'r0'}])[0]['cards'][0]
+        self.assertEqual((c['aboutRound'], c['sig']), ('r0', self.build_round([ROUND['cards'][0]])[0]['cards'][0]['sig']))
+
+
 class Example(unittest.TestCase):
+    def work(self):
+        with open(os.path.join(SKILL, 'example', 'work.json'), encoding='utf-8') as f:
+            return {x['id']: x for x in json.load(f)['items']}
+
+    def test_w1_the_sample_tells_one_story(self):
+        r, w = self.round(), self.work()
+        ids = [c['id'] for c in r['cards']]
+        self.assertEqual(ids[:3], ['heard', 'ship', 'sync-log'], 'what can lose a note is asked first, right after What I heard')
+        self.assertTrue(r['cards'][0]['line'].startswith('- ['), 'no lead over the list: the page says what it is')
+        text = json.dumps([r, list(w.values())], ensure_ascii=False)
+        self.assertEqual(re.findall(r"[A-Za-z]'[a-z]+", text), [], 'curly apostrophes, as the page writes them')
+        films, dark = w['list-films'], w['dark-films']
+        self.assertEqual((dark['status'], dark['after']), ('queued', 'list-films'))
+        self.assertNotIn('Dark', films['note'] + films['next'] + films['step'], 'filming in Dark is its own task, not begun')
+        for c in r['cards']:
+            for o in c.get('options') or []:
+                self.assertTrue(o.get('text') or o.get('alt'), f'{c["id"]}.{o["id"]}: what it shows, in words')
+
     def round(self):
         with open(os.path.join(SKILL, 'example', 'round.json'), encoding='utf-8') as f:
             return json.load(f)
@@ -6322,6 +6401,33 @@ class Shown(Folder):
             code, out = self.show(before, after)
             self.assertEqual(code, 2, out)
             self.assertNotIn('show', self.read('work.json')['items'][0])
+
+
+    def test_p1_what_they_show_is_said_in_words_and_goes_with_the_record(self):
+        old, new = 'The bar jumps to the other tab.', 'The bar slides to the other tab.'
+        code, out = run('work', self.dir, 'update', '--id', 'w1', '--before', 'media/old.png', '--after', 'media/new.png', '--before-alt', old, '--after-alt', new)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.read('work.json')['items'][0]['show'], {'before': 'media/old.png', 'after': 'media/new.png', 'beforeAlt': old, 'afterAlt': new})
+        code, out = run('build', self.dir)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('nothing says what', out)
+        shown = self.read('out', 'progress.json')['work'][0]['show']
+        self.assertEqual([shown['before']['alt'], shown['after']['alt']], [old, new])
+        run('published', self.dir, '--slug', 's', '--no-cost')
+        run('work', self.dir, 'update', '--id', 'w1', '--after-alt', 'It slides.')
+        got = self.synced()[0]
+        self.assertEqual([got['before']['alt'], got['after']['alt']], [old, 'It slides.'], 'new words need no publish: the files are there')
+        run('work', self.dir, 'update', '--id', 'w1', '--after', 'media/old.png')
+        self.assertNotIn('afterAlt', self.read('work.json')['items'][0]['show'], 'another picture: what the last one showed goes with it')
+        code, out = run('build', self.dir)
+        self.assertIn('nothing says what after shows', out)
+
+    def test_p2_words_for_a_picture_that_isnt_there_are_refused(self):
+        for args in (('--after-alt', 'It slides.'), ('--after', 'media/new.png', '--before-alt', 'It jumps.'), ('--after', 'media/new.png', '--after-alt', 'x' * 201)):
+            with self.subTest(args):
+                code, out = run('work', self.dir, 'update', '--id', 'w1', *args)
+                self.assertEqual(code, 2, out)
+                self.assertNotIn('show', self.read('work.json')['items'][0])
 
 
 class Fresh(Folder):
