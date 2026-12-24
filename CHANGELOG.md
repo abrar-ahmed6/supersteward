@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.15.1 (unreleased)
+## 0.15.1 (24 Dec 2026)
 
 - **The page opens faster, most of all on a phone**: the page file is about a sixth smaller, large screenshots go up lighter with nothing to see (a plain one at half the weight, one with many colours a tenth to a third less, point for point the same), and closed rounds in What it cost are drawn after the rest of Work, or at once when you open one.
 - **Answered questions stay folded as the page opens** on a device you used before, instead of folding under your eyes when your answers arrive.
