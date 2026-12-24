@@ -7,8 +7,8 @@
 - **After a pick you see where it went**: the card folds just under the tabs with the next question in sight.
 - **Needs changes with no reason says so**, and Send asks once whether to add one.
 - **Editing a wording no longer picks it.** Pick it when you mean it; Escape takes back what that field did and nothing else, and your words can be brought back, too long to save or not, whatever you picked since.
-- **Two versions of a wording are both kept** when two devices edit it, picked or not, one of them offline or closed too soon included, and so are two notes from before and after a long outage: the card shows both and you choose. Your own earlier words are never set against your newer ones, and an answer something else changed (an older page, a tool) is shown as news, never written over.
-- **What you changed or took back stays that way**: an older copy kept on another device or in a closed tab never brings it back. Two tabs closed at the same moment both keep the words they hadn't saved.
+- **Two versions of a wording are both kept** when two devices edit it, picked or not, one of them offline or closed too soon included, and so are two notes from before and after a long outage: the card shows both and you choose. Your own earlier words are never set against your newer ones, and an answer something else changed later (an older page, a tool) is shown as news; beside words of yours it may not have seen, both stay for you to choose.
+- **What you changed or took back stays that way**: an older copy on another device, in a closed tab or in a tab left open while it was out of reach never brings it back, and the same words typed again after that are saved as new. Two tabs closed at the same moment both keep the words they hadn't saved.
 - **The header never says more than the Send bar**: not ready or saved while something isn't, and a stuck task is never called nothing.
 - **A double tap is one answer**, never an answer and its taking back. A later tap still takes it back.
 - **A folded answer says the words you picked**, not only their short name, and a note says *Sent* once it went.

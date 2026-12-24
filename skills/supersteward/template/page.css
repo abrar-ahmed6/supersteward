@@ -356,7 +356,7 @@ code{padding:2px 4px;border-radius:var(--r-chip);background:var(--code-bg);font:
 .heard > li > svg{grid-area:1/1}
 .heard .h-t{grid-area:1/2;margin:0;color:var(--ink);font-size:15px;line-height:22px;font-weight:600}
 /* An asking line's way to its card: a link at its end, 44 px tall to a finger without moving the lines. */
-@media (pointer:coarse){.heard .h-go{display:inline-block;margin-block:-13px;padding-block:13px}}
+@media (pointer:coarse){.heard .h-go{display:inline-block;margin-block:-14px;padding-block:14px}}
 .heard .h-d{grid-column:2;margin:2px 0 0;color:var(--ink-2);font-size:13px;line-height:18px}
 .heard > li:not(:has(> .h-t)) > .h-d{grid-area:1/2;margin-top:2px}
 .md a:hover{text-decoration-color:currentColor}
@@ -1221,8 +1221,8 @@ details.steps{margin:4px 0 0}
 @media (pointer:coarse){
   .facts .v > :is(.ln:has(> :is(a,button)),a,.tm),.ck > li:has(.tm) > .ck-v{display:flex;align-items:center;min-height:44px}
   .ln.sha .btn{margin:0}
-  .facts .tm::after{inset:-12px -4px}
-  .facts a{position:relative}.facts a::after{content:"";position:absolute;inset:-12px -4px}
+  .facts .tm::after{inset:-13px -4px}
+  .facts a{position:relative}.facts a::after{content:"";position:absolute;inset:-13px -4px}
   .facts .v > :is(a,.tm)::after{inset:0 -4px}
 }
 @media (pointer:coarse) and (min-width:561px){.facts > li:has(> .v > :first-child:is(.ln:has(> :is(a,button)),a,.tm)) > .k,.ck > li:has(.tm) > .ck-k{height:44px}}
@@ -1255,7 +1255,7 @@ details.steps{margin:4px 0 0}
 .files li .b{flex:0 0 auto;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .files li .n{flex:none;display:flex;gap:4px}
 /* On a touch screen each file is a row 44 px tall, its whole height a tap on its link; the L still meets its middle. */
-@media (pointer:coarse){.files .kids > li{min-height:44px}.files .kids > li::after{height:22px}.files li .p > a{position:relative}.files li .p > a::after{content:"";position:absolute;inset:-12px 0}}
+@media (pointer:coarse){.files .kids > li{min-height:44px}.files .kids > li::after{height:22px}.files li .p > a{position:relative}.files li .p > a::after{content:"";position:absolute;inset:-13px 0}}
 /* How each file changed: one letter in its own column, toned by kind (its word is heard and shown on hover). */
 .files li .st{flex:none;width:16px;margin-right:-4px;text-align:center;font-weight:600;color:var(--ink-3)}
 .files li .st[data-st=added]{color:var(--good)}.files li .st[data-st=deleted]{color:var(--bad)}.files li .st:is([data-st=renamed],[data-st=modified]){color:var(--ink-2)}
@@ -1455,7 +1455,7 @@ details.steps{margin:4px 0 0}
 .wf-r::after{content:" ·";content:" ·" / ""}
 .pk{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:0 8px;border:0;border-radius:var(--r-chip);background:none;color:inherit;font:inherit;font-variant-numeric:tabular-nums}
 .pk-row{display:inline;padding:0;border:0;border-radius:var(--r-chip);background:none;color:inherit;font:inherit;text-align:left;position:relative}
-.pk-row::after{content:"";position:absolute;inset:-4px 0}
+.pk-row::after{content:"";position:absolute;inset:-5px 0}
 @media (hover:hover){.pk:hover{background:var(--fill)}}
 @media (pointer:coarse){.where .pk{position:relative;min-height:32px}.where .pk::after{content:"";position:absolute;inset:-6px 0}.where .hues{row-gap:12px}.where .t-parts tbody tr{min-height:44px}.where .t-parts tr[data-p=thinking]{padding-top:8px}.where .pk-row{position:static}.where .pk-row::after{inset:0}}
 /* The section's tables, one shape: a grid of columns, figures on their right edges in tabular figures. */
@@ -1655,7 +1655,8 @@ details.steps{margin:4px 0 0}
   .t-who .u{display:block;color:var(--ink-3);font-weight:400;line-height:18px}
   .t-who th > .hi{top:12px}
 }
-@media (max-width:374px){.rd-c .u{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.rdo > summary{grid-template-columns:minmax(0,1.1fr) minmax(0,.87fr) minmax(0,1.1fr)}}
+/* Under 375 px three figures of 18 don't fit side by side: they take the next size down. */
+@media (max-width:374px){.rd-c .u{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.rd-c{font-size:15px;line-height:22px}.rdo > summary{grid-template-columns:minmax(0,1.1fr) minmax(0,.87fr) minmax(0,1.1fr)}}
 @media (min-width:561px) and (max-width:680px){.rd-c .u{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.rdo > summary{grid-template-columns:minmax(0,1fr) 92px 76px 88px 24px;column-gap:12px}}
 @media (forced-colors:active){
   .pbar > span,.rib,.sw,.tw-b > i,.tw-k i,.lane-l > i,.lane-w,.wk-t > i,.wk-k i,.pl > i{forced-color-adjust:none}
@@ -1907,3 +1908,4 @@ svg.marks .halo{stroke:#fff;stroke-width:6px;opacity:.85}
   .sendbar:has(.act + .act) :is(.act,.send) > .i{display:none}
   .sendbar:has(.act + .act) :is(.act,.act[data-tier],.send){padding:0 8px}
 }
+@media (max-height:480px) and (max-width:350px){.sendbar:has(.act + .act) :is(.act,.act[data-tier],.send){padding:0 5px}}

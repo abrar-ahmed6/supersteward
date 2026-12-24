@@ -2356,7 +2356,9 @@ async function check() {
   // step (a minute; past the hour a row's time becomes its date), without the lists being drawn again: the same rows,
   // Details left open, focus kept, a time turned to its exact form staying so and turning back to the new words.
   await flow('x-retime', 'all', FRESH_SEED, async (p, at, serve) => {
-    const now = Date.now(), iso = ms => new Date(now - ms).toISOString(), WEEK = 7 * 864e5;
+    // Lists are drawn again at midnight, on purpose: a run close to it starts just after it instead.
+    const real = Date.now(), midnight = new Date(real).setHours(24, 0, 0, 0), now = midnight - real < 20 * 60e3 ? midnight + 60e3 : real;
+    const iso = ms => new Date(now - ms).toISOString(), WEEK = 7 * 864e5;
     const piece = (id, status, ago, more) => ({ id, title: 'Piece ' + id, status, updated: iso(ago), who: { kind: 'main', name: 'main' }, minutes: 5, ...more });
     const work = [piece('a', 'working', 10e3, { phase: 'checking', since: iso(5 * 60e3 + 10e3) }), piece('b', 'review', 58 * 60e3 + 30e3), piece('c', 'done', WEEK - 90e3, { ended: iso(WEEK - 90e3), checks: { run: 1, passed: 1 } })];
     serve({ ...DATA, progress: { ...PROGRESS, updated: iso(10e3), rounds: [], work, totals: { work: 3, rounds: 0 }, weekly: null, budgets: {} } });
@@ -3748,15 +3750,15 @@ async function check() {
         document.querySelectorAll('.rds-old, .rdo').forEach(d => { d.open = d.matches('.rds-old'); });
         const R = e => e.getBoundingClientRect(), text = e => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); };
         const rows = [...document.querySelectorAll('.rdo > summary')].map(s => { const q = R(s), n = R(s.querySelector('.rd-t'));
-          return { id: s.closest('.rd').dataset.r, bars: s.querySelectorAll('.wbar').length, h: Math.round(q.height), name: n.top + n.height / 2, nb: n.bottom, chev: R(s.querySelector('.chev')).top + R(s.querySelector('.chev')).height / 2, cells: [...s.querySelectorAll('.rd-c')].map(c => { const v = c.querySelector('.v'), i = c.querySelector('svg'), t = text(v.querySelector('[aria-hidden]') || v);
-            return { k: c.dataset.c, icon: i ? Math.round(R(i).left - q.left) : null, start: Math.round(t.left - q.left), mid: t.top + t.height / 2, im: i ? R(i).top + R(i).height / 2 : null, size: parseFloat(getComputedStyle(v).fontSize), said: [...v.childNodes].map(x => x.textContent).join('|'), eyes: (u => (u && R(u).width > 2 ? u.textContent : ''))(c.querySelector('.u')), mute: !!c.querySelector('.u') && getComputedStyle(c.querySelector('.u')).display === 'none', all: c.textContent.replace(/\s+/g, ' ').trim(), none: v.hasAttribute('data-none'), cut: c.scrollWidth > c.clientWidth + 1 }; }) }; });
+          return { id: s.closest('.rd').dataset.r, words: parseFloat(getComputedStyle(s.querySelector('.rd-t small')).fontSize), bars: s.querySelectorAll('.wbar').length, h: Math.round(q.height), name: n.top + n.height / 2, nb: n.bottom, chev: R(s.querySelector('.chev')).top + R(s.querySelector('.chev')).height / 2, cells: [...s.querySelectorAll('.rd-c')].map(c => { const v = c.querySelector('.v'), i = c.querySelector('svg'), t = text(v.querySelector('[aria-hidden]') || v);
+            return { k: c.dataset.c, icon: i ? Math.round(R(i).left - q.left) : null, start: Math.round(t.left - q.left), mid: t.top + t.height / 2, im: i ? R(i).top + R(i).height / 2 : null, size: parseFloat(getComputedStyle(v).fontSize), said: [...v.childNodes].map(x => x.textContent).join('|'), eyes: (u => (u && R(u).width > 2 ? u.textContent : ''))(c.querySelector('.u')), mute: !!c.querySelector('.u') && getComputedStyle(c.querySelector('.u')).display === 'none', all: c.textContent.replace(/\s+/g, ' ').trim(), none: v.hasAttribute('data-none'), cut: c.scrollWidth > c.clientWidth + 1, room: c.clientWidth, needs: c.scrollWidth }; }) }; });
         return { rows, side: document.documentElement.scrollWidth > innerWidth };
       });
       const col = k => g.rows.map(r => r.cells.find(c => c.k === k)).filter(Boolean), one = xs => new Set(xs.filter(x => x !== null)).size === 1, near = xs => Math.max(...xs) - Math.min(...xs) <= 1.5, tag = w + ' px, ' + cs + ': ';
       expect(g.rows.length === N && g.rows.every(r => !r.bars && r.cells.map(c => c.k).join() === 'prep,tokens,list') && !g.side, at(tag + 'a closed round is its name and three figures, and no bar (' + JSON.stringify(g.rows.map(r => [r.id, r.bars, r.cells.length])) + ')'));
       expect(['prep', 'tokens', 'list'].every(k => col(k).every(c => c.icon !== null) && one(col(k).map(c => c.icon)) && Math.max(...col(k).map(c => c.start)) - Math.min(...col(k).map(c => c.start)) <= 2 && col(k).every(c => c.start - c.icon < 32)), at(tag + 'each column’s icons stand in one line, and its figures begin in one, right after them (' + JSON.stringify(['prep', 'tokens', 'list'].map(k => col(k).map(c => c.icon + '-' + c.start))) + ')'));
       expect(g.rows.every(r => near(r.cells.flatMap(c => [c.mid, ...(c.im === null ? [] : [c.im])])) && (w < 560 ? r.cells[0].mid > r.nb : Math.abs(r.cells[0].mid - r.name) <= 1.5 && Math.abs(r.chev - r.name) <= 1.5)) && (w === 320 || one(g.rows.map(r => r.h))), at(tag + 'a row’s figures share one middle line' + (w < 560 ? ', under its name' : ', the name’s own') + (w === 320 ? '' : ', and every row is as tall') + ' (' + JSON.stringify(g.rows.slice(0, 3).map(r => [r.h, r.name, r.chev, r.cells.map(c => [c.mid, c.im])])) + ')'));
-      expect(g.rows.every(r => r.cells.every(c => c.none || c.size >= 16)) && !g.rows.some(r => r.cells.some(c => c.cut)), at(tag + 'the figures are larger than the words, and none is cut'));
+      expect(g.rows.every(r => r.cells.every(c => c.none || c.size > r.words)) && !g.rows.some(r => r.cells.some(c => c.cut)), at(tag + 'the figures are larger than the words, and none is cut (' + JSON.stringify(g.rows.flatMap(r => r.cells.filter(c => c.cut || !(c.none || c.size > r.words)).map(c => [r.id, c.all, c.size, c.needs + ' in ' + c.room]))) + ')'));
       expect(col('tokens').every(c => c.none || c.eyes === (w === 320 ? '' : 'tokens')) && col('tokens').filter(c => !c.none).every(c => /\d[kM] (new )?tokens$/.test(c.all) && !c.mute), at(tag + 'a token count says what it counts, to a screen reader where there is no room for the word too (' + JSON.stringify(col('tokens').slice(0, 2)) + ')'));
       expect(g.rows.find(r => r.id === 'r6').cells.map(c => c.none && c.all).join() === '–Time to prepare: not recorded,–Tokens: not recorded,–Cost: not recorded', at(tag + 'a figure nobody recorded is a dash, heard as what wasn’t recorded, never 0 (' + JSON.stringify(g.rows.find(r => r.id === 'r6').cells.map(c => c.said)) + ')'));
       if (w !== 320) await p.locator('.cost').screenshot({ path: join(out, 'z-calm-' + w + '-' + cs + '.png') }).catch(() => {});
@@ -12163,6 +12165,28 @@ async function check() {
       await B.context().close(); await Q.context().close();
     }
   });
+  // The same in a tab that stays open: it saved, never heard so, and was out of reach (a laptop's lid closed, a tab in
+  // the background) while the answer was changed elsewhere. Back again, that change stands. Words typed again after it do too.
+  await dbFlow('y19t-away', FRESH_SEED, async ({ open, tab, doc, db, at }) => {
+    const nc = noneCard || cards[0], one = cards.find(c => c.mode === 'one' && pickable(c) && !c.approval && optsOf(c).length >= 2), note = async (P, t) => { await openCard(P, nc); await P.fill(noteTa(nc), t); };
+    const turn = async (P, on, ms) => { await P.evaluate(on => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (on ? 'visible' : 'hidden') }); document.dispatchEvent(new Event('visibilitychange')); }, on); await P.waitForTimeout(ms); };
+    const away = (P, on) => P.evaluate(on => { window.__failDocReads = window.__failQuery = on; }, on), f = d => d && JSON.stringify([d.picks, d.note, !!d.conflict]), fresh = () => { db().colls.get('answers')?.clear(); db().ver++; };
+    const lid = [['a note corrected on another device', nc, P => note(P, 'Slower words'), P => note(P, 'Slower words, corrected')], ['a note taken back there', nc, P => note(P, 'Slower words'), P => note(P, '')],
+      ...(one ? [['a pick taken back there', one, P => pickIn(P, one, optsOf(one)[0]), P => pickIn(P, one, optsOf(one)[0])]] : [])];
+    for (const [what, c, here, there] of lid) {
+      fresh(); const A = await open(); await openCard(A, c); await A.evaluate(() => { window.__landFail = true; }); await here(A); await A.waitForTimeout(1000); await away(A, true); const first = doc('answers', c.key);
+      const B = await open(); await openCard(B, c); await there(B); await B.waitForTimeout(3000); const b = doc('answers', c.key); await away(A, false); await turn(A, true, 5000); const a = doc('answers', c.key);
+      expect(!!first && f(first) !== f(b) && f(a) === f(b), at(what + ' stands when the tab that never heard of its own save is back (' + [f(first), f(b), f(a)].join(' → ') + ')')); await A.context().close(); await B.context().close();
+    }
+    fresh(); const K = await open(); await K.evaluate(() => { window.__failWrites = true; }); await note(K, 'Slower words'); await K.waitForTimeout(1200); await turn(K, false, 300); await away(K, true);
+    const Q = await tab(K); await Q.waitForTimeout(2500); const took = doc('answers', nc.key); await note(Q, ''); await Q.waitForTimeout(3000); await K.evaluate(() => { window.__failWrites = false; }); await away(K, false); await turn(K, true, 5000); const k = doc('answers', nc.key);
+    expect(took?.note === 'Slower words' && k.note === '' && !k.conflict, at('a note another tab saved for it and then took back stays taken back (' + [f(took), f(k)].join(' → ') + ')')); await K.context().close();
+    for (const shut of [false, true]) {
+      fresh(); const A = await open(); await note(A, 'Slower words'); await A.waitForTimeout(1500); const B = await open(); await note(B, 'Faster words'); await B.waitForTimeout(3000); await turn(A, true, 2500); const seen = await A.inputValue(noteTa(nc));
+      await A.evaluate(() => { window.__failWrites = true; }); await note(A, 'Slower words'); let P = A; if (shut) { await A.close({ runBeforeUnload: true }); P = await tab(A); } else { await A.waitForTimeout(1500); await A.evaluate(() => { window.__failWrites = false; }); } await P.waitForTimeout(6000); const d = doc('answers', nc.key);
+      expect(seen === 'Faster words' && d.note === 'Slower words' && !d.conflict, at('the same words typed again after a change elsewhere are saved' + (shut ? ', also from a tab closed at once' : ', also when their first save fails') + ' (' + [seen, f(d)].join(' → ') + ')')); await A.context().close(); await B.context().close();
+    }
+  });
   // Two tabs that close at the same moment, each with words that never saved: both are kept, on the card, to choose from.
   await dbFlow('y19t-two-close', FRESH_SEED, async ({ open, tab, doc, at }) => {
     const c = noneCard || cards[0], note = async (P, t) => { await openCard(P, c); await P.fill(noteTa(c), t); };
@@ -12178,14 +12202,20 @@ async function check() {
   });
   // A saved answer something else changed with no count of its saves (a tool, a page from before the first release) is
   // news: an open page shows it, a new visit too, and neither writes over it.
-  await dbFlow('y19t-uncounted', FRESH_SEED, async ({ open, doc, put, at }) => {
+  await dbFlow('y19t-uncounted', FRESH_SEED, async ({ open, tab, doc, db, put, at }) => {
     const c = noneCard || cards[0], A = await open(); await openCard(A, c); await A.fill(noteTa(c), 'A1 words'); await A.waitForTimeout(4500);
     const tool = t => { const { writes, by, ...d } = doc('answers', c.key), x = { ...d, note: t, rev: d.rev + 1 }; put('answers', c.key, { ...x, hash: answerHashN(x) }); };
     const see = async P => { await P.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' }); document.dispatchEvent(new Event('visibilitychange')); }); await P.waitForTimeout(2500); };
     tool('TOOL words'); await see(A); const a = await A.inputValue(noteTa(c)), d1 = doc('answers', c.key);
     expect(a === 'TOOL words' && d1.note === 'TOOL words' && !d1.conflict, at('an open page shows it and leaves it (' + JSON.stringify([a, d1.note]) + ')'));
     await A.waitForTimeout(3000); await A.close(); tool('TOOL words, again'); const B = await open(); await B.waitForTimeout(3000); await openCard(B, c); const b = await B.inputValue(noteTa(c)), d2 = doc('answers', c.key);
-    expect(b === 'TOOL words, again' && d2.note === 'TOOL words, again' && !d2.conflict, at('so does the next visit (' + JSON.stringify([b, d2.note]) + ')'));
+    const both = JSON.stringify(d2), shown = (await B.locator(sel(c)).textContent()) + b;
+    expect(both.includes('TOOL words, again') && shown.includes('TOOL words, again'), at('so does the next visit (' + JSON.stringify([b, d2.note]) + ')'));
+    // An edit whose draft never landed is beside such a change, however often the tool wrote: neither is lost, on this device or another.
+    await B.context().close(); db().colls.get('answers')?.clear(); db().ver++;
+    const E = await open(); await openCard(E, c); await E.fill(noteTa(c), 'Start words'); await E.waitForTimeout(4500); await E.evaluate(() => { window.__failDraft = true; }); await E.fill(noteTa(c), 'MINE words'); await E.waitForTimeout(1500); await E.close({ runBeforeUnload: true }); tool('TOOL words'); tool('TOOL words, twice');
+    const F = await open(); await F.waitForTimeout(3500); const f = JSON.stringify(doc('answers', c.key)), G = await tab(E); await G.waitForTimeout(3500); const g = JSON.stringify(doc('answers', c.key)), two = t => t.includes('MINE words') && t.includes('TOOL words, twice');
+    expect(two(f) && two(g), at('words whose save was cut short stay beside it, for you to choose (' + JSON.stringify([two(f), two(g)]) + ')'));
   });
   // Next question on a window so tall that the last card can't reach the top, and from a card that is already answered.
   await dbFlow('y19t-next', FRESH_SEED, async ({ open, db, at }) => {
@@ -13888,7 +13918,7 @@ async function check() {
       });
 
       // 14. Claude's suggestion (the owner, round 4): after the pictures and their Add a note, right before the rows the
-      // reviewer picks from; compact, its words 13 px; and on every card the line under the title is smaller than the title.
+      // reviewer picks from; compact, its words 15 px; and on every card the line under the title is smaller than the title.
       const sugg = cards.filter(c => c.mode !== 'none' && c.pick && c.why);
       if (sugg.length) await part('suggestion', async () => {
         const out = [];
@@ -13902,7 +13932,7 @@ async function check() {
             return { key, pics, picks, answers, claude: i('claude'), opts: i('opts'), sz: [fs(cl.querySelector('.suggest')), fs(cl.querySelector('.why'))], pad: [parseFloat(cs.paddingTop), parseFloat(cs.paddingBottom)] };
           }, c.key));
         }
-        const read = (await ev(() => innerWidth)) <= 560 ? 15 : 13;      // whole sentences are 15 px on a phone (round 19)
+        const read = 15;      // what is read is 15 px on every screen
         const bad = out.filter(o => o.missing || (o.picks && o.claude > o.opts) || !o.answers || o.sz.some(x => x !== read) || o.pad.some(x => x > 10));
         expect(!bad.length, at(`Claude suggests sits right above the answers, above the pictures where they are picked, compact, its words ${read} px (${out.length} cards` + (bad.length ? '; off: ' + JSON.stringify(bad[0]) : '') + ')'));
         const t = await ev(() => [...document.querySelectorAll('#view-review .dec-body')].filter(vis).map(b => { const h = b.querySelector(':scope > h2.title .tt'), l = b.querySelector(':scope > .line'); return h && l && vis(l) ? [parseFloat(getComputedStyle(h).fontSize), parseFloat(getComputedStyle(l).fontSize)] : null; }).filter(Boolean));

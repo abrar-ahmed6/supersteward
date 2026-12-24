@@ -2036,7 +2036,8 @@
   const joinRead = (key, read) => {
     const older = stale(key, read), theirs = older ? base[key] : read, lost = !older && !(has(known, key) && uncounted(theirs, base[key])) && replaced(key, theirs);
     const was = lost ? [...(own(saw, key) || [])].reverse().find(x => holds(theirs, x)) || blank() : has(known, key) ? base[key] : blank();
-    const r = merge3(key, !lost && cameFrom(key, theirs, has(base, key) ? base[key] : null) ? theirs : was, get(key), theirs);
+    const mine = get(key), held = !lost && carries(key, mine) && (own(theirs.writes || {}, ME) || 0) >= carriedAt[key];     // made after this very answer: only news
+    const r = merge3(key, held ? mine : !lost && cameFrom(key, theirs, has(base, key) ? base[key] : null) ? theirs : was, mine, theirs);
     if (lost) wrote[key] = own(theirs.writes || {}, ME) || 0;       // its words are in the joined answer now, which saves next
     return { r, theirs, older, lost };
   };
@@ -2059,7 +2060,12 @@
   const WORDS = ROUND.id + '--words.', wordsId = (cid, by, n) => WORDS + cid + '.' + by + '.' + n, worded = key => itemsById.get(key).options.some(o => editable(itemsById.get(key), o));
   const hasVersions = s => [s, ...groupsOf(s.conflict)].some(x => Object.keys(x.versions || {}).length > 0) || !!(s.conflict && s.conflict.words);
   const wordy = new Set(), wordsAt = dict(), wordsKept = dict();       // cards with such a record; what the newest hold, as last read; this visit's last
-  const latest = dict(), carried = dict(), kept = dict();      // per card: the last save begun, the answer it carries, and this visit's last edit record the db took
+  const latest = dict(), kept = dict();      // per card: the last save begun, and this visit's last edit record the db took
+  // Per card: the answer the last save carries, and the first save that carried it. A record that holds that save was made
+  // after the answer, whether or not its reply came. Not once this visit has read something else there: the same answer
+  // given again after that is new.
+  const carried = dict(), carriedAt = dict();
+  const carries = (key, s) => has(carriedAt, key) && carried[key] === bodySig(s) && !(has(base, key) && (own(base[key].writes || {}, ME) || 0) >= carriedAt[key] && bodySig(base[key]) !== carried[key]);
   // Per card, the saves (of this visit, or of one this device kept) that the answer here came after, whether or not their
   // drafts landed. Until the db's record counts them all, their edit records would bring back words the reviewer has
   // since taken back, so the answer is saved again, also when it is the one the db already holds.
@@ -2068,7 +2074,7 @@
   const put = async (key, s, from) => {
     const writes = { ...(from.writes || {}) }; for (const [id, k] of Object.entries(own(after, key) || {})) writes[id] = Math.max(k, own(writes, id) || 0);
     const n = latest[key] = ++saves, cid = itemsById.get(key).id, body = { ...bodyOf(key, s), by: ME, writes: { ...writes, [ME]: n } };
-    cameAfter(key, ME, n); carried[key] = bodySig(s);
+    cameAfter(key, ME, n); if (!carries(key, s)) { carried[key] = bodySig(s); carriedAt[key] = n; }
     if (has(readStash(MINE), key + '|' + ME)) stash(offline());      // the page may be closing: its copy says which save this is
     const edit = { kind: 'edit', v: 3, round: ROUND.id, card: cid, by: ME, n, writes: body.writes, state: bodyOf(key, s), base: bodyOf(key, from) };
     if (worded(key) && (hasVersions(s) || hasVersions(from))) wordy.add(key);          // before it is written: that write may land late
@@ -2106,8 +2112,7 @@
     for (const e of edits || []) {
       if ((own(cur.writes, e.by) || 0) >= e.n) continue;
       const writes = dict(); for (const w of [cur.writes, e.state.writes]) for (const [id, n] of Object.entries(w)) writes[id] = Math.max(n, writes[id] || 0);
-      // One that counts none was made after this edit (a later rev: it stands), or beside it (from the same record: joined).
-      if (uncounted(cur, e.state)) { cur = { ...cur, writes }; continue; }
+      // One that counts none can't say whether it was made after this edit or beside it: both are kept.
       cur = { ...(holds(e.state, cur) && !(uncounted(cur, { ...e.base, writes: e.state.writes })) ? { ...unshown(e.state, cur), versioned: cur.versioned } : merge3(key, e.base, cur, e.state).state), writes };
     }
     return cur;
@@ -2288,7 +2293,7 @@
       if (!open && !unchecked.has(key) && counts(key, has(base, key) ? base[key].writes : null) && !(all && has(base, key) && holdsAnswer(get(key)))) continue;
       const from = !pending(key) && unchecked.has(key) && priorOf[key] ? priorOf[key] : has(base, key) ? base[key] : null;
       v[key + '|' + ME] = { key, by: ME, state: bodyOf(key, get(key)), base: from ? bodyOf(key, from) : null, after: { ...((from && from.writes) || {}), ...(own(after, key) || {}) },      // the saves it was joined from, and its own since
-        ...(has(latest, key) && carried[key] === bodySig(get(key)) ? { as: latest[key] } : {}) };      // the save that carries exactly this, once one was begun
+        ...(carries(key, get(key)) ? { as: carriedAt[key] } : {}) };      // the save that carries exactly this, once one was begun
     }
     return writeStash(MINE, v);
   };
