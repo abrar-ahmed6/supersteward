@@ -13368,7 +13368,7 @@ async function check() {
         const r = await p.evaluate(() => {
           const vis = el => el.getClientRects().length > 0;
           const parts = [];
-          for (const row of document.querySelectorAll('#view-work .w:not([data-folded])')) for (const md of row.querySelectorAll('.w-sum > .w-c > .md, .w-note > .w-c > .md')) {
+          for (const row of document.querySelectorAll('#view-work .w:not([data-folded])')) for (const md of row.querySelectorAll('.w-sum .md, .w-note .md')) {
             if (!vis(md)) continue;
             const label = md.closest('.w-note') ? (md.closest('.w-note').querySelector('.w-lbl') || {}).textContent : 'Summary';
             const head = row.querySelector(':is(:scope, :scope > .w-in) > .w-top') || row, short = Math.round((head.getBoundingClientRect().right - md.getBoundingClientRect().right) * 10) / 10;      // how far its lines stop before the row's own end
