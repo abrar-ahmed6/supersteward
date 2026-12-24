@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import zlib
 from unittest import mock
 
 # Run from a git hook or a linked worktree, GIT_DIR and friends name the caller's repository, and the fixtures' git
@@ -7127,6 +7128,103 @@ class CallerRepository(unittest.TestCase):
         """Run from a git hook or a linked worktree, GIT_DIR and friends name the caller's repository; the suite's
         fixtures run git init, config and commit, so it runs with none of them."""
         self.assertEqual([k for k in os.environ if k.startswith('GIT_')], [])
+
+
+class Tighten(unittest.TestCase):
+    """The page's script goes out without its comments and spaces (the owner, 24 Dec: page size). Nothing else may differ."""
+    def test_what_goes_and_what_stays(self):
+        for src, want in [
+                ("const a = 1; // said\n  /* and\n said */ let b = a + 1;\n", "const a=1;let b=a+1;"),
+                ("a\nb", "a\nb"), ("a = b\n(c)", "a=b\n(c)"), ("return\n(x)", "return\n(x)"), ("return\n;", "return\n;"), ("x\n++y", "x\n++y"),        # where a line break may end a statement it stays
+                ("f(a,\n  b)\n  .then(c)", "f(a,b).then(c)"), ("if (a) {\n  b();\n}\nc()", "if(a){b();}\nc()"),
+                ("a + +b - -c", "a+ +b- -c"), ("a / b / c", "a/b/c"), ("x = / a\\/[/ ]/g . test(y)", "x=/ a\\/[/ ]/g.test(y)"), ("return / x/", "return/ x/"), ("a / /b/.source", "a/ /b/.source"),
+                ("typeof x in y", "typeof x in y"), ("1 .toFixed()", "1 .toFixed()"), ("'// no  comment' + \"/* nor  this */\"", "'// no  comment'+\"/* nor  this */\""),
+                ("`a  ${ b + `c  ${ {d: 1}.d }  // e` }  f`", "`a  ${b+`c  ${{d:1}.d}  // e`}  f`"), ("a ? .5 : b ?. c", "a?.5:b?.c"), ("x => ({ })\ny", "x=>({})\ny")]:
+            with self.subTest(src):
+                self.assertEqual(H.tighten(src), want)
+
+    def test_the_pages_own_script_loses_only_space(self):
+        with open(os.path.join(HERE, '..', 'template', 'page.js'), encoding='utf-8') as f:
+            js = f.read()
+        out = H.tighten(js)
+        self.assertEqual([t[:2] for t in H.js_tokens(out)], [t[:2] for t in H.js_tokens(js)], 'the same words and marks in the same order')
+        self.assertEqual(H.tighten(out), out, 'nothing more to take')
+        self.assertLess(len(out.encode()), len(js.encode()) * 0.66)
+        node = shutil.which('node')
+        if node:
+            with tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, 'page.js')
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(out)
+                r = subprocess.run([node, '--check', path], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr[-400:])
+
+    def test_a_script_it_cant_read_stops_the_build(self):
+        for bad in ("a = 'open", "a = `open ${b}", "a # b"):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                H.tighten(bad)
+
+
+@unittest.skipUnless(shutil.which('ffmpeg'), 'ffmpeg makes the pictures')
+class Lighter(Folder):
+    """A picture goes up as a lighter copy where the two can't be told apart; the picture itself is never touched."""
+    def still(self, name, src, *more):
+        path = os.path.join(self.dir, 'media', name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'lavfi', '-i', src, *more, '-frames:v', '1', path], check=True)
+        return path
+
+    def screen(self, name='screen.png', fmt='rgb24'):      # flat areas with fine marks on them, as a screenshot has
+        return self.still(name, 'color=c=0xf4f4f6:s=1600x1200,format=rgb24,geq=r=\'if(lt(mod(X*7+Y*13+floor(X*Y/97),29),9),40,244)\':g=\'if(lt(mod(X*7+Y*13+floor(X*Y/97),29),9),60,244)\':b=\'if(lt(mod(X*7+Y*13+floor(X*Y/97),29),9),90,246)\'', '-pix_fmt', fmt)
+
+    def put(self, path):
+        self.write_round([{'id': 'look', 'title': 'Which one?', 'kind': 'look', 'noPick': 'A matter of taste, so it is yours to call.', 'options': [{'id': 'a', 'label': 'A', 'media': 'media/' + os.path.basename(path)}]}])
+
+    def sent(self):
+        code, out = run('build', self.dir)
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.dir, 'out', 'publish.json'), encoding='utf-8') as f:
+            plan = json.load(f)
+        return {f['as']: f['path'] for c in plan['calls'] for f in c['files']}, out
+
+    def test_a_screenshot_goes_up_lighter_and_stays_as_it_was(self):
+        path = self.screen()
+        before = H.sha1(path)
+        self.put(path)
+        files, out = self.sent()
+        up = files['media/screen.png']
+        self.assertEqual(os.path.dirname(up), os.path.join(self.dir, 'out', 'light'))
+        self.assertLess(os.path.getsize(up), os.path.getsize(path) * 0.8)
+        self.assertIn('lighter with nothing to see', out)
+        self.assertEqual(H.sha1(path), before)
+        self.assertEqual(run('published', '--slug', 's', '--url', 'https://claude.ai/x', self.dir)[0], 0)
+        files, _ = self.sent()
+        self.assertEqual(list(files), ['index.html'], 'up already: nothing to send, and no copy left behind')
+        self.assertEqual(os.listdir(os.path.join(self.dir, 'out', 'light')), [])
+
+    def test_a_photo_a_soft_edge_and_a_small_one_go_up_as_they_are(self):
+        noise = self.still('photo.png', 'color=c=gray:s=900x700,format=rgb24,geq=r=\'random(1)*255\':g=\'mod(X*Y,256)\':b=\'mod(X*3+Y*5,256)\'')
+        soft = self.still('soft.png', 'color=c=white:s=900x700,format=rgba,geq=r=\'random(1)*30\':g=40:b=60:a=\'mod(X+Y,256)\'')
+        small = self.still('small.png', 'color=c=red:s=300x200')
+        for path in (noise, soft, small):
+            with self.subTest(os.path.basename(path)), tempfile.TemporaryDirectory() as d:
+                self.assertIsNone(H.lighter(path, d))
+                self.assertEqual(os.listdir(d), [])
+
+    def test_its_colours_mean_what_they_meant(self):
+        path = self.screen()
+        with open(path, 'rb') as f:
+            data = f.read()
+        body = b'gAMA' + (45455).to_bytes(4, 'big')
+        chunk = (4).to_bytes(4, 'big') + body + zlib.crc32(body).to_bytes(4, 'big')
+        own = b''.join(c for k, c in H.png_chunks(data)[1:] if k not in H.PNG_KEEPS)
+        with open(path, 'wb') as f:
+            f.write(data[:33] + chunk + own)
+        with tempfile.TemporaryDirectory() as d:
+            with open(H.lighter(path, d), 'rb') as f:
+                got = H.png_chunks(f.read())
+        self.assertEqual([k for k, _ in got][:3], [b'IHDR', b'gAMA', b'PLTE'])
+        self.assertEqual(got[1][1], chunk)
 
 
 class TypeScale(unittest.TestCase):

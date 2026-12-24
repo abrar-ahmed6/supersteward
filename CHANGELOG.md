@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.1 (unreleased)
+
+- **The page opens faster, most of all on a phone**: the page file is about a sixth smaller, large screenshots go up at about half the weight with nothing to see, and closed rounds in What it cost are drawn after the rest of Work, or at once when you open one.
+- **Answered questions stay folded as the page opens** on a device you used before, instead of folding under your eyes when your answers arrive.
+- **Words you type again after another device changed them are kept to choose from**, even when a save failed and a third device wrote in between.
+
 ## 0.15.0 (24 Dec 2026)
 
 - **One number for what is left**: the header, Review's tab, the browser's own tab and the Send bar all say the same count, and one you left for later still counts. After you send, the bar says *2 sent, 3 left.* and its button takes you to the **Next question**; at the end it says Claude takes it from here.

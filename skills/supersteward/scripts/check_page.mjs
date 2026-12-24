@@ -887,11 +887,12 @@ async function check() {
     if (OPT_IN.has(name)) { heldBack.add(name); return false; }
     return grouped(name) && started(name);
   };
+  // The script as built: no comments, no spaces but where they part two words.
+  const js = (html.match(/<script>\n?([\s\S]*?)<\/script>\s*<\/body>/) || [])[1] || '';
   // Every call to the claude.ai runtime (db, comments, voice, Improve) is in its adapter, claudeHost, and where the page
   // picks its host: nothing else in the page meets the runtime's own shapes, so another host's adapter stands in for them.
   {
-    const js = (html.match(/<script>\n?([\s\S]*?)<\/script>\s*<\/body>/) || [])[1] || '';
-    const a = js.indexOf('const claudeHost = () =>'), b = js.indexOf('const named = (');
+    const a = js.indexOf('const claudeHost=()=>'), b = js.indexOf('const named=(');
     const rest = a > 0 && b > a ? js.slice(0, a) + js.slice(b) : '';
     const leaks = rest ? [...rest.matchAll(/\.(collection|where|onSnapshot|doc|sendToClaude|anchorFor|canSendToClaude)\(|use\('(db|comments|dictation|sample)'\)|(window\.claude)\b/g)].map(m => m[1] || m[2] || m[3]) : ['no adapter found'];
     expect(!leaks.length, 'every call to the claude.ai runtime goes through its adapter' + (leaks.length ? ' (outside it: ' + [...new Set(leaks)].join(', ') + ')' : ''));
@@ -899,8 +900,7 @@ async function check() {
   // Claude's words, through the page's own Markdown (read from the built page): the edge cases render as they should,
   // and no line, however long, stalls the page (each under 50 ms once warm; Work redraws every minute).
   {
-    const js = (html.match(/<script>\n?([\s\S]*?)<\/script>\s*<\/body>/) || [])[1] || '';
-    const a = js.indexOf('const esc ='), b = js.indexOf('const reduce =');
+    const a = js.indexOf('const esc='), b = js.indexOf('const reduce=');
     let fns = null; try { fns = new Function('document', js.slice(a, b) + '\nreturn { md, mdLine };')({ addEventListener() {} }); } catch (e) { fns = null; }
     if (expect(!!fns, 'the page’s Markdown can be read for the checks')) {
       const { md } = fns, link = u => 'href="' + u.replace(/&/g, '&amp;') + '"';
@@ -924,13 +924,12 @@ async function check() {
       expect(worst[1] < 50, `Claude’s words: an 80 KB line renders in under 50 ms, whatever it holds (slowest: ${worst[0]}, ${worst[1].toFixed(1)} ms)`);
     }
   }
-  // The page's own answer hash (§D), read from the built page: its block, from STAMPS to the line that ends it, stands
+  // The page's own answer hash (§D), read from the built page: its block, from STAMPS to stable, stands
   // alone. The vectors, the edge strings and the loose hash (no card) are supersteward.py's.
   {
-    const js = (html.match(/<script>\n?([\s\S]*?)<\/script>\s*<\/body>/) || [])[1] || '';
-    const a = js.indexOf('const STAMPS ='), b = js.indexOf('// The answer hash ends here.');
+    const a = js.indexOf('const STAMPS='), b = js.indexOf('const stable=');
     let H = null; try { H = a >= 0 && b > a ? new Function(js.slice(a, b) + '\nreturn { answerHash, looseHash, canon, textHash, noteText };')() : null; } catch (e) { H = null; }
-    if (expect(!!H, 'the page’s answer hash can be read for the checks (one block, from STAMPS to “The answer hash ends here.”)')) {
+    if (expect(!!H, 'the page’s answer hash can be read for the checks (one block, from STAMPS to stable)')) {
       const got = HASH_V.map(v => { try { return H.answerHash(v); } catch (e) { return 'threw ' + e.message; } }), edge = HASH_EDGE.filter(([t, h]) => H.textHash(t) !== h);
       const loose = HASH_V.filter(v => H.looseHash(v) !== answerHashN({ ...v, seen: null }));
       expect(JSON.stringify(got) === JSON.stringify(HASH_WANT) && !edge.length && !loose.length && H.canon('x\ud800') === '"x\\ud800"' && H.noteText('\ufeff a \u2028') === 'a' && H.noteText('\u0085a\u0085') === '\u0085a\u0085' && H.noteText('At \u0661 s of \u0662 s:') !== '',
@@ -12186,6 +12185,66 @@ async function check() {
       await A.evaluate(() => { window.__failWrites = true; }); await note(A, 'Slower words'); let P = A; if (shut) { await A.close({ runBeforeUnload: true }); P = await tab(A); } else { await A.waitForTimeout(1500); await A.evaluate(() => { window.__failWrites = false; }); } await P.waitForTimeout(6000); const d = doc('answers', nc.key);
       expect(seen === 'Faster words' && d.note === 'Slower words' && !d.conflict, at('the same words typed again after a change elsewhere are saved' + (shut ? ', also from a tab closed at once' : ', also when their first save fails') + ' (' + [seen, f(d)].join(' → ') + ')')); await A.context().close(); await B.context().close();
     }
+  });
+  // Words seen changed elsewhere, typed again out of reach, while a third device's record lands over both and is joined
+  // later: what was typed again is still there to choose, never taken for the save that went before it.
+  await dbFlow('y20-replaced', FRESH_SEED, async ({ open, doc, put, at }) => {
+    const c = noneCard || cards[0], H = d => ({ ...d, hash: answerHashN(d) }), set = (P, on) => P.evaluate(on => Object.assign(window, on), on), note = async (P, t) => { await openCard(P, c); await P.fill(noteTa(c), t); };
+    const see = async (P, ms) => { await P.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' }); document.dispatchEvent(new Event('visibilitychange')); }); await P.waitForTimeout(ms); };
+    const K = await open(); await note(K, 'S words'); await K.waitForTimeout(4500); const d0 = doc('answers', c.key), T = H({ ...d0, note: 'T words', rev: d0.rev + 1, by: 'x', writes: { ...d0.writes, x: 1 } });
+    put('answers', c.key, T); await see(K, 2500); const seen = await K.inputValue(noteTa(c)); await set(K, { __failDocReads: true, __failQuery: true }); await note(K, 'S words'); await K.waitForTimeout(1200);
+    put('answers', c.key, H({ ...d0, note: '', rev: 9, by: 'c', writes: { c: 1 } })); await set(K, { __failWrites: true, __failDocReads: false, __failQuery: false }); await see(K, 5000);
+    put('answers', c.key, H({ ...T, rev: 12, writes: { ...T.writes, c: 1, x: 2 } })); await set(K, { __failWrites: false }); await see(K, 7000);
+    const d = JSON.stringify(doc('answers', c.key)); expect(seen === 'T words' && d.includes('S words'), at('the words typed again are kept (' + JSON.stringify([seen, doc('answers', c.key).note]) + ')'));
+  });
+  // What the page draws as it loads (the owner, 24 Dec: loading). A card left folded is folded from the first draw, says
+  // it is loading its answer, never where one stands, and nothing jumps as the answers arrive; it opens if there is none.
+  await dbFlow('y20-folds', FRESH_SEED, async ({ open, tab, doc, put, at }) => {
+    const c = cards.find(x => x.mode === 'one' && pickable(x) && !x.approval && optsOf(x).length >= 2); if (!c) return skipped.add('one-pick card for how it loads');
+    const watch = P => P.addInitScript(k => {
+      const row = () => { const e = document.getElementById('item-' + k), t = q => e.querySelector(q)?.textContent.trim() || ''; return e && { next: Math.round(e.nextElementSibling?.getBoundingClientRect().top || 0), folded: e.hasAttribute('data-folded'), shown: !e.querySelector('.fold').hidden && e.querySelector('.dec-body').hidden, says: t('.fold-a'), stands: t('.fold-s'), state: e.dataset.state }; };
+      window.__shift = 0; new PerformanceObserver(l => l.getEntries().forEach(e => { window.__shift += e.value; })).observe({ type: 'layout-shift', buffered: true });
+      addEventListener('DOMContentLoaded', () => { window.__first = row(); }); window.__row = row;
+    }, c.key);
+    const again = async (P, q = '') => { const x = await P.context().newPage(); await watch(x); await x.goto(base + '/' + (q ? '?' + q : '') + '#review'); await x.waitForTimeout(1500); return [x, await x.evaluate(() => [window.__first, window.__row(), +window.__shift.toFixed(3)])]; };
+    const K = await open(); await pickIn(K, c, optsOf(c)[0]); await K.waitForTimeout(2500);
+    const [A, [first, then, shift]] = await again(K); await A.close();
+    expect(first?.folded && first.shown && first.says === 'Loading your answer…' && first.stands === '' && first.state === 'open', at('an answered card is folded from the first draw and says it is loading (' + JSON.stringify(first) + ')'));
+    expect(then.folded && then.says && then.says !== first.says && then.stands === 'Not sent yet', at('then its row says the answer and where it stands (' + JSON.stringify(then) + ')'));
+    expect(shift < .02 && Math.abs(first.next - then.next) <= 1, at('and nothing jumps as the answers arrive (' + [shift, first.next, then.next].join(', ') + ')'));
+    const [F, [f1, f2]] = await again(K, 'plan=fail,fail,fail,fail'); await F.close();
+    expect(f1?.folded && !f2.folded, at('one whose answer can’t be read opens instead (' + JSON.stringify([f1?.folded, f2.folded]) + ')'));
+    const G = await K.context().newPage(); await G.goto(base + '/?plan=hang#review'); await G.waitForTimeout(500); await G.click(sel(c) + ' .fold button'); await G.waitForTimeout(400);
+    expect(await G.evaluate(k => !document.getElementById('item-' + k).hasAttribute('data-folded'), c.key), at('it opens on a tap while it is still loading')); await G.close();
+    const was = doc('answers', c.key), none = { ...was, picks: [], rev: was.rev + 1, writes: { ...was.writes, other: 1 }, by: 'other' }; put('answers', c.key, { ...none, hash: answerHashN(none) });
+    const [B, [b1, b2]] = await again(K); await B.close();
+    expect(b1?.folded && !b2.folded && b2.state === 'open', at('one taken back elsewhere opens whole (' + JSON.stringify([b1?.folded, b2.folded, b2.state]) + ')'));
+    const N = await open(); expect(await N.evaluate(k => !document.getElementById('item-' + k).hasAttribute('data-folded'), c.key), at('a device that never folded it draws it open'));
+  });
+  // Work draws the open round first and the closed ones' insides a moment later, in time for whoever opens one at once; a
+  // record that says nothing new leaves what is drawn alone.
+  await flow('y20-rounds', 'all', FRESH_SEED, async (p, at, serve) => {
+    const rounds = Array.from({ length: 9 }, (_, i) => ({ id: 'q' + i, title: 'Round ' + (i + 1), started: agoIso(60 * 24 * (9 - i)), published: agoIso(60 * 24 * (9 - i) - 20), ...(i < 8 ? { answered: agoIso(60 * 24 * (9 - i) - 90) } : { current: true }), minutes: 20 + i, tokens: 1e6 + i * 1e5, listUsd: 3 + i }));
+    const work = rounds.map((r, i) => ({ id: 'qw' + i, title: 'Task of round ' + (i + 1), status: 'done', round: r.id, updated: r.started, ended: r.started }));
+    const rec = n => ({ ...PROGRESS, round: DATA.round.id, updated: new Date(Date.now() + n).toISOString(), seq: (PROGRESS.seq || 0) + n, rounds, work, totals: { work: work.length, rounds: rounds.length }, weekly: null, budgets: {} });
+    await p.addInitScript(() => addEventListener('DOMContentLoaded', () => {
+      const rd = [...document.querySelectorAll('#view-work .rdo')], full = d => d.querySelector('.rd-b').childElementCount > 0; if (!rd.length) return;
+      const last = rd.filter(d => !d.open).pop(), out = { open: rd.filter(d => d.open).every(full), closed: rd.filter(d => !d.open).filter(full).length, of: rd.length };
+      last.querySelector('summary').click(); out.tapped = last.open && full(last); window.__firstWork = out;
+    }));
+    serve({ ...DATA, progress: rec(0) }); await p.goto('about:blank'); await p.goto(base + '/#work'); await p.waitForTimeout(1500);
+    const a = await p.evaluate(() => window.__firstWork), full = await p.evaluate(() => [...document.querySelectorAll('#view-work .rdo')].map(d => d.querySelector('.rd-b').childElementCount > 0 && d.querySelector('.rd-b').textContent.includes('Task of round')));
+    expect(a.open && a.closed === 0 && a.of === 9, at('at first only the open round is drawn inside (' + JSON.stringify(a) + ')'));
+    expect(a.tapped, at('one opened before its inside was drawn has it at once'));
+    expect(full.length === 9 && full.every(Boolean), at('a moment later every round has its inside, to find and to open (' + full.join() + ')'));
+    await p.evaluate(() => { document.querySelector('#view-work .cost').dataset.kept = '1'; }); await p.evaluate(r => window.__write('progress', 'now', r), rec(5000)); await p.waitForTimeout(700);
+    const same = await p.evaluate(() => !!document.querySelector('#view-work .cost[data-kept]'));
+    await p.evaluate(r => window.__write('progress', 'now', r), { ...rec(9000), work: work.map(x => (x.id === 'qw8' ? { ...x, title: 'Task renamed' } : x)) }); await p.waitForTimeout(900);
+    const now = await p.evaluate(() => [!document.querySelector('#view-work .cost[data-kept]'), document.querySelector('#view-work').textContent.includes('Task renamed')]);
+    expect(same && now.every(Boolean), at('a record that says the same leaves Work as it stands, one with news draws it (' + JSON.stringify([same, now]) + ')'));
+    // A link to a task inside a closed round finds it, however early.
+    await p.goto('about:blank'); await p.goto(base + '/#work'); await p.waitForTimeout(900);
+    const inside = await p.evaluate(() => { const w = document.querySelector('#view-work .w[data-id="qw1"]'); return !!w && !w.closest('.rdo').open; }); expect(inside, at('a finished task sits in its closed round'));
   });
   // Two tabs that close at the same moment, each with words that never saved: both are kept, on the card, to choose from.
   await dbFlow('y19t-two-close', FRESH_SEED, async ({ open, tab, doc, at }) => {

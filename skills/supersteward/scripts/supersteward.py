@@ -2460,6 +2460,113 @@ def check_leaks(d, data, cfg, p, secrets=None):
 
 # ---------------------------------------------------------------- build
 
+# What the page's script is made of: words, numbers, strings and marks. Regular expressions and template literals are read apart (tighten).
+SCRIPT_SPACE = re.compile(r'(?:\s+|//[^\n]*|/\*.*?\*/)+', re.S)
+SCRIPT_TOKEN = re.compile(r'''(?P<word>[A-Za-z_$][\w$]*|\d[\w.]*|\.\d\w*)|(?P<str>'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*")'''
+                      r'|(?P<mark>=>|\.\.\.|\?\.|\+\+|--|&&|\|\||\?\?|[-+*%&|^!~?:=<>.,;()\[\]{}])', re.S)
+SCRIPT_REGEX = re.compile(r'/(?:[^/\\\[\n]|\\.|\[(?:[^\]\\\n]|\\.)*\])+/[a-z]*')
+SCRIPT_TEMPLATE = re.compile(r'(?:[^`\\$]|\\.|\$(?!\{))*(?:`|\$\{)', re.S)
+SCRIPT_BEFORE_REGEX = {'return', 'typeof', 'case', 'in', 'of', 'delete', 'void', 'throw', 'new', 'else', 'do', 'await', 'yield', 'instanceof'}
+SCRIPT_GOES_ON = set('([{,;:?=<>!~&|^%*+-/.') | {'=>', '&&', '||', '??', '...', '?.'}      # nothing ends after one of these
+SCRIPT_CARRIES_ON = set(')]},;:?=<>&|^%*.') | {'=>', '&&', '||', '??', '?.'}               # and nothing begins with one of these
+
+
+def js_tokens(js):
+    """A script's tokens in order, as (kind, text, whether a line break came before it). What stands inside ${} is read as
+    script; the raw text around it is a token of its own."""
+    out, i, line, depth = [], 0, False, []
+    while i < len(js):
+        m, c = SCRIPT_SPACE.match(js, i), js[i]
+        if m:
+            line, i = line or '\n' in m.group(), m.end()
+            continue
+        kind, last = None, out[-1] if out else ('mark', ';', False)
+        if c == '`' or (c == '}' and depth and not depth[-1]):
+            if c == '}':
+                depth.pop()
+            kind, m = 'raw', SCRIPT_TEMPLATE.match(js, i + 1)
+            if m and m.group().endswith('${'):
+                depth.append(0)
+        elif c == '/':
+            ends = last[0] in ('str', 'regex') or last[1] in (')', ']', '}') or last[1].endswith('`') or (last[0] == 'word' and last[1] not in SCRIPT_BEFORE_REGEX)
+            kind, m = ('mark', re.compile('/').match(js, i)) if ends else ('regex', SCRIPT_REGEX.match(js, i))
+        else:
+            m = SCRIPT_TOKEN.match(js, i)
+            kind = m and m.lastgroup
+            if depth and c in '{}':
+                depth[-1] += 1 if c == '{' else -1
+        if not m:
+            raise ValueError(f'could not read the page\'s script at {js[i:i + 60]!r}')
+        out.append((kind, js[i:m.end()], line))
+        i, line = m.end(), False
+    return out
+
+
+def tighten(js):
+    """The page's script without what only its readers need: comments, indentation and spaces. A line break stays wherever it
+    may be what ends a statement, so nothing rests on guessing where one ends. Names stay whole: an error still says where."""
+    out, before = [], ('mark', ';', False)
+    for t in js_tokens(js):
+        (kind, text, line), (was, last, _) = t, before
+        opens, closes = last in SCRIPT_GOES_ON or last.endswith('${'), text in SCRIPT_CARRIES_ON or (kind == 'raw' and text[0] == '}')
+        if line and not (was in ('mark', 'raw') and opens) and not (kind in ('mark', 'raw') and closes and last not in ('return', 'break', 'continue')):
+            out.append('\n')
+        elif (was in ('word', 'regex') and kind == 'word') or (kind != 'raw' and last[-1] + text[0] in ('++', '--', '//', '/*')) or (was == 'word' and last[0].isdigit() and text[0] == '.'):
+            out.append(' ')
+        out.append(text)
+        before = t
+    return ''.join(out)
+
+
+LIGHT_FROM = 100_000          # bytes: a smaller picture isn't worth a second look
+LIGHT_SAME = 48               # dB: a lighter copy this near the picture can't be told from it (about one step in 255)
+PNG_KEEPS = (b'iCCP', b'sRGB', b'gAMA', b'cHRM', b'cICP', b'eXIf', b'pHYs')       # what says how its colours and size are meant
+
+
+def png_chunks(data):
+    """A PNG's chunks as (name, whole chunk), or None for a file that isn't one."""
+    if data[:8] != b'\x89PNG\r\n\x1a\n':
+        return None
+    out, i = [], 8
+    while i + 12 <= len(data):
+        n = int.from_bytes(data[i:i + 4], 'big') + 12
+        out.append((data[i + 4:i + 8], data[i:i + n]))
+        i += n
+    return out
+
+
+def lighter(path, folder):
+    """A PNG drawn with 256 colours of its own, where that weighs a fifth less at least and can't be told from it: its
+    path in folder, else None. A screenshot halves; a photo, a soft shadow over nothing and an animation stay as they are."""
+    if not path.lower().endswith('.png') or os.path.getsize(path) < LIGHT_FROM:
+        return None
+    with open(path, 'rb') as f:
+        whole = png_chunks(f.read())
+    if not whole or any(k == b'acTL' for k, _ in whole):
+        return None
+    out = os.path.join(folder, sha1(path) + '.png')
+    if os.path.exists(out):
+        return out
+    with tempfile.TemporaryDirectory(prefix='supersteward-light-') as tmp:
+        made = os.path.join(tmp, 'light.png')
+        try:
+            run(['ffmpeg', '-y', '-loglevel', 'error', '-i', path, '-vf', 'split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none', '-frames:v', '1', '-compression_level', '9', made])
+            r = subprocess.run(['ffmpeg', '-hide_banner', '-nostats', '-i', path, '-i', made, '-lavfi', '[0:v]format=gbrap[a];[1:v]format=gbrap[b];[a][b]psnr', '-f', 'null', '-'], capture_output=True, text=True)
+        except (RuntimeError, OSError):
+            return None                       # the picture itself goes up, as it always did
+        near = re.search(r'PSNR .*?average:(inf|[\d.]+)', r.stderr)
+        if r.returncode or not near or float(near[1]) < LIGHT_SAME:
+            return None
+        with open(made, 'rb') as f:
+            own = png_chunks(f.read())
+        data = b'\x89PNG\r\n\x1a\n' + own[0][1] + b''.join(c for k, c in whole if k in PNG_KEEPS) + b''.join(c for k, c in own[1:] if k not in PNG_KEEPS)
+        if len(data) > os.path.getsize(path) * 0.8:
+            return None
+        os.makedirs(folder, exist_ok=True)
+        write_bytes(out, data)
+    return out
+
+
 def round_title_html(title):
     """The round's title for the header: escaped, in one font and one weight (the owner, round 7: a number set apart in
     another weight looked like another font and sat off the line), its number held to the word before it by a no-break
@@ -2551,10 +2658,9 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
     fills = {
         'lang': esc(cfg['lang']), 'title': esc(cfg['title']), 'heading': esc(cfg['title']), 'search': esc(search_text(cfg).strip()),
         'subtitle': subtitle, 'round_title': round_title_html(rnd['title']), 'links': f'<nav class="links" aria-label="Links">{links}</nav>' if links else '',
-        # The page ships without its notes to the reader: CSS comments, and the script's whole-line comments (the
-        # template keeps them).
+        # The page ships without its notes to the reader and the space around them (the template keeps both).
         'n_waiting': str(waiting or ''), 'css': re.sub(r'/\*.*?\*/\s*', '', piece('page.css'), flags=re.S), 'data': data_json,
-        'js': re.sub(r'^[ \t]*//[^\n]*\n', '', piece('page.js'), flags=re.M), 'sprite': sprite(),
+        'js': tighten(piece('page.js')), 'sprite': sprite(),
         # A tab's icon, twice: an outline, and the solid one that takes its place while its tab shows.
         **{f'tab_{t}': icon(k + '-o', 'off') + icon(k, 'on') for t, k in (('review', 'inbox'), ('work', 'layers'))},
         **{f'icon_{k}': icon(k) for k in ('send', 'x', 'prev', 'chev', 'stepback', 'stepon', 'down', 'play', 'check', 'note', 'pen', 'undo', 'sun', 'moon')},
@@ -2578,14 +2684,23 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
     index = os.path.join(out_dir, 'index.html')
     page_entry, page_bytes = {'as': 'index.html', 'path': index}, len(page.encode('utf-8'))
     batches, cur, cur_bytes = [], [], 0
+    # What goes up is the lighter copy of a picture where there is one; every record still names the picture itself. The
+    # second build makes its own, apart, and names the same file.
+    light_dir, spare = os.path.join(out_dir, 'light'), tempfile.mkdtemp(prefix='supersteward-light-') if into is not None else None
+    light = {k: lighter(v, spare or light_dir) for k, v in changed.items()}
+    goes = {k: light[k] or v for k, v in changed.items()}
+    weigh = {k: os.path.getsize(v) for k, v in goes.items()}
+    if spare:
+        shutil.rmtree(spare, ignore_errors=True)
+        goes = {k: os.path.join(light_dir, os.path.basename(v)) if light[k] else v for k, v in goes.items()}
     if new_artifact:                     # a new artifact needs index.html in its first call
         cur, cur_bytes = [page_entry], page_bytes
     for k, v in sorted(changed.items()):
-        size = os.path.getsize(v)
+        size = weigh[k]
         if cur and (len(cur) >= CALL_MAX_FILES or cur_bytes + size > CALL_MAX_BYTES):
             batches.append(cur)
             cur, cur_bytes = [], 0
-        cur.append({'as': k, 'path': v})
+        cur.append({'as': k, 'path': goes[k]})
         cur_bytes += size
     if new_artifact:
         batches.append(cur)
@@ -2614,9 +2729,12 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
     os.makedirs(out_dir, exist_ok=True)
     for name, data in outputs.items():       # the plan last: what it names is there before it says ready
         write_bytes(os.path.join(out_dir, name), data)
+    for f in glob.glob(os.path.join(glob.escape(light_dir), '*.png')):      # an earlier build's copies, no longer sent
+        if f not in goes.values():
+            os.remove(f)
     if quiet:
         return plan
-    send = sum(os.path.getsize(v) for v in changed.values())
+    send, spared = sum(weigh.values()), sum(os.path.getsize(v) for v in changed.values()) - sum(weigh.values())
     films = sum(1 for c in rnd['cards'] for o in c['options'] if o['type'] == 'video')
     stills = sum(1 for c in rnd['cards'] for o in c['options'] if o['type'] == 'image')
     texts = sum(1 for c in rnd['cards'] for o in c['options'] if o['type'] == 'text')
@@ -2627,7 +2745,7 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
           f'({films} film{"s" if films != 1 else ""}, {stills} still{"s" if stills != 1 else ""}, '
           + (f'{texts} wording{"s" if texts != 1 else ""}, ' if texts else '') + f'{n_code} code link{"s" if n_code != 1 else ""}), '
           f'{n_work} piece{"s" if n_work != 1 else ""} of work, ' + (f'{n_next} up next, ' if n_next else '') + f'{n_rounds} round{"s" if n_rounds != 1 else ""} of time and cost')
-    print(f'Media: {len(refs)} files, {len(changed)} to send ({send / 1e6:.1f} MB), {len(remove)} to remove. '
+    print(f'Media: {len(refs)} files, {len(changed)} to send ({send / 1e6:.1f} MB{f", {spared / 1e6:.1f} MB lighter with nothing to see" if spared >= 5e4 else ""}), {len(remove)} to remove. '
           f'The artifact will hold {artifact_files} of {ARTIFACT_MAX_FILES} files.')
     if artifact_files > 400:
         print(f'warning: {artifact_files} files is close to the {ARTIFACT_MAX_FILES}-file cap')

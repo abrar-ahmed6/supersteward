@@ -505,7 +505,12 @@
     now.forEach(k => asideSaid.add(k));
     toast('Some of what this page kept couldn’t be read (' + andList(now.map(k => ASIDE_WORDS[k])) + '). ' + (now.some(k => asideLost.has(k)) ? 'It wasn’t used.' : 'It was set aside and not used.') + (now.includes('unsaved') ? ' Check your answers before you send.' : ''));
   };
-  const day = ms => { try { return new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }); } catch (e) { return ''; } };
+  // A date or a time in the reviewer's own format. Making a format is most of what writing one costs, and Work writes
+  // hundreds, so each is made once; afresh when the page is looked at again, as the device may be in another zone by then.
+  const formats = new Map();
+  const inFormat = (d, o) => { const k = JSON.stringify(o); if (isNaN(d)) return String(d); if (!formats.has(k)) formats.set(k, new Intl.DateTimeFormat(undefined, o)); return formats.get(k).format(d); };
+  document.addEventListener('visibilitychange', () => formats.clear());
+  const day = ms => inFormat(new Date(ms), { day: 'numeric', month: 'short' });
   const num = x => (typeof x === 'number' && isFinite(x) ? x : null);
   // A figure read off the host (tokens, minutes): a number of 0 or more. Below 0 it can't be
   // true, so it is no figure, never shown as 0.
@@ -586,7 +591,7 @@
   };
   const when = v => { const t = Date.parse(v || ''); return isNaN(t) ? null : t; };
   // A moment as its date and time, in the reviewer's own format ("Dec 17, 1:18 AM"); the year only when it isn't this one.
-  const dateAt = t => { const d = new Date(t), yr = d.getFullYear() !== new Date().getFullYear(); return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(yr ? { year: 'numeric' } : {}) }) + ', ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); };
+  const dateAt = t => { const d = new Date(t), yr = d.getFullYear() !== new Date().getFullYear(); return inFormat(d, { month: 'short', day: 'numeric', ...(yr ? { year: 'numeric' } : {}) }) + ', ' + hm(d); };
   // How long ago, within a week ("12m ago", "5h ago", "3d ago"); older says nothing, its date does.
   const since = t => { const sec = (Date.now() - t) / 1000; return sec < 60 ? 'just now' : sec < 3600 ? Math.floor(sec / 60) + 'm ago' : sec < 86400 ? Math.floor(sec / 3600) + 'h ago' : sec < 604800 ? Math.floor(sec / 86400) + 'd ago' : ''; };
   // Within the hour, how long ago; otherwise the date and time, never "yesterday" (the owner, round 4).
@@ -600,9 +605,9 @@
   // exact time in place and back. `place` names where it sits ('upd', 'w:<id>'…), so only that time turns, even when
   // another shows the same instant, and it stays turned through redraws; `hid` is a word read before it, not shown.
   // A relative time is given as its wording (whenShort or whenLong), so it can move on in place (retime).
-  const hm = d => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const hm = d => inFormat(d, { hour: 'numeric', minute: '2-digit' });
   const sentWhen = ms => { const d = new Date(ms); return d.toDateString() === new Date().toDateString() ? hm(d) : day(ms) + ', ' + hm(d); };
-  const exact = ms => new Date(ms).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+  const exact = ms => inFormat(new Date(ms), { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
   const exactShown = new Set();
   // How long ago is shown short and heard in full words ("3m ago" is "3 minutes ago"): a time you can tap is named in
   // words, and turned in place it is named by what it then shows.
@@ -684,7 +689,7 @@
       if (d.open === (d.dataset.was === 'open')) return;     // as drawn: not the reviewer's doing
       d.dataset.was = d.open ? 'open' : 'closed'; detailsState.set(d.dataset.id, d.open);
       device.set('supersteward.details.' + tabOf(d.dataset.id), d.open ? 'open' : 'closed');
-    } else if (d.matches?.('details.rdo')) { if (d.open !== (d.dataset.was === 'open')) { d.dataset.was = d.open ? 'open' : 'closed'; detailsState.set(d.dataset.id, d.open); if (d.open) playIn(d); }   // a round: for this visit only
+    } else if (d.matches?.('details.rdo')) { if (d.open !== (d.dataset.was === 'open')) { d.dataset.was = d.open ? 'open' : 'closed'; detailsState.set(d.dataset.id, d.open); if (d.open) { fillRound(d.dataset.id); playIn(d); } }   // a round: for this visit only
     } else if (d.matches?.('details.fold-p, details.rds-old')) { d.dataset.was = d.open ? 'open' : 'closed'; detailsState.set(d.dataset.id, d.open);
     } else if (d.matches?.('details.files[data-id], details.raw[data-id], details.steps[data-id], details.tech[data-id]')) { const s = d.classList.contains('raw') ? openRaw : openFiles; if (d.open) s.add(d.dataset.id); else s.delete(d.dataset.id); }
   }, true);
@@ -1815,7 +1820,7 @@
   };
   const answerHash = s => textHash(canon(hashed(s, s.seen && typeof s.seen === 'object' && typeof s.seen.sig === 'string' ? s.seen.sig : '')));
   // An answer from before 0.6, which never said what card it answered, compares without it.
-  const looseHash = s => textHash(canon(hashed(s, ''))); // The answer hash ends here. (On a code line: the build drops whole-line comments.)
+  const looseHash = s => textHash(canon(hashed(s, '')));      // the answer hash ends here (check_page.mjs reads from STAMPS to stable)
   // Everything a record holds besides its counters, in a fixed order: the same answer, saved twice, is one answer.
   const stable = v => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(q => [q, x[q]])) : x));
   // A record as the db may give it back: a field that holds nothing (null) and one left out are the same.
@@ -2038,6 +2043,7 @@
     const was = lost ? [...(own(saw, key) || [])].reverse().find(x => holds(theirs, x)) || blank() : has(known, key) ? base[key] : blank();
     const mine = get(key), held = !lost && carries(key, mine) && (own(theirs.writes || {}, ME) || 0) >= carriedAt[key];     // made after this very answer: only news
     const r = merge3(key, held ? mine : !lost && cameFrom(key, theirs, has(base, key) ? base[key] : null) ? theirs : was, mine, theirs);
+    if (has(carriedAt, key) && (own(theirs.writes || {}, ME) || 0) >= carriedAt[key] && bodySig(theirs) !== carried[key]) delete carriedAt[key];     // read here now: the same answer given again is new
     if (lost) wrote[key] = own(theirs.writes || {}, ME) || 0;       // its words are in the joined answer now, which saves next
     return { r, theirs, older, lost };
   };
@@ -2065,7 +2071,7 @@
   // after the answer, whether or not its reply came. Not once this visit has read something else there: the same answer
   // given again after that is new.
   const carried = dict(), carriedAt = dict();
-  const carries = (key, s) => has(carriedAt, key) && carried[key] === bodySig(s) && !(has(base, key) && (own(base[key].writes || {}, ME) || 0) >= carriedAt[key] && bodySig(base[key]) !== carried[key]);
+  const carries = (key, s) => has(carriedAt, key) && carried[key] === bodySig(s);
   // Per card, the saves (of this visit, or of one this device kept) that the answer here came after, whether or not their
   // drafts landed. Until the db's record counts them all, their edit records would bring back words the reviewer has
   // since taken back, so the answer is saved again, also when it is the one the db already holds.
@@ -2364,6 +2370,7 @@
     const figs = first ? null : figsNow();      // answers from elsewhere change the counts
     r.changed.forEach(showCard);
     if (!unstashed) { unstashed = true; unstash(); }
+    dropHeld();
     if (offline()) keepOffline();      // what has only now loaded is kept on this device too
     renderBar(); renderSummary(); syncViewer();
     if (figs) safely(() => turnFigures(figs));
@@ -2390,7 +2397,7 @@
   // A tap plays what it opens (slide-in, page.css), and nothing that was open already: only that one is marked, before it
   // shows, and only for as long as it plays, so a redraw plays nothing again.
   const plays = e => { if (!e) return; e.dataset.tapped = ''; setTimeout(() => { delete e.dataset.tapped; }, 400); };
-  document.addEventListener('click', ev => { const d = ev.target.closest('summary')?.parentElement; if (d && !d.open) plays(d); }, true);
+  document.addEventListener('click', ev => { const d = ev.target.closest('summary')?.parentElement; if (d && !d.open) { fillRound(d.dataset.id); plays(d); } }, true);
   document.addEventListener('click', ev => {
     const b = ev.target.closest('[data-act]'); if (!b) return;
     const tileEl = b.closest('.tile'), key = b.closest('[data-item]')?.dataset.item;
@@ -2528,7 +2535,7 @@
     if (nm) nm.hidden = !ready || !['', null, undefined, false, 'note'].includes(kindOf(c, s));      // a note alone is no answer
     // A folded card whose answer was taken back (Undo, or another tab), or that changed, opens whole again: never a
     // blank folded row, and never a change out of sight.
-    if (el.hasAttribute('data-folded') && !foldable(c)) keepPlace(() => setFold(el, false));
+    if (el.hasAttribute('data-folded') && !foldable(c) && !heldFolds.has(key)) keepPlace(() => setFold(el, false));
     syncFold(key); syncViewer(); syncHeard(key);
   };
   // Under None of these and Decide later: what was chosen, and whether it goes with the next send or when it went, with
@@ -2969,8 +2976,24 @@
     if (!h || !x || x.hash !== h.hash || !headsOf(c.id).some(y => settles(x, y))) return { word: 'Recorded, not run' };
     return x.ok ? { word: 'Ran ' + sentWhen(x.at), ran: true } : { word: 'Didn’t run', why: typeof x.why === 'string' ? x.why : '', part: typeof x.changed === 'string' ? x.changed : '' };
   };
+  // The cards left folded on this device, by round: the next visit draws them folded from the start, so the page doesn't
+  // draw them whole and then shrink as the answers arrive. Until they do, such a row (held) says only that it is loading; then
+  // it opens if there is nothing to fold for.
+  const FOLDS = 'supersteward.folds.' + hash(TITLE), heldFolds = new Set();
+  const keepFolds = () => { if (verified) device.set(FOLDS, JSON.stringify([ROUND.id, ...$$('#view-review > .dec[data-folded]').map(el => el.dataset.item)])); };
+  const holdFolds = () => {
+    let kept = null; try { kept = JSON.parse(device.get(FOLDS)); } catch (e) {}
+    if (!Array.isArray(kept) || kept[0] !== ROUND.id) return;
+    for (const key of cardKeys) if (kept.indexOf(key) > 0) { heldFolds.add(key); setFold(document.getElementById('item-' + key), true); }
+  };
+  const dropHeld = () => {
+    if (!heldFolds.size) return;
+    const keys = [...heldFolds]; heldFolds.clear();
+    keepPlace(() => { for (const key of keys) if (foldable(itemsById.get(key))) syncFold(key); else setFold(document.getElementById('item-' + key), false); });
+  };
   const syncFold = key => {
     const c = itemsById.get(key), el = document.getElementById('item-' + key); if (!c || !el) return;
+    if (heldFolds.has(key)) { $('.fold-a', el).textContent = 'Loading your answer…'; $('.fold-s', el).textContent = '\u00a0'; return; }      // the line where it stands keeps its room
     const s = get(key), fa = $('.fold-a', el), fs = $('.fold-s', el), st = cardState(c), word = statusOf(c, s), sw = $('.st-word', el);
     const run = runOf(c, s), fn = $('.fold-n', el), rl = $('.ran-line', el);
     if (fa) fa.textContent = answerText(c, s) || (recap(c) ? heardCounts(c.line) : '');
@@ -3021,6 +3044,7 @@
   const setFold = (el, on) => {
     const c = itemsById.get(el.dataset.item); if (!c) return;
     clearTimeout(foldSoon[c.key]);      // folded or opened meanwhile, by the reviewer or by moving on: a waiting fold is over
+    if (!on) heldFolds.delete(c.key);
     const fold = $('.fold', el), body = $('.dec-body', el), run = glides.get(el), was = el.hasAttribute('data-folded');
     if (run && was === on) { if (on) syncFold(c.key); return; }      // already gliding there
     const r = was !== on && (glyphsMove || run) && !reduce.matches && typeof el.animate === 'function' ? el.getBoundingClientRect() : null;
@@ -3050,6 +3074,7 @@
       anims[0].finished.then(g.stop, g.stop);      // ended, or cancelled from outside: either way it settles
     }
     if (on) syncFold(c.key);
+    keepFolds();
   };
   // Folds the answered cards the reviewer has left. One still in sight stays open, so nothing moves under them, unless
   // the page is only now settling at its top (its saved answers just arrived); one being worked in never folds. Folding
@@ -4273,6 +4298,8 @@
   // Claude's record, however it came (a live update, or read fresh before a send), goes in one way: a record of a newer
   // round holds Send; one of this round, newer by Claude's own count (seq, C9), else by its time, replaces the one
   // here, whole. Returns whether Send holds.
+  // The first live record is most often the one the page was built with, told again: then Work is left as it stands.
+  const tells = r => stable({ ...r, seq: 0, updated: 0 });
   const applyProgress = v => {
     const before = movedOn();
     if (isObj(v) && (Array.isArray(v.work) || Array.isArray(v.rounds) || isObj(v.sigs) || isObj(v.entries))) {
@@ -4280,11 +4307,11 @@
       if (!Array.isArray(v.rounds)) v.rounds = [];
       if (v.round && ROUND.id && v.round !== ROUND.id) { if (!newerRound && roundNewer(v)) { safely(leaveLook); owed = true; newerRound = v.round; safely(renderBar); } }
       else if (newerThan(v, progressRec)) {
-        const was = [...workItems(), ...upNext()];
+        const was = [...workItems(), ...upNext()], same = tells(v) === tells(progressRec);
         progressRec = v; progressLive = true;
         if (workHeard) noteWork(was);
         safely(seenBefore);
-        noteSigs(v); if (loaded) takeHeads(); safely(() => rerender(true));
+        noteSigs(v); if (loaded) takeHeads(); safely(() => rerender(true, same));
         if (looking && document.visibilityState === 'visible') safely(look);
       }
     }
@@ -5349,9 +5376,9 @@
     return (quiet !== null ? now >= 1 : going || now >= 1) ? box(heard(now, '') + ' so far' + (going ? upTo : '') + ', expected ' + heard(e, ''), 'data-m="' + now + '"') : '';
   };
   // Every plan's bar in one list is drawn to one scale, the longest time in it.
-  const fitPlans = () => {
+  const fitPlans = root => {
     const lists = new Map();
-    for (const el of $$('.pl', views.work)) { const k = el.closest('.did, .pane'), e = +el.dataset.e, m = +el.dataset.m; lists.set(k, [...(lists.get(k) || []), [el, e, m]]); }
+    for (const el of $$('.pl', root)) { const k = el.closest('.did, .pane'), e = +el.dataset.e, m = +el.dataset.m; lists.set(k, [...(lists.get(k) || []), [el, e, m]]); }
     lists.forEach(xs => { const top = Math.max(...xs.map(([, e, m]) => Math.max(e, m))), pc = v => (v / top * 100).toFixed(2) + '%'; xs.forEach(([el, e, m]) => { el.style.setProperty('--e', pc(e)); el.style.setProperty('--m', pc(m)); el.toggleAttribute('data-over', m > e); }); });
   };
   // What a task took of a round, in words; one told from when it was worked on says about. With a price for the round and
@@ -6159,6 +6186,18 @@
   // by themselves when a newer one comes, and past the newest few they stand behind one line (the owner, 24 Dec), so Work
   // never grows with every round. Closed, a round is its name and three figures, in columns.
   const RECENT = 3;
+  // Inside, a closed one is drawn a moment after Work shows (fillRounds), or at once when it is opened: with a dozen rounds
+  // that is most of Work, and none of it is in sight.
+  const unfilled = new Map(), idle = f => ('requestIdleCallback' in window ? requestIdleCallback(f, { timeout: 1000 }) : setTimeout(f, 30)); let filling = false;
+  const fillRound = id => {
+    const make = unfilled.get(id), b = make && $('.rdo[data-id="' + CSS.escape(id) + '"] > .rd-b', views.work); if (!b) return;
+    unfilled.delete(id); b.innerHTML = make(); fitPlans(b); $$('.where', b).forEach(applySpot); watchSeen(b); watchBa(b); if (!unfilled.size) schedule();
+  };
+  const fillAll = () => [...unfilled.keys()].forEach(fillRound);
+  const fillRounds = () => {
+    if (filling || !unfilled.size) return; filling = true;
+    idle(() => { filling = false; if (views.work.hidden) return; safely(() => fillRound(unfilled.keys().next().value)); fillRounds(); });
+  };
   const costHtml = (rec, ref) => {
     const kept = (rec.rounds || []).filter(r => r && typeof r === 'object');
     if (!kept.length) return '';
@@ -6168,6 +6207,7 @@
     const row = (r, i, newest) => {
       const id = 'round:' + String(r.id || i), open = detailsState.has(id) ? detailsState.get(id) : newest, t = when(r.started), n = fig(r.agentCount);
       const did = ref.inRound(r).length, sub = [t ? stamp(t, '', day(t)) : '', did ? plural(did, 'task').replace(' ', '\u00a0') : '', n ? plural(n, 'agent').replace(' ', '\u00a0') : '', num(r.partial) > 0 ? 'Partly recorded' : ''].filter(Boolean).join(' · ');
+      const body = () => roundBody(all.slice(i, i + 6), M, now, ref, rec.budgets || {}, i === 0 ? paceOf() : null); if (!open) unfilled.set(id, body);
       // A figure nobody recorded is a dash, heard in words; the open round says it in words to everyone.
       const cell = ([k, icon, head, heard, unit]) => {
         const m = by(k), v = m.f(r), none = v === null ? wordOf(m, r) : '', gone = head + ': ' + none.toLowerCase();
@@ -6175,7 +6215,7 @@
           + (none ? '<span class="v" data-none>' + spoken(none === 'Not yet' ? none : '–', gone) + '</span>' : '<span class="v"' + figOf('head:' + r.id + ':' + k, v) + '>' + esc(m.fmt(v)) + '</span>' + (heard ? '<span class="vh">' + heard + '</span>' : '') + (unit ? ' <span class="u">' + unit + '</span>' : '')) + '</span></span>';
       };
       return '<li class="rd" id="rd-' + hash(r.id) + '" data-r="' + esc(r.id || '') + '"><details class="rdo" data-id="' + esc(id) + '" data-was="' + (open ? 'open' : 'closed') + '"' + (open ? ' open' : '') + '><summary><span class="rd-t" data-c="name"><b class="rd-n">' + esc(rName(r)) + '</b> <small>' + sub + '</small></span>'
-        + COLS.map(cell).join('') + ICON.chev + '</summary><div class="rd-b">' + roundBody(all.slice(i, i + 6), M, now, ref, rec.budgets || {}, i === 0 ? paceOf() : null) + '</div></details></li>';
+        + COLS.map(cell).join('') + ICON.chev + '</summary><div class="rd-b">' + (open ? body() : '') + '</div></details></li>';
     };
     // Every round is drawn alike however old (the owner, 23 Dec); one that recorded nothing at all isn't listed.
     const empty = r => !r.current && M.every(m => m.f(r) === null) && !tasksOf(r) && !ref.inRound(r).length;
@@ -6314,7 +6354,7 @@
   const toTab = v => { if (location.hash !== '#' + v) { try { window.history.pushState(null, '', '#' + v); } catch (e) { location.hash = v; } } route(); };
   const toWork = id => {
     toTab('work');
-    const at = () => $('#view-work :is(.w, .up)[data-id="' + CSS.escape(id) + '"]');
+    const at = () => { fillAll(); return $('#view-work :is(.w, .up)[data-id="' + CSS.escape(id) + '"]'); };
     if (upNext().findIndex(x => x.id === id) >= NEXT_SHOWN && !nextOpen) { nextOpen = true; renderWork(); }
     if (only.size && !at() && !workItems().some(x => x.id === id && [...only].some(k => isIn(x, k)))) { only.clear(); renderWork(); }      // filtered out: the filter goes first
     // A helper is drawn inside its parent, so a parent folded away opens too: the piece and every piece above it.
@@ -6433,7 +6473,7 @@
     // that share one are told apart in the order they're drawn.
     const hidden = x => away.has(x.id) || foldsUp(x) || (!!parentOf(x) && hidden(parentOf(x)));
     items.forEach(x => { if (!hidden(x)) ref.titles.set(x.title, (ref.titles.get(x.title) || 0) + 1); });
-    let html = '', tail = '';
+    let html = '', tail = ''; unfilled.clear();
     // Every group counts every piece in its state, helpers too wherever they sit, as the header and the tab do; finished
     // and dropped work counts here what no round tells. A group there only for what sits under its pieces counts those.
     const inState = k => items.filter(x => isIn(x, k) && (ref.sift || going(x) || apart(x))).length, earlier = rounds.length && !ref.sift ? ' earlier' : '';
@@ -6462,8 +6502,9 @@
     const part = had && a.matches('.pk') ? '.pk[data-p="' + a.dataset.p + '"]' : had && a.matches('.pk-row') ? 'tr[data-p="' + a.closest('tr').dataset.p + '"] .pk-row' : '';
     const ticks = ticksIn(views.work), words = keepWords(), sx = $('.only-r', views.work)?.scrollLeft || 0;
     redrawing = true; drawnAs = listing();
-    unwatchSeen(views.work); views.work.innerHTML = html; redrawing = false; fitPlans(); $$('.where', views.work).forEach(applySpot); watchSeen(views.work); watchBa(views.work); watchHeads(); reTick(views.work, ticks); schedule();
+    unwatchSeen(views.work); views.work.innerHTML = html; redrawing = false; fitPlans(views.work); $$('.where', views.work).forEach(applySpot); watchSeen(views.work); watchBa(views.work); watchHeads(); reTick(views.work, ticks); schedule();
     if (sx) $('.only-r', views.work)?.scrollTo({ left: sx, behavior: 'instant' });
+    if ((id && !$(id, views.work)) || words) fillAll(); else fillRounds();      // what had the focus may be in a closed round by now
     giveWords(words);
     if (!had) return;
     const now = id === null ? views.work : $(id, views.work), xs = now ? $$(ctl, now) : [];
@@ -6587,11 +6628,12 @@
   // The record as it is now, on screen. With Work open it waits while a finger or button is down, a key was just pressed or
   // the page is scrolling, and moves nothing that is being read; the header's lines and the away panel go with it.
   let drawAt = 0, drawLive = false;
-  const drawRecord = live => {
+  const drawRecord = (live, same) => {
+    if (drawAt || listing() !== drawnAs) same = false;      // a draw still owed isn't dropped
     clearTimeout(drawAt); drawAt = 0; drawLive = drawLive || (live && workHeard);      // the first record is the page opening
-    if (!views.work.hidden && handsOn()) { drawAt = setTimeout(() => safely(() => drawRecord(false)), 50); return; }
+    if (!views.work.hidden && !same && handsOn()) { drawAt = setTimeout(() => safely(() => drawRecord(false)), 50); return; }
     const as = drawLive, figs = as ? figsNow() : null; drawLive = false;
-    holdPlace(() => { if (!views.work.hidden) safely(as ? liveWork : renderWork); safely(renderSummary); safely(syncLinks); renderLive(); safely(freshAway); });
+    holdPlace(() => { if (!views.work.hidden && !same) safely(as ? liveWork : renderWork); safely(renderSummary); safely(syncLinks); renderLive(); safely(freshAway); });
     if (figs) safely(() => turnFigures(figs));      // a task about to glide turns its own as it goes (moveWork)
   };
   const moveWork = () => {
@@ -6742,7 +6784,7 @@
     if (had) { const u = $$('.upd:not([hidden])').find(x => x.getClientRects().length); if (u) { u.tabIndex = -1; u.focus({ preventScroll: true }); } }
     schedule();
   };
-  const rerender = live => { drawRecord(live === true); safely(syncFolds); safely(renderBar); DATA.cards.forEach(c => safely(() => syncVNote(c.key))); edgeAt = Infinity; schedule(); };
+  const rerender = (live, same) => { drawRecord(live === true, same === true); safely(syncFolds); safely(renderBar); DATA.cards.forEach(c => safely(() => syncVNote(c.key))); edgeAt = Infinity; schedule(); };
   // The line changes by itself only once a finger or a key has let go, as a record does on Work.
   const showLive = () => { clearTimeout(liveDraw); if (handsOn()) liveDraw = setTimeout(showLive, 50); else safely(renderLive); };
   const stopLive = () => { const f = liveStop; liveStop = null; if (typeof f === 'function') { try { f(); } catch (e) {} } };
@@ -6858,7 +6900,7 @@
 
   // ---------- start ----------
   const reloaded = keptPlaces();
-  renderItems(); route(); renderLive();      // the first look's baseline waits for the page's marks (takeMarks)
+  renderItems(); holdFolds(); route(); renderLive();      // the first look's baseline waits for the page's marks (takeMarks)
   comeAgain(reloaded);
   asideUp = true; sayAside();
   setTimeout(() => { liveDone = true; safely(comeBack); }, 8000);
@@ -6948,7 +6990,7 @@
     });
   };
   const redraw = () => { DATA.cards.forEach(c => showCard(c.key)); renderBar(); renderSummary(); syncViewer(); };
-  const openEditing = () => { if (ready) return; ready = true; redraw(); settle(); };
+  const openEditing = () => { if (ready) return; ready = true; redraw(); dropHeld(); settle(); };
   // Past ten seconds the cards open for writing; the bar says Send waits for the saved answers (no toast).
   const loadTimer = setTimeout(() => { if (!loaded) { slowLoad = true; openEditing(); renderBar(); } }, 10000);
   const showViewOnly = () => { if (!$('.viewonly')) views.review.insertAdjacentHTML('afterbegin', '<p class="viewonly">' + ic('lock') + '<span>' + esc(hostFault.length ? 'This page can’t save answers on ' + HOST_NAME + ': ' + andList(hostFault) + '.' : 'This page can’t save answers yet. Open it signed in to ' + HOST_NAME + '; if you already are, ask ' + AGENT + ' to switch saving on.') + '</span></p>'); };
@@ -7093,7 +7135,7 @@
   if (navigator.onLine === false) netGone();
   store.connect().then(async ok => {
     // Signed out: read-only, also when that is learned after the fields opened for writing (A1).
-    if (!ok) { loaded = true; viewOnly = true; clearTimeout(loadTimer); showViewOnly(); if (ready) redraw(); else openEditing(); renderBar(); syncAllTools(); baseline(); marksDone = liveDone = true; safely(comeBack); return; }
+    if (!ok) { loaded = true; viewOnly = true; clearTimeout(loadTimer); showViewOnly(); if (ready) redraw(); else openEditing(); dropHeld(); renderBar(); syncAllTools(); baseline(); marksDone = liveDone = true; safely(comeBack); return; }
     startProgressLive();                   // Work goes live at once, whatever the answers take
     marksDb = store.marks; within(store.seenMarks(), 5000).then(takeMarks, () => takeMarks(null));       // a read that fails leaves this device's marks
     let r = null;
@@ -7101,7 +7143,7 @@
     linked = true; loaded = true; clearTimeout(loadTimer); leases = store.leases(ROUND.id);
     ready = true; redraw(); syncAllTools();
     if (r) { afterLoad(r, true); settledOnce = true; settle(); return; }
-    slowLoad = true; renderBar(); retryLoad(1); settle();      // the bar says Send waits for them
+    dropHeld(); slowLoad = true; renderBar(); retryLoad(1); settle();      // the bar says Send waits for them
     Object.keys(timers).forEach(k => { if (!timers[k]) flush(k); });      // edits made before the page connected: each card reads its own first
   });
   // Voice and Improve, where the host has them: a host that says where voice works shows the microphone dimmed with that
