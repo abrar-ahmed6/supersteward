@@ -104,7 +104,7 @@ svg{flex:none}
 .sprite{position:absolute;width:0;height:0;overflow:hidden}
 .nb{white-space:nowrap}
 .gauge{position:absolute;top:0;left:0;visibility:hidden;pointer-events:none;font-size:13px;line-height:18px;white-space:nowrap}
-.gauge::before{content:"Whole round 0123456789"}
+.gauge::before{content:"Whole round"}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .nw{white-space:nowrap}
 
@@ -1472,7 +1472,7 @@ details.steps{margin:4px 0 0}
 .wsw button{display:flex;align-items:center;gap:4px;min-width:0}
 .wsw button > span{overflow:hidden;text-overflow:ellipsis}
 .wsw .i{flex:none;width:14px;height:14px;color:var(--ink-3)}
-@media (min-width:620px){.wtop:has(.wsw){grid-template-columns:minmax(0,1fr) fit-content(60%);align-items:start}.wtop > .wsw{grid-column:2;grid-row:1}}
+@container rds (min-width:44em){.wtop:has(.wsw){grid-template-columns:minmax(0,1fr) fit-content(50%);align-items:start}.wtop > .wsw{grid-column:2;grid-row:1}}
 .wf{display:grid;min-width:0}
 .wf > div{grid-area:1/1;align-self:start;visibility:hidden}
 .wf > [data-cur]{visibility:visible}
@@ -1586,7 +1586,7 @@ details.steps{margin:4px 0 0}
 .tw-b > i{position:relative;flex:1 1 0;min-width:8px;border-radius:var(--r-bar);background:var(--tw);transition:opacity .15s var(--ease)}
 .tw-b > i::after{content:"";position:absolute;inset:-16px -1px;height:44px}
 .tw-k{margin:12px 0 0;padding:0;list-style:none;color:var(--ink-2);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
-.tw-k > li{display:grid;grid-template-columns:10px minmax(min-content,1fr) auto minmax(min-content,calc(var(--s)*4.923));column-gap:8px;align-items:start;margin:0 -8px;padding:4px 8px;border-radius:var(--r-chip);transition:background-color .15s var(--ease)}
+.tw-k > li{display:grid;grid-template-columns:10px minmax(0,1fr) auto calc(var(--s)*4.923);column-gap:8px;align-items:start;margin:0 -8px;padding:4px 8px;border-radius:var(--r-chip);transition:background-color .15s var(--ease)}
 .tw-k i{width:10px;height:10px;margin-top:4px;border-radius:var(--r-bar);background:var(--tw)}
 .tw-k .v{color:var(--ink);font-weight:600;text-align:right;white-space:nowrap}
 .tw-k .s{text-align:right;white-space:nowrap}
@@ -1704,8 +1704,9 @@ details.steps{margin:4px 0 0}
 /* Under 375 px three figures of 18 don't fit side by side: they take the next size down. */
 @media (max-width:374px){.files li .d{position:absolute;width:1px;height:1px;clip:rect(0 0 0 0)}     /* no room for the folder: a scrap of it would read as part of the name */
   .tiles > .tile-c{grid-template-columns:minmax(0,1fr) 132px;column-gap:12px}.rd-c .u{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.rd-c{font-size:15px;line-height:22px}.rdo > summary{grid-template-columns:minmax(0,1.1fr) minmax(0,.87fr) minmax(0,1.1fr)}}
-/* Larger letters on a phone: two figures side by side, the price under them. */
-@container rds (max-width:18em){.rdo > summary{grid-template-columns:repeat(2,minmax(0,1fr))}.rd-t{grid-column:1/-1}.rdo > summary > .chev{grid-column:2}.rd-c[data-c=list]{grid-row:3}}
+/* Larger letters on a phone: two figures side by side, the price under them; where the time went, each name over its figures. */
+@container rds (max-width:18em){.rdo > summary{grid-template-columns:repeat(2,minmax(0,1fr))}.rd-t{grid-column:1/-1}.rdo > summary > .chev{grid-column:2}.rd-c[data-c=list]{grid-row:3}
+  .tw-k > li{grid-template-columns:10px minmax(0,1fr) calc(var(--s)*4.923)}.tw-k .n{grid-column:2/-1}.tw-k > .tw-p > .n{grid-column:1/-1}.tw-k .v{grid-column:2;text-align:left}.tw-k .s{grid-column:3}}
 @media (forced-colors:active){
   .pbar > span,.rib,.sw,.tw-b > i,.tw-k i,.lane-l > i,.lane-w,.wk-t > i,.wk-k i,.pl > i{forced-color-adjust:none}
   .col,.wbar > i{forced-color-adjust:none;background:GrayText}.bc.now .col,.wbar > i{background:CanvasText}.ring .on{stroke:CanvasText}

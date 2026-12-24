@@ -1788,10 +1788,10 @@
   if (typeof ResizeObserver === 'function') { const s = document.querySelector('.nav .strip'); if (s) new ResizeObserver(fitStrip).observe(s); }
   // How wide the browser really draws the small text, in the size it would have (--s in page.css: the columns that hold it
   // follow). Safari can keep all text above a size of the reader's choosing, and an extension can set it larger or wider.
-  // Its words come from page.css; in the page's own letters they are 12.2 sizes wide. Times measured in other letters
-  // (laneWide) are measured again, and what is being read stays where it is.
+  // Its words come from page.css: the longest a figure's column holds, so it fits in any letters; 5.93 sizes wide in the
+  // page's own. Times measured in other letters (laneWide) are measured again, and what is being read stays where it is.
   if (typeof ResizeObserver === 'function') { const g = document.createElement('i'), root = document.documentElement.style; let was = 0; g.className = 'gauge'; g.setAttribute('aria-hidden', 'true'); document.body.append(g);
-    new ResizeObserver(es => { const w = es[es.length - 1].contentRect.width / 12.2, now = w > 13.3 ? w.toFixed(2) + 'px' : ''; if (now === was) return;
+    new ResizeObserver(es => { const w = es[es.length - 1].contentRect.width / 5.93, now = w > 13.3 ? w.toFixed(2) + 'px' : ''; if (now === was) return;
       if (now || was) holdPlace(() => { root.setProperty('--s', now); laneWide.anew(); if (!views.work.hidden) safely(renderWork); }); was = now; }).observe(g); }
   bandEdges(); stuckAt = requestAnimationFrame(stick);
   // A redraw that meets data it can't draw leaves what's shown, never the step that called it (a save, a send).
