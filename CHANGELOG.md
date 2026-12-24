@@ -2,14 +2,14 @@
 
 ## 0.16.0 (24 Dec 2026)
 
-- **What I heard from you folds to one line once you have read it**, with its counts (*Your 7 notes: 2 done, 1 kept, 1 later*), on your other devices too, so the first question is what you see. Anything new in it opens it again.
-- **The big button always leads somewhere**: with nothing answered it says *First question* and takes you there, then *Next question*. It no longer says only that you should pick something.
+- **What I heard from you folds to one line once you have read it**, with its counts (*Your 7 notes: 2 done, 1 kept, 1 later*), on your other devices too, so the first question is what you see. Each note has to have had its moment on screen: scrolling past it, or sending, doesn't count as reading. Anything new in it opens it again.
+- **The big button leads to what is still open**: with nothing answered it says *First question* and takes you there, then *Next question*. When a card changed after you answered it, it says *Show it* and takes you there.
 - **Add a note stands on the folded answer** until you send: one tap, and you are typing.
 - **A task opens with what was done.** Who ran it, its model, branch and merge are in Details and nowhere on the row.
-- **A task you answered has a group of its own**, *You answered*, until Claude picks it up; it is no longer called in progress. What was planned before your answer says so.
+- **A task you answered has a group of its own**, *You answered*, until Claude picks it up; it is no longer called in progress, and once Claude replied it says so. What was planned before your answer says so.
 - **Only what you can press is raised.** Cards, tasks, rounds and pictures are flat; buttons, tabs and Send keep their look.
 - **Each colour means one thing** in a round: teal is time, plum tokens, tan cost, amber what waits for you. Its three figures stand in one order, open or closed.
-- **What a run of checks didn't cover is said right beside its result**, and the page never says *All* of a count.
+- **What a run of checks didn't cover is said right beside its result**, and neither the page nor *Copy as text* says *All* of a count.
 - **A stuck task that asks you something comes first under Needs you** and names its question.
 - **A question about a round links to that round** on Work, and the round links back (`aboutRound` on a card).
 - **Pictures and films say what they show** to someone who can't see them: `alt` on an option, `--before-alt` and `--after-alt` on a piece of work. `build` names each one that has none.
