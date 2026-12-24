@@ -2858,7 +2858,8 @@ async function check() {
       return [...document.querySelectorAll('#view-work .w > details.more .facts > li')].filter(li => li.querySelector(':scope > .v > .ln')).map(li => { const v = li.querySelector(':scope > .v'), ls = [...v.querySelectorAll(':scope > .ln')];
         return { k: li.querySelector('.k').textContent.trim(), n: ls.length, level: Math.round((mid(ls[0].firstElementChild || ls[0]) - mid(li.querySelector('.k'))) * 10) / 10, gaps: ls.map(e => { const o = e.previousElementSibling; return o ? Math.round((e.getBoundingClientRect().top - o.getBoundingClientRect().bottom) * 10) / 10 : Math.round((e.getBoundingClientRect().top - v.getBoundingClientRect().top) * 10) / 10; }) }; });
     });
-    const inLine = xs => ['Commit', 'Git'].every(k => xs.some(x => x.k === k)) && xs.every(x => x.gaps.every(v => Math.abs(v) <= .5));
+    // The first line by its words: one a thumb can press reaches 13 px over its label, and its words don't.
+    const inLine = xs => ['Commit', 'Git'].every(k => xs.some(x => x.k === k)) && xs.every(x => Math.min(Math.abs(x.level), Math.abs(x.level - 22)) <= 2 && x.gaps.slice(1).every(v => Math.abs(v) <= .5));
     const l0 = await lines(p); expect(inLine(l0), at('no line of Details is pushed out of its place (' + JSON.stringify(l0) + ')'));
     const wide1 = await browser.newContext({ viewport: { width: 1100, height: 900 } }), q1 = await wide1.newPage(); await (async q => { await q.goto(base + '/?commit=2#work'); await q.waitForTimeout(900); await openDone(q); await q.evaluate(() => document.querySelectorAll('#view-work .w > details.more').forEach(d => { d.open = true; })); await q.waitForTimeout(200);
       const l1 = await lines(q); expect(inLine(l1) && l1.filter(x => x.k !== 'Changes').every(x => Math.abs(x.level) <= 1.5), at('on a wide screen a Git line stands level with its label (' + JSON.stringify(l1) + ')')); })(q1); await wide1.close();
@@ -3682,7 +3683,8 @@ async function check() {
     await openWeek(p, serve, 'plan', rounds, null, 0, 0, { work, totals: { work: work.length, rounds: 2 } });
     const see = q => (q || p).evaluate(() => {
       const txt = e => { if (!e) return ''; const c = e.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return c.textContent.replace(/\s+/g, ' ').trim(); };
-      const bar = b => { if (!b) return null; const w = s => { const e = b.querySelector(s); return e && getComputedStyle(e).display !== 'none' ? e.getBoundingClientRect().width : 0; }, W = b.getBoundingClientRect().width, e = getComputedStyle(b.querySelector('.pl-e')); return { real: Math.round((w('.pl-a') + w('.pl-o')) / W * 100), plan: Math.round(w('.pl-e') / W * 100), over: w('.pl-o') > 0, dash: e.borderTopStyle, hid: b.getAttribute('aria-hidden') }; };
+      const bar = b => { if (!b) return null; const w = s => { const e = b.querySelector(s); return e && getComputedStyle(e).display !== 'none' ? e.getBoundingClientRect().width : 0; }, W = b.getBoundingClientRect().width / (+b.style.getPropertyValue('--w') || 1), e = getComputedStyle(b.querySelector('.pl-e'));      // the list's longest: a track is no longer than what it draws
+      return { real: Math.round((w('.pl-a') + w('.pl-o')) / W * 100), plan: Math.round(w('.pl-e') / W * 100), over: w('.pl-o') > 0, dash: e.borderTopStyle, hid: b.getAttribute('aria-hidden') }; };
       return Object.fromEntries([...document.querySelectorAll('#view-work .did-l > li')].map(l => [l.dataset.id || l.querySelector('[data-id]')?.dataset.id, { t: txt(l.querySelector('.w-pl .wt')), heard: [...l.querySelectorAll('.w-pl .vh')].map(v => v.textContent).join('|'), took: txt(l.querySelector('.w-took')), bar: bar(l.querySelector('.w-pl .pl')), top: l.querySelector('.w-pl') && l.querySelector('.pl').getBoundingClientRect().top - l.querySelector('.w-pl .wt').getBoundingClientRect().bottom }]));
     });
     let g = await see();
@@ -4886,7 +4888,7 @@ async function check() {
       const a = await broken(); expect(!a.length && !(await sideways(p)), at(w + ' px: a card’s code paths break only after a slash (' + JSON.stringify(a) + ')'));
       if (w === 390) await p.locator(sel(c) + ' details.more').screenshot({ path: join(out, 'y19c-details-card.png') });
       await p.evaluate(() => { location.hash = '#work'; }); await p.waitForTimeout(600); await p.evaluate(() => document.querySelectorAll('#view-work .w-fold[aria-expanded="false"]').forEach(b => b.click())); await p.waitForTimeout(300); await p.evaluate(() => document.querySelectorAll('#view-work details').forEach(d => { d.open = true; })); await p.waitForTimeout(400);
-      const f = await p.evaluate(() => [...document.querySelectorAll('.facts > li, .ck > li')].filter(li => li.getClientRects().length).map(li => { const k = li.children[0].getBoundingClientRect(), v = li.children[1].getBoundingClientRect(); return v.top >= k.bottom - 1 && Math.abs(v.left - k.left) <= 2; }));
+      const f = await p.evaluate(() => [...document.querySelectorAll('.facts > li, .ck > li')].filter(li => li.getClientRects().length).map(li => { const k = li.children[0].getBoundingClientRect(), r = document.createRange(); r.selectNodeContents(li.children[1]); const w = [...r.getClientRects()].filter(q => q.width > 1 && q.height < 30), v = li.children[1].getBoundingClientRect(); return Math.min(...w.map(q => q.top)) >= k.bottom - 2 && Math.abs(v.left - k.left) <= 2; }));      // its words: a line a thumb can press reaches over its label
       const b = await broken();
       expect(f.length > 5 && f.every(Boolean), at(w + ' px: in Work’s Details each label stands above its value (' + f.filter(Boolean).length + ' of ' + f.length + ')'));
       expect(!b.length && !(await sideways(p)), at(w + ' px: and no name is broken in the middle (' + JSON.stringify(b) + ')'));
@@ -8936,9 +8938,9 @@ async function check() {
       const P = await open('', { width: vw, height: 844 }); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(300);
       // Work that arrives while the page is open is New; titles of many lengths, so that some marks wrap at every width.
       await P.evaluate(x => window.__write('progress', 'now', x), { ...PROGRESS, updated: new Date(Date.now() + 1000).toISOString(), seq: (PROGRESS.seq || 0) + 1000 + vw, work: Array.from({ length: 14 }, (_, i) => ({ ...PROGRESS.work[0], id: 'wrap-' + i, cards: [], title: 'Words of a title that go on '.repeat(2).slice(0, 18 + i * 2).trim() })) }); await P.waitForTimeout(500);
-      for (const r of await P.evaluate(() => { document.querySelectorAll('.rdo').forEach(d => { d.open = true; }); return [...document.querySelectorAll('#view-work .new, #view-work .w-sub > .chip')].filter(e => e.getClientRects().length).map(e => { const p = e.parentElement, b = e.getBoundingClientRect(), t = p.getBoundingClientRect(), left = t.left + parseFloat(getComputedStyle(p).paddingLeft), inline = getComputedStyle(p).display !== 'flex'; return { t: e.textContent.slice(0, 12), wrapped: inline && b.top - t.top > 14 && b.left - left < 10, off: b.left - left }; }); })) if (r.wrapped) { n.add(vw + r.t); if (Math.abs(r.off) > 0.5) off.push(vw + ' ' + r.t + ' ' + r.off.toFixed(1)); }
+      for (const r of await P.evaluate(() => { document.querySelectorAll('.rdo').forEach(d => { d.open = true; }); return [...document.querySelectorAll('#view-work .new, #view-work .w-sub > .chip')].filter(e => e.getClientRects().length).map(e => { const p = e.parentElement, b = e.getBoundingClientRect(), t = p.getBoundingClientRect(), left = t.left + parseFloat(getComputedStyle(p).paddingLeft), inline = getComputedStyle(p).display !== 'flex'; return { t: e.textContent.slice(0, 12), wrapped: inline && b.top - t.top > 14, off: b.left - left }; }); })) if (r.wrapped) { n.add(vw + r.t); if (r.off < 10 && Math.abs(r.off) > 0.5) off.push(vw + ' ' + r.t + ' ' + r.off.toFixed(1)); }
     }
-    expect(n.size > 0 && !off.length, at('a mark that wraps starts at its title’s left edge (' + n.size + ' wrapped; off: ' + off.slice(0, 5).join(', ') + ')'));
+    expect(n.size > 0 && !off.length, at('a mark that wraps starts at its title’s left edge (' + n.size + ' on a second line; off: ' + off.slice(0, 5).join(', ') + ')'));
   });
   // Effort is a meter with its word, a step per level; Max and Ultra in colours of their own; an agent carries its maker's mark.
   await dbFlow('v-effort', FRESH_SEED, async ({ open, serve, at }) => {
@@ -12344,6 +12346,10 @@ async function check() {
         return out; });
       expect(nar.marks.length > 3 && nar.marks.every(d => Math.abs(d) <= 1.5) && !nar.scraps.length && nar.pair.length && nar.pair.every(g => g >= 3.5), at(tag + ': a mark stands on the first line of its words, no scrap of a folder, lines added and removed apart (' + [nar.marks.map(R1).filter(d => Math.abs(d) > 1.5), nar.scraps, nar.pair.map(R1)].map(x => JSON.stringify(x)).join(' ') + ')'));
       if (wk.trunk.length) expect(wk.trunk.every(x => /, 0\)$/.test(x)) && wk.go.every(([g, d]) => g >= 3 && Math.abs(d) <= 1) && wk.path.every(g => g < .6), at(tag + ': the file list has one even line, and each arrow stands level beside its name (' + wk.trunk.length + ' files, ' + JSON.stringify(wk.go.slice(0, 2).map(x => x.map(R1))) + ')'));
+      if (tag === '320' && (PROGRESS.rounds || []).length > 1) {      // a round with a name of its own: its words wrap beside the bars, its figure stays whole
+        await P.evaluate(x => window.__write('progress', 'now', x), { ...PROGRESS, updated: new Date(Date.now() + 2000).toISOString(), seq: (PROGRESS.seq || 0) + 2000, rounds: PROGRESS.rounds.map((r, i) => (i ? { ...r, title: 'Settings, tidier' } : r)) }); await P.waitForTimeout(600);
+        const n = await P.evaluate(() => { document.querySelectorAll('#view-work .rdo').forEach(d => { d.open = true; }); return [...document.querySelectorAll('#view-work .tile-c')].filter(t => t.textContent.includes('Settings, tidier') && t.querySelector('.nb')?.getClientRects().length && t.querySelector('.cols')).map(t => [Math.round(Math.max(...[...t.querySelectorAll('.nb')].flatMap(e => [...e.getClientRects()].map(q => q.right)))), Math.round(t.querySelector('.cols').getBoundingClientRect().left)]); });
+        expect(n.length > 1 && n.every(([r, l]) => r <= l), at('320: a long round name never runs under the bars beside it (' + JSON.stringify(n) + ')')); }
       const gaps = {}; for (const g of gapsOf) for (const [k, v] of Object.entries(g)) (gaps[k] ||= []).push(...v); const off = Object.fromEntries(Object.entries(gaps).map(([k, v]) => [k, v.filter(x => Math.abs(x - 2) > .6)]).filter(([, v]) => v.length));
       expect(Object.keys(gaps).length >= 4 && !Object.keys(off).length, at(tag + ': a line stands 2 px under its title (' + Object.keys(gaps).length + ' kinds' + (Object.keys(off).length ? '; not: ' + kinds(off) : '') + ')'));
       await P.context().close();
@@ -14054,7 +14060,7 @@ async function check() {
           }, c.key));
         }
         const read = 15;      // what is read is 15 px on every screen
-        const bad = out.filter(o => o.missing || (o.picks && o.claude > o.opts) || !o.answers || o.sz.some(x => x !== read) || o.pad.some(x => x > 10));
+        const bad = out.filter(o => o.missing || (o.picks && o.claude > o.opts) || !o.answers || o.sz.some(x => x !== read) || o.pad.some(x => x > 12));      // a small panel's own padding
         expect(!bad.length, at(`Claude suggests sits right above the answers, above the pictures where they are picked, compact, its words ${read} px (${out.length} cards` + (bad.length ? '; off: ' + JSON.stringify(bad[0]) : '') + ')'));
         const t = await ev(() => [...document.querySelectorAll('#view-review .dec-body')].filter(vis).map(b => { const h = b.querySelector(':scope > h2.title .tt'), l = b.querySelector(':scope > .line'); return h && l && vis(l) ? [parseFloat(getComputedStyle(h).fontSize), parseFloat(getComputedStyle(l).fontSize)] : null; }).filter(Boolean));
         expect(t.length > 0 && t.every(([h, l]) => l < h), at(`the line under each card’s title is smaller than the title (${t.length} cards: ${[...new Set(t.map(x => x.join('/')))].join(', ')})`));
@@ -14158,7 +14164,8 @@ async function check() {
           const tl = await ev(() => {
             const d = document.querySelector('#view-work details.files[open]'), lis = [...d.querySelectorAll(':scope > ul > li')], line = colour('var(--line)'), icon = d.querySelector('summary > svg').getBoundingClientRect(), cx = (icon.left + icon.right) / 2;
             return { n: lis.length, box: getComputedStyle(d.querySelector(':scope > ul')).borderTopWidth !== '0px', rows: lis.map((li, i) => { const a = getComputedStyle(li, '::after'), b = getComputedStyle(li, '::before'), r = li.getBoundingClientRect();
-              return { L: a.borderLeftWidth === '1px' && a.borderBottomWidth === '1px' && a.borderLeftColor === line && a.borderBottomColor === line && a.borderTopWidth === '0px', trunk: i < lis.length - 1 ? b.content !== 'none' && b.borderLeftWidth === '1px' && b.borderLeftColor === line : b.content === 'none',
+              return { L: a.borderLeftWidth === '1px' && a.borderBottomWidth === '1px' && (i < lis.length - 1 ? /, 0\)$/.test(a.borderLeftColor) : a.borderLeftColor === line) && a.borderBottomColor === line && a.borderTopWidth === '0px',      // beside the trunk its own upright is clear: two see-through lines would be a darker one
+                trunk: i < lis.length - 1 ? b.content !== 'none' && b.borderLeftWidth === '1px' && b.borderLeftColor === line : b.content === 'none',
                 x: Math.abs(r.left + parseFloat(a.left) + 0.5 - cx) <= 1.5, rule: getComputedStyle(li).borderTopWidth === '0px' && getComputedStyle(li).borderBottomWidth === '0px' }; }) };
           });
           expect(tl.n > 0 && tl.rows.every(x => x.L && x.trunk && x.x), at(`each file hangs from a 1 px hairline L under the count’s icon, the trunk running on beside all but the last (${tl.n} files)`));

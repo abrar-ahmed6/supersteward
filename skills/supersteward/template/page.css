@@ -99,6 +99,7 @@ a:hover{text-decoration:underline;text-underline-offset:2px}
 [hidden]{display:none!important}
 svg{flex:none}
 .sprite{position:absolute;width:0;height:0;overflow:hidden}
+.nb{white-space:nowrap}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .nw{white-space:nowrap}
 
@@ -1650,11 +1651,13 @@ details.steps{margin:4px 0 0}
   /* A task's title has the first line; under it, when and how long, with its share and its price at the row's end. */
   .w-fold-l:has(> .w-cost){display:contents}
   .w-fold-l:has(> .w-cost) > .w-fold-x{grid-column:2/-1;grid-row:2;margin-top:2px}
-  .w-fold-l > .w-cost ~ .w-fold-x > .w-sub{flex:1 0 100%;box-sizing:border-box;min-height:22px;padding-right:128px}
+  .w-fold-l > .w-cost ~ .w-fold-x > .w-sub{flex:1 0 100%;box-sizing:border-box;min-height:22px;padding-right:136px}
+  .rt > div .w-title{grid-column:2/-1}      /* it opens nothing: its words may stand where the arrow would */
   .w-fold-l > .w-cost ~ .w-fold-x > .w-sub > *{white-space:normal}
   .w-cost{grid-column:2/-1;grid-row:2;justify-self:end;margin-top:2px;grid-template-columns:auto minmax(64px,auto)}
   .w-cost .ab{display:block;line-height:18px}
   /* Room for “about” beside its price: one line, so rows stand at one height. */
+  @media (max-width:374px){.did-l .tshare{grid-template-columns:16px 36px;column-gap:4px}.w-fold-l > .w-cost ~ .w-fold-x > .w-sub{padding-right:128px}}
   @media (min-width:375px){.did:has(.ab) .w-cost{grid-template-columns:auto minmax(104px,auto)}.w-cost .ab{display:inline}.did:has(.ab) .w-fold-l > .w-cost ~ .w-fold-x > .w-sub{padding-right:176px}}
   .part-b{padding:0 12px 12px}
   .tech > summary > .chev{margin-right:-4px}

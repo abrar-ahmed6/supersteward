@@ -2474,7 +2474,7 @@ SCRIPT_CARRIES_ON = set(')]},;:?=<>&|^%*.') | {'=>', '&&', '||', '??', '?.'}    
 def js_tokens(js):
     """A script's tokens in order, as (kind, text, whether a line break came before it). What stands inside ${} is read as
     script; the raw text around it is a token of its own."""
-    out, i, line, depth = [], 0, False, []
+    out, i, line, depth, heads, tested = [], 0, False, [], [], False      # heads: whether each open ( follows if, for or while
     while i < len(js):
         m, c = SCRIPT_SPACE.match(js, i), js[i]
         if m:
@@ -2488,13 +2488,19 @@ def js_tokens(js):
             if m and m.group().endswith('${'):
                 depth.append(0)
         elif c == '/':
-            ends = last[0] in ('str', 'regex') or last[1] in (')', ']', '}') or last[1].endswith('`') or (last[0] == 'word' and last[1] not in SCRIPT_BEFORE_REGEX)
+            if last[1] == '}':
+                raise ValueError(f'a / right after a }} can be a division or a pattern: put the value in brackets, at {js[i:i + 60]!r}')
+            ends = last[0] in ('str', 'regex') or last[1] == ']' or (last[1] == ')' and not tested) or last[1].endswith('`') or (last[0] == 'word' and last[1] not in SCRIPT_BEFORE_REGEX)
             kind, m = ('mark', re.compile('/').match(js, i)) if ends else ('regex', SCRIPT_REGEX.match(js, i))
         else:
             m = SCRIPT_TOKEN.match(js, i)
             kind = m and m.lastgroup
             if depth and c in '{}':
                 depth[-1] += 1 if c == '{' else -1
+            if c == '(':
+                heads.append(last[1] in ('if', 'for', 'while') or [t[1] for t in out[-2:]] == ['for', 'await'])
+            elif c == ')':
+                tested = bool(heads) and heads.pop()
         if not m:
             raise ValueError(f'could not read the page\'s script at {js[i:i + 60]!r}')
         out.append((kind, js[i:m.end()], line))
@@ -2511,7 +2517,7 @@ def tighten(js):
         opens, closes = last in SCRIPT_GOES_ON or last.endswith('${'), text in SCRIPT_CARRIES_ON or (kind == 'raw' and text[0] == '}')
         if line and not (was in ('mark', 'raw') and opens) and not (kind in ('mark', 'raw') and closes and last not in ('return', 'break', 'continue')):
             out.append('\n')
-        elif (was in ('word', 'regex') and kind == 'word') or (kind != 'raw' and last[-1] + text[0] in ('++', '--', '//', '/*')) or (was == 'word' and last[0].isdigit() and text[0] == '.'):
+        elif (was in ('word', 'regex') and kind == 'word') or (kind != 'raw' and last[-1] + text[0] in ('++', '--', '//', '/*', '<!')) or (was == 'word' and last[0].isdigit() and text[0] == '.'):
             out.append(' ')
         out.append(text)
         before = t
@@ -2519,7 +2525,7 @@ def tighten(js):
 
 
 LIGHT_FROM = 100_000          # bytes: a smaller picture isn't worth a second look
-LIGHT_SAME = 48               # dB: a lighter copy this near the picture can't be told from it (about one step in 255)
+LIGHT_PATCH, LIGHT_POINT = 1, 24      # of 255: how far any 16 px square, on average, and any one point of a copy may be off
 PNG_KEEPS = (b'iCCP', b'sRGB', b'gAMA', b'cHRM', b'cICP', b'eXIf', b'pHYs')       # what says how its colours and size are meant
 
 
@@ -2535,36 +2541,56 @@ def png_chunks(data):
     return out
 
 
-def lighter(path, folder):
-    """A PNG drawn with 256 colours of its own, where that weighs a fifth less at least and can't be told from it: its
-    path in folder, else None. A screenshot halves; a photo, a soft shadow over nothing and an animation stay as they are."""
+def off_by(path, made, tmp):
+    """How far a copy is from its picture where it is furthest, see-through part included, of 255: (its worst 16 px square
+    on average, its worst point). An average over the whole picture would hide a small spot gone wrong on a white page."""
+    raws = [os.path.join(tmp, n) for n in ('squares', 'points')]
+    run(['ffmpeg', '-y', '-loglevel', 'error', '-noautorotate', '-i', path, '-noautorotate', '-i', made, '-filter_complex',
+         '[0:v]format=gbrap[a];[1:v]format=gbrap[b];[a][b]blend=all_mode=difference,split[p][q];[p]scale=ceil(iw/16):ceil(ih/16):flags=area,format=gbrap[s]',
+         '-map', '[s]', '-f', 'rawvideo', raws[0], '-map', '[q]', '-f', 'rawvideo', raws[1]])
+    worst = []
+    for raw in raws:
+        with open(raw, 'rb') as f:
+            worst.append(max(f.read()))
+    return tuple(worst)
+
+
+def lighter(path, folder, failed=None):
+    """A lighter copy of a large PNG, its path in folder, or None where there is none worth it: drawn with 256 colours of its
+    own where no spot of it can be told from the picture (a plain screenshot halves), else the very same points packed
+    better (a tenth to a third). A photo, a soft shadow over nothing and an animation stay as they are. The picture itself is
+    never touched. One that could not be made is named in failed."""
     if not path.lower().endswith('.png') or os.path.getsize(path) < LIGHT_FROM:
         return None
     with open(path, 'rb') as f:
         whole = png_chunks(f.read())
-    if not whole or any(k == b'acTL' for k, _ in whole):
+    if not whole or whole[0][1][16] != 8 or any(k == b'acTL' for k, _ in whole):      # 16 bits a colour would lose half of them
         return None
     out = os.path.join(folder, sha1(path) + '.png')
     if os.path.exists(out):
         return out
+    ways = [(['-vf', 'split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none'], LIGHT_PATCH, LIGHT_POINT, 0.8),
+            (['-pix_fmt', 'rgb24', '-pred', 'none'], 0, 0, 0.9)]
     with tempfile.TemporaryDirectory(prefix='supersteward-light-') as tmp:
         made = os.path.join(tmp, 'light.png')
-        try:
-            run(['ffmpeg', '-y', '-loglevel', 'error', '-i', path, '-vf', 'split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none', '-frames:v', '1', '-compression_level', '9', made])
-            r = subprocess.run(['ffmpeg', '-hide_banner', '-nostats', '-i', path, '-i', made, '-lavfi', '[0:v]format=gbrap[a];[1:v]format=gbrap[b];[a][b]psnr', '-f', 'null', '-'], capture_output=True, text=True)
-        except (RuntimeError, OSError):
-            return None                       # the picture itself goes up, as it always did
-        near = re.search(r'PSNR .*?average:(inf|[\d.]+)', r.stderr)
-        if r.returncode or not near or float(near[1]) < LIGHT_SAME:
-            return None
-        with open(made, 'rb') as f:
-            own = png_chunks(f.read())
-        data = b'\x89PNG\r\n\x1a\n' + own[0][1] + b''.join(c for k, c in whole if k in PNG_KEEPS) + b''.join(c for k, c in own[1:] if k not in PNG_KEEPS)
-        if len(data) > os.path.getsize(path) * 0.8:
-            return None
-        os.makedirs(folder, exist_ok=True)
-        write_bytes(out, data)
-    return out
+        for draw, patch, point, worth in ways:
+            try:
+                run(['ffmpeg', '-y', '-loglevel', 'error', '-noautorotate', '-i', path, *draw, '-frames:v', '1', '-compression_level', '9', made])
+                off = off_by(path, made, tmp)
+            except (RuntimeError, OSError) as e:
+                if failed is not None:
+                    failed.append((path, str(e)))
+                return None                   # the picture itself goes up, and the build says so
+            if off[0] > patch or off[1] > point:
+                continue
+            with open(made, 'rb') as f:
+                own = png_chunks(f.read())
+            data = b'\x89PNG\r\n\x1a\n' + own[0][1] + b''.join(c for k, c in whole if k in PNG_KEEPS) + b''.join(c for k, c in own[1:] if k not in PNG_KEEPS)
+            if len(data) <= os.path.getsize(path) * worth:
+                os.makedirs(folder, exist_ok=True)
+                write_bytes(out, data)
+                return out
+    return None
 
 
 def round_title_html(title):
@@ -2687,7 +2713,8 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
     # What goes up is the lighter copy of a picture where there is one; every record still names the picture itself. The
     # second build makes its own, apart, and names the same file.
     light_dir, spare = os.path.join(out_dir, 'light'), tempfile.mkdtemp(prefix='supersteward-light-') if into is not None else None
-    light = {k: lighter(v, spare or light_dir) for k, v in changed.items()}
+    heavy = []
+    light = {k: lighter(v, spare or light_dir, heavy) for k, v in changed.items()}
     goes = {k: light[k] or v for k, v in changed.items()}
     weigh = {k: os.path.getsize(v) for k, v in goes.items()}
     if spare:
@@ -2747,6 +2774,8 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
           f'{n_work} piece{"s" if n_work != 1 else ""} of work, ' + (f'{n_next} up next, ' if n_next else '') + f'{n_rounds} round{"s" if n_rounds != 1 else ""} of time and cost')
     print(f'Media: {len(refs)} files, {len(changed)} to send ({send / 1e6:.1f} MB{f", {spared / 1e6:.1f} MB lighter with nothing to see" if spared >= 5e4 else ""}), {len(remove)} to remove. '
           f'The artifact will hold {artifact_files} of {ARTIFACT_MAX_FILES} files.')
+    for path, why in heavy:
+        print(f'note: {show(path)} goes up as it is: no lighter copy could be made ({why})')
     if artifact_files > 400:
         print(f'warning: {artifact_files} files is close to the {ARTIFACT_MAX_FILES}-file cap')
     if remove_first:

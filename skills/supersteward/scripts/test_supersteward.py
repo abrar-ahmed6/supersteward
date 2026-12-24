@@ -7139,7 +7139,9 @@ class Tighten(unittest.TestCase):
                 ("f(a,\n  b)\n  .then(c)", "f(a,b).then(c)"), ("if (a) {\n  b();\n}\nc()", "if(a){b();}\nc()"),
                 ("a + +b - -c", "a+ +b- -c"), ("a / b / c", "a/b/c"), ("x = / a\\/[/ ]/g . test(y)", "x=/ a\\/[/ ]/g.test(y)"), ("return / x/", "return/ x/"), ("a / /b/.source", "a/ /b/.source"),
                 ("typeof x in y", "typeof x in y"), ("1 .toFixed()", "1 .toFixed()"), ("'// no  comment' + \"/* nor  this */\"", "'// no  comment'+\"/* nor  this */\""),
-                ("`a  ${ b + `c  ${ {d: 1}.d }  // e` }  f`", "`a  ${b+`c  ${{d:1}.d}  // e`}  f`"), ("a ? .5 : b ?. c", "a?.5:b?.c"), ("x => ({ })\ny", "x=>({})\ny")]:
+                ("`a  ${ b + `c  ${ {d: 1}.d }  // e` }  f`", "`a  ${b+`c  ${{d:1}.d}  // e`}  f`"), ("a ? .5 : b ?. c", "a?.5:b?.c"),
+                ("if (a) /x  y/.test(b)", "if(a)/x  y/.test(b)"), ("while (f(a)) / b/.test(c)", "while(f(a))/ b/.test(c)"), ("(a) / b  / c", "(a)/b/c"), ("a < !--b", "a< !--b"),      # a pattern after if ( ), a division after any other )
+                ("x => ({ })\ny", "x=>({})\ny")]:
             with self.subTest(src):
                 self.assertEqual(H.tighten(src), want)
 
@@ -7160,7 +7162,7 @@ class Tighten(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stderr[-400:])
 
     def test_a_script_it_cant_read_stops_the_build(self):
-        for bad in ("a = 'open", "a = `open ${b}", "a # b"):
+        for bad in ("a = 'open", "a = `open ${b}", "a # b", "x = {} / 2", "if (a) {}\n/x  y/.test(b)"):      # after } a / could be either
             with self.subTest(bad), self.assertRaises(ValueError):
                 H.tighten(bad)
 
@@ -7210,6 +7212,57 @@ class Lighter(Folder):
             with self.subTest(os.path.basename(path)), tempfile.TemporaryDirectory() as d:
                 self.assertIsNone(H.lighter(path, d))
                 self.assertEqual(os.listdir(d), [])
+
+    def points(self, path):
+        return subprocess.run(['ffmpeg', '-loglevel', 'error', '-noautorotate', '-i', path, '-pix_fmt', 'rgba', '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
+
+    def test_a_small_spot_that_would_change_is_never_hidden_by_the_rest(self):
+        # A white page with one small patch of many colours: over the whole picture 256 colours look close enough, in the patch they don't.
+        inside = 'between(X,700,940)*between(Y,500,660)'
+        path = self.still('spot.png', f"color=c=white:s=2400x1500,format=rgb24,geq=r='if({inside},(X-700)*255/240,if(lt(mod(X*7+Y*13,41),6),70,255))':g='if({inside},(Y-500)*255/160,if(lt(mod(X*7+Y*13,41),6),80,255))':b='if({inside},mod(X+Y,256),if(lt(mod(X*7+Y*13,41),6),90,255))'", '-pred', 'mixed', '-compression_level', '1')
+        with tempfile.TemporaryDirectory() as d:
+            up = H.lighter(path, d)
+            self.assertIsNotNone(up, 'packed better')
+            self.assertEqual(self.points(up), self.points(path), 'and the very same points')
+            self.assertLessEqual(os.path.getsize(up), os.path.getsize(path) * 0.9)
+        few = os.path.join(self.dir, 'few.png')
+        subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-i', path, '-vf', 'split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none', '-frames:v', '1', few], check=True)
+        with tempfile.TemporaryDirectory() as d:
+            square, point = H.off_by(path, few, d)
+        self.assertGreater(square, H.LIGHT_PATCH, 'and 256 colours do change it')
+        self.assertGreater(point, 0)
+
+    def test_one_marked_turned_is_not_turned_twice(self):
+        path = self.screen()
+        tiff = b'II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x03\0\0\0\0\0\0\0'      # upside down
+        body = b'eXIf' + tiff
+        with open(path, 'rb') as f:
+            data = f.read()
+        with open(path, 'wb') as f:
+            f.write(data[:33] + len(tiff).to_bytes(4, 'big') + body + zlib.crc32(body).to_bytes(4, 'big') + data[33:])
+        with tempfile.TemporaryDirectory() as d:
+            up = H.lighter(path, d)
+            self.assertIsNotNone(up)
+            square, point = H.off_by(path, up, d)
+            self.assertLessEqual((square, point), (H.LIGHT_PATCH, H.LIGHT_POINT))
+            with open(up, 'rb') as f:
+                self.assertIn(b'eXIf', [k for k, _ in H.png_chunks(f.read())])
+
+    def test_one_that_cannot_be_made_goes_up_as_it_is_and_is_named(self):
+        path = self.screen()
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(H, 'run', side_effect=RuntimeError('no room')):
+            failed = []
+            self.assertIsNone(H.lighter(path, d, failed))
+        self.assertEqual(failed, [(path, 'no room')])
+        with open(path, 'rb') as f:                      # a file whose points can't be unpacked
+            data = f.read()
+        at = data.index(b'IDAT') + 4
+        with open(path, 'wb') as f:
+            f.write(data[:at] + b'\0' * 64 + data[at + 64:])
+        self.put(path)
+        files, out = self.sent()
+        self.assertEqual(files['media/screen.png'], path)
+        self.assertRegex(out, r'note: \S*screen\.png goes up as it is: no lighter copy could be made \(')
 
     def test_its_colours_mean_what_they_meant(self):
         path = self.screen()
