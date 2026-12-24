@@ -1063,6 +1063,7 @@ async function check() {
       const inOne = (r, w) => [r.note, r.conflict && r.conflict.note].some(x => typeof x === 'string' && once(x, w));
       // On a slow machine a save takes longer, so each is waited for, up to ten seconds, before it is judged.
       const until = async f => { let r = await rec(); for (let i = 0; i < 40 && !(r && f(r)); i++) { await p.waitForTimeout(250); r = await rec(); } return r; };
+      await openCard(B, c);      // sent before A's edit landed, it has folded: opened again to write on
       await addLine(B, 'B after A left'); await B.waitForTimeout(1300);
       const r3b = await until(r => once(r.note, 'B after A left'));
       await p.reload(); await p.waitForTimeout(1800);
