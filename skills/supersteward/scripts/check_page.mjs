@@ -13060,16 +13060,16 @@ async function check() {
           for (const row of document.querySelectorAll('#view-work .w:not([data-folded])')) for (const md of row.querySelectorAll('.w-sum > .w-c > .md, .w-note > .w-c > .md')) {
             if (!vis(md)) continue;
             const label = md.closest('.w-note') ? (md.closest('.w-note').querySelector('.w-lbl') || {}).textContent : 'Summary';
-            const ch = (() => { const pr = document.createElement('span'); pr.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;font:' + getComputedStyle(md).font; pr.textContent = '0'.repeat(100); document.body.append(pr); const w = pr.getBoundingClientRect().width / 100; pr.remove(); return w; })();
+            const head = row.querySelector(':is(:scope, :scope > .w-in) > .w-top') || row, short = Math.round((head.getBoundingClientRect().right - md.getBoundingClientRect().right) * 10) / 10;      // how far its lines stop before the row's own end
             const blocks = [...md.querySelectorAll(':scope > p, :scope > ul > li, :scope > ol > li')].map(b => Math.round(b.getBoundingClientRect().height / parseFloat(getComputedStyle(b).lineHeight)));
-            parts.push({ id: row.dataset.id, label, lead: !!md.querySelector(':scope > p.w-lead:first-child'), rows: md.querySelectorAll(':scope > ul.w-pts > li').length, blocks, measure: Math.round(md.getBoundingClientRect().width / ch * 10) / 10, fs: getComputedStyle(md).fontSize });
+            parts.push({ id: row.dataset.id, label, lead: !!md.querySelector(':scope > p.w-lead:first-child'), rows: md.querySelectorAll(':scope > ul.w-pts > li').length, blocks, short, wide: Math.round(md.getBoundingClientRect().width), fs: getComputedStyle(md).fontSize });
           }
           return parts;
         });
         const bad = want.map(([label, id, n]) => { const x = r.find(y => y.id === id && y.label === label); return !x ? id + ' ' + label + ': not shown' : !x.lead || x.rows !== n - 1 ? id + ' ' + label + ': lead ' + x.lead + ', ' + x.rows + ' rows (want ' + (n - 1) + ')' : ''; }).filter(Boolean);
         const flat = r.filter(x => !want.some(([l, id]) => id === x.id && l === x.label) && x.rows > 0);
         expect(want.length > 0 && !bad.length && !flat.length, at(tag + `: a run-on Summary or Where it stands is a lead and a row for each sentence after it; the others stay as written (${want.length} run-on, ${r.length} in all)` + (bad.length ? ': ' + bad.join('; ') : '') + (flat.length ? '; split though short: ' + flat.map(x => x.id + ' ' + x.label).join(', ') : '')));
-        if (width === 1280) expect(r.length > 0 && r.every(x => x.blocks.every(n => n <= 3) && x.measure > 70), at(tag + ': each block of those words runs three lines at most, over the full column (' + r.map(x => x.id + ' ' + x.label + ' ' + x.blocks.join('/') + ' @' + x.measure).join(', ') + ')'));
+        if (width === 1280) expect(r.length > 0 && r.every(x => x.blocks.every(n => n <= 3) && Math.abs(x.short) <= 1), at(tag + ': each block of those words runs three lines at most, over the full column (' + r.map(x => x.id + ' ' + x.label + ' ' + x.blocks.join('/') + ' @' + x.wide + '-' + x.short).join(', ') + ')'));
         await p.locator('#view-work').screenshot({ path: join(out, `r10-work-${width}-${colorScheme}.png`) }).catch(() => {});
         const first = p.locator('#view-work .w:not([data-folded])').filter({ has: p.locator('.w-pts') }).first();
         if (await first.count()) await first.screenshot({ path: join(out, `r10-work-row-${width}-${colorScheme}.png`) }).catch(() => {});
