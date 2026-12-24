@@ -1,7 +1,7 @@
 {
   "name": "supersteward-pane",
   "displayName": "Supersteward pane",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "A read-only pane beside the chat with your Supersteward decisions (sent and settled), the work and the cost, and a link that opens the review page. Answers still go only through the page.",
   "author": {
     "name": "abrar-ahmed6",

@@ -99,7 +99,6 @@ svg{flex:none}
 .gauge{position:absolute;top:0;left:0;visibility:hidden;pointer-events:none;font-size:13px;line-height:18px;white-space:nowrap}
 .gauge::before{content:"Whole round"}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-.nw{white-space:nowrap}
 
 /* ---------- icons (solid, Phosphor's) and status glyphs (1.5 px rings) ---------- */
 .i{width:16px;height:16px;fill:currentColor}
@@ -1248,7 +1247,6 @@ details.steps{margin:4px 0 0}
 .facts [data-tone] > .k > .i{color:var(--tone-mark)}
 /* Checks: the result, then a row for each fact about the run, each with its icon; the row's icon carries the result's colour. */
 .ck-head{margin:0;font-weight:600}
-.ck-fail{font-weight:500}
 .ck{margin:6px 0 0;padding:0;list-style:none}
 .ck:first-child{margin-top:0}
 .ck > li{display:grid;grid-template-columns:calc(var(--s)*8) minmax(0,1fr);column-gap:8px;align-items:start;padding:3px 0}
