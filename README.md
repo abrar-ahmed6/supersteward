@@ -33,9 +33,9 @@ Agents work fast and ask a lot. The questions get buried in the chat, "done" is 
     <th>Each round, with its tasks and cost</th>
   </tr>
   <tr>
-    <td><img src="docs/review-light.png" width="250" alt="Review on a phone, in Light: the first decision, 1 of 6, with short films of each option"></td>
-    <td><img src="docs/work-dark.png" width="250" alt="Work on a phone, in Dark: a piece of work with who is on it, where it lives in git, its checks and the decision it waits on"></td>
-    <td><img src="docs/rounds-light.png" width="250" alt="A round on Work on a phone, in Light: its time to prepare, list price and new tokens, then what it did, each task with its price"></td>
+    <td><img src="docs/review-light.png" width="250" alt="Review on a phone, in Light: a decision, 3 of 6, with a short film of each option"></td>
+    <td><img src="docs/work-dark.png" width="250" alt="Work on a phone, in Dark: a stuck task with the decision it waits on, what it cost, what was done, its checks and where it stands"></td>
+    <td><img src="docs/rounds-light.png" width="250" alt="A round on Work on a phone, in Light: its time to prepare, list price and tokens, then what it did, each task with its price"></td>
   </tr>
   <tr>
     <td>What only you can decide.</td>
