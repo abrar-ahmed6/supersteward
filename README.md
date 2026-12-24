@@ -2,7 +2,7 @@
 
 # Supersteward
 
-**One page between you and your AI agents.** A steward runs a house for its owner: keeps the work going, keeps the books, and brings the owner only the decisions that are theirs to make. Supersteward does that for you and your AI agents. They bring you decisions to make, show you what they're working on, and tell you what it's costing, all on one page that works on your phone and looks at home in Claude.
+**Claude asks. You tap.** A steward runs a house for its owner: keeps the work going, keeps the books, and brings the owner only the decisions that are theirs to make. Supersteward does that for you and Claude. Claude brings you decisions to make, shows you what it and its agents are working on, and tells you what it's costing, all on one page that works on your phone and looks at home in Claude.
 
 **Who it's for:** anyone who builds by handing work to agents and still wants the last word. Vibe coders and founders who don't read diffs. Product managers and owners who decide what ships. Design engineers who judge by looking. Engineers running several agents at once.
 
@@ -23,7 +23,7 @@ Agents work fast and ask a lot. The questions get buried in the chat, "done" is 
 - **Decisions you can see.** One card each, with a film for anything that moves and a picture for anything about looks. Claude says which it would pick and why, and never picks for you.
 - **Answers that arrive.** Tap, type or speak a note, and send everything at once. Claude acts only on what you sent, never on drafts.
 - **Work you can check.** Who is on what, where it lives in git, and what the checks really found. Work with nothing checked says **Not checked**.
-- **Cost you can follow.** What each round took in time, tokens and list price, task by task. Green when it's better for you than last time, red when it's worse.
+- **Cost you can follow.** What each round took in time, tokens and list price, task by task, and how it moved since the round before.
 - **Decisions you can look back on.** A decision that comes back shows what you answered the last time.
 
 <table>
@@ -33,7 +33,7 @@ Agents work fast and ask a lot. The questions get buried in the chat, "done" is 
     <th>Each round, with its tasks and cost</th>
   </tr>
   <tr>
-    <td><img src="docs/review-light.png" width="250" alt="Review on a phone, in Light: the first decision, 1 of 5, with short films of each option"></td>
+    <td><img src="docs/review-light.png" width="250" alt="Review on a phone, in Light: the first decision, 1 of 6, with short films of each option"></td>
     <td><img src="docs/work-dark.png" width="250" alt="Work on a phone, in Dark: a piece of work with who is on it, where it lives in git, its checks and the decision it waits on"></td>
     <td><img src="docs/rounds-light.png" width="250" alt="A round on Work on a phone, in Light: its time to prepare, list price and new tokens, then what it did, each task with its price"></td>
   </tr>

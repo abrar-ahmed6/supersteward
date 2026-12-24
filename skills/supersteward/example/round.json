@@ -3,10 +3,18 @@
  "title": "Round 4",
  "update": {
   "done": "Mock-up films and stills of the list.",
-  "needs": "Your picks on five cards.",
+  "needs": "Start with the list.",
   "next": "Film your picks on a phone build."
  },
  "cards": [
+  {
+   "id": "heard",
+   "kind": "look",
+   "mode": "none",
+   "title": "What I heard from you",
+   "line": "From your last notes:\n- [done] **A calm list.** It settles with no bounce.\n- [done] **Dark.** Its own colours now, **not** inverted ones.\n- [kept] **The fonts.** As they were, as you asked.\n- [later] **The empty list.** It needs a picture; one is drawn for the next round.\n- [answer] **How a card arrives.** Fades and rises is my pick: it’s the calmest.\n- [answer] **Search.** It stays in the toolbar: under the title there’s no room for it.\n- [ask:header] **The header.** Which of these colours is closest to what you meant?",
+   "textOnly": "A summary of your notes, for you to correct."
+  },
   {
    "id": "enter",
    "kind": "motion",
@@ -48,7 +56,7 @@
    "reversible": "easy",
    "evidence": {
     "state": "unverified",
-    "how": "Mock-up films; not filmed on a build"
+    "how": "Mock-up films; not filmed on a phone yet"
    }
   },
   {
@@ -152,6 +160,20 @@
    }
   },
   {
+      "id": "sync-log",
+      "kind": "look",
+      "mode": "one",
+      "title": "Can you send me a log from a phone?",
+      "line": "Edit the same note on two phones at once, then send me the log from **Settings → Debug**.",
+      "textOnly": "A request for a log; there's nothing to look at.",
+      "choices": [
+        {"id": "will", "label": "I’ll send one"},
+        {"id": "cant", "label": "I can’t right now"}
+      ],
+      "noPick": "Only you can tell whether you have a phone to hand.",
+      "work": "sync-fix"
+    },
+  {
    "id": "empty-words",
    "kind": "text",
    "mode": "one",
@@ -177,14 +199,6 @@
     "how": "Reasoned from the app’s other messages; not tried with users"
    },
    "work": "empty-state"
-  },
-  {
-   "id": "heard",
-   "kind": "look",
-   "mode": "none",
-   "title": "What I heard from you",
-   "line": "From your last notes:\n- [done] **A calm list.** It settles with no bounce.\n- [done] **Dark.** Its own colours now, **not** inverted ones.\n- [kept] **The fonts.** As they were, as you asked.\n- [later] **The empty list.** It needs a picture; one is drawn for the next round.\n- [answer] **B** Fades and rises is my pick for how a card arrives: it’s the calmest.\n- [answer] **Search.** It stays in the toolbar: under the title there’s no room for it.\n- [ask] **The header.** Did you mean the title bar or the line under it?",
-   "textOnly": "A summary of your notes, for you to correct."
   },
   {
    "id": "decided",

@@ -372,6 +372,102 @@ class Folder(unittest.TestCase):
             return json.load(f)
 
 
+class Round19Cards(Folder):
+    """The owner's round 19: a film's still is never one flat colour, Verified says where, and an [ask] line names the
+    card that answers it."""
+    def build(self, **card):
+        with open(os.path.join(self.dir, 'round.json'), 'w', encoding='utf-8') as f:
+            json.dump({**ROUND, 'cards': [{'id': 'film', 'noPick': 'It is yours to call', 'kind': 'motion', 'mode': 'one', 'title': 'How a card arrives',
+                                           'line': 'It fades in.', 'options': [{'id': 'a', 'label': 'Fades', 'media': 'media/in.mp4', **card}]}]}, f)
+        p = H.Problems()
+        r = H.load_round(self.dir, H.load_config(self.dir, p), p)
+        return r['cards'][0]['options'][0], p
+
+    def film(self, graph):
+        if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
+            self.skipTest('needs ffmpeg')
+        os.makedirs(os.path.join(self.dir, 'media'), exist_ok=True)
+        H.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', graph, '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+               '-movflags', '+faststart', os.path.join(self.dir, 'media', 'in.mp4')])
+
+    # White for a second and a half, then white with a black block in it.
+    FADE = 'color=white:s=120x200:d=1.5:r=10[a];color=white:s=120x200:d=1.5:r=10,drawbox=x=20:y=40:w=80:h=60:color=black:t=fill[b];[a][b]concat=n=2'
+
+    def lum(self, poster):
+        return H.flat_frame(os.path.join(self.dir, poster))
+
+    def test_a_flat_first_frame_takes_a_later_one(self):
+        self.film(self.FADE)
+        opt, p = self.build()
+        self.assertEqual(p.errors, [])
+        self.assertNotEqual(opt['poster'], 'media/in.poster.jpg')
+        self.assertFalse(self.lum(opt['poster']), opt['poster'])
+        self.assertFalse([w for w in p.warnings if 'flat' in w], p.warnings)
+        # An earlier answer's film is built again with the same still.
+        self.assertEqual(self.build()[0]['poster'], opt['poster'])
+
+    def test_the_authors_moment_wins_and_is_warned_about(self):
+        self.film(self.FADE)
+        opt, p = self.build(posterAt=0.5)
+        self.assertEqual(opt['poster'], 'media/in.poster-500.jpg')
+        self.assertTrue(any('media/in.mp4' in w and 'almost one flat colour' in w and 'posterAt' in w for w in p.warnings), p.warnings)
+
+    def test_a_film_flat_all_through_keeps_its_still_and_is_warned_about(self):
+        self.film('color=white:s=120x200:d=1:r=10')
+        opt, p = self.build()
+        self.assertEqual(opt['poster'], 'media/in.poster.jpg')
+        self.assertTrue(any('every frame' in w for w in p.warnings), p.warnings)
+
+    def test_a_short_flat_film_is_warned_about_never_refused(self):
+        # Ten frames a second for 0.6 s: there is no frame at 0.54 s.
+        self.film('color=white:s=120x200:d=0.6:r=10')
+        opt, p = self.build()
+        self.assertEqual((p.errors, opt['poster']), ([], 'media/in.poster.jpg'))
+        self.assertTrue(any('every frame' in w for w in p.warnings), p.warnings)
+
+    def test_small_marks_on_a_plain_ground_are_not_flat(self):
+        self.film('color=white:s=390x844:d=1:r=10,drawbox=x=30:y=60:w=120:h=14:color=black:t=fill')
+        opt, p = self.build()
+        self.assertEqual((opt['poster'], [w for w in p.warnings if 'flat' in w]), ('media/in.poster.jpg', []))
+
+    def test_evidence_says_where(self):
+        ev = lambda **e: self.problems_of({'state': 'verified', 'how': 'Seen at phone size', **e})
+        got, p = ev(where='in Chrome only')
+        self.assertEqual((got, p.errors), ({'state': 'verified', 'how': 'Seen at phone size', 'where': 'in Chrome only'}, []))
+        for bad in ('x' * 41, 'two\nlines', 7, 'on 80% of phones'):
+            got, p = ev(where=bad)
+            self.assertTrue(got is None and any('"where"' in e for e in p.errors), (bad, got, p.errors))
+        got, p = self.problems_of({'state': 'inferred', 'how': 'Read the code', 'where': 'in Chrome only'})
+        self.assertTrue(got is None and any('"where"' in e and 'verified' in e for e in p.errors), p.errors)
+        card = {'title': 'T', 'line': '', 'mode': 'one', 'options': [], 'choices': [], 'pick': None, 'evidence': {'state': 'verified', 'how': 'Seen'}}
+        wh = {**card, 'evidence': {**card['evidence'], 'where': 'in Chrome only'}}
+        self.assertEqual(H.card_sig(card), H.card_sig(wh), 'no part of the signature')
+
+    def problems_of(self, ev):
+        p = H.Problems()
+        return H.parse_evidence(ev, 'card', p), p
+
+    def test_an_asking_line_names_a_card_of_the_round(self):
+        def lint(line):
+            cards = [{'id': 'heard', 'kind': 'look', 'mode': 'none', 'title': 'What I heard from you', 'line': line, 'textOnly': 'Notes.'},
+                     {'id': 'header', 'kind': 'look', 'noPick': 'Yours', 'title': 'Header', 'line': 'Pick.', 'textOnly': 'Words.', 'choices': [{'id': 'a', 'label': 'A'}]}]
+            with open(os.path.join(self.dir, 'round.json'), 'w', encoding='utf-8') as f:
+                json.dump({**ROUND, 'cards': cards}, f)
+            p = H.Problems()
+            cfg = H.load_config(self.dir, p)
+            H.lint_round(cfg, H.load_round(self.dir, cfg, p), p)
+            return p
+        p = lint('- [ask:header] **Header.** Which one?')
+        self.assertEqual((p.errors, [w for w in p.warnings if '[ask]' in w]), ([], []))
+        p = lint('- [ask:footer] **Footer.** Which one?')
+        self.assertTrue(any('[ask:footer]' in e and 'no card' in e for e in p.errors), p.errors)
+        p = lint('- [ask] **Header.** Which one?')
+        self.assertEqual(p.errors, [])
+        self.assertTrue(any('give it a card of its own' in w for w in p.warnings), p.warnings)
+        p = lint('- [done:header] **Header.** Done.')
+        self.assertTrue(any('[done:header]' in e for e in p.errors), p.errors)
+
+
 class Hash(unittest.TestCase):
     def test_answer_hash_vectors(self):
         for state, want in VECTORS:
@@ -4325,6 +4421,21 @@ class SentenceCase(Folder):
         self.assertEqual(p.errors, [])
         self.assertEqual(len([w for w in p.warnings if 'sentence case' in w]), 2, p.warnings)
 
+    def test_y19w_a_stuck_task_that_asks_for_something_needs_a_card(self):
+        def warned(note, cards=(), status='stuck'):
+            p = H.Problems()
+            H.lint_work({'items': [{'id': 'w1', 'title': 'Fix the sync bug', 'status': status, 'note': note}]}, p, cards)
+            self.assertEqual(p.errors, [])
+            return [w for w in p.warnings if 'asks you for something' in w]
+        for note in ('Can you send me a log from a phone?', 'I need a log from a phone.', 'Send me the log from Settings.',
+                     'It needs your password.', 'Waiting for your password.', 'Plug the phone in, please.'):
+            self.assertEqual(len(warned(note)), 1, note)
+            self.assertEqual(warned(note, [{'id': 'c', 'work': 'w1', 'mode': 'one'}]), [], note)
+            self.assertEqual(len(warned(note, [{'id': 'c', 'work': 'w1', 'mode': 'none'}])), 1, note)
+            self.assertEqual(warned(note, status='working'), [], note)
+        for note in ('The build fails on `a ? b : c`.', 'See https://example.com/x?y=1 for the fault.', 'The server is down.', ''):
+            self.assertEqual(warned(note), [], note)
+
     def test_u2_answered_and_sync_never_stop_on_case(self):
         cards = [self.card(title='which header?', choices=[{'id': 'x', 'label': 'ship it'}, {'id': 'y', 'label': 'wait'}])]
         self.write_round(cards)
@@ -4353,8 +4464,9 @@ class SentenceCase(Folder):
             self.assertEqual([e for e in p.errors + p.warnings if 'sentence case' in e or 'letter' in e or 'Title Case' in e], [], name)
         p = H.Problems()
         rnd = H.load_round(os.path.join(SKILL, 'example'), cfg, p, check_media=False)
-        self.assertTrue(rnd['cards'] and rnd['cards'][0]['options'], 'the example has a card with options')
-        rnd['cards'][0]['options'][0]['label'] = rnd['cards'][0]['options'][0]['label'].lower()
+        opts = next((c['options'] for c in rnd['cards'] if c['options']), None)
+        self.assertTrue(opts, 'the example has a card with options')
+        opts[0]['label'] = opts[0]['label'].lower()
         H.lint_round(cfg, rnd, p)
         self.assertEqual(len([e for e in p.errors if 'sentence case' in e]), 1, p.errors)
 
@@ -4643,6 +4755,30 @@ class Costs(Folder):
             self.assertNotIn('marks', back['list']['options']['shot'], str(odd))
         marks(two)
         self.assertIsNone(marks(None, rid='r2', opts=(v2,)), 'the newest answer’s alone: never an older round’s')
+
+    def test_y19s_the_example_is_as_fresh_as_the_day_it_is_made(self):
+        d = os.path.join(self.dir, 'ex')
+        run('example', d)
+        now, when = dt.datetime.now(dt.timezone.utc), re.compile(r'"(20\d\d-\d\d-\d\dT[^"]*)"')
+        with open(os.path.join(d, 'work.json'), encoding='utf-8') as f:
+            last = max(dt.datetime.fromisoformat(t) for t in when.findall(f.read()))
+        self.assertTrue(19 <= (now - last).total_seconds() / 60 <= 23, f'its latest work is 20 minutes old: {last}')
+        for name in ('costs.json', 'work.json', os.path.join('rounds', 'r2-answered.json'), os.path.join('rounds', 'r3-answered.json')):
+            with open(os.path.join(d, name), encoding='utf-8') as f, open(os.path.join(SKILL, 'example', name), encoding='utf-8') as g:
+                mine, given = json.load(f), json.load(g)
+            for k in ('weekly',):
+                mine.pop(k, None), given.pop(k, None)
+            a, b = when.findall(json.dumps(mine)), when.findall(json.dumps(given))
+            by = {dt.datetime.fromisoformat(x) - dt.datetime.fromisoformat(y) for x, y in zip(a, b)}
+            self.assertEqual((len(a), len(by)), (len(b), 1), f'{name}: every time moved by the same')
+            self.assertTrue(all(dt.datetime.fromisoformat(x) <= now for x in a), f'{name}: none is ahead of now')
+
+    def test_y19s_sync_warns_of_a_stuck_task_that_asks_too(self):
+        with open(os.path.join(self.dir, 'work.json'), 'w', encoding='utf-8') as f:
+            json.dump({'items': [{'id': 'w1', 'title': 'Fix the sync bug', 'status': 'stuck', 'note': 'Waiting for your password.'}]}, f)
+        code, out = run('sync', self.dir)
+        self.assertEqual(code, 0, out)
+        self.assertIn('is stuck and its note asks you for something', out)
 
     def test_the_version_sent_back_is_published_and_no_part_of_the_question(self):
         d = os.path.join(self.dir, 'ex')
@@ -6823,16 +6959,20 @@ class RoundUpdate(Folder):
         for k in wide:
             self.assertTrue(any(f'"update" "{k}"' in w for w in p.warnings), (k, p.warnings))
         # Narrow letters fit more: a sentence of thin letters as long as those is no warning.
-        _, p = self.load(update=dict(fits, needs='Illicit little lilies fill it all in.'))
+        _, p = self.load(update=dict(fits, next='Illicit little lilies fill it all in.'))
         self.assertFalse(p.warnings, p.warnings)
+        # Needs you also holds the number of answers, so its own words have less room, and the warning says so.
+        _, p = self.load(update=dict(fits, needs='Illicit little lilies fill it all in.'))
+        self.assertTrue(any('"Needs you 2 answers." before it' in w for w in p.warnings), p.warnings)
 
     def test_u3_the_header_shows_the_update_in_the_subtitles_place(self):
         with open(os.path.join(self.dir, 'config.json'), 'w', encoding='utf-8') as f:
             json.dump({'title': 'Supersteward', 'subtitle': 'Decisions, work and cost.'}, f)
         head = self.page(subtitle='Which entrance?', update=self.UPDATE)
         self.assertNotIn('class="sub"', head, 'the update replaces the subtitle, the round\'s and the config\'s')
-        rows = re.findall(r'<li><svg class="[gi]"[^>]*aria-hidden="true"><use href="#[gi]-[a-z]+"/></svg><span class="u"><b>([^<]+)</b> ([^<]*)</span></li>', head[head.index('class="update"'):])
-        self.assertEqual(rows, [('Done', 'Built the list films &amp; a calmer header.'), ('Needs you', 'Pick an entrance and the colours.'),
+        rows = re.findall(r'<li data-u="[a-z]+"><svg class="[gi]"[^>]*aria-hidden="true"><use href="#[gi]-[a-z]+"/></svg><span class="u"><b>([^<]+)</b> (.*?)</span></li>', head[head.index('class="update"'):])
+        rows = [(k, re.sub('<[^>]+>', '', v)) for k, v in rows]
+        self.assertEqual(rows, [('Done', 'Built the list films &amp; a calmer header.'), ('Needs you', '2 answers. Pick an entrance and the colours.'),
                                 ('Next', 'Film the pick on a phone build.')])
         self.assertLess(head.index('class="update"'), head.index('id="summary"'), 'it reads before the chips')
         self.assertIn('#g-needs', head)
@@ -6987,6 +7127,50 @@ class CallerRepository(unittest.TestCase):
         """Run from a git hook or a linked worktree, GIT_DIR and friends name the caller's repository; the suite's
         fixtures run git init, config and commit, so it runs with none of them."""
         self.assertEqual([k for k in os.environ if k.startswith('GIT_')], [])
+
+
+class TypeScale(unittest.TestCase):
+    """Four sizes of text, the same on a phone and a laptop (the owner, 24 Dec: too many texts of different sizes). A
+    size, or a line height for one, that isn't in the scale fails here, before anyone sees it."""
+    SCALE = {"28px": {"36px", "1"}, "18px": {"26px", "1"}, "15px": {"22px"}, "13px": {"18px", "22px", "1", "0"}}
+
+    @staticmethod
+    def css():
+        with open(os.path.join(HERE, "..", "template", "page.css"), encoding="utf-8") as f:
+            return f.read()
+
+    def rules(self):
+        css = re.sub(r"/\*.*?\*/", "", self.css(), flags=re.S)
+        for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+            d = dict(x.split(":", 1) for x in body.split(";") if ":" in x)
+            size, line = d.get("font-size", "").strip(), d.get("line-height", "").strip()
+            m = re.search(r"(\d+px)(?:/(\S+))?", d.get("font", ""))
+            if m:
+                size, line = m[1], m[2] or line
+            yield sel.strip().split("\n")[-1], size, line
+
+    def test_only_four_sizes(self):
+        spare = {".gap": "16px", ".tile[data-edit] .txt,.field textarea": "16px"}     # a space with no words in it; a field on a touch screen, where an iPhone zooms the page into anything smaller
+        found = [(sel, size) for sel, size, _ in self.rules() if size and size != "inherit" and size not in self.SCALE and spare.get(sel) != size]
+        self.assertEqual(found, [], "text sizes outside 28, 18, 15 and 13")
+        self.assertEqual({size for _, size, _ in self.rules() if size in self.SCALE}, set(self.SCALE))
+
+    def test_each_size_has_its_line(self):
+        found = [(sel, size, line) for sel, size, line in self.rules() if size in self.SCALE and line and line != "inherit" and line not in self.SCALE[size]]
+        self.assertEqual(found, [], "a line height that isn't its size's")
+
+    def test_a_phone_changes_no_size(self):
+        css = re.sub(r"/\*.*?\*/", "", self.css(), flags=re.S)
+        narrow = [m.start() for m in re.finditer(r"@media \(max-width:(\d+)px\)[^{]*\{", css) if int(m[1]) >= 375]       # under that, a closed round's three figures of 18 don't fit side by side
+        found = []
+        for at in narrow:
+            i = css.index("{", at) + 1; depth = 1; j = i
+            while depth:
+                depth += {"{": 1, "}": -1}.get(css[j], 0); j += 1
+            found += re.findall(r"([^{}]+)\{[^{}]*font-size:(\d+px)", css[i:j])
+        found = [(sel.strip(), size) for sel, size in found if sel.strip() != "#barmsg > .m1" and sel.strip() != "#barmsg"]     # on a very short screen the bar is one line
+        self.assertEqual(found, [], "a size of its own on a phone")
+
 
 if __name__ == '__main__':
     print('Checking ' + PATH)

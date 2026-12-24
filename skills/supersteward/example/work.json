@@ -14,17 +14,17 @@
    "effort": "high",
    "context": 38,
    "tokens": 182000,
-   "minutes": 41,
+   "minutes": 95,
    "expect": 60,
-   "note": "Recording the three options at real speed. The slide and the fade are filmed, and the spring is half done. Each film is trimmed to the moment the card lands, so all three run the same length. The films stay on this computer until the round is published.",
+   "note": "The slide, the fade and the pop are filmed in Light at real speed. Now each is trimmed to the moment the card lands, so all three run the same length.",
    "phase": "editing",
-   "step": "The spring’s curve in `src/list/motion.ts`",
+   "step": "Trimming the pop, timed in `src/list/motion.ts`",
    "since": "2026-12-04T10:41+00:00",
    "steps": [
     {"phase": "reading", "step": "How `CardList.tsx` adds a card now", "at": "2026-12-04T09:20+00:00", "for": 7},
-    {"phase": "planning", "step": "Three arrivals to film: slide, fade and spring", "at": "2026-12-04T09:27+00:00", "for": 9},
+    {"phase": "planning", "step": "Three arrivals to film: slide, fade and pop", "at": "2026-12-04T09:27+00:00", "for": 9},
     {"phase": "building", "step": "A phone build for each of the three", "at": "2026-12-04T09:36+00:00", "for": 24},
-    {"phase": "checking", "step": "Slide and fade filmed at real speed, then trimmed", "at": "2026-12-04T10:00+00:00", "for": 41}
+    {"phase": "checking", "step": "All three filmed at real speed, then trimmed", "at": "2026-12-04T10:00+00:00", "for": 41}
    ],
    "git": {
     "repo": "you/example-app",
@@ -76,12 +76,12 @@
    "worked": [
     [
      "2026-12-04T09:20+00:00",
-     "2026-12-04T10:25+00:00"
+     "2026-12-04T10:55+00:00"
     ]
    ],
    "resumed": "2026-12-04T10:50+00:00",
    "updated": "2026-12-04T10:55+00:00",
-   "summary": "Films of the three ways a new card can arrive, at real speed and at **¼×**. Each is -40% smaller than last round’s, the longest **-55%**.",
+   "summary": "Films of the three ways a new card can arrive, at real speed and at **¼×**. Each is 40% smaller than last round’s, the longest **55%** smaller.",
    "next": "Your pick, then the same film in **Dark**.",
    "code": [
     {
@@ -166,7 +166,7 @@
     ]
    ],
    "updated": "2026-12-04T11:10+00:00",
-   "summary": "Three header colours, as mock-ups in Light: warm sand, cool slate, and white with a coloured rule. Each is checked for contrast against the title and the chips, and slate is the closest call at 4.6:1. Dark isn’t checked yet; it waits for your pick, so only one set is drawn twice.",
+   "summary": "Three header colours, as mock-ups in Light: blue, green and violet. Each is checked for contrast against the title and the chips, and green is the closest call at 4.6:1. Dark isn’t checked yet; it waits for your pick, so only one set is drawn twice.",
    "next": "The colours you pick, in every screen.",
    "checks": {
     "run": 64,

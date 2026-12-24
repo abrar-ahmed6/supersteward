@@ -83,6 +83,7 @@ KINDS = ('motion', 'look', 'text')
 REVERSIBLE = ('easy', 'hard')
 TEXT_MAX = 2000                    # characters in one text option: a wording to compare, not a document
 EVIDENCE_MAX = 80                  # characters in a card's evidence line, or in its "how"
+WHERE_MAX = 40                     # characters in its "where"
 UNSURE_MOST, UNSURE_MAX = 3, 120   # how many doubts a card marks, and the characters in one's words and in its why
 # What never comes from the page (references/answers.md): an action that does it runs only on the reviewer's own words
 # in chat, whatever the page recorded. The build refuses a card whose action does it (acts_for_owner) and warns when an
@@ -167,6 +168,9 @@ ICONS = {
     'chev': 'm184.49 136.49l-80 80a12 12 0 0 1-17-17L159 128L87.51 56.49a12 12 0 1 1 17-17l80 80a12 12 0 0 1-.02 17',
     'down': 'm216.49 104.49l-80 80a12 12 0 0 1-17 0l-80-80a12 12 0 0 1 17-17L128 159l71.51-71.52a12 12 0 0 1 17 17Z',
     'prev': 'M168.49 199.51a12 12 0 0 1-17 17l-80-80a12 12 0 0 1 0-17l80-80a12 12 0 0 1 17 17L97 128Z',
+    # One frame back and forward: a filled arrow against a bar, so they are never taken for the arrows between options.
+    'stepback': 'M148 60.4v135.2a12 12 0 0 1-19.4 9.4L42.8 137.4a12 12 0 0 1 0-18.8L128.600 51a12 12 0 0 1 19.4 9.4Zm36-12.400a12 12 0 0 1 12 12v136a12 12 0 0 1-24 0V60a12 12 0 0 1 12-12Z',
+    'stepon': 'M108 60.4v135.2a12 12 0 0 0 19.4 9.4l85.800-67.600a12 12 0 0 0 0-18.8L127.400 51a12 12 0 0 0-19.4 9.4ZM72 48a12 12 0 0 0-12 12v136a12 12 0 0 0 24 0V60a12 12 0 0 0-12-12Z',
     'undo': 'M236 144a68.07 68.07 0 0 1-68 68H80a12 12 0 0 1 0-24h88a44 44 0 0 0 0-88H61l27.52 27.51a12 12 0 0 1-17 17l-48-48a12 12 0 0 1 0-17l48-48a12 12 0 1 1 17 17L61 76h107a68.08 68.08 0 0 1 68 68',
     'lock': 'M208 80h-32V56a48 48 0 0 0-96 0v24H48a16 16 0 0 0-16 16v112a16 16 0 0 0 16 16h160a16 16 0 0 0 16-16V96a16 16 0 0 0-16-16M96 56a32 32 0 0 1 64 0v24H96Z',
     'flask': 'M221.69 199.77L160 96.92V40h8a8 8 0 0 0 0-16H88a8 8 0 0 0 0 16h8v56.92L34.31 199.77A16 16 0 0 0 48 224h160a16 16 0 0 0 13.72-24.23Zm-90.08-42.91c-15.91-8.05-31.05-12.32-45.22-12.81l24.47-40.8a7.93 7.93 0 0 0 1.14-4.11V40h32v59.14a7.93 7.93 0 0 0 1.14 4.11L183.36 167c-11.96 2.34-29.07 1.34-51.75-10.14',
@@ -432,6 +436,20 @@ def poster_for(src, at=0.25):
     return poster
 
 
+def flat_frame(path, at=None):
+    """Whether a film's frame at `at` seconds (or a picture) is almost one flat colour, which as a film's still would look
+    like an empty box: fewer than 1 in 250 of its points, the frame made 96 by 96, stand apart from its middle colour."""
+    seek = [] if at is None else ['-ss', f'{at:.3f}']
+    out = subprocess.run(['ffmpeg', '-loglevel', 'error', *seek, '-i', path, '-frames:v', '1', '-vf', 'scale=96:96:flags=area',
+                          '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], capture_output=True)
+    px = out.stdout
+    if out.returncode or len(px) != 96 * 96 * 3:
+        raise RuntimeError(out.stderr.decode('utf-8', 'replace').strip() or f'no frame at {at} s')
+    mid = [sorted(px[c::3])[len(px) // 6] for c in range(3)]
+    apart = sum(1 for i in range(0, len(px), 3) if any(abs(px[i + c] - mid[c]) > 10 for c in range(3)))
+    return apart < 96 * 96 // 250
+
+
 # ---------------------------------------------------------------- config, round, plan, costs, sources
 
 # Sentence case, as in Claude's own interface ("Add files or photos", "Permission mode"): what a reviewer reads as a
@@ -477,13 +495,14 @@ def lint_case(what, text, p, warn=False):
 
 
 HEARD = ('done', 'kept', 'later', 'answer', 'ask')   # what became of each note in a "What I heard from you" list
-STATUS_TAG = re.compile(r'^\[([A-Za-z-]+)\]\s+')
+STATUS_TAG = re.compile(r'^\[([A-Za-z-]+)(?::([^\]\s]*))?\]\s+')     # "[ask:<card id>]" names the card that answers it
 
 
-def lint_line(where, text, p):
+def lint_line(where, text, p, cards=()):
     """A card's line reads like the rest of the page: each list item and each paragraph starts with a capital, past any
     bold or italics (a start in `code` is left alone). A status list ("What I heard from you": `- [done] **Topic.** …`)
-    takes a known tag on every item, which the page shows as the row's icon, colour and word."""
+    takes a known tag on every item, which the page shows as the row's icon, colour and word; "[ask:<card id>]" names a
+    card of the round (cards), which the row leads to."""
     lists, cur, start = [], None, True
     def first(t, what):
         t = t.strip()
@@ -523,8 +542,12 @@ def lint_line(where, text, p):
                     p.error(f'{where}: "{i}" needs its topic in bold first, like "- [done] **The rail.** Back to the plain list."')
                 if not t:
                     p.error(f'{where}: a list that says what became of each note needs a tag on every item; "{i}" has none ([done], [kept], [later], [answer] or [ask])')
-                elif t.group(1) not in HEARD:
-                    p.error(f'{where}: "[{t.group(1)}]" is not a tag the page knows; use done, kept, later, answer or ask')
+                elif t.group(1) not in HEARD or (t.group(2) is not None and t.group(1) != 'ask'):
+                    p.error(f'{where}: "{t.group(0).strip()}" is not a tag the page knows; use done, kept, later, answer or ask (ask:<card id> for a question with its own card)')
+                elif t.group(1) == 'ask' and t.group(2) is None:
+                    p.warn(f'{where}: "{i}" asks something with no card to answer it on: give it a card of its own and write [ask:<card id>]')
+                elif t.group(1) == 'ask' and t.group(2) not in cards:
+                    p.error(f'{where}: "{t.group(0).strip()}" names no card of this round; write the id of the card that asks it')
         for i, t in zip(items, tags):
             first(i[t.end():] if t else i, 'the list item')
 
@@ -555,7 +578,7 @@ def lint_round(cfg, rnd, p):
         where = f'card "{c["id"]}"'
         lint_case(f'{where}: the title', c['title'], p)
         lint_owner_only(where, '"action"', c.get('action') or '', p)
-        lint_line(where, c['line'], p)
+        lint_line(where, c['line'], p, {x['id'] for x in rnd['cards']})
         # A card to pick from carries Claude's suggestion or says why it has none: never silently neither.
         if c['mode'] != 'none' and not c.get('approval') and not c.get('pick') and not c.get('noPick'):
             p.error(f'{where}: it has no suggestion of yours. Add "pick" and "why", or say in "noPick" why you suggest nothing, like '
@@ -573,9 +596,25 @@ def lint_round(cfg, rnd, p):
             lint_case(f'{where}: the label of code link "{e["path"]}"', e.get('label'), p)
 
 
-def lint_work(work, p):
+# A stuck task's note that asks the reviewer for something, its code and links aside.
+ASKS = re.compile(r'\?|\b(?:need|needs|needed|please|you|your|yours)\b|\bsend (?:me|us)\b', re.I)
+
+
+def lint_stuck(work, p, cards=()):
+    """A warning, in build and in sync (a task often gets stuck between builds): a stuck task that asks the reviewer for
+    something with no card to answer it on."""
+    asked = {c.get('work') for c in cards if isinstance(c, dict) and c.get('mode') != 'none'}
+    for x in work.get('items') or []:
+        if isinstance(x, dict) and x.get('status') == 'stuck' and x.get('id') not in asked:
+            if ASKS.search(re.sub(r'`[^`]*`|https?://\S+', ' ', str(x.get('note') or ''))):
+                p.warn(f'work.json: "{x.get("id")}" is stuck and its note asks you for something, but no card of this round '
+                       f'belongs to it: add one with "work": "{x.get("id")}" so it can be answered')
+
+
+def lint_work(work, p, cards=()):
     """Work titles and code labels in sentence case too, as warnings: work.json changes while Claude works, and a
     title's case should not stop the review page being built."""
+    lint_stuck(work, p, cards)
     for x in work.get('items') or []:
         if isinstance(x, dict):
             lint_case(f'work.json: "{x.get("id")}": the title', x.get('title'), p, warn=True)
@@ -690,6 +729,24 @@ def media_for(d, item, kind, where, cfg, p, check=True):
         at = item.get('posterAt', 0.25)
         try:
             at = min(max(float(at), 0.0), max(info['duration'] - 0.05, 0.0))
+            if flat_frame(path, at):
+                if 'posterAt' in item:          # the author's moment wins
+                    p.warn(f'{where}: the still of {src} at posterAt {at:g} s is almost one flat colour, so the film looks like an '
+                           'empty box until it plays. Pick a moment that shows something')
+                else:
+                    later = (info['duration'] * i / 10 for i in range(1, 10))
+                    found = None
+                    for t in (t for t in later if t > at):
+                        try:
+                            if not flat_frame(path, t):
+                                found = t
+                                break
+                        except RuntimeError:
+                            break       # past the film's last frame: nothing later to try
+                    if found is None:
+                        p.warn(f'{where}: every frame tried of {src} is almost one flat colour, so its still looks like an empty box')
+                    else:
+                        at = found
             poster = poster_for(path, at)
         except (TypeError, ValueError):
             p.error(f'{where}: posterAt must be a number of seconds')
@@ -984,7 +1041,7 @@ def load_round(d, cfg, p, check_media=True):
     if len(cards) > 20:
         p.warn(f'{len(cards)} cards is a long round; the decisions that matter get lost. Keep a round to the cards that need the reviewer')
     return {'id': rid, 'title': str(title), 'subtitle': str(r.get('subtitle') or cfg['subtitle'] or ''),
-            'update': parse_update(r.get('update'), p), 'cards': cards}
+            'update': parse_update(r.get('update'), p, sum(1 for c in cards if c['mode'] != 'none')), 'cards': cards}
 
 
 REPLY_MAX = 400                    # characters in Claude's reply to one card, and in why a card has no suggestion
@@ -1008,7 +1065,12 @@ def update_line_px(word, sentence):
     return 15 * (em(word + ' ') * 1.06 + em(sentence)) * 1.03
 
 
-def parse_update(u, p):
+def asks_words(n):
+    """How many answers the round asks for, as the header says it before Claude's words: '5 answers.', or nothing."""
+    return f'{n} answer{"" if n == 1 else "s"}.' if n else ''
+
+
+def parse_update(u, p, asks=0):
     """The round's update, at the top of the page in the subtitle's place: three plain sentences, what was done, what
     needs the reviewer and what's next ({"done", "needs", "next"}). Gives them stripped, or None when there is none."""
     if u is None:
@@ -1030,22 +1092,26 @@ def parse_update(u, p):
     # A sentence that wraps costs a line more each time; it still builds, with a warning.
     room = UPDATE_PHONE - 32 - 28  # the page's 16 px gutters on a phone, the icon's column and the word's space
     for k, word in UPDATE:
-        wide = update_line_px(word, out[k])
+        lead = asks_words(asks) if k == 'needs' else ''
+        wide = update_line_px(word, f'{lead} {out[k]}' if lead else out[k])
         if wide > room:
-            p.warn(f'round.json: "update" "{k}" is wider than one line of a {UPDATE_PHONE} px phone with "{word}" before it '
+            p.warn(f'round.json: "update" "{k}" is wider than one line of a {UPDATE_PHONE} px phone with "{word}{lead and " " + lead}" before it '
                    f'(about {round(wide / room * 100)}% of the line): it wraps, and pushes the first decision down a line; say it shorter')
     return out
 
 
-def update_html(u):
+def update_html(u, asks=0):
     """The update for the header: each sentence after its word, as one short list (a screen reader hears it as one). Each
     line has an icon the page already uses for the same thing (done, needs you, next), only for the eye: the word says it."""
     glyph = lambda state, shape: f'<svg class="g" data-s="{state}" aria-hidden="true"><use href="#g-{shape}"/></svg>'
+    # Needs you gives the number of answers the round asks for, the same as Review's, before Claude's words; the page
+    # keeps it true as they are given (page.js: drawNeeds).
+    words = lambda k: esc(u[k]) if k != 'needs' else f'<span><span class="u-n">{asks_words(asks)}</span> <span class="u-w">{esc(u[k])}</span></span>'
     # Needs you with nothing in it ("Nothing on this page.") calls for no one: a plain check, never the amber mark.
     calm = re.match(r'(?:nothing|none)\b', u['needs'], re.I)
     marks = {'done': glyph('done', 'done'), 'needs': icon('check') if calm else glyph('waiting', 'needs'), 'next': icon('next')}
     return ('<ul class="update" aria-label="This round">'
-            + ''.join(f'<li>{marks[k]}<span class="u"><b>{word}</b> {esc(u[k])}</span></li>' for k, word in UPDATE) + '</ul>')
+            + ''.join(f'<li data-u="{k}">{marks[k]}<span class="u"><b>{word}</b> {words(k)}</span></li>' for k, word in UPDATE) + '</ul>')
 
 
 def parse_evidence(ev, where, p):
@@ -1072,9 +1138,9 @@ def parse_evidence(ev, where, p):
     if not isinstance(ev, dict):
         p.error(f'{where}: "evidence" is {{"state": "verified" | "inferred" | "unverified", "how": "<a few words>"}}')
         return None
-    extra = sorted(set(ev) - {'state', 'how'})
+    extra = sorted(set(ev) - {'state', 'how', 'where'})
     if extra:
-        p.error(f'{where}: "evidence" has only "state" and "how", not {", ".join(extra)}')
+        p.error(f'{where}: "evidence" has only "state", "how" and "where", not {", ".join(extra)}')
         return None
     state, how = ev.get('state'), ev.get('how', '')
     if state not in EVIDENCE_STATES:
@@ -1093,7 +1159,14 @@ def parse_evidence(ev, where, p):
     if how and score(how):
         p.error(f'{where}: evidence "how" says what you did in words, never a score or a percentage')
         return None
-    return {'state': state, 'how': how}
+    place = ev.get('where')
+    if place is None:
+        return {'state': state, 'how': how}
+    if state != 'verified' or not isinstance(place, str) or not place.strip() or '\n' in place or len(place.strip()) > WHERE_MAX or score(place):
+        p.error(f'{where}: evidence "where" is for verified, when it wasn\'t everywhere: one plain line of at most {WHERE_MAX} '
+                'characters, like "in Chrome only"')
+        return None
+    return {'state': state, 'how': how, 'where': place.strip()}
 
 
 def plain(t):
@@ -2410,7 +2483,7 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
     lint_round(cfg, rnd, p)
     costs = load_costs(d, p)
     work = load_work(d, p)
-    lint_work(work, p)
+    lint_work(work, p, rnd['cards'])
     known = {x.get('id'): x for x in work.get('items') or [] if isinstance(x, dict)}
     for c in rnd['cards']:
         if c.get('work') and c['work'] not in known:
@@ -2473,8 +2546,8 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
     data_json = json.dumps(data, ensure_ascii=False).replace('<', '\\u003c')
     links = ''.join(f'<a href="{esc(l["url"])}" target="_blank" rel="noopener">{esc(l["label"])}{icon("out")}</a>' for l in cfg['links'])
     # The round's update takes the subtitle's place: where things stand reads before any card.
-    subtitle = update_html(rnd['update']) if rnd.get('update') else f'<p class="sub">{esc(rnd["subtitle"])}</p>' if rnd['subtitle'] else ''
     waiting = sum(1 for c in rnd['cards'] if c['mode'] != 'none')
+    subtitle = update_html(rnd['update'], waiting) if rnd.get('update') else f'<p class="sub">{esc(rnd["subtitle"])}</p>' if rnd['subtitle'] else ''
     fills = {
         'lang': esc(cfg['lang']), 'title': esc(cfg['title']), 'heading': esc(cfg['title']), 'search': esc(search_text(cfg).strip()),
         'subtitle': subtitle, 'round_title': round_title_html(rnd['title']), 'links': f'<nav class="links" aria-label="Links">{links}</nav>' if links else '',
@@ -2484,7 +2557,7 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
         'js': re.sub(r'^[ \t]*//[^\n]*\n', '', piece('page.js'), flags=re.M), 'sprite': sprite(),
         # A tab's icon, twice: an outline, and the solid one that takes its place while its tab shows.
         **{f'tab_{t}': icon(k + '-o', 'off') + icon(k, 'on') for t, k in (('review', 'inbox'), ('work', 'layers'))},
-        **{f'icon_{k}': icon(k) for k in ('send', 'x', 'prev', 'chev', 'down', 'play', 'check', 'note', 'pen', 'undo', 'sun', 'moon')},
+        **{f'icon_{k}': icon(k) for k in ('send', 'x', 'prev', 'chev', 'stepback', 'stepon', 'down', 'play', 'check', 'note', 'pen', 'undo', 'sun', 'moon')},
     }
     page = re.sub(r'\{\{(\w+)\}\}', lambda m: fills[m.group(1)], piece('page.html'))
 
@@ -3065,7 +3138,8 @@ def read_card(x, sig=None):
     if options is None or choices is None:
         return None
     ev = x.get('evidence')
-    ev = {'state': txt(ev.get('state')), 'how': txt(ev.get('how'))} if isinstance(ev, dict) else ev if isinstance(ev, str) else None
+    ev = ({'state': txt(ev.get('state')), 'how': txt(ev.get('how')), **({'where': ev['where']} if txt(ev.get('where')) else {})}
+          if isinstance(ev, dict) else ev if isinstance(ev, str) else None)
     unsure = x.get('unsure')
     unsure = [{'words': u['words'], 'why': u['why']} for u in unsure if isinstance(u, dict) and txt(u.get('words')) and txt(u.get('why'))] if isinstance(unsure, list) else []
     return {'sig': x['sig'] if isinstance(x.get('sig'), str) else (sig or ''), 'title': txt(x.get('title')), 'line': txt(x.get('line')),
@@ -6561,7 +6635,8 @@ def cmd_work(a):
         state = a.evidence or old['state']
         how = a.evidence_how if a.evidence_how is not None else (old.get('how', '') if state == old.get('state') else '')
         p = Problems()
-        ev = parse_evidence({'state': state, 'how': how}, f'work "{a.id}"', p)
+        kept = {'where': old['where']} if a.evidence_how is None and state == old.get('state') and old.get('where') else {}
+        ev = parse_evidence({'state': state, 'how': how, **kept}, f'work "{a.id}"', p)
         if p.errors:
             die('; '.join(p.errors) + '. Nothing was changed.')
     if ck is not None:
@@ -6747,6 +6822,8 @@ def cmd_sync(a):
     raw = {'cards': raw} if isinstance(raw, list) else raw
     rnd = {'id': round_id(raw), 'title': str(raw.get('title') or raw.get('round') or round_id(raw))}     # half-written cards don't matter here
     costs, work = load_costs(d, p), load_work(d, p)
+    asks = raw.get('cards', raw.get('items'))
+    lint_stuck(work, p, asks if isinstance(asks, list) else ())
     p.stop_if_any('CANNOT SYNC')               # the work's warnings show here too, as in build
     read_saved(os.path.join(d, 'rounds', f'{rnd["id"]}-answered.json'))     # damaged: stop before anything is written
     started = cost_auto_start(d, rnd, costs)
@@ -7167,6 +7244,22 @@ def example_spacing(x0_right, tight=10):
     return example_screen(gap=24), example_screen(gap=tight, x0=x0_right)
 
 
+def example_dates(d, now):
+    """The sample's own times, moved together so its latest is 20 minutes ago: left as written, a sample made weeks later
+    would say it was just updated beside a task that has waited for nineteen days."""
+    when, names = re.compile(r'"(\d{4}-\d\d-\d\dT\d\d:\d\d\+00:00)"'), ['costs.json', 'work.json', 'rounds/r2-answered.json', 'rounds/r3-answered.json']
+    texts = {}
+    for name in names:
+        with open(os.path.join(d, name), encoding='utf-8') as f:
+            texts[name] = f.read()
+    # The week's reset is ahead of the rest, and set apart (cmd_example).
+    last = max(dt.datetime.fromisoformat(t) for t in when.findall(texts['work.json']))
+    by = now.replace(second=0, microsecond=0) - dt.timedelta(minutes=20) - last
+    for name, text in texts.items():
+        with open(os.path.join(d, name), 'w', encoding='utf-8') as f:
+            f.write(when.sub(lambda m: '"' + (dt.datetime.fromisoformat(m.group(1)) + by).strftime('%Y-%m-%dT%H:%M+00:00') + '"', text))
+
+
 def cmd_example(a):
     need_tools('ffmpeg', 'ffprobe')
     enc = ffmpeg_encoder()
@@ -7175,6 +7268,7 @@ def cmd_example(a):
     write_gitignore(a.dir)
     # This week's reading is of now, so the page shows whether the week lasts: one from a week gone by says nothing.
     path, now = os.path.join(a.dir, 'costs.json'), dt.datetime.now(dt.timezone.utc)
+    example_dates(a.dir, now)
     costs = read_json(path, 'costs.json')
     costs['weekly'].update(at=iso(now), resetsAt=iso(now.replace(minute=0) + dt.timedelta(days=2, hours=13)))
     write_json(path, costs)
