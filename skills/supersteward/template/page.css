@@ -368,7 +368,7 @@ code{padding:2px 4px;border-radius:var(--r-chip);background:var(--code-bg);font:
 svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transform .15s var(--ease)}
 /* A link inside a sentence takes a 44 px tap on a touch screen, reaching down, where a thumb lands, more than up: of two on
    lines that follow each keeps its own line; nothing moves, as an inline box's padding makes no room. */
-@media (pointer:coarse){:is(.md,.wk-p) a:not(.btn,.h-go){padding:4px 0 22px}}
+@media (pointer:coarse){:is(.md,.wk-p) a:not(.btn,.h-go){padding:5px 0 23px}}
 @media (pointer:coarse){.u-go{position:relative;z-index:1;display:inline-block;margin-block:-14px;padding-block:14px}}
 @media (hover:hover){a[target]:hover > svg.i.out,.md a[target]:hover::after{transform:translate(1px,-1px)}}
 .md blockquote{padding-inline-start:12px;border-inline-start:3px solid var(--line);color:var(--ink-2)}
@@ -428,7 +428,7 @@ svg.i.out{flex:none;width:12px;height:12px;color:var(--ink-3);transition:transfo
 .unsure{cursor:pointer;border-radius:var(--r-bar);text-decoration:underline dashed 1.5px var(--warn-mark);text-decoration-skip-ink:none;text-underline-offset:4px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
 .unsure[aria-expanded=true]{text-decoration-style:solid}
 @media (hover:hover){.unsure:hover{background:var(--warn-tint)}}
-@media (pointer:coarse){.unsure{margin:0 -4px;padding:4px 4px 22px}}
+@media (pointer:coarse){.unsure{margin:0 -4px;padding:5px 4px 23px}}
 .unsure-why{display:flex;align-items:flex-start;gap:8px;margin:6px 0 0;color:var(--ink-2);font:15px/22px var(--sans);white-space:normal;overflow-wrap:anywhere}
 .unsure-why[hidden]{display:none}
 .unsure-why > .i{flex:none;width:16px;height:22px;color:var(--warn-mark)}

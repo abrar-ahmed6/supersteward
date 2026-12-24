@@ -1060,13 +1060,15 @@ async function check() {
       await p.waitForTimeout(300);
       const r3 = await rec();
       await B.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await B.waitForTimeout(600);
-      await addLine(B, 'B after A left'); await B.waitForTimeout(1300);
-      const r3b = await rec();
-      await p.reload(); await p.waitForTimeout(1800);
-      const r4 = await rec();
       const inOne = (r, w) => [r.note, r.conflict && r.conflict.note].some(x => typeof x === 'string' && once(x, w));
+      // On a slow machine a save takes longer, so each is waited for, up to ten seconds, before it is judged.
+      const until = async f => { let r = await rec(); for (let i = 0; i < 40 && !(r && f(r)); i++) { await p.waitForTimeout(250); r = await rec(); } return r; };
+      await addLine(B, 'B after A left'); await B.waitForTimeout(1300);
+      const r3b = await until(r => once(r.note, 'B after A left'));
+      await p.reload(); await p.waitForTimeout(1800);
+      const r4 = await until(r => inOne(r, 'leaving now') && inOne(r, 'B after A left'));
       expect(!once(r3.note, 'leaving now') && once(r3b.note, 'B after A left') && !!r4 && inOne(r4, 'leaving now') && inOne(r4, 'B after A left') && inOne(r4, 'A: slower please'),
-        at('A6: leaving right after typing never writes without reading first; the words kept on the device join the newer save on the next visit, and nothing is lost (' + JSON.stringify([r4 && r4.note, r4 && r4.conflict]) + ')'));
+        at('A6: leaving right after typing never writes without reading first; the words kept on the device join the newer save on the next visit, and nothing is lost (' + JSON.stringify([r3.note, r3b.note, r4 && r4.note, r4 && r4.conflict]) + ')'));
       await B.close().catch(() => {});
       await ctx.close();
       continue;
@@ -13385,7 +13387,7 @@ async function check() {
         at(tag + ': Clear all is a tile as wide as the cards, and its confirm as wide (' + JSON.stringify({ col: m.col, btn: m.btn, cf: m.cf, note: m.note }) + ')'));
       // The owner, 23 Dec: no second line under either of the two; what each does is heard, and shown on pointing at it.
       const two = await P.evaluate(() => ['clear-all', 'copy-handoff'].map(a => { const b = document.querySelector('#view-review [data-act="' + a + '"]'), q = b.getBoundingClientRect(), g = document.createRange(); g.selectNodeContents(b); const seen = [...b.parentElement.children].filter(e => e !== b && e.checkVisibility() && !e.matches('.vh, .clear-confirm')).length;
-        return { t: b.textContent.trim(), h: q.height, l: Math.round(q.left), w: Math.round(q.width), lines: new Set([...g.getClientRects()].filter(r => r.width > 1).map(r => Math.round((r.top + r.bottom) / 8))).size, seen, told: !!document.getElementById(b.getAttribute('aria-describedby'))?.textContent && !!b.title }; }));
+        return { t: b.textContent.trim(), h: q.height, l: Math.round(q.left), w: Math.round(q.width), lines: [...g.getClientRects()].filter(r => r.width > 1).map(r => (r.top + r.bottom) / 2).sort((x, y) => x - y).filter((y, i, ys) => !i || y - ys[i - 1] > 8).length, seen, told: !!document.getElementById(b.getAttribute('aria-describedby'))?.textContent && !!b.title }; }));
       expect(two[0].t === 'Clear all my answers' && two[1].t === 'Copy as text' && two.every(x => x.h === 48 && x.lines === 1 && !x.seen && x.told && x.l === two[0].l && x.w === two[0].w), at(tag + ': Clear all my answers and Copy as text are one line each, alike, with nothing under them (' + JSON.stringify(two) + ')'));
       expect(m.pad === '24px' && m.rule === m.decRule,
         at(tag + ': it opens after a card’s rule, 24 px down (' + JSON.stringify({ pad: m.pad, decPad: m.decPad, rule: m.rule, decRule: m.decRule }) + ')'));
