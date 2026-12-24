@@ -11,7 +11,7 @@
   // state has one glyph (g-<shape>) wherever it shows, coloured by data-s: the ring fills as a thing moves along.
   const ic = (n, cls) => '<svg class="i' + (cls ? ' ' + cls : '') + '" aria-hidden="true"><use href="#i-' + n + '"/></svg>';
   const SHAPE = { open: 'ring', waiting: 'needs', stuck: 'stuck', working: 'half', review: 'three', done: 'done', unchecked: 'unchecked',
-    draft: 'half', changed: 'needs', sent: 'three', settled: 'done', dropped: 'dropped', queued: 'ring', later: 'later', none: 'none', 'later-on': 'later-on', 'none-on': 'none-on', picked: 'done',
+    draft: 'half', changed: 'needs', sent: 'three', given: 'given', settled: 'done', dropped: 'dropped', queued: 'ring', later: 'later', none: 'none', 'later-on': 'later-on', 'none-on': 'none-on', picked: 'done',
     info: 'info', pick: 'ring', box: 'box', 'box-on': 'box-on' };
   const gl = s => '<svg class="g" data-s="' + s + '" aria-hidden="true"><use href="#g-' + (SHAPE[s] || 'ring') + '"/></svg>';
   // A glyph that changes state while the reviewer is looking sweeps into its new state (once; transform and opacity
@@ -74,19 +74,23 @@
   };
   // What became of each note in a "What I heard from you" list (`- [done] **Topic.** Words`): its tone, its mark, its
   // word (on its switch, and on its row for a screen reader) and the same word in the counts. The colours are
-  // the page's own: done green, asking you amber (needs you), the rest grey.
+  // the page's own: done green, asking you amber (needs you), the rest grey. Who answered is said: `answer` is a note
+  // of theirs that Claude replied to, `you` a line that asked and that they have answered (heardKind; never written).
   const HEARD = { done: ['good', 'done', 'Done', 'done'], kept: ['neutral', 'i:check', 'Kept', 'kept'], later: ['neutral', 'later', 'Later', 'later'],
-    answer: ['neutral', 'i:note', 'Answered', 'answered'], ask: ['warn', 'needs', 'For you', 'for you'] };
+    answer: ['neutral', 'i:note', 'Claude replied', 'replied to'], you: ['neutral', 'given', 'You answered', 'answered by you'], ask: ['warn', 'needs', 'For you', 'for you'] };
   const HEARD_ITEM = /^\[(done|kept|later|answer|ask)(?::([A-Za-z0-9._-]+))?\]\s+(.+)$/;     // "[ask:<card id>]" names its card
-  // The card that answers an asking line, and whether it has: then the line reads Answered.
+  // The card that answers an asking line, and whether it has: then the line reads You answered.
   const askCard = id => (id ? DATA.cards.find(c => c.id === id) : null);
-  const heardKind = (k, id) => { const c = k === 'ask' && askCard(id); return c && kindOf(c, get(c.key)) === 'answer' ? 'answer' : k; };
+  const heardKind = (k, id) => { const c = k === 'ask' && askCard(id); return c && kindOf(c, get(c.key)) === 'answer' ? 'you' : k; };
   // The rows: the mark in its colour, the topic in bold and the words under it; what became of it is said once, by the
   // mark (the owner, round 19), with its word for a screen reader. Counts first: chips of each colour, or, once the list is long, switches that show only that kind (the
   // owner, round 18), like Work's. No rule between rows, no button on a row: the card's note is where to say Claude heard
   // something wrong.
-  // The counts in words, for the card's folded row: "4 done, 1 kept".
-  const heardCounts = line => { const n = {}; String(line || '').split('\n').forEach(l => { const m = /^- (.+)$/.exec(l.trim()), x = m && HEARD_ITEM.exec(m[1]); if (x) { const k = heardKind(x[1], x[2]); n[k] = (n[k] || 0) + 1; } }); return Object.keys(HEARD).filter(k => n[k]).map(k => n[k] + ' ' + HEARD[k][3]).join(', '); };
+  // The counts in words, for the card's folded row, which says whose they are: "Your 5 notes: 4 done, 1 kept";
+  // only whose while the saved answers that would change them are still loading (wait).
+  const heardIn = line => String(line || '').split('\n').map(l => { const m = /^- (.+)$/.exec(l.trim()); return m && HEARD_ITEM.exec(m[1]); }).filter(Boolean);
+  const heardWords = ks => { const n = {}; ks.forEach(k => { n[k] = (n[k] || 0) + 1; }); return Object.keys(HEARD).filter(k => n[k]).map(k => (ks.length > 1 ? n[k] + ' ' : '') + HEARD[k][3]).join(', '); };
+  const heardCounts = (line, wait) => { const xs = heardIn(line), whose = xs.length > 1 ? 'Your ' + xs.length + ' notes' : 'Your note'; return !xs.length ? '' : wait && xs.some(x => askCard(x[2])) ? whose : whose + ': ' + heardWords(xs.map(x => heardKind(x[1], x[2]))); };
   // A switch that shows only one kind of row, on Work and in What I heard from you: its mark, its word, its count.
   const switchHtml = (act, k, on, mark, word, n, tone) => '<button type="button" class="btn small" data-act="' + act + '" data-k="' + k + '"' + (tone ? ' data-tone="' + tone + '"' : '') + ' aria-pressed="' + on + '">' + mark + '<span>' + esc(word) + '</span> <span class="n">' + n + '</span></button>';
   const showingWords = (some, all, what) => (some === null ? 'All ' : some + ' of ') + plural(all, what);
@@ -96,12 +100,12 @@
     const n = {}; ks.forEach(k => { n[k] = (n[k] || 0) + 1; });
     const kinds = Object.keys(HEARD).filter(k => n[k]);
     return ks.length > 5 && kinds.length > 1
-      ? '<div class="only"><div class="only-r" role="group" aria-label="Show only">' + kinds.map(k => switchHtml('heard', k, false, heardMark(HEARD[k][1]), HEARD[k][2], n[k], HEARD[k][0])).join('') + '</div><p class="only-say" hidden><span></span> <button type="button" class="btn ghost small" data-act="heard-all">Show all</button></p></div>'
-      : '<ul class="summary h-sum" aria-label="What became of your notes">' + kinds.map(k => '<li data-tone="' + HEARD[k][0] + '"><b>' + n[k] + '</b> ' + HEARD[k][3] + '</li>').join('') + '</ul>';
+      ? '<div class="only"><div class="only-r" role="group" aria-label="Show only">' + kinds.map(k => switchHtml('heard', k, false, heardMark(HEARD[k][1]), HEARD[k][2], n[k], HEARD[k][0])).join('') + '</div><p class="only-say" hidden><span></span> <button type="button" class="btn ghost small" data-act="heard-all">Clear filter</button></p></div>'
+      : '<ul class="summary h-sum">' + kinds.map(k => '<li data-tone="' + HEARD[k][0] + '"><b>' + n[k] + '</b> ' + HEARD[k][3] + '</li>').join('') + '</ul>';
   };
   const heardList = items => {
     const rows = items.map(x => { const [, k, ask, rest] = HEARD_ITEM.exec(x), t = /^\*\*(\S(?:.{0,198}?\S)?)\*\*\s*(.*)$/.exec(rest); return { k, ask: k === 'ask' && askCard(ask), topic: t ? t[1].replace(/[.:]$/, '') : '', text: t ? t[2] : rest }; });
-    return heardTop(rows.map(r => r.k)) + '<ul class="heard">' + rows.map(r => { const [tone, m, word] = HEARD[r.k];
+    return '<p class="h-cap">What became of your ' + (rows.length > 1 ? rows.length + ' notes' : 'note') + '</p>' + heardTop(rows.map(r => r.k)) + '<ul class="heard">' + rows.map(r => { const [tone, m, word] = HEARD[r.k];
       // An asking line ends with the way to its card.
       const go = r.ask ? ' <a class="h-go" href="#item-' + esc(r.ask.key) + '" data-act="goto" data-key="' + esc(r.ask.key) + '">Answer it</a>' : '';
       return '<li data-h="' + r.k + '" data-tone="' + tone + '"' + (r.ask ? ' data-ask="' + esc(r.ask.id) + '"' : '') + '>' + heardMark(m) + (r.topic ? '<p class="h-t">' + mdInline(r.topic) + '</p>' : '') + '<span class="h-s vh">' + word + '</span>'
@@ -309,6 +313,7 @@
   // them) and where a send lands. A host gives them; a page on no host takes the agent named at build (config "agent").
   const named = (k, d) => (HOST ? HOST[k] : given && shortName(given[k]) ? given[k] : d);
   const AGENT = named('agent', shortName(DATA.agent) ? DATA.agent : 'Claude'), HOST_NAME = named('name', AGENT), CHANNEL = (HOST && HOST.channel) || 'the thread';
+  HEARD.answer[2] = AGENT + ' replied';
   const SAYS = ic(markOf(AGENT) || 'sparkle');       // beside what the agent says: its maker's mark, or a sparkle for any other
   const SEND_TO = 'Send to ' + AGENT;
   // A send record of a page from before hosts were named (no `to`) came from claude.ai, the only host then.
@@ -796,6 +801,7 @@
         }
       }
       safely(rerender);
+      if (loaded) safely(() => foldLeft(!activeKey && scrollY < 1));      // read on another device: one line here too
     }
     baseline(); keepSeen();
     marksDone = true; safely(comeBack);
@@ -808,6 +814,23 @@
     [...workItems(), ...upNext()].forEach(x => { seenHere.w[x.id] = workSig(x); });
     keepSeen();
   };
+  // What I heard from you is read once its end has been on screen a moment (0.4 s for each of its rows in sight, 1 to 5
+  // seconds), or once the reviewer folds it or sends the round; then it folds to one line, here and on their other
+  // devices. The mark is for these words: a line that says something new is unread, and open. Scrolling past it is not reading.
+  const readKey = c => 'h:' + c.key + ':' + hash(c.line), isRead = c => recap(c) && has(seenHere.c, readKey(c));
+  const markRead = c => { if (!recap(c) || isRead(c)) return; seenHere.c[readKey(c)] = 1; keepSeen(); };
+  const ends = new Map();            // each unread list's last row: the timer running while it is in sight
+  const clearOf = el => { const r = el.getBoundingClientRect(); return r.height > 0 && r.bottom <= innerHeight - (bar.hidden ? 0 : Math.max(0, barH)) + 1 && r.bottom > topEdge(); };
+  const reading = li => {
+    const c = itemsById.get(li.closest('.dec')?.dataset.item), at = ends.get(li), on = li.isConnected && document.visibilityState === 'visible' && clearOf(li);
+    if (!c || !li.isConnected || isRead(c)) { clearTimeout(at); ends.delete(li); endSight.unobserve(li); return; }
+    if (!on) { clearTimeout(at); ends.set(li, 0); return; }
+    if (!at) ends.set(li, setTimeout(() => { ends.set(li, 0); if (document.visibilityState === 'visible' && clearOf(li)) markRead(c); reading(li); }, Math.min(5000, Math.max(1000, 400 * [...li.parentElement.children].filter(clearOf).length))));
+  };
+  const readingAll = () => [...ends.keys()].forEach(reading);
+  const endSight = typeof IntersectionObserver === 'function' ? new IntersectionObserver(es => es.forEach(e => reading(e.target)), { threshold: [0, .5, 1] }) : null;
+  const watchRead = () => { if (endSight) DATA.cards.filter(c => recap(c) && !isRead(c)).forEach(c => { const li = $$('ul.heard > li', document.getElementById('item-' + c.key)).pop(); if (li) { ends.set(li, 0); endSight.observe(li); } }); };
+  document.addEventListener('visibilitychange', readingAll);
   const markHtml = (id, word) => (word ? '<span class="gap">\u2002</span><span class="new" data-seen="' + esc(id) + '"><span class="vh">, </span>' + word + '<span class="vh"> since you looked</span></span>' : '');
   const cardMark = c => {
     if (firstLook) return '';
@@ -848,7 +871,7 @@
     }
   }, { threshold: Array.from({ length: 21 }, (_, i) => i / 20) }) : null;
   let nearlyRaf = 0;
-  const lookAgain = () => { if (nearlyRaf || !nearly.size) return; nearlyRaf = requestAnimationFrame(() => { nearlyRaf = 0; if (document.visibilityState !== 'visible') return; [...nearly].forEach(el => { if (!el.isConnected) nearly.delete(el); else if (enough(el)) markSeen(el); }); }); };
+  const lookAgain = () => { if (nearlyRaf || !(nearly.size || ends.size)) return; nearlyRaf = requestAnimationFrame(() => { nearlyRaf = 0; if (document.visibilityState !== 'visible') return; readingAll(); [...nearly].forEach(el => { if (!el.isConnected) nearly.delete(el); else if (enough(el)) markSeen(el); }); }); };
   addEventListener('scroll', lookAgain, { passive: true }); addEventListener('resize', lookAgain);
   const watchSeen = root => { if (onScreen) $$('[data-seen]', root).forEach(m => { const el = seenRow(m); el.dataset.seenRow = m.dataset.seen; onScreen.unobserve(el); onScreen.observe(el); }); };
   const unwatchSeen = root => { if (onScreen) $$('[data-seen]', root).forEach(m => onScreen.unobserve(seenRow(m))); };
@@ -1091,8 +1114,9 @@
     if (b.hasAttribute('aria-label')) { b.setAttribute('aria-label', noteName(o, has)); b.title = noteName(o, has); } else { const w = $('span', b); if (w) w.textContent = has ? 'Note' : 'Add a note'; }
   };
   // A still or film's button says Loading picture or Loading film, in words and as busy, until it has loaded; then it is
-  // named for what it opens. Couldn't load and Try again come later (mediaFailed); its name and words are kept on it
+  // named for what it opens and what Claude says it shows (`alt`, for whoever can't see it). Couldn't load and Try again come later (mediaFailed); its name and words are kept on it
   // (data-name, data-what) for when it is tried again.
+  const shownIn = o => (o.label || '') + (o.alt ? (o.label ? ': ' : '') + o.alt : '') + (o.drew || '');      // a picture's or film's words: its label, what it shows, the marks on it
   let mediaN = 0;
   const mediaBtn = (act, attrs, name, what, film) => {
     const id = 'mw-' + (++mediaN), kind = film ? 'film' : 'picture';
@@ -1146,7 +1170,7 @@
     const wide = o.type === 'text' ? '' : c.options.length === 1 ? ' solo' : o.w / o.h > 1.25 ? ' wide' : '';
     const body = o.type === 'text'
       ? '<div class="txt"><span class="wd" id="' + esc(wdId(c, o)) + '" data-v="' + esc(versionOn(c, s, o)) + '">' + wordsHtml(c, s, o) + '</span><span class="tick">' + ICON.tick + '</span></div>'
-      : mediaBtn('open', ' aria-haspopup="dialog" style="--ar:' + o.w + '/' + o.h + '"', 'Open ' + (o.label || 'this') + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(o.dur) + ')' : ''), o.label, o.type === 'video')
+      : mediaBtn('open', ' aria-haspopup="dialog" style="--ar:' + o.w + '/' + o.h + '"', 'Open ' + (o.label || 'this') + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(o.dur) + ')' : '') + (o.alt ? ': ' + o.alt : ''), o.label, o.type === 'video')
         + (o.type === 'video'
           ? '<video muted playsinline preload="metadata" poster="' + esc(o.poster) + '" src="' + esc(o.src) + '"></video>'
           : '<img loading="lazy" decoding="async" src="' + esc(o.src) + '" alt="' + esc(o.label) + '">')
@@ -1228,7 +1252,7 @@
     const v = cutOf(k), second = nameIn(pair[1], 1);
     return '<div class="ba" role="group" data-pair="' + esc(k) + '" data-kind="picture" aria-label="' + esc(bothNames(pair) + ', one over the other') + '" style="--ar:' + (pair[0].w / pair[0].h).toFixed(4) + ';--x:' + (100 - v) + '%">'
       + '<input type="range" class="ba-range" data-act="ba-range" min="0" max="100" step="1" value="' + v + '" aria-label="' + esc('How much of ' + second + ' shows') + '" aria-valuetext="' + v + '%">'
-      + pair.map((o, i) => '<img class="ba-' + 'ab'[i] + '" loading="lazy" decoding="async" draggable="false" src="' + esc(o.src) + '" alt="' + esc(o.label + (o.drew || '')) + '">' + sentMarks(o, true)).join('')      // the marks under the second picture, which covers them as it covers the first
+      + pair.map((o, i) => '<img class="ba-' + 'ab'[i] + '" loading="lazy" decoding="async" draggable="false" src="' + esc(o.src) + '" alt="' + esc(shownIn(o)) + '">' + sentMarks(o, true)).join('')      // the marks under the second picture, which covers them as it covers the first
       + '<span class="ba-line" aria-hidden="true"><span class="ba-grip">' + ic('prev') + ic('chev') + '</span></span>'
       + pair.map((o, i) => '<span class="ba-name ' + 'ab'[i] + '" aria-hidden="true">' + esc(nameIn(o, i)) + '</span>').join('')
       + '</div>';
@@ -1370,7 +1394,7 @@
   // A verdict card (built from mode "verdict"): finished work, Approve or Needs changes, one tap each. The two cover every
   // answer, so it offers no None of these and no note as the answer; Decide later stays. Needs changes asks for the note.
   const CHANGES = 'changes';
-  const noteAsks = (c, s) => (c.approval && s.picks.includes(CHANGES) ? 'What needs to change?' : s.verdict === 'none' && !s.note.trim() ? 'What would work better? (optional)' : c.mode === 'none' ? (c.id === 'decided' ? 'Something to change?' : 'Anything to change?') : 'Add a note');
+  const noteAsks = (c, s) => (c.approval && s.picks.includes(CHANGES) ? 'What needs to change?' : s.verdict === 'none' && !s.note.trim() ? 'What would work better? (optional)' : c.mode === 'none' ? (c.id === 'decided' ? 'Something to change? (optional)' : 'Anything to change?') : 'Add a note');
   // What counts: the moment a film note starts with is no note on its own (N3, noteText with the answer hash below);
   // picks and notes on options that are gone from the card no longer count (R5).
   const optsOf = c => (c.choices.length ? c.choices : c.options);
@@ -1532,6 +1556,8 @@
     return '<article class="dec" id="item-' + k + '" data-item="' + k + '" data-state="' + st + '">'
       // Folded once answered: the decision, the answer and where it stands on one row; opening it shows the card again.
       + '<h2 class="fold" hidden><button type="button" data-act="unfold" aria-expanded="false" aria-controls="body-' + k + '">' + gl(st) + '<span class="fold-l"><span class="fold-t">' + esc(c.title) + '</span><span class="fold-a"></span><span class="fold-n"></span><span class="fold-r"></span></span><span class="fold-s"></span>' + ICON.chev + '</button></h2>'
+      // One tap from the folded row to its note (the owner, round 20): beside the row's own button, never inside it.
+      + (pickable(c) ? '<button type="button" class="btn ghost small fold-note" data-act="fold-note" aria-describedby="t-' + k + '" hidden>' + ic('note') + '<span>Add a note</span></button>' : '')
       + '<div class="dec-body" id="body-' + k + '">'
       + '<h2 class="title" tabindex="-1">' + gl(st) + '<span class="tt"><span id="t-' + k + '">' + esc(c.title) + '</span><span class="vh st-word"></span>' + cardMark(c) + '</span></h2>'
       + foldUp('fold', 'body-' + k, 't-' + k)
@@ -1551,6 +1577,8 @@
       // The piece of work it belongs to, where it stands and a way to its row on Work (syncLinks), kept up as the work moves.
       // Said once for cards in a row that belong to the same task: on the first of them.
       + (c.work && DATA.cards[order.get(c.key) - 1]?.work !== c.work ? '<div class="to-work" hidden></div>' : '')
+      // The round of Work it asks about, one tap away; that round links back here.
+      + (c.aboutRound ? '<p class="to-round" hidden></p>' : '')
       // Whether what the answer set going ran, has not run yet, or why it didn't: Claude's record, apart from the answer (runOf).
       + (c.action ? '<p class="claude-meta ran-line" hidden></p>' : '')
       // Claude's suggestion, a quiet box never picked for the reviewer, always stands right above the answers (the owner,
@@ -1585,7 +1613,7 @@
       : '<div class="empty"><h2>Nothing to decide yet</h2><p>When ' + esc(AGENT) + ' adds decisions, open this page again to see them.</p></div>';     // the top line says there are none (E2)
     views.review.insertAdjacentHTML('beforeend', DATA.cards.length ? handoff() : '');
     $$('#view-review .new').forEach(m => { m.hidden = true; });       // shown once the saved answers say the card has none
-    watchSeen(views.review);
+    watchSeen(views.review); watchRead();
     growAll($$('#view-review .note textarea'));
     watchBa(views.review);
     syncAllTools();
@@ -2384,6 +2412,7 @@
     if (offline()) keepOffline();      // what has only now loaded is kept on this device too
     renderBar(); renderSummary(); syncViewer();
     if (figs) safely(() => turnFigures(figs));
+    DATA.cards.filter(recap).forEach(c => syncFold(c.key));
     r.met.forEach(k => arrivedSay(k, { met: true })); r.arrived.forEach(k => arrivedSay(k, { arrived: true }));
     r.unsaved.forEach(k => { if (!writing[k]) flush(k); });
     foldLeft(first && !activeKey && scrollY < 1);     // a reload that keeps its place leaves what's on screen open
@@ -2422,7 +2451,8 @@
     if (act === 'tidy-undo') return undoTidy(b.closest('.note'));
     if (act === 'unfold') return unfold(b.closest('.dec'));
     if (act === 'add-note') { const n = $('.dec-body > .note', b.closest('.dec')); n.dataset.open = ''; syncFold(key); const ta = $('textarea', n); grow(ta); ta.focus(); return; }
-    if (act === 'fold') { const el = b.closest('.dec'); foldHere(el); return $('.fold button', el).focus({ preventScroll: true }); }
+    if (act === 'fold-note') return goToNote(key, $('.dec-body > .note textarea', b.closest('.dec')));
+    if (act === 'fold') { const el = b.closest('.dec'); markRead(itemsById.get(el.dataset.item)); foldHere(el); return $('.fold button', el).focus({ preventScroll: true }); }
     if (act === 'why') return toast(b.title);
     if (act === 'verdict') return setVerdict(key, b.dataset.v);
     if (act === 'verdict-undo') return undoVerdict(key);
@@ -2468,6 +2498,7 @@
     if (act === 'to-card') { ev.preventDefault(); toTab('review'); return goTo(b.dataset.key); }
     if (act === 'peek') return togglePeek(key, b);
     if (act === 'more-skipped') return moreLeftOut(b);
+    if (act === 'to-round') { ev.preventDefault(); return toRound(b.dataset.r); }
     if (act === 'to-work') { ev.preventDefault(); closeFloat(); return toWork(b.dataset.id); }
     if (act === 'lanes-all') return allLanes(b);
     if (act === 'done-toggle') { doneOpen = !doneOpen; return renderWork(); }
@@ -2937,10 +2968,11 @@
   };
 
   // ---------- answered cards fold to one row ----------
-  // A card folds once it has an answer or was left for later; never one that changed since it was answered, or whose
-  // latest change hasn't saved.
+  // A card folds once it has an answer or was left for later, and What I heard from you once it is read; never one that
+  // changed since it was answered, or whose latest change hasn't saved.
   const allSent = () => { const ds = DATA.cards.filter(pickable); return ready && ds.length > 0 && ds.every(d => headOf(d.id) && !readyOf(d.key) && !heldOf(d.key)); };
-  const foldable = c => { const s = get(c.key), k = kindOf(c, s); return (k === 'answer' || k === 'later' || recap(c) && allSent()) && !changedOf(c) && !unsaved.has(c.key) && !s.conflict && !headsSplit(c.key); };
+  const allRead = () => { if (allSent()) DATA.cards.forEach(markRead); };      // the whole round went: what it opened with has served
+  const foldable = c => { const s = get(c.key), k = kindOf(c, s); return (k === 'answer' || k === 'later' || isRead(c)) && !changedOf(c) && !unsaved.has(c.key) && !s.conflict && !headsSplit(c.key); };
   const firstWords = (t, n = 10) => { const w = String(t).trim().split(/\s+/); return w.slice(0, n).join(' ') + (w.length > n ? '…' : ''); };
   const labelOf = (c, id) => { const x = optsOf(c).find(o => o.id === id); return x ? optLabel(x) : id; };
   // An answer in a few words: what was chosen (one wording by its first words too, never only its nickname), then the
@@ -2993,8 +3025,10 @@
   const keepFolds = () => { if (verified) device.set(FOLDS, JSON.stringify([ROUND.id, ...$$('#view-review > .dec[data-folded]').map(el => el.dataset.item)])); };
   const holdFolds = () => {
     let kept = null; try { kept = JSON.parse(device.get(FOLDS)); } catch (e) {}
+    // What I heard from you waits for nothing: what it says is on the page, and whether it was read is on this device.
+    DATA.cards.filter(isRead).forEach(c => setFold(document.getElementById('item-' + c.key), true));
     if (!Array.isArray(kept) || kept[0] !== ROUND.id) return;
-    for (const key of cardKeys) if (kept.indexOf(key) > 0) { heldFolds.add(key); setFold(document.getElementById('item-' + key), true); }
+    for (const key of cardKeys) if (kept.indexOf(key) > 0 && !recap(itemsById.get(key))) { heldFolds.add(key); setFold(document.getElementById('item-' + key), true); }
   };
   const dropHeld = () => {
     if (!heldFolds.size) return;
@@ -3006,7 +3040,7 @@
     if (heldFolds.has(key)) { $('.fold-a', el).textContent = 'Loading your answer…'; $('.fold-s', el).textContent = '\u00a0'; return; }      // the line where it stands keeps its room
     const s = get(key), fa = $('.fold-a', el), fs = $('.fold-s', el), st = cardState(c), word = statusOf(c, s), sw = $('.st-word', el);
     const run = runOf(c, s), fn = $('.fold-n', el), rl = $('.ran-line', el);
-    if (fa) fa.textContent = answerText(c, s) || (recap(c) ? heardCounts(c.line) : '');
+    if (fa) fa.textContent = [recap(c) ? heardCounts(c.line, !loaded) : '', answerText(c, s)].filter(Boolean).join(' · ');
     // Claude's reply to this very answer, in its words; one marked replied without them says where it is.
     // A Decide later has words too when Claude answered what its note asked: shown, and the card stays left for later.
     const asked = kindOf(c, s) === 'later' && (word.startsWith('Sent ') || word === 'Accepted in chat') && settledOf(c, s, headOf(c.id), 'told');
@@ -3030,7 +3064,9 @@
     if (sw) sw.textContent = (word ? ', ' + word : '') + (run ? ', ' + run.word : '');
     if (hd) $$('.note[data-item="' + CSS.escape(key) + '"] .state').forEach(e => { if (e.textContent !== 'Saved') return; e.textContent = 'Sent'; syncTools(e.closest('.note')); });      // an open card's note says it went
     el.toggleAttribute('data-alert', st === 'changed' || unsaved.has(key));
-    const fu = $('.fold-up', el); if (fu) fu.hidden = !foldable(c);
+    // While the answer can still go with one, and has none yet.
+    const fq = $('.fold-note', el); if (fq) fq.hidden = !(canEdit(key) && readyOf(key) && !noteText(s.note) && !Object.values(s.notes || {}).some(noteText));
+    const fu = $('.fold-up', el); if (fu) fu.hidden = !foldable(c) && !recap(c);
     if (el.dataset.state !== st) { el.dataset.state = st; $$('.fold button > .g, .dec-body > h2.title > .g', el).forEach(g => setGlyph(g, st)); }
   };
   // What was sent can change while the page is open: a second answer that arrives brings its chooser at once (R16).
@@ -3897,7 +3933,7 @@
   // ---------- the bar ----------
   const WHY_OFF = { no_session: AGENT + ' isn’t connected. Ask ' + AGENT + ' in chat to use your saved answers.', writers_only: 'Only editors of this page can send answers to ' + AGENT + '.', off: HOST && HOST.id === 'claude' ? 'Comments aren’t available here.' : 'Sending isn’t available here.',
     no_lease: 'This page can’t make sure answers are sent only once here, so it doesn’t send. Ask ' + AGENT + ' in chat to use your saved answers.' };
-  let sayTimer = 0, actsHtml = '', barPrimary = 'send', barShown = '', nothingYet = false, reasonAsk = false;     // Send pressed with nothing to send; or with a Needs changes that has no reason
+  let sayTimer = 0, actsHtml = '', barPrimary = 'send', barShown = '', nothingYet = false, reasonAsk = false, begun = false;     // Send pressed with nothing to send; or with a Needs changes that has no reason
   const ACT_LOOK = { 'bar-there': [2, 'check'], 'bar-retry': [2, 'repeat'], 'bar-load': [2, 'repeat'], 'bar-reload': [2, 'repeat'], 'bar-stay': [2, 'pen'], 'bar-reload-yes': [2, 'repeat'], 'bar-show': [3, 'scan'], 'bar-reason': [2, 'pen'], 'bar-anyway': [2, 'send'] };
   // A Send blocked because this page can't send here says so in the bar's own words, beside it, before any tap,
   // also while the bar says something else first: that headline, then the reason's (two sentences at most, D2;
@@ -3998,7 +4034,8 @@
     else {
       const lp = lastPosted(), xs = leftFor(), left = xs.length, tail = left ? left + ' left.' : tasksSay() || (lp && !repliedTo(lp.f) ? AGENT + ' takes it from here.' : 'Nothing else needs you.');
       plain = !lp || lp.t <= backAt;      // a send confirmed since the return is the newer news
-      next = lp || DATA.cards.some(c => headsOf(c.id).length) ? nextFor() : null;
+      next = nextFor();      // nothing to send and a question left: the button is the way to it, from the start (the owner, round 20)
+      const went = !!lp || DATA.cards.some(c => headsOf(c.id).length);
       if (lp) {
         // How many went and how many are left, by the header's own count; once Claude replied, that, and what is left.
         const rep = repliedTo(lp.f), in_ = DATA.cards.filter(c => c.mode !== 'none' && answered(c) && isSent(get(c.key), headOf(c.id))), word = in_.some(c => headOf(c.id).source === 'chat') ? 'answered' : 'sent', k = in_.length;
@@ -4007,9 +4044,9 @@
         const first = rep ? sentTo(lp.f.rec) + ' replied to your ' + sentWhen(lp.t) + ' send.' : left && k ? k + ' ' + word + ', ' + tail : (k > 1 ? 'All ' + k + ' ' + word : 'Sent') + '.';
         msg = left && k && !rep ? first : first + ' ' + tail; cut = msg.length > first.length ? first.length : 0; label = next ? label : 'Sent';
       }
-      else if (next || DATA.cards.some(c => headsOf(c.id).length)) { msg = 'Nothing new to send.' + (left ? ' ' + tail : ''); loud = false; }
-      else { const some = DATA.cards.some(pickable); msg = nothingYet ? (some ? 'Pick something first.' : 'Write a note first.') : some ? 'No answers yet.' : 'No notes yet.'; loud = nothingYet; }
-      if (next) label = 'Next question';
+      else if (went) { msg = 'Nothing new to send.' + (left ? ' ' + tail : ''); loud = false; }
+      else { const some = DATA.cards.some(pickable); msg = some ? 'No answers yet.' : nothingYet ? 'Write a note first.' : 'No notes yet.'; loud = nothingYet && !some; }
+      if (next) label = went || begun ? 'Next question' : 'First question';
     }
     if (lagging && show) { const first = one ? msg : (msg.match(rec && rec.unsure ? /[^.!?…]+[.!?…]$/ : /^.*?[.!?…](?=\s|$)/) || [msg])[0].trim(); msg = first + ' This page couldn’t record the send yet: keep it open.'; cut = first.length; }      // one thing more, never a pile (D2)
     // Show and Retry stay whatever else the bar says, while a change hasn't saved (P2).
@@ -4039,7 +4076,7 @@
     const offWhy = (clearing || offline()) && !sending ? msg : off;
     if (sendWhy.textContent !== offWhy) sendWhy.textContent = offWhy;      // why Send can't send, read with Send (E16)
     sendBtn.hidden = !show || acts.some(([a]) => a === 'bar-stay' || a === 'bar-reason'); sendBtn.removeAttribute('disabled');
-    if (offline() || net === 'back' && !next) next = null;
+    if (offline() && next) { next = null; label = SEND_TO; }
     sendBtn.setAttribute('aria-disabled', String(!next && (!can || !!sending || clearing)));
     const face = next ? 'next' : label === 'Sent' ? 'check' : 'send'; sendBtn.toggleAttribute('data-next', !!next);
     { const u = $('svg use', sendBtn); if (u && u.getAttribute('href') !== '#i-' + face) u.setAttribute('href', '#i-' + face); }
@@ -4485,7 +4522,7 @@
       takeDoc(PRE + sub, body);
       await postFrom(sub, { visit });
     } catch (e) { oddStop(e); }
-    finally { letGo(lease); sending = ''; renderBar(); renderSummary(); syncFolds(); DATA.cards.forEach(c => safely(() => syncVNote(c.key))); checkSend(); }
+    finally { letGo(lease); sending = ''; allRead(); renderBar(); renderSummary(); syncFolds(); DATA.cards.forEach(c => safely(() => syncVNote(c.key))); checkSend(); }
   };
   // The rest of a send cut short, or a part the reviewer checked was not in Comments (`repost`): the same send, the
   // same id and thread, under the lease.
@@ -4497,7 +4534,7 @@
       if (lease !== 'held') return halt(busyText(lease));
       await postFrom(rec.sub, { visit: newVisit(), repost: repost ? rec.k : null });
     } catch (e) { oddStop(e); }
-    finally { letGo(lease); sending = ''; renderBar(); renderSummary(); syncFolds(); DATA.cards.forEach(c => safely(() => syncVNote(c.key))); checkSend(); }
+    finally { letGo(lease); sending = ''; allRead(); renderBar(); renderSummary(); syncFolds(); DATA.cards.forEach(c => safely(() => syncVNote(c.key))); checkSend(); }
   };
   // Don't send the rest (a drop), and It's there: under the lease, from the send's records read fresh. A part confirmed
   // meanwhile is never dropped (a drop covers only parts without a confirmation); It's there confirms the part found.
@@ -4539,8 +4576,8 @@
   sendBtn.addEventListener('click', () => {
     if (barPrimary === 'next') { const c = nextOn(); return c && goTo(c.key); }
     if (sending || clearing) return;
-    // Nothing picked yet: it says what comes first, each time it is pressed.
-    if (sendBtn.getAttribute('aria-disabled') === 'true') { if (/^(No (answers|notes) yet|(Pick something|Write a note) first)\.$/.test(barShown)) { nothingYet = true; barShown = ''; renderBar(); } return; }
+    // Nothing written yet, in a round with nothing to pick: it says what comes first, each time it is pressed.
+    if (sendBtn.getAttribute('aria-disabled') === 'true') { if (/^(No notes yet|Write a note first)\.$/.test(barShown)) { nothingYet = true; barShown = ''; renderBar(); } return; }
     if (!recovering() && outgoing().some(k => noReason(itemsById.get(k), get(k)))) { reasonAsk = true; renderBar(); return $('[data-act="bar-reason"]', barActs)?.focus(); }
     const rec = recovering();
     if (rec && barPrimary === 'there') return settleSend('there');
@@ -4574,9 +4611,10 @@
   const lbTouch = matchMedia('(pointer: coarse)');
   const hintHtml = () => (lbTouch.matches ? 'Pinch or double-tap to zoom' : 'Pinch, scroll or double-click to zoom')
     + (mediaEl?.tagName === 'VIDEO' ? '<span class="keys">' + (media(cur.c).length > 1 ? ' · ← → between options' : '') + ' · , . step a frame · Esc closes</span>' : '');
-  // On a phone the arrows stand below the picture, at the ends of the row with its buttons; wider, beside the picture.
-  const narrow = matchMedia('(max-width: 560px)'), acts = $('.lb-acts', lb), navs = $$('.lb-nav', lb);
-  const placeNavs = () => { const [prev, next] = navs; if (narrow.matches) { acts.prepend(prev); acts.append(next); } else stage.append(prev, next); };
+  // On a phone the arrows stand below the picture, at the ends of the row with its buttons; wider, beside the picture. A
+  // film's speeds go beside play there, so its actions keep one row, as a picture's do.
+  const narrow = matchMedia('(max-width: 560px)'), acts = $('.lb-acts', lb), navs = $$('.lb-nav', lb), rates = $('.lb-rates', lb);
+  const placeNavs = () => { const [prev, next] = navs; if (narrow.matches) { acts.prepend(prev); acts.append(next); lbVid.append(rates); } else { stage.append(prev, next); $('.lb-row', acts).prepend(rates); } };
   narrow.addEventListener('change', placeNavs); placeNavs();
   let marking = false, pen = null;     // Mark up pressed; the mark being drawn ({ id: its pointer, x: its points })
   const lbCmp = $('.lb-cmp', lb);      // one at a time, or the slider, for two stills of one size
@@ -4744,10 +4782,10 @@
       if (due !== me || !cur) return; if (pen) { me.go = ready; return; }      // a mark being drawn is finished first, on the picture it is for
       keep.place = place || (keeps ? placeNow() : null); if (film) keep.film = keep.film || momentNow(); swap(keep);
     };
-    if (!film) { el.alt = (o.label || '') + (o.drew || ''); el.draggable = false; el.src = o.src; el.decode().then(ready, ready); return; }
+    if (!film) { el.alt = shownIn(o); el.draggable = false; el.src = o.src; el.decode().then(ready, ready); return; }
     // Its first picture is that very moment, so it is found before the film is put up. Some phones load no film that isn't
     // on the page: after a second and a half its own still goes up, and it finds its moment there.
-    Object.assign(el, { muted: true, playsInline: true, preload: 'auto' });
+    Object.assign(el, { muted: true, playsInline: true, preload: 'auto' }); el.setAttribute('aria-label', shownIn(o));
     el.addEventListener('loadeddata', () => { if (due !== me) return; keep.film = momentNow(); keep.at = toMoment(el, keep.film); el.addEventListener('seeked', ready, { once: true }); }, { once: true });
     el.addEventListener('error', ready, { once: true });
     // (The still lies behind it, at the film's shape: Safari drops a poster once told to play or seek, and has no shape yet.)
@@ -4766,8 +4804,8 @@
     lbCmp.hidden = !two; $$('[data-ba]', lbCmp).forEach(b => b.setAttribute('aria-pressed', (b.dataset.ba === '1') === !!both));
     z = { s: 1, x: 0, y: 0 }; apply();
     if (keep) frame.replaceChildren(keep.el); else frame.innerHTML = both ? slideHtml(pairKey(c), both) : o.type === 'video'
-      ? '<video src="' + esc(o.src) + '" poster="' + esc(o.poster) + '" playsinline muted></video>'
-      : '<img src="' + esc(o.src) + '" alt="' + esc(o.label + (o.drew || '')) + '" draggable="false">';
+      ? '<video src="' + esc(o.src) + '" poster="' + esc(o.poster) + '" playsinline muted aria-label="' + esc(shownIn(o)) + '"></video>'
+      : '<img src="' + esc(o.src) + '" alt="' + esc(shownIn(o)) + '" draggable="false">';
     mediaEl = frame.firstElementChild; held = null;
     mediaClear(frame); frame.removeAttribute('data-ready'); frame.dataset.kind = o.type === 'video' ? 'film' : 'picture'; frame.dataset.what = both ? '' : o.label || '';
     if (both) watchBa(frame);
@@ -4803,7 +4841,7 @@
   const step = d => {
     const list = media(cur.c), n = list.length; if (n < 2) return;
     const j = (list.findIndex(o => o.id === (due?.opt || cur.opt)) + d + n) % n;
-    turnTo(list[j], () => say((list[j].label || cur.c.title) + (list[j].drew || '') + ', ' + (j + 1) + ' of ' + n));
+    turnTo(list[j], () => say((list[j].label || cur.c.title) + ', ' + (j + 1) + ' of ' + n + (list[j].alt ? '. ' + list[j].alt : '') + (list[j].drew || '')));
   };
   // While the viewer is open it is the page (a modal dialog), so what the page says goes inside it: both status lines
   // (the page's and the send bar's), and the toast with its Undo, just above the viewer's controls, where it is seen,
@@ -5027,10 +5065,10 @@
   const lvHtml = lv => (lv ? '<span class="lv" data-l="' + lv[0] + '">' + ICON.up + esc(lv[1]) + '</span>' : '');
 
   // ---------- work: who is on what, where it stands, and what it took ----------
-  const STATUS = { stuck: 'Stuck', waiting: 'Needs you', working: 'In progress', review: 'Being checked', done: 'Done', dropped: 'Dropped', queued: 'Up next' };
-  const GROUPS = ['waiting', 'stuck', 'working', 'review'];
+  const STATUS = { stuck: 'Stuck', waiting: 'Needs you', given: 'You answered', working: 'In progress', review: 'Being checked', done: 'Done', dropped: 'Dropped', queued: 'Up next' };
+  const GROUPS = ['waiting', 'stuck', 'given', 'working', 'review'];
   // Each status is said on a label tinted by what it means, as the header's chips are (the owner, 17 Dec).
-  const GROUP_TONE = { waiting: 'warn', stuck: 'bad', working: 'neutral', review: 'neutral', done: 'good', dropped: 'neutral', queued: 'neutral' };
+  const GROUP_TONE = { waiting: 'warn', stuck: 'bad', given: 'neutral', working: 'neutral', review: 'neutral', done: 'good', dropped: 'neutral', queued: 'neutral' };
   const KIND = { main: 'Main session', session: 'Separate session', subagent: 'Helper agent', person: 'Person' };
   const KIND_ICON = { main: 'terminal', session: 'window', subagent: 'bot', person: 'user' };
   const DAY = 864e5, WEEK = 7 * DAY, FOLDED_SHOWN = 8;
@@ -5052,11 +5090,6 @@
   const gitLink = (text, url) => (url ? '<a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(text) + ICON.out + '</a>' : esc(text));
   // A chip: an icon and a few words; its icon tinted by what they mean (good, warn, bad, info, merged), or plain.
   const chip = (icon, html, tone, cls) => '<span class="chip' + (cls ? ' ' + cls : '') + '"' + (tone ? ' data-tone="' + tone + '"' : '') + '>' + icon + '<span>' + html + '</span></span>';
-  // A part of a row's quiet line: an icon and its words, a link when it has an address.
-  const metaI = (icon, html, tone, url, cls) => {
-    const at = ' class="' + cls + '"' + (tone ? ' data-tone="' + tone + '"' : ''), inner = icon + '<span>' + html + '</span>';
-    return url ? '<a' + at + ' href="' + esc(url) + '" target="_blank" rel="noopener">' + inner + ICON.out + '</a>' : '<span' + at + '>' + inner + '</span>';
-  };
   // Where a piece of work lives, in a few plain words: merged, waiting to merge (its pull request's number and link), on
   // GitHub, only on this computer. All of it in grey: none of it asks the reviewer for anything.
   // The same place in words (the hand-off says it): its icon, words, tone, and the pull request it names, with its link.
@@ -5072,11 +5105,6 @@
     if (g.newCommits === 0) return { icon: 'dashed', text: 'No changes yet', tone: '' };
     return null;
   };
-  const placeOf = g => { const f = placeFact(g); return f ? metaI(ic(f.icon), esc(f.text) + (f.pr ? ' <span class="num">#' + f.pr.number + '</span>' : ''), f.tone, f.url || '', 'place') : ''; };
-  // A pull request closed without merging says so beside it: the place says where the branch is.
-  const closedPr = g => { const pr = g && g.pr && num(g.pr.number) ? g.pr : null; return pr && pr.state === 'CLOSED' && g.merged !== true ? metaI(ic('pr-closed'), 'PR <span class="num">#' + pr.number + '</span> closed', 'bad', https(pr.url), 'pr') : ''; };
-  // The repository and the branch, as Claude's composer shows them: one quiet part of the line.
-  const gitPart = g => (g && g.branch ? '<span class="w-git">' + ic('branch') + '<span>' + esc([String(g.repo || '').split('/').pop(), g.branch].filter(Boolean).join(' · ')) + '</span></span>' : '');
   // Everything git says about it, for Details: uncommitted changes, commits only here, the pull request, how far behind.
   const gitFacts = g => {
     if (!g || !(g.branch || g.worktree)) return [];
@@ -5265,17 +5293,19 @@
   // nothing, and nothing once every card it waits on was answered and sent: then it waits on Claude.
   const asksOf = x => DATA.cards.filter(c => c.work === x.id && c.mode !== 'none');
   // Claude's words on a task written before an answer to it went say so, until Claude writes again.
-  const standsWord = x => { const u = Date.parse(x.updated || ''); return x.status !== 'done' && asksOf(x).some(c => { const h = headOf(c.id); return h && h.kind === 'answer' && h.at > u; }) ? 'Before your answer' : 'Where it stands'; };
+  const wasBefore = x => { const u = Date.parse(x.updated || ''); return x.status !== 'done' && asksOf(x).some(c => { const h = headOf(c.id); return h && h.kind === 'answer' && h.at > u; }); };
+  const standsWord = x => (wasBefore(x) && !youAnswered(x) ? 'Before your answer' : 'Where it stands');
   // A task's questions still open: its cards on Review not yet answered and sent. A note alone answers nothing.
   const openAsks = x => asksOf(x).filter(c => { const st = cardState(c); return st !== 'settled' && !(st === 'sent' && (answered(c) || deferred(c))); });
   const allAnswered = x => asksOf(x).length > 0 && !openAsks(x).length;
   const youAnswered = x => x.status === 'waiting' && allAnswered(x);
-  // Where a task is listed: one that waited and has every answer is at work again; a finished one with a question open
-  // needs the reviewer until it is answered (only once the saved answers are in: before that nothing is known).
-  const listAs = x => (youAnswered(x) ? 'working' : x.status === 'done' && ready && openAsks(x).length ? 'waiting' : x.status);
+  // Where a task is listed: one that waited and has every answer is You answered until Claude's record says it went on (an
+  // answer sent is no sign that anyone picked it up); a finished one with a question open needs the reviewer until it is
+  // answered (only once the saved answers are in: before that nothing is known).
+  const listAs = x => (youAnswered(x) ? 'given' : x.status === 'done' && ready && openAsks(x).length ? 'waiting' : x.status);
   // A stuck task with a question open is listed under Needs you as well.
   const stuckAsks = x => x.status === 'stuck' && openAsks(x).length > 0;
-  const statusWord = x => (youAnswered(x) ? 'You answered' : STATUS[listAs(x)] || 'Open');
+  const statusWord = x => STATUS[listAs(x)] || 'Open';
   // The waiting tasks that need the reviewer and have no question on Review to count them by (the header's).
   const tasksForYou = () => workItems().filter(x => x.status === 'waiting' && !asksOf(x).length).length;
   const sinceLine = (icon, tone, word, t, rest) => '<p class="w-now" data-tone="' + tone + '">' + ic(icon) + '<span>' + esc(word) + (t !== null ? ' for <span data-since="' + t + '">' + spoken(fmtMin((Date.now() - t) / 60e3), minWords((Date.now() - t) / 60e3)) + '</span>' : '') + rest + '</span></p>';
@@ -5342,17 +5372,17 @@
   };
   // What was checked, apart from the agent's own summary, on work that says it is ready or done (being checked or done):
   // only what the record holds, the checks run (at which commit) and the evidence; with nothing recorded, it says so.
-  const proofRow = (x, ck, stale) => {
+  const proofRow = (x, ck, stale, reopen) => {
     if (x.status !== 'review' && x.status !== 'done') return '';
     const ev = x.evidence && typeof x.evidence === 'object' ? EVIDENCE[x.evidence.state] : null, lines = [];
     let tone = 'neutral';
     if (ck && num(ck.run)) {
       const passed = Math.min(num(ck.passed) || 0, ck.run), ok = passed >= ck.run, str = v => (typeof v === 'string' && v.trim() ? v.trim() : ''), rev = shortRev(ck.rev);
-      const head = stale && ok ? 'Checked at ' + (rev || 'an earlier revision') + '; branch has moved on' : ok ? 'All ' + ck.run + ' checks passed' : (ck.run - passed) + ' of ' + plural(ck.run, 'check') + ' failed';
+      const head = stale && ok ? 'Checked at ' + (rev || 'an earlier revision') + '; branch has moved on' : ok ? (ck.run === 1 ? '1 check passed' : ck.run + ' checks passed') : (ck.run - passed) + ' of ' + plural(ck.run, 'check') + ' failed';
       const facts = [str(ck.what), str(ck.where) ? 'on ' + str(ck.where) : '', !stale && rev ? (x.checksAt === 'head' ? 'at the latest commit ' : 'at ') + rev : ''].filter(Boolean);
       lines.push(esc(facts.length ? facts.join(', ') : head));      // the chip above says the result: here, what ran
       tone = !ok ? 'bad' : stale ? 'neutral' : 'good';
-      const left = leftOutHtml(x); if (left) lines.splice(1, 0, left);      // right after the result
+      const left = reopen ? leftOutHtml(x) : ''; if (left) lines.splice(1, 0, left);      // right after the result; beside the chip where there is one
     } else if (ev) lines.push('Not checked');
     // Green only when the checks passed and the evidence holds too: evidence with no checks run is Not checked, grey,
     // as the row's chip and glyph say.
@@ -5362,10 +5392,10 @@
     return '<div class="w-row w-proof" data-tone="' + tone + '">' + ic('shield') + '<div class="w-c"><p class="w-lbl">What was checked</p><div class="md">'
       + (lines.length > 1 ? '<ul class="w-pts">' + lines.map(l => '<li>' + l + '</li>').join('') + '</ul>' : '<p>' + lines[0] + '</p>') + '</div></div></div>';
   };
-  // A row in Linear's order: its status glyph on the column, the title and how fresh it is; a quiet line of who and the
-  // model; a row of chips (where it lives in git, checks, review findings, Not checked, an alarm when it runs high);
-  // what it delivered, where it stands and what's next, in Claude's message type; and "Worked 2h 15m", which opens the
-  // property rows (Details).
+  // A row's order (the owner, round 20): its status glyph on the column, the title and how fresh it is; what was done; the
+  // questions that wait on it; what it does now and how far it got; a row of chips (checks, review findings, Not checked,
+  // an alarm when it runs high); what was checked, where it stands and what's next, in Claude's message type; its pictures
+  // and its cost; and "Worked 2h 15m", which opens the property rows (Details): who, the model, the branch and git.
   // How long it took: the time worked where it was logged, else the stretches the record kept, else from start to finish.
   const tookOf = x => { const m = fig(x.minutes), on = fig(x.active), a = when(x.started), z = when(x.ended); return m ? ['Worked ', m] : on !== null ? (on >= 1 ? ['Took ', on] : null) : a && z && z - a >= 60e3 ? ['Took ', (z - a) / 60e3] : null; };
   const took = x => { const t = tookOf(x); return t ? t[0] + fmtMin(t[1]) : ''; };
@@ -5407,24 +5437,24 @@
     const all = fig(R.listUsd), v = t ? fig(t.usd) : null, q = v > 0 && all > 0 ? Math.min(v, all) / all * 100 : null;
     return q === null ? '' : '<span class="tshare"' + (said ? ' data-said' : '') + figOf('share:' + R.id + ':' + t.id, q / 100) + '>' + pie(q) + (q < 1 ? spoken('<1%', 'under 1%') : pctOf(q, 100)) + (said ? '<span> of the round</span>' : '<span class="vh"> of the round, </span>') + '</span>';
   };
-  const noteOf = x => (youAnswered(x) ? 'You answered. ' + AGENT + ' takes it from here.' : x.note);
+  const noteOf = x => (youAnswered(x) ? 'Waiting for ' + AGENT + ' to pick up your answer.' : x.note);
   // Everything a task has cost, over every round that recorded some of it; its share of the round, where one round says.
   const spentLine = (x, ref, R) => {
     const got = ref.cost.get(x.id) || [], usd = got.map(g => fig(g.t.usd)).filter(v => v !== null), toks = got.map(g => fig(g.t.tokens)).filter(v => v !== null); if (!usd.length && !toks.length) return '';
     const over = x.status === 'done' || x.status === 'dropped', about = got.some(g => g.t.about) ? 'About ' : '';
     const one = R ? got.find(g => g.R === R) : got.length === 1 ? got[0] : null;
-    return '<p class="w-meta w-spent"><span>' + ic('tag') + '<span>Cost <b' + figOf('spent:' + x.id, usd.length ? sumOf(usd) : sumOf(toks)) + '>' + esc(about.toLowerCase() + (usd.length ? priceOf(sumOf(usd), sumOf(toks)) : fmtTok(sumOf(toks)) + ' tokens')) + '</b>' + (over ? '' : ' so far') + (got.length > 1 ? ' over ' + tied(got.length + ' rounds') : ' in ' + tied(rName(got[0].R))) + '</span></span>' + (one ? shareOf(one.t, one.R, true) : '') + '</p>';
+    return '<p class="w-meta w-spent"><span>' + ic('tag') + '<span>Cost <b' + figOf('spent:' + x.id, usd.length ? sumOf(usd) : sumOf(toks)) + '>' + esc(about.toLowerCase() + (usd.length ? priceOf(sumOf(usd), sumOf(toks)) : fmtTok(sumOf(toks)) + ' tokens')) + '</b>' + (over ? '' : ' so far') + (got.length > 1 ? ' over ' + tied(got.length + ' rounds') : ' in ' + tied(rName(got[0].R))) + ', ' + (ref.billed ? 'at list price' : 'at list price, not your bill') + (ref.billed = true, '') + '</span></span>' + (one ? shareOf(one.t, one.R, true) : '') + '</p>';
   };
   // Why a check failed, in the one line the record gives, only beside a run with a failure. No line, nothing more.
   const failedWhy = ck => (ck && typeof ck === 'object' && num(ck.run) && (num(ck.passed) || 0) < ck.run && typeof ck.why === 'string' ? ck.why.trim() : '');
   const failedLine = x => { const w = failedWhy(x.checks); return w ? '<span class="w-why">What failed: ' + esc(/[.!?…]$/.test(w) ? w : w + '.') + '</span>' : ''; };
   // How a task's checks stand, one chip wherever it shows (a folded row, an open task, its Details): a seal and the count in
   // words, on its own tint. short: as a row says it.
-  const checksChip = (ck, stale, short) => {
+  const checksChip = (ck, stale) => {
     const run = num(ck.run), good = Math.min(num(ck.passed) || 0, run), n = v => v.toLocaleString('en-US');
     return good < run ? chip(ic('seal-x'), n(run - good) + ' of ' + n(run) + (run === 1 ? ' check' : ' checks') + ' failed', 'bad', 'checks')
       : stale ? chip(ic('clock'), 'Checked at ' + esc(shortRev(ck.rev) || 'an earlier revision') + '; branch has moved on', 'neutral', 'checks stale')
-        : chip(ic('seal'), run === 1 ? '1 check passed' : (short ? '' : 'All ') + n(run) + ' checks passed', 'good', 'checks');
+        : chip(ic('seal'), run === 1 ? '1 check passed' : n(run) + ' checks passed', 'good', 'checks');
   };
   // Being checked or done with no checks recorded: said wherever the piece shows, never looking finished.
   const noChecks = x => (x.status === 'review' || x.status === 'done') && !(x.checks && typeof x.checks === 'object' && num(x.checks.run));
@@ -5455,22 +5485,21 @@
     // thumb). A piece a card on Review belongs to stays open.
     const head = () => {
       const fd = x.findings && typeof x.findings === 'object' ? x.findings : null, open = fd && num(fd.found) ? fd.found - (num(fd.fixed) || 0) : 0, plan = planHtml(x, true), t = plan ? '' : took(x);
-      const marks = (ck && num(ck.run) ? checksChip(ck, x.checksStale === true, true) + (reopen && x.status === 'done' ? '' : failedLine(x)) : notChecked) + (open > 0 ? chip(ic('scan'), plural(open, 'finding') + ' to fix', 'neutral', 'findings') : '');
-      const brief = [ref.sift && !R ? ref.home(x) : '', x.status === 'dropped' && x.reason ? plainOf(mdLine(x.reason)) : '', plainOf(placeOf(g)), team.length ? plural(team.length, 'helper') : '', lead ? 'Helper of ' + lead.title : ''].filter(Boolean);
+      const marks = (ck && num(ck.run) ? checksChip(ck, x.checksStale === true) + (reopen && x.status === 'done' ? '' : failedLine(x)) : notChecked) + (open > 0 ? chip(ic('scan'), plural(open, 'finding') + ' to fix', 'neutral', 'findings') : '');
+      const brief = [ref.sift && !R ? ref.home(x) : '', x.status === 'dropped' && x.reason ? plainOf(mdLine(x.reason)) : '', team.length ? plural(team.length, 'helper') : '', lead ? 'Helper of ' + lead.title : ''].filter(Boolean);
       return '<button type="button" class="w-fold" data-act="' + (reopen ? 'work-close' : 'work-open') + '" aria-expanded="' + reopen + '" aria-controls="w-' + h + '">' + glyph
         + '<span class="w-fold-l"><span class="w-fold-t"><span class="w-title" id="wt-' + h + '">' + heard + esc(x.title) + '</span>' + mark + '</span>' + (R ? costCell(ref.costIn(x.id, R), R) : '')
         + '<span class="w-fold-x"><span class="w-sub"><span>' + (end ? (done ? '<span class="vh">Finished </span>' : 'Dropped ') + stamp(end, '', dateAt(end)) : upd ? stamp(upd, 'Updated ', dateAt(upd)) : '') + '</span>' + (t ? '<span class="w-took">' + ic('timer') + '<span class="vh">' + esc(t.split(' ')[0]) + ' </span>' + esc(t.replace(/^\S+ /, '')) + '</span>' : '') + '</span>' + plan
         + marks + (brief.length ? '<span class="w-fold-m">' + brief.map(esc).join(' · ') + '</span>' : '') + '</span></span>' + ICON.chev + '</button>';
     };
     if (folds && !reopen) return '<li class="w" id="w-' + h + '" data-id="' + esc(x.id) + '" data-status="' + listAs(x) + '" data-folded>' + head() + '</li>';
-    const meta = [lead ? '<span class="w-of">' + ic('layers') + esc('Helper of ' + lead.title) + '</span>' : '', KIND[who.kind] ? '<span>' + ic(KIND_ICON[who.kind]) + esc(KIND[who.kind]) + '</span>' : '', x.model ? '<span>' + ic('cpu') + esc(prettyModel(x.model)) + '</span>' : '', gitPart(g), placeOf(g), closedPr(g)].filter(Boolean);
     const chips = [];
     const stale = x.checksStale === true;
     const fd = x.findings && typeof x.findings === 'object' ? x.findings : null;
     const fixed = fd ? num(fd.fixed) || 0 : 0, open = fd && num(fd.found) ? fd.found - fixed : 0;
     // An opened finished task's heading says these already.
     if (!reopen) {
-      if (ck && num(ck.run)) chips.push(checksChip(ck, stale) + (x.status === 'review' || x.status === 'done' ? '' : failedLine(x)));      // else What was checked says why
+      if (ck && num(ck.run)) chips.push(checksChip(ck, stale) + (x.status === 'review' || x.status === 'done' ? '' : failedLine(x)) + leftOutHtml(x));      // else What was checked says why
       if (fd && num(fd.found)) chips.push(open > 0 ? chip(ic('scan'), plural(open, 'finding') + ' to fix', 'neutral', 'findings') : chip(ic('scan'), plural(fd.found, 'finding') + ' fixed', 'good', 'findings'));
       chips.push(notChecked);
     }
@@ -5480,10 +5509,11 @@
     if (ctx !== null && ctx >= 90 && !over) chips.push(chip(ic('memory'), 'Memory ' + Math.round(ctx) + '% full', 'neutral', 'memory'));
     // Details: Linear's property rows, a label with its icon, then the value.
     const props = [];
-    // What the line under the title says already isn't said again.
-    if (who.name && who.name !== KIND[who.kind]) props.push([KIND_ICON[who.kind] || 'user', 'Agent', '<code>' + esc(who.name) + '</code>']);
-    if (x.effort) props.push([markOf(x.model) || 'cpu', 'Model', [x.model ? esc(capital(prettyModel(x.model))) : '', x.effort ? (Object.hasOwn(EFF, x.effort) ? effHtml([x.effort]) : esc(capital(x.effort) + ' effort')) : ''].filter(Boolean).join(', ')]);
-    if (g.branch) props.push(['branch', 'Branch', '<code>' + esc(g.branch) + '</code>']);
+    // Who and what it runs on, and where it lives in git, are here and only here (the owner, round 20).
+    const agent = [KIND[who.kind] ? esc(KIND[who.kind]) : '', who.name && who.name !== KIND[who.kind] ? '<code>' + esc(who.name) + '</code>' : ''].filter(Boolean).join(' ');
+    if (agent) props.push([KIND_ICON[who.kind] || 'user', 'Agent', agent]);
+    if (x.model || x.effort) props.push([markOf(x.model) || 'cpu', 'Model', [x.model ? esc(capital(prettyModel(x.model))) : '', x.effort ? (Object.hasOwn(EFF, x.effort) ? effHtml([x.effort]) : esc(capital(x.effort) + ' effort')) : ''].filter(Boolean).join(', ')]);
+    if (g.branch) props.push(['branch', 'Branch', '<code>' + [String(g.repo || '').split('/').pop(), g.branch].filter(Boolean).map(pathBreaks).join(' · ') + '</code>']);
     const cm = g.branch ? commitRow(g, x.id) : '';
     if (cm) props.push(['commit', 'Commit', cm]);
     const facts = gitFacts(g);
@@ -5508,7 +5538,7 @@
       const rows = [['flask', 'Suite', str(ck.what, true)],      // a suite is often a command: never touched
          ['laptop', 'Where', str(ck.where)], [stale ? 'clock' : 'commit', 'Revision', revHtml], ['clock', 'Ran', ran ? stamp(ran, '', whenLong, 'ck:' + x.id, 'Ran ') : ''],
         notCoveredRow(str(ck.skipped)), ['out', 'Evidence', https(ck.url) ? '<a href="' + esc(ck.url) + '" target="_blank" rel="noopener">Open' + ICON.out + '</a>' : '']].filter(r => r[2]);
-      props.push([ok ? 'check' : 'x', 'Checks', (reopen && !(stale && ok) ? '' : '<p class="ck-head">' + (stale && ok ? chip(ic('seal'), ck.run === 1 ? '1 check passed' : 'All ' + ck.run.toLocaleString('en-US') + ' checks passed', 'neutral', 'checks') : checksChip(ck)) + '</p>')
+      props.push([ok ? 'check' : 'x', 'Checks', (reopen && !(stale && ok) ? '' : '<p class="ck-head">' + (stale && ok ? chip(ic('seal'), ck.run === 1 ? '1 check passed' : ck.run.toLocaleString('en-US') + ' checks passed', 'neutral', 'checks') : checksChip(ck)) + '</p>')
         + (rows.length ? '<ul class="ck">' + rows.map(([i, k, v, to]) => '<li' + (to ? ' class="' + to + '" tabindex="-1"' : '') + '><span class="ck-k"' + saysOwn(v) + '>' + ic(i) + k + '</span><span class="ck-v">' + v + '</span></li>').join('') + '</ul>' : ''), ok && !stale ? 'good' : ok ? '' : 'bad']);
     }
     const ev = x.evidence && typeof x.evidence === 'object' ? EVIDENCE[x.evidence.state] : null;
@@ -5540,25 +5570,27 @@
     // The decisions this piece waits on (cards whose `work` is it), each saying where it stands and taking the reviewer
     // to its card.
     const asks = asksHtml(x);
-    const body = (x.summary ? wRow('w-sum', 'file', 'Summary', points(x.summary)) : '') + proofRow(x, ck, stale) + (x.status === 'dropped' && x.reason ? wRow('w-note', 'x', 'Why it stopped', points(x.reason)) : '')
-      + (noteOf(x) ? wRow('w-note', 'note', standsWord(x), points(noteOf(x))) : '') + (x.next ? wRow('w-next', 'next', 'Next', md(capital(x.next))) : '');
+    // What was done, right under the title, needs no label on screen.
+    const sum = x.summary ? '<div class="w-sum"><p class="vh">Summary:</p><div class="md">' + points(x.summary) + '</div></div>' : '';
+    const body = proofRow(x, ck, stale, reopen) + (x.status === 'dropped' && x.reason ? wRow('w-note', 'x', 'Why it stopped', points(x.reason)) : '')
+      + (noteOf(x) ? wRow('w-note', 'note', standsWord(x), points(noteOf(x))) : '') + (x.next ? wRow('w-next', 'next', wasBefore(x) ? 'Next, as planned before your answer' : 'Next', md(capital(x.next))) : '');
     // Before and after stand side by side at one size; a film shows its poster and loads only when opened.
     const sw = showOf(x), last = sw && sw.options[sw.options.length - 1];
     const wp = sw && pairOf(sw.options), wk = 'w:' + x.id;
     const shown = sw ? (wp ? baSwitch(wk, wp) : '') + '<div class="w-show"' + (wp && slid.get(wk) ? ' hidden' : '') + ' role="group" aria-label="' + esc(sw.options.map(o => o.label).join(' and ')) + '" style="--ar:' + last.w + '/' + last.h + ';--arn:' + (last.w / last.h).toFixed(3) + '">'
-      + sw.options.map(o => '<figure>' + mediaBtn('open-work', ' aria-haspopup="dialog" data-opt="' + o.id + '"', 'Open ' + o.id + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(num(o.dur) || 0) + ')' : ''), o.label, o.type === 'video')
+      + sw.options.map(o => '<figure>' + mediaBtn('open-work', ' aria-haspopup="dialog" data-opt="' + o.id + '"', 'Open ' + o.id + ' full screen' + (o.type === 'video' ? ' (film, ' + fmtDur(num(o.dur) || 0) + ')' : '') + (typeof o.alt === 'string' && o.alt ? ': ' + o.alt : ''), o.label, o.type === 'video')
         + '<img loading="lazy" decoding="async" src="' + esc(o.type === 'video' ? o.poster : o.src) + '" alt="">'
         + (o.type === 'video' ? '<span class="dur">' + ICON.play + fmtDur(num(o.dur) || 0) + '</span>' : '') + '</button><figcaption class="cap">' + o.label + '</figcaption></figure>').join('') + '</div>' : '';
     const worked = min ? spoken('Worked ' + fmtMin(min), 'Worked ' + minWords(min)) : '', spent = reopen && R && (ref.cost.get(x.id) || []).length < 2 ? '' : spentLine(x, ref, R);
     return '<li class="w" id="w-' + h + '" data-id="' + esc(x.id) + '" data-status="' + esc(listAs(x)) + '"' + (reopen ? ' data-open' : '') + '>'
       + (reopen ? head() + '<div class="w-in">' : '<div class="w-top">' + glyph + '<p class="w-title" role="heading" aria-level="3" id="wt-' + h + '">' + heard + esc(x.title) + mark + '</p>' + (upd ? '<span class="w-age">' + stamp(upd, '', whenShort, 'w:' + x.id, 'Updated ') + '</span>' : '') + '</div>')
-      + (meta.length ? '<p class="w-meta">' + meta.join('') + '</p>' : '') + spent
+      + (lead ? '<p class="w-meta"><span class="w-of">' + ic('layers') + esc('Helper of ' + lead.title) + '</span></p>' : '')
+      + sum + asks
       + nowLine(x) + stepsFold(x, title) + progBar(x, title)
       + (chipRow.length ? '<div class="w-chips">' + chipRow.join('') + '</div>' : '')
       + (team.length ? rollUp(team) : '')
-      + asks
       + (body ? '<div class="w-body">' + body + '</div>' : '')
-      + shown
+      + shown + spent
       // Time worked opens Details; with nothing behind it, it's a plain line.
       + (inner ? details('w:' + x.id, inner + raw, { label: worked || 'Details', icon: min ? 'clock' : 'list-checks', whose: (worked ? 'on ' : 'for ') + title })
         : worked ? '<p class="w-time">' + ic('clock') + '<span>' + worked + '</span></p>' : '')
@@ -6087,7 +6119,7 @@
       + (hid.length ? details('cost:agents-' + hash(R.id), tableOf('t-who', 'What the other agents took', heads, hid.map(row)), { label: plural(hid.length, 'more agent'), icon: 'bot', hint: hidUsd.every(v => v !== null) ? esc(money(sumOf(hidUsd))) : '' }) : '')
       + (more ? '<p class="gaps">' + (more === 1 ? '1 other isn’t in the record; the total counts it.' : more + ' others aren’t in the record; the total counts them.') + '</p>' : '') + total);
   };
-  const TILES = ['prep', 'list', 'tokens'];
+  const TILES = ['prep', 'tokens', 'list'];
   const isOver = R => !R.current || !!when(R.answered);
   // How a figure compares with the round before it (the owner, rounds 14 and 23 Dec): a small box with its direction and by
   // how much, green where the change is good for the reviewer and red where it isn't, then what it is compared with. Less
@@ -6178,7 +6210,9 @@
     // The exact terms stand in one closed part at the end, for whoever wants them.
     const tid = 'tech:' + hash(R.id);
     if (tech.length) rows.push('<li class="stat-tech"><details class="tech" data-id="' + tid + '"' + (openFiles.has(tid) ? ' open' : '') + '><summary>' + ic('code') + '<span>Technical detail</span>' + ICON.chev + '</summary><ul class="stats">' + tech.join('') + '</ul></details></li>');
-    return (Object.keys(tiles).length ? '<ul class="tiles">' + TILES.map(k => tiles[k] || '').join('') + '</ul>' : '') + (gone.length ? '<p class="gaps keyline">' + esc(capital(andList(gone)) + (gone.length > 1 ? ' weren’t' : gone[0] === 'tokens' ? ' weren’t' : ' wasn’t') + ' recorded in this round.') + '</p>' : '') + (key ? '<p class="gaps keyline">' + esc(key) + '</p>' : '') + didHtml(R, ref, b) + where + who
+    // The questions on Review that are about this round: the way back to them.
+    const about = DATA.cards.filter(c => c.aboutRound && c.aboutRound === R.id);
+    return (about.length ? '<div class="w-asks rd-asks">' + about.map(askLink).join('') + '</div>' : '') + (Object.keys(tiles).length ? '<ul class="tiles">' + TILES.map(k => tiles[k] || '').join('') + '</ul>' : '') + (gone.length ? '<p class="gaps keyline">' + esc(capital(andList(gone)) + (gone.length > 1 ? ' weren’t' : gone[0] === 'tokens' ? ' weren’t' : ' wasn’t') + ' recorded in this round.') + '</p>' : '') + (key ? '<p class="gaps keyline">' + esc(key) + '</p>' : '') + didHtml(R, ref, b) + where + who
       + (rows.length ? partOf('also', R, 'gauge', rows.some(r => /data-m="weekly"/.test(r)) ? 'Limits and waiting' : 'Time and waiting', '', '<ul class="stats">' + rows.join('') + '</ul>') : '')
       + closeBar('round-close', 'rd-' + hash(R.id), 'Close ' + rName(R));
   };
@@ -6268,11 +6302,11 @@
   const peekRow = (label, html) => '<div class="pk-item"><p class="w-lbl">' + label + '</p><div class="md">' + html + '</div></div>';
   const peekHtml = x => {
     const ck = x.checks && typeof x.checks === 'object' && num(x.checks.run) ? x.checks : null, unchecked = !ck && (x.status === 'review' || x.status === 'done');
-    const checks = ck ? checksChip(ck, x.checksStale === true) + leftOutHtml(x) : unchecked ? chip(gl('unchecked'), 'Not checked', 'neutral', 'unchecked') : '';
+    const checks = ck ? checksChip(ck, x.checksStale === true) + failedLine(x) + leftOutHtml(x) : unchecked ? chip(gl('unchecked'), 'Not checked', 'neutral', 'unchecked') : '';
     return '<div class="pk-top">' + gl(rowState(x)) + '<p class="pk-t">' + esc(x.title) + '</p></div>'
       + (STATUS[x.status] ? '<p class="pk-st"><span class="st-lbl" data-tone="' + GROUP_TONE[listAs(x)] + '">' + esc(statusWord(x)) + '</span></p>' : '')
       + (x.status === 'queued' && x.after && findWork(x.after) ? '<p class="pk-wait">Waits for <b>' + esc(findWork(x.after).title) + '</b></p>' : '')
-      + nowLine(x) + (noteOf(x) ? peekRow(standsWord(x), points(noteOf(x))) : '') + (checks ? '<div class="w-chips">' + checks + failedLine(x) + '</div>' : '') + (x.next ? peekRow('Next', md(capital(x.next))) : '')
+      + nowLine(x) + (noteOf(x) ? peekRow(standsWord(x), points(noteOf(x))) : '') + (checks ? '<div class="w-chips">' + checks + '</div>' : '') + (x.next ? peekRow(wasBefore(x) ? 'Next, as planned before your answer' : 'Next', md(capital(x.next))) : '')
       + '<div class="pk-foot"><a class="btn small pk-go" href="#work" data-act="to-work" data-id="' + esc(x.id) + '"><span>Open on Work</span>' + ic('next') + '</a></div>';
   };
   // Painted only when its words change: what the reviewer rests on or focuses is not replaced under them.
@@ -6282,8 +6316,11 @@
   const holdAt = (el, fn) => { const y = el.getBoundingClientRect().top; fn(); const d = el.getBoundingClientRect().top - y; if (Math.abs(d) > 0.5) scrollBy({ top: d, behavior: 'instant' }); };
   let peekOpen = '';        // the card whose panel is open in its flow: one at a time
   const toWorkBox = key => $('#item-' + CSS.escape(key) + ' .to-work');
+  const roundLink = r => '<a class="btn small to" href="#work" data-act="to-round" data-r="' + esc(r.id) + '">' + ic('gauge') + '<span>See <b>' + esc(rName(r)) + '</b> on Work</span></a>';
   const syncLinks = () => {
     for (const c of DATA.cards) {
+      const rb = c.aboutRound ? $('#item-' + CSS.escape(c.key) + ' .to-round') : null, r = rb && (progressRec.rounds || []).find(q => q && q.id === c.aboutRound);
+      if (rb) { rb.hidden = !r; repaint(rb, r ? roundLink(r) : ''); }
       const box = c.work ? toWorkBox(c.key) : null; if (!box) continue;
       const x = findWork(c.work);
       box.hidden = !x;
@@ -6379,6 +6416,14 @@
     const round = row.closest('.rdo'); if (round) sizeHead($(':scope > summary', round));
     t.tabIndex = -1; row.scrollIntoView({ block: 'start', behavior: reduce.matches ? 'auto' : 'smooth' }); t.focus({ preventScroll: true });
   };
+  const toRound = id => {
+    toTab('work');
+    const at = () => $('#view-work .rd[data-r="' + CSS.escape(id) + '"]'); if (!at() && only.size) { only.clear(); renderWork(); }
+    const li = at(), d = li && $(':scope > .rdo', li), head = d && $(':scope > summary', d); if (!head) return;
+    for (let x = li.closest('details'); x; x = x.parentElement.closest('details')) x.open = true;
+    d.open = true; fillRound(d.dataset.id); sizeHead(head);
+    li.scrollIntoView({ block: 'start', behavior: reduce.matches ? 'auto' : 'smooth' }); head.focus({ preventScroll: true });
+  };
   // Before and after scrolling sideways on a narrow screen: the one the keyboard reaches comes whole into view, its ring
   // too (a browser leaves one already partly in view where it is). After the focus has settled: Safari's engine reveals
   // the focused element once focusin is over, which would stop a scroll begun inside it.
@@ -6416,16 +6461,18 @@
   // A switch per state above the list. Pressed, only its tasks show, in plain groups with the finished ones too: the rounds
   // step aside meanwhile, so a finished task is never pressed for and then left inside a closed round. For this visit only.
   const only = new Set();
-  const NONE = { waiting: 'Nothing needs you now', stuck: 'Nothing is stuck now', working: 'Nothing is in progress now', review: 'Nothing is being checked now', done: 'Nothing is done now', dropped: 'Nothing is dropped now' };
+  const NONE = { waiting: 'Nothing needs you now', stuck: 'Nothing is stuck now', given: 'Nothing you answered is waiting now', working: 'Nothing is in progress now', review: 'Nothing is being checked now', done: 'Nothing is done now', dropped: 'Nothing is dropped now' };
   const isIn = (x, k) => listAs(x) === k || (k === 'waiting' && stuckAsks(x));
-  const siftWords = items => showingWords(only.size ? items.filter(x => [...only].some(k => isIn(x, k))).length : null, items.length, 'task');
+  // Where a long list of finished ones shows only its latest, the line says so: a count beside a shorter list is no count.
+  let doneCut = 0;
+  const siftWords = items => showingWords(only.size ? items.filter(x => [...only].some(k => isIn(x, k))).length : null, items.length, 'task') + (only.size && doneCut ? ', the latest ' + FOLDED_SHOWN + (only.size > 1 ? ' done' : '') + ' shown' : '');
   const sift = k => { if (!k) only.clear(); else if (!only.delete(k)) only.add(k); renderWork(); if (!k) $('.only-r', views.work)?.scrollTo({ left: 0, behavior: 'instant' }); say(siftWords(workItems())); };
   const siftHtml = items => {
     const n = k => items.filter(x => isIn(x, k)).length, on = ORDER.filter(k => n(k) || only.has(k));
     if (!only.size && (on.length < 2 || items.length < 6)) return '';
     const none = ORDER.filter(k => only.has(k) && !n(k)).map(k => NONE[k] + '.').join(' '), left = items.some(x => [...only].some(k => isIn(x, k)));
     return '<div class="only"><div class="only-r" role="group" aria-label="Show only">' + on.map(k => switchHtml('only', k, only.has(k), gl(k), STATUS[k], n(k))).join('') + '</div>'
-      + (only.size ? '<p class="only-say"><span>' + esc([none, left ? siftWords(items) : ''].filter(Boolean).join(' ')) + '</span> <button type="button" class="btn ghost small" data-act="only-all">Show all</button></p>' : '') + '</div>';
+      + (only.size ? '<p class="only-say"><span>' + esc([none, left ? siftWords(items) : ''].filter(Boolean).join(' ')) + '</span> <button type="button" class="btn ghost small" data-act="only-all">Clear filter</button></p>' : '') + '</div>';
   };
   // The words the reviewer has selected on Work, by their row and their own text, to select again once it is drawn afresh.
   const textsOf = el => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), out = []; while (w.nextNode()) out.push(w.currentNode); return out; };
@@ -6479,6 +6526,7 @@
     const done = inGroup('done');
     const away = new Set(); let folded = 0;
     for (const x of done) if (foldsUp(x) && ++folded > FOLDED_SHOWN && !doneOpen) [x, ...(ref.kids.get(x.id) || [])].forEach(y => away.add(y.id));
+    doneCut = !doneOpen && folded > FOLDED_SHOWN ? folded - FOLDED_SHOWN : 0;
     // Each title counted over the rows drawn open (a folded row has no Details, and its helpers aren't drawn), so rows
     // that share one are told apart in the order they're drawn.
     const hidden = x => away.has(x.id) || foldsUp(x) || (!!parentOf(x) && hidden(parentOf(x)));
@@ -6487,12 +6535,13 @@
     // Every group counts every piece in its state, helpers too wherever they sit, as the header and the tab do; finished
     // and dropped work counts here what no round tells. A group there only for what sits under its pieces counts those.
     const inState = k => items.filter(x => isIn(x, k) && (ref.sift || going(x) || apart(x))).length, earlier = rounds.length && !ref.sift ? ' earlier' : '';
-    // A stuck task with a question, told under Stuck, has a short row under Needs you that goes to it.
-    const alsoRow = x => '<li class="rt"><a href="#work" data-act="to-work" data-id="' + esc(x.id) + '">' + gl('stuck') + '<span class="w-fold-l"><span class="w-title">' + esc(x.title) + '</span><span class="w-fold-x"><span class="w-sub">Stuck. See it below.</span></span></span>' + ICON.chev + '</a></li>';
+    // A stuck task with a question, told under Stuck, has a short row that goes to it, first under Needs you: nothing
+    // else holds as much up.
+    const alsoRow = x => '<li class="rt"><a href="#work" data-act="to-work" data-id="' + esc(x.id) + '">' + gl('stuck') + '<span class="w-fold-l"><span class="w-title">' + esc(x.title) + '</span><span class="w-fold-x"><span class="w-sub">Stuck on “' + esc(openAsks(x)[0].title) + '”</span></span></span>' + ICON.chev + '</a></li>';
     const group = k => {
       const list = k === 'done' ? done : inGroup(k), also = k === 'waiting' && (!only.size || only.has('stuck')) ? items.filter(stuckAsks).sort(byTime) : []; if (!list.length && !also.length) return '';
       return '<section class="group" data-group="' + k + '"><h2>' + gl(k) + '<span class="st-lbl" data-tone="' + GROUP_TONE[k] + '">' + esc(STATUS[k]) + (GROUPS.includes(k) ? '' : earlier) + '</span> <span class="n">' + (ref.sift && !only.has(k) ? list.length : inState(k)) + '</span></h2>'
-        + '<ol class="rows">' + list.map(x => (away.has(x.id) ? '' : workRow(x, ref, b))).join('') + also.map(alsoRow).join('') + '</ol>'
+        + '<ol class="rows">' + also.map(alsoRow).join('') + list.map(x => (away.has(x.id) ? '' : workRow(x, ref, b))).join('') + '</ol>'
         + (k === 'done' && folded > FOLDED_SHOWN ? '<button type="button" class="btn ghost small toggle" data-act="done-toggle" aria-expanded="' + doneOpen + '">' + ic('down', doneOpen ? 'flip' : '') + (doneOpen ? 'Show fewer' : 'Show ' + (folded - FOLDED_SHOWN) + ' more') + '</button>' : '') + '</section>';
     };
     // Dropped comes last: stopped for good, kept with the reason, so what was tried isn't tried again.
@@ -6685,12 +6734,16 @@
   // The button goes on from the card being read, round to the first again, so pressing it leads through them all. That
   // card is the last one to have reached the top; at the page's end, where the last few can't, the one it last led to.
   let ledTo = '';
+  const readLine = () => (parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0) + 60;
+  // Until the first question has reached the top, or the button led to it, the button says First question.
+  let begunRaf = 0;
+  addEventListener('scroll', () => { if (begun || begunRaf || views.review.hidden) return; begunRaf = requestAnimationFrame(() => { begunRaf = 0; const c = nextFor(), el = c && document.getElementById('item-' + c.key); if (begun || !el || !el.getClientRects().length || el.getBoundingClientRect().top > readLine()) return; begun = true; renderBar(); }); }, { passive: true });
   const nextOn = () => {
-    const xs = leftFor(), now = xs.filter(c => !deferred(c)), q = [...now, ...xs.filter(deferred)], y = (parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0) + 60;
+    const xs = leftFor(), now = xs.filter(c => !deferred(c)), q = [...now, ...xs.filter(deferred)], y = readLine();
     const box = c => document.getElementById('item-' + c.key)?.getBoundingClientRect(), led = DATA.cards.findIndex(c => c.key === ledTo), r = led >= 0 && box(DATA.cards[led]);
     const at = views.review.hidden ? -1 : r && r.top < innerHeight && r.bottom > y && scrollY + innerHeight >= document.documentElement.scrollHeight - 2 ? led : DATA.cards.findLastIndex(c => { const b = box(c); return b && b.top <= y; });
     const i = at < 0 ? -1 : q.indexOf(DATA.cards[at]), to = i >= 0 ? q[(i + 1) % q.length] : (at >= 0 && now.find(c => DATA.cards.indexOf(c) > at)) || q[0] || null;
-    ledTo = to ? to.key : ''; return to;
+    ledTo = to ? to.key : ''; begun = true; renderBar(); return to;
   };
   // A task that waits on the reviewer with no question to count it by is said in words, and counts in the browser's tab;
   // one that is stuck with none is said too, so the page never says nothing needs them while it can't go on.

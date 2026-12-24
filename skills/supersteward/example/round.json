@@ -3,7 +3,7 @@
  "title": "Round 4",
  "update": {
   "done": "Mock-up films and stills of the list.",
-  "needs": "Start with the list.",
+  "needs": "The sync bug first.",
   "next": "Film your picks on a phone build."
  },
  "cards": [
@@ -12,8 +12,55 @@
    "kind": "look",
    "mode": "none",
    "title": "What I heard from you",
-   "line": "From your last notes:\n- [done] **A calm list.** It settles with no bounce.\n- [done] **Dark.** Its own colours now, **not** inverted ones.\n- [kept] **The fonts.** As they were, as you asked.\n- [later] **The empty list.** It needs a picture; one is drawn for the next round.\n- [answer] **How a card arrives.** Fades and rises is my pick: it’s the calmest.\n- [answer] **Search.** It stays in the toolbar: under the title there’s no room for it.\n- [ask:header] **The header.** Which of these colours is closest to what you meant?",
+   "line": "- [done] **A calm list.** It settles with no bounce.\n- [done] **The list in Dark.** Its own greys now, **not** inverted ones.\n- [kept] **The fonts.** As they were, as you asked.\n- [later] **Tablets.** They wait until a tester has one.\n- [answer] **How a card arrives.** Fades and rises is my pick: it’s the calmest.\n- [answer] **Search.** It will sit in the toolbar: under the title there’s no room for it.\n- [ask:header] **The header.** Which of these colours is closest to what you meant?",
    "textOnly": "A summary of your notes, for you to correct."
+  },
+  {
+   "id": "ship",
+   "kind": "look",
+   "mode": "one",
+   "title": "Ship on Friday, or wait for the sync fix?",
+   "line": "**A sync bug has lost a note.** We saw it twice on test phones. The fix needs **two more days** once I have a phone’s log; I haven’t verified it yet.\n\nLast round, you chose to wait. It is taking longer than I said, so I’m asking again.",
+   "textOnly": "A schedule question; there’s nothing to look at.",
+   "choices": [
+    {
+     "id": "friday",
+     "label": "Ship on Friday",
+     "means": "Testers get it now; a note can still be lost"
+  },
+    {
+     "id": "wait",
+     "label": "Wait for the fix",
+     "means": "Two more days or so; the fix is tried on a phone first"
+    }
+   ],
+   "pick": "wait",
+   "why": "Two days is cheap, and a sync bug costs trust.",
+   "unsure": [
+    {
+     "words": "two more days",
+     "why": "My estimate from reading the code; nobody has tried the fix yet"
+    }
+   ],
+   "reversible": "hard",
+   "evidence": {
+    "state": "unverified",
+    "how": "Bug seen twice on test phones; the fix not yet tried on one"
+   }
+  },
+  {
+   "id": "sync-log",
+   "kind": "look",
+   "mode": "one",
+   "title": "Can you send me a log from a phone?",
+   "line": "Edit the same note on two phones at once, then send me the log from **Settings → Debug**.",
+   "textOnly": "A request for a log; there’s nothing to look at.",
+   "choices": [
+    {"id": "will", "label": "I’ll send one"},
+    {"id": "cant", "label": "I can’t right now"}
+   ],
+   "noPick": "Only you can tell whether you have a phone to hand.",
+   "work": "sync-fix"
   },
   {
    "id": "enter",
@@ -27,23 +74,26 @@
      "id": "slide",
      "label": "Slides up",
      "media": "media/enter-slide.mp4",
+     "alt": "The new card slides up from the bottom of the screen, over the list, into the top place.",
      "posterAt": 1.2
     },
     {
      "id": "fade",
      "label": "Fades and rises",
      "media": "media/enter-fade.mp4",
+     "alt": "The new card fades in where it belongs, at the top, rising a little as it settles.",
      "posterAt": 1.2
     },
     {
      "id": "pop",
      "label": "Pops in",
      "media": "media/enter-pop.mp4",
+     "alt": "The new card grows quickly from its middle at the top of the list, with no travel.",
      "posterAt": 1.2
     }
    ],
    "pick": "fade",
-   "why": "It's the *calmest*, and your eye stays where the card lands.",
+   "why": "It’s the *calmest*, and your eye stays where the card lands.",
    "code": [
     "src/list/CardList.tsx:84-112",
     {
@@ -69,17 +119,20 @@
     {
      "id": "blue",
      "label": "Blue",
-     "media": "media/header-blue.png"
+     "media": "media/header-blue.png",
+     "alt": "The list in Light under a bright blue header; the title on it is white."
     },
     {
      "id": "green",
      "label": "Green",
-     "media": "media/header-green.png"
+     "media": "media/header-green.png",
+     "alt": "The same list under a mid green header; the white title stands out a little less."
     },
     {
      "id": "violet",
      "label": "Violet",
-     "media": "media/header-violet.png"
+     "media": "media/header-violet.png",
+     "alt": "The same list under a violet header, the strongest of the three against the page."
     }
    ],
    "pick": "blue",
@@ -103,7 +156,8 @@
     {
      "id": "both",
      "label": "Comfortable | compact",
-     "media": "media/spacing.png"
+     "media": "media/spacing.png",
+     "alt": "Two lists side by side: on the left wide gaps between the cards, on the right gaps less than half as wide, so more cards fit."
     }
    ],
    "choices": [
@@ -127,53 +181,6 @@
    }
   },
   {
-   "id": "ship",
-   "kind": "look",
-   "mode": "one",
-   "title": "Ship on Friday, or wait for the sync fix?",
-   "line": "**A sync bug has lost a note.** We saw it twice on test phones. The fix needs **two more days**, and I haven’t verified it on a phone.\n\nLast round, you chose to wait.",
-   "textOnly": "A schedule question; there's nothing to look at.",
-   "choices": [
-    {
-     "id": "friday",
-     "label": "Ship on Friday",
-     "means": "Testers get it now; a note can still be lost"
-    },
-    {
-     "id": "wait",
-     "label": "Wait for the fix",
-     "means": "Two more days; the fix is tried on a phone first"
-    }
-   ],
-   "pick": "wait",
-   "why": "Two days is cheap, and a sync bug costs trust.",
-   "unsure": [
-    {
-     "words": "two more days",
-     "why": "My estimate from reading the code; nobody has tried the fix yet"
-    }
-   ],
-   "reversible": "hard",
-   "evidence": {
-    "state": "unverified",
-    "how": "Bug seen twice on test phones; the fix not yet tried on one"
-   }
-  },
-  {
-      "id": "sync-log",
-      "kind": "look",
-      "mode": "one",
-      "title": "Can you send me a log from a phone?",
-      "line": "Edit the same note on two phones at once, then send me the log from **Settings → Debug**.",
-      "textOnly": "A request for a log; there's nothing to look at.",
-      "choices": [
-        {"id": "will", "label": "I’ll send one"},
-        {"id": "cant", "label": "I can’t right now"}
-      ],
-      "noPick": "Only you can tell whether you have a phone to hand.",
-      "work": "sync-fix"
-    },
-  {
    "id": "empty-words",
    "kind": "text",
    "mode": "one",
@@ -192,7 +199,7 @@
     }
    ],
    "pick": "plain",
-   "why": "It's the shorter of the two, and still says what to do.",
+   "why": "It’s the shorter of the two, and still says what to do.",
    "reversible": "easy",
    "evidence": {
     "state": "inferred",

@@ -16,15 +16,15 @@
    "tokens": 182000,
    "minutes": 95,
    "expect": 60,
-   "note": "The slide, the fade and the pop are filmed in Light at real speed. Now each is trimmed to the moment the card lands, so all three run the same length.",
+   "note": "The slide, the fade and the pop run at real speed, as mock-ups in Light. Each is being trimmed to the moment the card lands, so all three run the same length.",
    "phase": "editing",
    "step": "Trimming the pop, timed in `src/list/motion.ts`",
    "since": "2026-12-04T10:41+00:00",
    "steps": [
     {"phase": "reading", "step": "How `CardList.tsx` adds a card now", "at": "2026-12-04T09:20+00:00", "for": 7},
     {"phase": "planning", "step": "Three arrivals to film: slide, fade and pop", "at": "2026-12-04T09:27+00:00", "for": 9},
-    {"phase": "building", "step": "A phone build for each of the three", "at": "2026-12-04T09:36+00:00", "for": 24},
-    {"phase": "checking", "step": "All three filmed at real speed, then trimmed", "at": "2026-12-04T10:00+00:00", "for": 41}
+    {"phase": "building", "step": "A mock-up of each of the three", "at": "2026-12-04T09:36+00:00", "for": 24},
+    {"phase": "checking", "step": "All three played at real speed", "at": "2026-12-04T10:00+00:00", "for": 41}
    ],
    "git": {
     "repo": "you/example-app",
@@ -81,8 +81,8 @@
    ],
    "resumed": "2026-12-04T10:50+00:00",
    "updated": "2026-12-04T10:55+00:00",
-   "summary": "Films of the three ways a new card can arrive, at real speed and at **¼×**. Each is 40% smaller than last round’s, the longest **55%** smaller.",
-   "next": "Your pick, then the same film in **Dark**.",
+   "summary": "Films of the three ways a new card can arrive, at real speed and at **¼×**. The files are smaller than last round’s: the shortest by 40%, the longest by **55%**.",
+   "next": "Your pick, then that one filmed on a phone.",
    "code": [
     {
      "path": "src/list/motion.ts",
@@ -183,7 +183,9 @@
    },
    "show": {
     "before": "media/header-blue.png",
-    "after": "media/header-violet.png"
+    "beforeAlt": "The list in Light under the bright blue header.",
+    "after": "media/header-violet.png",
+    "afterAlt": "The same list under the violet header, which stands out more from the page."
    }
   },
   {
@@ -201,7 +203,7 @@
    "context": 93,
    "tokens": 910000,
    "minutes": 160,
-   "note": "Can't make it happen on the Simulator; I need a log from a phone:\n1. Edit the same note on two phones at once\n2. Send me the log from **Settings → Debug**",
+   "note": "Can’t make it happen on the Simulator; I need a log from a phone:\n1. Edit the same note on two phones at once\n2. Send me the log from **Settings → Debug**",
    "git": {
     "repo": "you/example-app",
     "host": "GitHub",

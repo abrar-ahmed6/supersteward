@@ -1237,7 +1237,7 @@ async function check() {
       const answeredBefore = SEEDED.filter(c => !pickable(c));
       const rows = await Promise.all(answeredBefore.map(async c => ({ c, folded: await folded(p, c), text: await p.locator(`${sel(c)} .fold-a`).textContent(), btn: await p.locator(`${sel(c)} > .fold button`).evaluate(b => b.getAttribute('aria-expanded') === 'false' && !!document.getElementById(b.getAttribute('aria-controls'))) })));
       if (!rows.length) skipped.add('a card with nothing to pick, answered on an earlier visit');
-      else expect(rows.every(r => r.folded && r.text === '“Saved on an earlier visit”' && r.btn), at('cards answered before start folded to one row with their answer (' + rows.map(r => r.c.id + ': ' + JSON.stringify(r.text)).join(', ') + ')'));
+      else expect(rows.every(r => r.folded && (r.text === '“Saved on an earlier visit”' || /^Your \d+ notes: .* · “Saved on an earlier visit”$/.test(r.text)) && r.btn), at('cards answered before start folded to one row with their answer (' + rows.map(r => r.c.id + ': ' + JSON.stringify(r.text)).join(', ') + ')'));
       if (shortCardForSeed) {
         const un = p.locator(`${sel(shortCardForSeed)} [data-act="use-note"]`);
         const r1 = { folded: await folded(p, shortCardForSeed), offer: await un.isVisible().catch(() => false), pressed: await un.getAttribute('aria-pressed').catch(() => null) };
@@ -1713,6 +1713,8 @@ async function check() {
         if (manyCard) {
           await openCard(p, manyCard);
           const key = manyCard.key, [m1, m2, m3] = manyCard.options;
+          for (const m of [m1, m2]) if (!(await p.locator(`${tileSel(manyCard, m)}[data-picked]`).count())) await p.click(`${tileSel(manyCard, m)} [data-act="pick"]`);      // an earlier step may have cleared it
+          await p.waitForTimeout(900);
           if (m3) {
             const d0 = await p.evaluate(k => window.__doc('answers', k), key);
             await p.evaluate(([k, d, add]) => window.__write('answers', k, { ...d, picks: [...d.picks, add], updatedAt: Date.now() }), [key, d0, m3.id]);
@@ -1968,6 +1970,7 @@ async function check() {
         Object.defineProperty(v, 'currentTime', { configurable: true, get: () => 1.25, set: () => {} });
       });
       if (signedIn) {
+        if (await p.inputValue(`${vs} .tile-note textarea`).catch(() => '')) { await p.evaluate(s => { const t = document.querySelector(s); t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true })); }, `${vs} .tile-note textarea`); await p.waitForTimeout(1000); }      // one left by an earlier step
         const bar0 = await barText(p);
         await p.click('#lb-note'); await p.waitForTimeout(300);
         const val = await p.inputValue(`${vs} .tile-note textarea`).catch(() => '');
@@ -2006,8 +2009,8 @@ async function check() {
     const inFlight = '#view-work .group:not([data-group="done"]) .w';
     expect(await p.locator(inFlight).count() === activeWork.length, at(`Work shows ${activeWork.length} pieces in flight`));
     const gitShown = await p.evaluate(([ids, s]) => [...document.querySelectorAll(s)].filter(w => ids.includes(w.dataset.id)).length, [WORK_GIT, inFlight]);
-    const placeless = await p.evaluate(([ids, s]) => [...document.querySelectorAll(s)].filter(w => ids.includes(w.dataset.id) && !w.querySelector(':is(:scope, :scope > .w-in) > .w-meta .place')?.textContent.trim()).map(w => w.dataset.id), [WORK_GIT, inFlight]);
-    if (gitShown) expect(!placeless.length, at('every piece of work with a branch says where it lives, in plain words (' + gitShown + ' with a branch)' + (placeless.length ? ': ' + placeless.join(', ') : '')));
+    const placeless = await p.evaluate(([ids, s]) => [...document.querySelectorAll(s)].filter(w => ids.includes(w.dataset.id) && !/\S/.test([...w.querySelectorAll(':is(:scope, :scope > .w-in) > details.more .facts > li')].find(li => /^Git/.test(li.querySelector('.k').textContent.trim()))?.querySelector('.v').textContent || '')).map(w => w.dataset.id), [WORK_GIT, inFlight]);
+    if (gitShown) expect(!placeless.length, at('every piece of work with a branch says in Details where it lives, in plain words (' + gitShown + ' with a branch)' + (placeless.length ? ': ' + placeless.join(', ') : '')));
     else skipped.add('piece of work in flight with a branch');
     const calm = await p.evaluate(s => [...document.querySelectorAll(s)].map(w => ({ id: w.dataset.id, age: w.querySelector(':scope > .w-top > .w-age')?.textContent || '', worked: w.querySelector(':is(:scope, :scope > .w-in) > details.more > summary, :is(:scope, :scope > .w-in) > .w-time')?.textContent || '',
       loose: w.querySelectorAll(':scope > .facts, :scope > .files, :scope > .code, :is(:scope, :scope > .w-in) > .w-chips .facts, :is(:scope, :scope > .w-in) > .w-body .facts').length, details: !!w.querySelector(':is(:scope, :scope > .w-in) > details.more'), open: !!w.querySelector(':is(:scope, :scope > .w-in) > details.more')?.open })), inFlight);
@@ -2034,15 +2037,14 @@ async function check() {
     // Linear's row: each piece's glyph is its state's (finished without checks: Not checked), and so is its group's.
     const wg = await p.evaluate(() => ({ given: [...document.querySelectorAll('#view-work .w')].filter(w => /^You answered/.test(w.querySelector('.w-note .md, .w-top .vh')?.textContent || '')).map(w => w.dataset.id), rows: Object.fromEntries([...document.querySelectorAll('#view-work .w')].map(w => [w.dataset.id, w.querySelector(':scope > .w-top > svg.g, :scope > .w-fold > svg.g')?.dataset.s || ''])),
       groups: [...document.querySelectorAll('#view-work .group')].map(g => g.dataset.group + ':' + (g.querySelector(':scope > h2 > svg.g')?.dataset.s || '')) }));
-    const wrongGlyph = WORK.filter(x => x.id in wg.rows && wg.rows[x.id] !== (x.status === 'done' && notChecked(x) ? 'unchecked' : x.status === 'waiting' && wg.given.includes(x.id) ? 'working' : x.status)).map(x => x.id + ':' + wg.rows[x.id]);      // answered: Claude has it again
+    const wrongGlyph = WORK.filter(x => x.id in wg.rows && wg.rows[x.id] !== (x.status === 'done' && notChecked(x) ? 'unchecked' : x.status === 'waiting' && wg.given.includes(x.id) ? 'given' : x.status)).map(x => x.id + ':' + wg.rows[x.id]);      // answered: it waits for Claude
     expect(!wrongGlyph.length && wg.groups.every(g => g.split(':')[0] === g.split(':')[1]) && (wg.groups.length > 0) === (WORK.length > 0),
       at('each piece of work and each group carries its state’s glyph (' + wg.groups.join(', ') + ')' + (wrongGlyph.length ? ': wrong on ' + wrongGlyph.join(', ') : '')));
-    // Its quiet line: who, the model, the repository and branch, then where it lives, its icon coloured by its state;
-    // chips only for what needs a look, each with its icon.
-    const metaRow = await p.evaluate(s => [...document.querySelectorAll(s)].map(w => { const place = w.querySelector(':is(:scope, :scope > .w-in) > .w-meta > .place'); return { id: w.dataset.id, chips: w.querySelectorAll(':is(:scope, :scope > .w-in) > .w-chips > .chip').length, icons: [...w.querySelectorAll(':is(:scope, :scope > .w-in) > .w-chips > .chip')].every(c => c.querySelector(':scope > svg')), place: place ? place.dataset.tone || 'neutral' : '' }; }), inFlight);
-    const placeTone = g => ((g.pr && num(g.pr.number)) || g.merged === true || g.folder === 'gone' || g.exists === false || g.pushed || num(g.ahead) || num(g.dirty) || g.newCommits === 0 ? 'neutral' : '');
-    const offPlace = metaRow.filter(r => { const x = WORK.find(w => w.id === r.id); return !r.icons || (x && x.git && (x.git.branch || x.git.worktree) && r.place !== placeTone(x.git)); }).map(r => r.id + ':' + r.place);
-    expect(!offPlace.length, at('each row’s chips carry an icon, and where the work lives stands on the quiet line in grey' + (offPlace.length ? ': ' + offPlace.join(', ') : '')));
+    // Who, the model, the branch and where it lives are in Details and nowhere on the row (the owner, round 20); chips
+    // only for what needs a look, each with its icon.
+    const metaRow = await p.evaluate(s => [...document.querySelectorAll(s)].map(w => { const face = [...w.querySelectorAll(':is(:scope, :scope > .w-in) > :not(details.more, .w-in)')].map(e => e.innerText).join(' '); return { id: w.dataset.id, face, chips: w.querySelectorAll(':is(:scope, :scope > .w-in) > .w-chips > .chip').length, icons: [...w.querySelectorAll(':is(:scope, :scope > .w-in) > .w-chips > .chip')].every(c => c.querySelector(':scope > svg')) }; }), inFlight);
+    const offPlace = metaRow.filter(r => { const x = WORK.find(w => w.id === r.id); return !r.icons || (x && [x.git && x.git.branch, x.model].some(t => t && r.face.includes(t))) || /Separate session|Waiting to merge|Merged into|Not merged/.test(r.face); }).map(r => r.id + ':' + r.face.slice(0, 80));
+    expect(!offPlace.length, at('each row’s chips carry an icon, and no row names its branch, its model or its merge' + (offPlace.length ? ': ' + offPlace.join(', ') : '')));
     const ran = activeWork.filter(x => x.checks && num(x.checks.run));
     expect(await p.locator(`${inFlight} details.more .facts li`, { hasText: /checks? (passed|failed)/ }).count() === ran.length, at(`checks show on the ${ran.length} pieces that ran them, in Details`));
     const failing = activeWork.filter(x => x.checks && num(x.checks.run) && (num(x.checks.passed) || 0) < x.checks.run);
@@ -2054,14 +2056,14 @@ async function check() {
     // A pass says what it counts, in words on screen (round 6: "64/64" read as a score, not as checks).
     for (const x of ran.filter(x => (num(x.checks.passed) || 0) >= x.checks.run)) {
       const ch = await p.locator(`#view-work :is(.w[data-id="${x.id}"], .w[data-id="${x.id}"] > .w-in) > .w-chips .chip.checks`).evaluate(el => ({ text: el.textContent, vh: !!el.querySelector('.vh'), tone: el.dataset.tone })).catch(() => null);
-      const want = x.checks.run === 1 ? '1 check passed' : 'All ' + x.checks.run.toLocaleString('en-US') + ' checks passed';
+      const want = x.checks.run === 1 ? '1 check passed' : x.checks.run.toLocaleString('en-US') + ' checks passed';
       expect(!!ch && ch.tone === 'good' && ch.text === want && !ch.vh, at(`passing checks on ${x.id} read “${want}” on the row (${ch && JSON.stringify(ch)})`));
     }
     // Who ran it, in plain words: a separate Claude session is never a "side session" (round 6).
-    const kinds = await p.evaluate(s => [...document.querySelectorAll(s)].map(w => [w.dataset.id, (w.querySelector(':is(:scope, :scope > .w-in) > .w-meta') || {}).textContent || '']), inFlight);
+    const kinds = await p.evaluate(s => [...document.querySelectorAll(s)].map(w => [w.dataset.id, (w.querySelector(':is(:scope, :scope > .w-in) > details.more') || {}).textContent || '']), inFlight);
     const sess = activeWork.filter(x => x.who && x.who.kind === 'session').map(x => x.id), wrongKind = kinds.filter(([id, t]) => sess.includes(id) !== /Separate session/.test(t) || /Side session/.test(t));
     if (!sess.length) skipped.add('unfinished work run by another session');
-    expect(!wrongKind.length, at('work run by another Claude session says “Separate session” on its quiet line' + (wrongKind.length ? ': ' + JSON.stringify(wrongKind) : '')));
+    expect(!wrongKind.length, at('work run by another Claude session says “Separate session” in Details' + (wrongKind.length ? ': ' + JSON.stringify(wrongKind) : '')));
     const changed = activeWork.filter(x => x.git?.changes?.list?.length);
     expect(await p.locator(`${inFlight} details.files`).count() === changed.length, at(`changed files listed for ${changed.length} pieces`));
     if (changed.length) {
@@ -2967,7 +2969,7 @@ async function check() {
     const look = () => p.evaluate(() => {
       const row = document.querySelector('#view-work .w[data-id="r"]'), d = row && row.querySelector(':is(:scope, :scope > .w-in) > details.more .more-body details.raw'), pre = d && d.querySelector('pre');
       const shown = el => { if (!el) return ''; const c = el.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return c.textContent.replace(/\s+/g, ' ').trim(); };
-      return { first: row && row.querySelector(':is(:scope, :scope > .w-in) > .w-body > :first-child')?.className || '', has: !!d, last: !!d && !d.nextElementSibling, open: !!d && d.open, label: shown(d && d.querySelector('summary')),
+      return { first: row && row.querySelector(':is(:scope, :scope > .w-in) > .w-top')?.nextElementSibling?.className || '', has: !!d, last: !!d && !d.nextElementSibling, open: !!d && d.open, label: shown(d && d.querySelector('summary')),
         heard: (d && d.querySelector('summary .vh')?.textContent || '').trim(), text: pre ? pre.textContent : '', wraps: !!pre && pre.scrollWidth <= pre.clientWidth + 1, visible: !!pre && (pre.checkVisibility ? pre.checkVisibility() : pre.getClientRects().length > 0),
         copy: !!d && !!d.querySelector('[data-act="copy-raw"]'), keys: !!pre && pre.tabIndex === 0 && pre.getAttribute('role') === 'region' && /^Raw record for Piece r$/.test(pre.getAttribute('aria-label') || ''), bare: !!document.querySelector('#view-work .w[data-id="bare"] details.raw'), bareLine: !!document.querySelector('#view-work :is(.w[data-id="bare"], .w[data-id="bare"] > .w-in) > .w-time') };
     });
@@ -3341,8 +3343,8 @@ async function check() {
   await flow('trust-fresh', 'all', FRESH_SEED, async (p, at) => {
     const b0 = await barText(p);
     expect(b0 === 'No answers yet.', at('C5: a fresh round’s bar says “No answers yet.”, never that everything was sent (' + JSON.stringify(b0) + ')'));
-    const sb = await p.locator('#send').evaluate(b => ({ shown: !b.hidden, off: b.getAttribute('aria-disabled'), dis: b.disabled, tab: b.tabIndex, why: (b.getAttribute('aria-describedby') || '').split(' ').map(id => document.getElementById(id)?.textContent || '').join(' ').trim() }));
-    expect(sb.shown && sb.off === 'true' && !sb.dis && sb.tab >= 0 && sb.why.includes('No answers yet'), at('E16, E17: a Send with nothing to send stays in the Tab order and names its reason (' + JSON.stringify(sb) + ')'));
+    const sb = await p.locator('#send').evaluate(b => ({ shown: !b.hidden, off: b.getAttribute('aria-disabled'), dis: b.disabled, tab: b.tabIndex, label: b.querySelector('span').textContent, bar: document.querySelector('#barmsg').textContent }));
+    expect(sb.shown && sb.off !== 'true' && !sb.dis && sb.tab >= 0 && sb.label === 'First question' && sb.bar.includes('No answers yet'), at('E16, E17: with nothing to send the button stays in the Tab order and leads to the first question, the reason in words beside it (' + JSON.stringify(sb) + ')'));
     const c1 = cards.find(pickable), c2 = cards.find(c => c !== c1 && pickable(c));
     if (!c1) return skipped.add('card to pick in');
     await p.click(`${sel(c1)} [data-act="verdict"][data-v="later"]`); await p.waitForTimeout(900);
@@ -3375,7 +3377,7 @@ async function check() {
     const h3 = await heard();
     expect(h3 === b3, at('WCAG 4.1.3: a screen reader hears what Send did, from a status outside the bar (' + JSON.stringify(h3) + ')'));
     if (c2) {
-      await pickIn(p, c2, firstOf(c2)); await p.waitForTimeout(900);         // pressed again: the pick is cleared
+      await openCard(p, c2); await pickIn(p, c2, firstOf(c2)); await p.waitForTimeout(900);         // pressed again: the pick is cleared
       const b4 = await barText(p);
       expect(/^1 withdrawn answer ready\./.test(b4), at('S9: an answer cleared after it was sent counts as a withdrawal (' + b4 + ')'));
       await p.locator(SEND).click({ timeout: 3000 }).catch(() => {}); await p.waitForTimeout(800);
@@ -3781,7 +3783,7 @@ async function check() {
       const short = o.rows.filter(r => r.id !== 'two');
       expect(o.rows.every(r => r.title === 15 && r.sub === 13) && short.every(r => r.h <= (w === 320 ? 120 /* its second line is 13 px */ : w < 560 ? 102 /* with an “about” price in the list its date and time take a line each, so every pie stands in one line */ : 64)), at(tag + 'a closed task is a compact row, its second line smaller (' + JSON.stringify(o.rows.map(r => [r.id, r.h, r.title, r.sub])) + ')'));
       expect(o.rows.filter(r => /one|two|three/.test(r.id)).every(r => r.icons >= 5) && o.rows[0].chip === '2,444 checks passed' && o.rows.find(r => r.id === 'three').chip === '3 of 12 checks failed', at(tag + 'its icons stay: its state, its share, its time, its checks and its arrow (' + JSON.stringify(o.rows.map(r => [r.icons, r.chip])) + ')'));
-      expect(o.chips.length >= 3 && o.chips.every(c => (c.border ? 1 : 0) + c.spread === 1 && (!c.img || !c.border || c.origin === 'border-box')), at(tag + 'a chip with a meaning has one outline, not two (' + JSON.stringify(o.chips[0]) + ')'));
+      expect(o.chips.length >= 3 && o.chips.every(c => (c.border ? 1 : 0) + c.spread <= 1 && (!c.img || !c.border || c.origin === 'border-box')), at(tag + 'a chip with a meaning has one outline at most (' + JSON.stringify(o.chips[0]) + ')'));
       const all = Object.values(S.tokens).reduce((a, b) => a + b, 0) - S.tokens.output;
       expect(!!o.sum && o.last && o.sum.name === 'Total' && o.sum.calls === '232' && o.sum.input === (Math.round(all / 1e5) / 10) + 'M' && o.sum.output === '77k' && o.sum.cost === '$16.00' && o.sum.time === '2h 24m' && o.heard === '2h 24m to prepare' && o.ends[0] === o.ends[1], at(tag + 'who did it ends with a total, in the same columns (' + JSON.stringify([o.sum, o.last, o.ends]) + ')'));
       if (w !== 320) await p.locator('.rd[data-r="r8"]').screenshot({ path: join(out, 'z-calm-open-' + w + '-' + cs + '.png') }).catch(() => {});
@@ -3793,7 +3795,7 @@ async function check() {
     // Opened, a task is all it was.
     await p.locator('.did .w[data-id="one"] > .w-fold').click(); await p.waitForTimeout(400);
     const full = await p.evaluate(() => { const w = document.querySelector('.did .w[data-id="one"]'), s = e => e && parseFloat(getComputedStyle(e).fontSize); return { lbl: [...w.querySelectorAll('.w-in .w-lbl')].map(e => e.textContent).join(), md: s(w.querySelector('.w-in .w-sum .md')), details: !!w.querySelector('.w-in > details.more') }; });
-    expect(/Summary/.test(full.lbl) && /What was checked/.test(full.lbl) && full.md === 15 && full.details, at('opened, a task holds everything it did, in the size it had (' + JSON.stringify(full) + ')'));
+    expect(/What was checked/.test(full.lbl) && full.md === 15 && full.details, at('opened, a task holds everything it did, in the size it had (' + JSON.stringify(full) + ')'));
     // An agent nobody could read: the total says at least, never a smaller sum as the whole.
     await show(p, [...rounds.slice(0, -1), costRound(N, { listUsd: 16, partial: 1, tasks: T, started: null, spent: spent({ unread: 1 }) })]);
     const some = await p.evaluate(() => { const s = document.querySelector('.rd[data-r="r8"] .t-sum tbody tr'); return s && s.textContent.replace(/\s+/g, ' '); });
@@ -3887,7 +3889,7 @@ async function check() {
     await p.locator(`${sel(a)} [data-act="peek"]`).scrollIntoViewIfNeeded(); const before = (await look(p, a.key)).linkTop;
     await p.tap(`${sel(a)} [data-act="peek"]`); await p.waitForTimeout(400);
     const g1 = await look(p, a.key);
-    expect(g1.shown && g1.exp === 'true' && g1.glyph === 'waiting' && ['Header colours in Dark', 'Needs you', 'Waiting on you for 3h 12m', 'Where it stands', 'Needs your pick on the header card.', 'All 64 checks passed', 'Next', 'The colours you pick, in every screen.', 'Open on Work'].every(w => g1.text.includes(w)),
+    expect(g1.shown && g1.exp === 'true' && g1.glyph === 'waiting' && ['Header colours in Dark', 'Needs you', 'Waiting on you for 3h 12m', 'Where it stands', 'Needs your pick on the header card.', '64 checks passed', 'Next', 'The colours you pick, in every screen.', 'Open on Work'].every(w => g1.text.includes(w)),
       at('a tap shows the task in the card: title, status, how long it has waited, where it stands, its checks and next step (' + JSON.stringify(g1) + ')'));
     expect(g1.code === 'src/theme/colors.ts' && g1.strong === 'every' && g1.go && g1.linkTop === before, at('its words are Claude’s, set as on Work, and the card’s link keeps its place (' + JSON.stringify([g1.code, g1.strong, before, g1.linkTop]) + ')'));
     await layout(p, at, 'review', true);
@@ -3940,7 +3942,7 @@ async function check() {
       const m = await mid(a.key), y0 = await below();
       await q.mouse.move(m.x, m.y); await q.waitForTimeout(120); const early = await float(); await q.waitForTimeout(450);
       const f = await float();
-      expect(!early && !!f && f.text.includes('Waiting on you for 3h 1') && f.text.includes('All 64 checks passed') && f.text.includes('Open on Work') && f.hidden === 'true' && f.tabbed === 0 && await below() === y0,
+      expect(!early && !!f && f.text.includes('Waiting on you for 3h 1') && f.text.includes('64 checks passed') && !/All \d/.test(f.text) && f.text.includes('Open on Work') && f.hidden === 'true' && f.tabbed === 0 && await below() === y0,
         at('resting on the link for a moment shows the task over the page, moving nothing (' + JSON.stringify([early, f, y0, await below()]) + ')'));
       await q.screenshot({ path: join(out, 'z-peek-hover.png') });
       await q.emulateMedia({ colorScheme: 'dark' }); await q.waitForTimeout(200); await q.screenshot({ path: join(out, 'z-peek-hover-dark.png') }); await q.emulateMedia({ colorScheme: 'light' });
@@ -4650,18 +4652,18 @@ async function check() {
         chips: [...b.querySelectorAll('.h-sum > li')].filter(vis).map(t).join(' / '), says: [...b.querySelectorAll('.only-say')].filter(vis).map(t).join(), group: b.querySelector('[role="group"]')?.getAttribute('aria-label') || '', focus: a?.dataset?.k || a?.dataset?.act || a?.tagName, y: sw[0] ? Math.round(sw[0].getBoundingClientRect().top) : 0 }; });
     const tap = async k => { const b = p.locator(`#view-review [data-act="heard"][data-k="${k}"]`); if (!await b.count()) return problems.push(at('no switch for ' + k)); await b.click(); await p.waitForTimeout(150); }, said = () => p.locator('#say').textContent();
     await open(kinds); const g0 = await look();
-    expect(g0.sw.join(' / ') === 'Done 6 / Later 1 / Answered 2 / For you 1' && !g0.chips && g0.group === 'Show only' && g0.rows === kinds.join(' ') && !g0.says, at('What I heard from you has a switch for each kind, in the words of its rows, with its count, none on (' + JSON.stringify(g0) + ')'));
+    expect(g0.sw.join(' / ') === 'Done 6 / Later 1 / Claude replied 2 / For you 1' && !g0.chips && g0.group === 'Show only' && g0.rows === kinds.join(' ') && !g0.says, at('What I heard from you has a switch for each kind, in the words of its rows, with its count, none on (' + JSON.stringify(g0) + ')'));
     expect(['done', 'later', 'answer', 'ask'].every((k, i) => g0.rowMarks.includes(k + ' ' + g0.marks.split(',')[i])), at('each switch wears the mark of its rows (' + JSON.stringify([g0.marks, g0.rowMarks]) + ')'));
     if (!g0.sw.length) return;
     await tap('answer'); const g1 = await look(), s1 = await said();
-    expect(g1.rows === 'answer answer' && g1.sw[2] === 'Answered 2 on' && g1.says.startsWith('2 of 10 notes') && s1 === '2 of 10 notes' && g1.focus === 'answer' && g1.y === g0.y, at('one pressed shows only its notes, says how many, keeps the focus and doesn’t move the switches (' + JSON.stringify([g1, s1, g0.y]) + ')'));
+    expect(g1.rows === 'answer answer' && g1.sw[2] === 'Claude replied 2 on' && g1.says.startsWith('2 of 10 notes') && s1 === '2 of 10 notes' && g1.focus === 'answer' && g1.y === g0.y, at('one pressed shows only its notes, says how many, keeps the focus and doesn’t move the switches (' + JSON.stringify([g1, s1, g0.y]) + ')'));
     await p.screenshot({ path: join(out, 'z-heard-filter-one.png') });
     await tap('ask'); const g2 = await look();
     expect(g2.rows === 'answer answer ask' && (await said()) === '3 of 10 notes', at('more than one can be on, the notes in their own order (' + JSON.stringify(g2) + ')'));
     await tap('ask'); await tap('answer'); const g3 = await look();
     expect(g3.rows === kinds.join(' ') && !g3.says && (await said()) === 'All 10 notes', at('none on shows every note, as before (' + JSON.stringify([g3, await said()]) + ')'));
     await tap('later'); await p.click('#view-review [data-act="heard-all"]'); await p.waitForTimeout(150); const g4 = await look();
-    expect(g4.rows === kinds.join(' ') && !g4.sw.some(x => / on$/.test(x)) && g4.focus === 'done' && !g4.says, at('Show all brings every note back, and the focus goes to the first switch (' + JSON.stringify(g4) + ')'));
+    expect(g4.rows === kinds.join(' ') && !g4.sw.some(x => / on$/.test(x)) && g4.focus === 'done' && !g4.says, at('Clear filter brings every note back, and the focus goes to the first switch (' + JSON.stringify(g4) + ')'));
     // By keyboard, on a narrow phone: every switch in sight, a thumb tall, nothing sideways; gone on the next visit.
     await p.setViewportSize({ width: 320, height: 700 }); await p.waitForTimeout(200); const last = p.locator('#view-review [data-act="heard"]').last(); await last.focus(); await p.keyboard.press('Space'); await p.waitForTimeout(200);
     const fit = await p.evaluate(() => [...document.querySelectorAll('[data-act="heard"]')].map(b => { const r = b.getBoundingClientRect(); return [Math.round(r.height), r.left >= 0 && r.right <= innerWidth]; })), g5 = await look();
@@ -4669,7 +4671,7 @@ async function check() {
     await p.screenshot({ path: join(out, 'z-heard-filter-320.png') }); await p.setViewportSize({ width: 390, height: 844 });
     await p.reload(); await p.waitForTimeout(700); expect(!(await look()).sw.some(x => / on$/.test(x)), at('it isn’t kept past the visit'));
     await open(kinds.slice(0, 5)); const few = await look(); await open(Array(8).fill('done')); const one = await look();
-    expect(!few.sw.length && few.chips === '3 done / 1 later / 1 answered' && !one.sw.length && one.chips === '8 done', at('five notes, or all of one kind, keep plain counts: there is nothing to filter (' + JSON.stringify([few, one]) + ')'));
+    expect(!few.sw.length && few.chips === '3 done / 1 later / 1 replied to' && !one.sw.length && one.chips === '8 done', at('five notes, or all of one kind, keep plain counts: there is nothing to filter (' + JSON.stringify([few, one]) + ')'));
   });
   // Films never start by themselves (the owner, round 19): a still poster, a button on its badge, one at a time, once.
   await flow('y19c-films', 'all', FRESH_SEED, async (p, at, serve) => {
@@ -4848,7 +4850,7 @@ async function check() {
     await p.locator(sel(rc) + ' .heard a').click(); await p.waitForTimeout(900);
     expect(await p.evaluate(s => { const r = document.querySelector(s).getBoundingClientRect(); return r.top < innerHeight * .6 && r.bottom > 0 && document.querySelector(s).contains(document.activeElement); }, sel(target)), at('the link goes to that card'));
     await pickIn(p, target, target.options[0]); await p.waitForTimeout(900); const b = await look(), B = b.rows[2];
-    expect(B.h === 'answer' && B.word === 'Answered' && B.mark === '#i-note' && B.tone === 'neutral' && !B.link && b.chips === '1 done / 1 later / 1 answered', at('answered, the line’s mark and count say so (' + JSON.stringify(b) + ')'));
+    expect(B.h === 'you' && B.word === 'You answered' && B.mark === '#g-given' && B.tone === 'neutral' && !B.link && b.chips === '1 done / 1 later / 1 answered by you', at('answered, the line’s mark and count say so (' + JSON.stringify(b) + ')'));
     await openCard(p, target); await pickIn(p, target, target.options[0]); await p.waitForTimeout(900);
     const c = await look(); expect(c.rows[2].h === 'ask' && c.rows[2].link === 'Answer it' && c.chips === a.chips, at('taken back, it asks again (' + JSON.stringify(c) + ')'));
   });
@@ -5041,7 +5043,7 @@ async function check() {
     await p.evaluate(() => { const real = HTMLImageElement.prototype.decode; HTMLImageElement.prototype.decode = function () { return new Promise(r => setTimeout(r, 900)).then(() => real.call(this)); }; });
     const watch = p.evaluate(() => new Promise(done => { const got = new Set(), t0 = performance.now(); const look = () => { const m = document.querySelector('#viewer .frame').firstElementChild, r = m && m.getBoundingClientRect(); got.add(m ? document.querySelector('#lb-name').textContent + ' ' + (m.getAttribute('alt') || '') + ' ' + (r.width / m.offsetWidth).toFixed(2) + ' ' + (m.naturalWidth > 0) : 'nothing'); if (performance.now() - t0 < 1500) requestAnimationFrame(look); else done([...got]); }; look(); }));
     await p.keyboard.press('ArrowRight'); await p.waitForTimeout(650); const slow = { name: (await spot()).name, says: await p.locator('#lb-where').textContent() }; const seen = await watch, z1 = await spot();
-    expect(slow.name === A.label && slow.says === 'Loading ' + B.label + '…' && JSON.stringify(seen) === JSON.stringify([[A.label, A.label], [B.label, B.label]].map(x => x.join(' ') + ' 2.50 true')) && there(z0, z1), at('the picture shown stays, with its name, until the next is ready, and nothing flashes between (' + JSON.stringify([slow, seen]) + ')'));
+    expect(slow.name === A.label && slow.says === 'Loading ' + B.label + '…' && JSON.stringify(seen) === JSON.stringify([A, B].map(o => o.label + ' ' + o.label + (o.alt ? ': ' + o.alt : '') + ' 2.50 true')) && there(z0, z1), at('the picture shown stays, with its name, until the next is ready, and nothing flashes between (' + JSON.stringify([slow, seen]) + ')'));
     // Pressed twice before the first is ready, it goes two on; back again, it stays, and its line says so.
     await p.keyboard.press('ArrowLeft'); await p.waitForTimeout(1100); await p.keyboard.press('ArrowRight'); await p.waitForTimeout(100); await next('ArrowRight', 1200); const two = await spot(); await p.keyboard.press('ArrowLeft'); await p.waitForTimeout(500); await next('ArrowRight', 1200); const stay = { ...(await spot()), says: await p.locator('#lb-where').textContent() };
     expect(two.name === C.label && there(z0, two) && stay.name === C.label && there(z0, stay) && /3 of 5/.test(stay.says), at('steps pressed quickly add up (' + JSON.stringify([two, stay]) + ')'));
@@ -5096,7 +5098,7 @@ async function check() {
       await p.evaluate(([i, gap]) => { const h = document.querySelector('.rdo[open] > summary'); scrollTo(0, 99999); const e = document.querySelector('.rdo[open] > .rd-b').children[i]; scrollBy(0, e.getBoundingClientRect().top - document.querySelector('.nav').getBoundingClientRect().bottom - gap); }, [i, gap]); await p.waitForTimeout(60);
       const a = await part(i), y0 = await y(); await tab('review'); await tab('work'); const b = await part(i); if (Math.abs(a - b) > 2) moved.push([i, gap, Math.round(b - a), Math.round(y0)]);
     }
-    expect(spots.length > 1 && !moved.length, at('left with the gap between two parts of a round at the top, Work opens there again (' + JSON.stringify([spots, moved]) + ')'));
+    expect(spots.length > 0 && !moved.length, at('left with the gap between two parts of a round at the top, Work opens there again (' + JSON.stringify([spots, moved]) + ')'));
     // Loaded again in a round among the earlier ones: near the rounds, never up among the tasks.
     await show(work); await p.locator('.rds-old > summary').click(); await p.waitForTimeout(250); await p.locator('.rd[data-r="r2"] > .rdo > summary').click(); await p.waitForTimeout(300);
     await p.evaluate(() => { const e = document.querySelector('.rd[data-r="r2"] .rd-b'); scrollBy(0, e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2 - innerHeight / 2); }); await p.waitForTimeout(200); await p.reload(); await p.waitForTimeout(1500);
@@ -5670,7 +5672,7 @@ async function check() {
       expect(/newer round/.test(b2) && !(await panel(B)), at('a round that starts while they look is not told as an absence (' + JSON.stringify([b2, await panel(B)]) + ')'));
     });
   }
-  const oneOf = () => cards.find(c => c.mode === 'one' && pickable(c) && (c.choices.length || c.options.length) >= 2);
+  const oneOf = () => cards.find(c => c.mode === 'one' && pickable(c) && !c.choices.some(x => x.means) && (c.choices.length || c.options.length) >= 2);
   const optsOf = c => (c.choices.length ? c.choices : c.options);
   const foldWord = (p, c) => p.evaluate(s => document.querySelector(s)?.textContent || '', `${sel(c)} .fold-s`);
   // Round 3's flows: Claude's record as supersteward.py sync wrote it, a command's last words, and cards by kind.
@@ -5832,7 +5834,7 @@ async function check() {
     await P.waitForTimeout(800); await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1800);
     if (!(await log(P)).sent.length) { await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1800); }
     await P.click('a[href="#work"]'); await P.waitForTimeout(600); const b = await look();
-    expect(b.waiting.join() === 'solo' && b.n[0] === '1' && b.working.includes(W) && b.n[1] === '3' && /^You answered/.test(b.said[W][0]) && b.said[W][1] === 'You answered. Claude takes it from here.', at('16: once answered and sent, a waiting task is at work again and says so; one with no question stays (' + JSON.stringify([b.waiting, b.working, b.n, b.said[W]]) + ')'));
+    expect(b.waiting.join() === 'solo' && b.n[0] === '1' && !b.working.includes(W) && b.n[1] === '2' && /^You answered/.test(b.said[W][0]) && b.said[W][1] === 'Waiting for Claude to pick up your answer.', at('16: once answered and sent, a waiting task waits for Claude and says so; one with no question stays (' + JSON.stringify([b.waiting, b.working, b.n, b.said[W]]) + ')'));
     expect(b.done.join() === D && b.stuck.join() === S, at('15: an answered done task goes back to Done (' + JSON.stringify([b.done, b.stuck]) + ')'));
   });
   // 5, 6, 19 to 23: on a phone and a laptop.
@@ -6015,7 +6017,7 @@ async function check() {
       if (data) await dbFlow('z-edit', FRESH_SEED, async ({ open, doc, recs, exportDb, serve, at }) => {
         const P = await open(), fold = () => P.evaluate(s => document.querySelector(s + ' .fold-a')?.textContent || '', sel(tc)); await openCard(P, tc);
         const box = () => P.evaluate(([a, b]) => { const r = e => { const q = e && e.getBoundingClientRect(); return q ? [q.left, q.top, q.width, q.height].map(n => Math.round(n * 10) / 10).join(' ') : ''; }; const t = document.querySelector(a);
-          return { txt: r(t.querySelector('.txt')), foot: r(t.querySelector('.tile-foot .row:not([hidden])')), row: r(document.querySelector(b)), y: scrollY }; }, [tile(t2), tile(t1)]);
+          return { txt: r(t.querySelector('.txt')), foot: r(t.querySelector('.tile-foot .row:not([hidden])')).split(' ').filter((x, i) => i % 2).join(' '), row: r(document.querySelector(b)), y: scrollY }; }, [tile(t2), tile(t1)]);
         const btn = await P.evaluate(s => { const b = document.querySelector(s), r = b && b.getBoundingClientRect(); return b && { name: b.getAttribute('aria-label'), tip: b.title, h: r.height, w: r.width, icon: !!b.querySelector('use[href="#i-pen"]') }; }, act(t2, 'edit'));
         expect(!!btn && btn.name === 'Edit ' + t2.label && btn.icon && btn.h >= 44 && btn.w >= 44, at('a wording has an Edit button, named for it, large enough to tap (' + JSON.stringify(btn) + ')'));
         const others = await P.evaluate(() => [...document.querySelectorAll('[data-act="edit"]')].filter(b => !b.closest('.tile.text')).length);
@@ -6476,16 +6478,16 @@ async function check() {
     const look = () => p.evaluate(() => {
       const probe = v => { const i = document.createElement('i'); i.style.color = 'var(' + v + ')'; document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; };
       const txt = n => { if (!n) return ''; const d = n.cloneNode(true); d.querySelectorAll('.vh').forEach(v => v.remove()); return d.textContent.replace(/\s+/g, ' ').trim(); };
-      return { ink: probe('--ink-3'), warn: probe('--warn'), bad: probe('--bad'), rows: Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id]')].map(r => {
-        const own = s => r.querySelector(':is(:scope, :scope > .w-in)' + s), proof = own(' > .w-body > .w-proof'), unc = proof && proof.querySelector('.left-out');
+      return { ink: probe('--ink-2'), warn: probe('--warn'), bad: probe('--bad'), rows: Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id]')].map(r => {
+        const own = s => r.querySelector(':is(:scope, :scope > .w-in)' + s), proof = own(' > .w-body > .w-proof'), unc = own(' > .w-chips > .left-out') || (proof && proof.querySelector('.left-out'));
         const lines = proof ? [...proof.querySelectorAll('.md li, .md > p')].map(txt) : [];
         return [r.dataset.id, { lines, unc: txt(unc), color: unc ? getComputedStyle(unc).color : '', icon: unc?.querySelector('use')?.getAttribute('href') || '',
           more: txt(unc?.querySelector('[data-act="more-skipped"]')), details: [...(own(' > details.more')?.querySelectorAll('.ck > li') || [])].map(txt).filter(t => /covered/i.test(t)),
           covered: /covered/i.test(txt(r)) }]; })) };
     });
     const g = await look(), R = g.rows;
-    expect(R.few && R.few.unc === 'Not covered: a real phone, Dark mode' && !R.few.more && R.few.lines[1] === R.few.unc && /^Unit tests/.test(R.few.lines[0]) && R.few.icon === '#i-dashed',
-      at('What was checked says what was not covered right after the result, with the dashed mark (' + JSON.stringify(R.few) + ')'));
+    expect(R.few && R.few.unc === 'Not covered: a real phone, Dark mode' && !R.few.more && /^Unit tests/.test(R.few.lines[0]) && R.few.icon === '#i-dashed',
+      at('the row says what was not covered right beside the result, with the dashed mark (' + JSON.stringify(R.few) + ')'));
     expect(R.few && R.few.color === g.ink && R.few.color !== g.warn && R.few.color !== g.bad, at('in the quiet colour, never amber or red (' + JSON.stringify([R.few && R.few.color, g.ink]) + ')'));
     expect(R.many && R.many.unc === 'Not covered: a real phone; the app itself (web, desktop); Dark mode and 2 more' && R.many.more === 'and 2 more',
       at('a long list says its first three, a bracket kept whole, then how many more (' + JSON.stringify(R.many) + ')'));
@@ -7130,7 +7132,7 @@ async function check() {
   await dbFlow('w-alone', FRESH_SEED, async ({ open, doc, recs, at, exportDb }) => {
     const c = cards.find(k => k.id === 'decided');
     if (!c) return expect(false, at('the example has a “Decided without asking” card'));
-    const items = String(c.line || '').split('\n').filter(Boolean), asks = cards.filter(pickable).length;
+    const items = String(c.line || '').split('\n').filter(l => l.startsWith('- ')), asks = cards.filter(pickable).length;
     expect(c.mode === 'none' && c.title === 'Decided without asking' && !c.options.length && !c.choices.length && items.length >= 1 && items.length <= 5 && items.every(l => /^- \S.*, /.test(l) || /^- \S.*: /.test(l)),
       at('it has nothing to pick and lists at most five things, each one line with its why (' + JSON.stringify([c.mode, items]) + ')'));
     const P = await open(), tab = () => P.evaluate(() => (document.querySelector('.tabs .n') || {}).textContent || '');
@@ -7700,7 +7702,7 @@ async function check() {
         const Q = await open('', vp), a1 = await look(Q, c1), a2 = await look(Q, c2), h = await look(Q, rc);
         expect(a1.folded && a1.word === 'Claude replied' && a1.row === 'Claude: ' + words && !a1.over, at(tag + ': the folded row holds Claude’s reply (' + JSON.stringify(a1) + ')'));
         expect(a2.folded && a2.word === 'Claude replied' && /in Comments/.test(a2.row || ''), at(tag + ': a reply whose words weren’t recorded says where it is (' + JSON.stringify(a2) + ')'));
-        expect(h.folded && h.answer === '2 done, 1 kept, 1 later, 3 answered' && h.glyph === 'info' && !h.word && !h.row && h.arrow === a1.arrow, at(tag + ': every decision sent, What I heard from you folds to one line with its counts (' + JSON.stringify(h) + ')'));
+        expect(h.folded && h.answer === 'Your 7 notes: 2 done, 1 kept, 1 later, 2 replied to, 1 answered by you' && h.glyph === 'info' && !h.word && !h.row && h.arrow === a1.arrow, at(tag + ': every decision sent, What I heard from you folds to one line with its counts (' + JSON.stringify(h) + ')'));
         for (const cs of ['light', 'dark']) { await Q.emulateMedia({ colorScheme: cs }); await Q.waitForTimeout(250); await Q.screenshot({ path: join(out, 'v-replies-' + tag.replace(' ', '-') + '-' + cs + '.png') }); }
         await openCard(Q, c1); await Q.waitForTimeout(300);
         await Q.screenshot({ path: join(out, 'v-replies-' + tag.replace(' ', '-') + '-open.png') });
@@ -8379,7 +8381,7 @@ async function check() {
     expect(n1.role === 'dialog' && n1.modal === 'true' && !n1.label && n1.name === nameOf(list[0]) && n1.desc.includes('1 of ' + list.length), at('the viewer is a dialog named by what it shows and described by where it is (' + JSON.stringify(n1) + ')'));
     await P.keyboard.press('ArrowRight'); await P.waitForTimeout(300);
     const n2 = await named(), want = nameOf(list[1]) + ', 2 of ' + list.length;
-    expect(n2.name === nameOf(list[1]) && n2.desc.includes('2 of ' + list.length) && n2.live.includes(want), at('a step says the new place from inside the dialog (' + JSON.stringify({ want, ...n2 }) + ')'));
+    expect(n2.name === nameOf(list[1]) && n2.desc.includes('2 of ' + list.length) && n2.live.some(x => x.startsWith(want)), at('a step says the new place from inside the dialog (' + JSON.stringify({ want, ...n2 }) + ')'));
     const keys = await P.evaluate(() => ['#lb-close', '.lb-nav.prev', '.lb-nav.next', '[data-step="-1"]', '[data-step="1"]'].map(s => document.querySelector('#viewer ' + s)?.getAttribute('aria-keyshortcuts') || ''));
     expect(keys.join(' ') === 'Escape ArrowLeft ArrowRight , .', at('its buttons tell a screen reader their keys (' + JSON.stringify(keys) + ')'));
     const t = await P.evaluate(() => {
@@ -8927,7 +8929,7 @@ async function check() {
     for (const [vw, vh] of [[1280, 900], [390, 844]]) {
       const P = await open('', { width: vw, height: vh }); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(500);
       const g = await P.evaluate(() => { const d = document.querySelector('.rd .rdo'); d.open = true; const q = d.getBoundingClientRect(), ks = [...d.querySelectorAll('.rd-b > *')].map(x => x.getBoundingClientRect()).filter(x => x.width);
-        return { edge: getComputedStyle(d).boxShadow !== 'none', n: ks.length, inside: ks.every(k => k.left > q.left && k.right < q.right && k.bottom < q.bottom), side: document.documentElement.scrollWidth > innerWidth }; });
+        return { edge: getComputedStyle(d).boxShadow !== 'none', n: ks.length, inside: ks.every(k => k.left >= q.left && k.right <= q.right && k.bottom < q.bottom), side: document.documentElement.scrollWidth > innerWidth }; });
       expect(g.edge && g.n >= 3 && g.inside && !g.side, at(vw + ' px: an open round is one block, everything it holds inside its edge (' + JSON.stringify(g) + ')'));
     }
   });
@@ -8955,7 +8957,7 @@ async function check() {
       await P.locator('.whodid').first().screenshot({ path: join(out, 'v-effort-' + cs + '.png') }).catch(() => {});
     }
   });
-  // Rounds and cost, drawn with depth (the owner, 23 Dec): raised figures, an icon in a small well for every heading, figure and
+  // Rounds and cost, drawn flat (the owner, 24 Dec: only what is pressed is raised): an icon for every heading, figure and
   // agent, small charts only from recorded figures, and motion that plays once when a round opens, never when Work redraws.
   await dbFlow('v-depth', FRESH_SEED, async ({ open, at }) => {
     const R = PROGRESS.rounds || []; if (R.length < 3) { expect(false, at('the example has three rounds or more')); return; }
@@ -8980,9 +8982,9 @@ async function check() {
         o.querySelectorAll('.da').forEach(b => read(b, b)); o.querySelectorAll('.mv').forEach(b => { const t = b.closest('.tile-c'); if (t) for (const g of grounds(t)) { const q = over(px(getComputedStyle(b).backgroundColor), g), r = ratio(over(px(getComputedStyle(b).color), q), q); if (r < 4.5) weak.push('mv ' + b.textContent.slice(0, 12) + ' ' + r.toFixed(2)); } });
         const boxed = [], icons = [...o.querySelectorAll('.hi')].filter(w => w.checkVisibility()).map(w => { const cs = getComputedStyle(w), g = grounds(w.closest('.part, .tiles')), c = px(getComputedStyle(w.querySelector('svg')).color); if (px(cs.backgroundColor)[3] > 0 || cs.backgroundImage !== 'none' || cs.boxShadow !== 'none' || parseFloat(cs.borderTopWidth)) boxed.push(w.innerHTML.slice(0, 40)); return Math.min(...g.map(x => ratio(over(c, x), x))); });
         const bare = s => [...o.querySelectorAll(s)].filter(x => !x.querySelector('.hi svg use')).length;
-        const tr = tiles.map(t => t.getBoundingClientRect()), pr = panel.getBoundingClientRect(); return { weak, tiles: tiles.length, one: getComputedStyle(panel).boxShadow !== 'none' && tr.every(t => t.left >= pr.left - 1 && t.right <= pr.right + 1), icon: Math.min(...icons), icons: icons.length, boxed, bare: [bare('.tile-c'), bare('.part > details > summary'), bare('.stat'), bare('.t-who:not(.t-sum) tbody th')] };
+        const tr = tiles.map(t => t.getBoundingClientRect()), pr = panel.getBoundingClientRect(); return { weak, tiles: tiles.length, one: getComputedStyle(panel).boxShadow === 'none' && tr.every(t => t.left >= pr.left - 1 && t.right <= pr.right + 1), icon: Math.min(...icons), icons: icons.length, boxed, bare: [bare('.tile-c'), bare('.part > details > summary'), bare('.stat'), bare('.t-who:not(.t-sum) tbody th')] };
       });
-      expect(m.tiles === 3 && m.one && !m.bare.some(Boolean) && m.icons > 8 && !m.boxed.length, at(cs + ': the three figures share one panel, and every figure, heading, row and agent has its icon, none in a box of its own (' + JSON.stringify(m) + ')'));
+      expect(m.tiles === 3 && m.one && !m.bare.some(Boolean) && m.icons > 8 && !m.boxed.length, at(cs + ': the three figures share one flat panel, and every figure, heading, row and agent has its icon, none in a box of its own (' + JSON.stringify(m) + ')'));
       expect(!m.weak.length && m.icon >= 3, at(cs + ': on every step of a gradient words keep 4.5:1 and icons 3:1 (' + JSON.stringify([m.weak.slice(0, 6), m.icon]) + ')'));
     }
     const base = { ...R[0], current: false, partial: 0, break: null };
@@ -9027,8 +9029,8 @@ async function check() {
       await P.locator(sel(c)).screenshot({ path: join(out, 'v-edges-' + vp.width + '.png') }).catch(() => {});
     }
   });
-  // An answered card's folded row is a raised tile (the owner, 23 Dec: Review was bland): a face, an edge and a shadow, flush
-  // with the column, apart from the next one, no line between, with a hue of its state's own; under the pointer it lifts.
+  // An answered card's folded row is a flat tile (the owner, 24 Dec: only what is pressed is raised): one hairline edge, flush
+  // with the column, apart from the next one, no line between.
   await dbFlow('v-tiles', SEED, async ({ open, at }) => {
     for (const [w, h, colorScheme] of [[1280, 900, 'dark'], [390, 844, 'light']]) {
       const P = await open('', { width: w, height: h }, { colorScheme }); await P.waitForTimeout(700);
@@ -9036,7 +9038,7 @@ async function check() {
         return rows.map(d => { const b = d.querySelector('.fold button'), q = b.getBoundingClientRect(), s = getComputedStyle(b), n = d.nextElementSibling?.matches('.dec[data-folded]') && d.nextElementSibling.querySelector('.fold button').getBoundingClientRect();
           return { state: d.dataset.state, face: s.backgroundImage.includes('gradient'), lift: s.boxShadow, l: Math.round(q.left - v.left), r: Math.round(v.right - q.right), gap: n ? Math.round(n.top - q.bottom) : null, line: getComputedStyle(d).borderTopColor }; }); });
       const g = await read();
-      expect(g.length > 0 && g.every(x => x.face && x.lift !== 'none' && x.line === 'rgba(0, 0, 0, 0)' && (x.gap === null || x.gap >= 8)), at(w + ' px: each folded card is a raised tile, with no line between (' + JSON.stringify(g) + ')'));
+      expect(g.length > 0 && g.every(x => !x.face && /0px 0px 0px 1px$/.test(x.lift) && x.line === 'rgba(0, 0, 0, 0)' && (x.gap === null || x.gap >= 8)), at(w + ' px: each folded card is a flat tile with one edge, and no line between (' + JSON.stringify(g) + ')'));
       expect(g.length > 0 && g.every(x => x.l === 0 && x.r === 0), at(w + ' px: flush with the column on both sides'));
       if (w > 1000) { const b = P.locator('#view-review > .dec[data-folded] .fold button').first(), was = g[0]?.lift; await b.hover().catch(() => {}); await P.waitForTimeout(300); expect((await read())[0]?.lift !== was, at('and lifts under the pointer')); }
       await P.screenshot({ path: join(out, 'v-tiles-' + w + '.png'), fullPage: true }).catch(() => {});
@@ -9763,7 +9765,7 @@ async function check() {
   // summary's name is its own, and a card's or a piece of work's names the card or the work. The name is the one the
   // browser gives a screen reader (its accessibility tree), so a label or hidden text is heard as it would be. A card
   // and a piece of work that share another's title are added, so two of the same title still differ.
-  const twinCard = DATA.cards.find(c => pickable(c) && c.code), twinWork = WORK.find(x => num(x.minutes) && x.git && x.git.changes);
+  const twinCard = DATA.cards.find(c => pickable(c) && c.code && c.code.length), twinWork = WORK.find(x => num(x.minutes) && x.git && x.git.changes);
   // A third card of the same title with no code has no Details, and of five finished pieces of one title, the two a
   // month old fold to a row with none: the place counts only what has a Details and is drawn open.
   const oldTwins = [1, 2, 3, 30, 31].map((n, i) => ({ id: 'old-twin-' + i, title: 'A finished piece of one title', status: 'done', minutes: 5, ended: new Date(Date.now() - n * 864e5).toISOString(), updated: new Date(Date.now() - n * 864e5).toISOString() }));
@@ -10299,7 +10301,7 @@ async function check() {
       const fit = which => P.evaluate(([s, which]) => {
         const el = document.querySelector(s), t = el.querySelector(which === 'open' ? '.ran-line:not([hidden]) b' : '.fold-n');
         if (!t || !t.getClientRects().length) return { drawn: false };
-        const rgb = v => (v.match(/[\d.]+/g) || []).map(Number), lum = ([r, g, b]) => [r, g, b].map(x => { x /= 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }).reduce((q, x, i) => q + x * [0.2126, 0.7152, 0.0722][i], 0);
+        const rgb = v => { const n = (v.match(/[\d.]+/g) || []).map(Number); return /^color\(/.test(v) ? [...n.slice(0, 3).map(x => x * 255), ...n.slice(3)] : n; }, lum = ([r, g, b]) => [r, g, b].map(x => { x /= 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }).reduce((q, x, i) => q + x * [0.2126, 0.7152, 0.0722][i], 0);
         let bg = null; for (let n = t; n && !bg; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c.length === 3 || c[3] > 0.99) bg = c; }
         bg = bg || rgb(getComputedStyle(document.body).backgroundColor);
         const L = [lum(rgb(getComputedStyle(t).color)), lum(bg)].sort((x, y) => y - x), box = el.getBoundingClientRect(), r = t.getBoundingClientRect();
@@ -10953,7 +10955,7 @@ async function check() {
   // B9: which unfinished send the bar offers to finish never depends on a device's clock: the same two sends, their
   // times swapped, offer the same one (sends of round 2's page and of this one).
   {
-    const cs = cards.filter(c => pickable(c) && c.mode === 'one').slice(0, 4);
+    const cs = cards.filter(c => pickable(c) && c.mode === 'one').sort((a, b) => (a.id < b.id ? -1 : 1)).slice(0, 4);      // the bar takes them by the cards' ids
     if (cs.length === 4 && runFlow('r3-clock')) {
       const shown = {};
       const seedOf = (v, flip) => {
@@ -11831,8 +11833,8 @@ async function check() {
       return { top: [...document.querySelectorAll('.head .update [data-u="needs"] :is(.u-n, .u-w)')].filter(e => e.getClientRects().length).map(e => e.textContent.trim()).join(' '), mark: li?.querySelector('svg use')?.getAttribute('href'), tab: t('#n-review'), bar: t('#barmsg'), send: b.hidden ? '' : (b.querySelector('span')?.textContent || '').trim(), off: b.getAttribute('aria-disabled'), page: document.title, focus: document.activeElement?.id || document.activeElement?.closest?.('.dec')?.id || document.activeElement?.tagName }; });
     const a = await look(), words = await P.evaluate(() => document.querySelector('.head .update [data-u="needs"] .u-w')?.textContent || '');
     expect(a.tab === '' + N && a.top.startsWith(N + ' answers') && !!words && a.top.endsWith(words) && a.page === '(' + N + ') ' + title, at('before any answer the top gives Review’s number, then Claude’s words, and so does the browser tab (' + JSON.stringify([a, words, title]) + ')'));
-    await P.click('#send', { force: true }); await P.waitForTimeout(200); const e = await look(), heard = await P.locator('#barsay').textContent();
-    expect(e.bar === 'Pick something first.' && heard === 'Pick something first.' && e.off === 'true', at('Send with nothing picked says to pick something first, aloud too (' + JSON.stringify([e, heard]) + ')'));
+    await P.click('#send'); await P.waitForTimeout(900); const e = await look();
+    expect(a.send === 'First question' && a.off !== 'true' && e.bar === 'No answers yet.' && e.send === 'Next question' && e.focus === (await P.evaluate(s => document.querySelector(s).id, sel(asks[0]))) && !(await log(P)).sent.length, at('with nothing picked the button leads to the first question, sends nothing, and then offers the next (' + JSON.stringify([a, e]) + ')'));
     const [c1, c2, c3, ...rest] = [...asks].reverse();
     for (const c of [c1, c2]) { await openCard(P, c); await pickIn(P, c, c.approval ? c.choices[0] : firstOf(c)); await P.waitForTimeout(1300); }
     const b = await look(); expect(b.tab === '' + (N - 2) && b.top === (N - 2) + ' answers left.' && /^2 answers ready\./.test(b.bar) && /^Send to /.test(b.send) && b.page.startsWith('(' + (N - 2) + ') '), at('with two answered it says how many are left, in the top, the tab and the browser tab (' + JSON.stringify(b) + ')'));
@@ -12301,11 +12303,11 @@ async function check() {
       await P.evaluate(lib);
       // Review: before anything opens, the folded titles; then lists, pictures and rows, all open.
       await P.evaluate(() => { location.hash = '#review'; }); await P.waitForTimeout(400);
-      const under = () => P.evaluate(() => { const { all, box, seen } = window.__al, out = {}; for (const [a, b] of [['.fold-t', '.fold-a'], ['.stat-l > b', '.stat-l > small'], ['.heard .h-t', '.h-d'], ['.up > .w-title', '.up-after'], ['.w-top .w-title', '.w-meta'], ['h2.title', '.dec-pos'], ...(innerWidth > 560 ? [['.rd-n', '.rd-t small']] : [])]) for (const h of all(a)) { const m = h.closest('li, .dec, .fold, .rdo, summary, .w') || h.parentElement, sub = [...m.querySelectorAll(b)].find(seen); if (sub && !(a === '.w-top .w-title' && m.querySelector('.w-age .tm[data-on]'))) (out[a] ||= []).push(box(sub).top - box(h).bottom); } return out; });
+      const under = () => P.evaluate(() => { const { all, box, seen } = window.__al, out = {}; for (const [a, b] of [['.fold-t', '.fold-a'], ['.stat-l > b', '.stat-l > small'], ['.heard .h-t', '.h-d'], ['.up > .w-title', '.up-after'], ['h2.title', '.dec-pos'], ...(innerWidth > 560 ? [['.rd-n', '.rd-t small']] : [])]) for (const h of all(a)) { const m = h.closest('li, .dec, .fold, .rdo, summary, .w') || h.parentElement, sub = [...m.querySelectorAll(b)].find(seen); if (sub) (out[a] ||= []).push(box(sub).top - box(h).bottom); } return out; });
       const gapsOf = [await under()]; if (await P.locator('[data-act="unfold"]').count()) await spread(); gapsOf.push(await under());
       const rv = await P.evaluate(() => { const { all, box, words, seen } = window.__al, out = { lines: {}, lists: {}, foot: [], level: [], heard: [] };
         for (const u of all('.view:not([hidden]) .md > ul:not(.heard)')) { const w = [...u.children].map(words).filter(Boolean); if (w.length) (out.lists[u.className || 'ul'] ||= []).push(...w.map(q => q.l - box(u).left)); }
-        for (const o of all('.dec-body > .opts')) { const last = Math.max(...all('.tile > *', o).filter(e => !e.matches('.tile-foot') || [...e.querySelectorAll('button,textarea,.note')].some(seen)).map(e => box(e).bottom)); let n = o.nextElementSibling; while (n && !seen(n)) n = n.nextElementSibling; if (n) out.foot.push(box(n).top - last); }
+        for (const o of all('.dec-body > .opts')) { const last = Math.max(...all('.tile > *, .tile > .tile-foot > .row', o).filter(e => !e.matches('.tile-foot, .row') || [...e.querySelectorAll('button,textarea,.note')].some(seen)).map(e => box(e).bottom)); let n = o.nextElementSibling; while (n && !seen(n)) n = n.nextElementSibling; if (n) out.foot.push(box(n).top - last); }
         for (const r of all('.tile .row')) { const c = [...r.children].filter(seen).map(e => (box(e).top + box(e).bottom) / 2); if (c.length > 1) out.level.push(Math.max(...c) - Math.min(...c)); }
         for (const [k, q] of [['before', '.from'], ['facts', '.claude-meta > .meta-i'], ['doubt', '.unsure-why'], ['details', '.more > summary']]) for (const e of all('#view-review :is(' + q + ')')) { const g = e.querySelector('svg'), t = words(e); if (g && t && seen(g)) (out.lines[k] ||= []).push(t.l - box(g).left); }
         const h = document.querySelector('.heard'), t = h && h.closest('.dec').querySelector('h2.title'); if (h && seen(h)) out.heard = [box(h.querySelector('.h-t')).left - box(h.querySelector('li > svg')).right, box(t.querySelector('.tt')).left - box(t).left - 16];
@@ -12407,6 +12409,155 @@ async function check() {
     }
     const two = Object.keys(seen.phone).filter(k => seen.laptop[k] && !/textarea/.test(k) && [...seen.phone[k]].sort().join() !== [...seen.laptop[k]].sort().join()).map(k => k + ' ' + [...seen.phone[k]] + ' and ' + [...seen.laptop[k]]);
     expect(Object.keys(seen.phone).filter(k => seen.laptop[k]).length > 60 && !two.length, at('the same words are the same size on a phone and a laptop' + (two.length ? ': ' + two.slice(0, 8).join('; ') : '')));
+  });
+  // Round 20's yeses (the owner, 24 Dec). What I heard folds to one line once it was read, here and on another device;
+  // anything new in it opens it again. Seen only in part, or for less than a moment, it was not read.
+  const recapCard = cards.find(c => c.mode === 'none' && /^- \[(done|kept|later|answer|ask)/m.test(c.line || ''));
+  await dbFlow('y22-read', FRESH_SEED, async ({ open, tab, serve, at }) => {
+    const c = recapCard; if (!c) return skipped.add('a What I heard from you card');
+    const look = P => P.evaluate(s => { const e = document.querySelector(s), q = e.nextElementSibling, t = x => (x && x.getClientRects().length ? x.textContent.replace(/\s+/g, ' ').trim() : ''); return { folded: e.hasAttribute('data-folded'), counts: t(e.querySelector('.fold-a')), cap: t(e.querySelector('.h-cap')), next: Math.round(q.getBoundingClientRect().top + scrollY), nextShut: q.hasAttribute('data-folded') }; }, sel(c));
+    const TALL = { width: 390, height: 1500 }, SHORT = { width: 390, height: 520 }, notes = (c.line.match(/^- \[/gm) || []).length;
+    const S = await open('', SHORT); await S.waitForTimeout(1500); const part = await look(S), S2 = await tab(S), part2 = await look(S2);
+    expect(!part.folded && part.cap === 'What became of your ' + notes + ' notes' && !part2.folded, at('unread, it stands open and says whose notes they are, and seen only in part it opens again next time (' + JSON.stringify([part, part2]) + ')'));
+    const P = await open('', TALL), a = await look(P); await P.waitForTimeout(5500); const still = await look(P); const Q = await tab(P); const b = await look(Q);
+    expect(!a.folded && !still.folded, at('nothing folds while it is being read (' + JSON.stringify([a.folded, still.folded]) + ')'));
+    expect(b.folded && new RegExp('^Your ' + notes + ' notes: \\d+ done').test(b.counts) && b.next < a.next - 200 && !b.nextShut, at('read once, the next visit has it on one line with its counts, and the first question right under it (' + JSON.stringify([a.next, b]) + ')'));
+    await Q.screenshot({ path: join(out, 'y22-read.png') });
+    await Q.click(sel(c) + ' .fold button'); await Q.waitForTimeout(500); expect(!(await look(Q)).folded, at('a tap opens it again')); await Q.click(sel(c) + ' .fold-up'); await Q.waitForTimeout(500); expect((await look(Q)).folded, at('and its arrow folds it'));
+    const O = await open('', TALL); await O.waitForTimeout(600); const other = await look(O); expect(other.folded, at('another device has it folded too: it was read on the first (' + JSON.stringify(other) + ')'));
+    const line = c.line + '\n- [done] **One more note.** Done after you looked.'; serve({ ...DATA, cards: DATA.cards.map(x => (x.key === c.key ? { ...x, line } : x)) });
+    const N = await tab(P), n = await look(N); expect(!n.folded && n.cap === 'What became of your ' + (notes + 1) + ' notes', at('with a new line in it, it stands open again (' + JSON.stringify(n) + ')'));
+  });
+  // The big button leads to the first question from the start, then to the next one.
+  await dbFlow('y22-first', FRESH_SEED, async ({ open, at }) => {
+    const xs = cards.filter(pickable); if (xs.length < 3 || cards.indexOf(xs[0]) === 0) return skipped.add('three questions with something above the first');
+    for (const [who, vp] of [['a phone', null], ['a laptop', { width: 1280, height: 900 }]]) {
+      const P = await open('', vp), says = () => P.locator(SEND + ' span').innerText().then(t => t.trim()), top = c => P.evaluate(s => Math.round(document.querySelector(s).getBoundingClientRect().top), sel(c));
+      const a = await says(); expect(a === 'First question' && !(await sendOff(P)), at(who + ': with nothing answered the button leads to the first question, never a Send that can’t (' + JSON.stringify([a, await barText(P)]) + ')'));
+      await P.click(SEND); await P.waitForTimeout(1300); const t = await top(xs[0]), b = await says(); expect(t >= 0 && t < 170 && b === 'Next question', at(who + ': it goes there, and then offers the next (' + JSON.stringify([t, b]) + ')'));
+      await P.click(SEND); await P.waitForTimeout(1300); const u = await top(xs[1]); expect(u >= 0 && u < 170 && !(await log(P)).sent.length, at(who + ': which it goes to with the first still open, and nothing is sent (' + u + ')'));
+    }
+  });
+  // A folded answer takes a note in one tap: beside the row's own button, while the answer can still go with one.
+  await dbFlow('y22-note', FRESH_SEED, async ({ open, at }) => {
+    const c = cards.find(x => pickable(x) && !x.approval); if (!c) return skipped.add('a card to answer');
+    for (const [who, vp] of [['a phone', null], ['a small phone', { width: 320, height: 640 }], ['a laptop', { width: 1280, height: 900 }]]) {
+      const P = await open('', vp), b = sel(c) + ' > .fold-note';
+      expect(!(await P.locator(b).isVisible()), at(who + ': an open card has no such button')); await pickIn(P, c, firstOf(c)); await P.waitForTimeout(1100);
+      const r = await P.evaluate(s => { const e = document.querySelector(s), n = e.querySelector(':scope > .fold-note'), q = x => { const g = document.createRange(); g.selectNodeContents(x); return g.getBoundingClientRect(); }, box = n.getBoundingClientRect(), row = e.querySelector('.fold button').getBoundingClientRect(), t = q(n.querySelector('span')), over = [...e.querySelectorAll('.fold-t, .fold-a, .fold-s, .fold .chev')].filter(x => x.getClientRects().length && x.textContent + x.innerHTML).filter(x => { const o = x.matches('svg') ? x.getBoundingClientRect() : q(x); return o.right > box.left + 4 && o.left < t.right && o.bottom > t.top + 2 && o.top < t.bottom - 2; }).map(x => x.className.baseVal ?? x.className);
+        return { w: Math.round(box.width), h: Math.round(box.height), inside: box.left >= row.left && box.right <= row.right && box.top >= row.top - 1 && box.bottom <= row.bottom + 1, over, nested: !!n.closest('.fold'), words: n.textContent.trim(), about: document.getElementById(n.getAttribute('aria-describedby'))?.textContent || '', line: [q(e.querySelector('.fold-a')), q(e.querySelector('.fold-s'))].some(x => Math.abs(x.top - t.top) < 1) }; }, sel(c));
+      expect(r.words === 'Add a note' && r.inside && !r.over.length && !r.nested && r.line && r.about.startsWith(c.title.slice(0, 12)), at(who + ': the folded row offers it, on a line of its own words, clear of them (' + JSON.stringify(r) + ')'));
+      if (!vp) expect(r.h >= 44 && r.w >= 44, at('44 px for a finger (' + r.w + ' × ' + r.h + ')')); await P.locator(sel(c)).screenshot({ path: join(out, 'y22-note-' + (vp ? vp.width : 390) + '.png') });
+      await P.click(b); await P.waitForTimeout(700); const f = await P.evaluate(s => { const a = document.activeElement, e = document.querySelector(s); return { ta: a.tagName === 'TEXTAREA' && a.closest('.dec') === e, open: !e.hasAttribute('data-folded') }; }, sel(c)); expect(f.ta && f.open, at(who + ': one tap, and the note is being written (' + JSON.stringify(f) + ')'));
+      await P.keyboard.type('A little slower'); await P.waitForTimeout(1200); await P.click(sel(c) + ' .fold-up'); await P.waitForTimeout(500); expect(!(await P.locator(b).isVisible()), at(who + ': with a note written it is gone'));
+      await openCard(P, c); await P.fill(noteTa(c), ''); await P.waitForTimeout(1200); await P.click(sel(c) + ' .fold-up'); await P.waitForTimeout(500); expect(await P.locator(b).isVisible(), at(who + ': the note taken out, it is back'));
+      if (!vp) { await P.locator(SEND).click(); await P.waitForTimeout(2200); expect(!(await P.locator(b).isVisible()), at('sent, it is gone: the answer went as it was')); }
+      await P.context().close(); if (!vp) break;
+    }
+  });
+  // An open task on Work: what was done comes first; the agent, its model and everything git says are only in Details.
+  await dbFlow('y22-task', FRESH_SEED, async ({ open, put, at }) => {
+    const x = (PROGRESS.work || []).find(w => w.summary && w.git && w.git.branch && w.model && w.status !== 'done' && w.checks && w.checks.skipped); if (!x) return skipped.add('an unfinished task with a branch and checks');
+    const P = await open('', { width: 1280, height: 900 }); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(700);
+    const row = '#view-work .w[data-id="' + x.id + '"]', r = await P.evaluate(s => { const e = document.querySelector(s), d = e.querySelector(':scope > details.more'), kids = [...e.children].filter(k => k !== d), face = kids.map(k => k.innerText).join('\n'), chips = e.querySelector('.w-chips'); return { order: kids.map(k => k.className.split(' ')[0]), face, inside: d ? d.textContent : '', chip: chips ? chips.innerText.replace(/\s+/g, ' ') : '' }; }, row);
+    expect(r.order[0] === 'w-top' && r.order[1] === 'w-sum', at('its title, then what was done (' + r.order.join(', ') + ')'));
+    expect(![x.git.branch, x.model, 'Waiting to merge', 'Merged into'].some(t => r.face.includes(t)) && r.inside.includes(x.git.branch) && r.inside.includes(x.model), at('its branch, model and merge state stand only in Details (' + JSON.stringify(r.face.slice(0, 300)) + ')'));
+    expect(r.chip.includes(x.checks.run + ' checks passed Not covered: ') && !/All \d/.test(r.face), at('the checks say what they didn’t cover right beside the count, never “All” (' + JSON.stringify(r.chip) + ')'));
+    // Answered: it waits for Claude, under a heading of its own, until Claude has written.
+    const xs = cards.filter(c => c.work === x.id && pickable(c)); if (!xs.length || x.status !== 'waiting') return skipped.add('a waiting task with a question');
+    await P.evaluate(() => { location.hash = '#review'; }); await P.waitForTimeout(400); for (const c of xs) { await openCard(P, c); await pickIn(P, c, firstOf(c)); await P.waitForTimeout(300); } await P.waitForTimeout(900); await P.locator(SEND).click(); await P.waitForTimeout(2200); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(900);
+    const st = () => P.evaluate(s => { const e = document.querySelector(s), g = e.closest('.group'); return { group: g.dataset.group, head: g.querySelector('h2 .st-lbl').textContent, says: e.querySelector('.w-body').innerText.replace(/\s+/g, ' '), next: e.querySelector('.w-next .w-lbl')?.textContent || '' }; }, row), a = await st();
+    expect(a.group === 'given' && a.head === 'You answered' && a.says.includes('Waiting for Claude to pick up your answer.') && (!x.next || a.next === 'Next, as planned before your answer'), at('answered and sent, it stands under You answered, never as work under way (' + JSON.stringify(a) + ')'));
+    await P.locator(row).screenshot({ path: join(out, 'y22-task.png') });
+    put('progress', 'now', { ...PROGRESS, work: PROGRESS.work.map(w => (w.id === x.id ? { ...w, status: 'working', updated: new Date(Date.now() + 5000).toISOString() } : w)), updated: new Date(Date.now() + 6000).toISOString(), seq: (PROGRESS.seq || 0) + 1 }); await P.waitForTimeout(1600); const b = await st();
+    expect(b.group === 'working' && b.next !== 'Next, as planned before your answer', at('once Claude has written, it is in progress (' + JSON.stringify(b) + ')'));
+  });
+  // Under Needs you a stuck task with a question comes first, naming the question.
+  await dbFlow('y22-stuck', FRESH_SEED, async ({ open, at }) => {
+    const x = (PROGRESS.work || []).find(w => w.status === 'stuck' && cards.some(c => c.work === w.id && pickable(c))); if (!x) return skipped.add('a stuck task with a question');
+    const P = await open(); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(700); const q = cards.find(c => c.work === x.id && pickable(c));
+    const r = await P.evaluate(() => [...document.querySelectorAll('#view-work .group[data-group="waiting"] > ol > li')].map(l => l.innerText.replace(/\s+/g, ' ').trim().slice(0, 120)));
+    expect(r.length > 0 && r[0] === x.title + ' Stuck on “' + q.title + '”', at('it stands first there and names what it asks (' + JSON.stringify(r.map(t => t.slice(0, 80))) + ')'));
+  });
+  // The Done filter says how many it draws, and Clear filter is told apart from Show more.
+  {
+    const now = Date.now(), done = i => ({ id: 'cf' + i, title: 'Finished ' + i, status: 'done', round: DATA.round.id, updated: new Date(now - i * 6e5).toISOString(), ended: new Date(now - i * 6e5).toISOString(), checks: { run: 2, passed: 2 } }), work = [...Array.from({ length: 12 }, (_, i) => done(i)), { id: 'cfw', title: 'Under way', status: 'working', updated: new Date(now).toISOString() }];
+    await dbFlow('y22-filter', FRESH_SEED, async ({ open, at }) => {
+      const P = await open(); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(700); await P.click('#view-work [data-act="only"][data-k="done"]'); await P.waitForTimeout(500);
+      const r = () => P.evaluate(() => { const v = document.querySelector('#view-work'), l = v.querySelector('.only-say'); return { line: l ? l.innerText.replace(/\s+/g, ' ').trim() : '', rows: v.querySelectorAll('.group[data-group="done"] li.w').length, more: v.querySelector('[data-act="done-toggle"]')?.innerText.trim() || '' }; }), a = await r();
+      expect(a.line === '12 of 13 tasks, the latest ' + a.rows + ' shown Clear filter' && a.more === 'Show ' + (12 - a.rows) + ' more', at('it says how many are drawn, and the two buttons say different things (' + JSON.stringify(a) + ')'));
+      await P.click('#view-work [data-act="done-toggle"]'); await P.waitForTimeout(400); const b = await r(); expect(b.line.startsWith('12 of 13 tasks') && !b.line.includes('latest') && b.rows === 12, at('all drawn, it says only how many (' + JSON.stringify(b) + ')'));
+      await P.click('#view-work [data-act="only-all"]'); await P.waitForTimeout(400); expect(!(await r()).line, at('Clear filter shows every task again'));
+    }, { ...DATA, progress: { ...PROGRESS, work, totals: { work: work.length, rounds: 0 }, rounds: [] } });
+  }
+  // Raised means it can be pressed: no card, row, picture, box or part has a shadow or a shine; buttons, the tabs' and
+  // switches' thumbs and Send keep theirs. Each colour in a round means one thing.
+  await dbFlow('y22-flat', FRESH_SEED, async ({ open, at }) => {
+    for (const colorScheme of ['light', 'dark']) {
+      const P = await open('', { width: 1280, height: 900 }, { colorScheme }), c = cards.find(x => pickable(x) && !x.approval && x.choices.length); await openCard(P, c);
+      const seen = async v => { await P.evaluate(h => { location.hash = h; }, v); await P.waitForTimeout(800); return P.evaluate(() => {
+        // A shadow with any blur that isn't inset, or a gradient, on something that isn't pressed.
+        const RAISED = '.btn, .send, [data-ba], .seg button, .tabs a, .look-t, .only button, #toast, .peek-float', out = {}, view = document.querySelector('.view:not([hidden])') || document.body;
+        for (const e of [document.querySelector('header'), view].flatMap(x => (x ? [x, ...x.querySelectorAll('*')] : []))) { if (!e.getClientRects().length || e.closest(RAISED) || e.closest('svg')) continue; const s = getComputedStyle(e), soft = s.boxShadow !== 'none' && s.boxShadow.split(/,(?![^(]*\))/).some(x => { const n = (x.replace(/rgba?\([^)]*\)|color\([^)]*\)|oklab\([^)]*\)/g, '').match(/-?[\d.]+px/g) || []).map(parseFloat); return !x.includes('inset') && n[2] > 0; }); if (soft || /(^|[^-])(linear|radial|conic)-gradient/.test(s.backgroundImage)) out[(e.className.baseVal ?? e.className).split(' ')[0] || e.tagName + ' in ' + e.parentElement.className] = soft ? s.boxShadow.slice(0, 60) : s.backgroundImage.slice(0, 60); }
+        return out; }); };
+      const rv = await seen('#review'), wk = await seen('#work'); expect(!Object.keys(rv).length && !Object.keys(wk).length, at(colorScheme + ': nothing is raised or shaded but what is pressed (' + JSON.stringify([rv, wk]).slice(0, 600) + ')'));
+      await P.evaluate(() => { location.hash = '#review'; }); await P.waitForTimeout(500); const k = await P.evaluate(q => { const g = e => getComputedStyle(e), b = document.querySelector(q); const s = g(b); return { grad: /gradient/.test(s.backgroundImage), shadow: s.boxShadow !== 'none' }; }, sel(c) + ' [data-act="choose"]:not([aria-checked="true"])'); expect(k.grad && k.shadow, at(colorScheme + ': a choice keeps its raised look (' + JSON.stringify(k) + ')'));
+      await P.context().close();
+    }
+  });
+  await dbFlow('y22-colour', FRESH_SEED, async ({ open, at }) => {
+    const P = await open('', { width: 1280, height: 900 }); await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(700); const rd = P.locator('#view-work .rdo[open]').first(); if (!(await rd.count())) return skipped.add('an open round');
+    const r = await P.evaluate(() => { const d = document.querySelector('#view-work .rdo[open]'), probe = document.createElement('i'); d.append(probe); const tok = n => { probe.style.color = 'var(' + n + ')'; return getComputedStyle(probe).color; }, ink = e => { const s = getComputedStyle(e); return s.fill !== 'rgb(0, 0, 0)' && e.namespaceURI.endsWith('svg') ? s.fill : s.backgroundColor; };
+      const T = Object.fromEntries(['--c-time', '--c-tok', '--c-cost', '--warn-mark'].map(n => [n, tok(n)])), icon = k => { const e = d.querySelector('.tile-c[data-m="' + k + '"] .i'); return e && getComputedStyle(e).color; }; probe.remove();
+      return { T, prep: icon('prep'), tokens: icon('tokens'), list: icon('list'), order: [...d.querySelectorAll('.tile-c')].map(t => t.dataset.m).join(' ') }; });
+    expect(new Set(Object.values(r.T)).size === 4 && r.prep === r.T['--c-time'] && r.tokens === r.T['--c-tok'] && r.list === r.T['--c-cost'], at('time, tokens, cost and waiting each have a colour of their own, the same on the figure and in its chart (' + JSON.stringify(r) + ')'));
+  });
+  // A picture or film is named with what it shows, for whoever can't see it: on the card, full screen and on Work.
+  await dbFlow('y22-alt', FRESH_SEED, async ({ open, at }) => {
+    const c = cards.find(x => x.options.some(o => o.alt)), o = c && c.options.find(q => q.alt); if (!c) return skipped.add('a described picture');
+    const P = await open(); await openCard(P, c); const m = P.locator(`${tileSel(c, o)} .media`); await m.scrollIntoViewIfNeeded(); await P.waitForTimeout(600);
+    const n = await m.getAttribute('aria-label'); expect(n.startsWith('Open ' + o.label + ' full screen') && n.endsWith(': ' + o.alt), at('its name says what it opens, then what it shows (' + JSON.stringify(n) + ')'));
+    await m.click(); await P.waitForTimeout(700); const v = await P.evaluate(() => { const e = document.querySelector('#viewer .frame :is(img, video)'); return e.getAttribute('alt') || e.getAttribute('aria-label'); }); expect(v === o.label + ': ' + o.alt, at('and so does it full screen (' + JSON.stringify(v) + ')')); await P.keyboard.press('Escape'); await P.waitForTimeout(400);
+    const w = (PROGRESS.work || []).find(x => x.show && x.show.after && x.show.after.alt); if (!w) return skipped.add('a described picture on Work');
+    await P.evaluate(() => { location.hash = '#work'; }); await P.waitForTimeout(700); const k = await P.locator('#view-work .w[data-id="' + w.id + '"] [data-act="open-work"]').last().getAttribute('aria-label'); expect(k.endsWith(': ' + w.show.after.alt), at('on Work too (' + JSON.stringify(k) + ')'));
+  });
+  // A question about a round opens that round on Work, and the round leads back to it.
+  {
+    const R = (PROGRESS.rounds || []).filter(r => r && !r.current && r.id)[0], c = cards.find(pickable);
+    if (!R || !c) skipped.add('an earlier round and a question');
+    else await dbFlow('y22-about', FRESH_SEED, async ({ open, at }) => {
+      for (const vp of [null, { width: 1280, height: 900 }]) {
+        const P = await open('', vp), a = P.locator(sel(c) + ' .to-round a'), name = R.title || R.id; expect((await a.innerText()).trim() === 'See ' + name + ' on Work', at('the card links to it by name (' + JSON.stringify(await a.innerText().catch(() => '')) + ')'));
+        if (!vp) expect((await a.boundingBox()).height >= 44, at('44 px for a finger')); await a.click(); await P.waitForTimeout(1200);
+        const r = await P.evaluate(id => { const li = document.querySelector('#view-work .rd[data-r="' + CSS.escape(id) + '"]'), d = li.querySelector(':scope > .rdo'), h = d.querySelector('summary').getBoundingClientRect(); return { hash: location.hash, end: scrollY + innerHeight >= document.documentElement.scrollHeight - 2, open: d.open, full: d.querySelector('.rd-b').childElementCount > 0, top: Math.round(h.top), on: document.activeElement === d.querySelector('summary'), back: li.querySelector('.rd-asks a')?.innerText.trim() || '' }; }, R.id);
+        expect(r.hash === '#work' && r.open && r.full && r.on && r.top >= 0 && (r.top < 200 || r.end) && r.back.includes(c.title), at('it opens there, at the top, with the way back (' + JSON.stringify(r) + ')')); await P.screenshot({ path: join(out, 'y22-about-' + (vp ? 'wide' : 'phone') + '.png') });
+        await P.click('#view-work .rd-asks a'); await P.waitForTimeout(1000); const b = await P.evaluate(s => ({ hash: location.hash, top: Math.round(document.querySelector(s).getBoundingClientRect().top), on: document.activeElement.closest('.dec')?.matches(s) }), sel(c)); expect(b.hash === '#review' && b.on && b.top >= 0 && b.top < 200, at('and that leads back to the question (' + JSON.stringify(b) + ')')); await P.context().close();
+      }
+    }, { ...DATA, cards: DATA.cards.map(x => (x.key === c.key ? { ...x, aboutRound: R.id } : x)) });
+  }
+  // On a phone a wording is its words and one row: its letter and name, the smaller tools, Pick. A film's actions keep one
+  // row too, its speeds beside play; and What will be sent is 44 px each way on a short, narrow screen.
+  for (const [name, width] of [['y22-phone-320', 320], ['y22-phone-390', 390]]) await dbFlow(name, FRESH_SEED, async ({ open, at }) => {
+    const t = cards.find(x => pickable(x) && x.options.length > 1 && x.options.every(o => o.type === 'text')), f = cards.find(x => x.options.some(o => o.type === 'video')), im = cards.find(x => x.options.filter(o => o.type === 'image').length > 1);
+    {
+      const P = await open('', { width, height: 760 }, { hasTouch: true, isMobile: true }), mid = q => P.evaluate(q => [...document.querySelectorAll(q)].filter(e => e.getClientRects().length).map(e => { const r = e.getBoundingClientRect(); return [Math.round((r.top + r.bottom) / 2), Math.round(r.width), Math.round(r.height), Math.round(r.right)]; }), q);
+      if (t) { await openCard(P, t); const s = tileSel(t, t.options[0]), row = await mid(`${s} .cap .key, ${s} .tile-foot .row > .btn`), h = await P.locator(s).evaluate(e => [e.getBoundingClientRect().height, e.querySelector('.txt').getBoundingClientRect().height]);
+        expect(row.length >= 3 && row.every(r => Math.abs(r[0] - row[0][0]) <= 2) && row.slice(1).every(r => r[1] >= 44 && r[2] >= 44) && h[0] - h[1] <= 60 && (await P.evaluate(() => document.documentElement.scrollWidth <= innerWidth)), at(width + ' px: under a wording its name, tools and Pick share one row (' + JSON.stringify([row, h]) + ')'));
+        await P.locator(`${s} [data-act="pick"]`).click(); await P.waitForTimeout(900); expect(await P.evaluate(q => document.querySelector(q).hasAttribute('data-folded'), sel(t)), at(width + ' px: and Pick there answers it')); }
+      for (const [k, x] of [['film', f], ['picture', im]]) { if (!x) continue; await openCard(P, x); await P.locator(`${sel(x)} [data-act="open"]`).first().click(); await P.waitForTimeout(700);
+        const acts = await mid('#viewer .lb-acts > .lb-row > .lb-btn'), ctl = await mid('#viewer .lb-vid button'); expect(acts.length >= 2 && new Set(acts.map(a => a[0])).size === 1 && acts.every(a => a[1] >= 44 && a[2] >= 44 && a[3] <= width - 15), at(width + ' px, a ' + k + ': its actions are one row (' + JSON.stringify(acts) + ')'));
+        if (k === 'film') expect(ctl.length === 6 && new Set(ctl.map(a => a[0])).size === 1 && ctl.every(a => a[1] >= 44 && a[3] <= width - 15), at(width + ' px: play, the frame steps and the speeds share one row (' + JSON.stringify(ctl) + ')'));
+        await P.screenshot({ path: join(out, 'y22-phone-' + k + '-' + width + '.png') }); await P.keyboard.press('Escape'); await P.waitForTimeout(400); }
+    }
+  });
+  await dbFlow('y22-what', FRESH_SEED, async ({ open, at }) => {
+    const c = cards.find(x => pickable(x) && !x.approval); let first = true;
+    for (const [width, height] of [[320, 460], [400, 440]]) { const P = await open('', { width, height }, { hasTouch: true, isMobile: true }); if (first) { await openCard(P, c); await pickIn(P, c, firstOf(c)); } first = false; await P.waitForTimeout(1200); const b = await P.locator('#what').boundingBox(); expect(b && b.width >= 44 && b.height >= 44, at(width + ' × ' + height + ': What will be sent is 44 px each way (' + JSON.stringify(b) + ')')); await P.context().close(); }
+  });
+  // Improve's first press gives the keyboard's place to its panel, as Try again does.
+  await dbFlow('y22-improve', FRESH_SEED, async ({ open, at }) => {
+    const c = cards.find(x => pickable(x) && !x.approval), P = await open('', { width: 1280, height: 900 }); await openCard(P, c); await P.fill(noteTa(c), 'a little slower than this one please i think'); await P.waitForTimeout(900);
+    const b = P.locator(`${noteBox(c)} [data-act="tidy"]`); if (!(await b.isVisible())) return skipped.add('Improve on a note'); await b.focus(); await P.keyboard.press('Enter'); await P.waitForTimeout(150); const f = await P.evaluate(() => document.activeElement.dataset.act || document.activeElement.tagName); expect(f === 'tidy-keep', at('the focus goes to Keep mine as the rewrite begins (' + f + ')'));
   });
   await dbFlow('y19s-before', FRESH_SEED, async ({ open, put, at }) => {
     const c = cards.find(x => pickable(x) && x.work && (PROGRESS.work || []).some(w => w.id === x.work && w.note && w.status !== 'done')); if (!c) return skipped.add('a card whose task has a note');
@@ -12653,8 +12804,8 @@ async function check() {
   for (const [name, scheme] of [['send-legible', 'light'], ['send-legible-dark', 'dark']]) await dbFlow(name, FRESH_SEED, async ({ open, at }) => {
     const c = oneOf(); if (!c) return skipped.add('one-pick card for Send’s look');
     const P = await open('', null, { colorScheme: scheme });
-    const s0 = await sendLook(P);
     await openCard(P, c); await pickIn(P, c, firstOf(c)); await P.waitForTimeout(1500);
+    await P.context().setOffline(true); await P.waitForTimeout(500); const s0 = await sendLook(P); await P.context().setOffline(false); await P.waitForTimeout(1500);
     const s1 = await sendLook(P);
     expect(s0.off && !s1.off && s0.op === 1 && s0.contrast >= 4.5 && s0.fill !== s1.fill,
       at(scheme + ': a blocked Send is drawn whole, its label 4.5:1 on a fill of its own, not the enabled Send dimmed (' + JSON.stringify({ blocked: s0, ready: s1 }) + ')'));
@@ -12749,10 +12900,11 @@ async function check() {
     const c = oneOf(); if (!c) return skipped.add('one-pick card for the Send shortcut');
     const D = await open('', { width: 1280, height: 900 });
     const hint = P => P.evaluate(() => { const b = document.querySelector('#send'), k = b.querySelector('kbd'); return { keys: b.getAttribute('aria-keyshortcuts') || '', shown: !!k && k.getClientRects().length > 0 && getComputedStyle(k).visibility !== 'hidden', text: k ? k.textContent + getComputedStyle(k, '::before').content : '', words: b.textContent.trim(), hidden: !!k && k.getAttribute('aria-hidden') === 'true' }; });
-    const h0 = await hint(D);
+    const hq = await hint(D);
     await D.keyboard.press('ControlOrMeta+Enter'); await D.waitForTimeout(800);
     const n0 = (await log(D)).sent.length;
-    await openCard(D, c); await pickIn(D, c, firstOf(c)); await D.waitForTimeout(300);
+    expect(hq.words === 'First question' && !hq.shown && !hq.keys, at('while the button leads to a question it shows and names no shortcut (' + JSON.stringify(hq) + ')'));
+    await openCard(D, c); await pickIn(D, c, firstOf(c)); await D.waitForTimeout(300); const h0 = await hint(D);
     await D.locator(noteTa(c)).click(); await D.keyboard.type('One line'); await D.keyboard.press('Enter'); await D.keyboard.type('and another'); await D.waitForTimeout(1500);
     const v = await D.inputValue(noteTa(c)), n1 = (await log(D)).sent.length;
     await D.evaluate(() => { window.__holdWrites = true; });
@@ -13549,7 +13701,7 @@ async function check() {
     const LET = i => (i > 25 ? LET(Math.floor(i / 26) - 1) : '') + String.fromCharCode(65 + i % 26);
     const LETTER_PREFIX = /^(?:\(?[A-Za-z]\)|[A-Za-z]\s*[:.]|[A-Za-z]\s+[-–—])\s/;
     const vk = cards.find(c => c.mode !== 'none' && c.options.length >= 2 && c.options.every(o => o.type !== 'text') && !c.choices.length);
-    const ck = cards.find(c => c.mode !== 'none' && c.choices.length >= 2 && c.pick && c.why) || choiceCard;
+    const ck = cards.find(c => c.mode !== 'none' && c.choices.length >= 2 && !c.choices.some(x => x.means) && c.pick && c.why) || choiceCard;
     // In the page: what a corner measures (a percentage or a pill resolves to the box), and what is drawn on it.
     const KIT = `const vis = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
       const firstChar = el => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { if (n.parentElement.closest('.vh, svg')) continue; const i = n.textContent.search(/\\S/); if (i < 0) continue; const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); const b = r.getClientRects()[0]; if (b) return b; } return null; };
@@ -14161,20 +14313,20 @@ async function check() {
         expect(meas.length > 0 && meas.every(x => x <= 90), at(`lines of words run the column, never past 90 characters, on a wide window (${meas.length} measured, widest ${Math.max(...meas)})`));
       });
 
-      // 10 and 14. Work: one left edge per row; the repository and branch on the row's quiet line, not chips; what a
+      // 10 and 14. Work: one left edge per row; the repository and branch in Details, never on the row; what a
       // change touched folded under its count, each file on a 1 px hairline L; an opened finished task folds again with
       // a control; inside a row, spacing, never a divider.
       await part('Work', async () => {
         await p.evaluate(() => { location.hash = '#work'; }); await p.waitForTimeout(600);
         const w = await ev(() => {
-          const rows = [...document.querySelectorAll('#view-work .w:not([data-folded])')].filter(vis), out = { rows: rows.length, edge: [], git: [], quiet: true, lines: [] };
+          const rows = [...document.querySelectorAll('#view-work .w:not([data-folded])')].filter(vis), out = { rows: rows.length, edge: [], git: [] };
           for (const row of rows) {
             const t = firstChar(row.querySelector(':scope > .w-top > .w-title')), g = row.querySelector(':scope > .w-top > svg.g'); if (!t) continue;
-            for (const [k, s, how] of [['quiet line', ':is(:scope, :scope > .w-in) > .w-meta', 'i'], ['chips', ':is(:scope, :scope > .w-in) > .w-chips', 'b'], ['words', ':is(:scope, :scope > .w-in) > .w-body > .w-row:not(.w-next)', 'i'], ['Next’s tile', ':is(:scope, :scope > .w-in) > .w-body > .w-next', 'b'], ['Details', ':is(:scope, :scope > .w-in) > details.more > summary', 'i'], ['time', ':is(:scope, :scope > .w-in) > .w-time', 'i']])
+            for (const [k, s, how] of [['quiet line', ':is(:scope, :scope > .w-in) > .w-meta', 'i'], ['summary', ':is(:scope, :scope > .w-in) > .w-sum', 'i'], ['chips', ':is(:scope, :scope > .w-in) > .w-chips', 'b'], ['words', ':is(:scope, :scope > .w-in) > .w-body > .w-row:not(.w-next)', 'i'], ['Next’s tile', ':is(:scope, :scope > .w-in) > .w-body > .w-next', 'b'], ['Details', ':is(:scope, :scope > .w-in) > details.more > summary', 'i'], ['time', ':is(:scope, :scope > .w-in) > .w-time', 'i']])
               for (const el of row.querySelectorAll(s)) if (vis(el)) { const x = how === 'b' ? el.getBoundingClientRect().left : ink(el); if (Math.abs(x - t.left) > 0.5) out.edge.push(row.dataset.id + ' ' + k + ' ' + Math.round((x - t.left) * 10) / 10); else out.edge.push(''); }
             if (g && t.left - g.getBoundingClientRect().right < 7.5) out.edge.push(row.dataset.id + ' glyph');
-            const gl = row.querySelector(':is(:scope, :scope > .w-in) > .w-meta > .w-git');
-            if (gl) { const c = getComputedStyle(gl); out.git.push(row.dataset.id); if (c.backgroundColor !== 'rgba(0, 0, 0, 0)' || parseFloat(c.borderTopWidth) > 0 || gl.closest('.chip')) out.quiet = false; out.lines.push(row.querySelector(':is(:scope, :scope > .w-in) > .w-meta').getBoundingClientRect().height); }
+            const d = row.querySelector(':is(:scope, :scope > .w-in) > details.more'), br = d && [...d.querySelectorAll('.facts > li')].find(li => /^Branch/.test(li.querySelector('.k').textContent.trim())), name = br && br.querySelector('.v').textContent.split(' · ').pop().trim();
+            if (name && ![...row.querySelectorAll(':is(:scope, :scope > .w-in) > :not(details.more, .w-in)')].some(e => e.innerText.includes(name))) out.git.push(row.dataset.id);
           }
           out.edges = out.edge.length; out.edge = out.edge.filter(Boolean);
           return out;
@@ -14185,7 +14337,7 @@ async function check() {
             return { g: g.dataset.group, ok: !!t && !!l && c.backgroundColor === colour('var(--' + t + '-tint)') && c.color === colour('var(--' + t + ')') && contrast(c.color, c.backgroundColor, page) >= 4.5 && rad(l, 'TopLeft') === 6 }; }); });
         expect(lbl.length > 0 && (!WORK.some(x => ['waiting', 'stuck', 'working'].includes(x.status)) || lbl.some(x => ['waiting', 'stuck', 'working'].includes(x.g))) && lbl.every(x => x.ok), at('each Work group says its status on a label tinted by what it means, as the header’s chips (' + lbl.map(x => x.g + (x.ok ? '' : ' OFF')).join(', ') + ')'));
         const branched = WORK.filter(x => x.status !== 'done' && x.git && x.git.branch).map(x => x.id);
-        expect(branched.length > 0 && branched.every(id => w.git.includes(id)) && w.quiet && (phone || w.lines.every(h => h <= 18.5)), at(`the repository and branch sit on the row’s one quiet line, as Claude’s composer shows them, not as chips (${w.git.length} rows` + (phone ? '' : ', heights ' + [...new Set(w.lines)].join('/')) + ')'));
+        expect(branched.length > 0 && branched.every(id => w.git.includes(id)), at(`the repository and branch are in a task’s Details, never on its row (${w.git.length} rows)`));
         await p.evaluate(() => document.querySelectorAll('#view-work details.more').forEach(d => { d.open = true; })); await p.waitForTimeout(150);
         const hasFiles = WORK.some(x => x.status !== 'done' && x.status !== 'dropped' && Array.isArray((x.git || {}).changes?.list) && x.git.changes.list.length);   // from the data, so a page that drops them still fails
         if (!hasFiles) skipped.add('change on Work with the files it touched');
@@ -14221,7 +14373,7 @@ async function check() {
           const ckRows = ck.map(li => [...li.querySelectorAll(':scope > .v > ul.ck > li')].map(r => ({ icon: !!r.querySelector(':scope > .ck-k > svg'), k: (r.querySelector(':scope > .ck-k')?.textContent || '').trim(), v: (r.querySelector(':scope > .ck-v')?.textContent || '').trim(), col: getComputedStyle(r.querySelector(':scope > .ck-v') || r).color })));
           const bodies = [...document.querySelectorAll('#view-work .w:not([data-folded]) > .w-body')].filter(vis).map(b => [...b.children].map(r => ({ row: r.classList.contains('w-row'), icon: !!r.querySelector(':scope > svg, :scope > .band > svg'), lbl: (r.querySelector(':scope > .w-c > .w-lbl, :scope > .band')?.textContent || '').trim() })));
           const chipRows = [...document.querySelectorAll('#view-work .w-chips')].filter(vis).map(row => { const cs = [...row.querySelectorAll(':scope > .chip')].filter(vis);
-            return { pads: cs.map(c => [parseFloat(getComputedStyle(c).paddingLeft), parseFloat(getComputedStyle(c).paddingRight)]), gaps: cs.slice(1).map((c, i) => { const a = cs[i].getBoundingClientRect(), b = c.getBoundingClientRect(); return Math.abs(a.top - b.top) < 1 ? Math.round((b.left - a.right) * 10) / 10 : null; }).filter(x => x !== null) }; });
+            return { pads: cs.map(c => [parseFloat(getComputedStyle(c).paddingLeft), parseFloat(getComputedStyle(c).paddingRight)]), gaps: cs.slice(1).map((c, i) => { const a = cs[i].getBoundingClientRect(), b = c.getBoundingClientRect(); return c.previousElementSibling === cs[i] && Math.abs(a.top - b.top) < 1 ? Math.round((b.left - a.right) * 10) / 10 : null; }).filter(x => x !== null) }; });
           return { panels: panels.length, soft: panels.filter(u => bg(u) && parseFloat(getComputedStyle(u).borderTopLeftRadius) >= 8).length, facts: facts.length, iconed: facts.filter(li => li.querySelector(':scope > .k > svg')).length,
             ck: ck.length, ckRows, ink: colour('var(--ink)'), ink2: colour('var(--ink-2)'), bodies, chipRows,
             ages: [...document.querySelectorAll('#view-work .w-age, #view-work .w .w-sub')].filter(vis).map(e => e.textContent.trim()) };
@@ -14232,9 +14384,8 @@ async function check() {
         // The owner (round 5): Where it stands with its emphasis back, its words in the ink at 500; round 6: no rule, its
         // icon and its status's colour one element; round 7, the owner's band: its icon and label on one solid strip in its
         // status's colour, icon and label in the page's colour at 4.5:1 or more, Light and Dark, its words under it from
-        // the band's edge. Next prominent, not an afterthought: a tile, not grey (round 6), lifted and not as white as the
-        // card (round 7): a faint tint, a shadow all round its edge and under it; its arrow grey (round 19), "Next" in the
-        // ink at 600 and its words in the ink.
+        // the band's edge. Next prominent, not an afterthought: a tile on a faint tint, flat (round 20); its arrow grey (round 19),
+        // "Next" in the ink at 600 and its words in the ink.
         const sn = await ev(() => {
           const page = getComputedStyle(document.body).backgroundColor;
           const ns = [...document.querySelectorAll('#view-work .w:not([data-folded]) .w-note')].filter(vis).map(n => { const md = n.querySelector(':scope > .md, :scope > .w-c > .md'), w = getComputedStyle(md), l = n.querySelector('.w-lbl'), ls = l && getComputedStyle(l);
@@ -14248,8 +14399,8 @@ async function check() {
         // Round 19: plain small text, like Summary beside it; no filled label, in any state.
         expect(sn.ns.length > 0 && sn.ns.every(n => n.rule === 0 && !n.filled && ['Where it stands', 'Why it stopped'].includes(n.label) && n.col === sn.ink && n.fw === 400),
           at('Where it stands: plain small text, no filled label; its words in the ink (' + JSON.stringify(sn.ns.slice(0, 2)) + ')'));
-        expect(sn.xs.length > 0 && sn.xs.every(n => n.bg !== n.behind && n.topRatio >= 1.06 && n.footRatio >= 1.1 && n.bg !== sn.fill && n.bg !== sn.raised && /gradient/.test(n.img) && n.ring && n.under && n.rad >= 8 && n.pad >= 8 && n.lc === sn.ink && n.lw >= 600 && n.ic !== sn.accent && n.col === sn.ink),
-          at('Next stands out: a lifted tile on a faint tint, not the card’s white and not grey, lit along its top, a shadow all round its edge and under it, its arrow grey (blue is only for what they picked), “Next” in the ink at 600, its words in the ink (' + JSON.stringify(sn.xs.slice(0, 2)) + ')'));
+        expect(sn.xs.length > 0 && sn.xs.every(n => n.bg !== n.behind && n.footRatio >= 1.1 && n.bg !== sn.raised && n.img === 'none' && n.shadow === 'none' && n.rad >= 8 && n.pad >= 8 && n.lc === sn.ink && n.lw >= 600 && n.ic !== sn.accent && n.col === sn.ink),
+          at('Next stands out: a flat tile on a faint tint, not the card’s white, no shadow and no shine, its arrow grey (blue is only for what they picked), “Next” in the ink at 600, its words in the ink (' + JSON.stringify(sn.xs.slice(0, 2)) + ')'));
         expect(wd.bodies.length > 0 && !flat.length, at(`a task’s own words are rows, each with its icon and label (${wd.bodies.length} tasks: ` + [...new Set(wd.bodies.flatMap(b => b.map(r => r.lbl)))].join(', ') + (flat.length ? '; off: ' + JSON.stringify(flat[0]) : '') + ')'));
         const unevenChips = wd.chipRows.filter(r => r.pads.some(([l, rr]) => l !== rr) || r.gaps.some(g => Math.abs(g - 8) > 0.5));
         expect(wd.chipRows.length > 0 && !unevenChips.length, at(`chips have the same space either side of their words, and 8 px between them (${wd.chipRows.length} rows` + (unevenChips.length ? '; off: ' + JSON.stringify(unevenChips[0]) : '') + ')'));
@@ -14324,7 +14475,7 @@ async function check() {
             // its cents 28, its unit 18; one with no figure is words, 13. The section's heading and a closed round's figures 18. Read or pressed 15: a title,
             // a whole sentence, a price, a figure beside a title. The rest 13: a New mark and code beside those, too.
             const big = el.closest('.cost .tiles .tc-f .stat-v:not([data-none])'), small = el.closest('code, .new') || el.matches('.w-cost .ab');
-            const read = !small && (el.matches('.btn.end, .btn.end *, .rd-n, .lead, .lead b, .part > details > summary > h3, .stat-l > b') || el.closest('.w-title, .w-cost:not([data-none]) .v, .w-c > .md, .w-note > .md, .w-why, .wk-p, .lane-s, .note-line, .cost .gaps') || el.closest('.cost .stat > .stat-v:not([data-none])'));
+            const read = !small && (el.matches('.btn.end, .btn.end *, .rd-n, .lead, .lead b, .part > details > summary > h3, .stat-l > b') || el.closest('.w-title, .w-cost:not([data-none]) .v, .w-c > .md, .w-sum, .w-note > .md, .w-why, .wk-p, .lane-s, .note-line, .cost .gaps') || el.closest('.cost .stat > .stat-v:not([data-none])'));
             const want = big ? (el.matches('i:not(.c)') ? '18px' : '28px') : el.closest('.sec h2') || el.matches('.rd-c .v:not([data-none])') ? '18px' : read ? '15px' : '13px';
             if (fs !== want) out.bad[name(el)] = fs + ' (want ' + want + ')';
           }

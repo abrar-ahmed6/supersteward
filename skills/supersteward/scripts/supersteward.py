@@ -82,6 +82,7 @@ VERDICT_CHOICES = ({'id': 'approve', 'label': 'Approve'}, {'id': 'changes', 'lab
 KINDS = ('motion', 'look', 'text')
 REVERSIBLE = ('easy', 'hard')
 TEXT_MAX = 2000                    # characters in one text option: a wording to compare, not a document
+ALT_MAX = 200                      # characters in what a picture or film shows, for someone who can't see it
 EVIDENCE_MAX = 80                  # characters in a card's evidence line, or in its "how"
 WHERE_MAX = 40                     # characters in its "where"
 UNSURE_MOST, UNSURE_MAX = 3, 120   # how many doubts a card marks, and the characters in one's words and in its why
@@ -193,7 +194,7 @@ ICONS = {
 # Status glyphs, Supersteward's own (g-<shape>, 16 units, 1.5 px): one per state, coloured by the state, used everywhere
 # that state shows. The ring fills as a thing moves along: empty (open), half (in progress, answered), three quarters
 # (being checked, sent), a full disc with a check (done, settled). Needs you has a dot at its centre, Stuck an
-# exclamation mark, Not checked a dashed ring round its check, Decide later a clock, None of these a slash (each filled
+# exclamation mark, You answered an arrow, Not checked a dashed ring round its check, Decide later a clock, None of these a slash (each filled
 # once pressed).
 GLYPHS = {
     'ring': '<circle cx="8" cy="8" r="6.25"/>',
@@ -209,6 +210,8 @@ GLYPHS = {
     'later-on': '<circle cx="8" cy="8" r="7" fill="currentColor" stroke="none"/><path d="M8 4.7v3.6l2.3 1.4" style="stroke:var(--g-on,#fff)" stroke-width="1.6"/>',
     # Nothing to answer: a card that only informs.
     'info': '<circle cx="8" cy="8" r="6.25"/><path d="M8 7.4v3.6"/><circle cx="8" cy="5" r="1" fill="currentColor" stroke="none"/>',
+    # You answered: the ring with an arrow, on its way to the agent (never the check of a thing that is done).
+    'given': '<circle cx="8" cy="8" r="6.25"/><path d="M5 8h5.7M8.5 5.7 10.8 8l-2.3 2.3"/>',
     # Dropped: the ring with a bar, stopped and kept (never None of these's slash).
     'dropped': '<circle cx="8" cy="8" r="6.25"/><path d="M5 8h6"/>',
     'none-on': '<circle cx="8" cy="8" r="7" fill="currentColor" stroke="none"/><path d="M4.8 11.2l6.4-6.4" style="stroke:var(--g-on,#fff)" stroke-width="1.6"/>',
@@ -827,6 +830,25 @@ def means_of(o, where, p):
     return {'means': m.strip()}
 
 
+def alt_of(o, where, p, key='alt', name=''):
+    """What a picture or film shows, in one plain line, for someone who can't see it ({'alt': …}), or {} when it isn't said.
+    It is heard with the picture's name and is no part of the card's signature: it describes what is asked, never changes it."""
+    m = o.get(key)
+    if m is None:
+        return {}
+    if not isinstance(m, str) or not m.strip() or '\n' in m or len(m.strip()) > ALT_MAX:
+        p.error(f'{where}: "{key}"{name} is one plain line of at most {ALT_MAX} characters: what the picture or film shows')
+        return {}
+    return {'alt': m.strip()}
+
+
+def ask_alt(where, missing, p, how='"alt", one plain line on what is there and what differs'):
+    """The build says which pictures nobody described: the reviewer may be listening to the page, not looking at it."""
+    if missing:
+        p.warn(f'{where}: nothing says what {", ".join(missing)} {"shows" if len(missing) == 1 else "show"}, so a reviewer who can’t see '
+               f'it hears only a name; add {how}')
+
+
 # What would split words Claude marks, or be read as a mark and vanish, once the line is drawn (page.js: md, points).
 UNSURE_MARKS = re.compile(r'[*`\[\]]|~~|(?:^|[\s(])_|_(?=$|[\s.,;:!?)])|^(?:[-•>]|\d{1,4}[.)])\s')
 UNSURE_ENDS = re.compile(r'[.!?…;:]["”’)]*$|[.!?…;]["”’)]*\s|\d[.)]\s')
@@ -937,7 +959,9 @@ def load_round(d, cfg, p, check_media=True):
             if kind == 'text':
                 # A wording to pick: its words are the option, shown in the serif Claude's own words use.
                 text = o.get('text')
-                if o.get('media'):
+                if o.get('alt') is not None:
+                    p.error(f'{where}: option "{o["id"]}" has "alt", but words need no description; it is for pictures and films')
+                elif o.get('media'):
                     p.error(f'{where}: option "{o["id"]}" has media, but a text card compares words; use kind "look" or "motion" for pictures and films')
                 elif not isinstance(text, str) or not text.strip():
                     p.error(f'{where}: option "{o["id"]}" needs "text": the words to compare')
@@ -951,7 +975,10 @@ def load_round(d, cfg, p, check_media=True):
                 continue
             m = media_for(d, o, kind, where, cfg, p, check_media)
             if m:
-                opts.append({'id': o['id'], 'label': str(o.get('label') or ''), **m, **means_of(o, where, p)})
+                opts.append({'id': o['id'], 'label': str(o.get('label') or ''), **m, **means_of(o, where, p),
+                             **alt_of(o, where, p, name=f' of "{o["id"]}"')})
+        if check_media:
+            ask_alt(where, [f'"{o["id"]}"' for o in opts if o['type'] != 'text' and not o.get('alt')], p)
         sheet = os.path.join(d, 'out', 'sheets', cid + '.png')
         if check_media and os.path.isfile(sheet):     # a film made again after its sheet: the sheet shows the old one
             newer = [o['src'] for o in opts if o.get('type') == 'video' and os.path.getmtime(inside(d, o['src'])) > os.path.getmtime(sheet)]
@@ -1021,6 +1048,11 @@ def load_round(d, cfg, p, check_media=True):
                 action = None
             else:
                 action = action.strip()
+        # A round of Work the question is about: the card links to it, and that round links back (build checks it is there).
+        about = c.get('aboutRound')
+        if about is not None and (not isinstance(about, str) or not about.strip()):
+            p.error(f'{where}: "aboutRound" is the id of a round in costs.json, like "r3"')
+            about = None
         unsure = unsure_of(c, opts, where, p)
         code = [x for x in (parse_code(e, where, p) for e in (c.get('code') or [])) if x] if isinstance(c.get('code') or [], list) else []
         if c.get('code') is not None and not isinstance(c.get('code'), list):
@@ -1032,7 +1064,7 @@ def load_round(d, cfg, p, check_media=True):
                 'ref': str(c.get('ref') or c.get('branch') or '') or None,
                 **({'reversible': reversible} if reversible else {}), **({'evidence': evidence} if evidence else {}),
                 **({'approval': True} if approval else {}), **({'action': action} if action else {}),
-                **({'unsure': unsure} if unsure else {}),
+                **({'unsure': unsure} if unsure else {}), **({'aboutRound': about.strip()} if about else {}),
                 **({'noPick': no_pick.strip()} if no_pick else {})}      # no part of the sig: it changes nothing asked
         card['sig'] = card_sig(card)
         cards.append(card)
@@ -2141,13 +2173,16 @@ def card_history(d, current=None, costs=None):
     return out
 
 
+SHOW_ALT = {'before': 'beforeAlt', 'after': 'afterAlt'}     # what a piece's picture or film shows, beside the file it is
+
+
 def work_media(d, x, cfg, p):
     """What a piece of work shows, checked as a card's media is: after, or before and after, both films or both stills."""
     show, where = x.get('show'), f'work.json: "{x.get("id")}"'
     if show is None:
         return None
-    if not isinstance(show, dict) or not show.get('after') or set(show) - {'before', 'after'}:
-        p.error(f'{where}: "show" holds "after", and "before" beside it where there is one')
+    if not isinstance(show, dict) or not show.get('after') or set(show) - {'before', 'after', *SHOW_ALT.values()}:
+        p.error(f'{where}: "show" holds "after", and "before" beside it where there is one, each with what it shows ("afterAlt", "beforeAlt")')
         return None
     out = {k: media_for(d, {'id': k, 'media': show[k]}, None, f'{where}, {k}', cfg, p) for k in ('before', 'after') if k in show}
     if not all(out.values()):
@@ -2155,6 +2190,8 @@ def work_media(d, x, cfg, p):
     if len({m['type'] for m in out.values()}) > 1:
         p.error(f'{where}: before and after must both be films or both be stills')
         return None
+    out = {k: {**m, **alt_of(show, where, p, SHOW_ALT[k])} for k, m in out.items()}
+    ask_alt(where, [k for k, m in out.items() if not m.get('alt')], p, '"beforeAlt" and "afterAlt", one plain line each')
     return out
 
 
@@ -2188,11 +2225,12 @@ def shown_there(d, work):
         if not isinstance(show, dict):
             continue
         held = {}
-        for k, src in show.items():
+        media = {k: v for k, v in show.items() if k in SHOW_ALT}
+        for k, src in media.items():
             m, path = state['shown'].get(src) if isinstance(src, str) else None, inside(d, src)
             if m and path and os.path.isfile(path) and sha1(path) == state['files'].get(src):
-                held[k] = m
-        if show and len(held) == len(show):
+                held[k] = {**{f: v for f, v in m.items() if f != 'alt'}, **alt_of(show, k, Problems(), SHOW_ALT[k])}     # its words are the record's, as they are now
+        if media and len(held) == len(media):
             shows[x['id']] = held
         else:
             waiting.append(x['id'])
@@ -2618,9 +2656,12 @@ def build(d, quiet=False, secrets=None, into=None, at=None):
     work = load_work(d, p)
     lint_work(work, p, rnd['cards'])
     known = {x.get('id'): x for x in work.get('items') or [] if isinstance(x, dict)}
+    held = {str(r.get('round')) for r in [r for r in costs.get('rounds') or [] if isinstance(r, dict)][-ROUNDS_MAX:]}
     for c in rnd['cards']:
         if c.get('work') and c['work'] not in known:
             p.error(f'card "{c["id"]}": work "{c["work"]}" is not in work.json')
+        if c.get('aboutRound') and c['aboutRound'] not in held:
+            p.error(f'card "{c["id"]}": "aboutRound" "{c["aboutRound"]}" is not a round Work shows (the latest {ROUNDS_MAX} in costs.json)')
     shows = {x['id']: m for x in keep_work([x for x in work.get('items') or [] if isinstance(x, dict) and x.get('id')])
              for m in [work_media(d, x, cfg, p)] if m}
     p.stop_if_any()
@@ -6652,18 +6693,26 @@ def cmd_work(a):
         die('dropped work says why, in a few words: --reason "Too slow on older phones". Nothing was changed.')
     if a.reason is not None and status != 'dropped':
         die('--reason says why work was dropped: give it with --status dropped. Nothing was changed.')
-    if a.before is not None or a.after is not None:
+    if any(v is not None for v in (a.before, a.after, a.before_alt, a.after_alt)):
         shown = dict(x['show']) if isinstance(x.get('show'), dict) else {}
-        for key in ('before', 'after'):
+        for key, says in SHOW_ALT.items():
             val = getattr(a, key)
+            if val is not None:              # another picture: what the last one showed goes with it
+                shown.pop(key, None)
+                shown.pop(says, None)
             if val:
                 shown[key] = val
-            elif val == '':
-                shown.pop(key, None)
         if shown and not shown.get('after'):
             if a.before:
                 die('--before goes with --after: what it looks like now. Nothing was changed.')
             shown = {}                       # after taken away: there is nothing to compare before with
+        for key, val in (('before', a.before_alt), ('after', a.after_alt)):
+            if val and key not in shown:
+                die(f'--{key}-alt says what --{key} shows, and this piece has none. Nothing was changed.')
+            if val:
+                shown[SHOW_ALT[key]] = val
+            elif val == '':
+                shown.pop(SHOW_ALT[key], None)
         if shown:
             need_tools('ffmpeg', 'ffprobe')
             p = Problems()
@@ -7615,6 +7664,8 @@ def main(argv=None):
     s.add_argument('--next', help='its next step, in one line')
     s.add_argument('--before', help='a film or still of how it was, in media/; goes with --after; an empty value takes it off')
     s.add_argument('--after', help='a film or still of how it is now, in media/; an empty value takes both off')
+    s.add_argument('--before-alt', help='what --before shows, in one plain line, for someone who cannot see it')
+    s.add_argument('--after-alt', help='what --after shows, in one plain line, for someone who cannot see it')
     s.add_argument('--checks-run', type=int, help='checks or tests run, from a real run')
     s.add_argument('--checks-passed', type=int, help='of those, how many passed')
     s.add_argument('--checks-why', help='with a failed check: one plain line saying what failed (e.g. "search loses its place when you go back"), at most 140 characters')
