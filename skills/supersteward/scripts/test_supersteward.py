@@ -115,7 +115,7 @@ VECTORS = [
 def ref_snapshot(c):
     """A built card as the reviewer's page shows it (contract §2): what every send entry keeps as its card."""
     to = lambda o: {'means': o['means']} if o.get('means') else {}
-    opt = lambda o: ({'id': o['id'], 'label': o.get('label') or '', 'type': 'text', 'text': o['text'], **to(o)} if o['type'] == 'text'
+    opt = lambda o: ({'id': o['id'], 'label': o.get('label') or '', 'type': 'text', 'text': o['text'], **({'code': True} if o.get('code') else {}), **to(o)} if o['type'] == 'text'
                      else {'id': o['id'], 'label': o.get('label') or '', 'type': o['type'], 'src': o['src'], 'hash': o.get('hash') or '', **to(o)})
     return {'sig': c['sig'], 'title': c['title'], 'line': c.get('line') or '', 'mode': c['mode'], 'pick': c.get('pick') or '',
             'work': c.get('work') or '', 'options': [opt(o) for o in c['options']],
@@ -2808,6 +2808,71 @@ class Cards(Folder):
         self.assertEqual(H.read_card(snap)['work'], 'list-films')
 
 
+class CodeOptions(Folder):
+    """An option that is code: its text, drawn with line numbers and the lines that differ marked. Every space of it counts in
+    the card's signature; its file, its numbers and its marks don't."""
+    build_round = Cards.build_round
+    A, B = 'a {\n  top: 1px;\n}', 'a {\n  top: 2px;\n  left: 0;\n}'
+
+    def card(self, *codes, **more):
+        opts = [{'id': 'o' + str(i), 'label': 'O' + str(i), 'text': t, **({} if k is None else {'code': k})}
+                for i, (t, k) in enumerate(zip((self.A, self.B, self.A + '\n'), codes))]
+        return {'id': 'w', 'kind': 'text', 'title': 'Which rule?', 'noPick': 'It is yours to call', 'options': opts, **more}
+
+    def test_c1_lines_that_differ_from_the_first_are_marked(self):
+        r, p = self.build_round([self.card(True, {'file': 'list.css', 'from': 12})])
+        self.assertFalse(p.errors, p.errors)
+        a, b = r['cards'][0]['options']
+        self.assertEqual(a['code'], {'from': 1, 'changed': [2]}, 'each shows what the other lacks')
+        self.assertEqual(b['code'], {'file': 'list.css', 'from': 12, 'changed': [13, 14]}, 'by the numbers the page shows')
+        said = self.build_round([self.card(True, {'from': 12, 'changed': [14, 12, 14]})])[0]['cards'][0]['options'][1]
+        self.assertEqual(said['code']['changed'], [12, 14], 'the lines the card names win')
+        none = self.build_round([self.card(True, {'changed': []})])[0]['cards'][0]['options'][1]
+        self.assertEqual(none['code']['changed'], [])
+        marked = lambda *texts: [o['code']['changed'] for o in self.build_round([dict(self.card(), options=[
+            {'id': 'o' + str(i), 'label': 'O', 'text': t, 'code': True} for i, t in enumerate(texts)])])[0]['cards'][0]['options']]
+        self.assertEqual(marked('a\nb\nc', 'a\nc'), [[2], []], 'a line the other drops is marked where it still stands')
+        self.assertEqual(marked('x = 1', 'x = 2'), [[1], [1]])
+        self.assertEqual(marked('a\nb\nc', 'a\nB\nc', 'a\nb'), [[], [2], []], 'of three, the first shows only what no other has')
+
+    def test_c2_every_space_counts_and_how_it_is_drawn_does_not(self):
+        build = lambda card: self.build_round([card])[0]['cards'][0]
+        c, bare = build(self.card(True, {'file': 'list.css'})), build(self.card(None, None))
+        self.assertNotIn('code', bare['options'][0])
+        self.assertEqual(build(self.card(True, {'from': 12, 'changed': [13]}))['sig'], c['sig'], 'its file, numbers and marks are only how it looks')
+        loop = lambda text, **k: build(dict(self.card(), options=[{'id': 'a', 'label': 'A', 'text': text, **k}, {'id': 'b', 'label': 'B', 'text': 'pass', **k}]))['sig']
+        inside, after = 'for x in xs:\n    save(x)\n    delete(x)', 'for x in xs:\n    save(x)\ndelete(x)'
+        self.assertNotEqual(loop(inside, code=True), loop(after, code=True), 'a line moved out of a loop is another program')
+        self.assertEqual(loop(inside), loop(after), 'words keep their rule: spacing is no new decision')
+        self.assertEqual(H.card_snapshot(c), ref_snapshot(c))
+        self.assertEqual(H.snapshot_sig(H.read_card(H.card_snapshot(c))), c['sig'], 'the copy a send keeps gives its signature back')
+        self.assertEqual(H.snapshot_sig(H.read_card(H.card_snapshot(bare))), bare['sig'])
+
+    def test_c5_a_send_that_holds_code_is_read_back(self):
+        self.write_round([self.card(True, True), *ROUND['cards'][1:]])
+        code, out = self.answered(posted3('s1', {'w': self.e3('w', 'answer', ['o1'])}))
+        self.assertEqual(code, 0, out)
+        self.assertIn('Picked: “O1”', out)
+        self.assertNotIn('not what a page writes', out)
+
+    def test_c3_what_it_takes(self):
+        for bad in (False, 'css', [], {'lang': 'css'}, {'file': ''}, {'file': 'a\nb'}, {'file': 'x' * 121}, {'from': 0}, {'from': '3'}, {'from': True},
+                    {'changed': 2}, {'changed': [0]}, {'changed': [9]}, {'changed': ['2']}, {'from': 12, 'changed': [2]}):
+            with self.subTest(code=bad):
+                _, p = self.build_round([self.card(True, bad)])
+                self.assertTrue(any('option "o1"' in e and '"code"' in e for e in p.errors), p.errors)
+        look = dict(ROUND['cards'][0]); look['options'] = [dict(o, code=True) for o in look.get('options') or [{'id': 'o', 'label': 'O', 'media': 'media/a.png'}]]
+        _, p = self.build_round([look])
+        self.assertTrue(any('"code"' in e and 'kind "text"' in e for e in p.errors), p.errors)
+
+    def test_c4_a_doubt_is_never_inside_code(self):
+        doubt = [{'words': 'left: 0', 'why': 'Not tried on a phone'}]
+        _, p = self.build_round([self.card(True, True, unsure=doubt)])
+        self.assertTrue(any('not there' in e for e in p.errors), p.errors)
+        _, p = self.build_round([self.card(True, True, line='It sets left: 0 too.', unsure=doubt)])
+        self.assertFalse(p.errors, p.errors)
+
+
 class Means(Folder):
     """What picking an option leads to (its "means"): one short line under it, part of what the reviewer answers."""
     build_round = Cards.build_round
@@ -3687,6 +3752,88 @@ class Work(Folder):
         # With a new step in the same command, the one it ends goes too.
         self.assertEqual(self.work('update', '--id', 'w1', '--step', 'next', '--clear-steps')[0], 0)
         self.assertNotIn('steps', self.item())
+
+    def test_each_agent_keeps_the_mark_it_was_given(self):
+        # A number for each agent, given when it is first logged and never changed: the page draws it as the agent's mark.
+        def marks():
+            return {(x['who'] or {}).get('name'): x['who'].get('mark') for x in self.progress()['work'] if x.get('who')}
+        add = lambda i, name, *more: self.assertEqual(self.work('add', '--id', i, '--title', i, '--kind', 'subagent', '--name', name, *more)[0], 0)
+        add('a', 'search'); first = marks()
+        self.assertEqual(first, {'search': 0})
+        add('b', 'alpha'); add('c', 'zeta')        # in the same minute, and before it by name
+        self.assertEqual(marks(), {'search': 0, 'alpha': 1, 'zeta': 2})
+        self.assertEqual(self.work('update', '--id', 'a', '--name', 'zeta')[0], 0)
+        self.assertEqual(marks(), {'zeta': 2, 'alpha': 1}, 'work handed over moves no one’s mark')
+        self.assertEqual(self.work('add', '--id', 'd', '--title', 'd', '--kind', 'main', '--name', 'Main session')[0], 0)
+        add('e', 'search')
+        self.assertEqual(marks()['search'], 0, 'one that comes back has the mark it had')
+        self.assertEqual(self.item()['who'], {'kind': 'subagent', 'name': 'zeta'}, 'the piece itself holds no mark')
+        # More pieces than the live record holds: the ones that stay keep theirs.
+        path = os.path.join(self.dir, 'work.json')
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+        old = [{'id': f'p{i}', 'title': 'P', 'status': 'done', 'ended': f'2026-11-01T10:{i % 60:02d}+00:00', 'who': {'kind': 'subagent', 'name': f'n{i}'}} for i in range(H.WORK_MAX + 5)]
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({**data, 'items': old + data['items']}, f)
+        self.assertEqual(self.work('update', '--id', 'b', '--note', 'On it')[0], 0)
+        now = marks()
+        self.assertEqual((now['alpha'], now['zeta'], now['search'], len(now)), (1, 2, 0, len(set(now.values()))))
+        add('f', 'late')
+        self.assertEqual({k: v for k, v in marks().items() if k in now and k != 'late'}, {k: v for k, v in now.items() if k in marks()})
+        # A record written by hand, or by an older version: each gets one as it first stands there.
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({'items': data['items'], 'marks': ['odd']}, f)
+        self.assertEqual(marks()['zeta'], 0)
+
+    def test_steps_say_what_they_ran_and_how_they_ended(self):
+        # The step that ends with a command can keep how it went, what it ran and the lines that matter of what came back.
+        go = lambda *a: self.work('update', '--id', 'w1', *a)
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'Films', '--phase', 'checking', '--step', 'the unit tests')[0], 0)
+        code, out = go('--step', 'the page checks', '--ended', 'failed', '--ended-ran', 'npm test', '--ended-out', '1 of 12 failed\n  keeps the place\n')
+        self.assertEqual(code, 0, out)
+        last = self.item()['steps'][-1]
+        self.assertEqual((last['step'], last['ok'], last['ran'], last['out']), ('the unit tests', False, 'npm test', '1 of 12 failed\n  keeps the place'))
+        self.assertEqual(go('--step', 'the last look', '--ended', 'ok')[0], 0)
+        last = self.item()['steps'][-1]
+        self.assertEqual((last['ok'], 'ran' in last, 'out' in last), (True, False, False))
+        self.assertEqual(go('--step', 'one more')[0], 0)
+        self.assertNotIn('ok', self.item()['steps'][-1], 'how it went is never guessed')
+        # Work that gets stuck ends its step too, and that is when why matters most.
+        self.assertEqual(go('--status', 'stuck', '--ended', 'failed', '--ended-out', 'Two tests need a real phone')[0], 0)
+        self.assertEqual(self.item()['steps'][-1]['out'], 'Two tests need a real phone')
+        self.assertEqual(self.progress()['work'][0]['steps'][-1]['ok'], False, 'and the page gets it')
+
+    def test_steps_how_one_ended_is_refused_when_it_cannot_be_kept(self):
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'Films', '--phase', 'checking', '--step', 'tests')[0], 0)
+        before = self.item()
+        for bad, why in ((('--ended', 'ok'), 'no step'), (('--step', 'tests', '--ended', 'ok'), 'no step'),
+                         (('--status', 'done', '--ended', 'ok'), 'no step'),
+                         (('--step', 'b', '--ended-ran', 'npm test'), '--ended'), (('--step', 'b', '--ended-out', 'x'), '--ended'),
+                         (('--step', 'b', '--ended', 'ok', '--ended-ran', 'a\nb'), 'one plain line'),
+                         (('--step', 'b', '--ended', 'ok', '--ended-ran', 'x' * (H.STEP_MAX + 1)), 'one plain line'),
+                         (('--step', 'b', '--ended', 'ok', '--ended-ran', 'npm \x1b[31mtest\rx'), 'one plain line'),
+                         (('--step', 'b', '--ended', 'ok', '--ended-out', ' '), 'lines that matter'),
+                         (('--step', 'b', '--ended', 'ok', '--ended-out', 'x' * (H.OUT_MAX + 1)), 'lines that matter'),
+                         (('--step', 'b', '--ended', 'ok', '--ended-out', '\n'.join('x' * (H.OUT_LINES + 1))), 'lines that matter'),
+                         (('--step', 'b', '--ended', 'ok', '--ended-out', '\x1b[31mred\x1b[0m'), 'lines that matter'),
+                         (('--step', 'b', '--ended', 'failed', '--ended-ran', 'cat ' + '/Users/' + 'jane/a.txt'), 'home'),
+                         (('--step', 'b', '--ended', 'failed', '--ended-out', 'at ' + '/Users/' + 'jane/a.ts:4'), 'home')):
+            code, out = self.work('update', '--id', 'w1', *bad)
+            self.assertNotEqual(code, 0, (bad, out))
+            self.assertIn(why, out, bad)
+            self.assertNotIn('jane', out, 'what leaked is never printed')
+            self.assertEqual(self.item(), before, f'{bad!r} changed nothing')
+        code, out = self.work('add', '--id', 'w2', '--title', 'New', '--phase', 'reading', '--step', 'a', '--ended', 'ok')
+        self.assertNotEqual(code, 0, out)
+        # A record written by hand is held to the same.
+        good = {'phase': 'editing', 'step': 'a', 'ok': False, 'ran': 'npm test', 'out': 'a\nb'}
+        for bad in ({'ok': 'no'}, {'ok': 1}, {'ok': None}, {'ran': ''}, {'ran': 'a\nb'}, {'out': ''}, {'out': 7}, {'out': 'x' * (H.OUT_MAX + 1)}):
+            self.put(steps=[{**good, **bad}])
+            p = H.Problems(); H.load_work(self.dir, p)
+            self.assertTrue(any('steps' in e for e in p.errors), (bad, p.errors))
+        self.put(steps=[good])
+        p = H.Problems(); H.load_work(self.dir, p)
+        self.assertFalse(p.errors, p.errors)
 
     def test_steps_go_into_the_record_and_are_checked(self):
         self.assertIn('steps', H.WORK_FIELDS)

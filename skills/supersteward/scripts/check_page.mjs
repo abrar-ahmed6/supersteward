@@ -4014,7 +4014,7 @@ async function check() {
   await flow('z-steps', 'all', FRESH_SEED, async (p, at, serve) => {
     // The example as built: a task with four steps.
     await p.goto(base + '/?steps=0#work'); await p.waitForTimeout(900);
-    const ex = await p.locator('#view-work details.steps > summary').first().textContent().catch(() => '');
+    const ex = await p.locator('#view-work .w[data-id="list-films"] details.steps > summary').first().textContent().catch(() => '');
     expect((WORK.find(x => x.id === 'list-films')?.steps || []).length === 4 && ex.startsWith('Last 4 steps'), at('the example has a task with four steps (' + JSON.stringify(ex) + ')'));
     const steps = [{ phase: 'reading', step: 'How a card is added now', at: agoIso(80), for: 6 }, { phase: 'planning', step: 'Three ways: **slide**, fade and spring', at: agoIso(70), for: 135 },
       { phase: 'juggling', step: 'Not a phase', at: agoIso(65), for: 1 }, { phase: 'editing', step: '`src/list/motion.ts`', at: agoIso(60), for: 0.5 }, { phase: 'building', step: 'Builds for a phone, one for each of the three ways a card can arrive', at: agoIso(30) }, { phase: 'checking', step: 'A step with no time kept' }];
@@ -4054,6 +4054,122 @@ async function check() {
     await p.setViewportSize({ width: 320, height: 800 }); await p.waitForTimeout(300);
     expect(!(await sideways(p)), at('the steps fit at 320 px'));
     await p.screenshot({ path: join(out, 'z-steps-320.png'), fullPage: true });
+  });
+  // A step that ended and says so opens to what it ran and what came back, with Copy; the fold counts what failed.
+  await flow('z-ran', 'all', FRESH_SEED, async (p, at, serve) => {
+    const OUT = '1 of 12 failed\n  keeps the place when you go back\n  <b>expected</b> 480, got 0', steps = [{ phase: 'reading', step: 'The list code', for: 6 }, { phase: 'editing', step: '`src/list.ts`', for: 9, ok: true }, { phase: 'checking', step: 'The unit tests', for: 2, ok: false, ran: 'npm test', out: 'An older failure' },
+      { phase: 'checking', step: 'The page checks', for: 3, ok: false, ran: 'npm run pages', out: OUT }, { phase: 'editing', step: 'The scroll position', for: 4, ok: true, ran: 'npx tsc --noEmit' }];
+    const work = [{ id: 'r', title: 'Piece r', status: 'stuck', updated: agoIso(1), who: { kind: 'subagent', name: 'r' }, steps }, { id: 'o', title: 'Piece o', status: 'working', updated: agoIso(1), phase: 'editing', since: agoIso(2), steps: [{ phase: 'reading', step: 'One step', for: 1, ok: true }] }];
+    await p.addInitScript(() => { window.__copied = ''; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__copied = t; } } }); });
+    serve({ ...DATA, progress: workRec(work) }); await p.goto(base + '/?ran=1#work'); await p.waitForTimeout(900);
+    const R = '#view-work .w[data-id="r"] details.steps', sum = id => p.locator('#view-work .w[data-id="' + id + '"] details.steps > summary').evaluate(e => { const c = e.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return c.textContent.trim(); }).catch(() => '');
+    expect(await sum('r') === 'Last 5 steps · 2 failed' && await sum('o') === 'Last step', at('the fold counts the steps that failed, and says nothing where none did (' + JSON.stringify([await sum('r'), await sum('o')]) + ')'));
+    await p.tap(R + ' > summary'); await p.waitForTimeout(300);
+    const read = () => p.evaluate(q => [...document.querySelectorAll(q + ' > ol > li')].map(li => { const d = li.querySelector(':scope > details.step'), s = d?.querySelector(':scope > summary'), v = (d ? s : li).cloneNode(true); v.querySelectorAll('.vh').forEach(e => e.remove());
+      return { line: v.textContent.replace(/\s+/g, ' ').trim(), heard: (d ? s : li).textContent.replace(/\s+/g, ' ').trim(), opens: !!d, open: !!d?.open, tall: s ? s.getBoundingClientRect().height : 0, shown: d?.querySelector('pre code')?.textContent || '', html: !!d?.querySelector('pre b') }; }), R);
+    const a = await read();
+    expect(a.map(x => x.opens).join() === 'true,true,true,false,false', at('only a step that kept what it ran or gave back opens (' + JSON.stringify(a.map(x => x.opens)) + ')'));
+    expect(/^Running checks · The page checks ?Failed ?3m$/.test(a[1].line) && /^Editing · The scroll position ?4m$/.test(a[0].line) && /Went well/.test(a[0].heard) && /Went well/.test(a[3].heard) && !/Went well|Failed/.test(a[4].heard), at('each says how it ended only where that is known: Failed in words, the rest by a tick that is also said (' + JSON.stringify(a.map(x => x.heard)) + ')'));
+    expect(a.map(x => x.open).join() === 'false,true,false,false,false' && a[1].shown === 'npm run pages\n' + OUT && !a[1].html, at('the newest failure stands open: what it ran, then what came back as it was written (' + JSON.stringify([a.map(x => x.open), a[1].shown]) + ')'));
+    expect(a.filter(x => x.opens).every(x => x.tall >= 44), at('each that opens is easy to tap'));
+    await p.click(R + ' details.step[open] [data-act="copy-step"]'); await p.waitForTimeout(200);
+    const c = await p.evaluate(q => ({ clip: window.__copied, ticked: [...document.querySelectorAll(q + ' [data-act="copy-step"]')].map(b => b.hasAttribute('data-copied')) }), R);
+    expect(c.clip === 'npm run pages\n' + OUT && c.ticked.filter(Boolean).length === 1, at('Copy takes the whole of it (' + JSON.stringify(c) + ')'));
+    await p.screenshot({ path: join(out, 'z-ran.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'z-ran-dark.png'), fullPage: true }); await p.emulateMedia({ colorScheme: 'light' });
+    // What the reviewer opened or closed stays so when a newer record draws Work again, and the tick stays on its own button.
+    await p.waitForFunction(() => !document.querySelector('[data-copied]'), null, { timeout: 8000 });      // the tick of the Copy above has gone
+    await p.tap(R + ' > ol > li:nth-child(2) > details > summary'); await p.tap(R + ' > ol > li:nth-child(3) > details > summary'); await p.waitForTimeout(200);
+    await p.click(R + ' > ol > li:nth-child(3) [data-act="copy-step"]'); await p.waitForTimeout(100);
+    await p.evaluate(r => window.__write('progress', 'now', r), workRec([{ ...work[0], note: 'Looking into it.' }, work[1]], 1000)); await p.waitForTimeout(600);
+    const b = await read(), t = await p.evaluate(q => [...document.querySelectorAll(q + ' > ol > li')].map(li => !!li.querySelector('[data-copied]')), R);
+    expect(b.map(x => x.open).join() === 'false,false,true,false,false' && t.join() === 'false,false,true,false,false', at('a newer record leaves them as the reviewer left them (' + JSON.stringify([b.map(x => x.open), t]) + ')'));
+    // The keyboard stays on the same step's Copy when a newer step comes above it; odd types in a record by hand break nothing.
+    await p.focus(R + ' > ol > li:nth-child(3) [data-act="copy-step"]'); const fk = () => p.evaluate(() => document.activeElement?.dataset.k || document.activeElement?.tagName), k0 = await fk();
+    await p.evaluate(r => window.__write('progress', 'now', r), workRec([{ ...work[0], steps: [...steps.slice(1), { phase: 'building', step: 'A newer one', for: 1, ok: false, ran: 'make', out: 'no' }] }, { ...work[1], steps: [{ phase: 'reading', step: 'Odd', ok: 'yes', ran: 7, out: ['<b>'] }, { phase: 'reading', step: 'Odder', ok: false, ran: {}, out: 'kept' }] }], 2000)); await p.waitForTimeout(600);
+    const k1 = await fk(), odd = await p.evaluate(() => [...document.querySelectorAll('#view-work .w[data-id="o"] .step-l > li')].map(l => l.querySelector('pre code')?.textContent ?? null));
+    expect(k0.length > 1 && k0 !== 'BODY' && k1 === k0, at('the keyboard stays on its own step’s Copy (' + JSON.stringify([k0, k1]) + ')')); expect(JSON.stringify(odd) === '["kept",null]', at('what is no text is left out (' + JSON.stringify(odd) + ')'));
+    await layout(p, at, 'work', true);
+    await p.setViewportSize({ width: 320, height: 800 }); await p.waitForTimeout(300); expect(!(await sideways(p)), at('they fit at 320 px'));
+    await p.setViewportSize({ width: 1180, height: 900 }); await p.waitForTimeout(300); await p.screenshot({ path: join(out, 'z-ran-wide.png'), fullPage: true });
+  });
+  // Each agent's own small mark: the same one wherever it is, no two alike, and none where there is only one agent.
+  await flow('z-agents', 'all', FRESH_SEED, async (p, at, serve) => {
+    const names = ['list-films', 'sync-fix', 'empty-state', 'empty-dark', 'search', 'share', 'sort', 'notes', 'dark', 'offline', 'tabs', 'fonts'], piece = (id, who, more) => ({ id, title: 'Piece ' + id, status: 'working', updated: agoIso(2), started: agoIso(90), who, ...more });
+    const all = [...names.map((n, i) => piece('a' + i, { kind: 'subagent', name: n, mark: i }, { started: agoIso(200 - i), ...(i === 11 ? { status: 'done', ended: agoIso(2) } : {}) })), piece('twin', { kind: 'subagent', name: 'sync-fix', mark: 1 }), piece('me', { kind: 'main', name: 'Main session', mark: 12 }, { status: 'waiting' }), piece('who', null), piece('odd', { kind: 'subagent', name: 'odd', mark: 'x"><b>' })];
+    serve({ ...DATA, progress: workRec(all) }); await p.goto(base + '/?agents=1#work'); await p.waitForTimeout(900);
+    const read = () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id]')].map(r => [r.dataset.id, [...r.querySelectorAll('.who')].map(w => ({ d: w.querySelector('path').getAttribute('d'), c: getComputedStyle(w).color, name: w.getAttribute('aria-label'), tip: w.title, role: w.getAttribute('role'), text: w.textContent, shown: w.getBoundingClientRect().width }))])));
+    const g = await read(), sig = id => g[id]?.[0] && g[id][0].d + g[id][0].c, ids = [...names.map((_, i) => 'a' + i), 'me'];
+    expect(ids.every(i => g[i]?.length) && new Set(ids.map(sig)).size === ids.length && new Set(ids.map(i => g[i]?.[0]?.d)).size === ids.length, at('every agent has a mark, and no two share a pattern (' + new Set(ids.map(i => g[i]?.[0]?.d)).size + ' of ' + ids.length + ')'));
+    expect(!!sig('a1') && sig('twin') === sig('a1') && !g.who?.length && !g.odd?.length, at('one agent on two tasks has one mark; a task that doesn’t say who, or whose mark is no number, has none'));
+    expect(!!g.a0?.length && g.a0.every(w => w.role === 'img' && w.name === 'Helper agent list-films' && w.tip === w.name && w.text === '') && g.me?.[0]?.name === 'Main session', at('it is named for a screen reader and on hover, with no words on the row (' + JSON.stringify(g.a0?.[0]) + ')'));
+    await p.evaluate(() => document.querySelectorAll('#view-work .w[data-id="a0"] details.more').forEach(d => { d.open = true; })); await p.waitForTimeout(200);
+    const det = await p.evaluate(() => [...document.querySelectorAll('#view-work .w[data-id="a0"] .who')].map(w => w.querySelector('path').getAttribute('d')));
+    expect(det.length === 2 && det[0] === det[1], at('Details shows it beside the agent’s name'));
+    await p.screenshot({ path: join(out, 'z-agents.png'), fullPage: true });
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'z-agents-dark.png'), fullPage: true }); await p.emulateMedia({ colorScheme: 'light' });
+    // As many as the live record holds, one of them new and first: no one's mark moves, and no two are alike.
+    const many = Array.from({ length: 60 }, (_, i) => piece('m' + i, { kind: 'session', name: 'Agent ' + i, mark: i + 20 }));
+    await p.evaluate(r => window.__write('progress', 'now', r), workRec([piece('new', { kind: 'session', name: 'Newcomer', mark: 13 }, { started: agoIso(300) }), ...all, ...many], 1000)); await p.waitForTimeout(900);
+    const was = ids.map(sig).join('|'); Object.assign(g, await read()); const every = [...ids, 'new', ...many.map(m => m.id)];
+    expect(ids.map(sig).join('|') === was && new Set(every.map(sig)).size === every.length && every.every(i => g[i]?.length), at('a new agent leaves the others’ marks as they were, and of ' + every.length + ' no two are alike (' + new Set(every.map(sig)).size + ')'));
+    await p.evaluate(r => window.__write('progress', 'now', r), workRec(all, 1500)); await p.waitForTimeout(600);
+    await layout(p, at, 'work', true); await p.setViewportSize({ width: 320, height: 800 }); await p.waitForTimeout(300); expect(!(await sideways(p)), at('the marks fit at 320 px'));
+    await p.evaluate(r => window.__write('progress', 'now', r), workRec([all[0], piece('b', { kind: 'subagent', name: 'list-films', mark: 0 })], 2000)); await p.waitForTimeout(600);
+    expect(await p.locator('#view-work .w').count() === 2 && !(await p.locator('#view-work .who').count()), at('with one agent there is nobody to tell apart, so no mark'));
+  });
+  // More room for a note: a button once it has words, the field taller, and how long the note is.
+  await flow('z-room', 'all', FRESH_SEED, async (p, at, serve) => {
+    serve(DATA); await p.goto(base + '/?room=1#review'); await p.waitForTimeout(900);
+    const key = await p.evaluate(() => [...document.querySelectorAll('#view-review .dec-body > .note')].find(n => n.getBoundingClientRect().height && !n.querySelector('textarea').value)?.dataset.item), N = '#view-review .dec-body > .note[data-item="' + key + '"]', B = N + ' [data-act="note-room"]';
+    const read = () => p.evaluate(([n, b]) => { const box = document.querySelector(n), t = box.querySelector('textarea'), e = document.querySelector(b), r = e?.getBoundingClientRect(); return { h: t.offsetHeight, top: Math.round(box.querySelector('.field').getBoundingClientRect().top), seen: !!e && !e.hidden && getComputedStyle(e).visibility === 'visible', name: e?.getAttribute('aria-label'), exp: e?.getAttribute('aria-expanded'), tap: r ? Math.min(r.width, r.height) : 0, count: box.querySelector('.count')?.textContent || '', focus: document.activeElement === t, scrolls: t.scrollHeight > t.clientHeight + 1, over: getComputedStyle(t).overflowY, value: t.value }; }, [N, B]);
+    const a = await read(); expect(!a.seen && !a.count, at('an empty note offers no more room'));
+    const words = 'Keep the wider one, but make the first line shorter.'; await p.fill(N + ' textarea', words); await p.waitForTimeout(150);
+    const b = await read(); expect(b.seen && b.name === 'More room' && b.exp === 'false' && b.tap >= 44 && !b.count && b.h < 120, at('with words in it, a button offers more room (' + JSON.stringify(b) + ')'));
+    await p.click(B); await p.waitForTimeout(700);
+    const c = await read(), win = p.viewportSize().height; expect(c.h >= 240 && c.h <= Math.min(420, win * .6) && c.h > b.h * 2 && c.name === 'Less room' && c.exp === 'true' && c.count === words.length + ' characters' && c.focus && c.value === words, at('it makes the field taller, puts the cursor in it and says how long the note is (' + JSON.stringify(c) + ')'));
+    const lie = await p.evaluate(n => { const f = document.querySelector(n + ' .note-foot').getBoundingClientRect(), t = document.querySelector(n + ' .field').getBoundingClientRect(), bar = document.getElementById('sendbar').getBoundingClientRect().top, nav = document.querySelector('.nav').getBoundingClientRect().bottom; return { top: Math.round(t.top - nav), foot: Math.round(bar - f.bottom), edge: Math.round(document.querySelector(n + ' .count').getBoundingClientRect().left - document.querySelector(n + ' .note-l').getBoundingClientRect().left) }; }, N);
+    expect(lie.top >= 0 && lie.foot >= 0 && lie.edge === 0, at('all of it stands between the tabs and the bar, its length on the label’s edge (' + JSON.stringify(lie) + ')'));
+    await p.screenshot({ path: join(out, 'z-room.png') });
+    const long = Array.from({ length: 60 }, (_, i) => 'Line ' + (i + 1)).join('\n'); await p.fill(N + ' textarea', long); await p.waitForTimeout(200);
+    const d = await read(); expect(d.h === c.h && d.scrolls && d.over === 'auto' && d.count === long.length + ' characters', at('a long note scrolls inside it and the count follows (' + JSON.stringify({ ...d, value: '' }) + ')'));
+    await p.fill(N + ' textarea', 'x'); await p.waitForTimeout(150); expect((await read()).count === '1 character', at('one is one'));
+    await p.fill(N + ' textarea', ''); await p.waitForTimeout(150); const em = await read(); expect(em.h === c.h && em.seen && !em.count, at('emptied, it keeps its room, and the way back'));
+    await p.fill(N + ' textarea', words); await p.click(B); await p.waitForTimeout(300);
+    const e = await read(); expect(e.h === b.h && e.name === 'More room' && !e.count && e.value === words, at('Less room puts it back as it was (' + JSON.stringify(e) + ')'));
+    await p.click(B); await p.waitForTimeout(200); await layout(p, at, 'review', true);
+    await p.setViewportSize({ width: 320, height: 800 }); await p.waitForTimeout(300); expect(!(await sideways(p)), at('it fits at 320 px'));
+    await p.setViewportSize({ width: 1180, height: 800 }); await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(300); await p.locator(N).evaluate(x => x.scrollIntoView({ block: 'center' })); await p.screenshot({ path: join(out, 'z-room-wide.png') });
+  });
+  // An option that is code: numbered lines, what changed marked, Copy, and no editing of it.
+  await flow('z-codes', 'all', FRESH_SEED, async (p, at, serve) => {
+    const A = '.list .row {\n  display: grid;\n}', B = '.list .row {\n  display: grid;\n  gap: 8px;\n  grid-template-columns: minmax(0, 1fr) minmax(0, max-content) minmax(0, max-content) auto;\n  content: "<b>";\n}';
+    const c0 = DATA.cards.find(c => c.mode === 'one'), card = { ...c0, key: 'zz--code', id: 'code', sig: 'c0de', title: 'Which rule?', line: '', unsure: undefined, kind: 'text', mode: 'one', pick: null, choices: [], work: undefined, options: [{ id: 'a', label: 'As it is', type: 'text', text: A, code: { file: 'list.css', from: 8, changed: [] } }, { id: 'b', label: 'With a gap', type: 'text', text: B, code: { file: 'list.css', from: 8, changed: [10, 11, 12] } }] };
+    await p.addInitScript(() => { window.__copied = ''; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__copied = t; } } }); });
+    serve({ ...DATA, cards: [card] }); await p.goto(base + '/?codes=1#review'); await p.waitForTimeout(900);
+    const T = '#view-review .tile[data-item="zz--code"]', read = () => p.evaluate(q => [...document.querySelectorAll(q)].map(t => ({ file: t.querySelector('.cd-f')?.textContent, n: [...t.querySelectorAll('.cn')].map(x => x.textContent), lines: [...t.querySelectorAll('.ct')].map(x => { const v = x.cloneNode(true); v.querySelectorAll('.vh').forEach(e => e.remove()); return v.textContent; }), marked: [...t.querySelectorAll('.cl')].map(x => x.hasAttribute('data-ch')), heard: [...t.querySelectorAll('.cl[data-ch] .vh')].map(x => x.textContent.trim()), mono: /mono|menlo|consolas/i.test(getComputedStyle(t.querySelector('.ct') || t).fontFamily), edit: !!t.querySelector('[data-act="edit"]'), df: !!t.querySelector('.df'), tint: [...t.querySelectorAll('.cl')].map(x => getComputedStyle(x).backgroundColor), left: Math.round(t.getBoundingClientRect().left), picked: t.hasAttribute('data-picked') })), T);
+    const [a, b] = await read();
+    expect(a?.file === 'list.css' && a.n.join() === '8,9,10' && b.n.join() === '8,9,10,11,12,13' && a.lines.join('\n') === A && b.lines.join('\n') === B && a.mono, at('code stands in code type with its file and its own line numbers (' + JSON.stringify([a?.n, b?.n]) + ')'));
+    expect(!a?.marked.some(Boolean) && b?.marked.join() === 'false,false,true,true,true,false' && b.heard.join() === 'Changed:,Changed:,Changed:' && b.tint[2] !== b.tint[0] && !b.df, at('the lines that changed are tinted and said to have (' + JSON.stringify(b?.marked) + ')'));
+    expect(a && !a.edit && !b.edit && a.left === b.left, at('one under the other, and not for editing in place'));
+    await p.screenshot({ path: join(out, 'z-codes.png'), fullPage: true });
+    await p.click(T + '[data-opt="b"] [data-act="copy-code"]'); await p.waitForTimeout(200);
+    expect(await p.evaluate(() => window.__copied) === B && !(await read()).some(x => x.picked), at('Copy takes the code alone, without its numbers, and picks nothing'));
+    // Where the clipboard is refused, what is copied from the selection is the code alone too.
+    const hand = await p.evaluate(async q => { navigator.clipboard.writeText = async () => { throw new Error('no'); }; let got = ''; const was = document.execCommand; document.execCommand = c => { got = getSelection().toString(); return c === 'copy'; }; document.querySelector(q).click(); await new Promise(r => setTimeout(r, 200)); document.execCommand = was; getSelection().removeAllRanges(); return got; }, T + '[data-opt="b"] [data-act="copy-code"]');
+    expect(hand.replace(/\n+/g, '\n').trim() === B, at('with the clipboard refused, no line number and no unseen word goes with it (' + JSON.stringify(hand) + ')'));
+    await p.click(T + '[data-opt="b"] [data-act="pick"]'); await p.waitForTimeout(300); expect((await read())[1].picked, at('it is picked as any other option is'));
+    await layout(p, at, 'review', true); await p.setViewportSize({ width: 320, height: 800 }); await p.waitForTimeout(300); expect(!(await sideways(p)), at('long lines wrap at 320 px'));
+    await p.setViewportSize({ width: 1180, height: 900 }); await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(300); await p.screenshot({ path: join(out, 'z-codes-wide-dark.png'), fullPage: true });
+    // Words of theirs from when it was a plain wording: still shown as theirs once it is code, copied as they are, with the way back to the code.
+    await p.emulateMedia({ colorScheme: 'light' }); const plainCard = { ...card, key: 'zz--was', id: 'was', sig: 'was1', options: card.options.map(({ code, ...o }) => o) }, W = '#view-review .tile[data-item="zz--was"][data-opt="b"]', MINE = B.replace('8px', '12px');
+    serve({ ...DATA, cards: [plainCard] }); await p.goto(base + '/?codes=2#review'); await p.waitForTimeout(900);
+    await p.click(W + ' [data-act="edit"]'); await p.fill(W + ' textarea', MINE); await p.click(W + ' [data-act="edit-done"]'); await p.waitForTimeout(1500);
+    serve({ ...DATA, cards: [{ ...plainCard, options: card.options }] }); await p.goto(base + '/?codes=3#review'); await p.waitForTimeout(1300);
+    const was = () => p.evaluate(q => { const t = document.querySelector(q), w = t?.querySelector('.wd')?.cloneNode(true); w?.querySelectorAll('.vh').forEach(e => e.remove()); return { words: w?.textContent, yours: !!t?.querySelector('.yours:not([hidden])'), on: document.activeElement?.dataset.act, edit: !!t?.querySelector('[data-act="edit"]'), n: t?.querySelectorAll('.cn').length }; }, W), v1 = await was();
+    await p.evaluate(() => { window.__copied = ''; }); await p.click(W + ' [data-act="copy-code"]'); await p.waitForTimeout(200); const got = await p.evaluate(() => window.__copied);
+    expect(v1.words === MINE && v1.yours && !v1.edit && !v1.n && got === MINE, at('their version of what is now code is shown as theirs, and Copy takes it (' + JSON.stringify([v1, got]) + ')'));
+    await p.click(W + ' [data-act="edit-back"]'); await p.waitForTimeout(300); const v2 = await was(); expect(v2.n === 6 && !v2.yours && v2.on === 'pick', at('Back to the original gives the code, and the keyboard goes to Pick (' + JSON.stringify(v2) + ')'));
   });
   await flow('z-slider', 'all', FRESH_SEED, async (p, at, serve) => {
     const all = cards.flatMap(c => c.options), still = all.find(o => o.type === 'image'), twin = all.find(o => o.type === 'image' && o !== still && o.w === still?.w && o.h === still?.h);
@@ -6108,6 +6224,23 @@ async function check() {
         serve(gone); await P.reload(); await P.waitForTimeout(1500); await openCard(P, tc); const cg = await P.locator(`${sel(tc)} .changed`).textContent();
         expect(cg.includes('Your version of “' + t2.label + '”: “' + MINE + ' Go on.”'), at('when the wording they edited is gone, the card still shows their words (' + JSON.stringify(cg) + ')'));
       }, data);
+      // Code from the build to Claude's saved round: what was picked is read back to the space, and a change of spaces alone asks again.
+      const C1 = 'def go():\n    return 1', C2 = 'def go():\n    if x:\n        return 2\n    return 1', asCode = (r, c2 = C2) => { const k = r.cards.find(k => k.id === tc.id); [C1, c2].forEach((t, i) => { k.options[i].text = t; k.options[i].code = true; }); };
+      let coded, moved; try { coded = rebuild(r => asCode(r)); moved = rebuild(r => asCode(r, C2.replace('        return 2', '    return 2'))); } catch (e) { problems.push('z-code-sent: ' + e.message); }
+      if (moved) await dbFlow('z-code-sent', FRESH_SEED, async ({ open, recs, exportDb, serve, at }) => {
+        const P = await open(); await openCard(P, tc);
+        const marked = await P.evaluate(q => [...document.querySelectorAll(q)].map(x => x.querySelector('.cn').textContent), tile(t2) + ' .cl[data-ch]');
+        await P.click(act(t2, 'pick')); await P.waitForTimeout(1300); await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1800);
+        const m = (await log(P)).sent[0] || '', r = recs().find(x => x.sub === subOf(m)), o = r?.entries[tc.id]?.card.options.find(o => o.id === t2.id);
+        expect(marked.join() === '2,3' && o?.text === C2 && o.code === true, at('the build marks the two new lines, and the send holds the code as it stood, and that it is code (' + JSON.stringify([marked, o]) + ')'));
+        const d = scratchCopy();
+        try {
+          rebuildIn(d, k => asCode(k)); const a = py('answered', d, '--db', exportDb(d), '--no-cost'), got = a.ok ? JSON.parse(readFileSync(join(d, 'rounds', DATA.round.id + '-answered.json'), 'utf8')).answers[tc.id] : null;
+          expect(a.ok && !/inconsistent/.test(a.out) && got?.picked?.[0]?.text === C2, at('supersteward.py answered reads it back, every space of it (' + JSON.stringify(got ? got.picked : a.out.slice(-300)) + ')'));
+        } finally { rmSync(d, { recursive: true, force: true }); }
+        serve(moved); await P.reload(); await P.waitForTimeout(1500); await openCard(P, tc); const ch = await P.locator(`${sel(tc)} .changed`).textContent().catch(() => '');
+        expect(!!ch.trim(), at('code whose spaces alone changed since is shown as changed (' + JSON.stringify(ch) + ')'));
+      }, coded);
       // Two devices: the same wording edited two ways is two answers, both shown whole; the one chosen is the answer.
       if (data) await dbFlow('z-edit-two', FRESH_SEED, async ({ open, doc, at }) => {
         const A = await open(), B = await open(); await openCard(A, tc); await openCard(B, tc);
@@ -11986,9 +12119,9 @@ async function check() {
             const h = (M === r ? ((g - b) / d + 6) % 6 : M === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60;
             return h < 20 || h > 340 ? 'red' : h < 60 ? 'amber' : h < 170 ? 'green' : h < 225 ? 'blue' : 'violet'; };
           const MAY = { amber: '[data-tone=warn], .g[data-s=waiting], .g[data-s=changed], .unsure, #n-review, .changed, .elsewhere, .conflict, .dec[data-alert], .dec[data-state=changed]',
-            red: '[data-tone=bad], .g[data-s=stuck], .lv[data-l=very], .fail, .f, .del, .st[data-st=deleted], [data-run=failed], .danger',
+            red: '[data-tone=bad], .g[data-s=stuck], .lv[data-l=very], .fail, .f, .del, .st[data-st=deleted], [data-run=failed], .s-bad, .danger',
             green: '[data-tone=good], .g[data-s=done], .g[data-s=settled], .upd[data-on], .add, .st[data-st=added], .w-prog[data-all], [data-run=ran], .dec[data-state=settled]',
-            blue: 'a, .md a, [aria-pressed=true], [data-picked], .g:is([data-s=picked], [data-s=draft], [data-s=box-on], [data-s=none-on]), .tick, .yours[data-on], .dec[data-state=draft], :focus-visible', violet: '' };
+            blue: 'a, .md a, [aria-pressed=true], [data-picked], .g:is([data-s=picked], [data-s=draft], [data-s=box-on], [data-s=none-on]), .tick, .yours[data-on], .dec[data-state=draft], :focus-visible', violet: '.who' };      // an agent's mark says only whose work it is
           const CHART = '.sum, .where, .tiles, .tw, .lanes, .wk, .t-who, .effs, .share, .wbar, .rib, .pbar, .cols, .sw, .media, .frame, .shot, .ba, .stat, img, video, .sendbar, .i:has([href="#i-claude"], [href="#i-codex"])';
           const out = {};
           for (const el of document.querySelectorAll('.head *, .nav *, .view:not([hidden]) *')) {
@@ -11996,7 +12129,7 @@ async function check() {
             const cs = getComputedStyle(el), svg = el.closest('svg'), seen = [];
             if (svg) { if (el !== svg) continue; seen.push(cs.color); }
             else { seen.push(cs.backgroundColor); if ([...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) seen.push(cs.color); }
-            for (const c of seen) { const n = name(c); if (!n) continue; if (n !== 'violet' && el.closest(MAY[n])) continue; const k = n + ' ' + el.tagName.toLowerCase() + '.' + (el.getAttribute('class') || '') + (svg ? el.firstElementChild?.getAttribute('href') + ' in ' + el.parentElement.className : ''); out[k] = (out[k] || 0) + 1; }
+            for (const c of seen) { const n = name(c); if (!n) continue; if (el.closest(MAY[n])) continue; const k = n + ' ' + el.tagName.toLowerCase() + '.' + (el.getAttribute('class') || '') + (svg ? el.firstElementChild?.getAttribute('href') + ' in ' + el.parentElement.className : ''); out[k] = (out[k] || 0) + 1; }
           }
           return out;
         });

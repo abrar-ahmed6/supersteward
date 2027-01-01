@@ -27,6 +27,7 @@ Needs Python 3.9+, ffmpeg and ffprobe for media, and git for work. Nothing else.
 import argparse
 import bisect
 import datetime as dt
+import difflib
 from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP
 import errno
 import glob
@@ -70,6 +71,7 @@ WORK_PHASES = ('reading', 'planning', 'editing', 'building', 'checking', 'review
 NOW_STATUS = ('working', 'review')
 STEP_MAX, PROGRESS_OF_MAX = 200, 40   # characters in the step it is on, and in what its progress counts
 STEPS_MAX = 6                         # ended steps a piece keeps, the newest
+OUT_MAX, OUT_LINES = 800, 12          # characters and lines kept of what an ended step gave back
 WORK_MAX, ROUNDS_MAX = 60, 30     # what the live record holds at most (totals says how much there is)
 MONEY_NEAR = Decimal('0.8')       # Near budget from 80% of it, Over budget past it (as on the page)
 SOURCES = ('hand', 'notification', 'transcript', 'host')     # where a token figure was read
@@ -82,6 +84,7 @@ VERDICT_CHOICES = ({'id': 'approve', 'label': 'Approve'}, {'id': 'changes', 'lab
 KINDS = ('motion', 'look', 'text')
 REVERSIBLE = ('easy', 'hard')
 TEXT_MAX = 2000                    # characters in one text option: a wording to compare, not a document
+FILE_NAME_MAX = 120                # characters in the file a code option names
 ALT_MAX = 200                      # characters in what a picture or film shows, for someone who can't see it
 EVIDENCE_MAX = 80                  # characters in a card's evidence line, or in its "how"
 WHERE_MAX = 40                     # characters in its "where"
@@ -166,6 +169,8 @@ ICONS = {
     'wand': 'M248 152a8 8 0 0 1-8 8h-16v16a8 8 0 0 1-16 0v-16h-16a8 8 0 0 1 0-16h16v-16a8 8 0 0 1 16 0v16h16a8 8 0 0 1 8 8M56 72h16v16a8 8 0 0 0 16 0V72h16a8 8 0 0 0 0-16H88V40a8 8 0 0 0-16 0v16H56a8 8 0 0 0 0 16m128 120h-8v-8a8 8 0 0 0-16 0v8h-8a8 8 0 0 0 0 16h8v8a8 8 0 0 0 16 0v-8h8a8 8 0 0 0 0-16m35.31-112L80 219.31a16 16 0 0 1-22.62 0l-20.7-20.68a16 16 0 0 1 0-22.63L176 36.69a16 16 0 0 1 22.63 0l20.68 20.68a16 16 0 0 1 0 22.63M208 68.69L187.31 48l-32 32L176 100.69Z',
     'send': 'M208.49 120.49a12 12 0 0 1-17 0L140 69v147a12 12 0 0 1-24 0V69l-51.51 51.49a12 12 0 0 1-17-17l72-72a12 12 0 0 1 17 0l72 72a12 12 0 0 1 0 17',
     'out': 'M204 64v104a12 12 0 0 1-24 0V93L72.49 200.49a12 12 0 0 1-17-17L163 76H88a12 12 0 0 1 0-24h104a12 12 0 0 1 12 12',
+    'more-room': 'M220 48v48a12 12 0 0 1-24 0V77l-39.51 39.52a12 12 0 0 1-17-17L179 60h-19a12 12 0 0 1 0-24h48a12 12 0 0 1 12 12M99.51 139.51L60 179v-19a12 12 0 0 0-24 0v48a12 12 0 0 0 12 12h48a12 12 0 0 0 0-24H77l39.52-39.51a12 12 0 0 0-17-17Z',
+    'less-room': 'M216.49 56.48L177 96h19a12 12 0 0 1 0 24h-48a12 12 0 0 1-12-12V60a12 12 0 0 1 24 0v19l39.51-39.52a12 12 0 0 1 17 17ZM108 136H60a12 12 0 0 0 0 24h19l-39.49 39.51a12 12 0 0 0 17 17L96 177v19a12 12 0 0 0 24 0v-48a12 12 0 0 0-12-12',
     'chev': 'm184.49 136.49l-80 80a12 12 0 0 1-17-17L159 128L87.51 56.49a12 12 0 1 1 17-17l80 80a12 12 0 0 1-.02 17',
     'down': 'm216.49 104.49l-80 80a12 12 0 0 1-17 0l-80-80a12 12 0 0 1 17-17L128 159l71.51-71.52a12 12 0 0 1 17 17Z',
     'prev': 'M168.49 199.51a12 12 0 0 1-17 17l-80-80a12 12 0 0 1 0-17l80-80a12 12 0 0 1 17 17L97 128Z',
@@ -831,6 +836,47 @@ def means_of(o, where, p):
     return {'means': m.strip()}
 
 
+def code_of(o, where, p):
+    """How a text option that is code is drawn: the file it is from, the number of its first line and the lines that changed,
+    by those numbers; None where it is no code. Which changed is the card's to say; where it doesn't, mark_changes does."""
+    k = o.get('code')
+    if k is None:
+        return None
+    n = len(o['text'].strip('\n').split('\n'))
+    k = {} if k is True else k
+    whole = lambda v: isinstance(v, int) and not isinstance(v, bool)
+    name, start = (k.get('file'), k.get('from', 1)) if isinstance(k, dict) and set(k) <= {'file', 'from', 'changed'} else (None, None)
+    if not whole(start) or start < 1 or ('file' in k and not (isinstance(name, str) and name.strip() and '\n' not in name and len(name) <= FILE_NAME_MAX)):
+        p.error(f'{where}: option "{o["id"]}": "code" is true, or {{"file": "src/list.css", "from": 12, "changed": [14, 15]}}: the file '
+                f'(at most {FILE_NAME_MAX} characters), the number of its first line, and the lines that changed by those numbers; each can be left out')
+        return None
+    changed = k.get('changed')
+    if changed is not None and not (isinstance(changed, list) and all(whole(x) and start <= x < start + n for x in changed)):
+        p.error(f'{where}: option "{o["id"]}": "code" has "changed" as a list of its line numbers, here {start} to {start + n - 1}')
+        return None
+    return {**({'file': name.strip()} if name else {}), 'from': start, 'changed': None if changed is None else sorted(set(changed))}
+
+
+def mark_changes(opts):
+    """In each code option that doesn't say which lines changed, the lines that differ, as the page marks the words that
+    differ between wordings: each is compared with the first, and the first shows what no other has."""
+    codes = [o for o in opts if o.get('code')]
+    if not codes:
+        return
+    lines, alone = [o['text'].split('\n') for o in codes], None
+    for i, b in enumerate(lines[1:], 1):
+        gone, new = set(), set()
+        for tag, p, q, x, y in difflib.SequenceMatcher(None, lines[0], b, autojunk=False).get_opcodes():
+            if tag != 'equal':
+                gone |= set(range(p, q))
+                new |= set(range(x, y))
+        alone = gone if alone is None else alone & gone
+        if codes[i]['code']['changed'] is None:
+            codes[i]['code']['changed'] = [codes[i]['code']['from'] + n for n in sorted(new)]
+    if codes[0]['code']['changed'] is None:
+        codes[0]['code']['changed'] = [codes[0]['code']['from'] + n for n in sorted(alone or ())]
+
+
 def alt_of(o, where, p, key='alt', name=''):
     """What a picture or film shows, in one plain line, for someone who can't see it ({'alt': …}), or {} when it isn't said.
     It is heard with the picture's name and is no part of the card's signature: it describes what is asked, never changes it."""
@@ -868,7 +914,7 @@ def unsure_of(c, opts, where, p):
         no(f'is a list of 1 to {UNSURE_MOST} doubts, like [{{"words": "two more days", "why": "An estimate: nobody has tried it"}}]; leave it out when there is none')
         return []
     line = str(c.get('line') or '')
-    texts = [line] + [o['text'] for o in opts if o['type'] == 'text']
+    texts = [line] + [o['text'] for o in opts if o['type'] == 'text' and not o.get('code')]
     out, spans = [], []
     for u in given:
         words = u.get('words') if isinstance(u, dict) and set(u) <= {'words', 'why'} else None
@@ -969,7 +1015,12 @@ def load_round(d, cfg, p, check_media=True):
                 elif len(text) > TEXT_MAX:
                     p.error(f'{where}: option "{o["id"]}" has {len(text)} characters of text; keep a wording under {TEXT_MAX} (a passage, not a document)')
                 else:
-                    opts.append({'id': o['id'], 'label': str(o.get('label') or ''), 'type': 'text', 'text': text.strip('\n'), **means_of(o, where, p)})
+                    code = code_of(o, where, p)
+                    opts.append({'id': o['id'], 'label': str(o.get('label') or ''), 'type': 'text', 'text': text.strip('\n'), **means_of(o, where, p),
+                                 **({'code': code} if code else {})})
+                continue
+            if o.get('code') is not None:
+                p.error(f'{where}: option "{o["id"]}" has "code", which says how its "text" is drawn; code to compare goes on a card of kind "text"')
                 continue
             if o.get('text') is not None:
                 p.error(f'{where}: option "{o["id"]}" has "text"; words to compare go on a card of kind "text"')
@@ -978,6 +1029,7 @@ def load_round(d, cfg, p, check_media=True):
             if m:
                 opts.append({'id': o['id'], 'label': str(o.get('label') or ''), **m, **means_of(o, where, p),
                              **alt_of(o, where, p, name=f' of "{o["id"]}"')})
+        mark_changes(opts)
         if check_media:
             ask_alt(where, [f'"{o["id"]}"' for o in opts if o['type'] != 'text' and not o.get('alt')], p)
         sheet = os.path.join(d, 'out', 'sheets', cid + '.png')
@@ -1211,14 +1263,16 @@ def plain(t):
 def card_sig(c):
     """The decision a card asks, as a short fingerprint: the question (title and line, by their words), how many answers
     it takes, each option by id with its label, its kind and its content (a picture or film by its content's hash, so a
-    renamed file is the same and a new film under the old name is not; a wording by its words), each choice, Claude's
+    renamed file is the same and a new film under the old name is not; a wording by its words; code with every space and line
+    break, which can change what it does), each choice, Claude's
     pick, what the pick rests on, how easy it is to undo, what Claude does once it is answered, what each option leads to
     and the words Claude is unsure of (these three only when the card says: a card without them keeps the signature it had). Not the why, code links, the from line or the live line, and
     not the order of options: new words there are no new decision. An answer keeps the fingerprint it was given against,
     so the page can say when the card changed after it."""
     ev = c.get('evidence')
     body = [plain(c['title']), plain(c['line']), c['mode'],
-            sorted([o['id'], plain(o['label']), o['type'], o.get('hash') or (plain(o.get('text')) if o['type'] == 'text' else o.get('src') or '')]
+            sorted([o['id'], plain(o['label']), o['type'], o.get('hash') or (o.get('src') or '' if o['type'] != 'text' else
+                    ['code', unicodedata.normalize('NFC', o['text'])] if o.get('code') else plain(o.get('text')))]
                    for o in c['options']),
             sorted([x['id'], plain(x['label'])] for x in c['choices']), c['pick'],
             [ev['state'], plain(ev.get('how'))] if isinstance(ev, dict) else plain(ev), c.get('reversible') or '']
@@ -1243,7 +1297,8 @@ def snapshot_sig(shot):
 
 def card_snapshot(c):
     """A built card as the reviewer's page shows it (references/answers.md, the card snapshot): its signature, question,
-    mode, Claude's pick, the id of the piece of work it belongs to, each option (a wording with its full text, a picture
+    mode, Claude's pick, the id of the piece of work it belongs to, each option (a wording with its full text, and whether it
+    is code, a picture
     or film by its file and content hash) and each choice, with what it leads to when it says, what the pick rests on,
     how easy it is to undo, what Claude does once it is answered and the words it is unsure of (when it says). Every answer
     the page sends carries this copy, and
@@ -1253,7 +1308,7 @@ def card_snapshot(c):
 
     def opt(o):
         if o.get('type') == 'text':
-            return {'id': o['id'], 'label': o.get('label') or '', 'type': 'text', 'text': o.get('text') or '', **to(o)}
+            return {'id': o['id'], 'label': o.get('label') or '', 'type': 'text', 'text': o.get('text') or '', **({'code': True} if o.get('code') else {}), **to(o)}
         return {'id': o['id'], 'label': o.get('label') or '', 'type': o.get('type'), 'src': o.get('src') or '', 'hash': o.get('hash') or '', **to(o)}
     return {'sig': c['sig'], 'title': c['title'], 'line': c.get('line') or '', 'mode': c['mode'], 'pick': c.get('pick') or '',
             'work': c.get('work') or '',
@@ -1288,9 +1343,22 @@ def check_checks(ck, where, p):
         p.error(f'{where}: checks "url" is an https:// address')
 
 
+def how_it_ended(h):
+    """What an ended step says of its end, as the field that is wrong, or None when all is right: "ok" (true or false), and
+    with it "ran" (one plain line) and "out" (the lines that matter of what came back, plain text)."""
+    if 'ok' in h and not isinstance(h['ok'], bool) or 'ok' not in h and ('ran' in h or 'out' in h):
+        return 'ok'
+    ran, out, odd = h.get('ran', 'x'), h.get('out', 'x'), r'[\x00-\x08\x0b-\x1f\x7f]'
+    if not isinstance(ran, str) or not ran.strip() or '\n' in ran or len(ran) > STEP_MAX or re.search(odd, ran):
+        return 'ran'
+    if not isinstance(out, str) or not out.strip() or len(out) > OUT_MAX or len(out.split('\n')) > OUT_LINES or re.search(odd, out):
+        return 'out'
+    return None
+
+
 def past_step(h):
     """One ended step of a piece's history, held to the rules of the step under way."""
-    return (isinstance(h, dict) and h.get('phase') in WORK_PHASES and isinstance(h.get('step'), str) and bool(h['step'].strip())
+    return (isinstance(h, dict) and not how_it_ended(h) and h.get('phase') in WORK_PHASES and isinstance(h.get('step'), str) and bool(h['step'].strip())
             and '\n' not in h['step'] and len(h['step']) <= STEP_MAX and (h.get('at') is None or bool(parse_time(h['at'])))
             and (h.get('for') is None or figure(h['for']) is not None))
 
@@ -1326,7 +1394,8 @@ def check_now(x, where, p):
     hist = x.get('steps')
     if hist is not None and not (isinstance(hist, list) and len(hist) <= STEPS_MAX and all(past_step(h) for h in hist)):
         p.error(f'{where}: "steps" is at most {STEPS_MAX} ended steps, each {{"phase": "editing", "step": "..."}} with "at" '
-                '(an ISO time) and "for" (minutes) when known')
+                '(an ISO time) and "for" (minutes) when known, and "ok" (true or false) when it is known how it ended, with "ran" '
+                f'(one plain line) and "out" (at most {OUT_LINES} lines and {OUT_MAX} characters)')
     pr = x.get('progress')
     if pr is None:
         return
@@ -2229,6 +2298,30 @@ def shown_there(d, work):
     return shows, waiting
 
 
+def agent_marks(work):
+    """The number each agent has, by its name (the main session by its kind): the one it was given when it was first logged
+    (work.json's "marks"), else the next one free, in the order the pieces name them. The page draws it as the agent's mark,
+    so it never changes, whoever comes or goes."""
+    kept = work.get('marks') if isinstance(work.get('marks'), dict) else {}
+    marks = {k: n for k, n in kept.items() if isinstance(n, int) and not isinstance(n, bool) and n >= 0}
+    for x in work.get('items') or []:
+        k = agent_key(x.get('who')) if isinstance(x, dict) else ''
+        if k and k not in marks:
+            marks[k] = max(marks.values(), default=-1) + 1
+    return marks
+
+
+def agent_key(who):
+    """Which agent a piece of work names: the same one wherever the name is; '' where it names none."""
+    who = who if isinstance(who, dict) else {}
+    return 'main' if who.get('kind') == 'main' else who['name'].strip() if isinstance(who.get('name'), str) else ''
+
+
+def save_work(d, work):
+    marks = agent_marks(work)
+    write_json(os.path.join(d, 'work.json'), {**work, **({'marks': marks} if marks else {})})
+
+
 def keep_work(items):
     """The pieces the live record holds, in their order: every unfinished one first, then the finished ones that finished
     last (`ended`, or `updated` where a record has none). One not started yet is not among them (up_next)."""
@@ -2274,7 +2367,7 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
     saved = dict(archived_rounds(d, costs))
     held = {rid: asked_of(data.get('cards')) for rid, data in saved.items()}
     held[rnd['id']] = asked_of(rnd.get('cards'))
-    every = [x for x in work.get('items') or [] if isinstance(x, dict) and x.get('id')]
+    every, marks = [x for x in work.get('items') or [] if isinstance(x, dict) and x.get('id')], agent_marks(work)
     # Work not started goes beside the rest, under a key of its own: a round, its cost and every count leave it out, and
     # a page one version older draws the record as it did.
     logged, queued = [x for x in every if x.get('status') != 'queued'], up_next(every)
@@ -2300,6 +2393,7 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
                 heard[key] = t
     # A figure that can't be true goes as none (load_work and load_costs say which).
     items = [{**{k: v for k, v in work_links(x, root, repo, cache, waits, at, heard.get(x['id'])).items() if k not in WORK_FIGURES or WORK_FIGURES[k](v) is not None},
+              **({'who': {**x['who'], 'mark': marks[agent_key(x['who'])]}} if agent_key(x.get('who')) else {}),
               **({'show': shows[x['id']]} if x['id'] in shows else {})} for x in keep_work(logged)]
     weekly = costs.get('weekly') if isinstance(costs.get('weekly'), dict) else None
     weekly = {**weekly, 'percent': share(weekly.get('percent'))} if weekly else None
@@ -3105,7 +3199,7 @@ V3_FIELDS = {'send': {'kind', 'v', 'round', 'id', 'to', 'n', 'by', 'at', 'total'
              'entry': {'kind', 'rev', 'hash', 'sig', 'supersedes', 'resolves', 'state', 'card', 'markup', 'was'},
              'state': {'picks', 'verdict', 'note', 'notes', 'useNote', 'kept', 'versions'},
              'card': {'sig', 'title', 'line', 'mode', 'pick', 'work', 'options', 'choices', 'evidence', 'reversible', 'action', 'unsure'},
-             'option': {'id', 'label', 'type', 'text', 'src', 'hash', 'means'},
+             'option': {'id', 'label', 'type', 'text', 'code', 'src', 'hash', 'means'},
              'choice': {'id', 'label', 'means'},
              'was': {'sub', 'kind', 'state', 'card'}}
 V2_STATUS = ('pending', 'posted', 'dropped')          # send records of an earlier 0.6 build (v2): still read
@@ -3306,7 +3400,7 @@ def read_card(x, sig=None):
                 return None
             y = {'id': o['id'], 'label': txt(o.get('label'))}
             if options and o.get('type') == 'text':
-                y.update(type='text', text=txt(o.get('text')))
+                y.update(type='text', text=txt(o.get('text')), **({'code': True} if o.get('code') is True else {}))
             elif options and o.get('type') in ('image', 'video'):
                 y.update(type=o['type'], src=txt(o.get('src')), hash=txt(o.get('hash')))
             if txt(o.get('means')):
@@ -6616,7 +6710,7 @@ def cmd_work(a):
                 done += 1
         if a.id and not done:
             die(f'no work called {a.id} with a branch or folder to read')
-        write_json(os.path.join(d, 'work.json'), data)
+        save_work(d, data)
         print(f'Read the git state of {done} piece{"s" if done != 1 else ""} of work.')
         return
     if not a.id:
@@ -6631,7 +6725,7 @@ def cmd_work(a):
             if i.get('parent') == a.id:
                 del i['parent']
         went = stop_waiting(items, a.id)
-        write_json(os.path.join(d, 'work.json'), data)
+        save_work(d, data)
         print(f'Removed {a.id}.' + (f' Its helpers stand on their own now: {", ".join(freed)}.' if freed else '') + went)
         return
     if a.action == 'add':
@@ -6860,6 +6954,24 @@ def cmd_work(a):
         if kinds:
             die(f'--step holds {" and ".join(kinds)}, and whoever the page is shared with could read it: write it without (a path: '
                 'from the repository\'s folder, or in config.json "allowPaths" if it is fine to show). Nothing was changed.')
+    # How the step that ends with this command went. Checked before anything changes, and refused below when no step ends.
+    went = {}
+    if a.ended_ran is not None or a.ended_out is not None:
+        if not a.ended:
+            die('--ended-ran and --ended-out say what a step that ended ran and gave back: give them with --ended ok or failed. Nothing was changed.')
+        went = {k: v for k, v in (('ran', a.ended_ran), ('out', a.ended_out)) if v is not None}
+        went = {k: v.replace('\r\n', '\n').strip('\n').rstrip() if k == 'out' else v.strip() for k, v in went.items()}
+    if a.ended:
+        went = {'ok': a.ended == 'ok', **went}
+        wrong = how_it_ended(went)
+        if wrong:
+            die((f'--ended-ran is one plain line of at most {STEP_MAX} characters, without colour codes' if wrong == 'ran' else
+                 f'--ended-out is the lines that matter, as plain text without colour codes: at most {OUT_LINES} lines and {OUT_MAX} characters')
+                + '. Nothing was changed.')
+        kinds = sorted({kind for k in ('ran', 'out') if k in went for kind, _ in leaks_in(went[k], allowed_paths(d))})
+        if kinds:
+            die(f'--ended-ran or --ended-out holds {" and ".join(kinds)}, and whoever the page is shared with could read it: write it '
+                'without. Nothing was changed.')
     on_now = (x.get('phase'), x.get('step'))        # the step under way before this change
     if a.phase is not None and a.phase != x.get('phase'):
         for k in ('phase', 'step', 'since'):
@@ -6889,10 +7001,14 @@ def cmd_work(a):
         if on_now[0] in WORK_PHASES and on_now[1] and not leaks_in(str(on_now[1]), allowed_paths(d)):
             if not isinstance(x.get('steps', []), list):
                 die(f'"steps" of {a.id} in work.json isn’t a list; put it right first. Nothing was changed.')
-            x['steps'] = (x.get('steps', []) + [ended_step(*on_now, x.get('stepAt'))])[-STEPS_MAX:]
+            x['steps'] = (x.get('steps', []) + [{**ended_step(*on_now, x.get('stepAt')), **went}])[-STEPS_MAX:]
+            went = {}
         x.pop('stepAt', None)
         if x.get('step'):
             x['stepAt'] = step_clock()
+    if went or (a.ended and (a.clear_steps or status in OVER)):
+        die('--ended says how the step under way ended, and no step that is kept ends with this command: give it with the next --step '
+            'or --phase, or with --status waiting or stuck. Nothing was changed.')
     if a.clear_steps:
         x.pop('steps', None)
     if status in ('done', 'dropped'):
@@ -6975,7 +7091,7 @@ def cmd_work(a):
         x['checks'] = ck
     x['updated'] = now_iso()
     went = stop_waiting(items, a.id) if status in OVER else ''
-    write_json(os.path.join(d, 'work.json'), data)
+    save_work(d, data)
     gg = x.get('git') or {}
     print(f'{x["id"]}: {x["status"]}' + (f', {x["who"].get("kind")} {x["who"].get("name", "")}' if x.get('who') else '')
           + (f', branch {gg["branch"]}' if gg.get('branch') else '') + (', merged' if gg.get('merged') else '')
@@ -7675,6 +7791,9 @@ def main(argv=None):
                    'reading, planning, editing, building, checking (Running checks) or reviewing; an empty value takes it off')
     s.add_argument('--step', help='the step it is on now: a file, a command (in `backticks`) or a few words; empty takes it off. '
                    f'A step that ends is kept in its history, the last {STEPS_MAX}')
+    s.add_argument('--ended', choices=('ok', 'failed'), help='how the step that ends with this command went (with the next --step or --phase, or --status waiting or stuck)')
+    s.add_argument('--ended-ran', help='with --ended: what that step ran, e.g. "npm test", on one line')
+    s.add_argument('--ended-out', help=f'with --ended: the lines that matter of what came back (why it failed), at most {OUT_LINES} lines and {OUT_MAX} characters')
     s.add_argument('--clear-steps', action='store_true', help='take the history of ended steps off')
     s.add_argument('--progress-done', type=int, help='how many are done, from a real count (with --progress-total and --progress-of)')
     s.add_argument('--progress-total', type=int, help='how many there are in all')
