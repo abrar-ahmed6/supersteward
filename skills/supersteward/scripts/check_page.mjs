@@ -4078,6 +4078,7 @@ async function check() {
     await p.screenshot({ path: join(out, 'z-ran.png'), fullPage: true });
     await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'z-ran-dark.png'), fullPage: true }); await p.emulateMedia({ colorScheme: 'light' });
     // What the reviewer opened or closed stays so when a newer record draws Work again, and the tick stays on its own button.
+    await p.waitForFunction(() => !document.querySelector('[data-copied]'), null, { timeout: 8000 });      // the tick of the Copy above has gone
     await p.tap(R + ' > ol > li:nth-child(2) > details > summary'); await p.tap(R + ' > ol > li:nth-child(3) > details > summary'); await p.waitForTimeout(200);
     await p.click(R + ' > ol > li:nth-child(3) [data-act="copy-step"]'); await p.waitForTimeout(100);
     await p.evaluate(r => window.__write('progress', 'now', r), workRec([{ ...work[0], note: 'Looking into it.' }, work[1]], 1000)); await p.waitForTimeout(600);
