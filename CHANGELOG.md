@@ -3,9 +3,9 @@
 ## 0.18.0 (1 Jan 2027)
 
 - **Open a step.** A task's last steps say how each ended: a tick, or *Failed* in red, counted on the closed line too. One that kept what it ran opens to it and to what came back, with **Copy**, and the newest failure stands open. Claude records it with `work update … --ended ok|failed --ended-ran … --ended-out …`; nothing is guessed for a step that doesn't say.
-- **A mark for each agent.** Where a list has two agents or more, each has its own small pattern of squares before the date, no two alike, the same on every task of theirs and beside its name in Details.
-- **More room for a note.** A button in the note box makes it half as tall as the window and says how long the note is; the same button puts it back.
-- **Code as an option.** A wording can be code (`"code"` on a `text` option): numbered lines in code type with the file's name and **Copy**, the lines that changed tinted. Claude can name them, or the build marks what differs from the first option.
+- **A mark for each agent.** Where a list has two agents or more, each has its own small pattern of squares before the date, the same on every task of theirs and beside its name in Details. An agent keeps its mark when others join.
+- **More room for a note.** A button in the note box makes it much taller and says how long the note is; the same button puts it back.
+- **Code as an option.** A wording can be code (`"code"` on a `text` option): numbered lines in code type with the file's name and **Copy**, the lines that changed tinted. Claude can name them, or the build marks what differs between the options. Every space counts: code that changes after an answer opens the card again.
 
 ## 0.17.1 (25 Dec 2026)
 

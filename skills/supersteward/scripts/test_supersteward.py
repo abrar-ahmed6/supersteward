@@ -115,7 +115,7 @@ VECTORS = [
 def ref_snapshot(c):
     """A built card as the reviewer's page shows it (contract §2): what every send entry keeps as its card."""
     to = lambda o: {'means': o['means']} if o.get('means') else {}
-    opt = lambda o: ({'id': o['id'], 'label': o.get('label') or '', 'type': 'text', 'text': o['text'], **to(o)} if o['type'] == 'text'
+    opt = lambda o: ({'id': o['id'], 'label': o.get('label') or '', 'type': 'text', 'text': o['text'], **({'code': True} if o.get('code') else {}), **to(o)} if o['type'] == 'text'
                      else {'id': o['id'], 'label': o.get('label') or '', 'type': o['type'], 'src': o['src'], 'hash': o.get('hash') or '', **to(o)})
     return {'sig': c['sig'], 'title': c['title'], 'line': c.get('line') or '', 'mode': c['mode'], 'pick': c.get('pick') or '',
             'work': c.get('work') or '', 'options': [opt(o) for o in c['options']],
@@ -2809,8 +2809,8 @@ class Cards(Folder):
 
 
 class CodeOptions(Folder):
-    """An option that is code: its text, drawn with line numbers and the lines that changed marked. How it is drawn is no part
-    of the decision: the card's signature and the copy an answer keeps are those of the same words."""
+    """An option that is code: its text, drawn with line numbers and the lines that differ marked. Every space of it counts in
+    the card's signature; its file, its numbers and its marks don't."""
     build_round = Cards.build_round
     A, B = 'a {\n  top: 1px;\n}', 'a {\n  top: 2px;\n  left: 0;\n}'
 
@@ -2823,23 +2823,37 @@ class CodeOptions(Folder):
         r, p = self.build_round([self.card(True, {'file': 'list.css', 'from': 12})])
         self.assertFalse(p.errors, p.errors)
         a, b = r['cards'][0]['options']
-        self.assertEqual(a['code'], {'from': 1, 'changed': []})
+        self.assertEqual(a['code'], {'from': 1, 'changed': [2]}, 'each shows what the other lacks')
         self.assertEqual(b['code'], {'file': 'list.css', 'from': 12, 'changed': [13, 14]}, 'by the numbers the page shows')
         said = self.build_round([self.card(True, {'from': 12, 'changed': [14, 12, 14]})])[0]['cards'][0]['options'][1]
         self.assertEqual(said['code']['changed'], [12, 14], 'the lines the card names win')
         none = self.build_round([self.card(True, {'changed': []})])[0]['cards'][0]['options'][1]
         self.assertEqual(none['code']['changed'], [])
-        other = self.card(True, True); other['options'][1]['text'] = 'b()\nc()'
-        self.assertEqual(self.build_round([other])[0]['cards'][0]['options'][1]['code']['changed'], [], 'nothing in common: marking every line says nothing')
+        marked = lambda *texts: [o['code']['changed'] for o in self.build_round([dict(self.card(), options=[
+            {'id': 'o' + str(i), 'label': 'O', 'text': t, 'code': True} for i, t in enumerate(texts)])])[0]['cards'][0]['options']]
+        self.assertEqual(marked('a\nb\nc', 'a\nc'), [[2], []], 'a line the other drops is marked where it still stands')
+        self.assertEqual(marked('x = 1', 'x = 2'), [[1], [1]])
+        self.assertEqual(marked('a\nb\nc', 'a\nB\nc', 'a\nb'), [[], [2], []], 'of three, the first shows only what no other has')
 
-    def test_c2_it_is_no_part_of_the_decision(self):
-        c = self.build_round([self.card(True, {'file': 'list.css'})])[0]['cards'][0]
-        bare = self.build_round([self.card(None, None)])[0]['cards'][0]
+    def test_c2_every_space_counts_and_how_it_is_drawn_does_not(self):
+        build = lambda card: self.build_round([card])[0]['cards'][0]
+        c, bare = build(self.card(True, {'file': 'list.css'})), build(self.card(None, None))
         self.assertNotIn('code', bare['options'][0])
-        self.assertEqual(c['sig'], bare['sig'])
-        self.assertEqual(H.card_snapshot(c), H.card_snapshot(bare))
+        self.assertEqual(build(self.card(True, {'from': 12, 'changed': [13]}))['sig'], c['sig'], 'its file, numbers and marks are only how it looks')
+        loop = lambda text, **k: build(dict(self.card(), options=[{'id': 'a', 'label': 'A', 'text': text, **k}, {'id': 'b', 'label': 'B', 'text': 'pass', **k}]))['sig']
+        inside, after = 'for x in xs:\n    save(x)\n    delete(x)', 'for x in xs:\n    save(x)\ndelete(x)'
+        self.assertNotEqual(loop(inside, code=True), loop(after, code=True), 'a line moved out of a loop is another program')
+        self.assertEqual(loop(inside), loop(after), 'words keep their rule: spacing is no new decision')
         self.assertEqual(H.card_snapshot(c), ref_snapshot(c))
-        self.assertEqual(H.snapshot_sig(H.read_card(H.card_snapshot(c))), c['sig'])
+        self.assertEqual(H.snapshot_sig(H.read_card(H.card_snapshot(c))), c['sig'], 'the copy a send keeps gives its signature back')
+        self.assertEqual(H.snapshot_sig(H.read_card(H.card_snapshot(bare))), bare['sig'])
+
+    def test_c5_a_send_that_holds_code_is_read_back(self):
+        self.write_round([self.card(True, True), *ROUND['cards'][1:]])
+        code, out = self.answered(posted3('s1', {'w': self.e3('w', 'answer', ['o1'])}))
+        self.assertEqual(code, 0, out)
+        self.assertIn('Picked: “O1”', out)
+        self.assertNotIn('not what a page writes', out)
 
     def test_c3_what_it_takes(self):
         for bad in (False, 'css', [], {'lang': 'css'}, {'file': ''}, {'file': 'a\nb'}, {'file': 'x' * 121}, {'from': 0}, {'from': '3'}, {'from': True},
@@ -3739,6 +3753,38 @@ class Work(Folder):
         self.assertEqual(self.work('update', '--id', 'w1', '--step', 'next', '--clear-steps')[0], 0)
         self.assertNotIn('steps', self.item())
 
+    def test_each_agent_keeps_the_mark_it_was_given(self):
+        # A number for each agent, given when it is first logged and never changed: the page draws it as the agent's mark.
+        def marks():
+            return {(x['who'] or {}).get('name'): x['who'].get('mark') for x in self.progress()['work'] if x.get('who')}
+        add = lambda i, name, *more: self.assertEqual(self.work('add', '--id', i, '--title', i, '--kind', 'subagent', '--name', name, *more)[0], 0)
+        add('a', 'search'); first = marks()
+        self.assertEqual(first, {'search': 0})
+        add('b', 'alpha'); add('c', 'zeta')        # in the same minute, and before it by name
+        self.assertEqual(marks(), {'search': 0, 'alpha': 1, 'zeta': 2})
+        self.assertEqual(self.work('update', '--id', 'a', '--name', 'zeta')[0], 0)
+        self.assertEqual(marks(), {'zeta': 2, 'alpha': 1}, 'work handed over moves no one’s mark')
+        self.assertEqual(self.work('add', '--id', 'd', '--title', 'd', '--kind', 'main', '--name', 'Main session')[0], 0)
+        add('e', 'search')
+        self.assertEqual(marks()['search'], 0, 'one that comes back has the mark it had')
+        self.assertEqual(self.item()['who'], {'kind': 'subagent', 'name': 'zeta'}, 'the piece itself holds no mark')
+        # More pieces than the live record holds: the ones that stay keep theirs.
+        path = os.path.join(self.dir, 'work.json')
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+        old = [{'id': f'p{i}', 'title': 'P', 'status': 'done', 'ended': f'2026-11-01T10:{i % 60:02d}+00:00', 'who': {'kind': 'subagent', 'name': f'n{i}'}} for i in range(H.WORK_MAX + 5)]
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({**data, 'items': old + data['items']}, f)
+        self.assertEqual(self.work('update', '--id', 'b', '--note', 'On it')[0], 0)
+        now = marks()
+        self.assertEqual((now['alpha'], now['zeta'], now['search'], len(now)), (1, 2, 0, len(set(now.values()))))
+        add('f', 'late')
+        self.assertEqual({k: v for k, v in marks().items() if k in now and k != 'late'}, {k: v for k, v in now.items() if k in marks()})
+        # A record written by hand, or by an older version: each gets one as it first stands there.
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({'items': data['items'], 'marks': ['odd']}, f)
+        self.assertEqual(marks()['zeta'], 0)
+
     def test_steps_say_what_they_ran_and_how_they_ended(self):
         # The step that ends with a command can keep how it went, what it ran and the lines that matter of what came back.
         go = lambda *a: self.work('update', '--id', 'w1', *a)
@@ -3765,6 +3811,7 @@ class Work(Folder):
                          (('--step', 'b', '--ended-ran', 'npm test'), '--ended'), (('--step', 'b', '--ended-out', 'x'), '--ended'),
                          (('--step', 'b', '--ended', 'ok', '--ended-ran', 'a\nb'), 'one plain line'),
                          (('--step', 'b', '--ended', 'ok', '--ended-ran', 'x' * (H.STEP_MAX + 1)), 'one plain line'),
+                         (('--step', 'b', '--ended', 'ok', '--ended-ran', 'npm \x1b[31mtest\rx'), 'one plain line'),
                          (('--step', 'b', '--ended', 'ok', '--ended-out', ' '), 'lines that matter'),
                          (('--step', 'b', '--ended', 'ok', '--ended-out', 'x' * (H.OUT_MAX + 1)), 'lines that matter'),
                          (('--step', 'b', '--ended', 'ok', '--ended-out', '\n'.join('x' * (H.OUT_LINES + 1))), 'lines that matter'),

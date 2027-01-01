@@ -1205,7 +1205,7 @@
       // in Claude's box above the options).
       // Always there, so the tiles of a row keep their rows: picture, caption, actions.
       + '<figcaption class="cap">' + (picksOnTiles(c) ? kbd(c.options.indexOf(o)) : '') + (o.label || o.means ? '<span class="label">' + esc(o.label) + toHtml(c, o) + '</span>' : '') + (editable(c, o) ? '<span class="yours" id="' + yoursId(c, o) + '"' + (versionOn(c, s, o) ? '' : ' hidden') + '></span>' : '') + '</figcaption>'
-      + '<div class="tile-foot"><div class="row">' + (picksOnTiles(c) ? pickBtn(c, o, on) : '') + noteBtn(c, o, !!note) + (editable(c, o) ? editBtn(c, o) : '') + '</div>' + (editable(c, o) ? editFoot(c, s, o) : '')
+      + '<div class="tile-foot"><div class="row">' + (picksOnTiles(c) ? pickBtn(c, o, on) : '') + noteBtn(c, o, !!note) + (editable(c, o) && !o.code ? editBtn(c, o) : '') + '</div>' + (editable(c, o) ? editFoot(c, s, o) : '')
       + '<div class="tile-note" id="' + esc(noteId(c, o)) + '"' + (note ? '' : ' hidden') + '>' + noteBlock(c, o, note) + '</div></div>'
       + '</figure>';
   };
@@ -1397,15 +1397,15 @@
     return h + (open ? '</span>' : '') + esc(text.slice(end));
   };
   // A wording that is code: its file with Copy, then its lines by their numbers in it, those that changed tinted as
-  // changed words are, with an edge beside them, and said to have changed. Never for editing in place.
+  // changed words are, with an edge beside them, and said to have changed. Not for editing in place; words of theirs for it
+  // from before it was code still stand, with the way back.
   const codeHead = (c, o) => '<div class="cd-h"><span class="cd-f">' + esc(o.code.file || 'Code') + '</span><button type="button" class="btn ghost small" data-act="copy-code" aria-label="' + esc('Copy the code of ' + optName(c, o)) + '">' + copyFace('Copy') + '</button></div>';
   const codeHtml = o => {
     const lines = o.text.split('\n'), from = o.code.from, changed = new Set(o.code.changed);
     return '<span class="cd" style="--n:' + String(from + lines.length - 1).length + 'ch">' + lines.map((t, i) => '<span class="cl"' + (changed.has(from + i) ? ' data-ch' : '') + '><span class="cn" aria-hidden="true">' + (from + i) + '</span><span class="ct">' + (changed.has(from + i) ? '<span class="vh">Changed: </span>' : '') + esc(t) + '</span></span>').join('') + '</span>';
   };
   const wordsHtml = (c, s, o) => {
-    if (o.code) return codeHtml(o);
-    const mine = versionOn(c, s, o); if (!mine) return markUnsure(c, o.text, markWords(o.text, cardMarks(c).get(o.id)));
+    const mine = versionOn(c, s, o); if (!mine && o.code) return codeHtml(o); if (!mine) return markUnsure(c, o.text, markWords(o.text, cardMarks(c).get(o.id)));
     const d = changedWords(o.text, mine); return markUnsure(c, mine, markWords(mine, d && d[1]), o.text);
   };
   // After the options: None of these and Decide later, two more rows of the same kind, each glyph in a key tile where a
@@ -1438,7 +1438,7 @@
   // Their words are kept as the page and supersteward.py both hold them: no space around them, no control characters.
   const WORDS_MAX = 2000;
   const wording = t => String(t || '').replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, ' ').trim();
-  const editable = (c, o) => o.type === 'text' && !o.code && picksOnTiles(c);
+  const editable = (c, o) => o.type === 'text' && picksOnTiles(c);
   const versionOn = (c, s, o) => { const t = editable(c, o) ? own(s.versions || {}, o.id) || '' : ''; return t && t !== wording(o.text) ? t : ''; };
   const liveVersions = (c, s) => toDict(Object.fromEntries(c.options.map(o => [o.id, versionOn(c, s, o)]).filter(([, t]) => t)));
   const anyNote = (c, s) => !!noteText(s.note) || Object.keys(liveNotes(c, s)).length > 0;
@@ -2525,7 +2525,7 @@
     if (act === 'copy-handoff') return copyHandoff(b);
     if (act === 'copy-commit') return copyCommit(b);
     if (act === 'copy-raw' || act === 'copy-step') return copyRaw(b);
-    if (act === 'copy-code') return copyRaw(b, $('.wd', tileEl), itemsById.get(key).options.find(o => o.id === tileEl.dataset.opt).text);
+    if (act === 'copy-code') { const c = itemsById.get(key), o = c.options.find(x => x.id === tileEl.dataset.opt); return copyRaw(b, $('.wd', tileEl), versionOn(c, get(key), o) || o.text); }
     if (act === 'relive') return liveAsked ? undefined : startProgressLive(true);
     if (act === 'exact') return toggleExact(b);
     if (act === 'goto') { ev.preventDefault(); return goTo(b.dataset.key); }
@@ -2906,7 +2906,7 @@
   const syncWords = (t, c, s, o) => {
     const mine = versionOn(c, s, o), ed = editors.get(t), can = canEdit(c.key), pb = $('[data-act="pick"]', t), back = $('[data-act="edit-back"]', t), ta = $('.txt textarea', t);
     const tag = $('.yours', t), on = s.picks.includes(o.id); tag.hidden = !mine; tag.toggleAttribute('data-on', on); { const w = on ? 'Your version' : 'Your version, not picked'; if (tag.textContent !== w) tag.textContent = w; }
-    $('[data-act="edit"]', t).disabled = !can;
+    const eb = $('[data-act="edit"]', t); if (eb) eb.disabled = !can;
     if (ed) {
       const want = mine || wording(o.text);
       if (want !== ed.want) {
@@ -2921,7 +2921,7 @@
     if (by) pb.setAttribute('aria-describedby', by); else pb.removeAttribute('aria-describedby');
   };
   const startEdit = t => {
-    const { key, c, s, o } = wordsOn(t); if (editors.has(t) || !canEdit(key) || !editable(c, o)) return;
+    const { key, c, s, o } = wordsOn(t); if (editors.has(t) || !canEdit(key) || !editable(c, o) || o.code) return;
     const v = versionOn(c, s, o) || wording(o.text), ta = document.createElement('textarea');
     ta.value = v; ta.setAttribute('aria-label', 'Your version of ' + optName(c, o) + ', in “' + c.title + '”'); ta.setAttribute('aria-describedby', 'em-' + key + '.' + o.id);
     editors.set(t, { want: v, from: versionOn(c, s, o), had: null, made: '', whole: answerNow(s, o.id), stood: answerSig(s, o.id) });
@@ -2991,7 +2991,7 @@
     const left = standing(s, o.id);
     if (ed) { ed.want = wording(o.text); ed.had = null; ta.value = ed.want; mirror(t, ed.want); showRefusal(t, ''); }
     showAnswer(key); save(key);
-    if (ed) ta.focus({ preventScroll: true }); else $('[data-act="edit"]', t).focus({ preventScroll: true });
+    if (ed) ta.focus({ preventScroll: true }); else ($('[data-act="edit"]', t) || $('[data-act="pick"]', t)).focus({ preventScroll: true });      // code has no Edit
     toast('Back to the original of “' + optName(c, o) + '”.', () => {
       // Answered since: only the words come back, and only where none were written over them.
       const same = standing(get(key), o.id) === left; if (!canEdit(key) || (!same && own(get(key).versions, o.id))) return toast(NOT_BACK);
@@ -3535,7 +3535,7 @@
   // card (B4, C10). An option's label for messages: its label, else a wording's first line, else its id.
   const leads = x => (x.means ? { means: x.means } : {});
   const snapshot = c => ({ sig: c.sig || '', title: c.title, line: c.line || '', mode: c.mode, pick: c.pick || '', work: c.work || '',
-    options: c.options.map(o => (o.type === 'text' ? { id: o.id, label: o.label || '', type: 'text', text: o.text, ...leads(o) } : { id: o.id, label: o.label || '', type: o.type, src: o.src, hash: o.hash || '', ...leads(o) })),
+    options: c.options.map(o => (o.type === 'text' ? { id: o.id, label: o.label || '', type: 'text', text: o.text, ...(o.code ? { code: true } : {}), ...leads(o) } : { id: o.id, label: o.label || '', type: o.type, src: o.src, hash: o.hash || '', ...leads(o) })),
     choices: c.choices.map(x => ({ id: x.id, label: x.label || '', ...leads(x) })), evidence: c.evidence ?? null, reversible: c.reversible || '', ...(c.action ? { action: c.action } : {}), ...(c.unsure ? { unsure: c.unsure.map(u => ({ words: u.words, why: u.why })) } : {}) });
   const optLabel = x => (x.label || (x.type === 'text' && typeof x.text === 'string' && x.text.trim() ? x.text.trim().split('\n')[0].trim() : '') || x.id);
   // A card in the words an answer was given for (its `seen`), where they differ from today's: for showing that answer.
@@ -3575,11 +3575,11 @@
     if (kind === 'note') return pickableCard(k) && !st.picks.length && !st.verdict && (note || notes);
     return false;
   };
-  // What a card's signature is made of, as supersteward.py's card_sig takes it (plain: its words, spacing aside).
+  // What a card's signature is made of, as supersteward.py's card_sig takes it (plain: its words, spacing aside; code, every space of it).
   const plain = t => String(t ?? '').normalize('NFC').split(/[\t-\r\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/).filter(Boolean).join(' ');
   const asked = k => {
     const byName = xs => xs.map(x => JSON.stringify(x)).sort(), ev = k.evidence;
-    return JSON.stringify([plain(k.title), plain(k.line), k.mode, byName(k.options.map(o => [o.id, plain(o.label), o.type || '', o.hash || (o.type === 'text' ? plain(o.text) : o.src || '')])),
+    return JSON.stringify([plain(k.title), plain(k.line), k.mode, byName(k.options.map(o => [o.id, plain(o.label), o.type || '', o.hash || (o.type !== 'text' ? o.src || '' : o.code ? ['code', String(o.text).normalize('NFC')] : plain(o.text))])),
       byName(k.choices.map(x => [x.id, plain(x.label)])), k.pick || '', isObj(ev) ? [ev.state, plain(ev.how)] : plain(ev), k.reversible || '', ...(k.action ? [plain(k.action)] : []),
       ...[byName([...k.options, ...k.choices].filter(x => x.means).map(x => [x.id, plain(x.means)]))].filter(m => m.length).map(m => ({ means: m })),
       ...(Array.isArray(k.unsure) && k.unsure.length ? [{ unsure: byName(k.unsure.map(u => [plain(u && u.words), plain(u && u.why)])) }] : [])]);
@@ -5137,29 +5137,16 @@
   const GROUP_TONE = { waiting: 'warn', stuck: 'bad', given: 'neutral', working: 'neutral', review: 'neutral', done: 'good', dropped: 'neutral', queued: 'neutral' };
   const KIND = { main: 'Main session', session: 'Separate session', subagent: 'Helper agent', person: 'Person' };
   // A mark for each agent, so two can be told apart at a glance without words on the row: a 3 by 3 pattern, mirrored left to
-  // right, never fewer than five squares, from the agent's name (ported from Affect UI's agent avatar, MIT, its notice in the
-  // README). No two agents of one record share a pattern while there are any left, and they take the three colours in turn,
-  // by who started first, so a new agent changes no one's. None where there is only one agent, or none is named.
-  const agentOf = w => (!w || typeof w !== 'object' ? '' : w.kind === 'main' ? 'main' : typeof w.name === 'string' ? w.name.trim() : '');
-  const agentMarks = items => {
-    const since = new Map(), used = new Set(), out = new Map();
-    for (const x of items) { const a = agentOf(x.who), t = when(x.started) ?? Infinity; if (a) since.set(a, Math.min(since.get(a) ?? Infinity, t)); }
-    if (since.size < 2) return out;
-    for (const [a] of [...since].sort(([a, s], [b, t]) => (s === t ? (a < b ? -1 : 1) : s - t))) {
-      let h = 0, d = ''; for (const ch of a) h = (h * 31 + ch.codePointAt(0)) >>> 0;
-      for (let k = 0; k < 400; k++) {
-        const bits = (h >> (k % 26)) & 63, cells = [0, 1, 2].flatMap(r => { const e = (bits >> (r * 2)) & 1; return [e, (bits >> (r * 2 + 1)) & 1, e]; });
-        if (cells.filter(Boolean).length >= 5) { d = cells.map((on, i) => (on ? 'M' + (i % 3 * 5 + .5) + ' ' + (Math.floor(i / 3) * 5 + .5) + 'h3v3h-3z' : '')).join(''); if (!used.has(d)) break; }
-        h = (Math.imul(h, 1103515245) + 12345) >>> 0;
-      }
-      used.add(d); out.set(a, { d, c: out.size % 3 });
-    }
-    return out;
-  };
+  // right, never fewer than five squares (ported from Affect UI's agent avatar, MIT, its notice in the README), in one of
+  // three colours. Which one is the number the record gives the agent (supersteward.py: agent_marks), so it never changes;
+  // no two of the first 96 are alike. None where the list has only one agent, or a task names none.
+  const PATTERNS = Array.from({ length: 64 }, (_, b) => [0, 1, 2].flatMap(r => { const e = (b >> (r * 2)) & 1; return [e, (b >> (r * 2 + 1)) & 1, e]; })).filter(c => c.filter(Boolean).length >= 5)
+    .map(c => c.map((on, i) => (on ? 'M' + (i % 3 * 5 + .5) + ' ' + (Math.floor(i / 3) * 5 + .5) + 'h3v3h-3z' : '')).join(''));
+  const markNo = x => (x.who && typeof x.who === 'object' && Number.isInteger(x.who.mark) && x.who.mark >= 0 ? x.who.mark : null);
   const whoMark = (x, ref) => {
-    const m = ref.marks.get(agentOf(x.who)); if (!m) return '';
-    const name = esc([KIND[x.who.kind] || 'Agent', x.who.name === KIND[x.who.kind] ? '' : x.who.name].filter(Boolean).join(' '));
-    return '<span class="who" data-c="' + m.c + '" role="img" aria-label="' + name + '" title="' + name + '"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="' + m.d + '"/></svg></span>';
+    const n = markNo(x); if (n === null || !ref.agents) return '';
+    const kind = KIND[x.who.kind] || 'Agent', name = esc(kind + (typeof x.who.name === 'string' && x.who.name !== kind ? ' ' + x.who.name : ''));
+    return '<span class="who" data-c="' + n % 3 + '" role="img" aria-label="' + name + '" title="' + name + '"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="' + PATTERNS[n * 11 % PATTERNS.length] + '"/></svg></span>';
   };
   const KIND_ICON = { main: 'terminal', session: 'window', subagent: 'bot', person: 'user' };
   const DAY = 864e5, WEEK = 7 * DAY, FOLDED_SHOWN = 8;
@@ -5437,8 +5424,8 @@
     const went = s.ok === false ? '<span class="s-bad">' + ic('x') + 'Failed</span>' : s.ok === true ? ic('check') + '<span class="vh">Went well</span>' : '';
     const line = '<span class="s-x"><span class="s-ph">' + PHASE[s.phase] + '</span> · ' + mdLine(s.step.trim()) + '</span>' + (went || took ? '<span class="s-t">' + [went, took].filter(Boolean).join(' ') + '</span>' : '');
     if (!stepOpens(s)) return '<li>' + line + '</li>';
-    const open = detailsState.has(id) ? detailsState.get(id) : opens, ran = s.ran ? '<span class="s-ran">' + esc(s.ran) + (s.out ? '\n' : '') + '</span>' : '';
-    return '<li><details class="step" data-id="' + id + '" data-was="' + (open ? 'open' : 'closed') + '"' + (open ? ' open' : '') + '><summary>' + line + ICON.chev + '</summary><div class="raw-body"><pre tabindex="0" role="region" aria-label="' + esc('What a step of ' + title + ' ran and gave back') + '"><code>' + ran + esc(s.out || '') + '</code></pre>'
+    const open = detailsState.has(id) ? detailsState.get(id) : opens, [did, out] = [s.ran, s.out].map(t => (typeof t === 'string' ? t : '')), ran = did ? '<span class="s-ran">' + esc(did) + (out ? '\n' : '') + '</span>' : '';
+    return '<li><details class="step" data-id="' + id + '" data-was="' + (open ? 'open' : 'closed') + '"' + (open ? ' open' : '') + '><summary>' + line + ICON.chev + '</summary><div class="raw-body"><pre tabindex="0" role="region" aria-label="' + esc('What a step of ' + title + ' ran and gave back') + '"><code>' + ran + esc(out) + '</code></pre>'
       + '<button type="button" class="btn ghost small" data-act="copy-step" data-k="' + k + '" aria-label="Copy what it ran and gave back">' + copyFace('Copy') + '</button></div></details></li>';
   };
   const stepOpens = s => typeof s.ok === 'boolean' && [s.ran, s.out].some(t => typeof t === 'string' && t.trim());
@@ -6610,7 +6597,7 @@
     const rec = progressRec, b = rec.budgets || {}, items = workItems();
     const byTime = (p, q) => (when(q.ended) || when(q.updated) || 0) - (when(p.ended) || when(p.updated) || 0);   // finished work by when it finished
     const toks = items.map(x => num(x.tokens)), mins = items.map(x => num(x.minutes));
-    const ref = { marks: agentMarks(items), usualTok: median(toks), usualMin: median(mins), titles: new Map(), nth: new Map(), kids: new Map(), team: new Map(), lead: new Map(), byTime };
+    const ref = { agents: new Set(items.map(markNo).filter(n => n !== null)).size > 1, usualTok: median(toks), usualMin: median(mins), titles: new Map(), nth: new Map(), kids: new Map(), team: new Map(), lead: new Map(), byTime };
     // Helpers sit under the piece that started them, one level deep. One not yet finished sits only under a parent in
     // the same state, so Work stays grouped by what each piece needs and every group counts what the header counts: one
     // that is stuck or needs you under a piece at work, one at work under finished work or a piece being checked, or one
@@ -6681,7 +6668,7 @@
     const now = id === null ? views.work : $(id, views.work), xs = now ? $$(ctl, now) : [];
     // A title up next holds the focus only as a link's end: the new one takes it, or its task's title once started.
     const title = had && a.matches('.up > .w-title') && now && $('.w-title', now); if (title) title.tabIndex = -1;
-    const same = title || (tm && xs.find(x => x.dataset.tm === tm)) || (part && xs.find(x => x.matches(part))) || (act === 'to-work' && a.dataset.id && xs.find(x => x.dataset.act === act && x.dataset.id === a.dataset.id && !x.closest('.lanes') === !a.closest('.lanes'))) || (act === 'only' && xs.find(x => x.dataset.k === a.dataset.k)) || (fold && xs.find(x => x.matches('details > summary') && x.parentElement.dataset.id === fold)) || act && (xs[at]?.dataset.act === act ? xs[at] : xs.find(x => x.dataset.act === act)) || (act ? null : xs[at]) || xs[0] || (only.size ? $('.only [aria-pressed="true"]', views.work) : null);
+    const same = title || (tm && xs.find(x => x.dataset.tm === tm)) || (part && xs.find(x => x.matches(part))) || (act === 'to-work' && a.dataset.id && xs.find(x => x.dataset.act === act && x.dataset.id === a.dataset.id && !x.closest('.lanes') === !a.closest('.lanes'))) || (act && a.dataset.k && xs.find(x => x.dataset.act === act && x.dataset.k === a.dataset.k)) || (fold && xs.find(x => x.matches('details > summary') && x.parentElement.dataset.id === fold)) || act && (xs[at]?.dataset.act === act ? xs[at] : xs.find(x => x.dataset.act === act)) || (act ? null : xs[at]) || xs[0] || (only.size ? $('.only [aria-pressed="true"]', views.work) : null);
     redrawing = !!part && !!same && same.matches(part);
     if (part && !redrawing) setPeek(null);      // its part is gone: nothing is left shown for it
     if (same) same.focus({ preventScroll: true });

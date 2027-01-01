@@ -4083,6 +4083,11 @@ async function check() {
     await p.evaluate(r => window.__write('progress', 'now', r), workRec([{ ...work[0], note: 'Looking into it.' }, work[1]], 1000)); await p.waitForTimeout(600);
     const b = await read(), t = await p.evaluate(q => [...document.querySelectorAll(q + ' > ol > li')].map(li => !!li.querySelector('[data-copied]')), R);
     expect(b.map(x => x.open).join() === 'false,false,true,false,false' && t.join() === 'false,false,true,false,false', at('a newer record leaves them as the reviewer left them (' + JSON.stringify([b.map(x => x.open), t]) + ')'));
+    // The keyboard stays on the same step's Copy when a newer step comes above it; odd types in a record by hand break nothing.
+    await p.focus(R + ' > ol > li:nth-child(3) [data-act="copy-step"]'); const fk = () => p.evaluate(() => document.activeElement?.dataset.k || document.activeElement?.tagName), k0 = await fk();
+    await p.evaluate(r => window.__write('progress', 'now', r), workRec([{ ...work[0], steps: [...steps.slice(1), { phase: 'building', step: 'A newer one', for: 1, ok: false, ran: 'make', out: 'no' }] }, { ...work[1], steps: [{ phase: 'reading', step: 'Odd', ok: 'yes', ran: 7, out: ['<b>'] }, { phase: 'reading', step: 'Odder', ok: false, ran: {}, out: 'kept' }] }], 2000)); await p.waitForTimeout(600);
+    const k1 = await fk(), odd = await p.evaluate(() => [...document.querySelectorAll('#view-work .w[data-id="o"] .step-l > li')].map(l => l.querySelector('pre code')?.textContent ?? null));
+    expect(k0.length > 1 && k0 !== 'BODY' && k1 === k0, at('the keyboard stays on its own step’s Copy (' + JSON.stringify([k0, k1]) + ')')); expect(JSON.stringify(odd) === '["kept",null]', at('what is no text is left out (' + JSON.stringify(odd) + ')'));
     await layout(p, at, 'work', true);
     await p.setViewportSize({ width: 320, height: 800 }); await p.waitForTimeout(300); expect(!(await sideways(p)), at('they fit at 320 px'));
     await p.setViewportSize({ width: 1180, height: 900 }); await p.waitForTimeout(300); await p.screenshot({ path: join(out, 'z-ran-wide.png'), fullPage: true });
@@ -4090,24 +4095,26 @@ async function check() {
   // Each agent's own small mark: the same one wherever it is, no two alike, and none where there is only one agent.
   await flow('z-agents', 'all', FRESH_SEED, async (p, at, serve) => {
     const names = ['list-films', 'sync-fix', 'empty-state', 'empty-dark', 'search', 'share', 'sort', 'notes', 'dark', 'offline', 'tabs', 'fonts'], piece = (id, who, more) => ({ id, title: 'Piece ' + id, status: 'working', updated: agoIso(2), started: agoIso(90), who, ...more });
-    const all = [...names.map((n, i) => piece('a' + i, { kind: 'subagent', name: n }, { started: agoIso(200 - i), ...(i === 11 ? { status: 'done', ended: agoIso(2) } : {}) })), piece('twin', { kind: 'subagent', name: 'sync-fix' }), piece('me', { kind: 'main', name: 'Main session' }, { status: 'waiting' }), piece('who', null)];
+    const all = [...names.map((n, i) => piece('a' + i, { kind: 'subagent', name: n, mark: i }, { started: agoIso(200 - i), ...(i === 11 ? { status: 'done', ended: agoIso(2) } : {}) })), piece('twin', { kind: 'subagent', name: 'sync-fix', mark: 1 }), piece('me', { kind: 'main', name: 'Main session', mark: 12 }, { status: 'waiting' }), piece('who', null), piece('odd', { kind: 'subagent', name: 'odd', mark: 'x"><b>' })];
     serve({ ...DATA, progress: workRec(all) }); await p.goto(base + '/?agents=1#work'); await p.waitForTimeout(900);
     const read = () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#view-work .w[data-id]')].map(r => [r.dataset.id, [...r.querySelectorAll('.who')].map(w => ({ d: w.querySelector('path').getAttribute('d'), c: getComputedStyle(w).color, name: w.getAttribute('aria-label'), tip: w.title, role: w.getAttribute('role'), text: w.textContent, shown: w.getBoundingClientRect().width }))])));
     const g = await read(), sig = id => g[id]?.[0] && g[id][0].d + g[id][0].c, ids = [...names.map((_, i) => 'a' + i), 'me'];
     expect(ids.every(i => g[i]?.length) && new Set(ids.map(sig)).size === ids.length && new Set(ids.map(i => g[i]?.[0]?.d)).size === ids.length, at('every agent has a mark, and no two share a pattern (' + new Set(ids.map(i => g[i]?.[0]?.d)).size + ' of ' + ids.length + ')'));
-    expect(!!sig('a1') && sig('twin') === sig('a1') && !g.who?.length, at('one agent on two tasks has one mark; a task that doesn’t say who has none'));
+    expect(!!sig('a1') && sig('twin') === sig('a1') && !g.who?.length && !g.odd?.length, at('one agent on two tasks has one mark; a task that doesn’t say who, or whose mark is no number, has none'));
     expect(!!g.a0?.length && g.a0.every(w => w.role === 'img' && w.name === 'Helper agent list-films' && w.tip === w.name && w.text === '') && g.me?.[0]?.name === 'Main session', at('it is named for a screen reader and on hover, with no words on the row (' + JSON.stringify(g.a0?.[0]) + ')'));
     await p.evaluate(() => document.querySelectorAll('#view-work .w[data-id="a0"] details.more').forEach(d => { d.open = true; })); await p.waitForTimeout(200);
     const det = await p.evaluate(() => [...document.querySelectorAll('#view-work .w[data-id="a0"] .who')].map(w => w.querySelector('path').getAttribute('d')));
     expect(det.length === 2 && det[0] === det[1], at('Details shows it beside the agent’s name'));
     await p.screenshot({ path: join(out, 'z-agents.png'), fullPage: true });
     await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(200); await p.screenshot({ path: join(out, 'z-agents-dark.png'), fullPage: true }); await p.emulateMedia({ colorScheme: 'light' });
-    // A new agent changes no one's mark.
-    await p.evaluate(r => window.__write('progress', 'now', r), workRec([piece('new', { kind: 'session', name: 'Newcomer' }, { started: agoIso(1) }), ...all], 1000)); await p.waitForTimeout(600);
-    const was = ids.map(sig).join('|'); Object.assign(g, await read());
-    expect(ids.map(sig).join('|') === was && !!g.new?.length, at('a new agent leaves the others’ marks as they were'));
+    // As many as the live record holds, one of them new and first: no one's mark moves, and no two are alike.
+    const many = Array.from({ length: 60 }, (_, i) => piece('m' + i, { kind: 'session', name: 'Agent ' + i, mark: i + 20 }));
+    await p.evaluate(r => window.__write('progress', 'now', r), workRec([piece('new', { kind: 'session', name: 'Newcomer', mark: 13 }, { started: agoIso(300) }), ...all, ...many], 1000)); await p.waitForTimeout(900);
+    const was = ids.map(sig).join('|'); Object.assign(g, await read()); const every = [...ids, 'new', ...many.map(m => m.id)];
+    expect(ids.map(sig).join('|') === was && new Set(every.map(sig)).size === every.length && every.every(i => g[i]?.length), at('a new agent leaves the others’ marks as they were, and of ' + every.length + ' no two are alike (' + new Set(every.map(sig)).size + ')'));
+    await p.evaluate(r => window.__write('progress', 'now', r), workRec(all, 1500)); await p.waitForTimeout(600);
     await layout(p, at, 'work', true); await p.setViewportSize({ width: 320, height: 800 }); await p.waitForTimeout(300); expect(!(await sideways(p)), at('the marks fit at 320 px'));
-    await p.evaluate(r => window.__write('progress', 'now', r), workRec([all[0], piece('b', { kind: 'subagent', name: 'list-films' })], 2000)); await p.waitForTimeout(600);
+    await p.evaluate(r => window.__write('progress', 'now', r), workRec([all[0], piece('b', { kind: 'subagent', name: 'list-films', mark: 0 })], 2000)); await p.waitForTimeout(600);
     expect(await p.locator('#view-work .w').count() === 2 && !(await p.locator('#view-work .who').count()), at('with one agent there is nobody to tell apart, so no mark'));
   });
   // More room for a note: a button once it has words, the field taller, and how long the note is.
@@ -4147,9 +4154,21 @@ async function check() {
     await p.screenshot({ path: join(out, 'z-codes.png'), fullPage: true });
     await p.click(T + '[data-opt="b"] [data-act="copy-code"]'); await p.waitForTimeout(200);
     expect(await p.evaluate(() => window.__copied) === B && !(await read()).some(x => x.picked), at('Copy takes the code alone, without its numbers, and picks nothing'));
+    // Where the clipboard is refused, what is copied from the selection is the code alone too.
+    const hand = await p.evaluate(async q => { navigator.clipboard.writeText = async () => { throw new Error('no'); }; let got = ''; const was = document.execCommand; document.execCommand = c => { got = getSelection().toString(); return c === 'copy'; }; document.querySelector(q).click(); await new Promise(r => setTimeout(r, 200)); document.execCommand = was; getSelection().removeAllRanges(); return got; }, T + '[data-opt="b"] [data-act="copy-code"]');
+    expect(hand.replace(/\n+/g, '\n').trim() === B, at('with the clipboard refused, no line number and no unseen word goes with it (' + JSON.stringify(hand) + ')'));
     await p.click(T + '[data-opt="b"] [data-act="pick"]'); await p.waitForTimeout(300); expect((await read())[1].picked, at('it is picked as any other option is'));
     await layout(p, at, 'review', true); await p.setViewportSize({ width: 320, height: 800 }); await p.waitForTimeout(300); expect(!(await sideways(p)), at('long lines wrap at 320 px'));
     await p.setViewportSize({ width: 1180, height: 900 }); await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(300); await p.screenshot({ path: join(out, 'z-codes-wide-dark.png'), fullPage: true });
+    // Words of theirs from when it was a plain wording: still shown as theirs once it is code, copied as they are, with the way back to the code.
+    await p.emulateMedia({ colorScheme: 'light' }); const plainCard = { ...card, key: 'zz--was', id: 'was', sig: 'was1', options: card.options.map(({ code, ...o }) => o) }, W = '#view-review .tile[data-item="zz--was"][data-opt="b"]', MINE = B.replace('8px', '12px');
+    serve({ ...DATA, cards: [plainCard] }); await p.goto(base + '/?codes=2#review'); await p.waitForTimeout(900);
+    await p.click(W + ' [data-act="edit"]'); await p.fill(W + ' textarea', MINE); await p.click(W + ' [data-act="edit-done"]'); await p.waitForTimeout(1500);
+    serve({ ...DATA, cards: [{ ...plainCard, options: card.options }] }); await p.goto(base + '/?codes=3#review'); await p.waitForTimeout(1300);
+    const was = () => p.evaluate(q => { const t = document.querySelector(q), w = t?.querySelector('.wd')?.cloneNode(true); w?.querySelectorAll('.vh').forEach(e => e.remove()); return { words: w?.textContent, yours: !!t?.querySelector('.yours:not([hidden])'), on: document.activeElement?.dataset.act, edit: !!t?.querySelector('[data-act="edit"]'), n: t?.querySelectorAll('.cn').length }; }, W), v1 = await was();
+    await p.evaluate(() => { window.__copied = ''; }); await p.click(W + ' [data-act="copy-code"]'); await p.waitForTimeout(200); const got = await p.evaluate(() => window.__copied);
+    expect(v1.words === MINE && v1.yours && !v1.edit && !v1.n && got === MINE, at('their version of what is now code is shown as theirs, and Copy takes it (' + JSON.stringify([v1, got]) + ')'));
+    await p.click(W + ' [data-act="edit-back"]'); await p.waitForTimeout(300); const v2 = await was(); expect(v2.n === 6 && !v2.yours && v2.on === 'pick', at('Back to the original gives the code, and the keyboard goes to Pick (' + JSON.stringify(v2) + ')'));
   });
   await flow('z-slider', 'all', FRESH_SEED, async (p, at, serve) => {
     const all = cards.flatMap(c => c.options), still = all.find(o => o.type === 'image'), twin = all.find(o => o.type === 'image' && o !== still && o.w === still?.w && o.h === still?.h);
@@ -6204,6 +6223,23 @@ async function check() {
         serve(gone); await P.reload(); await P.waitForTimeout(1500); await openCard(P, tc); const cg = await P.locator(`${sel(tc)} .changed`).textContent();
         expect(cg.includes('Your version of “' + t2.label + '”: “' + MINE + ' Go on.”'), at('when the wording they edited is gone, the card still shows their words (' + JSON.stringify(cg) + ')'));
       }, data);
+      // Code from the build to Claude's saved round: what was picked is read back to the space, and a change of spaces alone asks again.
+      const C1 = 'def go():\n    return 1', C2 = 'def go():\n    if x:\n        return 2\n    return 1', asCode = (r, c2 = C2) => { const k = r.cards.find(k => k.id === tc.id); [C1, c2].forEach((t, i) => { k.options[i].text = t; k.options[i].code = true; }); };
+      let coded, moved; try { coded = rebuild(r => asCode(r)); moved = rebuild(r => asCode(r, C2.replace('        return 2', '    return 2'))); } catch (e) { problems.push('z-code-sent: ' + e.message); }
+      if (moved) await dbFlow('z-code-sent', FRESH_SEED, async ({ open, recs, exportDb, serve, at }) => {
+        const P = await open(); await openCard(P, tc);
+        const marked = await P.evaluate(q => [...document.querySelectorAll(q)].map(x => x.querySelector('.cn').textContent), tile(t2) + ' .cl[data-ch]');
+        await P.click(act(t2, 'pick')); await P.waitForTimeout(1300); await P.locator(SEND).click({ timeout: 3000 }); await P.waitForTimeout(1800);
+        const m = (await log(P)).sent[0] || '', r = recs().find(x => x.sub === subOf(m)), o = r?.entries[tc.id]?.card.options.find(o => o.id === t2.id);
+        expect(marked.join() === '2,3' && o?.text === C2 && o.code === true, at('the build marks the two new lines, and the send holds the code as it stood, and that it is code (' + JSON.stringify([marked, o]) + ')'));
+        const d = scratchCopy();
+        try {
+          rebuildIn(d, k => asCode(k)); const a = py('answered', d, '--db', exportDb(d), '--no-cost'), got = a.ok ? JSON.parse(readFileSync(join(d, 'rounds', DATA.round.id + '-answered.json'), 'utf8')).answers[tc.id] : null;
+          expect(a.ok && !/inconsistent/.test(a.out) && got?.picked?.[0]?.text === C2, at('supersteward.py answered reads it back, every space of it (' + JSON.stringify(got ? got.picked : a.out.slice(-300)) + ')'));
+        } finally { rmSync(d, { recursive: true, force: true }); }
+        serve(moved); await P.reload(); await P.waitForTimeout(1500); await openCard(P, tc); const ch = await P.locator(`${sel(tc)} .changed`).textContent().catch(() => '');
+        expect(!!ch.trim(), at('code whose spaces alone changed since is shown as changed (' + JSON.stringify(ch) + ')'));
+      }, coded);
       // Two devices: the same wording edited two ways is two answers, both shown whole; the one chosen is the answer.
       if (data) await dbFlow('z-edit-two', FRESH_SEED, async ({ open, doc, at }) => {
         const A = await open(), B = await open(); await openCard(A, tc); await openCard(B, tc);

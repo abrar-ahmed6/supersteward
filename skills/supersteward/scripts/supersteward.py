@@ -858,14 +858,23 @@ def code_of(o, where, p):
 
 
 def mark_changes(opts):
-    """In each code option that doesn't say which lines changed: those that differ from the first code option. None where
-    the two share no line, as marking every line says nothing."""
+    """In each code option that doesn't say which lines changed, the lines that differ, as the page marks the words that
+    differ between wordings: each is compared with the first, and the first shows what no other has."""
     codes = [o for o in opts if o.get('code')]
-    for o in codes:
-        if o['code']['changed'] is None:
-            a, b = codes[0]['text'].split('\n'), o['text'].split('\n')
-            new = [j for tag, _, _, x, y in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if tag != 'equal' for j in range(x, y)]
-            o['code']['changed'] = [o['code']['from'] + j for j in new] if len(new) < len(b) else []
+    if not codes:
+        return
+    lines, alone = [o['text'].split('\n') for o in codes], None
+    for i, b in enumerate(lines[1:], 1):
+        gone, new = set(), set()
+        for tag, p, q, x, y in difflib.SequenceMatcher(None, lines[0], b, autojunk=False).get_opcodes():
+            if tag != 'equal':
+                gone |= set(range(p, q))
+                new |= set(range(x, y))
+        alone = gone if alone is None else alone & gone
+        if codes[i]['code']['changed'] is None:
+            codes[i]['code']['changed'] = [codes[i]['code']['from'] + n for n in sorted(new)]
+    if codes[0]['code']['changed'] is None:
+        codes[0]['code']['changed'] = [codes[0]['code']['from'] + n for n in sorted(alone or ())]
 
 
 def alt_of(o, where, p, key='alt', name=''):
@@ -1254,14 +1263,16 @@ def plain(t):
 def card_sig(c):
     """The decision a card asks, as a short fingerprint: the question (title and line, by their words), how many answers
     it takes, each option by id with its label, its kind and its content (a picture or film by its content's hash, so a
-    renamed file is the same and a new film under the old name is not; a wording by its words), each choice, Claude's
+    renamed file is the same and a new film under the old name is not; a wording by its words; code with every space and line
+    break, which can change what it does), each choice, Claude's
     pick, what the pick rests on, how easy it is to undo, what Claude does once it is answered, what each option leads to
     and the words Claude is unsure of (these three only when the card says: a card without them keeps the signature it had). Not the why, code links, the from line or the live line, and
     not the order of options: new words there are no new decision. An answer keeps the fingerprint it was given against,
     so the page can say when the card changed after it."""
     ev = c.get('evidence')
     body = [plain(c['title']), plain(c['line']), c['mode'],
-            sorted([o['id'], plain(o['label']), o['type'], o.get('hash') or (plain(o.get('text')) if o['type'] == 'text' else o.get('src') or '')]
+            sorted([o['id'], plain(o['label']), o['type'], o.get('hash') or (o.get('src') or '' if o['type'] != 'text' else
+                    ['code', unicodedata.normalize('NFC', o['text'])] if o.get('code') else plain(o.get('text')))]
                    for o in c['options']),
             sorted([x['id'], plain(x['label'])] for x in c['choices']), c['pick'],
             [ev['state'], plain(ev.get('how'))] if isinstance(ev, dict) else plain(ev), c.get('reversible') or '']
@@ -1286,7 +1297,8 @@ def snapshot_sig(shot):
 
 def card_snapshot(c):
     """A built card as the reviewer's page shows it (references/answers.md, the card snapshot): its signature, question,
-    mode, Claude's pick, the id of the piece of work it belongs to, each option (a wording with its full text, a picture
+    mode, Claude's pick, the id of the piece of work it belongs to, each option (a wording with its full text, and whether it
+    is code, a picture
     or film by its file and content hash) and each choice, with what it leads to when it says, what the pick rests on,
     how easy it is to undo, what Claude does once it is answered and the words it is unsure of (when it says). Every answer
     the page sends carries this copy, and
@@ -1296,7 +1308,7 @@ def card_snapshot(c):
 
     def opt(o):
         if o.get('type') == 'text':
-            return {'id': o['id'], 'label': o.get('label') or '', 'type': 'text', 'text': o.get('text') or '', **to(o)}
+            return {'id': o['id'], 'label': o.get('label') or '', 'type': 'text', 'text': o.get('text') or '', **({'code': True} if o.get('code') else {}), **to(o)}
         return {'id': o['id'], 'label': o.get('label') or '', 'type': o.get('type'), 'src': o.get('src') or '', 'hash': o.get('hash') or '', **to(o)}
     return {'sig': c['sig'], 'title': c['title'], 'line': c.get('line') or '', 'mode': c['mode'], 'pick': c.get('pick') or '',
             'work': c.get('work') or '',
@@ -1336,11 +1348,10 @@ def how_it_ended(h):
     with it "ran" (one plain line) and "out" (the lines that matter of what came back, plain text)."""
     if 'ok' in h and not isinstance(h['ok'], bool) or 'ok' not in h and ('ran' in h or 'out' in h):
         return 'ok'
-    ran, out = h.get('ran', 'x'), h.get('out', 'x')
-    if not isinstance(ran, str) or not ran.strip() or '\n' in ran or len(ran) > STEP_MAX:
+    ran, out, odd = h.get('ran', 'x'), h.get('out', 'x'), r'[\x00-\x08\x0b-\x1f\x7f]'
+    if not isinstance(ran, str) or not ran.strip() or '\n' in ran or len(ran) > STEP_MAX or re.search(odd, ran):
         return 'ran'
-    if (not isinstance(out, str) or not out.strip() or len(out) > OUT_MAX or len(out.split('\n')) > OUT_LINES
-            or re.search(r'[\x00-\x08\x0b-\x1f\x7f]', out)):
+    if not isinstance(out, str) or not out.strip() or len(out) > OUT_MAX or len(out.split('\n')) > OUT_LINES or re.search(odd, out):
         return 'out'
     return None
 
@@ -2287,6 +2298,30 @@ def shown_there(d, work):
     return shows, waiting
 
 
+def agent_marks(work):
+    """The number each agent has, by its name (the main session by its kind): the one it was given when it was first logged
+    (work.json's "marks"), else the next one free, in the order the pieces name them. The page draws it as the agent's mark,
+    so it never changes, whoever comes or goes."""
+    kept = work.get('marks') if isinstance(work.get('marks'), dict) else {}
+    marks = {k: n for k, n in kept.items() if isinstance(n, int) and not isinstance(n, bool) and n >= 0}
+    for x in work.get('items') or []:
+        k = agent_key(x.get('who')) if isinstance(x, dict) else ''
+        if k and k not in marks:
+            marks[k] = max(marks.values(), default=-1) + 1
+    return marks
+
+
+def agent_key(who):
+    """Which agent a piece of work names: the same one wherever the name is; '' where it names none."""
+    who = who if isinstance(who, dict) else {}
+    return 'main' if who.get('kind') == 'main' else who['name'].strip() if isinstance(who.get('name'), str) else ''
+
+
+def save_work(d, work):
+    marks = agent_marks(work)
+    write_json(os.path.join(d, 'work.json'), {**work, **({'marks': marks} if marks else {})})
+
+
 def keep_work(items):
     """The pieces the live record holds, in their order: every unfinished one first, then the finished ones that finished
     last (`ended`, or `updated` where a record has none). One not started yet is not among them (up_next)."""
@@ -2332,7 +2367,7 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
     saved = dict(archived_rounds(d, costs))
     held = {rid: asked_of(data.get('cards')) for rid, data in saved.items()}
     held[rnd['id']] = asked_of(rnd.get('cards'))
-    every = [x for x in work.get('items') or [] if isinstance(x, dict) and x.get('id')]
+    every, marks = [x for x in work.get('items') or [] if isinstance(x, dict) and x.get('id')], agent_marks(work)
     # Work not started goes beside the rest, under a key of its own: a round, its cost and every count leave it out, and
     # a page one version older draws the record as it did.
     logged, queued = [x for x in every if x.get('status') != 'queued'], up_next(every)
@@ -2358,6 +2393,7 @@ def progress_data(d, cfg, rnd, costs, work, card_ids=None, sigs=None, shows=None
                 heard[key] = t
     # A figure that can't be true goes as none (load_work and load_costs say which).
     items = [{**{k: v for k, v in work_links(x, root, repo, cache, waits, at, heard.get(x['id'])).items() if k not in WORK_FIGURES or WORK_FIGURES[k](v) is not None},
+              **({'who': {**x['who'], 'mark': marks[agent_key(x['who'])]}} if agent_key(x.get('who')) else {}),
               **({'show': shows[x['id']]} if x['id'] in shows else {})} for x in keep_work(logged)]
     weekly = costs.get('weekly') if isinstance(costs.get('weekly'), dict) else None
     weekly = {**weekly, 'percent': share(weekly.get('percent'))} if weekly else None
@@ -3163,7 +3199,7 @@ V3_FIELDS = {'send': {'kind', 'v', 'round', 'id', 'to', 'n', 'by', 'at', 'total'
              'entry': {'kind', 'rev', 'hash', 'sig', 'supersedes', 'resolves', 'state', 'card', 'markup', 'was'},
              'state': {'picks', 'verdict', 'note', 'notes', 'useNote', 'kept', 'versions'},
              'card': {'sig', 'title', 'line', 'mode', 'pick', 'work', 'options', 'choices', 'evidence', 'reversible', 'action', 'unsure'},
-             'option': {'id', 'label', 'type', 'text', 'src', 'hash', 'means'},
+             'option': {'id', 'label', 'type', 'text', 'code', 'src', 'hash', 'means'},
              'choice': {'id', 'label', 'means'},
              'was': {'sub', 'kind', 'state', 'card'}}
 V2_STATUS = ('pending', 'posted', 'dropped')          # send records of an earlier 0.6 build (v2): still read
@@ -3364,7 +3400,7 @@ def read_card(x, sig=None):
                 return None
             y = {'id': o['id'], 'label': txt(o.get('label'))}
             if options and o.get('type') == 'text':
-                y.update(type='text', text=txt(o.get('text')))
+                y.update(type='text', text=txt(o.get('text')), **({'code': True} if o.get('code') is True else {}))
             elif options and o.get('type') in ('image', 'video'):
                 y.update(type=o['type'], src=txt(o.get('src')), hash=txt(o.get('hash')))
             if txt(o.get('means')):
@@ -6674,7 +6710,7 @@ def cmd_work(a):
                 done += 1
         if a.id and not done:
             die(f'no work called {a.id} with a branch or folder to read')
-        write_json(os.path.join(d, 'work.json'), data)
+        save_work(d, data)
         print(f'Read the git state of {done} piece{"s" if done != 1 else ""} of work.')
         return
     if not a.id:
@@ -6689,7 +6725,7 @@ def cmd_work(a):
             if i.get('parent') == a.id:
                 del i['parent']
         went = stop_waiting(items, a.id)
-        write_json(os.path.join(d, 'work.json'), data)
+        save_work(d, data)
         print(f'Removed {a.id}.' + (f' Its helpers stand on their own now: {", ".join(freed)}.' if freed else '') + went)
         return
     if a.action == 'add':
@@ -6929,7 +6965,7 @@ def cmd_work(a):
         went = {'ok': a.ended == 'ok', **went}
         wrong = how_it_ended(went)
         if wrong:
-            die((f'--ended-ran is one plain line of at most {STEP_MAX} characters' if wrong == 'ran' else
+            die((f'--ended-ran is one plain line of at most {STEP_MAX} characters, without colour codes' if wrong == 'ran' else
                  f'--ended-out is the lines that matter, as plain text without colour codes: at most {OUT_LINES} lines and {OUT_MAX} characters')
                 + '. Nothing was changed.')
         kinds = sorted({kind for k in ('ran', 'out') if k in went for kind, _ in leaks_in(went[k], allowed_paths(d))})
@@ -7055,7 +7091,7 @@ def cmd_work(a):
         x['checks'] = ck
     x['updated'] = now_iso()
     went = stop_waiting(items, a.id) if status in OVER else ''
-    write_json(os.path.join(d, 'work.json'), data)
+    save_work(d, data)
     gg = x.get('git') or {}
     print(f'{x["id"]}: {x["status"]}' + (f', {x["who"].get("kind")} {x["who"].get("name", "")}' if x.get('who') else '')
           + (f', branch {gg["branch"]}' if gg.get('branch') else '') + (', merged' if gg.get('merged') else '')
