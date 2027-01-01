@@ -1117,7 +1117,7 @@ details.more{margin:8px 0 0}
    took at the end of the line; the list stands on the now line's words. */
 details.steps{margin:4px 0 0}
 .step-l{margin:0;padding:0 0 4px var(--gut);list-style:none;color:var(--ink-2);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
-.step-l > li{display:flex;align-items:baseline;gap:12px;padding:4px 0}
+.step-l > li{display:flex;align-items:baseline;gap:12px;padding:5px 0}
 .step-l .s-x{flex:1;min-width:0;overflow-wrap:anywhere}
 .step-l .s-ph,.step-l .s-t{color:var(--ink-3)}
 .step-l .s-t,.step-l .s-bad{display:inline-flex;flex:none;align-items:baseline;gap:4px;white-space:nowrap}
@@ -1129,7 +1129,7 @@ details.steps{margin:4px 0 0}
    times stay in one column. */
 .step-l:has(.step) > li:not(:has(> .step)){padding-right:24px}
 .step-l > li:has(> .step){display:block;padding:0}
-.step > summary{display:flex;align-items:baseline;gap:12px;margin:0 -8px;padding:4px 8px;border-radius:var(--r);list-style:none;cursor:pointer;transition:background-color .1s var(--ease)}
+.step > summary{display:flex;align-items:baseline;gap:12px;margin:0 -8px;padding:5px 8px;border-radius:var(--r);list-style:none;cursor:pointer;transition:background-color .1s var(--ease)}
 .step > summary::-webkit-details-marker{display:none}
 .step > summary:hover{background:var(--fill)}
 .step > summary > .chev{flex:none;align-self:center;width:12px;height:12px;color:var(--ink-3);transform:rotate(90deg);transition:transform .2s var(--ease)}

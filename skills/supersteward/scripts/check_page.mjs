@@ -12119,9 +12119,9 @@ async function check() {
             const h = (M === r ? ((g - b) / d + 6) % 6 : M === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60;
             return h < 20 || h > 340 ? 'red' : h < 60 ? 'amber' : h < 170 ? 'green' : h < 225 ? 'blue' : 'violet'; };
           const MAY = { amber: '[data-tone=warn], .g[data-s=waiting], .g[data-s=changed], .unsure, #n-review, .changed, .elsewhere, .conflict, .dec[data-alert], .dec[data-state=changed]',
-            red: '[data-tone=bad], .g[data-s=stuck], .lv[data-l=very], .fail, .f, .del, .st[data-st=deleted], [data-run=failed], .danger',
+            red: '[data-tone=bad], .g[data-s=stuck], .lv[data-l=very], .fail, .f, .del, .st[data-st=deleted], [data-run=failed], .s-bad, .danger',
             green: '[data-tone=good], .g[data-s=done], .g[data-s=settled], .upd[data-on], .add, .st[data-st=added], .w-prog[data-all], [data-run=ran], .dec[data-state=settled]',
-            blue: 'a, .md a, [aria-pressed=true], [data-picked], .g:is([data-s=picked], [data-s=draft], [data-s=box-on], [data-s=none-on]), .tick, .yours[data-on], .dec[data-state=draft], :focus-visible', violet: '' };
+            blue: 'a, .md a, [aria-pressed=true], [data-picked], .g:is([data-s=picked], [data-s=draft], [data-s=box-on], [data-s=none-on]), .tick, .yours[data-on], .dec[data-state=draft], :focus-visible', violet: '.who' };      // an agent's mark says only whose work it is
           const CHART = '.sum, .where, .tiles, .tw, .lanes, .wk, .t-who, .effs, .share, .wbar, .rib, .pbar, .cols, .sw, .media, .frame, .shot, .ba, .stat, img, video, .sendbar, .i:has([href="#i-claude"], [href="#i-codex"])';
           const out = {};
           for (const el of document.querySelectorAll('.head *, .nav *, .view:not([hidden]) *')) {
@@ -12129,7 +12129,7 @@ async function check() {
             const cs = getComputedStyle(el), svg = el.closest('svg'), seen = [];
             if (svg) { if (el !== svg) continue; seen.push(cs.color); }
             else { seen.push(cs.backgroundColor); if ([...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) seen.push(cs.color); }
-            for (const c of seen) { const n = name(c); if (!n) continue; if (n !== 'violet' && el.closest(MAY[n])) continue; const k = n + ' ' + el.tagName.toLowerCase() + '.' + (el.getAttribute('class') || '') + (svg ? el.firstElementChild?.getAttribute('href') + ' in ' + el.parentElement.className : ''); out[k] = (out[k] || 0) + 1; }
+            for (const c of seen) { const n = name(c); if (!n) continue; if (el.closest(MAY[n])) continue; const k = n + ' ' + el.tagName.toLowerCase() + '.' + (el.getAttribute('class') || '') + (svg ? el.firstElementChild?.getAttribute('href') + ' in ' + el.parentElement.className : ''); out[k] = (out[k] || 0) + 1; }
           }
           return out;
         });
