@@ -265,6 +265,10 @@
     "head": "9f3e2a1b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b",
     "lastCommit": "2026-12-04T08:00+00:00"
    },
+   "steps": [
+    {"phase": "editing", "step": "How `merge.ts` joins two edits of one note", "at": "2026-12-02T13:10+00:00", "for": 140, "ok": true},
+    {"phase": "checking", "step": "The sync tests, after the change", "at": "2026-12-02T15:30+00:00", "for": 50, "ok": false, "ran": "npm test -- sync", "out": "3 of 212 failed\n  two phones, one note: keeps both edits\n    expected 2 edits, got 1"}
+   ],
    "started": "2026-12-02T08:40+00:00",
    "worked": [
     [

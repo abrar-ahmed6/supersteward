@@ -2808,6 +2808,57 @@ class Cards(Folder):
         self.assertEqual(H.read_card(snap)['work'], 'list-films')
 
 
+class CodeOptions(Folder):
+    """An option that is code: its text, drawn with line numbers and the lines that changed marked. How it is drawn is no part
+    of the decision: the card's signature and the copy an answer keeps are those of the same words."""
+    build_round = Cards.build_round
+    A, B = 'a {\n  top: 1px;\n}', 'a {\n  top: 2px;\n  left: 0;\n}'
+
+    def card(self, *codes, **more):
+        opts = [{'id': 'o' + str(i), 'label': 'O' + str(i), 'text': t, **({} if k is None else {'code': k})}
+                for i, (t, k) in enumerate(zip((self.A, self.B, self.A + '\n'), codes))]
+        return {'id': 'w', 'kind': 'text', 'title': 'Which rule?', 'noPick': 'It is yours to call', 'options': opts, **more}
+
+    def test_c1_lines_that_differ_from_the_first_are_marked(self):
+        r, p = self.build_round([self.card(True, {'file': 'list.css', 'from': 12})])
+        self.assertFalse(p.errors, p.errors)
+        a, b = r['cards'][0]['options']
+        self.assertEqual(a['code'], {'from': 1, 'changed': []})
+        self.assertEqual(b['code'], {'file': 'list.css', 'from': 12, 'changed': [13, 14]}, 'by the numbers the page shows')
+        said = self.build_round([self.card(True, {'from': 12, 'changed': [14, 12, 14]})])[0]['cards'][0]['options'][1]
+        self.assertEqual(said['code']['changed'], [12, 14], 'the lines the card names win')
+        none = self.build_round([self.card(True, {'changed': []})])[0]['cards'][0]['options'][1]
+        self.assertEqual(none['code']['changed'], [])
+        other = self.card(True, True); other['options'][1]['text'] = 'b()\nc()'
+        self.assertEqual(self.build_round([other])[0]['cards'][0]['options'][1]['code']['changed'], [], 'nothing in common: marking every line says nothing')
+
+    def test_c2_it_is_no_part_of_the_decision(self):
+        c = self.build_round([self.card(True, {'file': 'list.css'})])[0]['cards'][0]
+        bare = self.build_round([self.card(None, None)])[0]['cards'][0]
+        self.assertNotIn('code', bare['options'][0])
+        self.assertEqual(c['sig'], bare['sig'])
+        self.assertEqual(H.card_snapshot(c), H.card_snapshot(bare))
+        self.assertEqual(H.card_snapshot(c), ref_snapshot(c))
+        self.assertEqual(H.snapshot_sig(H.read_card(H.card_snapshot(c))), c['sig'])
+
+    def test_c3_what_it_takes(self):
+        for bad in (False, 'css', [], {'lang': 'css'}, {'file': ''}, {'file': 'a\nb'}, {'file': 'x' * 121}, {'from': 0}, {'from': '3'}, {'from': True},
+                    {'changed': 2}, {'changed': [0]}, {'changed': [9]}, {'changed': ['2']}, {'from': 12, 'changed': [2]}):
+            with self.subTest(code=bad):
+                _, p = self.build_round([self.card(True, bad)])
+                self.assertTrue(any('option "o1"' in e and '"code"' in e for e in p.errors), p.errors)
+        look = dict(ROUND['cards'][0]); look['options'] = [dict(o, code=True) for o in look.get('options') or [{'id': 'o', 'label': 'O', 'media': 'media/a.png'}]]
+        _, p = self.build_round([look])
+        self.assertTrue(any('"code"' in e and 'kind "text"' in e for e in p.errors), p.errors)
+
+    def test_c4_a_doubt_is_never_inside_code(self):
+        doubt = [{'words': 'left: 0', 'why': 'Not tried on a phone'}]
+        _, p = self.build_round([self.card(True, True, unsure=doubt)])
+        self.assertTrue(any('not there' in e for e in p.errors), p.errors)
+        _, p = self.build_round([self.card(True, True, line='It sets left: 0 too.', unsure=doubt)])
+        self.assertFalse(p.errors, p.errors)
+
+
 class Means(Folder):
     """What picking an option leads to (its "means"): one short line under it, part of what the reviewer answers."""
     build_round = Cards.build_round
@@ -3687,6 +3738,55 @@ class Work(Folder):
         # With a new step in the same command, the one it ends goes too.
         self.assertEqual(self.work('update', '--id', 'w1', '--step', 'next', '--clear-steps')[0], 0)
         self.assertNotIn('steps', self.item())
+
+    def test_steps_say_what_they_ran_and_how_they_ended(self):
+        # The step that ends with a command can keep how it went, what it ran and the lines that matter of what came back.
+        go = lambda *a: self.work('update', '--id', 'w1', *a)
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'Films', '--phase', 'checking', '--step', 'the unit tests')[0], 0)
+        code, out = go('--step', 'the page checks', '--ended', 'failed', '--ended-ran', 'npm test', '--ended-out', '1 of 12 failed\n  keeps the place\n')
+        self.assertEqual(code, 0, out)
+        last = self.item()['steps'][-1]
+        self.assertEqual((last['step'], last['ok'], last['ran'], last['out']), ('the unit tests', False, 'npm test', '1 of 12 failed\n  keeps the place'))
+        self.assertEqual(go('--step', 'the last look', '--ended', 'ok')[0], 0)
+        last = self.item()['steps'][-1]
+        self.assertEqual((last['ok'], 'ran' in last, 'out' in last), (True, False, False))
+        self.assertEqual(go('--step', 'one more')[0], 0)
+        self.assertNotIn('ok', self.item()['steps'][-1], 'how it went is never guessed')
+        # Work that gets stuck ends its step too, and that is when why matters most.
+        self.assertEqual(go('--status', 'stuck', '--ended', 'failed', '--ended-out', 'Two tests need a real phone')[0], 0)
+        self.assertEqual(self.item()['steps'][-1]['out'], 'Two tests need a real phone')
+        self.assertEqual(self.progress()['work'][0]['steps'][-1]['ok'], False, 'and the page gets it')
+
+    def test_steps_how_one_ended_is_refused_when_it_cannot_be_kept(self):
+        self.assertEqual(self.work('add', '--id', 'w1', '--title', 'Films', '--phase', 'checking', '--step', 'tests')[0], 0)
+        before = self.item()
+        for bad, why in ((('--ended', 'ok'), 'no step'), (('--step', 'tests', '--ended', 'ok'), 'no step'),
+                         (('--status', 'done', '--ended', 'ok'), 'no step'),
+                         (('--step', 'b', '--ended-ran', 'npm test'), '--ended'), (('--step', 'b', '--ended-out', 'x'), '--ended'),
+                         (('--step', 'b', '--ended', 'ok', '--ended-ran', 'a\nb'), 'one plain line'),
+                         (('--step', 'b', '--ended', 'ok', '--ended-ran', 'x' * (H.STEP_MAX + 1)), 'one plain line'),
+                         (('--step', 'b', '--ended', 'ok', '--ended-out', ' '), 'lines that matter'),
+                         (('--step', 'b', '--ended', 'ok', '--ended-out', 'x' * (H.OUT_MAX + 1)), 'lines that matter'),
+                         (('--step', 'b', '--ended', 'ok', '--ended-out', '\n'.join('x' * (H.OUT_LINES + 1))), 'lines that matter'),
+                         (('--step', 'b', '--ended', 'ok', '--ended-out', '\x1b[31mred\x1b[0m'), 'lines that matter'),
+                         (('--step', 'b', '--ended', 'failed', '--ended-ran', 'cat ' + '/Users/' + 'jane/a.txt'), 'home'),
+                         (('--step', 'b', '--ended', 'failed', '--ended-out', 'at ' + '/Users/' + 'jane/a.ts:4'), 'home')):
+            code, out = self.work('update', '--id', 'w1', *bad)
+            self.assertNotEqual(code, 0, (bad, out))
+            self.assertIn(why, out, bad)
+            self.assertNotIn('jane', out, 'what leaked is never printed')
+            self.assertEqual(self.item(), before, f'{bad!r} changed nothing')
+        code, out = self.work('add', '--id', 'w2', '--title', 'New', '--phase', 'reading', '--step', 'a', '--ended', 'ok')
+        self.assertNotEqual(code, 0, out)
+        # A record written by hand is held to the same.
+        good = {'phase': 'editing', 'step': 'a', 'ok': False, 'ran': 'npm test', 'out': 'a\nb'}
+        for bad in ({'ok': 'no'}, {'ok': 1}, {'ok': None}, {'ran': ''}, {'ran': 'a\nb'}, {'out': ''}, {'out': 7}, {'out': 'x' * (H.OUT_MAX + 1)}):
+            self.put(steps=[{**good, **bad}])
+            p = H.Problems(); H.load_work(self.dir, p)
+            self.assertTrue(any('steps' in e for e in p.errors), (bad, p.errors))
+        self.put(steps=[good])
+        p = H.Problems(); H.load_work(self.dir, p)
+        self.assertFalse(p.errors, p.errors)
 
     def test_steps_go_into_the_record_and_are_checked(self):
         self.assertIn('steps', H.WORK_FIELDS)

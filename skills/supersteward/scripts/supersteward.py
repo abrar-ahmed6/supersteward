@@ -27,6 +27,7 @@ Needs Python 3.9+, ffmpeg and ffprobe for media, and git for work. Nothing else.
 import argparse
 import bisect
 import datetime as dt
+import difflib
 from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP
 import errno
 import glob
@@ -70,6 +71,7 @@ WORK_PHASES = ('reading', 'planning', 'editing', 'building', 'checking', 'review
 NOW_STATUS = ('working', 'review')
 STEP_MAX, PROGRESS_OF_MAX = 200, 40   # characters in the step it is on, and in what its progress counts
 STEPS_MAX = 6                         # ended steps a piece keeps, the newest
+OUT_MAX, OUT_LINES = 800, 12          # characters and lines kept of what an ended step gave back
 WORK_MAX, ROUNDS_MAX = 60, 30     # what the live record holds at most (totals says how much there is)
 MONEY_NEAR = Decimal('0.8')       # Near budget from 80% of it, Over budget past it (as on the page)
 SOURCES = ('hand', 'notification', 'transcript', 'host')     # where a token figure was read
@@ -82,6 +84,7 @@ VERDICT_CHOICES = ({'id': 'approve', 'label': 'Approve'}, {'id': 'changes', 'lab
 KINDS = ('motion', 'look', 'text')
 REVERSIBLE = ('easy', 'hard')
 TEXT_MAX = 2000                    # characters in one text option: a wording to compare, not a document
+FILE_NAME_MAX = 120                # characters in the file a code option names
 ALT_MAX = 200                      # characters in what a picture or film shows, for someone who can't see it
 EVIDENCE_MAX = 80                  # characters in a card's evidence line, or in its "how"
 WHERE_MAX = 40                     # characters in its "where"
@@ -166,6 +169,8 @@ ICONS = {
     'wand': 'M248 152a8 8 0 0 1-8 8h-16v16a8 8 0 0 1-16 0v-16h-16a8 8 0 0 1 0-16h16v-16a8 8 0 0 1 16 0v16h16a8 8 0 0 1 8 8M56 72h16v16a8 8 0 0 0 16 0V72h16a8 8 0 0 0 0-16H88V40a8 8 0 0 0-16 0v16H56a8 8 0 0 0 0 16m128 120h-8v-8a8 8 0 0 0-16 0v8h-8a8 8 0 0 0 0 16h8v8a8 8 0 0 0 16 0v-8h8a8 8 0 0 0 0-16m35.31-112L80 219.31a16 16 0 0 1-22.62 0l-20.7-20.68a16 16 0 0 1 0-22.63L176 36.69a16 16 0 0 1 22.63 0l20.68 20.68a16 16 0 0 1 0 22.63M208 68.69L187.31 48l-32 32L176 100.69Z',
     'send': 'M208.49 120.49a12 12 0 0 1-17 0L140 69v147a12 12 0 0 1-24 0V69l-51.51 51.49a12 12 0 0 1-17-17l72-72a12 12 0 0 1 17 0l72 72a12 12 0 0 1 0 17',
     'out': 'M204 64v104a12 12 0 0 1-24 0V93L72.49 200.49a12 12 0 0 1-17-17L163 76H88a12 12 0 0 1 0-24h104a12 12 0 0 1 12 12',
+    'more-room': 'M220 48v48a12 12 0 0 1-24 0V77l-39.51 39.52a12 12 0 0 1-17-17L179 60h-19a12 12 0 0 1 0-24h48a12 12 0 0 1 12 12M99.51 139.51L60 179v-19a12 12 0 0 0-24 0v48a12 12 0 0 0 12 12h48a12 12 0 0 0 0-24H77l39.52-39.51a12 12 0 0 0-17-17Z',
+    'less-room': 'M216.49 56.48L177 96h19a12 12 0 0 1 0 24h-48a12 12 0 0 1-12-12V60a12 12 0 0 1 24 0v19l39.51-39.52a12 12 0 0 1 17 17ZM108 136H60a12 12 0 0 0 0 24h19l-39.49 39.51a12 12 0 0 0 17 17L96 177v19a12 12 0 0 0 24 0v-48a12 12 0 0 0-12-12',
     'chev': 'm184.49 136.49l-80 80a12 12 0 0 1-17-17L159 128L87.51 56.49a12 12 0 1 1 17-17l80 80a12 12 0 0 1-.02 17',
     'down': 'm216.49 104.49l-80 80a12 12 0 0 1-17 0l-80-80a12 12 0 0 1 17-17L128 159l71.51-71.52a12 12 0 0 1 17 17Z',
     'prev': 'M168.49 199.51a12 12 0 0 1-17 17l-80-80a12 12 0 0 1 0-17l80-80a12 12 0 0 1 17 17L97 128Z',
@@ -831,6 +836,38 @@ def means_of(o, where, p):
     return {'means': m.strip()}
 
 
+def code_of(o, where, p):
+    """How a text option that is code is drawn: the file it is from, the number of its first line and the lines that changed,
+    by those numbers; None where it is no code. Which changed is the card's to say; where it doesn't, mark_changes does."""
+    k = o.get('code')
+    if k is None:
+        return None
+    n = len(o['text'].strip('\n').split('\n'))
+    k = {} if k is True else k
+    whole = lambda v: isinstance(v, int) and not isinstance(v, bool)
+    name, start = (k.get('file'), k.get('from', 1)) if isinstance(k, dict) and set(k) <= {'file', 'from', 'changed'} else (None, None)
+    if not whole(start) or start < 1 or ('file' in k and not (isinstance(name, str) and name.strip() and '\n' not in name and len(name) <= FILE_NAME_MAX)):
+        p.error(f'{where}: option "{o["id"]}": "code" is true, or {{"file": "src/list.css", "from": 12, "changed": [14, 15]}}: the file '
+                f'(at most {FILE_NAME_MAX} characters), the number of its first line, and the lines that changed by those numbers; each can be left out')
+        return None
+    changed = k.get('changed')
+    if changed is not None and not (isinstance(changed, list) and all(whole(x) and start <= x < start + n for x in changed)):
+        p.error(f'{where}: option "{o["id"]}": "code" has "changed" as a list of its line numbers, here {start} to {start + n - 1}')
+        return None
+    return {**({'file': name.strip()} if name else {}), 'from': start, 'changed': None if changed is None else sorted(set(changed))}
+
+
+def mark_changes(opts):
+    """In each code option that doesn't say which lines changed: those that differ from the first code option. None where
+    the two share no line, as marking every line says nothing."""
+    codes = [o for o in opts if o.get('code')]
+    for o in codes:
+        if o['code']['changed'] is None:
+            a, b = codes[0]['text'].split('\n'), o['text'].split('\n')
+            new = [j for tag, _, _, x, y in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if tag != 'equal' for j in range(x, y)]
+            o['code']['changed'] = [o['code']['from'] + j for j in new] if len(new) < len(b) else []
+
+
 def alt_of(o, where, p, key='alt', name=''):
     """What a picture or film shows, in one plain line, for someone who can't see it ({'alt': …}), or {} when it isn't said.
     It is heard with the picture's name and is no part of the card's signature: it describes what is asked, never changes it."""
@@ -868,7 +905,7 @@ def unsure_of(c, opts, where, p):
         no(f'is a list of 1 to {UNSURE_MOST} doubts, like [{{"words": "two more days", "why": "An estimate: nobody has tried it"}}]; leave it out when there is none')
         return []
     line = str(c.get('line') or '')
-    texts = [line] + [o['text'] for o in opts if o['type'] == 'text']
+    texts = [line] + [o['text'] for o in opts if o['type'] == 'text' and not o.get('code')]
     out, spans = [], []
     for u in given:
         words = u.get('words') if isinstance(u, dict) and set(u) <= {'words', 'why'} else None
@@ -969,7 +1006,12 @@ def load_round(d, cfg, p, check_media=True):
                 elif len(text) > TEXT_MAX:
                     p.error(f'{where}: option "{o["id"]}" has {len(text)} characters of text; keep a wording under {TEXT_MAX} (a passage, not a document)')
                 else:
-                    opts.append({'id': o['id'], 'label': str(o.get('label') or ''), 'type': 'text', 'text': text.strip('\n'), **means_of(o, where, p)})
+                    code = code_of(o, where, p)
+                    opts.append({'id': o['id'], 'label': str(o.get('label') or ''), 'type': 'text', 'text': text.strip('\n'), **means_of(o, where, p),
+                                 **({'code': code} if code else {})})
+                continue
+            if o.get('code') is not None:
+                p.error(f'{where}: option "{o["id"]}" has "code", which says how its "text" is drawn; code to compare goes on a card of kind "text"')
                 continue
             if o.get('text') is not None:
                 p.error(f'{where}: option "{o["id"]}" has "text"; words to compare go on a card of kind "text"')
@@ -978,6 +1020,7 @@ def load_round(d, cfg, p, check_media=True):
             if m:
                 opts.append({'id': o['id'], 'label': str(o.get('label') or ''), **m, **means_of(o, where, p),
                              **alt_of(o, where, p, name=f' of "{o["id"]}"')})
+        mark_changes(opts)
         if check_media:
             ask_alt(where, [f'"{o["id"]}"' for o in opts if o['type'] != 'text' and not o.get('alt')], p)
         sheet = os.path.join(d, 'out', 'sheets', cid + '.png')
@@ -1288,9 +1331,23 @@ def check_checks(ck, where, p):
         p.error(f'{where}: checks "url" is an https:// address')
 
 
+def how_it_ended(h):
+    """What an ended step says of its end, as the field that is wrong, or None when all is right: "ok" (true or false), and
+    with it "ran" (one plain line) and "out" (the lines that matter of what came back, plain text)."""
+    if 'ok' in h and not isinstance(h['ok'], bool) or 'ok' not in h and ('ran' in h or 'out' in h):
+        return 'ok'
+    ran, out = h.get('ran', 'x'), h.get('out', 'x')
+    if not isinstance(ran, str) or not ran.strip() or '\n' in ran or len(ran) > STEP_MAX:
+        return 'ran'
+    if (not isinstance(out, str) or not out.strip() or len(out) > OUT_MAX or len(out.split('\n')) > OUT_LINES
+            or re.search(r'[\x00-\x08\x0b-\x1f\x7f]', out)):
+        return 'out'
+    return None
+
+
 def past_step(h):
     """One ended step of a piece's history, held to the rules of the step under way."""
-    return (isinstance(h, dict) and h.get('phase') in WORK_PHASES and isinstance(h.get('step'), str) and bool(h['step'].strip())
+    return (isinstance(h, dict) and not how_it_ended(h) and h.get('phase') in WORK_PHASES and isinstance(h.get('step'), str) and bool(h['step'].strip())
             and '\n' not in h['step'] and len(h['step']) <= STEP_MAX and (h.get('at') is None or bool(parse_time(h['at'])))
             and (h.get('for') is None or figure(h['for']) is not None))
 
@@ -1326,7 +1383,8 @@ def check_now(x, where, p):
     hist = x.get('steps')
     if hist is not None and not (isinstance(hist, list) and len(hist) <= STEPS_MAX and all(past_step(h) for h in hist)):
         p.error(f'{where}: "steps" is at most {STEPS_MAX} ended steps, each {{"phase": "editing", "step": "..."}} with "at" '
-                '(an ISO time) and "for" (minutes) when known')
+                '(an ISO time) and "for" (minutes) when known, and "ok" (true or false) when it is known how it ended, with "ran" '
+                f'(one plain line) and "out" (at most {OUT_LINES} lines and {OUT_MAX} characters)')
     pr = x.get('progress')
     if pr is None:
         return
@@ -6860,6 +6918,24 @@ def cmd_work(a):
         if kinds:
             die(f'--step holds {" and ".join(kinds)}, and whoever the page is shared with could read it: write it without (a path: '
                 'from the repository\'s folder, or in config.json "allowPaths" if it is fine to show). Nothing was changed.')
+    # How the step that ends with this command went. Checked before anything changes, and refused below when no step ends.
+    went = {}
+    if a.ended_ran is not None or a.ended_out is not None:
+        if not a.ended:
+            die('--ended-ran and --ended-out say what a step that ended ran and gave back: give them with --ended ok or failed. Nothing was changed.')
+        went = {k: v for k, v in (('ran', a.ended_ran), ('out', a.ended_out)) if v is not None}
+        went = {k: v.replace('\r\n', '\n').strip('\n').rstrip() if k == 'out' else v.strip() for k, v in went.items()}
+    if a.ended:
+        went = {'ok': a.ended == 'ok', **went}
+        wrong = how_it_ended(went)
+        if wrong:
+            die((f'--ended-ran is one plain line of at most {STEP_MAX} characters' if wrong == 'ran' else
+                 f'--ended-out is the lines that matter, as plain text without colour codes: at most {OUT_LINES} lines and {OUT_MAX} characters')
+                + '. Nothing was changed.')
+        kinds = sorted({kind for k in ('ran', 'out') if k in went for kind, _ in leaks_in(went[k], allowed_paths(d))})
+        if kinds:
+            die(f'--ended-ran or --ended-out holds {" and ".join(kinds)}, and whoever the page is shared with could read it: write it '
+                'without. Nothing was changed.')
     on_now = (x.get('phase'), x.get('step'))        # the step under way before this change
     if a.phase is not None and a.phase != x.get('phase'):
         for k in ('phase', 'step', 'since'):
@@ -6889,10 +6965,14 @@ def cmd_work(a):
         if on_now[0] in WORK_PHASES and on_now[1] and not leaks_in(str(on_now[1]), allowed_paths(d)):
             if not isinstance(x.get('steps', []), list):
                 die(f'"steps" of {a.id} in work.json isn’t a list; put it right first. Nothing was changed.')
-            x['steps'] = (x.get('steps', []) + [ended_step(*on_now, x.get('stepAt'))])[-STEPS_MAX:]
+            x['steps'] = (x.get('steps', []) + [{**ended_step(*on_now, x.get('stepAt')), **went}])[-STEPS_MAX:]
+            went = {}
         x.pop('stepAt', None)
         if x.get('step'):
             x['stepAt'] = step_clock()
+    if went or (a.ended and (a.clear_steps or status in OVER)):
+        die('--ended says how the step under way ended, and no step that is kept ends with this command: give it with the next --step '
+            'or --phase, or with --status waiting or stuck. Nothing was changed.')
     if a.clear_steps:
         x.pop('steps', None)
     if status in ('done', 'dropped'):
@@ -7675,6 +7755,9 @@ def main(argv=None):
                    'reading, planning, editing, building, checking (Running checks) or reviewing; an empty value takes it off')
     s.add_argument('--step', help='the step it is on now: a file, a command (in `backticks`) or a few words; empty takes it off. '
                    f'A step that ends is kept in its history, the last {STEPS_MAX}')
+    s.add_argument('--ended', choices=('ok', 'failed'), help='how the step that ends with this command went (with the next --step or --phase, or --status waiting or stuck)')
+    s.add_argument('--ended-ran', help='with --ended: what that step ran, e.g. "npm test", on one line')
+    s.add_argument('--ended-out', help=f'with --ended: the lines that matter of what came back (why it failed), at most {OUT_LINES} lines and {OUT_MAX} characters')
     s.add_argument('--clear-steps', action='store_true', help='take the history of ended steps off')
     s.add_argument('--progress-done', type=int, help='how many are done, from a real count (with --progress-total and --progress-of)')
     s.add_argument('--progress-total', type=int, help='how many there are in all')
